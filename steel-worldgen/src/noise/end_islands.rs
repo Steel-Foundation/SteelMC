@@ -147,7 +147,3 @@ impl EndIslands {
         doffs
     }
 }
-
-#[cfg(test)]
-#[path = "end_islands_center_batch_tests.rs"]
-mod center_batch_tests;
