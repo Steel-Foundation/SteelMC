@@ -700,6 +700,11 @@ impl OreTestedPositions {
         }
     }
 
+    #[expect(
+        clippy::inline_always,
+        reason = "avoid callpreservation spills on the ore duplicate path"
+    )]
+    #[inline(always)]
     fn insert(&mut self, index: usize) -> bool {
         let word_index = index / u64::BITS as usize;
         if word_index >= self.words.len() {
