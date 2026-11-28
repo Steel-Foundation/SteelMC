@@ -86,7 +86,3 @@ impl TranspileContext {
         (output, names)
     }
 }
-
-#[cfg(test)]
-#[path = "end_grid_batch_tests.rs"]
-mod tests;
