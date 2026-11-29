@@ -146,7 +146,11 @@ impl Entity for ItemFrameEntity {
         let drop_offset = f64::from(0.15_f32);
         self.spawn_at_location_with_offset(
             item,
-            DVec3::new(direction.x * drop_offset, y_offset, direction.z * drop_offset),
+            DVec3::new(
+                direction.x * drop_offset,
+                y_offset,
+                direction.z * drop_offset,
+            ),
         )
     }
 
