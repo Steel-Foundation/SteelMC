@@ -740,7 +740,12 @@ pub trait LivingEntity: Entity {
         {
             damage *= 5.0;
         }
-        // TODO: apply helmet damage once those equipment hooks exist.
+        if source.is(&vanilla_damage_type_tags::DamageTypeTag::DAMAGES_HELMET)
+            && self.has_item_in_slot(EquipmentSlot::Head)
+        {
+            self.hurt_helmet(source, damage);
+            damage *= 0.75;
+        }
         if !damage.is_finite() {
             damage = f32::MAX;
         }
@@ -945,6 +950,9 @@ pub trait LivingEntity: Entity {
 
     /// Damages equipment that participates in vanilla armor absorption.
     fn hurt_armor(&self, _source: &DamageSource, _damage: f32) {}
+
+    /// Damages the helmet for sources tagged to break helmets.
+    fn hurt_helmet(&self, _source: &DamageSource, _damage: f32) {}
 
     /// Damages equipped items in the given slots that are eligible to absorb this damage source.
     fn do_hurt_equipment(&self, source: &DamageSource, damage: f32, slots: &[EquipmentSlot]) {
