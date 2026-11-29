@@ -11,7 +11,7 @@ use crate::entity::{MobEffectInstance, SharedEntity};
 use std::slice;
 use steel_registry::mob_effect::MobEffectRef;
 use steel_registry::mob_effect_instance::INFINITE_EFFECT_DURATION;
-use steel_utils::{Identifier, translations};
+use steel_utils::{Identifier, TICKS_PER_SECOND, translations};
 use text_components::TextComponent;
 
 const BASE_DURATION: i32 = 600;
@@ -190,10 +190,10 @@ fn give(
 ) -> Result<i32, CommandSyntaxError> {
     let entities = ctx.entities("targets")?;
     let effect = ctx.mob_effect("effect")?;
-    let seconds = if duration_in_tick == -1 {
+    let seconds = if duration_in_tick == INFINITE_EFFECT_DURATION {
         -1
     } else {
-        duration_in_tick * 20
+        duration_in_tick * TICKS_PER_SECOND
     };
 
     let count = entities
