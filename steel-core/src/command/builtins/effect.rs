@@ -202,7 +202,8 @@ fn give(
         .filter(|living| {
             living.add_mob_effect(
                 MobEffectInstance::with_duration(effect, seconds, amplifier)
-                    .with_visible(hide_particles),
+                    .with_visible(hide_particles)
+                    .with_show_icon(hide_particles),
             )
         })
         .count() as i32;
