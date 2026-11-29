@@ -1856,7 +1856,6 @@ impl LivingEntity for Player {
             }
         }
 
-        self.synchronize_special_item_updates();
         if self.disconnect_if_floating_too_long() {
             return;
         }

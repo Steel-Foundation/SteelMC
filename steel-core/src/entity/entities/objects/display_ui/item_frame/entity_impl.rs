@@ -143,13 +143,10 @@ impl Entity for ItemFrameEntity {
 
     fn spawn_at_location(&self, item: ItemStack, y_offset: f64) -> Option<Arc<ItemEntity>> {
         let direction = self.direction().offset_vec().as_dvec3();
+        let drop_offset = f64::from(0.15_f32);
         self.spawn_at_location_with_offset(
             item,
-            DVec3::new(
-                direction.x * f64::from(0.15_f32),
-                y_offset,
-                direction.z * f64::from(0.15_f32),
-            ),
+            DVec3::new(direction.x * drop_offset, y_offset, direction.z * drop_offset),
         )
     }
 

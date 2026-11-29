@@ -308,7 +308,7 @@ impl MapItemSavedData {
             } else if delta >= DECORATION_EDGE {
                 i8::MAX
             } else {
-                (delta * DECORATION_UNITS_PER_PIXEL + 0.5) as i32 as i8
+                (f64::from(delta * DECORATION_UNITS_PER_PIXEL) + 0.5) as i32 as i8
             }
         };
         let rotation = if let Some(time) = nether_time {
