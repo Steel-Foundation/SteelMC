@@ -132,12 +132,10 @@ impl MapItemSavedData {
             player: Arc::downgrade(player),
         };
         let world = Arc::clone(world);
-        let storage = Arc::clone(&world.maps.read());
-        let scheduler = storage.jobs.read().upgrade();
+        let scheduler = world.maps.read().jobs.read().upgrade();
         let mut job = MapUpdateJob {
             future: Box::pin(async move {
                 let lease = lease;
-                let _admission = storage.update_gate.read().await;
                 area.render(&world, &lease.data).await
             }),
         };
@@ -393,7 +391,6 @@ mod tests {
     #[test]
     fn pending_terrain_pass_survives_optional_cancellation_and_releases_holder_on_cancel() {
         use crate::{server::jobs::ServerJobQueue, test_support::TestPlayerBuilder};
-        use tokio::runtime::Builder;
 
         init_globals();
         let fixture = fresh_test_world("map_update_jobs");
@@ -402,11 +399,6 @@ mod tests {
         let storage = Arc::clone(&world.maps.read());
         let jobs = Arc::new(ServerJobQueue::new());
         *storage.jobs.write() = Arc::downgrade(&jobs);
-        let runtime = Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("runtime");
-        let barrier = runtime.block_on(storage.update_gate.write());
         let data = Arc::new(SyncMutex::new(MapItemSavedData::create_fresh(
             0.0,
             0.0,
@@ -426,7 +418,6 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         jobs.cancel_all();
         assert!(!data.lock().carried_by[0].updating);
-        drop(barrier);
     }
 
     use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty};

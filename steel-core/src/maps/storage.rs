@@ -10,7 +10,7 @@ use steel_registry::{
 };
 use steel_utils::{
     BlockPos, Identifier,
-    locks::{AsyncRwLock, SyncMutex, SyncRwLock},
+    locks::{AsyncMutex, SyncMutex, SyncRwLock},
     saved_data::{SavedDataManager, names},
 };
 use wincode::{SchemaRead, SchemaWrite};
@@ -173,8 +173,8 @@ struct MapState {
 /// In-memory map access for ticks; the domain service performs all disk I/O.
 pub(crate) struct MapStorage {
     state: SyncMutex<MapState>,
-    /// Serializes snapshots with terrain passes awaiting chunk I/O.
-    pub(super) update_gate: AsyncRwLock<()>,
+    /// Serializes snapshot writes while terrain updates continue.
+    save_lock: AsyncMutex<()>,
     pub(super) jobs: SyncRwLock<Weak<ServerJobQueue>>,
 }
 
@@ -187,7 +187,7 @@ impl Default for MapStorage {
                 revision: 0,
                 saved_revision: 0,
             }),
-            update_gate: AsyncRwLock::new(()),
+            save_lock: AsyncMutex::new(()),
             jobs: SyncRwLock::new(Weak::new()),
         }
     }
@@ -224,12 +224,12 @@ impl MapStorage {
                 revision: 0,
                 saved_revision: 0,
             }),
-            update_gate: AsyncRwLock::new(()),
+            save_lock: AsyncMutex::new(()),
             jobs: SyncRwLock::new(Weak::new()),
         })
     }
     async fn save(&self, manager: &SavedDataManager) -> io::Result<usize> {
-        let _barrier = self.update_gate.write().await;
+        let _save = self.save_lock.lock().await;
         let mut saved_count = 0;
         let (revision, saved_revision, index, maps) = {
             let state = self.state.lock();
@@ -262,6 +262,7 @@ impl MapStorage {
             manager
                 .save_wincode(names::MAP_DATA.with_index(id), &snapshot)
                 .await?;
+            // Edits made during the write have a newer revision and stay dirty.
             map.lock().saved_revision = revision;
             saved_count += 1;
         }
@@ -329,59 +330,76 @@ impl DomainMaps {
 
 #[cfg(test)]
 mod tests {
-    use std::{env::temp_dir, fs, io::ErrorKind};
+    use std::{env::temp_dir, fs, io::ErrorKind, time::Duration};
     use tokio::runtime::Builder;
+    use tokio::time::timeout;
 
     use steel_registry::init_vanilla_registry;
     use steel_utils::saved_data::SavedDataManager;
     use text_components::TextComponent;
 
     use super::*;
+    use crate::{
+        bootstrap::init_globals,
+        test_support::{TestPlayerBuilder, fresh_test_world},
+    };
 
     #[test]
-    fn save_waits_for_admitted_terrain_updates_and_captures_their_final_pixels() {
-        use std::{
-            pin::pin,
-            task::{Context, Poll, Waker},
-        };
+    fn save_captures_current_pixels_while_terrain_waits_for_a_chunk() {
+        const SAVE_TIMEOUT: Duration = Duration::from_secs(5);
 
-        init_vanilla_registry();
+        init_globals();
         let root = temp_dir().join(format!("steel-map-update-save-{}", uuid::Uuid::new_v4()));
         let manager = SavedDataManager::new(Some(&root));
+        let fixture = fresh_test_world("map_autosave");
+        let world = &fixture.world;
+        let player = TestPlayerBuilder::new(Arc::clone(world), "MapUpdater", 1).build();
+        let storage = Arc::clone(&world.maps.read());
+        let jobs = Arc::new(ServerJobQueue::new());
+        *storage.jobs.write() = Arc::downgrade(&jobs);
         let runtime = Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("runtime");
         runtime.block_on(async {
-            let storage = MapStorage::default();
             let id = storage.insert(MapItemSavedData::create_fresh(
                 0.0,
                 0.0,
                 0,
                 true,
                 false,
-                Identifier::vanilla_static("overworld"),
+                world.key.clone(),
             ));
-            let admission = storage.update_gate.read().await;
-            let mut save = pin!(storage.save(&manager));
-            let mut context = Context::from_waker(Waker::noop());
-            assert!(save.as_mut().poll(&mut context).is_pending());
+            let map = storage.get(id).expect("map");
+            map.lock().set_color(7, 9, 45);
+            MapItemSavedData::update(&map, world, &player).expect("terrain pass");
+            assert!(jobs.has_required_shutdown_work());
 
-            // A queued snapshot also stops new terrain passes from overtaking it.
-            let mut next_update = pin!(storage.update_gate.read());
-            assert!(next_update.as_mut().poll(&mut context).is_pending());
-            storage.get(id).expect("map").lock().set_color(7, 9, 45);
-            drop(admission);
-            assert_eq!(save.await.expect("save completed terrain pass"), 1);
-            let Poll::Ready(next_admission) = next_update.as_mut().poll(&mut context) else {
-                panic!("terrain admission should resume after saving")
-            };
-            drop(next_admission);
+            // Poll the save first so it captures the snapshot before the edit.
+            let (saved, ()) = tokio::join!(
+                biased;
+                timeout(SAVE_TIMEOUT, storage.save(&manager)),
+                async { map.lock().set_color(7, 9, 46) },
+            );
+            assert_eq!(
+                saved.expect("save while terrain waits").expect("save map"),
+                1
+            );
+            assert!(jobs.has_required_shutdown_work());
+            jobs.cancel_all();
 
             let reloaded = MapStorage::load(&manager).await.expect("reload map");
             assert_eq!(
                 reloaded.get(id).expect("saved map").lock().colors()[9 * MAP_SIZE + 7],
                 45
+            );
+            assert_eq!(storage.save(&manager).await.expect("save later pixel"), 1);
+            let reloaded = MapStorage::load(&manager)
+                .await
+                .expect("reload updated map");
+            assert_eq!(
+                reloaded.get(id).expect("updated map").lock().colors()[9 * MAP_SIZE + 7],
+                46
             );
         });
         fs::remove_dir_all(root).expect("remove fixture files");
