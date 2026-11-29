@@ -26,6 +26,7 @@ use crate::{behavior::BLOCK_BEHAVIORS, maps::MapFrame, player::Player};
 
 /// Displayed items, including map hit bounds, shared markers, and comparator output.
 #[entity_behavior(class = "ItemFrame")]
+#[entity_behavior(class = "GlowItemFrame")]
 pub struct ItemFrameEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,

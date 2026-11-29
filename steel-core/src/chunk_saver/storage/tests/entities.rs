@@ -1,12 +1,17 @@
 use super::*;
+use crate::behavior::{
+    BlockHitResult, ITEM_BEHAVIORS, InteractionResult, UseOnContext, items::MapItem,
+};
 use crate::entity::ActiveMobEffect;
 use crate::entity::entities::PigEntity;
 use crate::entity::{ENTITY_LOAD_MAX_HORIZONTAL_POSITION, ENTITY_LOAD_MAX_VERTICAL_POSITION};
+use crate::test_support::TestPlayerBuilder;
 use steel_registry::RegistryEntry as _;
-use steel_registry::data_components::vanilla_components::{CUSTOM_NAME, REPAIR_COST};
+use steel_registry::data_components::vanilla_components::{CUSTOM_NAME, MAP_ID, REPAIR_COST};
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_items;
 use steel_registry::vanilla_mob_effects;
+use steel_utils::{Direction, WorldAabb, types::InteractionHand};
 
 fn test_persistent_end_crystal(pos: DVec3) -> PersistentEntity {
     PersistentEntity {
@@ -506,6 +511,88 @@ fn full_chunk_load_defers_entities_to_world_registration() {
     assert_eq!(loaded.status, ChunkStatus::Full);
     assert_eq!(loaded.pending_entities.len(), 1);
     assert_eq!(loaded.pending_entities[0].uuid(), entity.uuid());
+}
+
+#[test]
+fn placed_glow_item_frame_keeps_its_map_through_chunk_save_and_load() {
+    init_globals();
+
+    let fixture = fresh_test_world("glow_frame_reload");
+    let world = &fixture.world;
+    let support = BlockPos::new(8, 64, 8);
+    let direction = Direction::East;
+    let attachment = support.relative(direction);
+    let pos = ChunkPos::from_block_pos(attachment);
+    let holder = insert_ready_full_chunk(world, pos);
+    assert!(world.set_block(
+        support,
+        vanilla_blocks::STONE.default_state(),
+        UpdateFlags::UPDATE_NONE,
+    ));
+
+    let player = TestPlayerBuilder::new(Arc::clone(world), "FrameTester", next_entity_id()).build();
+    let hand = InteractionHand::MainHand;
+    let frame_item = &*vanilla_items::GLOW_ITEM_FRAME;
+    player
+        .inventory
+        .lock()
+        .set_item_in_hand(hand, ItemStack::new(frame_item));
+    let mut context = UseOnContext::new(
+        &player,
+        hand,
+        BlockHitResult {
+            location: support.get_center(),
+            direction,
+            block_pos: support,
+            miss: false,
+            inside: false,
+            world_border_hit: false,
+        },
+        world,
+        Arc::clone(&player.inventory),
+    );
+    assert_eq!(
+        ITEM_BEHAVIORS.get_behavior(frame_item).use_on(&mut context),
+        InteractionResult::Success
+    );
+    assert!(player.inventory.lock().get_item_in_hand(hand).is_empty());
+    let frames = world.get_entities_in_aabb_matching(
+        &WorldAabb::of_size(attachment.get_center(), 1.0, 1.0, 1.0),
+        |entity| entity.entity_type() == &vanilla_entities::GLOW_ITEM_FRAME,
+    );
+    let [placed_frame] = frames.as_slice() else {
+        panic!("using the item should place one glow frame");
+    };
+    let map = MapItem::create(world, support.x(), support.z(), 0, true, false);
+    let map_id = *map.get(MAP_ID).expect("filled map ID");
+    player.inventory.lock().set_item_in_hand(hand, map);
+    assert_eq!(
+        placed_frame.interact(&player, hand, DVec3::ZERO),
+        InteractionResult::Success
+    );
+
+    let chunk = holder.try_chunk(ChunkStatus::Full).expect("ready chunk");
+    let prepared = ChunkStorage::prepare_chunk_save(chunk, ChunkStatus::Full, &frames, true)
+        .expect("full chunk should prepare for saving");
+    assert_eq!(prepared.persistent.entities.len(), 1);
+    let loaded = ChunkStorage::persistent_to_chunk(
+        &prepared.persistent,
+        pos,
+        ChunkStatus::Full,
+        holder.min_y(),
+        holder.height(),
+        Weak::new(),
+    );
+    let [entity] = loaded.pending_entities.as_slice() else {
+        panic!("glow item frame should survive chunk load");
+    };
+    assert_eq!(entity.entity_type(), &vanilla_entities::GLOW_ITEM_FRAME);
+    let loaded_frame = entity.as_item_frame().expect("loaded item frame behavior");
+    assert_eq!(loaded_frame.block_position(), attachment);
+    assert_eq!(loaded_frame.direction(), direction);
+    let item = loaded_frame.item();
+    assert!(item.is(&vanilla_items::FILLED_MAP));
+    assert_eq!(item.get(MAP_ID), Some(&map_id));
 }
 
 #[test]
