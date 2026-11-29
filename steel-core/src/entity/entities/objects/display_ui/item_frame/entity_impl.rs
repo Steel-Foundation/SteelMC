@@ -213,7 +213,7 @@ impl Entity for ItemFrameEntity {
         self.entity_data
             .lock()
             .rotation
-            .set(i32::from(nbt.byte_value("ItemRotation").unwrap_or(0)) % 8);
+            .set(i32::from(nbt.byte_value("ItemRotation").unwrap_or(0)) % Self::NUM_ROTATIONS);
         self.frame_state.lock().drop_chance = nbt
             .get("ItemDropChance")
             .and_then(|value| value.codec_f32())

@@ -55,6 +55,8 @@ unsafe impl DowncastType for ItemFrameEntity {
 }
 
 impl ItemFrameEntity {
+    const NUM_ROTATIONS: i32 = 8;
+
     /// Creates a fresh item frame from the generic entity factory path.
     #[must_use]
     pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
@@ -159,7 +161,10 @@ impl ItemFrameEntity {
 
     /// Sets the displayed rotation, preserving Java's signed remainder behavior.
     pub fn set_rotation(&self, rotation: i32) {
-        self.entity_data.lock().rotation.set(rotation % 8);
+        self.entity_data
+            .lock()
+            .rotation
+            .set(rotation % Self::NUM_ROTATIONS);
         if let Some(world) = self.level() {
             world.update_neighbor_for_output_signal(
                 self.block_attached_entity_base.pos(),
@@ -343,7 +348,7 @@ impl ItemFrame for ItemFrameEntity {
         if entity_data.item.get().is_empty() {
             0
         } else {
-            *entity_data.rotation.get() % 8 + 1
+            *entity_data.rotation.get() % Self::NUM_ROTATIONS + 1
         }
     }
 }
