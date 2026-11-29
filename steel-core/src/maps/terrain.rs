@@ -336,6 +336,61 @@ struct Sample {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn failed_chunk_load_finishes_a_required_map_job() {
+        use std::{env::temp_dir, fs, thread, time::Duration};
+
+        use crate::{
+            chunk_saver::RegionPos, server::jobs::ServerJobQueue,
+            test_support::fresh_disk_test_world,
+        };
+
+        init_globals();
+        let path = temp_dir().join(format!("steel-map-load-error-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&path).expect("region directory");
+        // The requested chunk's region is healthy, but its Full step requires neighbors.
+        fs::write(path.join(RegionPos::new(-1, 0).filename()), []).expect("truncated region");
+        let world = fresh_disk_test_world("map_load_error", path.to_string_lossy().into_owned());
+        let jobs = ServerJobQueue::new();
+        let job_world = Arc::clone(&world);
+        jobs.spawn(MapUpdateJob {
+            future: Box::pin(async move {
+                let Err(error) =
+                    MapChunk::load(&job_world, ChunkPos::new(0, 0), ChunkStatus::Full).await
+                else {
+                    panic!("a failed dependency must prevent the map from using its chunk");
+                };
+                assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+                Err(error)
+            }),
+        });
+
+        jobs.cancel_optional();
+        assert!(jobs.has_required_shutdown_work());
+        for tick in 0..5_000 {
+            world.chunk_map.advance_scheduling();
+            jobs.tick(Weak::new(), tick, false);
+            if !jobs.has_required_shutdown_work() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+
+        let still_pending = jobs.has_required_shutdown_work();
+        jobs.cancel_all();
+        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.task_tracker.close();
+        world
+            .chunk_map
+            .chunk_runtime
+            .block_on(world.chunk_map.task_tracker.wait());
+        fs::remove_dir_all(path).expect("region directory should be removable");
+        assert!(
+            !still_pending,
+            "chunk load error kept map shutdown work pending"
+        );
+    }
+
+    #[test]
     fn pending_terrain_pass_survives_optional_cancellation_and_releases_holder_on_cancel() {
         use crate::{server::jobs::ServerJobQueue, test_support::TestPlayerBuilder};
         use tokio::runtime::Builder;

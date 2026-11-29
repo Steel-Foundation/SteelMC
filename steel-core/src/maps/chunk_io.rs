@@ -43,7 +43,10 @@ impl MapChunk {
             .chunk_map
             .request_chunk(pos, status, ChunkTicketKind::Map);
         poll_fn(|_| match request.poll() {
-            ChunkRequestState::Pending { .. } => Poll::Pending,
+            ChunkRequestState::Pending { .. } => match request.load_error() {
+                Some(error) => Poll::Ready(Err(io::Error::new(error.kind(), error))),
+                None => Poll::Pending,
+            },
             ChunkRequestState::Cancelled => Poll::Ready(Err(io::Error::new(
                 io::ErrorKind::Interrupted,
                 "map chunk request was cancelled",
