@@ -14,7 +14,7 @@ use steel_utils::{BlockPos, Identifier};
 use text_components::TextComponent;
 
 use super::{DECORATION_EDGE, HALF_MAP_SIZE, MAP_SIZE};
-use crate::player::Player;
+use crate::player::{DomainResidenceToken, Player};
 
 const PLAYER_OFF_MAP_RANGE: f32 = 320.0;
 const DECORATION_UNITS_PER_PIXEL: f32 = 2.0;
@@ -106,6 +106,7 @@ pub struct MapItemSavedData {
 pub(super) struct HoldingPlayer {
     pub(super) player: Weak<Player>,
     pub(super) name: String,
+    last_sent_residence: Option<DomainResidenceToken>,
     pub(super) dirty: Option<DirtyRectangle>,
     pub(super) dirty_decorations: bool,
     pub(super) tick: u32,
@@ -142,13 +143,9 @@ impl MapItemSavedData {
         self.carried_by.push(HoldingPlayer {
             player: Arc::downgrade(player),
             name: player.gameprofile.name().to_owned(),
-            dirty: Some(DirtyRectangle {
-                min_x: 0,
-                min_y: 0,
-                max_x: (MAP_SIZE - 1) as u8,
-                max_y: (MAP_SIZE - 1) as u8,
-            }),
-            dirty_decorations: true,
+            last_sent_residence: None,
+            dirty: None,
+            dirty_decorations: false,
             tick: 0,
             step: 0,
             updating: false,
@@ -357,7 +354,7 @@ impl MapItemSavedData {
         self.decorations_dirty();
     }
 
-    /// Produces only changes for a previously registered carrier.
+    /// Produces a full update for a registered carrier's first packet in each domain stay.
     pub fn update_packet(&mut self, id: MapId, player: &Player) -> Option<CMapItemData> {
         let holder = self.carried_by.iter_mut().find(|holder| {
             holder
@@ -365,6 +362,19 @@ impl MapItemSavedData {
                 .upgrade()
                 .is_some_and(|candidate| ptr::eq(candidate.as_ref(), player))
         })?;
+        let residence = player.domain_residence_token();
+        if holder.last_sent_residence != Some(residence) {
+            // The client caches maps by numeric ID, which can refer to another domain's map.
+            holder.last_sent_residence = Some(residence);
+            holder.dirty = Some(DirtyRectangle {
+                min_x: 0,
+                min_y: 0,
+                max_x: (MAP_SIZE - 1) as u8,
+                max_y: (MAP_SIZE - 1) as u8,
+            });
+            holder.dirty_decorations = true;
+            holder.tick = 0;
+        }
         let patch = holder.dirty.take().map(|rect| {
             let width = rect.max_x + 1 - rect.min_x;
             let height = rect.max_y + 1 - rect.min_y;

@@ -7,7 +7,9 @@ use steel_registry::{init_vanilla_registry, vanilla_map_decoration_types};
 use steel_utils::Identifier;
 
 use super::*;
-use crate::test_support::{TestPlayerBuilder, fresh_test_world, test_domain};
+use crate::test_support::{
+    TestPlayerBuilder, fresh_test_world, fresh_test_world_in_domain, test_domain,
+};
 
 #[test]
 fn centers_follow_the_grid_at_negative_edges() {
@@ -115,6 +117,72 @@ fn holder_updates_bound_changed_pixels_and_throttle_decorations_independently() 
         .expect("fifth dirty-decoration call");
     assert!(update.color_patch.is_none());
     assert_eq!(update.decorations.expect("decorations").len(), 1);
+}
+
+#[test]
+fn returning_to_a_domain_resends_the_full_map_for_a_reused_id() {
+    init_vanilla_registry();
+    let source = fresh_test_world_in_domain("map_return_source", "overworld");
+    let target = fresh_test_world_in_domain("map_return_target", "overworld");
+    let player = TestPlayerBuilder::new(Arc::clone(&source.world), "MapTraveler", 1).build();
+    let create_map = |world: &World, color| {
+        let mut data = MapItemSavedData::create_fresh(0.0, 0.0, 0, false, false, world.key.clone());
+        data.set_color(0, 0, color);
+        let id = world.add_map_data(data);
+        (id, world.get_map_data(id).expect("domain map"))
+    };
+    let (source_id, source_map) = create_map(&source.world, 18);
+    let target_color = 23;
+    let (target_id, target_map) = create_map(&target.world, target_color);
+    assert_eq!(source_id, target_id);
+
+    let source_holder = {
+        let mut data = source_map.lock();
+        let index = data.register_holder(&player);
+        assert!(data.update_packet(source_id, &player).is_some());
+        assert!(data.update_packet(source_id, &player).is_none());
+        index
+    };
+    player.advance_domain_residence();
+    player.set_world(Arc::clone(&target.world));
+    {
+        let mut data = target_map.lock();
+        data.register_holder(&player);
+        data.add_decoration(
+            &vanilla_map_decoration_types::TARGET_X,
+            "target".to_owned(),
+            0.0,
+            0.0,
+            0.0,
+            None,
+            None,
+        );
+        let packet = data
+            .update_packet(target_id, &player)
+            .expect("target map update");
+        assert_eq!(
+            packet.color_patch.expect("target pixels").colors[0],
+            target_color
+        );
+        assert_eq!(packet.decorations.expect("target marker").len(), 1);
+    }
+
+    player.advance_domain_residence();
+    player.set_world(Arc::clone(&source.world));
+    let mut data = source_map.lock();
+    assert_eq!(data.register_holder(&player), source_holder);
+    let packet = data
+        .update_packet(source_id, &player)
+        .expect("full map refresh on return");
+    assert_eq!(packet.decorations, Some(Vec::new()));
+    let patch = packet.color_patch.expect("full return image");
+    assert_eq!((patch.start_x, patch.start_y), (0, 0));
+    assert_eq!(
+        (usize::from(patch.width), usize::from(patch.height)),
+        (MAP_SIZE, MAP_SIZE)
+    );
+    assert_eq!(patch.colors.as_slice(), data.colors());
+    assert!(data.update_packet(source_id, &player).is_none());
 }
 
 #[test]
