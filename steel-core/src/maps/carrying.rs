@@ -161,6 +161,7 @@ impl MapItemSavedData {
             }
         }
         if let Some(decorations) = stack.get(MAP_DECORATIONS) {
+            // TODO: Preserve vanilla item decoration order so overlapping markers layer correctly.
             for (key, entry) in decorations.decorations() {
                 if self.decorations.iter().any(|(existing, _)| existing == key) {
                     continue;
