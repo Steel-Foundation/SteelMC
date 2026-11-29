@@ -70,7 +70,7 @@ pub struct MobEffectInstance {
 pub type ActiveMobEffect = MobEffectInstance;
 
 impl MobEffectInstance {
-    fn from_saved(effect: &SavedMobEffect) -> Self {
+    pub(crate) fn from_saved(effect: &SavedMobEffect) -> Self {
         Self {
             effect: effect.effect(),
             duration: effect.duration(),
@@ -308,17 +308,15 @@ impl MobEffectInstance {
 
     fn tick_duration(&mut self) -> MobEffectTickResult {
         if !self.has_remaining_duration() {
-            return MobEffectTickResult::Expired;
+            return MobEffectTickResult::Expired { downgraded: false };
         }
 
         self.tick_down_duration();
-        if self.downgrade_to_hidden_effect() {
-            return MobEffectTickResult::Active { downgraded: true };
-        }
+        let downgraded = self.downgrade_to_hidden_effect();
         if self.has_remaining_duration() {
-            MobEffectTickResult::Active { downgraded: false }
+            MobEffectTickResult::Active { downgraded }
         } else {
-            MobEffectTickResult::Expired
+            MobEffectTickResult::Expired { downgraded }
         }
     }
 
@@ -369,7 +367,7 @@ const fn clamp_effect_amplifier(amplifier: i32) -> i32 {
 
 enum MobEffectTickResult {
     Active { downgraded: bool },
-    Expired,
+    Expired { downgraded: bool },
 }
 
 /// How [`LivingEntityBase::add_mob_effect`] changed the active-effect map.
@@ -1238,6 +1236,26 @@ impl LivingEntityBase {
         self.mark_effects_dirty();
     }
 
+    /// Restores an existing player's effects when entering a saved domain.
+    /// Player files carry the effect instances and their modifiers are rebuilt here.
+    pub(crate) fn restore_player_mob_effects(&self, saved: &[MobEffectInstance]) {
+        let restored = saved
+            .iter()
+            .map(|effect| (effect.effect(), effect.clone()))
+            .collect();
+        let previous = mem::replace(&mut *self.active_mob_effects.lock(), restored);
+        for effect in previous.into_keys() {
+            self.remove_effect_attribute_modifiers(effect);
+        }
+        for effect in saved {
+            self.add_effect_attribute_modifiers(effect);
+        }
+
+        // Spawn sends the complete effect list to the newly created client player.
+        self.dirty_mob_effects.lock().clear();
+        self.mark_effects_dirty();
+    }
+
     /// Adds or updates active vanilla mob-effect state.
     pub fn add_mob_effect(&self, effect: MobEffectInstance) -> MobEffectAddResult {
         let effect_key = effect.effect;
@@ -1307,7 +1325,7 @@ impl LivingEntityBase {
 
     /// Ticks one active mob-effect duration after its server behavior has run.
     pub(super) fn tick_mob_effect_duration(&self, effect_key: MobEffectRef) {
-        let (updated, removed) = {
+        let (updated, expired) = {
             let mut effects = self.active_mob_effects.lock();
             let Some(effect) = effects.get_mut(&effect_key) else {
                 return;
@@ -1316,9 +1334,12 @@ impl LivingEntityBase {
                 MobEffectTickResult::Active { downgraded } => {
                     let updated =
                         (downgraded || effect.duration() % 600 == 0).then(|| effect.clone());
-                    (updated, None)
+                    (updated, false)
                 }
-                MobEffectTickResult::Expired => (None, effects.remove(&effect_key)),
+                MobEffectTickResult::Expired { downgraded } => {
+                    let updated = effects.remove(&effect_key).filter(|_| downgraded);
+                    (updated, true)
+                }
             }
         };
 
@@ -1331,12 +1352,10 @@ impl LivingEntityBase {
             });
         }
 
-        if let Some(effect) = removed {
-            self.remove_effect_attribute_modifiers(effect.effect);
+        if expired {
+            self.remove_effect_attribute_modifiers(effect_key);
             self.mark_effects_dirty();
-            self.queue_mob_effect_sync(MobEffectSyncChange::Remove {
-                effect: effect.effect,
-            });
+            self.queue_mob_effect_sync(MobEffectSyncChange::Remove { effect: effect_key });
         }
     }
 
