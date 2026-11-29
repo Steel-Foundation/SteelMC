@@ -94,12 +94,15 @@ pub(super) struct SurfaceQuartBiomes<'a> {
     total_quarts_y: i32,
     neighbor_biomes: &'a dyn Fn(IVec3) -> u16,
     ring: Box<[u16]>,
+    classes: Option<&'a SurfaceBiomeClasses>,
+    uniform_groups: Box<[Option<Option<u16>>]>,
 }
 
 const QUARTS_PER_SECTION_SIDE: i32 = 4;
 const QUARTS_PER_SECTION_PLANE: i32 = QUARTS_PER_SECTION_SIDE * QUARTS_PER_SECTION_SIDE;
 const QUARTS_PER_SECTION: i32 = QUARTS_PER_SECTION_PLANE * QUARTS_PER_SECTION_SIDE;
 const RING_SIDE: i32 = QUARTS_PER_SECTION_SIDE + 2;
+const GROUP_SIDE: i32 = RING_SIDE - 1;
 const UNREAD: u16 = u16::MAX;
 
 impl<'a> SurfaceQuartBiomes<'a> {
@@ -110,6 +113,7 @@ impl<'a> SurfaceQuartBiomes<'a> {
         chunk_quart_x: i32,
         chunk_quart_z: i32,
         neighbor_biomes: &'a dyn Fn(IVec3) -> u16,
+        classes: Option<&'a SurfaceBiomeClasses>,
     ) -> Self {
         let total_quarts_y = (section_count * QUARTS_PER_SECTION_SIDE as usize) as i32;
 
@@ -121,6 +125,10 @@ impl<'a> SurfaceQuartBiomes<'a> {
             total_quarts_y,
             neighbor_biomes,
             ring: vec![UNREAD; (RING_SIDE * RING_SIDE * total_quarts_y) as usize].into(),
+            classes,
+            uniform_groups: classes.map_or_else(Box::default, |_| {
+                vec![None; (GROUP_SIDE * GROUP_SIDE * (total_quarts_y + 1)) as usize].into()
+            }),
         }
     }
 
@@ -157,6 +165,52 @@ impl<'a> SurfaceQuartBiomes<'a> {
 
         *slot
     }
+
+    /// Reuse the class check across block columns that share these eight corners.
+    fn uniform_group_biome(&mut self, parent: IVec3) -> Option<u16> {
+        let classes = self.classes?;
+        let x = parent.x - self.chunk_quart_x + 1;
+        let y = parent.y - self.min_qy + 1;
+        let z = parent.z - self.chunk_quart_z + 1;
+        if !(0..GROUP_SIDE).contains(&x)
+            || !(0..=self.total_quarts_y).contains(&y)
+            || !(0..GROUP_SIDE).contains(&z)
+        {
+            return self.uniform_candidate_biome(classes, parent);
+        }
+
+        let index = ((y * GROUP_SIDE + z) * GROUP_SIDE + x) as usize;
+        if let Some(biome) = self.uniform_groups[index] {
+            return biome;
+        }
+
+        let biome = self.uniform_candidate_biome(classes, parent);
+        self.uniform_groups[index] = Some(biome);
+        biome
+    }
+
+    fn uniform_candidate_biome(
+        &mut self,
+        classes: &SurfaceBiomeClasses,
+        parent: IVec3,
+    ) -> Option<u16> {
+        let first = self.biome_at(parent);
+        let class = classes.class(first)?;
+
+        for i in 1..8 {
+            let offset = IVec3::new(
+                i32::from(i & 4 != 0),
+                i32::from(i & 2 != 0),
+                i32::from(i & 1 != 0),
+            );
+
+            if classes.class(self.biome_at(parent + offset)) != Some(class) {
+                return None;
+            }
+        }
+
+        Some(first)
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -175,7 +229,6 @@ impl BiomeCandidate {
 /// cache fuzzed biome lookups for one column
 pub(super) struct FuzzedBiomeColumn<'a, 'b> {
     quarts: &'a mut SurfaceQuartBiomes<'b>,
-    classes: Option<&'a SurfaceBiomeClasses>,
     biome_zoom_seed: i64,
     parent_x: i32,
     parent_z: i32,
@@ -191,7 +244,6 @@ pub(super) struct FuzzedBiomeColumn<'a, 'b> {
 impl<'a, 'b> FuzzedBiomeColumn<'a, 'b> {
     pub(super) fn new(
         quarts: &'a mut SurfaceQuartBiomes<'b>,
-        classes: Option<&'a SurfaceBiomeClasses>,
         biome_zoom_seed: i64,
         block_x: i32,
         block_z: i32,
@@ -202,7 +254,6 @@ impl<'a, 'b> FuzzedBiomeColumn<'a, 'b> {
         let parent_z = abs_z >> 2;
         Self {
             quarts,
-            classes,
             biome_zoom_seed,
             parent_x,
             parent_z,
@@ -315,7 +366,7 @@ impl<'a, 'b> FuzzedBiomeColumn<'a, 'b> {
 
     /// resolve below the preliminary surface using y and a shared biome class
     pub(super) fn below_preliminary_outcome(&mut self, block_y: i32) -> PartialSurfaceOutcome {
-        let Some(classes) = self.classes else {
+        let Some(classes) = self.quarts.classes else {
             return PartialSurfaceOutcome::Evaluate;
         };
         self.uniform_group_biome(block_y)
@@ -327,38 +378,14 @@ impl<'a, 'b> FuzzedBiomeColumn<'a, 'b> {
 
     /// The group's shared-class candidate biome, if its 8 candidates agree.
     fn uniform_group_biome(&mut self, block_y: i32) -> Option<u16> {
-        let classes = self.classes?;
         let parent_y = (block_y - 2) >> 2;
         if parent_y != self.class_parent_y {
             self.class_parent_y = parent_y;
-            self.uniform_biome = self.uniform_candidate_biome(classes, parent_y);
+            let parent = IVec3::new(self.parent_x, parent_y, self.parent_z);
+            self.uniform_biome = self.quarts.uniform_group_biome(parent);
         }
 
         self.uniform_biome
-    }
-
-    fn uniform_candidate_biome(
-        &mut self,
-        classes: &SurfaceBiomeClasses,
-        parent_y: i32,
-    ) -> Option<u16> {
-        let first = self
-            .quarts
-            .biome_at(IVec3::new(self.parent_x, parent_y, self.parent_z));
-        let class = classes.class(first)?;
-
-        for i in 1..self.candidates.len() {
-            let biome = self.quarts.biome_at(IVec3::new(
-                self.parent_x + i32::from(i & 4 != 0),
-                parent_y + i32::from(i & 2 != 0),
-                self.parent_z + i32::from(i & 1 != 0),
-            ));
-            if classes.class(biome) != Some(class) {
-                return None;
-            }
-        }
-
-        Some(first)
     }
 }
 

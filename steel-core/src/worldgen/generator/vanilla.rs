@@ -658,6 +658,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                 chunk_quart_x,
                 chunk_quart_z,
                 neighbor_biomes,
+                self.surface_biome_classes.as_ref(),
             )
         });
 
@@ -685,13 +686,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
 
                 // Column-local Voronoi cache for fuzzed biome lookups.
                 let mut biome_col = quart_biomes.as_mut().map(|quart_biomes| {
-                    FuzzedBiomeColumn::new(
-                        quart_biomes,
-                        self.surface_biome_classes.as_ref(),
-                        self.biome_zoom_seed,
-                        block_x,
-                        block_z,
-                    )
+                    FuzzedBiomeColumn::new(quart_biomes, self.biome_zoom_seed, block_x, block_z)
                 });
 
                 // Eroded badlands extension: add terracotta pillars above surface
