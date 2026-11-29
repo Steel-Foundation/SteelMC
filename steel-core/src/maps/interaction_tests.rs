@@ -100,6 +100,65 @@ fn framed_maps_consume_one_rotate_and_remove_the_shared_marker_on_damage_and_kil
 }
 
 #[test]
+fn framed_map_sync_removes_each_viewers_marker_when_they_stop_carrying_it() {
+    init_globals();
+    let fixture = fresh_test_world("shared_frame_viewers");
+    let world = &fixture.world;
+    insert_ready_full_chunk(world, ChunkPos::from_block_pos(POS));
+    let frame = ItemFrameEntity::new_attached(
+        &vanilla_entities::ITEM_FRAME,
+        21,
+        POS,
+        Direction::East,
+        Arc::downgrade(world),
+    );
+    let stack = MapItem::create(world, POS.x(), POS.z(), 0, true, false);
+    let id = *stack.get(MAP_ID).expect("map ID");
+    let data = world.get_map_data(id).expect("map");
+    frame.set_item(stack.copy_with_count(1));
+
+    let keeper = TestPlayerBuilder::new(Arc::clone(world), "MapKeeper", 22).build();
+    let viewer = TestPlayerBuilder::new(Arc::clone(world), "MapViewer", 23).build();
+    for player in [&keeper, &viewer] {
+        assert!(world.players.insert(Arc::clone(player)));
+        player
+            .inventory
+            .lock()
+            .set_item_in_hand(InteractionHand::MainHand, stack.copy_with_count(1));
+        MapItemSavedData::tick_carried_by(&data, Arc::clone(player), &stack, None);
+    }
+    assert_eq!(data.lock().decorations.len(), 2);
+    viewer
+        .inventory
+        .lock()
+        .set_item_in_hand(InteractionHand::MainHand, ItemStack::empty());
+
+    MapItemSavedData::synchronize_frame(&frame);
+
+    let mut data = data.lock();
+    assert_eq!(data.carried_by.len(), 2);
+    assert_eq!(data.decorations.len(), 2);
+    assert!(
+        data.decorations
+            .iter()
+            .any(|(key, _)| key == keeper.gameprofile.name())
+    );
+    assert!(
+        !data
+            .decorations
+            .iter()
+            .any(|(key, _)| key == viewer.gameprofile.name())
+    );
+    assert_eq!(data.frames.len(), 1);
+    for player in [&keeper, &viewer] {
+        assert!(
+            data.update_packet(id, player).is_none(),
+            "frame sync should have sent the viewer's update"
+        );
+    }
+}
+
+#[test]
 fn loading_frame_flags_preserves_fixed_invisible_and_drop_chance_and_removes_replaced_maps() {
     init_globals();
     let fixture = fresh_test_world("fixed_map_frame");
