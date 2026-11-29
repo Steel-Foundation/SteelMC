@@ -18,6 +18,8 @@ use wincode::{SchemaRead, SchemaWrite};
 use super::{MAP_SIZE, MapBanner, MapFrame, MapItemSavedData};
 use crate::server::{jobs::ServerJobQueue, worlds::WorldMap};
 
+const INITIAL_LAST_MAP_ID: i32 = -1;
+
 #[derive(Deserialize, Serialize)]
 struct PersistentMapIndex {
     last_id: i32,
@@ -27,7 +29,7 @@ struct PersistentMapIndex {
 impl Default for PersistentMapIndex {
     fn default() -> Self {
         Self {
-            last_id: -1,
+            last_id: INITIAL_LAST_MAP_ID,
             maps: Vec::new(),
         }
     }
@@ -180,7 +182,7 @@ impl Default for MapStorage {
     fn default() -> Self {
         Self {
             state: SyncMutex::new(MapState {
-                last_id: -1,
+                last_id: INITIAL_LAST_MAP_ID,
                 maps: BTreeMap::new(),
                 revision: 0,
                 saved_revision: 0,
