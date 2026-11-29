@@ -145,20 +145,16 @@ impl From<io::Error> for PacketError {
     }
 }
 
-/// A stream that encrypts data before writing it to the underlying stream.
+/// A stream that encrypts each accepted write with AES-CFB8.
 ///
-/// Whole buffers are encrypted at once (mirroring vanilla `CipherBase.encipher`) with
-/// `std::io::BufWriter` semantics: every written buffer is reported fully consumed and
-/// its ciphertext is retained until the inner writer accepts it, so a sink that accepts
-/// partially or stalls can never desync the CFB8 stream. Retained ciphertext is drained
-/// by subsequent writes, `poll_flush`, and `poll_shutdown`.
+/// A successful write accepts the entire input. Later writes, flush, and shutdown
+/// drain any ciphertext still buffered.
 pub struct StreamEncryptor<W: AsyncWrite + Unpin> {
     cipher: Aes128Cfb8Enc,
     write: W,
-    /// Encrypted bytes for consumed input that have not been handed to `write` yet.
     output: Vec<u8>,
-    /// How many bytes of `output` have already been written to `write`.
-    written: usize,
+    /// Index of the first byte in `output` still owed to the inner writer.
+    write_offset: usize,
 }
 
 impl<W: AsyncWrite + Unpin> StreamEncryptor<W> {
@@ -169,29 +165,27 @@ impl<W: AsyncWrite + Unpin> StreamEncryptor<W> {
             cipher,
             write: stream,
             output: Vec::new(),
-            written: 0,
+            write_offset: 0,
         }
     }
 
-    /// Writes buffered ciphertext to the inner writer until it is drained, pending,
-    /// or fails.
     fn poll_drain(this: &mut Self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        while this.written < this.output.len() {
-            match Pin::new(&mut this.write).poll_write(cx, &this.output[this.written..]) {
+        while this.write_offset < this.output.len() {
+            match Pin::new(&mut this.write).poll_write(cx, &this.output[this.write_offset..]) {
                 Poll::Ready(Ok(0)) => {
                     return Poll::Ready(Err(io::Error::new(
                         io::ErrorKind::WriteZero,
                         "encrypted write made no progress",
                     )));
                 }
-                Poll::Ready(Ok(written)) => this.written += written,
+                Poll::Ready(Ok(written)) => this.write_offset += written,
                 Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
                 Poll::Pending => return Poll::Pending,
             }
         }
 
         this.output.clear();
-        this.written = 0;
+        this.write_offset = 0;
         Poll::Ready(Ok(()))
     }
 }
@@ -204,8 +198,6 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for StreamEncryptor<W> {
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
 
-        // Ciphertext for already consumed bytes must reach the inner writer before new
-        // input is encrypted, or the CFB8 stream would interleave two input sources.
         match Self::poll_drain(this, cx) {
             Poll::Ready(Ok(())) => {}
             Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
@@ -216,9 +208,6 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for StreamEncryptor<W> {
             return Poll::Ready(Ok(0));
         }
 
-        // Encrypt the whole buffer at once instead of one byte per async write, mirroring
-        // vanilla `CipherBase.encipher`. CFB8 is a byte-oriented stream cipher, so every
-        // byte is one block.
         this.output.clear();
         this.output.extend_from_slice(buf);
         let cipher = &mut this.cipher;
@@ -229,15 +218,10 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for StreamEncryptor<W> {
             cipher.encrypt_block_b2b(in_block, out_block);
             chunk[0] = out[0];
         }
-        this.written = 0;
+        this.write_offset = 0;
 
-        // Hand what the sink accepts to the inner writer; the rest is a backlog of
-        // consumed bytes that later writes, `poll_flush`, and `poll_shutdown` drain. The
-        // whole buffer is always reported consumed: the `AsyncWrite` contract lets the
-        // caller discard everything past the returned count, and CFB8 ciphertext is bound
-        // to the exact plaintext sequence, so a partially consumed write could neither
-        // drop nor re-split its unreported tail. A pending sink keeps the backlog and is
-        // retried through the flush paths (`BufWriter` semantics).
+        // The caller can discard input beyond the returned count, so report every
+        // byte whose ciphertext we retain.
         match Self::poll_drain(this, cx) {
             Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
             Poll::Ready(Ok(())) | Poll::Pending => {}
@@ -248,8 +232,6 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for StreamEncryptor<W> {
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let ref_self = self.get_mut();
-        // Committed ciphertext must reach the inner writer before the flush resolves,
-        // or `flush` could report success while bytes are still buffered.
         match Self::poll_drain(ref_self, cx) {
             Poll::Ready(Ok(())) => {}
             Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
@@ -261,8 +243,6 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for StreamEncryptor<W> {
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let ref_self = self.get_mut();
-        // Committed ciphertext must reach the inner writer before shutdown resolves,
-        // or shutdown could silently drop buffered bytes.
         match Self::poll_drain(ref_self, cx) {
             Poll::Ready(Ok(())) => {}
             Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
@@ -330,8 +310,6 @@ mod tests {
         Aes128Cfb8Enc::new_from_slices(&[0x42; 16], &[0x07; 16]).expect("valid key and iv")
     }
 
-    /// Reference CFB8 keystream application over a whole buffer, matching vanilla
-    /// `CipherBase.encipher`.
     fn encrypt_reference(cipher: &mut Aes128Cfb8Enc, data: &[u8]) -> Vec<u8> {
         let mut output = Vec::with_capacity(data.len());
         for byte in data {
@@ -363,8 +341,7 @@ mod tests {
         assert_eq!(sink, expected);
     }
 
-    /// A writer that accepts one byte per poll, rejecting the very first poll, to force
-    /// `StreamEncryptor` through its partial-write and pending-buffer paths.
+    /// Pends once, then accepts one byte per write.
     struct OneBytePendingWriter {
         first_poll: bool,
         received: Vec<u8>,
@@ -417,8 +394,7 @@ mod tests {
         assert_eq!(writer.received, expected);
     }
 
-    /// Accepts one byte per successful poll and pends every other poll (self-waking),
-    /// forcing ciphertext retention across separate writes and the flush paths.
+    /// Alternates between accepting one byte and returning pending.
     struct TrickleWriter {
         accept_next: bool,
         received: Vec<u8>,
@@ -461,8 +437,6 @@ mod tests {
         };
         {
             let mut encryptor = StreamEncryptor::new(test_cipher(), &mut writer);
-            // Both writes complete while ciphertext is retained; reported consumption is
-            // always the full buffer, so the stream must contain both writes in order.
             encryptor
                 .write_all(b"abc")
                 .await
@@ -491,7 +465,6 @@ mod tests {
                 .write_all(b"abc")
                 .await
                 .expect("write should succeed");
-            // No flush: shutdown itself must drain the retained ciphertext.
             encryptor
                 .shutdown()
                 .await
