@@ -534,6 +534,12 @@ impl ChunkMap {
         })
     }
 
+    /// Returns whether the simulation tickets put this chunk in entity-ticking range.
+    #[must_use]
+    pub(crate) fn in_entity_ticking_range(&self, pos: ChunkPos) -> bool {
+        is_entity_ticking(self.scheduling.simulation_level(pos))
+    }
+
     /// Executes a function with access to a chunk at the requested generation status or later.
     /// Returns `None` if the chunk is not loaded or has not reached the requested status.
     pub(crate) fn with_chunk_at_status<F, R>(

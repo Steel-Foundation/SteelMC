@@ -109,8 +109,11 @@ impl ItemFrameEntity {
     #[must_use]
     pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
         let position = load.position;
+        let base = EntityBase::from_load(load, entity_type.dimensions);
+        // A loaded frame can send its initial map before entering entity-ticking range.
+        base.mark_velocity_sync();
         Self {
-            base: EntityBase::from_load(load, entity_type.dimensions),
+            base,
             entity_type,
             entity_data: SyncMutex::new(ItemFrameEntityData::new()),
             block_attached_entity_base: BlockAttachedEntityBase::new(BlockPos::new(
