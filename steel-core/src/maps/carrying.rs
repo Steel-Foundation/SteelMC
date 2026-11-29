@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use steel_math::DEGREE_90;
 use steel_registry::{
     REGISTRY, TaggedRegistryExt,
     data_components::vanilla_components::{MAP_DECORATIONS, MAP_ID},
@@ -181,7 +182,7 @@ impl MapItemSavedData {
         };
         let marker = MapFrame {
             pos: frame.block_position(),
-            rotation: frame.direction().get_2d_data_value() * 90,
+            rotation: frame.direction().get_2d_data_value() * DEGREE_90 as i32,
             entity_id: frame.id(),
         };
         let mut players = Vec::new();

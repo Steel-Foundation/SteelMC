@@ -132,7 +132,7 @@ impl PersistentMap {
                 banner.key(),
                 f64::from(banner.pos.0.x),
                 f64::from(banner.pos.0.z),
-                180.0,
+                MapBanner::DECORATION_ROTATION_DEGREES,
                 None,
                 banner.name.clone(),
             );

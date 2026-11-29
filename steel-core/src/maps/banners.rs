@@ -46,7 +46,7 @@ impl MapItemSavedData {
             banner.key(),
             center.x,
             center.z,
-            180.0,
+            MapBanner::DECORATION_ROTATION_DEGREES,
             nether_time,
             banner.name.clone(),
         );

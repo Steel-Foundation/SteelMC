@@ -172,7 +172,7 @@ impl ItemFrameEntity {
         };
         data.lock().removed_from_frame(&MapFrame {
             pos: self.block_attached_entity_base.pos(),
-            rotation: self.direction().get_2d_data_value() * 90,
+            rotation: self.direction().get_2d_data_value() * DEGREE_90 as i32,
             entity_id: self.id(),
         });
     }

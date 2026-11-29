@@ -4,6 +4,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
+use steel_math::{DEGREE_180, DEGREE_360};
 use steel_protocol::packets::game::{CMapItemData, MapDecoration, MapPatch};
 use steel_registry::{
     DyeColor, RegistryReference, data_components::vanilla_components::MapId,
@@ -18,7 +19,7 @@ use crate::player::Player;
 const PLAYER_OFF_MAP_RANGE: f32 = 320.0;
 const DECORATION_UNITS_PER_PIXEL: f32 = 2.0;
 const ROTATION_STEPS: i32 = 16;
-const DEGREES_PER_TURN: f64 = 360.0;
+const DEGREES_PER_TURN: f64 = DEGREE_360 as f64;
 // Vanilla biases degrees before quantizing to sixteen directions.
 const ROTATION_DEGREE_BIAS: f64 = 8.0;
 const NETHER_ROTATION_TICKS_PER_STEP: i64 = 10;
@@ -39,6 +40,8 @@ pub struct MapBanner {
 }
 
 impl MapBanner {
+    pub(super) const DECORATION_ROTATION_DEGREES: f64 = DEGREE_180 as f64;
+
     pub(super) fn key(&self) -> String {
         format!("banner-{},{},{}", self.pos.0.x, self.pos.0.y, self.pos.0.z)
     }

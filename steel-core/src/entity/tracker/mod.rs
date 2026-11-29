@@ -28,6 +28,7 @@ use crate::entity::{
 use crate::player::Player;
 
 const BLOCKS_PER_CHUNK: f64 = 16.0;
+const FRAMED_MAP_SYNC_INTERVAL_TICKS: i32 = 10;
 
 /// World-level entity tracker.
 pub struct EntityTracker {
@@ -359,7 +360,7 @@ impl EntityTracker {
 
             entity.update_data_before_sync();
 
-            if tracked.server_entity.lock().tick_count() % 10 == 0
+            if tracked.server_entity.lock().tick_count() % FRAMED_MAP_SYNC_INTERVAL_TICKS == 0
                 && let Some(frame) = entity.as_item_frame()
             {
                 MapItemSavedData::synchronize_frame(frame);
