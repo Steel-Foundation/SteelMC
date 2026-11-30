@@ -8,11 +8,13 @@ use super::super::{
 use crate::command::brigadier::CommandSyntaxError;
 use crate::command::execution::{SteelCommandContext, argument};
 use crate::entity::{MobEffectInstance, SharedEntity};
+use std::borrow::Cow;
 use std::slice;
 use steel_registry::mob_effect::MobEffectRef;
 use steel_registry::mob_effect_instance::INFINITE_EFFECT_DURATION;
 use steel_utils::{Identifier, TICKS_PER_SECOND, translations};
 use text_components::TextComponent;
+use text_components::translation::TranslatedMessage;
 
 const BASE_DURATION: i32 = 600;
 const BASE_AMPLIFIER: i32 = 0;
@@ -138,48 +140,77 @@ fn clear(
     entities: &[SharedEntity],
     effect: Option<MobEffectRef>,
 ) -> Result<i32, CommandSyntaxError> {
-    let count = entities
-        .iter()
-        .filter_map(|entity| entity.as_living_entity())
-        .filter(|living| match effect {
-            Some(eff) => living.remove_mob_effect(eff),
-            None => living.remove_all_mob_effect(),
-        })
-        .count() as i32;
+    let (message, target_count) = if let Some(eff) = effect {
+        let mut target_count = 0;
+        for living_entity in entities
+            .iter()
+            .filter_map(|entity| entity.as_living_entity())
+        {
+            if living_entity.remove_mob_effect(eff) {
+                target_count += 1;
+            }
+        }
 
-    if count == 0 {
-        let msg = if effect.is_some() {
-            &translations::COMMANDS_EFFECT_CLEAR_SPECIFIC_FAILED
+        if target_count == 0 {
+            return Err(CommandSyntaxError::dynamic(TextComponent::from(
+                &translations::COMMANDS_EFFECT_CLEAR_SPECIFIC_FAILED,
+            )));
+        }
+
+        let effect_component = create_effect_component(&eff);
+
+        let msg = if target_count == 1 {
+            translations::COMMANDS_EFFECT_CLEAR_SPECIFIC_SUCCESS_SINGLE
+                .message([
+                    effect_component,
+                    entities
+                        .first()
+                        .expect("At least one entity should exist")
+                        .display_name(),
+                ])
+                .component()
         } else {
-            &translations::COMMANDS_EFFECT_CLEAR_EVERYTHING_FAILED
+            translations::COMMANDS_EFFECT_CLEAR_SPECIFIC_SUCCESS_MULTIPLE
+                .message([
+                    effect_component,
+                    TextComponent::plain(target_count.to_string()),
+                ])
+                .component()
         };
-        return Err(CommandSyntaxError::dynamic(TextComponent::from(msg)));
-    }
 
-    let message = match (entities, effect) {
-        ([single], Some(eff)) => translations::COMMANDS_EFFECT_CLEAR_SPECIFIC_SUCCESS_SINGLE
-            .message([
-                TextComponent::plain(eff.key.to_string()),
-                single.display_name(),
-            ])
-            .component(),
-        ([single], None) => translations::COMMANDS_EFFECT_CLEAR_EVERYTHING_SUCCESS_SINGLE
-            .message([single.display_name()])
-            .component(),
-        (_, Some(eff)) => translations::COMMANDS_EFFECT_CLEAR_SPECIFIC_SUCCESS_MULTIPLE
-            .message([
-                TextComponent::plain(eff.key.to_string()),
-                TextComponent::plain(count.to_string()),
-            ])
-            .component(),
-        (_, None) => translations::COMMANDS_EFFECT_CLEAR_EVERYTHING_SUCCESS_MULTIPLE
-            .message([TextComponent::plain(count.to_string())])
-            .component(),
+        (msg, target_count)
+    } else {
+        let target_count = entities
+            .iter()
+            .filter_map(|entity| entity.as_living_entity())
+            .filter(|living| living.remove_all_mob_effect())
+            .count() as i32;
+
+        if target_count == 0 {
+            return Err(CommandSyntaxError::dynamic(TextComponent::from(
+                &translations::COMMANDS_EFFECT_CLEAR_EVERYTHING_FAILED,
+            )));
+        }
+
+        let msg = if target_count == 1 {
+            translations::COMMANDS_EFFECT_CLEAR_EVERYTHING_SUCCESS_SINGLE
+                .message([entities
+                    .first()
+                    .expect("At least one entity should exist")
+                    .display_name()])
+                .component()
+        } else {
+            translations::COMMANDS_EFFECT_CLEAR_EVERYTHING_SUCCESS_MULTIPLE
+                .message([TextComponent::plain(target_count.to_string())])
+                .component()
+        };
+
+        (msg, target_count)
     };
 
     ctx.source().send_success(&message, true);
 
-    Ok(count)
+    Ok(target_count)
 }
 
 fn give(
@@ -196,7 +227,7 @@ fn give(
         duration_in_tick * TICKS_PER_SECOND
     };
 
-    let count = entities
+    let target_count = entities
         .iter()
         .filter_map(|entity| entity.as_living_entity())
         .filter(|living| {
@@ -208,16 +239,17 @@ fn give(
         })
         .count() as i32;
 
-    if count == 0 {
+    if target_count == 0 {
         return Err(CommandSyntaxError::dynamic(
             translations::COMMANDS_EFFECT_GIVE_FAILED.msg().component(),
         ));
     }
 
-    let message = if count == 1 {
+    let effect_component = create_effect_component(&effect);
+    let message = if target_count == 1 {
         translations::COMMANDS_EFFECT_GIVE_SUCCESS_SINGLE
             .message([
-                TextComponent::plain(effect.key.to_string()),
+                effect_component,
                 entities
                     .first()
                     .expect("entities should contain exactly one element")
@@ -227,7 +259,7 @@ fn give(
     } else {
         translations::COMMANDS_EFFECT_GIVE_SUCCESS_MULTIPLE
             .message([
-                TextComponent::plain(effect.key.to_string()),
+                effect_component,
                 TextComponent::plain(entities.len().to_string()),
             ])
             .component()
@@ -235,7 +267,18 @@ fn give(
 
     ctx.source().send_success(&message, true);
 
-    Ok(count)
+    Ok(target_count)
+}
+
+fn create_effect_component(effect: &MobEffectRef) -> TextComponent {
+    TextComponent::translated(TranslatedMessage {
+        key: Cow::Owned(format!(
+            "effect.{}.{}",
+            effect.key.namespace, effect.key.path
+        )),
+        args: None,
+        fallback: None,
+    })
 }
 
 #[cfg(test)]
