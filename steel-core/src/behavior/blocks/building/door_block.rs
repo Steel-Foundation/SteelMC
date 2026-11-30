@@ -186,7 +186,9 @@ impl DoorBlock {
         } else {
             self.sound_close
         };
-        world.play_block_sound(sound, pos, 1.0, 1.0, exclude);
+
+        let pitch = rand::random_range(0.9..1.0);
+        world.play_block_sound(sound, pos, 1.0, pitch, exclude);
     }
 }
 
