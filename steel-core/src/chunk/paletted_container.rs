@@ -566,7 +566,7 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
                                 .map_or(u32::MAX, |(value, _)| value.to_global_id())
                         };
 
-                        if data.bits == 16 && bits == 16 {
+                        if data.bits == u16::BITS as u8 && bits == u16::BITS as u8 {
                             encode::translate_words(
                                 &data.indices,
                                 Self::VOLUME,

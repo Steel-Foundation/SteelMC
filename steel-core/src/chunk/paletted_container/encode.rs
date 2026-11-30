@@ -263,7 +263,6 @@ fn widen_to_nibbles<'a, const BITS: usize>(
     buffer: &'a mut [u8; MAX_PACKED_BYTES],
 ) -> Result<&'a [u8]> {
     const NIBBLES_PER_WORD: usize = BITS_PER_WORD / 4;
-    const LOW_BITS_OF_PAIRS: u64 = 0x5555_5555;
 
     let packed = packed_bytes(count, NIBBLES_PER_WORD, buffer)?;
     for (i, bytes) in packed
@@ -278,8 +277,8 @@ fn widen_to_nibbles<'a, const BITS: usize>(
             & ((1 << (entries * BITS)) - 1);
 
         if BITS == 2 {
-            // With two entries either code with the high bit set is invalid
-            let high_bits = (word >> 1) & LOW_BITS_OF_PAIRS;
+            // At width 2 the only out-of-range codes are 2 (two entries) and 3 (three entries).
+            let high_bits = (word >> 1) & 0x5555_5555;
             if (limit == 2 && high_bits != 0) || (limit == 3 && word & high_bits != 0) {
                 return Err(invalid_entry());
             }
@@ -289,7 +288,7 @@ fn widen_to_nibbles<'a, const BITS: usize>(
             word = (word | (word << 8)) & 0x00ff_00ff;
             word = (word | (word << 4)) & 0x0f0f_0f0f;
             word = (word | (word << 2)) & 0x3333_3333;
-            word = (word | (word << 1)) & LOW_BITS_OF_PAIRS;
+            word = (word | (word << 1)) & 0x5555_5555;
         }
 
         word = (word | (word << 16)) & 0x0000_ffff_0000_ffff;
