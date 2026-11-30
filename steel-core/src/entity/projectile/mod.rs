@@ -1093,8 +1093,12 @@ mod tests {
     }
 
     #[test]
-    fn clip_segment_returns_none_when_start_inside() {
+    fn fn clip_segment_returns_start_when_inside() {
         let aabb = WorldAabb::new(-1.0, -1.0, -1.0, 1.0, 1.0, 1.0);
+
+        let hit = clip_segment(aabb, DVec3::ZERO, DVec3::new(0.0, 5.0, 0.0))
+            .expect("a ray starting inside the box hits at its origin");
+        assert_eq!(hit, DVec3::ZERO);
 
         assert!(clip_segment(aabb, DVec3::ZERO, DVec3::new(0.0, 5.0, 0.0)).is_none());
 
