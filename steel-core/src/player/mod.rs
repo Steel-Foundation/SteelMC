@@ -1850,10 +1850,6 @@ impl LivingEntity for Player {
             self.advancements.lock().flush_dirty(self, true);
             self.living_base.refresh_speed_from_attributes();
             self.tick_food_data();
-
-            if self.is_sprinting() && !self.food_data.lock().has_enough_food() {
-                self.set_sprinting(false);
-            }
         }
 
         if self.disconnect_if_floating_too_long() {
