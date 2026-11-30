@@ -703,6 +703,10 @@ pub trait LivingEntity: Entity {
     /// Overrides of [`Self::hurt_server`] call this where vanilla calls
     /// `super.hurtServer`; the Ender Dragon routes its per-part damage scaling
     /// through here.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "parity only; splitting would hurt readability"
+    )]
     fn default_hurt_server(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
         if self.is_invulnerable_to(world, source) {
             return false;
