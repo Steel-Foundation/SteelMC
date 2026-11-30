@@ -1093,7 +1093,7 @@ mod tests {
     }
 
     #[test]
-    fn fn clip_segment_returns_start_when_inside() {
+    fn clip_segment_returns_start_when_inside() {
         let aabb = WorldAabb::new(-1.0, -1.0, -1.0, 1.0, 1.0, 1.0);
 
         let hit = clip_segment(aabb, DVec3::ZERO, DVec3::new(0.0, 5.0, 0.0))
