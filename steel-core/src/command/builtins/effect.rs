@@ -8,7 +8,7 @@ use super::super::{
 use crate::behavior::MOB_EFFECT_BEHAVIORS;
 use crate::command::brigadier::CommandSyntaxError;
 use crate::command::execution::{SteelCommandContext, argument};
-use crate::entity::{MobEffectInstance, SharedEntity};
+use crate::entity::{MAX_EFFECT_AMPLIFIER, MIN_EFFECT_AMPLIFIER, MobEffectInstance, SharedEntity};
 use std::borrow::Cow;
 use std::slice;
 use steel_registry::mob_effect::MobEffectRef;
@@ -27,92 +27,98 @@ pub(super) fn registration() -> CommandRegistration<CommandSource> {
 
 fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
     literal("effect")
-        .then(
-            literal("clear").executes(clear_self).then(
-                argument("targets", SteelArgumentType::entities())
-                    .executes(clear_multiple)
-                    .then(
-                        argument("effect", SteelArgumentType::mob_effect())
-                            .executes(clear_multiple_with_effect),
-                    ),
+        .then(clear_subcommand())
+        .then(give_subcommand())
+}
+
+fn clear_subcommand() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
+    literal("clear").executes(clear_self).then(
+        argument("targets", SteelArgumentType::entities())
+            .executes(clear_multiple)
+            .then(
+                argument("effect", SteelArgumentType::mob_effect())
+                    .executes(clear_multiple_with_effect),
             ),
-        )
-        .then(
-            literal("give").then(
-                argument("targets", SteelArgumentType::entities()).then(
-                    argument("effect", SteelArgumentType::mob_effect())
+    )
+}
+
+fn give_subcommand() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
+    literal("give").then(
+        argument("targets", SteelArgumentType::entities()).then(
+            argument("effect", SteelArgumentType::mob_effect())
+                .executes(|ctx| give(ctx, BASE_DURATION, BASE_AMPLIFIER, BASE_HIDE_PARTICLES))
+                .then(
+                    argument("seconds", ArgumentType::integer(1, 1_000_000))
                         .executes(|ctx| {
-                            give(ctx, BASE_DURATION, BASE_AMPLIFIER, BASE_HIDE_PARTICLES)
+                            give(
+                                ctx,
+                                ctx.integer("seconds")?,
+                                BASE_AMPLIFIER,
+                                BASE_HIDE_PARTICLES,
+                            )
                         })
                         .then(
-                            argument("seconds", ArgumentType::integer(1, 1_000_000))
-                                .executes(|ctx| {
+                            argument(
+                                "amplifier",
+                                ArgumentType::integer(MIN_EFFECT_AMPLIFIER, MAX_EFFECT_AMPLIFIER),
+                            )
+                            .executes(|ctx| {
+                                give(
+                                    ctx,
+                                    ctx.integer("seconds")?,
+                                    ctx.integer("amplifier")?,
+                                    BASE_HIDE_PARTICLES,
+                                )
+                            })
+                            .then(
+                                argument("hideParticles", ArgumentType::bool()).executes(|ctx| {
                                     give(
                                         ctx,
                                         ctx.integer("seconds")?,
-                                        BASE_AMPLIFIER,
-                                        BASE_HIDE_PARTICLES,
+                                        ctx.integer("amplifier")?,
+                                        !ctx.boolean("hideParticles")?,
                                     )
-                                })
-                                .then(
-                                    argument("amplifier", ArgumentType::integer(0, 255))
-                                        .executes(|ctx| {
-                                            give(
-                                                ctx,
-                                                ctx.integer("seconds")?,
-                                                ctx.integer("amplifier")?,
-                                                BASE_HIDE_PARTICLES,
-                                            )
-                                        })
-                                        .then(
-                                            argument("hideParticles", ArgumentType::bool())
-                                                .executes(|ctx| {
-                                                    give(
-                                                        ctx,
-                                                        ctx.integer("seconds")?,
-                                                        ctx.integer("amplifier")?,
-                                                        !ctx.boolean("hideParticles")?,
-                                                    )
-                                                }),
-                                        ),
-                                ),
-                        )
+                                }),
+                            ),
+                        ),
+                )
+                .then(
+                    literal("infinite")
+                        .executes(|ctx| {
+                            give(
+                                ctx,
+                                INFINITE_EFFECT_DURATION,
+                                BASE_AMPLIFIER,
+                                BASE_HIDE_PARTICLES,
+                            )
+                        })
                         .then(
-                            literal("infinite")
-                                .executes(|ctx| {
+                            argument(
+                                "amplifier",
+                                ArgumentType::integer(MIN_EFFECT_AMPLIFIER, MAX_EFFECT_AMPLIFIER),
+                            )
+                            .executes(|ctx| {
+                                give(
+                                    ctx,
+                                    INFINITE_EFFECT_DURATION,
+                                    ctx.integer("amplifier")?,
+                                    BASE_HIDE_PARTICLES,
+                                )
+                            })
+                            .then(
+                                argument("hideParticles", ArgumentType::bool()).executes(|ctx| {
                                     give(
                                         ctx,
                                         INFINITE_EFFECT_DURATION,
-                                        BASE_AMPLIFIER,
-                                        BASE_HIDE_PARTICLES,
+                                        ctx.integer("amplifier")?,
+                                        !ctx.boolean("hideParticles")?,
                                     )
-                                })
-                                .then(
-                                    argument("amplifier", ArgumentType::integer(0, 255))
-                                        .executes(|ctx| {
-                                            give(
-                                                ctx,
-                                                INFINITE_EFFECT_DURATION,
-                                                ctx.integer("amplifier")?,
-                                                BASE_HIDE_PARTICLES,
-                                            )
-                                        })
-                                        .then(
-                                            argument("hideParticles", ArgumentType::bool())
-                                                .executes(|ctx| {
-                                                    give(
-                                                        ctx,
-                                                        INFINITE_EFFECT_DURATION,
-                                                        ctx.integer("amplifier")?,
-                                                        !ctx.boolean("hideParticles")?,
-                                                    )
-                                                }),
-                                        ),
-                                ),
+                                }),
+                            ),
                         ),
                 ),
-            ),
-        )
+        ),
+    )
 }
 
 fn clear_self(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, CommandSyntaxError> {

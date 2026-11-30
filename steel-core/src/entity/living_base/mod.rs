@@ -46,8 +46,10 @@ pub const DEATH_DURATION: i32 = 20;
 pub const HURT_DURATION_TICKS: i32 = 10;
 /// Vanilla default `SwingAnimation` duration in ticks.
 pub const DEFAULT_SWING_DURATION: i32 = 6;
-const MIN_EFFECT_AMPLIFIER: i32 = 0;
-const MAX_EFFECT_AMPLIFIER: i32 = 255;
+/// Vanilla Minimum effect amplifier.
+pub const MIN_EFFECT_AMPLIFIER: i32 = 0;
+/// Vanilla Maximum effect amplifier.
+pub const MAX_EFFECT_AMPLIFIER: i32 = 255;
 const SPRINT_SPEED_MODIFIER_AMOUNT: f64 = 0.3;
 const POST_IMPULSE_GRACE_TICKS: i32 = 40;
 
