@@ -71,7 +71,7 @@ const SHOOT_INACCURACY_SCALE: f64 = 0.0172_275;
 const MAX_ENTITY_HIT_MARGIN: f32 = 0.3;
 
 /// Vanilla `ThrowableItemProjectile` spawn offset below the shooter's eye.
-const THROWN_ITEM_SPAWN_EYE_OFFSET: f64 = 0.1;
+const THROWN_ITEM_SPAWN_EYE_OFFSET: f32 = 0.1;
 const CAN_BREAK_TAG: &str = "can_break";
 
 /// Returns a triangle-distributed random value.
@@ -759,7 +759,7 @@ where
     let player_pos = player.position();
     let spawn_pos = DVec3::new(
         player_pos.x,
-        player.get_eye_y() - THROWN_ITEM_SPAWN_EYE_OFFSET,
+        player.get_eye_y() - f64::from(THROWN_ITEM_SPAWN_EYE_OFFSET),
         player_pos.z,
     );
 
