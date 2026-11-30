@@ -10,6 +10,9 @@ use super::persistence::{PersistentPoiColumn, PersistentPoiRecord};
 use super::poi_instance::PointOfInterest;
 use super::poi_set::PointOfInterestSet;
 use crate::chunk::section::ChunkSection;
+use crate::chunk_saver::SECTION_SIZE;
+
+const SECTION_EDGE_BLOCKS: i32 = SECTION_SIZE as i32;
 
 /// Which ticket states a query accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,9 +128,9 @@ impl PointOfInterestStorage {
                 continue;
             };
             let pos = BlockPos::new(
-                chunk_pos.0.x * 16 + i32::from(record.x),
+                chunk_pos.0.x * SECTION_EDGE_BLOCKS + i32::from(record.x),
                 i32::from(record.y),
-                chunk_pos.0.y * 16 + i32::from(record.z),
+                chunk_pos.0.y * SECTION_EDGE_BLOCKS + i32::from(record.z),
             );
             let (_, section_y, packed) = resolve_pos(pos);
             self.columns
@@ -170,9 +173,9 @@ impl PointOfInterestStorage {
             for set in column.values() {
                 for (_, poi) in set.iter() {
                     records.push(PersistentPoiRecord {
-                        x: (poi.pos.0.x - chunk_pos.0.x * 16) as u8,
+                        x: (poi.pos.0.x - chunk_pos.0.x * SECTION_EDGE_BLOCKS) as u8,
                         y: poi.pos.0.y as i16,
-                        z: (poi.pos.0.z - chunk_pos.0.y * 16) as u8,
+                        z: (poi.pos.0.z - chunk_pos.0.y * SECTION_EDGE_BLOCKS) as u8,
                         poi_type: poi.poi_type.key.clone(),
                         free_tickets: poi.free_tickets,
                     });

@@ -74,7 +74,6 @@ pub(super) fn parse_poi_or_tag(
 }
 
 pub(super) fn suggest_pois(builder: &mut SuggestionsBuilder<'_>) {
-    // Own the suffix so lazy suggestion iterators don't keep `builder` borrowed.
     let remaining = builder.remaining_lowercase().to_owned();
 
     if let Some(tag_prefix) = remaining.strip_prefix('#') {
