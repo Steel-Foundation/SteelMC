@@ -1251,7 +1251,6 @@ impl LivingEntityBase {
             self.add_effect_attribute_modifiers(effect);
         }
 
-        // Spawn sends the complete effect list to the newly created client player.
         self.dirty_mob_effects.lock().clear();
         self.mark_effects_dirty();
     }
