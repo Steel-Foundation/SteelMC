@@ -96,10 +96,10 @@ impl BlockBehavior for CactusBlock {
             return false;
         }
 
-        // Block above must not be liquid
+        // Block above must not be a liquid block, waterlogged blocks are allowed
         let above = world.get_block_state(pos.above());
 
-        !above.has_fluid()
+        !above.get_block().config.liquid
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
