@@ -1278,6 +1278,10 @@ impl World {
     /// Performs a raytrace in the world.
     ///
     /// Adapted from Pumpkin project.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "parity only; splitting would hurt readability"
+    )]
     pub fn raytrace<F>(
         &self,
         start_pos: DVec3,
