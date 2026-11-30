@@ -5,6 +5,7 @@ use super::super::{
     execution::{CommandSource, SteelArgumentType, SteelCommandRuntime, literal},
     registration::CommandRegistration,
 };
+use crate::behavior::MOB_EFFECT_BEHAVIORS;
 use crate::command::brigadier::CommandSyntaxError;
 use crate::command::execution::{SteelCommandContext, argument};
 use crate::entity::{MobEffectInstance, SharedEntity};
@@ -157,7 +158,7 @@ fn clear(
             )));
         }
 
-        let effect_component = create_effect_component(&eff);
+        let effect_component = create_effect_component(eff);
 
         let msg = if target_count == 1 {
             translations::COMMANDS_EFFECT_CLEAR_SPECIFIC_SUCCESS_SINGLE
@@ -221,10 +222,18 @@ fn give(
 ) -> Result<i32, CommandSyntaxError> {
     let entities = ctx.entities("targets")?;
     let effect = ctx.mob_effect("effect")?;
-    let seconds = if duration_in_tick == INFINITE_EFFECT_DURATION {
-        -1
-    } else {
-        duration_in_tick * TICKS_PER_SECOND
+
+    let is_instant = MOB_EFFECT_BEHAVIORS
+        .get_behavior(effect)
+        .as_instantaneous()
+        .is_some();
+
+    let duration = match duration_in_tick {
+        INFINITE_EFFECT_DURATION => -1,
+        BASE_DURATION if is_instant => 1,
+        BASE_DURATION => BASE_DURATION,
+        val if is_instant => val,
+        val => val * TICKS_PER_SECOND,
     };
 
     let target_count = entities
@@ -232,7 +241,7 @@ fn give(
         .filter_map(|entity| entity.as_living_entity())
         .filter(|living| {
             living.add_mob_effect(
-                MobEffectInstance::with_duration(effect, seconds, amplifier)
+                MobEffectInstance::with_duration(effect, duration, amplifier)
                     .with_visible(hide_particles)
                     .with_show_icon(hide_particles),
             )
@@ -245,7 +254,7 @@ fn give(
         ));
     }
 
-    let effect_component = create_effect_component(&effect);
+    let effect_component = create_effect_component(effect);
     let message = if target_count == 1 {
         translations::COMMANDS_EFFECT_GIVE_SUCCESS_SINGLE
             .message([
@@ -270,7 +279,7 @@ fn give(
     Ok(target_count)
 }
 
-fn create_effect_component(effect: &MobEffectRef) -> TextComponent {
+fn create_effect_component(effect: MobEffectRef) -> TextComponent {
     TextComponent::translated(TranslatedMessage {
         key: Cow::Owned(format!(
             "effect.{}.{}",
