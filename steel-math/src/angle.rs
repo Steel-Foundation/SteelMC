@@ -29,7 +29,7 @@ pub const RAD_TO_DEG_F64: f64 = DEGREE_180 as f64 / PI_F64;
 ///
 /// - atan2 call sites use this
 /// - minecart yaw keeps [`RAD_TO_DEG_F64`]
-pub const RAD_TO_DEG_F32_PI: f64 = DEGREE_180 as f64 / PI_F32 as f64;
+pub const RAD_TO_DEG_F32_PI: f64 = RAD_TO_DEG as f64;
 
 /// Wraps an angle in degrees to vanilla's `[-180, 180)` range.
 #[must_use]
