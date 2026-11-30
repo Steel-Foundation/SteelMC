@@ -724,9 +724,8 @@ impl World {
             return Self::clip_miss(start_pos, end_pos);
         }
 
-        let adjust = -1.0e-7f64;
-        let to = end_pos.lerp(start_pos, adjust);
-        let from = start_pos.lerp(end_pos, adjust);
+        let to = vanilla_lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, end_pos, start_pos);
+        let from = vanilla_lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, start_pos, end_pos);
 
         let mut block = BlockPos::new(
             from.x.floor() as i32,
@@ -741,7 +740,11 @@ impl World {
 
         let difference = to - from;
 
-        let step = difference.signum().as_ivec3();
+        let step = glam::IVec3::new(
+            minecraft_sign(difference.x),
+            minecraft_sign(difference.y),
+            minecraft_sign(difference.z),
+        );
 
         let delta = DVec3::new(
             if step.x == 0 {
@@ -1288,9 +1291,8 @@ impl World {
             return (None, None);
         }
 
-        let adjust = -1.0e-7f64;
-        let to = end_pos.lerp(start_pos, adjust);
-        let from = start_pos.lerp(end_pos, adjust);
+        let to = vanilla_lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, end_pos, start_pos);
+        let from = vanilla_lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, start_pos, end_pos);
 
         let mut block = BlockPos::new(
             from.x.floor() as i32,
@@ -1311,7 +1313,11 @@ impl World {
 
         let difference = to - from;
 
-        let step = difference.signum().as_ivec3();
+        let step = glam::IVec3::new(
+            minecraft_sign(difference.x),
+            minecraft_sign(difference.y),
+            minecraft_sign(difference.z),
+        );
 
         let delta = DVec3::new(
             if step.x == 0 {
@@ -1353,19 +1359,26 @@ impl World {
         );
 
         while next.x <= 1.0 || next.y <= 1.0 || next.z <= 1.0 {
-            // Vanilla parity: traverseBlocks tie-breaking — Z wins on any tie.
-            // X wins only when strictly less than both Y and Z.
-            // Y wins only when strictly less than both X and Z.
-            // Everything else (including all ties) goes to Z.
-            let block_direction = if next.x < next.y && next.x < next.z {
-                block.0.x += step.x;
-                next.x += delta.x;
-                if step.x > 0 {
-                    Direction::West
+            // Nested comparisons give equal crossing times to the later axis.
+            let block_direction = if next.x < next.y {
+                if next.x < next.z {
+                    block.0.x += step.x;
+                    next.x += delta.x;
+                    if step.x > 0 {
+                        Direction::West
+                    } else {
+                        Direction::East
+                    }
                 } else {
-                    Direction::East
+                    block.0.z += step.z;
+                    next.z += delta.z;
+                    if step.z > 0 {
+                        Direction::North
+                    } else {
+                        Direction::South
+                    }
                 }
-            } else if next.y < next.x && next.y < next.z {
+            } else if next.y < next.z {
                 block.0.y += step.y;
                 next.y += delta.y;
                 if step.y > 0 {
