@@ -1071,9 +1071,15 @@ fn get_entity_hit_result(
             continue;
         }
         let target_box = entity.bounding_box().inflate(margin);
-        let Some(location) = clip_segment(target_box, from, to) else {
+        let Some((scale, _)) = World::intersects_aabb_with_t(
+            from,
+            to,
+            target_box.min_corner(),
+            target_box.max_corner(),
+        ) else {
             continue;
         };
+        let location = from + (to - from) * scale;
         let dist_sq = from.distance_squared(location);
         if dist_sq < nearest_dist_sq {
             nearest_dist_sq = dist_sq;
@@ -1319,11 +1325,12 @@ mod tests {
         data_component_predicate::DataComponentMatchers,
         data_components::{AdventureModePredicate, BlockPredicate, vanilla_components::CAN_BREAK},
         entity_type::EntityTypeRef,
-        init_vanilla_registry, vanilla_blocks, vanilla_entities, vanilla_items,
+        init_vanilla_registry, vanilla_blocks, vanilla_dimension_types, vanilla_entities,
+        vanilla_items,
     };
     use steel_utils::{
-        BlockPos, ChunkPos, Direction,
-        types::{GameType, UpdateFlags},
+        BlockPos, ChunkPos, Direction, Identifier,
+        types::{Difficulty, GameType, UpdateFlags},
     };
 
     use crate::{
@@ -1333,9 +1340,10 @@ mod tests {
             EntityBase,
             entities::{ArrowEntity, FireworkRocketEntity},
         },
+        level_data::GameTimeSource,
         test_support::{
-            TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk, test_world,
-            world_border_projectile_test_world,
+            TestPlayerBuilder, create_test_world_with_time_source, fresh_test_world,
+            insert_ready_full_chunk, test_world, world_border_projectile_test_world,
         },
     };
 
@@ -1346,12 +1354,16 @@ mod tests {
 
     impl OwnerCollisionProjectile {
         fn new(id: i32, position: DVec3) -> Self {
+            Self::new_in_world(id, position, test_world())
+        }
+
+        fn new_in_world(id: i32, position: DVec3, world: &Arc<World>) -> Self {
             Self {
                 base: EntityBase::new(
                     id,
                     position,
                     vanilla_entities::ENDER_PEARL.dimensions,
-                    Arc::downgrade(test_world()),
+                    Arc::downgrade(world),
                 ),
                 projectile_base: ProjectileBase::new(),
             }
@@ -1437,11 +1449,16 @@ mod tests {
     }
 
     #[test]
-    fn clip_segment_hits_box_in_path() {
+    fn shared_clip_hits_box_in_path() {
         let aabb = WorldAabb::new(4.0, -0.5, -0.5, 5.0, 0.5, 0.5);
-        let hit = clip_segment(aabb, DVec3::ZERO, DVec3::new(10.0, 0.0, 0.0))
-            .expect("ray along +x should enter the box");
-        assert!((hit.x - 4.0).abs() < 1.0e-6);
+        let (scale, _) = World::intersects_aabb_with_t(
+            DVec3::ZERO,
+            DVec3::new(10.0, 0.0, 0.0),
+            aabb.min_corner(),
+            aabb.max_corner(),
+        )
+        .expect("ray along +x should enter the box");
+        assert!((scale - 0.4).abs() < 1.0e-6);
     }
 
     #[test]
@@ -1465,6 +1482,67 @@ mod tests {
             clip_segment(aabb, DVec3::new(0.0, 0.0, 1.0), DVec3::new(0.0, 0.0, 0.0)),
             None
         );
+    }
+
+    #[test]
+    fn shared_clip_misses_when_starting_inside_box() {
+        let aabb = WorldAabb::new(-1.0, -1.0, -1.0, 1.0, 1.0, 1.0);
+        assert!(
+            World::intersects_aabb_with_t(
+                DVec3::ZERO,
+                DVec3::new(0.0, 5.0, 0.0),
+                aabb.min_corner(),
+                aabb.max_corner(),
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn projectile_starting_inside_entity_box_registers_no_hit() {
+        init_vanilla_registry();
+        init_behaviors();
+
+        let fixture = create_test_world_with_time_source(
+            Identifier::new_static("projectile_inside_hitbox", "overworld"),
+            Difficulty::Normal,
+            &vanilla_dimension_types::OVERWORLD,
+            GameTimeSource::Primary,
+        );
+        let world = Arc::clone(&fixture.world);
+
+        // Crystal hitbox: x/z ±1, y..y+2.
+        let crystal_pos = DVec3::new(8.0, 64.0, 8.0);
+        insert_ready_full_chunk(&world, ChunkPos::from_entity_pos(crystal_pos));
+        let crystal = OwnerCollisionTestEntity::shared_with_type(
+            5_001,
+            crystal_pos,
+            true,
+            &vanilla_entities::END_CRYSTAL,
+        );
+        world
+            .try_add_entity(Arc::clone(&crystal))
+            .expect("crystal should spawn");
+
+        let projectile = OwnerCollisionProjectile::new_in_world(
+            5_002,
+            crystal_pos + DVec3::new(0.0, 1.0, 0.0),
+            &world,
+        );
+        projectile.set_velocity(DVec3::Y);
+
+        assert!(projectile.get_hit_result_on_move_vector().is_none());
+
+        let outside = OwnerCollisionProjectile::new_in_world(
+            5_003,
+            crystal_pos + DVec3::new(0.0, 3.0, 0.0),
+            &world,
+        );
+        outside.set_velocity(-DVec3::Y * 2.0);
+        assert!(matches!(
+            outside.get_hit_result_on_move_vector(),
+            Some(ProjectileHit::Entity(hit)) if Arc::ptr_eq(&hit.entity, &crystal)
+        ));
     }
 
     #[test]
