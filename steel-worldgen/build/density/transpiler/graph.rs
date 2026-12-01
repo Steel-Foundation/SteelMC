@@ -78,6 +78,33 @@ pub(super) fn unwrap_markers(df: &DensityFunction) -> &DensityFunction {
     }
 }
 
+/// Match the exact sampler shapes used by shared ore interpolation inputs.
+/// Float bits are compared so sharing keeps signed zero and rounding intact.
+pub(super) fn same_corner_sampler(left: &DensityFunction, right: &DensityFunction) -> bool {
+    match (left, right) {
+        (DensityFunction::Constant(left), DensityFunction::Constant(right)) => {
+            left.value.to_bits() == right.value.to_bits()
+        }
+        (DensityFunction::Reference(left), DensityFunction::Reference(right)) => {
+            left.id == right.id
+        }
+        (DensityFunction::Noise(left), DensityFunction::Noise(right)) => {
+            left.noise_id == right.noise_id
+                && left.noise == right.noise
+                && left.xz_scale.to_bits() == right.xz_scale.to_bits()
+                && left.y_scale.to_bits() == right.y_scale.to_bits()
+        }
+        (DensityFunction::RangeChoice(left), DensityFunction::RangeChoice(right)) => {
+            left.min_inclusive.to_bits() == right.min_inclusive.to_bits()
+                && left.max_exclusive.to_bits() == right.max_exclusive.to_bits()
+                && same_corner_sampler(&left.input, &right.input)
+                && same_corner_sampler(&left.when_in_range, &right.when_in_range)
+                && same_corner_sampler(&left.when_out_of_range, &right.when_out_of_range)
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn collect_references(df: &DensityFunction) -> Vec<String> {
     let mut refs = Vec::new();
     collect_refs_inner(df, &mut refs);
