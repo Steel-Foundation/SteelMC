@@ -1849,6 +1849,7 @@ impl LivingEntity for Player {
 
         if self.get_health() <= 0.0 {
             self.tick_death();
+            self.tick_food_data();
         } else {
             let world = self.get_world();
             self.block_breaking.lock().tick(self, &world);
