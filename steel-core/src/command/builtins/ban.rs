@@ -1,0 +1,182 @@
+//! Vanilla player ban command with optional duration support.
+
+use super::super::{
+    brigadier::{CommandNodeBuilder, CommandSyntaxError},
+    execution::{
+        CommandResultSuspension, CommandResultSuspensionPoll, CommandSource,
+        CommandSuspensionOrder, GameProfileArgument, SteelArgumentType, SteelCommandContext,
+        SteelCommandRuntime, argument, literal,
+    },
+    registration::CommandRegistration,
+};
+use chrono::{DateTime, Utc};
+use steel_utils::translations::MULTIPLAYER_DISCONNECT_BANNED_REASON_DEFAULT;
+use steel_utils::{
+    Identifier,
+    translations::{COMMANDS_BAN_FAILED, COMMANDS_BAN_SUCCESS, MULTIPLAYER_DISCONNECT_BANNED},
+};
+use text_components::TextComponent;
+use tokio::{sync::oneshot, task::JoinHandle};
+use uuid::Uuid;
+
+pub(super) fn registration() -> CommandRegistration<CommandSource> {
+    CommandRegistration::new(Identifier::vanilla_static("ban"), |_| command())
+}
+
+fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
+    literal("ban").then(
+        argument("targets", SteelArgumentType::game_profile())
+            .executes_suspended(|ctx| start_ban(ctx, None, None))
+            .then(
+                argument("duration", SteelArgumentType::duration())
+                    .executes_suspended(|ctx| {
+                        let duration = ctx.duration("duration")?;
+                        start_ban(ctx, Some(duration), None)
+                    })
+                    .then(
+                        argument("reason", SteelArgumentType::message()).executes_suspended(
+                            |ctx| {
+                                let duration = ctx.duration("duration")?;
+                                let reason =
+                                    ctx.message("reason")?.resolve_component(ctx.source())?;
+                                start_ban(ctx, Some(duration), Some(reason))
+                            },
+                        ),
+                    ),
+            )
+            .then(
+                literal("forever")
+                    .executes_suspended(|ctx| start_ban(ctx, None, None))
+                    .then(
+                        argument("reason", SteelArgumentType::message()).executes_suspended(
+                            |ctx| {
+                                let reason =
+                                    ctx.message("reason")?.resolve_component(ctx.source())?;
+                                start_ban(ctx, None, Some(reason))
+                            },
+                        ),
+                    ),
+            ),
+    )
+}
+
+fn start_ban(
+    ctx: &SteelCommandContext<CommandSource>,
+    duration: Option<DateTime<Utc>>,
+    reason: Option<TextComponent>,
+) -> Result<BanCommandSuspension, CommandSyntaxError> {
+    let argument = ctx.game_profile_argument("targets").cloned()?;
+    let source = ctx.source().clone();
+    let task_source = source.clone();
+    let (sender, receiver) = oneshot::channel();
+
+    let task = tokio::spawn(async move {
+        let result = run_ban(&task_source, argument, duration, reason).await;
+        let _ = sender.send(result);
+    });
+
+    Ok(BanCommandSuspension {
+        source,
+        receiver,
+        task: Some(task),
+    })
+}
+
+struct BannedPlayerEntry {
+    uuid: Uuid,
+    name: String,
+    disconnect_reason: TextComponent,
+}
+
+async fn run_ban(
+    source: &CommandSource,
+    argument: GameProfileArgument,
+    duration: Option<DateTime<Utc>>,
+    reason: Option<TextComponent>,
+) -> Result<Vec<BannedPlayerEntry>, CommandSyntaxError> {
+    let targets = argument.resolve(source).await?;
+    let banner_name = source.sender().to_string();
+    let mut banned = Vec::new();
+
+    for profile in targets {
+        if source.server().access_control.ban_player(
+            profile.uuid,
+            Some(profile.name.clone()),
+            banner_name.clone(),
+            reason.clone(),
+            duration,
+        ) {
+            let disconnect_reason = reason.clone().unwrap_or_else(|| {
+                MULTIPLAYER_DISCONNECT_BANNED_REASON_DEFAULT
+                    .msg()
+                    .component()
+            });
+
+            banned.push(BannedPlayerEntry {
+                uuid: profile.uuid,
+                name: profile.name,
+                disconnect_reason,
+            });
+        }
+    }
+
+    if banned.is_empty() {
+        return Err(CommandSyntaxError::dynamic(TextComponent::from(
+            &COMMANDS_BAN_FAILED,
+        )));
+    }
+
+    Ok(banned)
+}
+
+struct BanCommandSuspension {
+    source: CommandSource,
+    receiver: oneshot::Receiver<Result<Vec<BannedPlayerEntry>, CommandSyntaxError>>,
+    task: Option<JoinHandle<()>>,
+}
+
+impl CommandResultSuspension for BanCommandSuspension {
+    fn order(&self) -> CommandSuspensionOrder {
+        CommandSuspensionOrder::Global
+    }
+
+    fn poll(&mut self) -> CommandResultSuspensionPoll {
+        match self.receiver.try_recv() {
+            Ok(result) => {
+                self.task = None;
+                CommandResultSuspensionPoll::Ready(result.map(|entries| {
+                    let count = entries.len().min(i32::MAX as usize) as i32;
+                    for entry in entries {
+                        self.source.send_success(
+                            &COMMANDS_BAN_SUCCESS
+                                .message([
+                                    TextComponent::plain(entry.name),
+                                    entry.disconnect_reason,
+                                ])
+                                .component(),
+                            true,
+                        );
+                        if let Some(player) = self.source.server().get_specific_players(&entry.uuid)
+                        {
+                            player.disconnect(MULTIPLAYER_DISCONNECT_BANNED.msg().component());
+                        }
+                    }
+                    count
+                }))
+            }
+            Err(oneshot::error::TryRecvError::Empty) => CommandResultSuspensionPoll::Pending,
+            Err(oneshot::error::TryRecvError::Closed) => {
+                self.task = None;
+                CommandResultSuspensionPoll::Ready(Err(CommandSyntaxError::dynamic(
+                    "ban command task ended without a result",
+                )))
+            }
+        }
+    }
+
+    fn cancel(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}

@@ -319,13 +319,9 @@ impl AccessControl {
         Ok(())
     }
 
-    /// Full admission check once UUID and IP are known.
-    pub fn check_player(&self, uuid: &Uuid, ip: &IpAddr) -> Result<(), AccessDenial> {
+    /// Full admission check once UUID is known.
+    pub fn check_player(&self, uuid: &Uuid) -> Result<(), AccessDenial> {
         let state = self.state.read();
-
-        if let Some(entry) = state.ip_bans.get(ip) {
-            return Err(AccessDenial::IpBanned(Self::format_ip_ban_reason(entry)));
-        }
 
         if let Some(entry) = state.player_bans.get(uuid) {
             return Err(AccessDenial::PlayerBanned(Self::format_player_ban_reason(

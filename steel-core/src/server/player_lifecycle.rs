@@ -435,6 +435,11 @@ impl Server {
         players
     }
 
+    /// Return a single player by his `UUID`
+    pub fn get_specific_players(&self, uuid: &Uuid) -> Option<Arc<Player>> {
+        self.online_players.get_by_uuid(uuid)
+    }
+
     /// Returns whether this exact player owns the online session for its UUID.
     pub(crate) fn owns_online_player(&self, player: &Player) -> bool {
         self.online_players

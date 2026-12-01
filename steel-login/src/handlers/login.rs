@@ -50,11 +50,7 @@ impl JavaTcpClient {
         profile: GameProfile,
         reader_encryption: Option<[u8; 16]>,
     ) -> ConnectionAction {
-        if let Err(denial) = self
-            .server
-            .access_control
-            .check_player(&profile.id(), &self.address.ip())
-        {
+        if let Err(denial) = self.server.access_control.check_player(&profile.id()) {
             self.kick(denial.into_reason()).await;
             return ConnectionAction::none();
         }
