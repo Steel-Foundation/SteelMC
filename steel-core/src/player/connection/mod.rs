@@ -10,6 +10,7 @@ pub use java::{
     JavaTransportWrite, OutboundPacket,
 };
 pub(crate) use java::{ScheduledPacketExecution, ScheduledPlayPacket};
+use std::net::IpAddr;
 
 use enum_dispatch::enum_dispatch;
 use steel_protocol::packet_traits::{ClientPacket, CompressionInfo, EncodedPacket};
@@ -107,6 +108,9 @@ pub trait NetworkConnection: Send + Sync {
 
     /// Returns whether the connection is closed.
     fn closed(&self) -> bool;
+
+    /// Returns the remote socket address of the connection.
+    fn ip_address(&self) -> IpAddr;
 }
 
 /// Concrete player connection type using `enum_dispatch` for zero-cost dispatch.
@@ -152,6 +156,10 @@ impl NetworkConnection for Box<dyn NetworkConnection> {
 
     fn closed(&self) -> bool {
         (**self).closed()
+    }
+
+    fn ip_address(&self) -> IpAddr {
+        (**self).ip_address()
     }
 }
 
