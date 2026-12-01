@@ -25,6 +25,10 @@
 /players
 /script/.gitcraft-tmp
 
+# Ban files
+banned-ips.toml
+banned-players.toml
+
 # Misc
 CLAUDE.md
 .env
