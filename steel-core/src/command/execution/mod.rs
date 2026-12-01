@@ -62,5 +62,6 @@ pub(crate) use world::WorldArgument;
 
 #[cfg(test)]
 mod argument_tests;
+mod duration;
 #[cfg(test)]
 mod tests;
