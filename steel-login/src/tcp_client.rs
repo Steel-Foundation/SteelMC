@@ -69,7 +69,7 @@ pub(crate) struct LoginDeadline {
 }
 
 impl LoginDeadline {
-    const fn from_start_tick(start_tick: u64) -> Self {
+    pub(crate) const fn from_start_tick(start_tick: u64) -> Self {
         Self {
             // Vanilla initializes its counter to zero and checks `tick++ == 600`.
             expires_at_tick: start_tick.saturating_add(MAX_TICKS_BEFORE_LOGIN + 1),
