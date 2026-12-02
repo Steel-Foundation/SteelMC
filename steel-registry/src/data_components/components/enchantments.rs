@@ -125,7 +125,7 @@ impl ReadFrom for ItemEnchantments {
             let id = usize::try_from(id)
                 .map_err(|_| std::io::Error::other(format!("Negative enchantment id: {id}")))?;
             let level = VarInt::read(data)?.0;
-            if !(0..=Enchantment::MAX_LEVEL as i32).contains(&level) {
+            if !(1..=Enchantment::MAX_LEVEL as i32).contains(&level) {
                 return Err(std::io::Error::other(format!(
                     "Enchantment level out of range: {level}"
                 )));
