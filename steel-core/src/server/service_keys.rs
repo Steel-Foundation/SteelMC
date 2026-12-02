@@ -150,9 +150,7 @@ fn profile_key_validator(
     Ok(ProfileKeyValidator::new(keys))
 }
 
-fn parse_keys(
-    keys: Option<Vec<ServiceKeyData>>,
-) -> Result<Vec<rsa::RsaPublicKey>, ServiceKeyError> {
+fn parse_keys(keys: Option<Vec<ServiceKeyData>>) -> Result<Vec<rsa::PublicKey>, ServiceKeyError> {
     keys.unwrap_or_default()
         .into_iter()
         .map(|key| {
