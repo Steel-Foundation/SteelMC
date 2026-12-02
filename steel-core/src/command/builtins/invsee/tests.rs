@@ -1,4 +1,3 @@
-use std::net::{IpAddr, Ipv4Addr};
 use std::{
     io::Cursor,
     sync::{
@@ -75,10 +74,6 @@ impl NetworkConnection for RecordingConnection {
 
     fn closed(&self) -> bool {
         false
-    }
-
-    fn ip_address(&self) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::LOCALHOST)
     }
 }
 

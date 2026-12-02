@@ -13,7 +13,6 @@ use crate::{
 };
 use rustc_hash::FxHashMap;
 use simdnbt::owned::{NbtList, NbtTag};
-use std::net::{IpAddr, Ipv4Addr};
 use std::{
     ptr,
     sync::{
@@ -845,10 +844,6 @@ impl NetworkConnection for LockProbeConnection {
 
     fn closed(&self) -> bool {
         false
-    }
-
-    fn ip_address(&self) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::LOCALHOST)
     }
 }
 

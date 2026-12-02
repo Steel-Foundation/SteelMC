@@ -153,10 +153,6 @@ impl NetworkConnection for DisconnectRecordingConnection {
     fn closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
     }
-
-    fn ip_address(&self) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::LOCALHOST)
-    }
 }
 
 #[test]

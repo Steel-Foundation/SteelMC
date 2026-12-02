@@ -70,7 +70,6 @@ impl ItemBehavior for ShearsItem {
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
-    use std::net::{IpAddr, Ipv4Addr};
     use std::sync::Arc;
 
     use glam::DVec3;
@@ -133,10 +132,6 @@ mod tests {
 
         fn closed(&self) -> bool {
             false
-        }
-
-        fn ip_address(&self) -> IpAddr {
-            IpAddr::V4(Ipv4Addr::LOCALHOST)
         }
     }
 

@@ -1,5 +1,3 @@
-use std::net::{IpAddr, Ipv4Addr};
-
 use super::benchmark_support::prepared_full_chunk;
 use super::*;
 use crate::behavior::init_behaviors;
@@ -40,10 +38,6 @@ impl NetworkConnection for RecordingConnection {
 
     fn closed(&self) -> bool {
         false
-    }
-
-    fn ip_address(&self) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::LOCALHOST)
     }
 }
 
