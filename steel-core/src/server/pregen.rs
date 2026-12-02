@@ -118,7 +118,12 @@ impl ActivePregenWindow {
     }
 
     fn poll(&mut self, world: &Arc<World>) {
-        match self.handle.poll() {
+        // A ready request keeps its chunks loaded until this window releases the handle.
+        if self.ready {
+            return;
+        }
+
+        match self.handle.poll_incrementally() {
             ChunkRequestState::Ready => {
                 self.ready_chunks = self.window.chunk_count();
                 self.ready = true;
