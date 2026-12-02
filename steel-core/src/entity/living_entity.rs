@@ -8,6 +8,7 @@ use steel_registry::data_components::vanilla_components::{
 };
 use steel_registry::entity_variant::MooshroomVariant;
 use steel_registry::stat::vanilla_stat_types;
+use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
 use steel_registry::{DyeColor, vanilla_custom_stats};
 use steel_utils::TICKS_PER_SECOND;
 use steel_utils::nbt::NbtValueInput as _;
@@ -712,6 +713,10 @@ pub trait LivingEntity: Entity {
     /// Overrides of [`Self::hurt_server`] call this where vanilla calls
     /// `super.hurtServer`; the Ender Dragon routes its per-part damage scaling
     /// through here.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "parity only; splitting would hurt readability"
+    )]
     fn default_hurt_server(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
         if self.is_invulnerable_to(world, source) {
             return false;
@@ -749,7 +754,10 @@ pub trait LivingEntity: Entity {
         {
             damage *= 5.0;
         }
-        // TODO: apply helmet damage once those equipment hooks exist.
+        if source.is(&DamageTypeTag::DAMAGES_HELMET) && self.has_item_in_slot(EquipmentSlot::Head) {
+            self.hurt_helmet(source, damage);
+            damage *= 0.75;
+        }
         if !damage.is_finite() {
             damage = f32::MAX;
         }
@@ -954,6 +962,9 @@ pub trait LivingEntity: Entity {
 
     /// Damages equipment that participates in vanilla armor absorption.
     fn hurt_armor(&self, _source: &DamageSource, _damage: f32) {}
+
+    /// Damages the helmet for sources tagged to break helmets.
+    fn hurt_helmet(&self, _source: &DamageSource, _damage: f32) {}
 
     /// Damages equipped items in the given slots that are eligible to absorb this damage source.
     fn do_hurt_equipment(&self, source: &DamageSource, damage: f32, slots: &[EquipmentSlot]) {

@@ -103,9 +103,8 @@ impl Entity for BlockDisplayEntity {
         self.with_view(|mut view| {
             <Self as Display>::load_display(&mut view, nbt);
 
-            // TODO: Support compact default states and the property fallback from BlockState.CODEC
             view.set_block_state(
-                nbt.compound("block_state")
+                nbt.get("block_state")
                     .and_then(block_state_nbt::load)
                     .or_else(|| {
                         let id = BlockStateId(u16::try_from(nbt.int("block_state")?).ok()?);
