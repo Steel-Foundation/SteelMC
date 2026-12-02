@@ -1,6 +1,7 @@
 use super::*;
 use crate::chunk::gameplay_chunk_lookup_cache::LocalFullChunkHolderCache;
 use crate::physics::block_has_extensible_collision_behavior;
+use steel_math::{lerp, vector::lerp_vec3};
 use steel_registry::blocks::BlockRef;
 
 /// Controls how a block position is treated during a raytrace traversal.
@@ -504,8 +505,8 @@ fn is_collision_path_clear(
         return true;
     }
 
-    let to = vanilla_lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, end_pos, start_pos);
-    let from = vanilla_lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, start_pos, end_pos);
+    let to = lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, end_pos, start_pos);
+    let from = lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, start_pos, end_pos);
     let mut block = BlockPos::from(from);
     if blocks_ray(block) {
         return false;
@@ -588,8 +589,8 @@ pub(crate) fn collision_path_axis_block_bounds(
         return None;
     }
 
-    let to = vanilla_lerp(VANILLA_RAY_ENDPOINT_ADJUSTMENT, end, start);
-    let from = vanilla_lerp(VANILLA_RAY_ENDPOINT_ADJUSTMENT, start, end);
+    let to = lerp(VANILLA_RAY_ENDPOINT_ADJUSTMENT, end, start);
+    let from = lerp(VANILLA_RAY_ENDPOINT_ADJUSTMENT, start, end);
     let can_initialize_block_traversal = to.is_finite()
         && from.is_finite()
         && from >= f64::from(i32::MIN)
@@ -642,22 +643,6 @@ const fn minecraft_sign(number: f64) -> i32 {
     } else {
         -1
     }
-}
-
-#[inline]
-fn vanilla_lerp(alpha: f64, start: f64, end: f64) -> f64 {
-    start + alpha * (end - start)
-}
-
-#[inline]
-fn vanilla_lerp_vec3(alpha: f64, start: DVec3, end: DVec3) -> DVec3 {
-    // `glam::DVec3::lerp` uses `start * (1 - alpha) + end * alpha`. Vanilla's
-    // `Mth.lerp` uses this operation order, which can round to a different block boundary.
-    DVec3::new(
-        vanilla_lerp(alpha, start.x, end.x),
-        vanilla_lerp(alpha, start.y, end.y),
-        vanilla_lerp(alpha, start.z, end.z),
-    )
 }
 
 impl ClipHitResult {
@@ -724,8 +709,8 @@ impl World {
             return Self::clip_miss(start_pos, end_pos);
         }
 
-        let to = vanilla_lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, end_pos, start_pos);
-        let from = vanilla_lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, start_pos, end_pos);
+        let to = lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, end_pos, start_pos);
+        let from = lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, start_pos, end_pos);
 
         let mut block = BlockPos::new(
             from.x.floor() as i32,
@@ -1295,8 +1280,8 @@ impl World {
             return (None, None);
         }
 
-        let to = vanilla_lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, end_pos, start_pos);
-        let from = vanilla_lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, start_pos, end_pos);
+        let to = lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, end_pos, start_pos);
+        let from = lerp_vec3(VANILLA_RAY_ENDPOINT_ADJUSTMENT, start_pos, end_pos);
 
         let mut block = BlockPos::new(
             from.x.floor() as i32,
