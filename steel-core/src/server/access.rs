@@ -379,6 +379,34 @@ impl AccessControl {
         self.state.write().ip_bans.remove(ip)
     }
 
+    #[must_use]
+    /// Return a list of banned player names
+    pub fn banned_player_names(&self) -> Vec<String> {
+        let now = Utc::now();
+        self.state
+            .read()
+            .player_bans
+            .entries
+            .values()
+            .filter(|e| !e.is_expired(now))
+            .filter_map(|e| e.name.clone())
+            .collect()
+    }
+
+    #[must_use]
+    /// Return a list of banned IP addresses
+    pub fn banned_ips(&self) -> Vec<String> {
+        let now = Utc::now();
+        self.state
+            .read()
+            .ip_bans
+            .entries
+            .values()
+            .filter(|e| !e.is_expired(now))
+            .map(|e| e.target.to_string())
+            .collect()
+    }
+
     /// Format the ban reason of an IP ban
     fn format_ip_ban_reason(entry: &BanEntry<IpAddr>) -> TextComponent {
         let mut msg = if let Some(reason) = &entry.reason {

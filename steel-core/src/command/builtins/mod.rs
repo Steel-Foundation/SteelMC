@@ -23,6 +23,7 @@ mod list;
 mod locate;
 mod msg;
 mod operator;
+mod pardon;
 mod perf;
 mod perms;
 mod playsound;
@@ -102,6 +103,7 @@ pub(crate) fn create_registered_dispatcher(
     builder.register(locate::registration())?;
     builder.register(msg::registration())?;
     builder.register(operator::op_registration())?;
+    builder.register(pardon::registration())?;
     builder.register(perf::registration())?;
     builder.register(perms::registration())?;
     builder.register(playsound::registration())?;
@@ -197,6 +199,7 @@ mod tests {
                 "tell",
                 "w",
                 "op",
+                "pardon",
                 "perf",
                 "perms",
                 "playsound",
