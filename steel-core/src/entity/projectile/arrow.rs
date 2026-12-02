@@ -857,7 +857,7 @@ pub(crate) trait AbstractArrow: Projectile + Sized {
 
     fn arrow_load(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
         let arrow_base = self.arrow_base();
-        arrow_base.set_last_state(nbt.compound("inBlockState").and_then(block_state_nbt::load));
+        arrow_base.set_last_state(nbt.get("inBlockState").and_then(block_state_nbt::load));
         arrow_base.set_shake_time(i32::from(nbt.byte_value("shake").unwrap_or(0)) & 255);
         arrow_base.set_base_damage(nbt.double_value("damage").unwrap_or(DEFAULT_BASE_DAMAGE));
         arrow_base.set_pickup(
