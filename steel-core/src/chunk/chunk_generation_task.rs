@@ -2,7 +2,7 @@
 use std::{
     cmp::max,
     future::{Future, poll_fn},
-    mem,
+    io, mem,
     pin::Pin,
     sync::{
         Arc,
@@ -108,8 +108,19 @@ impl StaticCache2D<Arc<ChunkHolder>> {
     }
 }
 
+/// Why a scheduled chunk step did not complete.
+#[derive(Debug, thiserror::Error)]
+pub enum ChunkStepError {
+    /// The step was cancelled or its status could not be reached.
+    #[error("chunk step unavailable")]
+    Unavailable,
+    /// Loading the chunk from storage failed.
+    #[error(transparent)]
+    Load(Arc<io::Error>),
+}
+
 /// A pinned future representing a neighbor's readiness.
-pub type NeighborReady = Pin<Box<dyn Future<Output = Option<()>> + Send + Sync>>;
+pub type NeighborReady = Pin<Box<dyn Future<Output = Result<(), ChunkStepError>> + Send + Sync>>;
 
 /// A task responsible for driving a chunk to a target status.
 ///
@@ -350,9 +361,14 @@ impl ChunkGenerationTask {
     /// Runs the generation task loop.
     pub async fn run(self: Arc<Self>) {
         loop {
-            tokio::select! {
+            let result = tokio::select! {
                 () = self.cancel_token.cancelled() => break,
-                () = self.wait_for_scheduled_layers() => {}
+                result = self.wait_for_scheduled_layers() => result,
+            };
+            if let Err(error) = result {
+                self.center_holder
+                    .record_generation_load_error(&self, error);
+                break;
             }
 
             if *self.scheduled_status.lock() == Some(self.target_status) {
@@ -363,8 +379,8 @@ impl ChunkGenerationTask {
         }
     }
 
-    /// Waits for all scheduled neighbor tasks to complete.
-    pub async fn wait_for_scheduled_layers(&self) {
+    /// Waits for scheduled neighbor tasks, returning a storage error as soon as one fails.
+    pub async fn wait_for_scheduled_layers(&self) -> Result<(), Arc<io::Error>> {
         // Collect all futures first to avoid locking the mutex during await
         let mut futures: Vec<_> = {
             let mut lock = self.neighbor_ready.lock();
@@ -372,7 +388,7 @@ impl ChunkGenerationTask {
         };
 
         if futures.is_empty() {
-            return;
+            return Ok(());
         }
 
         let mut failed = false;
@@ -380,8 +396,11 @@ impl ChunkGenerationTask {
             let mut index = 0;
             while index < futures.len() {
                 match futures[index].as_mut().poll(cx) {
+                    Poll::Ready(Err(ChunkStepError::Load(error))) => {
+                        return Poll::Ready(Err(error));
+                    }
                     Poll::Ready(result) => {
-                        failed |= result.is_none();
+                        failed |= result.is_err();
                         drop(futures.swap_remove(index));
                     }
                     Poll::Pending => index += 1,
@@ -389,15 +408,16 @@ impl ChunkGenerationTask {
             }
 
             if futures.is_empty() {
-                Poll::Ready(())
+                Poll::Ready(Ok(()))
             } else {
                 Poll::Pending
             }
         })
-        .await;
+        .await?;
 
         if failed {
             self.cancel();
         }
+        Ok(())
     }
 }
