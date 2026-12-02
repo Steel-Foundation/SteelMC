@@ -16,6 +16,7 @@ use steel_utils::{
     translations::{COMMANDS_BAN_FAILED, COMMANDS_BAN_SUCCESS, MULTIPLAYER_DISCONNECT_BANNED},
 };
 use text_components::TextComponent;
+use text_components::content::Content;
 use tokio::{sync::oneshot, task::JoinHandle};
 use uuid::Uuid;
 
@@ -26,35 +27,28 @@ pub(super) fn registration() -> CommandRegistration<CommandSource> {
 fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
     literal("ban").then(
         argument("targets", SteelArgumentType::game_profile())
-            .executes_suspended(|ctx| start_ban(ctx, None, None))
+            .executes_suspended(|ctx| start_ban(ctx, None))
             .then(
                 argument("duration", SteelArgumentType::duration())
                     .executes_suspended(|ctx| {
                         let duration = ctx.duration("duration")?;
-                        start_ban(ctx, Some(duration), None)
+                        start_ban(ctx, Some(duration))
                     })
                     .then(
                         argument("reason", SteelArgumentType::message()).executes_suspended(
                             |ctx| {
                                 let duration = ctx.duration("duration")?;
-                                let reason =
-                                    ctx.message("reason")?.resolve_component(ctx.source())?;
-                                start_ban(ctx, Some(duration), Some(reason))
+                                start_ban(ctx, Some(duration))
                             },
                         ),
                     ),
             )
             .then(
                 literal("forever")
-                    .executes_suspended(|ctx| start_ban(ctx, None, None))
+                    .executes_suspended(|ctx| start_ban(ctx, None))
                     .then(
-                        argument("reason", SteelArgumentType::message()).executes_suspended(
-                            |ctx| {
-                                let reason =
-                                    ctx.message("reason")?.resolve_component(ctx.source())?;
-                                start_ban(ctx, None, Some(reason))
-                            },
-                        ),
+                        argument("reason", SteelArgumentType::message())
+                            .executes_suspended(|ctx| start_ban(ctx, None)),
                     ),
             ),
     )
@@ -63,12 +57,12 @@ fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
 fn start_ban(
     ctx: &SteelCommandContext<CommandSource>,
     duration: Option<DateTime<Utc>>,
-    reason: Option<TextComponent>,
 ) -> Result<BanCommandSuspension, CommandSyntaxError> {
     let argument = ctx.game_profile_argument("targets").cloned()?;
     let source = ctx.source().clone();
     let task_source = source.clone();
     let (sender, receiver) = oneshot::channel();
+    let reason = parse_reason(ctx)?;
 
     let task = tokio::spawn(async move {
         let result = run_ban(&task_source, argument, duration, reason).await;
@@ -98,6 +92,12 @@ async fn run_ban(
     let banner_name = source.sender().to_string();
     let mut banned = Vec::new();
 
+    let disconnect_reason = reason.clone().unwrap_or_else(|| {
+        MULTIPLAYER_DISCONNECT_BANNED_REASON_DEFAULT
+            .msg()
+            .component()
+    });
+
     for profile in targets {
         if source.server().access_control.ban_player(
             profile.uuid,
@@ -106,16 +106,10 @@ async fn run_ban(
             reason.clone(),
             duration,
         ) {
-            let disconnect_reason = reason.clone().unwrap_or_else(|| {
-                MULTIPLAYER_DISCONNECT_BANNED_REASON_DEFAULT
-                    .msg()
-                    .component()
-            });
-
             banned.push(BannedPlayerEntry {
                 uuid: profile.uuid,
                 name: profile.name,
-                disconnect_reason,
+                disconnect_reason: disconnect_reason.clone(),
             });
         }
     }
@@ -179,6 +173,23 @@ impl CommandResultSuspension for BanCommandSuspension {
             task.abort();
         }
     }
+}
+
+fn parse_reason(
+    ctx: &SteelCommandContext<CommandSource>,
+) -> Result<Option<TextComponent>, CommandSyntaxError> {
+    let Ok(message) = ctx.message("reason") else {
+        return Ok(None);
+    };
+
+    let parsed = message.resolve_component(ctx.source())?;
+    let component = if let Content::Text { text } = &parsed.content {
+        TextComponent::from_snbt(text).unwrap_or(parsed)
+    } else {
+        parsed
+    };
+
+    Ok(Some(component))
 }
 
 #[cfg(test)]
