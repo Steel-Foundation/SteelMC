@@ -95,7 +95,14 @@ pub(super) struct SurfaceQuartBiomes<'a> {
     neighbor_biomes: &'a dyn Fn(IVec3) -> u16,
     ring: Box<[u16]>,
     classes: Option<&'a SurfaceBiomeClasses>,
-    uniform_groups: Box<[Option<Option<u16>>]>,
+    uniform_groups: Box<[UniformGroup]>,
+}
+
+#[derive(Clone, Copy)]
+enum UniformGroup {
+    Unchecked,
+    Mixed,
+    Uniform(u16),
 }
 
 const QUARTS_PER_SECTION_SIDE: i32 = 4;
@@ -127,7 +134,11 @@ impl<'a> SurfaceQuartBiomes<'a> {
             ring: vec![UNREAD; (RING_SIDE * RING_SIDE * total_quarts_y) as usize].into(),
             classes,
             uniform_groups: classes.map_or_else(Box::default, |_| {
-                vec![None; (GROUP_SIDE * GROUP_SIDE * (total_quarts_y + 1)) as usize].into()
+                vec![
+                    UniformGroup::Unchecked;
+                    (GROUP_SIDE * GROUP_SIDE * (total_quarts_y + 1)) as usize
+                ]
+                .into()
             }),
         }
     }
@@ -180,13 +191,16 @@ impl<'a> SurfaceQuartBiomes<'a> {
         }
 
         let index = ((y * GROUP_SIDE + z) * GROUP_SIDE + x) as usize;
-        if let Some(biome) = self.uniform_groups[index] {
-            return biome;
+        match self.uniform_groups[index] {
+            UniformGroup::Uniform(biome) => Some(biome),
+            UniformGroup::Mixed => None,
+            UniformGroup::Unchecked => {
+                let biome = self.uniform_candidate_biome(classes, parent);
+                self.uniform_groups[index] =
+                    biome.map_or(UniformGroup::Mixed, UniformGroup::Uniform);
+                biome
+            }
         }
-
-        let biome = self.uniform_candidate_biome(classes, parent);
-        self.uniform_groups[index] = Some(biome);
-        biome
     }
 
     fn uniform_candidate_biome(
