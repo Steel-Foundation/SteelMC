@@ -1,5 +1,7 @@
-use std::sync::Arc;
+use std::{slice, sync::Arc};
 
+use rustc_hash::FxHashMap;
+use steel_math::DEGREE_90;
 use steel_registry::{
     REGISTRY, TaggedRegistryExt,
     data_components::vanilla_components::{MAP_DECORATIONS, MAP_ID},
@@ -22,6 +24,8 @@ struct Carrier {
     has_map: bool,
     invisible: bool,
 }
+
+type CarrierSnapshot = FxHashMap<*const Player, Carrier>;
 
 impl Carrier {
     fn capture(player: Arc<Player>, map_stack: &ItemStack) -> Self {
@@ -56,48 +60,70 @@ impl MapItemSavedData {
         stack: &ItemStack,
         frame: Option<MapFrame>,
     ) {
-        let tracked = {
-            let mut data = data.lock();
-            data.register_holder(&player);
-            data.carried_by
-                .iter()
-                .filter_map(|holder| holder.player.upgrade())
-                .collect::<Vec<_>>()
-        };
-        let carriers = tracked
-            .into_iter()
-            .map(|player| Carrier::capture(player, stack))
-            .collect::<Vec<_>>();
-        let mut data = data.lock();
-        if carriers
+        let carriers = Self::capture_carriers(data, slice::from_ref(&player), stack);
+        data.lock()
+            .update_carried_by(&player, stack, frame.as_ref(), &carriers);
+    }
+
+    fn capture_carriers(
+        data: &SyncMutex<Self>,
+        viewers: &[Arc<Player>],
+        stack: &ItemStack,
+    ) -> CarrierSnapshot {
+        let tracked = data
+            .lock()
+            .carried_by
             .iter()
-            .any(|carrier| Arc::ptr_eq(&carrier.player, &player) && !carrier.has_map)
+            .filter_map(|holder| holder.player.upgrade())
+            .collect::<Vec<_>>();
+        let mut carriers = CarrierSnapshot::default();
+        for player in tracked.into_iter().chain(viewers.iter().map(Arc::clone)) {
+            carriers
+                .entry(Arc::as_ptr(&player))
+                .or_insert_with(|| Carrier::capture(player, stack));
+        }
+        carriers
+    }
+
+    fn update_carried_by(
+        &mut self,
+        player: &Arc<Player>,
+        stack: &ItemStack,
+        frame: Option<&MapFrame>,
+        carriers: &CarrierSnapshot,
+    ) {
+        self.register_holder(player);
+        if carriers
+            .get(&Arc::as_ptr(player))
+            .is_some_and(|carrier| !carrier.has_map)
         {
-            data.remove_decoration(player.gameprofile.name());
+            self.remove_decoration(player.gameprofile.name());
         }
         let mut index = 0;
-        while index < data.carried_by.len() {
-            let carrier = carriers.iter().find(|carrier| {
-                data.carried_by[index]
-                    .player
-                    .ptr_eq(&Arc::downgrade(&carrier.player))
-            });
-            let Some(carrier) = carrier else {
-                let holder = data.carried_by.remove(index);
-                data.remove_decoration(&holder.name);
+        while index < self.carried_by.len() {
+            let holder = &self.carried_by[index];
+            let Some(carrier) = carriers.get(&holder.player.as_ptr()) else {
+                // A live holder can register while this update reads inventories.
+                if holder.player.strong_count() == 0 {
+                    let holder = self.carried_by.remove(index);
+                    self.remove_decoration(&holder.name);
+                }
                 index += 1;
                 continue;
             };
-            let name = carrier.player.gameprofile.name().to_owned();
-            if !carrier.player.is_removed() && (frame.is_some() || carrier.has_map) {
+            let name = carrier.player.gameprofile.name();
+            if carrier.player.is_removed() || (frame.is_none() && !carrier.has_map) {
+                self.carried_by.remove(index);
+                self.remove_decoration(name);
+            } else if frame.is_none() && self.tracking_position {
                 let world = carrier.player.get_world();
-                if frame.is_none() && world.key == data.dimension && data.tracking_position {
+                if world.key == self.dimension {
                     let position = carrier.player.position();
                     let nether_time =
-                        (data.dimension.path.as_ref() == "the_nether").then(|| world.game_time());
-                    data.add_decoration(
+                        (self.dimension.path.as_ref() == "the_nether").then(|| world.game_time());
+                    self.add_decoration(
                         &vanilla_map_decoration_types::PLAYER,
-                        name.clone(),
+                        name.to_owned(),
                         position.x,
                         position.z,
                         f64::from(carrier.player.rotation().0),
@@ -105,25 +131,22 @@ impl MapItemSavedData {
                         None,
                     );
                 }
-            } else {
-                data.carried_by.remove(index);
-                data.remove_decoration(&name);
             }
-            if !Arc::ptr_eq(&carrier.player, &player) && carrier.invisible {
-                data.remove_decoration(&name);
+            if carrier.invisible && !Arc::ptr_eq(&carrier.player, player) {
+                self.remove_decoration(name);
             }
             index += 1;
         }
-        if let Some(frame) = frame.filter(|_| data.tracking_position) {
-            if let Some(previous) = data.frames.get(&frame.pos.0.to_array())
+        if let Some(frame) = frame.filter(|_| self.tracking_position) {
+            if let Some(previous) = self.frames.get(&frame.pos.0.to_array())
                 && previous.entity_id != frame.entity_id
             {
                 let key = format!("frame-{}", previous.entity_id);
-                data.remove_decoration(&key);
+                self.remove_decoration(&key);
             }
-            let nether_time = (data.dimension.path.as_ref() == "the_nether")
+            let nether_time = (self.dimension.path.as_ref() == "the_nether")
                 .then(|| player.get_world().game_time());
-            data.add_decoration(
+            self.add_decoration(
                 &vanilla_map_decoration_types::FRAME,
                 format!("frame-{}", frame.entity_id),
                 f64::from(frame.pos.0.x),
@@ -132,20 +155,21 @@ impl MapItemSavedData {
                 nether_time,
                 None,
             );
-            if data.frames.get(&frame.pos.0.to_array()) != Some(&frame) {
-                data.frames.insert(frame.pos.0.to_array(), frame);
-                data.mark_dirty();
+            if self.frames.get(&frame.pos.0.to_array()) != Some(frame) {
+                self.frames.insert(frame.pos.0.to_array(), frame.clone());
+                self.mark_dirty();
             }
         }
         if let Some(decorations) = stack.get(MAP_DECORATIONS) {
+            // TODO: Preserve vanilla item decoration order so overlapping markers layer correctly.
             for (key, entry) in decorations.decorations() {
-                if data.decorations.iter().any(|(existing, _)| existing == key) {
+                if self.decorations.iter().any(|(existing, _)| existing == key) {
                     continue;
                 }
                 let world = player.get_world();
                 let nether_time =
-                    (data.dimension.path.as_ref() == "the_nether").then(|| world.game_time());
-                data.add_decoration(
+                    (self.dimension.path.as_ref() == "the_nether").then(|| world.game_time());
+                self.add_decoration(
                     entry.decoration_type().value(),
                     key.to_owned(),
                     entry.x(),
@@ -181,7 +205,7 @@ impl MapItemSavedData {
         };
         let marker = MapFrame {
             pos: frame.block_position(),
-            rotation: frame.direction().get_2d_data_value() * 90,
+            rotation: frame.direction().get_2d_data_value() * DEGREE_90 as i32,
             entity_id: frame.id(),
         };
         let mut players = Vec::new();
@@ -189,9 +213,16 @@ impl MapItemSavedData {
             players.push(Arc::clone(player));
             true
         });
+        if players.is_empty() {
+            return;
+        }
+        let carriers = Self::capture_carriers(&data, &players, &stack);
         for player in players {
-            Self::tick_carried_by(&data, Arc::clone(&player), &stack, Some(marker.clone()));
-            let packet = data.lock().update_packet(id, &player);
+            let packet = {
+                let mut data = data.lock();
+                data.update_carried_by(&player, &stack, Some(&marker), &carriers);
+                data.update_packet(id, &player)
+            };
             if let Some(packet) = packet {
                 player.send_packet(packet);
             }

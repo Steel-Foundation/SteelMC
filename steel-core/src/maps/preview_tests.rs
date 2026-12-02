@@ -141,13 +141,16 @@ fn existing_biome_work_resumes_on_readiness_or_unload_without_expanding_the_load
             holder.insert_chunk(chunk, ChunkStatus::Biomes);
             assert!(matches!(
                 future.as_mut().poll(&mut task),
-                Poll::Ready(Some(_))
+                Poll::Ready(Ok(Some(_)))
             ));
         } else {
             holder.clear_load_level();
             holder.update_highest_allowed_status(None);
             holder.wake_all_watchers();
-            assert!(matches!(future.as_mut().poll(&mut task), Poll::Ready(None)));
+            assert!(matches!(
+                future.as_mut().poll(&mut task),
+                Poll::Ready(Ok(None))
+            ));
         }
         assert_eq!(world.chunk_map.chunks.len(), count);
         world.chunk_map.stop_generation_refill_loop();

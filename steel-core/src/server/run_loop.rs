@@ -92,7 +92,7 @@ impl Server {
     /// processed. Callers must stop packet processing before calling this; the standalone
     /// server does so by closing its task tracker and awaiting the drain.
     pub async fn save_and_shutdown(self: &Arc<Self>) {
-        self.finish_pending_loot().await;
+        self.finish_required_jobs().await;
         if let Err(error) = self.flush_known_players().await {
             log::error!("Failed to flush known player cache during shutdown: {error}");
         }
@@ -321,7 +321,7 @@ impl Server {
         self.command_requests.clear();
         self.packet_processor.close_for_tick().await;
         self.packet_processor.stop();
-        self.finish_pending_loot().await;
+        self.finish_required_jobs().await;
         self.jobs.cancel_all();
         self.start_player_disconnect_saves(&mut player_disconnect_saves);
         self.pending_player_disconnects.clear();
@@ -337,9 +337,9 @@ impl Server {
         }
     }
 
-    /// Shutdown maintenance keeps chunk I/O and loot continuations progressing
+    /// Shutdown maintenance keeps chunk I/O and required jobs progressing
     /// before generation workers or affected data are saved and torn down.
-    async fn finish_pending_loot(self: &Arc<Self>) {
+    async fn finish_required_jobs(self: &Arc<Self>) {
         self.jobs.cancel_optional();
         let interval = Duration::from_nanos(self.tick_rate_manager.read().nanoseconds_per_tick);
         while self.jobs.has_required_shutdown_work() {

@@ -110,8 +110,9 @@ use crate::entity::entities::ExperienceOrbEntity;
 use crate::entity::{
     ActiveItemUseState, DEATH_DURATION, Entity, EntityAnchor, EntityBase, EntityEventSource,
     EntityMoveError, EntityMovementEmission, EntitySyncedData, LivingEntity, LivingEntityBase,
-    LivingEntitySyncedData, MobEffectSyncChange, MobEffectSyncPacket, RemovalReason, RiderMove,
-    SharedEntity, apply_entity_look_at, get_kill_credit, start_riding_entities,
+    LivingEntitySyncedData, MobEffectInstance, MobEffectSyncChange, MobEffectSyncPacket,
+    RemovalReason, RiderMove, SharedEntity, apply_entity_look_at, get_kill_credit,
+    start_riding_entities,
 };
 use crate::fluid::get_fluid_state;
 use crate::inventory::equipment::{EntityEquipment, EquipmentSlot};
@@ -754,6 +755,12 @@ impl Player {
         }
     }
 
+    /// Restores saved effects and the remaining absorption hearts before spawn.
+    fn restore_effect_state(&self, effects: &[MobEffectInstance], absorption: f32) {
+        self.entity_data.lock().player_absorption.set(absorption);
+        self.living_base.restore_player_mob_effects(effects);
+    }
+
     /// Immediately flushes dirty player entity data to tracking players and self.
     fn sync_entity_data(&self) {
         let dirty_values = self.entity_data.lock().pack_dirty();
@@ -763,29 +770,6 @@ impl Player {
                 .broadcast_to_entity_trackers(self.id(), packet.clone(), None);
             self.send_packet(packet);
         }
-    }
-
-    fn update_dirty_mob_effect_entity_data(&self) {
-        if !self.living_base.take_effects_dirty() {
-            return;
-        }
-
-        let mut display = self.living_base.mob_effect_display_state();
-        if self.game_mode() == GameType::Spectator {
-            display.particles = ParticleList::default();
-            display.invisible = true;
-        }
-
-        {
-            let mut entity_data = self.entity_data.lock();
-            let living = entity_data.living_entity_mut();
-            living.effect_particles.set(display.particles);
-            living.effect_ambience.set(display.ambient);
-        }
-
-        self.entity_data.set_base_invisible_flag(display.invisible);
-        self.entity_data
-            .set_base_glowing_flag(self.has_glowing_tag() || display.glowing);
     }
 
     /// Handles a custom payload packet.
@@ -1508,10 +1492,6 @@ impl Entity for Player {
         !self.is_removed() && self.get_health() > 0.0
     }
 
-    fn blocks_building(&self) -> bool {
-        true
-    }
-
     fn is_pickable(&self) -> bool {
         !self.is_spectator() && !self.is_removed()
     }
@@ -1638,7 +1618,26 @@ impl Entity for Player {
     }
 
     fn update_data_before_sync(&self) {
-        self.update_dirty_mob_effect_entity_data();
+        if !self.living_base.take_effects_dirty() {
+            return;
+        }
+
+        let mut display = self.living_base.mob_effect_display_state();
+        if self.game_mode() == GameType::Spectator {
+            display.particles = ParticleList::default();
+            display.invisible = true;
+        }
+
+        {
+            let mut entity_data = self.entity_data.lock();
+            let living = entity_data.living_entity_mut();
+            living.effect_particles.set(display.particles);
+            living.effect_ambience.set(display.ambient);
+        }
+
+        self.entity_data.set_base_invisible_flag(display.invisible);
+        self.entity_data
+            .set_base_glowing_flag(self.has_glowing_tag() || display.glowing);
     }
 
     fn max_up_step(&self) -> f32 {
@@ -1850,6 +1849,7 @@ impl LivingEntity for Player {
 
         if self.get_health() <= 0.0 {
             self.tick_death();
+            self.tick_food_data();
         } else {
             let world = self.get_world();
             self.block_breaking.lock().tick(self, &world);
@@ -1858,13 +1858,8 @@ impl LivingEntity for Player {
             self.advancements.lock().flush_dirty(self, true);
             self.living_base.refresh_speed_from_attributes();
             self.tick_food_data();
-
-            if self.is_sprinting() && !self.food_data.lock().has_enough_food() {
-                self.set_sprinting(false);
-            }
         }
 
-        self.synchronize_special_item_updates();
         if self.disconnect_if_floating_too_long() {
             return;
         }
@@ -2001,6 +1996,10 @@ impl LivingEntity for Player {
                 EquipmentSlot::Head,
             ],
         );
+    }
+
+    fn hurt_helmet(&self, source: &DamageSource, damage: f32) {
+        self.do_hurt_equipment(source, damage, &[EquipmentSlot::Head]);
     }
 
     fn actually_hurt(&self, world: &World, source: &DamageSource, amount: f32) {

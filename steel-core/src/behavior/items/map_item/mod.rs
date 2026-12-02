@@ -51,7 +51,7 @@ impl ItemBehavior for EmptyMapItem {
                 inventory.set_item_in_hand(context.hand, map);
                 return None;
             }
-            if inventory.add(&mut map) {
+            if inventory.add(&mut map) || player.has_infinite_materials() {
                 None
             } else {
                 Some(map)

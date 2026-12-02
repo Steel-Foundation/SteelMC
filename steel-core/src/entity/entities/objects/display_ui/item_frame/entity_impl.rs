@@ -143,12 +143,13 @@ impl Entity for ItemFrameEntity {
 
     fn spawn_at_location(&self, item: ItemStack, y_offset: f64) -> Option<Arc<ItemEntity>> {
         let direction = self.direction().offset_vec().as_dvec3();
+        let drop_offset = f64::from(0.15_f32);
         self.spawn_at_location_with_offset(
             item,
             DVec3::new(
-                direction.x * f64::from(0.15_f32),
+                direction.x * drop_offset,
                 y_offset,
-                direction.z * f64::from(0.15_f32),
+                direction.z * drop_offset,
             ),
         )
     }
@@ -212,7 +213,7 @@ impl Entity for ItemFrameEntity {
         self.entity_data
             .lock()
             .rotation
-            .set(i32::from(nbt.byte_value("ItemRotation").unwrap_or(0)) % 8);
+            .set(i32::from(nbt.byte_value("ItemRotation").unwrap_or(0)) % Self::NUM_ROTATIONS);
         self.frame_state.lock().drop_chance = nbt
             .get("ItemDropChance")
             .and_then(|value| value.codec_f32())

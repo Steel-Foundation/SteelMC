@@ -488,6 +488,7 @@ mod tests {
         fn pop_box(&self) -> WorldAabb {
             self.bounding_box()
         }
+
         fn direction(&self) -> Direction {
             self.direction
         }
@@ -497,6 +498,7 @@ mod tests {
         fn item(&self) -> ItemStack {
             ItemStack::empty()
         }
+
         fn analog_output(&self) -> i32 {
             self.analog_output
         }

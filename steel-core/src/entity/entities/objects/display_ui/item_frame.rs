@@ -26,6 +26,7 @@ use crate::{behavior::BLOCK_BEHAVIORS, maps::MapFrame, player::Player};
 
 /// Displayed items, including map hit bounds, shared markers, and comparator output.
 #[entity_behavior(class = "ItemFrame")]
+#[entity_behavior(class = "GlowItemFrame")]
 pub struct ItemFrameEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
@@ -54,6 +55,8 @@ unsafe impl DowncastType for ItemFrameEntity {
 }
 
 impl ItemFrameEntity {
+    const NUM_ROTATIONS: i32 = 8;
+
     /// Creates a fresh item frame from the generic entity factory path.
     #[must_use]
     pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
@@ -108,8 +111,11 @@ impl ItemFrameEntity {
     #[must_use]
     pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
         let position = load.position;
+        let base = EntityBase::from_load(load, entity_type.dimensions);
+        // A loaded frame can send its initial map before entering entity-ticking range.
+        base.mark_velocity_sync();
         Self {
-            base: EntityBase::from_load(load, entity_type.dimensions),
+            base,
             entity_type,
             entity_data: SyncMutex::new(ItemFrameEntityData::new()),
             block_attached_entity_base: BlockAttachedEntityBase::new(BlockPos::new(
@@ -155,7 +161,10 @@ impl ItemFrameEntity {
 
     /// Sets the displayed rotation, preserving Java's signed remainder behavior.
     pub fn set_rotation(&self, rotation: i32) {
-        self.entity_data.lock().rotation.set(rotation % 8);
+        self.entity_data
+            .lock()
+            .rotation
+            .set(rotation % Self::NUM_ROTATIONS);
         if let Some(world) = self.level() {
             world.update_neighbor_for_output_signal(
                 self.block_attached_entity_base.pos(),
@@ -172,7 +181,7 @@ impl ItemFrameEntity {
         };
         data.lock().removed_from_frame(&MapFrame {
             pos: self.block_attached_entity_base.pos(),
-            rotation: self.direction().get_2d_data_value() * 90,
+            rotation: self.direction().get_2d_data_value() * DEGREE_90 as i32,
             entity_id: self.id(),
         });
     }
@@ -339,7 +348,7 @@ impl ItemFrame for ItemFrameEntity {
         if entity_data.item.get().is_empty() {
             0
         } else {
-            *entity_data.rotation.get() % 8 + 1
+            *entity_data.rotation.get() % Self::NUM_ROTATIONS + 1
         }
     }
 }

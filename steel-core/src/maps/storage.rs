@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, io, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    io,
+    sync::{Arc, Weak},
+};
 
 use serde::{Deserialize, Serialize};
 use steel_registry::{
@@ -6,13 +10,15 @@ use steel_registry::{
 };
 use steel_utils::{
     BlockPos, Identifier,
-    locks::{AsyncMutex, SyncMutex},
+    locks::{AsyncMutex, SyncMutex, SyncRwLock},
     saved_data::{SavedDataManager, names},
 };
 use wincode::{SchemaRead, SchemaWrite};
 
 use super::{MAP_SIZE, MapBanner, MapFrame, MapItemSavedData};
-use crate::server::worlds::WorldMap;
+use crate::server::{jobs::ServerJobQueue, worlds::WorldMap};
+
+const INITIAL_LAST_MAP_ID: i32 = -1;
 
 #[derive(Deserialize, Serialize)]
 struct PersistentMapIndex {
@@ -23,7 +29,7 @@ struct PersistentMapIndex {
 impl Default for PersistentMapIndex {
     fn default() -> Self {
         Self {
-            last_id: -1,
+            last_id: INITIAL_LAST_MAP_ID,
             maps: Vec::new(),
         }
     }
@@ -128,7 +134,7 @@ impl PersistentMap {
                 banner.key(),
                 f64::from(banner.pos.0.x),
                 f64::from(banner.pos.0.z),
-                180.0,
+                MapBanner::DECORATION_ROTATION_DEGREES,
                 None,
                 banner.name.clone(),
             );
@@ -167,19 +173,22 @@ struct MapState {
 /// In-memory map access for ticks; the domain service performs all disk I/O.
 pub(crate) struct MapStorage {
     state: SyncMutex<MapState>,
+    /// Serializes snapshot writes while terrain updates continue.
     save_lock: AsyncMutex<()>,
+    pub(super) jobs: SyncRwLock<Weak<ServerJobQueue>>,
 }
 
 impl Default for MapStorage {
     fn default() -> Self {
         Self {
             state: SyncMutex::new(MapState {
-                last_id: -1,
+                last_id: INITIAL_LAST_MAP_ID,
                 maps: BTreeMap::new(),
                 revision: 0,
                 saved_revision: 0,
             }),
             save_lock: AsyncMutex::new(()),
+            jobs: SyncRwLock::new(Weak::new()),
         }
     }
 }
@@ -216,6 +225,7 @@ impl MapStorage {
                 saved_revision: 0,
             }),
             save_lock: AsyncMutex::new(()),
+            jobs: SyncRwLock::new(Weak::new()),
         })
     }
     async fn save(&self, manager: &SavedDataManager) -> io::Result<usize> {
@@ -252,6 +262,7 @@ impl MapStorage {
             manager
                 .save_wincode(names::MAP_DATA.with_index(id), &snapshot)
                 .await?;
+            // Edits made during the write have a newer revision and stay dirty.
             map.lock().saved_revision = revision;
             saved_count += 1;
         }
@@ -299,6 +310,12 @@ impl DomainMaps {
         Ok(Self { domains })
     }
 
+    pub(crate) fn bind_jobs(&self, jobs: &Arc<ServerJobQueue>) {
+        for storage in self.domains.values() {
+            *storage.jobs.write() = Arc::downgrade(jobs);
+        }
+    }
+
     pub(crate) async fn save(&self, worlds: &WorldMap) -> io::Result<usize> {
         let mut saved_count = 0;
         for (domain, storage) in &self.domains {
@@ -315,14 +332,80 @@ impl DomainMaps {
 
 #[cfg(test)]
 mod tests {
-    use std::{env::temp_dir, fs, io::ErrorKind};
+    use std::{env::temp_dir, fs, io::ErrorKind, time::Duration};
     use tokio::runtime::Builder;
+    use tokio::time::timeout;
 
     use steel_registry::init_vanilla_registry;
     use steel_utils::saved_data::SavedDataManager;
     use text_components::TextComponent;
 
     use super::*;
+    use crate::{
+        bootstrap::init_globals,
+        test_support::{TestPlayerBuilder, fresh_test_world},
+    };
+
+    #[test]
+    fn save_captures_current_pixels_while_terrain_waits_for_a_chunk() {
+        const SAVE_TIMEOUT: Duration = Duration::from_secs(5);
+
+        init_globals();
+        let root = temp_dir().join(format!("steel-map-update-save-{}", uuid::Uuid::new_v4()));
+        let manager = SavedDataManager::new(Some(&root));
+        let fixture = fresh_test_world("map_autosave");
+        let world = &fixture.world;
+        let player = TestPlayerBuilder::new(Arc::clone(world), "MapUpdater", 1).build();
+        let storage = Arc::clone(&world.maps.read());
+        let jobs = Arc::new(ServerJobQueue::new());
+        *storage.jobs.write() = Arc::downgrade(&jobs);
+        let runtime = Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let id = storage.insert(MapItemSavedData::create_fresh(
+                0.0,
+                0.0,
+                0,
+                true,
+                false,
+                world.key.clone(),
+            ));
+            let map = storage.get(id).expect("map");
+            map.lock().set_color(7, 9, 45);
+            MapItemSavedData::update(&map, world, &player).expect("terrain pass");
+            assert!(jobs.has_required_shutdown_work());
+
+            // Poll the save first so it captures the snapshot before the edit.
+            let (saved, ()) = tokio::join!(
+                biased;
+                timeout(SAVE_TIMEOUT, storage.save(&manager)),
+                async { map.lock().set_color(7, 9, 46) },
+            );
+            assert_eq!(
+                saved.expect("save while terrain waits").expect("save map"),
+                1
+            );
+            assert!(jobs.has_required_shutdown_work());
+            jobs.cancel_all();
+
+            let reloaded = MapStorage::load(&manager).await.expect("reload map");
+            assert_eq!(
+                reloaded.get(id).expect("saved map").lock().colors()[9 * MAP_SIZE + 7],
+                45
+            );
+            assert_eq!(storage.save(&manager).await.expect("save later pixel"), 1);
+            let reloaded = MapStorage::load(&manager)
+                .await
+                .expect("reload updated map");
+            assert_eq!(
+                reloaded.get(id).expect("updated map").lock().colors()[9 * MAP_SIZE + 7],
+                46
+            );
+        });
+        fs::remove_dir_all(root).expect("remove fixture files");
+    }
 
     #[test]
     fn save_reload_retains_pixels_markers_and_id_allocation_and_only_writes_dirty_maps() {

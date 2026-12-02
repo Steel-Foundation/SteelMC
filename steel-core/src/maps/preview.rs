@@ -70,7 +70,8 @@ impl MapItemSavedData {
                     quart.z >> QUARTS_PER_SECTION_BITS,
                 );
                 if cached_pos != Some(chunk_pos) {
-                    cached = MapChunk::load_if_present(world, chunk_pos, ChunkStatus::Biomes).await;
+                    cached =
+                        MapChunk::load_if_present(world, chunk_pos, ChunkStatus::Biomes).await?;
                     cached_pos = Some(chunk_pos);
                 }
                 let biome = if let Some(chunk) = cached

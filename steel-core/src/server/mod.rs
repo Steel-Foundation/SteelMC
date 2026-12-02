@@ -254,6 +254,7 @@ pub async fn test_server_with_worlds_and_config(
     }
 
     let jobs = Arc::new(ServerJobQueue::new());
+    maps.bind_jobs(&jobs);
     for world in worlds.values() {
         *world.loot_jobs.write() = Arc::downgrade(&jobs);
     }
@@ -854,6 +855,7 @@ impl Server {
             .await
             .map_err(|error| format!("Failed to load map data: {error}"))?;
         let jobs = Arc::new(ServerJobQueue::new());
+        maps.bind_jobs(&jobs);
         for world in worlds.values() {
             *world.loot_jobs.write() = Arc::downgrade(&jobs);
         }

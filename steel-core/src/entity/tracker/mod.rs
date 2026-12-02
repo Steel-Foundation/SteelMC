@@ -5,7 +5,7 @@
 //! player's view distance, and then checks horizontal squared distance.
 
 use crate::maps::MapItemSavedData;
-use std::sync::Arc;
+use std::{mem, sync::Arc};
 
 use glam::DVec3;
 use rustc_hash::FxHashSet;
@@ -16,18 +16,19 @@ use steel_protocol::packets::game::{
 };
 use steel_registry::entity_data::DataValue;
 use steel_registry::{RegistryEntry, vanilla_entities};
-use steel_utils::ChunkPos;
 use steel_utils::locks::{SyncMutex, SyncRwLock};
+use steel_utils::{ChunkPos, SectionPos};
 
 use crate::chunk::player_chunk_view::PlayerChunkView;
 use crate::entity::leash::Leashable;
 use crate::entity::{
-    AbstractHurtingProjectile, Entity, EntityMovementSyncPacket, MobEffectSyncPacket,
+    AbstractHurtingProjectile, Entity, EntityMovementSyncPacket, ItemFrame, MobEffectSyncPacket,
     ServerEntityMovementSyncState, ServerEntityMovementSyncUpdate, SharedEntity, WeakEntity,
 };
 use crate::player::Player;
 
 const BLOCKS_PER_CHUNK: f64 = 16.0;
+const FRAMED_MAP_SYNC_INTERVAL_TICKS: i32 = 10;
 
 /// World-level entity tracker.
 pub struct EntityTracker {
@@ -78,8 +79,25 @@ struct TrackedEntity {
     tracking_range: EntityTrackingRange,
     /// Current chunk used by the player-view predicate.
     registered_chunk: ChunkPos,
+    /// The section seen by the previous tracker pass for an item frame.
+    last_frame_section: SyncMutex<SectionPos>,
     /// Players currently tracking this entity (interior mutable for concurrent access).
     seen_by: SyncRwLock<FxHashSet<i32>>,
+}
+
+impl TrackedEntity {
+    fn should_sync_frame(&self, frame: &dyn ItemFrame) -> bool {
+        let section = SectionPos::from_entity_pos(frame.position());
+        let section_changed =
+            mem::replace(&mut *self.last_frame_section.lock(), section) != section;
+        section_changed
+            || frame.needs_velocity_sync()
+            || frame.level().is_some_and(|world| {
+                world
+                    .chunk_map
+                    .in_entity_ticking_range(ChunkPos::new(section.x(), section.z()))
+            })
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -184,6 +202,7 @@ impl EntityTracker {
             last_leash_holder_id: SyncMutex::new(leash_holder_id(entity.as_ref())),
             tracking_range,
             registered_chunk,
+            last_frame_section: SyncMutex::new(SectionPos::from_entity_pos(pos)),
             seen_by: SyncRwLock::new(players_to_notify),
         };
 
@@ -357,10 +376,15 @@ impl EntityTracker {
                 return true;
             }
 
+            let frame = entity.as_item_frame();
+            if frame.is_some_and(|frame| !tracked.should_sync_frame(frame)) {
+                return true;
+            }
+
             entity.update_data_before_sync();
 
-            if tracked.server_entity.lock().tick_count() % 10 == 0
-                && let Some(frame) = entity.as_item_frame()
+            if let Some(frame) = frame
+                && tracked.server_entity.lock().tick_count() % FRAMED_MAP_SYNC_INTERVAL_TICKS == 0
             {
                 MapItemSavedData::synchronize_frame(frame);
             }
@@ -397,6 +421,8 @@ impl EntityTracker {
 
             let dirty_entity_data = entity.pack_dirty_entity_data();
             let has_dirty_entity_data = dirty_entity_data.is_some();
+            let (predicted_movement, sync_position) = entity.base().take_movement_interpolation();
+
             let result =
                 tracked
                     .server_entity
@@ -413,6 +439,9 @@ impl EntityTracker {
                         body_rotation: entity.rotation(),
                         head_yaw: entity.head_yaw(),
                         on_ground: entity.on_ground(),
+                        uses_stepped_interpolation: entity.uses_stepped_interpolation(),
+                        predicted_movement,
+                        sync_position,
                         needs_velocity_sync: entity.needs_velocity_sync(),
                         has_dirty_entity_data,
                         force_velocity_sync: entity.forces_fall_flying_velocity_sync(),

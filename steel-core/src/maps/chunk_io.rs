@@ -1,4 +1,10 @@
-use std::{future::poll_fn, io, sync::Arc, task::Poll};
+use std::{
+    future::{Future, poll_fn},
+    io,
+    pin::pin,
+    sync::Arc,
+    task::Poll,
+};
 
 use steel_utils::ChunkPos;
 
@@ -36,22 +42,38 @@ impl MapChunk {
         world: &Arc<World>,
         pos: ChunkPos,
         status: ChunkStatus,
-    ) -> Option<Self> {
-        let holder = world
+    ) -> io::Result<Option<Self>> {
+        let Some(holder) = world
             .chunk_map
             .chunks
-            .read_sync(&pos, |_, holder| Arc::clone(holder))?;
+            .read_sync(&pos, |_, holder| Arc::clone(holder))
+        else {
+            return Ok(None);
+        };
         if holder.is_status_disallowed(status) {
-            return None;
+            return Ok(None);
         }
         if holder.try_chunk(status).is_none() {
             holder.schedule_chunk_generation_task_b(status, &world.chunk_map);
-            holder.await_chunk(status).await?;
+            let ready = {
+                let mut chunk = pin!(holder.await_chunk(status));
+                poll_fn(|cx| match chunk.as_mut().poll(cx) {
+                    Poll::Ready(chunk) => Poll::Ready(Ok(chunk.is_some())),
+                    Poll::Pending => match holder.generation_load_error() {
+                        Some(error) => Poll::Ready(Err(io::Error::new(error.kind(), error))),
+                        None => Poll::Pending,
+                    },
+                })
+                .await?
+            };
+            if !ready {
+                return Ok(None);
+            }
         }
-        Some(Self {
+        Ok(Some(Self {
             holder,
             _request: None,
-        })
+        }))
     }
 
     pub(super) async fn load(
@@ -70,7 +92,10 @@ impl MapChunk {
 
     pub(super) async fn from_request(request: ChunkRequestHandle) -> io::Result<Self> {
         poll_fn(|_| match request.poll() {
-            ChunkRequestState::Pending { .. } => Poll::Pending,
+            ChunkRequestState::Pending { .. } => match request.load_error() {
+                Some(error) => Poll::Ready(Err(io::Error::new(error.kind(), error))),
+                None => Poll::Pending,
+            },
             ChunkRequestState::Cancelled => Poll::Ready(Err(io::Error::new(
                 io::ErrorKind::Interrupted,
                 "map chunk request was cancelled",
