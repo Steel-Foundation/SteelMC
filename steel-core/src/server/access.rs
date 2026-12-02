@@ -466,18 +466,15 @@ impl AccessControl {
             Ok(raw) => match toml::from_str::<BanListFile<K>>(&raw) {
                 Ok(file) => {
                     let now = Utc::now();
-                    let mut entries = FxHashMap::default();
-                    let mut had_expired = false;
-                    for entry in file.entries {
-                        if entry.is_expired(now) {
-                            had_expired = true;
-                        } else {
-                            entries.insert(entry.target.clone(), entry);
-                        }
-                    }
+                    let entries = file
+                        .entries
+                        .into_iter()
+                        .filter(|entry| !entry.is_expired(now))
+                        .map(|entry| (entry.target.clone(), entry))
+                        .collect();
                     BanList {
                         entries,
-                        dirty: had_expired,
+                        dirty: false,
                     }
                 }
                 Err(e) => {
