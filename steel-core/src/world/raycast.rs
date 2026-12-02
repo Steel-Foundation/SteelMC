@@ -1,6 +1,7 @@
 use super::*;
 use crate::chunk::gameplay_chunk_lookup_cache::LocalFullChunkHolderCache;
 use crate::physics::block_has_extensible_collision_behavior;
+use glam::IVec3;
 use steel_math::{lerp, vector::lerp_vec3};
 use steel_registry::blocks::BlockRef;
 
@@ -513,7 +514,7 @@ fn is_collision_path_clear(
     }
 
     let difference = to - from;
-    let step = glam::IVec3::new(
+    let step = IVec3::new(
         minecraft_sign(difference.x),
         minecraft_sign(difference.y),
         minecraft_sign(difference.z),
@@ -725,7 +726,7 @@ impl World {
 
         let difference = to - from;
 
-        let step = glam::IVec3::new(
+        let step = IVec3::new(
             minecraft_sign(difference.x),
             minecraft_sign(difference.y),
             minecraft_sign(difference.z),
@@ -1302,7 +1303,7 @@ impl World {
 
         let difference = to - from;
 
-        let step = glam::IVec3::new(
+        let step = IVec3::new(
             minecraft_sign(difference.x),
             minecraft_sign(difference.y),
             minecraft_sign(difference.z),

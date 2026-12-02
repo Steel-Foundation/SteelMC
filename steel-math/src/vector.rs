@@ -6,8 +6,7 @@ use glam::DVec3;
 
 use crate::{lerp, trig};
 
-/// Component-wise `Mth.lerp`. Unlike `DVec3::lerp`, this keeps vanilla's operation
-/// order, which can round a crossing to a different block boundary.
+/// Component-wise `Mth.lerp`; unlike `DVec3::lerp`, it preserves vanilla's rounding.
 #[inline]
 #[must_use]
 pub fn lerp_vec3(alpha: f64, start: DVec3, end: DVec3) -> DVec3 {
