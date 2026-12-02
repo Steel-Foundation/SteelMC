@@ -14,7 +14,9 @@ use crate::density::DensityFunction;
 
 use super::TranspilerInput;
 use super::context::TranspileContext;
-use super::graph::{collect_interpolated_inners, is_flat_cached, unwrap_markers};
+use super::graph::{
+    collect_interpolated_inners, is_flat_cached, same_corner_sampler, unwrap_markers,
+};
 use super::naming::{
     named_fn_ident, named_fn_ident_simd, router_cache_field_ident, router_compute_fn_ident,
     sanitize_name,
@@ -175,8 +177,8 @@ impl TranspileContext {
     /// `Interpolated` markers: `fill_cell_corner_densities`, `combine_interpolated`,
     /// and per-entry combine functions for `vein_toggle`/`vein_ridged`.
     ///
-    /// Each marker occurrence gets its own channel in a contiguous array,
-    /// starting with `final_density`, then vein and material entries.
+    /// Marker occurrences follow the combine traversal. Identical corner
+    /// samplers share a channel in the physical interpolation array.
     #[expect(clippy::too_many_lines, reason = "splitting would hurt readability")]
     pub(super) fn gen_all_interpolation_functions(
         &mut self,
@@ -229,24 +231,35 @@ impl TranspileContext {
             }
         }
 
-        let total_count = all_inners.len();
+        let mut corner_samplers: Vec<&DensityFunction> = Vec::with_capacity(all_inners.len());
+        for inner in &all_inners {
+            let inner = unwrap_markers(inner);
+            let channel = corner_samplers
+                .iter()
+                .position(|sampler| same_corner_sampler(sampler, inner))
+                .unwrap_or_else(|| {
+                    corner_samplers.push(inner);
+                    corner_samplers.len() - 1
+                });
+            self.interpolated_param_channels.push(channel);
+        }
+
+        let total_count = corner_samplers.len();
         let total_count_lit = Literal::usize_unsuffixed(total_count);
 
         // Phase 2: Generate fill_cell_corner_densities with all channels.
         self.fill_mode = true;
         let mut inner_stmts = Vec::with_capacity(total_count);
-        for (i, inner_df) in all_inners.iter().enumerate() {
+        for (i, inner) in corner_samplers.iter().enumerate() {
             let idx = Literal::usize_unsuffixed(i);
-            let inner = unwrap_markers(inner_df);
             let expr = self.gen_expr(inner, input, false);
             inner_stmts.push(quote! { out[#idx] = #expr; });
         }
         let fill_spline_fns = mem::take(&mut self.spline_fns);
 
         let mut inner_stmts_simd = Vec::with_capacity(total_count);
-        for (i, inner_df) in all_inners.iter().enumerate() {
+        for (i, inner) in corner_samplers.iter().enumerate() {
             let idx = Literal::usize_unsuffixed(i);
-            let inner = unwrap_markers(inner_df);
             let expr_simd = self.gen_expr_simd(inner, input, false);
             let value_simd = format_ident!("__values_simd_{i}");
             inner_stmts_simd.push(quote! {
@@ -278,7 +291,9 @@ impl TranspileContext {
             .map_or_else(
                 || quote! { None },
                 |channels| {
-                    let channels = channels.iter().map(|&c| Literal::usize_unsuffixed(c));
+                    let channels = channels
+                        .iter()
+                        .map(|&c| Literal::usize_unsuffixed(self.interpolated_param_channels[c]));
                     quote! { Some(&[#(#channels),*]) }
                 },
             );
@@ -352,8 +367,7 @@ impl TranspileContext {
         };
 
         quote! {
-            /// Total number of independently interpolated channels across all
-            /// router entries (final_density + vein_toggle + vein_ridged).
+            /// Total number of distinct interpolation channels across all router entries.
             pub const INTERPOLATED_COUNT: usize = #total_count_lit;
 
             /// Whether vein functions have interpolation channels.

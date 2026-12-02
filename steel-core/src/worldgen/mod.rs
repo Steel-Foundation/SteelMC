@@ -3,6 +3,8 @@
 //! This module provides the integration between extracted vanilla worldgen data
 //! and the world generation pipeline.
 
+use std::ops::Range;
+
 /// World-carving: runtime context + carver implementations.
 pub mod carver;
 #[cfg(test)]
@@ -23,6 +25,16 @@ pub use generator::{ChunkGenerator, EmptyChunkGenerator, FlatChunkGenerator, Van
 pub use region::WorldGenRegion;
 pub use steel_worldgen::density_functions::overworld::OverworldColumnCache;
 pub use steel_worldgen::noise::EndIslands;
+
+/// Material ore values are contiguous within each vertical column.
+const fn material_ore_vein_column_range(
+    local_x: usize,
+    local_z: usize,
+    column_value_count: usize,
+) -> Range<usize> {
+    let start = (local_x * 16 + local_z) * column_value_count;
+    start..start + column_value_count
+}
 
 /// Compatibility path for the per-chunk carving bitset.
 /// Compatibility path for generator context types.
