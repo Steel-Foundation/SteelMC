@@ -35,7 +35,7 @@ pub enum RegionGenerationError {
         /// Requested maximum corner.
         max: ChunkPos,
     },
-    /// A step was disallowed, cancelled or panicked.
+    /// A step failed to complete.
     #[error("{status:?} generation failed at {pos:?}")]
     StepFailed {
         /// Status the failed step targeted.
@@ -187,7 +187,7 @@ impl ChunkMap {
             pos,
         };
         match ready {
-            Some(ready) => ready.await.ok_or(failed),
+            Some(ready) => ready.await.map_err(|_| failed),
             None => Err(failed),
         }
     }
