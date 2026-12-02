@@ -6,7 +6,7 @@ mod spawn_armor;
 use crate::entity::component::props::layer_props;
 use crate::entity::component::{Component, Components as _, Has};
 use crate::entity::entity;
-use crate::entity::leash::{LeashData, Leashable};
+use crate::entity::leash::{LeashData, LeashSlot, Leashable};
 use crate::entity::prelude::*;
 use crate::entity::{Ageable, EntityProps};
 use crate::physics::MoveResult;
@@ -34,16 +34,16 @@ use steel_registry::data_components::vanilla_components::CUSTOM_NAME;
 use steel_registry::enchantment_effect::EnchantmentEffectComponent;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
-use steel_registry::items::ItemRef;
+use steel_registry::items::{Item, ItemRef};
 use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_entity_data::MobEntityData;
 use steel_registry::{
-    REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_attributes, vanilla_damage_types,
+    REGISTRY, RegistryExt, TagRef, TaggedRegistryExt, vanilla_attributes, vanilla_damage_types,
     vanilla_entities, vanilla_entity_type_tags::EntityTypeTag, vanilla_game_events,
     vanilla_game_rules, vanilla_items,
 };
-use steel_utils::locks::CheckedMutex;
+use steel_utils::locks::SyncMutex;
 use steel_utils::types::{Difficulty, InteractionHand};
 use steel_utils::{
     BlockPos, ChunkPos, Downcast as _, DowncastType, DowncastTypeKey, Identifier, TICKS_PER_SECOND,
@@ -176,13 +176,13 @@ impl DropChances {
 pub struct MobBase {
     goal_selector: GoalSelector,
     target_selector: GoalSelector,
-    target: CheckedMutex<Option<WeakEntity>>,
-    sensing: CheckedMutex<Sensing>,
-    controls: CheckedMutex<MobControls>,
-    navigation: CheckedMutex<PathNavigation>,
-    pathfinding_malus: CheckedMutex<PathfindingMalus>,
-    state: CheckedMutex<MobState>,
-    leash_data: CheckedMutex<Option<LeashData>>,
+    target: SyncMutex<Option<WeakEntity>>,
+    sensing: SyncMutex<Sensing>,
+    controls: SyncMutex<MobControls>,
+    navigation: SyncMutex<PathNavigation>,
+    pathfinding_malus: SyncMutex<PathfindingMalus>,
+    state: SyncMutex<MobState>,
+    leash_data: LeashSlot,
 }
 
 /// A mob's plain per-instance values: persistence, loot, home and timers.
@@ -220,12 +220,12 @@ impl MobBase {
         let mob_base = Self {
             goal_selector: GoalSelector::new(),
             target_selector: GoalSelector::new(),
-            target: CheckedMutex::new(None),
-            sensing: CheckedMutex::new(Sensing::new()),
-            controls: CheckedMutex::new(MobControls::new()),
-            navigation: CheckedMutex::new(PathNavigation::new()),
-            pathfinding_malus: CheckedMutex::new(PathfindingMalus::new()),
-            state: CheckedMutex::new(MobState {
+            target: SyncMutex::new(None),
+            sensing: SyncMutex::new(Sensing::new()),
+            controls: SyncMutex::new(MobControls::new()),
+            navigation: SyncMutex::new(PathNavigation::new()),
+            pathfinding_malus: SyncMutex::new(PathfindingMalus::new()),
+            state: SyncMutex::new(MobState {
                 persistence_required: false,
                 can_pick_up_loot: false,
                 drop_chances: DropChances::DEFAULT,
@@ -235,7 +235,7 @@ impl MobBase {
                 ambient_sound_time: 0,
                 xp_reward: 0,
             }),
-            leash_data: CheckedMutex::new(None),
+            leash_data: LeashSlot::new(),
         };
         construct(&mob_base);
         mob_base
@@ -252,7 +252,7 @@ impl MobBase {
     }
 
     #[must_use]
-    pub(crate) const fn sensing(&self) -> &CheckedMutex<Sensing> {
+    pub(crate) const fn sensing(&self) -> &SyncMutex<Sensing> {
         &self.sensing
     }
 
@@ -295,21 +295,21 @@ impl MobBase {
     }
 
     #[must_use]
-    pub const fn controls(&self) -> &CheckedMutex<MobControls> {
+    pub const fn controls(&self) -> &SyncMutex<MobControls> {
         &self.controls
     }
 
     #[must_use]
-    pub const fn navigation(&self) -> &CheckedMutex<PathNavigation> {
+    pub const fn navigation(&self) -> &SyncMutex<PathNavigation> {
         &self.navigation
     }
 
     #[must_use]
-    pub const fn pathfinding_malus(&self) -> &CheckedMutex<PathfindingMalus> {
+    pub const fn pathfinding_malus(&self) -> &SyncMutex<PathfindingMalus> {
         &self.pathfinding_malus
     }
 
-    const fn leash_data(&self) -> &CheckedMutex<Option<LeashData>> {
+    const fn leash_data(&self) -> &LeashSlot {
         &self.leash_data
     }
 
@@ -373,7 +373,7 @@ layer_props! {
         /// `Mob.canBeLeashed`, before the leash state is considered.
         fn mob_can_be_leashed() -> bool;
         /// `Mob.getPreferredWeaponType`: the item tag this mob favors when picking up weapons.
-        fn preferred_weapon_type() -> Option<Identifier>;
+        fn preferred_weapon_type() -> Option<TagRef<Item>>;
         /// `Mob.checkSpawnRules`: the type's own spawn predicate.
         fn check_spawn_rules(world: &Arc<World>, reason: EntitySpawnReason) -> bool;
         /// `Mob.getPickupReach`: how far the item-pickup search box is inflated.
@@ -702,7 +702,7 @@ pub fn mob_can_be_leashed<E: Parts>(entity: &E) -> bool {
 }
 
 /// `Mob`'s [`MobProps::preferred_weapon_type`].
-pub const fn preferred_weapon_type<E: Parts>(_entity: &E) -> Option<Identifier> {
+pub const fn preferred_weapon_type<E: Parts>(_entity: &E) -> Option<TagRef<Item>> {
     None
 }
 
@@ -1776,7 +1776,7 @@ impl<'a> Mob<'a> {
             fast_floor(self.eye_y()),
             fast_floor(self.position().z),
         );
-        let brightness = world.light_level_dependent_magic_value(eye_pos);
+        let brightness = self.light_level_dependent_magic_value();
         // Rain at either the feet or bounding-box top prevents burning.
         let feet_pos = self.block_position();
         let in_rain = world.is_raining_at(feet_pos)
@@ -2184,7 +2184,7 @@ pub const fn mob_interact<E: Parts>(
 
 // Every mob is `Leashable`.
 impl<T: MobTable> Leashable for T {
-    fn leash_data(&self) -> &CheckedMutex<Option<LeashData>> {
+    fn leash_data(&self) -> &LeashSlot {
         self.get::<MobBase>().leash_data()
     }
 

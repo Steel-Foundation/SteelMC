@@ -5,7 +5,8 @@ use steel_registry::entity_variant::MooshroomVariant;
 use steel_registry::stat::vanilla_stat_types;
 use steel_registry::{DyeColor, vanilla_custom_stats};
 use steel_utils::TICKS_PER_SECOND;
-use steel_utils::locks::CheckedMutex;
+use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtValueInput as _;
 
 use std::ops::Deref;
 
@@ -306,7 +307,7 @@ pub fn base_tick<E: Parts>(entity: &E) {
     living.living_base().tick_last_hurt_by_player_memory();
     living
         .living_base()
-        .tick_living_combat_memory(living.tick_count());
+        .tick_living_combat_memory(living.level().as_deref(), living.tick_count());
 }
 
 /// `LivingEntity`'s [`EntityProps::set_y_body_rot`].
@@ -475,6 +476,7 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E> {
         tick: tick::<E>,
         base_tick: base_tick::<E>,
         hurt: hurt::<E>,
+        blocks_building: |_| true,
         set_y_body_rot: set_y_body_rot::<E>,
         stop_riding: stop_riding::<E>,
         ride_tick: ride_tick::<E>,
@@ -658,7 +660,7 @@ impl<'a> Living<'a> {
 
     /// Returns a reference to this entity's attribute map.
     #[must_use]
-    pub const fn attributes(&self) -> &'a CheckedMutex<AttributeMap> {
+    pub const fn attributes(&self) -> &'a SyncMutex<AttributeMap> {
         self.living_base().attributes()
     }
 
@@ -668,30 +670,43 @@ impl<'a> Living<'a> {
         self.living_base().drain_dirty_mob_effects()
     }
 
-    /// Saves equipment slots to NBT.
+    /// Saves the equipment slots this entity's storage saves.
     pub fn save_equipment(&self, nbt: &mut NbtCompound) {
-        let mut equipment = NbtCompound::new();
+        let equipment = self.living_base().equipment().lock();
+        let mut saved = NbtCompound::new();
+        let mut holds_item = false;
         for slot in EquipmentSlot::ALL {
-            self.with_equipment_slot(slot, &mut |item| {
-                if !item.is_empty() {
-                    equipment.insert(slot.name(), item.to_nbt_tag_ref());
-                }
-            });
+            let item = equipment.get_ref(slot);
+            if item.is_empty() {
+                continue;
+            }
+            holds_item = true;
+            if equipment.saves_slot(slot) {
+                saved.insert(slot.name(), item.to_nbt_tag_ref());
+            }
         }
-        if !equipment.is_empty() {
-            nbt.insert("equipment", NbtTag::Compound(equipment));
+        // Vanilla writes the map whenever any slot holds an item, so a player
+        // holding only a main-hand item saves an empty map.
+        if holds_item {
+            nbt.insert("equipment", NbtTag::Compound(saved));
         }
     }
 
-    /// Loads equipment slots from NBT.
+    /// Loads the equipment slots this entity's storage saves; one the NBT
+    /// lacks becomes empty.
     pub fn load_equipment(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        if let Some(equipment_tag) = nbt.compound("equipment") {
+        let saved = nbt.compound("equipment");
+        {
             let mut equipment = self.living_base().equipment().lock();
             for slot in EquipmentSlot::ALL {
-                let item = equipment_tag
-                    .get(slot.name())
+                if !equipment.saves_slot(slot) {
+                    continue;
+                }
+                let item = saved
+                    .as_ref()
+                    .and_then(|saved| saved.get(slot.name()))
                     .and_then(|tag| tag.compound())
-                    .and_then(|comp| ItemStack::from_borrowed_compound(&comp))
+                    .and_then(|compound| ItemStack::from_borrowed_compound(&compound))
                     .unwrap_or_else(ItemStack::empty);
                 equipment.set(slot, item);
             }
@@ -701,30 +716,24 @@ impl<'a> Living<'a> {
         }
     }
 
-    /// Appends vanilla-shaped living state used by command NBT predicates.
-    pub fn save_command_nbt(&self, nbt: &mut NbtCompound) {
+    /// Writes the living state; [`LivingEntityBase`]'s save.
+    pub(crate) fn save_living(&self, nbt: &mut NbtCompound) {
         nbt.insert("Health", self.health());
-        nbt.insert(
-            "HurtTime",
-            NbtTag::Short(self.living_base().hurt_time() as i16),
-        );
-        nbt.insert(
-            "DeathTime",
-            NbtTag::Short(self.living_base().death_time() as i16),
-        );
         nbt.insert("AbsorptionAmount", self.absorption_amount());
-        nbt.insert(
-            "current_impulse_context_reset_grace_time",
-            self.living_base()
-                .current_impulse_context_reset_grace_time(),
-        );
-        if let Some(impact) = self.living_base().current_impulse_impact_pos() {
+        self.living_base().save_damage_state(nbt, self.tick_count());
+        self.living_base().save_impulse_state(nbt);
+
+        nbt.insert("FallFlying", nbt_bool(self.is_fall_flying()));
+        if let Some(pos) = self.sleeping_pos() {
             nbt.insert(
-                "current_explosion_impact_pos",
-                NbtList::Double(vec![impact.x, impact.y, impact.z]),
+                "sleeping_pos",
+                NbtTag::IntArray(vec![pos.x(), pos.y(), pos.z()]),
             );
         }
-        nbt.insert("attributes", self.attributes().lock().to_vanilla_nbt());
+
+        if self.as_mob().is_none() {
+            self.save_equipment(nbt);
+        }
 
         let mut effects = self.living_base().active_mob_effects();
         effects.sort_by_key(|effect| effect.effect().try_id().unwrap_or(usize::MAX));
@@ -740,38 +749,41 @@ impl<'a> Living<'a> {
             );
         }
 
-        nbt.insert("FallFlying", nbt_bool(self.is_fall_flying()));
-        if let Some(pos) = self.sleeping_pos() {
-            nbt.insert(
-                "sleeping_pos",
-                NbtTag::IntArray(vec![pos.x(), pos.y(), pos.z()]),
-            );
-        }
-        if let Some(uuid) = self.last_hurt_by_player_uuid() {
-            nbt.insert(
-                "last_hurt_by_player",
-                NbtTag::IntArray(uuid.to_int_array().to_vec()),
-            );
-            nbt.insert(
-                "last_hurt_by_player_memory_time",
-                self.last_hurt_by_player_memory_time(),
-            );
-        }
-        if let Some(entity) = self.last_hurt_by_mob() {
-            nbt.insert(
-                "last_hurt_by_mob",
-                NbtTag::IntArray(entity.uuid().to_int_array().to_vec()),
-            );
-            nbt.insert(
-                "ticks_since_last_hurt_by_mob",
-                self.tick_count()
-                    .wrapping_sub(self.last_hurt_by_mob_timestamp()),
-            );
-        }
+        nbt.insert("attributes", self.attributes().lock().to_persistent_nbt());
+    }
 
-        if self.as_mob().is_none() {
-            self.save_equipment(nbt);
+    /// Reads the state written by [`Self::save_living`].
+    pub(crate) fn load_living(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        self.living_base().load_damage_state(nbt, self.tick_count());
+        {
+            let mut attributes = self.attributes().lock();
+            attributes.reset_to_defaults(self.entity_type());
+            attributes.load_vanilla_nbt(nbt);
         }
+        self.living_base().load_mob_effects(nbt);
+        self.set_health(
+            nbt.float_value("Health")
+                .unwrap_or_else(|| self.max_health()),
+        );
+        self.living_base().load_impulse_state(nbt);
+        self.set_fall_flying(nbt.byte_value("FallFlying").is_some_and(|value| value != 0));
+        match nbt.int_array("sleeping_pos").filter(|pos| pos.len() == 3) {
+            Some(pos) => {
+                self.set_sleeping_pos(BlockPos::new(pos[0], pos[1], pos[2]));
+                self.set_pose(EntityPose::Sleeping);
+            }
+            None => self.clear_sleeping_pos(),
+        }
+        if self.as_mob().is_none() {
+            self.load_equipment(nbt);
+        }
+    }
+
+    /// Lists every attribute in `nbt` for the command NBT view; a save holds
+    /// only the attributes the entity has touched.
+    pub(crate) fn list_every_attribute(&self, nbt: &mut NbtCompound) {
+        nbt.remove("attributes");
+        nbt.insert("attributes", self.attributes().lock().to_vanilla_nbt());
     }
 
     /// Gets the current health of the entity.

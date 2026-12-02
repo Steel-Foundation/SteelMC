@@ -1,7 +1,7 @@
 //! Vanilla `Entity`: the trait every entity implements, and one function per
 //! method subclasses override holding `Entity`'s own body (`entity::tick`).
 
-use crate::entity::component::Components as _;
+use crate::entity::component::{Component, Components as _};
 use std::collections::BTreeSet;
 
 use super::*;
@@ -9,6 +9,7 @@ use crate::entity::shearable::Shearable;
 use crate::entity::{leash::Leashable, pushing::EntityPush};
 use rand::{RngExt, rng};
 use steel_math::DEGREE_90;
+use steel_math::fast_floor;
 use steel_math::trig;
 use steel_utils::DowncastTypeKey;
 use steel_utils::nbt::{NbtNumeric, nbt_collection_values};
@@ -232,7 +233,7 @@ pub enum RiderMove {
 ///     #[entity(component)]
 ///     living_base: LivingEntityBase,
 ///     #[entity(synced)]
-///     entity_data: CheckedMutex<MyEntityData>,
+///     entity_data: SyncMutex<MyEntityData>,
 /// }
 ///
 /// impl EntityTable for MyEntity {
@@ -261,10 +262,23 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
     /// Gets the entity type containing tracking range, dimensions, etc.
     fn entity_type(&self) -> EntityTypeRef;
 
+    /// Visits each of this entity's components.
+    ///
+    /// `#[derive(Entity)]` visits the `#[entity(component)]` fields. An entity
+    /// type written by hand lists its components here, and lookup, saving and
+    /// loading follow from the list.
+    fn for_each_component<'a>(&'a self, _visit: &mut dyn FnMut(&'a dyn Component)) {}
+
     /// Returns this entity's component whose downcast key is `key`; see
     /// [`Components::query`](crate::entity::component::Components::query).
-    fn erased_component(&self, _key: DowncastTypeKey) -> Option<&dyn ErasedType> {
-        None
+    fn erased_component(&self, key: DowncastTypeKey) -> Option<&dyn ErasedType> {
+        let mut found: Option<&dyn ErasedType> = None;
+        self.for_each_component(&mut |component| {
+            if found.is_none() && component.downcast_type_key() == key {
+                found = Some(component);
+            }
+        });
+        found
     }
 
     /// Returns a shared handle to this entity, for code that keeps one beyond
@@ -461,6 +475,12 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
     /// Returns true for entities that implement vanilla living-entity behavior.
     fn is_living_entity(&self) -> bool {
         self.as_living_entity().is_some()
+    }
+
+    /// Whether clients replay this entity's movement as a path of timed steps.
+    fn uses_stepped_interpolation(&self) -> bool {
+        // TODO: move the shulker exception into an override once Shulker is implemented.
+        self.is_living_entity() && self.entity_type() != &vanilla_entities::SHULKER
     }
 
     /// Returns whether this entity belongs to vanilla's `AbstractArrow` hierarchy.
@@ -752,18 +772,22 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
 
     // These mirror vanilla's Entity.addAdditionalSaveData/readAdditionalSaveData.
 
-    /// Saves type-specific entity data to NBT.
+    /// Saves everything beyond the base entity fields: each component, then
+    /// what the type itself adds through `#[derive(Entity)]`'s `save` option.
     ///
-    /// Called during chunk serialization. Implementors should save all data
-    /// needed to restore entity state on load. Base fields (pos, motion,
-    /// rotation, uuid, `on_ground`) are handled by the serialization layer.
-    fn save_additional(&self, _nbt: &mut NbtCompound) {}
+    /// Base fields (pos, motion, rotation, uuid, `on_ground`) are handled by
+    /// the serialization layer.
+    fn save_additional(&self, nbt: &mut NbtCompound) {
+        let owner = self.as_entity();
+        self.for_each_component(&mut |component| component.save(owner, nbt));
+    }
 
-    /// Loads type-specific entity data from NBT.
-    ///
-    /// Called after entity creation during chunk deserialization. Base fields
-    /// are already restored; this handles type-specific data.
-    fn load_additional(&self, _nbt: BorrowedNbtCompoundView<'_, '_>) {}
+    /// Loads what [`Self::save_additional`] saved, after the base fields are
+    /// restored.
+    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        let owner = self.as_entity();
+        self.for_each_component(&mut |component| component.load(owner, nbt));
+    }
 
     // This already exists for structures and AABB whatever that might be, but I also need it for entities, I hope this is the right spot to put it.
     /// Calculates the squared Euclidean distance from this entity's position to the given position.
@@ -824,6 +848,46 @@ pub fn spawn_position<E: Entity + ?Sized>(entity: &E) -> DVec3 {
 /// `Entity`'s [`EntityProps::blocks_building`].
 pub const fn blocks_building<E: Entity + ?Sized>(_entity: &E) -> bool {
     false
+}
+
+/// `Entity`'s [`EntityProps::is_on_fire`].
+pub fn is_on_fire<E: Entity + ?Sized>(entity: &E) -> bool {
+    entity.base().is_on_fire(entity.fire_immune())
+}
+
+/// `Entity`'s [`EntityProps::play_entity_on_fire_extinguished_sound`].
+pub fn play_entity_on_fire_extinguished_sound<E: Entity + ?Sized>(entity: &E) {
+    let Some(world) = entity.level() else {
+        return;
+    };
+    let pitch = 1.6 + (rand::random::<f32>() - rand::random::<f32>()) * 0.4;
+    world.play_sound_at(
+        &sound_events::ENTITY_GENERIC_EXTINGUISH_FIRE,
+        entity.sound_source(),
+        entity.position(),
+        0.7,
+        pitch,
+        None,
+    );
+}
+
+/// `Entity`'s [`EntityProps::light_level_dependent_magic_value`].
+pub fn light_level_dependent_magic_value<E: Entity + ?Sized>(entity: &E) -> f32 {
+    let Some(world) = entity.level() else {
+        return 0.0;
+    };
+
+    let position = entity.position();
+    let eye_pos = BlockPos::new(
+        fast_floor(position.x),
+        fast_floor(entity.eye_y()),
+        fast_floor(position.z),
+    );
+    if !world.is_full_chunk_loaded_at(eye_pos) {
+        return 0.0;
+    }
+
+    world.light_level_dependent_magic_value(eye_pos)
 }
 
 /// `Entity`'s [`EntityProps::is_pickable`].
@@ -911,11 +975,6 @@ fn teleport_passengers(vehicle: &dyn Entity) {
     for passenger in passengers {
         teleport_passengers(passenger.as_ref());
     }
-}
-
-/// Returns the open-water state for fishing hooks.
-pub const fn fishing_hook_open_water<E: Entity + ?Sized>(_entity: &E) -> Option<bool> {
-    None
 }
 
 /// `Entity`'s [`EntityProps::controlling_passenger`]: entities have none.

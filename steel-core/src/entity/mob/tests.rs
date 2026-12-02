@@ -11,14 +11,15 @@ use steel_registry::vanilla_entity_data::LivingEntityData;
 use glam::DVec3;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::items::Item;
 use steel_registry::vanilla_entities;
 use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::vanilla_items;
 use steel_registry::{
-    REGISTRY, init_vanilla_registry, vanilla_attributes, vanilla_blocks, vanilla_damage_types,
-    vanilla_world_clocks,
+    REGISTRY, TagRef, init_vanilla_registry, vanilla_attributes, vanilla_blocks,
+    vanilla_damage_types, vanilla_world_clocks,
 };
-use steel_utils::locks::{CheckedMutex, SyncMutex};
+use steel_utils::locks::SyncMutex;
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, Downcast as _, Identifier};
 use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
@@ -31,6 +32,7 @@ use crate::entity::ai::control::{DEFAULT_LOOK_X_MAX_ROT_ANGLE, DEFAULT_LOOK_Y_MA
 use crate::entity::ai::goal::{Goal, GoalControl, GoalControls};
 use crate::entity::ai::node::Node;
 use crate::entity::ai::path::{Path, PathType};
+use crate::entity::component::Component;
 use crate::entity::component::Has;
 use crate::entity::damage::DamageSource;
 use crate::entity::entities::ChickenEntity;
@@ -51,7 +53,6 @@ use crate::world::{LevelReader, World};
 use steel_registry::vanilla_dimension_types;
 use steel_registry::vanilla_entity_data::MobEntityData;
 use steel_utils::types::UpdateFlags;
-use steel_utils::{DowncastType as _, DowncastTypeKey, ErasedType};
 
 const INITIAL_TEST_HEALTH: f32 = 10.0;
 
@@ -184,11 +185,11 @@ struct DespawnTestMob {
     entity_type: EntityTypeRef,
     living_base: LivingEntityBase,
     mob_base: MobBase,
-    entity_data: CheckedMutex<MobEntityData>,
+    entity_data: SyncMutex<MobEntityData>,
     nearest_player_distance_sqr: Option<f64>,
     remove_when_far_away: bool,
     controlling_passenger: SyncMutex<Option<SharedEntity>>,
-    preferred_weapon_type: SyncMutex<Option<Identifier>>,
+    preferred_weapon_type: SyncMutex<Option<TagRef<Item>>>,
     can_be_leashed: SyncMutex<bool>,
 }
 
@@ -249,7 +250,7 @@ impl DespawnTestMob {
             entity_type,
             living_base: LivingEntityBase::without_synced_data(entity_type),
             mob_base: MobBase::new(|_| {}),
-            entity_data: CheckedMutex::new(synced_with_health(
+            entity_data: SyncMutex::new(synced_with_health(
                 MobEntityData::new(),
                 INITIAL_TEST_HEALTH,
             )),
@@ -280,7 +281,7 @@ impl DespawnTestMob {
             entity_type,
             living_base: LivingEntityBase::without_synced_data(entity_type),
             mob_base: MobBase::new(|_| {}),
-            entity_data: CheckedMutex::new(MobEntityData::new()),
+            entity_data: SyncMutex::new(MobEntityData::new()),
             can_be_leashed: SyncMutex::new(true),
             nearest_player_distance_sqr: None,
             remove_when_far_away: false,
@@ -289,7 +290,7 @@ impl DespawnTestMob {
         })
     }
 
-    fn set_preferred_weapon_type(&self, tag: Identifier) {
+    fn set_preferred_weapon_type(&self, tag: TagRef<Item>) {
         *self.preferred_weapon_type.lock() = Some(tag);
     }
 
@@ -304,7 +305,7 @@ impl MobTable for DespawnTestMob {
     const MOB: MobProps<Self> = MobProps {
         is_pathfinder: |_| true,
         remove_when_far_away: |mob, _| mob.remove_when_far_away,
-        preferred_weapon_type: |mob| mob.preferred_weapon_type.lock().clone(),
+        preferred_weapon_type: |mob| *mob.preferred_weapon_type.lock(),
         mob_can_be_leashed: |mob| *mob.can_be_leashed.lock(),
         ..MobProps::new()
     };
@@ -318,12 +319,9 @@ impl EntityTable for DespawnTestMob {
 }
 
 impl Entity for DespawnTestMob {
-    fn erased_component(&self, key: DowncastTypeKey) -> Option<&dyn ErasedType> {
-        match key {
-            MobBase::TYPE_KEY => Some(&self.mob_base),
-            LivingEntityBase::TYPE_KEY => Some(&self.living_base),
-            _ => None,
-        }
+    fn for_each_component<'a>(&'a self, visit: &mut dyn FnMut(&'a dyn Component)) {
+        visit(&self.mob_base);
+        visit(&self.living_base);
     }
 
     fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
@@ -356,7 +354,7 @@ impl Has<LivingEntityBase> for DespawnTestMob {
 struct HiddenTarget {
     base: EntityBase,
     living_base: LivingEntityBase,
-    entity_data: CheckedMutex<LivingEntityData>,
+    entity_data: SyncMutex<LivingEntityData>,
 }
 
 impl HiddenTarget {
@@ -370,7 +368,7 @@ impl HiddenTarget {
                 WeakSelf::detached(),
             ),
             living_base: LivingEntityBase::without_synced_data(&vanilla_entities::PIG),
-            entity_data: CheckedMutex::new(synced_with_health(
+            entity_data: SyncMutex::new(synced_with_health(
                 LivingEntityData::new(),
                 INITIAL_TEST_HEALTH,
             )),
@@ -391,8 +389,8 @@ impl Entity for HiddenTarget {
         Some(&self.entity_data)
     }
 
-    fn erased_component(&self, key: DowncastTypeKey) -> Option<&dyn ErasedType> {
-        (key == LivingEntityBase::TYPE_KEY).then_some(&self.living_base as &dyn ErasedType)
+    fn for_each_component<'a>(&'a self, visit: &mut dyn FnMut(&'a dyn Component)) {
+        visit(&self.living_base);
     }
 
     fn base(&self) -> &EntityBase {

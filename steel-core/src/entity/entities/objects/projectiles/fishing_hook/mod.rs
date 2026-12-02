@@ -24,7 +24,7 @@ use steel_registry::{
     sound_events, vanilla_blocks, vanilla_custom_stats, vanilla_entities, vanilla_items,
 };
 use steel_utils::entity_events::EntityStatus;
-use steel_utils::locks::CheckedMutex;
+use steel_utils::locks::SyncMutex;
 use steel_utils::random::Random;
 use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::types::InteractionHand;
@@ -61,10 +61,10 @@ pub struct FishingHookEntity {
     entity_type: EntityTypeRef,
     #[entity(component)]
     projectile: ProjectileBase,
-    hook_state: CheckedMutex<FishingHookState>,
-    synchronized_random: CheckedMutex<LegacyRandom>,
+    hook_state: SyncMutex<FishingHookState>,
+    synchronized_random: SyncMutex<LegacyRandom>,
     #[entity(synced)]
-    entity_data: CheckedMutex<FishingBobberEntityData>,
+    entity_data: SyncMutex<FishingBobberEntityData>,
 }
 
 /// The fishing state of one hook.
@@ -110,7 +110,6 @@ impl EntityTable for FishingHookEntity {
         movement_emission: |_| EntityMovementEmission::None,
         can_use_portal: |_, _| false,
         default_gravity: |_| f64::from(0.03_f32),
-        fishing_hook_open_water: |hook| Some(hook.hook_state.lock().open_water),
         // The client needs the owner to draw the line; an ownerless hook
         // sends its own id.
         spawn_data: |hook| {
@@ -139,9 +138,9 @@ impl FishingHookEntity {
             base,
             entity_type,
             projectile: ProjectileBase::new(),
-            hook_state: CheckedMutex::new(FishingHookState::new(0, 0)),
-            synchronized_random: CheckedMutex::new(LegacyRandom::from_seed(0)),
-            entity_data: CheckedMutex::new(FishingBobberEntityData::new()),
+            hook_state: SyncMutex::new(FishingHookState::new(0, 0)),
+            synchronized_random: SyncMutex::new(LegacyRandom::from_seed(0)),
+            entity_data: SyncMutex::new(FishingBobberEntityData::new()),
         }
     }
 
@@ -416,6 +415,11 @@ impl FishingHookEntity {
             state.time_until_lured = rng().random_range(100..=600);
             state.time_until_lured -= state.lure_speed;
         }
+    }
+
+    /// Whether the hook has stayed in open water since it was cast.
+    pub(crate) fn is_open_water_fishing(&self) -> bool {
+        self.hook_state.lock().open_water
     }
 
     /// Calculates if the area the player is currently fishing in is open water.

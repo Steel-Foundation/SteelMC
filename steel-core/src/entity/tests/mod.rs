@@ -1,3 +1,4 @@
+use crate::entity::component::Component;
 use crate::entity::component::Has;
 use crate::loot::vanilla_loot_tables;
 use crate::test_support::synced_with_health;
@@ -5,8 +6,6 @@ use std::{
     io::Cursor,
     sync::{Arc, Weak},
 };
-use steel_utils::DowncastType as _;
-use steel_utils::DowncastTypeKey;
 
 use glam::DVec3;
 use simdnbt::borrow::read_compound;
@@ -24,7 +23,7 @@ use steel_registry::{
     vanilla_damage_types, vanilla_entities, vanilla_fluids, vanilla_game_events, vanilla_items,
     vanilla_mob_effects,
 };
-use steel_utils::locks::{CheckedMutex, SyncMutex};
+use steel_utils::locks::SyncMutex;
 use steel_utils::types::{Difficulty, InteractionHand, UpdateFlags};
 use steel_utils::{
     BlockPos, BlockStateId, ChunkPos, Direction, Identifier, SectionPos, WorldAabb, axis::Axis,
@@ -762,7 +761,7 @@ impl Entity for KnownMovementTestEntity {
 struct LivingFluidTestEntity {
     base: EntityBase,
     living_base: LivingEntityBase,
-    entity_data: CheckedMutex<SyncedLivingEntityData>,
+    entity_data: SyncMutex<SyncedLivingEntityData>,
     damage_types: SyncMutex<Vec<Identifier>>,
     damage_world_keys: SyncMutex<Vec<String>>,
     entity_type: EntityTypeRef,
@@ -800,7 +799,7 @@ impl LivingFluidTestEntity {
         Self {
             base,
             living_base: LivingEntityBase::without_synced_data(&vanilla_entities::PLAYER),
-            entity_data: CheckedMutex::new(synced_with_health(SyncedLivingEntityData::new(), 20.0)),
+            entity_data: SyncMutex::new(synced_with_health(SyncedLivingEntityData::new(), 20.0)),
             damage_types: SyncMutex::new(Vec::new()),
             damage_world_keys: SyncMutex::new(Vec::new()),
             entity_type: &vanilla_entities::PLAYER,
@@ -902,8 +901,8 @@ impl EntityTable for LivingFluidTestEntity {
 }
 
 impl Entity for LivingFluidTestEntity {
-    fn erased_component(&self, key: DowncastTypeKey) -> Option<&dyn ErasedType> {
-        (key == LivingEntityBase::TYPE_KEY).then_some(&self.living_base as &dyn ErasedType)
+    fn for_each_component<'a>(&'a self, visit: &mut dyn FnMut(&'a dyn Component)) {
+        visit(&self.living_base);
     }
 
     fn base(&self) -> &EntityBase {

@@ -1040,14 +1040,12 @@ mod tests {
     use crate::entity::LivingProps;
     use crate::entity::LivingTable;
     use crate::entity::WeakSelf;
+    use crate::entity::component::Component;
     use crate::entity::component::Has;
     use crate::entity::entities::FireworkRocketEntity;
     use crate::test_support::synced_with_health;
     use std::sync::{Arc, Weak};
     use steel_registry::vanilla_entity_data::LivingEntityData;
-    use steel_utils::DowncastType as _;
-    use steel_utils::DowncastTypeKey;
-    use steel_utils::ErasedType;
 
     use glam::DVec3;
     use steel_registry::entity_type::EntityTypeRef;
@@ -1057,7 +1055,7 @@ mod tests {
         vanilla_items, vanilla_mob_effects,
     };
     use steel_utils::Identifier;
-    use steel_utils::locks::{CheckedMutex, SyncMutex};
+    use steel_utils::locks::SyncMutex;
 
     use super::*;
 
@@ -1069,7 +1067,7 @@ mod tests {
     struct TestLivingEntity {
         base: EntityBase,
         living_base: LivingEntityBase,
-        entity_data: CheckedMutex<LivingEntityData>,
+        entity_data: SyncMutex<LivingEntityData>,
         broken_slots: SyncMutex<Vec<EquipmentSlot>>,
         entity_type: EntityTypeRef,
     }
@@ -1085,7 +1083,7 @@ mod tests {
                     WeakSelf::detached(),
                 ),
                 living_base: LivingEntityBase::without_synced_data(entity_type),
-                entity_data: CheckedMutex::new(synced_with_health(LivingEntityData::new(), 20.0)),
+                entity_data: SyncMutex::new(synced_with_health(LivingEntityData::new(), 20.0)),
                 broken_slots: SyncMutex::new(Vec::new()),
                 entity_type,
             }
@@ -1123,8 +1121,8 @@ mod tests {
             Some(&self.entity_data)
         }
 
-        fn erased_component(&self, key: DowncastTypeKey) -> Option<&dyn ErasedType> {
-            (key == LivingEntityBase::TYPE_KEY).then_some(&self.living_base as &dyn ErasedType)
+        fn for_each_component<'a>(&'a self, visit: &mut dyn FnMut(&'a dyn Component)) {
+            visit(&self.living_base);
         }
 
         fn base(&self) -> &EntityBase {

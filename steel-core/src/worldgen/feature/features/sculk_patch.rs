@@ -38,7 +38,7 @@ enum SculkBehaviorKind {
 
 struct SculkSpreader {
     is_world_generation: bool,
-    replaceable_blocks: Identifier,
+    replaceable_blocks: TagRef<Block>,
     growth_spawn_cost: i32,
     no_growth_radius: i32,
     charge_decay_rate: i32,
