@@ -2,6 +2,7 @@
 
 pub mod advancement;
 mod ban;
+mod ban_ip;
 mod clear;
 mod damage;
 mod defaultgamemode;
@@ -82,6 +83,7 @@ pub(crate) fn create_registered_dispatcher(
     builder.declare_permission(perms::METADATA_PERMISSION)?;
     builder.register(advancement::registration())?;
     builder.register(ban::registration())?;
+    builder.register(ban_ip::registration())?;
     builder.register(clear::registration())?;
     builder.register(operator::deop_registration())?;
     builder.register(damage::registration())?;
@@ -175,6 +177,7 @@ mod tests {
             [
                 "advancement",
                 "ban",
+                "ban-ip",
                 "clear",
                 "deop",
                 "damage",

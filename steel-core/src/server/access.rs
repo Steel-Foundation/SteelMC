@@ -4,6 +4,7 @@
 //! backed by TOML files (`banned-players.toml` and `banned-ips.toml`) with automatic
 //! expiration checks and dirty-flag persistence.
 
+use std::fmt::Debug;
 use std::fs;
 use std::hash::Hash;
 use std::io;
@@ -18,7 +19,7 @@ use steel_utils::locks::SyncRwLock;
 use steel_utils::translations::{
     MULTIPLAYER_DISCONNECT_BANNED, MULTIPLAYER_DISCONNECT_BANNED_EXPIRATION,
     MULTIPLAYER_DISCONNECT_BANNED_IP_EXPIRATION, MULTIPLAYER_DISCONNECT_BANNED_IP_REASON,
-    MULTIPLAYER_DISCONNECT_BANNED_REASON,
+    MULTIPLAYER_DISCONNECT_BANNED_REASON, MULTIPLAYER_DISCONNECT_IP_BANNED,
 };
 use text_components::{Modifier, TextComponent};
 use uuid::Uuid;
@@ -60,7 +61,7 @@ mod local_datetime_or_forever_format {
     use chrono::{DateTime, Utc};
     use serde::{Deserialize, Deserializer, Serializer};
 
-    #[expect(clippy::ref_option)]
+    #[expect(clippy::ref_option, reason = "serde `with` requires `&Option<T>`")]
     pub fn serialize<S: Serializer>(dt: &Option<DateTime<Utc>>, s: S) -> Result<S::Ok, S::Error> {
         match dt {
             Some(dt) => s.serialize_str(&format_datetime(dt)),
@@ -83,8 +84,7 @@ mod reason_json_string_format {
     use serde::{Deserialize, Deserializer, Serializer};
     use steel_utils::translations::MULTIPLAYER_DISCONNECT_BANNED_REASON_DEFAULT;
     use text_components::TextComponent;
-
-    #[expect(clippy::ref_option)]
+    #[expect(clippy::ref_option, reason = "serde `with` requires `&Option<T>`")]
     pub fn serialize<S: Serializer>(
         reason: &Option<TextComponent>,
         s: S,
@@ -108,7 +108,7 @@ mod reason_json_string_format {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-/// A BanEntry represent a ban. It can be a Banned Player (by `UUID`) or a Banned IP (by `IpAddr`)
+/// A [`BanEntry`] represent a ban. It can be a Banned Player (by `UUID`) or a Banned IP (by `IpAddr`)
 pub struct BanEntry<K> {
     /// The ban target (a `UUID` or an `IpAddr`)
     pub target: K,
@@ -243,16 +243,16 @@ struct AccessControlState {
 /// Reason why an incoming connection or player login attempt was rejected.
 pub enum AccessDenial {
     /// The client's IP address is banned, carrying the formatted disconnect message.
-    IpBanned(TextComponent),
+    IpBanned(Box<TextComponent>),
     /// The player's UUID is banned, carrying the formatted disconnect message.
-    PlayerBanned(TextComponent),
+    PlayerBanned(Box<TextComponent>),
 }
 impl AccessDenial {
     #[must_use]
     /// Return the ban reason.
     pub fn into_reason(self) -> TextComponent {
         match self {
-            Self::IpBanned(r) | Self::PlayerBanned(r) => r,
+            Self::IpBanned(r) | Self::PlayerBanned(r) => *r,
         }
     }
 }
@@ -265,6 +265,12 @@ impl AccessDenial {
 pub struct AccessControl {
     /// Read-write locked state containing the player and IP ban lists.
     state: SyncRwLock<AccessControlState>,
+}
+
+impl Default for AccessControl {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AccessControl {
@@ -314,7 +320,9 @@ impl AccessControl {
     pub fn check_ip(&self, ip: &IpAddr) -> Result<(), AccessDenial> {
         let state = self.state.read();
         if let Some(entry) = state.ip_bans.get(ip) {
-            return Err(AccessDenial::IpBanned(Self::format_ip_ban_reason(entry)));
+            return Err(AccessDenial::IpBanned(Box::new(
+                Self::format_ip_ban_reason(entry),
+            )));
         }
         Ok(())
     }
@@ -324,8 +332,8 @@ impl AccessControl {
         let state = self.state.read();
 
         if let Some(entry) = state.player_bans.get(uuid) {
-            return Err(AccessDenial::PlayerBanned(Self::format_player_ban_reason(
-                entry,
+            return Err(AccessDenial::PlayerBanned(Box::new(
+                Self::format_player_ban_reason(entry),
             )));
         }
 
@@ -414,7 +422,7 @@ impl AccessControl {
                 .message([reason.clone()])
                 .component()
         } else {
-            MULTIPLAYER_DISCONNECT_BANNED.msg().component()
+            MULTIPLAYER_DISCONNECT_IP_BANNED.msg().component()
         };
         if let Some(expires) = entry.expires {
             let local_date: DateTime<Local> = expires.into();
@@ -452,7 +460,7 @@ impl AccessControl {
     /// an initial file is created on save; other read or parse errors log an error and
     /// fall back to an empty clean list.
     fn load_ban_list<K: Eq + Hash + Clone + for<'de> Deserialize<'de> + Serialize>(
-        path: impl AsRef<Path> + std::fmt::Debug,
+        path: impl AsRef<Path> + Debug,
     ) -> BanList<K> {
         match fs::read_to_string(path.as_ref()) {
             Ok(raw) => match toml::from_str::<BanListFile<K>>(&raw) {
@@ -477,11 +485,10 @@ impl AccessControl {
                     BanList::default()
                 }
             },
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let mut list = BanList::default();
-                list.dirty = true; // Will create the empty file on first save
-                list
-            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => BanList {
+                dirty: true, // Will create the empty file on first save
+                ..BanList::default()
+            },
             Err(e) => {
                 tracing::error!("Failed to read {path:?}: {e}");
                 BanList::default()
@@ -492,7 +499,7 @@ impl AccessControl {
     /// Serializes `data` as pretty-printed TOML and writes it to `path`.
     ///
     /// Logs an error and returns `false` if serialization or disk I/O fails.
-    fn write_toml<T: Serialize>(path: impl AsRef<Path> + std::fmt::Debug, data: &T) -> bool {
+    fn write_toml<T: Serialize>(path: impl AsRef<Path> + Debug, data: &T) -> bool {
         let path = path.as_ref();
         match toml::to_string_pretty(data) {
             Ok(content) => match fs::write(path, content) {

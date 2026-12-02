@@ -1,3 +1,4 @@
+use std::net::IpAddr;
 use std::ptr;
 
 use crate::player::connection::NetworkConnection;
@@ -436,8 +437,23 @@ impl Server {
     }
 
     /// Return a single player by his `UUID`
-    pub fn get_specific_players(&self, uuid: &Uuid) -> Option<Arc<Player>> {
+    pub fn get_specific_players_by_uuid(&self, uuid: &Uuid) -> Option<Arc<Player>> {
         self.online_players.get_by_uuid(uuid)
+    }
+
+    /// Returns a single connected player by their `username`.
+    pub fn get_specific_players_by_name(&self, name: &str) -> Option<Arc<Player>> {
+        self.get_players()
+            .into_iter()
+            .find(|p| p.gameprofile.name().eq_ignore_ascii_case(name))
+    }
+
+    /// Return all the players connected with the given `ip`
+    pub fn get_players_with_ip(&self, ip: &IpAddr) -> Vec<Arc<Player>> {
+        self.get_players()
+            .into_iter()
+            .filter(|p| &p.connection.ip_address() == ip)
+            .collect()
     }
 
     /// Returns whether this exact player owns the online session for its UUID.

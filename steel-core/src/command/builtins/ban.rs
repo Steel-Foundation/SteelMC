@@ -150,7 +150,10 @@ impl CommandResultSuspension for BanCommandSuspension {
                                 .component(),
                             true,
                         );
-                        if let Some(player) = self.source.server().get_specific_players(&entry.uuid)
+                        if let Some(player) = self
+                            .source
+                            .server()
+                            .get_specific_players_by_uuid(&entry.uuid)
                         {
                             player.disconnect(MULTIPLAYER_DISCONNECT_BANNED.msg().component());
                         }
@@ -241,7 +244,7 @@ mod tests {
         ));
 
         ban_forever(&dispatcher, targets);
-        ban_duration(&dispatcher, targets)
+        ban_duration(&dispatcher, targets);
     }
 
     fn ban_forever(
@@ -254,7 +257,7 @@ mod tests {
             Some(node) if node.is_executable()
         ));
 
-        ban_with_reason(dispatcher, forever)
+        ban_with_reason(dispatcher, forever);
     }
 
     fn ban_duration(
@@ -273,7 +276,7 @@ mod tests {
             Some(node) if node.is_executable()
         ));
 
-        ban_with_reason(dispatcher, duration)
+        ban_with_reason(dispatcher, duration);
     }
 
     fn ban_with_reason(

@@ -1,5 +1,6 @@
 //! Mock connection for Flint tests: drops every packet instead of sending it.
 
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use steel_core::player::connection::NetworkConnection;
@@ -37,5 +38,9 @@ impl NetworkConnection for FlintConnection {
 
     fn closed(&self) -> bool {
         self.closed.load(Ordering::Relaxed)
+    }
+
+    fn ip_address(&self) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
     }
 }

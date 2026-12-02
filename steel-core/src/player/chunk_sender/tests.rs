@@ -1,4 +1,4 @@
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use super::benchmark_support::prepared_full_chunk;
 use super::*;
@@ -42,8 +42,8 @@ impl NetworkConnection for RecordingConnection {
         false
     }
 
-    fn ip_address(&self) -> std::net::IpAddr {
-        std::net::IpAddr::V4(Ipv4Addr::LOCALHOST)
+    fn ip_address(&self) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
     }
 }
 
