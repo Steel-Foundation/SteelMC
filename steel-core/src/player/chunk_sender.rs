@@ -25,8 +25,9 @@ use crate::{
         chunk_holder::{ChunkHolder, TickingReadinessSnapshot},
         status::ChunkStatus,
     },
-    player::PlayerConnection,
+    entity::Entity,
     player::connection::NetworkConnection,
+    player::{Player, PlayerConnection},
     world::World,
 };
 
@@ -191,11 +192,14 @@ impl ChunkSender {
     }
 
     /// Drops a chunk from the client's view.
-    pub fn drop_chunk(&mut self, connection: &PlayerConnection, pos: ChunkPos) {
+    ///
+    /// A forget packet is only sent for a chunk already delivered to a living player.
+    pub fn drop_chunk(&mut self, player: &Player, pos: ChunkPos) {
         self.pending_chunks.remove(&pos);
-        if self.sent_chunks.remove(&pos) && !connection.closed() {
+        if self.sent_chunks.remove(&pos) && !player.connection.closed() && Entity::is_alive(player)
+        {
             Self::send_packet(
-                connection,
+                &player.connection,
                 CForgetLevelChunk {
                     pos: PackedChunkPos::from(pos),
                 },
