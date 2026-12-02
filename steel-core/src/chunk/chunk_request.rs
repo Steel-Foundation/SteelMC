@@ -1,6 +1,6 @@
 //! Ticket-owned chunk availability requests.
 
-use std::sync::Arc;
+use std::{io, sync::Arc};
 
 use rustc_hash::FxHashSet;
 use steel_utils::ChunkPos;
@@ -27,6 +27,8 @@ pub enum ChunkTicketKind {
     SpawnSearch,
     /// Candidate chunks loaded by structure location queries.
     StructureLocate,
+    /// Terrain or biome data sampled by a map item.
+    Map,
     /// Chunks loaded by startup pregeneration.
     Pregen,
     /// Generic command-owned chunk request.
@@ -229,6 +231,23 @@ impl ChunkRequestHandle {
                 total,
             }
         }
+    }
+
+    /// Returns a storage failure preventing a requested chunk from reaching its target status.
+    pub(crate) fn load_error(&self) -> Option<Arc<io::Error>> {
+        let inner = self.inner.as_ref()?;
+        if !inner.tickets_committed() {
+            return None;
+        }
+        inner.lease.positions.iter().find_map(|pos| {
+            let holder = inner
+                .lease
+                .chunk_map
+                .chunks
+                .read_sync(pos, |_, holder| Arc::clone(holder))?;
+            let error = holder.generation_load_error()?;
+            holder.try_chunk(inner.status).is_none().then_some(error)
+        })
     }
 
     /// Returns holders once every requested chunk is at the target status.

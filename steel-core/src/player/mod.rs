@@ -1870,6 +1870,7 @@ impl LivingEntity for Player {
         self.tick_living_state();
 
         self.tick_open_menu();
+        self.synchronize_special_item_updates();
         self.flush_inventory_resync();
         self.broadcast_inventory_changes();
         self.update_pose();
