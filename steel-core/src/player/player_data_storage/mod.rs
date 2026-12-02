@@ -11,7 +11,11 @@ mod tests;
 
 use std::{io::Cursor, path::PathBuf};
 
-use simdnbt::{ToNbtTag, borrow::read_compound as read_borrowed_compound, owned::NbtTag};
+use simdnbt::{
+    ToNbtTag,
+    borrow::{NbtCompound, read_compound as read_borrowed_compound},
+    owned::NbtTag,
+};
 use tokio::io;
 use uuid::Uuid;
 use wincode::{SchemaRead, SchemaWrite};
@@ -25,6 +29,7 @@ use super::player_data::{
 };
 use crate::chunk_saver::PersistentEntity;
 use crate::config::StorageSelection;
+use crate::entity::MobEffectInstance;
 use crate::level_data::RespawnData;
 use crate::permission::PermissionSubjectIndex;
 #[cfg(test)]
@@ -33,12 +38,13 @@ use crate::player::KnownPlayers;
 use crate::player::Player;
 use crate::player::player_data_storage::file_storage::FilePlayerDataStorage;
 use crate::player::player_data_storage::memory_storage::MemoryPlayerDataStorage;
+use steel_registry::MobEffectInstance as RegistryMobEffectInstance;
 use steel_registry::item_stack::ItemStack;
 use steel_utils::{BlockPos, Identifier};
 
 const PLAYER_MAGIC: [u8; 4] = *b"STLP";
 const GLOBAL_MAGIC: [u8; 4] = *b"STLG";
-const PLAYER_STORAGE_VERSION: u16 = 10;
+const PLAYER_STORAGE_VERSION: u16 = 11;
 const GLOBAL_STORAGE_VERSION: u16 = 1;
 const GLOBAL_PLAYER_DATA_VERSION: i32 = 1;
 
@@ -73,6 +79,8 @@ struct PlayerDataFile {
     was_in_powder_snow: bool,
     has_visual_fire: bool,
     health: f32,
+    absorption_amount: f32,
+    active_effects: Vec<Vec<u8>>,
     game_mode: i32,
     prev_game_mode: Option<i32>,
     abilities: AbilitiesFile,
@@ -320,6 +328,16 @@ impl PlayerDataFile {
             was_in_powder_snow: data.was_in_powder_snow,
             has_visual_fire: data.has_visual_fire,
             health: data.health,
+            absorption_amount: data.absorption_amount,
+            active_effects: data
+                .active_effects
+                .iter()
+                .map(|effect| {
+                    let mut bytes = Vec::new();
+                    effect.to_vanilla_nbt().write(&mut bytes);
+                    bytes
+                })
+                .collect(),
             game_mode: data.game_mode,
             prev_game_mode: data.prev_game_mode,
             abilities: AbilitiesFile {
@@ -393,6 +411,8 @@ impl PlayerDataFile {
             });
         }
 
+        let active_effects = Self::decode_active_effects(self.active_effects)?;
+
         Ok(PersistentPlayerData {
             pos: self.pos,
             motion: self.motion,
@@ -405,6 +425,8 @@ impl PlayerDataFile {
             was_in_powder_snow: self.was_in_powder_snow,
             has_visual_fire: self.has_visual_fire,
             health: self.health,
+            absorption_amount: self.absorption_amount,
+            active_effects,
             game_mode: self.game_mode,
             prev_game_mode: self.prev_game_mode,
             abilities: PersistentAbilities {
@@ -460,6 +482,29 @@ impl PlayerDataFile {
             advancements: Vec::new(),
         })
     }
+
+    fn decode_active_effects(entries: Vec<Vec<u8>>) -> io::Result<Vec<MobEffectInstance>> {
+        let mut active_effects = Vec::with_capacity(entries.len());
+        for (index, bytes) in entries.into_iter().enumerate() {
+            let nbt =
+                read_borrowed_compound(&mut Cursor::new(bytes.as_slice())).map_err(|error| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("invalid NBT in player active_effects[{index}]: {error}"),
+                    )
+                })?;
+            let compound = NbtCompound::from(&nbt);
+            let Some(effect) = RegistryMobEffectInstance::from_borrowed_compound(&compound) else {
+                log::warn!(
+                    "Skipping invalid player active_effects[{index}] with id {:?}",
+                    compound.string("id").map(ToString::to_string),
+                );
+                continue;
+            };
+            active_effects.push(MobEffectInstance::from_saved(&effect));
+        }
+        Ok(active_effects)
+    }
 }
 
 impl RespawnConfigFile {
@@ -511,7 +556,7 @@ fn item_from_nbt_bytes(bytes: &[u8]) -> io::Result<ItemStack> {
             format!("failed to parse item NBT: {e}"),
         )
     })?;
-    let compound = simdnbt::borrow::NbtCompound::from(&nbt);
+    let compound = NbtCompound::from(&nbt);
     ItemStack::from_borrowed_compound(&compound)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid item stack data"))
 }
