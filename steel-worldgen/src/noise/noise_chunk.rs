@@ -332,8 +332,6 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         // Reuse Z partials across X without changing vanilla's Z/X/Y arithmetic.
         let mut z_partials =
             vec![[f32x4::splat(0.0); 2]; cell_width as usize * corners_y * channel_batches];
-        // Each cell fills the proving channels before checking for air and
-        // fills the remaining channels before placing blocks.
         let mut values_by_y = [[0.0_f32; MAX_INTERP]; MAX_CELL_HEIGHT];
         let mut beard_column = beardifier.map(|_| vec![0.0_f32; cell_count_y * y_count]);
 
