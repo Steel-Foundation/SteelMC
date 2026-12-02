@@ -1452,7 +1452,7 @@ fn run_pipeline_stage(
 
         let results = join_all(futures).await;
         assert!(
-            results.iter().all(Option::is_some),
+            results.iter().all(Result::is_ok),
             "pipeline stage {:?} did not complete",
             stage.step.target_status
         );

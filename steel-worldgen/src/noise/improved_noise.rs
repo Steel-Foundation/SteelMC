@@ -254,13 +254,6 @@ impl ImprovedNoise {
         clippy::too_many_arguments,
         reason = "matches vanilla PerlinNoise.sampleAndLerp"
     )]
-    #[cfg_attr(
-        not(target_feature = "avx512f"),
-        expect(
-            clippy::similar_names,
-            reason = "coordinate offsets mirror vanilla's eight Perlin corners"
-        )
-    )]
     fn sample_and_lerp(
         &self,
         x: i32,
@@ -276,30 +269,49 @@ impl ImprovedNoise {
             self.corner_gradients_simd(x, y, z, relative_x, relative_y, relative_z);
 
         #[cfg(not(target_feature = "avx512f"))]
-        let [d000, d100, d010, d110, d001, d101, d011, d111] = {
-            let x1 = x.wrapping_add(1);
-            let y1 = y.wrapping_add(1);
-            let z1 = z.wrapping_add(1);
-            let relative_x1 = relative_x - 1.0;
-            let relative_y1 = relative_y - 1.0;
-            let relative_z1 = relative_z - 1.0;
+        let [d000, d100, d010, d110, d001, d101, d011, d111] =
+            self.corner_gradients_scalar(x, y, z, relative_x, relative_y, relative_z);
 
-            let d000 = grad_dot_flat(&self.p, x, y, z, relative_x, relative_y, relative_z);
-            let d100 = grad_dot_flat(&self.p, x1, y, z, relative_x1, relative_y, relative_z);
-            let d010 = grad_dot_flat(&self.p, x, y1, z, relative_x, relative_y1, relative_z);
-            let d110 = grad_dot_flat(&self.p, x1, y1, z, relative_x1, relative_y1, relative_z);
-            let d001 = grad_dot_flat(&self.p, x, y, z1, relative_x, relative_y, relative_z1);
-            let d101 = grad_dot_flat(&self.p, x1, y, z1, relative_x1, relative_y, relative_z1);
-            let d011 = grad_dot_flat(&self.p, x, y1, z1, relative_x, relative_y1, relative_z1);
-            let d111 = grad_dot_flat(&self.p, x1, y1, z1, relative_x1, relative_y1, relative_z1);
-            [d000, d100, d010, d110, d001, d101, d011, d111]
-        };
         let x_alpha = smoothstep(relative_x);
         let y_alpha = smoothstep(original_relative_y);
         let z_alpha = smoothstep(relative_z);
         let xz0 = lerp2(x_alpha, y_alpha, d000, d100, d010, d110);
         let xz1 = lerp2(x_alpha, y_alpha, d001, d101, d011, d111);
         lerp(z_alpha, xz0, xz1)
+    }
+
+    #[cfg(any(test, not(target_feature = "avx512f")))]
+    #[inline]
+    #[expect(
+        clippy::similar_names,
+        reason = "coordinate offsets mirror the eight Perlin corners"
+    )]
+    fn corner_gradients_scalar(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        relative_x: f32,
+        relative_y: f32,
+        relative_z: f32,
+    ) -> [f32; 8] {
+        let x = x as u8;
+        let x0 = self.p[x as usize];
+        let x1 = self.p[x.wrapping_add(1) as usize];
+        let hashes = self.column_corner_hashes(x0, x1, y as u8, z as u8);
+        let relative_x1 = relative_x - 1.0;
+        let relative_y1 = relative_y - 1.0;
+        let relative_z1 = relative_z - 1.0;
+        [
+            grad_dot(hashes[0], relative_x, relative_y, relative_z),
+            grad_dot(hashes[1], relative_x1, relative_y, relative_z),
+            grad_dot(hashes[2], relative_x, relative_y1, relative_z),
+            grad_dot(hashes[3], relative_x1, relative_y1, relative_z),
+            grad_dot(hashes[4], relative_x, relative_y, relative_z1),
+            grad_dot(hashes[5], relative_x1, relative_y, relative_z1),
+            grad_dot(hashes[6], relative_x, relative_y1, relative_z1),
+            grad_dot(hashes[7], relative_x1, relative_y1, relative_z1),
+        ]
     }
 
     /// Batches the two Z faces while sharing their X/Y permutation lookups.
@@ -831,6 +843,7 @@ impl ImprovedNoise {
 }
 
 /// Matches vanilla's shared permutation lookup and typed gradient dot product.
+#[cfg(test)]
 #[inline]
 const fn gradient_hash(p: &[u8; 256], px: i32, py: i32, pz: i32) -> usize {
     let qx = (px & 0xFF) as u8;
@@ -841,11 +854,6 @@ const fn gradient_hash(p: &[u8; 256], px: i32, py: i32, pz: i32) -> usize {
     p[b.wrapping_add(qz) as usize] as usize
 }
 
-#[inline]
-fn grad_dot_flat(p: &[u8; 256], px: i32, py: i32, pz: i32, fx: f32, fy: f32, fz: f32) -> f32 {
-    grad_dot(gradient_hash(p, px, py, pz), fx, fy, fz)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -853,7 +861,7 @@ mod tests {
     use std::simd::{f64x4, f64x8};
 
     #[test]
-    fn corner_gradient_batches_match_scalar_at_permutation_boundaries() {
+    fn corner_gradient_batches_match_independent_lookups_at_permutation_boundaries() {
         let mut random = Xoroshiro::from_seed(42);
         let noise = ImprovedNoise::new(&mut random);
         for x in [-257_i32, -1, 0, 255, 256, i32::MAX] {
@@ -861,24 +869,29 @@ mod tests {
                 for z in [-1_i32, 0, 255, i32::MAX] {
                     for [rx, ry, rz] in [[0.0_f32, 0.0, 0.0], [0.125, -0.25, 0.75], [0.9, 0.7, 0.3]]
                     {
-                        let actual = noise.corner_gradients_simd(x, y, z, rx, ry, rz);
-                        for (corner, actual) in actual.into_iter().enumerate() {
+                        let scalar = noise.corner_gradients_scalar(x, y, z, rx, ry, rz);
+                        let simd = noise.corner_gradients_simd(x, y, z, rx, ry, rz);
+                        for (corner, (scalar, simd)) in scalar.into_iter().zip(simd).enumerate() {
                             let dx = (corner & 1) as i32;
                             let dy = ((corner >> 1) & 1) as i32;
                             let dz = ((corner >> 2) & 1) as i32;
-                            let expected = grad_dot_flat(
+                            let hash = gradient_hash(
                                 &noise.p,
                                 x.wrapping_add(dx),
                                 y.wrapping_add(dy),
                                 z.wrapping_add(dz),
-                                rx - dx as f32,
-                                ry - dy as f32,
-                                rz - dz as f32,
+                            );
+                            let expected =
+                                grad_dot(hash, rx - dx as f32, ry - dy as f32, rz - dz as f32);
+                            assert_eq!(
+                                scalar.to_bits(),
+                                expected.to_bits(),
+                                "scalar ({x}, {y}, {z}), corner {corner}"
                             );
                             assert_eq!(
-                                actual.to_bits(),
+                                simd.to_bits(),
                                 expected.to_bits(),
-                                "({x}, {y}, {z}), corner {corner}"
+                                "SIMD ({x}, {y}, {z}), corner {corner}"
                             );
                         }
                     }

@@ -13,7 +13,7 @@ use text_components::TextComponent;
 
 use crate::{
     AuthError, is_valid_player_name, mojang_authenticate, offline_uuid, signed_bytes_be_to_hex,
-    tcp_client::{ConnectionAction, ConnectionUpdate, JavaTcpClient},
+    tcp_client::{ConnectionAction, ConnectionUpdate, JavaTcpClient, LoginDeadline},
 };
 
 impl JavaTcpClient {
@@ -250,7 +250,10 @@ impl JavaTcpClient {
         if let Err(error) = sequence_result {
             return self.reject_unexpected_packet(error).await;
         }
-        self.login_deadline.store(None);
+        self.login_deadline
+            .store(Some(LoginDeadline::from_start_tick(
+                self.server.current_tick(),
+            )));
         self.protocol.store(ConnectionProtocol::Config);
 
         self.start_configuration().await;
