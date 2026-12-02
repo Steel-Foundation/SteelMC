@@ -32,6 +32,7 @@ use steel_registry::{
     sound_events, vanilla_blocks, vanilla_custom_stats, vanilla_entities, vanilla_items,
 };
 use steel_utils::entity_events::EntityStatus;
+use steel_utils::java::signum;
 use steel_utils::locks::SyncMutex;
 use steel_utils::random::Random;
 use steel_utils::random::legacy_random::LegacyRandom;
@@ -53,6 +54,9 @@ const FOUR_SECONDS: i32 = 80;
 const FIVE_SECONDS: i32 = 100;
 const THIRTY_SECONDS: i32 = 600;
 const ONE_MINUTE: i32 = 1200;
+
+/// Vertical force nudge applied while the bobber's force is nearly zero.
+const BOBBING_FORCE_NUDGE: f64 = 0.1;
 
 /// A fishing hook.
 #[entity_behavior(class = "FishingHook")]
@@ -756,7 +760,7 @@ impl FishingHookEntity {
                     self.position().y + velocity.y - f64::from(pos.y()) - f64::from(liquid_height);
 
                 if force.abs() < 0.01 {
-                    force += force.signum() * 0.1;
+                    force += signum(force) * BOBBING_FORCE_NUDGE;
                 }
 
                 self.base.set_velocity(DVec3::new(
