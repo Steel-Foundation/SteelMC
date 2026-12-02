@@ -1,5 +1,6 @@
 use glam::DVec3;
 use simdnbt::owned::{NbtCompound, NbtTag};
+use std::net::{IpAddr, Ipv4Addr};
 use std::ptr;
 use std::thread;
 use std::{
@@ -125,6 +126,10 @@ impl NetworkConnection for TestConnection {
     fn closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
     }
+
+    fn ip_address(&self) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    }
 }
 
 struct RecordingConnection {
@@ -157,6 +162,10 @@ impl NetworkConnection for RecordingConnection {
 
     fn closed(&self) -> bool {
         self.closed
+    }
+
+    fn ip_address(&self) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
     }
 }
 

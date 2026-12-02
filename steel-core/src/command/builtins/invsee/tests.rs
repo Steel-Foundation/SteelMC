@@ -1,3 +1,4 @@
+use std::net::{IpAddr, Ipv4Addr};
 use std::{
     io::Cursor,
     sync::{
@@ -5,7 +6,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-
 use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
 use steel_registry::packets::play::C_SET_PLAYER_INVENTORY;
 use steel_registry::{item_stack::ItemStack, vanilla_items, vanilla_menu_types};
@@ -75,6 +75,10 @@ impl NetworkConnection for RecordingConnection {
 
     fn closed(&self) -> bool {
         false
+    }
+
+    fn ip_address(&self) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
     }
 }
 

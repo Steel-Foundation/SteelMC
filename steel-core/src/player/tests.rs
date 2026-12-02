@@ -1,5 +1,6 @@
 use std::f64::consts::FRAC_1_SQRT_2;
 use std::io::Cursor;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -212,6 +213,10 @@ impl NetworkConnection for RecordingConnection {
 
     fn closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
+    }
+
+    fn ip_address(&self) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
     }
 }
 

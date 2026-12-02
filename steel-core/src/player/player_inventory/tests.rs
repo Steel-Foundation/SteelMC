@@ -1,12 +1,3 @@
-use std::{
-    ptr,
-    sync::{
-        Arc, Barrier,
-        atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicUsize, Ordering},
-    },
-    thread,
-};
-
 use crate::{
     entity::{Entity, LivingEntity as _, RemovalReason, entities::ItemEntity, next_entity_id},
     inventory::{
@@ -22,6 +13,15 @@ use crate::{
 };
 use rustc_hash::FxHashMap;
 use simdnbt::owned::{NbtList, NbtTag};
+use std::net::{IpAddr, Ipv4Addr};
+use std::{
+    ptr,
+    sync::{
+        Arc, Barrier,
+        atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicUsize, Ordering},
+    },
+    thread,
+};
 use steel_protocol::{
     packet_traits::{CompressionInfo, EncodedPacket},
     packets::game::{
@@ -845,6 +845,10 @@ impl NetworkConnection for LockProbeConnection {
 
     fn closed(&self) -> bool {
         false
+    }
+
+    fn ip_address(&self) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
     }
 }
 

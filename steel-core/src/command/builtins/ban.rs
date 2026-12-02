@@ -180,3 +180,105 @@ impl CommandResultSuspension for BanCommandSuspension {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use steel_registry::init_vanilla_registry;
+
+    use super::super::create_dispatcher;
+    use super::*;
+    use crate::command::brigadier::{CommandDispatcher, NodeId};
+
+    type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
+
+    fn child(dispatcher: &Dispatcher, parent: NodeId, name: &str) -> NodeId {
+        let Some(children) = dispatcher.children(parent) else {
+            panic!("parent node should exist");
+        };
+        let Some(child) = children.iter().copied().find(|child| {
+            dispatcher
+                .node(*child)
+                .is_some_and(|node| node.name() == name)
+        }) else {
+            panic!("child {name} should exist");
+        };
+        child
+    }
+
+    #[test]
+    fn ban_graph_matches_vanilla_argument_shape() {
+        init_vanilla_registry();
+        let Ok(dispatcher) = create_dispatcher() else {
+            panic!("built-in commands should register");
+        };
+        let ban = child(&dispatcher, dispatcher.root(), "ban");
+        let Some(ban_node) = dispatcher.node(ban) else {
+            panic!("ban node should exist");
+        };
+        assert!(ban_node.is_restricted());
+
+        let targets = child(&dispatcher, ban, "targets");
+        assert_eq!(
+            dispatcher
+                .node(targets)
+                .and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::game_profile())
+        );
+        assert!(matches!(
+            dispatcher.node(targets),
+            Some(node) if node.is_executable()
+        ));
+
+        ban_forever(&dispatcher, targets);
+        ban_duration(&dispatcher, targets)
+    }
+
+    fn ban_forever(
+        dispatcher: &CommandDispatcher<CommandSource, SteelCommandRuntime>,
+        parent_node: NodeId,
+    ) {
+        let forever = child(dispatcher, parent_node, "forever");
+        assert!(matches!(
+            dispatcher.node(forever),
+            Some(node) if node.is_executable()
+        ));
+
+        ban_with_reason(dispatcher, forever)
+    }
+
+    fn ban_duration(
+        dispatcher: &CommandDispatcher<CommandSource, SteelCommandRuntime>,
+        parent_node: NodeId,
+    ) {
+        let duration = child(dispatcher, parent_node, "duration");
+        assert_eq!(
+            dispatcher
+                .node(duration)
+                .and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::duration())
+        );
+        assert!(matches!(
+            dispatcher.node(duration),
+            Some(node) if node.is_executable()
+        ));
+
+        ban_with_reason(dispatcher, duration)
+    }
+
+    fn ban_with_reason(
+        dispatcher: &CommandDispatcher<CommandSource, SteelCommandRuntime>,
+        parent_node: NodeId,
+    ) {
+        let reason = child(dispatcher, parent_node, "reason");
+        assert_eq!(
+            dispatcher
+                .node(reason)
+                .and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::message())
+        );
+        assert!(matches!(
+            dispatcher.node(reason),
+            Some(node) if node.is_executable()
+        ));
+    }
+}

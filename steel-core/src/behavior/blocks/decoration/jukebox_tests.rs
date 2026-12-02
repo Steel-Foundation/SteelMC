@@ -1,4 +1,5 @@
 use std::io::Cursor;
+use std::net::Ipv4Addr;
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
@@ -85,6 +86,9 @@ impl NetworkConnection for RecordingConnection {
 
     fn closed(&self) -> bool {
         false
+    }
+    fn ip_address(&self) -> std::net::IpAddr {
+        std::net::IpAddr::V4(Ipv4Addr::LOCALHOST)
     }
 }
 

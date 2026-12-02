@@ -990,13 +990,13 @@ impl NetworkConnection for JavaConnection {
 
 #[cfg(test)]
 mod tests {
-    use std::array;
-
     use crate::{
         entity::{Entity as _, LivingEntity as _},
         test_support::{TestPlayerBuilder, fresh_test_world},
     };
     use rustc_hash::FxHashMap;
+    use std::array;
+    use std::net::Ipv4Addr;
     use steel_protocol::packets::common::{ChatVisibility, HumanoidArm, ParticleStatus};
     use steel_protocol::packets::game::{
         ClickType, ClientCommandAction, HashedStack, LastSeenMessagesUpdate,
@@ -1424,7 +1424,7 @@ mod tests {
             None,
             network_writer,
             1,
-            IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
             Arc::new(PlayerSession::new(10, 10)),
         ));
         let sender = task::spawn({

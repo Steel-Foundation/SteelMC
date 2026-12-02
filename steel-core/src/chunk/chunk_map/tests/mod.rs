@@ -18,6 +18,7 @@ use crate::test_support::{
 use crate::world::tick_scheduler::{BlockTickList, FluidTickList, SavedTick, TickPriority};
 use crate::worldgen::EmptyChunkGenerator;
 use std::io::Cursor;
+use std::net::{IpAddr, Ipv4Addr};
 use steel_protocol::packet_traits::CompressionInfo;
 use steel_registry::{
     init_vanilla_registry,
@@ -64,6 +65,10 @@ impl NetworkConnection for RecordingConnection {
 
     fn closed(&self) -> bool {
         false
+    }
+
+    fn ip_address(&self) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
     }
 }
 

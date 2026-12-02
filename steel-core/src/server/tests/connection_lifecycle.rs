@@ -1,3 +1,4 @@
+use std::net::{IpAddr, Ipv4Addr};
 use std::{
     sync::{
         Arc,
@@ -5,7 +6,6 @@ use std::{
     },
     task::Poll,
 };
-
 use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
 use steel_utils::{
     locks::{AsyncMutex, SyncMutex},
@@ -44,6 +44,7 @@ fn java_test_player(
         None,
         Arc::clone(&network_writer),
         1,
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
         Arc::clone(&session),
     )));
     let player = Arc::new(Player::new(
@@ -151,6 +152,10 @@ impl NetworkConnection for DisconnectRecordingConnection {
 
     fn closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
+    }
+
+    fn ip_address(&self) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
     }
 }
 
