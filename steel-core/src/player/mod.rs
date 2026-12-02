@@ -1998,6 +1998,10 @@ impl LivingEntity for Player {
         );
     }
 
+    fn hurt_helmet(&self, source: &DamageSource, damage: f32) {
+        self.do_hurt_equipment(source, damage, &[EquipmentSlot::Head]);
+    }
+
     fn actually_hurt(&self, world: &World, source: &DamageSource, amount: f32) {
         Player::actually_hurt(self, world, source, amount);
     }
