@@ -556,7 +556,7 @@ pub struct Server {
     pub pending_world_changes: SyncMutex<Vec<(SharedEntity, WorldChangeRequest)>>,
     /// Queued domain switches to process after world ticks.
     pending_domain_switches: SyncMutex<Vec<DomainSwitchRequest>>,
-    /// Control the connexions of player with a whitelist / ban system.
+    /// Control the connections of player with a whitelist / ban system.
     pub access_control: AccessControl,
 }
 
