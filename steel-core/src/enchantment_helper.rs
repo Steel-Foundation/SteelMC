@@ -384,9 +384,6 @@ pub(crate) fn for_each_modifier(
     };
 
     for (key, level) in enchantments.iter() {
-        if *level == 0 {
-            continue;
-        }
         let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
             continue;
         };
@@ -445,9 +442,6 @@ fn apply_value_effects_for_slot(
 
     let mut value = input;
     for (key, level) in enchantments.iter() {
-        if *level == 0 {
-            continue;
-        }
         let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
             continue;
         };
@@ -488,10 +482,7 @@ fn item_damage_immunity_matches(
         return false;
     };
 
-    for (key, level) in enchantments.iter() {
-        if *level == 0 {
-            continue;
-        }
+    for key in enchantments.levels.keys() {
         let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
             continue;
         };
@@ -531,9 +522,6 @@ fn apply_post_attack_effects(
     let mut enchanted_item_broke = false;
 
     for (key, level) in enchantments.iter() {
-        if *level == 0 {
-            continue;
-        }
         let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
             continue;
         };
@@ -585,9 +573,6 @@ pub(crate) fn on_projectile_spawned(
     let enchantments = enchantments
         .iter()
         .filter_map(|(key, level)| {
-            if *level == 0 {
-                return None;
-            }
             REGISTRY
                 .enchantments
                 .by_key(key)
@@ -627,9 +612,6 @@ pub(crate) fn do_post_piercing_attack_effects(world: &World, user: &dyn LivingEn
 
     let item_ref = item_stack.item;
     for (key, level) in enchantments.iter() {
-        if *level == 0 {
-            continue;
-        }
         let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
             continue;
         };
