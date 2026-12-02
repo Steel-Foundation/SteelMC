@@ -54,15 +54,14 @@ pub(crate) fn load(encoded: BorrowedNbtTag<'_, '_>) -> Option<BlockStateId> {
 
     let mut props = Vec::new();
     for (name, value) in encoded_properties.iter() {
-        let value = value.string()?;
-        props.push((name.to_str().into_owned(), value.to_str().into_owned()));
+        props.push((name.to_str(), value.string()?.to_str()));
     }
 
     REGISTRY.blocks.state_id_from_block_defaulted_properties(
         block,
         props
             .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str())),
+            .map(|(name, value)| (name.as_ref(), value.as_ref())),
     )
 }
 
