@@ -8,6 +8,7 @@ use steel_registry::data_components::vanilla_components::{
 };
 use steel_registry::entity_variant::MooshroomVariant;
 use steel_registry::stat::vanilla_stat_types;
+use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
 use steel_registry::{DyeColor, vanilla_custom_stats};
 use steel_utils::TICKS_PER_SECOND;
 use steel_utils::nbt::NbtValueInput as _;
@@ -744,9 +745,7 @@ pub trait LivingEntity: Entity {
         {
             damage *= 5.0;
         }
-        if source.is(&vanilla_damage_type_tags::DamageTypeTag::DAMAGES_HELMET)
-            && self.has_item_in_slot(EquipmentSlot::Head)
-        {
+        if source.is(&DamageTypeTag::DAMAGES_HELMET) && self.has_item_in_slot(EquipmentSlot::Head) {
             self.hurt_helmet(source, damage);
             damage *= 0.75;
         }
