@@ -4,9 +4,7 @@
 //! Steel scoreboards are domain-scoped, so changes only reach players in the
 //! scoreboard's domain, and players are resynchronized when they switch domains.
 
-use steel_protocol::packet_traits::EncodedPacket;
 use steel_protocol::packets::game::{CSetPlayerTeam, PlayerTeamMethod};
-use steel_protocol::utils::ConnectionProtocol;
 
 use super::{
     ScoreHolder, Scoreboard, ScoreboardError, ScoreboardTeam, TeamMembershipChange, TeamProperties,
@@ -163,18 +161,8 @@ impl<'a> ServerScoreboard<'a> {
     }
 
     fn broadcast(&self, packet: CSetPlayerTeam) {
-        let worlds = self.worlds.worlds_in_domain(self.domain);
-        let Some(first) = worlds.first() else {
-            return;
-        };
-        // Compression comes from server config, so one encoding fits every world.
-        let Ok(encoded) =
-            EncodedPacket::from_bare(packet, first.compression, ConnectionProtocol::Play)
-        else {
-            return;
-        };
-        for world in &worlds {
-            world.broadcast_to_all_encoded(encoded.clone());
+        for world in self.worlds.worlds_in_domain(self.domain) {
+            world.broadcast_to_all(packet.clone());
         }
     }
 }
