@@ -85,8 +85,8 @@ use crate::world::{ClipBlockShape, ClipFluid, Explosion, LevelReader, World};
 use crate::{enchantment_helper, entity::damage::DamageSource, player::Player};
 
 use entities::ExperienceOrbEntity;
-pub use living_base::MAX_EFFECT_AMPLIFIER;
-pub use living_base::MIN_EFFECT_AMPLIFIER;
+pub(crate) use living_base::MAX_EFFECT_AMPLIFIER;
+pub(crate) use living_base::MIN_EFFECT_AMPLIFIER;
 
 pub(crate) const ENTITY_LOAD_MAX_HORIZONTAL_POSITION: f64 = 3.000_051_2E7;
 pub(crate) const ENTITY_LOAD_MAX_VERTICAL_POSITION: f64 = 2.0E7;
