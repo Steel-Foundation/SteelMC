@@ -861,7 +861,6 @@ impl Server {
 
         let access_control = AccessControl::new();
         access_control.load_all();
-        access_control.save_dirty();
 
         // Steel finishes the initial attempt before opening its listener, except offline,
         // where `enforces_secure_chat` needs online mode so nothing acts on the result.
