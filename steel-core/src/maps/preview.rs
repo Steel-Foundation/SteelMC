@@ -8,6 +8,8 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, ChunkPos, locks::SyncMutex};
 use steel_worldgen::biomes::obfuscate_biome_seed;
+use tokio::sync::oneshot;
+use tokio_util::task::AbortOnDropHandle;
 
 use super::{HALF_MAP_SIZE, MAP_SIZE, MapItemSavedData, chunk_io::MapChunk};
 use crate::{
@@ -32,7 +34,7 @@ const OCEAN_STRIPE_PERIOD: i32 = 5;
 
 impl MapItemSavedData {
     /// Uses available chunk biomes or the generator without loading missing
-    /// chunks. Existing permitted generation can suspend without holding guards.
+    /// chunks. Workers compute the pixels before the caller applies the updates.
     pub async fn render_biome_preview(
         data: &Arc<SyncMutex<Self>>,
         world: &Arc<World>,
@@ -50,6 +52,26 @@ impl MapItemSavedData {
         };
         let start_x = center_x / scale - HALF_MAP_SIZE;
         let start_z = center_z / scale - HALF_MAP_SIZE;
+        let preview_world = Arc::clone(world);
+        let preview = AbortOnDropHandle::new(world.chunk_map.chunk_runtime.spawn(async move {
+            Self::sample_biome_preview(&preview_world, start_x, start_z, scale).await
+        }));
+        let pixels = preview.await.map_err(|error| {
+            io::Error::other(format!("map biome preview task failed: {error}"))
+        })??;
+        let mut data = data.lock();
+        for (x, z, color) in pixels {
+            data.set_color(x, z, color);
+        }
+        Ok(())
+    }
+
+    async fn sample_biome_preview(
+        world: &Arc<World>,
+        start_x: i32,
+        start_z: i32,
+        scale: i32,
+    ) -> io::Result<Vec<(u8, u8, u8)>> {
         let seed = obfuscate_biome_seed(world.seed());
         let mut watery = Box::new([false; MAP_SIZE * MAP_SIZE]);
         let mut cached: Option<MapChunk> = None;
@@ -111,22 +133,31 @@ impl MapItemSavedData {
                     .is_in_tag(biome, &vanilla_biome_tags::BiomeTag::WATER_ON_MAP_OUTLINES);
             }
         }
-        let generated = world
-            .chunk_map
-            .world_gen_context
-            .generator
-            .noise_biomes(&generated_positions);
-        for (pixel, index) in generated_pixels {
-            watery[pixel] = REGISTRY.biomes.is_in_tag(
-                generated[index],
-                &vanilla_biome_tags::BiomeTag::WATER_ON_MAP_OUTLINES,
-            );
-        }
-        data.lock().draw_biome_preview(&watery);
-        Ok(())
+        drop(cached);
+        let context = Arc::clone(&world.chunk_map.world_gen_context);
+        let (ready, pixels) = oneshot::channel();
+        world.chunk_map.generation_pool.spawn(move || {
+            if ready.is_closed() {
+                return;
+            }
+            let generated = context.generator.noise_biomes(&generated_positions);
+            for (pixel, index) in generated_pixels {
+                watery[pixel] = REGISTRY.biomes.is_in_tag(
+                    generated[index],
+                    &vanilla_biome_tags::BiomeTag::WATER_ON_MAP_OUTLINES,
+                );
+            }
+            if ready.send(Self::draw_biome_preview(&watery)).is_err() {
+                tracing::trace!("Discarding cancelled map biome preview");
+            }
+        });
+        pixels
+            .await
+            .map_err(|_| io::Error::other("map biome preview worker ended without pixels"))
     }
 
-    pub(super) fn draw_biome_preview(&mut self, watery: &[bool; MAP_SIZE * MAP_SIZE]) {
+    pub(super) fn draw_biome_preview(watery: &[bool; MAP_SIZE * MAP_SIZE]) -> Vec<(u8, u8, u8)> {
+        let mut pixels = Vec::new();
         for x in 1..MAP_SIZE as i32 - 1 {
             for z in 1..MAP_SIZE as i32 - 1 {
                 let mut water_count = 0;
@@ -170,8 +201,9 @@ impl MapItemSavedData {
                 } else {
                     continue;
                 };
-                self.set_color(x as u8, z as u8, color.packed_id(brightness));
+                pixels.push((x as u8, z as u8, color.packed_id(brightness)));
             }
         }
+        pixels
     }
 }

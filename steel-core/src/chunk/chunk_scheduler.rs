@@ -9,6 +9,7 @@ use std::{
 use rustc_hash::{FxHashMap, FxHashSet};
 use steel_registry::steel_ticket_types::CHUNK_REQUEST;
 use steel_utils::{ChunkPos, locks::SyncMutex};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::chunk::gameplay_chunk_lookup_cache::GameplayChunkLookupCacheStats;
@@ -280,6 +281,7 @@ pub(crate) struct ChunkSchedulingCoordinator {
     ticket_ingress: SyncMutex<TicketOperationIngress>,
     trackers: SyncMutex<ChunkSchedulingTrackers>,
     committed_receipt: AtomicU64,
+    receipt_committed: Notify,
 }
 
 impl ChunkSchedulingCoordinator {
@@ -303,6 +305,7 @@ impl ChunkSchedulingCoordinator {
             )),
             trackers: SyncMutex::new(ChunkSchedulingTrackers { load, simulation }),
             committed_receipt: AtomicU64::new(ChunkTicketReceipt::INITIAL.0),
+            receipt_committed: Notify::new(),
         }
     }
 
@@ -413,14 +416,27 @@ impl ChunkSchedulingCoordinator {
     }
 
     pub fn publish_committed(&self, receipt: ChunkTicketReceipt) {
-        let _ = self
+        let previous = self
             .committed_receipt
             .fetch_max(receipt.0, Ordering::Release);
+        if previous < receipt.0 {
+            self.receipt_committed.notify_waiters();
+        }
     }
 
     #[must_use]
     pub fn is_receipt_committed(&self, receipt: ChunkTicketReceipt) -> bool {
         self.committed_receipt.load(Ordering::Acquire) >= receipt.0
+    }
+
+    pub(crate) async fn wait_for_receipt(&self, receipt: ChunkTicketReceipt) {
+        loop {
+            let committed = self.receipt_committed.notified();
+            if self.is_receipt_committed(receipt) {
+                return;
+            }
+            committed.await;
+        }
     }
 }
 

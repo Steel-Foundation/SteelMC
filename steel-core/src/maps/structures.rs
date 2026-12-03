@@ -1,9 +1,7 @@
 use std::{io, sync::Arc};
 
-use futures::FutureExt;
 use steel_registry::structure::StructureRef;
 use steel_utils::{BlockPos, ChunkPos, Identifier};
-use tokio_util::task::AbortOnDropHandle;
 
 use super::chunk_io::MapChunk;
 use crate::{
@@ -16,7 +14,9 @@ use crate::{
     },
 };
 
+mod claims;
 mod lookahead;
+use claims::{ClaimTarget, StructureClaims};
 use lookahead::MapStructureLookahead;
 
 pub(super) struct MapStructureSearch {
@@ -35,23 +35,12 @@ enum SavedStructureInfo {
 
 impl SavedStructureInfo {
     async fn read(world: &World, pos: ChunkPos) -> Self {
-        let storage = Arc::clone(&world.chunk_map.storage);
-        let pool = Arc::clone(&world.chunk_map.generation_pool);
-        // Keep cache hits eager. Suspended I/O runs on its runtime so file
-        // operations can progress between game-tick polls of the loot job.
-        let mut query = Box::pin(async move { storage.read_structure_info(pos, &pool).await });
-        let result = if let Some(result) = query.as_mut().now_or_never() {
-            result
-        } else {
-            let task = AbortOnDropHandle::new(world.chunk_map.chunk_runtime.spawn(query));
-            match task.await {
-                Ok(result) => result,
-                Err(error) => Err(io::Error::other(format!(
-                    "structure scan task failed: {error}"
-                ))),
-            }
-        };
-        match result {
+        let chunk_map = &world.chunk_map;
+        match chunk_map
+            .storage
+            .read_structure_info(pos, &chunk_map.generation_pool)
+            .await
+        {
             Ok(Some(info)) => Self::Known(info),
             Ok(None) => Self::Unknown,
             Err(error) => {
@@ -121,6 +110,7 @@ impl MapStructureSearch {
         candidate: StructureLocateCandidate,
         lookahead: &mut MapStructureLookahead,
         remaining: &[StructureLocateCandidate],
+        claims: &StructureClaims,
     ) -> io::Result<bool> {
         let Some(structures) = self.plan.structures_for_candidate(candidate) else {
             return Err(io::Error::other("structure candidate lost its placement"));
@@ -169,30 +159,41 @@ impl MapStructureSearch {
                         .await?,
                 );
             }
-            let chunk = loaded
+            let loaded = loaded
                 .as_ref()
-                .and_then(|loaded| loaded.holder.try_chunk(ChunkStatus::StructureStarts))
                 .ok_or_else(|| io::Error::other("structure candidate lost readiness"))?;
-            let mut starts = chunk.structure_starts_mut();
-            let Some(start) = starts.get_mut(key) else {
-                continue;
+            let found = if self.create_reference {
+                claims
+                    .try_claim(loaded, key, ClaimTarget::Destination)
+                    .await?
+            } else {
+                self.known_presence(&loaded.holder, key)
+                    .ok_or_else(|| io::Error::other("structure candidate lost readiness"))?
             };
-            if start.pieces.is_empty() || (self.create_reference && !start.can_be_referenced()) {
-                continue;
+            if found {
+                return Ok(true);
             }
-            if self.create_reference {
-                start.add_reference();
-                chunk.mark_dirty();
-            }
-            return Ok(true);
         }
         Ok(false)
     }
 
     pub(super) async fn find(
+        self,
+        radius: i32,
+        lookahead_limit: usize,
+    ) -> io::Result<Option<BlockPos>> {
+        let runtime = Arc::clone(&self.world.chunk_map.chunk_runtime);
+        StructureClaims::run(&runtime, |claims| async move {
+            self.find_in_order(radius, lookahead_limit, &claims).await
+        })
+        .await
+    }
+
+    async fn find_in_order(
         &self,
         radius: i32,
         lookahead_limit: usize,
+        claims: &StructureClaims,
     ) -> io::Result<Option<BlockPos>> {
         let mut lookahead = MapStructureLookahead::new(lookahead_limit)?;
         let mut nearest = None;
@@ -219,7 +220,7 @@ impl MapStructureSearch {
                 continue;
             }
             let found = self
-                .generated_at(candidate, &mut lookahead, &candidates[index..])
+                .generated_at(candidate, &mut lookahead, &candidates[index..], claims)
                 .await?;
             lookahead.discard(candidate.chunk_pos);
             if found {
@@ -254,7 +255,7 @@ impl MapStructureSearch {
                     continue;
                 }
                 let found = self
-                    .generated_at(candidate, &mut lookahead, &candidates[index..])
+                    .generated_at(candidate, &mut lookahead, &candidates[index..], claims)
                     .await?;
                 lookahead.discard(candidate.chunk_pos);
                 if !found {
@@ -305,48 +306,11 @@ impl World {
         structures: &[StructureRef],
         origin: BlockPos,
     ) -> io::Result<()> {
-        let loaded = MapChunk::load(
-            self,
-            ChunkPos::from_block_pos(origin),
-            ChunkStatus::StructureReferences,
-        )
-        .await?;
-        let references: Vec<(Identifier, Vec<ChunkPos>)> = {
-            let Some(chunk) = loaded.holder.try_chunk(ChunkStatus::StructureReferences) else {
-                return Err(io::Error::other("loot origin lost structure references"));
-            };
-            // Structure types are unordered, as in vanilla's identity-keyed map.
-            // Positions within each type retain LongOpenHashSet iteration order.
-            chunk
-                .structure_references()
-                .iter()
-                .filter(|(key, _)| structures.iter().any(|structure| structure.key == **key))
-                .map(|(key, positions)| (key.clone(), positions.iter().copied().collect()))
-                .collect()
-        };
-        for (key, positions) in references {
-            for pos in positions {
-                let loaded = MapChunk::load(self, pos, ChunkStatus::StructureStarts).await?;
-                let Some(chunk) = loaded.holder.try_chunk(ChunkStatus::StructureStarts) else {
-                    return Err(io::Error::other("claimed structure lost readiness"));
-                };
-                let mut starts = chunk.structure_starts_mut();
-                let Some(start) = starts.get_mut(&key) else {
-                    continue;
-                };
-                if !start
-                    .bounding_box
-                    .is_some_and(|bounds| bounds.contains_blockpos(origin))
-                {
-                    continue;
-                }
-                if start.can_be_referenced() {
-                    start.add_reference();
-                    chunk.mark_dirty();
-                }
-                return Ok(());
-            }
-        }
-        Ok(())
+        let world = Arc::clone(self);
+        let structures = structures.to_vec();
+        StructureClaims::run(&self.chunk_map.chunk_runtime, |claims| async move {
+            claims.claim_at_origin(&world, &structures, origin).await
+        })
+        .await
     }
 }

@@ -609,6 +609,55 @@ impl ChunkMap {
         self.scheduling.is_receipt_committed(receipt)
     }
 
+    /// Schedules work for a worker's existing holder while its generation
+    /// dependencies are protected against chunk-source lifecycle changes.
+    pub(crate) fn schedule_existing_chunk_generation(
+        self: &Arc<Self>,
+        holder: &Arc<ChunkHolder>,
+        status: ChunkStatus,
+    ) -> bool {
+        let _source_phase_guard = self.source_phase_guard.lock();
+        let active = self
+            .chunks
+            .read_sync(&holder.get_pos(), |_, active| Arc::ptr_eq(holder, active))
+            .unwrap_or(false);
+        if !active || holder.is_status_disallowed(status) {
+            return false;
+        }
+        holder.schedule_chunk_generation_task_b(status, self);
+        true
+    }
+
+    /// Waits for the chunk-source phase to install a request's ticket, then for
+    /// the holder to publish the requested status.
+    pub(crate) async fn wait_for_requested_chunk(
+        &self,
+        receipt: ChunkTicketReceipt,
+        pos: ChunkPos,
+        status: ChunkStatus,
+    ) -> io::Result<Arc<ChunkHolder>> {
+        let ready = async {
+            self.scheduling.wait_for_receipt(receipt).await;
+            let holder = self
+                .chunks
+                .read_sync(&pos, |_, holder| Arc::clone(holder))
+                .ok_or_else(|| io::Error::other(format!("committed request lost chunk {pos:?}")))?;
+            if holder.await_chunk_or_load_error(status).await?.is_none() {
+                return Err(io::Error::other(format!(
+                    "chunk {pos:?} cannot reach requested status {status:?}"
+                )));
+            }
+            Ok(holder)
+        };
+        tokio::select! {
+            result = ready => result,
+            () = self.cancel_token.cancelled() => Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "chunk generation was cancelled",
+            )),
+        }
+    }
+
     /// Drives startup scheduling until a full square is ready, runs `f`, then
     /// removes the temporary ticket.
     pub(crate) async fn with_full_chunks_in_radius<F, R>(

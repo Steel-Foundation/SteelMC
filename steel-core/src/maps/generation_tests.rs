@@ -452,12 +452,6 @@ fn run_generation_and_reload() {
             pixels.iter().any(|color| *color != 0),
             "coastal vanilla target must render a biome preview"
         );
-        test.drive(test.world.claim_map_structure_at(
-            &[&vanilla_structures::STRUCTURE_BURIED_TREASURE],
-            target_pos,
-        ))
-        .await
-        .expect("claim generated start");
         let target_start = test
             .drive(MapChunk::load(
                 &test.world,
@@ -466,6 +460,7 @@ fn run_generation_and_reload() {
             ))
             .await
             .expect("target chunk");
+        verify_concurrent_destination_claims(&test, target_pos).await;
         assert_eq!(
             target_start
                 .holder
@@ -519,6 +514,26 @@ fn run_generation_and_reload() {
     let root = test.root.clone();
     drop(test);
     fs::remove_dir_all(root).expect("remove generated test world");
+}
+
+async fn verify_concurrent_destination_claims(test: &MapWorld, origin: BlockPos) {
+    let structures: [StructureRef; 1] = [&vanilla_structures::STRUCTURE_BURIED_TREASURE];
+    let search = || {
+        test.world
+            .find_nearest_map_structure(&structures, origin, 0, true)
+    };
+    let (a, b) = test.drive(async { tokio::join!(search(), search()) }).await;
+    let targets = [
+        a.expect("first destination search"),
+        b.expect("second destination search"),
+    ];
+    let mut found = targets.into_iter().flatten();
+    let target = found.next().expect("one search should claim the structure");
+    assert_eq!((target.x(), target.z()), (origin.x(), origin.z()));
+    assert!(
+        found.next().is_none(),
+        "a structure can only be claimed once"
+    );
 }
 
 async fn verify_saved_structure_fast_path(test: &MapWorld, chunk: &ChunkFixture, origin: BlockPos) {

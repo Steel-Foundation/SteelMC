@@ -5,8 +5,11 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-use futures::FutureExt;
-use steel_registry::{RegistryEntry, vanilla_biomes};
+use futures::executor::block_on;
+use steel_registry::{
+    RegistryEntry, vanilla_biomes,
+    vanilla_map_colors::{COLOR_BROWN, brightness},
+};
 use steel_utils::{BlockPos, ChunkPos, locks::SyncMutex};
 use steel_worldgen::biomes::obfuscate_biome_seed;
 
@@ -45,10 +48,7 @@ fn biome_previews_sample_missing_chunks_without_loading_them_at_every_map_scale(
     assert_eq!(world.chunk_map.chunks.len(), 0);
     for scale in 0..=4 {
         let data = preview(world, scale);
-        MapItemSavedData::render_biome_preview(&data, world)
-            .now_or_never()
-            .expect("missing chunks use generator samples immediately")
-            .expect("biome preview");
+        block_on(MapItemSavedData::render_biome_preview(&data, world)).expect("biome preview");
         assert!(data.lock().colors().iter().all(|color| *color == 0));
         assert_eq!(world.chunk_map.chunks.len(), 0);
     }
@@ -84,12 +84,15 @@ fn biome_previews_preserve_available_biomes_fuzzed_boundaries_and_loading_permis
         }
     }
     let mut expected = MapItemSavedData::create_fresh(0.0, 0.0, 0, true, true, world.key.clone());
-    expected.draw_biome_preview(&watery);
-    assert!(expected.colors().iter().any(|color| *color != 0));
-    MapItemSavedData::render_biome_preview(&data, world)
-        .now_or_never()
-        .expect("available biomes need no I/O")
-        .expect("biome preview");
+    let existing_color = COLOR_BROWN.packed_id(brightness::NORMAL);
+    expected.set_color(0, 0, existing_color);
+    data.lock().set_color(0, 0, existing_color);
+    let coastal_pixels = MapItemSavedData::draw_biome_preview(&watery);
+    assert!(!coastal_pixels.is_empty());
+    for (x, z, color) in coastal_pixels {
+        expected.set_color(x, z, color);
+    }
+    block_on(MapItemSavedData::render_biome_preview(&data, world)).expect("biome preview");
     assert_eq!(data.lock().colors(), expected.colors());
     assert_eq!(world.chunk_map.chunks.len(), 1);
 
@@ -97,18 +100,18 @@ fn biome_previews_preserve_available_biomes_fuzzed_boundaries_and_loading_permis
     holder.swap_load_level(level);
     holder.update_highest_allowed_status(Some(level));
     let data = preview(world, 0);
-    MapItemSavedData::render_biome_preview(&data, world)
-        .now_or_never()
-        .expect("disallowed biomes use the generator")
-        .expect("biome preview");
+    block_on(MapItemSavedData::render_biome_preview(&data, world)).expect("biome preview");
     assert!(data.lock().colors().iter().all(|color| *color == 0));
     assert_eq!(world.chunk_map.chunks.len(), 1);
 }
 
 #[test]
-fn existing_biome_work_resumes_on_readiness_or_unload_without_expanding_the_loading_area() {
+fn existing_biome_work_resumes_on_readiness_or_demotion_without_expanding_the_loading_area() {
     init_globals();
-    for (key, publish) in [("map_preview_pending", true), ("map_preview_unload", false)] {
+    for (key, publish) in [
+        ("map_preview_pending", true),
+        ("map_preview_demotion", false),
+    ] {
         let fixture = fresh_test_world(key);
         let world = &fixture.world;
         world.chunk_map.stop_generation_refill_loop();
@@ -144,9 +147,9 @@ fn existing_biome_work_resumes_on_readiness_or_unload_without_expanding_the_load
                 Poll::Ready(Ok(Some(_)))
             ));
         } else {
-            holder.clear_load_level();
-            holder.update_highest_allowed_status(None);
-            holder.wake_all_watchers();
+            let level = ticket_level_for_status(ChunkStatus::StructureStarts);
+            holder.swap_load_level(level);
+            holder.update_highest_allowed_status(Some(level));
             assert!(matches!(
                 future.as_mut().poll(&mut task),
                 Poll::Ready(Ok(None))
