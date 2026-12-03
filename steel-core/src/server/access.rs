@@ -27,8 +27,8 @@ use uuid::Uuid;
 const DATETIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S %z";
 const DISPLAY_DATETIME_FORMAT: &str = "%Y-%m-%d %H:%M %Z";
 const FOREVER: &str = "forever";
-const BANNED_PLAYERS_FILE: &str = "banned-players.toml";
-const BANNED_IPS_FILE: &str = "banned-ips.toml";
+const BANNED_PLAYERS_FILE: &str = "./config/banned-players.toml";
+const BANNED_IPS_FILE: &str = "./config/banned-ips.toml";
 
 // --- Serde Adapters ---
 
@@ -239,7 +239,6 @@ struct AccessControlState {
     /// Active IP address bans (`banned-ips.toml`).
     ip_bans: BanList<IpAddr>,
 }
-
 
 /// Centralized, thread-safe access control manager for player and IP bans.
 ///
