@@ -364,9 +364,9 @@ impl AccessControl {
         self.state.write().ip_bans.remove(ip)
     }
 
+    /// Return a list of banned player entries.
     #[must_use]
-    /// Return a list of banned player names
-    pub fn banned_player_names(&self) -> Vec<String> {
+    pub fn banned_player(&self) -> Vec<BanEntry<Uuid>> {
         let now = Utc::now();
         self.state
             .read()
@@ -374,13 +374,13 @@ impl AccessControl {
             .entries
             .values()
             .filter(|e| !e.is_expired(now))
-            .filter_map(|e| e.name.clone())
+            .cloned()
             .collect()
     }
 
+    /// Return a list of banned IP entries.
     #[must_use]
-    /// Return a list of banned IP addresses
-    pub fn banned_ips(&self) -> Vec<String> {
+    pub fn banned_ips(&self) -> Vec<BanEntry<IpAddr>> {
         let now = Utc::now();
         self.state
             .read()
@@ -388,7 +388,7 @@ impl AccessControl {
             .entries
             .values()
             .filter(|e| !e.is_expired(now))
-            .map(|e| e.target.to_string())
+            .cloned()
             .collect()
     }
 

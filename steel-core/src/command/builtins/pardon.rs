@@ -26,9 +26,11 @@ fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
             .suggests(
                 |c: &SteelSuggestionContext<'_, CommandSource>, b: &mut SuggestionsBuilder<'_>| {
                     let remaining = b.remaining().to_ascii_lowercase();
-                    for name in c.source().server().access_control.banned_player_names() {
-                        if name.to_ascii_lowercase().starts_with(&remaining) {
-                            b.suggest(name);
+                    for ban_entry in c.source().server().access_control.banned_player() {
+                        if let Some(name) = &ban_entry.name
+                            && name.to_ascii_lowercase().starts_with(&remaining)
+                        {
+                            b.suggest(name.clone());
                         }
                     }
                 },
