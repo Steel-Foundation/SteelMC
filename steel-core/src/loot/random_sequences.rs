@@ -109,6 +109,19 @@ impl RandomSequences {
         RandomSource::Xoroshiro(random)
     }
 
+    /// Returns the existing sequence stream or initializes and registers a new one.
+    fn get_or_create_sequence(&self, key: &Identifier) -> Arc<SyncMutex<RandomSource>> {
+        if let Some(existing) = self.sequences.read().get(key) {
+            return Arc::clone(existing);
+        }
+        Arc::clone(
+            self.sequences
+                .write()
+                .entry(key.clone())
+                .or_insert_with(|| Arc::new(SyncMutex::new(self.create_sequence(key)))),
+        )
+    }
+
     pub(crate) fn with_random<T>(
         &self,
         key: &Identifier,
@@ -132,6 +145,19 @@ impl RandomSequences {
                 "named sequence is already in use",
             ));
         };
+        let result = use_random(&mut random);
+        self.revision.fetch_add(1, Ordering::Release);
+        result
+    }
+
+    /// Executes a closure against a named sequence stream and marks sequences dirty.
+    pub(crate) fn with_sequence<T>(
+        &self,
+        key: &Identifier,
+        use_random: impl FnOnce(&mut RandomSource) -> T,
+    ) -> T {
+        let source = self.get_or_create_sequence(key);
+        let mut random = source.lock();
         let result = use_random(&mut random);
         self.revision.fetch_add(1, Ordering::Release);
         result
@@ -175,6 +201,11 @@ impl RandomSequences {
                 sequences,
             },
         )))
+    }
+
+    /// Returns all currently instantiated sequence identifiers for command suggestions.
+    pub(crate) fn sequence_keys(&self) -> Vec<Identifier> {
+        self.sequences.read().keys().cloned().collect()
     }
 }
 
