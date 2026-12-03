@@ -100,8 +100,6 @@
         "minecraft:command.ban-ip",
         "minecraft:command.banlist",
         "minecraft:command.ban",
-        "minecraft:command.deop",
-        "minecraft:command.op",
         "minecraft:command.pardon",
         "minecraft:command.pardon-ip",
         "minecraft:command.setidletimeout",
@@ -120,6 +118,8 @@
         "minecraft:command.save-off",
         "minecraft:command.save-on",
         "minecraft:command.stop",
+        "minecraft:command.op",
+        "minecraft:command.deop",
         "minecraft:selector",
         "minecraft:selector.advanced"
       ],
