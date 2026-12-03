@@ -708,7 +708,7 @@ impl JavaTcpClient {
                             if let Err(denial) =
                                 self.server.access_control.check_ip(&self.address.ip())
                             {
-                                self.kick(denial.into_reason()).await;
+                                self.kick(*denial).await;
                                 return Ok(());
                             }
                             let tick_manager = self.server.tick_rate_manager.read();

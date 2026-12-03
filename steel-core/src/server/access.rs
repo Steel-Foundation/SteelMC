@@ -240,22 +240,6 @@ struct AccessControlState {
     ip_bans: BanList<IpAddr>,
 }
 
-/// Reason why an incoming connection or player login attempt was rejected.
-pub enum AccessDenial {
-    /// The client's IP address is banned, carrying the formatted disconnect message.
-    IpBanned(Box<TextComponent>),
-    /// The player's UUID is banned, carrying the formatted disconnect message.
-    PlayerBanned(Box<TextComponent>),
-}
-impl AccessDenial {
-    #[must_use]
-    /// Return the ban reason.
-    pub fn into_reason(self) -> TextComponent {
-        match self {
-            Self::IpBanned(r) | Self::PlayerBanned(r) => *r,
-        }
-    }
-}
 
 /// Centralized, thread-safe access control manager for player and IP bans.
 ///
@@ -317,26 +301,20 @@ impl AccessControl {
     }
 
     /// Checks IP ban early (during handshake / login start before profile resolution).
-    pub fn check_ip(&self, ip: &IpAddr) -> Result<(), AccessDenial> {
+    pub fn check_ip(&self, ip: &IpAddr) -> Result<(), Box<TextComponent>> {
         let state = self.state.read();
         if let Some(entry) = state.ip_bans.get(ip) {
-            return Err(AccessDenial::IpBanned(Box::new(
-                Self::format_ip_ban_reason(entry),
-            )));
+            return Err(Box::new(Self::format_ip_ban_reason(entry)));
         }
         Ok(())
     }
 
     /// Full admission check once UUID is known.
-    pub fn check_player(&self, uuid: &Uuid) -> Result<(), AccessDenial> {
+    pub fn check_player(&self, uuid: &Uuid) -> Result<(), Box<TextComponent>> {
         let state = self.state.read();
-
         if let Some(entry) = state.player_bans.get(uuid) {
-            return Err(AccessDenial::PlayerBanned(Box::new(
-                Self::format_player_ban_reason(entry),
-            )));
+            return Err(Box::new(Self::format_player_ban_reason(entry)));
         }
-
         Ok(())
     }
 
