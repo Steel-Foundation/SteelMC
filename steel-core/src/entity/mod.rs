@@ -30,7 +30,7 @@ use steel_registry::blocks::{
 };
 use steel_registry::data_components::DataComponentType;
 use steel_registry::data_components::vanilla_components::{
-    ATTACK_ANIMATION, GLIDER, INTERACT_ANIMATION, SwingAnimation,
+    ATTACK_ANIMATION, CUSTOM_DATA, CUSTOM_NAME, GLIDER, INTERACT_ANIMATION, SwingAnimation,
 };
 use steel_registry::enchantment_effect::EnchantmentEffectComponent;
 use steel_registry::entity_data::{DataValue, EntityPose, HumanoidArm};
@@ -810,6 +810,7 @@ mod animal;
 pub mod attribute;
 mod base;
 mod block_attached_entity;
+pub(crate) use block_attached_entity::BlockAttachedEntity;
 mod block_effects;
 pub(crate) mod blocks_attacks;
 mod callback;
@@ -830,6 +831,7 @@ mod fluid_contact;
 #[rustfmt::skip]
 #[path = "generated/entities.rs"]
 mod generated_entities;
+mod hanging_entity;
 mod identity;
 mod inside_block_effects;
 mod item_based_steering;
@@ -882,6 +884,7 @@ pub use entity::{
     AcceptedClientMovement, AcceptedClientMovementOutcome, Entity, EntityEventSource, RiderMove,
 };
 pub use fluid_contact::EntityFluidContact;
+pub use hanging_entity::HangingEntity;
 pub use identity::EntityGeneration;
 pub use inside_block_effects::{
     InsideBlockEffectCallback, InsideBlockEffectCollector, InsideBlockEffectType,

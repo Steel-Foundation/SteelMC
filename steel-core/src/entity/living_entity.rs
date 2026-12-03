@@ -8,6 +8,7 @@ use steel_registry::data_components::vanilla_components::{
 };
 use steel_registry::entity_variant::MooshroomVariant;
 use steel_registry::stat::vanilla_stat_types;
+use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
 use steel_registry::{DyeColor, vanilla_custom_stats};
 use steel_utils::TICKS_PER_SECOND;
 use steel_utils::nbt::NbtValueInput as _;
@@ -16,7 +17,8 @@ use text_components::TextComponent;
 use super::entity::compute_modified_friction;
 use super::*;
 use crate::behavior::{
-    BLOCK_BEHAVIORS, ITEM_BEHAVIORS, InventoryTickContext, MOB_EFFECT_BEHAVIORS,
+    BLOCK_BEHAVIORS, BlockCollisionContext, ITEM_BEHAVIORS, InventoryTickContext,
+    MOB_EFFECT_BEHAVIORS,
 };
 use crate::entity::blocks_attacks;
 use crate::entity::consume_effect::apply_consume_effect;
@@ -676,7 +678,15 @@ pub trait LivingEntity: Entity {
             return false;
         }
 
-        world.clip(start, end, block_shape, fluid).is_miss()
+        world
+            .clip(
+                start,
+                end,
+                block_shape,
+                fluid,
+                BlockCollisionContext::entity(self.position().y, self.is_descending()),
+            )
+            .is_miss()
     }
 
     /// Returns vanilla base living-entity invulnerability.
@@ -703,6 +713,10 @@ pub trait LivingEntity: Entity {
     /// Overrides of [`Self::hurt_server`] call this where vanilla calls
     /// `super.hurtServer`; the Ender Dragon routes its per-part damage scaling
     /// through here.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "parity only; splitting would hurt readability"
+    )]
     fn default_hurt_server(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
         if self.is_invulnerable_to(world, source) {
             return false;
@@ -740,7 +754,10 @@ pub trait LivingEntity: Entity {
         {
             damage *= 5.0;
         }
-        // TODO: apply helmet damage once those equipment hooks exist.
+        if source.is(&DamageTypeTag::DAMAGES_HELMET) && self.has_item_in_slot(EquipmentSlot::Head) {
+            self.hurt_helmet(source, damage);
+            damage *= 0.75;
+        }
         if !damage.is_finite() {
             damage = f32::MAX;
         }
@@ -945,6 +962,9 @@ pub trait LivingEntity: Entity {
 
     /// Damages equipment that participates in vanilla armor absorption.
     fn hurt_armor(&self, _source: &DamageSource, _damage: f32) {}
+
+    /// Damages the helmet for sources tagged to break helmets.
+    fn hurt_helmet(&self, _source: &DamageSource, _damage: f32) {}
 
     /// Damages equipped items in the given slots that are eligible to absorb this damage source.
     fn do_hurt_equipment(&self, source: &DamageSource, damage: f32, slots: &[EquipmentSlot]) {
@@ -2218,9 +2238,13 @@ pub trait LivingEntity: Entity {
     fn handle_extra_items_created_on_use(&self, _extra: ItemStack) {}
 
     /// Called after an equipped item breaks.
+    ///
+    /// The broken stack may already have been replaced in the slot, so remove
+    /// the slot's installed modifiers instead of re-reading the hand item.
     fn on_equipped_item_broken(&self, _item: ItemRef, slot: EquipmentSlot) {
         self.broadcast_entity_event(slot.into());
-        self.refresh_equipment_attribute_modifiers(slot);
+        self.living_base()
+            .remove_equipment_attribute_modifiers(slot);
     }
 
     /// Returns vanilla `LivingEntity.canFreeze()` after concrete entity exemptions.
@@ -2314,6 +2338,7 @@ pub trait LivingEntity: Entity {
     /// The default `Entity::tick` dispatches living entities here.
     fn tick_living_entity(&self, entity: &SharedEntity) {
         self.default_tick();
+        self.tick_stuck_arrow_count();
         self.living_base().decrement_invulnerable_time();
 
         if self.is_dead_or_dying() {
@@ -3289,6 +3314,29 @@ pub trait LivingEntity: Entity {
     /// any; `None` by default.
     fn living_synced_data(&self) -> Option<&dyn LivingEntitySyncedData> {
         None
+    }
+
+    /// Returns the number of arrows stuck in this entity.
+    fn arrow_count(&self) -> i32 {
+        self.living_synced_data()
+            .map_or(0, LivingEntitySyncedData::arrow_count)
+    }
+
+    /// Sets the number of arrows stuck in this entity.
+    fn set_arrow_count(&self, arrow_count: i32) {
+        if let Some(data) = self.living_synced_data() {
+            data.set_arrow_count(arrow_count);
+        }
+    }
+
+    /// Detaches one stuck arrow when vanilla's decay timer elapses.
+    fn tick_stuck_arrow_count(&self) {
+        if let Some(arrow_count) = self
+            .living_base()
+            .tick_stuck_arrow_count(self.arrow_count())
+        {
+            self.set_arrow_count(arrow_count);
+        }
     }
 
     /// Starts sleeping at the given bed position.
