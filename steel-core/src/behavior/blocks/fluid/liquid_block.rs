@@ -101,11 +101,11 @@ impl LiquidBlock {
 
     fn should_bubble_column_occupy(state: BlockStateId) -> bool {
         let fluid_state = state.get_fluid_state();
-        fluid_state
-            .fluid_id
-            .has_tag(&FluidTag::BUBBLE_COLUMN_CAN_OCCUPY)
-            && fluid_state.is_source()
+        fluid_state.is_source()
             && fluid_state.is_full()
+            && fluid_state
+                .fluid_id
+                .has_tag(&FluidTag::BUBBLE_COLUMN_CAN_OCCUPY)
     }
 
     fn try_schedule_bubble_block_column(
