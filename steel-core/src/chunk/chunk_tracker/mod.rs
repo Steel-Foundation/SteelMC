@@ -50,6 +50,8 @@ impl LeveledPropagationQueue {
 pub struct ChunkLevelChange {
     /// Chunk whose propagated level changed.
     pub pos: ChunkPos,
+    /// The propagated level before this batch.
+    pub old_level: Option<ChunkTicketLevel>,
     /// `Some(level)` if the level changed or was added, `None` if it was removed.
     pub new_level: Option<ChunkTicketLevel>,
 }
@@ -163,7 +165,11 @@ impl<const MAX_LEVEL: u8> ChunkTracker<MAX_LEVEL> {
         for (pos, old_level) in original_levels {
             let new_level = self.levels.get(&pos).copied();
             if old_level != new_level {
-                self.changes.push(ChunkLevelChange { pos, new_level });
+                self.changes.push(ChunkLevelChange {
+                    pos,
+                    old_level,
+                    new_level,
+                });
             }
         }
         self.changes

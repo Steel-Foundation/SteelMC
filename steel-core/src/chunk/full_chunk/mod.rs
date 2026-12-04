@@ -2,7 +2,7 @@
 use std::{
     fmt,
     io::Cursor,
-    mem,
+    mem, ptr,
     sync::{Arc, Weak, atomic::Ordering},
 };
 
@@ -42,6 +42,7 @@ use crate::chunk::{
     status::ChunkStatus,
 };
 use crate::entity::SharedEntity;
+use crate::fluid::FluidBehavior;
 use crate::world::tick_scheduler::{
     BlockTickList, ChunkTickContainer, FluidTickList, ScheduledTickSnapshot, TickPriority,
     TickSchedulerError,
@@ -913,38 +914,43 @@ impl FullChunkRef<'_> {
     }
 
     /// Runs pending vanilla generation postprocessing at the r1 readiness transition.
-    pub(crate) fn post_process_generation(
-        world: &Arc<World>,
-        chunk_pos: ChunkPos,
-        min_y: i32,
-        postprocessing: Box<[Vec<u16>]>,
-    ) {
+    pub(crate) fn post_process_generation(&self, world: &Arc<World>) -> usize {
+        let Some(postprocessing) = self.take_postprocessing() else {
+            return 0;
+        };
+        let chunk_pos = self.common().pos;
+        let mut last_fluid_behavior: Option<(FluidRef, &dyn FluidBehavior)> = None;
+        let mut position_count = 0;
         for (section_index, packed_offsets) in postprocessing.into_vec().into_iter().enumerate() {
             if packed_offsets.is_empty() {
                 continue;
             }
 
-            let section_y = Self::section_y_from_section_index(min_y, section_index);
+            position_count += packed_offsets.len();
+            let section_y = Self::section_y_from_section_index(self.min_y(), section_index);
             for packed in packed_offsets {
                 let pos = Chunk::unpack_postprocessing_offset(packed, section_y, chunk_pos);
-                let state = world.get_block_state(pos);
+                let state = self.get_block_state(pos);
                 let fluid_state = state.get_fluid_state();
 
                 if !fluid_state.is_empty() {
-                    FLUID_BEHAVIORS.get_behavior(fluid_state.fluid_id).tick(
-                        world,
-                        pos,
-                        state,
-                        fluid_state,
-                    );
+                    let fluid = fluid_state.fluid_id;
+                    let behavior = match last_fluid_behavior {
+                        Some((last_fluid, behavior)) if ptr::eq(last_fluid, fluid) => behavior,
+                        _ => {
+                            let behavior = FLUID_BEHAVIORS.get_behavior(fluid);
+                            last_fluid_behavior = Some((fluid, behavior));
+                            behavior
+                        }
+                    };
+                    behavior.tick(world, pos, state, fluid_state);
                 }
 
-                if state.get_block().config.liquid {
-                    BLOCK_BEHAVIORS
-                        .get_behavior(state.get_block())
-                        .tick(state, world, pos);
+                let block = state.get_block();
+                if block.config.liquid {
+                    BLOCK_BEHAVIORS.get_behavior(block).tick(state, world, pos);
                 } else {
-                    let new_state = Self::update_from_neighbor_shapes(world, state, pos);
+                    let new_state = self.update_from_neighbor_shapes(world, state, pos, block);
                     if new_state != state {
                         let flags = UpdateFlags::UPDATE_INVISIBLE
                             | UpdateFlags::UPDATE_KNOWN_SHAPE
@@ -954,22 +960,39 @@ impl FullChunkRef<'_> {
                 }
             }
         }
+        position_count
     }
 
     fn update_from_neighbor_shapes(
+        &self,
         world: &Arc<World>,
-        state: BlockStateId,
+        mut state: BlockStateId,
         pos: BlockPos,
+        mut block: BlockRef,
     ) -> BlockStateId {
-        let mut updated = state;
+        let mut behavior = BLOCK_BEHAVIORS.get_behavior(block);
         for direction in Direction::UPDATE_SHAPE_ORDER {
             let neighbor_pos = pos.relative(direction);
-            let neighbor_state = world.get_block_state(neighbor_pos);
-            let behavior = BLOCK_BEHAVIORS.get_behavior(updated.get_block());
-            updated =
-                behavior.update_shape(updated, world, pos, direction, neighbor_pos, neighbor_state);
+            let neighbor_state = if ChunkPos::from_block_pos(neighbor_pos) == self.common().pos
+                && world.is_in_valid_bounds(neighbor_pos)
+            {
+                // The readiness phase keeps this Full holder active throughout its callbacks.
+                self.get_block_state(neighbor_pos)
+            } else {
+                world.get_block_state(neighbor_pos)
+            };
+            let updated =
+                behavior.update_shape(state, world, pos, direction, neighbor_pos, neighbor_state);
+            if updated != state {
+                let updated_block = updated.get_block();
+                if !ptr::eq(updated_block, block) {
+                    block = updated_block;
+                    behavior = BLOCK_BEHAVIORS.get_behavior(block);
+                }
+                state = updated;
+            }
         }
-        updated
+        state
     }
 
     /// Scans chunk sections for POI block states and populates world POI storage.

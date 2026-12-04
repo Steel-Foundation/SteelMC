@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::{NbtCompound, NbtTag};
+use simdnbt::owned::NbtCompound;
 use steel_math::trig;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{Direction, RailShape};
@@ -433,10 +433,7 @@ pub trait AbstractMinecart: VehicleEntity + AbstractMinecartEventSource {
     /// Saves display settings, flipped rotation, and first-tick state to NBT.
     fn save_abstract_minecart_data(&self, nbt: &mut NbtCompound) {
         if let Some(display_state) = self.custom_display_block() {
-            nbt.insert(
-                "DisplayState",
-                NbtTag::Compound(block_state_nbt::save(display_state)),
-            );
+            nbt.insert("DisplayState", block_state_nbt::save(display_state));
         }
         if self.display_offset() != self.default_display_offset() {
             nbt.insert("DisplayOffset", self.display_offset());
@@ -447,7 +444,7 @@ pub trait AbstractMinecart: VehicleEntity + AbstractMinecartEventSource {
 
     /// Loads display settings, flipped rotation, and first-tick state from NBT.
     fn load_abstract_minecart_data(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.set_custom_display_block(nbt.compound("DisplayState").and_then(block_state_nbt::load));
+        self.set_custom_display_block(nbt.get("DisplayState").and_then(block_state_nbt::load));
         self.set_display_offset(
             nbt.get("DisplayOffset")
                 .and_then(|tag| tag.int_value())

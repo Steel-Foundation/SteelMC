@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::chunk::{
-    chunk_generation_task::StaticCache2D, chunk_holder::ChunkHolder, chunk_pyramid::ChunkStep,
+    chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder, chunk_pyramid::ChunkStep,
     status::ChunkStatus,
 };
 use crate::worldgen::generator::ChunkGenerator;
@@ -10,7 +10,7 @@ use crate::worldgen::generator::context::WorldGenContext;
 pub(crate) fn generate(
     context: Arc<WorldGenContext>,
     _step: &ChunkStep,
-    _cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    _cache: &Arc<ChunkHolderCache>,
     holder: Arc<ChunkHolder>,
 ) {
     let chunk = holder

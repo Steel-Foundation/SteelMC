@@ -15,7 +15,7 @@ use std::mem;
 use std::sync::{Arc, Weak};
 
 use crate::chunk::Chunk;
-use crate::chunk::chunk_generation_task::StaticCache2D;
+use crate::chunk::chunk_generation_task::ChunkHolderCache;
 use crate::chunk::chunk_holder::ChunkHolder;
 use crate::chunk::chunk_pyramid::{ChunkStep, GENERATION_PYRAMID};
 use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
@@ -981,7 +981,7 @@ fn generate_features_for_positions(
             chunk.prime_final_heightmaps();
         }
         let cache_holders = Arc::clone(inputs.holders);
-        let cache = Arc::new(StaticCache2D::create(
+        let cache = Arc::new(ChunkHolderCache::create(
             chunk_x,
             chunk_z,
             inputs.feature_cache_radius,

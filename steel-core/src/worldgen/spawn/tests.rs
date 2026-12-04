@@ -22,7 +22,7 @@ use tokio::runtime::Runtime;
 use crate::{
     bootstrap::init_globals,
     chunk::{
-        chunk_generation_task::StaticCache2D, chunk_holder::ChunkHolder,
+        chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder,
         chunk_pyramid::GENERATION_PYRAMID, chunk_ticket_manager::ChunkTicketLevel,
         status::ChunkStatus,
     },
@@ -168,7 +168,7 @@ impl SpawnTrace {
 
 struct SpawnTestWorld {
     world: Arc<World>,
-    cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    cache: Arc<ChunkHolderCache>,
 }
 
 impl SpawnTestWorld {
@@ -213,7 +213,7 @@ impl SpawnTestWorld {
         );
 
         let radius = size / 2 + preparation_radius(ChunkStatus::Empty);
-        let cache = Arc::new(StaticCache2D::create(
+        let cache = Arc::new(ChunkHolderCache::create(
             origin.0 + size / 2,
             origin.1 + size / 2,
             radius,
@@ -239,11 +239,9 @@ impl SpawnTestWorld {
             let holder = self.cache.get(x, z);
             if let Some(ready) =
                 holder.apply_step(step, map, &self.cache, Arc::clone(&map.generation_pool))
+                && let Err(error) = ready.await
             {
-                assert!(
-                    ready.await.is_some(),
-                    "failed to generate {status:?} at ({x}, {z})"
-                );
+                panic!("failed to generate {status:?} at ({x}, {z}): {error}");
             }
             assert!(
                 holder.try_chunk(status).is_some(),

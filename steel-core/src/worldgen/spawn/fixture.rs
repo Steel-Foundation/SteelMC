@@ -7,8 +7,7 @@ use steel_utils::{ChunkPos, SectionPos};
 
 use crate::chunk::{
     Chunk,
-    chunk_generation_task::StaticCache2D,
-    chunk_holder::ChunkHolder,
+    chunk_generation_task::ChunkHolderCache,
     chunk_pyramid::GENERATION_PYRAMID,
     section::{ChunkSection, Sections},
     status::ChunkStatus,
@@ -20,7 +19,7 @@ pub const PLAINS_SPAWN_SEED: i64 = 4096;
 const GRASS_SURFACE_Y: i32 = 64;
 
 /// sets up a flat grass surface under open sky with the spawn dependencies in place
-pub fn prepare_plains_spawn(cache: &StaticCache2D<Arc<ChunkHolder>>, world: &Arc<World>) {
+pub fn prepare_plains_spawn(cache: &ChunkHolderCache, world: &Arc<World>) {
     let center = ChunkPos::new(0, 0);
     let radius = GENERATION_PYRAMID
         .get_step_to(ChunkStatus::Spawn)
