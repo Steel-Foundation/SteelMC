@@ -28,12 +28,12 @@ use crate::{
     },
     chunk_saver::ChunkStorage,
     entity::{
-        ENTITIES, EntityRegistry, MobSpawnState, SharedEntity, damage::DamageHistory,
+        ENTITIES, MobSpawnState, SharedEntity, damage::DamageHistory,
         entities::mobs::passive::SheepEntity,
     },
     world::World,
     worldgen::{
-        ChunkGeneratorType, NetherGenerator, OverworldGenerator, WorldGenRegion,
+        ChunkGeneratorType, NetherGenerator, OverworldGenerator,
         chunk_stage_hashes::create_test_world,
     },
 };
@@ -41,10 +41,9 @@ use crate::{
 use super::{
     SpawnSite,
     finalize::{
-        SpawnContext, SpawnData, SpawnInitError, SpawnInitializer, SpawnOverrides, SpawnState,
-        WorldgenSpawnGroup, typed_initializer,
+        SpawnContext, SpawnData, SpawnGroupFactory, SpawnInitError, SpawnInitializer,
+        SpawnOverrides, SpawnState, WorldgenSpawnGroup, typed_initializer,
     },
-    rules::{WorldgenSpawnPredicate, WorldgenSpawnRule},
 };
 
 type Position = (i32, i32);
@@ -366,43 +365,7 @@ fn expanded(positions: &BTreeSet<Position>, radius: i32) -> BTreeSet<Position> {
 }
 
 #[test]
-fn custom_spawn_predicate_advances_region_rng_on_rejection() {
-    const SEED: u64 = 42;
-    const POS: BlockPos = BlockPos::new(1, 64, 1);
-
-    init_globals();
-    let setup = SpawnTestWorld::new("minecraft:overworld", SEED, (0, 0), 1);
-    let mut region = WorldGenRegion::new(
-        &setup.world.chunk_map.world_gen_context,
-        GENERATION_PYRAMID.get_step_to(ChunkStatus::Spawn),
-        &setup.cache,
-        ChunkPos::new(0, 0),
-        RandomSource::Legacy(LegacyRandom::from_seed(SEED)),
-    );
-    let rule = WorldgenSpawnRule::new(WorldgenSpawnPredicate::Custom(|context| {
-        assert_eq!(context.site.pos, POS);
-        let _ = context.random_mut().next_f32();
-        false
-    }));
-
-    assert!(!rule.check(
-        &mut region,
-        0,
-        SpawnSite {
-            entity_type: &vanilla_entities::SHEEP,
-            pos: POS,
-        },
-    ));
-    let mut expected = LegacyRandom::from_seed(SEED);
-    let _ = expected.next_f32();
-    assert_eq!(
-        RandomState::from_random(region.random_mut()),
-        RandomState::from_legacy_seed(expected.get_seed()),
-    );
-}
-
-#[test]
-fn registered_group_initializes_entities_without_changing_spawn_rng() {
+fn spawn_group_initializes_entities_without_changing_spawn_rng() {
     struct CustomSheepGroup {
         remaining_red: i32,
     }
@@ -434,12 +397,10 @@ fn registered_group_initializes_entities_without_changing_spawn_rng() {
 
     init_globals();
     let world = SpawnTestWorld::new("minecraft:overworld", 0, (0, 0), 1).world;
-    let mut registry = EntityRegistry::new();
     let sheep_type = &vanilla_entities::SHEEP;
-    registry.register_worldgen_spawn_group(sheep_type, |run| {
+    let with_group: SpawnGroupFactory = |run| {
         run(&mut CustomSheepGroup { remaining_red: 1 });
-    });
-    let with_group = registry.worldgen_spawn_group(sheep_type).unwrap();
+    };
 
     let run = |materialize| {
         let mut random = RandomSource::Legacy(LegacyRandom::from_seed(0));

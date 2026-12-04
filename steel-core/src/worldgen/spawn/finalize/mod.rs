@@ -1,7 +1,5 @@
 //! sample group and mob state before constructing entities
 
-mod groups;
-
 use steel_registry::biome::BiomeRef;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
@@ -13,7 +11,9 @@ use crate::entity::{AgeableMobGroupData, Entity, MobSpawnState};
 use crate::inventory::equipment::EquipmentSlot;
 
 use super::SpawnSite;
-pub(crate) use groups::register_worldgen_spawn_groups;
+
+pub(crate) const DEFAULT_AGEABLE_GROUP_DATA: AgeableMobGroupData =
+    AgeableMobGroupData::with_should_spawn_baby(true);
 
 /// Owns the group state and lends it to the spawn loop for one call.
 pub(crate) type SpawnGroupFactory = fn(&mut RunSpawnGroup<'_>);
@@ -90,14 +90,28 @@ pub(crate) fn typed_initializer<T: Entity + DowncastType>(
     }
 }
 
-struct Sample<P> {
+pub(crate) fn variant_initializer<E: Entity + DowncastType, V: Copy, S: Copy>(
+    variant: Option<V>,
+    sound: S,
+    set_variant: fn(&E, V),
+    set_sound: fn(&E, S),
+) -> impl Fn(&dyn Entity) -> Result<(), SpawnInitError> {
+    typed_initializer(move |entity| {
+        if let Some(variant) = variant {
+            set_variant(entity, variant);
+        }
+        set_sound(entity, sound);
+    })
+}
+
+pub(crate) struct Sample<P> {
     overrides: SpawnOverrides,
     initialize: Option<P>,
     passenger: Option<SpawnData<'static>>,
 }
 
 impl<P> Sample<P> {
-    fn typed(initialize: P) -> Self {
+    pub(crate) fn typed(initialize: P) -> Self {
         Self {
             overrides: SpawnOverrides::default(),
             initialize: Some(initialize),
@@ -107,7 +121,7 @@ impl<P> Sample<P> {
 }
 
 impl Sample<SpawnInitFn> {
-    fn common(overrides: SpawnOverrides) -> Self {
+    pub(crate) fn common(overrides: SpawnOverrides) -> Self {
         Self {
             overrides,
             initialize: None,
@@ -154,7 +168,7 @@ where
     }
 }
 
-fn with_ageable_group<S, F, P>(
+pub(crate) fn with_ageable_group<S, F, P>(
     run: &mut RunSpawnGroup<'_>,
     ageable: AgeableMobGroupData,
     state: S,
@@ -171,7 +185,7 @@ fn with_ageable_group<S, F, P>(
     });
 }
 
-fn required_variant<T>(variant: Option<T>) -> T {
+pub(crate) fn required_variant<T>(variant: Option<T>) -> T {
     match variant {
         Some(variant) => variant,
         None => panic!("worldgen spawn sound variant registry must be populated"),

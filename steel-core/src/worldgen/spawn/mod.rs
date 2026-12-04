@@ -1,5 +1,6 @@
 //! original mob spawning during the chunk Spawn stage.
 
+mod creature;
 pub(crate) mod finalize;
 #[cfg(feature = "benchmark-support")]
 pub mod fixture;
@@ -10,10 +11,10 @@ mod tests;
 
 use glam::{DVec3, IVec3};
 use steel_math::DEGREE_360;
-use steel_registry::biome::{BiomeRef, WorldgenCreatureSpawn};
+use steel_registry::biome::BiomeRef;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::{REGISTRY, RegistryExt};
-use steel_utils::random::{Random, RandomSource, legacy_random::LegacyRandom};
+use steel_utils::random::{Random, legacy_random::LegacyRandom};
 use steel_utils::{BlockPos, SectionPos};
 
 use crate::entity::{ENTITIES, Entity, EntityBase, SharedEntity};
@@ -21,8 +22,10 @@ use crate::world::World;
 use crate::worldgen::generator::vanilla::fuzzed_biome_at_block;
 use crate::worldgen::region::WorldGenRegion;
 
-use self::finalize::{SpawnContext, SpawnData, SpawnState, WorldgenSpawnGroup};
-use self::placement::{Attempt, Placement};
+pub(crate) use self::creature::{SpawnCount, WorldgenCreature, WorldgenCreatureSpawn};
+use self::finalize::{SpawnContext, SpawnData, SpawnState};
+use self::placement::Attempt;
+pub(crate) use self::placement::Placement;
 
 const DEFAULT_CREATURE_WORLD_GEN_SPAWN_PROBABILITY: f32 = 0.1;
 const CREATURE_WORLD_GEN_PROBABILITY_MAX: f32 = 0.999_999_9;
@@ -33,27 +36,6 @@ const RANDOM_WALK_BOUND: i32 = 5;
 pub(crate) struct SpawnSite {
     pub entity_type: EntityTypeRef,
     pub pos: BlockPos,
-}
-
-pub(crate) struct SpawnSiteContext<'a, 'region> {
-    region: &'a mut WorldGenRegion<'region>,
-    biome_zoom_seed: i64,
-    pub site: SpawnSite,
-}
-
-impl<'region> SpawnSiteContext<'_, 'region> {
-    pub(crate) const fn region(&self) -> &WorldGenRegion<'region> {
-        self.region
-    }
-
-    pub(crate) fn biome(&self) -> BiomeRef {
-        biome_at(self.region(), self.biome_zoom_seed, self.site.pos)
-    }
-
-    /// Draws from the region stream shared with spawn finalization
-    pub(crate) const fn random_mut(&mut self) -> &mut RandomSource {
-        self.region.random_mut()
-    }
 }
 
 pub(super) fn spawn_original_mobs(
@@ -69,7 +51,8 @@ pub(super) fn spawn_original_mobs(
     let mut random = LegacyRandom::for_chunk_generation(world_seed, origin_x, origin_z);
 
     let source = BlockPos::new(origin_x, region.max_y_exclusive() - 1, origin_z);
-    let list = biome_at(region, biome_zoom_seed, source).worldgen_creature_spawns;
+    let biome = biome_at(region, biome_zoom_seed, source);
+    let list = ENTITIES.worldgen_creature_spawns(biome);
     if list.last().is_none_or(|entry| entry.cumulative_weight == 0) {
         return;
     }
@@ -93,8 +76,8 @@ fn generate_group(
     entry: &WorldgenCreatureSpawn,
     random: &mut LegacyRandom,
 ) {
-    let entity_type = entry.entity_type;
-    let factory = ENTITIES.factory_for(entity_type);
+    let placement = &entry.creature.placement;
+    let entity_type = placement.entity_type;
     let center = region.center();
     let chunk_width = SectionPos::section_to_block_coord(1, 0);
     let origin_x = center.0.x * chunk_width;
@@ -103,14 +86,11 @@ fn generate_group(
     let mut x = origin_x + random.next_i32_bounded(chunk_width);
     let mut z = origin_z + random.next_i32_bounded(chunk_width);
     let (start_x, start_z) = (x, z);
-    let Some(placement) = Placement::for_entity(entity_type) else {
-        panic!("Missing worldgen spawn placement for {}", entity_type.key);
-    };
-
-    let mut run = |mut group: Option<&mut dyn WorldgenSpawnGroup>| {
+    let factory = entry.creature.factory;
+    (entry.creature.spawn_group)(&mut |group| {
         for _ in 0..count {
             for _ in 0..ATTEMPTS_PER_MOB {
-                let success = match placement.try_position(region, world, biome_zoom_seed, x, z) {
+                let success = match placement.try_position(region, world, x, z) {
                     Attempt::WalkWithoutCandidate => false,
                     Attempt::RetryAtSamePosition => continue,
                     Attempt::Candidate {
@@ -118,28 +98,20 @@ fn generate_group(
                         can_finalize,
                     } => {
                         let yaw = spawn_yaw(random);
-                        if can_finalize
-                            && let Some((factory, group)) =
-                                factory.as_ref().zip(group.as_deref_mut())
-                        {
+                        if can_finalize {
                             let site = SpawnSite {
                                 entity_type,
                                 pos: BlockPos::from(position),
                             };
 
-                            let mut context = SpawnSiteContext {
-                                region,
-                                biome_zoom_seed,
-                                site,
-                            };
-
                             let state = group.finalize(SpawnContext {
                                 site,
-                                biome: context.biome(),
-                                random: context.random_mut(),
+                                biome: biome_at(region, biome_zoom_seed, site.pos),
+                                random: region.random_mut(),
                             });
 
-                            let entity = factory(position, region.weak_world());
+                            let id = ENTITIES.reserve_id(entity_type).first();
+                            let entity = factory(entity_type, id, position, region.weak_world());
                             add_spawn(region, &state, entity, position, yaw);
                         }
 
@@ -164,20 +136,7 @@ fn generate_group(
                 }
             }
         }
-    };
-
-    if factory.is_some() {
-        let Some(with_group) = ENTITIES.worldgen_spawn_group(entity_type) else {
-            panic!(
-                "Missing worldgen spawn finalization for {}",
-                entity_type.key
-            );
-        };
-        with_group(&mut |group| run(Some(group)));
-    } else {
-        // Run placement and the selection walk, skipping finalization rolls until the mob exists.
-        run(None);
-    }
+    });
 }
 
 fn add_spawn(

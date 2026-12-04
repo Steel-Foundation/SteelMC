@@ -9,19 +9,21 @@ use simdnbt::borrow::{
     BaseNbtCompound as BorrowedNbtCompound, NbtCompound as BorrowedNbtCompoundView,
 };
 use steel_registry::RegistryExt;
+use steel_registry::biome::BiomeRef;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::{REGISTRY, RegistryEntry};
 use steel_utils::BlockPos;
 use uuid::Uuid;
 
-use super::generated_entities::{register_entity_factories, register_spawn_rules};
+use super::generated_entities::{
+    register_entity_factories, register_spawn_rules, register_worldgen_creature_spawns,
+};
 use super::{
     EntityBaseLoad, EntityBaseSaveData, EntityFireFreezeState, EntityIdBlock, EntitySpawnReason,
     SharedEntity, reserve_entity_ids,
 };
 use crate::world::{LevelReader, World};
-use crate::worldgen::spawn::finalize::{SpawnGroupFactory, register_worldgen_spawn_groups};
-use crate::worldgen::spawn::rules::{WorldgenSpawnRule, register_worldgen_spawn_rules};
+use crate::worldgen::spawn::WorldgenCreatureSpawn;
 
 /// Factory function type for creating entities.
 ///
@@ -94,8 +96,6 @@ struct EntityEntry {
     part_count: u32,
     /// Vanilla `SpawnPlacements` predicate, absent when vanilla registers none.
     spawn_rule: Option<SpawnRule>,
-    worldgen_spawn_rule: Option<Box<WorldgenSpawnRule>>,
-    worldgen_spawn_group: Option<SpawnGroupFactory>,
 }
 
 /// Registry for entity factories and spawn rules.
@@ -104,6 +104,7 @@ struct EntityEntry {
 /// This is used when loading entities from disk or when entities are spawned.
 pub struct EntityRegistry {
     entries: Vec<EntityEntry>,
+    worldgen_creature_spawns: Vec<&'static [WorldgenCreatureSpawn]>,
 }
 
 impl EntityRegistry {
@@ -133,12 +134,13 @@ impl EntityRegistry {
                 load_factory: None,
                 part_count: 0,
                 spawn_rule: None,
-                worldgen_spawn_rule: None,
-                worldgen_spawn_group: None,
             })
             .collect();
 
-        Self { entries }
+        Self {
+            entries,
+            worldgen_creature_spawns: vec![&[]; REGISTRY.biomes.len()],
+        }
     }
 
     /// Declares how many sub-entities `entity_type` owns, such as the length of
@@ -209,51 +211,19 @@ impl EntityRegistry {
         self.entries.get(entity_type.id())?.spawn_rule
     }
 
-    pub(crate) fn register_worldgen_spawn_rule(
+    pub(crate) fn register_worldgen_creature_spawns(
         &mut self,
-        entity_type: EntityTypeRef,
-        rule: WorldgenSpawnRule,
+        biome: BiomeRef,
+        spawns: &'static [WorldgenCreatureSpawn],
     ) {
-        let entry = &mut self.entries[entity_type.id()];
-        assert!(
-            entry.worldgen_spawn_rule.is_none(),
-            "worldgen spawn rule for {} is already registered",
-            entity_type.key
-        );
-
-        entry.worldgen_spawn_rule = Some(Box::new(rule));
+        self.worldgen_creature_spawns[biome.id()] = spawns;
     }
 
-    pub(crate) fn worldgen_spawn_rule(
+    pub(crate) fn worldgen_creature_spawns(
         &self,
-        entity_type: EntityTypeRef,
-    ) -> Option<&WorldgenSpawnRule> {
-        self.entries
-            .get(entity_type.id())?
-            .worldgen_spawn_rule
-            .as_deref()
-    }
-
-    pub(crate) fn register_worldgen_spawn_group(
-        &mut self,
-        entity_type: EntityTypeRef,
-        group: SpawnGroupFactory,
-    ) {
-        let entry = &mut self.entries[entity_type.id()];
-        assert!(
-            entry.worldgen_spawn_group.is_none(),
-            "worldgen spawn group for {} is already registered",
-            entity_type.key
-        );
-
-        entry.worldgen_spawn_group = Some(group);
-    }
-
-    pub(crate) fn worldgen_spawn_group(
-        &self,
-        entity_type: EntityTypeRef,
-    ) -> Option<SpawnGroupFactory> {
-        self.entries.get(entity_type.id())?.worldgen_spawn_group
+        biome: BiomeRef,
+    ) -> &'static [WorldgenCreatureSpawn] {
+        self.worldgen_creature_spawns[biome.id()]
     }
 
     /// Creates a new entity instance, reserving its ID block (see [`Self::reserve_id`]).
@@ -266,26 +236,9 @@ impl EntityRegistry {
         pos: DVec3,
         world: Weak<World>,
     ) -> Option<SharedEntity> {
-        Some(self.factory_for(entity_type)?(pos, world))
-    }
-
-    /// resolves a factory for repeated spawns of the same type
-    pub(crate) fn factory_for(
-        &self,
-        entity_type: EntityTypeRef,
-    ) -> Option<impl Fn(DVec3, Weak<World>) -> SharedEntity> {
-        let entry = self.entries.get(entity_type.id())?;
-        let factory = entry.factory?;
-        let id_count = entry.part_count + 1;
-
-        Some(move |pos, world| {
-            factory(
-                entity_type,
-                reserve_entity_ids(id_count).first(),
-                pos,
-                world,
-            )
-        })
+        let factory = self.entries.get(entity_type.id())?.factory?;
+        let id = self.reserve_id(entity_type).first();
+        Some(factory(entity_type, id, pos, world))
     }
 
     /// Creates an entity from persisted data.
@@ -395,30 +348,12 @@ impl EntityRegistryLock {
 pub static ENTITIES: EntityRegistryLock = EntityRegistryLock(OnceLock::new());
 
 /// Initializes the global entity registry after the main registry freezes.
-///
-/// # Panics
-/// Panics if a biome lists a creature without placement rules or an implemented creature without a spawn group.
 pub fn init_entities() {
     ENTITIES.get_or_init(|| {
         let mut registry = EntityRegistry::new();
         register_entity_factories(&mut registry);
         register_spawn_rules(&mut registry);
-        register_worldgen_spawn_rules(&mut registry);
-        register_worldgen_spawn_groups(&mut registry);
-        for (_, biome) in REGISTRY.biomes.iter() {
-            for entry in biome.worldgen_creature_spawns {
-                let entity = entry.entity_type;
-                assert!(
-                    entity.spawn_placement.is_some()
-                        && registry.worldgen_spawn_rule(entity).is_some()
-                        && (!registry.has_factory(entity)
-                            || registry.worldgen_spawn_group(entity).is_some()),
-                    "Incomplete worldgen spawn registration for {} in {}",
-                    entity.key,
-                    biome.key
-                );
-            }
-        }
+        register_worldgen_creature_spawns(&mut registry);
         registry
     });
 }

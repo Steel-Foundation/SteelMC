@@ -7,10 +7,8 @@ use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput, criterion_group, criterion_main};
 use futures::future::join_all;
 use glam::IVec3;
-use serde::Deserialize;
 use std::cell::OnceCell;
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
 use std::env;
 use std::hint::black_box;
 use std::io::Cursor;
@@ -30,7 +28,6 @@ use steel_core::chunk::chunk_ticket_manager::ChunkTicketLevel;
 use steel_core::chunk::paletted_container::BlockPalette;
 use steel_core::chunk::section::{ChunkSection, Sections};
 use steel_core::chunk::status::ChunkStatus;
-use steel_core::entity::ENTITIES;
 use steel_core::entity::damage::DamageHistory;
 use steel_core::level_data::{GameTimeSource, WorldGenerationSettings};
 use steel_core::world::{World, WorldConfig, WorldStorageConfig};
@@ -41,7 +38,7 @@ use steel_core::worldgen::{
     OverworldGenerator, WorldGenContext, WorldGeneratorRegistry,
 };
 use steel_registry::dimension_type::DimensionType;
-use steel_registry::{REGISTRY, RegistryExt, vanilla_dimension_types};
+use steel_registry::vanilla_dimension_types;
 use steel_utils::locks::SyncMutex;
 use steel_utils::types::{Difficulty, GameType};
 use steel_utils::{BlockStateId, ChunkPos, Identifier};
@@ -1290,11 +1287,8 @@ fn bench_overworld_light_concurrent(c: &mut Criterion) {
     group.finish();
 }
 
-fn prepare_spawn_stage(
-    seed: i64,
-    center: ChunkPos,
-    expected_materialized_count: Option<usize>,
-) -> ConcurrentLightFixture {
+fn prepare_spawn_stage(seed: i64, expect_materialized: bool) -> ConcurrentLightFixture {
+    let center = ChunkPos::new(0, 0);
     let fixture = build_concurrent_light_fixture(
         Identifier::vanilla_static("overworld"),
         seed,
@@ -1302,29 +1296,17 @@ fn prepare_spawn_stage(
         1,
         center,
     );
-
-    if expected_materialized_count.is_some() {
-        run_concurrent_light_setup(&fixture);
-        run_light_fixture_stage(&fixture, &fixture.light_stage);
-    } else {
-        prepare_plains_spawn(&fixture.cache, &fixture.world);
-    }
+    prepare_plains_spawn(&fixture.cache, &fixture.world);
 
     let chunk = fixture.targets[0]
         .try_chunk(ChunkStatus::Light)
         .expect("spawn benchmark requires a prepared chunk");
-    chunk.clear_staged_entities_for_benchmark();
     run_spawn_stage(&fixture);
-
-    let materialized_count = chunk.get_entities().len();
-    if let Some(expected) = expected_materialized_count {
-        assert_eq!(materialized_count, expected);
-    } else {
-        assert!(
-            materialized_count > 0,
-            "spawn benchmark requires a materialized mob"
-        );
-    }
+    assert_eq!(
+        !chunk.get_entities().is_empty(),
+        expect_materialized,
+        "unexpected materialization in the plains spawn fixture"
+    );
 
     chunk.clear_staged_entities_for_benchmark();
     fixture
@@ -1343,14 +1325,12 @@ fn bench_spawn_case(
     group: &mut BenchmarkGroup<'_, WallTime>,
     name: &str,
     seed: i64,
-    center: ChunkPos,
-    expected_materialized_count: Option<usize>,
+    expect_materialized: bool,
 ) {
     let prepared = OnceCell::new();
     group.bench_function(name, |bencher| {
-        let fixture =
-            prepared.get_or_init(|| prepare_spawn_stage(seed, center, expected_materialized_count));
-        if expected_materialized_count == Some(0) {
+        let fixture = prepared.get_or_init(|| prepare_spawn_stage(seed, expect_materialized));
+        if !expect_materialized {
             bencher.iter(|| run_spawn_stage(fixture));
             return;
         }
@@ -1373,88 +1353,12 @@ fn bench_spawn_case(
     });
 }
 
-#[derive(Deserialize)]
-struct SpawnBenchmarkFixture {
-    seed: i64,
-    dimensions: BTreeMap<Identifier, SpawnBenchmarkDimension>,
-}
-
-#[derive(Deserialize)]
-struct SpawnBenchmarkDimension {
-    chunks: Vec<SpawnBenchmarkChunk>,
-}
-
-#[derive(Deserialize)]
-struct SpawnBenchmarkChunk {
-    x: i32,
-    z: i32,
-    spawn_mobs: bool,
-    spawns: Vec<SpawnBenchmarkEntity>,
-}
-
-#[derive(Deserialize)]
-struct SpawnBenchmarkEntity {
-    entity: Identifier,
-}
-
-impl SpawnBenchmarkChunk {
-    fn materialized_count(&self) -> usize {
-        self.spawns
-            .iter()
-            .map(|spawn| {
-                REGISTRY
-                    .entity_types
-                    .by_key(&spawn.entity)
-                    .expect("unexpected entity type in the spawn trace")
-            })
-            .filter(|entity| ENTITIES.has_factory(entity))
-            .count()
-    }
-}
-
 fn bench_overworld_spawn(c: &mut Criterion) {
     init_globals();
-    let fixture: SpawnBenchmarkFixture =
-        serde_json::from_str(include_str!("../test_assets/chunk_spawn_hashes.json"))
-            .expect("valid worldgen spawn traces");
-    let chunks = &fixture.dimensions[&Identifier::vanilla_static("overworld")].chunks;
-    let empty = chunks
-        .iter()
-        .find(|chunk| chunk.spawn_mobs && chunk.spawns.is_empty());
-    let shadowed = chunks
-        .iter()
-        .find(|chunk| !chunk.spawns.is_empty() && chunk.materialized_count() == 0);
-    let materialized = chunks.iter().find(|chunk| chunk.materialized_count() > 0);
-
     let mut group = c.benchmark_group("overworld_spawn");
     group.throughput(Throughput::Elements(1));
-
-    for (name, chunk) in [
-        ("empty", empty),
-        ("shadowed", shadowed),
-        ("materialized", materialized),
-    ] {
-        if let Some(chunk) = chunk {
-            bench_spawn_case(
-                &mut group,
-                name,
-                fixture.seed,
-                ChunkPos::new(chunk.x, chunk.z),
-                Some(chunk.materialized_count()),
-            );
-        }
-    }
-
-    if materialized.is_none() {
-        bench_spawn_case(
-            &mut group,
-            "materialized",
-            PLAINS_SPAWN_SEED,
-            ChunkPos::new(0, 0),
-            None,
-        );
-    }
-
+    bench_spawn_case(&mut group, "empty", CONCURRENT_OVERWORLD_SEED, false);
+    bench_spawn_case(&mut group, "materialized", PLAINS_SPAWN_SEED, true);
     group.finish();
 }
 

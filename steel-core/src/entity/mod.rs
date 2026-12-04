@@ -915,8 +915,8 @@ pub use projectile::{
 };
 pub use pushing::{DefaultEntityPush, EntityPushSnapshot};
 pub use reference::EntityReference;
-pub(crate) use registry::SpawnRule;
 pub use registry::{ENTITIES, EntityLoadRequest, EntityRegistry, init_entities};
+pub(crate) use registry::{EntityFactory, SpawnRule};
 pub(crate) use spawn::{
     AgeableMobGroupData, EntitySpawnError, EntitySpawnPlacement, EntitySpawnReason,
     EntitySpawnRequest, SpawnGroupData, add_spawned_entity, apply_implicit_item_stack_components,

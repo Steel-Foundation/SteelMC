@@ -14,7 +14,7 @@ use crate::chunk::{
 };
 use crate::world::World;
 
-/// decoration seed that selects pigs from the mc plains table at the origin
+/// Seed that triggers chunk-generation spawning on the prepared plains at the origin.
 pub const PLAINS_SPAWN_SEED: i64 = 4096;
 const GRASS_SURFACE_Y: i32 = 64;
 

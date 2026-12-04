@@ -152,14 +152,14 @@ pub(crate) fn build() -> TokenStream {
     stream.extend(quote! {
         use crate::entity_type::{
             EntityAttachmentPoint, EntityAttachments, EntityDimensions, EntityFlags, EntityType,
-            EntityTypeRegistry, MobCategory, SpawnPlacement, SpawnPlacementHeightmap,
-            SpawnPlacementKind,
+            EntityTypeRegistry, MobCategory,
         };
         use crate::blocks::behavior::PushReaction;
         use steel_utils::Identifier;
     });
 
     let mut register_stream = TokenStream::new();
+    let mut placement_definitions = TokenStream::new();
     for entity_type in &entity_types {
         let entity_type_ident =
             Ident::new(&entity_type.name.to_shouty_snake_case(), Span::call_site());
@@ -182,7 +182,15 @@ pub(crate) fn build() -> TokenStream {
         let mob_category = mob_category_variant(&entity_type.mob_category);
         let spawn_placement = spawn_placements
             .remove(&format!("minecraft:{entity_type_key}"))
-            .map_or_else(|| quote! { None }, |placement| quote! { Some(#placement) });
+            .map_or_else(
+                || quote! { None },
+                |placement| {
+                    placement_definitions.extend(quote! {
+                        pub const #entity_type_ident: SpawnPlacement = #placement;
+                    });
+                    quote! { Some(spawn_placements::#entity_type_ident) }
+                },
+            );
 
         let fire_immune = entity_type.fire_immune;
         let summonable = entity_type.summonable;
@@ -307,6 +315,13 @@ pub(crate) fn build() -> TokenStream {
     );
 
     stream.extend(quote! {
+        /// Explicit vanilla spawn placements referenced by worldgen spawn entries.
+        pub mod spawn_placements {
+            use crate::entity_type::{SpawnPlacement, SpawnPlacementHeightmap, SpawnPlacementKind};
+
+            #placement_definitions
+        }
+
         pub fn register_entity_types(registry: &mut EntityTypeRegistry) {
             #register_stream
         }

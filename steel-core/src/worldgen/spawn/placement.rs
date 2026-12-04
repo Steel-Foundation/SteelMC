@@ -6,7 +6,7 @@ use steel_registry::{
         properties::BlockStateProperties,
         shapes::{OffsetVoxelShape, is_offset_shape_full_block},
     },
-    entity_type::{EntityTypeRef, SpawnPlacementHeightmap, SpawnPlacementKind},
+    entity_type::{EntityTypeRef, SpawnPlacement, SpawnPlacementHeightmap, SpawnPlacementKind},
     fluid::FluidStateExt as _,
     vanilla_block_tags::BlockTag as tags,
     vanilla_blocks,
@@ -16,7 +16,6 @@ use steel_utils::{BlockPos, SectionPos, WorldAabb, types::Difficulty};
 use crate::{
     behavior::{BLOCK_BEHAVIORS, BlockCollisionContext},
     chunk::heightmap::HeightmapType::{self, MotionBlocking, MotionBlockingNoLeaves},
-    entity::ENTITIES,
     physics::collision::has_spawn_block_collision,
     world::{LevelReader as _, World, is_redstone_conductor},
     worldgen::region::WorldGenRegion,
@@ -24,7 +23,6 @@ use crate::{
 
 use SpawnPlacementKind::{InLava, InWater, NoRestrictions, OnGround};
 
-use super::SpawnSite;
 use super::rules::WorldgenSpawnRule;
 
 pub(super) enum Attempt {
@@ -33,36 +31,36 @@ pub(super) enum Attempt {
     Candidate { position: DVec3, can_finalize: bool },
 }
 
-pub(super) struct Placement {
-    entity_type: EntityTypeRef,
+pub(crate) struct Placement {
+    pub(super) entity_type: EntityTypeRef,
     kind: SpawnPlacementKind,
     heightmap: HeightmapType,
-    rule: &'static WorldgenSpawnRule,
+    rule: WorldgenSpawnRule,
 }
 
 impl Placement {
-    pub(super) fn for_entity(entity_type: EntityTypeRef) -> Option<Self> {
-        let placement = entity_type.spawn_placement?;
+    pub(crate) const fn new(
+        entity_type: EntityTypeRef,
+        placement: SpawnPlacement,
+        rule: WorldgenSpawnRule,
+    ) -> Self {
         let heightmap = match placement.heightmap {
             SpawnPlacementHeightmap::MotionBlocking => MotionBlocking,
             SpawnPlacementHeightmap::MotionBlockingNoLeaves => MotionBlockingNoLeaves,
         };
 
-        let rule = ENTITIES.worldgen_spawn_rule(entity_type)?;
-
-        Some(Self {
+        Self {
             entity_type,
             kind: placement.kind,
             heightmap,
             rule,
-        })
+        }
     }
 
     pub(super) fn try_position(
         &self,
-        region: &mut WorldGenRegion<'_>,
+        region: &WorldGenRegion<'_>,
         world: &World,
-        biome_zoom_seed: i64,
         x: i32,
         z: i32,
     ) -> Attempt {
@@ -91,18 +89,15 @@ impl Placement {
             position.z + half_width,
         );
 
-        let site = SpawnSite {
-            entity_type: self.entity_type,
-            pos: BlockPos::from(position),
-        };
+        let pos = BlockPos::from(position);
         if has_spawn_block_collision(region, box_at_spawn)
             || (!self.entity_type.allowed_in_peaceful && world.difficulty() == Difficulty::Peaceful)
-            || !self.rule.check(region, biome_zoom_seed, site)
+            || !self.rule.check(region, pos)
         {
             return Attempt::RetryAtSamePosition;
         }
 
-        let can_finalize = self.check_walk_target_value(region, site.pos)
+        let can_finalize = self.check_walk_target_value(region, pos)
             && (self.rule.allows_liquid || !region.contains_any_liquid(box_at_spawn));
 
         Attempt::Candidate {
