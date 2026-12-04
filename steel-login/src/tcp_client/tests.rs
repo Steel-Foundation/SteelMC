@@ -56,7 +56,7 @@ async fn cancellation_wins_over_ready_packet_processing() {
 }
 
 #[tokio::test]
-async fn configuration_handoff_disables_ready_login_deadline() {
+async fn clearing_login_deadline_leaves_ready_operation_uninterrupted() {
     let login_deadline = AtomicCell::new(Some(LoginDeadline::from_start_tick(0)));
     let polls = AtomicUsize::new(0);
     let operation = poll_fn(|context| {

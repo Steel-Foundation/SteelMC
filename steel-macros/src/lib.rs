@@ -39,6 +39,7 @@ pub fn item_behavior(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// The build script scans source files for this attribute and generates
 /// `register_entity_factories()` from `classes.json`.
 ///
+/// Repeat the attribute to register one implementation for multiple classes.
 /// Use `#[json_arg(...)]` on fields to describe extra constructor arguments.
 /// These attributes are stripped before compilation.
 ///
