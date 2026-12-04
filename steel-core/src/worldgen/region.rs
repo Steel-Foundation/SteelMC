@@ -4,11 +4,7 @@
 //! stay inside the stage's block-state write radius. `WorldGenRegion` centralizes that
 //! contract so feature, structure, and vegetation code cannot bypass the chunk pyramid.
 
-use std::{
-    cell::RefCell,
-    sync::{Arc, Weak},
-    time::Instant,
-};
+use std::{cell::RefCell, sync::Weak, time::Instant};
 
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
 use simdnbt::owned::NbtCompound;
@@ -30,7 +26,7 @@ use crate::behavior::{BLOCK_BEHAVIORS, FLUID_BEHAVIORS};
 use crate::block_entity::{BLOCK_ENTITIES, SharedBlockEntity};
 use crate::chunk::{
     Chunk,
-    chunk_generation_task::StaticCache2D,
+    chunk_generation_task::ChunkHolderCache,
     chunk_holder::ChunkHolder,
     chunk_pyramid::ChunkStep,
     full_chunk::FullChunkRef,
@@ -47,13 +43,13 @@ use crate::worldgen::generator::context::WorldGenContext;
 /// Chunk-cache backed worldgen view for the current generation step.
 ///
 /// This deliberately differs from vanilla's `WorldGenRegion` in one area: it only exposes
-/// chunks already collected by Steel's `StaticCache2D` and validated against `ChunkStep`.
+/// chunks already collected by Steel's `ChunkHolderCache` and validated against `ChunkStep`.
 /// That keeps generation deterministic and makes missing dependency declarations fail at
 /// the region boundary instead of silently reading farther chunks.
 pub struct WorldGenRegion<'a> {
     context: &'a WorldGenContext,
     step: &'a ChunkStep,
-    cache: &'a StaticCache2D<Arc<ChunkHolder>>,
+    cache: &'a ChunkHolderCache,
     center: ChunkPos,
     chunk_cache_radius: i32,
     chunks: RefCell<Box<[Option<CachedWorldGenChunk<'a>>]>>,
@@ -220,7 +216,7 @@ impl<'a> WorldGenRegion<'a> {
     pub fn new(
         context: &'a WorldGenContext,
         step: &'a ChunkStep,
-        cache: &'a StaticCache2D<Arc<ChunkHolder>>,
+        cache: &'a ChunkHolderCache,
         center: ChunkPos,
         random: RandomSource,
     ) -> Self {
