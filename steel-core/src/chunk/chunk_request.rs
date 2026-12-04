@@ -367,7 +367,7 @@ mod tests {
         future::Future,
         pin::pin,
         sync::atomic::{AtomicUsize, Ordering},
-        task::Context,
+        task::{Context, Poll},
         thread,
         time::Duration,
     };
@@ -444,14 +444,14 @@ mod tests {
         let pos = ChunkPos::new(4, -7);
         let request =
             chunk_map.request_chunk(pos, ChunkStatus::StructureStarts, ChunkTicketKind::Map);
-        let wakes = Arc::new(WakeCount::default());
-        let waker = waker_ref(&wakes);
+        let notifications = Arc::new(WakeCount::default());
+        let waker = waker_ref(&notifications);
         let mut context = Context::from_waker(&waker);
         let mut wait = pin!(request.wait_for_single_chunk());
         assert!(wait.as_mut().poll(&mut context).is_pending());
 
         chunk_map.advance_scheduling();
-        assert!(wakes.0.swap(0, Ordering::Relaxed) > 0);
+        assert!(notifications.0.swap(0, Ordering::Relaxed) > 0);
         assert!(wait.as_mut().poll(&mut context).is_pending());
 
         let holder = chunk_map
@@ -471,8 +471,8 @@ mod tests {
             ),
             ChunkStatus::StructureStarts,
         );
-        assert!(wakes.0.load(Ordering::Relaxed) > 0);
-        let std::task::Poll::Ready(Ok(ready)) = wait.as_mut().poll(&mut context) else {
+        assert!(notifications.0.load(Ordering::Relaxed) > 0);
+        let Poll::Ready(Ok(ready)) = wait.as_mut().poll(&mut context) else {
             panic!("publication must complete the request");
         };
         assert!(Arc::ptr_eq(&holder, &ready));
