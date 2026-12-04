@@ -23,7 +23,7 @@ pub struct GlowLichenBlock {
 impl GlowLichenBlock {
     /// Creates a new glow lichen block behavior.
     #[must_use]
-    pub const fn new(block: BlockRef) -> Self {
+    pub fn new(block: BlockRef) -> Self {
         Self {
             multiface: MultifaceBlock::new(block),
             spreader: MultifaceSpreader::new(block),
