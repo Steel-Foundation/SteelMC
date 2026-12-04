@@ -3,11 +3,12 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{Compiler, INPUT_ROOT};
+use super::Compiler;
+use crate::DATAPACK_ROOT;
 
 pub(super) fn inputs() -> impl IntoIterator<Item = (&'static str, Value)> {
     let camp: Value = Compiler::read_input(
-        &Path::new(INPUT_ROOT).join("loot_table/chests/abandoned_camp_common_chest.json"),
+        &Path::new(DATAPACK_ROOT).join("loot_table/chests/abandoned_camp_common_chest.json"),
     );
     let names = camp["pools"]
         .as_array()
@@ -33,8 +34,9 @@ pub(super) fn inputs() -> impl IntoIterator<Item = (&'static str, Value)> {
             }]})
         })
         .collect::<Vec<_>>();
-    let shipwreck: Value =
-        Compiler::read_input(&Path::new(INPUT_ROOT).join("loot_table/chests/shipwreck_map.json"));
+    let shipwreck: Value = Compiler::read_input(
+        &Path::new(DATAPACK_ROOT).join("loot_table/chests/shipwreck_map.json"),
+    );
     let exploration = shipwreck["pools"]
         .as_array()
         .expect("shipwreck pools")

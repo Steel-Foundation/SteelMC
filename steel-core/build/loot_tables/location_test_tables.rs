@@ -3,11 +3,12 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{Compiler, INPUT_ROOT};
+use super::Compiler;
+use crate::DATAPACK_ROOT;
 
 pub(super) fn inputs() -> impl IntoIterator<Item = (&'static str, Value)> {
     let source: Value = Compiler::read_input(
-        &Path::new(INPUT_ROOT).join("loot_table/chests/abandoned_camp_common_chest.json"),
+        &Path::new(DATAPACK_ROOT).join("loot_table/chests/abandoned_camp_common_chest.json"),
     );
     let pools = source["pools"]
         .as_array()

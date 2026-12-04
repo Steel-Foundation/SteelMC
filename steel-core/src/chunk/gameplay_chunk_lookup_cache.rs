@@ -6,6 +6,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    convert::identity,
     marker::PhantomData,
     num::NonZeroU64,
     ptr,
@@ -75,8 +76,8 @@ struct ActiveCache {
     stats: GameplayChunkLookupCacheStats,
 }
 
-enum CacheEntryProbe {
-    Hit(Option<Arc<ChunkHolder>>),
+enum CacheEntryProbe<T> {
+    Hit(T),
     Miss,
 }
 
@@ -91,7 +92,11 @@ impl ActiveCache {
     }
 
     #[inline]
-    fn lookup(&mut self, pos: ChunkPos) -> CacheEntryProbe {
+    fn lookup<T>(
+        &mut self,
+        pos: ChunkPos,
+        read: impl FnOnce(Option<&Arc<ChunkHolder>>) -> T,
+    ) -> CacheEntryProbe<T> {
         let Some(index) = self
             .entries
             .iter()
@@ -101,14 +106,15 @@ impl ActiveCache {
         };
         let holder = self.entries[index]
             .as_ref()
-            .and_then(|entry| entry.holder.as_ref().map(Arc::clone));
+            .and_then(|entry| entry.holder.as_ref());
         if holder.is_some() {
             self.stats.holder_hits += 1;
         } else {
             self.stats.missing_hits += 1;
         }
+        let result = read(holder);
         self.promote(index);
-        CacheEntryProbe::Hit(holder)
+        CacheEntryProbe::Hit(result)
     }
 
     fn insert(&mut self, pos: ChunkPos, holder: Option<Arc<ChunkHolder>>) {
@@ -156,8 +162,8 @@ fn next_scope_id() -> Option<NonZeroU64> {
     })
 }
 
-enum CacheProbe {
-    Hit(Option<Arc<ChunkHolder>>),
+enum CacheProbe<T> {
+    Hit(T),
     Miss,
     Bypass,
 }
@@ -388,6 +394,36 @@ fn lookup_or_insert_for_owner<F>(
 where
     F: FnOnce() -> Option<Arc<ChunkHolder>>,
 {
+    read_cached_holder(owner, pos, load, |holder| holder.map(Arc::clone), identity)
+}
+
+/// Reads a block through a borrowed cache entry, avoiding atomic reference count updates on hits.
+pub(crate) fn read_cached_block_state(
+    chunk_map: &ChunkMap,
+    pos: BlockPos,
+    load: impl FnOnce(ChunkPos) -> Option<Arc<ChunkHolder>>,
+) -> Option<BlockStateId> {
+    let chunk_pos = ChunkPos::from_block_pos(pos);
+    let read =
+        |holder: Option<&ChunkHolder>| holder.and_then(|holder| live_full_block_state(holder, pos));
+    read_cached_holder(
+        CacheOwner::for_chunk_map(chunk_map),
+        chunk_pos,
+        || load(chunk_pos),
+        |holder| read(holder.map(Arc::as_ref)),
+        |holder| read(holder.as_deref()),
+    )
+}
+
+#[inline]
+fn read_cached_holder<T>(
+    owner: CacheOwner,
+    pos: ChunkPos,
+    load: impl FnOnce() -> Option<Arc<ChunkHolder>>,
+    on_hit: impl FnOnce(Option<&Arc<ChunkHolder>>) -> T,
+    on_load: impl FnOnce(Option<Arc<ChunkHolder>>) -> T,
+) -> T {
+    // `on_hit` only copies a block state or retains a holder. It must not re-enter the cache.
     let probe = ACTIVE_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         let Some(cache) = cache.as_mut() else {
@@ -397,8 +433,8 @@ where
             cache.stats.foreign_map_bypasses += 1;
             return CacheProbe::Bypass;
         }
-        match cache.lookup(pos) {
-            CacheEntryProbe::Hit(holder) => return CacheProbe::Hit(holder),
+        match cache.lookup(pos, on_hit) {
+            CacheEntryProbe::Hit(result) => return CacheProbe::Hit(result),
             CacheEntryProbe::Miss => {}
         }
         cache.stats.scc_lookups += 1;
@@ -406,8 +442,8 @@ where
     });
 
     match probe {
-        CacheProbe::Hit(holder) => holder,
-        CacheProbe::Bypass => load(),
+        CacheProbe::Hit(result) => result,
+        CacheProbe::Bypass => on_load(load()),
         CacheProbe::Miss => {
             let holder = load();
             ACTIVE_CACHE.with(|cache| {
@@ -419,7 +455,7 @@ where
                     cache.insert(pos, holder.clone());
                 }
             });
-            holder
+            on_load(holder)
         }
     }
 }
@@ -625,6 +661,40 @@ mod tests {
         assert_eq!(loads, 2);
         assert_eq!(stats.foreign_map_bypasses, 2);
         assert_eq!(stats.scc_lookups, 0);
+    }
+
+    #[test]
+    fn scoped_block_reads_observe_writes_and_full_permission_changes() {
+        let fixture = fresh_test_world("scoped_block_reads");
+        let world = &fixture.world;
+        init_behaviors();
+        let pos = BlockPos::new(3, 64, 7);
+        let holder = insert_ready_full_chunk(world, ChunkPos::from_block_pos(pos));
+        set_test_block(world, pos, &vanilla_blocks::STONE);
+
+        let _scope = GameplayChunkLookupCacheScope::enter(&world.chunk_map);
+        assert_eq!(
+            world.get_block_state(pos),
+            vanilla_blocks::STONE.default_state()
+        );
+
+        set_test_block(world, pos, &vanilla_blocks::DIRT);
+        assert_eq!(
+            world.get_block_state(pos),
+            vanilla_blocks::DIRT.default_state()
+        );
+
+        holder.update_highest_allowed_status(None);
+        assert_eq!(
+            world.get_block_state(pos),
+            vanilla_blocks::AIR.default_state()
+        );
+
+        holder.update_highest_allowed_status(Some(ChunkTicketLevel::FULL_CHUNK));
+        assert_eq!(
+            world.get_block_state(pos),
+            vanilla_blocks::DIRT.default_state()
+        );
     }
 
     #[test]

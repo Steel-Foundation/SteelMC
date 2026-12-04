@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use steel_registry::{REGISTRY, RegistryExt, ticket_type::TicketTypeRef, vanilla_ticket_types};
 use steel_utils::saved_data::{SavedDataManager, names as saved_data_names};
@@ -166,6 +166,8 @@ impl SourceProjectionChanges {
 #[derive(Debug, Default)]
 pub(crate) struct ChunkTicketStorage {
     tickets: FxHashMap<ChunkPos, StoredTickets>,
+    // Positions with at least one ticket that has a timeout.
+    timed_positions: FxHashSet<ChunkPos>,
     timed_generation: u64,
 }
 
@@ -210,17 +212,28 @@ impl ChunkTicketStorage {
         pos: ChunkPos,
         ticket: ChunkTicket,
     ) -> SourceProjectionChanges {
+        if self.insert_or_refresh_ticket(pos, ticket) {
+            SourceProjectionChanges::for_ticket(pos, ticket)
+        } else {
+            SourceProjectionChanges::default()
+        }
+    }
+
+    fn insert_or_refresh_ticket(&mut self, pos: ChunkPos, ticket: ChunkTicket) -> bool {
         let timed_generation = self.generation_for(ticket.ticket_type());
         let tickets = self.tickets.entry(pos).or_default();
 
         if let Some(stored) = tickets.iter_mut().find(|stored| stored.ticket == ticket) {
             stored.ticket.reset_ticks_left();
             stored.timed_generation = timed_generation;
-            return SourceProjectionChanges::default();
+            return false;
         }
 
         tickets.push(StoredChunkTicket::new(ticket, timed_generation));
-        SourceProjectionChanges::for_ticket(pos, ticket)
+        if timed_generation.is_some() {
+            self.timed_positions.insert(pos);
+        }
+        true
     }
 
     /// Removes the canonical ticket matching `ticket`'s type identity and level.
@@ -236,11 +249,28 @@ impl ChunkTicketStorage {
             return SourceProjectionChanges::default();
         };
 
-        let removed = tickets.swap_remove(index).ticket;
+        let removed = Self::remove_entry(tickets, index, pos, &mut self.timed_positions);
         if tickets.is_empty() {
             self.tickets.remove(&pos);
         }
         SourceProjectionChanges::for_ticket(pos, removed)
+    }
+
+    fn remove_entry(
+        tickets: &mut StoredTickets,
+        index: usize,
+        pos: ChunkPos,
+        timed_positions: &mut FxHashSet<ChunkPos>,
+    ) -> ChunkTicket {
+        let removed = tickets.swap_remove(index);
+        if removed.timed_generation.is_some()
+            && tickets
+                .iter()
+                .all(|stored| stored.timed_generation.is_none())
+        {
+            timed_positions.remove(&pos);
+        }
+        removed.ticket
     }
 
     /// Returns the strongest loading ticket at `pos`.
@@ -329,7 +359,8 @@ impl ChunkTicketStorage {
     #[must_use]
     pub(crate) fn timed_ticket_expirations(&self) -> Vec<TimedTicketExpiration> {
         let mut expirations = Vec::new();
-        for (&pos, tickets) in &self.tickets {
+        for &pos in &self.timed_positions {
+            let tickets = &self.tickets[&pos];
             expirations.extend(tickets.iter().filter_map(|stored| {
                 stored
                     .timed_generation
@@ -367,7 +398,8 @@ impl ChunkTicketStorage {
                 continue;
             }
 
-            let expired = tickets.swap_remove(index).ticket;
+            let expired =
+                Self::remove_entry(tickets, index, expiration.pos, &mut self.timed_positions);
             if tickets.is_empty() {
                 self.tickets.remove(&expiration.pos);
             }
@@ -411,20 +443,8 @@ impl ChunkTicketStorage {
         };
 
         let ticket = ChunkTicket::from_saved(ticket_type_ref, ticket_level, ticks_left);
-        self.add_loaded_ticket(ChunkPos::new(chunk_x, chunk_z), ticket);
+        self.insert_or_refresh_ticket(ChunkPos::new(chunk_x, chunk_z), ticket);
         Ok(())
-    }
-
-    fn add_loaded_ticket(&mut self, pos: ChunkPos, ticket: ChunkTicket) {
-        let timed_generation = self.generation_for(ticket.ticket_type());
-        let tickets = self.tickets.entry(pos).or_default();
-        if let Some(stored) = tickets.iter_mut().find(|stored| stored.ticket == ticket) {
-            stored.ticket.reset_ticks_left();
-            stored.timed_generation = timed_generation;
-            return;
-        }
-
-        tickets.push(StoredChunkTicket::new(ticket, timed_generation));
     }
 
     fn generation_for(&mut self, ticket_type: TicketTypeRef) -> Option<u64> {
@@ -726,6 +746,30 @@ mod tests {
         // empty ticket storage rather than failing the world load.
         assert!(toml::from_str::<PersistentChunkTickets>("tickets = 7").is_err());
         assert!(toml::from_str::<PersistentChunkTickets>("not valid toml").is_err());
+    }
+
+    #[test]
+    fn timed_positions_survive_partial_removal_and_clear_after_expiration() {
+        init_registry();
+        let pos = ChunkPos::new(4, -5);
+        let level = ChunkTicketLevel::FULL_CHUNK;
+        let forced = ChunkTicket::new(&vanilla_ticket_types::FORCED, level);
+        let portal = ChunkTicket::from_saved(&vanilla_ticket_types::PORTAL, level, 0);
+        let pearl = ender_pearl_ticket();
+        let mut storage = ChunkTicketStorage::new();
+        let _ = storage.add_ticket(pos, forced);
+        let _ = storage.add_ticket(pos, portal);
+        let _ = storage.add_ticket(pos, pearl);
+
+        let _ = storage.remove_ticket(pos, pearl);
+        let expirations = storage.timed_ticket_expirations();
+        assert_eq!(expirations.len(), 1);
+        assert_eq!(expirations[0].ticket, portal);
+
+        let _ = storage.tick_timed_tickets(&expirations);
+        assert!(storage.timed_ticket_expirations().is_empty());
+        assert!(storage.timed_positions.is_empty());
+        assert_eq!(storage.load_source_level(pos), Some(level));
     }
 
     #[test]

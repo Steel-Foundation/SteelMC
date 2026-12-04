@@ -18,7 +18,9 @@ use std::time::Duration;
 #[cfg(feature = "slow_chunk_gen")]
 pub static SLOW_CHUNK_GEN: AtomicBool = AtomicBool::new(false);
 
-use crate::chunk::chunk_generation_task::{ChunkStepError, NeighborReady, StaticCache2D};
+use crate::chunk::chunk_generation_task::{
+    ChunkHolderCache, ChunkStepError, GenerationTaskBatch, NeighborReady,
+};
 use crate::chunk::chunk_ticket_manager::{
     ChunkTicketLevel, generation_status, is_entity_ticking, is_full,
 };
@@ -218,6 +220,12 @@ impl Drop for StatusWorkClaim {
 
 pub(crate) struct ChunkSaveDependency {
     holder: Arc<ChunkHolder>,
+}
+
+impl ChunkSaveDependency {
+    pub(crate) const fn holder(&self) -> &Arc<ChunkHolder> {
+        &self.holder
+    }
 }
 
 impl Drop for ChunkSaveDependency {
@@ -574,7 +582,7 @@ impl ChunkHolder {
     pub(crate) fn schedule_chunk_generation_task_b(
         &self,
         status: ChunkStatus,
-        chunk_map: &Arc<ChunkMap>,
+        holders: &mut GenerationTaskBatch<'_>,
     ) -> bool {
         if self.is_status_disallowed(status) {
             return false;
@@ -601,16 +609,17 @@ impl ChunkHolder {
         }
 
         drop(task);
-        self.reschedule_chunk_task_b(status, chunk_map);
+        self.reschedule_chunk_task_b(status, holders);
         true
     }
 
     /// Reschedules the chunk task to the given status.
     #[inline]
-    pub(crate) fn reschedule_chunk_task_b(&self, status: ChunkStatus, chunk_map: &Arc<ChunkMap>) {
-        // The refill loop can start the task as soon as scheduling queues it.
+    fn reschedule_chunk_task_b(&self, status: ChunkStatus, holders: &mut GenerationTaskBatch<'_>) {
         let mut state = self.generation_task.lock();
-        let new_task = chunk_map.schedule_generation_task_b(status, self.pos);
+        let new_task = holders
+            .chunk_map
+            .schedule_generation_task_b(status, self.pos, holders);
 
         let old_task = state.current.replace(new_task);
         state.load_error = None;
@@ -621,8 +630,6 @@ impl ChunkHolder {
         if let Some(old_task) = old_task {
             old_task.cancel();
         }
-
-        chunk_map.notify_generation_refill();
     }
 
     /// Gets access to the chunk if it has reached the given status.
@@ -814,7 +821,7 @@ impl ChunkHolder {
         self: &Arc<Self>,
         step: &'static ChunkStep,
         chunk_map: &Arc<ChunkMap>,
-        cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+        cache: &Arc<ChunkHolderCache>,
         thread_pool: Arc<rayon::ThreadPool>,
     ) -> Option<NeighborReady> {
         let target_status = step.target_status;
@@ -860,7 +867,7 @@ impl ChunkHolder {
         holder: Arc<Self>,
         step: &'static ChunkStep,
         chunk_map: Arc<ChunkMap>,
-        cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
+        cache: Arc<ChunkHolderCache>,
         thread_pool: Arc<rayon::ThreadPool>,
         light_work_window_gate: Arc<LightWorkWindowGate>,
     ) -> NeighborReady {
@@ -884,7 +891,7 @@ impl ChunkHolder {
         self: &Arc<Self>,
         step: &'static ChunkStep,
         chunk_map: &Arc<ChunkMap>,
-        cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+        cache: &Arc<ChunkHolderCache>,
         thread_pool: Arc<rayon::ThreadPool>,
         light_work_window_reservation: Option<LightWorkWindowReservation>,
     ) -> Option<NeighborReady> {
@@ -954,7 +961,7 @@ impl ChunkHolder {
         holder: Arc<Self>,
         step: &'static ChunkStep,
         context: Arc<WorldGenContext>,
-        cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
+        cache: Arc<ChunkHolderCache>,
         storage: Arc<ChunkStorage>,
         thread_pool: Arc<rayon::ThreadPool>,
     ) -> Result<(), ChunkStepError> {
@@ -1132,7 +1139,7 @@ impl ChunkHolder {
         holder: Arc<Self>,
         step: &'static ChunkStep,
         context: Arc<WorldGenContext>,
-        cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
+        cache: Arc<ChunkHolderCache>,
         thread_pool: Arc<rayon::ThreadPool>,
         light_work_window_reservation: Option<LightWorkWindowReservation>,
     ) {
@@ -1156,7 +1163,7 @@ impl ChunkHolder {
         thread_pool: Arc<rayon::ThreadPool>,
         step: &'static ChunkStep,
         context: Arc<WorldGenContext>,
-        cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
+        cache: Arc<ChunkHolderCache>,
         holder: Arc<Self>,
     ) {
         let task = step.task;
@@ -1268,28 +1275,13 @@ impl ChunkHolder {
 
     /// Runs Full-load post-processing and returns the number of packed positions attempted.
     pub(crate) fn post_process_generation(&self) -> Result<usize, PostProcessGenerationError> {
-        let postprocessing = {
-            let Some(full) = self.try_full_chunk() else {
-                return Err(PostProcessGenerationError::ChunkNotFull);
-            };
-            let world = full
-                .get_level()
-                .ok_or(PostProcessGenerationError::WorldUnavailable)?;
-            full.take_postprocessing()
-                .map(|postprocessing| (world, full.common().pos, full.min_y(), postprocessing))
-        };
-
-        let post_process_position_count =
-            if let Some((world, pos, min_y, postprocessing)) = postprocessing {
-                let position_count = postprocessing.iter().map(Vec::len).sum();
-                FullChunkRef::post_process_generation(&world, pos, min_y, postprocessing);
-                position_count
-            } else {
-                0
-            };
         let Some(full) = self.try_full_chunk() else {
             return Err(PostProcessGenerationError::ChunkNotFull);
         };
+        let world = full
+            .get_level()
+            .ok_or(PostProcessGenerationError::WorldUnavailable)?;
+        let post_process_position_count = full.post_process_generation(&world);
         full.promote_pending_block_entities();
         Ok(post_process_position_count)
     }

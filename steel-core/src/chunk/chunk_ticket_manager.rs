@@ -305,6 +305,7 @@ mod tests {
             manager.take_changes(),
             vec![LoadLevelChange {
                 pos: center,
+                old_level: Some(ChunkTicketLevel::MAX),
                 new_level: None,
             }]
         );
