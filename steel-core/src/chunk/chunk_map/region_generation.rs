@@ -9,7 +9,7 @@ use thiserror::Error;
 
 use super::ChunkMap;
 use crate::chunk::{
-    chunk_generation_task::StaticCache2D,
+    chunk_generation_task::ChunkHolderCache,
     chunk_holder::ChunkHolder,
     chunk_pyramid::{ChunkStep, GENERATION_PYRAMID},
     chunk_ticket_manager::ticket_level_for_status,
@@ -174,7 +174,7 @@ impl ChunkMap {
         cache_radius: i32,
     ) -> Result<(), RegionGenerationError> {
         let chunk_map = Arc::clone(&self);
-        let cache = Arc::new(StaticCache2D::create(
+        let cache = Arc::new(ChunkHolderCache::create(
             pos.0.x,
             pos.0.y,
             cache_radius,

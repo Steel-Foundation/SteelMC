@@ -160,6 +160,7 @@ fn simulation_changes_do_not_create_holders() {
         .chunk_map
         .apply_simulation_changes(&[SimulationLevelChange {
             pos,
+            old_level: None,
             new_level: Some(ChunkTicketLevel::ENTITY_TICKING_CHUNK),
         }]);
 
