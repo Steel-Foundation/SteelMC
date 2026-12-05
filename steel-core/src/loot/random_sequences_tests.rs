@@ -403,7 +403,7 @@ fn reset_all_with_defaults_clears_and_updates_future_sequences() {
 
 #[test]
 fn persistence_roundtrip_preserves_stream_and_defaults() {
-    let seed = 987654321;
+    let seed = 987_654_321;
     let sequences = RandomSequences::new_for_test(seed);
     let id_a = Identifier::vanilla_static("persisted");
     let id_b = Identifier::vanilla_static("after_reload");

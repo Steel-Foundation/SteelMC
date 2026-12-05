@@ -87,7 +87,7 @@ fn draw_random_value_tree(
 fn suggest_sequence(c: &SteelSuggestionContext<'_, CommandSource>, b: &mut SuggestionsBuilder<'_>) {
     if let Some(sequences) = &*c.source().world().random_sequences.read() {
         let identifiers: Vec<Identifier> = sequences.sequence_keys();
-        suggest_list(b, identifiers.into_iter().map(|id| id.to_string()))
+        suggest_list(b, identifiers.into_iter().map(|id| id.to_string()));
     }
 }
 
@@ -120,7 +120,7 @@ fn random_sample(
 
     let value: i32 = if let Ok(identifier) = ctx.identifier("sequence") {
         random_sequences(ctx.source())?
-            .with_sequence(&identifier, |random| random.next_i32_bounded(bound) + min)
+            .with_sequence(identifier, |random| random.next_i32_bounded(bound) + min)
     } else {
         Xoroshiro::from_seed(rand::random()).next_i32_bounded(bound) + min
     };
@@ -152,7 +152,7 @@ fn random_sample(
 /// Resets the sequence with the given identifier
 fn reset_sequence(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, CommandSyntaxError> {
     let identifier = ctx.identifier("sequence")?;
-    random_sequences(ctx.source())?.reset(&identifier);
+    random_sequences(ctx.source())?.reset(identifier);
     ctx.source().send_success(
         &COMMANDS_RANDOM_RESET_SUCCESS
             .message([TextComponent::plain(identifier.to_string())])
@@ -164,7 +164,7 @@ fn reset_sequence(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, Comma
 
 /// Resets the sequence with the given identifier and seed.
 ///
-/// include_world_seed and include_sequence_id are optional and will default to true if not provided.
+/// `include_world_seed` and `include_sequence_id` are optional and will default to true if not provided.
 fn reset_sequence_with_seed(
     ctx: &SteelCommandContext<CommandSource>,
 ) -> Result<i32, CommandSyntaxError> {
@@ -174,7 +174,7 @@ fn reset_sequence_with_seed(
     let include_sequence_id = ctx.boolean("includeSequenceId").unwrap_or(true);
 
     random_sequences(ctx.source())?.reset_with(
-        &identifier,
+        identifier,
         seed,
         include_world_seed,
         include_sequence_id,
@@ -297,14 +297,14 @@ mod tests {
             dispatcher.node(sequence),
             Some(node) if node.is_executable()
         ));
-        create_dispatcher_for_seed(&dispatcher, sequence)
+        create_dispatcher_for_seed(&dispatcher, sequence);
     }
 
     fn create_dispatcher_for_roll_and_value(
         dispatcher: &CommandDispatcher<CommandSource, SteelCommandRuntime>,
         parent_node: NodeId,
     ) {
-        let range = child(&dispatcher, parent_node, "range");
+        let range = child(dispatcher, parent_node, "range");
         assert_eq!(
             dispatcher.node(range).and_then(|node| node.argument_type()),
             Some(&SteelArgumentType::int_range())
@@ -314,7 +314,7 @@ mod tests {
             Some(node) if node.is_executable()
         ));
 
-        let sequence = child(&dispatcher, range, "sequence");
+        let sequence = child(dispatcher, range, "sequence");
         assert_eq!(
             dispatcher
                 .node(sequence)
@@ -331,7 +331,7 @@ mod tests {
         dispatcher: &CommandDispatcher<CommandSource, SteelCommandRuntime>,
         parent_node: NodeId,
     ) {
-        let seed = child(&dispatcher, parent_node, "seed");
+        let seed = child(dispatcher, parent_node, "seed");
         assert_eq!(
             dispatcher.node(seed).and_then(|node| node.argument_type()),
             Some(&SteelArgumentType::from(ArgumentType::integer(
@@ -344,7 +344,7 @@ mod tests {
             Some(node) if node.is_executable()
         ));
 
-        let include_world_seed = child(&dispatcher, seed, "includeWorldSeed");
+        let include_world_seed = child(dispatcher, seed, "includeWorldSeed");
         assert_eq!(
             dispatcher
                 .node(include_world_seed)
@@ -356,7 +356,7 @@ mod tests {
             Some(node) if node.is_executable()
         ));
 
-        let include_sequence_id = child(&dispatcher, include_world_seed, "includeSequenceId");
+        let include_sequence_id = child(dispatcher, include_world_seed, "includeSequenceId");
         assert_eq!(
             dispatcher
                 .node(include_sequence_id)
