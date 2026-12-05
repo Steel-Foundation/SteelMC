@@ -997,7 +997,7 @@ impl crate::RegistryEntry for Block {
         self.id.get().copied()
     }
 }
-crate::impl_tagged_registry!(BlockRegistry, blocks_by_key, "block");
+crate::impl_tagged_registry!(BlockRegistry, "block");
 
 // Shape lookup methods
 impl BlockRegistry {

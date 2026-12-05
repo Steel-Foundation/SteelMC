@@ -413,7 +413,7 @@ crate::impl_registry!(
     entity_types
 );
 
-crate::impl_tagged_registry!(EntityTypeRegistry, types_by_key, "entity type");
+crate::impl_tagged_registry!(EntityTypeRegistry, "entity type");
 
 #[cfg(test)]
 mod tests {

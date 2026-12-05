@@ -269,7 +269,7 @@ mod tests {
 }
 
 crate::impl_registry_ext!(ItemRegistry, Item, items_by_id, items_by_key);
-crate::impl_tagged_registry!(ItemRegistry, items_by_key, "item");
+crate::impl_tagged_registry!(ItemRegistry, "item");
 
 crate::impl_registry_entry_eq!(Item);
 

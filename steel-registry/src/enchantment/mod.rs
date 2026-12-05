@@ -222,7 +222,7 @@ crate::impl_standard_methods!(
     allows_registering
 );
 
-crate::impl_tagged_registry!(EnchantmentRegistry, enchantments_by_key, "enchantment");
+crate::impl_tagged_registry!(EnchantmentRegistry, "enchantment");
 
 #[cfg(test)]
 mod tests {

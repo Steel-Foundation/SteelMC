@@ -144,7 +144,7 @@ macro_rules! impl_registry {
 /// Implements `TaggedRegistryExt` for a registry with tag support.
 #[macro_export]
 macro_rules! impl_tagged_registry {
-    ($Registry:ty, $key_field:ident, $entity_name:literal) => {
+    ($Registry:ty, $entity_name:literal) => {
         impl $crate::TaggedRegistryExt for $Registry {
             fn register_tag(&mut self, tag: $crate::TagRef<Self::Entry>, keys: &[&'static str]) {
                 assert!(

@@ -76,7 +76,7 @@ crate::impl_registry!(
     potions_by_key,
     potions
 );
-crate::impl_tagged_registry!(PotionRegistry, potions_by_key, "potion");
+crate::impl_tagged_registry!(PotionRegistry, "potion");
 
 #[cfg(test)]
 mod tests {
