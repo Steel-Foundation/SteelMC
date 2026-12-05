@@ -50,6 +50,11 @@ impl JavaTcpClient {
         profile: GameProfile,
         reader_encryption: Option<[u8; 16]>,
     ) -> ConnectionAction {
+        if let Err(denial) = self.server.access_control.check_player(&profile.id()) {
+            self.kick(*denial).await;
+            return ConnectionAction::none();
+        }
+
         // Reject full-server logins before evicting an existing session.
         if self.server.is_player_limit_reached(profile.id()) {
             self.kick(TextComponent::translated(

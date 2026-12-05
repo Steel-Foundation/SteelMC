@@ -20,14 +20,11 @@ use super::{
     message::Message,
     selector::EntitySelector,
 };
-use simdnbt::owned::NbtCompound;
-use std::sync::Arc;
-
 use crate::command::brigadier::{
     ArgumentSuggestionContext, CommandContext, CommandNodeBuilder, CommandRedirectTarget,
     CommandRuntime, CommandSyntaxError, ContextChain,
 };
-use crate::command::execution::argument::CompoundTagValue;
+use crate::command::execution::argument::{CompoundTagValue, DurationValue};
 use crate::command::incorrectly_typed_argument;
 use crate::{
     chunk::heightmap::HeightmapType,
@@ -36,6 +33,9 @@ use crate::{
     player::Player,
     scoreboard::ScoreHolder,
 };
+use chrono::{DateTime, Utc};
+use simdnbt::owned::NbtCompound;
+use std::sync::Arc;
 use steel_registry::damage_type::DamageTypeRef;
 use steel_registry::data_components::vanilla_components::SwingAnimationType;
 use steel_registry::{
@@ -241,6 +241,12 @@ where
     /// Returns a parsed Minecraft time argument in ticks.
     pub(crate) fn time(&self, name: &str) -> Result<i32, CommandSyntaxError> {
         self.typed_argument::<TimeValue>(name).map(|value| value.0)
+    }
+
+    /// Returns a parsed duration
+    pub(crate) fn duration(&self, name: &str) -> Result<DateTime<Utc>, CommandSyntaxError> {
+        self.typed_argument::<DurationValue>(name)
+            .map(|value| value.0)
     }
 
     pub(crate) fn swing_animation(

@@ -5,7 +5,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-
 use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
 use steel_registry::packets::play::C_SET_PLAYER_INVENTORY;
 use steel_registry::{item_stack::ItemStack, vanilla_items, vanilla_menu_types};

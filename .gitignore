@@ -24,6 +24,8 @@
 /saves
 /players
 /script/.gitcraft-tmp
+banned-ips.toml
+banned-players.toml
 
 # Misc
 CLAUDE.md
