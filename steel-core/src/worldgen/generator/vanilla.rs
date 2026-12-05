@@ -696,7 +696,8 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
         let mut pending_writes: Vec<(usize, BlockStateId)> = Vec::new();
         let max_y = chunk.min_y() + chunk.height() - 1;
         let section_count = chunk.section_count();
-        let mut column_scratch = vec![BlockStateId::default(); section_count * BlockPalette::SIZE];
+        let mut column_scratch =
+            vec![BlockStateId::default(); section_count * BlockPalette::SIZE].into_boxed_slice();
         let mut material_ore_vein_results: SmallVec<[Option<BlockStateId>; 2]> = SmallVec::new();
         let condition_noise_values = N::surface_noise_ids()
             .iter()
