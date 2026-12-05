@@ -413,7 +413,7 @@ impl World {
             .unwrap_or_else(|| Self::default_block_drops(state, context))
     }
 
-    pub(super) fn default_block_drops(
+    pub(crate) fn default_block_drops(
         state: BlockStateId,
         context: &BlockLootContext<'_>,
     ) -> Vec<ItemStack> {
@@ -436,7 +436,8 @@ impl World {
                     .with_tool(context.tool().unwrap_or(&empty_tool))
                     .with_luck(context.luck())
                     .with_block_state(state)
-                    .with_origin(context.pos().get_center());
+                    .with_origin(context.pos().get_center())
+                    .with_dynamic_drops(context.dynamic_drops());
                 if let Some(block_entity) = &block_entity {
                     ctx = ctx.with_block_entity(block_entity.as_ref());
                 }

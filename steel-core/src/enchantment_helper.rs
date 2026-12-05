@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use item_in_use::EnchantedItemInUse;
 use steel_math::round_f32;
-use steel_utils::TICKS_PER_SECOND;
+use steel_utils::{Identifier, TICKS_PER_SECOND};
 
 use steel_registry::enchantment_effect::{
     DamageSourcePredicate, EnchantmentEffectComponent, EnchantmentEffectRequirements,
@@ -110,6 +110,20 @@ impl<'a> EnchantmentPostAttackContext<'a> {
             EnchantmentTarget::Victim => Some(self.victim),
         }
     }
+}
+
+/// Whether any of the item's enchantments is in `tag`.
+///
+/// Vanilla parity: `EnchantmentHelper.hasTag`.
+pub(crate) fn has_tag(item: &ItemStack, tag: &Identifier) -> bool {
+    item.get_enchantments().is_some_and(|enchantments| {
+        enchantments.iter().any(|(key, _)| {
+            REGISTRY
+                .enchantments
+                .by_key(key)
+                .is_some_and(|enchantment| REGISTRY.enchantments.is_in_tag(enchantment, tag))
+        })
+    })
 }
 
 pub(crate) fn modify_damage(

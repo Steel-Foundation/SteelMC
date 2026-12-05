@@ -136,10 +136,19 @@ impl CompileModifier for CopyComponents {
         let only_name = include
             .as_ref()
             .is_some_and(|values| values.iter().all(|value| value == "minecraft:custom_name"));
-        if source != "block_entity" || !only_name {
-            // TODO: Collect and copy all supported source components with vanilla
-            // include/exclude filtering, including decorated-pot decorations.
+        if source != "block_entity" {
+            // TODO: Copy components from entity sources.
             Compiler::unsupported_modifier("minecraft:copy_components")
+        } else if !only_name {
+            let include = include.as_ref().map_or_else(
+                || quote! { None },
+                |keys| {
+                    let keys = keys.iter().map(|key| identifier(key));
+                    quote! { Some(&[#(#keys),*]) }
+                },
+            );
+            let exclude = exclude.iter().flatten().map(|key| identifier(key));
+            quote! { crate::loot::modifiers::copy_block_entity_components(ctx, item, #include, &[#(#exclude),*]); }
         } else if include.as_ref().is_some_and(Vec::is_empty)
             || exclude
                 .as_ref()

@@ -97,29 +97,7 @@ impl RandomizableContainerStorage {
         container.items.fill(ItemStack::empty());
         container.generation = container.generation.wrapping_add(1);
         container.unpacking = false;
-        container.loot_table = nbt_view
-            .string("LootTable")
-            .and_then(|key| match key.to_string().parse() {
-                Ok(key) => Some(key),
-                Err(error) => {
-                    log::warn!("Invalid container LootTable: {error}");
-                    None
-                }
-            })
-            .map(|key| {
-                let seed = nbt_view
-                    .get("LootTableSeed")
-                    .and_then(|tag| {
-                        tag.long()
-                            .or_else(|| tag.int().map(i64::from))
-                            .or_else(|| tag.short().map(i64::from))
-                            .or_else(|| tag.byte().map(i64::from))
-                            .or_else(|| tag.float().map(|value| value as i64))
-                            .or_else(|| tag.double().map(|value| value.floor() as i64))
-                    })
-                    .unwrap_or(0);
-                SeededContainerLoot::new(key, seed)
-            });
+        container.loot_table = read_loot_table(nbt_view);
         if container.loot_table.is_some() {
             return;
         }
@@ -127,14 +105,36 @@ impl RandomizableContainerStorage {
         load_all_items(nbt_view, &mut container.items);
     }
 
+    /// Clears the items and loads only pending loot, for containers that store
+    /// their items in their own format. Returns whether loot was loaded.
+    ///
+    /// Vanilla parity: `RandomizableContainer.tryLoadLootTable`.
+    pub(crate) fn load_loot_table(&self, nbt: &BorrowedNbtCompound<'_>) -> bool {
+        let mut container = self.container.lock();
+        container.items.fill(ItemStack::empty());
+        container.generation = container.generation.wrapping_add(1);
+        container.unpacking = false;
+        container.loot_table = read_loot_table(nbt.into());
+        container.loot_table.is_some()
+    }
+
+    /// Saves only pending loot. Returns whether there was loot to save.
+    ///
+    /// Vanilla parity: `RandomizableContainer.trySaveLootTable`.
+    pub(crate) fn save_loot_table(&self, nbt: &mut NbtCompound) -> bool {
+        let container = self.container.lock();
+        let Some(loot) = &container.loot_table else {
+            return false;
+        };
+        write_loot_table(nbt, loot);
+        true
+    }
+
     pub(crate) fn save_additional(&self, nbt: &mut NbtCompound) {
         // Save items to NBT (only non-empty slots)
         let container = self.container.lock();
         if let Some(loot) = &container.loot_table {
-            nbt.insert("LootTable", loot.loot_table().to_string());
-            if loot.seed() != 0 {
-                nbt.insert("LootTableSeed", loot.seed());
-            }
+            write_loot_table(nbt, loot);
             return;
         }
         let mut items: Vec<NbtCompound> = Vec::new();
@@ -249,6 +249,38 @@ impl RandomizableContainerStorage {
             base.set_changed();
         }
         result
+    }
+}
+
+fn read_loot_table(nbt: NbtCompoundView<'_, '_>) -> Option<SeededContainerLoot> {
+    nbt.string("LootTable")
+        .and_then(|key| match key.to_string().parse() {
+            Ok(key) => Some(key),
+            Err(error) => {
+                log::warn!("Invalid container LootTable: {error}");
+                None
+            }
+        })
+        .map(|key| {
+            let seed = nbt
+                .get("LootTableSeed")
+                .and_then(|tag| {
+                    tag.long()
+                        .or_else(|| tag.int().map(i64::from))
+                        .or_else(|| tag.short().map(i64::from))
+                        .or_else(|| tag.byte().map(i64::from))
+                        .or_else(|| tag.float().map(|value| value as i64))
+                        .or_else(|| tag.double().map(|value| value.floor() as i64))
+                })
+                .unwrap_or(0);
+            SeededContainerLoot::new(key, seed)
+        })
+}
+
+fn write_loot_table(nbt: &mut NbtCompound, loot: &SeededContainerLoot) {
+    nbt.insert("LootTable", loot.loot_table().to_string());
+    if loot.seed() != 0 {
+        nbt.insert("LootTableSeed", loot.seed());
     }
 }
 

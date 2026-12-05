@@ -3,6 +3,9 @@ mod cake_block;
 mod candle_block;
 mod candle_cake_block;
 mod chain_block;
+mod decorated_pot_block;
+#[cfg(test)]
+mod decorated_pot_tests;
 mod end_rod_block;
 mod flower_pot_block;
 mod jukebox_block;
@@ -19,6 +22,7 @@ pub use cake_block::*;
 pub use candle_block::*;
 pub use candle_cake_block::*;
 pub use chain_block::*;
+pub use decorated_pot_block::*;
 pub use end_rod_block::*;
 pub use flower_pot_block::*;
 pub use jukebox_block::*;
