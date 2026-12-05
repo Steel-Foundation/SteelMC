@@ -234,3 +234,138 @@ fn random_sequences(source: &CommandSource) -> Result<Arc<RandomSequences>, Comm
             ))
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use steel_registry::init_vanilla_registry;
+
+    use super::super::create_dispatcher;
+    use super::*;
+    use crate::command::brigadier::{CommandDispatcher, NodeId};
+
+    type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
+
+    fn child(dispatcher: &Dispatcher, parent: NodeId, name: &str) -> NodeId {
+        let Some(children) = dispatcher.children(parent) else {
+            panic!("parent node should exist");
+        };
+        let Some(child) = children.iter().copied().find(|child| {
+            dispatcher
+                .node(*child)
+                .is_some_and(|node| node.name() == name)
+        }) else {
+            panic!("child {name} should exist");
+        };
+        child
+    }
+
+    #[test]
+    fn random_graph_matches_vanilla_argument_shape() {
+        init_vanilla_registry();
+        let Ok(dispatcher) = create_dispatcher() else {
+            panic!("built-in commands should register");
+        };
+        let random = child(&dispatcher, dispatcher.root(), "random");
+
+        let value = child(&dispatcher, random, "value");
+        create_dispatcher_for_roll_and_value(&dispatcher, value);
+
+        let roll = child(&dispatcher, random, "roll");
+        create_dispatcher_for_roll_and_value(&dispatcher, roll);
+
+        let reset = child(&dispatcher, random, "reset");
+        let Some(reset_node) = dispatcher.node(reset) else {
+            panic!("reset node should exist");
+        };
+        assert!(reset_node.is_restricted());
+
+        let everything = child(&dispatcher, reset, "*");
+        let Some(everything_node) = dispatcher.node(everything) else {
+            panic!("everything node should exist");
+        };
+        assert!(everything_node.is_executable());
+        create_dispatcher_for_seed(&dispatcher, everything);
+
+        let sequence = child(&dispatcher, reset, "sequence");
+        assert_eq!(
+            dispatcher
+                .node(sequence)
+                .and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::storage_key())
+        );
+        assert!(matches!(
+            dispatcher.node(sequence),
+            Some(node) if node.is_executable()
+        ));
+        create_dispatcher_for_seed(&dispatcher, sequence)
+    }
+
+    fn create_dispatcher_for_roll_and_value(
+        dispatcher: &CommandDispatcher<CommandSource, SteelCommandRuntime>,
+        parent_node: NodeId,
+    ) {
+        let range = child(&dispatcher, parent_node, "range");
+        assert_eq!(
+            dispatcher.node(range).and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::int_range())
+        );
+        assert!(matches!(
+            dispatcher.node(range),
+            Some(node) if node.is_executable()
+        ));
+
+        let sequence = child(&dispatcher, range, "sequence");
+        assert_eq!(
+            dispatcher
+                .node(sequence)
+                .and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::storage_key())
+        );
+        assert!(matches!(
+            dispatcher.node(sequence),
+            Some(node) if node.is_executable()
+        ));
+    }
+
+    fn create_dispatcher_for_seed(
+        dispatcher: &CommandDispatcher<CommandSource, SteelCommandRuntime>,
+        parent_node: NodeId,
+    ) {
+        let seed = child(&dispatcher, parent_node, "seed");
+        assert_eq!(
+            dispatcher.node(seed).and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::from(ArgumentType::integer(
+                i32::MIN,
+                i32::MAX
+            )))
+        );
+        assert!(matches!(
+            dispatcher.node(seed),
+            Some(node) if node.is_executable()
+        ));
+
+        let include_world_seed = child(&dispatcher, seed, "includeWorldSeed");
+        assert_eq!(
+            dispatcher
+                .node(include_world_seed)
+                .and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::from(ArgumentType::bool()))
+        );
+        assert!(matches!(
+            dispatcher.node(include_world_seed),
+            Some(node) if node.is_executable()
+        ));
+
+        let include_sequence_id = child(&dispatcher, include_world_seed, "includeSequenceId");
+        assert_eq!(
+            dispatcher
+                .node(include_sequence_id)
+                .and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::from(ArgumentType::bool()))
+        );
+        assert!(matches!(
+            dispatcher.node(include_sequence_id),
+            Some(node) if node.is_executable()
+        ));
+    }
+}
