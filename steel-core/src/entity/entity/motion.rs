@@ -23,7 +23,7 @@ pub trait EntityMotion: Entity {
             return false;
         }
 
-        !aabb_contains_any_liquid(&world, target_box)
+        !world.contains_any_liquid(target_box)
     }
 
     /// Returns whether this entity's velocity should sync every tick because
@@ -167,11 +167,6 @@ pub trait EntityMotion: Entity {
     /// Returns true when vanilla block-contact effects may run for this entity.
     fn is_affected_by_blocks(&self) -> bool {
         !self.is_removed() && !self.no_physics()
-    }
-
-    /// Sets whether this entity bypasses collision physics.
-    fn set_no_physics(&self, no_physics: bool) {
-        self.base().set_no_physics(no_physics);
     }
 
     /// Updates item-style `noPhysics` from the entity's current collision state.
@@ -423,6 +418,7 @@ pub trait EntityMotion: Entity {
                 entity_is_player: self.entity_type() == &vanilla_entities::PLAYER,
             },
             ClipFluid::Water,
+            BlockCollisionContext::entity(self.position().y, self.is_descending()),
         );
         if !hit.is_miss() {
             self.reset_fall_distance();
@@ -592,6 +588,11 @@ pub fn cause_fall_damage<E: Entity + ?Sized>(
 
     entity.propagate_fall_to_passengers(fall_distance, damage_modifier, source);
     false
+}
+
+/// `Entity`'s [`EntityProps::set_no_physics`].
+pub fn set_no_physics<E: Entity + ?Sized>(entity: &E, no_physics: bool) {
+    entity.base().set_no_physics(no_physics);
 }
 
 /// `Entity`'s [`EntityProps::try_set_position`].

@@ -19,6 +19,7 @@ use rustc_hash::FxHashMap;
 use crate::blocks::behavior::BlockConfig;
 use crate::blocks::properties::Property;
 use crate::blocks::shapes::ShapeChannel;
+use crate::entity_type::EntityTypeRef;
 use crate::fluid::{FluidRef, FluidState};
 use crate::{RegistryExt, RegistryTags, TagQuery, TaggedRegistryExt};
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
@@ -41,6 +42,13 @@ impl BlockLightProperties {
         light_dampening: 15,
         use_shape_for_light_occlusion: false,
     };
+}
+
+/// Explicit per-block light data. Callbacks run on every valid lookup.
+#[derive(Debug, Clone, Copy)]
+pub enum LightPropertiesProvider {
+    Constant(BlockLightProperties),
+    Callback(LightPropertiesFn),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -191,6 +199,17 @@ impl BlockStateTickingMetadata {
     }
 }
 
+/// the extracted typedependent part of the block spawn predicate
+#[derive(Debug, Clone, Copy)]
+pub enum BlockSpawnRule {
+    /// evaluate the default predicate for the block state and lvl
+    Default,
+    /// the block always accepts the spawn surface check
+    Always,
+    /// only these entity types can use the block as a spawn surface
+    Allowed(&'static [EntityTypeRef]),
+}
+
 pub struct Block {
     pub key: Identifier,
     pub config: BlockConfig,
@@ -205,7 +224,9 @@ pub struct Block {
     /// Vanilla `BlockState.isRandomlyTicking` values indexed by block-local state offset.
     pub randomly_ticking: StateBooleanData,
     /// Extracted vanilla light properties indexed by block-local state offset.
-    pub light_properties: LightPropertiesFn,
+    pub light_properties: LightPropertiesProvider,
+    /// Cached per-state map colors; plugins can supply their own state function.
+    pub map_color: fn(u16) -> crate::map_color::MapColor,
     /// Function to get collision shape for a state offset
     pub collision_shape: ShapeFn,
     /// Function to get block support shape for a state offset
@@ -220,6 +241,12 @@ pub struct Block {
     pub visual_shape: ShapeFn,
     /// Shape channels whose extracted boxes are normalized and need positional offset.
     pub shape_offsets: shapes::ShapeOffsetFlags,
+    /// entitytype restrictions for this block spawn surface.
+    pub spawn_rule: BlockSpawnRule,
+    /// whether this block advertises a redstone signal during chunk gen
+    pub spawn_signal_source: bool,
+    /// land pathfindability overrides for the spawn height adjustment
+    pub spawn_land_pathfinding: Option<StateBooleanData>,
     /// Cached registry ID, set during registration for O(1) lookup on hot paths.
     pub id: OnceLock<usize>,
 }
@@ -238,10 +265,6 @@ impl std::fmt::Debug for Block {
 /// Default shape function that returns a full block.
 const fn full_block_shape(_offset: u16) -> shapes::VoxelShape {
     shapes::VoxelShape::FULL_BLOCK
-}
-
-const fn opaque_full_block_light_properties(_offset: u16) -> BlockLightProperties {
-    BlockLightProperties::OPAQUE_FULL_BLOCK
 }
 
 /// Default interaction shape function that returns an empty shape.
@@ -265,7 +288,10 @@ impl Block {
             redstone_conductor: StateBooleanData::TRUE,
             fluid_state: StateFluidData::EMPTY,
             randomly_ticking,
-            light_properties: opaque_full_block_light_properties,
+            light_properties: LightPropertiesProvider::Constant(
+                BlockLightProperties::OPAQUE_FULL_BLOCK,
+            ),
+            map_color: |_| crate::vanilla_map_colors::NONE,
             collision_shape: full_block_shape,
             support_shape: full_block_shape,
             outline_shape: full_block_shape,
@@ -273,8 +299,24 @@ impl Block {
             interaction_shape: empty_shape,
             visual_shape: full_block_shape,
             shape_offsets: shapes::ShapeOffsetFlags::NONE,
+            spawn_rule: BlockSpawnRule::Default,
+            spawn_signal_source: false,
+            spawn_land_pathfinding: None,
             id: OnceLock::new(),
         }
+    }
+
+    /// sets the extracted predicates needed during mob placement
+    pub const fn with_spawn_data(
+        mut self,
+        rule: BlockSpawnRule,
+        signal_source: bool,
+        land_pathfinding: Option<StateBooleanData>,
+    ) -> Self {
+        self.spawn_rule = rule;
+        self.spawn_signal_source = signal_source;
+        self.spawn_land_pathfinding = land_pathfinding;
+        self
     }
 
     /// Sets the shape functions for this block.
@@ -320,9 +362,27 @@ impl Block {
         self
     }
 
-    /// Sets the extracted vanilla light properties for this block.
+    /// Sets a light callback that is invoked once for every valid lookup.
     pub const fn with_light_properties(mut self, light_properties: LightPropertiesFn) -> Self {
-        self.light_properties = light_properties;
+        self.light_properties = LightPropertiesProvider::Callback(light_properties);
+        self
+    }
+
+    /// Sets light properties that are identical at every block-local state offset.
+    pub const fn with_constant_light_properties(
+        mut self,
+        light_properties: BlockLightProperties,
+    ) -> Self {
+        self.light_properties = LightPropertiesProvider::Constant(light_properties);
+        self
+    }
+
+    /// Sets the cached map-color function for this block's state offsets.
+    pub const fn with_map_color(
+        mut self,
+        map_color: fn(u16) -> crate::map_color::MapColor,
+    ) -> Self {
+        self.map_color = map_color;
         self
     }
 
@@ -370,7 +430,10 @@ impl Block {
 
     #[inline]
     pub fn get_light_properties(&self, offset: u16) -> BlockLightProperties {
-        (self.light_properties)(offset)
+        match self.light_properties {
+            LightPropertiesProvider::Constant(properties) => properties,
+            LightPropertiesProvider::Callback(callback) => callback(offset),
+        }
     }
 
     #[must_use]
@@ -953,6 +1016,27 @@ impl BlockRegistry {
         Some((block, offset))
     }
 
+    /// whether worldgen on ground spawn placement should move down into this state
+    #[must_use]
+    pub fn is_land_pathfindable_for_spawn(&self, state_id: BlockStateId) -> bool {
+        let Some((block, offset)) = self.block_and_state_offset(state_id) else {
+            return false;
+        };
+
+        if let Some(data) = block.spawn_land_pathfinding {
+            return data.value(offset);
+        }
+
+        let translation = if block.shape_offsets.uses_offset(ShapeChannel::Collision) {
+            block.offset_at(BlockPos::ZERO)
+        } else {
+            DVec3::ZERO
+        };
+
+        let shape = shapes::OffsetVoxelShape::new(block.get_collision_shape(offset), translation);
+        !shapes::is_offset_shape_full_block(shape)
+    }
+
     fn static_shape_for_state(
         &self,
         state_id: BlockStateId,
@@ -1141,6 +1225,15 @@ impl BlockRegistry {
             return BlockLightProperties::OPAQUE_FULL_BLOCK;
         };
         block.get_light_properties(offset)
+    }
+
+    /// Returns the cached map color using a block-local state offset.
+    #[must_use]
+    pub fn get_map_color(&self, state_id: BlockStateId) -> crate::map_color::MapColor {
+        let Some((block, offset)) = self.block_and_state_offset(state_id) else {
+            panic!("invalid block state id {}", state_id.0);
+        };
+        (block.map_color)(offset)
     }
 
     pub fn copy_matching_properties(&self, source: BlockStateId, target: BlockRef) -> BlockStateId {

@@ -55,6 +55,7 @@ impl Player {
         self.reset_vehicle_movement_for_tick();
 
         self.base_tick();
+        self.living().tick_stuck_arrow_count();
         self.living().detect_equipment_updates();
         if self.tick_count() % TICKS_PER_SECOND == 0 {
             self.living().recheck_combat_status();
@@ -81,6 +82,7 @@ impl Player {
 
         if self.living().health() <= 0.0 {
             self.tick_death();
+            self.tick_food_data();
         } else {
             let world = self.get_world();
             self.block_breaking.lock().tick(self, &world);
@@ -89,10 +91,6 @@ impl Player {
             self.session.advancements.lock().flush_dirty(self, true);
             self.living_base.refresh_speed_from_attributes();
             self.tick_food_data();
-
-            if self.living().is_sprinting() && !self.food_data.lock().has_enough_food() {
-                self.living().set_sprinting(false);
-            }
         }
 
         if self.disconnect_if_floating_too_long() {
@@ -105,6 +103,7 @@ impl Player {
         self.living().tick_living_state();
 
         self.tick_open_menu();
+        self.synchronize_special_item_updates();
         self.flush_inventory_resync();
         self.broadcast_inventory_changes();
         self.update_pose();
@@ -450,7 +449,7 @@ impl Player {
 
     fn living_on_equipped_item_broken(&self, item: ItemRef, slot: EquipmentSlot) {
         self.broadcast_entity_event(slot.into());
-        self.living().refresh_equipment_attribute_modifiers(slot);
+        self.living_base.remove_equipment_attribute_modifiers(slot);
         self.award_stat(&vanilla_stat_types::ITEM_BROKEN, item);
     }
 }

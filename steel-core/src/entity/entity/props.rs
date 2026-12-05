@@ -200,6 +200,9 @@ entity_props! {
     fn is_hard_collision_relevant() -> bool;
     /// Returns whether projectile collision may interact with this entity.
     fn can_be_hit_by_projectile() -> bool;
+    /// Returns whether a projectile that hit this entity still applies its side
+    /// effects (hit sound, deflection) when the hit did not hurt.
+    fn projectile_receives_side_effects_on_hit(was_hurt: bool) -> bool;
     /// Starts riding `entity_to_ride` if vanilla boarding rules allow it.
     fn start_riding(entity_to_ride: &SharedEntity) -> bool;
     /// Returns whether this entity can accept `passenger` as a direct passenger.
@@ -367,6 +370,8 @@ entity_props! {
     fn refresh_dimensions();
     /// Adds an impulse to this entity's velocity and marks velocity for sync.
     fn push_impulse(impulse: DVec3);
+    /// Sets whether this entity bypasses collision physics.
+    fn set_no_physics(no_physics: bool);
     /// Attempts to set the entity's position through world lifecycle validation.
     ///
     /// For the base method, see [`Self::try_set_position_base`]

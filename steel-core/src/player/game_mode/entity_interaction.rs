@@ -2,8 +2,8 @@ use crate::entity::prelude::*;
 use std::sync::Arc;
 
 use super::{
-    ATTACK_RANGE_BUFFER, CSetEntityMotion, ClipBlockShape, ClipFluid, DVec3, DamageSource,
-    DamageType, ENTITY_INTERACTION_RANGE_BUFFER, EnchantmentDamageContext,
+    ATTACK_RANGE_BUFFER, BlockCollisionContext, CSetEntityMotion, ClipBlockShape, ClipFluid, DVec3,
+    DamageSource, DamageType, ENTITY_INTERACTION_RANGE_BUFFER, EnchantmentDamageContext,
     EnchantmentPostAttackContext, Entity, EntityTypeRef, GameType, ITEM_BEHAVIORS, InteractionHand,
     InteractionResult, InventoryAccess, ItemStack, PiercingWeapon, Player, SAttack, SInteract,
     SharedEntity, SoundEventHolder, SoundEventRef, TextComponent, TranslatedMessage, World,
@@ -35,6 +35,7 @@ const SWEEP_AREA_INFLATE_Y: f64 = 0.25;
 const SWEEP_MAX_DISTANCE_SQ: f64 = 9.0;
 /// Vanilla passes `0.4F` to a `double` parameter, widening the `f32` approximation.
 const SWEEP_KNOCKBACK: f64 = 0.4_f32 as f64;
+const STAB_KNOCKBACK: f64 = 0.4_f32 as f64;
 
 /// The kind of melee hit, which selects its attack sound.
 ///
@@ -295,11 +296,14 @@ impl Player {
         let movement_extension = self.known_movement().dot(look).max(0.0);
         let mut to = eye_position + look * (max_reach + movement_extension);
 
+        let collision_context =
+            BlockCollisionContext::entity(self.position().y, self.is_descending());
         let block_hit = world.clip_including_border(
             eye_position,
             to,
             ClipBlockShape::Collider,
             ClipFluid::None,
+            collision_context,
         );
         if !block_hit.is_miss() {
             to = block_hit.location;
@@ -313,7 +317,14 @@ impl Player {
             .inflate(1.0);
         world.get_entities_in_aabb_excluding(&search_area, self, |entity| {
             self.can_piercing_hit_entity(entity)
-                && piercing_ray_hits(world, entity.bounding_box(), from, to, hitbox_margin)
+                && piercing_ray_hits(
+                    world,
+                    entity.bounding_box(),
+                    from,
+                    to,
+                    hitbox_margin,
+                    collision_context,
+                )
         })
     }
 
@@ -411,9 +422,10 @@ impl Player {
                 .is_some_and(|world| entity.hurt(&world, &damage_source, damage));
         affected |= damage_dealt;
         if deals_knockback {
+            self.cause_extra_knockback(entity, STAB_KNOCKBACK, old_movement);
             self.cause_extra_knockback(
                 entity,
-                0.4 + Self::get_knockback(0.0, &attacking_item, &enchantment_context),
+                Self::get_knockback(0.0, &attacking_item, &enchantment_context),
                 old_movement,
             );
         }
@@ -679,7 +691,7 @@ impl Player {
             enchantment_helper::do_post_attack_effects_with_item_source(
                 &world,
                 nearby.as_ref(),
-                weapon,
+                Some(weapon),
                 &post_attack_context,
             );
         }
@@ -754,7 +766,7 @@ impl Player {
             enchantment_helper::do_post_attack_effects_with_item_source(
                 &world,
                 entity,
-                attacking_item,
+                Some(attacking_item),
                 &post_attack_context,
             );
         }

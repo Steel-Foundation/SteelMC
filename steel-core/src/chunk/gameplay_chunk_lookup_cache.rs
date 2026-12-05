@@ -706,6 +706,40 @@ mod tests {
     }
 
     #[test]
+    fn scoped_block_reads_observe_writes_and_full_permission_changes() {
+        let fixture = fresh_test_world("scoped_block_reads");
+        let world = &fixture.world;
+        init_behaviors();
+        let pos = BlockPos::new(3, 64, 7);
+        let holder = insert_ready_full_chunk(world, ChunkPos::from_block_pos(pos));
+        set_test_block(world, pos, &vanilla_blocks::STONE);
+
+        let _scope = GameplayChunkLookupCacheScope::enter(&world.chunk_map);
+        assert_eq!(
+            world.get_block_state(pos),
+            vanilla_blocks::STONE.default_state()
+        );
+
+        set_test_block(world, pos, &vanilla_blocks::DIRT);
+        assert_eq!(
+            world.get_block_state(pos),
+            vanilla_blocks::DIRT.default_state()
+        );
+
+        holder.update_highest_allowed_status(None);
+        assert_eq!(
+            world.get_block_state(pos),
+            vanilla_blocks::AIR.default_state()
+        );
+
+        holder.update_highest_allowed_status(Some(ChunkTicketLevel::FULL_CHUNK));
+        assert_eq!(
+            world.get_block_state(pos),
+            vanilla_blocks::DIRT.default_state()
+        );
+    }
+
+    #[test]
     fn local_full_holder_cache_rechecks_full_permission() {
         let fixture = fresh_test_world("local_full_holder_cache_permission");
         let world = &fixture.world;

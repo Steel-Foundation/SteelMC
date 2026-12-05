@@ -11,6 +11,8 @@ use quote::quote;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 
+use super::entity_spawn_placements;
+
 #[derive(Deserialize)]
 struct EntityTypeEntry {
     name: String,
@@ -181,6 +183,7 @@ pub(crate) fn build() -> TokenStream {
     let content = fs::read_to_string(entities_file).unwrap();
     let entity_types: Vec<EntityTypeEntry> = serde_json::from_str(&content)
         .unwrap_or_else(|e| panic!("Failed to parse entities.json: {e}"));
+    let mut spawn_placements = entity_spawn_placements::read();
 
     let mut stream = TokenStream::new();
 
@@ -194,6 +197,7 @@ pub(crate) fn build() -> TokenStream {
     });
 
     let mut register_stream = TokenStream::new();
+    let mut placement_definitions = TokenStream::new();
     for entity_type in &entity_types {
         let entity_type_ident =
             Ident::new(&entity_type.name.to_shouty_snake_case(), Span::call_site());
@@ -221,6 +225,18 @@ pub(crate) fn build() -> TokenStream {
 
         // Classification
         let mob_category = mob_category_variant(&entity_type.mob_category);
+        let spawn_placement = spawn_placements
+            .remove(&format!("minecraft:{entity_type_key}"))
+            .map_or_else(
+                || quote! { None },
+                |placement| {
+                    placement_definitions.extend(quote! {
+                        pub const #entity_type_ident: SpawnPlacement = #placement;
+                    });
+                    quote! { Some(spawn_placements::#entity_type_ident) }
+                },
+            );
+
         let fire_immune = entity_type.fire_immune;
         let summonable = entity_type.summonable;
         let allowed_in_peaceful = entity_type.allowed_in_peaceful;
@@ -294,6 +310,7 @@ pub(crate) fn build() -> TokenStream {
                 baby_dimensions: #baby_dimensions,
                 fixed: #fixed,
                 mob_category: #mob_category,
+                spawn_placement: #spawn_placement,
                 fire_immune: #fire_immune,
                 summonable: #summonable,
                 allowed_in_peaceful: #allowed_in_peaceful,
@@ -327,7 +344,20 @@ pub(crate) fn build() -> TokenStream {
         });
     }
 
+    assert!(
+        spawn_placements.is_empty(),
+        "Unknown entity types in entity spawn placements: {:?}",
+        spawn_placements.keys()
+    );
+
     stream.extend(quote! {
+        /// Explicit vanilla spawn placements referenced by worldgen spawn entries.
+        pub mod spawn_placements {
+            use crate::entity_type::{SpawnPlacement, SpawnPlacementHeightmap, SpawnPlacementKind};
+
+            #placement_definitions
+        }
+
         pub fn register_entity_types(registry: &mut EntityTypeRegistry) {
             #register_stream
         }

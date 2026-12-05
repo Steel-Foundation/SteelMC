@@ -20,6 +20,7 @@ use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_entity_data::BatEntityData;
 use steel_registry::{level_events, sound_events};
 use steel_utils::BlockPos;
+use steel_utils::java::signum;
 use steel_utils::locks::SyncMutex;
 
 use crate::chunk::heightmap::HeightmapType;
@@ -229,9 +230,9 @@ impl BatEntity {
         let movement = self.velocity();
         let new_movement = movement
             + DVec3::new(
-                (java_signum(delta.x) * 0.5 - movement.x) * f64::from(0.1_f32),
-                (java_signum(delta.y) * f64::from(0.7_f32) - movement.y) * f64::from(0.1_f32),
-                (java_signum(delta.z) * 0.5 - movement.z) * f64::from(0.1_f32),
+                (signum(delta.x) * 0.5 - movement.x) * f64::from(0.1_f32),
+                (signum(delta.y) * f64::from(0.7_f32) - movement.y) * f64::from(0.1_f32),
+                (signum(delta.z) * 0.5 - movement.z) * f64::from(0.1_f32),
             );
         self.set_velocity(new_movement);
 
@@ -311,11 +312,6 @@ impl LivingTable for BatEntity {
         voice_pitch: |bat| living_entity::voice_pitch(bat) * 0.95,
         ..mob::living_props()
     };
-}
-
-/// Java `Math.signum`: zero stays zero, where Rust's `signum` returns ±1.
-fn java_signum(value: f64) -> f64 {
-    if value == 0.0 { value } else { value.signum() }
 }
 
 #[cfg(test)]

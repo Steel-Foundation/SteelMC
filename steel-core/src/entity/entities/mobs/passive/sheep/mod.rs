@@ -47,6 +47,10 @@ use crate::entity::{
     SharedEntity, SpawnRule,
 };
 use crate::world::{DifficultyInstance, World};
+use crate::worldgen::spawn::finalize::{
+    DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, typed_initializer, with_ageable_group,
+};
+use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 
 /// Low 4 bits of the synced wool byte: the wool color id.
 const COLOR_ID_MASK: i8 = 0x0F;
@@ -92,6 +96,20 @@ impl SheepEntity {
     /// Vanilla `SpawnPlacements` predicate: `Animal.checkAnimalSpawnRules`.
     pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, random| {
         animal::check_animal_spawn_rules(entity_type, level, spawn_reason, pos, random)
+    };
+
+    pub(crate) const WORLDGEN_SPAWN_RULE: WorldgenSpawnRule =
+        WorldgenSpawnRule::new(|level, spawn_reason, pos| {
+            animal::check_animal_spawn_placement(level, spawn_reason, pos)
+        });
+
+    pub(crate) const WORLDGEN_SPAWN_GROUP: SpawnGroupFactory = |run| {
+        with_ageable_group(run, DEFAULT_AGEABLE_GROUP_DATA, (), |(), _, context| {
+            let color = color_spawn_rules::sheep_color(Some(context.biome), context.random);
+            Sample::typed(typed_initializer(move |sheep: &Self| {
+                sheep.set_color(color);
+            }))
+        });
     };
 
     /// `Mob`'s constructor registers goals before `Animal`'s sets its malus.

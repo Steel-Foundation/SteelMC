@@ -11,7 +11,11 @@ mod tests;
 
 use std::{io::Cursor, path::PathBuf};
 
-use simdnbt::{ToNbtTag, borrow::read_compound as read_borrowed_compound, owned::NbtTag};
+use simdnbt::{
+    ToNbtTag,
+    borrow::{NbtCompound, read_compound as read_borrowed_compound},
+    owned::NbtTag,
+};
 use tokio::io;
 use uuid::Uuid;
 use wincode::{SchemaRead, SchemaWrite};
@@ -484,7 +488,7 @@ fn item_from_nbt_bytes(bytes: &[u8]) -> io::Result<ItemStack> {
             format!("failed to parse item NBT: {e}"),
         )
     })?;
-    let compound = simdnbt::borrow::NbtCompound::from(&nbt);
+    let compound = NbtCompound::from(&nbt);
     ItemStack::from_borrowed_compound(&compound)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid item stack data"))
 }

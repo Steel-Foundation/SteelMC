@@ -11,6 +11,12 @@ use crate::entity::prelude::*;
 use crate::entity::{MobTable, RiderMove};
 use crate::physics::MoveResult;
 use crate::world::{DifficultyInstance, World};
+use crate::worldgen::spawn::finalize::{
+    DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, required_variant, variant_initializer,
+    with_ageable_group,
+};
+use crate::worldgen::spawn::rules::WorldgenSpawnRule;
+use steel_registry::{SoundVariantRegistry as _, SpawnVariantRegistry as _};
 use steel_utils::nbt::NbtValueInput as _;
 
 use crate::loot::vanilla_loot_tables;
@@ -116,6 +122,27 @@ impl ChickenEntity {
     /// Vanilla `SpawnPlacements` predicate: `Animal.checkAnimalSpawnRules`.
     pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, random| {
         animal::check_animal_spawn_rules(entity_type, level, spawn_reason, pos, random)
+    };
+
+    pub(crate) const WORLDGEN_SPAWN_RULE: WorldgenSpawnRule =
+        WorldgenSpawnRule::new(|level, spawn_reason, pos| {
+            animal::check_animal_spawn_placement(level, spawn_reason, pos)
+        });
+
+    pub(crate) const WORLDGEN_SPAWN_GROUP: SpawnGroupFactory = |run| {
+        with_ageable_group(run, DEFAULT_AGEABLE_GROUP_DATA, (), |(), _, context| {
+            let variant = REGISTRY
+                .chicken_variants
+                .select_spawn_variant(context.biome, context.random);
+            let sound =
+                required_variant(REGISTRY.chicken_sound_variants.pick_random(context.random));
+            Sample::typed(variant_initializer(
+                variant,
+                sound,
+                Self::set_variant,
+                Self::set_sound_variant,
+            ))
+        });
     };
 
     /// `Mob`'s constructor registers goals before `Animal`'s sets its malus;

@@ -249,7 +249,15 @@ impl Living<'_> {
             return false;
         }
 
-        world.clip(start, end, block_shape, fluid).is_miss()
+        world
+            .clip(
+                start,
+                end,
+                block_shape,
+                fluid,
+                BlockCollisionContext::entity(self.position().y, self.is_descending()),
+            )
+            .is_miss()
     }
 
     /// Runs before applying damage after vanilla reductions.

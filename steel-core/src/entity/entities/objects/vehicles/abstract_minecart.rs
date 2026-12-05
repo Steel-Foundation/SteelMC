@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::{NbtCompound, NbtTag};
+use simdnbt::owned::NbtCompound;
 use steel_math::{trig, vector};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{Direction, RailShape};
@@ -102,10 +102,7 @@ impl Component for AbstractMinecartBase {
             return;
         };
         if let Some(display_state) = minecart.custom_display_block() {
-            nbt.insert(
-                "DisplayState",
-                NbtTag::Compound(block_state_nbt::save(display_state)),
-            );
+            nbt.insert("DisplayState", block_state_nbt::save(display_state));
         }
         let display_offset = minecart.display_offset();
         if display_offset != minecart.default_display_offset() {
@@ -119,8 +116,7 @@ impl Component for AbstractMinecartBase {
         let Some(minecart) = AbstractMinecart::of(owner) else {
             return;
         };
-        minecart
-            .set_custom_display_block(nbt.compound("DisplayState").and_then(block_state_nbt::load));
+        minecart.set_custom_display_block(nbt.get("DisplayState").and_then(block_state_nbt::load));
         minecart.set_display_offset(
             nbt.int_value("DisplayOffset")
                 .unwrap_or_else(|| minecart.default_display_offset()),

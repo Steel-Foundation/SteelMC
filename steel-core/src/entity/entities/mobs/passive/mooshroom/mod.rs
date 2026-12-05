@@ -48,6 +48,10 @@ use crate::entity::{
 };
 use crate::player::player_inventory::Prediction;
 use crate::world::{LevelReader, World};
+use crate::worldgen::spawn::finalize::{
+    DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, SpawnOverrides, with_ageable_group,
+};
+use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 
 /// `MushroomCow.MUTATE_CHANCE`: one in this many same-variant calves flips variant.
 const MUTATE_CHANCE: u32 = 1024;
@@ -94,13 +98,31 @@ impl MushroomCowEntity {
     /// `MushroomCow.checkMushroomSpawnRules`: a mooshroom-spawnable block below
     /// and enough light, for every spawn reason.
     pub(crate) const SPAWN_RULE: SpawnRule =
-        |_entity_type, level: &dyn LevelReader, _spawn_reason: EntitySpawnReason, pos, _random| {
-            level
-                .get_block_state(pos.below())
-                .get_block()
-                .has_tag(&BlockTag::MOOSHROOMS_SPAWNABLE_ON)
-                && animal::is_bright_enough_to_spawn(level, pos)
-        };
+        |_, level, spawn_reason, pos, _| Self::check_mushroom_spawn_rules(level, spawn_reason, pos);
+
+    pub(crate) const WORLDGEN_SPAWN_RULE: WorldgenSpawnRule = {
+        let mut rule = WorldgenSpawnRule::new(Self::check_mushroom_spawn_rules);
+        rule.preferred_ground = Some(&vanilla_blocks::MYCELIUM);
+        rule
+    };
+
+    pub(crate) const WORLDGEN_SPAWN_GROUP: SpawnGroupFactory = |run| {
+        with_ageable_group(run, DEFAULT_AGEABLE_GROUP_DATA, (), |(), _, _| {
+            Sample::common(SpawnOverrides::default())
+        });
+    };
+
+    fn check_mushroom_spawn_rules(
+        level: &dyn LevelReader,
+        _spawn_reason: EntitySpawnReason,
+        pos: BlockPos,
+    ) -> bool {
+        level
+            .get_block_state(pos.below())
+            .get_block()
+            .has_tag(&BlockTag::MOOSHROOMS_SPAWNABLE_ON)
+            && animal::is_bright_enough_to_spawn(level, pos)
+    }
 
     fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         let mut entity_data = MooshroomEntityData::new();

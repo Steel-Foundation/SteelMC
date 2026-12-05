@@ -502,7 +502,7 @@ impl Living<'_> {
         let collision = WorldCollisionProvider::for_entity(world, self.as_entity());
         if collision.has_entity_collision(&aabb)
             || collision.has_block_collision_with_context(&aabb, BlockCollisionContext::empty())
-            || aabb_contains_any_liquid(world, aabb)
+            || world.contains_any_liquid(aabb)
         {
             return false;
         }

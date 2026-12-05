@@ -322,5 +322,7 @@ pub fn handle_extra_items_created_on_use<E: Parts>(_entity: &E, _extra: ItemStac
 pub fn on_equipped_item_broken<E: Parts>(entity: &E, _item: ItemRef, slot: EquipmentSlot) {
     let living = &entity.living();
     living.broadcast_entity_event(slot.into());
-    living.refresh_equipment_attribute_modifiers(slot);
+    living
+        .living_base()
+        .remove_equipment_attribute_modifiers(slot);
 }

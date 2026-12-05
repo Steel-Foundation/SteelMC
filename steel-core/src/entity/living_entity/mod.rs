@@ -272,6 +272,7 @@ impl Deref for Living<'_> {
 pub fn tick<E: Parts>(entity: &E) {
     let living = &entity.living();
     entity::tick(entity);
+    living.tick_stuck_arrow_count();
     living.living_base().decrement_invulnerable_time();
 
     if living.is_dead_or_dying() {
@@ -761,6 +762,7 @@ impl<'a> Living<'a> {
             attributes.load_vanilla_nbt(nbt);
         }
         self.living_base().load_mob_effects(nbt);
+        self.set_absorption_amount(nbt.float_value("AbsorptionAmount").unwrap_or(0.0).max(0.0));
         self.set_health(
             nbt.float_value("Health")
                 .unwrap_or_else(|| self.max_health()),
@@ -815,6 +817,28 @@ impl<'a> Living<'a> {
     /// Sets ticks this entity has gone without taking a noteworthy action.
     pub fn set_no_action_time(&self, no_action_time: i32) {
         self.living_base().set_no_action_time(no_action_time);
+    }
+
+    /// Returns the number of arrows stuck in this entity.
+    #[must_use]
+    pub fn arrow_count(&self) -> i32 {
+        self.with_synced(|data| *data.arrow_count.get())
+            .unwrap_or(0)
+    }
+
+    /// Sets the number of arrows stuck in this entity.
+    pub fn set_arrow_count(&self, arrow_count: i32) {
+        self.with_synced(|data| data.arrow_count.set(arrow_count));
+    }
+
+    /// Detaches one stuck arrow when vanilla's decay timer elapses.
+    pub fn tick_stuck_arrow_count(&self) {
+        if let Some(arrow_count) = self
+            .living_base()
+            .tick_stuck_arrow_count(self.arrow_count())
+        {
+            self.set_arrow_count(arrow_count);
+        }
     }
 
     /// Increments the no-action-time counter by one tick.

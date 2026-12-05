@@ -9,6 +9,7 @@
 //!
 //! The block + entity move-vector raycast mirrors `ProjectileUtil`.
 
+pub mod arrow;
 pub mod fireball;
 pub mod hurting;
 pub mod throwable;
@@ -40,7 +41,7 @@ use steel_utils::types::GameType;
 use steel_utils::{BlockPos, DowncastType, DowncastTypeKey, WorldAabb};
 use uuid::Uuid;
 
-use crate::behavior::BLOCK_BEHAVIORS;
+use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::enchantment_helper;
 use crate::entity::component::props::layer_props;
 use crate::entity::component::{Component, Components as _, Has};
@@ -56,6 +57,7 @@ use super::{
     BUBBLE_COLUMN_INSIDE_UP_ACCELERATION,
 };
 
+pub(crate) use arrow::{ArrowBase, ArrowPickup};
 pub use hurting::{HurtingProjectileBase, INITIAL_ACCELERATION_POWER};
 pub use thrown_potion::{SPLASH_HORIZONTAL_REACH, SPLASH_RANGE_SQ, SPLASH_VERTICAL_REACH};
 pub use wind_charge::AbstractWindCharge;
@@ -260,6 +262,14 @@ layer_props! {
         fn on_hit_block(hit: &ClipHitResult);
         /// `Projectile.canHitEntity`.
         fn can_hit_entity(target: &dyn Entity) -> bool;
+        /// `Projectile.setOwner`.
+        fn set_owner(owner: Option<&SharedEntity>);
+        /// `Projectile.shoot`.
+        fn shoot(direction: DVec3, power: f32, uncertainty: f32);
+        /// `Projectile.applyOnProjectileSpawned`.
+        fn apply_on_projectile_spawned(world: &World, pickup_item_stack: &mut ItemStack);
+        /// `Projectile.onItemBreak`.
+        fn on_item_break(item: &ItemStack);
     }
 }
 
@@ -437,11 +447,6 @@ impl<'a> Projectile<'a> {
         self.state().owner = owner.map(EntityReference::from_uuid);
     }
 
-    /// Sets the owning entity.
-    pub fn set_owner(&self, owner: Option<&SharedEntity>) {
-        self.state().owner = owner.map(EntityReference::from_entity);
-    }
-
     /// Caches a live owner when it matches the saved owner UUID.
     pub fn cache_owner(&self, owner: &SharedEntity) {
         if let Some(reference) = &self.state().owner {
@@ -453,6 +458,12 @@ impl<'a> Projectile<'a> {
     #[must_use]
     pub fn owner_uuid(&self) -> Option<Uuid> {
         self.state().owner.as_ref().map(EntityReference::uuid)
+    }
+
+    /// Returns the stored owner reference without resolving it to a live entity.
+    #[must_use]
+    pub fn owner_reference(&self) -> Option<EntityReference> {
+        self.state().owner.clone()
     }
 
     /// The live owner: the cached entity, or the owner UUID looked up in the
@@ -510,9 +521,13 @@ impl<'a> Projectile<'a> {
                 .as_ref()
                 .and_then(|owner| owner.as_player())
                 .is_none_or(|player| player.game_mode() == GameType::Adventure);
-        if !restricted {
-            return true;
-        }
+        !restricted || self.can_break_block(world, pos)
+    }
+
+    /// Tests only the `can_break` predicate copied from the spawn stack,
+    /// mirroring `ItemStack.canBreakBlockInAdventureMode`.
+    #[must_use]
+    pub fn can_break_block(&self, world: &World, pos: BlockPos) -> bool {
         self.state()
             .can_break
             .as_ref()
@@ -538,7 +553,7 @@ impl<'a> Projectile<'a> {
     }
 
     /// Updates [`Self::left_owner`], at most once per tick.
-    fn check_left_owner(&self) {
+    pub(super) fn check_left_owner(&self) {
         {
             let mut state = self.state();
             if state.left_owner || state.left_owner_checked {
@@ -594,18 +609,9 @@ impl<'a> Projectile<'a> {
         (vector::normalize(direction) + jitter) * f64::from(power)
     }
 
-    /// Sets this projectile's velocity and facing toward `direction` at
-    /// `power`, with random spread scaled by `uncertainty`.
-    pub fn shoot(&self, direction: DVec3, power: f32, uncertainty: f32) {
-        let movement = Self::movement_to_shoot(direction, power, uncertainty);
-        self.set_velocity(movement);
-        self.mark_velocity_sync();
-
-        let horizontal = (movement.x * movement.x + movement.z * movement.z).sqrt();
-        let yaw = trig::atan2_degrees(movement.x, movement.z);
-        let pitch = trig::atan2_degrees(movement.y, horizontal);
-        self.set_rotation((yaw, pitch));
-        self.base().set_old_rotation_to_current();
+    /// Shoots this projectile at `(x, y, z)`.
+    pub fn shoot_at(&self, x: f64, y: f64, z: f64, power: f32, uncertainty: f32) {
+        self.shoot(DVec3::new(x, y, z), power, uncertainty);
     }
 
     /// Shoots this projectile from `source`'s rotation (offset by `y_offset`),
@@ -863,6 +869,43 @@ pub fn on_hit_block<E: Parts>(entity: &E, hit: &ClipHitResult) {
         .on_projectile_hit(state, &world, hit, projectile);
 }
 
+/// `Projectile`'s [`ProjectileProps::set_owner`].
+pub fn set_owner<E: Parts>(entity: &E, owner: Option<&SharedEntity>) {
+    entity.projectile().state().owner = owner.map(EntityReference::from_entity);
+}
+
+/// `Projectile`'s [`ProjectileProps::shoot`].
+pub fn shoot<E: Parts>(entity: &E, direction: DVec3, power: f32, uncertainty: f32) {
+    let projectile = &entity.projectile();
+    let movement = Projectile::movement_to_shoot(direction, power, uncertainty);
+    projectile.set_velocity(movement);
+    projectile.mark_velocity_sync();
+
+    let horizontal = (movement.x * movement.x + movement.z * movement.z).sqrt();
+    let yaw = trig::atan2_degrees(movement.x, movement.z);
+    let pitch = trig::atan2_degrees(movement.y, horizontal);
+    projectile.set_rotation((yaw, pitch));
+    projectile.base().set_old_rotation_to_current();
+}
+
+/// `Projectile`'s [`ProjectileProps::apply_on_projectile_spawned`].
+pub fn apply_on_projectile_spawned<E: Parts>(
+    entity: &E,
+    world: &World,
+    pickup_item_stack: &mut ItemStack,
+) {
+    let owner = entity.projectile().owner();
+    let _ = enchantment_helper::on_projectile_spawned(
+        world,
+        pickup_item_stack,
+        entity.as_entity(),
+        owner.as_ref(),
+    );
+}
+
+/// `Projectile`'s [`ProjectileProps::on_item_break`].
+pub const fn on_item_break<E: Parts>(_entity: &E, _item: &ItemStack) {}
+
 /// Spawns a throwable-item projectile from the source's eye along its look
 /// direction and registers it in the world.
 ///
@@ -933,16 +976,45 @@ where
         power,
         uncertainty,
     );
-    let owner = projectile.owner();
-
     let entity: SharedEntity = entity;
     if let Err(error) = world.try_add_entity(Arc::clone(&entity)) {
         log::debug!("failed to spawn projectile: {error}");
         return None;
     }
-    enchantment_helper::on_projectile_spawned(world, item_stack, entity.as_ref(), owner.as_ref());
+    if let Some(projectile) = entity.as_projectile() {
+        projectile.apply_on_projectile_spawned(world, item_stack);
+    }
 
     Some(entity)
+}
+
+/// Shoots the projectile, adds it to the world, then applies the spawn
+/// enchantment effects to `pickup_item_stack`.
+///
+/// Returns `None` when the world rejects the projectile so the caller can fail
+/// the attack.
+#[must_use]
+pub fn spawn_projectile(
+    world: &Arc<World>,
+    projectile: SharedEntity,
+    pickup_item_stack: &mut ItemStack,
+    shoot: impl FnOnce(Projectile<'_>),
+) -> Option<SharedEntity> {
+    let Some(projectile_capability) = projectile.as_projectile() else {
+        log::debug!("spawn_projectile called with a non-projectile entity");
+        return None;
+    };
+    shoot(projectile_capability);
+
+    if let Err(error) = world.try_add_entity_or_defer(Arc::clone(&projectile)) {
+        log::debug!("failed to spawn projectile: {error}");
+        return None;
+    }
+    if let Some(projectile_capability) = projectile.as_projectile() {
+        projectile_capability.apply_on_projectile_spawned(world, pickup_item_stack);
+    }
+
+    Some(projectile)
 }
 
 /// Vanilla `ProjectileUtil.computeMargin`: ramps the entity hit margin from 0 to
@@ -994,7 +1066,13 @@ fn hit_result_on_segment(
     matching: impl Fn(&dyn Entity) -> bool,
 ) -> Option<ProjectileHit> {
     let to = from + delta;
-    let hit = world.clip_including_border(from, to, ClipBlockShape::Collider, ClipFluid::None);
+    let hit = world.clip_including_border(
+        from,
+        to,
+        ClipBlockShape::Collider,
+        ClipFluid::None,
+        BlockCollisionContext::entity(source.position().y, source.is_descending()),
+    );
 
     let search_box = source.bounding_box().expand_towards(delta).inflate(1.0);
     if let Some(entity_hit) = get_entity_hit_result(
@@ -1042,7 +1120,84 @@ fn get_entity_hit_result(
     nearest
 }
 
-fn lerp_rotation(mut rot_old: f32, rot: f32) -> f32 {
+/// Returns every entity whose inflated box the segment `from -> to` enters.
+///
+/// Unlike [`get_entity_hit_result`], this returns all matching entities and
+/// re-clips against the entity's surface when only the margin box was hit.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors the getManyEntityHitResult parameters"
+)]
+pub(crate) fn get_many_entity_hits(
+    world: &World,
+    source_id: i32,
+    from: DVec3,
+    to: DVec3,
+    search_box: WorldAabb,
+    margin: f64,
+    predicate: impl Fn(&dyn Entity) -> bool,
+    collision_context: BlockCollisionContext,
+    include_from_entity: bool,
+    project_surface_hit_location: bool,
+) -> Vec<EntityHitResult> {
+    let mut hits = Vec::new();
+
+    for entity in world.get_entities_in_aabb(&search_box) {
+        if entity.id() == source_id || !predicate(entity.as_ref()) {
+            continue;
+        }
+
+        let entity_box = entity.bounding_box();
+        if include_from_entity && entity_box.contains(from) {
+            hits.push(EntityHitResult {
+                entity,
+                location: from,
+            });
+            continue;
+        }
+        if let Some(location) = World::clip_entity_box(entity_box, from, to) {
+            hits.push(EntityHitResult { entity, location });
+            continue;
+        }
+        if margin <= 0.0 {
+            continue;
+        }
+
+        let Some(outside_hit_position) =
+            World::clip_entity_box(entity_box.inflate(margin), from, to)
+        else {
+            continue;
+        };
+        let mut towards_target = entity_box.center();
+        let block_hit = world.clip_including_border(
+            outside_hit_position,
+            towards_target,
+            ClipBlockShape::Collider,
+            ClipFluid::None,
+            collision_context,
+        );
+        if !block_hit.is_miss() {
+            towards_target = block_hit.location;
+        }
+
+        if let Some(surface_hit) =
+            World::clip_entity_box(entity_box, outside_hit_position, towards_target)
+        {
+            hits.push(EntityHitResult {
+                entity,
+                location: if project_surface_hit_location {
+                    surface_hit
+                } else {
+                    outside_hit_position
+                },
+            });
+        }
+    }
+
+    hits
+}
+
+pub(crate) fn lerp_rotation(mut rot_old: f32, rot: f32) -> f32 {
     while rot - rot_old < -DEGREE_180 {
         rot_old -= DEGREE_360;
     }

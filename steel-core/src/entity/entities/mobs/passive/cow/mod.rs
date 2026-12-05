@@ -10,6 +10,12 @@ use crate::entity::SpawnGroupData;
 use crate::entity::ageable;
 use crate::entity::prelude::*;
 use crate::world::{DifficultyInstance, World};
+use crate::worldgen::spawn::finalize::{
+    DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, required_variant, variant_initializer,
+    with_ageable_group,
+};
+use crate::worldgen::spawn::rules::WorldgenSpawnRule;
+use steel_registry::{SoundVariantRegistry as _, SpawnVariantRegistry as _};
 
 use steel_macros::entity_behavior;
 use steel_registry::cow_sound_variant::{CowSoundVariantRef, CowSoundVariantRegistry};
@@ -70,6 +76,26 @@ impl CowEntity {
     /// Vanilla `SpawnPlacements` predicate: `Animal.checkAnimalSpawnRules`.
     pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, random| {
         animal::check_animal_spawn_rules(entity_type, level, spawn_reason, pos, random)
+    };
+
+    pub(crate) const WORLDGEN_SPAWN_RULE: WorldgenSpawnRule =
+        WorldgenSpawnRule::new(|level, spawn_reason, pos| {
+            animal::check_animal_spawn_placement(level, spawn_reason, pos)
+        });
+
+    pub(crate) const WORLDGEN_SPAWN_GROUP: SpawnGroupFactory = |run| {
+        with_ageable_group(run, DEFAULT_AGEABLE_GROUP_DATA, (), |(), _, context| {
+            let variant = REGISTRY
+                .cow_variants
+                .select_spawn_variant(context.biome, context.random);
+            let sound = required_variant(REGISTRY.cow_sound_variants.pick_random(context.random));
+            Sample::typed(variant_initializer(
+                variant,
+                sound,
+                Self::set_variant,
+                Self::set_sound_variant,
+            ))
+        });
     };
 
     fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {

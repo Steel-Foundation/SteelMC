@@ -5,7 +5,7 @@
 use rsa::pkcs1v15::SigningKey;
 use rsa::sha2::Sha256;
 use rsa::signature::{SignatureEncoding, Signer as RsaSigner, Verifier};
-use rsa::{RsaPrivateKey, RsaPublicKey};
+use rsa::{PrivateKey, PublicKey};
 use sha1::Sha1;
 
 use crate::rsa_utils::CryptError;
@@ -62,7 +62,7 @@ pub struct RsaPrivateKeySigner {
 
 impl RsaPrivateKeySigner {
     #[must_use]
-    pub fn new(private_key: RsaPrivateKey) -> Self {
+    pub fn new(private_key: PrivateKey) -> Self {
         Self {
             signing_key: SigningKey::new(private_key),
         }
@@ -90,7 +90,7 @@ pub struct RsaPublicKeyValidator {
 
 impl RsaPublicKeyValidator {
     #[must_use]
-    pub fn new(public_key: RsaPublicKey) -> Self {
+    pub fn new(public_key: PublicKey) -> Self {
         Self {
             verifying_key: rsa::pkcs1v15::VerifyingKey::new(public_key),
         }
@@ -132,7 +132,7 @@ pub struct ProfileKeyValidator {
 impl ProfileKeyValidator {
     /// Creates a validator from a non-empty service-key snapshot.
     #[must_use]
-    pub fn new(public_keys: Vec<RsaPublicKey>) -> Option<Self> {
+    pub fn new(public_keys: Vec<PublicKey>) -> Option<Self> {
         if public_keys.is_empty() {
             return None;
         }

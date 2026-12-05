@@ -62,9 +62,8 @@ impl BlockDisplayEntity {
     }
 
     fn load_block_display(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        // TODO: Support compact default states and the property fallback from BlockState.CODEC
         self.set_block_state(
-            nbt.compound("block_state")
+            nbt.get("block_state")
                 .and_then(block_state_nbt::load)
                 .or_else(|| {
                     let id = BlockStateId(u16::try_from(nbt.int("block_state")?).ok()?);
@@ -101,9 +100,7 @@ mod tests {
         let mut nbt = NbtCompound::new();
         display.save_additional(&mut nbt);
         assert_eq!(
-            nbt.compound("block_state")
-                .and_then(|state| state.string("id"))
-                .map(ToString::to_string),
+            nbt.string("block_state").map(ToString::to_string),
             Some("minecraft:oak_stairs".to_owned())
         );
 

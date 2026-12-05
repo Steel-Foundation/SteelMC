@@ -66,10 +66,17 @@ impl BubbleColumnBlock {
         }
 
         let column_state = Self::column_state(bubble_column, below_state, occupy_state);
-        level.set_block_state(occupy_at, column_state, UpdateFlags::UPDATE_CLIENTS);
+        if occupy_state != column_state {
+            level.set_block_state(occupy_at, column_state, UpdateFlags::UPDATE_CLIENTS);
+        }
 
         let mut pos = occupy_at.above();
-        while Self::can_occupy(bubble_column, level.get_block_state(pos)) {
+        loop {
+            let state = level.get_block_state(pos);
+            // An unchanged write returns false and ends the update above the starting block.
+            if state == column_state || !Self::can_occupy(bubble_column, state) {
+                return;
+            }
             if !level.set_block_state(pos, column_state, UpdateFlags::UPDATE_CLIENTS) {
                 return;
             }
@@ -78,17 +85,20 @@ impl BubbleColumnBlock {
     }
 
     pub(super) fn can_occupy(bubble_column: BlockRef, occupy_state: BlockStateId) -> bool {
-        if occupy_state.get_block() == bubble_column {
+        let block = occupy_state.get_block();
+        if block == bubble_column {
             return true;
+        }
+        if block != &vanilla_blocks::WATER {
+            return false;
         }
 
         let fluid_state = occupy_state.get_fluid_state();
-        fluid_state
-            .fluid_id
-            .has_tag(&FluidTag::BUBBLE_COLUMN_CAN_OCCUPY)
-            && occupy_state.get_block() == &vanilla_blocks::WATER
-            && fluid_state.is_source()
+        fluid_state.is_source()
             && fluid_state.is_full()
+            && fluid_state
+                .fluid_id
+                .has_tag(&FluidTag::BUBBLE_COLUMN_CAN_OCCUPY)
     }
 
     fn column_state(
@@ -244,13 +254,13 @@ mod tests {
     use steel_registry::entity_type::EntityTypeRef;
     use steel_registry::init_vanilla_registry;
     use steel_registry::vanilla_entities;
-    use steel_utils::locks::SyncMutex;
+    use steel_utils::{ChunkPos, locks::SyncMutex};
 
     use super::*;
     use crate::behavior::init_behaviors;
     use crate::entity::EntityBase;
     use crate::entity::EntityProps;
-    use crate::test_support::TestLevel;
+    use crate::test_support::{TestLevel, fresh_test_world, insert_ready_full_chunk};
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum BubbleColumnCall {
@@ -373,6 +383,41 @@ mod tests {
             placed.state.get_block() == &vanilla_blocks::BUBBLE_COLUMN
                 && !placed.state.get_value(DRAG)
         }));
+    }
+
+    #[test]
+    fn bubble_column_stops_at_an_unchanged_block_above_its_origin() {
+        init_vanilla_registry();
+        init_behaviors();
+        let fixture = fresh_test_world("bubble_column_unchanged_block");
+        let world = &fixture.world;
+        let origin = BlockPos::new(1, 64, 1);
+        let holder = insert_ready_full_chunk(world, ChunkPos::from_block_pos(origin));
+        let chunk = holder.try_full_chunk().expect("test chunk should be Full");
+        let water = vanilla_blocks::WATER.default_state();
+        let bubble_column = bubble_column_state(false);
+        for (pos, state) in [
+            (origin, water),
+            (origin.above(), bubble_column),
+            (origin.above().above(), water),
+        ] {
+            chunk.common().sections.set_relative_block(
+                1,
+                (pos.y() - world.get_min_y()) as usize,
+                1,
+                state,
+            );
+        }
+
+        BubbleColumnBlock::update_column(
+            &vanilla_blocks::BUBBLE_COLUMN,
+            world,
+            origin,
+            vanilla_blocks::SOUL_SAND.default_state(),
+        );
+
+        assert_eq!(world.get_block_state(origin), bubble_column);
+        assert_eq!(world.get_block_state(origin.above().above()), water);
     }
 
     #[test]

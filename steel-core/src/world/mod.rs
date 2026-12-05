@@ -21,6 +21,7 @@ use crate::chunk::status::ChunkStatus;
 use crate::entity::EntityMethods as _;
 use crate::entity::ai::path::PathTypeCache;
 use crate::entity::damage::DamageHistory;
+use crate::maps::MapStorage;
 use crate::poi::OccupationStatus;
 use crate::portal::WorldChangeRequest;
 use crate::world::game_event::{
@@ -273,6 +274,7 @@ pub struct World {
     pub(crate) saved_data: SavedDataManager,
     pub(crate) random_sequences: SyncRwLock<Option<Arc<RandomSequences>>>,
     pub(crate) loot_random: SyncMutex<RandomSource>,
+    pub(crate) maps: SyncRwLock<Arc<MapStorage>>,
     /// Runtime world border state.
     world_border: SyncMutex<WorldBorder>,
     /// Vanilla sleeping player counts for night-skip checks.
@@ -365,6 +367,10 @@ impl World {
         .await
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "wires world subsystems in one constructor"
+    )]
     pub(crate) async fn new_with_config_and_encoding_pool(
         chunk_runtime: Arc<Runtime>,
         key: Identifier,
@@ -454,6 +460,7 @@ impl World {
                 level_data: SyncRwLock::new(level_data),
                 saved_data,
                 random_sequences: SyncRwLock::new(None),
+                maps: SyncRwLock::new(Arc::new(MapStorage::default())),
                 loot_random: SyncMutex::new(RandomSource::Legacy(LegacyRandom::from_seed(
                     rand::random(),
                 ))),

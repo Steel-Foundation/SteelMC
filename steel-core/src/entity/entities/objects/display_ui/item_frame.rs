@@ -1,41 +1,40 @@
-//! Vanilla `ItemFrame`.
+//! Item-frame persistence, interaction, attachment geometry, and map markers.
 
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::NbtCompound;
 use steel_macros::entity_behavior;
 use steel_math::DEGREE_90;
-use steel_registry::data_components::vanilla_components::MAP_ID;
+use steel_registry::blocks::block_state_ext::BlockStateExt;
+use steel_registry::data_components::vanilla_components::{CUSTOM_NAME, MAP_ID};
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
-use steel_registry::vanilla_blocks;
 use steel_registry::vanilla_entity_data::ItemFrameEntityData;
+use steel_registry::vanilla_game_rules::ENTITY_DROPS;
+use steel_registry::{
+    sound_events, vanilla_blocks, vanilla_entities, vanilla_game_events, vanilla_items,
+};
 use steel_utils::locks::SyncMutex;
-use steel_utils::nbt::NbtNumeric as _;
-use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::{BlockPos, Direction, WorldAabb, axis::Axis};
 
-use crate::entity::EntityTable;
 use crate::entity::block_attached::{self, BlockAttachment};
+use crate::entity::entities::ItemEntity;
 use crate::entity::prelude::*;
 use crate::entity::{
-    Entity, EntityBase, EntityBaseLoad, EntityBaseState, EntityMoveError, EntityProps, ItemFrame,
+    Entity, EntityBase, EntityBaseLoad, EntityBaseState, EntityMoveError, HangingEntity, ItemFrame,
     WeakSelf,
 };
 use crate::world::World;
+use crate::{behavior::BLOCK_BEHAVIORS, maps::MapFrame, player::Player};
 
 const FRAME_WALL_OFFSET: f64 = 0.46875;
 const FRAME_WIDTH: f64 = 0.75;
 const FRAME_THICKNESS: f64 = 0.0625;
-const FRAME_ROTATIONS: i32 = 8;
+const FRAME_DROP_OFFSET: f64 = 0.15_f32 as f64;
 
-/// An item frame with its framed item, rotation and facing.
-///
-/// TODO: add the `HangingEntity` support checks, interaction, drops, fixed
-/// and invisible frames, and map tracking.
+/// Displayed items, including map hit bounds, shared markers, and comparator output.
 #[entity_behavior(class = "ItemFrame")]
+#[entity_behavior(class = "GlowItemFrame")]
 #[derive(Entity)]
 #[entity(save = Self::save_item_frame, load = Self::load_item_frame)]
 #[entity(key = "steel:entity/item_frame")]
@@ -48,17 +47,27 @@ pub struct ItemFrameEntity {
     attachment: BlockAttachment,
     #[entity(synced)]
     entity_data: SyncMutex<ItemFrameEntityData>,
+    frame_state: SyncMutex<FrameState>,
 }
 
-impl EntityTable for ItemFrameEntity {
-    const ENTITY: EntityProps<Self> = EntityProps {
-        spawn_data: |frame| frame.direction().get_3d_data_value(),
-        ..block_attached::entity_props()
-    };
+struct FrameState {
+    fixed: bool,
+    drop_chance: f32,
+}
+
+impl Default for FrameState {
+    fn default() -> Self {
+        Self {
+            fixed: false,
+            drop_chance: 1.0,
+        }
+    }
 }
 
 impl ItemFrameEntity {
-    /// Creates a frame from the generic entity factory path.
+    const NUM_ROTATIONS: i32 = 8;
+
+    /// Creates a fresh item frame from the generic entity factory path.
     #[must_use]
     pub fn new(
         entity_type: EntityTypeRef,
@@ -75,7 +84,7 @@ impl ItemFrameEntity {
         )
     }
 
-    /// Creates a frame on `block_pos` facing `direction`.
+    /// Creates a fresh item frame attached to `block_pos`.
     #[must_use]
     pub fn new_attached(
         entity_type: EntityTypeRef,
@@ -101,24 +110,31 @@ impl ItemFrameEntity {
             entity_type,
             attachment: BlockAttachment::new(block_pos),
             entity_data: SyncMutex::new(entity_data),
+            frame_state: SyncMutex::new(FrameState::default()),
         })
     }
 
-    /// Reconstructs a frame from saved base data.
+    /// Creates an item frame from persistent entity data.
     #[must_use]
     pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Arc<Self> {
         let position = load.position;
-        WeakSelf::build(|this| Self {
-            base: EntityBase::from_load(load, entity_type.dimensions, this),
-            entity_type,
-            attachment: BlockAttachment::new(BlockPos::containing(
-                position.x, position.y, position.z,
-            )),
-            entity_data: SyncMutex::new(ItemFrameEntityData::new()),
+        WeakSelf::build(|this| {
+            let base = EntityBase::from_load(load, entity_type.dimensions, this);
+            // A loaded frame can send its initial map before entering entity-ticking range.
+            base.mark_velocity_sync();
+            Self {
+                base,
+                entity_type,
+                attachment: BlockAttachment::new(BlockPos::containing(
+                    position.x, position.y, position.z,
+                )),
+                entity_data: SyncMutex::new(ItemFrameEntityData::new()),
+                frame_state: SyncMutex::new(FrameState::default()),
+            }
         })
     }
 
-    /// Sets the framed item, keeping a single item.
+    /// Sets the framed item, matching vanilla by storing a single item.
     pub fn set_item(&self, item: ItemStack) {
         self.set_item_with_update(item, true);
     }
@@ -128,10 +144,104 @@ impl ItemFrameEntity {
         if !item.is_empty() {
             item.set_count(1);
         }
+        let has_item = !item.is_empty();
         self.entity_data.lock().item.set(item);
         self.recalculate_position_or_warn();
+        if has_item {
+            self.play_sound(
+                if self.entity_type == &vanilla_entities::GLOW_ITEM_FRAME {
+                    &sound_events::ENTITY_GLOW_ITEM_FRAME_ADD_ITEM
+                } else {
+                    &sound_events::ENTITY_ITEM_FRAME_ADD_ITEM
+                },
+                1.0,
+                1.0,
+            );
+        }
         if update_comparators && let Some(world) = self.level() {
             world.update_neighbor_for_output_signal(self.block_pos(), &vanilla_blocks::AIR);
+        }
+    }
+
+    /// Sets the displayed rotation, preserving Java's signed remainder behavior.
+    pub fn set_rotation(&self, rotation: i32) {
+        self.entity_data
+            .lock()
+            .rotation
+            .set(rotation % Self::NUM_ROTATIONS);
+        if let Some(world) = self.level() {
+            world.update_neighbor_for_output_signal(self.block_pos(), &vanilla_blocks::AIR);
+        }
+    }
+
+    fn remove_framed_map(&self, stack: &ItemStack) {
+        let Some(world) = self.level() else { return };
+        let Some(id) = stack.get(MAP_ID) else { return };
+        let Some(data) = world.get_map_data(*id) else {
+            return;
+        };
+        data.lock().removed_from_frame(&MapFrame {
+            pos: self.block_pos(),
+            rotation: self.direction().get_2d_data_value() * DEGREE_90 as i32,
+            entity_id: self.id(),
+        });
+    }
+
+    fn frame_item(&self) -> ItemStack {
+        let mut stack = ItemStack::new(if self.entity_type == &vanilla_entities::GLOW_ITEM_FRAME {
+            &vanilla_items::GLOW_ITEM_FRAME
+        } else {
+            &vanilla_items::ITEM_FRAME
+        });
+        if let Some(name) = self.custom_name() {
+            stack.set(CUSTOM_NAME, name);
+        }
+        stack
+    }
+
+    fn drop_at_frame_location(&self, item: ItemStack) -> Option<Arc<ItemEntity>> {
+        let direction = self.direction().offset_vec().as_dvec3();
+        self.spawn_at_location_with_offset(
+            item,
+            DVec3::new(
+                direction.x * FRAME_DROP_OFFSET,
+                0.0,
+                direction.z * FRAME_DROP_OFFSET,
+            ),
+        )
+    }
+
+    fn drop_contents(&self, caused_by: Option<&dyn Entity>, with_frame: bool) {
+        let state = self.frame_state.lock();
+        if state.fixed {
+            return;
+        }
+        let chance = state.drop_chance;
+        drop(state);
+        let Some(world) = self.level() else { return };
+        let item = self.item();
+        self.set_item(ItemStack::empty());
+        if !world.get_game_rule(&ENTITY_DROPS) {
+            if caused_by.is_none() {
+                self.remove_framed_map(&item);
+            }
+            return;
+        }
+        if caused_by
+            .and_then(Entity::as_player)
+            .is_some_and(Player::has_infinite_materials)
+        {
+            self.remove_framed_map(&item);
+            return;
+        }
+        if with_frame {
+            self.drop_at_frame_location(self.frame_item());
+        }
+        if !item.is_empty() {
+            self.remove_framed_map(&item);
+            if rand::random::<f32>() < chance {
+                self.drop_at_frame_location(item);
+            }
         }
     }
 
@@ -146,8 +256,22 @@ impl ItemFrameEntity {
         self.recalculate_position_or_warn();
     }
 
+    fn try_recalculate_position(&self) -> Result<(), EntityMoveError> {
+        let block_pos = self.block_pos();
+        let direction = *self.entity_data.lock().hanging_entity.direction.get();
+        let position = Self::frame_center(block_pos, direction);
+        self.base.try_set_position(position)?;
+        self.base.set_bounding_box(Self::frame_bounding_box(
+            block_pos,
+            direction,
+            self.has_framed_map(),
+        ));
+
+        Ok(())
+    }
+
     fn recalculate_position_or_warn(&self) {
-        if let Err(error) = self.recalculate_bounding_box() {
+        if let Err(error) = self.try_recalculate_position() {
             log::warn!(
                 "failed to commit item frame {} position recalculation: {error}",
                 self.base.id()
@@ -165,12 +289,18 @@ impl ItemFrameEntity {
     }
 
     fn rotation_for_direction(direction: Direction) -> (f32, f32) {
-        match direction {
-            Direction::Up => (0.0, -DEGREE_90),
-            Direction::Down => (0.0, DEGREE_90),
-            Direction::North | Direction::South | Direction::West | Direction::East => {
-                (direction.to_yaw(), 0.0)
-            }
+        if direction.is_horizontal() {
+            (
+                f32::from(direction_2d_data_value(direction)) * DEGREE_90,
+                0.0,
+            )
+        } else {
+            let pitch = match direction {
+                Direction::Up => -DEGREE_90,
+                Direction::Down => DEGREE_90,
+                Direction::North | Direction::South | Direction::West | Direction::East => 0.0,
+            };
+            (0.0, pitch)
         }
     }
 
@@ -181,67 +311,45 @@ impl ItemFrameEntity {
     ) -> WorldAabb {
         let center = Self::frame_center(block_pos, direction);
         let size = if has_framed_map { 1.0 } else { FRAME_WIDTH };
-        let axis_size = |axis| {
-            if direction.axis() == axis {
-                FRAME_THICKNESS
-            } else {
-                size
-            }
+        let x_size = if direction.axis() == Axis::X {
+            FRAME_THICKNESS
+        } else {
+            size
         };
-        WorldAabb::of_size(
-            center,
-            axis_size(Axis::X),
-            axis_size(Axis::Y),
-            axis_size(Axis::Z),
+        let y_size = if direction.axis() == Axis::Y {
+            FRAME_THICKNESS
+        } else {
+            size
+        };
+        let z_size = if direction.axis() == Axis::Z {
+            FRAME_THICKNESS
+        } else {
+            size
+        };
+        WorldAabb::new(
+            center.x - x_size / 2.0,
+            center.y - y_size / 2.0,
+            center.z - z_size / 2.0,
+            center.x + x_size / 2.0,
+            center.y + y_size / 2.0,
+            center.z + z_size / 2.0,
         )
     }
+}
 
-    fn save_item_frame(&self, nbt: &mut NbtCompound) {
-        let entity_data = self.entity_data.lock();
-        let item = entity_data.item.get();
-        if !item.is_empty() {
-            nbt.insert("Item", item.to_nbt_tag_ref());
-        }
-        nbt.insert("ItemRotation", *entity_data.rotation.get() as i8);
-        nbt.insert("ItemDropChance", 1.0_f32);
-        nbt.insert(
-            "Facing",
-            entity_data
-                .hanging_entity
-                .direction
-                .get()
-                .get_3d_data_value() as i8,
-        );
-        nbt.insert("Invisible", 0_i8);
-        nbt.insert("Fixed", 0_i8);
+impl HangingEntity for ItemFrameEntity {
+    fn direction(&self) -> Direction {
+        *self.entity_data.lock().hanging_entity.direction.get()
     }
 
-    fn load_item_frame(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        if let Some(item_tag) = nbt.compound("Item")
-            && let Some(item) = ItemStack::from_borrowed_compound(&item_tag)
-        {
-            self.set_item_with_update(item, false);
-        }
-        if let Some(item_rotation) = nbt.byte_value("ItemRotation") {
-            // Java's `%` keeps the sign, so -1 stays -1.
-            self.entity_data
-                .lock()
-                .rotation
-                .set(i32::from(item_rotation) % FRAME_ROTATIONS);
-        }
-        let facing = nbt
-            .get("Facing")
-            .and_then(|tag| tag.codec_i8())
-            .map_or(Direction::Down, |value| {
-                Direction::from_3d_data_value(i32::from(value))
-            });
-        self.set_direction(facing);
+    fn pop_box(&self) -> WorldAabb {
+        Self::frame_bounding_box(self.block_pos(), self.direction(), false)
     }
 }
 
 impl ItemFrame for ItemFrameEntity {
-    fn direction(&self) -> Direction {
-        *self.entity_data.lock().hanging_entity.direction.get()
+    fn item(&self) -> ItemStack {
+        self.entity_data.lock().item.get().clone()
     }
 
     fn analog_output(&self) -> i32 {
@@ -249,103 +357,63 @@ impl ItemFrame for ItemFrameEntity {
         if entity_data.item.get().is_empty() {
             0
         } else {
-            *entity_data.rotation.get() % FRAME_ROTATIONS + 1
+            *entity_data.rotation.get() % Self::NUM_ROTATIONS + 1
         }
     }
 }
 
+mod entity_impl;
+
 impl block_attached::Parts for ItemFrameEntity {
-    fn survives(&self) -> bool {
-        true
+    fn on_killed(&self) {
+        self.remove_framed_map(&self.item());
     }
 
-    fn drop_item(&self, _world: &World, _caused_by: Option<&dyn Entity>) {}
+    fn survives(&self) -> bool {
+        if self.frame_state.lock().fixed {
+            return true;
+        }
+        if self.has_level_collision() {
+            return false;
+        }
+        let Some(world) = self.level() else {
+            return false;
+        };
+        let direction = self.direction();
+        let state = world.get_block_state(self.block_pos().relative(direction.opposite()));
+        (state.is_solid()
+            || (direction.get_axis().is_horizontal()
+                && BLOCK_BEHAVIORS.get_behavior(state.get_block()).is_diode()))
+            && self.can_coexist(true)
+    }
+
+    fn drop_item(&self, _world: &World, caused_by: Option<&dyn Entity>) {
+        self.play_sound(
+            if self.entity_type == &vanilla_entities::GLOW_ITEM_FRAME {
+                &sound_events::ENTITY_GLOW_ITEM_FRAME_BREAK
+            } else {
+                &sound_events::ENTITY_ITEM_FRAME_BREAK
+            },
+            1.0,
+            1.0,
+        );
+        self.drop_contents(caused_by, true);
+        self.game_event_with_source_entity(&vanilla_game_events::BLOCK_CHANGE, caused_by);
+    }
 
     fn recalculate_bounding_box(&self) -> Result<(), EntityMoveError> {
-        let block_pos = self.block_pos();
-        let direction = self.direction();
-        self.try_set_position_base(Self::frame_center(block_pos, direction))?;
-        self.base.set_bounding_box(Self::frame_bounding_box(
-            block_pos,
-            direction,
-            self.has_framed_map(),
-        ));
-        Ok(())
+        self.try_recalculate_position()
+    }
+}
+
+const fn direction_2d_data_value(direction: Direction) -> u8 {
+    match direction {
+        Direction::South | Direction::Down | Direction::Up => 0,
+        Direction::West => 1,
+        Direction::North => 2,
+        Direction::East => 3,
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use steel_registry::{vanilla_entities, vanilla_items};
-
-    use super::*;
-    use crate::test_support::load_additional;
-
-    fn frame_loaded_from(nbt: &NbtCompound) -> Arc<ItemFrameEntity> {
-        let frame = frame();
-        load_additional(&*frame, nbt);
-        frame
-    }
-
-    #[test]
-    fn load_wraps_facing_and_keeps_rotation_sign_like_java() {
-        let mut nbt = NbtCompound::new();
-        nbt.insert("Facing", 7_i8);
-        nbt.insert("ItemRotation", -1_i8);
-        let frame = frame_loaded_from(&nbt);
-
-        let entity_data = frame.entity_data.lock();
-        assert_eq!(*entity_data.hanging_entity.direction.get(), Direction::Up);
-        assert_eq!(*entity_data.rotation.get(), -1);
-    }
-
-    #[test]
-    fn load_defaults_missing_facing_to_down() {
-        let frame = frame_loaded_from(&NbtCompound::new());
-
-        let entity_data = frame.entity_data.lock();
-        assert_eq!(*entity_data.hanging_entity.direction.get(), Direction::Down);
-    }
-
-    fn frame() -> Arc<ItemFrameEntity> {
-        ItemFrameEntity::new_attached(
-            &vanilla_entities::ITEM_FRAME,
-            1,
-            BlockPos::new(12, 80, 14),
-            Direction::West,
-            Weak::new(),
-        )
-    }
-
-    #[test]
-    fn item_frame_persists_structure_marker_state() {
-        let frame = frame();
-        frame.set_item(ItemStack::new(&vanilla_items::ELYTRA));
-
-        let mut nbt = NbtCompound::new();
-        frame.save_additional(&mut nbt);
-
-        assert_eq!(nbt.int_array("block_pos"), Some([12, 80, 14].as_slice()));
-        assert_eq!(nbt.byte("Facing"), Some(4));
-        assert_eq!(nbt.byte("ItemRotation"), Some(0));
-        let Some(item) = nbt.compound("Item") else {
-            panic!("item frame should save framed item");
-        };
-        assert_eq!(
-            item.string("id").map(ToString::to_string),
-            Some("minecraft:elytra".to_owned())
-        );
-        assert_eq!(item.int("count"), Some(1));
-    }
-
-    #[test]
-    fn analog_output_uses_item_presence_and_rotation() {
-        let frame = frame();
-        assert_eq!(frame.analog_output(), 0);
-
-        frame.set_item_with_update(ItemStack::new(&vanilla_items::ELYTRA), false);
-        assert_eq!(frame.analog_output(), 1);
-        frame.entity_data.lock().rotation.set(7);
-        assert_eq!(frame.analog_output(), 8);
-    }
-}
+mod tests;

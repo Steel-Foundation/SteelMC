@@ -26,7 +26,7 @@ use crate::{
     world::{ConditionalBlockSetResult, LevelReader, World},
 };
 
-const IN_BLOCK_SPEED_MULTIPLIER: DVec3 = DVec3::new(0.9, 1.5, 0.9);
+const IN_BLOCK_SPEED_MULTIPLIER: DVec3 = DVec3::new(0.9_f32 as f64, 1.5, 0.9_f32 as f64);
 const NUM_BLOCKS_TO_FALL_INTO_BLOCK: f64 = 2.5;
 const MIN_FALL_DISTANCE_FOR_SOUND: f64 = 4.0;
 const MIN_FALL_DISTANCE_FOR_BIG_SOUND: f64 = 7.0;

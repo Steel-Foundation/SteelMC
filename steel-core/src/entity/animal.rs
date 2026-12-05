@@ -501,6 +501,15 @@ pub fn check_animal_spawn_rules(
     pos: BlockPos,
     _random: &mut dyn Rng,
 ) -> bool {
+    check_animal_spawn_placement(level, spawn_reason, pos)
+}
+
+/// Checks the animal's supporting block and light for either spawn path.
+pub fn check_animal_spawn_placement(
+    level: &(impl LevelReader + ?Sized),
+    spawn_reason: EntitySpawnReason,
+    pos: BlockPos,
+) -> bool {
     let bright_enough =
         spawn_reason.ignores_light_requirements() || is_bright_enough_to_spawn(level, pos);
     level

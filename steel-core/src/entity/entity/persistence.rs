@@ -240,6 +240,30 @@ pub trait EntityPersistence: Entity {
         self.base().set_old_rotation_to_current();
         self.sync_base_entity_data();
     }
+
+    /// Applies implicit entity components, then the stack's custom name and
+    /// custom data.
+    fn apply_components_from_item_stack(&self, item_stack: &ItemStack) {
+        self.apply_implicit_item_components(item_stack);
+
+        if let Some(custom_name) = item_stack.get(CUSTOM_NAME) {
+            self.set_custom_name(Some(custom_name.clone()));
+        }
+
+        if let Some(custom_data) = item_stack.get(CUSTOM_DATA) {
+            self.set_custom_data(custom_data.copy_tag());
+        }
+    }
+
+    /// Returns whether `take` sends the take-item animation packet for this
+    /// entity type (`ItemEntity`, `AbstractArrow`, `ExperienceOrb`).
+    fn is_takeable(&self) -> bool {
+        self.is_abstract_arrow()
+            || self.downcast_ref::<entities::ItemEntity>().is_some()
+            || self
+                .downcast_ref::<entities::ExperienceOrbEntity>()
+                .is_some()
+    }
 }
 
 impl<T: Entity + ?Sized> EntityPersistence for T {}

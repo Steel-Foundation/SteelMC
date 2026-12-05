@@ -100,6 +100,14 @@ pub fn can_be_hit_by_projectile<E: Entity + ?Sized>(entity: &E) -> bool {
     entity.is_alive() && entity.is_pickable()
 }
 
+/// `Entity`'s [`EntityProps::projectile_receives_side_effects_on_hit`].
+pub const fn projectile_receives_side_effects_on_hit<E: Entity + ?Sized>(
+    _entity: &E,
+    _was_hurt: bool,
+) -> bool {
+    true
+}
+
 /// `Entity`'s [`EntityProps::kill`].
 pub fn kill<E: Entity + ?Sized>(entity: &E, _world: &World) {
     entity.set_removed(RemovalReason::Killed);

@@ -1,4 +1,4 @@
-use super::{ClipBlockShape, ClipFluid, DVec3, World, WorldAabb};
+use super::{BlockCollisionContext, ClipBlockShape, ClipFluid, DVec3, World, WorldAabb};
 
 pub(super) fn piercing_ray_hits(
     world: &World,
@@ -6,6 +6,7 @@ pub(super) fn piercing_ray_hits(
     from: DVec3,
     to: DVec3,
     entity_margin: f64,
+    collision_context: BlockCollisionContext,
 ) -> bool {
     if bounding_box.contains(from) || World::clip_entity_box(bounding_box, from, to).is_some() {
         return true;
@@ -20,7 +21,12 @@ pub(super) fn piercing_ray_hits(
     };
 
     let center = bounding_box.center();
-    let block_hit =
-        world.clip_including_border(outside, center, ClipBlockShape::Collider, ClipFluid::None);
+    let block_hit = world.clip_including_border(
+        outside,
+        center,
+        ClipBlockShape::Collider,
+        ClipFluid::None,
+        collision_context,
+    );
     World::clip_entity_box(bounding_box, outside, block_hit.location).is_some()
 }

@@ -151,6 +151,17 @@ pub(crate) fn fresh_loaded_test_world(key: &'static str) -> TestWorld {
     fixture
 }
 
+pub(crate) fn fresh_disk_test_world(key: &'static str, path: String) -> Arc<World> {
+    create_test_world_with_storage(
+        Identifier::vanilla_static(key),
+        Difficulty::Normal,
+        &vanilla_dimension_types::OVERWORLD,
+        GameTimeSource::Primary,
+        &test_world_resources().damage_history,
+        WorldStorageConfig::Disk { path },
+    )
+}
+
 pub(crate) fn fresh_test_world_in_domain(domain: &'static str, key: &'static str) -> TestWorld {
     create_test_world_with_key(Identifier::new_static(domain, key), Difficulty::Normal)
 }
@@ -361,6 +372,24 @@ pub(crate) fn create_test_world_with_damage_history(
     game_time_source: GameTimeSource,
     history: &Arc<DamageHistory>,
 ) -> Arc<World> {
+    create_test_world_with_storage(
+        key,
+        difficulty,
+        dimension_type,
+        game_time_source,
+        history,
+        WorldStorageConfig::RamOnly,
+    )
+}
+
+fn create_test_world_with_storage(
+    key: Identifier,
+    difficulty: Difficulty,
+    dimension_type: DimensionTypeRef,
+    game_time_source: GameTimeSource,
+    history: &Arc<DamageHistory>,
+    storage: WorldStorageConfig,
+) -> Arc<World> {
     use crate::loot::random_sequences::RandomSequences;
 
     init_vanilla_registry();
@@ -392,7 +421,7 @@ pub(crate) fn create_test_world_with_damage_history(
             WorldConfig {
                 damage_history: Arc::clone(history),
                 game_time_source,
-                storage: WorldStorageConfig::RamOnly,
+                storage,
                 level_data_path: None,
                 generator,
                 generation_settings,

@@ -1,0 +1,44 @@
+name: Discord release announcement
+
+on:
+  repository_dispatch:
+    types:
+      - steel-released
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to announce (e.g. v0.17.2)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post release notes to Discord
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+          RELEASE_TAG: ${{ github.event.client_payload.tag || inputs.tag }}
+        run: |
+          # Discord caps embed descriptions at 4096 characters.
+          # Point the generated "Full Changelog" compare link at the release page instead.
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" | jq '
+          .html_url as $url
+          | .body = ((.body // "") | sub("\\*\\*Full Changelog\\*\\*: \\S+"; "**Full Changelog**: " + $url))
+          | {
+            username: "Steel Releases",
+            allowed_mentions: { parse: [] },
+            embeds: [{
+              title: "Steel \(.name // .tag_name) released",
+              url: .html_url,
+              color: 5793266,
+              description: (.body // "" | if length > 4000 then .[:4000] + "\n\n… (truncated, see full release)" else . end),
+              timestamp: .published_at
+            }]
+          }' > payload.json
+
+          curl --fail-with-body -sS -H "Content-Type: application/json" \
+            -d @payload.json "${DISCORD_WEBHOOK_URL}"

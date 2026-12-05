@@ -12,6 +12,8 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
 use serde::de::DeserializeOwned;
 
+use crate::DATAPACK_ROOT;
+
 mod conditions;
 mod entries;
 mod metadata;
@@ -20,8 +22,6 @@ mod modifiers;
 mod numbers;
 mod predicates;
 mod test_tables;
-
-const INPUT_ROOT: &str = "../steel-utils/build_assets/builtin_datapacks/minecraft";
 
 /// Build-time compiler state. No JSON or executable AST is shipped to the server.
 #[derive(Default)]
@@ -46,7 +46,7 @@ impl Compiler {
         let path = key
             .strip_prefix("minecraft:")
             .unwrap_or_else(|| panic!("Non-vanilla {directory} reference {key}"));
-        let path = Path::new(INPUT_ROOT)
+        let path = Path::new(DATAPACK_ROOT)
             .join(directory)
             .join(format!("{path}.json"));
         assert!(
@@ -89,9 +89,9 @@ impl Compiler {
 
 pub(crate) fn build() -> TokenStream {
     let mut compiler = Compiler::default();
-    let root = Path::new(INPUT_ROOT).join("loot_table");
+    let root = Path::new(DATAPACK_ROOT).join("loot_table");
     // Watch registry directories that a later extraction may create as well.
-    println!("cargo:rerun-if-changed={INPUT_ROOT}");
+    println!("cargo:rerun-if-changed={DATAPACK_ROOT}");
     let mut paths = Vec::new();
     collect(&root, &mut paths);
     paths.sort();

@@ -23,7 +23,7 @@ use steel_registry::{sound_events, vanilla_damage_types, vanilla_game_events, va
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
 
-use crate::behavior::BLOCK_BEHAVIORS;
+use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::entity::EntityTable;
 use crate::entity::damage::DamageSource;
 use crate::entity::prelude::*;
@@ -311,6 +311,7 @@ impl FireworkRocketEntity {
                         to,
                         ClipBlockShape::Collider,
                         ClipFluid::None,
+                        BlockCollisionContext::entity(self.position().y, self.is_descending()),
                     )
                     .is_miss()
             });

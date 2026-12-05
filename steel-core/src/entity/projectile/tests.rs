@@ -12,8 +12,11 @@ use steel_utils::{ChunkPos, Direction};
 use crate::behavior::init_behaviors;
 use crate::block_entity::init_block_entities;
 use crate::entity::EntityProps;
-use crate::entity::entities::FireworkRocketEntity;
-use crate::test_support::{TestPlayerBuilder, world_border_projectile_test_world};
+use crate::entity::entities::{ArrowEntity, FireworkRocketEntity};
+use crate::test_support::{
+    TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk,
+    world_border_projectile_test_world,
+};
 use crate::{entity::EntityBase, test_support::test_world};
 
 struct OwnerCollisionProjectile {
@@ -383,4 +386,66 @@ fn base_block_hit_dispatches_vanilla_block_callbacks() {
     let result = chunk_map.chunk_runtime.block_on(block_callback_test);
 
     assert_eq!(result, Some(()));
+}
+
+#[test]
+fn deflected_arrow_leaves_an_invulnerable_creative_player() {
+    init_vanilla_registry();
+    init_behaviors();
+
+    let world_fixture = fresh_test_world("deflected_arrow_creative_player");
+    let world = &world_fixture.world;
+    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+
+    let player = TestPlayerBuilder::new(Arc::clone(world), "Target", 1).build();
+    player.base().set_position_local(DVec3::new(0.0, 64.0, 0.0));
+    player.set_client_loaded(true);
+    player.restore_game_modes(GameType::Creative, None);
+    player
+        .abilities
+        .lock()
+        .update_for_game_mode(GameType::Creative);
+    world
+        .try_add_entity(Arc::clone(&player) as SharedEntity)
+        .expect("player should attach to the loaded chunk");
+
+    // Flying along -z toward the player's +z face at z = 0.3.
+    let arrow = ArrowEntity::new(
+        &vanilla_entities::ARROW,
+        2,
+        DVec3::new(0.0, 64.9, 0.5),
+        Arc::downgrade(world),
+    );
+    arrow.set_velocity(DVec3::new(0.0, 0.0, -0.5));
+    world
+        .try_add_entity(Arc::clone(&arrow) as SharedEntity)
+        .expect("arrow should attach to the loaded chunk");
+
+    let health_before = player.living().health();
+
+    arrow.tick();
+    assert!(
+        arrow.velocity().z > 0.0,
+        "the creative player must deflect the arrow instead of taking the hit"
+    );
+    let surface_z = arrow.position().z;
+    assert!(
+        (0.29..=0.31).contains(&surface_z),
+        "arrow should stop on the player's surface, got {surface_z}"
+    );
+
+    // A deflected arrow resting on the surface must keep moving away. If
+    // clipping treats the surface as a new entry hit, it is snapped back
+    // every tick and hovers on the player.
+    for _ in 0..5 {
+        arrow.tick();
+    }
+
+    assert!(
+        arrow.position().z > surface_z + 0.05,
+        "arrow stayed on the player's surface at z={}",
+        arrow.position().z
+    );
+    assert!(!arrow.is_removed());
+    assert_eq!(player.living().health(), health_before);
 }

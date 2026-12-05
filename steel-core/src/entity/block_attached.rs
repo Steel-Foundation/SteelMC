@@ -109,6 +109,9 @@ pub trait Parts: Entity + Has<BlockAttachment> {
     /// Drops what the entity leaves behind when it pops off.
     fn drop_item(&self, world: &World, caused_by: Option<&dyn Entity>);
 
+    /// Called before this block-attached entity is killed.
+    fn on_killed(&self) {}
+
     /// Places the entity and its bounding box around its block.
     fn recalculate_bounding_box(&self) -> Result<(), EntityMoveError>;
 
@@ -150,6 +153,7 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E> {
     EntityProps {
         tick: tick::<E>,
         hurt: hurt::<E>,
+        kill: kill::<E>,
         is_pickable: is_pickable::<E>,
         skip_attack_interaction: skip_attack_interaction::<E>,
         ignore_explosion: ignore_explosion::<E>,
@@ -204,9 +208,15 @@ pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, _amount:
     true
 }
 
+/// `BlockAttachedEntity`'s [`EntityProps::kill`].
+pub fn kill<E: Parts>(entity: &E, _world: &World) {
+    kill_attributed(entity, None);
+}
+
 /// Vanilla `BlockAttachedEntity.kill(level, attributedTo)`: the death game
 /// event names the attacker instead of the entity itself.
-fn kill_attributed(entity: &dyn Entity, attributed_to: Option<&dyn Entity>) {
+fn kill_attributed<E: Parts>(entity: &E, attributed_to: Option<&dyn Entity>) {
+    entity.on_killed();
     entity.set_removed(RemovalReason::Killed);
     entity.game_event_with_source_entity(
         &vanilla_game_events::ENTITY_DIE,

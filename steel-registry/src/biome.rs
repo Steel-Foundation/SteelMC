@@ -18,6 +18,7 @@ pub struct Biome {
     pub temperature_modifier: TemperatureModifier,
     pub effects: BiomeEffects,
     pub creature_spawn_probability: f32,
+    pub creature_world_gen_spawn_probability: Option<f32>,
     pub spawners: FxHashMap<String, Vec<SpawnerData>>,
     pub spawn_costs: FxHashMap<Identifier, SpawnCost>,
     pub carvers: Vec<Identifier>,

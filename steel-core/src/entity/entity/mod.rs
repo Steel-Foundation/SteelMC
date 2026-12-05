@@ -45,7 +45,8 @@ pub use body::{
 pub use combat::{
     attackable, award_kill_score, block_explosion_resistance, can_be_hit_by_projectile,
     explosion_damage_origin, explosion_indirect_source, ignore_explosion, kill, killed_entity,
-    on_explosion_hit, should_block_explode, skip_attack_interaction,
+    on_explosion_hit, projectile_receives_side_effects_on_hit, should_block_explode,
+    skip_attack_interaction,
 };
 pub use fire::{
     can_freeze, fire_ignite_extra_ticks, fire_immune, fire_immune_ticks, remaining_fire_ticks_cap,
@@ -62,7 +63,7 @@ pub use motion::{
     air_drag, backs_off_from_edge, can_be_collided_with, can_collide_with, can_simulate_movement,
     cause_fall_damage, check_fall_damage, default_gravity, effective_gravity,
     is_hard_collision_relevant, is_suppressing_bounce, known_movement, known_speed, max_up_step,
-    move_entity, push_entity, push_impulse, teleport_to, try_set_position,
+    move_entity, push_entity, push_impulse, set_no_physics, teleport_to, try_set_position,
     uses_client_movement_packets,
 };
 pub use persistence::apply_implicit_item_components;
@@ -516,6 +517,11 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
     /// Returns this entity as an item frame when it has item-frame behavior.
     fn as_item_frame(&self) -> Option<&dyn ItemFrame> {
         try_as_dyn::<Self, dyn ItemFrame>(self)
+    }
+
+    /// Returns the attachment-geometry capability used by frames and paintings.
+    fn as_hanging_entity(&self) -> Option<&dyn HangingEntity> {
+        try_as_dyn::<Self, dyn HangingEntity>(self)
     }
 
     /// Returns this entity as a multipart sub-entity, in place of vanilla's
