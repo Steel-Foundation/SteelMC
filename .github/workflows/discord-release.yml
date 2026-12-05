@@ -23,22 +23,38 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
           RELEASE_TAG: ${{ github.event.client_payload.tag || inputs.tag }}
         run: |
-          # Discord caps embed descriptions at 4096 characters.
-          # Point the generated "Full Changelog" compare link at the release page instead.
+          # Strip GitHub's generated HTML comment (Discord shows it as text), shorten PR URLs
+          # to "#123", and point "Full Changelog" at the release page. Notes are split on line
+          # boundaries into stacked embeds; past the message budget they end with a release link.
           gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" | jq '
-          .html_url as $url
-          | .body = ((.body // "") | sub("\\*\\*Full Changelog\\*\\*: \\S+"; "**Full Changelog**: " + $url))
+          # Discord limits: 4096 chars per embed description, 6000 across all embeds of one message.
+          # Budgets keep a margin below both.
+          4000 as $per_embed
+          | 5900 as $per_message
+          | .html_url as $url
+          | .published_at as $published
+          | "Steel \(.name // .tag_name) released" as $title
+          | ("\n\n… (truncated, [see full release](" + $url + "))") as $more
+          | ($per_message - ($title | length)) as $budget
+          | (.body // ""
+            | gsub("<!--[\\s\\S]*?-->\\s*"; "")
+            | gsub("https://github\\.com/[^/\\s]+/[^/\\s]+/pull/(?<n>\\d+)"; "#\(.n)")
+            | sub("\\*\\*Full Changelog\\*\\*: \\S+"; "**Full Changelog**: " + $url)
+            | if length > $budget then (.[:$budget - ($more | length)] | sub("\n[^\n]*\\z"; "")) + $more else . end
+            # Pack whole lines into chunks of at most $per_embed chars, one chunk per embed.
+            | reduce split("\n")[] as $line ([];
+                if length > 0 and (.[length - 1] | length) + 1 + ($line | length) <= $per_embed
+                then .[length - 1] += "\n" + $line
+                else . + [$line] end)
+            ) as $parts
           | {
-            username: "Steel Releases",
-            allowed_mentions: { parse: [] },
-            embeds: [{
-              title: "Steel \(.name // .tag_name) released",
-              url: .html_url,
-              color: 5793266,
-              description: (.body // "" | if length > 4000 then .[:4000] + "\n\n… (truncated, see full release)" else . end),
-              timestamp: .published_at
-            }]
-          }' > payload.json
+              username: "Steel Releases",
+              allowed_mentions: { parse: [] },
+              embeds: [$parts[] | { color: 5793266, description: . }]
+            }
+          | .embeds[0] += { title: $title, url: $url }
+          | .embeds[(.embeds | length) - 1].timestamp = $published
+          ' > payload.json
 
           curl --fail-with-body -sS -H "Content-Type: application/json" \
             -d @payload.json "${DISCORD_WEBHOOK_URL}"
