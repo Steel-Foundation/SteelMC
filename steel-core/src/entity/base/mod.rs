@@ -33,6 +33,7 @@ use text_components::TextComponent;
 use uuid::Uuid;
 
 use crate::entity::damage::DamageHistoryBinding;
+use crate::entity::dismount_helper;
 use crate::entity::fluid_contact::EntityFluidContact;
 use crate::entity::{
     EntityGeneration, EntityLevelCallback, EntityMoveError, InsideBlockEffectType,
@@ -1068,7 +1069,16 @@ impl EntityBase {
         if reason.should_destroy() {
             self.stop_riding_relationship();
         }
-        self.eject_passenger_relationships();
+        let ejected = self.eject_passenger_relationships();
+        // TODO: Vanilla dismounts passengers for every removal reason; Steel only
+        // does so for destroyed vehicles until unload and dimension changes
+        // tolerate passengers being moved during removal.
+        if reason.should_destroy() {
+            let vehicle_y = self.position().y;
+            for passenger in ejected {
+                dismount_helper::dismount_removed_vehicle(passenger.as_ref(), vehicle_y);
+            }
+        }
     }
 
     fn stop_riding_relationship(&self) {
@@ -1085,7 +1095,8 @@ impl EntityBase {
         }
     }
 
-    fn eject_passenger_relationships(&self) {
+    /// Clears every passenger relationship, returning the ejected passengers.
+    fn eject_passenger_relationships(&self) -> Vec<SharedEntity> {
         let passengers = {
             let mut relationships = self.relationships.lock();
             let passengers = relationships.passengers();
@@ -1093,11 +1104,16 @@ impl EntityBase {
             passengers
         };
 
-        for passenger in passengers {
-            if passenger.base().clear_vehicle_if(self.id) {
-                passenger.base().set_boarding_cooldown(BOARDING_COOLDOWN);
-            }
-        }
+        passengers
+            .into_iter()
+            .filter(|passenger| {
+                let ejected = passenger.base().clear_vehicle_if(self.id);
+                if ejected {
+                    passenger.base().set_boarding_cooldown(BOARDING_COOLDOWN);
+                }
+                ejected
+            })
+            .collect()
     }
 
     fn clear_vehicle_if(&self, vehicle_id: i32) -> bool {

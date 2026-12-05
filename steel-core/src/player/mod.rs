@@ -106,6 +106,7 @@ use crate::enchantment_helper;
 use crate::entity::LivingEntityRef;
 use crate::entity::blocks_attacks;
 use crate::entity::damage::DamageSource;
+use crate::entity::dismount_helper;
 use crate::entity::entities::ExperienceOrbEntity;
 use crate::entity::{
     ActiveItemUseState, DEATH_DURATION, Entity, EntityAnchor, EntityBase, EntityEventSource,
@@ -1485,6 +1486,15 @@ impl Entity for Player {
             old_vehicle.id(),
             Self::passenger_ids_for_packet(old_vehicle.as_ref()),
         ));
+        dismount_helper::dismount_vehicle(self, old_vehicle.as_ref());
+    }
+
+    fn dismount_poses(&self) -> &'static [EntityPose] {
+        &[
+            EntityPose::Standing,
+            EntityPose::Sneaking,
+            EntityPose::Swimming,
+        ]
     }
 
     fn teleport_to(&self, pos: DVec3) -> Result<(), EntityMoveError> {

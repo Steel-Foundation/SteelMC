@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::entity::{
-    entities::objects::vehicles::AbstractMinecart, leash::Leashable, pushing::EntityPush,
+    dismount_helper, entities::objects::vehicles::AbstractMinecart, leash::Leashable,
+    pushing::EntityPush,
 };
 use rand::{RngExt, rng};
 use steel_math::trig;
@@ -703,8 +704,17 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     }
 
     /// Stops riding the current vehicle, if any.
+    ///
+    /// Living entities are then moved off the vehicle, matching vanilla
+    /// `LivingEntity.stopRiding`.
     fn stop_riding(&self) {
+        let old_vehicle = self.vehicle();
         self.base().stop_riding();
+        if let Some(old_vehicle) = old_vehicle
+            && self.is_living_entity()
+        {
+            dismount_helper::dismount_vehicle(self.as_entity_event_source(), old_vehicle.as_ref());
+        }
     }
 
     /// Dismounts every passenger from this entity.
@@ -846,6 +856,27 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     /// Returns the vehicle-relative position where this passenger attaches to.
     fn passenger_attachment_point(&self, passenger: &dyn Entity) -> DVec3 {
         self.default_passenger_attachment_point(passenger)
+    }
+
+    /// Where `passenger` is placed when it stops riding this entity.
+    ///
+    /// Vanilla parity: `Entity.getDismountLocationForPassenger`.
+    fn dismount_location_for_passenger(&self, passenger: &dyn Entity) -> DVec3 {
+        self.default_dismount_location_for_passenger(passenger)
+    }
+
+    /// Vanilla base `Entity.getDismountLocationForPassenger`: on top of this
+    /// entity's bounding box.
+    fn default_dismount_location_for_passenger(&self, _passenger: &dyn Entity) -> DVec3 {
+        let position = self.position();
+        DVec3::new(position.x, self.bounding_box().max_y(), position.z)
+    }
+
+    /// Poses this entity may take when dismounting, in order of preference.
+    ///
+    /// Vanilla parity: `LivingEntity.getDismountPoses`.
+    fn dismount_poses(&self) -> &'static [EntityPose] {
+        &[EntityPose::Standing]
     }
 
     /// Returns the world position where `passenger` should ride this vehicle.
