@@ -10,7 +10,7 @@ use crate::entity::{InsideBlockEffectCollector, RemovalReason};
 const DEFAULT_GRAVITY: f64 = 0.03;
 
 /// Vanilla drag multiplier while submerged (`ThrowableProjectile.applyInertia`).
-const WATER_INERTIA: f32 = 0.8;
+const WATER_INERTIA: f64 = 0.8_f32 as f64;
 
 /// Vanilla-shaped behavior shared by entities that extend `ThrowableProjectile`.
 pub trait ThrowableProjectile: Projectile {
@@ -28,7 +28,7 @@ pub trait ThrowableProjectile: Projectile {
     fn apply_inertia(&self) {
         let inertia = if self.is_in_water() {
             // VANILLA CLIENT-LOCAL: `ThrowableProjectile.tick` creates the trailing bubbles.
-            f64::from(WATER_INERTIA)
+            WATER_INERTIA
         } else {
             f64::from(ThrowableProjectile::get_air_drag(self))
         };
