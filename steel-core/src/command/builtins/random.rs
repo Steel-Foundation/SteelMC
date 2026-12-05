@@ -49,20 +49,7 @@ fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
                 )
                 .then(
                     argument("sequence", SteelArgumentType::storage_key())
-                        .suggests(
-                            |c: &SteelSuggestionContext<'_, CommandSource>,
-                             b: &mut SuggestionsBuilder<'_>| {
-                                if let Some(sequences) =
-                                    &*c.source().world().random_sequences.read()
-                                {
-                                    let identifiers: Vec<Identifier> = sequences.sequence_keys();
-                                    suggest_list(
-                                        b,
-                                        identifiers.into_iter().map(|id| id.to_string()),
-                                    )
-                                }
-                            },
-                        )
+                        .suggests(suggest_sequence)
                         .executes(reset_sequence)
                         .then(
                             argument("seed", ArgumentType::integer(i32::MIN, i32::MAX))
@@ -80,6 +67,7 @@ fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
         )
 }
 
+/// Builds a command node for /random value and /random roll
 fn draw_random_value_tree(
     name: &str,
     announce: bool,
@@ -89,18 +77,18 @@ fn draw_random_value_tree(
             .executes(move |ctx| random_sample(ctx, announce))
             .then(
                 argument("sequence", SteelArgumentType::storage_key())
-                    .suggests(
-                        |c: &SteelSuggestionContext<'_, CommandSource>,
-                         b: &mut SuggestionsBuilder<'_>| {
-                            if let Some(sequences) = &*c.source().world().random_sequences.read() {
-                                let identifiers: Vec<Identifier> = sequences.sequence_keys();
-                                suggest_list(b, identifiers.into_iter().map(|id| id.to_string()))
-                            }
-                        },
-                    )
+                    .suggests(suggest_sequence)
                     .executes(move |ctx| random_sample(ctx, announce)),
             ),
     )
+}
+
+/// Suggest all sequence identifiers from `world::random_sequences`
+fn suggest_sequence(c: &SteelSuggestionContext<'_, CommandSource>, b: &mut SuggestionsBuilder<'_>) {
+    if let Some(sequences) = &*c.source().world().random_sequences.read() {
+        let identifiers: Vec<Identifier> = sequences.sequence_keys();
+        suggest_list(b, identifiers.into_iter().map(|id| id.to_string()))
+    }
 }
 
 /// Used for /random roll and /random value.
@@ -128,7 +116,7 @@ fn random_sample(
         ));
     }
 
-    let bound = (span + 1) as i32;
+    let bound = i32::try_from(span + 1).unwrap_or(i32::MAX);
 
     let value: i32 = if let Ok(identifier) = ctx.identifier("sequence") {
         random_sequences(ctx.source())?
@@ -148,7 +136,7 @@ fn random_sample(
                 ])
                 .component(),
             None,
-        )
+        );
     } else {
         ctx.source().send_success(
             &COMMANDS_RANDOM_SAMPLE_SUCCESS
@@ -232,6 +220,7 @@ fn reset_all_sequence_and_set_new_default(
     Ok(i32::try_from(count).unwrap_or(i32::MAX))
 }
 
+/// Helper to retrieve the random sequences from the world.
 fn random_sequences(source: &CommandSource) -> Result<Arc<RandomSequences>, CommandSyntaxError> {
     source
         .world()
