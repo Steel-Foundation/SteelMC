@@ -23,38 +23,38 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
           RELEASE_TAG: ${{ github.event.client_payload.tag || inputs.tag }}
         run: |
-          # Strip GitHub's generated HTML comment (Discord shows it as text), shorten PR URLs
-          # to "#123", and point "Full Changelog" at the release page. Notes are split on line
-          # boundaries into stacked embeds; past the message budget they end with a release link.
-          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" | jq '
-          # Discord limits: 4096 chars per embed description, 6000 across all embeds of one message.
-          # Budgets keep a margin below both.
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" | jq -c '
+          # Discord caps an embed description at 4096 chars; keep a margin below it.
           4000 as $per_embed
-          | 5900 as $per_message
           | .html_url as $url
           | .published_at as $published
           | "Steel \(.name // .tag_name) released" as $title
-          | ("\n\n… (truncated, [see full release](" + $url + "))") as $more
-          | ($per_message - ($title | length)) as $budget
           | (.body // ""
+            # GitHub prefixes generated notes with an HTML comment that Discord shows as text.
             | gsub("<!--[\\s\\S]*?-->\\s*"; "")
             | gsub("https://github\\.com/[^/\\s]+/[^/\\s]+/pull/(?<n>\\d+)"; "#\(.n)")
             | sub("\\*\\*Full Changelog\\*\\*: \\S+"; "**Full Changelog**: " + $url)
-            | if length > $budget then (.[:$budget - ($more | length)] | sub("\n[^\n]*\\z"; "")) + $more else . end
-            # Pack whole lines into chunks of at most $per_embed chars, one chunk per embed.
             | reduce split("\n")[] as $line ([];
                 if length > 0 and (.[length - 1] | length) + 1 + ($line | length) <= $per_embed
                 then .[length - 1] += "\n" + $line
                 else . + [$line] end)
             ) as $parts
+          | ($parts | length) as $count
+          | range($count) as $i
           | {
               username: "Steel Releases",
               allowed_mentions: { parse: [] },
-              embeds: [$parts[] | { color: 5793266, description: . }]
+              embeds: [
+                { color: 5793266, description: $parts[$i] }
+                + (if $i == 0 then { title: $title, url: $url } else {} end)
+                + (if $i == $count - 1 then { timestamp: $published } else {} end)
+              ]
             }
-          | .embeds[0] += { title: $title, url: $url }
-          | .embeds[(.embeds | length) - 1].timestamp = $published
-          ' > payload.json
+          ' > payloads.jsonl
 
-          curl --fail-with-body -sS -H "Content-Type: application/json" \
-            -d @payload.json "${DISCORD_WEBHOOK_URL}"
+          # Stay under Discord's webhook rate limit (about 5 requests per 2 seconds).
+          while IFS= read -r payload; do
+            curl --fail-with-body -sS -H "Content-Type: application/json" \
+              -d "${payload}" "${DISCORD_WEBHOOK_URL}"
+            sleep 1
+          done < payloads.jsonl
