@@ -336,3 +336,96 @@ fn domain_worlds_share_sequences_and_domains_stay_isolated() {
         assert_eq!(domains.save(&worlds).await.expect("clean save"), 0);
     });
 }
+
+fn draw_three(sequences: &RandomSequences, id: &Identifier) -> [i32; 3] {
+    [
+        sequences.with_sequence(id, |rng| rng.next_i32_bounded(1000)),
+        sequences.with_sequence(id, |rng| rng.next_i32_bounded(1000)),
+        sequences.with_sequence(id, |rng| rng.next_i32_bounded(1000)),
+    ]
+}
+
+#[test]
+fn reset_single_sequence_restores_initial_stream() {
+    let sequences = RandomSequences::new_for_test(12345);
+    let id = Identifier::vanilla_static("test");
+
+    let initial = draw_three(&sequences, &id);
+    sequences.reset(&id);
+    let after_reset = draw_three(&sequences, &id);
+
+    assert_eq!(initial, after_reset);
+}
+
+#[test]
+fn reset_nonexistent_sequence_registers_key() {
+    let sequences = RandomSequences::new_for_test(12345);
+    let id = Identifier::vanilla_static("newly_reset");
+
+    assert!(sequences.sequence_keys().is_empty());
+    sequences.reset(&id);
+    assert_eq!(sequences.sequence_keys(), vec![id]);
+}
+
+#[test]
+fn reset_with_does_not_overwrite_global_defaults() {
+    let sequences = RandomSequences::new_for_test(12345);
+    let id_a = Identifier::vanilla_static("a");
+    let id_b = Identifier::vanilla_static("b");
+    let id_c = Identifier::vanilla_static("c");
+
+    sequences.reset_with(&id_a, 42, false, false);
+    sequences.reset_with(&id_b, 42, false, false);
+
+    assert_eq!(draw_three(&sequences, &id_a), draw_three(&sequences, &id_b));
+
+    let separate = RandomSequences::new_for_test(12345);
+    assert_eq!(draw_three(&sequences, &id_c), draw_three(&separate, &id_c));
+}
+
+#[test]
+fn reset_all_with_defaults_clears_and_updates_future_sequences() {
+    let sequences = RandomSequences::new_for_test(12345);
+    let id_a = Identifier::vanilla_static("a");
+    let id_b = Identifier::vanilla_static("b");
+
+    let _ = sequences.with_sequence(&id_a, |rng| rng.next_i32_bounded(1000));
+    let _ = sequences.with_sequence(&id_b, |rng| rng.next_i32_bounded(1000));
+
+    sequences.set_seed_defaults(99, false, false);
+    let cleared = sequences.reset_all();
+
+    assert_eq!(cleared, 2);
+    assert!(sequences.sequence_keys().is_empty());
+
+    assert_eq!(draw_three(&sequences, &id_a), draw_three(&sequences, &id_b));
+}
+
+#[test]
+fn persistence_roundtrip_preserves_stream_and_defaults() {
+    let seed = 987_654_321;
+    let sequences = RandomSequences::new_for_test(seed);
+    let id_a = Identifier::vanilla_static("persisted");
+    let id_b = Identifier::vanilla_static("after_reload");
+
+    sequences.set_seed_defaults(7, false, false);
+    let _ = sequences.with_sequence(&id_a, |rng| rng.next_i32_bounded(1000));
+    let expected_next = sequences.with_sequence(&id_a, |rng| rng.next_i32_bounded(1000));
+
+    sequences.reset(&id_a);
+    let _ = sequences.with_sequence(&id_a, |rng| rng.next_i32_bounded(1000));
+
+    let (_, persistent) = sequences
+        .pending_save()
+        .expect("save snapshot should succeed")
+        .expect("sequences should be dirty");
+
+    let reloaded =
+        RandomSequences::from_persistent(seed, persistent).expect("reload should succeed");
+
+    let actual_next = reloaded.with_sequence(&id_a, |rng| rng.next_i32_bounded(1000));
+    assert_eq!(actual_next, expected_next);
+
+    reloaded.reset(&id_a);
+    assert_eq!(draw_three(&reloaded, &id_a), draw_three(&reloaded, &id_b));
+}

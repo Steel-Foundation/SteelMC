@@ -1,5 +1,8 @@
 //! Named vanilla random streams, shared and saved at Steel's domain boundary.
 
+use rustc_hash::FxHashMap;
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::{
     collections::BTreeMap,
     io,
@@ -8,9 +11,6 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-
-use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
 use steel_utils::{
     Identifier,
     locks::{AsyncMutex, SyncMutex, SyncRwLock},
@@ -49,9 +49,9 @@ impl Default for PersistentRandomSequences {
 /// Saved vanilla Xoroshiro streams for one domain, using its default world's seed.
 pub(crate) struct RandomSequences {
     seed: i64,
-    salt: i32,
-    include_world_seed: bool,
-    include_sequence_id: bool,
+    salt: AtomicI32,
+    include_world_seed: AtomicBool,
+    include_sequence_id: AtomicBool,
     sequences: SyncRwLock<FxHashMap<Identifier, Arc<SyncMutex<RandomSource>>>>,
     revision: AtomicU64,
     saved_revision: AtomicU64,
@@ -78,9 +78,9 @@ impl RandomSequences {
         }
         Ok(Self {
             seed,
-            salt: persistent.salt,
-            include_world_seed: persistent.include_world_seed,
-            include_sequence_id: persistent.include_sequence_id,
+            salt: AtomicI32::new(persistent.salt),
+            include_world_seed: AtomicBool::new(persistent.include_world_seed),
+            include_sequence_id: AtomicBool::new(persistent.include_sequence_id),
             sequences: SyncRwLock::new(sequences),
             revision: AtomicU64::new(0),
             saved_revision: AtomicU64::new(0),
@@ -88,12 +88,23 @@ impl RandomSequences {
     }
 
     fn create_sequence(&self, key: &Identifier) -> RandomSource {
-        let seed = (if self.include_world_seed {
-            self.seed
-        } else {
-            0
-        }) ^ i64::from(self.salt);
-        let random = if self.include_sequence_id {
+        self.create_sequence_with(
+            key,
+            self.salt.load(Ordering::Relaxed),
+            self.include_world_seed.load(Ordering::Relaxed),
+            self.include_sequence_id.load(Ordering::Relaxed),
+        )
+    }
+
+    fn create_sequence_with(
+        &self,
+        key: &Identifier,
+        salt: i32,
+        include_world_seed: bool,
+        include_sequence_id: bool,
+    ) -> RandomSource {
+        let seed = (if include_world_seed { self.seed } else { 0 }) ^ i64::from(salt);
+        let random = if include_sequence_id {
             let digest = md5::compute(key.to_string());
             let mut lo = [0; 8];
             let mut hi = [0; 8];
@@ -109,20 +120,39 @@ impl RandomSequences {
         RandomSource::Xoroshiro(random)
     }
 
-    pub(crate) fn with_random<T>(
+    pub(crate) fn set_seed_defaults(
         &self,
-        key: &Identifier,
-        use_random: impl FnOnce(&mut RandomSource) -> LootResult<T>,
-    ) -> LootResult<T> {
+        salt: i32,
+        include_world_seed: bool,
+        include_sequence_id: bool,
+    ) {
+        self.salt.store(salt, Ordering::Relaxed);
+        self.include_world_seed
+            .store(include_world_seed, Ordering::Relaxed);
+        self.include_sequence_id
+            .store(include_sequence_id, Ordering::Relaxed);
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    /// Returns the existing sequence stream or initializes and registers a new one.
+    fn get_or_create_sequence(&self, key: &Identifier) -> Arc<SyncMutex<RandomSource>> {
         let existing = self.sequences.read().get(key).cloned();
-        let source = existing.unwrap_or_else(|| {
+        existing.unwrap_or_else(|| {
             Arc::clone(
                 self.sequences
                     .write()
                     .entry(key.clone())
                     .or_insert_with(|| Arc::new(SyncMutex::new(self.create_sequence(key)))),
             )
-        });
+        })
+    }
+
+    pub(crate) fn with_random<T>(
+        &self,
+        key: &Identifier,
+        use_random: impl FnOnce(&mut RandomSource) -> LootResult<T>,
+    ) -> LootResult<T> {
+        let source = self.get_or_create_sequence(key);
         // Handwritten tables may re-enter loot generation. Never wait on a stream
         // already borrowed by that call (or another domain world worker).
         // TODO: Coordinate shared-sequence access across world workers without
@@ -132,6 +162,19 @@ impl RandomSequences {
                 "named sequence is already in use",
             ));
         };
+        let result = use_random(&mut random);
+        self.revision.fetch_add(1, Ordering::Release);
+        result
+    }
+
+    /// Executes a closure against a named sequence stream and marks sequences dirty.
+    pub(crate) fn with_sequence<T>(
+        &self,
+        key: &Identifier,
+        use_random: impl FnOnce(&mut RandomSource) -> T,
+    ) -> T {
+        let source = self.get_or_create_sequence(key);
+        let mut random = source.lock();
         let result = use_random(&mut random);
         self.revision.fetch_add(1, Ordering::Release);
         result
@@ -169,12 +212,50 @@ impl RandomSequences {
         Ok(Some((
             revision,
             PersistentRandomSequences {
-                salt: self.salt,
-                include_world_seed: self.include_world_seed,
-                include_sequence_id: self.include_sequence_id,
+                salt: self.salt.load(Ordering::Relaxed),
+                include_world_seed: self.include_world_seed.load(Ordering::Relaxed),
+                include_sequence_id: self.include_sequence_id.load(Ordering::Relaxed),
                 sequences,
             },
         )))
+    }
+
+    /// Returns all currently instantiated sequence identifiers for command suggestions.
+    pub(crate) fn sequence_keys(&self) -> Vec<Identifier> {
+        self.sequences.read().keys().cloned().collect()
+    }
+
+    /// Resets a single sequence using the current global defaults.
+    pub(crate) fn reset(&self, key: &Identifier) {
+        let source = self.create_sequence(key);
+        self.sequences
+            .write()
+            .insert(key.clone(), Arc::new(SyncMutex::new(source)));
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    /// Resets a single sequence with explicit seed parameters (without changing global defaults).
+    pub(crate) fn reset_with(
+        &self,
+        key: &Identifier,
+        salt: i32,
+        include_world_seed: bool,
+        include_sequence_id: bool,
+    ) {
+        let source = self.create_sequence_with(key, salt, include_world_seed, include_sequence_id);
+        self.sequences
+            .write()
+            .insert(key.clone(), Arc::new(SyncMutex::new(source)));
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    /// Clears all sequences (used by `/random reset *`).
+    pub(crate) fn reset_all(&self) -> usize {
+        let mut sequences = self.sequences.write();
+        let count = sequences.len();
+        sequences.clear();
+        self.revision.fetch_add(1, Ordering::Release);
+        count
     }
 }
 
