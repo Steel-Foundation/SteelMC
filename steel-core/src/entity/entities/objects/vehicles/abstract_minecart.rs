@@ -7,6 +7,7 @@ use simdnbt::owned::NbtCompound;
 use steel_math::trig;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{Direction, RailShape};
+use steel_registry::entity_data::EntityPose;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_block_tags::BlockTag;
@@ -15,13 +16,13 @@ use steel_utils::axis::Axis;
 use steel_utils::block_util::FoundRectangle;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtNumeric;
-use steel_utils::{BlockPos, BlockStateId};
+use steel_utils::{BlockPos, BlockStateId, WorldAabb};
 
 use super::minecart_behavior::MinecartBehavior;
 use super::vehicle_entity::VehicleEntity;
 use crate::block_entity::block_state_nbt;
 use crate::entity::reset_forward_direction_of_relative_portal_position;
-use crate::entity::{Entity, EntityMovementEmission};
+use crate::entity::{Entity, EntityMovementEmission, dismount_helper};
 use crate::entity::{
     EntitySpawnError, SharedEntity, apply_item_stack_components, create_entity_instance,
 };
@@ -430,6 +431,72 @@ pub trait AbstractMinecart: VehicleEntity + AbstractMinecartEventSource {
         }
     }
 
+    /// Vanilla `AbstractMinecart.getDismountLocationForPassenger`: the first
+    /// free floor beside the cart, trying each dismount pose in turn, else on
+    /// top of the cart.
+    fn minecart_dismount_location_for_passenger(&self, passenger: &dyn Entity) -> DVec3 {
+        let forward = self.motion_direction();
+        let Some(world) = self.level() else {
+            return self.default_dismount_location_for_passenger(passenger);
+        };
+        if forward.get_axis() == Axis::Y {
+            return self.default_dismount_location_for_passenger(passenger);
+        }
+
+        let offsets = dismount_helper::offsets_for_direction(forward);
+        let vehicle_pos = self.block_position();
+        let dismount_poses = passenger.dismount_poses();
+        for &pose in dismount_poses {
+            let dimensions = passenger.dimensions_for_pose(pose);
+            let dismount_area_reach = f64::from(dimensions.width.min(1.0) / 2.0);
+            for &offset_y in pose_dismount_heights(pose) {
+                for (offset_x, offset_z) in offsets {
+                    let target = vehicle_pos.offset(offset_x, offset_y, offset_z);
+                    let floor_height = dismount_helper::non_climbable_floor_height(&world, target);
+                    if !dismount_helper::is_block_floor_valid(floor_height) {
+                        continue;
+                    }
+                    let location = DVec3::new(
+                        f64::from(target.x()) + 0.5,
+                        f64::from(target.y()) + floor_height,
+                        f64::from(target.z()) + 0.5,
+                    );
+                    let dismount_box = WorldAabb::entity_box(
+                        location.x,
+                        location.y,
+                        location.z,
+                        dismount_area_reach,
+                        f64::from(dimensions.height),
+                    );
+                    if dismount_helper::can_passenger_dismount_to(&world, passenger, &dismount_box)
+                    {
+                        passenger.set_pose(pose);
+                        return location;
+                    }
+                }
+            }
+        }
+
+        let vehicle_top = self.bounding_box().max_y();
+        let ceiling_search_start =
+            BlockPos::new(vehicle_pos.x(), vehicle_top.floor() as i32, vehicle_pos.z());
+        for &pose in dismount_poses {
+            let pose_height = f64::from(passenger.dimensions_for_pose(pose).height);
+            let block_coverage_y =
+                (vehicle_top - f64::from(ceiling_search_start.y()) + pose_height).ceil() as i32;
+            let ceiling_above_vehicle =
+                dismount_helper::find_ceiling_from(ceiling_search_start, block_coverage_y, |pos| {
+                    dismount_helper::collision_shape(&world, pos)
+                });
+            if vehicle_top + pose_height <= ceiling_above_vehicle {
+                passenger.set_pose(pose);
+                break;
+            }
+        }
+
+        self.default_dismount_location_for_passenger(passenger)
+    }
+
     /// Saves display settings, flipped rotation, and first-tick state to NBT.
     fn save_abstract_minecart_data(&self, nbt: &mut NbtCompound) {
         if let Some(display_state) = self.custom_display_block() {
@@ -542,3 +609,14 @@ pub(crate) fn create_minecart(
 #[cfg(test)]
 #[path = "tests/abstract_minecart.rs"]
 mod tests;
+
+/// Vertical block offsets tried for each dismount pose.
+///
+/// Vanilla parity: `AbstractMinecart.POSE_DISMOUNT_HEIGHTS`.
+const fn pose_dismount_heights(pose: EntityPose) -> &'static [i32] {
+    match pose {
+        EntityPose::Standing | EntityPose::Sneaking => &[0, 1, -1],
+        EntityPose::Swimming => &[0, 1],
+        _ => &[],
+    }
+}
