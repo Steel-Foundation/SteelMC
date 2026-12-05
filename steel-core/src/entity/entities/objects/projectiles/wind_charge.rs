@@ -98,6 +98,7 @@ impl WindChargeEntity {
 }
 
 impl EntityTable for WindChargeEntity {
+    type Layer = AbstractWindChargeLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: Self::entity_tick,
         ..wind_charge::entity_props()

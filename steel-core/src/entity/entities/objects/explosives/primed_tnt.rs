@@ -316,6 +316,7 @@ impl PrimedTntEntity {
 }
 
 impl EntityTable for PrimedTntEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         // `PrimedTnt.tick` never calls `super`.
         tick: Self::entity_tick,

@@ -89,6 +89,7 @@ impl FromEntityBase for SquidEntity {
 }
 
 impl EntityTable for SquidEntity {
+    type Layer = AgeableLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         default_gravity: |_| 0.08,
         movement_emission: |_| EntityMovementEmission::Events,
@@ -96,7 +97,7 @@ impl EntityTable for SquidEntity {
         is_pushed_by_fluid: |_| false,
         base_tick: Self::water_creature_base_tick,
         hurt: Self::entity_hurt,
-        ..mob::entity_props()
+        ..ageable::entity_props()
     };
 }
 
@@ -111,6 +112,7 @@ impl AgeableTable for SquidEntity {
             );
             Some(squid)
         },
+        ..AgeableProps::new()
     };
 }
 

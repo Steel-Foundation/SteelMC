@@ -142,6 +142,7 @@ impl Default for InsideBlockEffectCollector {
 mod tests {
     use crate::entity::EntityTable;
     use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
@@ -182,6 +183,7 @@ mod tests {
     crate::entity::impl_test_downcast_type!(EffectTestEntity);
 
     impl EntityTable for EffectTestEntity {
+        type Layer = EntityLayer;
         const ENTITY: EntityProps<Self> = EntityProps {
             is_alive: |entity| !entity.is_removed() && *entity.alive.lock(),
             apply_inside_block_effect: Self::entity_apply_inside_block_effect,

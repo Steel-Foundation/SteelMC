@@ -1,3 +1,4 @@
+use crate::entity::layer::EntityLayer;
 use crate::entity::{EntityProps, EntityTable};
 use std::sync::{
     Arc, Weak,
@@ -30,6 +31,7 @@ impl Entity for ReentrantSourceEntity {
 }
 
 impl EntityTable for ReentrantSourceEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps::new();
 }
 

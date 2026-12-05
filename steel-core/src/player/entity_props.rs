@@ -15,6 +15,7 @@ const SMASH_PARTICLE_SPREAD: f32 = 0.3;
 const SMASH_PARTICLE_SPEED: f32 = 0.15;
 
 impl EntityTable for Player {
+    type Layer = LivingLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         // `ServerPlayer.tick` never calls `super`: the player runs the living
         // tick's pieces itself, around the client-driven movement.

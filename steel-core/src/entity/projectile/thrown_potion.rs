@@ -20,7 +20,7 @@ use crate::behavior::blocks::{CampfireBlock, CandleBlock};
 use crate::entity::damage::DamageSource;
 use crate::entity::projectile::throwable_item;
 use crate::entity::projectile::{Projectile, ProjectileProps, throwable};
-use crate::entity::{EntityProps, ProjectileHit, RemovalReason, SharedEntity};
+use crate::entity::{EntityProps, EntityTable, ProjectileHit, RemovalReason, SharedEntity};
 use crate::world::ClipHitResult;
 use crate::world::World;
 
@@ -32,7 +32,7 @@ pub const SPLASH_HORIZONTAL_REACH: f64 = 4.0;
 pub const SPLASH_VERTICAL_REACH: f64 = 2.0;
 
 /// A concrete vanilla `AbstractThrownPotion` type.
-pub trait ThrownPotion: throwable_item::Parts {
+pub trait ThrownPotion: throwable_item::Parts + EntityTable<Layer: IsA<ThrownPotionLayer>> {
     /// Applies the potion's effects where it landed: a splash or a cloud.
     fn on_hit_as_potion(
         &self,
@@ -51,10 +51,10 @@ pub const fn default_gravity<E: ThrownPotion>(_: &E) -> f64 {
 
 /// `AbstractThrownPotion`'s overrides of the entity properties.
 #[must_use]
-pub const fn entity_props<E: ThrownPotion>() -> EntityProps<E> {
+pub const fn entity_props<E: ThrownPotion>() -> EntityProps<E, ThrownPotionLayer> {
     EntityProps {
         default_gravity: default_gravity::<E>,
-        ..throwable::entity_props()
+        ..throwable::entity_props().inherited()
     }
 }
 
@@ -70,12 +70,12 @@ pub fn horizontal_hurt_knockback_direction<E: ThrownPotion>(
 
 /// `AbstractThrownPotion`'s overrides of the projectile properties.
 #[must_use]
-pub const fn projectile_props<E: ThrownPotion>() -> ProjectileProps<E> {
+pub const fn projectile_props<E: ThrownPotion>() -> ProjectileProps<E, ThrownPotionLayer> {
     ProjectileProps {
         horizontal_hurt_knockback_direction: horizontal_hurt_knockback_direction::<E>,
         on_hit: on_hit::<E>,
         on_hit_block: on_hit_block::<E>,
-        ..ProjectileProps::new()
+        ..throwable::projectile_props().inherited()
     }
 }
 

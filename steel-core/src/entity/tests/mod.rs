@@ -1,5 +1,7 @@
 use crate::entity::component::Component;
 use crate::entity::component::Has;
+use crate::entity::layer::EntityLayer;
+use crate::entity::layer::LivingLayer;
 use crate::loot::vanilla_loot_tables;
 use crate::test_support::synced_with_health;
 use std::{
@@ -72,6 +74,7 @@ impl PushableTestEntity {
 impl_test_downcast_type!(PushableTestEntity);
 
 impl EntityTable for PushableTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         is_pushable: |_| true,
         ..EntityProps::new()
@@ -125,6 +128,7 @@ impl Entity for TypedTestEntity {
 }
 
 impl EntityTable for TypedTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps::new();
 }
 
@@ -626,6 +630,7 @@ impl LeashNotificationTestEntity {
 crate::entity::impl_test_downcast_type!(LeashNotificationTestEntity);
 
 impl EntityTable for LeashNotificationTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         notify_leash_holder: Self::entity_notify_leash_holder,
         notify_leashee_removed: Self::entity_notify_leashee_removed,
@@ -674,6 +679,7 @@ impl MultiPassengerTestEntity {
 crate::entity::impl_test_downcast_type!(MultiPassengerTestEntity);
 
 impl EntityTable for MultiPassengerTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         can_add_passenger: |_, _| true,
         ..EntityProps::new()
@@ -742,6 +748,7 @@ impl KnownMovementTestEntity {
 crate::entity::impl_test_downcast_type!(KnownMovementTestEntity);
 
 impl EntityTable for KnownMovementTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         known_movement: |entity| entity.known_movement,
         known_speed: |entity| entity.known_speed,
@@ -884,6 +891,7 @@ impl LivingFluidTestEntity {
 crate::entity::impl_test_downcast_type!(LivingFluidTestEntity);
 
 impl EntityTable for LivingFluidTestEntity {
+    type Layer = LivingLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         is_in_wall: |entity| {
             !entity.living().is_sleeping()
@@ -1263,6 +1271,7 @@ impl ControlledVehicleTestEntity {
 crate::entity::impl_test_downcast_type!(ControlledVehicleTestEntity);
 
 impl EntityTable for ControlledVehicleTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         controlling_passenger: |vehicle| vehicle.controller.clone(),
         ..EntityProps::new()

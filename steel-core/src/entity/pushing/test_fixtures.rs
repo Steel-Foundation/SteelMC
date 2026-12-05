@@ -105,6 +105,7 @@ impl CustomContact {
 crate::entity::impl_test_downcast_type!(CustomContact);
 
 impl EntityTable for CustomContact {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         is_pushable: Self::entity_is_pushable,
         push_entity: Self::entity_push_entity,

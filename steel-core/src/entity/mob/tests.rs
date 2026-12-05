@@ -312,6 +312,7 @@ impl MobTable for DespawnTestMob {
 }
 
 impl EntityTable for DespawnTestMob {
+    type Layer = MobLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         controlling_passenger: |mob| mob.controlling_passenger.lock().clone(),
         ..mob::entity_props()
@@ -379,6 +380,7 @@ impl HiddenTarget {
 crate::entity::impl_test_downcast_type!(HiddenTarget);
 
 impl EntityTable for HiddenTarget {
+    type Layer = LivingLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         ..living_entity::entity_props()
     };
@@ -454,6 +456,7 @@ impl Entity for MobControlVehicleEntity {
 }
 
 impl EntityTable for MobControlVehicleEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps::new();
 }
 

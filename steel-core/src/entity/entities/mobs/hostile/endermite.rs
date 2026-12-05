@@ -65,6 +65,7 @@ impl FromEntityBase for EndermiteEntity {
 impl Enemy for EndermiteEntity {}
 
 impl EntityTable for EndermiteEntity {
+    type Layer = MonsterLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         movement_emission: |_| EntityMovementEmission::Events,
         play_step_sound: Self::entity_play_step_sound,

@@ -85,6 +85,7 @@ impl FromEntityBase for BlazeEntity {
 impl Enemy for BlazeEntity {}
 
 impl EntityTable for BlazeEntity {
+    type Layer = MonsterLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         // `Blaze.isOnFire` reports the charged state instead of fire ticks.
         is_on_fire: Self::is_charged,

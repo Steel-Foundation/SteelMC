@@ -62,6 +62,7 @@ impl Entity for OwnerCollisionProjectile {
 }
 
 impl EntityTable for OwnerCollisionProjectile {
+    type Layer = ProjectileLayer;
     const ENTITY: EntityProps<Self> = super::entity_props();
 }
 
@@ -99,6 +100,7 @@ impl OwnerCollisionTestEntity {
 crate::entity::impl_test_downcast_type!(OwnerCollisionTestEntity);
 
 impl EntityTable for OwnerCollisionTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         is_pickable: |entity| entity.pickable && !entity.is_removed(),
         ..EntityProps::new()

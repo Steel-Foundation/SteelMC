@@ -51,6 +51,7 @@ impl vehicle_entity::VehicleEntity for SpawnerMinecartEntity {
 }
 
 impl EntityTable for SpawnerMinecartEntity {
+    type Layer = AbstractMinecartLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: Self::entity_tick,
         ..abstract_minecart::entity_props()

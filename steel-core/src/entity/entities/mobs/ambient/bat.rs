@@ -69,6 +69,7 @@ impl FromEntityBase for BatEntity {
 }
 
 impl EntityTable for BatEntity {
+    type Layer = MobLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         movement_emission: |_| EntityMovementEmission::Events,
         is_flapping: |bat| !bat.is_resting() && bat.tick_count() % 10 == 0,

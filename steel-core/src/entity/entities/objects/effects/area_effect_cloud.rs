@@ -99,6 +99,7 @@ impl FromEntityBase for AreaEffectCloudEntity {
 }
 
 impl EntityTable for AreaEffectCloudEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: Self::entity_tick,
         piston_push_reaction: |_| PushReaction::IgnoreEntity,

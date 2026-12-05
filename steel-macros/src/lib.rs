@@ -71,7 +71,8 @@ pub fn entity_behavior(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// The `DowncastType` key is `steel:entity/<module_path>::<StructName>`.
 ///
 /// This derive does not implement `EntityTable`; each entity type implements
-/// `EntityTable` (and its layer tables) explicitly, choosing the layer preset.
+/// `EntityTable` (and its layer tables) explicitly, naming its layer and
+/// building each table on that layer's preset.
 ///
 /// Expands to `crate::` paths, so it is only usable inside `steel-core`.
 #[proc_macro_derive(Entity, attributes(entity))]

@@ -139,6 +139,7 @@ impl vehicle_entity::VehicleEntity for TntMinecartEntity {
 }
 
 impl EntityTable for TntMinecartEntity {
+    type Layer = AbstractMinecartLayer;
     // TODO: override `hurt` to explode immediately when the direct entity is a burning
     // `AbstractArrow`, with power from the arrow's velocity, once arrows exist.
     const ENTITY: EntityProps<Self> = EntityProps {

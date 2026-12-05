@@ -46,7 +46,7 @@ use crate::enchantment_helper;
 use crate::entity::component::props::layer_props;
 use crate::entity::component::{Component, Components as _, Has};
 use crate::entity::damage::DamageSource;
-use crate::entity::{Entity, EntityProps, EntityReference, Living, SharedEntity};
+use crate::entity::{Entity, EntityProps, EntityReference, EntityTable, Living, SharedEntity};
 use crate::player::Player;
 use crate::player::game_mode::predicate_matches;
 use crate::world::game_event::GameEventContext;
@@ -238,6 +238,7 @@ layer_props! {
     /// Per-type properties of a vanilla `Projectile`.
     pub struct ProjectileProps<E>: ProjectileMethods for Projectile
     where E: Parts,
+    layer ProjectileLayer,
     table ProjectileTable::PROJECTILE,
     component ProjectileBase {
         /// `Projectile.deflect` with the strength of the deflection on each axis.
@@ -319,7 +320,7 @@ impl Deref for Projectile<'_> {
 }
 
 /// A concrete projectile type: its component and its property table.
-pub trait ProjectileTable: Entity + Has<ProjectileBase> + Sized {
+pub trait ProjectileTable: EntityTable<Layer: IsA<ProjectileLayer>> + Has<ProjectileBase> {
     /// The `Projectile` properties this type runs, built on its layer's preset.
     const PROJECTILE: ProjectileProps<Self>;
 }
@@ -421,7 +422,7 @@ pub fn apply_implicit_item_components<E: Parts>(projectile: &E, item_stack: &Ite
 
 /// `Projectile`'s overrides of the entity properties.
 #[must_use]
-pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: Parts>() -> EntityProps<E, ProjectileLayer> {
     EntityProps {
         tick: tick::<E>,
         hurt: hurt::<E>,
@@ -433,7 +434,7 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E> {
         spawn_data: spawn_data::<E>,
         restore_owner_reference: restore_owner_reference::<E>,
         apply_implicit_item_components: apply_implicit_item_components::<E>,
-        ..EntityProps::new()
+        ..EntityProps::new().inherited()
     }
 }
 

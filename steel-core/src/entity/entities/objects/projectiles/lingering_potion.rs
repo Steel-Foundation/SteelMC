@@ -35,6 +35,7 @@ pub struct LingeringPotionEntity {
 }
 
 impl EntityTable for LingeringPotionEntity {
+    type Layer = ThrownPotionLayer;
     const ENTITY: EntityProps<Self> = thrown_potion::entity_props();
 }
 

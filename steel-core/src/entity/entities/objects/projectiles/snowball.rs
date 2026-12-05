@@ -47,6 +47,7 @@ impl FromEntityBase for SnowballEntity {
 }
 
 impl EntityTable for SnowballEntity {
+    type Layer = ThrowableLayer;
     const ENTITY: EntityProps<Self> = throwable::entity_props();
 }
 
@@ -78,7 +79,7 @@ impl ProjectileTable for SnowballEntity {
     const PROJECTILE: ProjectileProps<Self> = ProjectileProps {
         on_hit: Self::projectile_on_hit,
         on_hit_entity: Self::projectile_on_hit_entity,
-        ..ProjectileProps::new()
+        ..throwable::projectile_props()
     };
 }
 

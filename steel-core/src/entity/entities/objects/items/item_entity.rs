@@ -762,6 +762,7 @@ impl ItemEntity {
 }
 
 impl EntityTable for ItemEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: Self::entity_tick,
         hurt: Self::entity_hurt,

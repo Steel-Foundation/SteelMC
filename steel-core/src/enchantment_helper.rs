@@ -1193,6 +1193,7 @@ mod tests {
     crate::entity::impl_test_downcast_type!(TestLivingEntity);
 
     impl EntityTable for TestLivingEntity {
+        type Layer = LivingLayer;
         const ENTITY: EntityProps<Self> = EntityProps {
             with_weapon_item: Self::entity_with_weapon_item,
             ..living_entity::entity_props()

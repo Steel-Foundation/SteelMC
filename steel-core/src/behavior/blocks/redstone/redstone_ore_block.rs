@@ -119,6 +119,7 @@ impl BlockBehavior for RedStoneOreBlock {
 mod tests {
     use crate::entity::EntityTable;
     use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
     use std::sync::Arc;
 
     use glam::DVec3;
@@ -156,6 +157,7 @@ mod tests {
     }
 
     impl EntityTable for StepEntity {
+        type Layer = EntityLayer;
         const ENTITY: EntityProps<Self> = EntityProps {
             is_stepping_carefully: |entity| entity.careful,
             ..EntityProps::new()

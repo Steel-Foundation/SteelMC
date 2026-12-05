@@ -248,6 +248,7 @@ impl BlockBehavior for BubbleColumnBlock {
 mod tests {
     use crate::entity::EntityTable;
     use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
     use std::sync::Weak;
 
     use glam::DVec3;
@@ -295,6 +296,7 @@ mod tests {
     crate::entity::impl_test_downcast_type!(RecordingEntity);
 
     impl EntityTable for RecordingEntity {
+        type Layer = EntityLayer;
         const ENTITY: EntityProps<Self> = EntityProps {
             on_above_bubble_column: Self::entity_on_above_bubble_column,
             on_inside_bubble_column: Self::entity_on_inside_bubble_column,

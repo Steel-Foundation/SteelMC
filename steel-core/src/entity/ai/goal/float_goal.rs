@@ -100,6 +100,7 @@ mod tests {
     }
 
     impl EntityTable for TestPathfinderMob {
+        type Layer = MobLayer;
         const ENTITY: EntityProps<Self> = mob::entity_props();
     }
 

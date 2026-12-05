@@ -25,27 +25,28 @@ pub trait AbstractWindCharge: Entity {
 
 /// Entity property overrides shared by wind charges.
 #[must_use]
-pub const fn entity_props<E: AbstractWindCharge + hurting::HurtingProjectile>() -> EntityProps<E> {
+pub const fn entity_props<E: AbstractWindCharge + hurting::HurtingProjectile>()
+-> EntityProps<E, AbstractWindChargeLayer> {
     EntityProps {
         tick: tick::<E>,
         can_collide_with: can_collide_with::<E>,
         push_impulse: |_, _| (),
         make_bounding_box_at: make_bounding_box_at::<E>,
         try_set_position: try_set_position::<E>,
-        ..hurting::entity_props()
+        ..hurting::entity_props().inherited()
     }
 }
 
 /// Projectile property overrides shared by wind charges.
 #[must_use]
 pub const fn projectile_props<E: AbstractWindCharge + hurting::HurtingProjectile>()
--> ProjectileProps<E> {
+-> ProjectileProps<E, AbstractWindChargeLayer> {
     ProjectileProps {
         can_hit_entity: can_hit_entity::<E>,
         on_hit: on_hit::<E>,
         on_hit_entity: on_hit_entity::<E>,
         on_hit_block: on_hit_block::<E>,
-        ..hurting::projectile_props()
+        ..hurting::projectile_props().inherited()
     }
 }
 

@@ -8,7 +8,7 @@ use crate::entity::component::{Component, Components as _, Has};
 use crate::entity::entity;
 use crate::entity::leash::{LeashData, LeashSlot, Leashable};
 use crate::entity::prelude::*;
-use crate::entity::{Ageable, EntityProps};
+use crate::entity::{Ageable, EntityProps, EntityTable};
 use crate::physics::MoveResult;
 use pathfinder::tick_path_navigation_target;
 #[cfg(test)]
@@ -403,6 +403,7 @@ layer_props! {
     /// Per-type properties of a vanilla `Mob`.
     pub struct MobProps<E>: MobMethods for Mob
     where E: Parts,
+    layer MobLayer,
     table MobTable::MOB,
     component MobBase {
         /// `Mob.getAmbientSound`.
@@ -590,13 +591,13 @@ pub fn can_dispenser_equip_into_slot<E: Parts>(mob: &E, _: EquipmentSlot) -> boo
 /// `Mob`'s changes to the living defaults: the AI steps run the mob's goals,
 /// daylight burning and item pickup.
 #[must_use]
-pub const fn living_props<E: Parts>() -> LivingProps<E> {
+pub const fn living_props<E: Parts>() -> LivingProps<E, MobLayer> {
     LivingProps {
         server_ai_step: server_ai_step::<E>,
         ai_step: ai_step::<E>,
         base_experience_reward: base_experience_reward::<E>,
         can_dispenser_equip_into_slot: can_dispenser_equip_into_slot::<E>,
-        ..LivingProps::new()
+        ..LivingProps::new().inherited()
     }
 }
 
@@ -682,7 +683,7 @@ pub fn is_effective_ai<E: Parts>(mob: &E) -> bool {
 /// `Mob`'s overrides of entity properties, on top of
 /// [`living_entity::entity_props`](crate::entity::living_entity::entity_props).
 #[must_use]
-pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: Parts>() -> EntityProps<E, MobLayer> {
     EntityProps {
         tick: tick::<E>,
         base_tick: base_tick::<E>,
@@ -690,12 +691,12 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E> {
         controlling_passenger: controlling_passenger::<E>,
         check_despawn: check_despawn::<E>,
         is_effective_ai: is_effective_ai::<E>,
-        ..living_entity::entity_props()
+        ..living_entity::entity_props().inherited()
     }
 }
 
 /// A concrete mob type: its component and its property table.
-pub trait MobTable: LivingParts + Has<MobBase> {
+pub trait MobTable: LivingParts + EntityTable<Layer: IsA<MobLayer>> + Has<MobBase> {
     /// The `Mob` properties this type runs, built on its layer's preset
     /// (`MobProps::new()`, `pathfinder::mob_props()`, ...).
     const MOB: MobProps<Self>;

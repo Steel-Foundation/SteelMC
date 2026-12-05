@@ -50,6 +50,7 @@ impl RelationshipTickTestEntity {
 crate::entity::impl_test_downcast_type!(RelationshipTickTestEntity);
 
 impl EntityTable for RelationshipTickTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: Self::entity_tick,
         ride_tick: Self::entity_ride_tick,

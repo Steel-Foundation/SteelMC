@@ -1,3 +1,5 @@
+use crate::entity::layer::IsA;
+use crate::entity::layer::LivingLayer;
 use steel_math::{DEGREE_90, trig};
 use steel_registry::data_components::vanilla_components::{DEATH_PROTECTION, USE_EFFECTS};
 use steel_registry::entity_data::ParticleList;
@@ -69,6 +71,7 @@ layer_props! {
     /// Per-type properties of a vanilla `LivingEntity`.
     pub struct LivingProps<E>: LivingMethods for Living
     where E: Parts,
+    layer LivingLayer,
     table LivingTable::LIVING,
     component LivingEntityBase {
         /// Current absorption hearts.
@@ -472,7 +475,7 @@ pub fn with_weapon_item<E: Parts>(living: &E, visitor: &mut dyn FnMut(Option<&It
 /// `LivingEntity`'s overrides of entity properties; living entity types build their
 /// [`EntityProps`] on this.
 #[must_use]
-pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: Parts>() -> EntityProps<E, LivingLayer> {
     EntityProps {
         tick: tick::<E>,
         base_tick: base_tick::<E>,
@@ -506,12 +509,12 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E> {
         air_drag: air_drag::<E>,
         effective_gravity: effective_gravity::<E>,
         with_weapon_item: with_weapon_item::<E>,
-        ..EntityProps::new()
+        ..EntityProps::new().inherited()
     }
 }
 
 /// A concrete living entity type: its component and its property table.
-pub trait LivingTable: Entity + Has<LivingEntityBase> + Sized {
+pub trait LivingTable: EntityTable<Layer: IsA<LivingLayer>> + Has<LivingEntityBase> {
     /// The `LivingEntity` properties this type runs, built on its layer's preset
     /// (`LivingProps::new()`, `mob::living_props()`, ...).
     const LIVING: LivingProps<Self>;

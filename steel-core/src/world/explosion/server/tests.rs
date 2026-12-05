@@ -60,6 +60,7 @@ unsafe impl DowncastType for VetoExplosionSource {
 }
 
 impl EntityTable for VetoExplosionSource {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         block_explosion_resistance: Self::entity_block_explosion_resistance,
         should_block_explode: Self::entity_should_block_explode,
@@ -148,6 +149,7 @@ unsafe impl DowncastType for BlockMutatingExposureEntity {
 }
 
 impl EntityTable for BlockMutatingExposureEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         on_explosion_hit: Self::entity_on_explosion_hit,
         ..EntityProps::new()

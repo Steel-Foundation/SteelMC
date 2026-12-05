@@ -19,7 +19,7 @@ use crate::entity::ai::navigation::{
 };
 use crate::entity::ai::path::Path;
 use crate::entity::ai::walk::{MobPathSettings, WalkNodeEvaluator};
-use crate::entity::{Entity, Living, SharedEntity};
+use crate::entity::{Entity, EntityProps, Living, LivingProps, SharedEntity};
 use crate::physics::WorldCollisionProvider;
 use crate::world::{LevelReader, World};
 
@@ -39,12 +39,24 @@ pub fn check_spawn_rules<E: Parts>(mob: &E, _: &Arc<World>, _: EntitySpawnReason
 
 /// `PathfinderMob`'s changes to the mob defaults.
 #[must_use]
-pub const fn mob_props<E: Parts>() -> MobProps<E> {
+pub const fn mob_props<E: Parts>() -> MobProps<E, PathfinderLayer> {
     MobProps {
         is_pathfinder: is_pathfinder::<E>,
         check_spawn_rules: check_spawn_rules::<E>,
-        ..MobProps::new()
+        ..MobProps::new().inherited()
     }
+}
+
+/// `PathfinderMob` overrides no entity property.
+#[must_use]
+pub const fn entity_props<E: Parts>() -> EntityProps<E, PathfinderLayer> {
+    super::entity_props().inherited()
+}
+
+/// `PathfinderMob` overrides no living property.
+#[must_use]
+pub const fn living_props<E: Parts>() -> LivingProps<E, PathfinderLayer> {
+    super::living_props().inherited()
 }
 
 pub(super) fn tick_path_navigation_target(

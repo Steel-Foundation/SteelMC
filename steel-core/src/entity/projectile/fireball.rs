@@ -3,6 +3,7 @@
 //! The item lives in the entity's generated synced data, which starts as a
 //! fire charge; the [`FireballItem`] component saves it.
 
+use crate::entity::layer::FireballLayer;
 use simdnbt::ToNbtTag as _;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
@@ -13,7 +14,7 @@ use steel_utils::{DowncastType, DowncastTypeKey};
 
 use crate::entity::component::{Component, Components as _, Has};
 use crate::entity::projectile::hurting;
-use crate::entity::{Entity, EntityProps};
+use crate::entity::{Entity, EntityProps, ProjectileProps};
 
 const ITEM_TAG: &str = "Item";
 
@@ -95,9 +96,15 @@ impl<E: hurting::HurtingProjectile + Has<FireballItem>> Parts for E {
 
 /// `Fireball`'s overrides of the entity properties.
 #[must_use]
-pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: Parts>() -> EntityProps<E, FireballLayer> {
     EntityProps {
         play_entity_on_fire_extinguished_sound: |_| {},
-        ..hurting::entity_props()
+        ..hurting::entity_props().inherited()
     }
+}
+
+/// `Fireball` overrides no projectile property.
+#[must_use]
+pub const fn projectile_props<E: Parts>() -> ProjectileProps<E, FireballLayer> {
+    hurting::projectile_props().inherited()
 }

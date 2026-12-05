@@ -3,8 +3,8 @@
 //! State lives in the [`Age`] component; behavior lives on the [`Ageable`]
 //! view, which any code holding an entity can obtain with [`Ageable::of`].
 //! [`AgeableProps`] holds the methods `AgeableMob` declares, and
-//! [`living_props`] and [`mob_props`] are the presets an ageable mob type
-//! builds its other tables on.
+//! [`entity_props`], [`living_props`] and [`mob_props`] are the presets an
+//! ageable mob type builds its other tables on.
 
 use crate::entity::EntitySpawnReason;
 use crate::entity::LivingProps;
@@ -35,7 +35,8 @@ use crate::behavior::InteractionResult;
 use crate::entity::component::props::layer_props;
 use crate::entity::component::{Component, Components as _, Has};
 use crate::entity::{
-    AgeableMobGroupData, ENTITIES, Entity, Mob, SharedEntity, SpawnGroupData, mob,
+    AgeableMobGroupData, ENTITIES, Entity, EntityProps, EntityTable, Mob, SharedEntity,
+    SpawnGroupData, mob,
 };
 use crate::world::{DifficultyInstance, World};
 
@@ -56,6 +57,7 @@ layer_props! {
     /// Per-type properties of a vanilla `AgeableMob`.
     pub struct AgeableProps<E>: AgeableMethods for Ageable
     where E: Parts,
+    layer AgeableLayer,
     table AgeableTable::AGEABLE,
     component Age {
         /// `AgeableMob.getBreedOffspring`: creates this mob's offspring with
@@ -75,7 +77,7 @@ pub const fn breed_offspring<E: Parts>(
 }
 
 /// A concrete ageable mob type: its age component and its table.
-pub trait AgeableTable: mob::Parts + Has<Age> {
+pub trait AgeableTable: mob::Parts + EntityTable<Layer: IsA<AgeableLayer>> + Has<Age> {
     /// The `AgeableMob` properties this type runs.
     const AGEABLE: AgeableProps<Self>;
 }
@@ -393,10 +395,10 @@ pub fn ai_step<E: Parts>(entity: &E) -> Option<MoveResult> {
 
 /// `AgeableMob`'s changes to the living defaults.
 #[must_use]
-pub const fn living_props<E: Parts>() -> LivingProps<E> {
+pub const fn living_props<E: Parts>() -> LivingProps<E, AgeableLayer> {
     LivingProps {
         ai_step: ai_step::<E>,
-        ..mob::living_props()
+        ..mob::pathfinder::living_props().inherited()
     }
 }
 
@@ -441,12 +443,18 @@ pub fn finalize_spawn<E: Parts>(
 
 /// `AgeableMob`'s changes to the mob defaults.
 #[must_use]
-pub const fn mob_props<E: Parts>() -> MobProps<E> {
+pub const fn mob_props<E: Parts>() -> MobProps<E, AgeableLayer> {
     MobProps {
         mob_interact: mob_interact::<E>,
         finalize_spawn: finalize_spawn::<E>,
-        ..mob::pathfinder::mob_props()
+        ..mob::pathfinder::mob_props().inherited()
     }
+}
+
+/// `AgeableMob` overrides no entity property.
+#[must_use]
+pub const fn entity_props<E: Parts>() -> EntityProps<E, AgeableLayer> {
+    mob::pathfinder::entity_props().inherited()
 }
 
 /// `AgeableMob.mobInteract` before `super`: toggles a baby's age lock when fed

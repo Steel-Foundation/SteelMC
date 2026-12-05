@@ -13,7 +13,9 @@
 //!   `LivingProps`, `MobProps`, …). A method goes in the table of the class
 //!   that declares it. Each layer has a preset per table, built on its parent
 //!   layer's, listing the layer's overrides: functions of the layer's module
-//!   named after the method. One that extends its parent the way vanilla calls
+//!   named after the method. A type names its [layer](crate::entity::layer) and
+//!   builds each table on that layer's preset; the compiler rejects another
+//!   layer's. One override that extends its parent the way vanilla calls
 //!   `super` calls the parent layer's function:
 //!
 //!   ```ignore

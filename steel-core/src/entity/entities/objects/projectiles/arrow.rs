@@ -66,6 +66,7 @@ impl FromEntityBase for ArrowEntity {
 }
 
 impl EntityTable for ArrowEntity {
+    type Layer = AbstractArrowLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: Self::entity_tick,
         ..arrow::entity_props()

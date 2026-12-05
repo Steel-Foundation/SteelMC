@@ -40,7 +40,10 @@
 //! `super` names the nearest ancestor that has one. A layer that gains an
 //! override must repoint the subtypes that called past it.
 
+use std::marker::PhantomData;
+
 use super::*;
+use crate::entity::layer::{EntityLayer, Extends, IsA};
 
 /// Declares the entity properties: generates [`EntityProps`] and [`EntityMethods`].
 macro_rules! entity_props {
@@ -50,27 +53,43 @@ macro_rules! entity_props {
             fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?;
         )*
     ) => {
-        /// Per-type entity properties, typed for the concrete entity `E`.
-        pub struct EntityProps<E: 'static> {
+        /// Per-type entity properties, typed for the concrete entity `E` and
+        /// the [layer](crate::entity::layer) `L` whose preset they are built on.
+        pub struct EntityProps<E: EntityTable, L = <E as EntityTable>::Layer> {
             $(
                 $(#[$meta])*
                 pub $name: fn(&E $(, $ty)*) $(-> $ret)?,
             )*
+            #[doc(hidden)]
+            pub layer: PhantomData<fn() -> L>,
         }
 
-        impl<E: Entity> EntityProps<E> {
+        impl<E: EntityTable> EntityProps<E, EntityLayer> {
             /// Every property at vanilla `Entity`'s behavior.
             #[must_use]
             pub const fn new() -> Self {
                 Self {
                     $( $name: $name::<E>, )*
+                    layer: PhantomData,
                 }
             }
         }
 
-        impl<E: Entity> Default for EntityProps<E> {
+        impl<E: EntityTable> Default for EntityProps<E, EntityLayer> {
             fn default() -> Self {
                 Self::new()
+            }
+        }
+
+        impl<E: EntityTable, L> EntityProps<E, L> {
+            /// These properties as the start of the preset of `Child`, the
+            /// layer directly below `L`.
+            #[must_use]
+            pub const fn inherited<Child: Extends<L>>(self) -> EntityProps<E, Child> {
+                EntityProps {
+                    $( $name: self.$name, )*
+                    layer: PhantomData,
+                }
             }
         }
 
@@ -93,12 +112,18 @@ macro_rules! entity_props {
     };
 }
 
-/// A concrete entity type's property table.
+/// A concrete entity type's layer and property table.
 ///
-/// Every entity type implements it, like its layer tables, naming the preset
-/// for its layer (`EntityProps::new()`, `living_entity::entity_props()`,
-/// `mob::entity_props()`, …).
+/// Every entity type implements it, like its layer tables.
 pub trait EntityTable: Entity + Sized {
+    /// The [layer](crate::entity::layer) this type is built on: the vanilla
+    /// class it extends (`EntityLayer`, `MobLayer`, `AnimalLayer`, …).
+    ///
+    /// Each table of the type takes that layer's preset as its `..` tail
+    /// (`EntityProps::new()`, `mob::entity_props()`, `animal::entity_props()`,
+    /// …); another layer's preset does not compile.
+    type Layer: IsA<EntityLayer>;
+
     /// The properties this type runs.
     const ENTITY: EntityProps<Self>;
 }

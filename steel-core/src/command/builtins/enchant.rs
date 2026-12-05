@@ -347,6 +347,7 @@ mod tests {
     crate::entity::impl_test_downcast_type!(TestLivingEntity);
 
     impl EntityTable for TestLivingEntity {
+        type Layer = LivingLayer;
         const ENTITY: EntityProps<Self> = EntityProps {
             ..living_entity::entity_props()
         };

@@ -46,6 +46,7 @@ impl FromEntityBase for EndCrystalEntity {
 }
 
 impl EntityTable for EndCrystalEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: Self::entity_tick,
         hurt: |crystal, _, source, _| crystal.hurt_crystal(source),

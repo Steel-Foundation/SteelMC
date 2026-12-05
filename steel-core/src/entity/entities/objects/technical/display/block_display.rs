@@ -1,5 +1,6 @@
 //! Vanilla `Display.BlockDisplay`: renders a block state without collision.
 
+use crate::entity::layer::DisplayLayer;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use steel_macros::entity_behavior;
@@ -40,6 +41,7 @@ impl FromEntityBase for BlockDisplayEntity {
 }
 
 impl EntityTable for BlockDisplayEntity {
+    type Layer = DisplayLayer;
     const ENTITY: EntityProps<Self> = super::entity_props();
 }
 

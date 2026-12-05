@@ -113,6 +113,7 @@ impl FishingHookState {
 }
 
 impl EntityTable for FishingHookEntity {
+    type Layer = ProjectileLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: Self::entity_tick,
         on_removal: Self::entity_on_removal,

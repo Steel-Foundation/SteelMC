@@ -4,6 +4,7 @@
 //! layer. Monster types also implement [`Enemy`].
 
 use crate::entity::DamageSource;
+use crate::entity::layer::MonsterLayer;
 use crate::physics::MoveResult;
 use crate::player::Player;
 use crate::world::World;
@@ -65,14 +66,14 @@ pub fn ai_step<E: Parts>(monster: &E) -> Option<MoveResult> {
 
 /// `Monster`'s changes to the living defaults.
 #[must_use]
-pub const fn living_props<E: Parts>() -> LivingProps<E> {
+pub const fn living_props<E: Parts>() -> LivingProps<E, MonsterLayer> {
     LivingProps {
         hurt_sound: hurt_sound::<E>,
         death_sound: death_sound::<E>,
         should_drop_experience: should_drop_experience::<E>,
         should_drop_loot: should_drop_loot::<E>,
         ai_step: ai_step::<E>,
-        ..mob::living_props()
+        ..mob::pathfinder::living_props().inherited()
     }
 }
 
@@ -90,11 +91,11 @@ pub const fn is_preventing_player_rest<E: Parts>(_: &E, _: &World, _: &Player) -
 
 /// `Monster`'s changes to the mob defaults.
 #[must_use]
-pub const fn mob_props<E: Parts>() -> MobProps<E> {
+pub const fn mob_props<E: Parts>() -> MobProps<E, MonsterLayer> {
     MobProps {
         walk_target_value: walk_target_value::<E>,
         is_preventing_player_rest: is_preventing_player_rest::<E>,
-        ..mob::pathfinder::mob_props()
+        ..mob::pathfinder::mob_props().inherited()
     }
 }
 
@@ -123,13 +124,13 @@ pub fn fall_sounds<E: Parts>(_: &E) -> (SoundEventRef, SoundEventRef) {
 
 /// `Monster`'s changes to the entity properties.
 #[must_use]
-pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: Parts>() -> EntityProps<E, MonsterLayer> {
     EntityProps {
         sound_source: sound_source::<E>,
         swim_sound: swim_sound::<E>,
         swim_splash_sound: swim_splash_sound::<E>,
         fall_sounds: fall_sounds::<E>,
-        ..mob::entity_props()
+        ..mob::pathfinder::entity_props().inherited()
     }
 }
 

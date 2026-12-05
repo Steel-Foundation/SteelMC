@@ -73,13 +73,14 @@ impl FromEntityBase for CowEntity {
 impl AgeableTable for CowEntity {
     const AGEABLE: AgeableProps<Self> = AgeableProps {
         breed_offspring: variant::breed_offspring::<Self>,
+        ..abstract_cow::ageable_props()
     };
 }
 
 impl AnimalTable for CowEntity {
     const ANIMAL: AnimalProps<Self> = AnimalProps {
         is_food: |_, item_stack| abstract_cow::is_food(item_stack),
-        ..AnimalProps::new()
+        ..abstract_cow::animal_props()
     };
 }
 
@@ -188,6 +189,7 @@ impl Variants for CowEntity {
 }
 
 impl EntityTable for CowEntity {
+    type Layer = AbstractCowLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         apply_implicit_item_components: Self::entity_apply_implicit_item_components,
         play_step_sound: Self::entity_play_step_sound,

@@ -6,7 +6,7 @@ use steel_utils::{BlockPos, axis::Axis};
 
 use crate::behavior::BLOCK_BEHAVIORS;
 use crate::entity::projectile::{self, Parts, Projectile};
-use crate::entity::{EntityProps, InsideBlockEffectCollector, RemovalReason};
+use crate::entity::{EntityProps, InsideBlockEffectCollector, ProjectileProps, RemovalReason};
 
 const WATER_INERTIA: f32 = 0.8;
 
@@ -30,14 +30,20 @@ pub const fn can_use_portal<E: Parts>(_: &E, _: bool) -> bool {
 
 /// `ThrowableProjectile`'s overrides of the entity properties.
 #[must_use]
-pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: Parts>() -> EntityProps<E, ThrowableLayer> {
     EntityProps {
         default_gravity: default_gravity::<E>,
         air_drag: air_drag::<E>,
         can_use_portal: can_use_portal::<E>,
         tick: tick::<E>,
-        ..projectile::entity_props()
+        ..projectile::entity_props().inherited()
     }
+}
+
+/// `ThrowableProjectile` overrides no projectile property.
+#[must_use]
+pub const fn projectile_props<E: Parts>() -> ProjectileProps<E, ThrowableLayer> {
+    ProjectileProps::new().inherited()
 }
 
 /// `ThrowableProjectile`'s [`EntityProps::tick`]: applies gravity and drag, moves to

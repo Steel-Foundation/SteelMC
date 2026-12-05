@@ -1,5 +1,6 @@
 //! Fixtures for benchmarking the world entity manager without a live world.
 
+use crate::entity::layer::EntityLayer;
 use crate::entity::{EntityProps, EntityTable};
 use std::sync::Weak;
 
@@ -53,6 +54,7 @@ impl Entity for BenchEntity {
 }
 
 impl EntityTable for BenchEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps::new();
 }
 

@@ -11,7 +11,7 @@ use steel_utils::{DowncastType, DowncastTypeKey, TICKS_PER_SECOND};
 use crate::entity::component::{Component, Components as _, Has};
 use crate::entity::prelude::*;
 use crate::entity::projectile::{self, Projectile, ProjectileProps};
-use crate::entity::{EntityProps, RemovalReason};
+use crate::entity::{EntityProps, EntityTable, RemovalReason};
 
 /// Acceleration restored when an attack deflects the projectile.
 pub const INITIAL_ACCELERATION_POWER: f64 = 0.1;
@@ -68,7 +68,9 @@ impl Component for HurtingProjectileBase {
 }
 
 /// A concrete type in the `AbstractHurtingProjectile` hierarchy.
-pub trait HurtingProjectile: projectile::Parts + Has<HurtingProjectileBase> {
+pub trait HurtingProjectile:
+    projectile::Parts + EntityTable<Layer: IsA<HurtingProjectileLayer>> + Has<HurtingProjectileBase>
+{
     /// Whether the projectile ignites itself while flying.
     const SHOULD_BURN: bool = true;
     /// Velocity multiplier applied outside water.
@@ -79,21 +81,22 @@ pub trait HurtingProjectile: projectile::Parts + Has<HurtingProjectileBase> {
 
 /// Property overrides shared by hurting projectiles.
 #[must_use]
-pub const fn entity_props<E: HurtingProjectile>() -> EntityProps<E> {
+pub const fn entity_props<E: HurtingProjectile>() -> EntityProps<E, HurtingProjectileLayer> {
     EntityProps {
         tick: tick::<E>,
         hurt: |_, _, _, _| false,
-        ..projectile::entity_props()
+        ..projectile::entity_props().inherited()
     }
 }
 
 /// Projectile property overrides shared by hurting projectiles.
 #[must_use]
-pub const fn projectile_props<E: HurtingProjectile>() -> ProjectileProps<E> {
+pub const fn projectile_props<E: HurtingProjectile>() -> ProjectileProps<E, HurtingProjectileLayer>
+{
     ProjectileProps {
         can_hit_entity: can_hit_entity::<E>,
         on_deflection: on_deflection::<E>,
-        ..ProjectileProps::new()
+        ..ProjectileProps::new().inherited()
     }
 }
 

@@ -97,13 +97,14 @@ impl FromEntityBase for MushroomCowEntity {
 impl AgeableTable for MushroomCowEntity {
     const AGEABLE: AgeableProps<Self> = AgeableProps {
         breed_offspring: Self::ageable_breed_offspring,
+        ..abstract_cow::ageable_props()
     };
 }
 
 impl AnimalTable for MushroomCowEntity {
     const ANIMAL: AnimalProps<Self> = AnimalProps {
         is_food: |_, item_stack| abstract_cow::is_food(item_stack),
-        ..AnimalProps::new()
+        ..abstract_cow::animal_props()
     };
 }
 
@@ -409,6 +410,7 @@ impl Shearable for MushroomCowEntity {
 }
 
 impl EntityTable for MushroomCowEntity {
+    type Layer = AbstractCowLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         apply_implicit_item_components: Self::entity_apply_implicit_item_components,
         ..abstract_cow::entity_props()

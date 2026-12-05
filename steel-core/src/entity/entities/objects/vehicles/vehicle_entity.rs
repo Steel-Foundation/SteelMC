@@ -15,7 +15,7 @@ use steel_registry::vanilla_game_events;
 use steel_registry::vanilla_game_rules::{ENTITY_DROPS, MOB_GRIEFING};
 
 use crate::entity::prelude::*;
-use crate::entity::{DamageSource, Entity, EntityProps, RemovalReason};
+use crate::entity::{DamageSource, Entity, EntityProps, EntityTable, RemovalReason};
 use crate::world::{Explosion, World};
 
 const DAMAGE_MULTIPLIER: f32 = 10.0;
@@ -26,7 +26,7 @@ pub(super) const HURT_DURATION: i32 = 10;
 pub(super) const DIMENSION_CHANGING_DELAY: i32 = 10;
 
 /// What a vehicle type defines on top of the shared layer.
-pub trait VehicleEntity: Entity {
+pub trait VehicleEntity: EntityTable<Layer: IsA<VehicleEntityLayer>> {
     /// The item the vehicle drops when destroyed.
     fn drop_item(&self) -> ItemRef;
 
@@ -148,12 +148,12 @@ pub const fn dimension_changing_delay<E: VehicleEntity>(_: &E) -> i32 {
 
 /// `VehicleEntity`'s overrides of the entity properties.
 #[must_use]
-pub const fn entity_props<E: VehicleEntity>() -> EntityProps<E> {
+pub const fn entity_props<E: VehicleEntity>() -> EntityProps<E, VehicleEntityLayer> {
     EntityProps {
         hurt: hurt::<E>,
         ignore_explosion: ignore_explosion::<E>,
         dimension_changing_delay: dimension_changing_delay::<E>,
-        ..EntityProps::new()
+        ..EntityProps::new().inherited()
     }
 }
 

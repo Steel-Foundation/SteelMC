@@ -734,6 +734,7 @@ mod identity;
 mod inside_block_effects;
 mod item_based_steering;
 mod item_frame;
+pub mod layer;
 mod leash;
 mod living_base;
 pub(crate) mod living_entity;
@@ -793,6 +794,8 @@ pub mod prelude {
         EntityInteraction, EntityMethods, EntityMotion, EntityPersistence, EntityPortals,
         EntityRiding, EntitySounds, FromEntityBase,
     };
+    // The layer markers an entity type names as its `EntityTable::Layer`.
+    pub use super::layer::*;
     // The layers' `Parts` traits give `.living()`, `.mob()`, `.animal()`,
     // `.projectile()`, ... on concrete entity types.
     pub use super::ageable::Parts as _;

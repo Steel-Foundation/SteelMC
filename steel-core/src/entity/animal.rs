@@ -1,10 +1,12 @@
 //! Vanilla `Animal`: feeding, love mode and breeding.
 //!
 //! State lives in the [`Breeding`] component; behavior lives on the [`Animal`]
-//! view. [`AnimalProps`] holds the methods `Animal` declares; [`living_props`],
-//! [`mob_props`] and [`entity_props`] are the presets an animal type builds its
-//! other tables on, and [`construct`] is `Animal`'s part of the constructor.
+//! view. [`AnimalProps`] holds the methods `Animal` declares; [`entity_props`],
+//! [`living_props`], [`mob_props`] and [`ageable_props`] are the presets an
+//! animal type builds its other tables on, and [`construct`] is `Animal`'s part
+//! of the constructor.
 
+use crate::entity::ageable::AgeableProps;
 use crate::entity::entity;
 use crate::entity::prelude::*;
 use crate::physics::MoveResult;
@@ -37,8 +39,8 @@ use crate::entity::component::{Component, Components as _, Has};
 use crate::entity::dismount_helper;
 use crate::entity::entities::ExperienceOrbEntity;
 use crate::entity::{
-    Entity, EntityProps, EntitySpawnReason, Living, LivingProps, Mob, MobBase, MobProps,
-    SharedEntity, mob, next_entity_id,
+    Entity, EntityProps, EntitySpawnReason, EntityTable, Living, LivingProps, Mob, MobBase,
+    MobProps, SharedEntity, mob, next_entity_id,
 };
 use crate::player::Player;
 use crate::world::{LevelReader, World};
@@ -61,20 +63,20 @@ pub fn base_experience_reward<E: Parts>(_: &E) -> i32 {
 
 /// `Animal`'s changes to the living defaults.
 #[must_use]
-pub const fn living_props<E: Parts>() -> LivingProps<E> {
+pub const fn living_props<E: Parts>() -> LivingProps<E, AnimalLayer> {
     LivingProps {
         ai_step: ai_step::<E>,
         base_experience_reward: base_experience_reward::<E>,
-        ..ageable::living_props()
+        ..ageable::living_props().inherited()
     }
 }
 
 /// `Animal`'s overrides of the entity properties.
 #[must_use]
-pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: Parts>() -> EntityProps<E, AnimalLayer> {
     EntityProps {
         dismount_location_for_passenger: dismount_location_for_passenger::<E>,
-        ..mob::entity_props()
+        ..ageable::entity_props().inherited()
     }
 }
 
@@ -145,15 +147,21 @@ pub fn mob_interact<E: Parts>(
 
 /// `Animal`'s changes to the mob defaults.
 #[must_use]
-pub const fn mob_props<E: Parts>() -> MobProps<E> {
+pub const fn mob_props<E: Parts>() -> MobProps<E, AnimalLayer> {
     MobProps {
         ambient_sound_interval: ambient_sound_interval::<E>,
         remove_when_far_away: remove_when_far_away::<E>,
         walk_target_value: walk_target_value::<E>,
         custom_server_ai_step: custom_server_ai_step::<E>,
         mob_interact: mob_interact::<E>,
-        ..ageable::mob_props()
+        ..ageable::mob_props().inherited()
     }
+}
+
+/// `Animal` overrides no ageable property.
+#[must_use]
+pub const fn ageable_props<E: Parts>() -> AgeableProps<E, AnimalLayer> {
+    AgeableProps::new().inherited()
 }
 
 /// `Animal`'s constructor: the danger pathfinding malus every animal starts
@@ -166,6 +174,7 @@ layer_props! {
     /// Per-type properties of a vanilla `Animal`.
     pub struct AnimalProps<E>: AnimalMethods for Animal
     where E: Parts,
+    layer AnimalLayer,
     table AnimalTable::ANIMAL,
     component Breeding {
         /// `Animal.isFood`.
@@ -464,7 +473,9 @@ impl<'a> Animal<'a> {
 }
 
 /// A concrete animal type: its love component and its table.
-pub trait AnimalTable: ageable::Parts + Has<Breeding> {
+pub trait AnimalTable:
+    ageable::Parts + EntityTable<Layer: IsA<AnimalLayer>> + Has<Breeding>
+{
     /// The `Animal` properties this type runs.
     const ANIMAL: AnimalProps<Self>;
 }

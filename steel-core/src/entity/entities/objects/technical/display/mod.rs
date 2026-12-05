@@ -23,7 +23,7 @@ use self::transformation::TransformationNbt;
 use crate::chunk::light::MAX_LIGHT_LEVEL;
 use crate::entity::component::{Component, Components as _, Has};
 use crate::entity::prelude::*;
-use crate::entity::{Entity, EntityProps};
+use crate::entity::{Entity, EntityProps, EntityTable};
 
 /// The default interpolation duration of a display entity.
 pub const DEFAULT_TRANSFORMATION_INTERPOLATION_DURATION: i32 = 0;
@@ -78,12 +78,12 @@ impl Component for DisplayBase {
 }
 
 /// A concrete display type.
-pub trait Parts: Entity + Has<DisplayBase> {
+pub trait Parts: EntityTable + Has<DisplayBase> {
     /// Returns this entity as a display.
     fn display(&self) -> Display<'_>;
 }
 
-impl<E: Entity + Has<DisplayBase>> Parts for E {
+impl<E: EntityTable + Has<DisplayBase>> Parts for E {
     fn display(&self) -> Display<'_> {
         Display::new(self)
     }
@@ -424,12 +424,12 @@ pub const fn is_ignoring_block_triggers<E: Parts>(_: &E) -> bool {
 /// `Display.hurtServer` never takes damage, which is already [`EntityProps::hurt`]'s
 /// default.
 #[must_use]
-pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: Parts>() -> EntityProps<E, DisplayLayer> {
     EntityProps {
         tick: tick::<E>,
         piston_push_reaction: piston_push_reaction::<E>,
         is_ignoring_block_triggers: is_ignoring_block_triggers::<E>,
-        ..EntityProps::new()
+        ..EntityProps::new().inherited()
     }
 }
 

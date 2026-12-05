@@ -37,6 +37,7 @@ pub struct LeashFenceKnotEntity {
 }
 
 impl EntityTable for LeashFenceKnotEntity {
+    type Layer = BlockAttachedLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         interact: Self::entity_interact,
         notify_leashee_removed: Self::entity_notify_leashee_removed,

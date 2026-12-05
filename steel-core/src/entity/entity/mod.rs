@@ -244,9 +244,11 @@ pub enum RiderMove {
 /// Entities expose [`EntityBase`] for the state every entity has, their
 /// components, and one table per vanilla class they belong to for the methods
 /// entity types change: [`EntityProps`] here, `LivingProps`, `MobProps`, ...
-/// in the layers. A method goes in the table of the class that declares it,
-/// and an entry that extends its parent calls the parent layer's function, as
-/// below. Implementations don't override the other methods.
+/// in the layers. [`EntityTable::Layer`] names the class the type extends, and
+/// each table is built on that layer's preset. A method goes in the table of
+/// the class that declares it, and an entry that extends its parent calls the
+/// parent layer's function, as below. Implementations don't override the other
+/// methods.
 /// `#[derive(Entity)]` writes the impl; the layer tables are trait impls.
 ///
 /// Behavior shared by every entity lives in extension traits per concern
@@ -266,6 +268,7 @@ pub enum RiderMove {
 /// }
 ///
 /// impl EntityTable for MyEntity {
+///     type Layer = LivingLayer;
 ///     const ENTITY: EntityProps<Self> = EntityProps {
 ///         is_pickable: |_| true,
 ///         ..living_entity::entity_props()

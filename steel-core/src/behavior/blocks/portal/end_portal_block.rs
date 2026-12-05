@@ -209,6 +209,7 @@ mod tests {
     use crate::behavior::{BlockStateBehaviorExt, init_behaviors};
     use crate::block_entity::entities::{EndGatewayBlockEntity, EndPortalBlockEntity};
     use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
     use crate::entity::{Entity, EntityBase};
     use crate::entity::{EntityProps, EntityTable};
     use crate::portal::PortalKind;
@@ -281,6 +282,7 @@ mod tests {
     }
 
     impl EntityTable for TestEntity {
+        type Layer = EntityLayer;
         const ENTITY: EntityProps<Self> = EntityProps::new();
     }
 

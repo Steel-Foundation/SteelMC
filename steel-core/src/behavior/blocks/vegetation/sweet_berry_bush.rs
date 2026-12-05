@@ -254,6 +254,7 @@ impl Vegetation for SweetBerryBushBlock {}
 mod tests {
     use crate::entity::EntityTable;
     use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
     use std::sync::Weak;
 
     use steel_registry::{entity_type::EntityTypeRef, init_vanilla_registry, vanilla_blocks};
@@ -328,6 +329,7 @@ mod tests {
     crate::entity::impl_test_downcast_type!(TestEntity);
 
     impl EntityTable for TestEntity {
+        type Layer = EntityLayer;
         const ENTITY: EntityProps<Self> = EntityProps {
             uses_client_movement_packets: |entity| entity.uses_client_movement_packets,
             known_movement: |entity| entity.known_movement,

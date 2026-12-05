@@ -52,6 +52,7 @@ impl FromEntityBase for SplashPotionEntity {
 }
 
 impl EntityTable for SplashPotionEntity {
+    type Layer = ThrownPotionLayer;
     const ENTITY: EntityProps<Self> = thrown_potion::entity_props();
 }
 

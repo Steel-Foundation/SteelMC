@@ -66,6 +66,7 @@ impl FromEntityBase for SpectralArrowEntity {
 }
 
 impl EntityTable for SpectralArrowEntity {
+    type Layer = AbstractArrowLayer;
     const ENTITY: EntityProps<Self> = arrow::entity_props();
 }
 

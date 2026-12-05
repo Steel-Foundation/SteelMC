@@ -84,6 +84,7 @@ fn generation_distinguishes_reconstructed_entity_identity() {
 crate::entity::impl_test_downcast_type!(FallDamageTestEntity);
 
 impl EntityTable for FallDamageTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         cause_fall_damage: |entity, fall_distance, damage_modifier, _| {
             entity
@@ -318,6 +319,7 @@ fn removal_unlocks_lifecycle_before_destroying_retained_sources() {
     }
 
     impl EntityTable for RemovalSourceEntity {
+        type Layer = EntityLayer;
         const ENTITY: EntityProps<Self> = EntityProps::new();
     }
 

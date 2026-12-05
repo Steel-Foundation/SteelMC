@@ -94,6 +94,7 @@ impl FromEntityBase for SheepEntity {
 impl AgeableTable for SheepEntity {
     const AGEABLE: AgeableProps<Self> = AgeableProps {
         breed_offspring: Self::ageable_breed_offspring,
+        ..animal::ageable_props()
     };
 }
 
@@ -338,6 +339,7 @@ impl Shearable for SheepEntity {
 }
 
 impl EntityTable for SheepEntity {
+    type Layer = AnimalLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         apply_implicit_item_components: Self::entity_apply_implicit_item_components,
         play_step_sound: Self::entity_play_step_sound,

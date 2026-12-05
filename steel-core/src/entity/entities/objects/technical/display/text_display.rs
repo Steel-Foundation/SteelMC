@@ -1,5 +1,6 @@
 //! Vanilla `Display.TextDisplay`: renders a text component.
 
+use crate::entity::layer::DisplayLayer;
 use bitflags::bitflags;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
@@ -52,6 +53,7 @@ impl FromEntityBase for TextDisplayEntity {
 }
 
 impl EntityTable for TextDisplayEntity {
+    type Layer = DisplayLayer;
     const ENTITY: EntityProps<Self> = super::entity_props();
 }
 

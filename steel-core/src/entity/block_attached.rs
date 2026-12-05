@@ -20,7 +20,9 @@ use steel_utils::{BlockPos, DowncastType, DowncastTypeKey};
 use crate::entity::component::{Component, Has};
 use crate::entity::damage::DamageSource;
 use crate::entity::prelude::*;
-use crate::entity::{Entity, EntityMoveError, EntityProps, RemovalReason, SharedEntity};
+use crate::entity::{
+    Entity, EntityMoveError, EntityProps, EntityTable, RemovalReason, SharedEntity,
+};
 use crate::world::{Explosion, World};
 
 /// Ticks between two survival checks.
@@ -101,7 +103,9 @@ impl Component for BlockAttachment {
 }
 
 /// What a block-attached entity type defines on top of the shared layer.
-pub trait BlockAttached: Entity + Has<BlockAttachment> {
+pub trait BlockAttached:
+    EntityTable<Layer: IsA<BlockAttachedLayer>> + Has<BlockAttachment>
+{
     /// Whether the entity can stay attached; checked every
     /// [`CHECK_INTERVAL`] ticks.
     fn survives(&self) -> bool;
@@ -149,7 +153,7 @@ pub fn spawn_position<E: BlockAttached>(entity: &E) -> DVec3 {
 
 /// The `BlockAttachedEntity` overrides of the entity properties.
 #[must_use]
-pub const fn entity_props<E: BlockAttached>() -> EntityProps<E> {
+pub const fn entity_props<E: BlockAttached>() -> EntityProps<E, BlockAttachedLayer> {
     EntityProps {
         tick: tick::<E>,
         hurt: hurt::<E>,
@@ -162,7 +166,7 @@ pub const fn entity_props<E: BlockAttached>() -> EntityProps<E> {
         refresh_dimensions: refresh_dimensions::<E>,
         try_set_position: try_set_position::<E>,
         spawn_position: spawn_position::<E>,
-        ..EntityProps::new()
+        ..EntityProps::new().inherited()
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::entity::WeakSelf;
+use crate::entity::layer::EntityLayer;
 use crate::entity::{EntityProps, EntityTable};
 use std::{ptr, sync::Weak};
 
@@ -59,6 +60,7 @@ impl Entity for SelectorTestEntity {
 }
 
 impl EntityTable for SelectorTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps::new();
 }
 

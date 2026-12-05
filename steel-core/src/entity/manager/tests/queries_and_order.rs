@@ -30,6 +30,7 @@ impl SourceSelectiveHardCollisionTarget {
 crate::entity::impl_test_downcast_type!(SourceSelectiveHardCollisionTarget);
 
 impl EntityTable for SourceSelectiveHardCollisionTarget {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         can_be_collided_with: Self::entity_can_be_collided_with,
         ..EntityProps::new()
@@ -76,6 +77,7 @@ impl BroadCollisionSourceEntity {
 crate::entity::impl_test_downcast_type!(BroadCollisionSourceEntity);
 
 impl EntityTable for BroadCollisionSourceEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         can_collide_with: |entity, other| other.id() == entity.accepted_target_id,
         ..EntityProps::new()

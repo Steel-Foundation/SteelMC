@@ -907,6 +907,7 @@ fn normalize_rotation((yaw, pitch): (f32, f32)) -> (f32, f32) {
 mod tests {
     use crate::entity::EntityTable;
     use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
     use std::sync::Weak;
 
     use glam::DVec3;
@@ -931,6 +932,7 @@ mod tests {
     crate::entity::impl_test_downcast_type!(NamedTestEntity);
 
     impl EntityTable for NamedTestEntity {
+        type Layer = EntityLayer;
         const ENTITY: EntityProps<Self> = EntityProps {
             plain_text_name: |_| "Executor".to_owned(),
             ..EntityProps::new()

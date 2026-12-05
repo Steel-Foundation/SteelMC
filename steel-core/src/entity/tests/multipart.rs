@@ -1,4 +1,5 @@
 use super::*;
+use crate::entity::layer::EntityLayer;
 
 use steel_registry::entity_type::EntityDimensions;
 
@@ -54,6 +55,7 @@ impl MultipartTestEntity {
 crate::entity::impl_test_downcast_type!(MultipartTestEntity);
 
 impl EntityTable for MultipartTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         parts: |entity| &entity.parts,
         ..EntityProps::new()
@@ -78,6 +80,7 @@ struct MultipartTestPart {
 crate::entity::impl_test_downcast_type!(MultipartTestPart);
 
 impl EntityTable for MultipartTestPart {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps::new();
 }
 

@@ -142,6 +142,7 @@ impl MovingTickTestEntity {
 crate::entity::impl_test_downcast_type!(MovingTickTestEntity);
 
 impl EntityTable for MovingTickTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: |entity| {
             entity::tick(entity);
@@ -202,6 +203,7 @@ impl AddDuringTickTestEntity {
 crate::entity::impl_test_downcast_type!(AddDuringTickTestEntity);
 
 impl EntityTable for AddDuringTickTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: |entity| {
             entity::tick(entity);
@@ -257,6 +259,7 @@ impl DespawnOnCheckTestEntity {
 crate::entity::impl_test_downcast_type!(DespawnOnCheckTestEntity);
 
 impl EntityTable for DespawnOnCheckTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         check_despawn: Self::entity_check_despawn,
         ..EntityProps::new()
@@ -282,6 +285,7 @@ impl Entity for DespawnOnCheckTestEntity {
 crate::entity::impl_test_downcast_type!(ManagerTestEntity);
 
 impl EntityTable for ManagerTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         is_always_ticking: |entity| entity.always_ticking,
         is_hard_collision_relevant: |entity| entity.hard_collision_relevant,

@@ -93,6 +93,7 @@ impl FromEntityBase for PigEntity {
 impl AgeableTable for PigEntity {
     const AGEABLE: AgeableProps<Self> = AgeableProps {
         breed_offspring: variant::breed_offspring::<Self>,
+        ..animal::ageable_props()
     };
 }
 
@@ -100,6 +101,7 @@ impl AnimalTable for PigEntity {
     const ANIMAL: AnimalProps<Self> = AnimalProps {
         is_food: |_, item_stack| Self::is_food(item_stack),
         play_eating_sound: |pig| pig.living().make_sound(Some(pig.sound_set().eat_sound)),
+        ..AnimalProps::new()
     };
 }
 
@@ -376,6 +378,7 @@ impl ItemSteerable for PigEntity {
 }
 
 impl EntityTable for PigEntity {
+    type Layer = AnimalLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         apply_implicit_item_components: Self::entity_apply_implicit_item_components,
         play_step_sound: Self::entity_play_step_sound,

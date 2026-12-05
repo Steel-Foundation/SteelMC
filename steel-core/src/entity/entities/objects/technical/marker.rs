@@ -1,5 +1,6 @@
 //! Vanilla `Marker`: a server-only position holder for data packs and maps.
 
+use crate::entity::layer::EntityLayer;
 use steel_macros::entity_behavior;
 use steel_registry::blocks::behavior::PushReaction;
 use steel_registry::entity_type::EntityTypeRef;
@@ -16,6 +17,7 @@ pub struct MarkerEntity {
 }
 
 impl EntityTable for MarkerEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         // `Marker.tick` does nothing.
         tick: |_| {},

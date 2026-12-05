@@ -49,6 +49,7 @@ struct RecordedActions {
 }
 
 impl EntityTable for InteractionEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         // `Interaction.tick` and `Interaction.interact` never call `super`.
         tick: |_| {},

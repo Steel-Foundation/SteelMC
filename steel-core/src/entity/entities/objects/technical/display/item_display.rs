@@ -1,5 +1,6 @@
 //! Vanilla `Display.ItemDisplay`: renders an item model.
 
+use crate::entity::layer::DisplayLayer;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
@@ -40,6 +41,7 @@ impl FromEntityBase for ItemDisplayEntity {
 }
 
 impl EntityTable for ItemDisplayEntity {
+    type Layer = DisplayLayer;
     const ENTITY: EntityProps<Self> = super::entity_props();
 }
 

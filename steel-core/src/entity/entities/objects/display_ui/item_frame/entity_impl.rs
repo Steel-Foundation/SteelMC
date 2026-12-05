@@ -23,6 +23,7 @@ use steel_utils::{
 };
 
 impl EntityTable for ItemFrameEntity {
+    type Layer = BlockAttachedLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         spawn_data: |frame| frame.direction().get_3d_data_value(),
         hurt: Self::entity_hurt,

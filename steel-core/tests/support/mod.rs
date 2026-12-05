@@ -1,6 +1,7 @@
 use crate::config::ResolvedDomainConfig;
 use crate::entity::WeakSelf;
 use crate::entity::damage::DamageHistory;
+use crate::entity::layer::EntityLayer;
 use crate::entity::{EntityProps, EntityTable};
 use crate::server::worlds::WorldMap;
 use std::cell::{Cell, RefCell};
@@ -105,6 +106,7 @@ impl Entity for TestEntity {
 }
 
 impl EntityTable for TestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps::new();
 }
 

@@ -515,6 +515,7 @@ impl FallingBlockEntity {
 }
 
 impl EntityTable for FallingBlockEntity {
+    type Layer = EntityLayer;
     // TODO: vanilla names falling blocks `entity.minecraft.falling_block_type` with the
     // block's name. Needs extracted block description ids: wall variants override theirs
     // (`wall_torch` -> `block.minecraft.torch`), so they can't be derived from the key.

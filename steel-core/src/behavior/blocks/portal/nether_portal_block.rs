@@ -124,6 +124,7 @@ mod tests {
     }
 
     impl EntityTable for TestEntity {
+        type Layer = EntityLayer;
         const ENTITY: EntityProps<Self> = EntityProps::new();
     }
 

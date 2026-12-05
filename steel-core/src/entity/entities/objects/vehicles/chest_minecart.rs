@@ -38,6 +38,7 @@ struct ChestMinecartState {
 }
 
 impl EntityTable for ChestMinecartEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         movement_emission: |_| EntityMovementEmission::Events,
         is_pickable: |minecart| !minecart.is_removed(),

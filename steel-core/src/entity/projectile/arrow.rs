@@ -30,7 +30,9 @@ use crate::entity::component::{Component, Has};
 use crate::entity::damage::DamageSource;
 use crate::entity::entity;
 use crate::entity::prelude::*;
-use crate::entity::{Entity, EntityHitResult, EntityProps, Living, RemovalReason, SharedEntity};
+use crate::entity::{
+    Entity, EntityHitResult, EntityProps, EntityTable, Living, RemovalReason, SharedEntity,
+};
 use crate::inventory::container::Container as _;
 use crate::physics::collision::CollisionWorld as _;
 use crate::physics::{MoveResult, MoverType, WorldCollisionProvider};
@@ -329,7 +331,9 @@ impl ArrowBase {
 }
 
 /// A concrete type in the `AbstractArrow` hierarchy.
-pub trait AbstractArrow: projectile::Parts + Has<ArrowBase> {
+pub trait AbstractArrow:
+    projectile::Parts + EntityTable<Layer: IsA<AbstractArrowLayer>> + Has<ArrowBase>
+{
     /// Returns the synced `AbstractArrow` data layer.
     fn abstract_arrow_data(&self) -> MappedMutexGuard<'_, AbstractArrowEntityData>;
 
@@ -394,7 +398,7 @@ pub trait AbstractArrow: projectile::Parts + Has<ArrowBase> {
 
 /// Property overrides shared by arrow-like projectiles.
 #[must_use]
-pub const fn entity_props<E: AbstractArrow>() -> EntityProps<E> {
+pub const fn entity_props<E: AbstractArrow>() -> EntityProps<E, AbstractArrowLayer> {
     EntityProps {
         tick: tick::<E>,
         default_gravity: |_| ARROW_GRAVITY,
@@ -409,13 +413,13 @@ pub const fn entity_props<E: AbstractArrow>() -> EntityProps<E> {
         move_entity: move_entity::<E>,
         player_touch: player_touch::<E>,
         with_weapon_item: with_weapon_item::<E>,
-        ..projectile::entity_props()
+        ..projectile::entity_props().inherited()
     }
 }
 
 /// Projectile property overrides shared by arrow-like projectiles.
 #[must_use]
-pub const fn projectile_props<E: AbstractArrow>() -> ProjectileProps<E> {
+pub const fn projectile_props<E: AbstractArrow>() -> ProjectileProps<E, AbstractArrowLayer> {
     ProjectileProps {
         shoot: shoot::<E>,
         set_owner: set_owner::<E>,
@@ -424,7 +428,7 @@ pub const fn projectile_props<E: AbstractArrow>() -> ProjectileProps<E> {
         on_hit_entity: on_hit_entity::<E>,
         on_hit_block: on_hit_block::<E>,
         should_bounce_on_world_border: |_| true,
-        ..ProjectileProps::new()
+        ..ProjectileProps::new().inherited()
     }
 }
 

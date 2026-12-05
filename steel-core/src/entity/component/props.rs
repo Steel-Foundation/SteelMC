@@ -3,7 +3,8 @@
 //!
 //! [`layer_props!`] declares a layer's properties once and generates:
 //!
-//! - `XProps<E>`: one `fn(&E, ..)` per property, typed for the concrete entity.
+//! - `XProps<E, L>`: one `fn(&E, ..)` per property, typed for the concrete
+//!   entity and the [layer](crate::entity::layer) whose preset it is built on.
 //!   `XProps::new()` holds the declaring class's own bodies; presets and
 //!   entity types override fields with struct-update syntax.
 //! - `XMethods`: the same properties as methods of the entity. It is implemented
@@ -26,6 +27,7 @@ macro_rules! layer_props {
         $(#[$meta:meta])*
         $vis:vis struct $props:ident<E>: $methods:ident for $view:ident
         where E: $parts:path,
+        layer $layer:ty,
         table $table:ident::$table_const:ident,
         component $component:ty {
             $(
@@ -35,26 +37,46 @@ macro_rules! layer_props {
         }
     ) => {
         $(#[$meta])*
-        $vis struct $props<E: 'static> {
+        $vis struct $props<
+            E: $crate::entity::EntityTable,
+            L = <E as $crate::entity::EntityTable>::Layer,
+        > {
             $(
                 $(#[$hook_meta])*
                 pub $name: fn(&E $(, $ty)*) $(-> $ret)?,
             )*
+            #[doc(hidden)]
+            pub layer: ::core::marker::PhantomData<fn() -> L>,
         }
 
-        impl<E: $parts> $props<E> {
+        impl<E: $parts> $props<E, $layer> {
             /// The declaring class's own bodies.
             #[must_use]
             pub const fn new() -> Self {
                 Self {
                     $( $name: $name::<E>, )*
+                    layer: ::core::marker::PhantomData,
                 }
             }
         }
 
-        impl<E: $parts> Default for $props<E> {
+        impl<E: $parts> Default for $props<E, $layer> {
             fn default() -> Self {
                 Self::new()
+            }
+        }
+
+        impl<E: $crate::entity::EntityTable, L> $props<E, L> {
+            /// These properties as the start of the preset of `Child`, the
+            /// layer directly below `L`.
+            #[must_use]
+            pub const fn inherited<Child: $crate::entity::layer::Extends<L>>(
+                self,
+            ) -> $props<E, Child> {
+                $props {
+                    $( $name: self.$name, )*
+                    layer: ::core::marker::PhantomData,
+                }
             }
         }
 

@@ -66,6 +66,7 @@ impl FromEntityBase for EnderPearlEntity {
 }
 
 impl EntityTable for EnderPearlEntity {
+    type Layer = ThrowableLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: Self::entity_tick,
         on_removal: Self::entity_on_removal,
@@ -274,7 +275,7 @@ impl ProjectileTable for EnderPearlEntity {
     const PROJECTILE: ProjectileProps<Self> = ProjectileProps {
         on_hit: Self::projectile_on_hit,
         on_hit_entity: Self::projectile_on_hit_entity,
-        ..ProjectileProps::new()
+        ..throwable::projectile_props()
     };
 }
 

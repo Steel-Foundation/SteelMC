@@ -389,6 +389,7 @@ impl BlockBehavior for ComparatorBlock {
 mod tests {
     use crate::entity::HangingEntity;
     use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
     use crate::entity::{EntityProps, EntityTable};
     use glam::DVec3;
     use steel_registry::entity_type::EntityTypeRef;
@@ -421,6 +422,7 @@ mod tests {
     }
 
     impl EntityTable for TestItemFrame {
+        type Layer = EntityLayer;
         const ENTITY: EntityProps<Self> = EntityProps::new();
     }
 

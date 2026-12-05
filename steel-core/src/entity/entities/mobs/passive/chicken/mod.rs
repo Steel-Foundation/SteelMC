@@ -124,6 +124,7 @@ impl FromEntityBase for ChickenEntity {
 impl AgeableTable for ChickenEntity {
     const AGEABLE: AgeableProps<Self> = AgeableProps {
         breed_offspring: variant::breed_offspring::<Self>,
+        ..animal::ageable_props()
     };
 }
 
@@ -417,6 +418,7 @@ impl Variants for ChickenEntity {
 }
 
 impl EntityTable for ChickenEntity {
+    type Layer = AnimalLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         apply_implicit_item_components: Self::entity_apply_implicit_item_components,
         play_step_sound: Self::entity_play_step_sound,

@@ -971,6 +971,7 @@ mod tests {
     }
 
     impl EntityTable for TestProjectile {
+        type Layer = ProjectileLayer;
         const ENTITY: EntityProps<Self> = projectile::entity_props();
     }
 

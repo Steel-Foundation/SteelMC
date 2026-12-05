@@ -97,6 +97,7 @@ impl PairingTestEntity {
 crate::entity::impl_test_downcast_type!(PairingTestEntity);
 
 impl EntityTable for PairingTestEntity {
+    type Layer = LivingLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         ..living_entity::entity_props()
     };

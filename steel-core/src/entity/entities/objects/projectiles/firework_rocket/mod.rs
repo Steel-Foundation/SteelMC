@@ -76,6 +76,7 @@ impl FromEntityBase for FireworkRocketEntity {
 }
 
 impl EntityTable for FireworkRocketEntity {
+    type Layer = ProjectileLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: Self::entity_tick,
         attackable: |_| false,

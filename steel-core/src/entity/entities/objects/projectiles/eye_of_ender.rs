@@ -61,6 +61,7 @@ impl FromEntityBase for EyeOfEnderEntity {
 }
 
 impl EntityTable for EyeOfEnderEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: Self::entity_tick,
         attackable: |_| false,

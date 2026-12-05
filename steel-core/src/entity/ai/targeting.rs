@@ -193,6 +193,7 @@ mod tests {
     }
 
     impl EntityTable for HoveringTestMob {
+        type Layer = MobLayer;
         const ENTITY: EntityProps<Self> = EntityProps {
             ..mob::entity_props()
         };

@@ -118,6 +118,7 @@ impl SmallFireballEntity {
 }
 
 impl EntityTable for SmallFireballEntity {
+    type Layer = FireballLayer;
     const ENTITY: EntityProps<Self> = fireball::entity_props();
 }
 
@@ -126,7 +127,7 @@ impl ProjectileTable for SmallFireballEntity {
         on_hit: Self::projectile_on_hit,
         on_hit_entity: Self::projectile_on_hit_entity,
         on_hit_block: Self::projectile_on_hit_block,
-        ..hurting::projectile_props()
+        ..fireball::projectile_props()
     };
 }
 

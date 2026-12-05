@@ -1,6 +1,8 @@
 //! Vanilla `AbstractCow`: what cows and mooshrooms share on top of `Animal`.
 
 use crate::entity::DamageSource;
+use crate::entity::ageable::AgeableProps;
+use crate::entity::animal::AnimalProps;
 use crate::player::Player;
 use steel_registry::cow_sound_variant::CowSoundVariant;
 use steel_registry::item_stack::ItemStack;
@@ -58,12 +60,12 @@ pub const fn death_sound<E: Parts>(_: &E) -> Option<SoundEventRef> {
 
 /// `AbstractCow`'s changes to the animal living defaults.
 #[must_use]
-pub const fn living_props<E: Parts>() -> LivingProps<E> {
+pub const fn living_props<E: Parts>() -> LivingProps<E, AbstractCowLayer> {
     LivingProps {
         sound_volume: sound_volume::<E>,
         hurt_sound: hurt_sound::<E>,
         death_sound: death_sound::<E>,
-        ..animal::living_props()
+        ..animal::living_props().inherited()
     }
 }
 
@@ -90,11 +92,11 @@ pub fn mob_interact<E: Parts>(
 
 /// `AbstractCow`'s changes to the animal mob defaults.
 #[must_use]
-pub const fn mob_props<E: Parts>() -> MobProps<E> {
+pub const fn mob_props<E: Parts>() -> MobProps<E, AbstractCowLayer> {
     MobProps {
         ambient_sound: ambient_sound::<E>,
         mob_interact: mob_interact::<E>,
-        ..animal::mob_props()
+        ..animal::mob_props().inherited()
     }
 }
 
@@ -105,11 +107,23 @@ pub fn play_step_sound<E: Parts>(cow: &E, _: BlockPos, _: BlockStateId) {
 
 /// `AbstractCow`'s changes to the mob entity properties.
 #[must_use]
-pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: Parts>() -> EntityProps<E, AbstractCowLayer> {
     EntityProps {
         play_step_sound: play_step_sound::<E>,
-        ..animal::entity_props()
+        ..animal::entity_props().inherited()
     }
+}
+
+/// `AbstractCow` overrides no ageable property.
+#[must_use]
+pub const fn ageable_props<E: Parts>() -> AgeableProps<E, AbstractCowLayer> {
+    animal::ageable_props().inherited()
+}
+
+/// `AbstractCow` overrides no animal property.
+#[must_use]
+pub const fn animal_props<E: Parts>() -> AnimalProps<E, AbstractCowLayer> {
+    AnimalProps::new().inherited()
 }
 
 /// `AbstractCow.isFood`.

@@ -52,6 +52,7 @@ impl VehicleEntity for MinecartEntity {
 }
 
 impl EntityTable for MinecartEntity {
+    type Layer = AbstractMinecartLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         // `Minecart.interact` replaces `Entity`'s.
         interact: |minecart, player, _, _| minecart.interact_minecart(player),

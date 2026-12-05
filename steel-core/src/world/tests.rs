@@ -297,6 +297,7 @@ impl Entity for TrackerTestEntity {
 }
 
 impl EntityTable for TrackerTestEntity {
+    type Layer = EntityLayer;
     const ENTITY: EntityProps<Self> = EntityProps::new();
 }
 

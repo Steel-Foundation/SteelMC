@@ -35,8 +35,8 @@ use crate::entity::component::{Component, Components as _, Has};
 use crate::entity::dismount_helper;
 use crate::entity::prelude::*;
 use crate::entity::{
-    Entity, EntityMovementEmission, EntityProps, EntitySpawnError, Living, SharedEntity,
-    apply_item_stack_components, create_entity_instance,
+    Entity, EntityMovementEmission, EntityProps, EntitySpawnError, EntityTable, Living,
+    SharedEntity, apply_item_stack_components, create_entity_instance,
     reset_forward_direction_of_relative_portal_position,
 };
 use crate::physics::MoverType;
@@ -141,6 +141,7 @@ layer_props! {
     /// Per-type properties of a vanilla `AbstractMinecart`.
     pub struct AbstractMinecartProps<E>: AbstractMinecartMethods for AbstractMinecart
     where E: Parts,
+    layer AbstractMinecartLayer,
     table AbstractMinecartTable::MINECART,
     component AbstractMinecartBase {
         /// `AbstractMinecart.isRideable`: whether it picks up mobs it runs into.
@@ -211,7 +212,10 @@ impl Deref for AbstractMinecart<'_> {
 
 /// A concrete minecart type: its component and its property table.
 pub trait AbstractMinecartTable:
-    vehicle_entity::VehicleEntity + Has<AbstractMinecartBase> + DowncastType + Sized
+    vehicle_entity::VehicleEntity
+    + EntityTable<Layer: IsA<AbstractMinecartLayer>>
+    + Has<AbstractMinecartBase>
+    + DowncastType
 {
     /// The `AbstractMinecart` properties this type runs.
     const MINECART: AbstractMinecartProps<Self>;
@@ -350,7 +354,7 @@ pub fn push_entity<E: Parts>(minecart: &E, other: &dyn Entity) {
 
 /// `AbstractMinecart`'s overrides of the entity properties.
 #[must_use]
-pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: Parts>() -> EntityProps<E, AbstractMinecartLayer> {
     EntityProps {
         tick: tick::<E>,
         block_speed_factor: block_speed_factor::<E>,
@@ -369,7 +373,7 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E> {
         is_on_rails: is_on_rails::<E>,
         dismount_location_for_passenger: dismount_location_for_passenger::<E>,
         push_entity: push_entity::<E>,
-        ..vehicle_entity::entity_props()
+        ..vehicle_entity::entity_props().inherited()
     }
 }
 
