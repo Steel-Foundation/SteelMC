@@ -38,9 +38,10 @@ mod tests {
 
     #[test]
     fn reads_present_entity_id_as_varint() {
-        let mut data = Cursor::new([1, 62].as_slice());
+        // [0xc8, 0x01] = Varint(200)
+        let mut data = Cursor::new([0xc8, 0x01].as_slice());
         let packet = SSpectatorAction::read(&mut data).expect("packet should parse");
 
-        assert_eq!(packet.spectate_entity_id, Some(62));
+        assert_eq!(packet.spectate_entity_id, Some(199));
     }
 }
