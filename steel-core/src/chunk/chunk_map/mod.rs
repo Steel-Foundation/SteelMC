@@ -51,7 +51,7 @@ use crate::chunk::full_chunk_readiness::{
 };
 pub use crate::chunk::gameplay_chunk_lookup_cache::GameplayChunkLookupCacheStats;
 use crate::chunk::gameplay_chunk_lookup_cache::{
-    GameplayChunkLookupCacheScope, lookup_or_insert_with,
+    GameplayChunkLookupCacheScope, lookup_or_insert_with, read_cached_block_state,
 };
 use crate::chunk::light::{
     LIGHT_CACHE_RADIUS, LightCacheLayout, LightCacheSetupRadius, LightLayer,
@@ -64,7 +64,7 @@ use crate::chunk::player_chunk_view::PlayerChunkView;
 use crate::chunk::simulation_ticket_manager::SimulationLevelChange;
 use crate::chunk::{
     Chunk,
-    chunk_generation_task::ChunkGenerationTask,
+    chunk_generation_task::{ChunkGenerationTask, GenerationTaskBatch},
     full_chunk::{BlockRandomPositionGenerator, FullChunkRef},
     section::RandomTickSectionBits,
     status::ChunkStatus,
@@ -486,6 +486,14 @@ impl ChunkMap {
         holder.try_full_chunk().map(f)
     }
 
+    /// Reads a block state from an active Full chunk.
+    pub(crate) fn get_block_state(&self, pos: BlockPos) -> Option<BlockStateId> {
+        read_cached_block_state(self, pos, |chunk_pos| {
+            self.chunks
+                .read_sync(&chunk_pos, |_, holder| Arc::clone(holder))
+        })
+    }
+
     /// Returns the active holder for a fully loaded chunk.
     pub(crate) fn active_full_chunk_holder(&self, pos: ChunkPos) -> Option<Arc<ChunkHolder>> {
         let holder = self.lookup_active_holder(pos)?;
@@ -532,6 +540,12 @@ impl ChunkMap {
             is_block_ticking(holder.simulation_level())
                 && holder.ticking_readiness_snapshot().is_block_ticking()
         })
+    }
+
+    /// Returns whether the simulation tickets put this chunk in entity-ticking range.
+    #[must_use]
+    pub(crate) fn in_entity_ticking_range(&self, pos: ChunkPos) -> bool {
+        is_entity_ticking(self.scheduling.simulation_level(pos))
     }
 
     /// Executes a function with access to a chunk at the requested generation status or later.
@@ -1125,6 +1139,9 @@ impl ChunkMap {
             let changed_positions = batch
                 .load_changes
                 .iter()
+                .filter(|change| {
+                    change.old_level.is_some_and(is_full) || change.new_level.is_some_and(is_full)
+                })
                 .map(|change| change.pos)
                 .collect::<Vec<_>>();
             let mut rebuild_ticking_snapshot = simulation_snapshot_changed;
@@ -1209,15 +1226,20 @@ impl ChunkMap {
         {
             let _span = tracing::trace_span!("schedule_generation").entered();
             let start = Instant::now();
-            timings.scheduled_count = holders_to_schedule
-                .iter()
-                .filter(|(holder, level)| {
-                    let Some(status) = generation_status(Some(*level)) else {
-                        return false;
-                    };
-                    holder.schedule_chunk_generation_task_b(status, self)
-                })
-                .count();
+            timings.scheduled_count = {
+                let mut generation_batch = GenerationTaskBatch::new(self);
+                let requested = holders_to_schedule
+                    .iter()
+                    .filter(|(holder, level)| {
+                        let Some(status) = generation_status(Some(*level)) else {
+                            return false;
+                        };
+                        holder.schedule_chunk_generation_task_b(status, &mut generation_batch)
+                    })
+                    .count();
+                generation_batch.enqueue();
+                requested
+            };
             timings.schedule_generation = start.elapsed();
         }
 

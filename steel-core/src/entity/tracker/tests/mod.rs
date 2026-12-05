@@ -158,6 +158,7 @@ fn track_entity_for_player(tracker: &EntityTracker, entity: &SharedEntity, playe
             entity.entity_type().client_tracking_range,
         ),
         registered_chunk: ChunkPos::from_entity_pos(pos),
+        last_frame_section: SyncMutex::new(SectionPos::from_entity_pos(pos)),
         seen_by: SyncRwLock::new(seen_by),
     };
     assert!(

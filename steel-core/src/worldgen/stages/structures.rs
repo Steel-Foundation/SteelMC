@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::chunk::{
-    chunk_generation_task::StaticCache2D, chunk_holder::ChunkHolder, chunk_pyramid::ChunkStep,
+    chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder, chunk_pyramid::ChunkStep,
     status::ChunkStatus,
 };
 use crate::worldgen::generator::ChunkGenerator;
@@ -15,7 +15,7 @@ use steel_worldgen::structure::StructureReferenceMap;
 pub(crate) fn generate_starts(
     context: Arc<WorldGenContext>,
     _step: &ChunkStep,
-    _cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    _cache: &Arc<ChunkHolderCache>,
     holder: Arc<ChunkHolder>,
 ) {
     let chunk = holder
@@ -32,7 +32,7 @@ pub(crate) fn generate_starts(
 pub(crate) fn generate_references(
     _context: Arc<WorldGenContext>,
     _step: &ChunkStep,
-    cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    cache: &Arc<ChunkHolderCache>,
     holder: Arc<ChunkHolder>,
 ) {
     let Some(chunk) = holder.try_chunk(ChunkStatus::StructureStarts) else {
@@ -92,7 +92,7 @@ pub(crate) fn generate_references(
 pub(crate) fn load_starts(
     _context: Arc<WorldGenContext>,
     _step: &ChunkStep,
-    _cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    _cache: &Arc<ChunkHolderCache>,
     _holder: Arc<ChunkHolder>,
 ) {
 }

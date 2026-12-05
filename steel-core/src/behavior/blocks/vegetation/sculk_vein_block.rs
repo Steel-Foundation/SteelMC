@@ -22,7 +22,7 @@ pub struct SculkVeinBlock {
 impl SculkVeinBlock {
     /// Creates a new sculk vein block behavior.
     #[must_use]
-    pub const fn new(block: BlockRef) -> Self {
+    pub fn new(block: BlockRef) -> Self {
         Self {
             multiface: MultifaceBlock::new(block),
         }

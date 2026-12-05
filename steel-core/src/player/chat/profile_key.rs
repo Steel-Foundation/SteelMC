@@ -4,7 +4,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rsa::RsaPublicKey;
+use rsa::PublicKey;
 use steel_crypto::{
     CryptError, SignatureValidator, public_key_from_bytes, public_key_to_bytes,
     signature::RsaPublicKeyValidator,
@@ -44,7 +44,7 @@ pub struct ProfilePublicKeyData {
     pub expires_at: SystemTime,
 
     /// The RSA public key
-    pub key: RsaPublicKey,
+    pub key: PublicKey,
 
     /// Signature of this key signed by Mojang's services
     pub key_signature: Vec<u8>,
@@ -53,7 +53,7 @@ pub struct ProfilePublicKeyData {
 impl ProfilePublicKeyData {
     /// Creates new profile public key data
     #[must_use]
-    pub const fn new(expires_at: SystemTime, key: RsaPublicKey, key_signature: Vec<u8>) -> Self {
+    pub const fn new(expires_at: SystemTime, key: PublicKey, key_signature: Vec<u8>) -> Self {
         Self {
             expires_at,
             key,
