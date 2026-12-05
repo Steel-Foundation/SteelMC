@@ -31,6 +31,23 @@ pub(super) fn copy_block_entity_name(
     Ok(())
 }
 
+/// Vanilla `CopyComponentsFunction` with the `block_entity` source.
+pub(super) fn copy_block_entity_components(
+    ctx: &super::LootContext<'_>,
+    item: &mut ItemStack,
+    include: Option<&[Identifier]>,
+    exclude: &[Identifier],
+) {
+    let Some(block_entity) = ctx.block_entity else {
+        return;
+    };
+    for (key, data) in block_entity.collect_components().iter() {
+        if include.is_none_or(|include| include.contains(key)) && !exclude.contains(key) {
+            item.set_raw(key.clone(), data.clone());
+        }
+    }
+}
+
 pub(super) fn set_enchantment(item: &mut ItemStack, key: Identifier, level: i32, add: bool) {
     let Some(enchantments) = item.get_enchantments_for_crafting() else {
         return;

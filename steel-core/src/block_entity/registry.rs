@@ -179,6 +179,10 @@ pub static BLOCK_ENTITIES: BlockEntityRegistryLock = BlockEntityRegistryLock(Onc
 /// Initializes the global block entity registry.
 ///
 /// This should be called after the main registry is frozen. Repeated calls are a no-op.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one flat registration per vanilla block entity type"
+)]
 pub fn init_block_entities() {
     BLOCK_ENTITIES.get_or_init(|| {
         let mut registry = BlockEntityRegistry::new();
@@ -238,6 +242,11 @@ pub fn init_block_entities() {
         registry.register(&vanilla_block_entity_types::JUKEBOX, |level, pos, state| {
             Arc::new(JukeboxBlockEntity::new(level, pos, state))
         });
+
+        registry.register(
+            &vanilla_block_entity_types::DECORATED_POT,
+            |level, pos, state| Arc::new(DecoratedPotBlockEntity::new(level, pos, state)),
+        );
 
         // Register beehive block entity factory
         registry.register(&vanilla_block_entity_types::BEEHIVE, |level, pos, state| {

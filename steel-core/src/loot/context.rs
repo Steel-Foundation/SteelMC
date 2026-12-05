@@ -65,6 +65,19 @@ pub struct LootContext<'a> {
     pub block_entity: Option<&'a dyn BlockEntity>,
     /// The entity interacting with a block/entity (e.g., player opening a chest).
     pub interacting_entity: Option<EntityRef<'a>>,
+    /// Named drops supplied by the block being broken.
+    pub dynamic_drops: &'a [DynamicDrop],
+}
+
+/// A named drop a block supplies while it is broken.
+///
+/// Vanilla parity: `LootParams.DynamicDrop`, selected by `minecraft:dynamic` entries.
+#[derive(Debug, Clone)]
+pub struct DynamicDrop {
+    /// Name a `minecraft:dynamic` entry selects.
+    pub name: Identifier,
+    /// Items the entry emits.
+    pub items: Vec<ItemStack>,
 }
 
 /// Weather state for `WeatherCheck` condition.
@@ -191,6 +204,7 @@ impl<'a> LootContext<'a> {
             damage_source: None,
             block_entity: None,
             interacting_entity: None,
+            dynamic_drops: &[],
         }
     }
 
@@ -299,6 +313,22 @@ impl<'a> LootContext<'a> {
     pub const fn with_block_entity(mut self, block_entity: &'a dyn BlockEntity) -> Self {
         self.block_entity = Some(block_entity);
         self
+    }
+
+    /// Set the named drops supplied by the block being broken.
+    #[must_use]
+    pub const fn with_dynamic_drops(mut self, dynamic_drops: &'a [DynamicDrop]) -> Self {
+        self.dynamic_drops = dynamic_drops;
+        self
+    }
+
+    /// Items supplied under `name`, or none; vanilla `LootContext.addDynamicDrops`.
+    #[must_use]
+    pub fn dynamic_drop_items(&self, name: &Identifier) -> &'a [ItemStack] {
+        self.dynamic_drops
+            .iter()
+            .find(|drop| drop.name == *name)
+            .map_or(&[], |drop| drop.items.as_slice())
     }
 
     /// Set the interacting entity (e.g., player opening a chest).

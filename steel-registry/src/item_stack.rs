@@ -483,6 +483,17 @@ impl ItemStack {
         }
     }
 
+    /// Sets dynamically keyed component data, like [`Self::set`].
+    ///
+    /// Vanilla parity: `ItemStack.applyComponents(DataComponentMap)` for one entry.
+    pub fn set_raw(&mut self, key: Identifier, data: ComponentData) {
+        if self.prototype().get_raw(&key) == Some(&data) {
+            self.patch.clear_raw(&key);
+        } else {
+            self.patch.set_component_data(key, data);
+        }
+    }
+
     /// Removes a component from this item (marks it as removed in the patch).
     /// This will hide the component even if it exists in the prototype.
     pub fn remove<T: 'static>(&mut self, component: DataComponentType<T>) {

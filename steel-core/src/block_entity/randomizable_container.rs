@@ -5,8 +5,8 @@ use steel_registry::data_components::vanilla_components::SeededContainerLoot;
 
 use crate::{loot::LootResult, player::Player};
 
-// TODO: Integrate other vanilla containers beyond barrels and normal chests,
-// preserving their persistence formats, including decorated pots' single item.
+// TODO: Integrate other vanilla containers beyond barrels, normal chests and
+// decorated pots, preserving their persistence formats.
 /// Lazy loot capability, separate from independently locked inventory storage.
 /// Call unpacking without holding any container locks.
 pub trait RandomizableContainer: Send + Sync {
