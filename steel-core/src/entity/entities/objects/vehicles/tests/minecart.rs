@@ -5,8 +5,8 @@ use steel_registry::{vanilla_blocks, vanilla_entities};
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, ChunkPos};
 
+use super::VehicleEntity as _;
 use super::abstract_minecart::Parts as _;
-use super::vehicle_entity::Parts as _;
 use crate::entity::entities::PigEntity;
 use crate::entity::entities::objects::vehicles::test_support::{spawned_minecart, test_world};
 use crate::entity::prelude::*;

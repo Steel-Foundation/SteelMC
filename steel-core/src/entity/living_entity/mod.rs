@@ -478,6 +478,7 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E> {
         base_tick: base_tick::<E>,
         hurt: hurt::<E>,
         blocks_building: |_| true,
+        uses_default_push: |_| true,
         set_y_body_rot: set_y_body_rot::<E>,
         stop_riding: stop_riding::<E>,
         ride_tick: ride_tick::<E>,

@@ -17,7 +17,7 @@ impl ClimbOnTopOfPowderSnowGoal {
     fn is_powder_snow_walkable_entity(mob: &Mob<'_>) -> bool {
         steel_registry::REGISTRY.entity_types.is_in_tag(
             mob.entity_type(),
-            &vanilla_entity_type_tags::EntityTypeTag::POWDER_SNOW_WALKABLE_MOBS,
+            vanilla_entity_type_tags::EntityTypeTag::POWDER_SNOW_WALKABLE_MOBS,
         )
     }
 }

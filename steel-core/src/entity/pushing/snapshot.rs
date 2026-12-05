@@ -3,26 +3,6 @@ use glam::DVec3;
 use super::EntityPush;
 use crate::entity::Entity;
 
-/// Vanilla push and cramming behavior with no overrides. Implementors only read state,
-/// only write velocity and the velocity sync flag, and never re-enter the entity manager.
-/// Entities that override contact, velocity or cramming properties must not opt in.
-pub trait DefaultEntityPush: Entity {
-    /// Push inputs for one contact, or `None` while riding. `known_pushable` skips the
-    /// `is_pushable` check when the selector has already passed this entity.
-    fn push_snapshot(&self, known_pushable: bool) -> Option<EntityPushSnapshot> {
-        let state = self.base().unmounted_push_state()?;
-
-        Some(EntityPushSnapshot {
-            position: state.position,
-            no_physics: state.no_physics,
-            receives_impulse: !state.is_vehicle && (known_pushable || self.is_pushable()),
-            sleeping: self
-                .as_living_entity()
-                .is_some_and(|living| living.is_sleeping()),
-        })
-    }
-}
-
 /// Saved inputs for one push contact.
 #[derive(Clone, Copy, Debug)]
 pub struct EntityPushSnapshot {
@@ -30,6 +10,23 @@ pub struct EntityPushSnapshot {
     no_physics: bool,
     receives_impulse: bool,
     sleeping: bool,
+}
+
+impl EntityPushSnapshot {
+    /// Push inputs for one contact, or `None` while riding. `known_pushable` skips the
+    /// `is_pushable` check when the selector has already passed this entity.
+    pub(super) fn for_entity(entity: &dyn Entity, known_pushable: bool) -> Option<Self> {
+        let state = entity.base().unmounted_push_state()?;
+
+        Some(Self {
+            position: state.position,
+            no_physics: state.no_physics,
+            receives_impulse: !state.is_vehicle && (known_pushable || entity.is_pushable()),
+            sleeping: entity
+                .as_living_entity()
+                .is_some_and(|living| living.is_sleeping()),
+        })
+    }
 }
 
 impl EntityPush {

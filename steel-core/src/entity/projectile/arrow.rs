@@ -1,6 +1,6 @@
 //! Shared behavior for arrow-like projectiles (`AbstractArrow`).
 //!
-//! State lives in [`ArrowBase`]; concrete arrow types implement [`Parts`] and
+//! State lives in [`ArrowBase`]; concrete arrow types implement [`AbstractArrow`] and
 //! build their tables on [`entity_props`] and [`projectile_props`].
 
 use std::cmp::Ordering;
@@ -329,7 +329,7 @@ impl ArrowBase {
 }
 
 /// A concrete type in the `AbstractArrow` hierarchy.
-pub trait Parts: projectile::Parts + Has<ArrowBase> {
+pub trait AbstractArrow: projectile::Parts + Has<ArrowBase> {
     /// Returns the synced `AbstractArrow` data layer.
     fn abstract_arrow_data(&self) -> MappedMutexGuard<'_, AbstractArrowEntityData>;
 
@@ -394,7 +394,7 @@ pub trait Parts: projectile::Parts + Has<ArrowBase> {
 
 /// Property overrides shared by arrow-like projectiles.
 #[must_use]
-pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: AbstractArrow>() -> EntityProps<E> {
     EntityProps {
         tick: tick::<E>,
         default_gravity: |_| ARROW_GRAVITY,
@@ -415,7 +415,7 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E> {
 
 /// Projectile property overrides shared by arrow-like projectiles.
 #[must_use]
-pub const fn projectile_props<E: Parts>() -> ProjectileProps<E> {
+pub const fn projectile_props<E: AbstractArrow>() -> ProjectileProps<E> {
     ProjectileProps {
         shoot: shoot::<E>,
         set_owner: set_owner::<E>,
@@ -429,7 +429,7 @@ pub const fn projectile_props<E: Parts>() -> ProjectileProps<E> {
 }
 
 /// `AbstractArrow`'s [`EntityProps::tick`].
-pub fn tick<E: Parts>(arrow: &E) {
+pub fn tick<E: AbstractArrow>(arrow: &E) {
     let physics_enabled = !arrow.no_physics();
     let movement = arrow.velocity();
     let block_pos = arrow.block_position();
@@ -538,14 +538,14 @@ pub fn tick<E: Parts>(arrow: &E) {
 }
 
 /// `AbstractArrow`'s [`ProjectileProps::shoot`].
-pub fn shoot<E: Parts>(arrow: &E, direction: DVec3, power: f32, uncertainty: f32) {
+pub fn shoot<E: AbstractArrow>(arrow: &E, direction: DVec3, power: f32, uncertainty: f32) {
     projectile::shoot(arrow, direction, power, uncertainty);
     arrow.arrow_base().set_life(0);
 }
 
 /// Applies the pickup item's effects, then the firing weapon's effects when the
 /// weapon is a different item (for example a bow firing an arrow).
-pub fn apply_on_projectile_spawned<E: Parts>(
+pub fn apply_on_projectile_spawned<E: AbstractArrow>(
     arrow: &E,
     world: &World,
     pickup_item_stack: &mut ItemStack,
@@ -568,7 +568,7 @@ pub fn apply_on_projectile_spawned<E: Parts>(
     }
 }
 
-fn step_move_and_hit<E: Parts>(arrow: &E, block_hit: ClipHitResult) {
+fn step_move_and_hit<E: AbstractArrow>(arrow: &E, block_hit: ClipHitResult) {
     while arrow.is_alive() {
         let initial_position = arrow.position();
         let mut entities_hit = find_hit_entities(arrow, initial_position, block_hit.location);
@@ -626,7 +626,7 @@ fn step_move_and_hit<E: Parts>(arrow: &E, block_hit: ClipHitResult) {
     }
 }
 
-fn hit_targets_or_deflect_self<E: Parts>(
+fn hit_targets_or_deflect_self<E: AbstractArrow>(
     arrow: &E,
     entities_hit: Vec<EntityHitResult>,
 ) -> ProjectileDeflection {
@@ -642,11 +642,11 @@ fn hit_targets_or_deflect_self<E: Parts>(
     ProjectileDeflection::None
 }
 
-fn apply_inertia<E: Parts>(arrow: &E, inertia: f32) {
+fn apply_inertia<E: AbstractArrow>(arrow: &E, inertia: f32) {
     arrow.set_velocity(arrow.velocity() * f64::from(inertia));
 }
 
-fn should_fall<E: Parts>(arrow: &E) -> bool {
+fn should_fall<E: AbstractArrow>(arrow: &E) -> bool {
     if !arrow.in_ground() {
         return false;
     }
@@ -659,7 +659,7 @@ fn should_fall<E: Parts>(arrow: &E) -> bool {
         .has_collision_with_context(&probe, BlockCollisionContext::empty())
 }
 
-fn start_falling<E: Parts>(arrow: &E) {
+fn start_falling<E: AbstractArrow>(arrow: &E) {
     arrow.set_in_ground(false);
     let movement = arrow.velocity();
     let scale = DVec3::new(
@@ -672,7 +672,11 @@ fn start_falling<E: Parts>(arrow: &E) {
 }
 
 /// An external mover that leaves the arrow unsupported makes it start falling.
-pub fn move_entity<E: Parts>(arrow: &E, mover_type: MoverType, delta: DVec3) -> Option<MoveResult> {
+pub fn move_entity<E: AbstractArrow>(
+    arrow: &E,
+    mover_type: MoverType,
+    delta: DVec3,
+) -> Option<MoveResult> {
     let result = entity::move_entity(arrow, mover_type, delta);
     if mover_type != MoverType::SelfMovement && should_fall(arrow) {
         start_falling(arrow);
@@ -681,27 +685,27 @@ pub fn move_entity<E: Parts>(arrow: &E, mover_type: MoverType, delta: DVec3) -> 
 }
 
 /// Arrows stuck in a block ignore impulses.
-pub fn push_impulse<E: Parts>(arrow: &E, impulse: DVec3) {
+pub fn push_impulse<E: AbstractArrow>(arrow: &E, impulse: DVec3) {
     if !arrow.in_ground() {
         entity::push_impulse(arrow, impulse);
     }
 }
 
 /// Stuck arrows ignore bubble columns.
-pub fn on_above_bubble_column<E: Parts>(arrow: &E, drag_down: bool, pos: BlockPos) {
+pub fn on_above_bubble_column<E: AbstractArrow>(arrow: &E, drag_down: bool, pos: BlockPos) {
     if !arrow.in_ground() {
         projectile::on_above_bubble_column(arrow, drag_down, pos);
     }
 }
 
 /// Stuck arrows ignore bubble columns.
-pub fn on_inside_bubble_column<E: Parts>(arrow: &E, drag_down: bool) {
+pub fn on_inside_bubble_column<E: AbstractArrow>(arrow: &E, drag_down: bool) {
     if !arrow.in_ground() {
         projectile::on_inside_bubble_column(arrow, drag_down);
     }
 }
 
-fn tick_despawn<E: Parts>(arrow: &E) {
+fn tick_despawn<E: AbstractArrow>(arrow: &E) {
     if arrow.arrow_base().increment_life() >= ARROW_LIFETIME_TICKS {
         arrow.set_removed(RemovalReason::Discarded);
     }
@@ -709,7 +713,7 @@ fn tick_despawn<E: Parts>(arrow: &E) {
 
 /// `piercedAndKilledEntities` is not tracked because it only feeds the
 /// `killed_by_arrow` advancement trigger, which is not implemented.
-fn reset_pierced_entities<E: Parts>(arrow: &E) {
+fn reset_pierced_entities<E: AbstractArrow>(arrow: &E) {
     arrow.arrow_base().clear_ignored();
 }
 
@@ -718,7 +722,7 @@ fn reset_pierced_entities<E: Parts>(arrow: &E) {
     clippy::too_many_lines,
     reason = "mirrors vanilla AbstractArrow.onHitEntity"
 )]
-pub fn on_hit_entity<E: Parts>(arrow: &E, entity: &SharedEntity, _location: DVec3) {
+pub fn on_hit_entity<E: AbstractArrow>(arrow: &E, entity: &SharedEntity, _location: DVec3) {
     let Some(world) = entity.level() else {
         return;
     };
@@ -837,7 +841,7 @@ pub fn on_hit_entity<E: Parts>(arrow: &E, entity: &SharedEntity, _location: DVec
     }
 }
 
-fn do_knockback<E: Parts>(arrow: &E, mob: &Living<'_>, damage_source: &DamageSource) {
+fn do_knockback<E: AbstractArrow>(arrow: &E, mob: &Living<'_>, damage_source: &DamageSource) {
     let Some(weapon_item) = arrow.arrow_base().weapon() else {
         return;
     };
@@ -869,7 +873,7 @@ fn do_knockback<E: Parts>(arrow: &E, mob: &Living<'_>, damage_source: &DamageSou
 }
 
 /// `AbstractArrow`'s [`ProjectileProps::on_hit_block`].
-pub fn on_hit_block<E: Parts>(arrow: &E, hit: &ClipHitResult) {
+pub fn on_hit_block<E: AbstractArrow>(arrow: &E, hit: &ClipHitResult) {
     if let Some(world) = arrow.level() {
         arrow
             .arrow_base()
@@ -900,7 +904,7 @@ pub fn on_hit_block<E: Parts>(arrow: &E, hit: &ClipHitResult) {
     reset_pierced_entities(arrow);
 }
 
-fn find_hit_entities<E: Parts>(arrow: &E, from: DVec3, to: DVec3) -> Vec<EntityHitResult> {
+fn find_hit_entities<E: AbstractArrow>(arrow: &E, from: DVec3, to: DVec3) -> Vec<EntityHitResult> {
     let Some(world) = arrow.level() else {
         return Vec::new();
     };
@@ -923,7 +927,7 @@ fn find_hit_entities<E: Parts>(arrow: &E, from: DVec3, to: DVec3) -> Vec<EntityH
 }
 
 /// `AbstractArrow`'s [`ProjectileProps::can_hit_entity`].
-pub fn can_hit_entity<E: Parts>(arrow: &E, entity: &dyn Entity) -> bool {
+pub fn can_hit_entity<E: AbstractArrow>(arrow: &E, entity: &dyn Entity) -> bool {
     // TODO: respect team friendly fire once scoreboard teams are supported
     if entity.as_player().is_some()
         && let Some(owner) = arrow.projectile().owner()
@@ -937,7 +941,7 @@ pub fn can_hit_entity<E: Parts>(arrow: &E, entity: &dyn Entity) -> bool {
 }
 
 /// Saves `AbstractArrow`'s additional NBT fields.
-pub fn save<E: Parts>(arrow: &E, nbt: &mut NbtCompound) {
+pub fn save<E: AbstractArrow>(arrow: &E, nbt: &mut NbtCompound) {
     let arrow_base = arrow.arrow_base();
     nbt.insert("life", arrow_base.life() as i16);
     if let Some(last_state) = arrow_base.last_state() {
@@ -960,7 +964,7 @@ pub fn save<E: Parts>(arrow: &E, nbt: &mut NbtCompound) {
 }
 
 /// Loads `AbstractArrow`'s additional NBT fields.
-pub fn load<E: Parts>(arrow: &E, nbt: BorrowedNbtCompoundView<'_, '_>) {
+pub fn load<E: AbstractArrow>(arrow: &E, nbt: BorrowedNbtCompoundView<'_, '_>) {
     let arrow_base = arrow.arrow_base();
     arrow_base.set_last_state(nbt.get("inBlockState").and_then(block_state_nbt::load));
     arrow_base.set_shake_time(i32::from(nbt.byte_value("shake").unwrap_or(0)) & 255);
@@ -992,7 +996,7 @@ pub fn load<E: Parts>(arrow: &E, nbt: BorrowedNbtCompoundView<'_, '_>) {
 }
 
 /// `AbstractArrow`'s [`EntityProps::player_touch`].
-pub fn player_touch<E: Parts>(arrow: &E, player: &Arc<Player>) {
+pub fn player_touch<E: AbstractArrow>(arrow: &E, player: &Arc<Player>) {
     if (arrow.in_ground() || arrow.no_physics())
         && arrow.arrow_base().shake_time() <= 0
         && try_pickup(arrow, player)
@@ -1002,7 +1006,7 @@ pub fn player_touch<E: Parts>(arrow: &E, player: &Arc<Player>) {
     }
 }
 
-fn try_pickup<E: Parts>(arrow: &E, player: &Arc<Player>) -> bool {
+fn try_pickup<E: AbstractArrow>(arrow: &E, player: &Arc<Player>) -> bool {
     match arrow.arrow_base().pickup() {
         ArrowPickup::Disallowed => false,
         ArrowPickup::Allowed => {
@@ -1015,19 +1019,19 @@ fn try_pickup<E: Parts>(arrow: &E, player: &Arc<Player>) -> bool {
 }
 
 /// `AbstractArrow`'s [`EntityProps::is_pushed_by_fluid`].
-pub fn is_pushed_by_fluid<E: Parts>(arrow: &E) -> bool {
+pub fn is_pushed_by_fluid<E: AbstractArrow>(arrow: &E) -> bool {
     !arrow.in_ground()
 }
 
 /// `AbstractArrow`'s [`EntityProps::set_no_physics`]: mirrors the flag into synced data.
-pub fn set_no_physics<E: Parts>(arrow: &E, no_physics: bool) {
+pub fn set_no_physics<E: AbstractArrow>(arrow: &E, no_physics: bool) {
     entity::set_no_physics(arrow, no_physics);
     set_flag(arrow, NO_PHYSICS_FLAG, no_physics);
 }
 
 /// `AbstractArrow`'s [`ProjectileProps::set_owner`]: a player owner makes an
 /// otherwise disallowed arrow pickable.
-pub fn set_owner<E: Parts>(arrow: &E, owner: Option<&SharedEntity>) {
+pub fn set_owner<E: AbstractArrow>(arrow: &E, owner: Option<&SharedEntity>) {
     projectile::set_owner(arrow, owner);
     if arrow.arrow_base().pickup() == ArrowPickup::Disallowed
         && owner.is_some_and(|owner| owner.as_player().is_some())
@@ -1038,24 +1042,24 @@ pub fn set_owner<E: Parts>(arrow: &E, owner: Option<&SharedEntity>) {
 
 /// `AbstractArrow`'s [`EntityProps::is_pickable`]: inherits redirectable-only
 /// and refuses while in ground.
-pub fn is_pickable<E: Parts>(arrow: &E) -> bool {
+pub fn is_pickable<E: AbstractArrow>(arrow: &E) -> bool {
     attackable(arrow) && !arrow.in_ground()
 }
 
 /// `AbstractArrow`'s [`EntityProps::with_weapon_item`].
-pub fn with_weapon_item<E: Parts>(arrow: &E, visitor: &mut dyn FnMut(Option<&ItemStack>)) {
+pub fn with_weapon_item<E: AbstractArrow>(arrow: &E, visitor: &mut dyn FnMut(Option<&ItemStack>)) {
     let weapon = arrow.arrow_base().weapon();
     visitor(weapon.as_ref());
 }
 
 /// `AbstractArrow`'s [`EntityProps::attackable`].
-pub fn attackable<E: Parts>(arrow: &E) -> bool {
+pub fn attackable<E: AbstractArrow>(arrow: &E) -> bool {
     REGISTRY
         .entity_types
-        .is_in_tag(arrow.entity_type(), &EntityTypeTag::REDIRECTABLE_PROJECTILE)
+        .is_in_tag(arrow.entity_type(), EntityTypeTag::REDIRECTABLE_PROJECTILE)
 }
 
-fn set_flag<E: Parts>(arrow: &E, flag: i8, value: bool) {
+fn set_flag<E: AbstractArrow>(arrow: &E, flag: i8, value: bool) {
     let mut data = arrow.abstract_arrow_data();
     let flags = *data.id_flags.get();
     data.id_flags

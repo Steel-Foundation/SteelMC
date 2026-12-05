@@ -11,7 +11,7 @@ pub trait EntityCombat: Entity {
     fn deflection(&self, _projectile: &Projectile<'_>) -> ProjectileDeflection {
         if REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::DEFLECTS_PROJECTILES)
+            .is_in_tag(self.entity_type(), EntityTypeTag::DEFLECTS_PROJECTILES)
         {
             ProjectileDeflection::Reverse
         } else {
@@ -26,8 +26,8 @@ pub trait EntityCombat: Entity {
             || self.is_invulnerable()
                 && !source.bypasses_invulnerability()
                 && !source.is_creative_player()
-            || source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FIRE) && self.fire_immune()
-            || source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FALL)
+            || source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FIRE) && self.fire_immune()
+            || source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FALL)
                 && self.is_fall_damage_immune()
     }
 }

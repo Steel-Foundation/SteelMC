@@ -436,7 +436,7 @@ impl MineshaftPlacer<'_, '_> {
         let Some(biome) = self.registry.biomes.by_id(usize::from(biome_id)) else {
             panic!("noise biome id {biome_id} is not registered");
         };
-        biome.has_tag(&BiomeTag::MINESHAFT_BLOCKING)
+        biome.has_tag(BiomeTag::MINESHAFT_BLOCKING)
     }
 
     #[expect(

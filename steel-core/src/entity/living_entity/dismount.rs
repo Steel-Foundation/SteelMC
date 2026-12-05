@@ -23,7 +23,7 @@ impl Living<'_> {
             && !world
                 .get_block_state(vehicle.block_position())
                 .get_block()
-                .has_tag(&BlockTag::PORTALS)
+                .has_tag(BlockTag::PORTALS)
         {
             vehicle.dismount_location_for_passenger(self)
         } else {

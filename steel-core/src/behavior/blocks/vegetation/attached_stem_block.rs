@@ -99,7 +99,7 @@ impl BlockBehavior for AttachedStemBlock {
 
 impl Vegetation for AttachedStemBlock {
     fn may_place_on(&self, state: BlockStateId, _world: &dyn LevelReader, _pos: BlockPos) -> bool {
-        state.get_block().has_tag(&self.support_blocks)
+        state.get_block().has_tag(self.support_blocks)
     }
 }
 

@@ -76,7 +76,7 @@ impl Living<'_> {
             damage_blocked,
         );
         if damage_blocked > 0.0
-            && !source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_PROJECTILE)
+            && !source.is(vanilla_damage_type_tags::DamageTypeTag::IS_PROJECTILE)
             && let Some(attacker) = source
                 .direct_entity()
                 .and_then(|entity| entity.as_living_entity())

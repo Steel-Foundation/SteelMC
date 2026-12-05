@@ -48,9 +48,9 @@ pub trait EntityBlockContact: Entity {
 
             let below_state = world.get_block_state(supporting_block);
             let below_block = below_state.get_block();
-            if (offset <= 0.5 && below_block.has_tag(&BlockTag::FENCES))
-                || below_block.has_tag(&BlockTag::WALLS)
-                || below_block.has_tag(&BlockTag::FENCE_GATES)
+            if (offset <= 0.5 && below_block.has_tag(BlockTag::FENCES))
+                || below_block.has_tag(BlockTag::WALLS)
+                || below_block.has_tag(BlockTag::FENCE_GATES)
             {
                 return Some(supporting_block);
             }
@@ -109,7 +109,7 @@ pub trait EntityBlockContact: Entity {
     /// Returns whether a block state is climbable for base movement effects.
     fn is_state_climbable(&self, state: BlockStateId) -> bool {
         let block = state.get_block();
-        block.has_tag(&BlockTag::CLIMBABLE) || block == &vanilla_blocks::POWDER_SNOW
+        block.has_tag(BlockTag::CLIMBABLE) || block == &vanilla_blocks::POWDER_SNOW
     }
 
     /// Applies vanilla movement sounds and game events after a completed move.

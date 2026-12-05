@@ -56,7 +56,7 @@ impl ProjectileTable for LingeringPotionEntity {
     const PROJECTILE: ProjectileProps<Self> = thrown_potion::projectile_props();
 }
 
-impl thrown_potion::Parts for LingeringPotionEntity {
+impl thrown_potion::ThrownPotion for LingeringPotionEntity {
     /// `ThrownLingeringPotion.onHitAsPotion`: leaves an effect cloud at the
     /// hit entity or where the potion is.
     fn on_hit_as_potion(

@@ -45,7 +45,7 @@ impl SimpleExplosionDamageCalculator {
     }
 
     fn resistance(&self, state: BlockStateId, fluid: FluidState) -> Option<f32> {
-        let Some(immune_blocks) = &self.immune_blocks else {
+        let Some(immune_blocks) = self.immune_blocks else {
             return super::default_block_explosion_resistance(state, fluid);
         };
         state

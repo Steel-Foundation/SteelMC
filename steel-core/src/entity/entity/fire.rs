@@ -171,6 +171,6 @@ pub const fn fire_ignite_extra_ticks<E: Entity + ?Sized>(_entity: &E) -> i32 {
 pub fn can_freeze<E: Entity + ?Sized>(entity: &E) -> bool {
     !REGISTRY.entity_types.is_in_tag(
         entity.entity_type(),
-        &EntityTypeTag::FREEZE_IMMUNE_ENTITY_TYPES,
+        EntityTypeTag::FREEZE_IMMUNE_ENTITY_TYPES,
     )
 }

@@ -305,7 +305,7 @@ impl EnchantmentItemSet {
     #[must_use]
     pub fn contains(&self, item: ItemRef) -> bool {
         match self {
-            Self::Tag(tag) => item.has_tag(tag),
+            Self::Tag(tag) => item.has_tag(*tag),
             Self::Direct(items) => items.contains(&item.key),
         }
     }

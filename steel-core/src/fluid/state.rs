@@ -191,7 +191,7 @@ where
         if neighbor_height == 0.0 {
             if !block_at(neighbor_pos)
                 .get_block()
-                .has_tag(&BlockTag::BLOCKS_FLUID_FLOW)
+                .has_tag(BlockTag::BLOCKS_FLUID_FLOW)
             {
                 let below_fluid = fluid_at(neighbor_pos.below());
                 if affects_flow_with(below_fluid, &same_fluid) {

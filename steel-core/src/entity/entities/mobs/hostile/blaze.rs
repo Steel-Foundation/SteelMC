@@ -17,8 +17,8 @@ use crate::entity::monster::{self, Enemy};
 use crate::entity::prelude::*;
 use crate::entity::projectile::triangle_random;
 use crate::entity::{
-    DefaultEntityPush, EntityBase, EntityProps, EntityTable, LivingEntityBase, LivingProps,
-    LivingTable, MobBase, MobProps, MobTable, SpawnRule,
+    EntityBase, EntityProps, EntityTable, LivingEntityBase, LivingProps, LivingTable, MobBase,
+    MobProps, MobTable, SpawnRule,
 };
 use crate::physics::MoveResult;
 
@@ -83,8 +83,6 @@ impl FromEntityBase for BlazeEntity {
 }
 
 impl Enemy for BlazeEntity {}
-
-impl DefaultEntityPush for BlazeEntity {}
 
 impl EntityTable for BlazeEntity {
     const ENTITY: EntityProps<Self> = EntityProps {

@@ -55,7 +55,7 @@ pub trait EntitySounds: Entity {
         self.play_step_sound(pos, block_state);
         if block_state
             .get_block()
-            .has_tag(&BlockTag::CRYSTAL_SOUND_BLOCKS)
+            .has_tag(BlockTag::CRYSTAL_SOUND_BLOCKS)
         {
             self.play_amethyst_step_sound();
         }

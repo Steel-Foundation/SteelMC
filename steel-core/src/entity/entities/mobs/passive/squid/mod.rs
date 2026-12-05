@@ -33,8 +33,8 @@ use crate::entity::damage::DamageSource;
 use crate::entity::mob::{self};
 use crate::entity::prelude::*;
 use crate::entity::{
-    DefaultEntityPush, EntityBase, EntityMovementEmission, EntityProps, LivingEntityBase,
-    LivingProps, MobBase, MobProps, SharedEntity, SpawnRule, horizontal_distance, next_entity_id,
+    EntityBase, EntityMovementEmission, EntityProps, LivingEntityBase, LivingProps, MobBase,
+    MobProps, SharedEntity, SpawnRule, horizontal_distance, next_entity_id,
 };
 use crate::physics::MoverType;
 use goals::{SquidFleeGoal, SquidRandomMovementGoal};
@@ -308,8 +308,6 @@ impl LivingTable for SquidEntity {
         ..ageable::living_props()
     };
 }
-
-impl DefaultEntityPush for SquidEntity {}
 
 #[cfg(test)]
 mod tests;

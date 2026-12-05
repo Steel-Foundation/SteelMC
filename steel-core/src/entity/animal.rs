@@ -8,7 +8,7 @@
 use crate::entity::entity;
 use crate::entity::prelude::*;
 use crate::physics::MoveResult;
-use std::ops::RangeInclusive;
+use std::ops::{Deref, RangeInclusive};
 use std::sync::Arc;
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::types::InteractionHand;
@@ -243,12 +243,20 @@ impl Component for Breeding {
     }
 }
 
-/// An entity seen as a vanilla `Animal`.
+/// An entity seen as a vanilla `Animal`. Derefs to [`Ageable`].
 #[derive(Clone, Copy)]
 pub struct Animal<'a> {
     ageable: Ageable<'a>,
     breeding: &'a Breeding,
     methods: &'a dyn AnimalMethods,
+}
+
+impl<'a> Deref for Animal<'a> {
+    type Target = Ageable<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.ageable
+    }
 }
 
 impl<'a> Animal<'a> {
@@ -515,7 +523,7 @@ pub fn check_animal_spawn_placement(
     level
         .get_block_state(pos.below())
         .get_block()
-        .has_tag(&BlockTag::ANIMALS_SPAWNABLE_ON)
+        .has_tag(BlockTag::ANIMALS_SPAWNABLE_ON)
         && bright_enough
 }
 

@@ -142,6 +142,16 @@ entity_props! {
     ///
     /// Base entities are not pushable unless a concrete entity type opts in.
     fn is_pushable() -> bool;
+    /// Returns whether this entity takes the batched default-push fast path.
+    ///
+    /// `true` promises vanilla push and cramming behavior: the entity only reads
+    /// state, only writes velocity and the velocity sync flag, and never
+    /// re-enters the entity manager. A type that overrides `push_entity`,
+    /// `push_entities` or a contact or cramming property must return `false`.
+    ///
+    /// It is read under the entity manager lock, so it must give the same answer
+    /// for the entity's whole lifetime and have no side effects.
+    fn uses_default_push() -> bool;
     /// Returns whether vanilla fluid currents can push this entity.
     ///
     /// The extractor flattens vanilla's per-subclass overrides into one flag.

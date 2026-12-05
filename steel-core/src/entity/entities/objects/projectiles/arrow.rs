@@ -21,7 +21,7 @@ use crate::enchantment_helper;
 use crate::entity::EntityTable;
 use crate::entity::potion_contents::to_runtime_instance;
 use crate::entity::prelude::*;
-use crate::entity::projectile::arrow::{self, Parts as ArrowParts};
+use crate::entity::projectile::arrow::{self, AbstractArrow};
 use crate::entity::projectile::{ArrowBase, ArrowPickup, ProjectileProps, ProjectileTable};
 use crate::entity::{EntityBase, EntityProps, Living, LivingEntityRef, ProjectileBase};
 use crate::world::World;
@@ -76,7 +76,7 @@ impl ProjectileTable for ArrowEntity {
     const PROJECTILE: ProjectileProps<Self> = arrow::projectile_props();
 }
 
-impl ArrowParts for ArrowEntity {
+impl AbstractArrow for ArrowEntity {
     fn abstract_arrow_data(&self) -> MappedMutexGuard<'_, AbstractArrowEntityData> {
         MutexGuard::map(self.entity_data.lock(), |data| data.abstract_arrow_mut())
     }

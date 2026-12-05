@@ -123,7 +123,7 @@ impl ItemBehavior for EnderEyeItem {
 
         let Some(structures) = REGISTRY
             .structures
-            .get_tag(&vanilla_structure_tags::StructureTag::EYE_OF_ENDER_LOCATED)
+            .get_tag(vanilla_structure_tags::StructureTag::EYE_OF_ENDER_LOCATED)
         else {
             log::debug!("Can't find `EYE_OF_ENDER_LOCATED` tag");
             return InteractionResult::Consume;

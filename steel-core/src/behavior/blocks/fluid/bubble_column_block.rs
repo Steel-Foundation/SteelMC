@@ -98,7 +98,7 @@ impl BubbleColumnBlock {
             && fluid_state.is_full()
             && fluid_state
                 .fluid_id
-                .has_tag(&FluidTag::BUBBLE_COLUMN_CAN_OCCUPY)
+                .has_tag(FluidTag::BUBBLE_COLUMN_CAN_OCCUPY)
     }
 
     fn column_state(
@@ -111,13 +111,13 @@ impl BubbleColumnBlock {
         }
         if below_state
             .get_block()
-            .has_tag(&BlockTag::ENABLES_BUBBLE_COLUMN_PUSH_UP)
+            .has_tag(BlockTag::ENABLES_BUBBLE_COLUMN_PUSH_UP)
         {
             return bubble_column.default_state().set_value(DRAG, false);
         }
         if below_state
             .get_block()
-            .has_tag(&BlockTag::ENABLES_BUBBLE_COLUMN_DRAG_DOWN)
+            .has_tag(BlockTag::ENABLES_BUBBLE_COLUMN_DRAG_DOWN)
         {
             return bubble_column.default_state().set_value(DRAG, true);
         }
@@ -169,10 +169,10 @@ impl BlockBehavior for BubbleColumnBlock {
         below.get_block() == self.block
             || below
                 .get_block()
-                .has_tag(&BlockTag::ENABLES_BUBBLE_COLUMN_PUSH_UP)
+                .has_tag(BlockTag::ENABLES_BUBBLE_COLUMN_PUSH_UP)
             || below
                 .get_block()
-                .has_tag(&BlockTag::ENABLES_BUBBLE_COLUMN_DRAG_DOWN)
+                .has_tag(BlockTag::ENABLES_BUBBLE_COLUMN_DRAG_DOWN)
     }
 
     fn update_shape(

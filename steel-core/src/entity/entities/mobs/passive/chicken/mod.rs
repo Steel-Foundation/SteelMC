@@ -50,8 +50,7 @@ use crate::entity::ai::path::PathType;
 use crate::entity::animal::{self, AnimalProps, AnimalTable, Breeding};
 use crate::entity::variant::{self, Variants};
 use crate::entity::{
-    DefaultEntityPush, Entity, EntityBase, LivingEntityBase, LivingProps, MobBase, MobProps,
-    SpawnRule,
+    Entity, EntityBase, LivingEntityBase, LivingProps, MobBase, MobProps, SpawnRule,
 };
 
 /// Runtime state unique to chickens: wing-flap animation, egg timer, and jockey flag.
@@ -190,7 +189,7 @@ impl ChickenEntity {
     /// Returns the sound set for this chicken's current age (vanilla `Chicken.getSoundSet`).
     fn current_sound_set(&self) -> &'static ChickenAge {
         let sound_variant = self.sound_variant();
-        if self.animal().ageable().is_baby() {
+        if self.animal().is_baby() {
             &sound_variant.baby_sounds
         } else {
             &sound_variant.adult_sounds
@@ -202,7 +201,7 @@ impl ChickenEntity {
     pub fn is_food(item_stack: &ItemStack) -> bool {
         REGISTRY
             .items
-            .is_in_tag(item_stack.item(), &ItemTag::CHICKEN_FOOD)
+            .is_in_tag(item_stack.item(), ItemTag::CHICKEN_FOOD)
     }
 
     /// Returns whether this chicken is currently ridden by a chicken jockey mob.
@@ -256,7 +255,7 @@ impl ChickenEntity {
 
     /// Runs vanilla `Chicken.aiStep` egg-laying side effects.
     fn tick_egg_laying(&self) {
-        if self.level().is_none() || !self.is_alive() || self.animal().ageable().is_baby() {
+        if self.level().is_none() || !self.is_alive() || self.animal().is_baby() {
             return;
         }
 
@@ -416,8 +415,6 @@ impl Variants for ChickenEntity {
             .set(RegistryReference::new(sound_variant));
     }
 }
-
-impl DefaultEntityPush for ChickenEntity {}
 
 impl EntityTable for ChickenEntity {
     const ENTITY: EntityProps<Self> = EntityProps {

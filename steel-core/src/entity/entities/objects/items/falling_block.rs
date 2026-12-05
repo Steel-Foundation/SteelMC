@@ -462,7 +462,7 @@ impl FallingBlockEntity {
         }
 
         let block_state = self.block_state();
-        if block_state.get_block().has_tag(&BlockTag::ANVIL)
+        if block_state.get_block().has_tag(BlockTag::ANVIL)
             && damage > 0.0
             && rand::random::<f32>() < 0.05 + fall_distance as f32 * 0.05
         {
@@ -499,7 +499,7 @@ impl FallingBlockEntity {
         state.block_state = block_state;
         state.time = nbt.int_value("Time").unwrap_or(0);
         state.hurt_entities = nbt.byte_value("HurtEntities").map_or_else(
-            || block_state.get_block().has_tag(&BlockTag::ANVIL),
+            || block_state.get_block().has_tag(BlockTag::ANVIL),
             |value| value != 0,
         );
         state.fall_damage_per_distance = nbt

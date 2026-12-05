@@ -257,7 +257,7 @@ impl BeaconBlockEntity {
                     let state = world.get_block_state(BlockPos::new(layer_x, layer_y, layer_z));
                     if !REGISTRY.blocks.is_in_tag(
                         state.get_block(),
-                        &vanilla_block_tags::BlockTag::BEACON_BASE_BLOCKS,
+                        vanilla_block_tags::BlockTag::BEACON_BASE_BLOCKS,
                     ) {
                         valid = false;
                         break 'outer;

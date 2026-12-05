@@ -386,14 +386,6 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
         self.as_projectile()?.owner()
     }
 
-    /// Opts this entity into the [`DefaultEntityPush`] fast path. It is read under the
-    /// entity manager lock, so it must give the same answer for the entity's whole
-    /// lifetime and have no side effects.
-    #[doc(hidden)]
-    fn as_default_entity_push(&self) -> Option<&dyn DefaultEntityPush> {
-        try_as_dyn::<Self, dyn DefaultEntityPush>(self)
-    }
-
     /// Applies vanilla below-world handling.
     fn check_below_world(&self) {
         let Some(world) = self.level() else {
@@ -918,6 +910,11 @@ pub const fn is_pickable<E: Entity + ?Sized>(_entity: &E) -> bool {
 
 /// `Entity`'s [`EntityProps::is_pushable`].
 pub const fn is_pushable<E: Entity + ?Sized>(_entity: &E) -> bool {
+    false
+}
+
+/// `Entity`'s [`EntityProps::uses_default_push`].
+pub const fn uses_default_push<E: Entity + ?Sized>(_entity: &E) -> bool {
     false
 }
 

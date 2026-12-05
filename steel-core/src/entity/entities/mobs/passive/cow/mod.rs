@@ -33,8 +33,7 @@ use crate::entity::ageable::{Age, AgeableProps, AgeableTable};
 use crate::entity::animal::{self, AnimalProps, AnimalTable, Breeding};
 use crate::entity::variant::{self, Variants};
 use crate::entity::{
-    DefaultEntityPush, EntityBase, EntityProps, LivingEntityBase, LivingProps, MobBase, MobProps,
-    SpawnRule,
+    EntityBase, EntityProps, LivingEntityBase, LivingProps, MobBase, MobProps, SpawnRule,
 };
 
 /// Vanilla cow entity.
@@ -187,8 +186,6 @@ impl Variants for CowEntity {
             .set(RegistryReference::new(sound_variant));
     }
 }
-
-impl DefaultEntityPush for CowEntity {}
 
 impl EntityTable for CowEntity {
     const ENTITY: EntityProps<Self> = EntityProps {

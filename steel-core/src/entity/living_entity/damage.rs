@@ -181,14 +181,13 @@ impl Living<'_> {
     /// damage types that shouldn't provoke anger (e.g. `no_anger`, or wind
     /// charges when this mob is immune to their anger).
     pub fn resolve_mob_responsible_for_damage(&self, source: &DamageSource) {
-        if source.is(&vanilla_damage_type_tags::DamageTypeTag::NO_ANGER) {
+        if source.is(vanilla_damage_type_tags::DamageTypeTag::NO_ANGER) {
             return;
         }
         if source.damage_type == &vanilla_damage_types::WIND_CHARGE
-            && REGISTRY.entity_types.is_in_tag(
-                self.entity_type(),
-                &EntityTypeTag::NO_ANGER_FROM_WIND_CHARGE,
-            )
+            && REGISTRY
+                .entity_types
+                .is_in_tag(self.entity_type(), EntityTypeTag::NO_ANGER_FROM_WIND_CHARGE)
         {
             return;
         }
@@ -299,7 +298,7 @@ impl Living<'_> {
     /// Reduces damage by the entity's armor value and toughness, unless the source bypasses armor.
     #[must_use]
     pub fn damage_after_armor_absorb(&self, source: &DamageSource, mut damage: f32) -> f32 {
-        if !source.is(&vanilla_damage_type_tags::DamageTypeTag::BYPASSES_ARMOR) {
+        if !source.is(vanilla_damage_type_tags::DamageTypeTag::BYPASSES_ARMOR) {
             self.hurt_armor(source, damage);
             let armor_toughness =
                 self.attributes()
@@ -319,11 +318,11 @@ impl Living<'_> {
     /// Reduces damage based on the resistance effect, unless the source bypasses it or effects entirely.
     #[must_use]
     pub fn damage_after_magic_absorb(&self, source: &DamageSource, mut damage: f32) -> f32 {
-        if source.is(&vanilla_damage_type_tags::DamageTypeTag::BYPASSES_EFFECTS) {
+        if source.is(vanilla_damage_type_tags::DamageTypeTag::BYPASSES_EFFECTS) {
             return damage;
         }
 
-        if !source.is(&vanilla_damage_type_tags::DamageTypeTag::BYPASSES_RESISTANCE)
+        if !source.is(vanilla_damage_type_tags::DamageTypeTag::BYPASSES_RESISTANCE)
             && let Some(resistance) = self.mob_effect(vanilla_mob_effects::RESISTANCE)
         {
             let absorb_value = (resistance.amplifier() + 1) * 5;
@@ -352,7 +351,7 @@ impl Living<'_> {
         if damage <= 0.0 {
             return 0.0;
         }
-        if source.is(&vanilla_damage_type_tags::DamageTypeTag::BYPASSES_ENCHANTMENTS) {
+        if source.is(vanilla_damage_type_tags::DamageTypeTag::BYPASSES_ENCHANTMENTS) {
             return damage;
         }
 
@@ -365,7 +364,7 @@ impl Living<'_> {
 
     /// Applies hurt knockback, omitting the hurt indicator for partial blocks.
     fn apply_damage_knockback(&self, source: &DamageSource, blocked: bool) {
-        if source.is(&vanilla_damage_type_tags::DamageTypeTag::NO_KNOCKBACK) {
+        if source.is(vanilla_damage_type_tags::DamageTypeTag::NO_KNOCKBACK) {
             return;
         }
 
@@ -696,7 +695,7 @@ pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: 
     if living.is_dead_or_dying() {
         return false;
     }
-    if source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FIRE)
+    if source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FIRE)
         && living.has_mob_effect(vanilla_mob_effects::FIRE_RESISTANCE)
     {
         return false;
@@ -754,7 +753,7 @@ pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: 
         } else {
             living.broadcast_damage_event(world, source);
         }
-        if !source.is(&vanilla_damage_type_tags::DamageTypeTag::NO_IMPACT)
+        if !source.is(vanilla_damage_type_tags::DamageTypeTag::NO_IMPACT)
             && (!blocked || damage > 0.0)
         {
             living.mark_hurt();
@@ -794,15 +793,15 @@ pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: 
 }
 
 fn damage_after_source_effects(living: &Living<'_>, source: &DamageSource, mut damage: f32) -> f32 {
-    if source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FREEZING)
+    if source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FREEZING)
         && REGISTRY.entity_types.is_in_tag(
             living.entity_type(),
-            &EntityTypeTag::FREEZE_HURTS_EXTRA_TYPES,
+            EntityTypeTag::FREEZE_HURTS_EXTRA_TYPES,
         )
     {
         damage *= 5.0;
     }
-    if source.is(&vanilla_damage_type_tags::DamageTypeTag::DAMAGES_HELMET) {
+    if source.is(vanilla_damage_type_tags::DamageTypeTag::DAMAGES_HELMET) {
         let mut wears_helmet = false;
         living.with_equipment_slot(EquipmentSlot::Head, &mut |item| {
             wears_helmet = !item.is_empty();

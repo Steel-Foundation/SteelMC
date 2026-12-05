@@ -19,7 +19,7 @@ use steel_utils::nbt::NbtValueInput as _;
 use crate::enchantment_helper;
 use crate::entity::EntityTable;
 use crate::entity::prelude::*;
-use crate::entity::projectile::arrow::{self, Parts as ArrowParts};
+use crate::entity::projectile::arrow::{self, AbstractArrow};
 use crate::entity::projectile::{ArrowBase, ArrowPickup, ProjectileProps, ProjectileTable};
 use crate::entity::{
     EntityBase, EntityProps, Living, LivingEntityRef, MobEffectInstance, ProjectileBase,
@@ -73,7 +73,7 @@ impl ProjectileTable for SpectralArrowEntity {
     const PROJECTILE: ProjectileProps<Self> = arrow::projectile_props();
 }
 
-impl ArrowParts for SpectralArrowEntity {
+impl AbstractArrow for SpectralArrowEntity {
     fn abstract_arrow_data(&self) -> MappedMutexGuard<'_, AbstractArrowEntityData> {
         MutexGuard::map(self.entity_data.lock(), |data| data.abstract_arrow_mut())
     }

@@ -227,13 +227,13 @@ impl LeashFenceKnotEntity {
     }
 }
 
-impl block_attached::Parts for LeashFenceKnotEntity {
+impl block_attached::BlockAttached for LeashFenceKnotEntity {
     fn survives(&self) -> bool {
         self.level().is_some_and(|world| {
             world
                 .get_block_state(self.block_pos())
                 .get_block()
-                .has_tag(&BlockTag::FENCES)
+                .has_tag(BlockTag::FENCES)
         })
     }
 

@@ -63,7 +63,7 @@ impl FallLocation {
     #[must_use]
     pub fn from_block_state(state: BlockStateId) -> Self {
         let block = state.get_block();
-        if block == &vanilla_blocks::LADDER || block.has_tag(&BlockTag::TRAPDOORS) {
+        if block == &vanilla_blocks::LADDER || block.has_tag(BlockTag::TRAPDOORS) {
             Self::Ladder
         } else if block == &vanilla_blocks::VINE {
             Self::Vines
@@ -242,7 +242,7 @@ fn most_significant_fall(entries: &[CombatEntry]) -> Option<&CombatEntry> {
         let previous = index.checked_sub(1).map(|previous| &entries[previous]);
         let is_fake_fall = entry
             .source
-            .is(&vanilla_damage_type_tags::DamageTypeTag::ALWAYS_MOST_SIGNIFICANT_FALL);
+            .is(vanilla_damage_type_tags::DamageTypeTag::ALWAYS_MOST_SIGNIFICANT_FALL);
         let fall_distance = if is_fake_fall {
             f32::MAX
         } else {
@@ -251,7 +251,7 @@ fn most_significant_fall(entries: &[CombatEntry]) -> Option<&CombatEntry> {
 
         if (entry
             .source
-            .is(&vanilla_damage_type_tags::DamageTypeTag::IS_FALL)
+            .is(vanilla_damage_type_tags::DamageTypeTag::IS_FALL)
             || is_fake_fall)
             && fall_distance > 0.0
             && (result.is_none() || fall_distance > best_fall)
@@ -284,9 +284,9 @@ fn fall_message(
     killing_entity: Option<&SharedEntity>,
 ) -> TextComponent {
     let knock_off_source = &knock_off_entry.source;
-    if !knock_off_source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FALL)
+    if !knock_off_source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FALL)
         && !knock_off_source
-            .is(&vanilla_damage_type_tags::DamageTypeTag::ALWAYS_MOST_SIGNIFICANT_FALL)
+            .is(vanilla_damage_type_tags::DamageTypeTag::ALWAYS_MOST_SIGNIFICANT_FALL)
     {
         let killer_name = killing_entity.map(|entity| entity.display_name());
         let attacker_entity = knock_off_source.causing_entity();

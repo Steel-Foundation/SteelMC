@@ -108,7 +108,7 @@ pub(crate) fn use_on(context: &mut UseOnContext) -> InteractionResult {
         );
 
         if transform.transform_type == TransformType::CopperChest
-            && old_state.get_block().has_tag(&BlockTag::COPPER_CHESTS)
+            && old_state.get_block().has_tag(BlockTag::COPPER_CHESTS)
         {
             emit_connected_chest_block_change(
                 context.world,

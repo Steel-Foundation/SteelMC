@@ -31,7 +31,7 @@ impl Ingredient {
                 if stack.is_empty() {
                     return false;
                 }
-                REGISTRY.items.is_in_tag(stack.item, tag)
+                REGISTRY.items.is_in_tag(stack.item, *tag)
             }
             Self::Choice(items) => {
                 if stack.is_empty() {
@@ -54,7 +54,7 @@ impl Ingredient {
         match self {
             Self::Empty => Vec::new(),
             Self::Item(item) => vec![*item],
-            Self::Tag(tag) => REGISTRY.items.get_tag(tag).unwrap_or_default(),
+            Self::Tag(tag) => REGISTRY.items.get_tag(*tag).unwrap_or_default(),
             Self::Choice(items) => items.to_vec(),
         }
     }

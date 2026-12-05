@@ -111,7 +111,7 @@ impl ProjectileTable for WindChargeEntity {
     };
 }
 
-impl hurting::Parts for WindChargeEntity {
+impl hurting::HurtingProjectile for WindChargeEntity {
     const SHOULD_BURN: bool = false;
     const INERTIA: f32 = INERTIA;
     const LIQUID_INERTIA: f32 = INERTIA;

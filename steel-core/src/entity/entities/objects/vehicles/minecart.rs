@@ -10,7 +10,7 @@ use steel_utils::BlockPos;
 use steel_utils::locks::SyncMutex;
 
 use super::abstract_minecart::{self, AbstractMinecartBase, AbstractMinecartProps};
-use super::vehicle_entity::{self, HURT_DURATION, Parts as _};
+use super::vehicle_entity::{HURT_DURATION, VehicleEntity};
 use crate::behavior::InteractionResult;
 use crate::entity::EntityTable;
 use crate::entity::prelude::*;
@@ -45,7 +45,7 @@ impl FromEntityBase for MinecartEntity {
     }
 }
 
-impl vehicle_entity::Parts for MinecartEntity {
+impl VehicleEntity for MinecartEntity {
     fn drop_item(&self) -> ItemRef {
         &vanilla_items::MINECART
     }

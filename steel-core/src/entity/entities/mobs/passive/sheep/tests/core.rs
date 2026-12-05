@@ -46,13 +46,13 @@ fn wool_color_and_sheared_state_share_one_byte_independently() {
 fn eating_grass_regrows_wool_and_speeds_up_a_lamb() {
     init_vanilla_registry();
     let sheep = sheep(1);
-    sheep.animal().ageable().set_age(-24_000);
+    sheep.animal().set_age(-24_000);
     sheep.set_sheared(true);
 
     sheep.mob().ate();
 
     assert!(!sheep.is_sheared());
-    assert_eq!(sheep.animal().ageable().age(), -24_000 + 60 * 20);
+    assert_eq!(sheep.animal().age(), -24_000 + 60 * 20);
 }
 
 #[test]

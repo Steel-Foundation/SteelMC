@@ -2,7 +2,7 @@
 
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Data, DeriveInput, Expr, Fields, Ident, LitStr, Path, Type, parse2, spanned::Spanned};
+use syn::{Data, DeriveInput, Expr, Fields, Ident, Path, Type, parse2, spanned::Spanned};
 
 #[derive(Default)]
 struct StructOptions {
@@ -12,28 +12,18 @@ struct StructOptions {
     /// Vanilla saves nothing for the type beyond the base entity data, even
     /// for its components (an empty `addAdditionalSaveData`).
     no_save_data: bool,
-    /// Optional explicit owner-scoped downcast key; defaults to
-    /// `steel:entity/<module_path>::<StructName>`.
-    key: Option<LitStr>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FieldRole {
-    Base,
-    EntityType,
-    Component,
-    Synced,
-}
-
-struct RoleField {
-    role: FieldRole,
+struct ComponentField {
     ident: Ident,
     ty: Type,
 }
 
 struct ParsedFields {
-    roles: Vec<RoleField>,
-    unannotated: Vec<(Ident, Type)>,
+    /// The `#[entity(component)]` fields, in declaration order.
+    components: Vec<ComponentField>,
+    /// The other fields, which take their role from their name.
+    plain: Vec<Ident>,
 }
 
 pub fn derive(input: TokenStream) -> TokenStream {
@@ -56,48 +46,15 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let options = struct_options(&input)?;
     let parsed = parse_fields(&input)?;
 
-    let single = |role: FieldRole, role_name: &str| -> syn::Result<Option<&RoleField>> {
-        let mut matching = parsed.roles.iter().filter(|field| field.role == role);
-        let first = matching.next();
-        if let Some(extra) = matching.next() {
-            return Err(syn::Error::new(
-                extra.ident.span(),
-                format!("only one field may be `#[entity({role_name})]`"),
-            ));
-        }
-        Ok(first)
-    };
-    let inferred = |field_name: &str| -> Option<&Ident> {
-        parsed
-            .unannotated
-            .iter()
-            .find(|(ident, _)| ident == field_name)
-            .map(|(ident, _)| ident)
+    let plain_field = |field_name: &str| -> Option<&Ident> {
+        parsed.plain.iter().find(|ident| *ident == field_name)
     };
 
-    let base_ident = single(FieldRole::Base, "base")?
-        .map(|field| &field.ident)
-        .or_else(|| inferred("base"))
-        .ok_or_else(|| {
-            syn::Error::new(
-                name.span(),
-                "missing `base` field or `#[entity(base)]` attribute",
-            )
-        })?;
-    let entity_type = entity_type_tokens(
-        &input,
-        &options,
-        single(FieldRole::EntityType, "entity_type")?,
-        inferred("entity_type"),
-    )?;
-    let synced_ident = single(FieldRole::Synced, "synced")?
-        .map(|field| &field.ident)
-        .or_else(|| inferred("entity_data"));
-    let components: Vec<&RoleField> = parsed
-        .roles
-        .iter()
-        .filter(|field| field.role == FieldRole::Component)
-        .collect();
+    let base_ident =
+        plain_field("base").ok_or_else(|| syn::Error::new(name.span(), "missing `base` field"))?;
+    let entity_type = entity_type_tokens(&input, &options, plain_field("entity_type"))?;
+    let synced_ident = plain_field("entity_data");
+    let components = &parsed.components;
 
     let synced_data = synced_ident.map(|ident| {
         quote! {
@@ -107,8 +64,8 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         }
     });
 
-    let erased_component = erased_component_tokens(&components);
-    let persistence = persistence_tokens(&options, &components);
+    let erased_component = erased_component_tokens(components);
+    let persistence = persistence_tokens(&options, components);
 
     let has_impls = components.iter().map(|field| {
         let ident = &field.ident;
@@ -122,7 +79,7 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         }
     });
 
-    let downcast = downcast_tokens(name, options.key.as_ref());
+    let downcast = downcast_tokens(name);
 
     Ok(quote! {
         #downcast
@@ -145,25 +102,17 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     })
 }
 
-fn downcast_tokens(name: &Ident, explicit_key: Option<&LitStr>) -> TokenStream {
-    let key = explicit_key.map_or_else(
-        || {
-            quote! {
-                ::core::concat!(
-                    "steel:entity/",
-                    ::core::module_path!(),
-                    "::",
-                    ::core::stringify!(#name),
-                )
-            }
-        },
-        |key| quote! { #key },
-    );
+fn downcast_tokens(name: &Ident) -> TokenStream {
     quote! {
         // SAFETY: The key is owned by Steel and uniquely identifies this entity type.
         unsafe impl ::steel_utils::DowncastType for #name {
             const TYPE_KEY: ::steel_utils::DowncastTypeKey =
-                ::steel_utils::DowncastTypeKey::new(#key);
+                ::steel_utils::DowncastTypeKey::new(::core::concat!(
+                    "steel:entity/",
+                    ::core::module_path!(),
+                    "::",
+                    ::core::stringify!(#name),
+                ));
         }
     }
 }
@@ -171,32 +120,23 @@ fn downcast_tokens(name: &Ident, explicit_key: Option<&LitStr>) -> TokenStream {
 fn entity_type_tokens(
     input: &DeriveInput,
     options: &StructOptions,
-    explicit_field: Option<&RoleField>,
-    inferred_field: Option<&Ident>,
+    field: Option<&Ident>,
 ) -> syn::Result<TokenStream> {
-    match (explicit_field, &options.entity_type, inferred_field) {
-        (Some(field), None, _) => {
-            let ident = &field.ident;
-            Ok(quote! { self.#ident })
-        }
-        (None, Some(entity_type), None) => Ok(quote! { #entity_type }),
-        (None, None, Some(ident)) => Ok(quote! { self.#ident }),
-        (Some(field), Some(_), _) => Err(syn::Error::new(
-            field.ident.span(),
-            "the entity type is both a field and a struct option",
-        )),
-        (None, Some(_), Some(ident)) => Err(syn::Error::new(
+    match (&options.entity_type, field) {
+        (Some(entity_type), None) => Ok(quote! { #entity_type }),
+        (None, Some(ident)) => Ok(quote! { self.#ident }),
+        (Some(_), Some(ident)) => Err(syn::Error::new(
             ident.span(),
             "the entity type is both a field and a struct option",
         )),
-        (None, None, None) => Err(syn::Error::new(
+        (None, None) => Err(syn::Error::new(
             input.ident.span(),
-            "missing `entity_type` field, `#[entity(entity_type)]` attribute, or `#[entity(entity_type = ..)]` option",
+            "missing `entity_type` field or `#[entity(entity_type = ..)]` option",
         )),
     }
 }
 
-fn erased_component_tokens(components: &[&RoleField]) -> Option<TokenStream> {
+fn erased_component_tokens(components: &[ComponentField]) -> Option<TokenStream> {
     if components.is_empty() {
         return None;
     }
@@ -226,7 +166,10 @@ fn erased_component_tokens(components: &[&RoleField]) -> Option<TokenStream> {
     })
 }
 
-fn persistence_tokens(options: &StructOptions, components: &[&RoleField]) -> Option<TokenStream> {
+fn persistence_tokens(
+    options: &StructOptions,
+    components: &[ComponentField],
+) -> Option<TokenStream> {
     if options.no_save_data {
         return Some(quote! {
             fn save_additional(&self, _nbt: &mut ::simdnbt::owned::NbtCompound) {}
@@ -279,12 +222,8 @@ fn struct_options(input: &DeriveInput) -> syn::Result<StructOptions> {
                 options.load = Some(meta.value()?.parse()?);
             } else if meta.path.is_ident("no_save_data") {
                 options.no_save_data = true;
-            } else if meta.path.is_ident("key") {
-                options.key = Some(meta.value()?.parse()?);
             } else {
-                return Err(
-                    meta.error("expected `entity_type`, `save`, `load`, `no_save_data` or `key`")
-                );
+                return Err(meta.error("expected `entity_type`, `save`, `load` or `no_save_data`"));
             }
             Ok(())
         })?;
@@ -318,70 +257,41 @@ fn parse_fields(input: &DeriveInput) -> syn::Result<ParsedFields> {
         ));
     };
 
-    let mut roles = Vec::new();
-    let mut unannotated = Vec::new();
+    let mut components = Vec::new();
+    let mut plain = Vec::new();
     for field in &named.named {
-        let mut role = None;
+        let mut is_component = false;
         for attr in field
             .attrs
             .iter()
             .filter(|attr| attr.path().is_ident("entity"))
         {
             attr.parse_nested_meta(|meta| {
-                let parsed = if meta.path.is_ident("base") {
-                    FieldRole::Base
-                } else if meta.path.is_ident("entity_type") {
-                    FieldRole::EntityType
-                } else if meta.path.is_ident("component") {
-                    FieldRole::Component
-                } else if meta.path.is_ident("synced") {
-                    FieldRole::Synced
-                } else {
-                    return Err(
-                        meta.error("expected `base`, `entity_type`, `component` or `synced`")
-                    );
-                };
-                if role.replace(parsed).is_some() {
-                    return Err(meta.error("a field has one entity role"));
+                if !meta.path.is_ident("component") {
+                    return Err(meta.error("expected `component`"));
                 }
+                is_component = true;
                 Ok(())
             })?;
         }
-        if let Some(ident) = &field.ident {
-            match role {
-                Some(role) => roles.push(RoleField {
-                    role,
-                    ident: ident.clone(),
-                    ty: field.ty.clone(),
-                }),
-                None => unannotated.push((ident.clone(), field.ty.clone())),
-            }
+        let Some(ident) = &field.ident else {
+            continue;
+        };
+        if is_component {
+            components.push(ComponentField {
+                ident: ident.clone(),
+                ty: field.ty.clone(),
+            });
+        } else {
+            plain.push(ident.clone());
         }
     }
-    Ok(ParsedFields { roles, unannotated })
+    Ok(ParsedFields { components, plain })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn separate_attributes_cannot_assign_two_roles_to_a_field() {
-        let result = expand(quote! {
-            #[entity(entity_type = MY_TYPE)]
-            struct MyEntity {
-                #[entity(base)]
-                #[entity(component)]
-                base: EntityBase,
-            }
-        });
-        assert_eq!(
-            result
-                .expect_err("conflicting roles should fail")
-                .to_string(),
-            "a field has one entity role"
-        );
-    }
 
     #[test]
     fn save_and_load_must_be_paired() {

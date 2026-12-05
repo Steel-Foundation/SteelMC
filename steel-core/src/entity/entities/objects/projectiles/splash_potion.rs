@@ -95,7 +95,7 @@ impl ProjectileTable for SplashPotionEntity {
     const PROJECTILE: ProjectileProps<Self> = thrown_potion::projectile_props();
 }
 
-impl thrown_potion::Parts for SplashPotionEntity {
+impl thrown_potion::ThrownPotion for SplashPotionEntity {
     /// `ThrownSplashPotion.onHitAsPotion`: applies the effects to living
     /// entities in reach, weaker further from the impact.
     fn on_hit_as_potion(

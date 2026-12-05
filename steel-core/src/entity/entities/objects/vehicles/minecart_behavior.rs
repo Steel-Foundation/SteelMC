@@ -449,7 +449,7 @@ impl MinecartBehavior {
             if world
                 .get_block_state(BlockPos::new(xt, yt - 1, zt))
                 .get_block()
-                .has_tag(&BlockTag::RAILS)
+                .has_tag(BlockTag::RAILS)
             {
                 yt -= 1;
             }

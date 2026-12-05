@@ -103,7 +103,7 @@ fn ground_navigation_surface_y(mob: &Mob<'_>, world: &World, can_float: bool) ->
 
     for _ in 0..=MAX_FLOATABLE_SURFACE_SCAN_BLOCKS {
         let fluid = world.get_block_state(surface).get_fluid_state();
-        if !fluid.fluid_id.has_tag(&FluidTag::ENTITY_FLOATABLE) {
+        if !fluid.fluid_id.has_tag(FluidTag::ENTITY_FLOATABLE) {
             return surface.y();
         }
 

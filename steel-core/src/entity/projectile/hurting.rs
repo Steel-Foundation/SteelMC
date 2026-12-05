@@ -68,7 +68,7 @@ impl Component for HurtingProjectileBase {
 }
 
 /// A concrete type in the `AbstractHurtingProjectile` hierarchy.
-pub trait Parts: projectile::Parts + Has<HurtingProjectileBase> {
+pub trait HurtingProjectile: projectile::Parts + Has<HurtingProjectileBase> {
     /// Whether the projectile ignites itself while flying.
     const SHOULD_BURN: bool = true;
     /// Velocity multiplier applied outside water.
@@ -79,7 +79,7 @@ pub trait Parts: projectile::Parts + Has<HurtingProjectileBase> {
 
 /// Property overrides shared by hurting projectiles.
 #[must_use]
-pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: HurtingProjectile>() -> EntityProps<E> {
     EntityProps {
         tick: tick::<E>,
         hurt: |_, _, _, _| false,
@@ -89,7 +89,7 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E> {
 
 /// Projectile property overrides shared by hurting projectiles.
 #[must_use]
-pub const fn projectile_props<E: Parts>() -> ProjectileProps<E> {
+pub const fn projectile_props<E: HurtingProjectile>() -> ProjectileProps<E> {
     ProjectileProps {
         can_hit_entity: can_hit_entity::<E>,
         on_deflection: on_deflection::<E>,
@@ -98,7 +98,7 @@ pub const fn projectile_props<E: Parts>() -> ProjectileProps<E> {
 }
 
 /// Runs inertia, movement, block effects and the projectile base tick before processing the hit.
-pub fn tick<E: Parts>(entity: &E) {
+pub fn tick<E: HurtingProjectile>(entity: &E) {
     let projectile = entity.projectile();
     let owner = projectile.owner();
     let movement = projectile.velocity();
@@ -148,11 +148,11 @@ pub fn tick<E: Parts>(entity: &E) {
 }
 
 /// Applies the base eligibility check and excludes no-physics targets.
-pub fn can_hit_entity<E: Parts>(entity: &E, target: &dyn Entity) -> bool {
+pub fn can_hit_entity<E: HurtingProjectile>(entity: &E, target: &dyn Entity) -> bool {
     projectile::can_hit_entity(entity, target) && !target.no_physics()
 }
 
-fn on_deflection<E: Parts>(entity: &E, by_attack: bool) {
+fn on_deflection<E: HurtingProjectile>(entity: &E, by_attack: bool) {
     projectile::on_deflection(entity, by_attack);
     let mut power = entity
         .get::<HurtingProjectileBase>()

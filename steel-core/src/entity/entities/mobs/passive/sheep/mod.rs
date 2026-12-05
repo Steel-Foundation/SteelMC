@@ -43,8 +43,8 @@ use crate::entity::ai::goal::{
 use crate::entity::animal::{self, AnimalProps, AnimalTable, Breeding};
 use crate::entity::shearable::{self, Shearable};
 use crate::entity::{
-    DefaultEntityPush, EntityBase, EntityProps, LivingEntityBase, LivingProps, MobBase, MobProps,
-    SharedEntity, SpawnRule,
+    EntityBase, EntityProps, LivingEntityBase, LivingProps, MobBase, MobProps, SharedEntity,
+    SpawnRule,
 };
 use crate::world::{DifficultyInstance, World};
 use crate::worldgen::spawn::finalize::{
@@ -135,7 +135,7 @@ impl SheepEntity {
     pub fn is_food(item_stack: &ItemStack) -> bool {
         REGISTRY
             .items
-            .is_in_tag(item_stack.item(), &ItemTag::SHEEP_FOOD)
+            .is_in_tag(item_stack.item(), ItemTag::SHEEP_FOOD)
     }
 
     /// The wool color.
@@ -333,11 +333,9 @@ impl Shearable for SheepEntity {
     }
 
     fn ready_for_shearing(&self) -> bool {
-        !self.is_sheared() && !self.animal().ageable().is_baby()
+        !self.is_sheared() && !self.animal().is_baby()
     }
 }
-
-impl DefaultEntityPush for SheepEntity {}
 
 impl EntityTable for SheepEntity {
     const ENTITY: EntityProps<Self> = EntityProps {

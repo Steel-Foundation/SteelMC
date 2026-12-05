@@ -211,7 +211,7 @@ impl Deref for AbstractMinecart<'_> {
 
 /// A concrete minecart type: its component and its property table.
 pub trait AbstractMinecartTable:
-    vehicle_entity::Parts + Has<AbstractMinecartBase> + DowncastType + Sized
+    vehicle_entity::VehicleEntity + Has<AbstractMinecartBase> + DowncastType + Sized
 {
     /// The `AbstractMinecart` properties this type runs.
     const MINECART: AbstractMinecartProps<Self>;
@@ -245,7 +245,7 @@ pub fn block_speed_factor<E: Parts>(minecart: &E) -> f32 {
         world
             .get_block_state(minecart.block_position())
             .get_block()
-            .has_tag(&BlockTag::RAILS)
+            .has_tag(BlockTag::RAILS)
     });
     if on_rails {
         1.0
@@ -464,7 +464,7 @@ impl AbstractMinecart<'_> {
         if world
             .get_block_state(below)
             .get_block()
-            .has_tag(&BlockTag::RAILS)
+            .has_tag(BlockTag::RAILS)
         {
             below
         } else {

@@ -94,7 +94,7 @@ fn baby_cow_cannot_be_milked() {
         .lock()
         .set_selected_item(ItemStack::new(&vanilla_items::BUCKET));
     let cow = cow(1);
-    cow.animal().ageable().set_baby(true);
+    cow.animal().set_baby(true);
 
     assert_eq!(
         cow.mob().mob_interact(&player, InteractionHand::MainHand),

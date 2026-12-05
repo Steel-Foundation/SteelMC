@@ -360,7 +360,7 @@ impl ItemFrame for ItemFrameEntity {
 
 mod entity_impl;
 
-impl block_attached::Parts for ItemFrameEntity {
+impl block_attached::BlockAttached for ItemFrameEntity {
     fn on_killed(&self) {
         self.remove_framed_map(&self.item());
     }

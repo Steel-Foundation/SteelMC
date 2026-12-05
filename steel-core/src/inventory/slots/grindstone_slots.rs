@@ -73,7 +73,7 @@ impl GrindstoneResultHandler {
 
             if REGISTRY
                 .enchantments
-                .is_in_tag(enchantment, &EnchantmentTag::CURSE)
+                .is_in_tag(enchantment, EnchantmentTag::CURSE)
             {
                 return;
             }

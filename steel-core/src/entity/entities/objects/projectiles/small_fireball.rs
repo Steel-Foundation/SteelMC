@@ -130,7 +130,7 @@ impl ProjectileTable for SmallFireballEntity {
     };
 }
 
-impl hurting::Parts for SmallFireballEntity {}
+impl hurting::HurtingProjectile for SmallFireballEntity {}
 
 #[cfg(test)]
 mod tests {

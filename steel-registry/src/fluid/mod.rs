@@ -257,13 +257,13 @@ use crate::REGISTRY;
 /// Returns true if the given `FluidRef` is water (including flowing water).
 #[must_use]
 pub fn is_water_fluid(fluid: FluidRef) -> bool {
-    !fluid.is_empty && fluid.has_tag(&FluidTag::WATER)
+    !fluid.is_empty && fluid.has_tag(FluidTag::WATER)
 }
 
 /// Returns true if the given `FluidRef` is lava (including flowing lava).
 #[must_use]
 pub fn is_lava_fluid(fluid: FluidRef) -> bool {
-    !fluid.is_empty && fluid.has_tag(&FluidTag::LAVA)
+    !fluid.is_empty && fluid.has_tag(FluidTag::LAVA)
 }
 
 /// Extension trait for `FluidState` type-checking methods.

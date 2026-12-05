@@ -12,6 +12,7 @@ use crate::entity::MobProps;
 use crate::entity::prelude::*;
 use crate::physics::MoveResult;
 use crate::player::Player;
+use std::ops::Deref;
 use std::sync::Arc;
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::types::InteractionHand;
@@ -33,7 +34,9 @@ use steel_utils::{DowncastType, DowncastTypeKey};
 use crate::behavior::InteractionResult;
 use crate::entity::component::props::layer_props;
 use crate::entity::component::{Component, Components as _, Has};
-use crate::entity::{AgeableMobGroupData, ENTITIES, Entity, SharedEntity, SpawnGroupData, mob};
+use crate::entity::{
+    AgeableMobGroupData, ENTITIES, Entity, Mob, SharedEntity, SpawnGroupData, mob,
+};
 use crate::world::{DifficultyInstance, World};
 
 /// Age assigned to a newly spawned or bred baby (`AgeableMob.BABY_START_AGE`).
@@ -143,12 +146,20 @@ impl Component for Age {
     }
 }
 
-/// An entity seen as a vanilla `AgeableMob`.
+/// An entity seen as a vanilla `AgeableMob`. Derefs to [`Mob`].
 #[derive(Clone, Copy)]
 pub struct Ageable<'a> {
-    entity: &'a dyn Entity,
+    mob: Mob<'a>,
     age: &'a Age,
     methods: &'a dyn AgeableMethods,
+}
+
+impl<'a> Deref for Ageable<'a> {
+    type Target = Mob<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.mob
+    }
 }
 
 impl<'a> Ageable<'a> {
@@ -156,7 +167,7 @@ impl<'a> Ageable<'a> {
     #[must_use]
     pub fn new<E: Parts>(entity: &'a E) -> Self {
         Self {
-            entity,
+            mob: entity.mob(),
             age: entity.get::<Age>(),
             methods: entity,
         }
@@ -167,7 +178,7 @@ impl<'a> Ageable<'a> {
     pub fn of(entity: &'a dyn Entity) -> Option<Self> {
         let methods = entity.as_ageable_methods()?;
         Some(Self {
-            entity,
+            mob: Mob::of(entity)?,
             age: methods.layer_component(),
             methods,
         })
@@ -176,11 +187,11 @@ impl<'a> Ageable<'a> {
     /// Returns the entity this view belongs to.
     #[must_use]
     pub const fn entity(&self) -> &'a dyn Entity {
-        self.entity
+        self.mob.entity()
     }
 
     fn with_synced<R>(&self, f: impl FnOnce(&mut AgeableMobEntityData) -> R) -> Option<R> {
-        let synced = self.entity.synced_data()?;
+        let synced = self.entity().synced_data()?;
         let mut data = synced.lock_data();
         data.ageable_mob_layer_mut().map(f)
     }
@@ -206,7 +217,7 @@ impl<'a> Ageable<'a> {
             // Vanilla refreshes from `onSyncedDataUpdated(DATA_BABY_ID)`.
             // TODO: `ageBoundaryReached` also dismounts grown mobs from boats
             // without space for them.
-            self.entity.refresh_dimensions();
+            self.entity().refresh_dimensions();
         }
     }
 
@@ -291,16 +302,16 @@ impl<'a> Ageable<'a> {
     #[must_use]
     pub fn create_offspring(&self, world: &Arc<World>) -> Option<SharedEntity> {
         ENTITIES.create(
-            self.entity.entity_type(),
-            self.entity.position(),
+            self.entity().entity_type(),
+            self.entity().position(),
             Arc::downgrade(world),
         )
     }
 
     /// `AgeableMob.aiStep` after `super`: forced-growth particles, natural growth
     /// and the age-lock particles.
-    pub fn tick(&self) {
-        let world = self.entity.level();
+    pub fn tick_age(&self) {
+        let world = self.entity().level();
         let forced_age_particle = {
             let mut state = self.age.state.lock();
             let send = state.forced_age_timer > 0 && state.forced_age_timer % 4 == 0;
@@ -310,7 +321,7 @@ impl<'a> Ageable<'a> {
             send
         };
         if forced_age_particle && let Some(world) = &world {
-            let entity = self.entity;
+            let entity = self.entity();
             world.send_particles(
                 ParticleData::simple(&vanilla_particle_types::HAPPY_VILLAGER),
                 DVec3::new(
@@ -324,7 +335,7 @@ impl<'a> Ageable<'a> {
             );
         }
 
-        if self.entity.is_alive() {
+        if self.entity().is_alive() {
             let age = self.age();
             if self.can_age_up() {
                 self.set_age(age + 1);
@@ -348,7 +359,7 @@ impl<'a> Ageable<'a> {
 
     /// One `AgeableMob.makeAgeLockedParticle` burst above the head.
     fn send_age_lock_particle(&self, world: &World) {
-        let entity = self.entity;
+        let entity = self.entity();
         let age_locked = self.is_age_locked();
         let (particle, y_offset) = if age_locked {
             (
@@ -376,7 +387,7 @@ impl<'a> Ageable<'a> {
 /// `AgeableMob`'s [`LivingProps::ai_step`].
 pub fn ai_step<E: Parts>(entity: &E) -> Option<MoveResult> {
     let movement = mob::ai_step(entity);
-    entity.ageable().tick();
+    entity.ageable().tick_age();
     movement
 }
 
@@ -456,7 +467,7 @@ fn toggle_age_lock<E: Parts>(
         || ageable.age.state.lock().age_lock_particle_timer != 0
         || REGISTRY
             .entity_types
-            .is_in_tag(entity.entity_type(), &EntityTypeTag::CANNOT_BE_AGE_LOCKED)
+            .is_in_tag(entity.entity_type(), EntityTypeTag::CANNOT_BE_AGE_LOCKED)
     {
         return None;
     }
@@ -533,11 +544,11 @@ mod tests {
         let ageable = ageable(&chicken);
 
         ageable.set_age(-2);
-        ageable.tick();
+        ageable.tick_age();
         assert_eq!(ageable.age(), -1);
 
         ageable.set_age(2);
-        ageable.tick();
+        ageable.tick_age();
         assert_eq!(ageable.age(), 1);
     }
 
@@ -548,7 +559,7 @@ mod tests {
 
         ageable.set_age(-2);
         ageable.set_age_locked(true);
-        ageable.tick();
+        ageable.tick_age();
 
         assert_eq!(ageable.age(), -2);
     }

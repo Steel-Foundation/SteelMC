@@ -81,7 +81,7 @@ pub trait EntityRiding: Entity {
     fn can_control_vehicle(&self) -> bool {
         !REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::NON_CONTROLLING_RIDER)
+            .is_in_tag(self.entity_type(), EntityTypeTag::NON_CONTROLLING_RIDER)
     }
 
     /// Returns whether this entity currently has a controlling passenger.
@@ -99,7 +99,7 @@ pub trait EntityRiding: Entity {
     fn dismounts_underwater(&self) -> bool {
         REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::DISMOUNTS_UNDERWATER)
+            .is_in_tag(self.entity_type(), EntityTypeTag::DISMOUNTS_UNDERWATER)
     }
 
     /// Returns whether `passenger` is a direct passenger of this entity.

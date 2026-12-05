@@ -24,8 +24,7 @@ use crate::entity::EntityProps;
 use crate::entity::EntityTable;
 use crate::entity::damage::DamageSource;
 use crate::entity::{
-    DefaultEntityPush, Entity, EntityBase, EntityMovementEmission, RemovalReason, SharedEntity,
-    next_entity_id,
+    Entity, EntityBase, EntityMovementEmission, RemovalReason, SharedEntity, next_entity_id,
 };
 use crate::fluid::get_fluid_state;
 use crate::physics::{MoverType, WorldCollisionProvider, has_collision};
@@ -505,14 +504,13 @@ impl ExperienceOrbEntity {
     }
 }
 
-impl DefaultEntityPush for ExperienceOrbEntity {}
-
 impl EntityTable for ExperienceOrbEntity {
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: Self::entity_tick,
         hurt: Self::entity_hurt,
         // `ExperienceOrb.doWaterSplashEffect` does nothing.
         do_water_splash_effect: |_| {},
+        uses_default_push: |_| true,
         is_hard_collision_relevant: |_| false,
         movement_emission: |_| EntityMovementEmission::None,
         default_gravity: |_| 0.03,

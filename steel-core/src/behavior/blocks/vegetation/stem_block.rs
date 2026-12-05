@@ -106,7 +106,7 @@ impl StemBlock {
             || !world
                 .get_block_state(fruit_pos.below())
                 .get_block()
-                .has_tag(&self.fruit_support_blocks)
+                .has_tag(self.fruit_support_blocks)
         {
             return;
         }
@@ -185,7 +185,7 @@ impl BlockBehavior for StemBlock {
 
 impl Vegetation for StemBlock {
     fn may_place_on(&self, state: BlockStateId, _world: &dyn LevelReader, _pos: BlockPos) -> bool {
-        state.get_block().has_tag(&self.stem_support_blocks)
+        state.get_block().has_tag(self.stem_support_blocks)
     }
 }
 

@@ -9,14 +9,14 @@ fn an_adult_fills_a_bowl_with_mushroom_stew_and_a_calf_does_not() {
     let player = player_holding(&world_fixture.world, ItemStack::new(&vanilla_items::BOWL));
     let mooshroom = mooshroom(1);
 
-    mooshroom.animal().ageable().set_baby(true);
+    mooshroom.animal().set_baby(true);
     assert_eq!(
         mooshroom
             .mob()
             .mob_interact(&player, InteractionHand::MainHand),
         InteractionResult::Pass
     );
-    mooshroom.animal().ageable().set_baby(false);
+    mooshroom.animal().set_baby(false);
     assert_eq!(
         mooshroom
             .mob()
@@ -133,7 +133,7 @@ fn shears_fall_through_on_a_calf() {
     let world_fixture = fresh_test_world("mooshroom_calf_shear");
     let player = player_holding(&world_fixture.world, ItemStack::new(&vanilla_items::SHEARS));
     let mooshroom = mooshroom(1);
-    mooshroom.animal().ageable().set_baby(true);
+    mooshroom.animal().set_baby(true);
 
     assert_eq!(
         mooshroom

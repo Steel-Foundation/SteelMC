@@ -954,7 +954,7 @@ impl World {
         entity_is_player: bool,
     ) -> VoxelShape {
         let block = state.get_block();
-        if block.has_tag(&BlockTag::FALL_DAMAGE_RESETTING) {
+        if block.has_tag(BlockTag::FALL_DAMAGE_RESETTING) {
             return VoxelShape::FULL_BLOCK;
         }
 

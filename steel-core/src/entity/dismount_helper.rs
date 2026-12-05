@@ -152,11 +152,11 @@ pub(crate) fn find_safe_dismount_location(
         && (world
             .get_block_state(block_pos)
             .get_block()
-            .has_tag(&BlockTag::INVALID_SPAWN_INSIDE)
+            .has_tag(BlockTag::INVALID_SPAWN_INSIDE)
             || world
                 .get_block_state(block_pos.above())
                 .get_block()
-                .has_tag(&BlockTag::INVALID_SPAWN_INSIDE))
+                .has_tag(BlockTag::INVALID_SPAWN_INSIDE))
     {
         return None;
     }
@@ -169,10 +169,10 @@ pub(crate) fn find_safe_dismount_location(
 pub(crate) fn non_climbable_shape(world: &Arc<World>, pos: BlockPos) -> OffsetVoxelShape {
     let state = world.get_block_state(pos);
     let block = state.get_block();
-    let is_open_trapdoor = block.has_tag(&BlockTag::TRAPDOORS)
+    let is_open_trapdoor = block.has_tag(BlockTag::TRAPDOORS)
         && state.try_get_value(&BlockStateProperties::OPEN) == Some(true);
 
-    if block.has_tag(&BlockTag::CLIMBABLE) || is_open_trapdoor {
+    if block.has_tag(BlockTag::CLIMBABLE) || is_open_trapdoor {
         return OffsetVoxelShape::without_offset(VoxelShape::EMPTY);
     }
     collision_shape(world, pos)

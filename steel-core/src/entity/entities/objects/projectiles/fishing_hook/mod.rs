@@ -567,7 +567,7 @@ impl FishingHookEntity {
                 delta.y * SPEED + delta.length().sqrt() * 0.08,
                 delta.z * SPEED,
             );
-            let is_fish = item_stack.item().has_tag(&ItemTag::FISHES);
+            let is_fish = item_stack.item().has_tag(ItemTag::FISHES);
             world.spawn_item_with_velocity(self.position(), item_stack, velocity);
             let orb: SharedEntity = ExperienceOrbEntity::with_value(
                 &vanilla_entities::EXPERIENCE_ORB,

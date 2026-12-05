@@ -25,7 +25,7 @@ pub trait AbstractWindCharge: Entity {
 
 /// Entity property overrides shared by wind charges.
 #[must_use]
-pub const fn entity_props<E: AbstractWindCharge + hurting::Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: AbstractWindCharge + hurting::HurtingProjectile>() -> EntityProps<E> {
     EntityProps {
         tick: tick::<E>,
         can_collide_with: can_collide_with::<E>,
@@ -38,7 +38,8 @@ pub const fn entity_props<E: AbstractWindCharge + hurting::Parts>() -> EntityPro
 
 /// Projectile property overrides shared by wind charges.
 #[must_use]
-pub const fn projectile_props<E: AbstractWindCharge + hurting::Parts>() -> ProjectileProps<E> {
+pub const fn projectile_props<E: AbstractWindCharge + hurting::HurtingProjectile>()
+-> ProjectileProps<E> {
     ProjectileProps {
         can_hit_entity: can_hit_entity::<E>,
         on_hit: on_hit::<E>,
@@ -49,7 +50,7 @@ pub const fn projectile_props<E: AbstractWindCharge + hurting::Parts>() -> Proje
 }
 
 /// Explodes above the build limit, otherwise ticks as a hurting projectile.
-pub fn tick<E: AbstractWindCharge + hurting::Parts>(charge: &E) {
+pub fn tick<E: AbstractWindCharge + hurting::HurtingProjectile>(charge: &E) {
     let Some(world) = charge.level() else {
         return;
     };
@@ -91,13 +92,16 @@ fn can_collide_with<E: AbstractWindCharge>(charge: &E, other: &dyn Entity) -> bo
     !other.is_abstract_wind_charge() && entity::can_collide_with(charge, other)
 }
 
-fn can_hit_entity<E: AbstractWindCharge + hurting::Parts>(charge: &E, target: &dyn Entity) -> bool {
+fn can_hit_entity<E: AbstractWindCharge + hurting::HurtingProjectile>(
+    charge: &E,
+    target: &dyn Entity,
+) -> bool {
     !target.is_abstract_wind_charge()
         && target.entity_type() != &vanilla_entities::END_CRYSTAL
         && hurting::can_hit_entity(charge, target)
 }
 
-fn on_hit_entity<E: AbstractWindCharge + hurting::Parts>(
+fn on_hit_entity<E: AbstractWindCharge + hurting::HurtingProjectile>(
     charge: &E,
     target: &SharedEntity,
     location: DVec3,
@@ -129,14 +133,17 @@ fn on_hit_entity<E: AbstractWindCharge + hurting::Parts>(
     charge.explode(charge.position());
 }
 
-fn on_hit_block<E: AbstractWindCharge + hurting::Parts>(charge: &E, hit: &ClipHitResult) {
+fn on_hit_block<E: AbstractWindCharge + hurting::HurtingProjectile>(
+    charge: &E,
+    hit: &ClipHitResult,
+) {
     projectile::on_hit_block(charge, hit);
     let normal = hit.direction.offset_vec().as_dvec3() * BLOCK_HIT_EXPLOSION_OFFSET;
     charge.explode(hit.location + normal);
     charge.set_removed(RemovalReason::Discarded);
 }
 
-fn on_hit<E: AbstractWindCharge + hurting::Parts>(charge: &E, hit: &ProjectileHit) {
+fn on_hit<E: AbstractWindCharge + hurting::HurtingProjectile>(charge: &E, hit: &ProjectileHit) {
     projectile::on_hit(charge, hit);
     charge.set_removed(RemovalReason::Discarded);
 }

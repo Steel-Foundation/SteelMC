@@ -30,7 +30,7 @@ fn pig_sounds_switch_to_the_baby_set() {
         pig.mob().ambient_sound().map(|sound| &sound.key),
         Some(&variant.adult_sounds.ambient_sound.key)
     );
-    pig.animal().ageable().set_baby(true);
+    pig.animal().set_baby(true);
     assert_eq!(
         pig.mob().ambient_sound().map(|sound| &sound.key),
         Some(&variant.baby_sounds.ambient_sound.key)
@@ -49,7 +49,7 @@ fn saddle_slot_requires_an_alive_adult() {
     );
     assert!(pig.living().can_equip_with_dispenser(&saddle));
 
-    pig.animal().ageable().set_baby(true);
+    pig.animal().set_baby(true);
     assert!(
         !pig.living()
             .is_equippable_in_slot(&saddle, EquipmentSlot::Saddle)

@@ -54,12 +54,11 @@ pub fn entity_behavior(attr: TokenStream, item: TokenStream) -> TokenStream {
 
 /// Derives `Entity` and `DowncastType` for a struct of entity components.
 ///
-/// Standard field names are recognized automatically, or can be named
-/// explicitly with `#[entity(..)]`:
-/// - `base` / `#[entity(base)]`: the `EntityBase`.
-/// - `entity_type` / `#[entity(entity_type)]`: the `EntityTypeRef`, unless the
-///   struct option `entity_type = ..` gives a fixed one.
-/// - `entity_data` / `#[entity(synced)]`: the generated synced entity data.
+/// Fields take their role from their name, components from an attribute:
+/// - `base`: the `EntityBase`.
+/// - `entity_type`: the `EntityTypeRef`, unless the struct option
+///   `entity_type = ..` gives a fixed one.
+/// - `entity_data`: the generated synced entity data, for a type that has any.
 /// - `#[entity(component)]`: a `Component`. Emits `Has<C>`, keyed lookup
 ///   through `erased_component`, and saves/loads it in field order.
 ///
@@ -68,8 +67,8 @@ pub fn entity_behavior(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// - `save = Self::save_x, load = Self::load_x`: type-specific NBT, run after
 ///   the components (must be specified together).
 /// - `no_save_data`: the type saves nothing beyond the base entity data.
-/// - `key = "steel:entity/x"`: optional explicit `DowncastType` key; defaults
-///   to `steel:entity/<module_path>::<StructName>`.
+///
+/// The `DowncastType` key is `steel:entity/<module_path>::<StructName>`.
 ///
 /// This derive does not implement `EntityTable`; each entity type implements
 /// `EntityTable` (and its layer tables) explicitly, choosing the layer preset.

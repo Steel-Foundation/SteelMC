@@ -52,6 +52,7 @@ impl EntityTable for Player {
         },
         is_pickable: |entity| !entity.is_spectator() && !entity.is_removed(),
         is_pushable: Self::entity_is_pushable,
+        uses_default_push: |_| false,
         on_climbable: Self::on_climbable,
         is_spectator: |entity| entity.game_mode() == GameType::Spectator,
         on_above_bubble_column: Self::entity_on_above_bubble_column,
@@ -363,7 +364,7 @@ impl Player {
             let primary_state = self.get_world().get_block_state(primary_step_sound_pos);
             if primary_state
                 .get_block()
-                .has_tag(&BlockTag::COMBINATION_STEP_SOUND_BLOCKS)
+                .has_tag(BlockTag::COMBINATION_STEP_SOUND_BLOCKS)
             {
                 self.play_combination_step_sounds(primary_state, on_state);
             } else {

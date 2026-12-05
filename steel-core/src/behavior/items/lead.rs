@@ -68,7 +68,7 @@ impl ItemBehavior for LeadItem {
     fn use_on(&self, context: &mut UseOnContext) -> InteractionResult {
         let pos = context.hit_result.block_pos;
         let state = context.world.get_block_state(pos);
-        if state.get_block().has_tag(&BlockTag::FENCES) {
+        if state.get_block().has_tag(BlockTag::FENCES) {
             Self::bind_player_mobs(context.player, context.world, pos)
         } else {
             InteractionResult::Pass

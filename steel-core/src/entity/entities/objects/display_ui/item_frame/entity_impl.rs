@@ -42,7 +42,7 @@ impl ItemFrameEntity {
         if self.is_invulnerable_to_base(source) {
             return false;
         }
-        if !source.is(&DamageTypeTag::IS_EXPLOSION) && !self.item().is_empty() {
+        if !source.is(DamageTypeTag::IS_EXPLOSION) && !self.item().is_empty() {
             self.drop_contents(source.causing_entity().map(AsRef::as_ref), false);
             self.game_event_with_source_entity(
                 &vanilla_game_events::BLOCK_CHANGE,

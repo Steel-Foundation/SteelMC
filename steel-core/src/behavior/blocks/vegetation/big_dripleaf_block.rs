@@ -174,7 +174,7 @@ impl BlockBehavior for BigDripleafBlock {
         let below_block = below.get_block();
         below_block == self.block
             || below_block == &vanilla_blocks::BIG_DRIPLEAF_STEM
-            || below_block.has_tag(&BlockTag::SUPPORTS_BIG_DRIPLEAF)
+            || below_block.has_tag(BlockTag::SUPPORTS_BIG_DRIPLEAF)
     }
 
     fn update_shape(

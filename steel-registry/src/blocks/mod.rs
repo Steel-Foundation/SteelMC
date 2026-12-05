@@ -1331,10 +1331,10 @@ mod tests {
         let tag = ORDERED_MEMBERSHIP.key();
         registry.register_tag(&ORDERED_MEMBERSHIP, &["stone", "dirt"]);
 
-        assert!(registry.is_in_tag(&vanilla_blocks::STONE, &tag));
+        assert!(registry.is_in_tag(&vanilla_blocks::STONE, tag));
         assert_eq!(
             registry
-                .iter_tag(&tag)
+                .iter_tag(tag)
                 .map(|block| block.key.path.as_ref())
                 .collect::<Vec<_>>(),
             ["stone", "dirt"]
@@ -1348,12 +1348,12 @@ mod tests {
         });
         registry.freeze();
 
-        assert!(!registry.is_in_tag(&vanilla_blocks::STONE, &tag));
-        assert!(registry.is_in_tag(&vanilla_blocks::OAK_LOG, &tag));
-        assert!(registry.is_in_tag(&vanilla_blocks::DIRT, &tag));
+        assert!(!registry.is_in_tag(&vanilla_blocks::STONE, tag));
+        assert!(registry.is_in_tag(&vanilla_blocks::OAK_LOG, tag));
+        assert!(registry.is_in_tag(&vanilla_blocks::DIRT, tag));
         assert_eq!(
             registry
-                .iter_tag(&tag)
+                .iter_tag(tag)
                 .map(|block| block.key.path.as_ref())
                 .collect::<Vec<_>>(),
             ["oak_log", "dirt"]

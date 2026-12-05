@@ -371,7 +371,7 @@ pub fn hurt<E: Parts>(entity: &E, _: &World, source: &DamageSource, _: f32) -> b
 pub fn is_pickable<E: Parts>(projectile: &E) -> bool {
     REGISTRY.entity_types.is_in_tag(
         projectile.entity_type(),
-        &EntityTypeTag::REDIRECTABLE_PROJECTILE,
+        EntityTypeTag::REDIRECTABLE_PROJECTILE,
     )
 }
 
@@ -507,7 +507,7 @@ impl<'a> Projectile<'a> {
     pub fn may_break(&self, world: &World, pos: BlockPos) -> bool {
         REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::IMPACT_PROJECTILES)
+            .is_in_tag(self.entity_type(), EntityTypeTag::IMPACT_PROJECTILES)
             && world.get_game_rule(&PROJECTILES_CAN_BREAK_BLOCKS)
             && self.can_break_block_in_adventure_mode(world, pos)
     }
@@ -822,7 +822,7 @@ pub fn on_hit<E: Parts>(this: &E, hit: &ProjectileHit) {
         ProjectileHit::Entity(entity_hit) => {
             if REGISTRY.entity_types.is_in_tag(
                 entity_hit.entity.entity_type(),
-                &EntityTypeTag::REDIRECTABLE_PROJECTILE,
+                EntityTypeTag::REDIRECTABLE_PROJECTILE,
             ) && let Some(target) = Projectile::of(entity_hit.entity.as_ref())
             {
                 let owner_entity = projectile.owner();

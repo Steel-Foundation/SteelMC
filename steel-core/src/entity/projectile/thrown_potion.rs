@@ -32,7 +32,7 @@ pub const SPLASH_HORIZONTAL_REACH: f64 = 4.0;
 pub const SPLASH_VERTICAL_REACH: f64 = 2.0;
 
 /// A concrete vanilla `AbstractThrownPotion` type.
-pub trait Parts: throwable_item::Parts {
+pub trait ThrownPotion: throwable_item::Parts {
     /// Applies the potion's effects where it landed: a splash or a cloud.
     fn on_hit_as_potion(
         &self,
@@ -45,13 +45,13 @@ pub trait Parts: throwable_item::Parts {
 
 /// `AbstractThrownPotion`'s [`EntityProps::default_gravity`].
 #[must_use]
-pub const fn default_gravity<E: Parts>(_: &E) -> f64 {
+pub const fn default_gravity<E: ThrownPotion>(_: &E) -> f64 {
     0.05
 }
 
 /// `AbstractThrownPotion`'s overrides of the entity properties.
 #[must_use]
-pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: ThrownPotion>() -> EntityProps<E> {
     EntityProps {
         default_gravity: default_gravity::<E>,
         ..throwable::entity_props()
@@ -59,7 +59,7 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E> {
 }
 
 /// `AbstractThrownPotion`'s [`ProjectileProps::horizontal_hurt_knockback_direction`].
-pub fn horizontal_hurt_knockback_direction<E: Parts>(
+pub fn horizontal_hurt_knockback_direction<E: ThrownPotion>(
     potion: &E,
     hurt_entity: &Living<'_>,
     _: &DamageSource,
@@ -70,7 +70,7 @@ pub fn horizontal_hurt_knockback_direction<E: Parts>(
 
 /// `AbstractThrownPotion`'s overrides of the projectile properties.
 #[must_use]
-pub const fn projectile_props<E: Parts>() -> ProjectileProps<E> {
+pub const fn projectile_props<E: ThrownPotion>() -> ProjectileProps<E> {
     ProjectileProps {
         horizontal_hurt_knockback_direction: horizontal_hurt_knockback_direction::<E>,
         on_hit: on_hit::<E>,
@@ -82,7 +82,7 @@ pub const fn projectile_props<E: Parts>() -> ProjectileProps<E> {
 /// `AbstractThrownPotion`'s [`ProjectileProps::on_hit`]: after `super`, affects
 /// water-sensitive and burning entities, applies the potion, then breaks with
 /// its particles and sound.
-pub fn on_hit<E: Parts>(potion: &E, hit: &ProjectileHit) {
+pub fn on_hit<E: ThrownPotion>(potion: &E, hit: &ProjectileHit) {
     projectile::on_hit(potion, hit);
     let Some(world) = potion.level() else {
         return;
@@ -133,8 +133,8 @@ fn affect_entities_around(
     world: &Arc<World>,
     contents: &PotionContents,
 ) {
-    let hurts_water_sensitive = contents.is_in_tag(&PotionTag::HURTS_WATER_SENSITIVE_ENTITIES);
-    let extinguishes = contents.is_in_tag(&PotionTag::EXTINGUISHES_ENTITIES);
+    let hurts_water_sensitive = contents.is_in_tag(PotionTag::HURTS_WATER_SENSITIVE_ENTITIES);
+    let extinguishes = contents.is_in_tag(PotionTag::EXTINGUISHES_ENTITIES);
     // TODO: rehydrate nearby axolotls for `REHYDRATES_AXOLOTLS` once axolotls exist.
     if !hurts_water_sensitive && !extinguishes {
         return;
@@ -176,7 +176,7 @@ fn affect_entities_around(
 
 /// `AbstractThrownPotion`'s [`ProjectileProps::on_hit_block`]: after `super`,
 /// `DOUSES_FIRE` potions put out fire around the hit face.
-pub fn on_hit_block<E: Parts>(potion: &E, hit: &ClipHitResult) {
+pub fn on_hit_block<E: ThrownPotion>(potion: &E, hit: &ClipHitResult) {
     projectile::on_hit_block(potion, hit);
     let projectile = potion.projectile();
     let Some(world) = potion.level() else {
@@ -187,7 +187,7 @@ pub fn on_hit_block<E: Parts>(potion: &E, hit: &ClipHitResult) {
         .throwable_item()
         .item()
         .get_or_default(vanilla_components::POTION_CONTENTS, PotionContents::empty());
-    if !contents.is_in_tag(&PotionTag::DOUSES_FIRE) {
+    if !contents.is_in_tag(PotionTag::DOUSES_FIRE) {
         return;
     }
 
@@ -206,7 +206,7 @@ pub fn on_hit_block<E: Parts>(potion: &E, hit: &ClipHitResult) {
 /// Puts out fire, lit campfires and lit candles at `pos`.
 fn douse_fire(potion: &Projectile<'_>, world: &Arc<World>, pos: BlockPos) {
     let state = world.get_block_state(pos);
-    if state.get_block().has_tag(&BlockTag::FIRE) {
+    if state.get_block().has_tag(BlockTag::FIRE) {
         world.destroy_block_by_entity(pos, false, potion.entity());
     } else if CandleBlock::is_lit(state) {
         CandleBlock::extinguish(None, state, world, pos);

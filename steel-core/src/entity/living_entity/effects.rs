@@ -42,10 +42,9 @@ impl Living<'_> {
     /// Returns whether healing and harm effects are inverted for this entity (e.g. undead mobs).
     #[must_use]
     pub fn is_inverted_heal_and_harm(&self) -> bool {
-        REGISTRY.entity_types.is_in_tag(
-            self.entity_type(),
-            &EntityTypeTag::INVERTED_HEALING_AND_HARM,
-        )
+        REGISTRY
+            .entity_types
+            .is_in_tag(self.entity_type(), EntityTypeTag::INVERTED_HEALING_AND_HARM)
     }
 
     /// Returns whether this entity currently has `effect` active.
@@ -155,19 +154,19 @@ pub fn can_be_affected<E: Parts>(entity: &E, effect: &MobEffectInstance) -> bool
     let living = &entity.living();
     if REGISTRY
         .entity_types
-        .is_in_tag(living.entity_type(), &EntityTypeTag::IMMUNE_TO_INFESTED)
+        .is_in_tag(living.entity_type(), EntityTypeTag::IMMUNE_TO_INFESTED)
     {
         return effect.effect() != vanilla_mob_effects::INFESTED;
     }
     if REGISTRY
         .entity_types
-        .is_in_tag(living.entity_type(), &EntityTypeTag::IMMUNE_TO_OOZING)
+        .is_in_tag(living.entity_type(), EntityTypeTag::IMMUNE_TO_OOZING)
     {
         return effect.effect() != vanilla_mob_effects::OOZING;
     }
     if REGISTRY.entity_types.is_in_tag(
         living.entity_type(),
-        &EntityTypeTag::IGNORES_POISON_AND_REGEN,
+        EntityTypeTag::IGNORES_POISON_AND_REGEN,
     ) {
         return effect.effect() != vanilla_mob_effects::REGENERATION
             && effect.effect() != vanilla_mob_effects::POISON;

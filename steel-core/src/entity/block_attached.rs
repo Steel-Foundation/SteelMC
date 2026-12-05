@@ -2,7 +2,7 @@
 //! moved, pushed or hurt, and when their block can no longer hold them.
 //!
 //! State lives in the [`BlockAttachment`] component; entity types implement
-//! [`Parts`] and start their properties from [`entity_props`].
+//! [`BlockAttached`] and start their properties from [`entity_props`].
 
 use crate::physics::MoveResult;
 use crate::physics::MoverType;
@@ -101,7 +101,7 @@ impl Component for BlockAttachment {
 }
 
 /// What a block-attached entity type defines on top of the shared layer.
-pub trait Parts: Entity + Has<BlockAttachment> {
+pub trait BlockAttached: Entity + Has<BlockAttachment> {
     /// Whether the entity can stay attached; checked every
     /// [`CHECK_INTERVAL`] ticks.
     fn survives(&self) -> bool;
@@ -122,34 +122,34 @@ pub trait Parts: Entity + Has<BlockAttachment> {
 }
 
 /// `BlockAttachedEntity`'s [`EntityProps::is_pickable`].
-pub const fn is_pickable<E: Parts>(_: &E) -> bool {
+pub const fn is_pickable<E: BlockAttached>(_: &E) -> bool {
     true
 }
 
 /// `BlockAttachedEntity`'s [`EntityProps::move_entity`].
-pub fn move_entity<E: Parts>(entity: &E, _: MoverType, delta: DVec3) -> Option<MoveResult> {
+pub fn move_entity<E: BlockAttached>(entity: &E, _: MoverType, delta: DVec3) -> Option<MoveResult> {
     pop_off_if_moved(entity, delta);
     None
 }
 
 /// `BlockAttachedEntity`'s [`EntityProps::push_impulse`].
-pub fn push_impulse<E: Parts>(entity: &E, impulse: DVec3) {
+pub fn push_impulse<E: BlockAttached>(entity: &E, impulse: DVec3) {
     pop_off_if_moved(entity, impulse);
 }
 
 /// `BlockAttachedEntity`'s [`EntityProps::refresh_dimensions`].
-pub const fn refresh_dimensions<E: Parts>(_: &E) {}
+pub const fn refresh_dimensions<E: BlockAttached>(_: &E) {}
 
 /// `BlockAttachedEntity`'s [`EntityProps::spawn_position`].
 ///
 /// Every vanilla subclass spawns on clients at its block, not its position.
-pub fn spawn_position<E: Parts>(entity: &E) -> DVec3 {
+pub fn spawn_position<E: BlockAttached>(entity: &E) -> DVec3 {
     entity.block_pos().0.as_dvec3()
 }
 
 /// The `BlockAttachedEntity` overrides of the entity properties.
 #[must_use]
-pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: BlockAttached>() -> EntityProps<E> {
     EntityProps {
         tick: tick::<E>,
         hurt: hurt::<E>,
@@ -167,7 +167,7 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E> {
 }
 
 /// `BlockAttachedEntity`'s [`EntityProps::tick`]; it never calls `super`.
-pub fn tick<E: Parts>(entity: &E) {
+pub fn tick<E: BlockAttached>(entity: &E) {
     let Some(world) = entity.level() else {
         return;
     };
@@ -179,7 +179,7 @@ pub fn tick<E: Parts>(entity: &E) {
 }
 
 /// `BlockAttachedEntity`'s [`EntityProps::skip_attack_interaction`].
-pub fn skip_attack_interaction<E: Parts>(entity: &E, source: &SharedEntity) -> bool {
+pub fn skip_attack_interaction<E: BlockAttached>(entity: &E, source: &SharedEntity) -> bool {
     let Some(player) = source.as_player() else {
         return false;
     };
@@ -192,7 +192,12 @@ pub fn skip_attack_interaction<E: Parts>(entity: &E, source: &SharedEntity) -> b
 }
 
 /// `BlockAttachedEntity`'s [`EntityProps::hurt`]: any damage pops the entity off.
-pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, _amount: f32) -> bool {
+pub fn hurt<E: BlockAttached>(
+    entity: &E,
+    world: &World,
+    source: &DamageSource,
+    _amount: f32,
+) -> bool {
     if entity.is_invulnerable_to_base(source) {
         return false;
     }
@@ -209,13 +214,13 @@ pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, _amount:
 }
 
 /// `BlockAttachedEntity`'s [`EntityProps::kill`].
-pub fn kill<E: Parts>(entity: &E, _world: &World) {
+pub fn kill<E: BlockAttached>(entity: &E, _world: &World) {
     kill_attributed(entity, None);
 }
 
 /// Vanilla `BlockAttachedEntity.kill(level, attributedTo)`: the death game
 /// event names the attacker instead of the entity itself.
-fn kill_attributed<E: Parts>(entity: &E, attributed_to: Option<&dyn Entity>) {
+fn kill_attributed<E: BlockAttached>(entity: &E, attributed_to: Option<&dyn Entity>) {
     entity.on_killed();
     entity.set_removed(RemovalReason::Killed);
     entity.game_event_with_source_entity(
@@ -225,7 +230,7 @@ fn kill_attributed<E: Parts>(entity: &E, attributed_to: Option<&dyn Entity>) {
 }
 
 /// `BlockAttachedEntity`'s [`EntityProps::ignore_explosion`].
-pub fn ignore_explosion<E: Parts>(_entity: &E, explosion: &dyn Explosion) -> bool {
+pub fn ignore_explosion<E: BlockAttached>(_entity: &E, explosion: &dyn Explosion) -> bool {
     explosion
         .direct_source_entity()
         .is_some_and(EntityFluids::is_in_water)
@@ -233,7 +238,7 @@ pub fn ignore_explosion<E: Parts>(_entity: &E, explosion: &dyn Explosion) -> boo
 }
 
 /// Vanilla `move` and `push`: any movement knocks the entity off its block.
-fn pop_off_if_moved<E: Parts>(entity: &E, delta: DVec3) {
+fn pop_off_if_moved<E: BlockAttached>(entity: &E, delta: DVec3) {
     let Some(world) = entity.level() else {
         return;
     };
@@ -246,7 +251,7 @@ fn pop_off_if_moved<E: Parts>(entity: &E, delta: DVec3) {
 
 /// Vanilla `setPos`: moves the attachment to the block containing `pos` and
 /// recomputes the position from it.
-pub fn try_set_position<E: Parts>(entity: &E, pos: DVec3) -> Result<(), EntityMoveError> {
+pub fn try_set_position<E: BlockAttached>(entity: &E, pos: DVec3) -> Result<(), EntityMoveError> {
     entity
         .component()
         .set_pos(BlockPos::containing(pos.x, pos.y, pos.z));

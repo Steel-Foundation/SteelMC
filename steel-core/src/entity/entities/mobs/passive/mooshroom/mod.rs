@@ -43,8 +43,8 @@ use crate::entity::entities::ItemEntity;
 use crate::entity::entities::mobs::passive::cow::abstract_cow;
 use crate::entity::shearable::{self, Shearable};
 use crate::entity::{
-    ConversionParams, DefaultEntityPush, EntityBase, EntityProps, EntitySpawnReason,
-    LivingEntityBase, LivingProps, Mob, MobBase, MobProps, SharedEntity, SpawnRule, next_entity_id,
+    ConversionParams, EntityBase, EntityProps, EntitySpawnReason, LivingEntityBase, LivingProps,
+    Mob, MobBase, MobProps, SharedEntity, SpawnRule, next_entity_id,
 };
 use crate::player::player_inventory::Prediction;
 use crate::world::{LevelReader, World};
@@ -133,7 +133,7 @@ impl MushroomCowEntity {
         level
             .get_block_state(pos.below())
             .get_block()
-            .has_tag(&BlockTag::MOOSHROOMS_SPAWNABLE_ON)
+            .has_tag(BlockTag::MOOSHROOMS_SPAWNABLE_ON)
             && animal::is_bright_enough_to_spawn(level, pos)
     }
 
@@ -178,7 +178,7 @@ impl MushroomCowEntity {
             .lock()
             .get_item_in_hand(hand)
             .is(&vanilla_items::BOWL);
-        if !holds_bowl || self.animal().ageable().is_baby() {
+        if !holds_bowl || self.animal().is_baby() {
             return None;
         }
 
@@ -224,7 +224,7 @@ impl MushroomCowEntity {
     /// `MushroomCow.mobInteract`: an adult brown mooshroom eats a flower whose
     /// effects its next stew carries, but only one at a time.
     fn eat_flower(&self, player: &Player, hand: InteractionHand) -> Option<InteractionResult> {
-        if self.variant() != MooshroomVariant::Brown || self.animal().ageable().is_baby() {
+        if self.variant() != MooshroomVariant::Brown || self.animal().is_baby() {
             return None;
         }
         let held = player.inventory.lock().get_item_in_hand(hand).item();
@@ -404,11 +404,9 @@ impl Shearable for MushroomCowEntity {
     }
 
     fn ready_for_shearing(&self) -> bool {
-        !self.animal().ageable().is_baby()
+        !self.animal().is_baby()
     }
 }
-
-impl DefaultEntityPush for MushroomCowEntity {}
 
 impl EntityTable for MushroomCowEntity {
     const ENTITY: EntityProps<Self> = EntityProps {

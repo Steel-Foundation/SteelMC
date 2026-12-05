@@ -5,7 +5,7 @@ use steel_registry::{vanilla_damage_types, vanilla_entities, vanilla_items};
 use steel_utils::{ChunkPos, Downcast as _, WorldAabb};
 use text_components::TextComponent;
 
-use super::Parts as _;
+use super::VehicleEntity as _;
 use crate::entity::entities::ItemEntity;
 use crate::entity::entities::objects::vehicles::test_support;
 use crate::entity::{DamageSource, Entity, EntityMethods as _, RemovalReason, SharedEntity};

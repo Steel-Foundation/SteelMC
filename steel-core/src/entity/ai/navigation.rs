@@ -321,7 +321,7 @@ impl PathNavigation {
             else {
                 continue;
             };
-            if !block.has_tag(&BlockTag::CAULDRONS) {
+            if !block.has_tag(BlockTag::CAULDRONS) {
                 continue;
             }
 

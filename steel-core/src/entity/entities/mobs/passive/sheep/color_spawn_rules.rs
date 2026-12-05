@@ -63,10 +63,10 @@ impl SheepColorProvider {
 /// `SheepColorSpawnRules.getSheepColor`.
 pub(super) fn sheep_color(biome: Option<BiomeRef>, random: &mut impl Random) -> DyeColor {
     let configuration = match biome {
-        Some(biome) if biome.has_tag(&BiomeTag::SPAWNS_WARM_VARIANT_FARM_ANIMALS) => {
+        Some(biome) if biome.has_tag(BiomeTag::SPAWNS_WARM_VARIANT_FARM_ANIMALS) => {
             &WARM_SPAWN_CONFIGURATION
         }
-        Some(biome) if biome.has_tag(&BiomeTag::SPAWNS_COLD_VARIANT_FARM_ANIMALS) => {
+        Some(biome) if biome.has_tag(BiomeTag::SPAWNS_COLD_VARIANT_FARM_ANIMALS) => {
             &COLD_SPAWN_CONFIGURATION
         }
         _ => &TEMPERATE_SPAWN_CONFIGURATION,

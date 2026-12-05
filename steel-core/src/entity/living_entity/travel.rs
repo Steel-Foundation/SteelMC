@@ -204,7 +204,7 @@ impl Living<'_> {
     pub fn float_in_water_while_ridden(&self) {
         if !REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::CAN_FLOAT_WHILE_RIDDEN)
+            .is_in_tag(self.entity_type(), EntityTypeTag::CAN_FLOAT_WHILE_RIDDEN)
         {
             return;
         }

@@ -44,7 +44,7 @@ impl FromEntityBase for SpawnerMinecartEntity {
     }
 }
 
-impl vehicle_entity::Parts for SpawnerMinecartEntity {
+impl vehicle_entity::VehicleEntity for SpawnerMinecartEntity {
     fn drop_item(&self) -> ItemRef {
         &vanilla_items::MINECART
     }

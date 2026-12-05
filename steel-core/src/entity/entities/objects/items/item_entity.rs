@@ -25,8 +25,8 @@ use uuid::Uuid;
 use crate::behavior::ITEM_BEHAVIORS;
 use crate::entity::damage::DamageSource;
 use crate::entity::{
-    DefaultEntityPush, Entity, EntityBase, EntityBaseLoad, EntityBaseState, EntityMovementEmission,
-    RemovalReason, WeakSelf,
+    Entity, EntityBase, EntityBaseLoad, EntityBaseState, EntityMovementEmission, RemovalReason,
+    WeakSelf,
 };
 use crate::inventory::container::Container;
 use crate::physics::MoverType;
@@ -761,12 +761,11 @@ impl ItemEntity {
     }
 }
 
-impl DefaultEntityPush for ItemEntity {}
-
 impl EntityTable for ItemEntity {
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: Self::entity_tick,
         hurt: Self::entity_hurt,
+        uses_default_push: |_| true,
         is_hard_collision_relevant: |_| false,
         ignore_explosion: |_, explosion| !explosion.should_affect_blocklike_entities(),
         movement_emission: |_| EntityMovementEmission::None,

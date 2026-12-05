@@ -73,6 +73,7 @@ impl EntityTable for BatEntity {
         movement_emission: |_| EntityMovementEmission::Events,
         is_flapping: |bat| !bat.is_resting() && bat.tick_count() % 10 == 0,
         is_pushable: |_| false,
+        uses_default_push: |_| false,
         is_ignoring_block_triggers: |_| true,
         push_entity: |_, _| {},
         tick: Self::entity_tick,
@@ -114,7 +115,7 @@ impl BatEntity {
         level
             .get_block_state(pos.below())
             .get_block()
-            .has_tag(&BlockTag::BATS_SPAWNABLE_ON)
+            .has_tag(BlockTag::BATS_SPAWNABLE_ON)
             && Mob::check_mob_spawn_rules(entity_type, level, spawn_reason, pos)
     };
 

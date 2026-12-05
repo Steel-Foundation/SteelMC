@@ -698,9 +698,9 @@ mod tests {
         apply_item_stack_components(&entity, &spawn_egg, false)
             .expect("valid typed entity data should load");
 
-        assert_eq!(chicken.animal().ageable().age(), BABY_START_AGE);
+        assert_eq!(chicken.animal().age(), BABY_START_AGE);
         assert_eq!(chicken.variant().key, vanilla_chicken_variants::WARM.key);
-        assert!(chicken.animal().ageable().is_baby());
+        assert!(chicken.animal().is_baby());
         assert_eq!(
             chicken.custom_name(),
             Some(TextComponent::plain("Existing"))

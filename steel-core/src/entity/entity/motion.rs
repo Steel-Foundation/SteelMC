@@ -124,7 +124,7 @@ pub trait EntityMotion: Entity {
     fn is_fall_damage_immune(&self) -> bool {
         REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::FALL_DAMAGE_IMMUNE)
+            .is_in_tag(self.entity_type(), EntityTypeTag::FALL_DAMAGE_IMMUNE)
     }
 
     /// Propagates vanilla fall-damage handling to passengers.

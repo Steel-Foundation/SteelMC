@@ -10,7 +10,7 @@ use steel_utils::{ChunkPos, WorldAabb};
 use super::*;
 use crate::entity::entities::objects::vehicles::abstract_minecart::Parts as _;
 use crate::entity::entities::objects::vehicles::test_support::test_world;
-use crate::entity::entities::objects::vehicles::vehicle_entity::Parts as _;
+use crate::entity::entities::objects::vehicles::vehicle_entity::VehicleEntity as _;
 use crate::entity::next_entity_id;
 
 const CART_BLOCK_POS: BlockPos = BlockPos::new(8, 64, 8);

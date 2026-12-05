@@ -258,7 +258,7 @@ impl LargeDripstone {
                             UpdateFlags::UPDATE_CLIENTS,
                         );
                     } else if has_been_out_of_stone
-                        && state.get_block().has_tag(&BlockTag::BASE_STONE_OVERWORLD)
+                        && state.get_block().has_tag(BlockTag::BASE_STONE_OVERWORLD)
                     {
                         break;
                     }

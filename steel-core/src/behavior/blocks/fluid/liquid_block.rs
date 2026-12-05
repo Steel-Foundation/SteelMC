@@ -105,7 +105,7 @@ impl LiquidBlock {
             && fluid_state.is_full()
             && fluid_state
                 .fluid_id
-                .has_tag(&FluidTag::BUBBLE_COLUMN_CAN_OCCUPY)
+                .has_tag(FluidTag::BUBBLE_COLUMN_CAN_OCCUPY)
     }
 
     fn try_schedule_bubble_block_column(
@@ -115,8 +115,8 @@ impl LiquidBlock {
         state_below: BlockStateId,
     ) {
         let block_below = state_below.get_block();
-        if block_below.has_tag(&BlockTag::ENABLES_BUBBLE_COLUMN_DRAG_DOWN)
-            || block_below.has_tag(&BlockTag::ENABLES_BUBBLE_COLUMN_PUSH_UP)
+        if block_below.has_tag(BlockTag::ENABLES_BUBBLE_COLUMN_DRAG_DOWN)
+            || block_below.has_tag(BlockTag::ENABLES_BUBBLE_COLUMN_PUSH_UP)
         {
             let _ = ticks.schedule_block_tick_default(pos, self.block, 20);
         }

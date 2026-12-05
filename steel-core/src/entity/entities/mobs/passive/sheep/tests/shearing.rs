@@ -64,12 +64,12 @@ fn shears_are_swallowed_by_lambs_and_bare_sheep() {
     let sheep = sheep_in_world(world);
     let player = player_with_shears(world);
 
-    sheep.animal().ageable().set_baby(true);
+    sheep.animal().set_baby(true);
     assert_eq!(
         sheep.mob().mob_interact(&player, InteractionHand::MainHand),
         InteractionResult::Consume
     );
-    sheep.animal().ageable().set_baby(false);
+    sheep.animal().set_baby(false);
     sheep.set_sheared(true);
     assert_eq!(
         sheep.mob().mob_interact(&player, InteractionHand::MainHand),

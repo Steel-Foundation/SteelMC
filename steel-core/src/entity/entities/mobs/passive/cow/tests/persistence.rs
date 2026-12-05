@@ -6,8 +6,8 @@ use steel_registry::init_vanilla_registry;
 fn cow_saves_vanilla_age_and_variant_data() {
     init_vanilla_registry();
     let cow = CowEntity::new(&vanilla_entities::COW, 1, DVec3::ZERO, Weak::new());
-    cow.animal().ageable().set_age(-24_000);
-    cow.animal().ageable().set_age_locked(true);
+    cow.animal().set_age(-24_000);
+    cow.animal().set_age_locked(true);
     cow.set_variant(&vanilla_cow_variants::WARM);
     cow.set_sound_variant(&vanilla_cow_sound_variants::MOODY);
 
@@ -38,8 +38,8 @@ fn cow_loads_vanilla_age_and_variant_data() {
     let cow = CowEntity::new(&vanilla_entities::COW, 1, DVec3::ZERO, Weak::new());
     load_additional(&*cow, &nbt);
 
-    assert_eq!(cow.animal().ageable().age(), -24_000);
-    assert!(cow.animal().ageable().is_age_locked());
+    assert_eq!(cow.animal().age(), -24_000);
+    assert!(cow.animal().is_age_locked());
     assert_eq!(cow.variant().key, vanilla_cow_variants::COLD.key);
     assert_eq!(
         cow.sound_variant().key,

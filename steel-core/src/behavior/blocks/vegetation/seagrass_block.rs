@@ -61,9 +61,7 @@ impl BlockBehavior for SeagrassBlock {
         let below_pos = pos.below();
         let below = world.get_block_state(below_pos);
         world.is_face_sturdy(below, below_pos, Direction::Up)
-            && !below
-                .get_block()
-                .has_tag(&BlockTag::CANNOT_SUPPORT_SEAGRASS)
+            && !below.get_block().has_tag(BlockTag::CANNOT_SUPPORT_SEAGRASS)
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {

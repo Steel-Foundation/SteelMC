@@ -81,12 +81,6 @@ impl<T> TagQuery<T> for Identifier {
     }
 }
 
-impl<T, Q: TagQuery<T> + ?Sized> TagQuery<T> for &Q {
-    fn find_in<'tags>(&self, tags: &'tags RegistryTags) -> Option<&'tags RegistryTag> {
-        (**self).find_in(tags)
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct RegistryTags {
     tags: Vec<RegistryTag>,

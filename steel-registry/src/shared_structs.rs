@@ -114,7 +114,7 @@ impl BiomeConditionTarget {
     #[must_use]
     pub fn matches_biome(&self, biome: BiomeRef) -> bool {
         match self {
-            Self::Tag(tag) => REGISTRY.biomes.is_in_tag(biome, tag),
+            Self::Tag(tag) => REGISTRY.biomes.is_in_tag(biome, *tag),
             Self::Direct(key) => &biome.key == key,
         }
     }

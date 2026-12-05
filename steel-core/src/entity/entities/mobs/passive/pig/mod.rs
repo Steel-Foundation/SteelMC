@@ -47,8 +47,8 @@ use crate::entity::animal::{self, AnimalProps, AnimalTable, Breeding};
 use crate::entity::item_based_steering::ItemBasedSteering;
 use crate::entity::variant::{self, Variants};
 use crate::entity::{
-    DefaultEntityPush, EntityBase, EntityProps, ItemSteerable, LivingEntityBase, LivingProps,
-    MobBase, MobProps, SpawnRule,
+    EntityBase, EntityProps, ItemSteerable, LivingEntityBase, LivingProps, MobBase, MobProps,
+    SpawnRule,
 };
 use crate::inventory::equipment::EquipmentSlot;
 
@@ -140,7 +140,7 @@ impl PigEntity {
     pub fn is_food(item_stack: &ItemStack) -> bool {
         REGISTRY
             .items
-            .is_in_tag(item_stack.item(), &ItemTag::PIG_FOOD)
+            .is_in_tag(item_stack.item(), ItemTag::PIG_FOOD)
     }
 
     /// `Pig.registerGoals`.
@@ -167,7 +167,7 @@ impl PigEntity {
     /// `Pig.getSoundSet`: the baby or adult sounds of the sound variant.
     fn sound_set(&self) -> &'static PigAge {
         let sound_variant = self.sound_variant();
-        if self.animal().ageable().is_baby() {
+        if self.animal().is_baby() {
             &sound_variant.baby_sounds
         } else {
             &sound_variant.adult_sounds
@@ -259,7 +259,7 @@ impl PigEntity {
     /// The saddle slot is the pig's own; other slots fall to `super`.
     fn living_can_use_slot(&self, slot: EquipmentSlot) -> bool {
         if slot == EquipmentSlot::Saddle {
-            return self.is_alive() && !self.animal().ageable().is_baby();
+            return self.is_alive() && !self.animal().is_baby();
         }
         living_entity::can_use_slot(self, slot)
     }
@@ -374,8 +374,6 @@ impl ItemSteerable for PigEntity {
         self.entity_data.lock().boost_time.set(boost_time_total);
     }
 }
-
-impl DefaultEntityPush for PigEntity {}
 
 impl EntityTable for PigEntity {
     const ENTITY: EntityProps<Self> = EntityProps {

@@ -797,13 +797,13 @@ pub mod prelude {
     // `.projectile()`, ... on concrete entity types.
     pub use super::ageable::Parts as _;
     pub use super::animal::Parts as _;
-    pub use super::block_attached::Parts as _;
+    pub use super::block_attached::BlockAttached as _;
     pub use super::entities::objects::technical::display::Parts as _;
     pub use super::living_entity::Parts as _;
     pub use super::mob::Parts as _;
     pub use super::projectile::Parts as _;
     pub use super::projectile::throwable_item::Parts as _;
-    pub use super::projectile::thrown_potion::Parts as _;
+    pub use super::projectile::thrown_potion::ThrownPotion as _;
 }
 pub(crate) use entities::objects::vehicles::abstract_minecart::AbstractMinecartMethods;
 pub use fluid_contact::EntityFluidContact;
@@ -846,7 +846,7 @@ pub use projectile::{
     ViewVectorHitResult, compute_margin, get_hit_result_on_view_vector,
     spawn_projectile_from_rotation, spawn_throwable_item_projectile,
 };
-pub use pushing::{DefaultEntityPush, EntityPushSnapshot};
+pub use pushing::EntityPushSnapshot;
 pub use reference::EntityReference;
 pub use registry::{ENTITIES, EntityLoadRequest, EntityRegistry, init_entities};
 pub(crate) use registry::{EntityFactory, SpawnRule};

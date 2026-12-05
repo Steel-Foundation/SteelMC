@@ -82,12 +82,12 @@ impl<'a> Fireball<'a> {
 }
 
 /// A concrete vanilla `Fireball` type.
-pub trait Parts: hurting::Parts + Has<FireballItem> {
+pub trait Parts: hurting::HurtingProjectile + Has<FireballItem> {
     /// Returns this entity as a fireball.
     fn fireball(&self) -> Fireball<'_>;
 }
 
-impl<E: hurting::Parts + Has<FireballItem>> Parts for E {
+impl<E: hurting::HurtingProjectile + Has<FireballItem>> Parts for E {
     fn fireball(&self) -> Fireball<'_> {
         Fireball { entity: self }
     }

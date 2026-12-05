@@ -128,7 +128,7 @@ impl DamageSource {
     /// Whether this damage bypasses creative/spectator invulnerability.
     #[must_use]
     pub fn bypasses_invulnerability(&self) -> bool {
-        self.is(&vanilla_damage_type_tags::DamageTypeTag::BYPASSES_INVULNERABILITY)
+        self.is(vanilla_damage_type_tags::DamageTypeTag::BYPASSES_INVULNERABILITY)
     }
 
     /// Returns whether this damage type is in the given vanilla damage-type tag.

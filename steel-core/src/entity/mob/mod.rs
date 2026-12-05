@@ -549,7 +549,7 @@ pub fn ai_step<E: Parts>(entity: &E) -> Option<MoveResult> {
     let mob = entity.mob();
     if REGISTRY
         .entity_types
-        .is_in_tag(mob.entity_type(), &EntityTypeTag::BURN_IN_DAYLIGHT)
+        .is_in_tag(mob.entity_type(), EntityTypeTag::BURN_IN_DAYLIGHT)
     {
         mob.tick_daylight_burning();
     }
@@ -1269,10 +1269,10 @@ impl<'a> Mob<'a> {
         if let Some(preferred_weapon_type) = self.preferred_weapon_type() {
             let current_is_preferred = REGISTRY
                 .items
-                .is_in_tag(current_item_stack.item(), &preferred_weapon_type);
+                .is_in_tag(current_item_stack.item(), preferred_weapon_type);
             let new_is_preferred = REGISTRY
                 .items
-                .is_in_tag(new_item_stack.item(), &preferred_weapon_type);
+                .is_in_tag(new_item_stack.item(), preferred_weapon_type);
             if current_is_preferred && !new_is_preferred {
                 return false;
             }
@@ -2283,8 +2283,8 @@ fn should_jump_to_wanted_position(mob: &Mob<'_>, xd: f64, yd: f64, zd: f64) -> b
     let block = block_state.get_block();
     !shape.is_empty()
         && mob.position().y < shape_top
-        && !block.has_tag(&BlockTag::DOORS)
-        && !block.has_tag(&BlockTag::FENCES)
+        && !block.has_tag(BlockTag::DOORS)
+        && !block.has_tag(BlockTag::FENCES)
 }
 
 fn position_shape_top(pos: BlockPos, local_y: f64) -> f64 {

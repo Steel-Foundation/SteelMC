@@ -120,7 +120,7 @@ impl Enchantment {
 
     /// Checks if this enchantment can be applied to the given item via `supported_items` tag.
     pub fn can_enchant(&self, item: ItemRef) -> bool {
-        REGISTRY.items.is_in_tag(item, &self.supported_items)
+        REGISTRY.items.is_in_tag(item, self.supported_items)
     }
 
     /// Minimum enchanting cost for `level`.
@@ -140,7 +140,7 @@ impl Enchantment {
         if !self.can_enchant(item) {
             return false;
         }
-        let Some(primary_items) = &self.primary_items else {
+        let Some(primary_items) = self.primary_items else {
             return true;
         };
         REGISTRY.items.is_in_tag(item, primary_items)
@@ -152,12 +152,12 @@ impl Enchantment {
         if a == b {
             return false;
         }
-        if let Some(set) = &a.exclusive_set
+        if let Some(set) = a.exclusive_set
             && REGISTRY.enchantments.is_in_tag(b, set)
         {
             return false;
         }
-        if let Some(set) = &b.exclusive_set
+        if let Some(set) = b.exclusive_set
             && REGISTRY.enchantments.is_in_tag(a, set)
         {
             return false;

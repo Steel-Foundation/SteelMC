@@ -401,7 +401,7 @@ impl FeatureDecorationRunner {
             let support_state = region.block_state(support_pos);
             if !registry
                 .blocks
-                .is_in_tag(support_state.get_block(), &spreader.replaceable_blocks)
+                .is_in_tag(support_state.get_block(), spreader.replaceable_blocks)
             {
                 continue;
             }
@@ -598,7 +598,7 @@ impl FeatureDecorationRunner {
             return false;
         }
 
-        if existing_state.get_block().has_tag(&BlockTag::FIRE) {
+        if existing_state.get_block().has_tag(BlockTag::FIRE) {
             return false;
         }
 
@@ -839,7 +839,7 @@ impl FeatureDecorationRunner {
                 && region
                     .block_state(pos.relative(direction))
                     .get_block()
-                    .has_tag(&BlockTag::SCULK_REPLACEABLE)
+                    .has_tag(BlockTag::SCULK_REPLACEABLE)
         })
     }
 

@@ -67,7 +67,7 @@ fn chicken_sounds_switch_to_baby_set_for_babies() {
     init_vanilla_registry();
 
     let chicken = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
-    chicken.animal().ageable().set_baby(true);
+    chicken.animal().set_baby(true);
 
     assert_eq!(
         chicken.mob().ambient_sound().map(|sound| &sound.key),
@@ -180,12 +180,12 @@ fn chicken_egg_timer_decrements_only_for_adult_non_jockeys() {
     chicken.tick_egg_laying();
     assert_eq!(chicken.egg_time(), 1);
 
-    chicken.animal().ageable().set_baby(true);
+    chicken.animal().set_baby(true);
     chicken.set_egg_time(2);
     chicken.tick_egg_laying();
     assert_eq!(chicken.egg_time(), 2);
 
-    chicken.animal().ageable().set_baby(false);
+    chicken.animal().set_baby(false);
     chicken.set_chicken_jockey(true);
     chicken.set_egg_time(2);
     chicken.tick_egg_laying();

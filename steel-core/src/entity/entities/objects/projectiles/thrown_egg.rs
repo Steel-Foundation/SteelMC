@@ -90,7 +90,7 @@ impl ThrownEggEntity {
             self.position(),
             Arc::downgrade(world),
         );
-        chicken.animal().ageable().set_age(BABY_START_AGE);
+        chicken.animal().set_age(BABY_START_AGE);
         chicken.set_rotation((self.rotation().0, 0.0));
         if let Some(variant) = self.throwable_item().item().get(CHICKEN_VARIANT) {
             chicken.set_variant(variant.value());
@@ -177,7 +177,7 @@ mod tests {
             .first()
             .and_then(|chick| chick.downcast_ref::<ChickenEntity>())
             .expect("hatched chick should be in the world");
-        assert!(chick.animal().ageable().is_baby());
+        assert!(chick.animal().is_baby());
         assert_eq!(chick.variant().key, vanilla_chicken_variants::COLD.key);
     }
 

@@ -182,12 +182,12 @@ impl Living<'_> {
         let state = world.get_block_state(pos);
         let block = state.get_block();
 
-        if self.is_fall_flying() && block.has_tag(&BlockTag::CAN_GLIDE_THROUGH) {
+        if self.is_fall_flying() && block.has_tag(BlockTag::CAN_GLIDE_THROUGH) {
             return false;
         }
 
-        let climbable = block.has_tag(&BlockTag::CLIMBABLE)
-            || block.has_tag(&BlockTag::TRAPDOORS)
+        let climbable = block.has_tag(BlockTag::CLIMBABLE)
+            || block.has_tag(BlockTag::TRAPDOORS)
                 && trapdoor_usable_as_ladder_state(state, world.get_block_state(pos.below()));
 
         if climbable {

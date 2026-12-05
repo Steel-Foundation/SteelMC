@@ -3,7 +3,7 @@
 //!
 //! The hurt animation and damage live in the synced `VehicleEntity` data
 //! layer, reached through the [`Vehicle`] view; entity types implement
-//! [`Parts`] and start their properties from [`entity_props`].
+//! [`VehicleEntity`] and start their properties from [`entity_props`].
 
 use std::ops::Deref;
 
@@ -26,7 +26,7 @@ pub(super) const HURT_DURATION: i32 = 10;
 pub(super) const DIMENSION_CHANGING_DELAY: i32 = 10;
 
 /// What a vehicle type defines on top of the shared layer.
-pub trait Parts: Entity {
+pub trait VehicleEntity: Entity {
     /// The item the vehicle drops when destroyed.
     fn drop_item(&self) -> ItemRef;
 
@@ -142,13 +142,13 @@ impl Deref for Vehicle<'_> {
 
 /// `VehicleEntity`'s [`EntityProps::dimension_changing_delay`].
 #[must_use]
-pub const fn dimension_changing_delay<E: Parts>(_: &E) -> i32 {
+pub const fn dimension_changing_delay<E: VehicleEntity>(_: &E) -> i32 {
     DIMENSION_CHANGING_DELAY
 }
 
 /// `VehicleEntity`'s overrides of the entity properties.
 #[must_use]
-pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+pub const fn entity_props<E: VehicleEntity>() -> EntityProps<E> {
     EntityProps {
         hurt: hurt::<E>,
         ignore_explosion: ignore_explosion::<E>,
@@ -162,7 +162,12 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E> {
     clippy::neg_cmp_op_on_partial_ord,
     reason = "negated comparisons preserve vanilla's NaN branch behavior"
 )]
-pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: f32) -> bool {
+pub fn hurt<E: VehicleEntity>(
+    entity: &E,
+    world: &World,
+    source: &DamageSource,
+    amount: f32,
+) -> bool {
     if entity.is_removed() {
         return true;
     }

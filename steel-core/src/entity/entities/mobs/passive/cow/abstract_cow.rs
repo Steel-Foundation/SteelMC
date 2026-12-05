@@ -117,7 +117,7 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E> {
 pub fn is_food(item_stack: &ItemStack) -> bool {
     REGISTRY
         .items
-        .is_in_tag(item_stack.item(), &ItemTag::COW_FOOD)
+        .is_in_tag(item_stack.item(), ItemTag::COW_FOOD)
 }
 
 /// `AbstractCow.registerGoals`.
@@ -140,7 +140,7 @@ fn milk<E: Parts>(cow: &E, player: &Player, hand: InteractionHand) -> Option<Int
         .lock()
         .get_item_in_hand(hand)
         .is(&vanilla_items::BUCKET);
-    if !holds_bucket || cow.animal().ageable().is_baby() {
+    if !holds_bucket || cow.animal().is_baby() {
         return None;
     }
 

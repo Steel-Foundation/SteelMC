@@ -166,7 +166,7 @@ impl FeatureDecorationRunner {
         if target_state.get_block() != &vanilla_blocks::WATER
             && !registry
                 .blocks
-                .is_in_tag(target_state.get_block(), &BlockTag::CORALS)
+                .is_in_tag(target_state.get_block(), BlockTag::CORALS)
         {
             return false;
         }

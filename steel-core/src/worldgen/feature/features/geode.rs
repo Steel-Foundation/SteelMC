@@ -176,7 +176,7 @@ impl FeatureDecorationRunner {
             if state.is_air()
                 || registry
                     .blocks
-                    .is_in_tag(state.get_block(), &config.blocks.invalid_blocks)
+                    .is_in_tag(state.get_block(), config.blocks.invalid_blocks)
             {
                 invalid_points += 1;
                 if invalid_points > config.invalid_blocks_threshold {

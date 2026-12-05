@@ -227,7 +227,7 @@ pub fn can_freeze<E: Parts>(entity: &E) -> bool {
         living.with_equipment_slot(slot, &mut |item_stack| {
             is_freeze_immune = REGISTRY
                 .items
-                .is_in_tag(item_stack.item(), &ItemTag::FREEZE_IMMUNE_WEARABLES);
+                .is_in_tag(item_stack.item(), ItemTag::FREEZE_IMMUNE_WEARABLES);
         });
 
         if is_freeze_immune {

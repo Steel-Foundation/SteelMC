@@ -224,7 +224,7 @@ impl StructurePiecePlacer {
     ) -> bool {
         block != &vanilla_blocks::AIR
             && block != &vanilla_blocks::OBSIDIAN
-            && !block.has_tag(&BlockTag::FEATURES_CANNOT_REPLACE)
+            && !block.has_tag(BlockTag::FEATURES_CANNOT_REPLACE)
             && (vertical_placement == RuinedPortalPlacementData::InNether
                 || block != &vanilla_blocks::LAVA)
     }

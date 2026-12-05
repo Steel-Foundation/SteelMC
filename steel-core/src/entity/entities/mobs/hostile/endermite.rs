@@ -24,8 +24,8 @@ use crate::entity::ai::goal::{
 use crate::entity::monster::{self, Enemy};
 use crate::entity::prelude::*;
 use crate::entity::{
-    DefaultEntityPush, EntityBase, EntityMovementEmission, EntityProps, LivingEntityBase,
-    LivingProps, MobBase, MobProps, RemovalReason, SpawnRule,
+    EntityBase, EntityMovementEmission, EntityProps, LivingEntityBase, LivingProps, MobBase,
+    MobProps, RemovalReason, SpawnRule,
 };
 
 /// Ticks an endermite lives unless it is persistent.
@@ -63,8 +63,6 @@ impl FromEntityBase for EndermiteEntity {
 }
 
 impl Enemy for EndermiteEntity {}
-
-impl DefaultEntityPush for EndermiteEntity {}
 
 impl EntityTable for EndermiteEntity {
     const ENTITY: EntityProps<Self> = EntityProps {

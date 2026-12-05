@@ -1103,7 +1103,7 @@ fn entity_type_predicate_matches(
     match predicate {
         EntityTypePredicate::Any => Some(true),
         EntityTypePredicate::Type(expected) => Some(entity_type.key == *expected),
-        EntityTypePredicate::Tag(tag) => Some(REGISTRY.entity_types.is_in_tag(entity_type, tag)),
+        EntityTypePredicate::Tag(tag) => Some(REGISTRY.entity_types.is_in_tag(entity_type, *tag)),
         EntityTypePredicate::Unsupported => None,
     }
 }
@@ -1121,7 +1121,7 @@ fn damage_source_predicate_matches(
     predicate
         .tags
         .iter()
-        .all(|tag| damage_source.is(&tag.tag) == tag.expected)
+        .all(|tag| damage_source.is(tag.tag) == tag.expected)
 }
 
 #[cfg(test)]
