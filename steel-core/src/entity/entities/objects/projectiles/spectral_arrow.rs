@@ -244,8 +244,13 @@ impl Projectile for SpectralArrowEntity {
         self.arrow_set_owner(owner);
     }
 
-    fn apply_on_projectile_spawned(&self, world: &World, pickup_item_stack: &mut ItemStack) {
-        self.arrow_apply_on_projectile_spawned(world, pickup_item_stack);
+    fn apply_on_projectile_spawned(
+        &self,
+        projectile: &SharedEntity,
+        world: &World,
+        pickup_item_stack: &mut ItemStack,
+    ) {
+        self.arrow_apply_on_projectile_spawned(projectile, world, pickup_item_stack);
     }
 
     fn can_hit_entity(&self, entity: &dyn Entity) -> bool {
