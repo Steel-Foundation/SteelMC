@@ -11,8 +11,16 @@ pub struct SSpectatorAction {
 
 impl ReadFrom for SSpectatorAction {
     fn read(data: &mut Cursor<&[u8]>) -> Result<Self> {
-        let spectate_entity_id = Option::<VarInt>::read(data)?.map(|id| id.0);
-        Ok(Self { spectate_entity_id })
+        let raw = VarInt::read(data)?.0;
+        if raw == 0 {
+            Ok(Self {
+                spectate_entity_id: None,
+            })
+        } else {
+            Ok(Self {
+                spectate_entity_id: Some(raw - 1),
+            })
+        }
     }
 }
 
