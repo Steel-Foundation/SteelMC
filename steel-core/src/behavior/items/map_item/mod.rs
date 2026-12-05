@@ -79,6 +79,28 @@ impl MapItem {
         unlimited_tracking: bool,
     ) -> ItemStack {
         let mut stack = ItemStack::new(&vanilla_items::FILLED_MAP);
+        Self::apply_new_saved_data(
+            world,
+            &mut stack,
+            origin_x,
+            origin_z,
+            scale,
+            tracking_position,
+            unlimited_tracking,
+        );
+        stack
+    }
+
+    /// Adds saved map data to the supplied stack without changing its item type.
+    pub fn apply_new_saved_data(
+        world: &World,
+        stack: &mut ItemStack,
+        origin_x: i32,
+        origin_z: i32,
+        scale: i8,
+        tracking_position: bool,
+        unlimited_tracking: bool,
+    ) {
         let data = MapItemSavedData::create_fresh(
             f64::from(origin_x),
             f64::from(origin_z),
@@ -88,7 +110,6 @@ impl MapItem {
             world.key.clone(),
         );
         stack.set(MAP_ID, world.add_map_data(data));
-        stack
     }
 
     /// Resolves this stack's map data in the world's domain.

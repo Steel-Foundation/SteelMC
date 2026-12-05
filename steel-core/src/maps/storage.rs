@@ -322,6 +322,8 @@ impl DomainMaps {
             let world = worlds
                 .default_world(domain)
                 .ok_or_else(|| io::Error::other(format!("domain {domain} has no default world")))?;
+            let lifecycle = Arc::clone(&world.loot_lifecycle.read());
+            let _barrier = lifecycle.save_barrier().await;
             saved_count += storage.save(&world.saved_data).await?;
         }
         Ok(saved_count)
@@ -499,3 +501,7 @@ mod tests {
         fs::remove_dir_all(root).expect("remove fixture files");
     }
 }
+
+#[cfg(test)]
+#[path = "generation_tests.rs"]
+mod generation_tests;

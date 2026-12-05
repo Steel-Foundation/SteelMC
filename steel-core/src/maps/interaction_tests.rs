@@ -333,3 +333,13 @@ fn empty_maps_consume_one_and_replace_the_last_map_in_the_used_hand() {
     assert!(world.get_map_data(first).is_some());
     assert!(world.get_map_data(second).is_some());
 }
+
+#[test]
+fn exploration_saved_data_keeps_the_original_item_type_and_count() {
+    let (fixture, _) = map_item_fixture("exploration_map_item_type");
+    let mut stack = ItemStack::with_count(&vanilla_items::DIAMOND, 3);
+    MapItem::apply_new_saved_data(&fixture.world, &mut stack, 17, -25, 2, true, true);
+    assert!(stack.is(&vanilla_items::DIAMOND));
+    assert_eq!(stack.count(), 3);
+    assert!(MapItem::get_saved_data(&fixture.world, &stack).is_some());
+}

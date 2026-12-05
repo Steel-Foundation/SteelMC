@@ -255,6 +255,9 @@ pub async fn test_server_with_worlds_and_config(
 
     let jobs = Arc::new(ServerJobQueue::new());
     maps.bind_jobs(&jobs);
+    for world in worlds.values() {
+        *world.loot_jobs.write() = Arc::downgrade(&jobs);
+    }
     Ok(Arc::new(Server {
         damage_history,
         config,
@@ -853,6 +856,9 @@ impl Server {
             .map_err(|error| format!("Failed to load map data: {error}"))?;
         let jobs = Arc::new(ServerJobQueue::new());
         maps.bind_jobs(&jobs);
+        for world in worlds.values() {
+            *world.loot_jobs.write() = Arc::downgrade(&jobs);
+        }
 
         // Steel finishes the initial attempt before opening its listener, except offline,
         // where `enforces_secure_chat` needs online mode so nothing acts on the result.

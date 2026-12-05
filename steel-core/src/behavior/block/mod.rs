@@ -1,5 +1,6 @@
 //! Block behavior trait and registry.
 
+use crate::loot::OperationResult;
 use std::sync::{Arc, Weak};
 use steel_utils::random::legacy_random::LegacyRandom;
 
@@ -1311,8 +1312,8 @@ pub trait BlockBehavior: Send + Sync {
         world: &World,
         pos: BlockPos,
         direction: Direction,
-    ) -> i32 {
-        0
+    ) -> OperationResult<i32> {
+        Ok(0)
     }
 
     /// Vanilla parity: whether this block implements `LiquidBlockContainer`.
