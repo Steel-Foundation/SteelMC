@@ -20,6 +20,9 @@ mod loot_tables;
 mod skull_type;
 mod waxables;
 mod weathering;
+mod worldgen_spawns;
+
+const DATAPACK_ROOT: &str = "../steel-utils/build_assets/builtin_datapacks/minecraft";
 
 #[derive(Debug, Deserialize)]
 struct Classes {
