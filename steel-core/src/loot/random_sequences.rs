@@ -88,25 +88,12 @@ impl RandomSequences {
     }
 
     fn create_sequence(&self, key: &Identifier) -> RandomSource {
-        let seed = (if self.include_world_seed.load(Ordering::Relaxed) {
-            self.seed
-        } else {
-            0
-        }) ^ i64::from(self.salt.load(Ordering::Relaxed));
-        let random = if self.include_sequence_id.load(Ordering::Relaxed) {
-            let digest = md5::compute(key.to_string());
-            let mut lo = [0; 8];
-            let mut hi = [0; 8];
-            lo.copy_from_slice(&digest.0[..8]);
-            hi.copy_from_slice(&digest.0[8..]);
-            Xoroshiro::from_seed_with_hash(
-                seed as u64,
-                [u64::from_be_bytes(lo), u64::from_be_bytes(hi)],
-            )
-        } else {
-            Xoroshiro::from_seed(seed as u64)
-        };
-        RandomSource::Xoroshiro(random)
+        self.create_sequence_with(
+            key,
+            self.salt.load(Ordering::Relaxed),
+            self.include_world_seed.load(Ordering::Relaxed),
+            self.include_sequence_id.load(Ordering::Relaxed),
+        )
     }
 
     fn create_sequence_with(
@@ -149,15 +136,15 @@ impl RandomSequences {
 
     /// Returns the existing sequence stream or initializes and registers a new one.
     fn get_or_create_sequence(&self, key: &Identifier) -> Arc<SyncMutex<RandomSource>> {
-        if let Some(existing) = self.sequences.read().get(key) {
-            return Arc::clone(existing);
-        }
-        Arc::clone(
-            self.sequences
-                .write()
-                .entry(key.clone())
-                .or_insert_with(|| Arc::new(SyncMutex::new(self.create_sequence(key)))),
-        )
+        let existing = self.sequences.read().get(key).cloned();
+        existing.unwrap_or_else(|| {
+            Arc::clone(
+                self.sequences
+                    .write()
+                    .entry(key.clone())
+                    .or_insert_with(|| Arc::new(SyncMutex::new(self.create_sequence(key)))),
+            )
+        })
     }
 
     pub(crate) fn with_random<T>(
@@ -165,15 +152,7 @@ impl RandomSequences {
         key: &Identifier,
         use_random: impl FnOnce(&mut RandomSource) -> LootResult<T>,
     ) -> LootResult<T> {
-        let existing = self.sequences.read().get(key).cloned();
-        let source = existing.unwrap_or_else(|| {
-            Arc::clone(
-                self.sequences
-                    .write()
-                    .entry(key.clone())
-                    .or_insert_with(|| Arc::new(SyncMutex::new(self.create_sequence(key)))),
-            )
-        });
+        let source = self.get_or_create_sequence(key);
         // Handwritten tables may re-enter loot generation. Never wait on a stream
         // already borrowed by that call (or another domain world worker).
         // TODO: Coordinate shared-sequence access across world workers without
