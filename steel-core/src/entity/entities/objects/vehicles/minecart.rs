@@ -26,16 +26,23 @@ const ACTIVATOR_RAIL_DAMAGE: f32 = 50.0;
 // TODO: implement getPickResult.
 #[entity_behavior(class = "Minecart")]
 #[derive(Entity)]
-#[entity(key = "steel:entity/minecart", constructors)]
 pub struct MinecartEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
-    #[entity(synced)]
     entity_data: SyncMutex<MinecartEntityData>,
     #[entity(component)]
     minecart: AbstractMinecartBase,
+}
+
+impl FromEntityBase for MinecartEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        Self {
+            base,
+            entity_type,
+            entity_data: SyncMutex::new(MinecartEntityData::new()),
+            minecart: AbstractMinecartBase::new(),
+        }
+    }
 }
 
 impl vehicle_entity::Parts for MinecartEntity {
@@ -53,15 +60,6 @@ impl EntityTable for MinecartEntity {
 }
 
 impl MinecartEntity {
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        Self {
-            base,
-            entity_type,
-            entity_data: SyncMutex::new(MinecartEntityData::new()),
-            minecart: AbstractMinecartBase::new(),
-        }
-    }
-
     fn interact_minecart(&self, player: &Player) -> InteractionResult {
         if player.is_secondary_use_active() || self.is_vehicle() {
             return InteractionResult::Pass;

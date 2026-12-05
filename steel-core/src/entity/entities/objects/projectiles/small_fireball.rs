@@ -32,11 +32,8 @@ const FIREBALL_IGNITE_TICKS: i32 = 5 * TICKS_PER_SECOND;
 /// A small fireball fired by a blaze.
 #[entity_behavior(class = "SmallFireball")]
 #[derive(Entity)]
-#[entity(key = "steel:entity/small_fireball", constructors)]
 pub struct SmallFireballEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     projectile: ProjectileBase,
@@ -44,11 +41,10 @@ pub struct SmallFireballEntity {
     hurting_projectile: HurtingProjectileBase,
     #[entity(component)]
     fireball_item: FireballItem,
-    #[entity(synced)]
     entity_data: SyncMutex<SmallFireballEntityData>,
 }
 
-impl SmallFireballEntity {
+impl FromEntityBase for SmallFireballEntity {
     fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         Self {
             base,
@@ -59,7 +55,9 @@ impl SmallFireballEntity {
             entity_data: SyncMutex::new(SmallFireballEntityData::new()),
         }
     }
+}
 
+impl SmallFireballEntity {
     fn projectile_on_hit(&self, hit: &ProjectileHit) {
         projectile::on_hit(self, hit);
         self.set_removed(RemovalReason::Discarded);

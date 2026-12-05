@@ -489,8 +489,8 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::Ageable;
-    use crate::entity::Entity;
     use crate::entity::entities::ChickenEntity;
+    use crate::entity::{Entity, FromEntityBase as _};
 
     fn chicken() -> Arc<ChickenEntity> {
         init_vanilla_registry();

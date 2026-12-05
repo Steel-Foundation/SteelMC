@@ -53,18 +53,27 @@ const MAX_DISTANCE_SQR: f64 = 32.0 * 32.0;
 #[entity_behavior(class = "FishingHook")]
 #[derive(Entity)]
 #[entity(no_save_data)]
-#[entity(key = "steel:entity/fishing_hook", constructors)]
 pub struct FishingHookEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     projectile: ProjectileBase,
     hook_state: SyncMutex<FishingHookState>,
     synchronized_random: SyncMutex<LegacyRandom>,
-    #[entity(synced)]
     entity_data: SyncMutex<FishingBobberEntityData>,
+}
+
+impl FromEntityBase for FishingHookEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        Self {
+            base,
+            entity_type,
+            projectile: ProjectileBase::new(),
+            hook_state: SyncMutex::new(FishingHookState::new(0, 0)),
+            synchronized_random: SyncMutex::new(LegacyRandom::from_seed(0)),
+            entity_data: SyncMutex::new(FishingBobberEntityData::new()),
+        }
+    }
 }
 
 /// The fishing state of one hook.
@@ -128,19 +137,6 @@ impl FishingHookEntity {
             && let Some(player) = owner.as_player()
         {
             player.clear_fishing_hook(self);
-        }
-    }
-}
-
-impl FishingHookEntity {
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        Self {
-            base,
-            entity_type,
-            projectile: ProjectileBase::new(),
-            hook_state: SyncMutex::new(FishingHookState::new(0, 0)),
-            synchronized_random: SyncMutex::new(LegacyRandom::from_seed(0)),
-            entity_data: SyncMutex::new(FishingBobberEntityData::new()),
         }
     }
 
@@ -761,6 +757,19 @@ impl FishingHookEntity {
         self.set_velocity(self.velocity() * 0.92);
         self.set_old_position_to_current();
     }
+
+    fn projectile_on_hit_entity(&self, target: &SharedEntity, location: DVec3) {
+        projectile::on_hit_entity(self, target, location);
+        self.set_hooked_entity(Some(Arc::clone(target)));
+    }
+
+    fn projectile_on_hit_block(&self, hit: &ClipHitResult) {
+        projectile::on_hit_block(self, hit);
+        // Vanilla scales by `HitResult.distanceTo`, which is the squared
+        // distance.
+        let distance_sqr = hit.location.distance_squared(self.position());
+        self.set_velocity(vector::normalize(self.velocity()) * distance_sqr);
+    }
 }
 
 impl ProjectileTable for FishingHookEntity {
@@ -774,21 +783,6 @@ impl ProjectileTable for FishingHookEntity {
         should_bounce_on_world_border: |_| true,
         ..ProjectileProps::new()
     };
-}
-
-impl FishingHookEntity {
-    fn projectile_on_hit_entity(&self, target: &SharedEntity, location: DVec3) {
-        projectile::on_hit_entity(self, target, location);
-        self.set_hooked_entity(Some(Arc::clone(target)));
-    }
-
-    fn projectile_on_hit_block(&self, hit: &ClipHitResult) {
-        projectile::on_hit_block(self, hit);
-        // Vanilla scales by `HitResult.distanceTo`, which is the squared
-        // distance.
-        let distance_sqr = hit.location.distance_squared(self.position());
-        self.set_velocity(vector::normalize(self.velocity()) * distance_sqr);
-    }
 }
 
 /// Collection of possible states the fishing bobber of the `FishingHookEntity` can take on.

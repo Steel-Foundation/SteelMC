@@ -108,7 +108,7 @@ pub fn build(entities: &[EntityClass]) -> String {
         //! Generated entity factory and spawn rule registrations.
 
         use steel_registry::{vanilla_entities #(#registry_import_tokens)*};
-        use crate::entity::{EntityFactory, EntityRegistry, SharedEntity};
+        use crate::entity::{EntityFactory, EntityRegistry, FromEntityBase as _, SharedEntity};
         #[expect(
             clippy::wildcard_imports,
             reason = "the registry intentionally imports every entity implementation"

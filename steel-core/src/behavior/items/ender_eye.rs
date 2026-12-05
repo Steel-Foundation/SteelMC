@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::entity::Entity;
+use crate::entity::{Entity, FromEntityBase as _};
 use crate::worldgen::generator::ChunkGenerator;
 use steel_macros::item_behavior;
 use steel_math::lerp;

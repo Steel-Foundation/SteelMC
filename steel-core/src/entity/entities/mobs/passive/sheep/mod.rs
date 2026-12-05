@@ -61,11 +61,8 @@ const SHEARED_BIT: i8 = 0x10;
 #[entity_behavior(class = "Sheep", spawn_rule)]
 #[derive(Entity)]
 #[entity(save = Self::save_sheep, load = Self::load_sheep)]
-#[entity(key = "steel:entity/sheep", constructors)]
 pub struct SheepEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     living_base: LivingEntityBase,
@@ -75,8 +72,23 @@ pub struct SheepEntity {
     age: Age,
     #[entity(component)]
     breeding: Breeding,
-    #[entity(synced)]
     entity_data: SyncMutex<SheepEntityData>,
+}
+
+impl FromEntityBase for SheepEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        let mut entity_data = SheepEntityData::new();
+        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
+        Self {
+            base,
+            entity_type,
+            living_base,
+            mob_base: MobBase::new(Self::construct),
+            age: Age::new(),
+            breeding: Breeding::new(),
+            entity_data: SyncMutex::new(entity_data),
+        }
+    }
 }
 
 impl AgeableTable for SheepEntity {
@@ -116,20 +128,6 @@ impl SheepEntity {
     fn construct(mob_base: &MobBase) {
         Self::register_goals(mob_base);
         animal::construct(mob_base);
-    }
-
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        let mut entity_data = SheepEntityData::new();
-        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
-        Self {
-            base,
-            entity_type,
-            living_base,
-            mob_base: MobBase::new(Self::construct),
-            age: Age::new(),
-            breeding: Breeding::new(),
-            entity_data: SyncMutex::new(entity_data),
-        }
     }
 
     /// `Sheep.isFood`.
@@ -240,19 +238,7 @@ impl SheepEntity {
         }
         Some(offspring)
     }
-}
 
-impl MobTable for SheepEntity {
-    const MOB: MobProps<Self> = MobProps {
-        ambient_sound: |_| Some(&sound_events::ENTITY_SHEEP_AMBIENT),
-        mob_interact: Self::mob_interact,
-        finalize_spawn: Self::mob_finalize_spawn,
-        ate: Self::mob_ate,
-        ..animal::mob_props()
-    };
-}
-
-impl SheepEntity {
     /// `Sheep.mobInteract`: shearing comes before `super`.
     fn mob_interact(&self, player: &Player, hand: InteractionHand) -> InteractionResult {
         if let Some(result) = self.shear_by_player(player, hand) {
@@ -272,6 +258,39 @@ impl SheepEntity {
         self.pick_spawn_color(world);
         ageable::finalize_spawn(self, world, difficulty, reason, group_data)
     }
+
+    fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
+        if let Some(color) = item_stack.get(SHEEP_COLOR) {
+            self.set_color(*color);
+        }
+    }
+
+    fn entity_play_step_sound(&self, _: BlockPos, _: BlockStateId) {
+        self.play_sound(&sound_events::ENTITY_SHEEP_STEP, 0.15, 1.0);
+    }
+
+    fn save_sheep(&self, nbt: &mut NbtCompound) {
+        nbt.insert("Sheared", i8::from(self.is_sheared()));
+        // `DyeColor.LEGACY_ID_CODEC`: the color id as a byte.
+        nbt.insert("Color", self.color().id() as i8);
+    }
+
+    fn load_sheep(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        self.set_sheared(nbt.byte_value("Sheared").is_some_and(|value| value != 0));
+        self.set_color(DyeColor::by_id(i32::from(
+            nbt.get("Color").and_then(|tag| tag.codec_i8()).unwrap_or(0),
+        )));
+    }
+}
+
+impl MobTable for SheepEntity {
+    const MOB: MobProps<Self> = MobProps {
+        ambient_sound: |_| Some(&sound_events::ENTITY_SHEEP_AMBIENT),
+        mob_interact: Self::mob_interact,
+        finalize_spawn: Self::mob_finalize_spawn,
+        ate: Self::mob_ate,
+        ..animal::mob_props()
+    };
 }
 
 impl LivingTable for SheepEntity {
@@ -326,33 +345,6 @@ impl EntityTable for SheepEntity {
         play_step_sound: Self::entity_play_step_sound,
         ..animal::entity_props()
     };
-}
-
-impl SheepEntity {
-    fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
-        if let Some(color) = item_stack.get(SHEEP_COLOR) {
-            self.set_color(*color);
-        }
-    }
-
-    fn entity_play_step_sound(&self, _: BlockPos, _: BlockStateId) {
-        self.play_sound(&sound_events::ENTITY_SHEEP_STEP, 0.15, 1.0);
-    }
-}
-
-impl SheepEntity {
-    fn save_sheep(&self, nbt: &mut NbtCompound) {
-        nbt.insert("Sheared", i8::from(self.is_sheared()));
-        // `DyeColor.LEGACY_ID_CODEC`: the color id as a byte.
-        nbt.insert("Color", self.color().id() as i8);
-    }
-
-    fn load_sheep(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.set_sheared(nbt.byte_value("Sheared").is_some_and(|value| value != 0));
-        self.set_color(DyeColor::by_id(i32::from(
-            nbt.get("Color").and_then(|tag| tag.codec_i8()).unwrap_or(0),
-        )));
-    }
 }
 
 #[cfg(test)]

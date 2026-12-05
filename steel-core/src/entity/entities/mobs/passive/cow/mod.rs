@@ -41,11 +41,8 @@ use crate::entity::{
 #[entity_behavior(class = "Cow", spawn_rule)]
 #[derive(Entity)]
 #[entity(save = variant::save, load = variant::load)]
-#[entity(key = "steel:entity/cow", constructors)]
 pub struct CowEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     living_base: LivingEntityBase,
@@ -55,8 +52,23 @@ pub struct CowEntity {
     age: Age,
     #[entity(component)]
     breeding: Breeding,
-    #[entity(synced)]
     entity_data: SyncMutex<CowEntityData>,
+}
+
+impl FromEntityBase for CowEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        let mut entity_data = CowEntityData::new();
+        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
+        Self {
+            base,
+            entity_type,
+            living_base,
+            mob_base: MobBase::new(abstract_cow::construct),
+            age: Age::new(),
+            breeding: Breeding::new(),
+            entity_data: SyncMutex::new(entity_data),
+        }
+    }
 }
 
 impl AgeableTable for CowEntity {
@@ -98,30 +110,6 @@ impl CowEntity {
         });
     };
 
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        let mut entity_data = CowEntityData::new();
-        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
-        Self {
-            base,
-            entity_type,
-            living_base,
-            mob_base: MobBase::new(abstract_cow::construct),
-            age: Age::new(),
-            breeding: Breeding::new(),
-            entity_data: SyncMutex::new(entity_data),
-        }
-    }
-}
-
-impl MobTable for CowEntity {
-    const MOB: MobProps<Self> = MobProps {
-        ambient_sound: |cow| Some(cow.sound_variant().ambient_sound),
-        finalize_spawn: Self::mob_finalize_spawn,
-        ..abstract_cow::mob_props()
-    };
-}
-
-impl CowEntity {
     /// `Cow.finalizeSpawn` picks the variants before `super`.
     fn mob_finalize_spawn(
         &self,
@@ -133,6 +121,27 @@ impl CowEntity {
         variant::pick_spawn_variants(self, world);
         ageable::finalize_spawn(self, world, difficulty, reason, group_data)
     }
+
+    fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
+        if let Some(variant) = item_stack.get(COW_VARIANT) {
+            self.set_variant(variant.value());
+        }
+        if let Some(sound_variant) = item_stack.get(COW_SOUND_VARIANT) {
+            self.set_sound_variant(sound_variant.value());
+        }
+    }
+
+    fn entity_play_step_sound(&self, _pos: BlockPos, _block_state: BlockStateId) {
+        self.play_sound(self.sound_variant().step_sound, 0.15, 1.0);
+    }
+}
+
+impl MobTable for CowEntity {
+    const MOB: MobProps<Self> = MobProps {
+        ambient_sound: |cow| Some(cow.sound_variant().ambient_sound),
+        finalize_spawn: Self::mob_finalize_spawn,
+        ..abstract_cow::mob_props()
+    };
 }
 
 impl LivingTable for CowEntity {
@@ -187,21 +196,6 @@ impl EntityTable for CowEntity {
         play_step_sound: Self::entity_play_step_sound,
         ..abstract_cow::entity_props()
     };
-}
-
-impl CowEntity {
-    fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
-        if let Some(variant) = item_stack.get(COW_VARIANT) {
-            self.set_variant(variant.value());
-        }
-        if let Some(sound_variant) = item_stack.get(COW_SOUND_VARIANT) {
-            self.set_sound_variant(sound_variant.value());
-        }
-    }
-
-    fn entity_play_step_sound(&self, _pos: BlockPos, _block_state: BlockStateId) {
-        self.play_sound(self.sound_variant().step_sound, 0.15, 1.0);
-    }
 }
 
 #[cfg(test)]

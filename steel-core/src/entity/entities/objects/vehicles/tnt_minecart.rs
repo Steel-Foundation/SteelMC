@@ -86,17 +86,25 @@ impl TntMinecartState {
 #[entity_behavior(class = "MinecartTNT")]
 #[derive(Entity)]
 #[entity(save = Self::save_tnt, load = Self::load_tnt)]
-#[entity(key = "steel:entity/tnt_minecart", constructors)]
 pub struct TntMinecartEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
-    #[entity(synced)]
     entity_data: SyncMutex<TntMinecartEntityData>,
     #[entity(component)]
     minecart: AbstractMinecartBase,
     state: SyncMutex<TntMinecartState>,
+}
+
+impl FromEntityBase for TntMinecartEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        Self {
+            base,
+            entity_type,
+            entity_data: SyncMutex::new(TntMinecartEntityData::new()),
+            minecart: AbstractMinecartBase::new(),
+            state: SyncMutex::new(TntMinecartState::new()),
+        }
+    }
 }
 
 impl vehicle_entity::Parts for TntMinecartEntity {
@@ -152,16 +160,6 @@ impl AbstractMinecartTable for TntMinecartEntity {
 }
 
 impl TntMinecartEntity {
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        Self {
-            base,
-            entity_type,
-            entity_data: SyncMutex::new(TntMinecartEntityData::new()),
-            minecart: AbstractMinecartBase::new(),
-            state: SyncMutex::new(TntMinecartState::new()),
-        }
-    }
-
     /// Returns the remaining fuse in ticks, or `None` when unprimed.
     #[must_use]
     pub fn fuse(&self) -> Option<i32> {

@@ -53,11 +53,8 @@ struct Swimming {
 // once `Mob.checkSpawnObstruction` is a mob property.
 #[entity_behavior(class = "Squid", spawn_rule)]
 #[derive(Entity)]
-#[entity(key = "steel:entity/squid", constructors)]
 pub struct SquidEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     living_base: LivingEntityBase,
@@ -66,8 +63,29 @@ pub struct SquidEntity {
     #[entity(component)]
     age: Age,
     swimming: SyncMutex<Swimming>,
-    #[entity(synced)]
     entity_data: SyncMutex<SquidEntityData>,
+}
+
+impl FromEntityBase for SquidEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        let mut entity_data = SquidEntityData::new();
+        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
+        Self {
+            base,
+            entity_type,
+            living_base,
+            mob_base: MobBase::new(Self::construct),
+            age: Age::new(),
+            swimming: SyncMutex::new(Swimming {
+                x_body_rot: 0.0,
+                x_body_rot_o: 0.0,
+                movement_vector: DVec3::ZERO,
+                tentacle_speed: 1.0 / (rand::random::<f32>() + 1.0) * 0.2,
+                tentacle_movement: 0.0,
+            }),
+            entity_data: SyncMutex::new(entity_data),
+        }
+    }
 }
 
 impl EntityTable for SquidEntity {
@@ -106,9 +124,7 @@ impl SquidEntity {
         }
         false
     }
-}
 
-impl SquidEntity {
     /// Vanilla `SpawnPlacements` predicate:
     /// `AgeableWaterCreature.checkSurfaceAgeableWaterCreatureSpawnRules`.
     pub(crate) const SPAWN_RULE: SpawnRule = |_, level, _, pos, _| {
@@ -128,26 +144,6 @@ impl SquidEntity {
             .pathfinding_malus()
             .lock()
             .set(PathType::Water, 0.0);
-    }
-
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        let mut entity_data = SquidEntityData::new();
-        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
-        Self {
-            base,
-            entity_type,
-            living_base,
-            mob_base: MobBase::new(Self::construct),
-            age: Age::new(),
-            swimming: SyncMutex::new(Swimming {
-                x_body_rot: 0.0,
-                x_body_rot_o: 0.0,
-                movement_vector: DVec3::ZERO,
-                tentacle_speed: 1.0 / (rand::random::<f32>() + 1.0) * 0.2,
-                tentacle_movement: 0.0,
-            }),
-            entity_data: SyncMutex::new(entity_data),
-        }
     }
 
     fn register_goals(mob_base: &MobBase) {
@@ -280,6 +276,12 @@ impl SquidEntity {
             swimming.x_body_rot += (-DEGREE_90 - swimming.x_body_rot) * 0.02;
         }
     }
+
+    fn living_ai_step(&self) -> Option<MoveResult> {
+        let movement = ageable::ai_step(self);
+        self.swim();
+        movement
+    }
 }
 
 impl MobTable for SquidEntity {
@@ -305,14 +307,6 @@ impl LivingTable for SquidEntity {
         base_experience_reward: |_| 1 + rand::random_range(0..3),
         ..ageable::living_props()
     };
-}
-
-impl SquidEntity {
-    fn living_ai_step(&self) -> Option<MoveResult> {
-        let movement = ageable::ai_step(self);
-        self.swim();
-        movement
-    }
 }
 
 impl DefaultEntityPush for SquidEntity {}

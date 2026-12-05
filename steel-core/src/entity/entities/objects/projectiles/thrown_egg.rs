@@ -32,25 +32,17 @@ const ZERO_SIZED_DIMENSIONS: EntityDimensions = EntityDimensions::new(0.0, 0.0, 
 /// A thrown egg, which may hatch chicks where it lands.
 #[entity_behavior(class = "ThrownEgg")]
 #[derive(Entity)]
-#[entity(key = "steel:entity/thrown_egg", constructors)]
 pub struct ThrownEggEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     projectile: ProjectileBase,
     #[entity(component)]
     thrown_item: ThrownItem,
-    #[entity(synced)]
     entity_data: SyncMutex<EggEntityData>,
 }
 
-impl EntityTable for ThrownEggEntity {
-    const ENTITY: EntityProps<Self> = throwable::entity_props();
-}
-
-impl ThrownEggEntity {
+impl FromEntityBase for ThrownEggEntity {
     fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         let mut entity_data = EggEntityData::new();
         let thrown_item = ThrownItem::new(&vanilla_items::EGG, &mut entity_data);
@@ -62,7 +54,13 @@ impl ThrownEggEntity {
             entity_data: SyncMutex::new(entity_data),
         }
     }
+}
 
+impl EntityTable for ThrownEggEntity {
+    const ENTITY: EntityProps<Self> = throwable::entity_props();
+}
+
+impl ThrownEggEntity {
     /// `ThrownEgg.onHit`: one in eight eggs hatch a chick, one in 32 of those
     /// hatch four; then the egg breaks.
     fn projectile_on_hit(&self, hit: &ProjectileHit) {
@@ -106,17 +104,7 @@ impl ThrownEggEntity {
         }
         true
     }
-}
 
-impl ProjectileTable for ThrownEggEntity {
-    const PROJECTILE: ProjectileProps<Self> = ProjectileProps {
-        on_hit: Self::projectile_on_hit,
-        on_hit_entity: Self::projectile_on_hit_entity,
-        ..ProjectileProps::new()
-    };
-}
-
-impl ThrownEggEntity {
     fn projectile_on_hit_entity(&self, target: &SharedEntity, location: DVec3) {
         projectile::on_hit_entity(self, target, location);
         if let Some(world) = target.level()
@@ -125,6 +113,14 @@ impl ThrownEggEntity {
             target.hurt(&world, &source, 0.0);
         }
     }
+}
+
+impl ProjectileTable for ThrownEggEntity {
+    const PROJECTILE: ProjectileProps<Self> = ProjectileProps {
+        on_hit: Self::projectile_on_hit,
+        on_hit_entity: Self::projectile_on_hit_entity,
+        ..ProjectileProps::new()
+    };
 }
 
 #[cfg(test)]

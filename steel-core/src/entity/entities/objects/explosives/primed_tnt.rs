@@ -126,15 +126,22 @@ static USED_PORTAL_DAMAGE_CALCULATOR: NetherPortalPreservingExplosionDamageCalcu
 #[entity_behavior(class = "PrimedTnt")]
 #[derive(Entity)]
 #[entity(save = Self::save_tnt, load = Self::load_tnt)]
-#[entity(key = "steel:entity/primed_tnt", constructors)]
 pub struct PrimedTntEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
-    #[entity(synced)]
     entity_data: SyncMutex<PrimedTntEntityData>,
     state: SyncMutex<PrimedTntState>,
+}
+
+impl FromEntityBase for PrimedTntEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        Self {
+            base,
+            entity_type,
+            entity_data: SyncMutex::new(PrimedTntEntityData::new()),
+            state: SyncMutex::new(PrimedTntState::new()),
+        }
+    }
 }
 
 impl PrimedTntEntity {
@@ -164,15 +171,6 @@ impl PrimedTntEntity {
             f64::from(0.2_f32),
             -angle.cos() * INITIAL_HORIZONTAL_SPEED,
         )
-    }
-
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        Self {
-            base,
-            entity_type,
-            entity_data: SyncMutex::new(PrimedTntEntityData::new()),
-            state: SyncMutex::new(PrimedTntState::new()),
-        }
     }
 
     /// Returns the remaining fuse time in ticks.
@@ -251,25 +249,7 @@ impl PrimedTntEntity {
         }
         world.explode(options);
     }
-}
 
-impl EntityTable for PrimedTntEntity {
-    const ENTITY: EntityProps<Self> = EntityProps {
-        // `PrimedTnt.tick` never calls `super`.
-        tick: Self::entity_tick,
-        blocks_building: |_| true,
-        is_pickable: |entity| !entity.is_removed(),
-        is_hard_collision_relevant: |_| false,
-        movement_emission: |_| EntityMovementEmission::None,
-        default_gravity: |_| GRAVITY,
-        explosion_indirect_source: |entity| entity.owner(),
-        explosion_damage_origin: |entity| entity.position(),
-        on_teleported: Self::entity_on_teleported,
-        ..EntityProps::new()
-    };
-}
-
-impl PrimedTntEntity {
     fn entity_tick(&self) {
         self.handle_portal();
         self.apply_gravity();
@@ -333,6 +313,22 @@ impl PrimedTntEntity {
             .clamp(0.0, 128.0);
         state.owner = EntityReference::read(&nbt, "owner");
     }
+}
+
+impl EntityTable for PrimedTntEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        // `PrimedTnt.tick` never calls `super`.
+        tick: Self::entity_tick,
+        blocks_building: |_| true,
+        is_pickable: |entity| !entity.is_removed(),
+        is_hard_collision_relevant: |_| false,
+        movement_emission: |_| EntityMovementEmission::None,
+        default_gravity: |_| GRAVITY,
+        explosion_indirect_source: |entity| entity.owner(),
+        explosion_damage_origin: |entity| entity.position(),
+        on_teleported: Self::entity_on_teleported,
+        ..EntityProps::new()
+    };
 }
 
 #[cfg(test)]

@@ -37,15 +37,11 @@ const FRAME_DROP_OFFSET: f64 = 0.15_f32 as f64;
 #[entity_behavior(class = "GlowItemFrame")]
 #[derive(Entity)]
 #[entity(save = Self::save_item_frame, load = Self::load_item_frame)]
-#[entity(key = "steel:entity/item_frame")]
 pub struct ItemFrameEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     attachment: BlockAttachment,
-    #[entity(synced)]
     entity_data: SyncMutex<ItemFrameEntityData>,
     frame_state: SyncMutex<FrameState>,
 }

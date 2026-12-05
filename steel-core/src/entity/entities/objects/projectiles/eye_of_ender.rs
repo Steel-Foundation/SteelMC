@@ -40,15 +40,24 @@ struct Flight {
 #[entity_behavior(class = "EyeOfEnder")]
 #[derive(Entity)]
 #[entity(save = Self::save_item, load = Self::load_item)]
-#[entity(key = "steel:entity/eye_of_ender", constructors)]
 pub struct EyeOfEnderEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     flight: SyncMutex<Flight>,
-    #[entity(synced)]
     entity_data: SyncMutex<EyeOfEnderEntityData>,
+}
+
+impl FromEntityBase for EyeOfEnderEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        let mut entity_data = EyeOfEnderEntityData::new();
+        entity_data.item_stack.set(Self::default_item());
+        Self {
+            base,
+            entity_type,
+            flight: SyncMutex::new(Flight::default()),
+            entity_data: SyncMutex::new(entity_data),
+        }
+    }
 }
 
 impl EntityTable for EyeOfEnderEntity {
@@ -60,17 +69,6 @@ impl EntityTable for EyeOfEnderEntity {
 }
 
 impl EyeOfEnderEntity {
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        let mut entity_data = EyeOfEnderEntityData::new();
-        entity_data.item_stack.set(Self::default_item());
-        Self {
-            base,
-            entity_type,
-            flight: SyncMutex::new(Flight::default()),
-            entity_data: SyncMutex::new(entity_data),
-        }
-    }
-
     fn default_item() -> ItemStack {
         ItemStack::new(&vanilla_items::ENDER_EYE)
     }

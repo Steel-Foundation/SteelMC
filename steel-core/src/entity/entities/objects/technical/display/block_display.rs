@@ -11,7 +11,7 @@ use steel_utils::locks::SyncMutex;
 
 use super::DisplayBase;
 use crate::block_entity::block_state_nbt;
-use crate::entity::{Entity, EntityBase, EntityProps, EntityTable};
+use crate::entity::{Entity, EntityBase, EntityProps, EntityTable, FromEntityBase};
 
 /// A display entity that renders the block model associated with a [`BlockStateId`].
 ///
@@ -19,23 +19,15 @@ use crate::entity::{Entity, EntityBase, EntityProps, EntityTable};
 #[entity_behavior(class = "BlockDisplay")]
 #[derive(Entity)]
 #[entity(save = Self::save_block_display, load = Self::load_block_display)]
-#[entity(key = "steel:entity/block_display", constructors)]
 pub struct BlockDisplayEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     display: DisplayBase,
-    #[entity(synced)]
     entity_data: SyncMutex<BlockDisplayEntityData>,
 }
 
-impl EntityTable for BlockDisplayEntity {
-    const ENTITY: EntityProps<Self> = super::entity_props();
-}
-
-impl BlockDisplayEntity {
+impl FromEntityBase for BlockDisplayEntity {
     fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         base.set_no_physics(true);
         Self {
@@ -45,7 +37,13 @@ impl BlockDisplayEntity {
             entity_data: SyncMutex::new(BlockDisplayEntityData::new()),
         }
     }
+}
 
+impl EntityTable for BlockDisplayEntity {
+    const ENTITY: EntityProps<Self> = super::entity_props();
+}
+
+impl BlockDisplayEntity {
     /// Gets the block state (by ID) of this block display.
     #[must_use]
     pub fn block_state(&self) -> BlockStateId {

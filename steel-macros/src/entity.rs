@@ -12,10 +12,9 @@ struct StructOptions {
     /// Vanilla saves nothing for the type beyond the base entity data, even
     /// for its components (an empty `addAdditionalSaveData`).
     no_save_data: bool,
-    /// The owner-scoped downcast key; generates the `DowncastType` impl.
+    /// Optional explicit owner-scoped downcast key; defaults to
+    /// `steel:entity/<module_path>::<StructName>`.
     key: Option<LitStr>,
-    /// Generates `new` and `from_saved` around the type's `from_base`.
-    constructors: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -32,6 +31,11 @@ struct RoleField {
     ty: Type,
 }
 
+struct ParsedFields {
+    roles: Vec<RoleField>,
+    unannotated: Vec<(Ident, Type)>,
+}
+
 pub fn derive(input: TokenStream) -> TokenStream {
     match expand(input) {
         Ok(tokens) => tokens,
@@ -41,39 +45,61 @@ pub fn derive(input: TokenStream) -> TokenStream {
 
 fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let input: DeriveInput = parse2(input)?;
-    let options = struct_options(&input)?;
-    let fields = role_fields(&input)?;
+    let name = &input.ident;
+    if !input.generics.params.is_empty() {
+        return Err(syn::Error::new(
+            name.span(),
+            "`#[derive(Entity)]` needs a non-generic entity type",
+        ));
+    }
 
-    let single = |role: FieldRole, name: &str| -> syn::Result<Option<&RoleField>> {
-        let mut matching = fields.iter().filter(|field| field.role == role);
+    let options = struct_options(&input)?;
+    let parsed = parse_fields(&input)?;
+
+    let single = |role: FieldRole, role_name: &str| -> syn::Result<Option<&RoleField>> {
+        let mut matching = parsed.roles.iter().filter(|field| field.role == role);
         let first = matching.next();
         if let Some(extra) = matching.next() {
             return Err(syn::Error::new(
                 extra.ident.span(),
-                format!("only one field may be `#[entity({name})]`"),
+                format!("only one field may be `#[entity({role_name})]`"),
             ));
         }
         Ok(first)
     };
-    let base = single(FieldRole::Base, "base")?
-        .ok_or_else(|| syn::Error::new(input.ident.span(), "missing `#[entity(base)]` field"))?;
+    let inferred = |field_name: &str| -> Option<&Ident> {
+        parsed
+            .unannotated
+            .iter()
+            .find(|(ident, _)| ident == field_name)
+            .map(|(ident, _)| ident)
+    };
+
+    let base_ident = single(FieldRole::Base, "base")?
+        .map(|field| &field.ident)
+        .or_else(|| inferred("base"))
+        .ok_or_else(|| {
+            syn::Error::new(
+                name.span(),
+                "missing `base` field or `#[entity(base)]` attribute",
+            )
+        })?;
     let entity_type = entity_type_tokens(
         &input,
         &options,
         single(FieldRole::EntityType, "entity_type")?,
+        inferred("entity_type"),
     )?;
-    let synced = single(FieldRole::Synced, "synced")?;
-    let components: Vec<&RoleField> = fields
+    let synced_ident = single(FieldRole::Synced, "synced")?
+        .map(|field| &field.ident)
+        .or_else(|| inferred("entity_data"));
+    let components: Vec<&RoleField> = parsed
+        .roles
         .iter()
         .filter(|field| field.role == FieldRole::Component)
         .collect();
 
-    let name = &input.ident;
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
-    let base_ident = &base.ident;
-
-    let synced_data = synced.map(|field| {
-        let ident = &field.ident;
+    let synced_data = synced_ident.map(|ident| {
         quote! {
             fn synced_data(&self) -> ::core::option::Option<&dyn crate::entity::EntitySyncedData> {
                 ::core::option::Option::Some(&self.#ident)
@@ -88,7 +114,7 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         let ident = &field.ident;
         let ty = &field.ty;
         quote! {
-            impl #impl_generics crate::entity::component::Has<#ty> for #name #ty_generics #where_clause {
+            impl crate::entity::component::Has<#ty> for #name {
                 fn component(&self) -> &#ty {
                     &self.#ident
                 }
@@ -96,12 +122,12 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         }
     });
 
-    let extra = extra_tokens(&input, &options)?;
+    let downcast = downcast_tokens(name, options.key.as_ref());
 
     Ok(quote! {
-        #extra
+        #downcast
 
-        impl #impl_generics crate::entity::Entity for #name #ty_generics #where_clause {
+        impl crate::entity::Entity for #name {
             fn base(&self) -> &crate::entity::EntityBase {
                 &self.#base_ident
             }
@@ -119,102 +145,49 @@ fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     })
 }
 
-/// The downcast impl and constructors the struct options ask for.
-fn extra_tokens(input: &DeriveInput, options: &StructOptions) -> syn::Result<TokenStream> {
-    let name = &input.ident;
-    if !input.generics.params.is_empty() {
-        return Err(syn::Error::new(
-            name.span(),
-            "`#[derive(Entity)]` needs a non-generic entity type",
-        ));
+fn downcast_tokens(name: &Ident, explicit_key: Option<&LitStr>) -> TokenStream {
+    let key = explicit_key.map_or_else(
+        || {
+            quote! {
+                ::core::concat!(
+                    "steel:entity/",
+                    ::core::module_path!(),
+                    "::",
+                    ::core::stringify!(#name),
+                )
+            }
+        },
+        |key| quote! { #key },
+    );
+    quote! {
+        // SAFETY: The key is owned by Steel and uniquely identifies this entity type.
+        unsafe impl ::steel_utils::DowncastType for #name {
+            const TYPE_KEY: ::steel_utils::DowncastTypeKey =
+                ::steel_utils::DowncastTypeKey::new(#key);
+        }
     }
-
-    let downcast = options.key.as_ref().map(|key| {
-        quote! {
-            // SAFETY: The key is owned by Steel and unique to this entity type.
-            unsafe impl ::steel_utils::DowncastType for #name {
-                const TYPE_KEY: ::steel_utils::DowncastTypeKey =
-                    ::steel_utils::DowncastTypeKey::new(#key);
-            }
-        }
-    });
-
-    let constructors = options.constructors.then(|| {
-        quote! {
-            /// Creates an entity of this type at `position`.
-            #[must_use]
-            pub fn new(
-                entity_type: ::steel_registry::entity_type::EntityTypeRef,
-                id: i32,
-                position: ::glam::DVec3,
-                world: ::std::sync::Weak<crate::world::World>,
-            ) -> ::std::sync::Arc<Self> {
-                crate::entity::WeakSelf::build(|this| {
-                    Self::from_base(
-                        crate::entity::EntityBase::new(
-                            id,
-                            position,
-                            entity_type.dimensions,
-                            world,
-                            this,
-                        ),
-                        entity_type,
-                    )
-                })
-            }
-
-            /// Reconstructs an entity of this type from saved base data.
-            #[must_use]
-            pub fn from_saved(
-                entity_type: ::steel_registry::entity_type::EntityTypeRef,
-                load: crate::entity::EntityBaseLoad,
-            ) -> ::std::sync::Arc<Self> {
-                crate::entity::WeakSelf::build(|this| {
-                    Self::from_base(
-                        crate::entity::EntityBase::from_load(
-                            load,
-                            entity_type.dimensions,
-                            this,
-                        ),
-                        entity_type,
-                    )
-                })
-            }
-        }
-    });
-
-    let inherent = constructors.map(|constructors| {
-        quote! {
-            impl #name {
-                #constructors
-            }
-        }
-    });
-
-    Ok(quote! {
-        #downcast
-        #inherent
-    })
 }
 
 fn entity_type_tokens(
     input: &DeriveInput,
     options: &StructOptions,
-    field: Option<&RoleField>,
+    explicit_field: Option<&RoleField>,
+    inferred_field: Option<&Ident>,
 ) -> syn::Result<TokenStream> {
-    match (field, &options.entity_type) {
-        (Some(field), None) => {
+    match (explicit_field, &options.entity_type, inferred_field) {
+        (Some(field), None, _) => {
             let ident = &field.ident;
             Ok(quote! { self.#ident })
         }
-        (None, Some(entity_type)) => Ok(quote! { #entity_type }),
-        (Some(field), Some(_)) => Err(syn::Error::new(
+        (None, Some(entity_type), _) => Ok(quote! { #entity_type }),
+        (None, None, Some(ident)) => Ok(quote! { self.#ident }),
+        (Some(field), Some(_), _) => Err(syn::Error::new(
             field.ident.span(),
             "the entity type is both a field and a struct option",
         )),
-        (None, None) => Err(syn::Error::new(
+        (None, None, None) => Err(syn::Error::new(
             input.ident.span(),
-            "missing `#[entity(entity_type)]` field or `#[entity(entity_type = ..)]` option",
+            "missing `entity_type` field, `#[entity(entity_type)]` attribute, or `#[entity(entity_type = ..)]` option",
         )),
     }
 }
@@ -304,12 +277,10 @@ fn struct_options(input: &DeriveInput) -> syn::Result<StructOptions> {
                 options.no_save_data = true;
             } else if meta.path.is_ident("key") {
                 options.key = Some(meta.value()?.parse()?);
-            } else if meta.path.is_ident("constructors") {
-                options.constructors = true;
             } else {
-                return Err(meta.error(
-                    "expected `entity_type`, `save`, `load`, `no_save_data`, `key` or `constructors`",
-                ));
+                return Err(
+                    meta.error("expected `entity_type`, `save`, `load`, `no_save_data` or `key`")
+                );
             }
             Ok(())
         })?;
@@ -320,10 +291,16 @@ fn struct_options(input: &DeriveInput) -> syn::Result<StructOptions> {
             "`no_save_data` cannot be combined with `save` or `load`",
         ));
     }
+    if options.save.is_some() != options.load.is_some() {
+        return Err(syn::Error::new(
+            input.ident.span(),
+            "`save` and `load` must be specified together",
+        ));
+    }
     Ok(options)
 }
 
-fn role_fields(input: &DeriveInput) -> syn::Result<Vec<RoleField>> {
+fn parse_fields(input: &DeriveInput) -> syn::Result<ParsedFields> {
     let Data::Struct(data) = &input.data else {
         return Err(syn::Error::new(
             input.span(),
@@ -337,7 +314,8 @@ fn role_fields(input: &DeriveInput) -> syn::Result<Vec<RoleField>> {
         ));
     };
 
-    let mut fields = Vec::new();
+    let mut roles = Vec::new();
+    let mut unannotated = Vec::new();
     for field in &named.named {
         let mut role = None;
         for attr in field
@@ -365,15 +343,18 @@ fn role_fields(input: &DeriveInput) -> syn::Result<Vec<RoleField>> {
                 Ok(())
             })?;
         }
-        if let (Some(role), Some(ident)) = (role, &field.ident) {
-            fields.push(RoleField {
-                role,
-                ident: ident.clone(),
-                ty: field.ty.clone(),
-            });
+        if let Some(ident) = &field.ident {
+            match role {
+                Some(role) => roles.push(RoleField {
+                    role,
+                    ident: ident.clone(),
+                    ty: field.ty.clone(),
+                }),
+                None => unannotated.push((ident.clone(), field.ty.clone())),
+            }
         }
     }
-    Ok(fields)
+    Ok(ParsedFields { roles, unannotated })
 }
 
 #[cfg(test)]
@@ -396,5 +377,55 @@ mod tests {
                 .to_string(),
             "a field has one entity role"
         );
+    }
+
+    #[test]
+    fn save_and_load_must_be_paired() {
+        let save_only = expand(quote! {
+            #[entity(save = Self::save_it)]
+            struct MyEntity {
+                base: EntityBase,
+                entity_type: EntityTypeRef,
+            }
+        });
+        assert_eq!(
+            save_only
+                .expect_err("save without load should fail")
+                .to_string(),
+            "`save` and `load` must be specified together"
+        );
+
+        let load_only = expand(quote! {
+            #[entity(load = Self::load_it)]
+            struct MyEntity {
+                base: EntityBase,
+                entity_type: EntityTypeRef,
+            }
+        });
+        assert_eq!(
+            load_only
+                .expect_err("load without save should fail")
+                .to_string(),
+            "`save` and `load` must be specified together"
+        );
+    }
+
+    #[test]
+    fn infers_standard_fields_and_generates_downcast_type() {
+        let tokens = expand(quote! {
+            struct MyEntity {
+                base: EntityBase,
+                entity_type: EntityTypeRef,
+                entity_data: SyncMutex<MyEntityData>,
+            }
+        })
+        .expect("standard field names should expand")
+        .to_string();
+
+        assert!(tokens.contains("unsafe impl :: steel_utils :: DowncastType for MyEntity"));
+        assert!(tokens.contains("module_path ! ()"));
+        assert!(tokens.contains("& self . base"));
+        assert!(tokens.contains("self . entity_type"));
+        assert!(tokens.contains("Some (& self . entity_data)"));
     }
 }

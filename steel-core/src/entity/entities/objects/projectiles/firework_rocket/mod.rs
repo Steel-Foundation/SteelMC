@@ -47,31 +47,19 @@ struct Flight {
 }
 
 /// A launched firework rocket.
-#[entity_behavior(class = "FireworkRocketEntity")]
+#[entity_behavior]
 #[derive(Entity)]
 #[entity(save = Self::save_rocket, load = Self::load_rocket)]
-#[entity(key = "steel:entity/firework_rocket", constructors)]
 pub struct FireworkRocketEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     projectile: ProjectileBase,
     flight: SyncMutex<Flight>,
-    #[entity(synced)]
     entity_data: SyncMutex<FireworkRocketEntityData>,
 }
 
-impl EntityTable for FireworkRocketEntity {
-    const ENTITY: EntityProps<Self> = EntityProps {
-        tick: Self::entity_tick,
-        attackable: |_| false,
-        ..projectile::entity_props()
-    };
-}
-
-impl FireworkRocketEntity {
+impl FromEntityBase for FireworkRocketEntity {
     fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         let mut entity_data = FireworkRocketEntityData::new();
         entity_data
@@ -85,7 +73,17 @@ impl FireworkRocketEntity {
             entity_data: SyncMutex::new(entity_data),
         }
     }
+}
 
+impl EntityTable for FireworkRocketEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        tick: Self::entity_tick,
+        attackable: |_| false,
+        ..projectile::entity_props()
+    };
+}
+
+impl FireworkRocketEntity {
     /// A rocket launched from `position`, flying for as long as `source_item`
     /// says.
     #[must_use]
@@ -381,18 +379,7 @@ impl FireworkRocketEntity {
                 .is_some_and(|value| value != 0),
         );
     }
-}
 
-impl ProjectileTable for FireworkRocketEntity {
-    const PROJECTILE: ProjectileProps<Self> = ProjectileProps {
-        on_hit_entity: Self::projectile_on_hit_entity,
-        on_hit_block: Self::projectile_on_hit_block,
-        horizontal_hurt_knockback_direction: Self::projectile_horizontal_hurt_knockback_direction,
-        ..ProjectileProps::new()
-    };
-}
-
-impl FireworkRocketEntity {
     fn projectile_on_hit_entity(&self, target: &SharedEntity, location: DVec3) {
         projectile::on_hit_entity(self, target, location);
         if let Some(world) = self.level() {
@@ -408,6 +395,15 @@ impl FireworkRocketEntity {
         let delta = hurt_entity.position() - self.position();
         (delta.x, delta.z)
     }
+}
+
+impl ProjectileTable for FireworkRocketEntity {
+    const PROJECTILE: ProjectileProps<Self> = ProjectileProps {
+        on_hit_entity: Self::projectile_on_hit_entity,
+        on_hit_block: Self::projectile_on_hit_block,
+        horizontal_hurt_knockback_direction: Self::projectile_horizontal_hurt_knockback_direction,
+        ..ProjectileProps::new()
+    };
 }
 
 /// The velocity a rocket gives a gliding entity looking along `look_angle`.

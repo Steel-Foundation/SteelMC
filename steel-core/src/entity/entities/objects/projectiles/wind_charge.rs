@@ -35,22 +35,18 @@ static EXPLOSION_DAMAGE_CALCULATOR: SimpleExplosionDamageCalculator =
 /// Wind charge thrown by a player or shot from a dispenser.
 #[entity_behavior(class = "WindCharge")]
 #[derive(Entity)]
-#[entity(key = "steel:entity/wind_charge", constructors)]
 pub struct WindChargeEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     projectile: ProjectileBase,
     #[entity(component)]
     hurting_projectile: HurtingProjectileBase,
-    #[entity(synced)]
     entity_data: SyncMutex<WindChargeEntityData>,
     no_deflect_ticks: SyncMutex<i32>,
 }
 
-impl WindChargeEntity {
+impl FromEntityBase for WindChargeEntity {
     fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         let entity = Self {
             base,
@@ -68,7 +64,9 @@ impl WindChargeEntity {
             ));
         entity
     }
+}
 
+impl WindChargeEntity {
     fn entity_tick(&self) {
         wind_charge::tick(self);
         let mut ticks = self.no_deflect_ticks.lock();

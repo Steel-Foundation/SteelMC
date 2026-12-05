@@ -783,7 +783,7 @@ pub use entity::{
     AcceptedClientMovement, AcceptedClientMovementOutcome, AsEntity, Entity, EntityBlockContact,
     EntityBody, EntityCombat, EntityFireAndFreeze, EntityFluids, EntityInteraction, EntityMethods,
     EntityMotion, EntityPersistence, EntityPortals, EntityProps, EntityRiding, EntitySounds,
-    EntityTable, RiderMove,
+    EntityTable, FromEntityBase, RiderMove,
 };
 
 /// [`Entity`] and the traits that extend it, for `use crate::entity::prelude::*`.
@@ -791,13 +791,14 @@ pub mod prelude {
     pub use super::{
         Entity, EntityBlockContact, EntityBody, EntityCombat, EntityFireAndFreeze, EntityFluids,
         EntityInteraction, EntityMethods, EntityMotion, EntityPersistence, EntityPortals,
-        EntityRiding, EntitySounds,
+        EntityRiding, EntitySounds, FromEntityBase,
     };
     // The layers' `Parts` traits give `.living()`, `.mob()`, `.animal()`,
     // `.projectile()`, ... on concrete entity types.
     pub use super::ageable::Parts as _;
     pub use super::animal::Parts as _;
     pub use super::block_attached::Parts as _;
+    pub use super::entities::objects::technical::display::Parts as _;
     pub use super::living_entity::Parts as _;
     pub use super::mob::Parts as _;
     pub use super::projectile::Parts as _;

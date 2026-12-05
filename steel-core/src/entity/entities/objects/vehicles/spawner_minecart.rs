@@ -23,17 +23,25 @@ use crate::entity::{EntityBase, EntityProps};
 #[entity_behavior(class = "MinecartSpawner")]
 #[derive(Entity)]
 #[entity(save = Self::save_spawner, load = Self::load_spawner)]
-#[entity(key = "steel:entity/spawner_minecart", constructors)]
 pub struct SpawnerMinecartEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
-    #[entity(synced)]
     entity_data: SyncMutex<SpawnerMinecartEntityData>,
     #[entity(component)]
     minecart: AbstractMinecartBase,
     spawner: BaseSpawner,
+}
+
+impl FromEntityBase for SpawnerMinecartEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        Self {
+            base,
+            entity_type,
+            entity_data: SyncMutex::new(SpawnerMinecartEntityData::new()),
+            minecart: AbstractMinecartBase::new(),
+            spawner: BaseSpawner::new(),
+        }
+    }
 }
 
 impl vehicle_entity::Parts for SpawnerMinecartEntity {
@@ -53,18 +61,6 @@ impl SpawnerMinecartEntity {
     fn entity_tick(&self) {
         abstract_minecart::tick(self);
         self.tick_spawner();
-    }
-}
-
-impl SpawnerMinecartEntity {
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        Self {
-            base,
-            entity_type,
-            entity_data: SyncMutex::new(SpawnerMinecartEntityData::new()),
-            minecart: AbstractMinecartBase::new(),
-            spawner: BaseSpawner::new(),
-        }
     }
 
     /// Returns the minecart's spawner state.

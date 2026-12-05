@@ -79,15 +79,23 @@ impl AreaEffectCloudState {
 #[entity_behavior(class = "AreaEffectCloud")]
 #[derive(Entity)]
 #[entity(save = Self::save_cloud, load = Self::load_cloud)]
-#[entity(key = "steel:entity/area_effect_cloud", constructors)]
 pub struct AreaEffectCloudEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     state: SyncMutex<AreaEffectCloudState>,
-    #[entity(synced)]
     entity_data: SyncMutex<AreaEffectCloudEntityData>,
+}
+
+impl FromEntityBase for AreaEffectCloudEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        base.set_no_physics(true);
+        Self {
+            base,
+            entity_type,
+            state: SyncMutex::new(AreaEffectCloudState::new()),
+            entity_data: SyncMutex::new(AreaEffectCloudEntityData::new()),
+        }
+    }
 }
 
 impl EntityTable for AreaEffectCloudEntity {
@@ -125,18 +133,6 @@ impl AreaEffectCloudEntity {
         }
         if let Some(scale) = item_stack.get(vanilla_components::POTION_DURATION_SCALE) {
             self.set_potion_duration_scale(*scale);
-        }
-    }
-}
-
-impl AreaEffectCloudEntity {
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        base.set_no_physics(true);
-        Self {
-            base,
-            entity_type,
-            state: SyncMutex::new(AreaEffectCloudState::new()),
-            entity_data: SyncMutex::new(AreaEffectCloudEntityData::new()),
         }
     }
 
@@ -376,9 +372,7 @@ impl AreaEffectCloudEntity {
         state.duration = state.duration.wrapping_add(delta);
         state.duration <= 0
     }
-}
 
-impl AreaEffectCloudEntity {
     fn save_cloud(&self, nbt: &mut NbtCompound) {
         nbt.insert("Age", self.tick_count());
         let state = self.state.lock();

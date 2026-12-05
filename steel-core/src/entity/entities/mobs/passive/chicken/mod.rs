@@ -86,11 +86,8 @@ impl ChickenState {
 #[entity_behavior(class = "Chicken", spawn_rule)]
 #[derive(Entity)]
 #[entity(save = Self::save_chicken, load = Self::load_chicken)]
-#[entity(key = "steel:entity/chicken", constructors)]
 pub struct ChickenEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     living_base: LivingEntityBase,
@@ -101,8 +98,28 @@ pub struct ChickenEntity {
     #[entity(component)]
     breeding: Breeding,
     state: SyncMutex<ChickenState>,
-    #[entity(synced)]
     entity_data: SyncMutex<ChickenEntityData>,
+}
+
+impl FromEntityBase for ChickenEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        let mut entity_data = ChickenEntityData::new();
+        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
+        let mob_base = MobBase::new(Self::construct);
+        let mut state = ChickenState::new();
+        state.egg_time = Self::roll_egg_lay_time();
+
+        Self {
+            base,
+            entity_type,
+            living_base,
+            mob_base,
+            age: Age::new(),
+            breeding: Breeding::new(),
+            state: SyncMutex::new(state),
+            entity_data: SyncMutex::new(entity_data),
+        }
+    }
 }
 
 impl AgeableTable for ChickenEntity {
@@ -155,25 +172,6 @@ impl ChickenEntity {
             .pathfinding_malus()
             .lock()
             .set(PathType::Water, 0.0);
-    }
-
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        let mut entity_data = ChickenEntityData::new();
-        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
-        let mob_base = MobBase::new(Self::construct);
-        let mut state = ChickenState::new();
-        state.egg_time = Self::roll_egg_lay_time();
-
-        Self {
-            base,
-            entity_type,
-            living_base,
-            mob_base,
-            age: Age::new(),
-            breeding: Breeding::new(),
-            state: SyncMutex::new(state),
-            entity_data: SyncMutex::new(entity_data),
-        }
     }
 
     /// `Chicken.registerGoals`.
@@ -287,19 +285,7 @@ impl ChickenEntity {
             self.set_egg_time(Self::roll_egg_lay_time());
         }
     }
-}
 
-impl MobTable for ChickenEntity {
-    const MOB: MobProps<Self> = MobProps {
-        ambient_sound: |chicken| Some(chicken.current_sound_set().ambient_sound),
-        // Chicken jockeys persist like their rider.
-        remove_when_far_away: |chicken, _| chicken.is_chicken_jockey(),
-        finalize_spawn: Self::mob_finalize_spawn,
-        ..animal::mob_props()
-    };
-}
-
-impl ChickenEntity {
     /// `Chicken.finalizeSpawn` picks the variants before `super`.
     fn mob_finalize_spawn(
         &self,
@@ -311,20 +297,7 @@ impl ChickenEntity {
         variant::pick_spawn_variants(self, world);
         ageable::finalize_spawn(self, world, difficulty, reason, group_data)
     }
-}
 
-impl LivingTable for ChickenEntity {
-    const LIVING: LivingProps<Self> = LivingProps {
-        hurt_sound: |chicken, _| Some(chicken.current_sound_set().hurt_sound),
-        death_sound: |chicken| Some(chicken.current_sound_set().death_sound),
-        chicken_loot_variant: |chicken| Some(&chicken.variant().key),
-        ai_step: Self::living_ai_step,
-        base_experience_reward: Self::living_base_experience_reward,
-        ..animal::living_props()
-    };
-}
-
-impl ChickenEntity {
     /// `Chicken.aiStep`: flapping and egg laying after `super`.
     fn living_ai_step(&self) -> Option<MoveResult> {
         let movement = animal::ai_step(self);
@@ -340,6 +313,76 @@ impl ChickenEntity {
         }
         animal::base_experience_reward(self)
     }
+
+    /// `Chicken.positionRider` after `super`: the rider faces the chicken's way.
+    fn entity_position_rider(&self, passenger: &dyn Entity, move_behavior: RiderMove) {
+        entity::position_rider(self, passenger, move_behavior);
+        if let Some(living) = passenger.as_living_entity() {
+            living.set_y_body_rot(self.living().y_body_rot());
+        }
+    }
+
+    fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
+        if let Some(variant) = item_stack.get(CHICKEN_VARIANT) {
+            self.set_variant(variant.value());
+        }
+        if let Some(sound_variant) = item_stack.get(CHICKEN_SOUND_VARIANT) {
+            self.set_sound_variant(sound_variant.value());
+        }
+    }
+
+    fn entity_play_step_sound(&self, _pos: BlockPos, _block_state: BlockStateId) {
+        self.play_sound(self.current_sound_set().step_sound, 0.15, 1.0);
+    }
+
+    fn entity_is_flapping(&self) -> bool {
+        let fly_dist = self.base().movement_progress().fly_dist();
+        fly_dist > self.state.lock().next_flap
+    }
+
+    fn entity_on_flap(&self) {
+        let fly_dist = self.base().movement_progress().fly_dist();
+        let mut state = self.state.lock();
+        state.next_flap = fly_dist + state.flap_speed / 2.0;
+    }
+
+    fn save_chicken(&self, nbt: &mut NbtCompound) {
+        nbt.insert("IsChickenJockey", i8::from(self.is_chicken_jockey()));
+        nbt.insert("EggLayTime", self.egg_time());
+        variant::save(self, nbt);
+    }
+
+    fn load_chicken(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        self.set_chicken_jockey(
+            nbt.byte_value("IsChickenJockey")
+                .is_some_and(|value| value != 0),
+        );
+        if let Some(egg_time) = nbt.int_value("EggLayTime") {
+            self.set_egg_time(egg_time);
+        }
+        variant::load(self, nbt);
+    }
+}
+
+impl MobTable for ChickenEntity {
+    const MOB: MobProps<Self> = MobProps {
+        ambient_sound: |chicken| Some(chicken.current_sound_set().ambient_sound),
+        // Chicken jockeys persist like their rider.
+        remove_when_far_away: |chicken, _| chicken.is_chicken_jockey(),
+        finalize_spawn: Self::mob_finalize_spawn,
+        ..animal::mob_props()
+    };
+}
+
+impl LivingTable for ChickenEntity {
+    const LIVING: LivingProps<Self> = LivingProps {
+        hurt_sound: |chicken, _| Some(chicken.current_sound_set().hurt_sound),
+        death_sound: |chicken| Some(chicken.current_sound_set().death_sound),
+        chicken_loot_variant: |chicken| Some(&chicken.variant().key),
+        ai_step: Self::living_ai_step,
+        base_experience_reward: Self::living_base_experience_reward,
+        ..animal::living_props()
+    };
 }
 
 impl Variants for ChickenEntity {
@@ -388,59 +431,6 @@ impl EntityTable for ChickenEntity {
         position_rider: Self::entity_position_rider,
         ..animal::entity_props()
     };
-}
-
-impl ChickenEntity {
-    /// `Chicken.positionRider` after `super`: the rider faces the chicken's way.
-    fn entity_position_rider(&self, passenger: &dyn Entity, move_behavior: RiderMove) {
-        entity::position_rider(self, passenger, move_behavior);
-        if let Some(living) = passenger.as_living_entity() {
-            living.set_y_body_rot(self.living().y_body_rot());
-        }
-    }
-}
-
-impl ChickenEntity {
-    fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
-        if let Some(variant) = item_stack.get(CHICKEN_VARIANT) {
-            self.set_variant(variant.value());
-        }
-        if let Some(sound_variant) = item_stack.get(CHICKEN_SOUND_VARIANT) {
-            self.set_sound_variant(sound_variant.value());
-        }
-    }
-
-    fn entity_play_step_sound(&self, _pos: BlockPos, _block_state: BlockStateId) {
-        self.play_sound(self.current_sound_set().step_sound, 0.15, 1.0);
-    }
-
-    fn entity_is_flapping(&self) -> bool {
-        let fly_dist = self.base().movement_progress().fly_dist();
-        fly_dist > self.state.lock().next_flap
-    }
-
-    fn entity_on_flap(&self) {
-        let fly_dist = self.base().movement_progress().fly_dist();
-        let mut state = self.state.lock();
-        state.next_flap = fly_dist + state.flap_speed / 2.0;
-    }
-
-    fn save_chicken(&self, nbt: &mut NbtCompound) {
-        nbt.insert("IsChickenJockey", i8::from(self.is_chicken_jockey()));
-        nbt.insert("EggLayTime", self.egg_time());
-        variant::save(self, nbt);
-    }
-
-    fn load_chicken(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.set_chicken_jockey(
-            nbt.byte_value("IsChickenJockey")
-                .is_some_and(|value| value != 0),
-        );
-        if let Some(egg_time) = nbt.int_value("EggLayTime") {
-            self.set_egg_time(egg_time);
-        }
-        variant::load(self, nbt);
-    }
 }
 
 #[cfg(test)]

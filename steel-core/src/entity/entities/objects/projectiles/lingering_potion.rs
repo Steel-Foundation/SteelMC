@@ -24,17 +24,13 @@ use crate::world::World;
 /// A thrown lingering potion, which leaves an effect cloud where it lands.
 #[entity_behavior(class = "ThrownLingeringPotion")]
 #[derive(Entity)]
-#[entity(key = "steel:entity/lingering_potion", constructors)]
 pub struct LingeringPotionEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     projectile: ProjectileBase,
     #[entity(component)]
     thrown_item: ThrownItem,
-    #[entity(synced)]
     entity_data: SyncMutex<LingeringPotionEntityData>,
 }
 
@@ -42,7 +38,7 @@ impl EntityTable for LingeringPotionEntity {
     const ENTITY: EntityProps<Self> = thrown_potion::entity_props();
 }
 
-impl LingeringPotionEntity {
+impl FromEntityBase for LingeringPotionEntity {
     fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         let mut entity_data = LingeringPotionEntityData::new();
         let thrown_item = ThrownItem::new(&vanilla_items::LINGERING_POTION, &mut entity_data);

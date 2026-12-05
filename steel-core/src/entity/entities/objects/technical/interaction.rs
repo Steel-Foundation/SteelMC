@@ -35,14 +35,10 @@ const DEFAULT_DIMENSIONS: EntityDimensions =
 #[entity_behavior(class = "Interaction")]
 #[derive(Entity)]
 #[entity(save = Self::save_interaction, load = Self::load_interaction)]
-#[entity(key = "steel:entity/interaction")]
 pub struct InteractionEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     actions: SyncMutex<RecordedActions>,
-    #[entity(synced)]
     entity_data: SyncMutex<InteractionEntityData>,
 }
 
@@ -72,9 +68,7 @@ impl InteractionEntity {
         let data = self.entity_data.lock();
         EntityDimensions::with_default_eye_height(*data.width.get(), *data.height.get())
     }
-}
 
-impl InteractionEntity {
     /// Creates a new interaction.
     #[must_use]
     pub fn new(

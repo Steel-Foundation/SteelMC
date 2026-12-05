@@ -38,20 +38,31 @@ const SPAWN_EYE_OFFSET: f64 = 0.1;
 /// A plain (possibly tipped) arrow.
 #[entity_behavior(class = "Arrow")]
 #[derive(Entity)]
-#[entity(key = "steel:entity/arrow", constructors)]
 #[entity(save = arrow::save, load = arrow::load)]
 pub struct ArrowEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     projectile_base: ProjectileBase,
     #[entity(component)]
     arrow_base: ArrowBase,
     /// Synced data carrying arrow flags and the potion effect color.
-    #[entity(synced)]
     entity_data: SyncMutex<ArrowEntityData>,
+}
+
+impl FromEntityBase for ArrowEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        Self {
+            base,
+            entity_type,
+            projectile_base: ProjectileBase::new(),
+            arrow_base: ArrowBase::new(
+                &sound_events::ENTITY_ARROW_HIT,
+                ItemStack::with_count(&vanilla_items::ARROW, 1),
+            ),
+            entity_data: SyncMutex::new(ArrowEntityData::new()),
+        }
+    }
 }
 
 impl EntityTable for ArrowEntity {
@@ -90,19 +101,6 @@ impl ArrowParts for ArrowEntity {
 }
 
 impl ArrowEntity {
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        Self {
-            base,
-            entity_type,
-            projectile_base: ProjectileBase::new(),
-            arrow_base: ArrowBase::new(
-                &sound_events::ENTITY_ARROW_HIT,
-                ItemStack::with_count(&vanilla_items::ARROW, 1),
-            ),
-            entity_data: SyncMutex::new(ArrowEntityData::new()),
-        }
-    }
-
     fn entity_tick(&self) {
         arrow::tick(self);
 

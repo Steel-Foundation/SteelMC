@@ -8,7 +8,7 @@ use steel_utils::ChunkPos;
 
 use super::MinecartEntity;
 use crate::bootstrap::init_globals;
-use crate::entity::next_entity_id;
+use crate::entity::{FromEntityBase as _, next_entity_id};
 use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};
 use crate::world::World;
 

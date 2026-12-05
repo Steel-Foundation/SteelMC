@@ -26,14 +26,11 @@ use crate::world::World;
 
 /// A leash knot tied to a fence. Never saved: leashed mobs store the fence
 /// position and recreate the knot on load.
-#[entity_behavior(class = "LeashFenceKnotEntity")]
+#[entity_behavior]
 #[derive(Entity)]
 #[entity(no_save_data)]
-#[entity(key = "steel:entity/leash_fence_knot")]
 pub struct LeashFenceKnotEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     attachment: BlockAttachment,
@@ -53,9 +50,7 @@ impl LeashFenceKnotEntity {
             self.set_removed(RemovalReason::Discarded);
         }
     }
-}
 
-impl LeashFenceKnotEntity {
     /// Creates a knot from the generic entity factory path.
     #[must_use]
     pub fn new(

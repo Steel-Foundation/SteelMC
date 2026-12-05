@@ -29,8 +29,8 @@ use crate::entity::ai::targeting::{TargetingConditions, UNBOUNDED_PLAYER_SEARCH_
 use crate::entity::mob;
 use crate::entity::prelude::*;
 use crate::entity::{
-    DefaultEntityPush, EntityBase, EntityMovementEmission, EntityProps, LivingEntityBase,
-    LivingProps, LivingTravelInput, Mob, MobBase, MobProps, SpawnRule,
+    EntityBase, EntityMovementEmission, EntityProps, LivingEntityBase, LivingProps,
+    LivingTravelInput, Mob, MobBase, MobProps, SpawnRule,
 };
 use crate::world::{World, is_redstone_conductor};
 
@@ -41,22 +41,32 @@ const RESTING_TARGETING_RANGE: f64 = 4.0;
 #[entity_behavior(class = "Bat", spawn_rule)]
 #[derive(Entity)]
 #[entity(save = Self::save_flags, load = Self::load_flags)]
-#[entity(key = "steel:entity/bat", constructors)]
 pub struct BatEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     living_base: LivingEntityBase,
     #[entity(component)]
     mob_base: MobBase,
     target_position: SyncMutex<Option<BlockPos>>,
-    #[entity(synced)]
     entity_data: SyncMutex<BatEntityData>,
 }
 
-impl DefaultEntityPush for BatEntity {}
+impl FromEntityBase for BatEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        let mut entity_data = BatEntityData::new();
+        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
+        entity_data.id_flags.set(FLAG_RESTING);
+        Self {
+            base,
+            entity_type,
+            living_base,
+            mob_base: MobBase::new(|_| {}),
+            target_position: SyncMutex::new(None),
+            entity_data: SyncMutex::new(entity_data),
+        }
+    }
+}
 
 impl EntityTable for BatEntity {
     const ENTITY: EntityProps<Self> = EntityProps {
@@ -90,9 +100,7 @@ impl BatEntity {
         }
         living_entity::hurt(self, world, source, amount)
     }
-}
 
-impl BatEntity {
     /// `Bat.checkBatSpawnRules`: below the surface, in the dark, on blocks
     /// bats spawn on.
     pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, random| {
@@ -109,20 +117,6 @@ impl BatEntity {
             .has_tag(&BlockTag::BATS_SPAWNABLE_ON)
             && Mob::check_mob_spawn_rules(entity_type, level, spawn_reason, pos)
     };
-
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        let mut entity_data = BatEntityData::new();
-        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
-        entity_data.id_flags.set(FLAG_RESTING);
-        Self {
-            base,
-            entity_type,
-            living_base,
-            mob_base: MobBase::new(|_| {}),
-            target_position: SyncMutex::new(None),
-            entity_data: SyncMutex::new(entity_data),
-        }
-    }
 
     /// Whether the bat hangs from a ceiling.
     #[must_use]
@@ -275,19 +269,7 @@ impl BatEntity {
             .id_flags
             .set(nbt.byte_value("BatFlags").unwrap_or(0));
     }
-}
 
-impl MobTable for BatEntity {
-    const MOB: MobProps<Self> = MobProps {
-        ambient_sound: Self::mob_ambient_sound,
-        // `AmbientCreature.canBeLeashed`.
-        mob_can_be_leashed: |_| false,
-        custom_server_ai_step: Self::mob_custom_server_ai_step,
-        ..MobProps::new()
-    };
-}
-
-impl BatEntity {
     fn mob_ambient_sound(&self) -> Option<SoundEventRef> {
         if self.is_resting() && rand::random_range(0..4) != 0 {
             None
@@ -300,6 +282,16 @@ impl BatEntity {
         mob::custom_server_ai_step(self);
         self.fly();
     }
+}
+
+impl MobTable for BatEntity {
+    const MOB: MobProps<Self> = MobProps {
+        ambient_sound: Self::mob_ambient_sound,
+        // `AmbientCreature.canBeLeashed`.
+        mob_can_be_leashed: |_| false,
+        custom_server_ai_step: Self::mob_custom_server_ai_step,
+        ..MobProps::new()
+    };
 }
 
 impl LivingTable for BatEntity {

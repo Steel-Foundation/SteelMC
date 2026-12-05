@@ -52,23 +52,24 @@ pub fn entity_behavior(attr: TokenStream, item: TokenStream) -> TokenStream {
     behavior::entity_behavior(attr.into(), item.into()).into()
 }
 
-/// Derives `Entity` for a struct of entity components.
+/// Derives `Entity` and `DowncastType` for a struct of entity components.
 ///
-/// Field roles, one per field:
-/// - `#[entity(base)]`: the `EntityBase`.
-/// - `#[entity(entity_type)]`: the `EntityTypeRef`, unless the struct option
-///   `entity_type = ..` gives a fixed one.
-/// - `#[entity(component)]`: a `Component`. Emits `Has<C>`, keyed lookup through
-///   `erased_component`, and saves/loads it in field order.
-/// - `#[entity(synced)]`: the generated synced entity data.
+/// Standard field names are recognized automatically, or can be named
+/// explicitly with `#[entity(..)]`:
+/// - `base` / `#[entity(base)]`: the `EntityBase`.
+/// - `entity_type` / `#[entity(entity_type)]`: the `EntityTypeRef`, unless the
+///   struct option `entity_type = ..` gives a fixed one.
+/// - `entity_data` / `#[entity(synced)]`: the generated synced entity data.
+/// - `#[entity(component)]`: a `Component`. Emits `Has<C>`, keyed lookup
+///   through `erased_component`, and saves/loads it in field order.
 ///
 /// Struct options in `#[entity(..)]`:
-/// - `save = Self::save_x` / `load = Self::load_x`: type-specific NBT, run after
-///   the components.
+/// - `entity_type = <expr>`: a fixed `EntityTypeRef` instead of a field.
+/// - `save = Self::save_x, load = Self::load_x`: type-specific NBT, run after
+///   the components (must be specified together).
 /// - `no_save_data`: the type saves nothing beyond the base entity data.
-/// - `key = "steel:entity/x"`: the owner-scoped `DowncastType` key.
-/// - `constructors`: `new` and `from_saved`, built on the type's
-///   `fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self`.
+/// - `key = "steel:entity/x"`: optional explicit `DowncastType` key; defaults
+///   to `steel:entity/<module_path>::<StructName>`.
 ///
 /// The type implements `EntityTable` itself, like its layer tables; an empty
 /// impl runs vanilla `Entity`'s behavior.

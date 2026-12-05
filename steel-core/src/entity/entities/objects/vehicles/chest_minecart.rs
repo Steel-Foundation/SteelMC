@@ -25,11 +25,8 @@ use crate::world::World;
 #[entity_behavior(class = "MinecartChest")]
 #[derive(Entity)]
 #[entity(save = Self::save_chest, load = Self::load_chest)]
-#[entity(key = "steel:entity/chest_minecart")]
 pub struct ChestMinecartEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     state: SyncMutex<ChestMinecartState>,
 }

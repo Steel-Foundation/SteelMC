@@ -170,7 +170,6 @@ use crate::world::World;
 /// A struct representing a player.
 #[derive(Entity)]
 #[entity(entity_type = &vanilla_entities::PLAYER)]
-#[entity(key = "steel:entity/player")]
 pub struct Player {
     /// The player's game profile.
     pub gameprofile: GameProfile,
@@ -188,7 +187,6 @@ pub struct Player {
     pub(crate) config: Arc<RuntimeConfig>,
 
     /// Common entity fields (id, uuid, position, rotation, removal, callback).
-    #[entity(base)]
     base: EntityBase,
 
     /// Client lifecycle flags.
@@ -198,7 +196,6 @@ pub struct Player {
     pub(crate) movement: SyncMutex<MovementState>,
 
     /// Synchronized entity data (health, pose, flags, etc.) for network sync.
-    #[entity(synced)]
     entity_data: SyncMutex<PlayerEntityData>,
 
     /// The last chunk position of the player.

@@ -99,18 +99,14 @@ impl ItemEntityState {
 #[entity_behavior]
 #[derive(Entity)]
 #[entity(save = Self::save_item, load = Self::load_item)]
-#[entity(key = "steel:entity/item")]
 pub struct ItemEntity {
     /// Common entity fields (id, uuid, position, etc.).
-    #[entity(base)]
     base: EntityBase,
 
     /// Vanilla entity type registered for this implementation.
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
 
     /// Entity data containing the `ItemStack`.
-    #[entity(synced)]
     entity_data: SyncMutex<ItemEntityData>,
 
     /// Item-specific mutable state.
@@ -511,38 +507,13 @@ impl ItemEntity {
             movement.z * multiplier,
         ));
     }
-}
 
-impl DefaultEntityPush for ItemEntity {}
-
-impl EntityTable for ItemEntity {
-    const ENTITY: EntityProps<Self> = EntityProps {
-        tick: Self::entity_tick,
-        hurt: Self::entity_hurt,
-        is_hard_collision_relevant: |_| false,
-        ignore_explosion: |_, explosion| !explosion.should_affect_blocklike_entities(),
-        movement_emission: |_| EntityMovementEmission::None,
-        default_gravity: |_| 0.04,
-        block_pos_below_that_affects_movement: |entity| entity.on_pos(0.999_999),
-        attackable: |_| false,
-        should_play_lava_hurt_sound: Self::entity_should_play_lava_hurt_sound,
-        fire_immune: Self::entity_fire_immune,
-        player_touch: Self::entity_player_touch,
-        name: Self::entity_name,
-        on_teleported: Self::entity_on_teleported,
-        ..EntityProps::new()
-    };
-}
-
-impl ItemEntity {
     fn entity_on_teleported(&self) {
         if let Some(world) = self.level() {
             self.merge_with_neighbors(&world);
         }
     }
-}
 
-impl ItemEntity {
     /// Unlike other entities, the custom name keeps its click and hover actions.
     fn entity_name(&self) -> TextComponent {
         self.custom_name().unwrap_or_else(|| {
@@ -788,6 +759,27 @@ impl ItemEntity {
             self.set_removed(RemovalReason::Discarded);
         }
     }
+}
+
+impl DefaultEntityPush for ItemEntity {}
+
+impl EntityTable for ItemEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        tick: Self::entity_tick,
+        hurt: Self::entity_hurt,
+        is_hard_collision_relevant: |_| false,
+        ignore_explosion: |_, explosion| !explosion.should_affect_blocklike_entities(),
+        movement_emission: |_| EntityMovementEmission::None,
+        default_gravity: |_| 0.04,
+        block_pos_below_that_affects_movement: |entity| entity.on_pos(0.999_999),
+        attackable: |_| false,
+        should_play_lava_hurt_sound: Self::entity_should_play_lava_hurt_sound,
+        fire_immune: Self::entity_fire_immune,
+        player_touch: Self::entity_player_touch,
+        name: Self::entity_name,
+        on_teleported: Self::entity_on_teleported,
+        ..EntityProps::new()
+    };
 }
 
 #[cfg(test)]

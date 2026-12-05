@@ -61,11 +61,8 @@ const MUTATE_CHANCE: u32 = 1024;
 #[entity_behavior(class = "MushroomCow", spawn_rule)]
 #[derive(Entity)]
 #[entity(save = Self::save_mooshroom, load = Self::load_mooshroom)]
-#[entity(key = "steel:entity/mooshroom", constructors)]
 pub struct MushroomCowEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     living_base: LivingEntityBase,
@@ -77,8 +74,24 @@ pub struct MushroomCowEntity {
     breeding: Breeding,
     /// Effects of the last flower a brown mooshroom ate, for its next stew.
     stew_effects: SyncMutex<Option<SuspiciousStewEffects>>,
-    #[entity(synced)]
     entity_data: SyncMutex<MooshroomEntityData>,
+}
+
+impl FromEntityBase for MushroomCowEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        let mut entity_data = MooshroomEntityData::new();
+        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
+        Self {
+            base,
+            entity_type,
+            living_base,
+            mob_base: MobBase::new(abstract_cow::construct),
+            age: Age::new(),
+            breeding: Breeding::new(),
+            stew_effects: SyncMutex::new(None),
+            entity_data: SyncMutex::new(entity_data),
+        }
+    }
 }
 
 impl AgeableTable for MushroomCowEntity {
@@ -122,21 +135,6 @@ impl MushroomCowEntity {
             .get_block()
             .has_tag(&BlockTag::MOOSHROOMS_SPAWNABLE_ON)
             && animal::is_bright_enough_to_spawn(level, pos)
-    }
-
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        let mut entity_data = MooshroomEntityData::new();
-        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
-        Self {
-            base,
-            entity_type,
-            living_base,
-            mob_base: MobBase::new(abstract_cow::construct),
-            age: Age::new(),
-            breeding: Breeding::new(),
-            stew_effects: SyncMutex::new(None),
-            entity_data: SyncMutex::new(entity_data),
-        }
     }
 
     /// The mushroom variant.
@@ -302,17 +300,7 @@ impl MushroomCowEntity {
         }
         Some(offspring)
     }
-}
 
-impl MobTable for MushroomCowEntity {
-    const MOB: MobProps<Self> = MobProps {
-        walk_target_value: Self::mob_walk_target_value,
-        mob_interact: Self::mob_interact,
-        ..abstract_cow::mob_props()
-    };
-}
-
-impl MushroomCowEntity {
     /// `MushroomCow.mobInteract`: stew, shearing and flower feeding come
     /// before `super`'s milk bucket.
     fn mob_interact(&self, player: &Player, hand: InteractionHand) -> InteractionResult {
@@ -327,6 +315,38 @@ impl MushroomCowEntity {
         }
         abstract_cow::mob_interact(self, player, hand)
     }
+
+    fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
+        if let Some(variant) = item_stack.get(MOOSHROOM_VARIANT) {
+            self.set_variant(*variant);
+        }
+    }
+
+    fn save_mooshroom(&self, nbt: &mut NbtCompound) {
+        nbt.insert("Type", self.variant().serialized_name());
+        if let Some(stew_effects) = self.stew_effects.lock().as_ref() {
+            nbt.insert("stew_effects", stew_effects.to_nbt_tag());
+        }
+    }
+
+    fn load_mooshroom(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        let variant = nbt
+            .string("Type")
+            .and_then(|name| MooshroomVariant::from_serialized_name(name.to_str().as_ref()))
+            .unwrap_or_default();
+        self.set_variant(variant);
+        *self.stew_effects.lock() = nbt
+            .get("stew_effects")
+            .and_then(SuspiciousStewEffects::from_nbt_tag);
+    }
+}
+
+impl MobTable for MushroomCowEntity {
+    const MOB: MobProps<Self> = MobProps {
+        walk_target_value: Self::mob_walk_target_value,
+        mob_interact: Self::mob_interact,
+        ..abstract_cow::mob_props()
+    };
 }
 
 impl LivingTable for MushroomCowEntity {
@@ -395,34 +415,6 @@ impl EntityTable for MushroomCowEntity {
         apply_implicit_item_components: Self::entity_apply_implicit_item_components,
         ..abstract_cow::entity_props()
     };
-}
-
-impl MushroomCowEntity {
-    fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
-        if let Some(variant) = item_stack.get(MOOSHROOM_VARIANT) {
-            self.set_variant(*variant);
-        }
-    }
-}
-
-impl MushroomCowEntity {
-    fn save_mooshroom(&self, nbt: &mut NbtCompound) {
-        nbt.insert("Type", self.variant().serialized_name());
-        if let Some(stew_effects) = self.stew_effects.lock().as_ref() {
-            nbt.insert("stew_effects", stew_effects.to_nbt_tag());
-        }
-    }
-
-    fn load_mooshroom(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        let variant = nbt
-            .string("Type")
-            .and_then(|name| MooshroomVariant::from_serialized_name(name.to_str().as_ref()))
-            .unwrap_or_default();
-        self.set_variant(variant);
-        *self.stew_effects.lock() = nbt
-            .get("stew_effects")
-            .and_then(SuspiciousStewEffects::from_nbt_tag);
-    }
 }
 
 #[cfg(test)]

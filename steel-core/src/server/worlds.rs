@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn domain_uuid_lookup_excludes_replaced_worlds_without_retaining_worlds() {
-        use crate::entity::{SharedEntity, entities::ChickenEntity};
+        use crate::entity::{FromEntityBase as _, SharedEntity, entities::ChickenEntity};
         use crate::test_support::{
             fresh_test_derived_world, fresh_test_world_in_domain, insert_ready_full_chunk,
         };

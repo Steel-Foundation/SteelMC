@@ -53,19 +53,33 @@ struct HeightOffset {
 /// A blaze.
 #[entity_behavior(class = "Blaze", spawn_rule)]
 #[derive(Entity)]
-#[entity(key = "steel:entity/blaze", constructors)]
 pub struct BlazeEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     living_base: LivingEntityBase,
     #[entity(component)]
     mob_base: MobBase,
     height_offset: SyncMutex<HeightOffset>,
-    #[entity(synced)]
     entity_data: SyncMutex<BlazeEntityData>,
+}
+
+impl FromEntityBase for BlazeEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        let mut entity_data = BlazeEntityData::new();
+        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
+        Self {
+            base,
+            entity_type,
+            living_base,
+            mob_base: MobBase::new(Self::construct),
+            height_offset: SyncMutex::new(HeightOffset {
+                allowed: ALLOWED_HEIGHT_OFFSET_INITIAL,
+                next_change_tick: 0,
+            }),
+            entity_data: SyncMutex::new(entity_data),
+        }
+    }
 }
 
 impl Enemy for BlazeEntity {}
@@ -99,22 +113,6 @@ impl BlazeEntity {
         }
         mob_base.set_xp_reward(XP_REWARD);
         Self::register_goals(mob_base);
-    }
-
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        let mut entity_data = BlazeEntityData::new();
-        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
-        Self {
-            base,
-            entity_type,
-            living_base,
-            mob_base: MobBase::new(Self::construct),
-            height_offset: SyncMutex::new(HeightOffset {
-                allowed: ALLOWED_HEIGHT_OFFSET_INITIAL,
-                next_change_tick: 0,
-            }),
-            entity_data: SyncMutex::new(entity_data),
-        }
     }
 
     fn register_goals(mob_base: &MobBase) {
@@ -187,6 +185,22 @@ impl BlazeEntity {
         self.set_velocity(velocity + DVec3::new(0.0, impulse, 0.0));
         self.mark_velocity_sync();
     }
+
+    fn mob_custom_server_ai_step(&self) {
+        self.tick_height_offset();
+        self.apply_rise_impulse();
+        mob::custom_server_ai_step(self);
+    }
+
+    /// `Blaze.aiStep` slows its fall before `super`.
+    fn living_ai_step(&self) -> Option<MoveResult> {
+        let velocity = self.velocity();
+        if !self.on_ground() && velocity.y < 0.0 {
+            self.set_velocity(velocity * DVec3::new(1.0, FALL_SPEED_MULTIPLIER, 1.0));
+        }
+        // VANILLA CLIENT-LOCAL: the burn sound and smoke particles.
+        monster::ai_step(self)
+    }
 }
 
 impl MobTable for BlazeEntity {
@@ -197,14 +211,6 @@ impl MobTable for BlazeEntity {
     };
 }
 
-impl BlazeEntity {
-    fn mob_custom_server_ai_step(&self) {
-        self.tick_height_offset();
-        self.apply_rise_impulse();
-        mob::custom_server_ai_step(self);
-    }
-}
-
 impl LivingTable for BlazeEntity {
     const LIVING: LivingProps<Self> = LivingProps {
         hurt_sound: |_, _| Some(&sound_events::ENTITY_BLAZE_HURT),
@@ -212,18 +218,6 @@ impl LivingTable for BlazeEntity {
         ai_step: Self::living_ai_step,
         ..monster::living_props()
     };
-}
-
-impl BlazeEntity {
-    /// `Blaze.aiStep` slows its fall before `super`.
-    fn living_ai_step(&self) -> Option<MoveResult> {
-        let velocity = self.velocity();
-        if !self.on_ground() && velocity.y < 0.0 {
-            self.set_velocity(velocity * DVec3::new(1.0, FALL_SPEED_MULTIPLIER, 1.0));
-        }
-        // VANILLA CLIENT-LOCAL: the burn sound and smoke particles.
-        monster::ai_step(self)
-    }
 }
 
 #[cfg(test)]

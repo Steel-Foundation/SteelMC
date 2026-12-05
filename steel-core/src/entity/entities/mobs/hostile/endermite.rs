@@ -36,19 +36,30 @@ const XP_REWARD: i32 = 3;
 #[entity_behavior(class = "Endermite", spawn_rule)]
 #[derive(Entity)]
 #[entity(save = Self::save_life, load = Self::load_life)]
-#[entity(key = "steel:entity/endermite", constructors)]
 pub struct EndermiteEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     living_base: LivingEntityBase,
     #[entity(component)]
     mob_base: MobBase,
     life: SyncMutex<i32>,
-    #[entity(synced)]
     entity_data: SyncMutex<EndermiteEntityData>,
+}
+
+impl FromEntityBase for EndermiteEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        let mut entity_data = EndermiteEntityData::new();
+        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
+        Self {
+            base,
+            entity_type,
+            living_base,
+            mob_base: MobBase::new(Self::construct),
+            life: SyncMutex::new(0),
+            entity_data: SyncMutex::new(entity_data),
+        }
+    }
 }
 
 impl Enemy for EndermiteEntity {}
@@ -81,9 +92,7 @@ impl EndermiteEntity {
         self.set_rotation((y_body_rot, self.rotation().1));
         living_entity::set_y_body_rot(self, y_body_rot);
     }
-}
 
-impl EndermiteEntity {
     /// `Endermite.checkEndermiteSpawnRules`.
     // TODO: outside spawners, vanilla also requires no player within 5
     // blocks; spawn rules get a `LevelReader`, which cannot find players.
@@ -98,19 +107,6 @@ impl EndermiteEntity {
         monster::construct(mob_base);
         mob_base.set_xp_reward(XP_REWARD);
         Self::register_goals(mob_base);
-    }
-
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        let mut entity_data = EndermiteEntityData::new();
-        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
-        Self {
-            base,
-            entity_type,
-            living_base,
-            mob_base: MobBase::new(Self::construct),
-            life: SyncMutex::new(0),
-            entity_data: SyncMutex::new(entity_data),
-        }
     }
 
     /// `Endermite.registerGoals`.
@@ -154,6 +150,12 @@ impl EndermiteEntity {
     fn load_life(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
         *self.life.lock() = nbt.int_value("Lifetime").unwrap_or(0);
     }
+
+    fn living_ai_step(&self) -> Option<MoveResult> {
+        let movement = monster::ai_step(self);
+        self.age();
+        movement
+    }
 }
 
 impl MobTable for EndermiteEntity {
@@ -170,14 +172,6 @@ impl LivingTable for EndermiteEntity {
         ai_step: Self::living_ai_step,
         ..monster::living_props()
     };
-}
-
-impl EndermiteEntity {
-    fn living_ai_step(&self) -> Option<MoveResult> {
-        let movement = monster::ai_step(self);
-        self.age();
-        movement
-    }
 }
 
 #[cfg(test)]

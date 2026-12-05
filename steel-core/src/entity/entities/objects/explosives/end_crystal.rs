@@ -29,14 +29,20 @@ const EXPLOSION_RADIUS: f32 = 6.0;
 #[entity_behavior(class = "EndCrystal")]
 #[derive(Entity)]
 #[entity(save = Self::save_crystal, load = Self::load_crystal)]
-#[entity(key = "steel:entity/end_crystal", constructors)]
 pub struct EndCrystalEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
-    #[entity(synced)]
     entity_data: SyncMutex<EndCrystalEntityData>,
+}
+
+impl FromEntityBase for EndCrystalEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        Self {
+            base,
+            entity_type,
+            entity_data: SyncMutex::new(EndCrystalEntityData::new()),
+        }
+    }
 }
 
 impl EntityTable for EndCrystalEntity {
@@ -55,16 +61,6 @@ impl EndCrystalEntity {
     fn entity_tick(&self) {
         self.apply_effects_from_blocks();
         self.handle_portal();
-    }
-}
-
-impl EndCrystalEntity {
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        Self {
-            base,
-            entity_type,
-            entity_data: SyncMutex::new(EndCrystalEntityData::new()),
-        }
     }
 
     /// The block its beam points at.

@@ -8,7 +8,6 @@ use crate::entity::entity;
 use crate::entity::projectile;
 use crate::entity::projectile::ProjectileTable;
 use std::sync::Arc;
-use steel_utils::BlockPos;
 
 use glam::DVec3;
 use steel_macros::entity_behavior;
@@ -39,11 +38,8 @@ use crate::world::World;
 /// A thrown ender pearl.
 #[entity_behavior(class = "ThrownEnderpearl")]
 #[derive(Entity)]
-#[entity(key = "steel:entity/ender_pearl", constructors)]
 pub struct EnderPearlEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     projectile: ProjectileBase,
@@ -51,40 +47,10 @@ pub struct EnderPearlEntity {
     thrown_item: ThrownItem,
     /// Ticks until the chunk ticket is renewed (vanilla `ticketTimer`).
     ticket_timer: SyncMutex<i64>,
-    #[entity(synced)]
     entity_data: SyncMutex<EnderPearlEntityData>,
 }
 
-impl EntityTable for EnderPearlEntity {
-    const ENTITY: EntityProps<Self> = EntityProps {
-        tick: Self::entity_tick,
-        on_removal: Self::entity_on_removal,
-        on_above_bubble_column: Self::entity_on_above_bubble_column,
-        on_inside_bubble_column: Self::entity_on_inside_bubble_column,
-        ..throwable::entity_props()
-    };
-}
-
-impl EnderPearlEntity {
-    fn entity_on_removal(&self, reason: RemovalReason) {
-        // Pearls saved with their player stay registered for the next login.
-        if reason != RemovalReason::StoredWithPlayer {
-            self.deregister_from_owner();
-        }
-    }
-
-    /// Unlike other projectiles, pearls move through bubble columns like
-    /// any entity.
-    fn entity_on_above_bubble_column(&self, drag_down: bool, pos: BlockPos) {
-        entity::on_above_bubble_column(self, drag_down, pos);
-    }
-
-    fn entity_on_inside_bubble_column(&self, drag_down: bool) {
-        entity::on_inside_bubble_column(self, drag_down);
-    }
-}
-
-impl EnderPearlEntity {
+impl FromEntityBase for EnderPearlEntity {
     fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         let mut entity_data = EnderPearlEntityData::new();
         let thrown_item = ThrownItem::new(&vanilla_items::ENDER_PEARL, &mut entity_data);
@@ -95,6 +61,26 @@ impl EnderPearlEntity {
             thrown_item,
             ticket_timer: SyncMutex::new(0),
             entity_data: SyncMutex::new(entity_data),
+        }
+    }
+}
+
+impl EntityTable for EnderPearlEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        tick: Self::entity_tick,
+        on_removal: Self::entity_on_removal,
+        // Unlike other projectiles, pearls move through bubble columns like any entity.
+        on_above_bubble_column: entity::on_above_bubble_column,
+        on_inside_bubble_column: entity::on_inside_bubble_column,
+        ..throwable::entity_props()
+    };
+}
+
+impl EnderPearlEntity {
+    fn entity_on_removal(&self, reason: RemovalReason) {
+        // Pearls saved with their player stay registered for the next login.
+        if reason != RemovalReason::StoredWithPlayer {
+            self.deregister_from_owner();
         }
     }
 
@@ -273,17 +259,7 @@ impl EnderPearlEntity {
             None,
         );
     }
-}
 
-impl ProjectileTable for EnderPearlEntity {
-    const PROJECTILE: ProjectileProps<Self> = ProjectileProps {
-        on_hit: Self::projectile_on_hit,
-        on_hit_entity: Self::projectile_on_hit_entity,
-        ..ProjectileProps::new()
-    };
-}
-
-impl EnderPearlEntity {
     fn projectile_on_hit_entity(&self, target: &SharedEntity, location: DVec3) {
         projectile::on_hit_entity(self, target, location);
         if let Some(world) = target.level()
@@ -292,6 +268,14 @@ impl EnderPearlEntity {
             target.hurt(&world, &source, 0.0);
         }
     }
+}
+
+impl ProjectileTable for EnderPearlEntity {
+    const PROJECTILE: ProjectileProps<Self> = ProjectileProps {
+        on_hit: Self::projectile_on_hit,
+        on_hit_entity: Self::projectile_on_hit_entity,
+        ..ProjectileProps::new()
+    };
 }
 
 #[cfg(test)]

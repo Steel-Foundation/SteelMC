@@ -27,25 +27,17 @@ use crate::world::World;
 /// A thrown splash potion.
 #[entity_behavior(class = "ThrownSplashPotion")]
 #[derive(Entity)]
-#[entity(key = "steel:entity/splash_potion", constructors)]
 pub struct SplashPotionEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     projectile: ProjectileBase,
     #[entity(component)]
     thrown_item: ThrownItem,
-    #[entity(synced)]
     entity_data: SyncMutex<SplashPotionEntityData>,
 }
 
-impl EntityTable for SplashPotionEntity {
-    const ENTITY: EntityProps<Self> = thrown_potion::entity_props();
-}
-
-impl SplashPotionEntity {
+impl FromEntityBase for SplashPotionEntity {
     fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         let mut entity_data = SplashPotionEntityData::new();
         let thrown_item = ThrownItem::new(&vanilla_items::SPLASH_POTION, &mut entity_data);
@@ -57,7 +49,13 @@ impl SplashPotionEntity {
             entity_data: SyncMutex::new(entity_data),
         }
     }
+}
 
+impl EntityTable for SplashPotionEntity {
+    const ENTITY: EntityProps<Self> = thrown_potion::entity_props();
+}
+
+impl SplashPotionEntity {
     /// Applies one of the potion's effects to `living`, scaled by distance.
     fn apply_effect(
         entity: &SharedEntity,

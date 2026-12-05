@@ -4,18 +4,14 @@ use steel_macros::entity_behavior;
 use steel_registry::blocks::behavior::PushReaction;
 use steel_registry::entity_type::EntityTypeRef;
 
-use crate::entity::EntityTable;
-use crate::entity::{Entity, EntityBase, EntityProps};
+use crate::entity::{Entity, EntityBase, EntityProps, EntityTable, FromEntityBase};
 
 /// A marker: no physics, no ticking, no damage and no passengers. Never sent
 /// to clients.
 #[entity_behavior(class = "Marker")]
 #[derive(Entity)]
-#[entity(key = "steel:entity/marker", constructors)]
 pub struct MarkerEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
 }
 
@@ -31,7 +27,7 @@ impl EntityTable for MarkerEntity {
     };
 }
 
-impl MarkerEntity {
+impl FromEntityBase for MarkerEntity {
     fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         base.set_no_physics(true);
         Self { base, entity_type }

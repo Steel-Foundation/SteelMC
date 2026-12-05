@@ -22,25 +22,17 @@ use crate::entity::{Entity, EntityBase, EntityProps, RemovalReason};
 /// A thrown snowball.
 #[entity_behavior(class = "Snowball")]
 #[derive(Entity)]
-#[entity(key = "steel:entity/snowball", constructors)]
 pub struct SnowballEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     projectile: ProjectileBase,
     #[entity(component)]
     thrown_item: ThrownItem,
-    #[entity(synced)]
     entity_data: SyncMutex<SnowballEntityData>,
 }
 
-impl EntityTable for SnowballEntity {
-    const ENTITY: EntityProps<Self> = throwable::entity_props();
-}
-
-impl SnowballEntity {
+impl FromEntityBase for SnowballEntity {
     fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         let mut entity_data = SnowballEntityData::new();
         let thrown_item = ThrownItem::new(&vanilla_items::SNOWBALL, &mut entity_data);
@@ -52,7 +44,13 @@ impl SnowballEntity {
             entity_data: SyncMutex::new(entity_data),
         }
     }
+}
 
+impl EntityTable for SnowballEntity {
+    const ENTITY: EntityProps<Self> = throwable::entity_props();
+}
+
+impl SnowballEntity {
     /// `Snowball.onHit`: breaks into particles on clients and disappears.
     fn projectile_on_hit(&self, hit: &ProjectileHit) {
         projectile::on_hit(self, hit);
@@ -60,17 +58,7 @@ impl SnowballEntity {
         self.broadcast_entity_event(EntityStatus::Death);
         self.set_removed(RemovalReason::Discarded);
     }
-}
 
-impl ProjectileTable for SnowballEntity {
-    const PROJECTILE: ProjectileProps<Self> = ProjectileProps {
-        on_hit: Self::projectile_on_hit,
-        on_hit_entity: Self::projectile_on_hit_entity,
-        ..ProjectileProps::new()
-    };
-}
-
-impl SnowballEntity {
     fn projectile_on_hit_entity(&self, target: &SharedEntity, location: DVec3) {
         projectile::on_hit_entity(self, target, location);
         let damage = if target.entity_type() == &vanilla_entities::BLAZE {
@@ -84,6 +72,14 @@ impl SnowballEntity {
             target.hurt(&world, &source, damage);
         }
     }
+}
+
+impl ProjectileTable for SnowballEntity {
+    const PROJECTILE: ProjectileProps<Self> = ProjectileProps {
+        on_hit: Self::projectile_on_hit,
+        on_hit_entity: Self::projectile_on_hit_entity,
+        ..ProjectileProps::new()
+    };
 }
 
 #[cfg(test)]

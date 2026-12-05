@@ -73,18 +73,25 @@ impl FallingBlockState {
 }
 
 /// Entity carrying a block state while it falls under vanilla physics.
-#[entity_behavior(class = "FallingBlockEntity")]
+#[entity_behavior]
 #[derive(Entity)]
 #[entity(save = Self::save_falling_block, load = Self::load_falling_block)]
-#[entity(key = "steel:entity/falling_block", constructors)]
 pub struct FallingBlockEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
-    #[entity(synced)]
     entity_data: SyncMutex<FallingBlockEntityData>,
     state: SyncMutex<FallingBlockState>,
+}
+
+impl FromEntityBase for FallingBlockEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        Self {
+            base,
+            entity_type,
+            entity_data: SyncMutex::new(FallingBlockEntityData::new()),
+            state: SyncMutex::new(FallingBlockState::new(vanilla_blocks::SAND.default_state())),
+        }
+    }
 }
 
 impl FallingBlockEntity {
@@ -108,15 +115,6 @@ impl FallingBlockEntity {
             entity.state.get_mut().block_state = block_state;
             entity
         })
-    }
-
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        Self {
-            base,
-            entity_type,
-            entity_data: SyncMutex::new(FallingBlockEntityData::new()),
-            state: SyncMutex::new(FallingBlockState::new(vanilla_blocks::SAND.default_state())),
-        }
     }
 
     /// Replaces a world block with its legacy fluid and spawns its falling entity.
@@ -378,28 +376,7 @@ impl FallingBlockEntity {
         }
         self.try_place_carried_block(world, pos, current_state, is_stuck_in_water, block);
     }
-}
 
-impl EntityTable for FallingBlockEntity {
-    // TODO: vanilla names falling blocks `entity.minecraft.falling_block_type` with the
-    // block's name. Needs extracted block description ids: wall variants override theirs
-    // (`wall_torch` -> `block.minecraft.torch`), so they can't be derived from the key.
-    const ENTITY: EntityProps<Self> = EntityProps {
-        // `FallingBlockEntity.tick` never calls `super`.
-        tick: Self::entity_tick,
-        hurt: Self::entity_hurt,
-        cause_fall_damage: Self::entity_cause_fall_damage,
-        default_gravity: |_| 0.04,
-        spawn_data: |entity| i32::from(entity.block_state().0),
-        blocks_building: |falling| falling.state.lock().blocks_building,
-        is_pickable: |entity| !entity.is_removed(),
-        attackable: |_| false,
-        movement_emission: |_| EntityMovementEmission::None,
-        ..EntityProps::new()
-    };
-}
-
-impl FallingBlockEntity {
     fn entity_tick(&self) {
         let block_state = self.block_state();
         if block_state.is_air() {
@@ -535,6 +512,25 @@ impl FallingBlockEntity {
         state.block_data = nbt.compound("TileEntityData").map(|data| data.to_owned());
         state.cancel_drop = nbt.byte_value("CancelDrop").is_some_and(|value| value != 0);
     }
+}
+
+impl EntityTable for FallingBlockEntity {
+    // TODO: vanilla names falling blocks `entity.minecraft.falling_block_type` with the
+    // block's name. Needs extracted block description ids: wall variants override theirs
+    // (`wall_torch` -> `block.minecraft.torch`), so they can't be derived from the key.
+    const ENTITY: EntityProps<Self> = EntityProps {
+        // `FallingBlockEntity.tick` never calls `super`.
+        tick: Self::entity_tick,
+        hurt: Self::entity_hurt,
+        cause_fall_damage: Self::entity_cause_fall_damage,
+        default_gravity: |_| 0.04,
+        spawn_data: |entity| i32::from(entity.block_state().0),
+        blocks_building: |falling| falling.state.lock().blocks_building,
+        is_pickable: |entity| !entity.is_removed(),
+        attackable: |_| false,
+        movement_emission: |_| EntityMovementEmission::None,
+        ..EntityProps::new()
+    };
 }
 
 #[cfg(test)]

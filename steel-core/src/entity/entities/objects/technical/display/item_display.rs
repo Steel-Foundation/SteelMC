@@ -10,7 +10,7 @@ use steel_registry::vanilla_entity_data::ItemDisplayEntityData;
 use steel_utils::locks::SyncMutex;
 
 use super::DisplayBase;
-use crate::entity::{Entity, EntityBase, EntityProps, EntityTable};
+use crate::entity::{Entity, EntityBase, EntityProps, EntityTable, FromEntityBase};
 
 /// A display entity that renders the model of an [`ItemStack`] using an [`ItemDisplayContext`].
 ///
@@ -19,23 +19,15 @@ use crate::entity::{Entity, EntityBase, EntityProps, EntityTable};
 #[entity_behavior(class = "ItemDisplay")]
 #[derive(Entity)]
 #[entity(save = Self::save_item_display, load = Self::load_item_display)]
-#[entity(key = "steel:entity/item_display", constructors)]
 pub struct ItemDisplayEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     display: DisplayBase,
-    #[entity(synced)]
     entity_data: SyncMutex<ItemDisplayEntityData>,
 }
 
-impl EntityTable for ItemDisplayEntity {
-    const ENTITY: EntityProps<Self> = super::entity_props();
-}
-
-impl ItemDisplayEntity {
+impl FromEntityBase for ItemDisplayEntity {
     fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         base.set_no_physics(true);
         Self {
@@ -45,7 +37,13 @@ impl ItemDisplayEntity {
             entity_data: SyncMutex::new(ItemDisplayEntityData::new()),
         }
     }
+}
 
+impl EntityTable for ItemDisplayEntity {
+    const ENTITY: EntityProps<Self> = super::entity_props();
+}
+
+impl ItemDisplayEntity {
     /// Gets the context to display the item stack of this item display.
     #[must_use]
     pub fn item_transform(&self) -> ItemDisplayContext {

@@ -35,22 +35,34 @@ const SPAWN_EYE_OFFSET: f64 = 0.1;
 /// A spectral arrow.
 #[entity_behavior(class = "SpectralArrow")]
 #[derive(Entity)]
-#[entity(key = "steel:entity/spectral_arrow", constructors)]
 #[entity(save = Self::save_spectral_arrow, load = Self::load_spectral_arrow)]
 pub struct SpectralArrowEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     projectile_base: ProjectileBase,
     #[entity(component)]
     arrow_base: ArrowBase,
     /// Synced data carrying the shared arrow flags.
-    #[entity(synced)]
     entity_data: SyncMutex<SpectralArrowEntityData>,
     /// Glowing duration applied on hit, persisted as `Duration`.
     duration: SyncMutex<i32>,
+}
+
+impl FromEntityBase for SpectralArrowEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        Self {
+            base,
+            entity_type,
+            projectile_base: ProjectileBase::new(),
+            arrow_base: ArrowBase::new(
+                &sound_events::ENTITY_ARROW_HIT,
+                ItemStack::with_count(&vanilla_items::SPECTRAL_ARROW, 1),
+            ),
+            entity_data: SyncMutex::new(SpectralArrowEntityData::new()),
+            duration: SyncMutex::new(DEFAULT_DURATION),
+        }
+    }
 }
 
 impl EntityTable for SpectralArrowEntity {
@@ -77,20 +89,6 @@ impl ArrowParts for SpectralArrowEntity {
 }
 
 impl SpectralArrowEntity {
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        Self {
-            base,
-            entity_type,
-            projectile_base: ProjectileBase::new(),
-            arrow_base: ArrowBase::new(
-                &sound_events::ENTITY_ARROW_HIT,
-                ItemStack::with_count(&vanilla_items::SPECTRAL_ARROW, 1),
-            ),
-            entity_data: SyncMutex::new(SpectralArrowEntityData::new()),
-            duration: SyncMutex::new(DEFAULT_DURATION),
-        }
-    }
-
     fn save_spectral_arrow(&self, nbt: &mut NbtCompound) {
         arrow::save(self, nbt);
         nbt.insert("Duration", *self.duration.lock());

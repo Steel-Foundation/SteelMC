@@ -191,6 +191,38 @@ impl<T: Entity> AsEntity for T {
     }
 }
 
+/// Standard entity construction around an [`EntityBase`] and [`EntityTypeRef`].
+///
+/// Entity types whose `new` and `from_saved` build their [`EntityBase`] with
+/// `entity_type.dimensions` implement this trait to get both constructors
+/// without macro-generated inherent methods.
+pub trait FromEntityBase: Entity + Sized {
+    /// Constructs this entity around its already-built [`EntityBase`].
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self;
+
+    /// Creates an entity of this type at `position`.
+    #[must_use]
+    fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Arc<Self> {
+        WeakSelf::build(|this| {
+            Self::from_base(
+                EntityBase::new(id, position, entity_type.dimensions, world, this),
+                entity_type,
+            )
+        })
+    }
+
+    /// Reconstructs an entity of this type from saved base data.
+    #[must_use]
+    fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Arc<Self> {
+        WeakSelf::build(|this| {
+            Self::from_base(
+                EntityBase::from_load(load, entity_type.dimensions, this),
+                entity_type,
+            )
+        })
+    }
+}
+
 /// Position setter used when repositioning a rider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RiderMove {
@@ -225,15 +257,11 @@ pub enum RiderMove {
 /// ```ignore
 /// #[derive(Entity)]
 /// #[entity(save = Self::save_my_entity, load = Self::load_my_entity)]
-/// #[entity(key = "steel:entity/my_entity")]
 /// pub struct MyEntity {
-///     #[entity(base)]
 ///     base: EntityBase,
-///     #[entity(entity_type)]
 ///     entity_type: EntityTypeRef,
 ///     #[entity(component)]
 ///     living_base: LivingEntityBase,
-///     #[entity(synced)]
 ///     entity_data: SyncMutex<MyEntityData>,
 /// }
 ///
@@ -268,10 +296,12 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
     /// `#[derive(Entity)]` visits the `#[entity(component)]` fields. An entity
     /// type written by hand lists its components here, and lookup, saving and
     /// loading follow from the list.
+    #[doc(hidden)]
     fn for_each_component<'a>(&'a self, _visit: &mut dyn FnMut(&'a dyn Component)) {}
 
     /// Returns this entity's component whose downcast key is `key`; see
     /// [`Components::query`](crate::entity::component::Components::query).
+    #[doc(hidden)]
     fn erased_component(&self, key: DowncastTypeKey) -> Option<&dyn ErasedType> {
         let mut found: Option<&dyn ErasedType> = None;
         self.for_each_component(&mut |component| {
@@ -374,6 +404,7 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
     /// Opts this entity into the [`DefaultEntityPush`] fast path. It is read under the
     /// entity manager lock, so it must give the same answer for the entity's whole
     /// lifetime and have no side effects.
+    #[doc(hidden)]
     fn as_default_entity_push(&self) -> Option<&dyn DefaultEntityPush> {
         try_as_dyn::<Self, dyn DefaultEntityPush>(self)
     }
@@ -588,31 +619,37 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
 
     /// Returns this entity's `LivingEntity` properties when it is a living entity;
     /// [`Living::of`] builds the view from them.
+    #[doc(hidden)]
     fn as_living_methods(&self) -> Option<&dyn LivingMethods> {
         try_as_dyn::<Self, dyn LivingMethods>(self)
     }
 
     /// Returns this entity's `Mob` properties when it is a mob.
+    #[doc(hidden)]
     fn as_mob_methods(&self) -> Option<&dyn MobMethods> {
         try_as_dyn::<Self, dyn MobMethods>(self)
     }
 
     /// Returns this entity's `AgeableMob` properties when it is an ageable mob.
+    #[doc(hidden)]
     fn as_ageable_methods(&self) -> Option<&dyn AgeableMethods> {
         try_as_dyn::<Self, dyn AgeableMethods>(self)
     }
 
     /// Returns this entity's `Animal` properties when it is an animal.
+    #[doc(hidden)]
     fn as_animal_methods(&self) -> Option<&dyn AnimalMethods> {
         try_as_dyn::<Self, dyn AnimalMethods>(self)
     }
 
     /// Returns this entity's `Projectile` properties when it is a projectile.
+    #[doc(hidden)]
     fn as_projectile_methods(&self) -> Option<&dyn ProjectileMethods> {
         try_as_dyn::<Self, dyn ProjectileMethods>(self)
     }
 
     /// Returns this entity's `AbstractMinecart` properties when it is a minecart.
+    #[doc(hidden)]
     fn as_abstract_minecart_methods(&self) -> Option<&dyn AbstractMinecartMethods> {
         try_as_dyn::<Self, dyn AbstractMinecartMethods>(self)
     }

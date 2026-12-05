@@ -11,7 +11,7 @@ use steel_utils::WorldAabb;
 
 use crate::behavior::{InteractionResult, ItemBehavior, UseOnContext};
 use crate::entity::entities::EndCrystalEntity;
-use crate::entity::next_entity_id;
+use crate::entity::{FromEntityBase as _, next_entity_id};
 use crate::world::game_event::GameEventContext;
 
 /// Places an end crystal on top of obsidian or bedrock.

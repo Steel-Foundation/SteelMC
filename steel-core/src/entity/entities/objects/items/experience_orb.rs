@@ -62,15 +62,22 @@ impl ExperienceOrbState {
 #[entity_behavior(class = "ExperienceOrb")]
 #[derive(Entity)]
 #[entity(save = Self::save_orb, load = Self::load_orb)]
-#[entity(key = "steel:entity/experience_orb", constructors)]
 pub struct ExperienceOrbEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
-    #[entity(synced)]
     entity_data: SyncMutex<ExperienceOrbEntityData>,
     state: SyncMutex<ExperienceOrbState>,
+}
+
+impl FromEntityBase for ExperienceOrbEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        Self {
+            base,
+            entity_type,
+            entity_data: SyncMutex::new(ExperienceOrbEntityData::new()),
+            state: SyncMutex::new(ExperienceOrbState::new()),
+        }
+    }
 }
 
 impl ExperienceOrbEntity {
@@ -116,15 +123,6 @@ impl ExperienceOrbEntity {
             self.try_set_position(free_center - DVec3::new(0.0, half_height, 0.0))
         {
             log::debug!("failed to unstick experience orb {}: {error}", self.id());
-        }
-    }
-
-    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        Self {
-            base,
-            entity_type,
-            entity_data: SyncMutex::new(ExperienceOrbEntityData::new()),
-            state: SyncMutex::new(ExperienceOrbState::new()),
         }
     }
 
@@ -400,28 +398,7 @@ impl ExperienceOrbEntity {
         }
         true
     }
-}
 
-impl DefaultEntityPush for ExperienceOrbEntity {}
-
-impl EntityTable for ExperienceOrbEntity {
-    const ENTITY: EntityProps<Self> = EntityProps {
-        tick: Self::entity_tick,
-        hurt: Self::entity_hurt,
-        // `ExperienceOrb.doWaterSplashEffect` does nothing.
-        do_water_splash_effect: |_| {},
-        is_hard_collision_relevant: |_| false,
-        movement_emission: |_| EntityMovementEmission::None,
-        default_gravity: |_| 0.03,
-        block_pos_below_that_affects_movement: |entity| entity.on_pos(0.999_999),
-        attackable: |_| false,
-        sound_source: |_| SoundSource::Ambient,
-        player_touch: Self::entity_player_touch,
-        ..EntityProps::new()
-    };
-}
-
-impl ExperienceOrbEntity {
     /// `ExperienceOrb.tick`.
     fn entity_tick(&self) {
         entity::tick(self);
@@ -526,6 +503,25 @@ impl ExperienceOrbEntity {
 
         self.set_value(i32::from(nbt.short_value("Value").unwrap_or(0)));
     }
+}
+
+impl DefaultEntityPush for ExperienceOrbEntity {}
+
+impl EntityTable for ExperienceOrbEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        tick: Self::entity_tick,
+        hurt: Self::entity_hurt,
+        // `ExperienceOrb.doWaterSplashEffect` does nothing.
+        do_water_splash_effect: |_| {},
+        is_hard_collision_relevant: |_| false,
+        movement_emission: |_| EntityMovementEmission::None,
+        default_gravity: |_| 0.03,
+        block_pos_below_that_affects_movement: |entity| entity.on_pos(0.999_999),
+        attackable: |_| false,
+        sound_source: |_| SoundSource::Ambient,
+        player_touch: Self::entity_player_touch,
+        ..EntityProps::new()
+    };
 }
 
 #[cfg(test)]

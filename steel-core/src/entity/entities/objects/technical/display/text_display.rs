@@ -12,7 +12,7 @@ use steel_utils::nbt::NbtValueInput as _;
 use text_components::TextComponent;
 
 use super::DisplayBase;
-use crate::entity::{Entity, EntityBase, EntityProps, EntityTable};
+use crate::entity::{Entity, EntityBase, EntityProps, EntityTable, FromEntityBase};
 
 /// The default line width of text shown by a text display.
 pub const DEFAULT_LINE_WIDTH: i32 = 200;
@@ -31,23 +31,15 @@ pub const DEFAULT_BACKGROUND_COLOR: i32 = 0x4000_0000;
 #[entity_behavior(class = "TextDisplay")]
 #[derive(Entity)]
 #[entity(save = Self::save_text_display, load = Self::load_text_display)]
-#[entity(key = "steel:entity/text_display", constructors)]
 pub struct TextDisplayEntity {
-    #[entity(base)]
     base: EntityBase,
-    #[entity(entity_type)]
     entity_type: EntityTypeRef,
     #[entity(component)]
     display: DisplayBase,
-    #[entity(synced)]
     entity_data: SyncMutex<TextDisplayEntityData>,
 }
 
-impl EntityTable for TextDisplayEntity {
-    const ENTITY: EntityProps<Self> = super::entity_props();
-}
-
-impl TextDisplayEntity {
+impl FromEntityBase for TextDisplayEntity {
     fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         base.set_no_physics(true);
         Self {
@@ -57,7 +49,13 @@ impl TextDisplayEntity {
             entity_data: SyncMutex::new(TextDisplayEntityData::new()),
         }
     }
+}
 
+impl EntityTable for TextDisplayEntity {
+    const ENTITY: EntityProps<Self> = super::entity_props();
+}
+
+impl TextDisplayEntity {
     /// Gets a copy of the text component currently displayed by this text display.
     #[must_use]
     pub fn text(&self) -> TextComponent {
