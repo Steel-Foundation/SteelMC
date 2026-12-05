@@ -118,6 +118,10 @@ unsafe impl DowncastType for Age {
 impl Component for Age {
     fn save(&self, owner: &dyn Entity, nbt: &mut NbtCompound) {
         let Some(ageable) = Ageable::of(owner) else {
+            debug_assert!(
+                false,
+                "entity with Age component must implement AgeableTable"
+            );
             return;
         };
         nbt.insert("Age", ageable.age());
@@ -127,6 +131,10 @@ impl Component for Age {
 
     fn load(&self, owner: &dyn Entity, nbt: BorrowedNbtCompoundView<'_, '_>) {
         let Some(ageable) = Ageable::of(owner) else {
+            debug_assert!(
+                false,
+                "entity with Age component must implement AgeableTable"
+            );
             return;
         };
         ageable.set_age(nbt.int_value("Age").unwrap_or(0));

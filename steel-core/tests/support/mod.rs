@@ -1,7 +1,7 @@
 use crate::config::ResolvedDomainConfig;
-use crate::entity::EntityTable;
 use crate::entity::WeakSelf;
 use crate::entity::damage::DamageHistory;
+use crate::entity::{EntityProps, EntityTable};
 use crate::server::worlds::WorldMap;
 use std::cell::{Cell, RefCell};
 use std::io::Cursor;
@@ -104,7 +104,9 @@ impl Entity for TestEntity {
     }
 }
 
-impl EntityTable for TestEntity {}
+impl EntityTable for TestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps::new();
+}
 
 pub(crate) fn test_world() -> &'static Arc<World> {
     static WORLD: OnceLock<Arc<World>> = OnceLock::new();

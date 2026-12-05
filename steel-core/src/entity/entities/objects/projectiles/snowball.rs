@@ -1,10 +1,10 @@
 //! Vanilla `Snowball`.
 
-use crate::entity::DVec3;
 use crate::entity::ProjectileHit;
 use crate::entity::SharedEntity;
 use crate::entity::projectile;
 use crate::entity::projectile::ProjectileTable;
+use glam::DVec3;
 use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::vanilla_entity_data::SnowballEntityData;

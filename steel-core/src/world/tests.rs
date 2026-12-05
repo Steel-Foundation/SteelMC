@@ -1,7 +1,7 @@
 use super::*;
-use crate::entity::EntityTable;
 use crate::entity::WeakSelf;
 use crate::entity::prelude::*;
+use crate::entity::{EntityProps, EntityTable};
 use std::{
     sync::{Arc, Weak},
     thread,
@@ -296,7 +296,9 @@ impl Entity for TrackerTestEntity {
     }
 }
 
-impl EntityTable for TrackerTestEntity {}
+impl EntityTable for TrackerTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps::new();
+}
 
 #[test]
 fn entity_breaker_is_available_to_chorus_flower_loot() {

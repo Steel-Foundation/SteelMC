@@ -783,7 +783,7 @@ impl Player {
             1,
         );
 
-        if EntityMethods::is_alive(self) {
+        if self.is_alive() {
             stats.increment(
                 vanilla_stat_types::CUSTOM.get(&vanilla_custom_stats::TIME_SINCE_DEATH),
                 1,

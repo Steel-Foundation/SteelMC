@@ -1,6 +1,6 @@
 //! Fixtures for benchmarking the world entity manager without a live world.
 
-use crate::entity::EntityTable;
+use crate::entity::{EntityProps, EntityTable};
 use std::sync::Weak;
 
 use glam::DVec3;
@@ -52,7 +52,9 @@ impl Entity for BenchEntity {
     }
 }
 
-impl EntityTable for BenchEntity {}
+impl EntityTable for BenchEntity {
+    const ENTITY: EntityProps<Self> = EntityProps::new();
+}
 
 /// Builds a manager with `count` ticking, non-riding entities in one chunk.
 ///

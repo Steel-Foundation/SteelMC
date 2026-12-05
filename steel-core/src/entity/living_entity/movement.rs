@@ -756,7 +756,7 @@ pub fn ai_step<E: Parts>(entity: &E) -> Option<MoveResult> {
         f64::from(input.vertical()),
         f64::from(input.forward()),
     );
-    let result = if EntityMethods::is_alive(living.entity())
+    let result = if living.is_alive()
         && let Some(controller_entity) = living.controlling_passenger()
         && let Some(controller) = controller_entity.as_player()
     {

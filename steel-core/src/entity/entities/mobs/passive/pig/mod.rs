@@ -1,6 +1,5 @@
 //! Vanilla Pig entity: variants, saddles and carrot-on-a-stick steering.
 
-use crate::entity::Arc;
 use crate::entity::EntitySpawnReason;
 use crate::entity::LivingTable;
 use crate::entity::MobTable;
@@ -17,6 +16,7 @@ use crate::worldgen::spawn::finalize::{
     with_ageable_group,
 };
 use crate::worldgen::spawn::rules::WorldgenSpawnRule;
+use std::sync::Arc;
 use steel_registry::sound_event::SoundEventRef;
 use steel_registry::{SoundVariantRegistry as _, SpawnVariantRegistry as _};
 use steel_utils::types::InteractionHand;
@@ -259,7 +259,7 @@ impl PigEntity {
     /// The saddle slot is the pig's own; other slots fall to `super`.
     fn living_can_use_slot(&self, slot: EquipmentSlot) -> bool {
         if slot == EquipmentSlot::Saddle {
-            return EntityMethods::is_alive(self) && !self.animal().ageable().is_baby();
+            return self.is_alive() && !self.animal().ageable().is_baby();
         }
         living_entity::can_use_slot(self, slot)
     }

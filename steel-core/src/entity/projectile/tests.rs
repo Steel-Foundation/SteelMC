@@ -61,7 +61,9 @@ impl Entity for OwnerCollisionProjectile {
     }
 }
 
-impl EntityTable for OwnerCollisionProjectile {}
+impl EntityTable for OwnerCollisionProjectile {
+    const ENTITY: EntityProps<Self> = super::entity_props();
+}
 
 struct OwnerCollisionTestEntity {
     base: EntityBase,

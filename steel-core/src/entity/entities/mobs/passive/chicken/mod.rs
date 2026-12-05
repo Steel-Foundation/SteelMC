@@ -1,7 +1,6 @@
 //! Vanilla Chicken entity with variant + sound-variant parity, wing-flap
 //! slow-fall, and periodic egg-laying behavior.
 
-use crate::entity::Arc;
 use crate::entity::EntitySpawnReason;
 use crate::entity::LivingTable;
 use crate::entity::SpawnGroupData;
@@ -16,6 +15,7 @@ use crate::worldgen::spawn::finalize::{
     with_ageable_group,
 };
 use crate::worldgen::spawn::rules::WorldgenSpawnRule;
+use std::sync::Arc;
 use steel_registry::{SoundVariantRegistry as _, SpawnVariantRegistry as _};
 use steel_utils::nbt::NbtValueInput as _;
 
@@ -256,10 +256,7 @@ impl ChickenEntity {
 
     /// Runs vanilla `Chicken.aiStep` egg-laying side effects.
     fn tick_egg_laying(&self) {
-        if self.level().is_none()
-            || !EntityMethods::is_alive(self)
-            || self.animal().ageable().is_baby()
-        {
+        if self.level().is_none() || !self.is_alive() || self.animal().ageable().is_baby() {
             return;
         }
 

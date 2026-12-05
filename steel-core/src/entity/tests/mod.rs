@@ -124,7 +124,9 @@ impl Entity for TypedTestEntity {
     }
 }
 
-impl EntityTable for TypedTestEntity {}
+impl EntityTable for TypedTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps::new();
+}
 
 #[test]
 fn non_player_command_identity_uses_uuid_and_resolved_name() {

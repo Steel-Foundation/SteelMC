@@ -82,8 +82,8 @@ impl BlockBehavior for NetherPortalBlock {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::EntityTable;
     use crate::entity::WeakSelf;
+    use crate::entity::{EntityProps, EntityTable};
     use std::sync::Weak;
 
     use glam::DVec3;
@@ -123,7 +123,9 @@ mod tests {
         }
     }
 
-    impl EntityTable for TestEntity {}
+    impl EntityTable for TestEntity {
+        const ENTITY: EntityProps<Self> = EntityProps::new();
+    }
 
     #[test]
     fn nether_portal_marks_entity_inside_portal() {

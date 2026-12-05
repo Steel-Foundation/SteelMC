@@ -100,9 +100,7 @@ mod tests {
     }
 
     impl EntityTable for TestPathfinderMob {
-        const ENTITY: EntityProps<Self> = EntityProps {
-            ..mob::entity_props()
-        };
+        const ENTITY: EntityProps<Self> = mob::entity_props();
     }
 
     impl Entity for TestPathfinderMob {

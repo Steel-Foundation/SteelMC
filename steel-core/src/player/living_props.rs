@@ -259,7 +259,7 @@ impl Player {
                     && self.living().is_equippable_in_slot(stack, slot)
             })
         };
-        if !can_equip(&item_stack) || !EntityMethods::is_alive(self) {
+        if !can_equip(&item_stack) || !self.is_alive() {
             return InteractionResult::Pass;
         }
 

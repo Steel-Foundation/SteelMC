@@ -377,15 +377,25 @@ unsafe impl DowncastType for MobBase {
 
 impl Component for MobBase {
     fn save(&self, owner: &dyn Entity, nbt: &mut NbtCompound) {
-        if let Some(mob) = Mob::of(owner) {
-            mob.save_mob(nbt);
-        }
+        let Some(mob) = Mob::of(owner) else {
+            debug_assert!(
+                false,
+                "entity with MobBase component must implement MobTable"
+            );
+            return;
+        };
+        mob.save_mob(nbt);
     }
 
     fn load(&self, owner: &dyn Entity, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        if let Some(mob) = Mob::of(owner) {
-            mob.load_mob(nbt);
-        }
+        let Some(mob) = Mob::of(owner) else {
+            debug_assert!(
+                false,
+                "entity with MobBase component must implement MobTable"
+            );
+            return;
+        };
+        mob.load_mob(nbt);
     }
 }
 
@@ -702,8 +712,6 @@ impl<E: MobTable + Leashable> Parts for E {
         Mob::new(self)
     }
 }
-
-impl Mob<'_> {}
 
 /// `Mob`'s [`MobProps::ambient_sound`].
 pub const fn ambient_sound<E: Parts>(_entity: &E) -> Option<SoundEventRef> {
@@ -1344,7 +1352,7 @@ impl<'a> Mob<'a> {
             return;
         };
         if !self.can_pick_up_loot()
-            || !EntityMethods::is_alive(self.entity())
+            || !self.is_alive()
             || !world.get_game_rule(&vanilla_game_rules::MOB_GRIEFING)
         {
             return;

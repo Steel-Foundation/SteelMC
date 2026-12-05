@@ -2,7 +2,6 @@
 
 pub mod abstract_cow;
 
-use crate::entity::Arc;
 use crate::entity::EntitySpawnReason;
 use crate::entity::LivingTable;
 use crate::entity::MobTable;
@@ -15,6 +14,7 @@ use crate::worldgen::spawn::finalize::{
     with_ageable_group,
 };
 use crate::worldgen::spawn::rules::WorldgenSpawnRule;
+use std::sync::Arc;
 use steel_registry::{SoundVariantRegistry as _, SpawnVariantRegistry as _};
 
 use steel_macros::entity_behavior;

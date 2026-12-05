@@ -208,9 +208,9 @@ mod tests {
     use crate::behavior::block::BlockBehavior;
     use crate::behavior::{BlockStateBehaviorExt, init_behaviors};
     use crate::block_entity::entities::{EndGatewayBlockEntity, EndPortalBlockEntity};
-    use crate::entity::EntityTable;
     use crate::entity::WeakSelf;
     use crate::entity::{Entity, EntityBase};
+    use crate::entity::{EntityProps, EntityTable};
     use crate::portal::PortalKind;
     use crate::test_support::{TestLevel, fresh_test_world};
     use glam::DVec3;
@@ -280,7 +280,9 @@ mod tests {
         }
     }
 
-    impl EntityTable for TestEntity {}
+    impl EntityTable for TestEntity {
+        const ENTITY: EntityProps<Self> = EntityProps::new();
+    }
 
     #[test]
     fn end_portal_entity_inside_shape_uses_outline_shape() {

@@ -828,7 +828,7 @@ impl JavaConnection {
             }
             ImmediatePlayPacket::ChunkBatchReceived(packet) => {
                 self.session
-                    .chunk_sender()
+                    .chunk_sender
                     .lock()
                     .on_chunk_batch_received_by_client(packet.desired_chunks_per_tick);
             }

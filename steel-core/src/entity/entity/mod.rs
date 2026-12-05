@@ -376,21 +376,6 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
             .is_some_and(EntitySyncedData::is_shift_key_down)
     }
 
-    /// Returns whether this entity is allied to `other`.
-    fn is_allied_to(&self, _other: &dyn Entity) -> bool {
-        false
-    }
-
-    /// Returns whether this entity is a marker armor stand.
-    fn is_marker_armor_stand(&self) -> bool {
-        false
-    }
-
-    /// Returns whether this entity is a tameable animal owned by `owner`.
-    fn is_tame_owned_by(&self, _owner: &Living<'_>) -> bool {
-        false
-    }
-
     /// Returns the owner UUID when this entity is a projectile.
     fn projectile_owner_uuid(&self) -> Option<Uuid> {
         self.as_projectile()?.owner_uuid()
@@ -559,12 +544,6 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
     /// `instanceof EnderDragonPart` checks.
     fn as_part_entity(&self) -> Option<&dyn PartEntity> {
         try_as_dyn::<Self, dyn PartEntity>(self)
-    }
-
-    /// Returns this entity's multipart sub-entities (vanilla `EnderDragon.getSubEntities`,
-    /// on `Entity` as `NeoForge` does), or an empty slice.
-    fn parts(&self) -> &[Arc<dyn PartEntity>] {
-        &[]
     }
 
     /// Vanilla `Entity.is`: identity, except that a multipart part also counts as its parent.
@@ -832,7 +811,6 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
         self.for_each_component(&mut |component| component.load(owner, nbt));
     }
 
-    // This already exists for structures and AABB whatever that might be, but I also need it for entities, I hope this is the right spot to put it.
     /// Calculates the squared Euclidean distance from this entity's position to the given position.
     fn distance_to_sqr(&self, pos: DVec3) -> f64 {
         let dx = self.position().x - pos.x;
@@ -941,6 +919,26 @@ pub const fn is_pickable<E: Entity + ?Sized>(_entity: &E) -> bool {
 /// `Entity`'s [`EntityProps::is_pushable`].
 pub const fn is_pushable<E: Entity + ?Sized>(_entity: &E) -> bool {
     false
+}
+
+/// `Entity`'s [`EntityProps::is_allied_to`].
+pub const fn is_allied_to<E: Entity + ?Sized>(_entity: &E, _other: &dyn Entity) -> bool {
+    false
+}
+
+/// `Entity`'s [`EntityProps::is_marker_armor_stand`].
+pub const fn is_marker_armor_stand<E: Entity + ?Sized>(_entity: &E) -> bool {
+    false
+}
+
+/// `Entity`'s [`EntityProps::is_tame_owned_by`].
+pub const fn is_tame_owned_by<E: Entity + ?Sized>(_entity: &E, _owner: &Living<'_>) -> bool {
+    false
+}
+
+/// `Entity`'s [`EntityProps::parts`].
+pub const fn parts<E: Entity + ?Sized>(_entity: &E) -> &[Arc<dyn PartEntity>] {
+    &[]
 }
 
 /// `Entity`'s [`EntityProps::is_spectator`].

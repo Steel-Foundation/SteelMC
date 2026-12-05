@@ -158,7 +158,7 @@ impl Player {
         let direction = world
             .get_block_state(pos)
             .get_value(&BlockStateProperties::HORIZONTAL_FACING);
-        if self.living().is_sleeping() || !EntityMethods::is_alive(self) {
+        if self.living().is_sleeping() || !self.is_alive() {
             return Err(BedSleepingProblem::OtherProblem);
         }
 

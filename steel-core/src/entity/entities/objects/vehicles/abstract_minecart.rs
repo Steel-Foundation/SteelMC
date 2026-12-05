@@ -99,6 +99,10 @@ unsafe impl DowncastType for AbstractMinecartBase {
 impl Component for AbstractMinecartBase {
     fn save(&self, owner: &dyn Entity, nbt: &mut NbtCompound) {
         let Some(minecart) = AbstractMinecart::of(owner) else {
+            debug_assert!(
+                false,
+                "entity with AbstractMinecartBase component must implement AbstractMinecartTable"
+            );
             return;
         };
         if let Some(display_state) = minecart.custom_display_block() {
@@ -114,6 +118,10 @@ impl Component for AbstractMinecartBase {
 
     fn load(&self, owner: &dyn Entity, nbt: BorrowedNbtCompoundView<'_, '_>) {
         let Some(minecart) = AbstractMinecart::of(owner) else {
+            debug_assert!(
+                false,
+                "entity with AbstractMinecartBase component must implement AbstractMinecartTable"
+            );
             return;
         };
         minecart.set_custom_display_block(nbt.get("DisplayState").and_then(block_state_nbt::load));

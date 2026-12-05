@@ -61,7 +61,7 @@ impl Living<'_> {
         if source
             .causing_entity()
             .is_some_and(|entity| entity.is_living_entity())
-            && EntityMethods::is_alive(self.entity())
+            && self.is_alive()
             && self.living_base().enter_combat(tick_count)
         {
             self.on_enter_combat();
@@ -72,7 +72,7 @@ impl Living<'_> {
     pub fn recheck_combat_status(&self) {
         if self
             .living_base()
-            .recheck_combat_status(self.tick_count(), EntityMethods::is_alive(self.entity()))
+            .recheck_combat_status(self.tick_count(), self.is_alive())
         {
             self.on_leave_combat();
         }

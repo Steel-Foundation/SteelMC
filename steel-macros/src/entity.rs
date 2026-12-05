@@ -179,10 +179,14 @@ fn entity_type_tokens(
             let ident = &field.ident;
             Ok(quote! { self.#ident })
         }
-        (None, Some(entity_type), _) => Ok(quote! { #entity_type }),
+        (None, Some(entity_type), None) => Ok(quote! { #entity_type }),
         (None, None, Some(ident)) => Ok(quote! { self.#ident }),
         (Some(field), Some(_), _) => Err(syn::Error::new(
             field.ident.span(),
+            "the entity type is both a field and a struct option",
+        )),
+        (None, Some(_), Some(ident)) => Err(syn::Error::new(
+            ident.span(),
             "the entity type is both a field and a struct option",
         )),
         (None, None, None) => Err(syn::Error::new(
@@ -427,5 +431,22 @@ mod tests {
         assert!(tokens.contains("& self . base"));
         assert!(tokens.contains("self . entity_type"));
         assert!(tokens.contains("Some (& self . entity_data)"));
+    }
+
+    #[test]
+    fn entity_type_option_conflicts_with_inferred_entity_type_field() {
+        let result = expand(quote! {
+            #[entity(entity_type = MY_TYPE)]
+            struct MyEntity {
+                base: EntityBase,
+                entity_type: EntityTypeRef,
+            }
+        });
+        assert_eq!(
+            result
+                .expect_err("conflicting entity_type should fail")
+                .to_string(),
+            "the entity type is both a field and a struct option"
+        );
     }
 }

@@ -453,7 +453,9 @@ impl Entity for MobControlVehicleEntity {
     }
 }
 
-impl EntityTable for MobControlVehicleEntity {}
+impl EntityTable for MobControlVehicleEntity {
+    const ENTITY: EntityProps<Self> = EntityProps::new();
+}
 
 #[test]
 fn mob_base_uses_vanilla_fire_path_malus_defaults() {

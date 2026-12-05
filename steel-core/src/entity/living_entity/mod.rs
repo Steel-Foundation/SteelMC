@@ -916,12 +916,6 @@ impl<'a> Living<'a> {
             .unwrap_or(1.0) as f32
     }
 
-    /// Returns true if the entity is alive (health > 0).
-    #[must_use]
-    pub fn is_alive(&self) -> bool {
-        !self.is_dead_or_dying()
-    }
-
     /// Returns the fraction of armor slots that currently have equipment,
     /// used for armor-tint rendering.
     #[must_use]
@@ -988,7 +982,7 @@ impl<'a> Living<'a> {
     /// Returns whether this entity is currently visible to anything: alive and not a spectator.
     #[must_use]
     pub fn can_be_seen_by_anyone(&self) -> bool {
-        !self.is_spectator() && EntityMethods::is_alive(self.entity())
+        !self.is_spectator() && self.is_alive()
     }
 
     /// Ticks living-entity counters after movement.

@@ -1,10 +1,10 @@
 //! Vanilla `ThrownEgg`.
 
-use crate::entity::DVec3;
 use crate::entity::ProjectileHit;
 use crate::entity::SharedEntity;
 use crate::entity::projectile;
 use crate::entity::projectile::ProjectileTable;
+use glam::DVec3;
 use std::sync::Arc;
 
 use steel_macros::entity_behavior;

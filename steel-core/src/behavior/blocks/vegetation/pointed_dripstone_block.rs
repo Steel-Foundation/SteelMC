@@ -908,9 +908,9 @@ pub fn get_cauldron_fill_fluid_type(
 #[cfg(test)]
 mod tests {
 
-    use crate::entity::EntityTable;
     use crate::entity::WeakSelf;
-    use crate::entity::projectile::ProjectileTable;
+    use crate::entity::projectile::{self, ProjectileTable};
+    use crate::entity::{EntityProps, EntityTable};
     use crate::test_support::advance_test_game_time_to;
     use std::sync::Weak;
 
@@ -970,7 +970,9 @@ mod tests {
         }
     }
 
-    impl EntityTable for TestProjectile {}
+    impl EntityTable for TestProjectile {
+        const ENTITY: EntityProps<Self> = projectile::entity_props();
+    }
 
     impl Has<ProjectileBase> for TestProjectile {
         fn component(&self) -> &ProjectileBase {

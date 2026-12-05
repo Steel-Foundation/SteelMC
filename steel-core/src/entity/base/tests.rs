@@ -4,9 +4,9 @@ use super::{
     EntityMovementFlags, EntityMovementProgress, EntityPhysicsStateInput, EntityPistonMovement,
     EntityVerticalMovementStateUpdate, MAX_ENTITY_TAGS,
 };
-use crate::entity::EntityTable;
 use crate::entity::WeakSelf;
 use crate::entity::prelude::*;
+use crate::entity::{EntityProps, EntityTable};
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
@@ -19,7 +19,6 @@ use steel_utils::locks::SyncMutex;
 use steel_utils::{BlockPos, WorldAabb};
 use uuid::Uuid;
 
-use crate::entity::EntityProps;
 use crate::entity::damage::{DamageHistory, DamageSource};
 use crate::entity::{
     Entity, EntityLevelCallback, InsideBlockEffectType, RemovalReason, SharedEntity,
@@ -318,7 +317,9 @@ fn removal_unlocks_lifecycle_before_destroying_retained_sources() {
         }
     }
 
-    impl EntityTable for RemovalSourceEntity {}
+    impl EntityTable for RemovalSourceEntity {
+        const ENTITY: EntityProps<Self> = EntityProps::new();
+    }
 
     impl Drop for RemovalSourceEntity {
         fn drop(&mut self) {

@@ -839,13 +839,12 @@ pub use movement_sync::{
 };
 pub use part::{PartEntity, PartEntityBase};
 pub(crate) use potion_contents::apply_potion_contents;
-pub(crate) use projectile::ProjectileMethods;
 pub use projectile::{
     AbstractWindCharge, EntityHitResult, HurtingProjectileBase, INITIAL_ACCELERATION_POWER,
-    Projectile, ProjectileBase, ProjectileDeflection, ProjectileHit, ProjectileProps,
-    SPLASH_HORIZONTAL_REACH, SPLASH_RANGE_SQ, SPLASH_VERTICAL_REACH, ViewVectorHitResult,
-    compute_margin, get_hit_result_on_view_vector, spawn_projectile_from_rotation,
-    spawn_throwable_item_projectile,
+    Projectile, ProjectileBase, ProjectileDeflection, ProjectileHit, ProjectileMethods,
+    ProjectileProps, SPLASH_HORIZONTAL_REACH, SPLASH_RANGE_SQ, SPLASH_VERTICAL_REACH,
+    ViewVectorHitResult, compute_margin, get_hit_result_on_view_vector,
+    spawn_projectile_from_rotation, spawn_throwable_item_projectile,
 };
 pub use pushing::{DefaultEntityPush, EntityPushSnapshot};
 pub use reference::EntityReference;

@@ -95,11 +95,12 @@ macro_rules! entity_props {
 
 /// A concrete entity type's property table.
 ///
-/// Every entity type implements it, like its layer tables; an empty impl runs
-/// vanilla `Entity`'s behavior.
+/// Every entity type implements it, like its layer tables, naming the preset
+/// for its layer (`EntityProps::new()`, `living_entity::entity_props()`,
+/// `mob::entity_props()`, …).
 pub trait EntityTable: Entity + Sized {
     /// The properties this type runs.
-    const ENTITY: EntityProps<Self> = EntityProps::new();
+    const ENTITY: EntityProps<Self>;
 }
 
 entity_props! {
@@ -155,6 +156,15 @@ entity_props! {
     /// Applies bubble-column push velocity while submerged in the column,
     /// dispatching to the projectile override when this entity is a projectile.
     fn on_inside_bubble_column(drag_down: bool);
+    /// Returns whether this entity is allied to `other`.
+    fn is_allied_to(other: &dyn Entity) -> bool;
+    /// Returns whether this entity is a marker armor stand.
+    fn is_marker_armor_stand() -> bool;
+    /// Returns whether this entity is a tameable animal owned by `owner`.
+    fn is_tame_owned_by(owner: &Living<'_>) -> bool;
+    /// Returns this entity's multipart sub-entities (vanilla `EnderDragon.getSubEntities`,
+    /// on `Entity` as `NeoForge` does), or an empty slice.
+    fn parts() -> &[Arc<dyn PartEntity>];
     /// Returns whether this entity is invisible to normal entity selectors.
     ///
     /// Base entities are never spectators; players override this from their game mode.

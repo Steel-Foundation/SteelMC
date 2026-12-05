@@ -54,7 +54,10 @@ impl MultipartTestEntity {
 crate::entity::impl_test_downcast_type!(MultipartTestEntity);
 
 impl EntityTable for MultipartTestEntity {
-    const ENTITY: EntityProps<Self> = EntityProps::new();
+    const ENTITY: EntityProps<Self> = EntityProps {
+        parts: |entity| &entity.parts,
+        ..EntityProps::new()
+    };
 }
 
 impl Entity for MultipartTestEntity {
@@ -64,10 +67,6 @@ impl Entity for MultipartTestEntity {
 
     fn entity_type(&self) -> EntityTypeRef {
         &vanilla_entities::ITEM
-    }
-
-    fn parts(&self) -> &[Arc<dyn PartEntity>] {
-        &self.parts
     }
 }
 

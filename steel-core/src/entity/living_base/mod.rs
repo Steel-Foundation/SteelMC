@@ -825,15 +825,25 @@ unsafe impl DowncastType for LivingEntityBase {
 
 impl Component for LivingEntityBase {
     fn save(&self, owner: &dyn Entity, nbt: &mut NbtCompound) {
-        if let Some(living) = Living::of(owner) {
-            living.save_living(nbt);
-        }
+        let Some(living) = Living::of(owner) else {
+            debug_assert!(
+                false,
+                "entity with LivingEntityBase component must implement LivingTable"
+            );
+            return;
+        };
+        living.save_living(nbt);
     }
 
     fn load(&self, owner: &dyn Entity, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        if let Some(living) = Living::of(owner) {
-            living.load_living(nbt);
-        }
+        let Some(living) = Living::of(owner) else {
+            debug_assert!(
+                false,
+                "entity with LivingEntityBase component must implement LivingTable"
+            );
+            return;
+        };
+        living.load_living(nbt);
     }
 }
 

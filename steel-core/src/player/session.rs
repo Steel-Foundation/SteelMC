@@ -88,10 +88,6 @@ impl PlayerSession {
         self.id
     }
 
-    pub(crate) const fn chunk_sender(&self) -> &SyncMutex<ChunkSender> {
-        &self.chunk_sender
-    }
-
     /// Returns the player entity currently controlled by this connection.
     #[must_use]
     pub(crate) fn current_player(&self) -> Option<Arc<Player>> {

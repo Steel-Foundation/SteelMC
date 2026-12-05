@@ -1,5 +1,5 @@
-use crate::entity::EntityTable;
 use crate::entity::WeakSelf;
+use crate::entity::{EntityProps, EntityTable};
 use std::{ptr, sync::Weak};
 
 use glam::DVec3;
@@ -58,7 +58,9 @@ impl Entity for SelectorTestEntity {
     }
 }
 
-impl EntityTable for SelectorTestEntity {}
+impl EntityTable for SelectorTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps::new();
+}
 
 struct TestSource {
     selectors: bool,
