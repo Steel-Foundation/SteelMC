@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["direction_2d_data_value","direction_3d_data_value"],"mod":["entity_impl"],"struct":["FrameState","ItemFrameEntity"]};

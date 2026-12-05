@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["material_ore_vein_column_range"],"mod":["carver","context","feature","generator","generators","region","registry","spawn","stages","structure","surface","template"],"struct":["EndIslands","OverworldColumnCache"]};

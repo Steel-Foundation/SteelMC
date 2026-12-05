@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["EXPOSED_POTION_DECAY_TIME","NO_EFFECT_COLOR","SPAWN_EYE_OFFSET"],"struct":["ArrowEntity"]};
