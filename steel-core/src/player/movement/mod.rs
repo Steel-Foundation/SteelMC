@@ -15,8 +15,8 @@ use glam::{DVec3, Vec3Swizzles};
 use std::sync::Arc;
 use steel_math::{round_f32, round_f64, wrap_degrees};
 use steel_protocol::packets::game::{
-    CMoveVehicle, CPlayerPosition, PlayerCommandAction, RelativeMovement, SAcceptTeleportation,
-    SMovePlayer, SMoveVehicle, SPlayerCommand, SPlayerInput,
+    CMoveVehicle, CPlayerPosition, CSetCamera, PlayerCommandAction, RelativeMovement,
+    SAcceptTeleportation, SMovePlayer, SMoveVehicle, SPlayerCommand, SPlayerInput,
 };
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::stat::custom::CustomStatRef;
@@ -964,7 +964,13 @@ impl Player {
 
         self.reset_last_action_time();
 
-        self.set_crouching(input.shift());
+        if input.shift() && self.game_mode() == GameType::Spectator {
+            self.send_packet(CSetCamera {
+                camera_id: self.id(),
+            });
+        } else {
+            self.set_crouching(input.shift());
+        }
     }
 
     /// Handles a player command packet (sprinting, elytra, leaving bed, etc).
