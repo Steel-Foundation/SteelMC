@@ -1,15 +1,16 @@
+use crate::entity::prelude::*;
 use glam::DVec3;
 use steel_math::fast_floor;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_utils::BlockPos;
 
 use super::selector::{Goal, GoalControls};
-use crate::entity::PathfinderMob;
+use crate::entity::Mob;
 use crate::fluid::FluidStateExt as _;
 
-const WATER_SEARCH_HORIZONTAL_RADIUS: f64 = 2.0;
 const WATER_SEARCH_VERTICAL_BELOW: f64 = 2.0;
-const WATER_MOVE_SPEED_MODIFIER: f64 = 1.0;
+
+const WATER_SEARCH_HORIZONTAL_RADIUS: f64 = 2.0;
 
 pub struct TryFindWaterGoal;
 
@@ -25,7 +26,7 @@ impl Goal for TryFindWaterGoal {
         GoalControls::EMPTY
     }
 
-    fn can_use(&mut self, mob: &dyn PathfinderMob) -> bool {
+    fn can_use(&mut self, mob: &Mob<'_>) -> bool {
         if !mob.on_ground() {
             return false;
         }
@@ -39,7 +40,7 @@ impl Goal for TryFindWaterGoal {
             .is_water()
     }
 
-    fn start(&mut self, mob: &dyn PathfinderMob) {
+    fn start(&mut self, mob: &Mob<'_>) {
         let Some(world) = mob.level() else {
             return;
         };
@@ -61,7 +62,7 @@ impl Goal for TryFindWaterGoal {
                     f64::from(water_pos.y()),
                     f64::from(water_pos.z()),
                 ),
-                WATER_MOVE_SPEED_MODIFIER,
+                1.0,
             );
     }
 }
@@ -101,14 +102,15 @@ fn first_matching_pos_in_closed_box(
 
 #[cfg(test)]
 mod tests {
+
     use std::sync::Weak;
 
     use glam::DVec3;
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
-    use crate::entity::Entity;
-    use crate::entity::entities::PigEntity;
+
+    use crate::entity::entities::ChickenEntity;
 
     #[test]
     fn try_find_water_goal_claims_no_controls_like_vanilla() {
@@ -121,19 +123,19 @@ mod tests {
     fn try_find_water_goal_requires_on_ground() {
         init_vanilla_registry();
         let mut goal = TryFindWaterGoal::new();
-        let mob = PigEntity::new(&vanilla_entities::PIG, 1, DVec3::ZERO, Weak::new());
+        let mob = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
 
-        assert!(!goal.can_use(&mob));
+        assert!(!goal.can_use(&mob.mob()));
     }
 
     #[test]
     fn try_find_water_goal_requires_world_after_on_ground_check() {
         init_vanilla_registry();
         let mut goal = TryFindWaterGoal::new();
-        let mob = PigEntity::new(&vanilla_entities::PIG, 1, DVec3::ZERO, Weak::new());
+        let mob = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
         mob.set_on_ground(true);
 
-        assert!(!goal.can_use(&mob));
+        assert!(!goal.can_use(&mob.mob()));
     }
 
     #[test]

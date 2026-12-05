@@ -2,7 +2,9 @@ use super::*;
 
 use steel_registry::entity_type::EntityDimensions;
 
-use crate::entity::{EntityVisibility, PartEntity, PartEntityBase, reserve_entity_ids};
+use crate::entity::{
+    EntityProps, EntityTable, EntityVisibility, PartEntity, PartEntityBase, reserve_entity_ids,
+};
 use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};
 
 const PART_COUNT: u32 = 2;
@@ -19,12 +21,13 @@ impl MultipartTestEntity {
         let ids = reserve_entity_ids(PART_COUNT + 1);
         let parts = (0..PART_COUNT)
             .map(|index| {
-                let part: Arc<dyn PartEntity> = Arc::new(MultipartTestPart {
+                let part: Arc<dyn PartEntity> = WeakSelf::build(|this| MultipartTestPart {
                     base: EntityBase::new(
                         ids.part(index),
                         position,
                         vanilla_entities::ITEM.dimensions,
                         Weak::clone(&world),
+                        this,
                     ),
                     part_base: PartEntityBase::new(
                         "test_part",
@@ -35,12 +38,13 @@ impl MultipartTestEntity {
             })
             .collect();
 
-        Arc::new(Self {
+        WeakSelf::build(|this| Self {
             base: EntityBase::new(
                 ids.first(),
                 position,
                 vanilla_entities::ITEM.dimensions,
                 world,
+                this,
             ),
             parts,
         })
@@ -48,6 +52,13 @@ impl MultipartTestEntity {
 }
 
 crate::entity::impl_test_downcast_type!(MultipartTestEntity);
+
+impl EntityTable for MultipartTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        parts: |entity| &entity.parts,
+        ..EntityProps::new()
+    };
+}
 
 impl Entity for MultipartTestEntity {
     fn base(&self) -> &EntityBase {
@@ -57,10 +68,6 @@ impl Entity for MultipartTestEntity {
     fn entity_type(&self) -> EntityTypeRef {
         &vanilla_entities::ITEM
     }
-
-    fn parts(&self) -> &[Arc<dyn PartEntity>] {
-        &self.parts
-    }
 }
 
 struct MultipartTestPart {
@@ -69,6 +76,10 @@ struct MultipartTestPart {
 }
 
 crate::entity::impl_test_downcast_type!(MultipartTestPart);
+
+impl EntityTable for MultipartTestPart {
+    const ENTITY: EntityProps<Self> = EntityProps::new();
+}
 
 impl Entity for MultipartTestPart {
     fn base(&self) -> &EntityBase {

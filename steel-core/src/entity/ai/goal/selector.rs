@@ -1,7 +1,12 @@
 use std::fmt;
+use std::mem;
 use std::ops::BitOr;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
-use crate::entity::{PathfinderMob, SharedEntity};
+use steel_utils::locks::SyncMutex;
+
+use super::reduced_tick_delay;
+use crate::entity::Mob;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GoalControl {
@@ -77,9 +82,9 @@ impl BitOr for GoalControls {
 pub trait Goal: Send {
     fn controls(&self) -> GoalControls;
 
-    fn can_use(&mut self, mob: &dyn PathfinderMob) -> bool;
+    fn can_use(&mut self, mob: &Mob<'_>) -> bool;
 
-    fn can_continue_to_use(&mut self, mob: &dyn PathfinderMob) -> bool {
+    fn can_continue_to_use(&mut self, mob: &Mob<'_>) -> bool {
         self.can_use(mob)
     }
 
@@ -91,15 +96,24 @@ pub trait Goal: Send {
         false
     }
 
-    fn start(&mut self, _mob: &dyn PathfinderMob) {}
+    fn start(&mut self, _mob: &Mob<'_>) {}
 
-    fn stop(&mut self, _mob: &dyn PathfinderMob) {}
+    fn stop(&mut self, _mob: &Mob<'_>) {}
 
     fn requires_update_every_tick(&self) -> bool {
         false
     }
 
-    fn tick(&mut self, _mob: &dyn PathfinderMob, _entity: &SharedEntity) {}
+    /// `Goal.adjustedTickDelay`: goals ticked every tick keep the full delay.
+    fn adjusted_tick_delay(&self, ticks: i32) -> i32 {
+        if self.requires_update_every_tick() {
+            ticks
+        } else {
+            reduced_tick_delay(ticks)
+        }
+    }
+
+    fn tick(&mut self, _mob: &Mob<'_>) {}
 }
 
 /// Identifies a goal registered in a [`GoalSelector`] so it can be removed later.
@@ -115,190 +129,271 @@ impl GoalId {
 struct WrappedGoal {
     id: GoalId,
     priority: i32,
-    goal: Box<dyn Goal>,
     running: bool,
+    /// Vanilla's `instanceof PanicGoal`, readable while the goal is checked out.
+    panic_goal: bool,
+    /// `None` while a tick has the goal checked out.
+    goal: Option<Box<dyn Goal>>,
 }
 
 impl WrappedGoal {
-    const fn new(id: GoalId, priority: i32, goal: Box<dyn Goal>) -> Self {
+    fn new(id: GoalId, priority: i32, goal: Box<dyn Goal>) -> Self {
         Self {
             id,
             priority,
-            goal,
             running: false,
+            panic_goal: goal.is_panic_goal(),
+            goal: Some(goal),
         }
     }
 
-    const fn is_running(&self) -> bool {
-        self.running
-    }
-
+    /// Panics while the goal is checked out: like vanilla's goal set, the
+    /// selector cannot be ticked or have goals removed from inside its own goals.
     fn goal(&self) -> &dyn Goal {
-        self.goal.as_ref()
-    }
-
-    fn controls(&self) -> GoalControls {
-        self.goal.controls()
-    }
-
-    fn can_be_replaced_by(&self, candidate_priority: i32) -> bool {
-        self.goal.is_interruptable() && candidate_priority < self.priority
-    }
-
-    fn can_use(&mut self, mob: &dyn PathfinderMob) -> bool {
-        self.goal.can_use(mob)
-    }
-
-    fn can_continue_to_use(&mut self, mob: &dyn PathfinderMob) -> bool {
-        self.goal.can_continue_to_use(mob)
-    }
-
-    fn start(&mut self, mob: &dyn PathfinderMob) {
-        if self.running {
-            return;
-        }
-        self.running = true;
-        self.goal.start(mob);
-    }
-
-    fn stop(&mut self, mob: &dyn PathfinderMob) {
-        if !self.running {
-            return;
-        }
-        self.running = false;
-        self.goal.stop(mob);
-    }
-
-    fn tick(&mut self, mob: &dyn PathfinderMob, entity: &SharedEntity) {
-        self.goal.tick(mob, entity);
-    }
-
-    fn requires_update_every_tick(&self) -> bool {
-        self.goal.requires_update_every_tick()
-    }
-
-    fn is_panic_goal(&self) -> bool {
-        self.goal.is_panic_goal()
+        let Some(goal) = &self.goal else {
+            panic!("goal selector used from inside one of its goals");
+        };
+        goal.as_ref()
     }
 }
 
-pub struct GoalSelector {
-    available_goals: Vec<WrappedGoal>,
+/// A goal a tick has taken out of slot `index`, with the slot's priority and running state.
+struct CheckedOutGoal {
+    id: GoalId,
+    index: usize,
+    priority: i32,
+    running: bool,
+    goal: Box<dyn Goal>,
+}
+
+impl CheckedOutGoal {
+    fn can_be_replaced_by(&self, candidate_priority: i32) -> bool {
+        self.goal.is_interruptable() && candidate_priority < self.priority
+    }
+}
+
+struct GoalSet {
     next_goal_id: GoalId,
-    disabled_controls: GoalControls,
+    goals: Vec<WrappedGoal>,
+    /// Storage for the checked-out goals, kept between ticks so a tick does not allocate.
+    checked_out: Vec<CheckedOutGoal>,
+}
+
+/// Vanilla `GoalSelector`.
+///
+/// A tick checks the goals it runs out of the selector at once and returns them
+/// when it ends, so their callbacks run with the selector unlocked: a goal may
+/// read its own mob's selector, change the disabled controls (the rest of the
+/// tick sees the change) and add goals (they take part from the next tick).
+/// Removing goals or ticking the selector from a callback panics, as vanilla's
+/// goal set would. Start and stop callbacks see the new running state.
+pub struct GoalSelector {
+    set: SyncMutex<GoalSet>,
+    /// The disabled [`GoalControls`] bits, outside the lock so a tick reads
+    /// them per goal without locking.
+    disabled_controls: AtomicU8,
+    /// Whether the selector has any goals, so a selector without goals ticks
+    /// without locking. Written only while `set` is locked.
+    has_goals: AtomicBool,
 }
 
 impl GoalSelector {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            available_goals: Vec::new(),
-            next_goal_id: GoalId(0),
-            disabled_controls: GoalControls::EMPTY,
+            set: SyncMutex::new(GoalSet {
+                next_goal_id: GoalId(0),
+                goals: Vec::new(),
+                checked_out: Vec::new(),
+            }),
+            disabled_controls: AtomicU8::new(GoalControls::EMPTY.0),
+            has_goals: AtomicBool::new(false),
         }
     }
 
-    /// Adds a goal and returns the handle needed to remove it later.
-    pub fn add_goal<G>(&mut self, priority: i32, goal: G) -> GoalId
+    /// Adds a goal and returns its removal handle.
+    pub fn add_goal<G>(&self, priority: i32, goal: G) -> GoalId
     where
         G: Goal + 'static,
     {
-        let id = self.next_goal_id;
-        self.next_goal_id = id.next();
-        self.available_goals
+        let mut set = self.set.lock();
+        let id = set.next_goal_id;
+        set.next_goal_id = id.next();
+        set.goals
             .push(WrappedGoal::new(id, priority, Box::new(goal)));
+        self.has_goals.store(true, Ordering::Release);
         id
     }
 
-    /// Stops and removes the goal with the given handle, if it is still registered.
-    pub fn remove_goal(&mut self, mob: &dyn PathfinderMob, id: GoalId) {
-        let Some(index) = self
-            .available_goals
-            .iter()
-            .position(|wrapped| wrapped.id == id)
-        else {
-            return;
-        };
-
-        if self.available_goals[index].is_running() {
-            self.available_goals[index].stop(mob);
-        }
-        self.available_goals.remove(index);
+    /// Stops and removes the goal registered with this handle.
+    pub fn remove_goal(&self, mob: &Mob<'_>, id: GoalId) {
+        self.remove_matching_goals(mob, |candidate, _| candidate == id);
     }
 
     /// Stops and removes matching goals. `mob` supplies the stop-hook context.
-    pub fn remove_all_goals(
-        &mut self,
-        mob: &dyn PathfinderMob,
-        mut predicate: impl FnMut(&dyn Goal) -> bool,
-    ) {
-        for wrapped in &mut self.available_goals {
-            if predicate(wrapped.goal()) && wrapped.is_running() {
-                wrapped.stop(mob);
-            }
-        }
-        self.available_goals
-            .retain(|wrapped| !predicate(wrapped.goal()));
+    pub fn remove_all_goals(&self, mob: &Mob<'_>, mut predicate: impl FnMut(&dyn Goal) -> bool) {
+        self.remove_matching_goals(mob, |_, goal| predicate(goal));
     }
 
-    pub fn tick(&mut self, mob: &dyn PathfinderMob, entity: &SharedEntity) {
-        for index in 0..self.available_goals.len() {
-            let should_stop = {
-                let disabled_controls = self.disabled_controls;
-                let goal = &mut self.available_goals[index];
-                goal.is_running()
-                    && (goal.controls().intersects(disabled_controls)
-                        || !goal.can_continue_to_use(mob))
-            };
-            if should_stop {
-                self.available_goals[index].stop(mob);
-            }
+    fn remove_matching_goals(
+        &self,
+        mob: &Mob<'_>,
+        mut predicate: impl FnMut(GoalId, &dyn Goal) -> bool,
+    ) {
+        if !self.has_goals() {
+            return;
         }
-
-        for index in 0..self.available_goals.len() {
-            if !self.can_start_goal(index) {
+        let mut goals = self.check_out(|_| true);
+        for goal in &mut goals {
+            if !goal.running || !predicate(goal.id, goal.goal.as_ref()) {
                 continue;
             }
-            if !self.available_goals[index].can_use(mob) {
-                continue;
-            }
-
-            let controls = self.available_goals[index].controls();
-            for control in controls.iter() {
-                if let Some(current_index) = self.running_goal_index_for(control) {
-                    self.available_goals[current_index].stop(mob);
-                }
-            }
-            self.available_goals[index].start(mob);
+            self.set_running(goal, false);
+            goal.goal.stop(mob);
         }
+        self.check_in(goals);
 
-        self.tick_running_goals(mob, entity, true);
+        let mut set = self.set.lock();
+        set.goals
+            .retain(|wrapped| !predicate(wrapped.id, wrapped.goal()));
+        self.has_goals
+            .store(!set.goals.is_empty(), Ordering::Release);
     }
 
-    pub fn tick_running_goals(
-        &mut self,
-        mob: &dyn PathfinderMob,
-        entity: &SharedEntity,
-        force_tick_all_running_goals: bool,
-    ) {
-        for goal in &mut self.available_goals {
-            if goal.is_running()
-                && (force_tick_all_running_goals || goal.requires_update_every_tick())
+    /// Stops the running goals that cannot continue, starts the ones that
+    /// can, then ticks every running goal.
+    pub fn tick(&self, mob: &Mob<'_>) {
+        if !self.has_goals() {
+            return;
+        }
+        let mut goals = self.check_out(|_| true);
+
+        for goal in &mut goals {
+            if !goal.running {
+                continue;
+            }
+            if !goal.goal.controls().intersects(self.disabled_controls())
+                && goal.goal.can_continue_to_use(mob)
             {
-                goal.tick(mob, entity);
+                continue;
+            }
+            self.set_running(goal, false);
+            goal.goal.stop(mob);
+        }
+
+        for index in 0..goals.len() {
+            // Read per candidate: the callbacks before it may have changed them.
+            let disabled_controls = self.disabled_controls();
+            if !Self::can_start_goal(&goals, index, disabled_controls)
+                || !goals[index].goal.can_use(mob)
+            {
+                continue;
+            }
+
+            for control in goals[index].goal.controls().iter() {
+                // The candidate is not running, so the search never finds it.
+                let Some(current_index) = Self::running_goal_index_for(&goals, control) else {
+                    continue;
+                };
+                let current = &mut goals[current_index];
+                self.set_running(current, false);
+                current.goal.stop(mob);
+            }
+            let candidate = &mut goals[index];
+            self.set_running(candidate, true);
+            candidate.goal.start(mob);
+        }
+
+        for goal in &mut goals {
+            if goal.running {
+                goal.goal.tick(mob);
             }
         }
+        self.check_in(goals);
     }
 
-    pub const fn disable_control(&mut self, control: GoalControl) {
-        self.disabled_controls.insert(control);
+    pub fn tick_running_goals(&self, mob: &Mob<'_>, force_tick_all_running_goals: bool) {
+        if !self.has_goals() {
+            return;
+        }
+        let mut goals = self.check_out(|wrapped| {
+            wrapped.running
+                && (force_tick_all_running_goals || wrapped.goal().requires_update_every_tick())
+        });
+        if goals.is_empty() {
+            return;
+        }
+        for goal in &mut goals {
+            goal.goal.tick(mob);
+        }
+        self.check_in(goals);
     }
 
-    pub const fn enable_control(&mut self, control: GoalControl) {
-        self.disabled_controls.remove(control);
+    /// Takes the goals `select` accepts out of the selector, in slot order, so
+    /// their callbacks can run with the selector unlocked.
+    fn check_out(&self, mut select: impl FnMut(&WrappedGoal) -> bool) -> Vec<CheckedOutGoal> {
+        let mut set = self.set.lock();
+        let set = &mut *set;
+        let mut checked_out = mem::take(&mut set.checked_out);
+        for (index, wrapped) in set.goals.iter_mut().enumerate() {
+            if !select(wrapped) {
+                continue;
+            }
+            let Some(goal) = wrapped.goal.take() else {
+                panic!("goal selector used from inside one of its goals");
+            };
+            checked_out.push(CheckedOutGoal {
+                id: wrapped.id,
+                index,
+                priority: wrapped.priority,
+                running: wrapped.running,
+                goal,
+            });
+        }
+        if checked_out.is_empty() {
+            // Keeps the storage for the next tick.
+            set.checked_out = checked_out;
+            return Vec::new();
+        }
+        checked_out
     }
 
-    pub const fn set_control(&mut self, control: GoalControl, enabled: bool) {
+    /// Returns checked-out goals to their slots. Slots never move while goals
+    /// are checked out: goals added meanwhile go after them and removal panics.
+    fn check_in(&self, mut checked_out: Vec<CheckedOutGoal>) {
+        let mut set = self.set.lock();
+        while let Some(goal) = checked_out.pop() {
+            set.goals[goal.index].goal = Some(goal.goal);
+        }
+        set.checked_out = checked_out;
+    }
+
+    /// Sets a checked-out goal's running state, in the selector too so the
+    /// goals' callbacks see it.
+    fn set_running(&self, goal: &mut CheckedOutGoal, running: bool) {
+        goal.running = running;
+        self.set.lock().goals[goal.index].running = running;
+    }
+
+    fn has_goals(&self) -> bool {
+        self.has_goals.load(Ordering::Acquire)
+    }
+
+    fn disabled_controls(&self) -> GoalControls {
+        GoalControls(self.disabled_controls.load(Ordering::Acquire))
+    }
+
+    pub fn disable_control(&self, control: GoalControl) {
+        self.disabled_controls
+            .fetch_or(GoalControls::from_control(control).0, Ordering::AcqRel);
+    }
+
+    pub fn enable_control(&self, control: GoalControl) {
+        self.disabled_controls
+            .fetch_and(!GoalControls::from_control(control).0, Ordering::AcqRel);
+    }
+
+    pub fn set_control(&self, control: GoalControl, enabled: bool) {
         if enabled {
             self.enable_control(control);
         } else {
@@ -308,28 +403,34 @@ impl GoalSelector {
 
     #[must_use]
     pub fn running_goal_count(&self) -> usize {
-        self.available_goals
+        self.set
+            .lock()
+            .goals
             .iter()
-            .filter(|goal| goal.is_running())
+            .filter(|goal| goal.running)
             .count()
     }
 
     #[must_use]
-    pub const fn available_goal_count(&self) -> usize {
-        self.available_goals.len()
+    pub fn available_goal_count(&self) -> usize {
+        self.set.lock().goals.len()
     }
 
     #[must_use]
     pub(crate) fn has_running_panic_goal(&self) -> bool {
-        self.available_goals
+        self.set
+            .lock()
+            .goals
             .iter()
-            .any(|goal| goal.is_running() && goal.is_panic_goal())
+            .any(|goal| goal.running && goal.panic_goal)
     }
 
     #[cfg(test)]
     #[must_use]
     pub(crate) fn available_goal_priorities(&self) -> Vec<i32> {
-        self.available_goals
+        self.set
+            .lock()
+            .goals
             .iter()
             .map(|goal| goal.priority)
             .collect()
@@ -337,22 +438,28 @@ impl GoalSelector {
 
     #[cfg(test)]
     #[must_use]
-    pub(crate) const fn is_control_disabled(&self, control: GoalControl) -> bool {
-        self.disabled_controls.contains(control)
+    pub(crate) fn is_control_disabled(&self, control: GoalControl) -> bool {
+        self.disabled_controls().contains(control)
     }
 
-    fn can_start_goal(&self, index: usize) -> bool {
-        let goal = &self.available_goals[index];
-        !goal.is_running()
-            && !goal.controls().intersects(self.disabled_controls)
-            && self.goal_can_be_replaced_for_all_controls(index)
+    fn can_start_goal(
+        goals: &[CheckedOutGoal],
+        index: usize,
+        disabled_controls: GoalControls,
+    ) -> bool {
+        let goal = &goals[index];
+        !goal.running
+            && !goal.goal.controls().intersects(disabled_controls)
+            && Self::goal_can_be_replaced_for_all_controls(goals, goal)
     }
 
-    fn goal_can_be_replaced_for_all_controls(&self, candidate_index: usize) -> bool {
-        let candidate = &self.available_goals[candidate_index];
-        for control in candidate.controls().iter() {
-            if let Some(current_index) = self.running_goal_index_for(control)
-                && !self.available_goals[current_index].can_be_replaced_by(candidate.priority)
+    fn goal_can_be_replaced_for_all_controls(
+        goals: &[CheckedOutGoal],
+        candidate: &CheckedOutGoal,
+    ) -> bool {
+        for control in candidate.goal.controls().iter() {
+            if let Some(current_index) = Self::running_goal_index_for(goals, control)
+                && !goals[current_index].can_be_replaced_by(candidate.priority)
             {
                 return false;
             }
@@ -360,17 +467,19 @@ impl GoalSelector {
         true
     }
 
-    fn running_goal_index_for(&self, control: GoalControl) -> Option<usize> {
-        self.available_goals
+    fn running_goal_index_for(goals: &[CheckedOutGoal], control: GoalControl) -> Option<usize> {
+        goals
             .iter()
-            .position(|goal| goal.is_running() && goal.controls().contains(control))
+            .position(|goal| goal.running && goal.goal.controls().contains(control))
     }
 
     #[cfg(test)]
     fn is_priority_running(&self, priority: i32) -> bool {
-        self.available_goals
+        self.set
+            .lock()
+            .goals
             .iter()
-            .any(|goal| goal.priority == priority && goal.is_running())
+            .any(|goal| goal.priority == priority && goal.running)
     }
 }
 
@@ -383,15 +492,21 @@ impl Default for GoalSelector {
 impl fmt::Debug for GoalSelector {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GoalSelector")
-            .field("available_goals", &self.available_goals.len())
+            .field("available_goals", &self.available_goal_count())
             .field("running_goals", &self.running_goal_count())
-            .field("disabled_controls", &self.disabled_controls)
+            .field("disabled_controls", &self.disabled_controls())
             .finish_non_exhaustive()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::entity::EntityTable;
+    use crate::entity::LivingProps;
+    use crate::entity::LivingTable;
+    use crate::entity::MobTable;
+    use crate::entity::WeakSelf;
+    use crate::test_support::synced_with_health;
     use std::sync::Arc;
 
     use std::sync::Weak;
@@ -403,16 +518,20 @@ mod tests {
     use steel_utils::locks::SyncMutex;
 
     use super::*;
-    use crate::entity::{
-        Entity, EntityBase, LivingEntity, LivingEntityBase, Mob, MobBase, PathfinderMob,
-    };
+
+    use crate::entity::EntityProps;
+    use crate::entity::component::Component;
+    use crate::entity::component::Has;
+    use crate::entity::prelude::*;
+    use crate::entity::{Entity, EntityBase, LivingEntityBase, Mob, MobBase};
+    use crate::entity::{EntitySyncedData, MobProps, mob};
+    use steel_registry::vanilla_entity_data::MobEntityData;
 
     struct TestPathfinderMob {
         base: EntityBase,
         living_base: LivingEntityBase,
         mob_base: MobBase,
-        mob_flags: SyncMutex<i8>,
-        health: SyncMutex<f32>,
+        entity_data: SyncMutex<MobEntityData>,
     }
 
     impl TestPathfinderMob {
@@ -424,18 +543,40 @@ mod tests {
                     DVec3::ZERO,
                     vanilla_entities::PIG.dimensions,
                     Weak::new(),
+                    WeakSelf::detached(),
                 ),
-                living_base: LivingEntityBase::new(&vanilla_entities::PIG),
-                mob_base: MobBase::new(),
-                mob_flags: SyncMutex::new(0),
-                health: SyncMutex::new(10.0),
+                living_base: LivingEntityBase::without_synced_data(&vanilla_entities::PIG),
+                mob_base: MobBase::new(|_| {}),
+                entity_data: SyncMutex::new(synced_with_health(MobEntityData::new(), 10.0)),
             }
         }
     }
 
     crate::entity::impl_test_downcast_type!(TestPathfinderMob);
 
+    impl MobTable for TestPathfinderMob {
+        const MOB: MobProps<Self> = MobProps {
+            is_pathfinder: |_| true,
+            ..MobProps::new()
+        };
+    }
+
+    impl EntityTable for TestPathfinderMob {
+        const ENTITY: EntityProps<Self> = EntityProps {
+            ..mob::entity_props()
+        };
+    }
+
     impl Entity for TestPathfinderMob {
+        fn for_each_component<'a>(&'a self, visit: &mut dyn FnMut(&'a dyn Component)) {
+            visit(&self.mob_base);
+            visit(&self.living_base);
+        }
+
+        fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
+            Some(&self.entity_data)
+        }
+
         fn base(&self) -> &EntityBase {
             &self.base
         }
@@ -445,35 +586,25 @@ mod tests {
         }
     }
 
-    impl LivingEntity for TestPathfinderMob {
-        fn living_base(&self) -> &LivingEntityBase {
+    impl LivingTable for TestPathfinderMob {
+        const LIVING: LivingProps<Self> = LivingProps {
+            // Tests drive the goals and navigation themselves.
+            server_ai_step: |_| {},
+            ..mob::living_props()
+        };
+    }
+
+    impl Has<LivingEntityBase> for TestPathfinderMob {
+        fn component(&self) -> &LivingEntityBase {
             &self.living_base
         }
-
-        fn get_health(&self) -> f32 {
-            *self.health.lock()
-        }
-
-        fn set_health(&self, health: f32) {
-            *self.health.lock() = health;
-        }
     }
 
-    impl Mob for TestPathfinderMob {
-        fn mob_base(&self) -> &MobBase {
+    impl Has<MobBase> for TestPathfinderMob {
+        fn component(&self) -> &MobBase {
             &self.mob_base
         }
-
-        fn mob_flags(&self) -> i8 {
-            *self.mob_flags.lock()
-        }
-
-        fn set_mob_flags(&self, flags: i8) {
-            *self.mob_flags.lock() = flags;
-        }
     }
-
-    impl PathfinderMob for TestPathfinderMob {}
 
     struct StaticGoal {
         controls: GoalControls,
@@ -484,6 +615,7 @@ mod tests {
         tick_count: Option<&'static AtomicUsize>,
         can_use_once: bool,
         panic_goal: bool,
+        asserts_panicking: bool,
     }
 
     impl StaticGoal {
@@ -497,7 +629,13 @@ mod tests {
                 tick_count: None,
                 can_use_once: false,
                 panic_goal: false,
+                asserts_panicking: false,
             }
+        }
+
+        const fn asserting_panicking_while_ticking(mut self) -> Self {
+            self.asserts_panicking = true;
+            self
         }
 
         const fn non_interruptable(mut self) -> Self {
@@ -536,7 +674,7 @@ mod tests {
             self.controls
         }
 
-        fn can_use(&mut self, _mob: &dyn PathfinderMob) -> bool {
+        fn can_use(&mut self, _mob: &Mob<'_>) -> bool {
             if self.can_use_once {
                 if !self.can_use {
                     return false;
@@ -547,7 +685,7 @@ mod tests {
             self.can_use
         }
 
-        fn can_continue_to_use(&mut self, _mob: &dyn PathfinderMob) -> bool {
+        fn can_continue_to_use(&mut self, _mob: &Mob<'_>) -> bool {
             self.can_continue
         }
 
@@ -563,9 +701,12 @@ mod tests {
             self.requires_update_every_tick
         }
 
-        fn tick(&mut self, _mob: &dyn PathfinderMob, _entity: &SharedEntity) {
+        fn tick(&mut self, mob: &Mob<'_>) {
             if let Some(tick_count) = self.tick_count {
                 tick_count.fetch_add(1, Ordering::Relaxed);
+            }
+            if self.asserts_panicking {
+                assert!(mob.is_panicking(), "a panic goal runs beside this one");
             }
         }
     }
@@ -575,14 +716,12 @@ mod tests {
     #[test]
     fn lower_priority_goal_replaces_running_goal_for_same_control() {
         let mob = Arc::new(TestPathfinderMob::new());
-        let mob_entity: SharedEntity = Arc::<TestPathfinderMob>::clone(&mob);
-        let mut selector = GoalSelector::new();
+        let selector = GoalSelector::new();
         selector.add_goal(5, StaticGoal::new(GoalControls::MOVE));
-        selector.tick(mob.as_ref(), &mob_entity);
+        selector.tick(&mob.mob());
 
         selector.add_goal(3, StaticGoal::new(GoalControls::MOVE));
-        selector.tick(mob.as_ref(), &mob_entity);
-
+        selector.tick(&mob.mob());
         assert_eq!(selector.running_goal_count(), 1);
         assert!(selector.is_priority_running(3));
     }
@@ -590,14 +729,12 @@ mod tests {
     #[test]
     fn non_interruptable_goal_blocks_replacement() {
         let mob = Arc::new(TestPathfinderMob::new());
-        let mob_entity: SharedEntity = Arc::<TestPathfinderMob>::clone(&mob);
-        let mut selector = GoalSelector::new();
+        let selector = GoalSelector::new();
         selector.add_goal(5, StaticGoal::new(GoalControls::MOVE).non_interruptable());
-        selector.tick(mob.as_ref(), &mob_entity);
+        selector.tick(&mob.mob());
 
         selector.add_goal(3, StaticGoal::new(GoalControls::MOVE));
-        selector.tick(mob.as_ref(), &mob_entity);
-
+        selector.tick(&mob.mob());
         assert_eq!(selector.running_goal_count(), 1);
         assert!(selector.is_priority_running(5));
     }
@@ -605,13 +742,12 @@ mod tests {
     #[test]
     fn disabled_control_stops_running_goal() {
         let mob = Arc::new(TestPathfinderMob::new());
-        let mob_entity: SharedEntity = Arc::<TestPathfinderMob>::clone(&mob);
-        let mut selector = GoalSelector::new();
+        let selector = GoalSelector::new();
         selector.add_goal(5, StaticGoal::new(GoalControls::MOVE));
-        selector.tick(mob.as_ref(), &mob_entity);
+        selector.tick(&mob.mob());
 
         selector.disable_control(GoalControl::Move);
-        selector.tick(mob.as_ref(), &mob_entity);
+        selector.tick(&mob.mob());
 
         assert_eq!(selector.running_goal_count(), 0);
     }
@@ -620,17 +756,16 @@ mod tests {
     fn tick_running_goals_respects_requires_update_every_tick() {
         RUNNING_TICK_COUNT.store(0, Ordering::Relaxed);
         let mob = Arc::new(TestPathfinderMob::new());
-        let mob_entity: SharedEntity = Arc::<TestPathfinderMob>::clone(&mob);
-        let mut selector = GoalSelector::new();
+        let selector = GoalSelector::new();
         selector.add_goal(
             5,
             StaticGoal::new(GoalControls::MOVE)
                 .with_update_every_tick()
                 .with_tick_counter(&RUNNING_TICK_COUNT),
         );
-        selector.tick(mob.as_ref(), &mob_entity);
+        selector.tick(&mob.mob());
 
-        selector.tick_running_goals(mob.as_ref(), &mob_entity, false);
+        selector.tick_running_goals(&mob.mob(), false);
 
         assert_eq!(RUNNING_TICK_COUNT.load(Ordering::Relaxed), 2);
     }
@@ -638,8 +773,7 @@ mod tests {
     #[test]
     fn cleanup_stops_goal_that_can_no_longer_continue() {
         let mob = Arc::new(TestPathfinderMob::new());
-        let mob_entity: SharedEntity = Arc::<TestPathfinderMob>::clone(&mob);
-        let mut selector = GoalSelector::new();
+        let selector = GoalSelector::new();
         selector.add_goal(
             5,
             StaticGoal::new(GoalControls::MOVE)
@@ -647,8 +781,8 @@ mod tests {
                 .with_can_use_once(),
         );
 
-        selector.tick(mob.as_ref(), &mob_entity);
-        selector.tick(mob.as_ref(), &mob_entity);
+        selector.tick(&mob.mob());
+        selector.tick(&mob.mob());
 
         assert_eq!(selector.running_goal_count(), 0);
     }
@@ -656,51 +790,236 @@ mod tests {
     #[test]
     fn running_panic_goal_is_visible_to_pathfinder_mob() {
         let mob = Arc::new(TestPathfinderMob::new());
-        let mob_entity: SharedEntity = Arc::<TestPathfinderMob>::clone(&mob);
-        mob.mob_base()
-            .goal_selector()
-            .lock()
-            .add_goal(1, StaticGoal::new(GoalControls::MOVE).with_panic_goal());
+        let selector = mob.mob().mob_base().goal_selector();
+        selector.add_goal(1, StaticGoal::new(GoalControls::MOVE).with_panic_goal());
 
-        assert!(!mob.is_panicking());
+        assert!(!mob.mob().is_panicking());
 
-        mob.mob_base()
-            .goal_selector()
-            .lock()
-            .tick(mob.as_ref(), &mob_entity);
+        selector.tick(&mob.mob());
 
-        assert!(
+        assert!(selector.has_running_panic_goal());
+        assert!(mob.mob().is_panicking());
+    }
+
+    /// A goal reads its own mob's selector while it ticks, as vanilla goals
+    /// may; the selector is unlocked around every callback.
+    #[test]
+    fn goal_can_read_its_own_selector_while_ticking() {
+        let mob = Arc::new(TestPathfinderMob::new());
+        let selector = mob.mob().mob_base().goal_selector();
+        selector.add_goal(1, StaticGoal::new(GoalControls::MOVE).with_panic_goal());
+        selector.add_goal(
+            2,
+            StaticGoal::new(GoalControls::LOOK).asserting_panicking_while_ticking(),
+        );
+
+        selector.tick(&mob.mob());
+        selector.tick_running_goals(&mob.mob(), true);
+
+        assert_eq!(selector.running_goal_count(), 2);
+    }
+
+    type CallbackLog = Arc<SyncMutex<Vec<(&'static str, &'static str, usize)>>>;
+
+    /// Logs its own selector's running goal count from each callback.
+    struct RunningCountProbe {
+        name: &'static str,
+        controls: GoalControls,
+        log: CallbackLog,
+    }
+
+    impl RunningCountProbe {
+        fn record(&self, mob: &Mob<'_>, callback: &'static str) {
+            let running = mob.mob_base().goal_selector().running_goal_count();
+            self.log.lock().push((self.name, callback, running));
+        }
+    }
+
+    impl Goal for RunningCountProbe {
+        fn controls(&self) -> GoalControls {
+            self.controls
+        }
+
+        fn can_use(&mut self, mob: &Mob<'_>) -> bool {
+            self.record(mob, "can_use");
+            true
+        }
+
+        fn can_continue_to_use(&mut self, mob: &Mob<'_>) -> bool {
+            self.record(mob, "can_continue_to_use");
+            true
+        }
+
+        fn start(&mut self, mob: &Mob<'_>) {
+            self.record(mob, "start");
+        }
+
+        fn stop(&mut self, mob: &Mob<'_>) {
+            self.record(mob, "stop");
+        }
+
+        fn tick(&mut self, mob: &Mob<'_>) {
+            self.record(mob, "tick");
+        }
+    }
+
+    #[test]
+    fn callbacks_see_running_state_change_as_goals_start_and_stop() {
+        let mob = Arc::new(TestPathfinderMob::new());
+        let selector = mob.mob().mob_base().goal_selector();
+        let log = CallbackLog::default();
+        selector.add_goal(
+            5,
+            RunningCountProbe {
+                name: "low",
+                controls: GoalControls::MOVE,
+                log: Arc::clone(&log),
+            },
+        );
+        selector.tick(&mob.mob());
+        log.lock().clear();
+
+        selector.add_goal(
+            3,
+            RunningCountProbe {
+                name: "high",
+                controls: GoalControls::MOVE,
+                log: Arc::clone(&log),
+            },
+        );
+        selector.tick(&mob.mob());
+
+        assert_eq!(
+            *log.lock(),
+            [
+                ("low", "can_continue_to_use", 1),
+                ("high", "can_use", 1),
+                ("low", "stop", 0),
+                ("high", "start", 1),
+                ("high", "tick", 1),
+            ]
+        );
+    }
+
+    /// Disables MOVE on its own selector from `can_use`, then declines to start.
+    struct DisablesMove;
+
+    impl Goal for DisablesMove {
+        fn controls(&self) -> GoalControls {
+            GoalControls::EMPTY
+        }
+
+        fn can_use(&mut self, mob: &Mob<'_>) -> bool {
             mob.mob_base()
                 .goal_selector()
-                .lock()
-                .has_running_panic_goal()
-        );
-        assert!(mob.is_panicking());
+                .disable_control(GoalControl::Move);
+            false
+        }
+    }
+
+    #[test]
+    fn control_disabled_from_a_callback_applies_to_later_goals_in_the_same_tick() {
+        let mob = Arc::new(TestPathfinderMob::new());
+        let selector = mob.mob().mob_base().goal_selector();
+        selector.add_goal(1, DisablesMove);
+        selector.add_goal(2, StaticGoal::new(GoalControls::MOVE));
+
+        selector.tick(&mob.mob());
+
+        assert_eq!(selector.running_goal_count(), 0);
+    }
+
+    /// Adds a LOOK goal to its own selector when it starts.
+    struct AddsGoalOnStart;
+
+    impl Goal for AddsGoalOnStart {
+        fn controls(&self) -> GoalControls {
+            GoalControls::EMPTY
+        }
+
+        fn can_use(&mut self, _mob: &Mob<'_>) -> bool {
+            true
+        }
+
+        fn start(&mut self, mob: &Mob<'_>) {
+            mob.mob_base()
+                .goal_selector()
+                .add_goal(9, StaticGoal::new(GoalControls::LOOK));
+        }
+    }
+
+    #[test]
+    fn goal_added_from_a_callback_takes_part_from_the_next_tick() {
+        let mob = Arc::new(TestPathfinderMob::new());
+        let selector = mob.mob().mob_base().goal_selector();
+        selector.add_goal(1, AddsGoalOnStart);
+        selector.add_goal(2, StaticGoal::new(GoalControls::MOVE));
+
+        selector.tick(&mob.mob());
+
+        assert_eq!(selector.available_goal_priorities(), [1, 2, 9]);
+        assert!(!selector.is_priority_running(9));
+        assert_eq!(selector.running_goal_count(), 2);
+
+        selector.tick(&mob.mob());
+
+        assert!(selector.is_priority_running(9));
+        assert_eq!(selector.running_goal_count(), 3);
+    }
+
+    /// Removes every goal of its own selector while it ticks.
+    struct RemovesGoalsOnTick;
+
+    impl Goal for RemovesGoalsOnTick {
+        fn controls(&self) -> GoalControls {
+            GoalControls::EMPTY
+        }
+
+        fn can_use(&mut self, _mob: &Mob<'_>) -> bool {
+            true
+        }
+
+        fn tick(&mut self, mob: &Mob<'_>) {
+            mob.mob_base()
+                .goal_selector()
+                .remove_all_goals(mob, |_| true);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "goal selector used from inside one of its goals")]
+    fn removing_goals_from_a_callback_panics() {
+        let mob = Arc::new(TestPathfinderMob::new());
+        let selector = mob.mob().mob_base().goal_selector();
+        selector.add_goal(1, RemovesGoalsOnTick);
+
+        selector.tick(&mob.mob());
     }
 
     #[test]
     fn remove_all_goals_stops_matching_running_goals_and_keeps_others() {
         let mob = Arc::new(TestPathfinderMob::new());
-        let mob_entity: SharedEntity = Arc::<TestPathfinderMob>::clone(&mob);
-        let mut selector = GoalSelector::new();
+        let selector = GoalSelector::new();
         selector.add_goal(3, StaticGoal::new(GoalControls::MOVE));
         selector.add_goal(7, StaticGoal::new(GoalControls::LOOK));
-        selector.tick(mob.as_ref(), &mob_entity);
+        selector.tick(&mob.mob());
         assert_eq!(selector.running_goal_count(), 2);
 
-        selector.remove_all_goals(mob.as_ref(), |goal| goal.controls() == GoalControls::MOVE);
+        selector.remove_all_goals(&mob.mob(), |goal| goal.controls() == GoalControls::MOVE);
 
-        assert_eq!(selector.available_goal_count(), 1);
-        assert!(
-            selector.is_priority_running(7),
-            "the non-matching goal must keep running through removal"
-        );
-        assert!(
-            !selector.is_priority_running(3),
-            "the removed goal must be gone entirely"
-        );
+        {
+            assert_eq!(selector.available_goal_count(), 1);
+            assert!(
+                selector.is_priority_running(7),
+                "the non-matching goal must keep running through removal"
+            );
+            assert!(
+                !selector.is_priority_running(3),
+                "the removed goal must be gone entirely"
+            );
+        }
 
-        selector.tick(mob.as_ref(), &mob_entity);
+        selector.tick(&mob.mob());
         assert_eq!(selector.running_goal_count(), 1);
         assert!(selector.is_priority_running(7));
     }
@@ -708,19 +1027,18 @@ mod tests {
     #[test]
     fn remove_goal_stops_and_removes_only_the_matching_handle() {
         let mob = Arc::new(TestPathfinderMob::new());
-        let mob_entity: SharedEntity = Arc::<TestPathfinderMob>::clone(&mob);
-        let mut selector = GoalSelector::new();
+        let selector = GoalSelector::new();
         let first = selector.add_goal(3, StaticGoal::new(GoalControls::MOVE));
         selector.add_goal(7, StaticGoal::new(GoalControls::MOVE));
-        selector.tick(mob.as_ref(), &mob_entity);
+        selector.tick(&mob.mob());
         assert!(selector.is_priority_running(3));
 
-        selector.remove_goal(mob.as_ref(), first);
+        selector.remove_goal(&mob.mob(), first);
 
         assert_eq!(selector.available_goal_count(), 1);
         assert!(!selector.is_priority_running(3));
 
-        selector.tick(mob.as_ref(), &mob_entity);
+        selector.tick(&mob.mob());
         assert_eq!(selector.running_goal_count(), 1);
         assert!(selector.is_priority_running(7));
     }
@@ -728,18 +1046,13 @@ mod tests {
     #[test]
     fn pathfinder_mob_remove_free_will_clears_all_goals() {
         let mob = Arc::new(TestPathfinderMob::new());
-        let mob_entity: SharedEntity = Arc::<TestPathfinderMob>::clone(&mob);
-        {
-            let mut selector = mob.mob_base().goal_selector().lock();
-            selector.add_goal(1, StaticGoal::new(GoalControls::MOVE));
-            selector.add_goal(2, StaticGoal::new(GoalControls::LOOK));
-            selector.tick(mob.as_ref(), &mob_entity);
-            assert_eq!(selector.running_goal_count(), 2);
-        }
+        let selector = mob.mob().mob_base().goal_selector();
+        selector.add_goal(1, StaticGoal::new(GoalControls::MOVE));
+        selector.add_goal(2, StaticGoal::new(GoalControls::LOOK));
+        selector.tick(&mob.mob());
+        assert_eq!(selector.running_goal_count(), 2);
 
-        mob.remove_free_will();
-
-        let selector = mob.mob_base().goal_selector().lock();
+        mob.mob().remove_free_will();
         assert_eq!(selector.available_goal_count(), 0);
         assert_eq!(selector.running_goal_count(), 0);
     }

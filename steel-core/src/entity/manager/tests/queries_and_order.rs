@@ -1,6 +1,9 @@
+use crate::entity::EntityTable;
+use crate::entity::WeakSelf;
 use std::{sync::atomic::AtomicUsize, thread};
 
 use super::*;
+use crate::entity::{EntityMethods, EntityProps};
 
 // Models Vanilla targets such as Happy Ghasts whose collision eligibility depends on the source.
 struct SourceSelectiveHardCollisionTarget {
@@ -17,6 +20,7 @@ impl SourceSelectiveHardCollisionTarget {
                 position,
                 vanilla_entities::ITEM.dimensions,
                 Weak::new(),
+                WeakSelf::detached(),
             ),
             accepted_source_id,
         })
@@ -25,6 +29,19 @@ impl SourceSelectiveHardCollisionTarget {
 
 crate::entity::impl_test_downcast_type!(SourceSelectiveHardCollisionTarget);
 
+impl EntityTable for SourceSelectiveHardCollisionTarget {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        can_be_collided_with: Self::entity_can_be_collided_with,
+        ..EntityProps::new()
+    };
+}
+
+impl SourceSelectiveHardCollisionTarget {
+    fn entity_can_be_collided_with(&self, other: Option<&dyn Entity>) -> bool {
+        other.is_some_and(|source| source.id() == self.accepted_source_id)
+    }
+}
+
 impl Entity for SourceSelectiveHardCollisionTarget {
     fn base(&self) -> &EntityBase {
         &self.base
@@ -32,10 +49,6 @@ impl Entity for SourceSelectiveHardCollisionTarget {
 
     fn entity_type(&self) -> EntityTypeRef {
         &vanilla_entities::ITEM
-    }
-
-    fn can_be_collided_with(&self, other: Option<&dyn Entity>) -> bool {
-        other.is_some_and(|source| source.id() == self.accepted_source_id)
     }
 }
 
@@ -53,6 +66,7 @@ impl BroadCollisionSourceEntity {
                 position,
                 vanilla_entities::ITEM.dimensions,
                 Weak::new(),
+                WeakSelf::detached(),
             ),
             accepted_target_id,
         })
@@ -61,6 +75,13 @@ impl BroadCollisionSourceEntity {
 
 crate::entity::impl_test_downcast_type!(BroadCollisionSourceEntity);
 
+impl EntityTable for BroadCollisionSourceEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        can_collide_with: |entity, other| other.id() == entity.accepted_target_id,
+        ..EntityProps::new()
+    };
+}
+
 impl Entity for BroadCollisionSourceEntity {
     fn base(&self) -> &EntityBase {
         &self.base
@@ -68,10 +89,6 @@ impl Entity for BroadCollisionSourceEntity {
 
     fn entity_type(&self) -> EntityTypeRef {
         &vanilla_entities::ITEM
-    }
-
-    fn can_collide_with(&self, other: &dyn Entity) -> bool {
-        other.id() == self.accepted_target_id
     }
 }
 

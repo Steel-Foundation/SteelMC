@@ -1,19 +1,20 @@
+use crate::entity::prelude::*;
 use std::iter::once;
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::Arc;
 
 use glam::DVec3;
 use steel_registry::vanilla_game_rules::MAX_ENTITY_CRAMMING;
 use steel_utils::ChunkPos;
 
 use super::EntityPush;
-use super::test_fixtures::{CustomContact, DEFAULT_ENTITIES, Factory, Fixture, player};
+use super::test_fixtures::{DEFAULT_ENTITIES, Factory, Fixture, LIVING_FIXTURES, player};
 use crate::bootstrap::init_globals;
-use crate::entity::{Entity, next_entity_id};
+use crate::entity::next_entity_id;
 use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 
 #[test]
 fn mixed_species_pushes_match_sequential_contacts_and_custom_callbacks() {
-    let pushers = DEFAULT_ENTITIES[..6]
+    let pushers = DEFAULT_ENTITIES[..LIVING_FIXTURES]
         .iter()
         .copied()
         .chain(once(("player", player as Factory)));
@@ -85,7 +86,7 @@ fn pushes_match_sequential_contacts_at_the_cramming_boundary() {
                         64.0,
                         1.6 + f64::from(index / 5) * 0.02,
                     );
-                    let entity = DEFAULT_ENTITIES[index as usize % 6].1(
+                    let entity = DEFAULT_ENTITIES[index as usize % LIVING_FIXTURES].1(
                         &fixture.world,
                         next_entity_id(),
                         position,
@@ -137,32 +138,17 @@ fn pushes_match_sequential_contacts_at_the_cramming_boundary() {
                     actual
                         .as_living_entity()
                         .expect("actual living")
-                        .get_health()
+                        .health()
                         .to_bits(),
                     expected
                         .as_living_entity()
                         .expect("reference living")
-                        .get_health()
+                        .health()
                         .to_bits()
                 );
             }
         }
     }
-}
-
-#[test]
-fn bat_keeps_its_empty_push_entities_override() {
-    let reference = Fixture::new(DEFAULT_ENTITIES[6].1, false);
-    let actual = Fixture::new(DEFAULT_ENTITIES[6].1, false);
-    reference.reset(0);
-    actual.reset(0);
-
-    actual.entities[0]
-        .as_living_entity()
-        .expect("bat")
-        .push_entities();
-
-    actual.assert_same_state(&reference, "bat", 0);
 }
 
 #[test]
@@ -212,12 +198,6 @@ fn default_impulses_preserve_bits_and_custom_velocity_accessors() {
             }
         }
     }
-
-    let custom = CustomContact::new(Arc::downgrade(&world.world));
-    custom.push_impulse(DVec3::X);
-    assert_eq!(custom.velocity_writes.load(Ordering::Relaxed), 1);
-    assert_eq!(custom.sync_writes.load(Ordering::Relaxed), 1);
-    assert_eq!(custom.velocity(), DVec3::X);
 }
 
 // Expected values come from vanilla 26.3 `Entity.push` on Java 25 and are compared bit for bit.
@@ -283,4 +263,19 @@ fn separation_rounding_matches_java_reference() {
 
         assert_eq!(actual, expected, "offset ({x}, {z})");
     }
+}
+
+#[test]
+fn bat_keeps_its_empty_push_entities_override() {
+    let reference = Fixture::new(DEFAULT_ENTITIES[6].1, false);
+    let actual = Fixture::new(DEFAULT_ENTITIES[6].1, false);
+    reference.reset(0);
+    actual.reset(0);
+
+    actual.entities[0]
+        .as_living_entity()
+        .expect("bat")
+        .push_entities();
+
+    actual.assert_same_state(&reference, "bat", 0);
 }

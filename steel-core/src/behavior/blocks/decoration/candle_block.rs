@@ -70,7 +70,7 @@ impl CandleBlock {
     #[must_use]
     pub fn is_lit(state: steel_utils::BlockStateId) -> bool {
         let block = state.get_block();
-        (block.has_tag(&BlockTag::CANDLES) || block.has_tag(&BlockTag::CANDLE_CAKES))
+        (block.has_tag(BlockTag::CANDLES) || block.has_tag(BlockTag::CANDLE_CAKES))
             && state.try_get_value(LIT_PROPERTY) == Some(true)
     }
 
@@ -174,7 +174,7 @@ impl BlockBehavior for CandleBlock {
         state: steel_utils::BlockStateId,
         world: &Arc<World>,
         hit: &ClipHitResult,
-        projectile: &dyn Projectile,
+        projectile: &Projectile<'_>,
     ) {
         let Some(lit_state) = Self::projectile_lit_state(state, projectile.is_on_fire()) else {
             return;

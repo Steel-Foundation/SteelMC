@@ -4,9 +4,8 @@ use steel_utils::{DowncastTypeKey, WorldAabb};
 use super::selector::{Goal, GoalControls};
 use super::target_goal::{TargetGoalBase, follow_distance};
 use crate::entity::ai::targeting::TargetingConditions;
-use crate::entity::{PathfinderMob, SharedEntity};
+use crate::entity::{Mob, SharedEntity};
 
-const HURT_BY_UNSEEN_MEMORY_TICKS: i32 = 300;
 const ALERT_RANGE_Y: f64 = 10.0;
 
 pub(crate) struct HurtByTargetGoal {
@@ -52,7 +51,7 @@ impl HurtByTargetGoal {
         self
     }
 
-    fn alert_others(&self, mob: &dyn PathfinderMob, hurt_by_mob: &SharedEntity) {
+    fn alert_others(&self, mob: &Mob<'_>, hurt_by_mob: &SharedEntity) {
         let Some(world) = mob.level() else {
             return;
         };
@@ -106,7 +105,7 @@ impl Goal for HurtByTargetGoal {
         GoalControls::TARGET
     }
 
-    fn can_use(&mut self, mob: &dyn PathfinderMob) -> bool {
+    fn can_use(&mut self, mob: &Mob<'_>) -> bool {
         let timestamp = mob.last_hurt_by_mob_timestamp();
         if timestamp == self.timestamp {
             return false;
@@ -130,15 +129,18 @@ impl Goal for HurtByTargetGoal {
             return false;
         }
 
-        self.target_goal
-            .can_attack(mob, hurt_by_mob.as_living_entity(), &self.targeting)
+        self.target_goal.can_attack(
+            mob,
+            hurt_by_mob.as_living_entity().as_ref(),
+            &self.targeting,
+        )
     }
 
-    fn can_continue_to_use(&mut self, mob: &dyn PathfinderMob) -> bool {
+    fn can_continue_to_use(&mut self, mob: &Mob<'_>) -> bool {
         self.target_goal.can_continue_to_use(mob)
     }
 
-    fn start(&mut self, mob: &dyn PathfinderMob) {
+    fn start(&mut self, mob: &Mob<'_>) {
         let Some(hurt_by_mob) = mob.last_hurt_by_mob() else {
             return;
         };
@@ -146,8 +148,7 @@ impl Goal for HurtByTargetGoal {
         let _ = mob.set_target(Some(&hurt_by_mob));
         self.target_goal.set_target_mob(mob.target());
         self.timestamp = mob.last_hurt_by_mob_timestamp();
-        self.target_goal
-            .set_unseen_memory_ticks(HURT_BY_UNSEEN_MEMORY_TICKS);
+        self.target_goal.set_unseen_memory_ticks(300);
 
         if self.alert_same_type {
             self.alert_others(mob, &hurt_by_mob);
@@ -156,7 +157,7 @@ impl Goal for HurtByTargetGoal {
         self.target_goal.start();
     }
 
-    fn stop(&mut self, mob: &dyn PathfinderMob) {
+    fn stop(&mut self, mob: &Mob<'_>) {
         self.target_goal.stop(mob);
     }
 }
@@ -169,42 +170,43 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
+
+    use crate::entity::prelude::*;
+
     use crate::behavior::init_behaviors;
-    use crate::entity::entities::{CowEntity, PigEntity};
-    use crate::entity::{Entity, LivingEntity, Mob};
-    use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
-    use steel_utils::ChunkPos;
+    use crate::entity::Entity;
+    use crate::entity::entities::ChickenEntity;
+    use crate::test_support::fresh_loaded_test_world;
 
     #[test]
     fn targets_attacker_and_alerts_unassigned_same_type_mobs() {
         init_vanilla_registry();
         init_behaviors();
-        let world_fixture = fresh_test_world("hurt_by_target_goal");
+        let world_fixture = fresh_loaded_test_world("hurt_by_target_goal");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
 
-        let hunter = Arc::new(PigEntity::new(
-            &vanilla_entities::PIG,
+        let hunter = ChickenEntity::new(
+            &vanilla_entities::CHICKEN,
             1,
             DVec3::new(8.0, 65.0, 8.0),
             Arc::downgrade(world),
-        ));
-        let ally = Arc::new(PigEntity::new(
-            &vanilla_entities::PIG,
+        );
+        let ally = ChickenEntity::new(
+            &vanilla_entities::CHICKEN,
             2,
             DVec3::new(9.0, 65.0, 8.0),
             Arc::downgrade(world),
-        ));
-        let attacker = Arc::new(CowEntity::new(
-            &vanilla_entities::COW,
+        );
+        let attacker = ChickenEntity::new(
+            &vanilla_entities::CHICKEN,
             3,
             DVec3::new(10.0, 65.0, 8.0),
             Arc::downgrade(world),
-        ));
+        );
 
-        let hunter_entity: SharedEntity = Arc::<PigEntity>::clone(&hunter);
-        let ally_entity: SharedEntity = Arc::<PigEntity>::clone(&ally);
-        let attacker_entity: SharedEntity = Arc::<CowEntity>::clone(&attacker);
+        let hunter_entity: SharedEntity = Arc::<ChickenEntity>::clone(&hunter);
+        let ally_entity: SharedEntity = Arc::<ChickenEntity>::clone(&ally);
+        let attacker_entity: SharedEntity = Arc::<ChickenEntity>::clone(&attacker);
         for entity in [hunter_entity, ally_entity, Arc::clone(&attacker_entity)] {
             world
                 .try_add_entity(entity)
@@ -212,16 +214,16 @@ mod tests {
         }
 
         hunter.advance_tick_count();
-        hunter.set_last_hurt_by_mob(Some(&attacker_entity));
+        hunter.living().set_last_hurt_by_mob(Some(&attacker_entity));
         let mut goal = HurtByTargetGoal::new().set_alert_others([]);
 
-        assert!(goal.can_use(hunter.as_ref()));
-        goal.start(hunter.as_ref());
+        assert!(goal.can_use(&hunter.mob()));
+        goal.start(&hunter.mob());
 
-        let Some(hunter_target) = hunter.target() else {
+        let Some(hunter_target) = hunter.mob().target() else {
             panic!("hurt-by-target goal should assign the attacker");
         };
-        let Some(ally_target) = ally.target() else {
+        let Some(ally_target) = ally.mob().target() else {
             panic!("alerted same-type mob should receive the attacker");
         };
         assert_eq!(hunter_target.uuid(), attacker.uuid());

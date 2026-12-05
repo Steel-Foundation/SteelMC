@@ -1,21 +1,20 @@
-use super::{ItemFrameEntity, direction_3d_data_value};
+use super::ItemFrameEntity;
 use crate::{
     behavior::InteractionResult,
     entity::{
-        BlockAttachedEntity, Entity, EntityBase, EntityMoveError, EntitySyncedData, HangingEntity,
-        ItemFrame, SharedEntity, damage::DamageSource, entities::ItemEntity,
+        EntityProps, EntityTable, HangingEntity, ItemFrame, block_attached, damage::DamageSource,
+        prelude::*,
     },
     maps::MapItemSavedData,
     physics::{MoveResult, MoverType},
     player::Player,
-    world::{Explosion, World},
+    world::World,
 };
 use glam::DVec3;
 use simdnbt::{borrow::NbtCompound as BorrowedNbtCompoundView, owned::NbtCompound};
-use std::sync::Arc;
 use steel_registry::{
-    data_components::vanilla_components::MAP_ID, entity_type::EntityTypeRef, item_stack::ItemStack,
-    sound_events, vanilla_damage_type_tags::DamageTypeTag, vanilla_entities, vanilla_game_events,
+    data_components::vanilla_components::MAP_ID, item_stack::ItemStack, sound_events,
+    vanilla_damage_type_tags::DamageTypeTag, vanilla_entities, vanilla_game_events,
 };
 use steel_utils::{
     Direction,
@@ -23,56 +22,27 @@ use steel_utils::{
     types::InteractionHand,
 };
 
-impl Entity for ItemFrameEntity {
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
+impl EntityTable for ItemFrameEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        spawn_data: |frame| frame.direction().get_3d_data_value(),
+        hurt: Self::entity_hurt,
+        interact: Self::entity_interact,
+        push_impulse: Self::entity_push_impulse,
+        move_entity: Self::entity_move_entity,
+        ..block_attached::entity_props()
+    };
+}
 
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    fn spawn_data(&self) -> i32 {
-        direction_3d_data_value(*self.entity_data.lock().hanging_entity.direction.get())
-    }
-
-    fn spawn_position(&self) -> DVec3 {
-        let block_pos = self.block_attached_entity_base.pos();
-        DVec3::new(
-            f64::from(block_pos.x()),
-            f64::from(block_pos.y()),
-            f64::from(block_pos.z()),
-        )
-    }
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn tick(self: Arc<Self>) {
-        self.tick_block_attached_entity();
-    }
-
-    fn is_pickable(&self) -> bool {
-        self.is_pickable_block_attached_entity()
-    }
-
-    fn ignore_explosion(&self, explosion: &dyn Explosion) -> bool {
-        explosion
-            .direct_source_entity()
-            .is_some_and(Entity::is_in_water)
-            || !explosion.should_affect_blocklike_entities()
-    }
-
-    fn hurt(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
+impl ItemFrameEntity {
+    fn entity_hurt(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
         if self.frame_state.lock().fixed {
             return (source.bypasses_invulnerability() || source.is_creative_player())
-                && self.hurt_block_attached_entity(world, source, amount);
+                && block_attached::hurt(self, world, source, amount);
         }
         if self.is_invulnerable_to_base(source) {
             return false;
         }
-        if !source.is(&DamageTypeTag::IS_EXPLOSION) && !self.item().is_empty() {
+        if !source.is(DamageTypeTag::IS_EXPLOSION) && !self.item().is_empty() {
             self.drop_contents(source.causing_entity().map(AsRef::as_ref), false);
             self.game_event_with_source_entity(
                 &vanilla_game_events::BLOCK_CHANGE,
@@ -89,14 +59,10 @@ impl Entity for ItemFrameEntity {
             );
             return true;
         }
-        self.hurt_block_attached_entity(world, source, amount)
+        block_attached::hurt(self, world, source, amount)
     }
 
-    fn kill(&self, _world: &World) {
-        self.kill_attributed(None);
-    }
-
-    fn interact(
+    fn entity_interact(
         &self,
         player: &Player,
         hand: InteractionHand,
@@ -141,47 +107,20 @@ impl Entity for ItemFrameEntity {
         InteractionResult::Success
     }
 
-    fn spawn_at_location(&self, item: ItemStack, y_offset: f64) -> Option<Arc<ItemEntity>> {
-        let direction = self.direction().offset_vec().as_dvec3();
-        let drop_offset = f64::from(0.15_f32);
-        self.spawn_at_location_with_offset(
-            item,
-            DVec3::new(
-                direction.x * drop_offset,
-                y_offset,
-                direction.z * drop_offset,
-            ),
-        )
-    }
-
-    fn skip_attack_interaction(&self, source: &SharedEntity) -> bool {
-        self.skip_attack_interaction_block_attached_entity(source)
-    }
-
-    fn push_impulse(&self, impulse: DVec3) {
+    fn entity_push_impulse(&self, impulse: DVec3) {
         if !self.frame_state.lock().fixed {
-            self.push_impulse_block_attached_entity(impulse);
+            block_attached::push_impulse(self, impulse);
         }
     }
 
-    fn move_entity(self: Arc<Self>, mover_type: MoverType, delta: DVec3) -> Option<MoveResult> {
+    fn entity_move_entity(&self, mover_type: MoverType, delta: DVec3) -> Option<MoveResult> {
         if self.frame_state.lock().fixed {
             return None;
         }
-        self.move_entity_block_attached_entity(mover_type, delta)
+        block_attached::move_entity(self, mover_type, delta)
     }
 
-    fn refresh_dimensions(&self) {
-        self.refresh_dimensions_block_attached_entity();
-    }
-
-    fn try_set_position(&self, pos: DVec3) -> Result<(), EntityMoveError> {
-        self.try_set_position_block_attached_entity(pos)
-    }
-
-    fn save_additional(&self, nbt: &mut NbtCompound) {
-        self.save_block_attached_entity(nbt);
-
+    pub(super) fn save_item_frame(&self, nbt: &mut NbtCompound) {
         let entity_data = self.entity_data.lock();
         let item = entity_data.item.get();
         if !item.is_empty() {
@@ -191,16 +130,18 @@ impl Entity for ItemFrameEntity {
         nbt.insert("ItemDropChance", self.frame_state.lock().drop_chance);
         nbt.insert(
             "Facing",
-            direction_3d_data_value(*entity_data.hanging_entity.direction.get()) as i8,
+            entity_data
+                .hanging_entity
+                .direction
+                .get()
+                .get_3d_data_value() as i8,
         );
         drop(entity_data);
         nbt.insert("Invisible", i8::from(self.is_invisible()));
         nbt.insert("Fixed", i8::from(self.frame_state.lock().fixed));
     }
 
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.load_block_attached_entity(nbt);
-
+    pub(super) fn load_item_frame(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
         let item = nbt
             .compound("Item")
             .and_then(|tag| ItemStack::from_borrowed_compound(&tag))
@@ -219,8 +160,11 @@ impl Entity for ItemFrameEntity {
             .and_then(|value| value.codec_f32())
             .unwrap_or(1.0);
         self.frame_state.lock().fixed = nbt.byte_value("Fixed").is_some_and(|value| value != 0);
-        self.entity_data
-            .set_base_invisible_flag(nbt.byte_value("Invisible").is_some_and(|value| value != 0));
+        if let Some(synced) = self.synced_data() {
+            synced.set_base_invisible_flag(
+                nbt.byte_value("Invisible").is_some_and(|value| value != 0),
+            );
+        }
 
         let facing = nbt
             .get("Facing")

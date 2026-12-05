@@ -44,4 +44,4 @@ crate::impl_registry!(
     villager_types_by_key,
     villager_types
 );
-crate::impl_tagged_registry!(VillagerTypeRegistry, villager_types_by_key, "villager type");
+crate::impl_tagged_registry!(VillagerTypeRegistry, "villager type");

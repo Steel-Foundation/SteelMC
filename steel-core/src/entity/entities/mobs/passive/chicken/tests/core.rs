@@ -1,4 +1,5 @@
 use super::*;
+use crate::bootstrap::init_globals;
 use steel_registry::init_vanilla_registry;
 
 #[test]
@@ -7,8 +8,8 @@ fn chicken_initializes_vanilla_living_attributes_and_health() {
 
     let chicken = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
 
-    assert_eq!(chicken.get_health().to_bits(), 4.0_f32.to_bits());
-    let attributes = chicken.attributes().lock();
+    assert_eq!(chicken.living().health().to_bits(), 4.0_f32.to_bits());
+    let attributes = chicken.living().attributes().lock();
     assert_eq!(
         attributes
             .required_value(vanilla_attributes::MAX_HEALTH)
@@ -41,22 +42,22 @@ fn chicken_sound_methods_follow_selected_sound_variant() {
     let source = DamageSource::environment(&vanilla_damage_types::GENERIC);
 
     assert_eq!(
-        Mob::ambient_sound(&chicken).map(|sound| &sound.key),
+        chicken.mob().ambient_sound().map(|sound| &sound.key),
         Some(&sound_events::ENTITY_CHICKEN_AMBIENT.key)
     );
 
     chicken.set_sound_variant(&vanilla_chicken_sound_variants::PICKY);
 
     assert_eq!(
-        Mob::ambient_sound(&chicken).map(|sound| &sound.key),
+        chicken.mob().ambient_sound().map(|sound| &sound.key),
         Some(&chicken.sound_variant().adult_sounds.ambient_sound.key)
     );
     assert_eq!(
-        LivingEntity::hurt_sound(&chicken, &source).map(|sound| &sound.key),
+        chicken.living().hurt_sound(&source).map(|sound| &sound.key),
         Some(&chicken.sound_variant().adult_sounds.hurt_sound.key)
     );
     assert_eq!(
-        LivingEntity::death_sound(&chicken).map(|sound| &sound.key),
+        chicken.living().death_sound().map(|sound| &sound.key),
         Some(&chicken.sound_variant().adult_sounds.death_sound.key)
     );
 }
@@ -66,10 +67,10 @@ fn chicken_sounds_switch_to_baby_set_for_babies() {
     init_vanilla_registry();
 
     let chicken = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
-    chicken.set_baby(true);
+    chicken.animal().set_baby(true);
 
     assert_eq!(
-        Mob::ambient_sound(&chicken).map(|sound| &sound.key),
+        chicken.mob().ambient_sound().map(|sound| &sound.key),
         Some(&sound_events::ENTITY_BABY_CHICKEN_AMBIENT.key)
     );
 }
@@ -80,17 +81,14 @@ fn chicken_jockey_rewards_ten_experience() {
 
     let chicken = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
 
-    let normal_reward = LivingEntity::base_experience_reward(&chicken);
+    let normal_reward = chicken.living().base_experience_reward();
     assert!(
         (1..=3).contains(&normal_reward),
         "adult chicken reward should be 1..=3, got {normal_reward}"
     );
 
     chicken.set_chicken_jockey(true);
-    assert_eq!(
-        LivingEntity::base_experience_reward(&chicken),
-        CHICKEN_JOCKEY_EXPERIENCE_REWARD
-    );
+    assert_eq!(chicken.living().base_experience_reward(), 10);
 }
 
 #[test]
@@ -99,25 +97,32 @@ fn chicken_jockey_does_not_despawn_far_away() {
 
     let chicken = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
 
-    assert!(!Mob::remove_when_far_away(&chicken, f64::MAX));
+    assert!(!chicken.mob().remove_when_far_away(f64::MAX));
 
     chicken.set_chicken_jockey(true);
-    assert!(Mob::remove_when_far_away(&chicken, f64::MAX));
+    assert!(chicken.mob().remove_when_far_away(f64::MAX));
 }
 
 #[test]
 fn chicken_breeding_offspring_inherits_parent_variant() {
-    init_vanilla_registry();
+    init_globals();
 
+    let world_fixture = fresh_test_world("chicken_breed_offspring");
+    let world = &world_fixture.world;
     let chicken = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
     let partner = ChickenEntity::new(&vanilla_entities::CHICKEN, 2, DVec3::ZERO, Weak::new());
-    let offspring = ChickenEntity::new(&vanilla_entities::CHICKEN, 3, DVec3::ZERO, Weak::new());
 
     chicken.set_variant(&vanilla_chicken_variants::WARM);
     partner.set_variant(&vanilla_chicken_variants::COLD);
-    offspring.set_variant(&vanilla_chicken_variants::TEMPERATE);
 
-    chicken.initialize_breed_offspring(&partner, &offspring);
+    let offspring = chicken
+        .animal()
+        .ageable()
+        .breed_offspring(world, &partner.animal().ageable())
+        .expect("chickens breed chickens");
+    let offspring = offspring
+        .downcast_ref::<ChickenEntity>()
+        .expect("chicken offspring is a chicken");
 
     let variant_key = &offspring.variant().key;
     assert!(
@@ -140,13 +145,9 @@ fn chicken_finalize_spawn_assigns_registered_variant_and_sound_variant() {
     );
 
     let difficulty = world.get_current_difficulty_at(chicken.block_position());
-    let _ = Mob::finalize_spawn(
-        &chicken,
-        world,
-        difficulty,
-        EntitySpawnReason::Natural,
-        None,
-    );
+    let _ = chicken
+        .mob()
+        .finalize_spawn(world, difficulty, EntitySpawnReason::Natural, None);
 
     assert!(
         REGISTRY
@@ -179,12 +180,12 @@ fn chicken_egg_timer_decrements_only_for_adult_non_jockeys() {
     chicken.tick_egg_laying();
     assert_eq!(chicken.egg_time(), 1);
 
-    chicken.set_baby(true);
+    chicken.animal().set_baby(true);
     chicken.set_egg_time(2);
     chicken.tick_egg_laying();
     assert_eq!(chicken.egg_time(), 2);
 
-    chicken.set_baby(false);
+    chicken.animal().set_baby(false);
     chicken.set_chicken_jockey(true);
     chicken.set_egg_time(2);
     chicken.tick_egg_laying();
@@ -209,8 +210,7 @@ fn chicken_resets_egg_timer_within_vanilla_range_after_laying() {
 
     let egg_time = chicken.egg_time();
     assert!(
-        (EGG_LAY_MIN_DELAY_TICKS..EGG_LAY_MIN_DELAY_TICKS + EGG_LAY_RANDOM_RANGE_TICKS)
-            .contains(&egg_time),
+        (6000..12000).contains(&egg_time),
         "egg timer should reset to the vanilla delay range, got {egg_time}"
     );
 }
@@ -228,9 +228,20 @@ fn chicken_slow_fall_reduces_downward_velocity() {
 
     let velocity = chicken.velocity();
     assert_eq!(velocity.x.to_bits(), 1.0_f64.to_bits());
-    assert!(
-        (velocity.y - velocity_input.y * f64::from(FALL_DRAG_Y)).abs() < 1e-6,
-        "fall drag should scale the downward velocity by the vanilla constant"
-    );
+    assert_eq!(velocity.y.to_bits(), (velocity_input.y * 0.6).to_bits());
     assert_eq!(velocity.z.to_bits(), 3.0_f64.to_bits());
+}
+
+#[test]
+fn chicken_construction_runs_the_animal_and_chicken_malus_steps() {
+    init_vanilla_registry();
+    let chicken = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
+
+    let malus = chicken.mob().mob_base().pathfinding_malus().lock();
+    assert_eq!(malus.get(PathType::Fire).to_bits(), (-1.0_f32).to_bits());
+    assert_eq!(
+        malus.get(PathType::FireInNeighbor).to_bits(),
+        16.0_f32.to_bits()
+    );
+    assert_eq!(malus.get(PathType::Water).to_bits(), 0.0_f32.to_bits());
 }

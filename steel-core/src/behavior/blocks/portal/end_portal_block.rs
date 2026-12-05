@@ -1,3 +1,4 @@
+use crate::entity::prelude::*;
 use std::sync::{Arc, Weak};
 
 use steel_macros::block_behavior;
@@ -207,7 +208,9 @@ mod tests {
     use crate::behavior::block::BlockBehavior;
     use crate::behavior::{BlockStateBehaviorExt, init_behaviors};
     use crate::block_entity::entities::{EndGatewayBlockEntity, EndPortalBlockEntity};
+    use crate::entity::WeakSelf;
     use crate::entity::{Entity, EntityBase};
+    use crate::entity::{EntityProps, EntityTable};
     use crate::portal::PortalKind;
     use crate::test_support::{TestLevel, fresh_test_world};
     use glam::DVec3;
@@ -220,6 +223,7 @@ mod tests {
     };
 
     use super::{EndGatewayBlock, EndPortalBlock};
+
     use steel_registry::vanilla_entities;
     use steel_utils::{BlockPos, Downcast as _};
 
@@ -258,6 +262,7 @@ mod tests {
                     DVec3::ZERO,
                     vanilla_entities::ITEM.dimensions,
                     Weak::new(),
+                    WeakSelf::detached(),
                 ),
             }
         }
@@ -273,6 +278,10 @@ mod tests {
         fn entity_type(&self) -> EntityTypeRef {
             &vanilla_entities::ITEM
         }
+    }
+
+    impl EntityTable for TestEntity {
+        const ENTITY: EntityProps<Self> = EntityProps::new();
     }
 
     #[test]

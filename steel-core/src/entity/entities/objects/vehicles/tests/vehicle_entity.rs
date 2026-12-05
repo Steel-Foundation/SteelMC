@@ -5,10 +5,10 @@ use steel_registry::{vanilla_damage_types, vanilla_entities, vanilla_items};
 use steel_utils::{ChunkPos, Downcast as _, WorldAabb};
 use text_components::TextComponent;
 
-use super::VehicleEntity;
+use super::VehicleEntity as _;
 use crate::entity::entities::ItemEntity;
 use crate::entity::entities::objects::vehicles::test_support;
-use crate::entity::{DamageSource, Entity, RemovalReason, SharedEntity};
+use crate::entity::{DamageSource, Entity, EntityMethods as _, RemovalReason, SharedEntity};
 use crate::test_support::TestWorld;
 use crate::world::World;
 
@@ -30,30 +30,38 @@ fn damage_accumulates_and_destruction_requires_more_than_forty() {
     let world = &fixture.world;
     let cart = test_support::spawned_minecart(world);
     let source = DamageSource::environment(&vanilla_damage_types::GENERIC);
-    let initial_direction = cart.hurt_dir();
+    let initial_direction = cart.vehicle_entity().hurt_dir();
 
     assert!(cart.hurt(world, &source, 2.0));
-    assert_eq!(cart.damage(), 20.0);
-    assert_eq!(cart.hurt_dir(), -initial_direction);
-    assert_eq!(cart.hurt_time(), 10);
+    assert_eq!(cart.vehicle_entity().damage(), 20.0);
+    assert_eq!(cart.vehicle_entity().hurt_dir(), -initial_direction);
+    assert_eq!(cart.vehicle_entity().hurt_time(), 10);
     assert!(!cart.is_removed());
 
     assert!(cart.hurt(world, &source, 2.0));
-    assert_eq!(cart.damage(), 40.0);
-    assert_eq!(cart.hurt_dir(), initial_direction);
+    assert_eq!(cart.vehicle_entity().damage(), 40.0);
+    assert_eq!(cart.vehicle_entity().hurt_dir(), initial_direction);
     assert!(!cart.is_removed());
     assert!(dropped_items(world, cart.position()).is_empty());
 
     assert!(cart.hurt(world, &source, 1.0));
-    assert_eq!(cart.damage(), 50.0);
+    assert_eq!(cart.vehicle_entity().damage(), 50.0);
     assert_eq!(cart.removal_reason(), Some(RemovalReason::Killed));
     assert_eq!(dropped_items(world, cart.position()).len(), 1);
 
-    let removed_state = (cart.hurt_time(), cart.hurt_dir(), cart.damage());
+    let removed_state = (
+        cart.vehicle_entity().hurt_time(),
+        cart.vehicle_entity().hurt_dir(),
+        cart.vehicle_entity().damage(),
+    );
 
     assert!(cart.hurt(world, &source, 100.0));
     assert_eq!(
-        (cart.hurt_time(), cart.hurt_dir(), cart.damage()),
+        (
+            cart.vehicle_entity().hurt_time(),
+            cart.vehicle_entity().hurt_dir(),
+            cart.vehicle_entity().damage()
+        ),
         removed_state,
     );
     assert_eq!(dropped_items(world, cart.position()).len(), 1);
@@ -85,7 +93,7 @@ fn destruction_respects_entity_drops_and_preserves_the_custom_name() {
         let item_entity = drops[0]
             .downcast_ref::<ItemEntity>()
             .expect("the vehicle drop should be an item entity");
-        let stack = item_entity.get_item();
+        let stack = item_entity.item();
 
         assert!(stack.is(&vanilla_items::MINECART));
         assert_eq!(stack.count(), 1);

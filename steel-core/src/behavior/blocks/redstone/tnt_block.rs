@@ -44,13 +44,13 @@ impl TntBlock {
         pos: BlockPos,
         owner: Option<&dyn Entity>,
     ) -> Arc<PrimedTntEntity> {
-        Arc::new(PrimedTntEntity::primed(
+        PrimedTntEntity::primed(
             &vanilla_entities::TNT,
             next_entity_id(),
             pos.get_bottom_center(),
             world,
             owner,
-        ))
+        )
     }
 
     /// Primes TNT at `pos` without a source, returning whether a primed entity was added.
@@ -168,7 +168,7 @@ impl BlockBehavior for TntBlock {
         }
 
         let entity = Self::primed_entity(world, pos, explosion.indirect_source_entity());
-        entity.set_fuse(PrimedTntEntity::get_random_short_fuse(entity.fuse()));
+        entity.set_fuse(PrimedTntEntity::random_short_fuse(entity.fuse()));
         if let Err(error) = world.try_add_entity(entity) {
             log::debug!("failed to add primed TNT: {error}");
         }
@@ -228,13 +228,13 @@ impl BlockBehavior for TntBlock {
         _state: BlockStateId,
         world: &Arc<World>,
         hit: &ClipHitResult,
-        projectile: &dyn Projectile,
+        projectile: &Projectile<'_>,
     ) {
-        if !projectile.is_on_fire() || !projectile.projectile_may_interact(world, hit.block_pos) {
+        if !projectile.is_on_fire() || !projectile.may_interact(world, hit.block_pos) {
             return;
         }
 
-        let owner = projectile.get_owner();
+        let owner = projectile.owner();
         let living_owner = owner.as_deref().filter(|owner| owner.is_living_entity());
         if Self::prime_with_source(world, hit.block_pos, living_owner, || {
             projectile.can_break_block(world, hit.block_pos)

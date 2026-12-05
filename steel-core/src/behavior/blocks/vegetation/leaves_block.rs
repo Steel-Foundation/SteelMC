@@ -72,7 +72,7 @@ impl LeavesBlock {
     fn get_optional_distance_at(state: BlockStateId) -> Option<u8> {
         if state
             .get_block()
-            .has_tag(&BlockTag::PREVENTS_NEARBY_LEAF_DECAY)
+            .has_tag(BlockTag::PREVENTS_NEARBY_LEAF_DECAY)
         {
             return Some(0);
         }

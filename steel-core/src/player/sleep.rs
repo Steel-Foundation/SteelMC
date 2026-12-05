@@ -1,3 +1,5 @@
+use crate::entity::living_entity;
+use crate::entity::prelude::*;
 use glam::DVec3;
 use steel_protocol::packets::game::{AnimateAction, CAnimate};
 use steel_registry::{
@@ -11,11 +13,7 @@ use text_components::{TextComponent, translation::TranslatedMessage};
 
 use super::sleep_state::SLEEP_DURATION;
 use super::{Player, PlayerRespawnConfig};
-use crate::{
-    entity::{Entity, LivingEntity as _},
-    level_data::RespawnData,
-    world::World,
-};
+use crate::{entity::Entity, level_data::RespawnData, world::World};
 
 const BED_INTERACTION_XZ_RANGE: f64 = 3.0;
 const BED_INTERACTION_Y_RANGE: f64 = 2.0;
@@ -54,8 +52,8 @@ impl Player {
         );
         world.has_entity_in_aabb_matching(&search, |entity| {
             entity
-                .as_monster()
-                .is_some_and(|monster| monster.is_preventing_player_rest(&world, self))
+                .as_mob()
+                .is_some_and(|mob| mob.is_preventing_player_rest(&world, self))
         })
     }
 }
@@ -75,10 +73,6 @@ impl Player {
             BedRuleValue::WhenDark => world.is_dark_outside(),
             BedRuleValue::Never => false,
         }
-    }
-
-    pub(super) fn bed_rule_value_allows(&self, value: BedRuleValue) -> bool {
-        Self::bed_rule_value_allows_in_world(&self.get_world(), value)
     }
 
     fn bed_rule_problem_message(rule: &BedRule) -> Option<TextComponent> {
@@ -132,14 +126,14 @@ impl Player {
     }
 
     pub(crate) fn stop_sleep_in_bed(&self, forceful_wakeup: bool, update_level_list: bool) {
-        if self.is_sleeping() {
+        if self.living().is_sleeping() {
             let packet = CAnimate::new(self.id(), AnimateAction::WakeUp);
             self.get_world()
                 .broadcast_to_entity_trackers(self.id(), packet.clone(), None);
             self.send_packet(packet);
         }
 
-        self.default_stop_sleeping();
+        living_entity::stop_sleeping(self);
         if update_level_list {
             self.get_world().update_sleeping_player_list();
         }
@@ -164,12 +158,12 @@ impl Player {
         let direction = world
             .get_block_state(pos)
             .get_value(&BlockStateProperties::HORIZONTAL_FACING);
-        if self.is_sleeping() || !Entity::is_alive(self) {
+        if self.living().is_sleeping() || !self.is_alive() {
             return Err(BedSleepingProblem::OtherProblem);
         }
 
-        let can_sleep = self.bed_rule_value_allows(rule.can_sleep);
-        let can_set_spawn = self.bed_rule_value_allows(rule.can_set_spawn);
+        let can_sleep = Self::bed_rule_value_allows_in_world(&world, rule.can_sleep);
+        let can_set_spawn = Self::bed_rule_value_allows_in_world(&world, rule.can_set_spawn);
         if !self.bed_in_range(pos, direction) {
             return Err(BedSleepingProblem::Message(Box::new(
                 TranslatedMessage {
@@ -216,7 +210,7 @@ impl Player {
         }
 
         self.set_sleep_counter(0);
-        if self.start_sleeping(pos).is_err() {
+        if self.living().start_sleeping(pos).is_err() {
             return Err(BedSleepingProblem::OtherProblem);
         }
 
@@ -285,7 +279,7 @@ impl Player {
     /// Returns whether this player has slept long enough for vanilla night skip.
     #[must_use]
     pub fn is_sleeping_long_enough(&self) -> bool {
-        self.is_sleeping() && self.sleep_counter() >= SLEEP_DURATION
+        self.living().is_sleeping() && self.sleep_counter() >= SLEEP_DURATION
     }
 
     fn set_sleep_counter(&self, sleep_counter: i32) {
@@ -295,7 +289,7 @@ impl Player {
     pub(super) fn tick_sleep_counter(&self) {
         self.sleep_state
             .lock()
-            .tick_sleep_counter(self.is_sleeping());
+            .tick_sleep_counter(self.living().is_sleeping());
     }
 }
 

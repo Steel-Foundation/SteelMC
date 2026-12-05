@@ -1,4 +1,7 @@
+use crate::entity::component::Component;
+use crate::entity::component::Has;
 use crate::loot::vanilla_loot_tables;
+use crate::test_support::synced_with_health;
 use std::{
     io::Cursor,
     sync::{Arc, Weak},
@@ -34,19 +37,19 @@ use crate::behavior::{BlockBehavior, blocks::WitherRoseBlock, init_behaviors};
 use crate::chunk_saver::ChunkStorage;
 use crate::entity::ExperienceOrbEntity;
 use crate::entity::damage::DamageSource;
-use crate::entity::entities::{ChestMinecartEntity, PigEntity};
-use crate::entity::mob::Mob;
+use crate::entity::entities::ChickenEntity;
 use crate::inventory::equipment::EquipmentSlot;
 use crate::portal::PortalKind;
 use crate::test_support::{
-    TestEntity, cross_world_damage_test_world, fresh_test_world, insert_ready_full_chunk,
-    test_world,
+    TestEntity, cross_world_damage_test_world, fresh_loaded_test_world, fresh_test_world,
+    insert_ready_full_chunk, test_world,
 };
 use crate::world::game_event::GameEventContext;
 use crate::world::game_event::{GameEventListener, SharedGameEventListener};
 use crate::world::{LevelReader, World};
 
 use super::*;
+use crate::entity::{EntityMethods, EntityProps, living_entity};
 
 struct PushableTestEntity {
     base: EntityBase,
@@ -55,12 +58,25 @@ struct PushableTestEntity {
 impl PushableTestEntity {
     fn shared(id: i32, position: DVec3) -> SharedEntity {
         Arc::new(Self {
-            base: EntityBase::new(id, position, vanilla_entities::ITEM.dimensions, Weak::new()),
+            base: EntityBase::new(
+                id,
+                position,
+                vanilla_entities::ITEM.dimensions,
+                Weak::new(),
+                WeakSelf::detached(),
+            ),
         })
     }
 }
 
 impl_test_downcast_type!(PushableTestEntity);
+
+impl EntityTable for PushableTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        is_pushable: |_| true,
+        ..EntityProps::new()
+    };
+}
 
 impl Entity for PushableTestEntity {
     fn base(&self) -> &EntityBase {
@@ -70,37 +86,28 @@ impl Entity for PushableTestEntity {
     fn entity_type(&self) -> EntityTypeRef {
         &vanilla_entities::ITEM
     }
-
-    fn is_pushable(&self) -> bool {
-        true
-    }
 }
 
 struct TypedTestEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
-    projectile_owner_uuid: Option<Uuid>,
 }
 
 impl TypedTestEntity {
     fn new(id: i32, entity_type: EntityTypeRef) -> Self {
-        Self {
-            base: EntityBase::new(id, DVec3::ZERO, entity_type.dimensions, Weak::new()),
-            entity_type,
-            projectile_owner_uuid: None,
-        }
+        Self::new_in_world(id, entity_type, Weak::new())
     }
 
-    fn projectile_with_owner_uuid(id: i32, owner_uuid: Uuid) -> Self {
+    fn new_in_world(id: i32, entity_type: EntityTypeRef, world: Weak<World>) -> Self {
         Self {
             base: EntityBase::new(
                 id,
                 DVec3::ZERO,
-                vanilla_entities::ENDER_PEARL.dimensions,
-                Weak::new(),
+                entity_type.dimensions,
+                world,
+                WeakSelf::detached(),
             ),
-            entity_type: &vanilla_entities::ENDER_PEARL,
-            projectile_owner_uuid: Some(owner_uuid),
+            entity_type,
         }
     }
 }
@@ -115,10 +122,10 @@ impl Entity for TypedTestEntity {
     fn entity_type(&self) -> EntityTypeRef {
         self.entity_type
     }
+}
 
-    fn projectile_owner_uuid(&self) -> Option<Uuid> {
-        self.projectile_owner_uuid
-    }
+impl EntityTable for TypedTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps::new();
 }
 
 #[test]
@@ -239,18 +246,19 @@ fn command_data_compare_nbt_contains_implemented_living_data() {
     init_behaviors();
     let entity = LivingFluidTestEntity::new(0.0, 0.0, true).with_health(12.5);
     entity
+        .living()
         .attributes()
         .lock()
         .set_base_value(vanilla_attributes::MAX_ABSORPTION, 3.0);
-    entity.set_absorption_amount(3.0);
+    entity.living().set_absorption_amount(3.0);
     entity.living_base.increment_death_time();
     entity.living_base.apply_post_impulse_grace_time(7);
     entity
         .living_base
         .set_ignore_fall_damage_from_current_impulse(true, DVec3::new(1.0, 2.0, 3.0));
-    entity.set_fall_flying(true);
-    entity.set_sleeping_pos(BlockPos::new(4, 5, 6));
-    entity.add_mob_effect(
+    entity.living().set_fall_flying(true);
+    entity.living().set_sleeping_pos(BlockPos::new(4, 5, 6));
+    entity.living().add_mob_effect(
         ActiveMobEffect::with_duration(vanilla_mob_effects::HASTE, 200, 2)
             .with_ambient(true)
             .with_visible(false),
@@ -349,8 +357,8 @@ fn kill_uses_vanilla_living_and_non_living_paths() {
         Arc::clone(&source_shared_listener),
     );
 
-    let non_living = TypedTestEntity::new(1, &vanilla_entities::ITEM);
-    non_living.base().set_world(Arc::downgrade(target_world));
+    let non_living =
+        TypedTestEntity::new_in_world(1, &vanilla_entities::ITEM, Arc::downgrade(target_world));
     non_living.base().set_position_local(non_living_position);
     non_living.kill(source_world);
     assert_eq!(non_living.removal_reason(), Some(RemovalReason::Killed));
@@ -369,9 +377,9 @@ fn kill_uses_vanilla_living_and_non_living_paths() {
         living.damage_world_keys(),
         vec![source_world.key.to_string()]
     );
-    assert_f32_close(living.get_health(), 0.0);
+    assert_f32_close(living.living().health(), 0.0);
     assert_eq!(living.pose(), EntityPose::Dying);
-    let Some(last_damage_source) = living.last_damage_source() else {
+    let Some(last_damage_source) = living.living().last_damage_source() else {
         panic!("kill damage should be timestamped in the victim world");
     };
     assert_eq!(
@@ -478,9 +486,8 @@ impl GameEventListener for RecordingGameEventListener {
 fn water_entry_emits_splash_only_on_transition() {
     init_vanilla_registry();
     init_behaviors();
-    let world_fixture = fresh_test_world("water_entry_splash");
+    let world_fixture = fresh_loaded_test_world("water_entry_splash");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
 
     let entity = TestEntity::new(
         1,
@@ -544,9 +551,8 @@ fn water_entry_emits_splash_only_on_transition() {
 fn experience_orb_water_entry_emits_no_splash() {
     init_vanilla_registry();
     init_behaviors();
-    let world_fixture = fresh_test_world("experience_orb_water_entry");
+    let world_fixture = fresh_loaded_test_world("experience_orb_water_entry");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
 
     let orb = ExperienceOrbEntity::new(
         &vanilla_entities::EXPERIENCE_ORB,
@@ -596,7 +602,13 @@ impl LeashNotificationTestEntity {
 
     fn with_position(id: i32, position: DVec3) -> Arc<Self> {
         Arc::new(Self {
-            base: EntityBase::new(id, position, vanilla_entities::ITEM.dimensions, Weak::new()),
+            base: EntityBase::new(
+                id,
+                position,
+                vanilla_entities::ITEM.dimensions,
+                Weak::new(),
+                WeakSelf::detached(),
+            ),
             holder_notifications: SyncMutex::new(Vec::new()),
             removed_notifications: SyncMutex::new(Vec::new()),
         })
@@ -613,6 +625,24 @@ impl LeashNotificationTestEntity {
 
 crate::entity::impl_test_downcast_type!(LeashNotificationTestEntity);
 
+impl EntityTable for LeashNotificationTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        notify_leash_holder: Self::entity_notify_leash_holder,
+        notify_leashee_removed: Self::entity_notify_leashee_removed,
+        ..EntityProps::new()
+    };
+}
+
+impl LeashNotificationTestEntity {
+    fn entity_notify_leash_holder(&self, leashable: &dyn Entity) {
+        self.holder_notifications.lock().push(leashable.id());
+    }
+
+    fn entity_notify_leashee_removed(&self, leashable: &dyn Entity) {
+        self.removed_notifications.lock().push(leashable.id());
+    }
+}
+
 impl Entity for LeashNotificationTestEntity {
     fn base(&self) -> &EntityBase {
         &self.base
@@ -620,14 +650,6 @@ impl Entity for LeashNotificationTestEntity {
 
     fn entity_type(&self) -> EntityTypeRef {
         &vanilla_entities::ITEM
-    }
-
-    fn notify_leash_holder(&self, leashable: &dyn Entity) {
-        self.holder_notifications.lock().push(leashable.id());
-    }
-
-    fn notify_leashee_removed(&self, leashable: &dyn Entity) {
-        self.removed_notifications.lock().push(leashable.id());
     }
 }
 
@@ -643,12 +665,20 @@ impl MultiPassengerTestEntity {
                 DVec3::ZERO,
                 vanilla_entities::ITEM.dimensions,
                 Weak::new(),
+                WeakSelf::detached(),
             ),
         })
     }
 }
 
 crate::entity::impl_test_downcast_type!(MultiPassengerTestEntity);
+
+impl EntityTable for MultiPassengerTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        can_add_passenger: |_, _| true,
+        ..EntityProps::new()
+    };
+}
 
 impl Entity for MultiPassengerTestEntity {
     fn base(&self) -> &EntityBase {
@@ -657,10 +687,6 @@ impl Entity for MultiPassengerTestEntity {
 
     fn entity_type(&self) -> EntityTypeRef {
         &vanilla_entities::ITEM
-    }
-
-    fn can_add_passenger(&self, _passenger: &dyn Entity) -> bool {
-        true
     }
 }
 
@@ -698,7 +724,13 @@ impl KnownMovementTestEntity {
         known_speed: DVec3,
     ) -> SharedEntity {
         Arc::new(Self {
-            base: EntityBase::new(id, DVec3::ZERO, entity_type.dimensions, Weak::new()),
+            base: EntityBase::new(
+                id,
+                DVec3::ZERO,
+                entity_type.dimensions,
+                Weak::new(),
+                WeakSelf::detached(),
+            ),
             entity_type,
             known_movement,
             known_speed,
@@ -709,6 +741,15 @@ impl KnownMovementTestEntity {
 
 crate::entity::impl_test_downcast_type!(KnownMovementTestEntity);
 
+impl EntityTable for KnownMovementTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        known_movement: |entity| entity.known_movement,
+        known_speed: |entity| entity.known_speed,
+        uses_client_movement_packets: |entity| entity.uses_client_movement_packets,
+        ..EntityProps::new()
+    };
+}
+
 impl Entity for KnownMovementTestEntity {
     fn base(&self) -> &EntityBase {
         &self.base
@@ -717,44 +758,39 @@ impl Entity for KnownMovementTestEntity {
     fn entity_type(&self) -> EntityTypeRef {
         self.entity_type
     }
-
-    fn known_movement(&self) -> DVec3 {
-        self.known_movement
-    }
-
-    fn known_speed(&self) -> DVec3 {
-        self.known_speed
-    }
-
-    fn uses_client_movement_packets(&self) -> bool {
-        self.uses_client_movement_packets
-    }
 }
 
 struct LivingFluidTestEntity {
     base: EntityBase,
     living_base: LivingEntityBase,
     entity_data: SyncMutex<SyncedLivingEntityData>,
-    health: SyncMutex<f32>,
     damage_types: SyncMutex<Vec<Identifier>>,
     damage_world_keys: SyncMutex<Vec<String>>,
     entity_type: EntityTypeRef,
     affected_by_fluids: bool,
     can_stand_on_fluid: bool,
-    vehicle: bool,
     on_non_air_block_for_frost: bool,
     in_wall_for_base_tick: bool,
-    flying_player: bool,
     rejects_wither: bool,
 }
 
 impl LivingFluidTestEntity {
     fn new(water_height: f64, lava_height: f64, affected_by_fluids: bool) -> Self {
+        Self::with_world(water_height, lava_height, affected_by_fluids, Weak::new())
+    }
+
+    fn with_world(
+        water_height: f64,
+        lava_height: f64,
+        affected_by_fluids: bool,
+        world: Weak<World>,
+    ) -> Self {
         let base = EntityBase::new(
             1,
             DVec3::ZERO,
             vanilla_entities::PLAYER.dimensions,
-            Weak::new(),
+            world,
+            WeakSelf::detached(),
         );
         base.set_fluid_contact(EntityFluidContact::from_parts(
             water_height,
@@ -764,18 +800,15 @@ impl LivingFluidTestEntity {
         ));
         Self {
             base,
-            living_base: LivingEntityBase::new(&vanilla_entities::PLAYER),
-            entity_data: SyncMutex::new(SyncedLivingEntityData::new()),
-            health: SyncMutex::new(20.0),
+            living_base: LivingEntityBase::without_synced_data(&vanilla_entities::PLAYER),
+            entity_data: SyncMutex::new(synced_with_health(SyncedLivingEntityData::new(), 20.0)),
             damage_types: SyncMutex::new(Vec::new()),
             damage_world_keys: SyncMutex::new(Vec::new()),
             entity_type: &vanilla_entities::PLAYER,
             affected_by_fluids,
             can_stand_on_fluid: false,
-            vehicle: false,
             on_non_air_block_for_frost: false,
             in_wall_for_base_tick: false,
-            flying_player: false,
             rejects_wither: false,
         }
     }
@@ -786,9 +819,12 @@ impl LivingFluidTestEntity {
         affected_by_fluids: bool,
         world: &Arc<World>,
     ) -> Self {
-        let entity = Self::new(water_height, lava_height, affected_by_fluids);
-        entity.base.set_world(Arc::downgrade(world));
-        entity
+        Self::with_world(
+            water_height,
+            lava_height,
+            affected_by_fluids,
+            Arc::downgrade(world),
+        )
     }
 
     const fn with_standing_on_fluid(mut self) -> Self {
@@ -798,11 +834,6 @@ impl LivingFluidTestEntity {
 
     const fn with_entity_type(mut self, entity_type: EntityTypeRef) -> Self {
         self.entity_type = entity_type;
-        self
-    }
-
-    const fn with_vehicle(mut self) -> Self {
-        self.vehicle = true;
         self
     }
 
@@ -816,18 +847,13 @@ impl LivingFluidTestEntity {
         self
     }
 
-    const fn with_flying_player(mut self) -> Self {
-        self.flying_player = true;
-        self
-    }
-
     const fn rejecting_wither(mut self) -> Self {
         self.rejects_wither = true;
         self
     }
 
     fn with_health(self, health: f32) -> Self {
-        *self.health.lock() = health;
+        self.living().set_health(health);
         self
     }
 
@@ -857,7 +883,30 @@ impl LivingFluidTestEntity {
 
 crate::entity::impl_test_downcast_type!(LivingFluidTestEntity);
 
+impl EntityTable for LivingFluidTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        is_in_wall: |entity| {
+            !entity.living().is_sleeping()
+                && (entity.in_wall_for_base_tick || entity::is_in_wall(entity))
+        },
+        // Records each hit before the living layer takes it.
+        hurt: |entity, world, source, amount| {
+            entity
+                .damage_types
+                .lock()
+                .push(source.damage_type.key.clone());
+            entity.damage_world_keys.lock().push(world.key.to_string());
+            living_entity::hurt(entity, world, source, amount)
+        },
+        ..living_entity::entity_props()
+    };
+}
+
 impl Entity for LivingFluidTestEntity {
+    fn for_each_component<'a>(&'a self, visit: &mut dyn FnMut(&'a dyn Component)) {
+        visit(&self.living_base);
+    }
+
     fn base(&self) -> &EntityBase {
         &self.base
     }
@@ -866,65 +915,45 @@ impl Entity for LivingFluidTestEntity {
         self.entity_type
     }
 
-    fn is_vehicle(&self) -> bool {
-        self.vehicle
-    }
-
-    fn get_default_gravity(&self) -> f64 {
-        LivingEntity::get_attribute_gravity(self)
-    }
-
-    fn hurt(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
-        self.damage_types
-            .lock()
-            .push(source.damage_type.key.clone());
-        self.damage_world_keys.lock().push(world.key.to_string());
-        LivingEntity::hurt_server(self, world, source, amount)
-    }
-
     fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
         Some(&self.entity_data)
     }
-
-    fn is_flying_player(&self) -> bool {
-        self.flying_player
-    }
 }
 
-impl LivingEntity for LivingFluidTestEntity {
-    fn living_base(&self) -> &LivingEntityBase {
-        &self.living_base
-    }
-
-    fn get_health(&self) -> f32 {
-        *self.health.lock()
-    }
-
-    fn set_health(&self, health: f32) {
-        *self.health.lock() = health.clamp(0.0, self.get_max_health());
-    }
-
-    fn can_be_affected(&self, effect: &MobEffectInstance) -> bool {
+impl LivingFluidTestEntity {
+    fn living_can_be_affected(&self, effect: &MobEffectInstance) -> bool {
         if self.rejects_wither && effect.effect() == vanilla_mob_effects::WITHER {
             return false;
         }
-        self.default_can_be_affected(effect)
+        living_entity::can_be_affected(self, effect)
     }
 
-    fn is_affected_by_fluids(&self) -> bool {
+    fn living_is_affected_by_fluids(&self) -> bool {
         self.affected_by_fluids
     }
 
-    fn can_stand_on_fluid(&self, _fluid_state: FluidState) -> bool {
+    fn living_can_stand_on_fluid(&self, _fluid_state: FluidState) -> bool {
         self.can_stand_on_fluid
     }
 
-    fn is_on_non_air_block_for_frost(&self) -> bool {
+    fn living_is_on_non_air_block_for_frost(&self) -> bool {
         self.on_non_air_block_for_frost
     }
+}
 
-    fn is_in_wall(&self) -> bool {
-        !self.is_sleeping() && (self.in_wall_for_base_tick || Entity::is_in_wall(self))
+impl LivingTable for LivingFluidTestEntity {
+    const LIVING: LivingProps<Self> = LivingProps {
+        can_be_affected: Self::living_can_be_affected,
+        is_affected_by_fluids: Self::living_is_affected_by_fluids,
+        can_stand_on_fluid: Self::living_can_stand_on_fluid,
+        is_on_non_air_block_for_frost: Self::living_is_on_non_air_block_for_frost,
+        ..LivingProps::new()
+    };
+}
+
+impl Has<LivingEntityBase> for LivingFluidTestEntity {
+    fn component(&self) -> &LivingEntityBase {
+        &self.living_base
     }
 }
 
@@ -949,20 +978,22 @@ fn wither_rose_effect_ticks_vanilla_wither_damage() {
     apply_wither_rose_effect(world, &entity);
 
     let effect = entity
+        .living()
         .mob_effect(vanilla_mob_effects::WITHER)
         .expect("wither rose should apply Wither");
     assert_eq!(effect.duration(), 40);
     assert_eq!(effect.amplifier(), 0);
 
-    entity.tick_mob_effects();
+    entity.living().tick_mob_effects();
 
-    assert_f32_close(entity.get_health(), 19.0);
+    assert_f32_close(entity.living().health(), 19.0);
     assert_eq!(
         entity.damage_type_keys(),
         vec![vanilla_damage_types::WITHER.key.clone()]
     );
     assert_eq!(
         entity
+            .living()
             .mob_effect(vanilla_mob_effects::WITHER)
             .expect("Wither should remain active")
             .duration(),
@@ -975,18 +1006,23 @@ fn wither_effect_only_damages_on_its_vanilla_interval() {
     let world = test_world();
     init_behaviors();
     let entity = LivingFluidTestEntity::new_in_world(0.0, 0.0, true, world);
-    assert!(entity.add_mob_effect(MobEffectInstance::with_duration(
-        vanilla_mob_effects::WITHER,
-        39,
-        0,
-    )));
+    assert!(
+        entity
+            .living()
+            .add_mob_effect(MobEffectInstance::with_duration(
+                vanilla_mob_effects::WITHER,
+                39,
+                0,
+            ))
+    );
 
-    entity.tick_mob_effects();
+    entity.living().tick_mob_effects();
 
-    assert_f32_close(entity.get_health(), 20.0);
+    assert_f32_close(entity.living().health(), 20.0);
     assert_eq!(entity.damage_type_keys().len(), 0);
     assert_eq!(
         entity
+            .living()
             .mob_effect(vanilla_mob_effects::WITHER)
             .expect("Wither should remain active")
             .duration(),
@@ -1001,18 +1037,30 @@ fn wither_rose_respects_difficulty_invulnerability_and_effect_immunity() {
     peaceful_world.set_difficulty(Difficulty::Peaceful);
     let peaceful_entity = LivingFluidTestEntity::new_in_world(0.0, 0.0, true, peaceful_world);
     apply_wither_rose_effect(peaceful_world, &peaceful_entity);
-    assert!(!peaceful_entity.has_mob_effect(vanilla_mob_effects::WITHER));
+    assert!(
+        !peaceful_entity
+            .living()
+            .has_mob_effect(vanilla_mob_effects::WITHER)
+    );
 
     let world = test_world();
     let invulnerable = LivingFluidTestEntity::new_in_world(0.0, 0.0, true, world);
     invulnerable.set_invulnerable(true);
     apply_wither_rose_effect(world, &invulnerable);
-    assert!(!invulnerable.has_mob_effect(vanilla_mob_effects::WITHER));
+    assert!(
+        !invulnerable
+            .living()
+            .has_mob_effect(vanilla_mob_effects::WITHER)
+    );
 
     let effect_immune =
         LivingFluidTestEntity::new_in_world(0.0, 0.0, true, world).rejecting_wither();
     apply_wither_rose_effect(world, &effect_immune);
-    assert!(!effect_immune.has_mob_effect(vanilla_mob_effects::WITHER));
+    assert!(
+        !effect_immune
+            .living()
+            .has_mob_effect(vanilla_mob_effects::WITHER)
+    );
 }
 
 #[test]
@@ -1021,38 +1069,56 @@ fn default_mob_effect_eligibility_uses_vanilla_entity_type_tags() {
     let silverfish =
         LivingFluidTestEntity::new(0.0, 0.0, true).with_entity_type(&vanilla_entities::SILVERFISH);
     assert!(
-        !silverfish.can_be_affected(&MobEffectInstance::with_duration(
-            vanilla_mob_effects::INFESTED,
-            20,
-            0,
-        ))
+        !silverfish
+            .living()
+            .can_be_affected(&MobEffectInstance::with_duration(
+                vanilla_mob_effects::INFESTED,
+                20,
+                0,
+            ))
     );
 
     let slime =
         LivingFluidTestEntity::new(0.0, 0.0, true).with_entity_type(&vanilla_entities::SLIME);
-    assert!(!slime.can_be_affected(&MobEffectInstance::with_duration(
-        vanilla_mob_effects::OOZING,
-        20,
-        0,
-    )));
+    assert!(
+        !slime
+            .living()
+            .can_be_affected(&MobEffectInstance::with_duration(
+                vanilla_mob_effects::OOZING,
+                20,
+                0,
+            ))
+    );
 
     let zombie =
         LivingFluidTestEntity::new(0.0, 0.0, true).with_entity_type(&vanilla_entities::ZOMBIE);
-    assert!(!zombie.can_be_affected(&MobEffectInstance::with_duration(
-        vanilla_mob_effects::POISON,
-        20,
-        0,
-    )));
-    assert!(!zombie.can_be_affected(&MobEffectInstance::with_duration(
-        vanilla_mob_effects::REGENERATION,
-        20,
-        0,
-    )));
-    assert!(zombie.can_be_affected(&MobEffectInstance::with_duration(
-        vanilla_mob_effects::WITHER,
-        20,
-        0,
-    )));
+    assert!(
+        !zombie
+            .living()
+            .can_be_affected(&MobEffectInstance::with_duration(
+                vanilla_mob_effects::POISON,
+                20,
+                0,
+            ))
+    );
+    assert!(
+        !zombie
+            .living()
+            .can_be_affected(&MobEffectInstance::with_duration(
+                vanilla_mob_effects::REGENERATION,
+                20,
+                0,
+            ))
+    );
+    assert!(
+        zombie
+            .living()
+            .can_be_affected(&MobEffectInstance::with_duration(
+                vanilla_mob_effects::WITHER,
+                20,
+                0,
+            ))
+    );
 }
 
 /// Undead-like mobs are hurt by Instant Health and healed by Instant Damage,
@@ -1062,16 +1128,15 @@ fn heal_or_harm_behavior_inverts_for_undead_mobs() {
     use crate::entity::mob_effect::{HealOrHarmBehavior, MobEffectBehavior};
 
     init_vanilla_registry();
-    let world_fixture = fresh_test_world("heal_or_harm_inversion");
+    let world_fixture = fresh_loaded_test_world("heal_or_harm_inversion");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
 
     let living = LivingFluidTestEntity::new_in_world(0.0, 0.0, true, world)
         .with_entity_type(&vanilla_entities::PIG)
         .with_health(10.0);
-    HealOrHarmBehavior { is_harm: false }.apply_effect_tick(world, &living, 0);
+    HealOrHarmBehavior { is_harm: false }.apply_effect_tick(world, &living.living(), 0);
     assert_eq!(
-        living.get_health(),
+        living.living().health(),
         14.0,
         "instant health heals a living mob"
     );
@@ -1079,9 +1144,9 @@ fn heal_or_harm_behavior_inverts_for_undead_mobs() {
     let zombie = LivingFluidTestEntity::new_in_world(0.0, 0.0, true, world)
         .with_entity_type(&vanilla_entities::ZOMBIE)
         .with_health(10.0);
-    HealOrHarmBehavior { is_harm: false }.apply_effect_tick(world, &zombie, 0);
+    HealOrHarmBehavior { is_harm: false }.apply_effect_tick(world, &zombie.living(), 0);
     assert_eq!(
-        zombie.get_health(),
+        zombie.living().health(),
         4.0,
         "instant health hurts an inverted (undead) mob"
     );
@@ -1089,9 +1154,9 @@ fn heal_or_harm_behavior_inverts_for_undead_mobs() {
     let living = LivingFluidTestEntity::new_in_world(0.0, 0.0, true, world)
         .with_entity_type(&vanilla_entities::PIG)
         .with_health(10.0);
-    HealOrHarmBehavior { is_harm: true }.apply_effect_tick(world, &living, 0);
+    HealOrHarmBehavior { is_harm: true }.apply_effect_tick(world, &living.living(), 0);
     assert_eq!(
-        living.get_health(),
+        living.living().health(),
         4.0,
         "instant damage hurts a living mob"
     );
@@ -1099,9 +1164,9 @@ fn heal_or_harm_behavior_inverts_for_undead_mobs() {
     let zombie = LivingFluidTestEntity::new_in_world(0.0, 0.0, true, world)
         .with_entity_type(&vanilla_entities::ZOMBIE)
         .with_health(10.0);
-    HealOrHarmBehavior { is_harm: true }.apply_effect_tick(world, &zombie, 0);
+    HealOrHarmBehavior { is_harm: true }.apply_effect_tick(world, &zombie.living(), 0);
     assert_eq!(
-        zombie.get_health(),
+        zombie.living().health(),
         14.0,
         "instant damage heals an inverted (undead) mob"
     );
@@ -1115,34 +1180,40 @@ fn adding_absorption_effect_grants_absorption_hearts() {
     init_behaviors();
 
     let entity = LivingFluidTestEntity::new(0.0, 0.0, true);
-    assert_eq!(entity.get_absorption_amount(), 0.0);
+    assert_eq!(entity.living().absorption_amount(), 0.0);
 
-    entity.add_mob_effect(ActiveMobEffect::with_duration(
-        vanilla_mob_effects::ABSORPTION,
-        2400,
-        0,
-    ));
+    entity
+        .living()
+        .add_mob_effect(ActiveMobEffect::with_duration(
+            vanilla_mob_effects::ABSORPTION,
+            2400,
+            0,
+        ));
     assert_eq!(
-        entity.get_absorption_amount(),
+        entity.living().absorption_amount(),
         4.0,
         "amplifier 0 grants 4 absorption hearts, clamped against the effect's own MAX_ABSORPTION bump"
     );
 
     // Re-adding the same amplifier must not stack additively.
-    entity.add_mob_effect(ActiveMobEffect::with_duration(
-        vanilla_mob_effects::ABSORPTION,
-        2400,
-        0,
-    ));
-    assert_eq!(entity.get_absorption_amount(), 4.0);
+    entity
+        .living()
+        .add_mob_effect(ActiveMobEffect::with_duration(
+            vanilla_mob_effects::ABSORPTION,
+            2400,
+            0,
+        ));
+    assert_eq!(entity.living().absorption_amount(), 4.0);
 
     // A higher amplifier raises the max, matching vanilla's `Math.max`.
-    entity.add_mob_effect(ActiveMobEffect::with_duration(
-        vanilla_mob_effects::ABSORPTION,
-        2400,
-        1,
-    ));
-    assert_eq!(entity.get_absorption_amount(), 8.0);
+    entity
+        .living()
+        .add_mob_effect(ActiveMobEffect::with_duration(
+            vanilla_mob_effects::ABSORPTION,
+            2400,
+            1,
+        ));
+    assert_eq!(entity.living().absorption_amount(), 8.0);
 }
 
 struct ControlledVehicleTestEntity {
@@ -1182,6 +1253,7 @@ impl ControlledVehicleTestEntity {
                 DVec3::ZERO,
                 vanilla_entities::ACACIA_BOAT.dimensions,
                 Weak::new(),
+                WeakSelf::detached(),
             ),
             controller,
         })
@@ -1190,6 +1262,13 @@ impl ControlledVehicleTestEntity {
 
 crate::entity::impl_test_downcast_type!(ControlledVehicleTestEntity);
 
+impl EntityTable for ControlledVehicleTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        controlling_passenger: |vehicle| vehicle.controller.clone(),
+        ..EntityProps::new()
+    };
+}
+
 impl Entity for ControlledVehicleTestEntity {
     fn base(&self) -> &EntityBase {
         &self.base
@@ -1197,10 +1276,6 @@ impl Entity for ControlledVehicleTestEntity {
 
     fn entity_type(&self) -> EntityTypeRef {
         &vanilla_entities::ACACIA_BOAT
-    }
-
-    fn controlling_passenger(&self) -> Option<SharedEntity> {
-        self.controller.clone()
     }
 }
 
@@ -1241,7 +1316,7 @@ fn living_relative_portal_position_resets_forward_offset() {
     let dimensions = entity.dimensions_for_pose(entity.pose());
 
     assert_vec3_close(
-        entity.get_relative_portal_position(Axis::X, portal_area),
+        entity.relative_portal_position(Axis::X, portal_area),
         DVec3::new(
             0.5,
             2.0 / (f64::from(portal_area.axis2_size) - f64::from(dimensions.height)),

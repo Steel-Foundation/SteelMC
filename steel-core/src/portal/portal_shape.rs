@@ -78,7 +78,7 @@ fn is_empty(
         return true;
     }
     let block = state.get_block();
-    block.has_tag(&BlockTag::FIRE) || block == config.portal
+    block.has_tag(BlockTag::FIRE) || block == config.portal
 }
 
 const fn block_pos_axis(pos: BlockPos, axis: Axis) -> i32 {

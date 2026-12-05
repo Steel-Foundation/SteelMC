@@ -8,7 +8,7 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
-use crate::entity::Entity as _;
+use crate::entity::EntityMethods;
 use steel_utils::{Identifier, translations};
 use text_components::TextComponent;
 use text_components::content::Content;

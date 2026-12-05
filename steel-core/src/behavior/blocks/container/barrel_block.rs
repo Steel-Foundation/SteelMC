@@ -20,7 +20,7 @@ use crate::block_entity::{
     BLOCK_ENTITIES,
     entities::{BARREL_SLOTS, BarrelBlockEntity},
 };
-use crate::entity::Entity as _;
+use crate::entity::EntityMethods as _;
 use crate::inventory::container::calculate_redstone_signal_from_containers;
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
 use crate::inventory::menu::kinds::block_chest;

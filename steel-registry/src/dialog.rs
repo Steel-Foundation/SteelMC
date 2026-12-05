@@ -104,4 +104,4 @@ crate::impl_registry!(
     dialogs_by_key,
     dialogs
 );
-crate::impl_tagged_registry!(DialogRegistry, dialogs_by_key, "dialog");
+crate::impl_tagged_registry!(DialogRegistry, "dialog");

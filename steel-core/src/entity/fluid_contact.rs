@@ -3,10 +3,10 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+use steel_math::vector;
 use steel_registry::fluid::{FluidState, FluidStateExt as _};
 use steel_utils::{BlockPos, ChunkPos, Direction, SectionPos, WorldAabb, axis::Axis};
 
-use crate::fluid::state::normalize_current;
 use crate::fluid::{get_flow, get_fluid_state, get_height};
 use crate::world::{LevelReader, World};
 
@@ -38,7 +38,7 @@ impl EntityFluidCurrent {
         let mut impulse = if is_player {
             self.accumulated * f64::from(self.count).recip()
         } else {
-            normalize_current(self.accumulated)
+            vector::normalize(self.accumulated)
         };
 
         impulse *= scale;
@@ -47,7 +47,7 @@ impl EntityFluidCurrent {
             && old_velocity.z.abs() < STILL_CURRENT_VELOCITY_THRESHOLD
             && impulse.length() < MIN_STILL_CURRENT_IMPULSE
         {
-            impulse = normalize_current(impulse) * MIN_STILL_CURRENT_IMPULSE;
+            impulse = vector::normalize(impulse) * MIN_STILL_CURRENT_IMPULSE;
         }
 
         impulse
@@ -66,11 +66,7 @@ struct FluidScanBounds {
     z1: i32,
 }
 
-/// Fluid heights intersecting an entity's current bounding box.
-///
-/// Mirrors the body-height and eye-fluid tracking part of vanilla's
-/// `EntityFluidInteraction`. Current pushing should build on this scan rather
-/// than storing separate water/lava flags on individual entity types.
+/// Water and lava contact, including eye submersion and currents.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct EntityFluidContact {
     water_height: f64,

@@ -77,7 +77,7 @@ impl FeatureDecorationRunner {
                 let state = region.block_state(pos);
                 if state
                     .get_block()
-                    .has_tag(&BlockTag::BENEATH_BAMBOO_PODZOL_REPLACEABLE)
+                    .has_tag(BlockTag::BENEATH_BAMBOO_PODZOL_REPLACEABLE)
                 {
                     let _ = region.set_block_state(
                         pos,

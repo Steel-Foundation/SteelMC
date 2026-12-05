@@ -1,14 +1,15 @@
+use crate::entity::prelude::*;
 use std::sync::Arc;
 
 use steel_registry::entity_type::EntityTypeRef;
 use steel_utils::types::Difficulty;
 
 use crate::entity::registry::ENTITIES;
-use crate::entity::{Entity, Mob, RemovalReason, SharedEntity, start_riding_entities};
+use crate::entity::{Ageable, Entity, Mob, RemovalReason, SharedEntity, start_riding_entities};
 use crate::inventory::equipment::EquipmentSlot;
 
 /// Finalizes a freshly converted mob.
-pub type AfterConversion<'a> = dyn Fn(&dyn Mob) + 'a;
+pub type AfterConversion<'a> = dyn Fn(&Mob<'_>) + 'a;
 
 /// Controls which state a converted mob inherits.
 ///
@@ -51,7 +52,7 @@ impl ConversionType {
         matches!(self, Self::Single)
     }
 
-    fn convert(self, from: &dyn Mob, to: &SharedEntity, params: ConversionParams) {
+    fn convert(self, from: &Mob<'_>, to: &SharedEntity, params: ConversionParams) {
         let Some(to_mob) = to.as_mob() else {
             log::error!(
                 "cannot convert {} to {}: created entity is not a mob",
@@ -61,8 +62,8 @@ impl ConversionType {
             return;
         };
         match self {
-            Self::Single => convert_single(from, to_mob, to, params),
-            Self::SplitOnDeath => convert_split_on_death(from, to_mob, params),
+            Self::Single => convert_single(from, &to_mob, to, params),
+            Self::SplitOnDeath => convert_split_on_death(from, &to_mob, params),
         }
     }
 }
@@ -70,7 +71,7 @@ impl ConversionType {
 /// Unlike vanilla, inserts the new mob before transferring state so
 /// rejected insertions leave the source, passengers, and leash untouched.
 pub(crate) fn convert_to(
-    from: &dyn Mob,
+    from: &Mob<'_>,
     entity_type: EntityTypeRef,
     params: ConversionParams,
     after_conversion: Option<&AfterConversion<'_>>,
@@ -111,7 +112,7 @@ pub(crate) fn convert_to(
 
     params.conversion_type.convert(from, &to, params);
     if let Some(after_conversion) = after_conversion {
-        after_conversion(to_mob);
+        after_conversion(&to_mob);
     }
 
     if params.conversion_type.should_discard_after_conversion() {
@@ -120,10 +121,10 @@ pub(crate) fn convert_to(
     Some(to)
 }
 
-fn convert_single(from: &dyn Mob, to: &dyn Mob, to_arc: &SharedEntity, params: ConversionParams) {
+fn convert_single(from: &Mob<'_>, to: &Mob<'_>, to_arc: &SharedEntity, params: ConversionParams) {
     let root_passenger = from.first_passenger();
 
-    copy_position(from, to);
+    copy_position(from.entity(), to.entity());
     to.set_velocity(from.velocity());
 
     if let Some(root_passenger) = root_passenger {
@@ -165,25 +166,25 @@ fn convert_single(from: &dyn Mob, to: &dyn Mob, to_arc: &SharedEntity, params: C
     if let Some(bed_position) = from.sleeping_pos() {
         to.set_sleeping_pos(bed_position);
     }
-    if let Some(leash_holder) = from.leash_holder() {
-        to.set_leashed_to(&leash_holder);
+    if let Some(leash_holder) = from.leashable().leash_holder() {
+        to.leashable().set_leashed_to(&leash_holder);
     }
 
     convert_common(from, to, params);
 }
 
-fn convert_split_on_death(from: &dyn Mob, to: &dyn Mob, params: ConversionParams) {
+fn convert_split_on_death(from: &Mob<'_>, to: &Mob<'_>, params: ConversionParams) {
     if let Some(root_passenger) = from.first_passenger() {
         root_passenger.stop_riding();
     }
-    if from.leash_holder().is_some() {
-        from.drop_leash();
+    if from.leashable().leash_holder().is_some() {
+        from.leashable().drop_leash();
     }
 
     convert_common(from, to, params);
 }
 
-fn convert_common(from: &dyn Mob, to: &dyn Mob, params: ConversionParams) {
+fn convert_common(from: &Mob<'_>, to: &Mob<'_>, params: ConversionParams) {
     to.set_absorption_amount(from.living_base().absorption_amount());
 
     for effect in from.active_mob_effects() {
@@ -192,18 +193,18 @@ fn convert_common(from: &dyn Mob, to: &dyn Mob, params: ConversionParams) {
         to.add_mob_effect(effect);
     }
 
+    let to_ageable = Ageable::of(to.as_entity());
     if from.is_baby()
-        && let Some(to_ageable) = to.as_ageable_mob()
+        && let Some(to_ageable) = to_ageable
     {
         to_ageable.set_baby(true);
     }
 
     if let (Some(old_ageable), Some(converted_ageable)) =
-        (from.as_ageable_mob(), to.as_ageable_mob())
+        (Ageable::of(from.as_entity()), to_ageable)
     {
-        converted_ageable.set_age(old_ageable.get_age());
-        converted_ageable.set_forced_age(old_ageable.forced_age());
-        converted_ageable.set_forced_age_timer(old_ageable.forced_age_timer());
+        converted_ageable.set_age(old_ageable.age());
+        converted_ageable.copy_forced_growth_from(&old_ageable);
     }
 
     // The vanilla `ANGRY_AT` memory copy awaits the Brain foundation.
@@ -250,6 +251,7 @@ fn copy_position(from: &dyn Entity, to: &dyn Entity) {
 
 #[cfg(test)]
 mod tests {
+    use crate::entity::prelude::*;
     use std::cell::Cell;
     use std::sync::Arc;
 
@@ -260,8 +262,9 @@ mod tests {
         vanilla_mob_effects,
     };
     use steel_utils::Downcast as _;
+
+    use steel_utils::Identifier;
     use steel_utils::types::Difficulty;
-    use steel_utils::{ChunkPos, Identifier};
     use text_components::TextComponent;
 
     use super::{ConversionParams, ConversionType};
@@ -270,26 +273,23 @@ mod tests {
     use crate::entity::entities::PigEntity;
     use crate::entity::mob_effect::ABSORPTION_PER_LEVEL;
     use crate::entity::{
-        AgeableMob, Mob, MobEffectInstance, SharedEntity, init_entities, next_entity_id,
+        Ageable, Mob, MobEffectInstance, SharedEntity, init_entities, next_entity_id,
     };
     use crate::inventory::equipment::EquipmentSlot;
-    use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};
+    use crate::test_support::{TestWorld, fresh_loaded_test_world};
     use crate::world::World;
 
     fn conversion_world() -> TestWorld {
-        let world_fixture = fresh_test_world("conversion");
-        let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
-        world_fixture
+        fresh_loaded_test_world("conversion")
     }
 
     fn add_pig(world: &Arc<World>) -> SharedEntity {
-        let pig: SharedEntity = Arc::new(PigEntity::new(
+        let pig: SharedEntity = PigEntity::new(
             &vanilla_entities::PIG,
             next_entity_id(),
             DVec3::new(1.0, 64.0, 1.0),
             Arc::downgrade(world),
-        ));
+        );
         world
             .try_add_entity(Arc::clone(&pig))
             .expect("test pig should attach to the loaded chunk");
@@ -348,14 +348,16 @@ mod tests {
             EquipmentSlot::Head,
             ItemStack::new(&vanilla_items::IRON_HELMET),
         );
-        let pig_ageable = pig.as_ageable_mob().expect("pig is ageable");
+        let pig_ageable = Ageable::of(pig.as_ref()).expect("pig is ageable");
+        // Feeding a baby credits forced growth: one second is 20 ticks.
+        pig_ageable.set_age(-24_020);
+        pig_ageable.age_up(1, true);
         pig_ageable.set_age(-24_000);
-        pig_ageable.set_forced_age(12);
-        pig_ageable.set_forced_age_timer(3);
 
         let cow = pig
             .downcast_ref::<PigEntity>()
             .expect("pig is concrete")
+            .mob()
             .convert_to(
                 &vanilla_entities::COW,
                 ConversionParams::single(true, true),
@@ -411,11 +413,11 @@ mod tests {
             vanilla_items::IRON_HELMET.key
         );
 
-        let cow_ageable = cow.as_ageable_mob().expect("cow is ageable");
-        assert!(AgeableMob::is_baby(cow_ageable));
-        assert_eq!(cow_ageable.get_age(), -24_000);
-        assert_eq!(cow_ageable.forced_age(), 12);
-        assert_eq!(cow_ageable.forced_age_timer(), 3);
+        let cow_ageable = Ageable::of(cow.as_ref()).expect("cow is ageable");
+        assert!(cow_ageable.is_baby());
+        assert_eq!(cow_ageable.age(), -24_000);
+        assert_eq!(cow_ageable.forced_age(), 20);
+        assert_eq!(cow_ageable.forced_age_timer(), 40);
     }
 
     #[test]
@@ -435,6 +437,7 @@ mod tests {
         let cow = pig
             .downcast_ref::<PigEntity>()
             .expect("pig is concrete")
+            .mob()
             .convert_to(
                 &vanilla_entities::COW,
                 ConversionParams::single(false, false),
@@ -462,7 +465,7 @@ mod tests {
             EquipmentSlot::Head,
             ItemStack::new(&vanilla_items::IRON_HELMET),
         );
-        let after_conversion = |converted: &dyn Mob| {
+        let after_conversion = |converted: &Mob<'_>| {
             assert!(pig_mob.equipment_in_slot(EquipmentSlot::Head).is_empty());
             assert_eq!(
                 converted.equipment_in_slot(EquipmentSlot::Head).item().key,
@@ -473,6 +476,7 @@ mod tests {
         let converted = pig
             .downcast_ref::<PigEntity>()
             .expect("pig is concrete")
+            .mob()
             .convert_to(
                 &vanilla_entities::COW,
                 ConversionParams::single(true, false),
@@ -492,6 +496,7 @@ mod tests {
         let cow = pig
             .downcast_ref::<PigEntity>()
             .expect("pig is concrete")
+            .mob()
             .convert_to(
                 &vanilla_entities::COW,
                 ConversionParams {
@@ -519,6 +524,7 @@ mod tests {
         let converted = pig
             .downcast_ref::<PigEntity>()
             .expect("pig is concrete")
+            .mob()
             .convert_to(
                 &vanilla_entities::AXOLOTL,
                 ConversionParams::single(true, true),
@@ -551,6 +557,7 @@ mod tests {
         let converted = source
             .downcast_ref::<PigEntity>()
             .expect("pig is concrete")
+            .mob()
             .convert_to(
                 &vanilla_entities::AXOLOTL,
                 ConversionParams::single(true, true),
@@ -585,6 +592,7 @@ mod tests {
         let converted = source
             .downcast_ref::<PigEntity>()
             .expect("pig is concrete")
+            .mob()
             .convert_to(
                 &vanilla_entities::AXOLOTL,
                 ConversionParams::single(true, true),
@@ -613,13 +621,14 @@ mod tests {
         let holder = add_pig(world);
         let source_mob = source.as_mob().expect("pig is a mob");
         assert!(
-            source_mob.set_leashed_to(&holder),
+            source_mob.leashable().set_leashed_to(&holder),
             "the test pig should leash to the holder"
         );
 
         let converted = source
             .downcast_ref::<PigEntity>()
             .expect("pig is concrete")
+            .mob()
             .convert_to(
                 &vanilla_entities::AXOLOTL,
                 ConversionParams::single(true, true),
@@ -632,51 +641,12 @@ mod tests {
             "refused conversions leave the source alive"
         );
         assert_eq!(
-            source_mob.leash_holder().map(|entity| entity.id()),
+            source_mob
+                .leashable()
+                .leash_holder()
+                .map(|entity| entity.id()),
             Some(holder.id()),
             "a refused conversion must not steal the source's leash"
-        );
-    }
-
-    #[test]
-    fn convert_to_refuses_hostile_types_on_peaceful_difficulty() {
-        init_vanilla_registry();
-        init_entities();
-        let world_fixture = conversion_world();
-        let world = &world_fixture.world;
-
-        world.set_difficulty(Difficulty::Peaceful);
-        let pig = add_pig(world);
-        let pig_mob = pig.as_mob().expect("pig is a mob");
-        assert!(
-            pig.downcast_ref::<PigEntity>()
-                .expect("pig is concrete")
-                .convert_to(
-                    &vanilla_entities::ENDERMITE,
-                    ConversionParams::single(true, true),
-                    None,
-                )
-                .is_none(),
-            "hostile conversions are refused on peaceful"
-        );
-        assert!(
-            !pig_mob.is_removed(),
-            "refused conversions leave the source untouched"
-        );
-
-        world.set_difficulty(Difficulty::Normal);
-        let other_pig = add_pig(world);
-        assert!(
-            other_pig
-                .downcast_ref::<PigEntity>()
-                .expect("pig is concrete")
-                .convert_to(
-                    &vanilla_entities::ENDERMITE,
-                    ConversionParams::single(true, true),
-                    None,
-                )
-                .is_some(),
-            "hostile conversions are allowed on non-peaceful difficulties"
         );
     }
 
@@ -696,6 +666,7 @@ mod tests {
         let cow = pig
             .downcast_ref::<PigEntity>()
             .expect("pig is concrete")
+            .mob()
             .convert_to(
                 &vanilla_entities::COW,
                 ConversionParams::single(false, true),
@@ -718,7 +689,7 @@ mod tests {
         let world = &world_fixture.world;
         let pig = add_pig(world);
         let finalized = Cell::new(false);
-        let after_conversion = |mob: &dyn Mob| {
+        let after_conversion = |mob: &Mob<'_>| {
             assert_eq!(mob.entity_type(), &vanilla_entities::COW);
             finalized.set(true);
         };
@@ -726,6 +697,7 @@ mod tests {
         let cow = pig
             .downcast_ref::<PigEntity>()
             .expect("pig is concrete")
+            .mob()
             .convert_to(
                 &vanilla_entities::COW,
                 ConversionParams::single(false, false),
@@ -738,5 +710,49 @@ mod tests {
             "the after-conversion callback runs on the new mob"
         );
         assert_eq!(cow.entity_type(), &vanilla_entities::COW);
+    }
+
+    #[test]
+    fn convert_to_refuses_hostile_types_on_peaceful_difficulty() {
+        init_vanilla_registry();
+        init_entities();
+        let world_fixture = conversion_world();
+        let world = &world_fixture.world;
+
+        world.set_difficulty(Difficulty::Peaceful);
+        let pig = add_pig(world);
+        let pig_mob = pig.as_mob().expect("pig is a mob");
+        assert!(
+            pig.downcast_ref::<PigEntity>()
+                .expect("pig is concrete")
+                .mob()
+                .convert_to(
+                    &vanilla_entities::ENDERMITE,
+                    ConversionParams::single(true, true),
+                    None,
+                )
+                .is_none(),
+            "hostile conversions are refused on peaceful"
+        );
+        assert!(
+            !pig_mob.is_removed(),
+            "refused conversions leave the source untouched"
+        );
+
+        world.set_difficulty(Difficulty::Normal);
+        let other_pig = add_pig(world);
+        assert!(
+            other_pig
+                .downcast_ref::<PigEntity>()
+                .expect("pig is concrete")
+                .mob()
+                .convert_to(
+                    &vanilla_entities::ENDERMITE,
+                    ConversionParams::single(true, true),
+                    None,
+                )
+                .is_some(),
+            "hostile conversions are allowed on non-peaceful difficulties"
+        );
     }
 }

@@ -828,7 +828,7 @@ impl JavaConnection {
             }
             ImmediatePlayPacket::ChunkBatchReceived(packet) => {
                 self.session
-                    .chunk_sender()
+                    .chunk_sender
                     .lock()
                     .on_chunk_batch_received_by_client(packet.desired_chunks_per_tick);
             }
@@ -983,12 +983,11 @@ impl NetworkConnection for JavaConnection {
 
 #[cfg(test)]
 mod tests {
+    use crate::entity::prelude::*;
     use std::array;
 
-    use crate::{
-        entity::{Entity as _, LivingEntity as _},
-        test_support::{TestPlayerBuilder, fresh_test_world},
-    };
+    use crate::player::ClientInformation;
+    use crate::test_support::{TestPlayerBuilder, fresh_test_world};
     use rustc_hash::FxHashMap;
     use steel_protocol::packets::common::{ChatVisibility, HumanoidArm, ParticleStatus};
     use steel_protocol::packets::game::{
@@ -1035,7 +1034,7 @@ mod tests {
             panic!("test player should acquire a world-change token");
         };
         assert!(player.begin_domain_switch(token));
-        player.set_health(0.0);
+        player.living().set_health(0.0);
 
         let request_stats = JavaConnection::decode_domain_gated_packet(
             RawPacket::new(
@@ -1417,7 +1416,7 @@ mod tests {
             None,
             network_writer,
             1,
-            Arc::new(PlayerSession::new(10, 10)),
+            Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
         ));
         let sender = task::spawn({
             let connection = Arc::clone(&connection);

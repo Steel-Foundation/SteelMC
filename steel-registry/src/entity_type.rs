@@ -310,6 +310,8 @@ pub struct EntityType {
 
     /// Default entity dimensions.
     pub dimensions: EntityDimensions,
+    /// Standing dimensions as a baby, for types that can be one.
+    pub baby_dimensions: Option<EntityDimensions>,
     /// If true, dimensions cannot be scaled.
     pub fixed: bool,
 
@@ -411,7 +413,7 @@ crate::impl_registry!(
     entity_types
 );
 
-crate::impl_tagged_registry!(EntityTypeRegistry, types_by_key, "entity type");
+crate::impl_tagged_registry!(EntityTypeRegistry, "entity type");
 
 #[cfg(test)]
 mod tests {

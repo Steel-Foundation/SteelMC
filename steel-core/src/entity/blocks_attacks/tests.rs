@@ -6,8 +6,9 @@ use steel_registry::{init_vanilla_registry, vanilla_damage_types, vanilla_items}
 use steel_utils::types::InteractionHand;
 
 use crate::behavior::init_behaviors;
+use crate::entity::SharedEntity;
 use crate::entity::damage::DamageSource;
-use crate::entity::{Entity, LivingEntity, SharedEntity};
+use crate::entity::prelude::*;
 use crate::player::Player;
 use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 use crate::world::World;
@@ -37,7 +38,7 @@ fn raise_shield(world: &Arc<World>) -> Arc<Player> {
 
 fn wait_for_block_delay(player: &Player) {
     for _ in 0..SHIELD_BLOCK_DELAY_TICKS {
-        player.living_base().decrement_active_item_use();
+        player.living().living_base().decrement_active_item_use();
     }
 }
 
@@ -64,16 +65,16 @@ fn shield_blocks_frontal_hits_only_after_block_delay() {
     let defender = raise_shield(world);
     let front = player_at(world, 2, DVec3::new(0.5, 64.0, 2.5), 180.0);
 
-    defender.living_base().decrement_active_item_use();
-    assert!(!defender.is_blocking());
+    defender.living().living_base().decrement_active_item_use();
+    assert!(!defender.living().is_blocking());
     wait_for_block_delay(&defender);
-    assert!(defender.is_blocking());
+    assert!(defender.living().is_blocking());
 
     assert!(!defender.hurt(world, &melee(&front), 4.0));
-    assert_eq!(defender.get_health(), 20.0);
+    assert_eq!(defender.living().health(), 20.0);
     // Item damage function: floor(1 + 1 * 4).
     assert_eq!(offhand(&defender).get_damage_value(), 5);
-    assert!(defender.is_using_item());
+    assert!(defender.living().is_using_item());
 }
 
 #[test]
@@ -88,7 +89,7 @@ fn shield_does_not_block_hits_from_behind() {
     wait_for_block_delay(&defender);
 
     assert!(defender.hurt(world, &melee(&behind), 4.0));
-    assert_eq!(defender.get_health(), 16.0);
+    assert_eq!(defender.living().health(), 16.0);
     assert_eq!(offhand(&defender).get_damage_value(), 0);
 }
 
@@ -109,6 +110,6 @@ fn axe_hit_disables_raised_shield() {
 
     assert!(!defender.hurt(world, &melee(&front), 4.0));
 
-    assert!(!defender.is_using_item());
+    assert!(!defender.living().is_using_item());
     assert!(defender.is_item_on_cooldown(&offhand(&defender)));
 }

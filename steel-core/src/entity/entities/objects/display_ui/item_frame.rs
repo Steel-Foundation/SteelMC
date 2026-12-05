@@ -1,6 +1,6 @@
 //! Item-frame persistence, interaction, attachment geometry, and map markers.
 
-use std::sync::Weak;
+use std::sync::{Arc, Weak};
 
 use glam::DVec3;
 use steel_macros::entity_behavior;
@@ -15,23 +15,34 @@ use steel_registry::{
     sound_events, vanilla_blocks, vanilla_entities, vanilla_game_events, vanilla_items,
 };
 use steel_utils::locks::SyncMutex;
-use steel_utils::{BlockPos, Direction, DowncastType, DowncastTypeKey, WorldAabb, axis::Axis};
+use steel_utils::{BlockPos, Direction, WorldAabb, axis::Axis};
 
-use crate::entity::block_attached_entity::{BlockAttachedEntity, BlockAttachedEntityBase};
+use crate::entity::block_attached::{self, BlockAttachment};
+use crate::entity::entities::ItemEntity;
+use crate::entity::prelude::*;
 use crate::entity::{
     Entity, EntityBase, EntityBaseLoad, EntityBaseState, EntityMoveError, HangingEntity, ItemFrame,
+    WeakSelf,
 };
 use crate::world::World;
 use crate::{behavior::BLOCK_BEHAVIORS, maps::MapFrame, player::Player};
 
+const FRAME_WALL_OFFSET: f64 = 0.46875;
+const FRAME_WIDTH: f64 = 0.75;
+const FRAME_THICKNESS: f64 = 0.0625;
+const FRAME_DROP_OFFSET: f64 = 0.15_f32 as f64;
+
 /// Displayed items, including map hit bounds, shared markers, and comparator output.
 #[entity_behavior(class = "ItemFrame")]
 #[entity_behavior(class = "GlowItemFrame")]
+#[derive(Entity)]
+#[entity(save = Self::save_item_frame, load = Self::load_item_frame)]
 pub struct ItemFrameEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
+    #[entity(component)]
+    attachment: BlockAttachment,
     entity_data: SyncMutex<ItemFrameEntityData>,
-    block_attached_entity_base: BlockAttachedEntityBase,
     frame_state: SyncMutex<FrameState>,
 }
 
@@ -49,25 +60,21 @@ impl Default for FrameState {
     }
 }
 
-// SAFETY: This key is owned by Steel and uniquely identifies `ItemFrameEntity`.
-unsafe impl DowncastType for ItemFrameEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/item_frame");
-}
-
 impl ItemFrameEntity {
     const NUM_ROTATIONS: i32 = 8;
 
     /// Creates a fresh item frame from the generic entity factory path.
     #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
+    pub fn new(
+        entity_type: EntityTypeRef,
+        id: i32,
+        position: DVec3,
+        world: Weak<World>,
+    ) -> Arc<Self> {
         Self::new_attached(
             entity_type,
             id,
-            BlockPos::new(
-                position.x.floor() as i32,
-                position.y.floor() as i32,
-                position.z.floor() as i32,
-            ),
+            BlockPos::containing(position.x, position.y, position.z),
             Direction::South,
             world,
         )
@@ -81,8 +88,10 @@ impl ItemFrameEntity {
         block_pos: BlockPos,
         direction: Direction,
         world: Weak<World>,
-    ) -> Self {
-        let entity = Self {
+    ) -> Arc<Self> {
+        let mut entity_data = ItemFrameEntityData::new();
+        entity_data.hanging_entity.direction.set(direction);
+        WeakSelf::build(|this| Self {
             base: EntityBase::new_with_state(
                 id,
                 EntityBaseState::new_with_bounding_box(
@@ -92,39 +101,33 @@ impl ItemFrameEntity {
                 )
                 .with_rotation(Self::rotation_for_direction(direction)),
                 world,
+                this,
             ),
             entity_type,
-            entity_data: SyncMutex::new(ItemFrameEntityData::new()),
-            block_attached_entity_base: BlockAttachedEntityBase::new(block_pos),
+            attachment: BlockAttachment::new(block_pos),
+            entity_data: SyncMutex::new(entity_data),
             frame_state: SyncMutex::new(FrameState::default()),
-        };
-        entity
-            .entity_data
-            .lock()
-            .hanging_entity
-            .direction
-            .set(direction);
-        entity
+        })
     }
 
     /// Creates an item frame from persistent entity data.
     #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
+    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Arc<Self> {
         let position = load.position;
-        let base = EntityBase::from_load(load, entity_type.dimensions);
-        // A loaded frame can send its initial map before entering entity-ticking range.
-        base.mark_velocity_sync();
-        Self {
-            base,
-            entity_type,
-            entity_data: SyncMutex::new(ItemFrameEntityData::new()),
-            block_attached_entity_base: BlockAttachedEntityBase::new(BlockPos::new(
-                position.x.floor() as i32,
-                position.y.floor() as i32,
-                position.z.floor() as i32,
-            )),
-            frame_state: SyncMutex::new(FrameState::default()),
-        }
+        WeakSelf::build(|this| {
+            let base = EntityBase::from_load(load, entity_type.dimensions, this);
+            // A loaded frame can send its initial map before entering entity-ticking range.
+            base.mark_velocity_sync();
+            Self {
+                base,
+                entity_type,
+                attachment: BlockAttachment::new(BlockPos::containing(
+                    position.x, position.y, position.z,
+                )),
+                entity_data: SyncMutex::new(ItemFrameEntityData::new()),
+                frame_state: SyncMutex::new(FrameState::default()),
+            }
+        })
     }
 
     /// Sets the framed item, matching vanilla by storing a single item.
@@ -152,10 +155,7 @@ impl ItemFrameEntity {
             );
         }
         if update_comparators && let Some(world) = self.level() {
-            world.update_neighbor_for_output_signal(
-                self.block_attached_entity_base.pos(),
-                &vanilla_blocks::AIR,
-            );
+            world.update_neighbor_for_output_signal(self.block_pos(), &vanilla_blocks::AIR);
         }
     }
 
@@ -166,10 +166,7 @@ impl ItemFrameEntity {
             .rotation
             .set(rotation % Self::NUM_ROTATIONS);
         if let Some(world) = self.level() {
-            world.update_neighbor_for_output_signal(
-                self.block_attached_entity_base.pos(),
-                &vanilla_blocks::AIR,
-            );
+            world.update_neighbor_for_output_signal(self.block_pos(), &vanilla_blocks::AIR);
         }
     }
 
@@ -180,7 +177,7 @@ impl ItemFrameEntity {
             return;
         };
         data.lock().removed_from_frame(&MapFrame {
-            pos: self.block_attached_entity_base.pos(),
+            pos: self.block_pos(),
             rotation: self.direction().get_2d_data_value() * DEGREE_90 as i32,
             entity_id: self.id(),
         });
@@ -196,6 +193,18 @@ impl ItemFrameEntity {
             stack.set(CUSTOM_NAME, name);
         }
         stack
+    }
+
+    fn drop_at_frame_location(&self, item: ItemStack) -> Option<Arc<ItemEntity>> {
+        let direction = self.direction().offset_vec().as_dvec3();
+        self.spawn_at_location_with_offset(
+            item,
+            DVec3::new(
+                direction.x * FRAME_DROP_OFFSET,
+                0.0,
+                direction.z * FRAME_DROP_OFFSET,
+            ),
+        )
     }
 
     fn drop_contents(&self, caused_by: Option<&dyn Entity>, with_frame: bool) {
@@ -222,12 +231,12 @@ impl ItemFrameEntity {
             return;
         }
         if with_frame {
-            self.spawn_at_location(self.frame_item(), 0.0);
+            self.drop_at_frame_location(self.frame_item());
         }
         if !item.is_empty() {
             self.remove_framed_map(&item);
             if rand::random::<f32>() < chance {
-                self.spawn_at_location(item, 0.0);
+                self.drop_at_frame_location(item);
             }
         }
     }
@@ -244,7 +253,7 @@ impl ItemFrameEntity {
     }
 
     fn try_recalculate_position(&self) -> Result<(), EntityMoveError> {
-        let block_pos = self.block_attached_entity_base.pos();
+        let block_pos = self.block_pos();
         let direction = *self.entity_data.lock().hanging_entity.direction.get();
         let position = Self::frame_center(block_pos, direction);
         self.base.try_set_position(position)?;
@@ -271,7 +280,7 @@ impl ItemFrameEntity {
     }
 
     fn frame_center(block_pos: BlockPos, direction: Direction) -> DVec3 {
-        let off = direction.offset_vec().as_dvec3() * 0.46875;
+        let off = direction.offset_vec().as_dvec3() * FRAME_WALL_OFFSET;
         block_pos.0.as_dvec3() + DVec3::splat(0.5) - off
     }
 
@@ -297,19 +306,19 @@ impl ItemFrameEntity {
         has_framed_map: bool,
     ) -> WorldAabb {
         let center = Self::frame_center(block_pos, direction);
-        let size = if has_framed_map { 1.0 } else { 0.75 };
+        let size = if has_framed_map { 1.0 } else { FRAME_WIDTH };
         let x_size = if direction.axis() == Axis::X {
-            0.0625
+            FRAME_THICKNESS
         } else {
             size
         };
         let y_size = if direction.axis() == Axis::Y {
-            0.0625
+            FRAME_THICKNESS
         } else {
             size
         };
         let z_size = if direction.axis() == Axis::Z {
-            0.0625
+            FRAME_THICKNESS
         } else {
             size
         };
@@ -330,11 +339,7 @@ impl HangingEntity for ItemFrameEntity {
     }
 
     fn pop_box(&self) -> WorldAabb {
-        Self::frame_bounding_box(
-            self.block_attached_entity_base.pos(),
-            self.direction(),
-            false,
-        )
+        Self::frame_bounding_box(self.block_pos(), self.direction(), false)
     }
 }
 
@@ -355,13 +360,9 @@ impl ItemFrame for ItemFrameEntity {
 
 mod entity_impl;
 
-impl BlockAttachedEntity for ItemFrameEntity {
+impl block_attached::BlockAttached for ItemFrameEntity {
     fn on_killed(&self) {
         self.remove_framed_map(&self.item());
-    }
-
-    fn block_attached_entity_base(&self) -> &BlockAttachedEntityBase {
-        &self.block_attached_entity_base
     }
 
     fn survives(&self) -> bool {
@@ -375,18 +376,14 @@ impl BlockAttachedEntity for ItemFrameEntity {
             return false;
         };
         let direction = self.direction();
-        let state = world.get_block_state(
-            self.block_attached_entity_base
-                .pos()
-                .relative(direction.opposite()),
-        );
+        let state = world.get_block_state(self.block_pos().relative(direction.opposite()));
         (state.is_solid()
             || (direction.get_axis().is_horizontal()
                 && BLOCK_BEHAVIORS.get_behavior(state.get_block()).is_diode()))
             && self.can_coexist(true)
     }
 
-    fn drop_item(&self, caused_by: Option<&dyn Entity>) {
+    fn drop_item(&self, _world: &World, caused_by: Option<&dyn Entity>) {
         self.play_sound(
             if self.entity_type == &vanilla_entities::GLOW_ITEM_FRAME {
                 &sound_events::ENTITY_GLOW_ITEM_FRAME_BREAK
@@ -402,17 +399,6 @@ impl BlockAttachedEntity for ItemFrameEntity {
 
     fn recalculate_bounding_box(&self) -> Result<(), EntityMoveError> {
         self.try_recalculate_position()
-    }
-}
-
-const fn direction_3d_data_value(direction: Direction) -> i32 {
-    match direction {
-        Direction::Down => 0,
-        Direction::Up => 1,
-        Direction::North => 2,
-        Direction::South => 3,
-        Direction::West => 4,
-        Direction::East => 5,
     }
 }
 

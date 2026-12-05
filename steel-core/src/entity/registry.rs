@@ -1,5 +1,6 @@
 //! Entity registry for creating entity instances.
 
+use crate::entity::prelude::*;
 use std::ops::Deref;
 use std::sync::{OnceLock, Weak};
 
@@ -110,14 +111,9 @@ pub struct EntityRegistry {
 impl EntityRegistry {
     fn finish_registered_load_view(entity: &SharedEntity, nbt: &BorrowedNbtCompoundView<'_, '_>) {
         let yaw = entity.rotation().0;
-        if let Some(living) = entity.as_living_entity() {
-            living.set_y_head_rot(yaw);
-            living.set_y_body_rot(yaw);
-        }
+        entity.set_y_head_rot(yaw);
+        entity.set_y_body_rot(yaw);
 
-        if let Some(living) = entity.as_living_entity() {
-            living.load_persistent_living_data(*nbt);
-        }
         entity.load_additional(*nbt);
         entity.set_old_position_to_current();
         entity.base().set_old_rotation_to_current();
@@ -298,7 +294,7 @@ impl EntityRegistry {
     }
 
     /// Get all entity types with a registered factory.
-    #[cfg(feature = "test-framework")]
+    #[cfg(any(test, feature = "test-framework"))]
     pub fn get_implemented(&self) -> impl Iterator<Item = EntityTypeRef> + '_ {
         REGISTRY
             .entity_types
@@ -361,14 +357,13 @@ pub fn init_entities() {
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
-    use std::sync::Arc;
 
     use simdnbt::borrow::read_compound as read_borrowed_compound;
     use simdnbt::owned::NbtCompound;
     use steel_registry::init_vanilla_registry;
     use steel_registry::vanilla_entities;
 
-    use crate::entity::entities::PigEntity;
+    use crate::entity::entities::ChickenEntity;
 
     use super::*;
     use crate::test_support::TestEntity;
@@ -385,7 +380,7 @@ mod tests {
 
         let Some(entity) = registry.create_and_load(
             EntityLoadRequest {
-                entity_type: &vanilla_entities::PIG,
+                entity_type: &vanilla_entities::CHICKEN,
                 position: DVec3::ZERO,
                 uuid: Uuid::from_u128(1),
                 velocity: DVec3::ZERO,
@@ -467,7 +462,7 @@ mod tests {
         init_vanilla_registry();
         let mut registry = EntityRegistry::new();
         registry.register_load(&vanilla_entities::PIG, |entity_type, load| {
-            let entity: SharedEntity = Arc::new(PigEntity::from_saved(entity_type, load));
+            let entity: SharedEntity = ChickenEntity::from_saved(entity_type, load);
             entity
         });
         assert!(!registry.has_factory(&vanilla_entities::PIG));

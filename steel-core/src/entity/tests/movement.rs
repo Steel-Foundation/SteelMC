@@ -33,9 +33,8 @@ fn move_without_physics_returns_none_when_position_commit_rejects() {
 #[test]
 fn move_preserves_fluid_contact_until_the_entity_fluid_update() {
     init_vanilla_registry();
-    let fixture = fresh_test_world("entity_move_fluid_update_boundary");
+    let fixture = fresh_loaded_test_world("entity_move_fluid_update_boundary");
     let world = &fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let entity = Arc::new(LivingFluidTestEntity::new_in_world(1.0, 0.0, true, world));
     entity.set_no_physics(true);
 
@@ -59,9 +58,8 @@ fn move_preserves_fluid_contact_until_the_entity_fluid_update() {
 fn living_move_refreshes_fluid_before_fall_state_is_applied() {
     init_vanilla_registry();
     init_behaviors();
-    let fixture = fresh_test_world("living_move_fluid_fall_boundary");
+    let fixture = fresh_loaded_test_world("living_move_fluid_fall_boundary");
     let world = &fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     assert!(world.set_block(
         BlockPos::new(8, 64, 8),
         vanilla_blocks::WATER.default_state(),
@@ -150,7 +148,7 @@ fn fall_flying_movement_applies_vanilla_gravity_lift_and_drag() {
     entity.set_rotation((0.0, 0.0));
 
     assert_vec3_close(
-        entity.update_fall_flying_movement(DVec3::ZERO),
+        entity.living().update_fall_flying_movement(DVec3::ZERO),
         DVec3::new(
             0.0,
             -0.018 * f64::from(0.98_f32),
@@ -165,7 +163,9 @@ fn fall_flying_movement_converts_upward_pitch_to_lift() {
     let entity = LivingFluidTestEntity::new(0.0, 0.0, true);
     entity.set_rotation((0.0, -45.0));
 
-    let movement = entity.update_fall_flying_movement(DVec3::new(0.0, -0.2, 0.4));
+    let movement = entity
+        .living()
+        .update_fall_flying_movement(DVec3::new(0.0, -0.2, 0.4));
 
     assert!(movement.y > -0.2);
     assert!(movement.z > 0.0);
@@ -220,11 +220,13 @@ fn jump_boost_power_uses_active_effect_amplifier() {
     init_behaviors();
     let entity = LivingFluidTestEntity::new(0.0, 0.0, true);
 
-    assert!(entity.get_jump_boost_power().abs() < f32::EPSILON);
+    assert!(entity.living().jump_boost_power().abs() < f32::EPSILON);
 
-    entity.set_mob_effect(vanilla_mob_effects::JUMP_BOOST, 2);
+    entity
+        .living()
+        .set_mob_effect(vanilla_mob_effects::JUMP_BOOST, 2);
 
-    assert!((entity.get_jump_boost_power() - 0.3).abs() < f32::EPSILON);
+    assert!((entity.living().jump_boost_power() - 0.3).abs() < f32::EPSILON);
 }
 
 #[test]
@@ -233,11 +235,21 @@ fn levitation_travel_uses_active_effect_amplifier() {
     init_behaviors();
     let entity = LivingFluidTestEntity::new(0.0, 0.0, true);
 
-    assert!(entity.levitation_travel_y_delta(-0.2).is_none());
+    assert!(entity.living().levitation_travel_y_delta(-0.2).is_none());
 
-    entity.set_mob_effect(vanilla_mob_effects::LEVITATION, 1);
+    entity
+        .living()
+        .set_mob_effect(vanilla_mob_effects::LEVITATION, 1);
 
-    assert!((entity.levitation_travel_y_delta(-0.2).unwrap_or(0.0) - 0.06).abs() < f64::EPSILON);
+    assert!(
+        (entity
+            .living()
+            .levitation_travel_y_delta(-0.2)
+            .unwrap_or(0.0)
+            - 0.06)
+            .abs()
+            < f64::EPSILON
+    );
 }
 
 #[test]
@@ -245,14 +257,16 @@ fn slow_falling_caps_effective_gravity_only_while_falling() {
     init_vanilla_registry();
     init_behaviors();
     let entity = LivingFluidTestEntity::new(0.0, 0.0, true);
-    entity.set_mob_effect_active(vanilla_mob_effects::SLOW_FALLING, true);
+    entity
+        .living()
+        .set_mob_effect_active(vanilla_mob_effects::SLOW_FALLING, true);
     entity.set_velocity(DVec3::new(0.0, -0.1, 0.0));
 
-    assert!((entity.get_effective_gravity() - 0.01).abs() < f64::EPSILON);
+    assert!((entity.living().effective_gravity() - 0.01).abs() < f64::EPSILON);
 
     entity.set_velocity(DVec3::new(0.0, 0.1, 0.0));
 
-    assert!((entity.get_effective_gravity() - entity.get_gravity()).abs() < f64::EPSILON);
+    assert!((entity.living().effective_gravity() - entity.gravity()).abs() < f64::EPSILON);
 }
 
 #[test]

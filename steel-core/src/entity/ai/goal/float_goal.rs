@@ -1,5 +1,6 @@
 use crate::entity::ai::goal::selector::{Goal, GoalControls};
-use crate::entity::{MobBase, PathfinderMob, SharedEntity};
+use crate::entity::prelude::*;
+use crate::entity::{Mob, MobBase};
 
 const FLOAT_JUMP_CHANCE: f32 = 0.8;
 
@@ -18,8 +19,8 @@ impl Goal for FloatGoal {
         GoalControls::JUMP
     }
 
-    fn can_use(&mut self, mob: &dyn PathfinderMob) -> bool {
-        mob.is_in_water() && mob.fluid_contact().water_height() > mob.get_fluid_jump_threshold()
+    fn can_use(&mut self, mob: &Mob<'_>) -> bool {
+        mob.is_in_water() && mob.fluid_contact().water_height() > mob.fluid_jump_threshold()
             || mob.is_in_lava()
     }
 
@@ -27,7 +28,7 @@ impl Goal for FloatGoal {
         true
     }
 
-    fn tick(&mut self, mob: &dyn PathfinderMob, _entity: &SharedEntity) {
+    fn tick(&mut self, mob: &Mob<'_>) {
         if rand::random::<f32>() < FLOAT_JUMP_CHANCE {
             mob.mob_base().controls().lock().jump_control.jump();
         }
@@ -36,6 +37,12 @@ impl Goal for FloatGoal {
 
 #[cfg(test)]
 mod tests {
+    use crate::entity::EntityTable;
+    use crate::entity::LivingProps;
+    use crate::entity::LivingTable;
+    use crate::entity::MobTable;
+    use crate::entity::WeakSelf;
+    use crate::test_support::synced_with_health;
     use std::sync::Weak;
 
     use glam::DVec3;
@@ -44,16 +51,18 @@ mod tests {
     use steel_utils::locks::SyncMutex;
 
     use super::*;
-    use crate::entity::{
-        Entity, EntityBase, EntityFluidContact, LivingEntity, LivingEntityBase, Mob,
-    };
+    use crate::entity::EntityProps;
+    use crate::entity::component::Component;
+    use crate::entity::component::Has;
+    use crate::entity::{Entity, EntityBase, EntityFluidContact, LivingEntityBase};
+    use crate::entity::{EntitySyncedData, MobProps, mob};
+    use steel_registry::vanilla_entity_data::MobEntityData;
 
     struct TestPathfinderMob {
         base: EntityBase,
         living_base: LivingEntityBase,
         mob_base: MobBase,
-        mob_flags: SyncMutex<i8>,
-        health: SyncMutex<f32>,
+        entity_data: SyncMutex<MobEntityData>,
     }
 
     impl TestPathfinderMob {
@@ -64,6 +73,7 @@ mod tests {
                 DVec3::ZERO,
                 vanilla_entities::PIG.dimensions,
                 Weak::new(),
+                WeakSelf::detached(),
             );
             base.set_fluid_contact(EntityFluidContact::from_parts(
                 water_height,
@@ -73,17 +83,36 @@ mod tests {
             ));
             Self {
                 base,
-                living_base: LivingEntityBase::new(&vanilla_entities::PIG),
-                mob_base: MobBase::new(),
-                mob_flags: SyncMutex::new(0),
-                health: SyncMutex::new(10.0),
+                living_base: LivingEntityBase::without_synced_data(&vanilla_entities::PIG),
+                mob_base: MobBase::new(|_| {}),
+                entity_data: SyncMutex::new(synced_with_health(MobEntityData::new(), 10.0)),
             }
         }
     }
 
     crate::entity::impl_test_downcast_type!(TestPathfinderMob);
 
+    impl MobTable for TestPathfinderMob {
+        const MOB: MobProps<Self> = MobProps {
+            is_pathfinder: |_| true,
+            ..MobProps::new()
+        };
+    }
+
+    impl EntityTable for TestPathfinderMob {
+        const ENTITY: EntityProps<Self> = mob::entity_props();
+    }
+
     impl Entity for TestPathfinderMob {
+        fn for_each_component<'a>(&'a self, visit: &mut dyn FnMut(&'a dyn Component)) {
+            visit(&self.mob_base);
+            visit(&self.living_base);
+        }
+
+        fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
+            Some(&self.entity_data)
+        }
+
         fn base(&self) -> &EntityBase {
             &self.base
         }
@@ -93,35 +122,25 @@ mod tests {
         }
     }
 
-    impl LivingEntity for TestPathfinderMob {
-        fn living_base(&self) -> &LivingEntityBase {
+    impl LivingTable for TestPathfinderMob {
+        const LIVING: LivingProps<Self> = LivingProps {
+            // Tests drive the goals and navigation themselves.
+            server_ai_step: |_| {},
+            ..mob::living_props()
+        };
+    }
+
+    impl Has<LivingEntityBase> for TestPathfinderMob {
+        fn component(&self) -> &LivingEntityBase {
             &self.living_base
         }
-
-        fn get_health(&self) -> f32 {
-            *self.health.lock()
-        }
-
-        fn set_health(&self, health: f32) {
-            *self.health.lock() = health;
-        }
     }
 
-    impl Mob for TestPathfinderMob {
-        fn mob_base(&self) -> &MobBase {
+    impl Has<MobBase> for TestPathfinderMob {
+        fn component(&self) -> &MobBase {
             &self.mob_base
         }
-
-        fn mob_flags(&self) -> i8 {
-            *self.mob_flags.lock()
-        }
-
-        fn set_mob_flags(&self, flags: i8) {
-            *self.mob_flags.lock() = flags;
-        }
     }
-
-    impl PathfinderMob for TestPathfinderMob {}
 
     #[test]
     fn float_goal_sets_navigation_can_float() {
@@ -142,8 +161,8 @@ mod tests {
         lava_mob.set_first_tick(false);
         let mut goal = FloatGoal;
 
-        assert!(!goal.can_use(&shallow_water_mob));
-        assert!(goal.can_use(&deep_water_mob));
-        assert!(goal.can_use(&lava_mob));
+        assert!(!goal.can_use(&shallow_water_mob.mob()));
+        assert!(goal.can_use(&deep_water_mob.mob()));
+        assert!(goal.can_use(&lava_mob.mob()));
     }
 }

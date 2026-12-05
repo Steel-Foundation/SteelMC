@@ -1,12 +1,16 @@
 //! Experience orb entity implementation.
 
+use crate::entity::entity;
+use crate::entity::prelude::*;
 use std::sync::{Arc, Weak};
+use steel_utils::nbt::NbtNumeric as _;
+use steel_utils::nbt::NbtValueInput as _;
 
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use steel_macros::entity_behavior;
-use steel_math::DEGREE_360;
+use steel_math::{DEGREE_360, vector};
 use steel_protocol::packets::game::{CTakeItemEntity, SoundSource};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::entity_type::EntityTypeRef;
@@ -14,17 +18,16 @@ use steel_registry::fluid::FluidStateExt as _;
 use steel_registry::vanilla_entities;
 use steel_registry::vanilla_entity_data::ExperienceOrbEntityData;
 use steel_utils::locks::SyncMutex;
-use steel_utils::nbt::NbtNumeric as _;
-use steel_utils::nbt::NbtValueInput as _;
-use steel_utils::{BlockPos, ChunkPos, Downcast as _, DowncastType, DowncastTypeKey, WorldAabb};
+use steel_utils::{ChunkPos, Downcast as _, WorldAabb};
 
+use crate::entity::EntityProps;
+use crate::entity::EntityTable;
 use crate::entity::damage::DamageSource;
 use crate::entity::{
-    DefaultEntityPush, Entity, EntityBase, EntityBaseLoad, EntityMovementEmission,
-    EntitySyncedData, LivingEntity, RemovalReason, SharedEntity, next_entity_id,
+    Entity, EntityBase, EntityMovementEmission, RemovalReason, SharedEntity, next_entity_id,
 };
 use crate::fluid::get_fluid_state;
-use crate::physics::{MoverType, WorldCollisionProvider};
+use crate::physics::{MoverType, WorldCollisionProvider, has_collision};
 use crate::player::Player;
 use crate::world::World;
 
@@ -35,13 +38,6 @@ const MAX_FOLLOW_DIST_SQR: f64 = MAX_FOLLOW_DIST * MAX_FOLLOW_DIST;
 const ORB_GROUPS_PER_AREA: i32 = 40;
 const ORB_MERGE_DISTANCE: f64 = 0.5;
 const DEFAULT_HEALTH: i32 = 5;
-const DEFAULT_GRAVITY: f64 = 0.03;
-const AIR_FRICTION: f64 = 0.98;
-const BOUNCE_SCALE: f64 = 0.4;
-const UNDERWATER_DRAG: f64 = 0.99;
-const UNDERWATER_VERTICAL_ACCEL: f64 = 5.0e-4;
-const UNDERWATER_MAX_Y: f64 = 0.06;
-const FOLLOW_ACCELERATION: f64 = 0.1;
 
 struct ExperienceOrbState {
     age: i32,
@@ -63,6 +59,8 @@ impl ExperienceOrbState {
 
 /// Vanilla experience orb entity.
 #[entity_behavior(class = "ExperienceOrb")]
+#[derive(Entity)]
+#[entity(save = Self::save_orb, load = Self::load_orb)]
 pub struct ExperienceOrbEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
@@ -70,23 +68,18 @@ pub struct ExperienceOrbEntity {
     state: SyncMutex<ExperienceOrbState>,
 }
 
-// SAFETY: This key is owned by Steel and uniquely identifies `ExperienceOrbEntity`.
-unsafe impl DowncastType for ExperienceOrbEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/experience_orb");
-}
-
-impl ExperienceOrbEntity {
-    /// Creates a new experience orb with value 0.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
+impl FromEntityBase for ExperienceOrbEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         Self {
-            base: EntityBase::new(id, position, entity_type.dimensions, world),
+            base,
             entity_type,
             entity_data: SyncMutex::new(ExperienceOrbEntityData::new()),
             state: SyncMutex::new(ExperienceOrbState::new()),
         }
     }
+}
 
+impl ExperienceOrbEntity {
     /// Creates a new experience orb with a value and vanilla spawn motion.
     #[must_use]
     pub fn with_value(
@@ -95,21 +88,40 @@ impl ExperienceOrbEntity {
         position: DVec3,
         value: i32,
         world: Weak<World>,
-    ) -> Self {
+    ) -> Arc<Self> {
         let entity = Self::new(entity_type, id, position, world);
         entity.set_value(value);
         entity.initialize_spawn_movement();
+        entity.unstuck_if_possible();
         entity
     }
 
-    /// Creates an experience orb from saved base data.
-    #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
-        Self {
-            base: EntityBase::from_load(load, entity_type.dimensions),
-            entity_type,
-            entity_data: SyncMutex::new(ExperienceOrbEntityData::new()),
-            state: SyncMutex::new(ExperienceOrbState::new()),
+    /// The end of the vanilla constructor: an orb spawned inside a collision is
+    /// moved to the nearest free position within its own size.
+    fn unstuck_if_possible(&self) {
+        let Some(world) = self.level() else {
+            return;
+        };
+        let provider = WorldCollisionProvider::for_entity(&world, self);
+        if !has_collision(&WorldCollisionProvider::new(&world), self.bounding_box()) {
+            return;
+        }
+        let size = self.bounding_box().size();
+        let dimensions = self.base.dimensions();
+        let half_height = f64::from(dimensions.height) / 2.0;
+        let center = self.position() + DVec3::new(0.0, half_height, 0.0);
+        let allowed_centers = [WorldAabb::of_size(center, size, size, size)];
+        let width = f64::from(dimensions.width);
+        if let Some(free_center) = provider.find_free_position(
+            &allowed_centers,
+            center,
+            width,
+            f64::from(dimensions.height),
+            width,
+        ) && let Err(error) =
+            self.try_set_position(free_center - DVec3::new(0.0, half_height, 0.0))
+        {
+            log::debug!("failed to unstick experience orb {}: {error}", self.id());
         }
     }
 
@@ -122,13 +134,13 @@ impl ExperienceOrbEntity {
                 continue;
             }
 
-            let entity: SharedEntity = Arc::new(Self::with_value(
+            let entity: SharedEntity = Self::with_value(
                 &vanilla_entities::EXPERIENCE_ORB,
                 next_entity_id(),
                 position,
                 value,
                 Arc::downgrade(world),
-            ));
+            );
             if let Err(error) = world.try_add_entity(entity) {
                 log::debug!("failed to add experience orb: {error}");
             }
@@ -273,9 +285,9 @@ impl ExperienceOrbEntity {
     fn set_underwater_movement(&self) {
         let velocity = self.velocity();
         self.set_velocity(DVec3::new(
-            velocity.x * UNDERWATER_DRAG,
-            (velocity.y + UNDERWATER_VERTICAL_ACCEL).min(UNDERWATER_MAX_Y),
-            velocity.z * UNDERWATER_DRAG,
+            velocity.x * f64::from(0.99_f32),
+            (velocity.y + f64::from(5.0e-4_f32)).min(f64::from(0.06_f32)),
+            velocity.z * f64::from(0.99_f32),
         ));
     }
 
@@ -285,9 +297,9 @@ impl ExperienceOrbEntity {
         }
 
         let velocity = DVec3::new(
-            f64::from(rand::random::<f32>() - rand::random::<f32>()) * 0.2,
-            0.2,
-            f64::from(rand::random::<f32>() - rand::random::<f32>()) * 0.2,
+            f64::from((rand::random::<f32>() - rand::random::<f32>()) * 0.2),
+            f64::from(0.2_f32),
+            f64::from((rand::random::<f32>() - rand::random::<f32>()) * 0.2),
         );
         self.set_velocity(velocity);
     }
@@ -306,14 +318,16 @@ impl ExperienceOrbEntity {
 
         let should_refresh = current.as_ref().is_none_or(|player| {
             player.is_spectator()
-                || player.is_dead_or_dying()
                 || player.position().distance_squared(self.position()) > MAX_FOLLOW_DIST_SQR
         });
 
         let following = if should_refresh {
-            let nearest = world.nearest_player(self.position(), MAX_FOLLOW_DIST, |player| {
-                !player.is_spectator() && !player.is_dead_or_dying()
-            });
+            // A dead nearest player stops the orb rather than passing it on.
+            let nearest = world
+                .nearest_player(self.position(), MAX_FOLLOW_DIST, |player| {
+                    !player.is_spectator()
+                })
+                .filter(|player| !player.living().is_dead_or_dying());
             self.state.lock().following_player_id = nearest.as_ref().map(|player| player.id());
             nearest
         } else {
@@ -327,34 +341,24 @@ impl ExperienceOrbEntity {
         let player_pos = player.position();
         let delta = DVec3::new(
             player_pos.x - self.position().x,
-            player_pos.y + player.get_eye_height() / 2.0 - self.position().y,
+            player_pos.y + player.eye_height() / 2.0 - self.position().y,
             player_pos.z - self.position().z,
         );
-        let length_sqr = delta.length_squared();
-        if length_sqr <= f64::EPSILON {
-            return;
-        }
-
-        let power = 1.0 - length_sqr.sqrt() / MAX_FOLLOW_DIST;
-        self.set_velocity(
-            self.velocity() + delta.normalize() * (power * power * FOLLOW_ACCELERATION),
-        );
+        let power = 1.0 - delta.length_squared().sqrt() / MAX_FOLLOW_DIST;
+        self.set_velocity(self.velocity() + vector::normalize(delta) * (power * power * 0.1));
     }
 
     fn apply_friction_and_bounce(&self, world: &Arc<World>, fall_speed: f64) {
-        let friction = if self.on_ground() {
-            self.block_pos_below_that_affects_movement()
-                .map_or(AIR_FRICTION, |block_pos| {
-                    f64::from(world.get_block_state(block_pos).get_block().config.friction)
-                        * AIR_FRICTION
-                })
-        } else {
-            AIR_FRICTION
-        };
+        let mut friction = self.air_drag();
+        if self.on_ground()
+            && let Some(block_pos) = self.block_pos_below_that_affects_movement()
+        {
+            friction *= world.get_block_state(block_pos).get_block().config.friction;
+        }
 
-        let mut velocity = self.velocity() * friction;
-        if self.vertical_collision_below() && fall_speed < -self.get_gravity() {
-            velocity.y = -fall_speed * BOUNCE_SCALE;
+        let mut velocity = self.velocity() * f64::from(friction);
+        if self.vertical_collision_below() && fall_speed < -self.gravity() {
+            velocity.y = -fall_speed * 0.4;
         }
         self.set_velocity(velocity);
     }
@@ -393,37 +397,10 @@ impl ExperienceOrbEntity {
         }
         true
     }
-}
 
-impl DefaultEntityPush for ExperienceOrbEntity {}
-
-impl Entity for ExperienceOrbEntity {
-    fn is_hard_collision_relevant(&self) -> bool {
-        false
-    }
-
-    fn as_default_entity_push(&self) -> Option<&dyn DefaultEntityPush> {
-        Some(self)
-    }
-
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
-
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    // Vanilla `ExperienceOrb` overrides this with an empty body.
-    fn do_water_splash_effect(&self) {}
-
-    fn movement_emission(&self) -> EntityMovementEmission {
-        EntityMovementEmission::None
-    }
-
-    fn tick(self: Arc<Self>) {
-        self.default_tick();
-        self.set_old_position_to_current();
+    /// `ExperienceOrb.tick`.
+    fn entity_tick(&self) {
+        entity::tick(self);
 
         let Some(world) = self.level() else {
             return;
@@ -461,7 +438,7 @@ impl Entity for ExperienceOrbEntity {
         }
 
         let fall_speed = self.velocity().y;
-        if Arc::clone(&self)
+        if self
             .move_entity(MoverType::SelfMovement, self.velocity())
             .is_some()
         {
@@ -483,31 +460,11 @@ impl Entity for ExperienceOrbEntity {
         }
     }
 
-    fn get_default_gravity(&self) -> f64 {
-        DEFAULT_GRAVITY
-    }
-
-    fn block_pos_below_that_affects_movement(&self) -> Option<BlockPos> {
-        self.on_pos(0.999_999)
-    }
-
-    fn attackable(&self) -> bool {
-        false
-    }
-
-    fn sound_source(&self) -> SoundSource {
-        SoundSource::Ambient
-    }
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn player_touch(self: Arc<Self>, player: &Arc<Player>) {
+    fn entity_player_touch(&self, player: &Arc<Player>) {
         self.try_pickup(player);
     }
 
-    fn hurt(&self, _world: &World, source: &DamageSource, amount: f32) -> bool {
+    fn entity_hurt(&self, _world: &World, source: &DamageSource, amount: f32) -> bool {
         if self.is_invulnerable_to_base(source) {
             return false;
         }
@@ -524,7 +481,7 @@ impl Entity for ExperienceOrbEntity {
         true
     }
 
-    fn save_additional(&self, nbt: &mut NbtCompound) {
+    fn save_orb(&self, nbt: &mut NbtCompound) {
         let state = self.state.lock();
         nbt.insert("Health", state.health as i16);
         nbt.insert("Age", state.age as i16);
@@ -532,7 +489,7 @@ impl Entity for ExperienceOrbEntity {
         nbt.insert("Count", state.count);
     }
 
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+    fn load_orb(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
         let mut state = self.state.lock();
         state.health = i32::from(nbt.short_value("Health").unwrap_or(DEFAULT_HEALTH as i16));
         state.age = i32::from(nbt.short_value("Age").unwrap_or(0));
@@ -547,16 +504,34 @@ impl Entity for ExperienceOrbEntity {
     }
 }
 
+impl EntityTable for ExperienceOrbEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        tick: Self::entity_tick,
+        hurt: Self::entity_hurt,
+        // `ExperienceOrb.doWaterSplashEffect` does nothing.
+        do_water_splash_effect: |_| {},
+        uses_default_push: |_| true,
+        is_hard_collision_relevant: |_| false,
+        movement_emission: |_| EntityMovementEmission::None,
+        default_gravity: |_| 0.03,
+        block_pos_below_that_affects_movement: |entity| entity.on_pos(0.999_999),
+        attackable: |_| false,
+        sound_source: |_| SoundSource::Ambient,
+        player_touch: Self::entity_player_touch,
+        ..EntityProps::new()
+    };
+}
+
 #[cfg(test)]
 mod tests {
-    use std::io::Cursor;
 
-    use simdnbt::borrow::read_compound as read_borrowed_compound;
     use steel_registry::{init_vanilla_registry, vanilla_damage_types};
 
     use crate::test_support::test_world;
 
     use super::*;
+
+    use crate::test_support::load_additional;
 
     #[test]
     fn experience_value_buckets_match_vanilla() {
@@ -662,18 +637,13 @@ mod tests {
         let mut nbt = NbtCompound::new();
         orb.save_additional(&mut nbt);
 
-        let mut bytes = Vec::new();
-        nbt.write(&mut bytes);
-        let borrowed = read_borrowed_compound(&mut Cursor::new(&bytes))
-            .unwrap_or_else(|error| panic!("test nbt should reborrow: {error}"));
-
         let loaded = ExperienceOrbEntity::new(
             &vanilla_entities::EXPERIENCE_ORB,
             2,
             DVec3::ZERO,
             Weak::new(),
         );
-        loaded.load_additional((&borrowed).into());
+        load_additional(&*loaded, &nbt);
 
         assert_eq!(loaded.value(), 17);
         assert_eq!(loaded.age(), 42);

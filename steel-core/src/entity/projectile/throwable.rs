@@ -1,119 +1,123 @@
-//! Vanilla `ThrowableProjectile` — the gravity/drag movement loop.
-use std::sync::Arc;
+//! Vanilla `ThrowableProjectile`: projectiles moved by gravity and drag.
+
+use crate::entity::prelude::*;
 use steel_registry::{blocks::block_state_ext::BlockStateExt as _, vanilla_blocks};
 use steel_utils::{BlockPos, axis::Axis};
 
 use crate::behavior::BLOCK_BEHAVIORS;
-use crate::entity::projectile::Projectile;
-use crate::entity::{InsideBlockEffectCollector, RemovalReason};
+use crate::entity::projectile::{self, Parts, Projectile};
+use crate::entity::{EntityProps, InsideBlockEffectCollector, RemovalReason};
 
-const DEFAULT_GRAVITY: f64 = 0.03;
+const WATER_INERTIA: f32 = 0.8;
 
-/// Vanilla drag multiplier while submerged (`ThrowableProjectile.applyInertia`).
-const WATER_INERTIA: f64 = 0.8;
+/// `ThrowableProjectile`'s [`EntityProps::default_gravity`].
+#[must_use]
+pub const fn default_gravity<E: Parts>(_: &E) -> f64 {
+    0.03
+}
 
-/// Vanilla-shaped behavior shared by entities that extend `ThrowableProjectile`.
-pub trait ThrowableProjectile: Projectile {
-    /// Air drag multiplier applied to velocity each tick while airborne (0.99, i.e. 1% loss).
-    fn get_air_drag(&self) -> f32 {
-        0.99
+/// `ThrowableProjectile`'s [`EntityProps::air_drag`].
+#[must_use]
+pub const fn air_drag<E: Parts>(_: &E) -> f32 {
+    0.99
+}
+
+/// `ThrowableProjectile`'s [`EntityProps::can_use_portal`].
+#[must_use]
+pub const fn can_use_portal<E: Parts>(_: &E, _: bool) -> bool {
+    true
+}
+
+/// `ThrowableProjectile`'s overrides of the entity properties.
+#[must_use]
+pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+    EntityProps {
+        default_gravity: default_gravity::<E>,
+        air_drag: air_drag::<E>,
+        can_use_portal: can_use_portal::<E>,
+        tick: tick::<E>,
+        ..projectile::entity_props()
+    }
+}
+
+/// `ThrowableProjectile`'s [`EntityProps::tick`]: applies gravity and drag, moves to
+/// the first hit on the move vector, runs `super.tick()`, then resolves the hit.
+pub fn tick<E: Parts>(entity: &E) {
+    let this = &entity.projectile();
+    handle_first_tick_bubble_column(this);
+    this.apply_gravity();
+    apply_inertia(this);
+
+    let hit = this.hit_result_on_move_vector();
+    let new_position = match &hit {
+        Some(result) => result.location(),
+        None => this.position() + this.velocity(),
+    };
+    if let Err(error) = this.try_set_position(new_position) {
+        log::debug!("failed to advance this {}: {error}", this.id());
+        this.set_removed(RemovalReason::Discarded);
+        return;
     }
 
-    /// Downward acceleration applied each tick while this projectile is airborne.
-    fn throwable_default_gravity(&self) -> f64 {
-        DEFAULT_GRAVITY
+    this.update_rotation();
+    this.apply_effects_from_blocks();
+    projectile::tick(entity);
+
+    if let Some(result) = hit
+        && this.is_alive()
+        && !this.is_world_change_pending()
+    {
+        this.hit_target_or_deflect_self(&result);
     }
+}
 
-    /// Vanilla `ThrowableProjectile.applyInertia` (water vs air drag).
-    fn apply_inertia(&self) {
-        let inertia = if self.is_in_water() {
-            // VANILLA CLIENT-LOCAL: `ThrowableProjectile.tick` creates the trailing bubbles.
-            WATER_INERTIA
-        } else {
-            f64::from(ThrowableProjectile::get_air_drag(self))
-        };
-        self.set_velocity(self.velocity() * inertia);
+/// `ThrowableProjectile.applyInertia`: water or air drag.
+fn apply_inertia(projectile: &Projectile<'_>) {
+    // VANILLA CLIENT-LOCAL: the trailing bubbles in water.
+    let inertia = if projectile.is_in_water() {
+        WATER_INERTIA
+    } else {
+        projectile.air_drag()
+    };
+    projectile.set_velocity(projectile.velocity() * f64::from(inertia));
+}
+
+/// Applies bubble columns the projectile starts in on its first tick.
+fn handle_first_tick_bubble_column(projectile: &Projectile<'_>) {
+    if !projectile.is_first_tick() {
+        return;
     }
+    let Some(world) = projectile.level() else {
+        return;
+    };
 
-    /// Reached from a subclass's `tick` as `super.tick()`. Applies gravity and
-    /// drag, raycasts the move vector, moves to the hit (or full move), updates
-    /// rotation, runs the `Projectile`/`Entity` base tick, then resolves the hit.
-    fn throwable_projectile_tick(self: Arc<Self>) {
-        // Vanilla `Entity.setOldPosAndRot()` is run by the level before ticking;
-        // capture it here so `old_position()`/`old_rotation()` hold the pre-move
-        // state used by `onHit` (teleport target) and `updateRotation` (lerp base).
-        self.set_old_position_to_current();
-        self.base().set_old_rotation_to_current();
-
-        self.handle_first_tick_bubble_column();
-        self.apply_gravity();
-        self.apply_inertia();
-
-        let hit = self.get_hit_result_on_move_vector();
-        let new_position = match &hit {
-            Some(result) => result.location(),
-            None => self.position() + self.velocity(),
-        };
-
-        if let Err(error) = self.try_set_position(new_position) {
-            log::debug!("failed to advance projectile {}: {error}", self.id());
-            self.set_removed(RemovalReason::Discarded);
-            return;
+    let bounds = projectile.bounding_box();
+    let min = BlockPos::containing(
+        bounds.min(Axis::X),
+        bounds.min(Axis::Y),
+        bounds.min(Axis::Z),
+    );
+    let max = BlockPos::containing(
+        bounds.max(Axis::X),
+        bounds.max(Axis::Y),
+        bounds.max(Axis::Z),
+    );
+    let mut ignored_effects = InsideBlockEffectCollector::new();
+    for pos in BlockPos::between_closed(min, max) {
+        let state = world.get_block_state(pos);
+        if state.get_block() != &vanilla_blocks::BUBBLE_COLUMN {
+            continue;
         }
-
-        self.update_rotation();
-        self.apply_effects_from_blocks();
-        self.projectile_base_tick();
-
-        if let Some(result) = hit
-            && self.is_alive()
-            && !self.is_world_change_pending()
-        {
-            self.hit_target_or_deflect_self(&result);
-        }
-    }
-
-    /// Applies bubble-column effects to this projectile on its first tick.
-    fn handle_first_tick_bubble_column(&self) {
-        if !self.is_first_tick() {
-            return;
-        }
-
-        let Some(world) = self.level() else {
-            return;
-        };
-
-        let bounds = self.bounding_box();
-        let min = BlockPos::containing(
-            bounds.min(Axis::X),
-            bounds.min(Axis::Y),
-            bounds.min(Axis::Z),
-        );
-        let max = BlockPos::containing(
-            bounds.max(Axis::X),
-            bounds.max(Axis::Y),
-            bounds.max(Axis::Z),
-        );
-
-        let mut ignored_effects = InsideBlockEffectCollector::new();
-
-        for pos in BlockPos::between_closed(min, max) {
-            let state = world.get_block_state(pos);
-            if state.get_block() != &vanilla_blocks::BUBBLE_COLUMN {
-                continue;
-            }
-
-            BLOCK_BEHAVIORS
-                .get_behavior(state.get_block())
-                .entity_inside(
-                    state,
-                    &world,
-                    pos,
-                    self.as_entity_event_source(),
-                    &mut ignored_effects,
-                    true,
-                );
-        }
+        BLOCK_BEHAVIORS
+            .get_behavior(state.get_block())
+            .entity_inside(
+                state,
+                &world,
+                pos,
+                projectile.entity(),
+                &mut ignored_effects,
+                true,
+            );
     }
 }
 
@@ -126,24 +130,23 @@ mod tests {
         block_state_ext::BlockStateExt as _, properties::BlockStateProperties,
     };
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_entities};
+    use steel_utils::BlockPos;
     use steel_utils::types::UpdateFlags;
-    use steel_utils::{BlockPos, ChunkPos};
 
+    use super::handle_first_tick_bubble_column;
     use crate::behavior::init_behaviors;
+    use crate::entity::SharedEntity;
     use crate::entity::entities::SnowballEntity;
-    use crate::entity::{Entity, SharedEntity};
-    use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
-
-    use super::ThrowableProjectile as _;
+    use crate::entity::prelude::*;
+    use crate::test_support::fresh_loaded_test_world;
 
     #[test]
     fn bubble_column_affects_throwable_projectile_before_its_first_movement() {
         init_vanilla_registry();
         init_behaviors();
 
-        let world_fixture = fresh_test_world("throwable_first_tick_bubble_column");
+        let world_fixture = fresh_loaded_test_world("throwable_first_tick_bubble_column");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
 
         let bubble_pos = BlockPos::new(8, 65, 8);
         let initial_position = DVec3::new(8.5, 65.0, 8.5);
@@ -153,19 +156,19 @@ mod tests {
 
         assert!(world.set_block(bubble_pos, bubble_column, UpdateFlags::UPDATE_NONE));
 
-        let snowball = Arc::new(SnowballEntity::new(
+        let snowball = SnowballEntity::new(
             &vanilla_entities::SNOWBALL,
             1,
             initial_position,
             Arc::downgrade(world),
-        ));
+        );
         world
             .try_add_entity(Arc::clone(&snowball) as SharedEntity)
             .expect("snowball should attach to the loaded chunk");
 
         assert!(snowball.is_first_tick());
 
-        Arc::clone(&snowball).tick();
+        snowball.tick();
 
         assert!(!snowball.is_first_tick());
         assert!(
@@ -178,7 +181,7 @@ mod tests {
             .expect("snowball should return to its initial position");
         snowball.set_velocity(DVec3::ZERO);
 
-        Arc::clone(&snowball).tick();
+        snowball.tick();
 
         assert!(
             snowball.position().y < initial_position.y,
@@ -191,9 +194,8 @@ mod tests {
         init_vanilla_registry();
         init_behaviors();
 
-        let world_fixture = fresh_test_world("throwable_first_tick_bubble_column_velocity");
+        let world_fixture = fresh_loaded_test_world("throwable_first_tick_bubble_column_velocity");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
 
         let bubble_pos = BlockPos::new(8, 65, 8);
         let initial_position = DVec3::new(8.5, 65.0, 8.5);
@@ -228,7 +230,7 @@ mod tests {
             snowball.set_velocity(DVec3::new(0.25, initial_y, -0.25));
 
             assert!(snowball.is_first_tick());
-            snowball.handle_first_tick_bubble_column();
+            handle_first_tick_bubble_column(&snowball.projectile());
 
             let expected = DVec3::new(0.25, expected_y, -0.25);
             let actual = snowball.velocity();

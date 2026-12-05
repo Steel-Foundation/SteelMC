@@ -1,27 +1,28 @@
-//! Gravity-free projectiles that accelerate along their heading (fireballs,
-//! wither skulls, wind charges).
-
-use std::sync::Arc;
+//! Gravity-free projectiles that accelerate along their heading.
 
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
-use steel_math::{DEGREE_90, DEGREE_180, DEGREE_360, RAD_TO_DEG_F32_PI, trig, vector};
+use steel_math::{DEGREE_90, DEGREE_180, DEGREE_360};
+use steel_math::{trig, vector};
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::{DowncastType, DowncastTypeKey, TICKS_PER_SECOND};
 
-use crate::entity::projectile::{Projectile, ProjectileHit};
-use crate::entity::{Entity, RemovalReason};
+use crate::entity::component::{Component, Components as _, Has};
+use crate::entity::prelude::*;
+use crate::entity::projectile::{self, Projectile, ProjectileProps};
+use crate::entity::{EntityProps, RemovalReason};
 
-/// Default acceleration power, restored when an attack deflects the projectile.
+/// Acceleration restored when an attack deflects the projectile.
 pub const INITIAL_ACCELERATION_POWER: f64 = 0.1;
 
 const ACCELERATION_POWER_TAG: &str = "acceleration_power";
+const DEFLECTION_SCALE: f64 = 0.5;
 const DEFAULT_INERTIA: f32 = 0.95;
 const DEFAULT_LIQUID_INERTIA: f32 = 0.8;
 const ROTATION_SPEED: f32 = 0.2;
-const BURN_TICKS: i32 = 20;
 
-/// Runtime fields shared by hurting projectiles.
+/// Runtime state of an accelerating projectile.
 pub struct HurtingProjectileBase {
     acceleration_power: SyncMutex<f64>,
 }
@@ -34,6 +35,12 @@ impl HurtingProjectileBase {
             acceleration_power: SyncMutex::new(acceleration_power),
         }
     }
+
+    /// Returns acceleration along the heading per tick.
+    #[must_use]
+    pub fn acceleration_power(&self) -> f64 {
+        *self.acceleration_power.lock()
+    }
 }
 
 impl Default for HurtingProjectileBase {
@@ -42,156 +49,148 @@ impl Default for HurtingProjectileBase {
     }
 }
 
-/// Behavior shared by hurting projectiles.
-///
-/// Implementors also override [`Projectile::hurt`] to return `false` without
-/// marking hurt.
-pub trait AbstractHurtingProjectile: Projectile {
-    /// Returns shared hurting-projectile runtime state.
-    fn hurting_projectile_base(&self) -> &HurtingProjectileBase;
+// SAFETY: This key identifies Steel's hurting-projectile component.
+unsafe impl DowncastType for HurtingProjectileBase {
+    const TYPE_KEY: DowncastTypeKey =
+        DowncastTypeKey::new("steel:entity_component/hurting_projectile");
+}
 
-    /// Returns the acceleration added along the heading each tick.
-    fn acceleration_power(&self) -> f64 {
-        *self.hurting_projectile_base().acceleration_power.lock()
-    }
-
-    /// Sets the acceleration added along the heading each tick.
-    fn set_acceleration_power(&self, acceleration_power: f64) {
-        *self.hurting_projectile_base().acceleration_power.lock() = acceleration_power;
-    }
-
-    /// Whether this projectile keeps itself on fire while flying.
-    fn should_burn(&self) -> bool {
-        true
-    }
-
-    /// Velocity multiplier applied each tick outside water.
-    fn get_inertia(&self) -> f32 {
-        DEFAULT_INERTIA
-    }
-
-    /// Velocity multiplier applied each tick in water.
-    fn get_liquid_inertia(&self) -> f32 {
-        DEFAULT_LIQUID_INERTIA
-    }
-
-    /// Base hit check that also skips `no_physics` entities, for overrides of
-    /// [`Projectile::can_hit_entity`].
-    fn hurting_can_hit_entity(&self, entity: &dyn Entity) -> bool {
-        self.base_can_hit_entity(entity) && !entity.no_physics()
-    }
-
-    /// Resets acceleration when deflected by an attack and halves it otherwise,
-    /// for overrides of [`Projectile::on_deflection`].
-    fn hurting_on_deflection(&self, by_attack: bool) {
-        if by_attack {
-            self.set_acceleration_power(INITIAL_ACCELERATION_POWER);
-        } else {
-            self.set_acceleration_power(self.acceleration_power() * 0.5);
-        }
-    }
-
-    /// Stores the pre-tick position and rotation, accelerates, raycasts the move
-    /// vector, moves, runs the `Projectile` base tick, then resolves the hit.
-    /// Discards itself once its owner is removed or its chunk is unloaded.
-    fn hurting_projectile_tick(self: Arc<Self>) {
-        self.set_old_position_to_current();
-        self.base().set_old_rotation_to_current();
-
-        let owner = self.get_owner();
-        self.apply_hurting_inertia();
-
-        let Some(world) = self.level() else {
-            return;
-        };
-        if owner.is_some_and(|owner| owner.is_removed())
-            || !world.is_full_chunk_loaded_at(self.block_position())
-        {
-            self.set_removed(RemovalReason::Discarded);
-            return;
-        }
-
-        let hit = self.get_hit_result_on_move_vector();
-        let new_position = hit.as_ref().map_or_else(
-            || self.position() + self.velocity(),
-            ProjectileHit::location,
-        );
-
-        self.rotate_towards_movement(ROTATION_SPEED);
-        if let Err(error) = self.try_set_position(new_position) {
-            log::debug!("failed to advance projectile {}: {error}", self.id());
-            self.set_removed(RemovalReason::Discarded);
-            return;
-        }
-        self.apply_effects_from_blocks();
-        self.projectile_base_tick();
-        if self.should_burn() {
-            self.ignite_for_ticks(BURN_TICKS);
-        }
-
-        if let Some(hit) = hit
-            && self.is_alive()
-            && !self.is_world_change_pending()
-        {
-            self.hit_target_or_deflect_self(&hit);
-        }
-    }
-
-    /// Adds the acceleration along the heading, then applies air or water inertia.
-    fn apply_hurting_inertia(&self) {
-        let movement = self.velocity();
-        let inertia = if self.is_in_water() {
-            self.get_liquid_inertia()
-        } else {
-            self.get_inertia()
-        };
-
-        let heading = vector::normalize(movement);
-        self.set_velocity((movement + heading * self.acceleration_power()) * f64::from(inertia));
-    }
-
-    /// Lerps rotation from the old rotation toward the movement direction.
-    fn rotate_towards_movement(&self, rotation_speed: f32) {
-        let movement = self.velocity();
-        if movement.length_squared() == 0.0 {
-            return;
-        }
-        let horizontal = (movement.x * movement.x + movement.z * movement.z).sqrt();
-        let yaw = (trig::atan2(movement.z, movement.x) * RAD_TO_DEG_F32_PI) as f32 + DEGREE_90;
-        let pitch = (trig::atan2(horizontal, movement.y) * RAD_TO_DEG_F32_PI) as f32 - DEGREE_90;
-
-        let (mut yaw_old, mut pitch_old) = self.base().old_rotation();
-        while pitch - pitch_old < -DEGREE_180 {
-            pitch_old -= DEGREE_360;
-        }
-        while pitch - pitch_old >= DEGREE_180 {
-            pitch_old += DEGREE_360;
-        }
-        while yaw - yaw_old < -DEGREE_180 {
-            yaw_old -= DEGREE_360;
-        }
-        while yaw - yaw_old >= DEGREE_180 {
-            yaw_old += DEGREE_360;
-        }
-        self.base().set_old_rotation((yaw_old, pitch_old));
-        self.set_rotation((
-            yaw_old + rotation_speed * (yaw - yaw_old),
-            pitch_old + rotation_speed * (pitch - pitch_old),
-        ));
-    }
-
-    /// Saves projectile fields and acceleration power.
-    fn save_hurting_projectile(&self, nbt: &mut NbtCompound) {
-        self.save_projectile(nbt);
+impl Component for HurtingProjectileBase {
+    fn save(&self, _: &dyn Entity, nbt: &mut NbtCompound) {
         nbt.insert(ACCELERATION_POWER_TAG, self.acceleration_power());
     }
 
-    /// Loads projectile fields and acceleration power.
-    fn load_hurting_projectile(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.load_projectile(nbt);
-        self.set_acceleration_power(
-            nbt.double_value(ACCELERATION_POWER_TAG)
-                .unwrap_or(INITIAL_ACCELERATION_POWER),
-        );
+    fn load(&self, _: &dyn Entity, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        *self.acceleration_power.lock() = nbt
+            .double_value(ACCELERATION_POWER_TAG)
+            .unwrap_or(INITIAL_ACCELERATION_POWER);
     }
+}
+
+/// A concrete type in the `AbstractHurtingProjectile` hierarchy.
+pub trait HurtingProjectile: projectile::Parts + Has<HurtingProjectileBase> {
+    /// Whether the projectile ignites itself while flying.
+    const SHOULD_BURN: bool = true;
+    /// Velocity multiplier applied outside water.
+    const INERTIA: f32 = DEFAULT_INERTIA;
+    /// Velocity multiplier applied in water.
+    const LIQUID_INERTIA: f32 = DEFAULT_LIQUID_INERTIA;
+}
+
+/// Property overrides shared by hurting projectiles.
+#[must_use]
+pub const fn entity_props<E: HurtingProjectile>() -> EntityProps<E> {
+    EntityProps {
+        tick: tick::<E>,
+        hurt: |_, _, _, _| false,
+        ..projectile::entity_props()
+    }
+}
+
+/// Projectile property overrides shared by hurting projectiles.
+#[must_use]
+pub const fn projectile_props<E: HurtingProjectile>() -> ProjectileProps<E> {
+    ProjectileProps {
+        can_hit_entity: can_hit_entity::<E>,
+        on_deflection: on_deflection::<E>,
+        ..ProjectileProps::new()
+    }
+}
+
+/// Runs inertia, movement, block effects and the projectile base tick before processing the hit.
+pub fn tick<E: HurtingProjectile>(entity: &E) {
+    let projectile = entity.projectile();
+    let owner = projectile.owner();
+    let movement = projectile.velocity();
+    let inertia = if projectile.is_in_water() {
+        E::LIQUID_INERTIA
+    } else {
+        E::INERTIA
+    };
+
+    let heading = vector::normalize(movement);
+    let acceleration_power = entity.get::<HurtingProjectileBase>().acceleration_power();
+    projectile.set_velocity((movement + heading * acceleration_power) * f64::from(inertia));
+
+    let Some(world) = projectile.level() else {
+        return;
+    };
+    if owner.is_some_and(|owner| owner.is_removed())
+        || !world.is_full_chunk_loaded_at(projectile.block_position())
+    {
+        projectile.set_removed(RemovalReason::Discarded);
+        return;
+    }
+
+    let hit = projectile.hit_result_on_move_vector();
+    let position = hit.as_ref().map_or_else(
+        || projectile.position() + projectile.velocity(),
+        projectile::ProjectileHit::location,
+    );
+    rotate_towards_movement(&projectile);
+    if let Err(error) = projectile.try_set_position(position) {
+        log::debug!("failed to advance projectile {}: {error}", projectile.id());
+        projectile.set_removed(RemovalReason::Discarded);
+        return;
+    }
+    projectile.apply_effects_from_blocks();
+    projectile::tick(entity);
+    if E::SHOULD_BURN {
+        projectile.ignite_for_ticks(TICKS_PER_SECOND);
+    }
+
+    if let Some(hit) = hit
+        && projectile.is_alive()
+        && !projectile.is_world_change_pending()
+    {
+        projectile.hit_target_or_deflect_self(&hit);
+    }
+}
+
+/// Applies the base eligibility check and excludes no-physics targets.
+pub fn can_hit_entity<E: HurtingProjectile>(entity: &E, target: &dyn Entity) -> bool {
+    projectile::can_hit_entity(entity, target) && !target.no_physics()
+}
+
+fn on_deflection<E: HurtingProjectile>(entity: &E, by_attack: bool) {
+    projectile::on_deflection(entity, by_attack);
+    let mut power = entity
+        .get::<HurtingProjectileBase>()
+        .acceleration_power
+        .lock();
+    if by_attack {
+        *power = INITIAL_ACCELERATION_POWER;
+    } else {
+        *power *= DEFLECTION_SCALE;
+    }
+}
+
+fn rotate_towards_movement(projectile: &Projectile<'_>) {
+    let movement = projectile.velocity();
+    if movement.length_squared() == 0.0 {
+        return;
+    }
+    let horizontal = (movement.x * movement.x + movement.z * movement.z).sqrt();
+    let yaw = trig::atan2_degrees(movement.z, movement.x) + DEGREE_90;
+    let pitch = trig::atan2_degrees(horizontal, movement.y) - DEGREE_90;
+    let (mut yaw_old, mut pitch_old) = projectile.base().old_rotation();
+    while pitch - pitch_old < -DEGREE_180 {
+        pitch_old -= DEGREE_360;
+    }
+    while pitch - pitch_old >= DEGREE_180 {
+        pitch_old += DEGREE_360;
+    }
+    while yaw - yaw_old < -DEGREE_180 {
+        yaw_old -= DEGREE_360;
+    }
+    while yaw - yaw_old >= DEGREE_180 {
+        yaw_old += DEGREE_360;
+    }
+    projectile.base().set_old_rotation((yaw_old, pitch_old));
+    projectile
+        .base()
+        .set_y_rot(yaw_old + ROTATION_SPEED * (yaw - yaw_old));
+    projectile
+        .base()
+        .set_x_rot(pitch_old + ROTATION_SPEED * (pitch - pitch_old));
 }

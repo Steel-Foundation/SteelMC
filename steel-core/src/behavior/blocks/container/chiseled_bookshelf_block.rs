@@ -156,8 +156,8 @@ impl BlockBehavior for ChiseledBookShelfBlock {
         hit_result: &BlockHitResult,
         inv: &mut InventoryAccess,
     ) -> InteractionResult {
-        let is_bookshelf_book = inv
-            .with_item(|item| !item.is_empty() && item.item().has_tag(&ItemTag::BOOKSHELF_BOOKS));
+        let is_bookshelf_book =
+            inv.with_item(|item| !item.is_empty() && item.item().has_tag(ItemTag::BOOKSHELF_BOOKS));
         if !is_bookshelf_book {
             return InteractionResult::TryEmptyHandInteraction;
         }
@@ -809,11 +809,7 @@ mod tests {
         assert_eq!(drops.len(), CHISELED_BOOKSHELF_SLOTS);
         let dropped_items = drops
             .iter()
-            .filter_map(|entity| {
-                entity
-                    .downcast_ref::<ItemEntity>()
-                    .map(ItemEntity::get_item)
-            })
+            .filter_map(|entity| entity.downcast_ref::<ItemEntity>().map(ItemEntity::item))
             .collect::<Vec<_>>();
         assert_eq!(dropped_items.len(), CHISELED_BOOKSHELF_SLOTS);
         assert_eq!(

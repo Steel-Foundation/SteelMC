@@ -1,9 +1,10 @@
-use std::sync::Arc;
+//! Vanilla `OldMinecartBehavior`: minecart movement along rails.
 
 use glam::DVec3;
 use glam::Vec3Swizzles;
+use std::f64::consts::PI;
 use steel_math::trig;
-use steel_math::{DEGREE_180, DEGREE_360, RAD_TO_DEG_F64, wrap_degrees};
+use steel_math::{DEGREE_180, DEGREE_360, wrap_degrees};
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{
     BlockStateProperties, BoolProperty, EnumProperty, RailShape,
@@ -15,9 +16,9 @@ use steel_utils::{BlockPos, Direction};
 
 use super::abstract_minecart::{AbstractMinecart, rail_exits};
 use crate::behavior::blocks::BaseRailBlock;
-use crate::entity::SharedEntity;
+use crate::entity::prelude::*;
 use crate::physics::MoverType;
-use crate::world::World;
+use crate::world::{SignalGetter as _, World};
 
 const RAIL_SHAPE: &EnumProperty<RailShape> = &BlockStateProperties::RAIL_SHAPE;
 const POWERED: &BoolProperty = &BlockStateProperties::POWERED;
@@ -48,25 +49,26 @@ const RAIL_EXIT_OFFSET_SCALE: f64 = 0.5;
 const CORNER_RAIL_PROJECTION_SCALE: f64 = 2.0;
 const SLOPE_HEIGHT_SCALE: f64 = 2.0;
 
-/// Shared minecart movement behavior.
+/// Vanilla `OldMinecartBehavior`, the rail movement used without the
+/// `minecart_improvements` experiment.
 #[derive(Debug, Default)]
 pub struct MinecartBehavior;
 
 impl MinecartBehavior {
-    pub(crate) fn tick(minecart: &dyn AbstractMinecart, entity: &SharedEntity, world: &World) {
+    pub(crate) fn tick(minecart: &AbstractMinecart<'_>, world: &World) {
         minecart.apply_gravity();
         let pos = minecart.current_block_pos_or_rail_below(world);
         let block_state = world.get_block_state(pos);
         let on_rails = BaseRailBlock::is_rail_state(block_state);
-        minecart.minecart_base().set_on_rails(on_rails);
+        minecart.set_on_rails(on_rails);
 
         if on_rails {
-            Self::move_along_track(minecart, entity, world);
+            Self::move_along_track(minecart, world);
             if block_state.get_block() == &vanilla_blocks::ACTIVATOR_RAIL {
                 minecart.activate_minecart(world, pos, block_state.get_value(POWERED));
             }
         } else {
-            minecart.come_off_track(entity, world);
+            minecart.come_off_track(world);
         }
 
         minecart.apply_effects_from_blocks();
@@ -74,7 +76,7 @@ impl MinecartBehavior {
         Self::push_and_pickup_entities(minecart);
     }
 
-    pub(crate) fn motion_direction(minecart: &dyn AbstractMinecart) -> Direction {
+    pub(crate) fn motion_direction(minecart: &AbstractMinecart<'_>) -> Direction {
         let direction = minecart.direction_yaw();
 
         if minecart.is_flipped() {
@@ -101,7 +103,7 @@ impl MinecartBehavior {
         )
     }
 
-    pub(crate) fn max_speed(minecart: &dyn AbstractMinecart, _world: &World) -> f64 {
+    pub(crate) fn max_speed(minecart: &AbstractMinecart<'_>, _world: &World) -> f64 {
         if minecart.is_in_water() {
             MAX_SPEED_IN_WATER
         } else {
@@ -109,7 +111,7 @@ impl MinecartBehavior {
         }
     }
 
-    pub(crate) fn slowdown_factor(minecart: &dyn AbstractMinecart) -> f64 {
+    pub(crate) fn slowdown_factor(minecart: &AbstractMinecart<'_>) -> f64 {
         if minecart.is_vehicle() {
             RIDDEN_SLOWDOWN_FACTOR
         } else {
@@ -121,7 +123,7 @@ impl MinecartBehavior {
         clippy::too_many_lines,
         reason = "keeping it together makes it easier to audit"
     )]
-    fn move_along_track(minecart: &dyn AbstractMinecart, entity: &SharedEntity, world: &World) {
+    fn move_along_track(minecart: &AbstractMinecart<'_>, world: &World) {
         let pos = minecart.current_block_pos_or_rail_below(world);
         let state = world.get_block_state(pos);
         minecart.reset_fall_distance();
@@ -236,7 +238,7 @@ impl MinecartBehavior {
             0.0,
             (scale * velocity.z).clamp(-max_speed, max_speed),
         );
-        if Arc::clone(entity)
+        if minecart
             .move_entity(MoverType::SelfMovement, clamped)
             .is_none()
         {
@@ -314,19 +316,17 @@ impl MinecartBehavior {
                 let (mut dx, mut dz) = (velocity.x, velocity.z);
                 match shape {
                     RailShape::EastWest => {
-                        if minecart.is_redstone_conductor(world, pos.relative(Direction::West)) {
+                        if Self::is_redstone_conductor(world, pos.relative(Direction::West)) {
                             dx = POWERED_RAIL_KICKSTART;
-                        } else if minecart
-                            .is_redstone_conductor(world, pos.relative(Direction::East))
+                        } else if Self::is_redstone_conductor(world, pos.relative(Direction::East))
                         {
                             dx = -POWERED_RAIL_KICKSTART;
                         }
                     }
                     RailShape::NorthSouth => {
-                        if minecart.is_redstone_conductor(world, pos.relative(Direction::North)) {
+                        if Self::is_redstone_conductor(world, pos.relative(Direction::North)) {
                             dz = POWERED_RAIL_KICKSTART;
-                        } else if minecart
-                            .is_redstone_conductor(world, pos.relative(Direction::South))
+                        } else if Self::is_redstone_conductor(world, pos.relative(Direction::South))
                         {
                             dz = -POWERED_RAIL_KICKSTART;
                         }
@@ -338,9 +338,13 @@ impl MinecartBehavior {
         }
     }
 
+    fn is_redstone_conductor(world: &World, pos: BlockPos) -> bool {
+        world.is_redstone_conductor(world.get_block_state(pos), pos)
+    }
+
     /// Moves `minecart` to `position`, logging `step` and returning `false` if the move was
     /// rejected so the caller can end the tick.
-    fn set_position(minecart: &dyn AbstractMinecart, position: DVec3, step: &str) -> bool {
+    fn set_position(minecart: &AbstractMinecart<'_>, position: DVec3, step: &str) -> bool {
         let Err(error) = minecart.try_set_position(position) else {
             return true;
         };
@@ -349,7 +353,7 @@ impl MinecartBehavior {
     }
 
     /// Returns whether the minecart should continue its movement after pushing or picking up entities.
-    fn push_and_pickup_entities(minecart: &dyn AbstractMinecart) -> bool {
+    fn push_and_pickup_entities(minecart: &AbstractMinecart<'_>) -> bool {
         let Some(world) = minecart.level() else {
             return false;
         };
@@ -366,7 +370,7 @@ impl MinecartBehavior {
         if minecart.is_rideable()
             && minecart.velocity().xz().length_squared() >= MINECART_RIDABLE_THRESHOLD
         {
-            let entities = world.get_pushable_entities(minecart.as_entity_event_source(), &hitbox);
+            let entities = world.get_pushable_entities(minecart.entity(), &hitbox);
 
             for entity in entities {
                 let is_player = entity.entity_type() == &vanilla_entities::PLAYER;
@@ -381,19 +385,21 @@ impl MinecartBehavior {
                 {
                     entity.start_riding(&minecart_shared);
                 } else {
-                    entity.push_entity(minecart.as_entity_event_source());
+                    entity.push_entity(minecart.entity());
                 }
             }
         } else {
             let entities =
-                world.get_entities_in_aabb_matching(&hitbox, |entity| entity.id() != minecart.id());
+                world.get_entities_in_aabb_excluding(&hitbox, minecart.entity(), |entity| {
+                    !entity.is_spectator()
+                });
 
             for entity in entities {
                 if !minecart.has_passenger(entity.as_ref())
                     && entity.is_pushable()
                     && entity.entity_type().is_abstract_minecart
                 {
-                    entity.push_entity(minecart.as_entity_event_source());
+                    entity.push_entity(minecart.entity());
                 }
             }
         }
@@ -401,15 +407,16 @@ impl MinecartBehavior {
         false
     }
 
-    fn update_rotation_from_movement(minecart: &dyn AbstractMinecart) {
+    fn update_rotation_from_movement(minecart: &AbstractMinecart<'_>) {
         minecart.set_rotation((minecart.rotation().0, 0.0));
         let (old_position, position) = (minecart.old_position(), minecart.position());
         let (x_diff, z_diff) = (old_position.x - position.x, old_position.z - position.z);
         if x_diff * x_diff + z_diff * z_diff > MIN_ROTATION_DISTANCE_SQUARED {
-            let mut yaw = (trig::atan2(z_diff, x_diff) * RAD_TO_DEG_F64) as f32;
+            let mut yaw = (trig::atan2(z_diff, x_diff) * f64::from(DEGREE_180) / PI) as f32;
             if minecart.is_flipped() {
                 yaw += DEGREE_180;
             }
+
             minecart.set_rotation((yaw, minecart.rotation().1));
         }
 
@@ -417,7 +424,7 @@ impl MinecartBehavior {
         if rot_diff < -ROTATION_FLIP_THRESHOLD_DEGREES
             || rot_diff >= ROTATION_FLIP_THRESHOLD_DEGREES
         {
-            minecart.minecart_base().toggle_flipped();
+            minecart.toggle_flipped();
             minecart.set_rotation((minecart.rotation().0 + DEGREE_180, minecart.rotation().1));
         }
         minecart.set_rotation((
@@ -442,7 +449,7 @@ impl MinecartBehavior {
             if world
                 .get_block_state(BlockPos::new(xt, yt - 1, zt))
                 .get_block()
-                .has_tag(&BlockTag::RAILS)
+                .has_tag(BlockTag::RAILS)
             {
                 yt -= 1;
             }

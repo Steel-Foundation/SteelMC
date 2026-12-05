@@ -153,13 +153,13 @@ fn is_connected(state: BlockStateId, side: &EnumProperty<WallSide>) -> bool {
 /// the wall; `direction` is that same (opposite-to-neighbor) direction.
 fn connects_to(neighbor_state: BlockStateId, face_solid: bool, direction: Direction) -> bool {
     let block = neighbor_state.get_block();
-    let connected_fence_gate = block.has_tag(&BlockTag::FENCE_GATES)
+    let connected_fence_gate = block.has_tag(BlockTag::FENCE_GATES)
         && FenceGateBlock::connects_to_direction(neighbor_state, direction);
 
-    block.has_tag(&BlockTag::WALLS)
+    block.has_tag(BlockTag::WALLS)
         || (!is_excluded_for_connection(block) && face_solid)
-        || block.has_tag(&BlockTag::BARS)
-        || block.has_tag(&BlockTag::C_GLASS_PANES)
+        || block.has_tag(BlockTag::BARS)
+        || block.has_tag(BlockTag::C_GLASS_PANES)
         || connected_fence_gate
 }
 
@@ -313,7 +313,7 @@ fn should_raise_post(
     top_neighbor: BlockStateId,
     above_shape: OffsetVoxelShape,
 ) -> bool {
-    let top_neighbor_has_post = top_neighbor.get_block().has_tag(&BlockTag::WALLS)
+    let top_neighbor_has_post = top_neighbor.get_block().has_tag(BlockTag::WALLS)
         && top_neighbor.try_get_value(UP).unwrap_or(false);
     if top_neighbor_has_post {
         return true;
@@ -344,7 +344,7 @@ fn should_raise_post(
 
     top_neighbor
         .get_block()
-        .has_tag(&BlockTag::WALL_POST_OVERRIDE)
+        .has_tag(BlockTag::WALL_POST_OVERRIDE)
         || is_covered(above_shape, POST_X_MIN, POST_X_MAX, POST_Z_MIN, POST_Z_MAX)
 }
 

@@ -2,12 +2,14 @@ use std::sync::Arc;
 
 use steel_utils::types::Difficulty;
 
-use crate::entity::LivingEntity;
+use crate::entity::Living;
 use crate::world::World;
 
 const MIN_VISIBILITY_DISTANCE_FOR_INVISIBLE_TARGET: f64 = 2.0;
+/// targeting checks range from the mob feet
+pub(crate) const UNBOUNDED_PLAYER_SEARCH_DISTANCE: f64 = -1.0;
 
-pub(crate) type TargetingSelector = Arc<dyn Fn(&dyn LivingEntity, &World) -> bool + Send + Sync>;
+pub(crate) type TargetingSelector = Arc<dyn Fn(&Living<'_>, &World) -> bool + Send + Sync>;
 
 #[derive(Clone)]
 pub(crate) struct TargetingConditions {
@@ -32,7 +34,7 @@ impl TargetingConditions {
     const fn new(is_combat: bool) -> Self {
         Self {
             is_combat,
-            range: -1.0,
+            range: UNBOUNDED_PLAYER_SEARCH_DISTANCE,
             check_line_of_sight: true,
             test_invisible: true,
             selector: None,
@@ -60,7 +62,7 @@ impl TargetingConditions {
     #[must_use]
     pub(crate) fn selector(
         mut self,
-        selector: impl Fn(&dyn LivingEntity, &World) -> bool + Send + Sync + 'static,
+        selector: impl Fn(&Living<'_>, &World) -> bool + Send + Sync + 'static,
     ) -> Self {
         self.selector = Some(Arc::new(selector));
         self
@@ -70,8 +72,8 @@ impl TargetingConditions {
     pub(crate) fn test(
         &self,
         world: &World,
-        targeter: Option<&dyn LivingEntity>,
-        target: &dyn LivingEntity,
+        targeter: Option<&Living<'_>>,
+        target: &Living<'_>,
     ) -> bool {
         if targeter.is_some_and(|targeter| targeter.uuid() == target.uuid()) {
             return false;
@@ -90,13 +92,15 @@ impl TargetingConditions {
                 || target.can_be_seen_as_enemy() && world.difficulty() != Difficulty::Peaceful;
         };
 
-        if self.is_combat && (!targeter.can_attack(target) || targeter.is_allied_to(target)) {
+        if self.is_combat
+            && (!targeter.can_attack(target) || targeter.is_allied_to(target.entity()))
+        {
             return false;
         }
 
         if self.range > 0.0 {
             let modifier = if self.test_invisible {
-                target.get_visibility_percent(Some(targeter))
+                target.visibility_percent(Some(targeter.entity()))
             } else {
                 1.0
             };
@@ -111,7 +115,7 @@ impl TargetingConditions {
 
         if self.check_line_of_sight
             && let Some(mob) = targeter.as_mob()
-            && !mob.has_line_of_sight_cached(target)
+            && !mob.has_line_of_sight_cached(target.entity())
         {
             return false;
         }
@@ -128,6 +132,12 @@ impl Default for TargetingConditions {
 
 #[cfg(test)]
 mod tests {
+    use crate::entity::EntityTable;
+    use crate::entity::LivingProps;
+    use crate::entity::LivingTable;
+    use crate::entity::MobTable;
+    use crate::entity::WeakSelf;
+    use crate::test_support::synced_with_health;
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
@@ -138,35 +148,66 @@ mod tests {
     use steel_utils::{BlockPos, ChunkPos};
 
     use super::*;
+
+    use crate::entity::prelude::*;
+
     use crate::behavior::init_behaviors;
-    use crate::entity::{Entity, EntityBase, LivingEntityBase, Mob, MobBase};
+    use crate::entity::EntityProps;
+    use crate::entity::component::Component;
+    use crate::entity::component::Has;
+    use crate::entity::{Entity, EntityBase, LivingEntityBase, MobBase};
+    use crate::entity::{EntitySyncedData, MobProps, mob};
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
     use crate::world::World;
+    use steel_registry::vanilla_entity_data::MobEntityData;
 
     struct HoveringTestMob {
         base: EntityBase,
         living_base: LivingEntityBase,
         mob_base: MobBase,
-        mob_flags: SyncMutex<i8>,
-        health: SyncMutex<f32>,
+        entity_data: SyncMutex<MobEntityData>,
     }
 
     impl HoveringTestMob {
         fn new(id: i32, position: DVec3, world: Weak<World>) -> Self {
             init_vanilla_registry();
             Self {
-                base: EntityBase::new(id, position, vanilla_entities::PIG.dimensions, world),
-                living_base: LivingEntityBase::new(&vanilla_entities::PIG),
-                mob_base: MobBase::new(),
-                mob_flags: SyncMutex::new(0),
-                health: SyncMutex::new(10.0),
+                base: EntityBase::new(
+                    id,
+                    position,
+                    vanilla_entities::PIG.dimensions,
+                    world,
+                    WeakSelf::detached(),
+                ),
+                living_base: LivingEntityBase::without_synced_data(&vanilla_entities::PIG),
+                mob_base: MobBase::new(|_| {}),
+                entity_data: SyncMutex::new(synced_with_health(MobEntityData::new(), 10.0)),
             }
         }
     }
 
     crate::entity::impl_test_downcast_type!(HoveringTestMob);
 
+    impl MobTable for HoveringTestMob {
+        const MOB: MobProps<Self> = MobProps::new();
+    }
+
+    impl EntityTable for HoveringTestMob {
+        const ENTITY: EntityProps<Self> = EntityProps {
+            ..mob::entity_props()
+        };
+    }
+
     impl Entity for HoveringTestMob {
+        fn for_each_component<'a>(&'a self, visit: &mut dyn FnMut(&'a dyn Component)) {
+            visit(&self.mob_base);
+            visit(&self.living_base);
+        }
+
+        fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
+            Some(&self.entity_data)
+        }
+
         fn base(&self) -> &EntityBase {
             &self.base
         }
@@ -176,31 +217,23 @@ mod tests {
         }
     }
 
-    impl LivingEntity for HoveringTestMob {
-        fn living_base(&self) -> &LivingEntityBase {
+    impl LivingTable for HoveringTestMob {
+        const LIVING: LivingProps<Self> = LivingProps {
+            // Tests drive the goals and navigation themselves.
+            server_ai_step: |_| {},
+            ..mob::living_props()
+        };
+    }
+
+    impl Has<LivingEntityBase> for HoveringTestMob {
+        fn component(&self) -> &LivingEntityBase {
             &self.living_base
-        }
-
-        fn get_health(&self) -> f32 {
-            *self.health.lock()
-        }
-
-        fn set_health(&self, health: f32) {
-            *self.health.lock() = health;
         }
     }
 
-    impl Mob for HoveringTestMob {
-        fn mob_base(&self) -> &MobBase {
+    impl Has<MobBase> for HoveringTestMob {
+        fn component(&self) -> &MobBase {
             &self.mob_base
-        }
-
-        fn mob_flags(&self) -> i8 {
-            *self.mob_flags.lock()
-        }
-
-        fn set_mob_flags(&self, flags: i8) {
-            *self.mob_flags.lock() = flags;
         }
     }
 
@@ -221,7 +254,11 @@ mod tests {
         );
 
         assert!(
-            TargetingConditions::for_non_combat().test(world.as_ref(), Some(&targeter), &target),
+            TargetingConditions::for_non_combat().test(
+                world.as_ref(),
+                Some(&targeter.living()),
+                &target.living()
+            ),
             "a mob with a clear view should pick its target"
         );
 
@@ -230,15 +267,19 @@ mod tests {
             vanilla_blocks::STONE.default_state(),
             UpdateFlags::UPDATE_ALL,
         ));
-        targeter.mob_base().sensing().lock().tick();
+        targeter.mob().mob_base().sensing().lock().tick();
         assert!(
-            !TargetingConditions::for_non_combat().test(world.as_ref(), Some(&targeter), &target),
+            !TargetingConditions::for_non_combat().test(
+                world.as_ref(),
+                Some(&targeter.living()),
+                &target.living()
+            ),
             "a mob that cannot see its target should not pick it, whether or not it pathfinds"
         );
         assert!(
             TargetingConditions::for_non_combat()
                 .ignore_line_of_sight()
-                .test(world.as_ref(), Some(&targeter), &target),
+                .test(world.as_ref(), Some(&targeter.living()), &target.living()),
             "the same target should be picked once sight is not required"
         );
     }

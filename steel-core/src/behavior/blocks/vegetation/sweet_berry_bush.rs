@@ -207,7 +207,7 @@ impl SweetBerryBushBlock {
             entity.old_position() - entity.position()
         };
 
-        if movement.x.mul_add(movement.x, movement.z * movement.z) > 0.0
+        if movement.x * movement.x + movement.z * movement.z > 0.0
             && (movement.x.abs() >= DAMAGE_MOVEMENT_THRESHOLD
                 || movement.z.abs() >= DAMAGE_MOVEMENT_THRESHOLD)
         {
@@ -252,19 +252,23 @@ impl Vegetation for SweetBerryBushBlock {}
 
 #[cfg(test)]
 mod tests {
+    use crate::entity::EntityTable;
+    use crate::entity::WeakSelf;
     use std::sync::Weak;
 
     use steel_registry::{entity_type::EntityTypeRef, init_vanilla_registry, vanilla_blocks};
     use steel_utils::locks::SyncMutex;
 
     use super::*;
-    use crate::entity::EntityBase;
+    use crate::entity::EntityProps;
+    use crate::entity::component::Component;
+    use crate::entity::{EntityBase, LivingEntityBase};
     use crate::test_support::test_world;
 
     struct TestEntity {
         base: EntityBase,
         entity_type: EntityTypeRef,
-        is_living: bool,
+        living_base: Option<LivingEntityBase>,
         uses_client_movement_packets: bool,
         known_movement: DVec3,
         damage: SyncMutex<Vec<(String, f32)>>,
@@ -272,10 +276,28 @@ mod tests {
 
     impl TestEntity {
         fn living(entity_type: EntityTypeRef) -> Self {
-            Self {
-                base: EntityBase::new(1, DVec3::ZERO, entity_type.dimensions, Weak::<World>::new()),
+            init_vanilla_registry();
+            Self::new(
                 entity_type,
-                is_living: true,
+                Some(LivingEntityBase::without_synced_data(entity_type)),
+            )
+        }
+
+        fn non_living(entity_type: EntityTypeRef) -> Self {
+            Self::new(entity_type, None)
+        }
+
+        fn new(entity_type: EntityTypeRef, living_base: Option<LivingEntityBase>) -> Self {
+            Self {
+                base: EntityBase::new(
+                    1,
+                    DVec3::ZERO,
+                    entity_type.dimensions,
+                    Weak::<World>::new(),
+                    WeakSelf::detached(),
+                ),
+                entity_type,
+                living_base,
                 uses_client_movement_packets: false,
                 known_movement: DVec3::ZERO,
                 damage: SyncMutex::new(Vec::new()),
@@ -298,17 +320,27 @@ mod tests {
             self
         }
 
-        fn non_living(mut self) -> Self {
-            self.is_living = false;
-            self
-        }
-
         fn damage_events(&self) -> Vec<(String, f32)> {
             self.damage.lock().clone()
         }
     }
 
     crate::entity::impl_test_downcast_type!(TestEntity);
+
+    impl EntityTable for TestEntity {
+        const ENTITY: EntityProps<Self> = EntityProps {
+            uses_client_movement_packets: |entity| entity.uses_client_movement_packets,
+            known_movement: |entity| entity.known_movement,
+            hurt: |entity, _, source, amount| {
+                entity
+                    .damage
+                    .lock()
+                    .push((source.damage_type.key.path.as_ref().to_owned(), amount));
+                true
+            },
+            ..EntityProps::new()
+        };
+    }
 
     impl Entity for TestEntity {
         fn base(&self) -> &EntityBase {
@@ -319,23 +351,10 @@ mod tests {
             self.entity_type
         }
 
-        fn is_living_entity(&self) -> bool {
-            self.is_living
-        }
-
-        fn uses_client_movement_packets(&self) -> bool {
-            self.uses_client_movement_packets
-        }
-
-        fn known_movement(&self) -> DVec3 {
-            self.known_movement
-        }
-
-        fn hurt(&self, _world: &World, source: &DamageSource, amount: f32) -> bool {
-            self.damage
-                .lock()
-                .push((source.damage_type.key.path.as_ref().to_owned(), amount));
-            true
+        fn for_each_component<'a>(&'a self, visit: &mut dyn FnMut(&'a dyn Component)) {
+            if let Some(living_base) = &self.living_base {
+                visit(living_base);
+            }
         }
     }
 
@@ -401,7 +420,7 @@ mod tests {
     fn foxes_bees_and_non_living_entities_are_immune_to_sweet_berry_bush_effects() {
         let fox = TestEntity::living(&vanilla_entities::FOX);
         let bee = TestEntity::living(&vanilla_entities::BEE);
-        let item = TestEntity::living(&vanilla_entities::ITEM).non_living();
+        let item = TestEntity::non_living(&vanilla_entities::ITEM);
 
         assert!(!SweetBerryBushBlock::applies_contact_effects(&fox));
         assert!(!SweetBerryBushBlock::applies_contact_effects(&bee));

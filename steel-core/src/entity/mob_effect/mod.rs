@@ -33,7 +33,7 @@ pub use wither::WitherBehavior;
 
 use steel_registry::mob_effect::MobEffectRef;
 
-use crate::entity::LivingEntity;
+use crate::entity::Living;
 use crate::entity::SharedEntity;
 use crate::world::World;
 
@@ -54,15 +54,15 @@ pub trait MobEffectBehavior: Send + Sync {
 
     /// Applies one tick of the effect. Returns whether the effect remains
     /// active.
-    fn apply_effect_tick(&self, _world: &World, _user: &dyn LivingEntity, _amplifier: i32) -> bool {
+    fn apply_effect_tick(&self, _world: &World, _user: &Living<'_>, _amplifier: i32) -> bool {
         true
     }
 
     /// Called when the effect starts.
-    fn on_effect_started(&self, _user: &dyn LivingEntity, _amplifier: i32) {}
+    fn on_effect_started(&self, _user: &Living<'_>, _amplifier: i32) {}
 
     /// Called when `effect` is newly added to `user`
-    fn on_effect_added(&self, user: &dyn LivingEntity, effect: MobEffectRef, _amplifier: i32) {
+    fn on_effect_added(&self, user: &Living<'_>, effect: MobEffectRef, _amplifier: i32) {
         let Some(sound) = effect.sound_on_added else {
             return;
         };
@@ -84,7 +84,7 @@ pub trait InstantaneousMobEffect: MobEffectBehavior {
     fn apply_instantaneous(
         &self,
         world: &World,
-        user: &dyn LivingEntity,
+        user: &Living<'_>,
         amplifier: i32,
         direct_entity: Option<&SharedEntity>,
         causing_entity: Option<&SharedEntity>,

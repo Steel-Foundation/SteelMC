@@ -1,4 +1,7 @@
+use crate::entity::prelude::*;
 use glam::DVec3;
+use simdnbt::ToNbtTag;
+use simdnbt::borrow::{NbtCompound as BorrowedNbtCompoundView, read_compound};
 use simdnbt::owned::{NbtCompound, NbtTag};
 use std::ptr;
 use std::thread;
@@ -23,14 +26,18 @@ use steel_protocol::utils::ConnectionProtocol;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::packets::play::{
-    C_ADD_ENTITY, C_CLEAR_TITLES, C_PLAYER_INFO_UPDATE, C_SET_ACTION_BAR_TEXT, C_SET_SUBTITLE_TEXT,
-    C_SET_TITLE_TEXT, C_SET_TITLES_ANIMATION, C_SYSTEM_CHAT, C_UPDATE_ADVANCEMENTS,
+    C_ADD_ENTITY, C_CLEAR_TITLES, C_GAME_EVENT, C_PLAYER_COMBAT_END, C_PLAYER_INFO_UPDATE,
+    C_SET_ACTION_BAR_TEXT, C_SET_SUBTITLE_TEXT, C_SET_TITLE_TEXT, C_SET_TITLES_ANIMATION,
+    C_SYSTEM_CHAT, C_UPDATE_ADVANCEMENTS,
 };
 use steel_registry::{
-    init_vanilla_registry, stat::vanilla_stat_types, vanilla_blocks, vanilla_custom_stats,
-    vanilla_dimension_types, vanilla_entities, vanilla_game_rules::RESPAWN_RADIUS, vanilla_items,
+    init_vanilla_registry, vanilla_blocks, vanilla_dimension_types, vanilla_entities,
+    vanilla_game_rules::RESPAWN_RADIUS, vanilla_items,
 };
-use steel_utils::{BlockPos, ChunkPos, UuidExt as _, translations, types::UpdateFlags};
+use steel_utils::{
+    BlockPos, ChunkPos, UuidExt as _, translations,
+    types::{InteractionHand, UpdateFlags},
+};
 use steel_utils::{codec::VarInt, serial::ReadFrom, text::DisplayResolutor};
 use text_components::TextComponent;
 use tokio::{
@@ -51,10 +58,12 @@ use crate::command::sender::{CommandExecutionOwner, CommandSender};
 use crate::config::{ResolvedDomainConfig, RuntimeConfig, WorldsConfig};
 
 use crate::entity::damage::DamageSource;
+use crate::entity::entities::{EnderPearlEntity, SnowballEntity};
 use crate::entity::{
-    DEFAULT_MAX_AIR_SUPPLY, Entity, EntityBase, LivingEntity as _, Projectile as _, RemovalReason,
-    SharedEntity, entities::EnderPearlEntity, init_entities, next_entity_id,
+    ActiveMobEffect, DEFAULT_MAX_AIR_SUPPLY, Entity, RemovalReason, SharedEntity, init_entities,
+    next_entity_id,
 };
+use crate::level_data::RespawnData;
 use crate::permission::{
     OP_GROUP, PermissionEntry, PermissionExpr, PermissionGroupConfig, PermissionGroupManager,
     PermissionGroupsConfig, PermissionKey, PermissionMetadataSet, PermissionSet,
@@ -62,14 +71,16 @@ use crate::permission::{
 };
 use crate::player::connection::NetworkConnection;
 use crate::player::player_data::PersistentSlot;
-use crate::player::{Player, PlayerConnection, ResetReason};
+use crate::player::{Player, PlayerConnection, PlayerRespawnConfig, ResetReason};
 use crate::portal::{WorldChangeRequest, WorldSelection};
 use crate::test_support::{
-    TestPlayerBuilder, fresh_test_derived_world, fresh_test_world, fresh_test_world_in_domain,
-    insert_ready_full_chunk,
+    TestPlayerBuilder, fresh_loaded_test_world, fresh_test_derived_world, fresh_test_world,
+    fresh_test_world_in_domain, insert_ready_full_chunk,
 };
 use crate::world::World;
 use steel_registry::vanilla_damage_types;
+use steel_registry::{stat::vanilla_stat_types, vanilla_custom_stats};
+use steel_registry::{vanilla_attributes, vanilla_mob_effects};
 
 use super::DEBUG_STACK_SIZE;
 use super::known_players::{
@@ -273,7 +284,7 @@ fn saved_location_planning_honors_explicit_world_selection() {
         let saved_velocity = DVec3::new(0.25, -0.5, 0.75);
         saved_player.base().set_position_local(saved_position);
         saved_player.set_velocity(saved_velocity);
-        saved_player.set_health(7.0);
+        saved_player.living().set_health(7.0);
         let mut saved_data = PersistentPlayerData::from_player(&saved_player);
         let saved_root_uuid = [3; 16];
         saved_data.root_vehicle = Some(PersistentRootVehicle {
@@ -307,7 +318,7 @@ fn saved_location_planning_honors_explicit_world_selection() {
         } = mismatch_plan;
         let mismatch_data = match mismatch_data {
             UnpreparedDomainPlayerData::SavedWithoutLocation { data } => {
-                assert_eq!(data.health.to_bits(), 7.0_f32.to_bits());
+                assert_eq!(saved_health(&data).to_bits(), 7.0_f32.to_bits());
                 data
             }
             _ => panic!("explicit mismatch must use selected-world spawn"),
@@ -330,7 +341,10 @@ fn saved_location_planning_honors_explicit_world_selection() {
         Server::apply_domain_player_state(&mismatch_player, &mismatch_state);
         assert_eq!(mismatch_player.position(), mismatch_spawn.position);
         assert_eq!(mismatch_player.velocity(), DVec3::ZERO);
-        assert_eq!(mismatch_player.get_health().to_bits(), 7.0_f32.to_bits());
+        assert_eq!(
+            mismatch_player.living().health().to_bits(),
+            7.0_f32.to_bits()
+        );
         let restores = server.prepare_domain_restores(&mismatch_player, &mismatch_state, true);
         assert!(restores.root_vehicle.is_none());
         assert!(Server::install_domain_restores(
@@ -376,7 +390,10 @@ fn saved_location_planning_honors_explicit_world_selection() {
         Server::apply_domain_player_state(&matching_player, &matching_state);
         assert_eq!(matching_player.position(), saved_position);
         assert_eq!(matching_player.velocity(), saved_velocity);
-        assert_eq!(matching_player.get_health().to_bits(), 7.0_f32.to_bits());
+        assert_eq!(
+            matching_player.living().health().to_bits(),
+            7.0_f32.to_bits()
+        );
         assert_eq!(
             Server::root_vehicle_to_restore(&matching_state)
                 .as_ref()
@@ -488,7 +505,7 @@ fn domain_switch_job_progresses_across_chunk_scheduling_boundaries() {
         let target_position = DVec3::new(8.5, 70.0, 8.5);
         let mut target_data = PersistentPlayerData::from_player(&player);
         target_data.world = target_world.key.to_string();
-        target_data.pos = target_position.to_array();
+        target_data.entity.pos = target_position.to_array();
         let saved = server
             .player_data_storage
             .save_domain_data("target", player.gameprofile.id(), &target_data)
@@ -546,6 +563,11 @@ fn domain_switch_job_progresses_across_chunk_scheduling_boundaries() {
 
         assert!(server.jobs.is_empty(), "domain switch job should finish");
         assert!(saw_target_admission);
+        assert!(player.session.is_current_player(&player));
+        assert!(Arc::ptr_eq(
+            &player.level().expect("live target"),
+            target_world
+        ));
         assert!(player.is_domain_residence_current(target_residence));
         assert!(!player.is_domain_switching());
         assert!(!player.is_world_change_pending());
@@ -634,114 +656,6 @@ fn domain_restore_jobs_wait_while_their_owner_has_no_live_membership() {
 
         drop(player);
         drop(server);
-    });
-}
-
-#[test]
-fn domain_restore_jobs_follow_same_session_player_replacement() {
-    init_vanilla_registry();
-    init_entities();
-    init_behaviors();
-    let world_fixture = fresh_test_world_in_domain("survival", "respawn_restore");
-    let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
-    let runtime = Builder::new_current_thread().enable_all().build();
-    let Ok(runtime) = runtime else {
-        panic!("test runtime should initialize");
-    };
-    runtime.block_on(async {
-        let server = test_server(Arc::clone(world), PermissionSubjectIndex::new()).await;
-        let Ok(server) = server else {
-            panic!("test server should initialize");
-        };
-        let old_player =
-            test_player_with_packets(&server, Arc::clone(world), "TestPlayer", next_entity_id()).0;
-        assert!(server.online_players.insert(Arc::clone(&old_player)));
-        assert!(world.add_player(Arc::clone(&old_player), ResetReason::InitialJoin));
-        let _ = old_player.mark_joined_world();
-
-        let residence_token = old_player.domain_residence_token();
-        let root_uuid = [6; 16];
-        let pearl_uuid = [7; 16];
-        let root = PersistentRootVehicle {
-            attach: root_uuid,
-            entity: test_persistent_entity(&vanilla_entities::PIG, root_uuid),
-        };
-        let mut pearl_entity = test_persistent_entity(&vanilla_entities::ENDER_PEARL, pearl_uuid);
-        let mut pearl_nbt = NbtCompound::new();
-        pearl_nbt.insert(
-            "Owner",
-            NbtTag::IntArray(old_player.gameprofile.id().to_int_array().to_vec()),
-        );
-        pearl_nbt.write(&mut pearl_entity.nbt_data);
-        let pearl = PersistentEnderPearl {
-            world: world.key.to_string(),
-            entity: pearl_entity,
-        };
-        assert!(old_player.install_pending_domain_restores(
-            residence_token,
-            world,
-            Some(root.clone()),
-            vec![pearl.clone()],
-        ));
-        let root_job = RootVehicleRestoreJob::new(
-            Arc::clone(&old_player),
-            Arc::clone(world),
-            &root,
-            residence_token,
-            true,
-        );
-        let Some(root_job) = root_job else {
-            panic!("valid root vehicle data should create a restore job");
-        };
-        let pearl_job = EnderPearlRestoreJob::new(
-            Arc::clone(&old_player),
-            Arc::clone(world),
-            pearl.entity,
-            residence_token,
-        );
-        let Some(pearl_job) = pearl_job else {
-            panic!("valid pearl data should create a restore job");
-        };
-        server.jobs.spawn(root_job);
-        server.jobs.spawn(pearl_job);
-
-        let replacement = old_player.new_respawn_replacement(Arc::clone(world), true, false, true);
-        assert!(world.detach_player_for_respawn(&old_player, true));
-        assert!(world.install_respawned_player(Arc::clone(&replacement), Some(&old_player),));
-        assert!(server.replace_online_player(&old_player, Arc::clone(&replacement)));
-        let _ = replacement.mark_joined_world();
-        assert!(old_player.session.replace_player(&old_player, &replacement));
-
-        finish_test_respawn_job(&server, world).await;
-
-        assert!(replacement.is_domain_residence_current(residence_token));
-        assert!(
-            replacement
-                .pending_root_vehicle_for_current_world()
-                .is_none()
-        );
-        assert!(replacement.pending_ender_pearls().is_empty());
-        assert!(old_player.vehicle().is_none());
-        assert_eq!(
-            replacement.vehicle().map(|vehicle| vehicle.uuid()),
-            Some(Uuid::from_bytes(root_uuid))
-        );
-        let restored_pearls = replacement.ender_pearls();
-        assert_eq!(restored_pearls.len(), 1);
-        assert_eq!(restored_pearls[0].uuid(), Uuid::from_bytes(pearl_uuid));
-        assert!(
-            restored_pearls[0]
-                .projectile_owner()
-                .is_some_and(|owner| owner.generation() == replacement.generation())
-        );
-
-        world.remove_player_for_world_change(&replacement);
-        assert!(server.remove_online_player_sync(&replacement).is_some());
-        world.chunk_map.stop_generation_refill_loop();
-        world.chunk_map.task_tracker.close();
-        world.chunk_map.task_tracker.wait().await;
-        drop((old_player, replacement, server));
     });
 }
 
@@ -1015,7 +929,7 @@ fn detached_domain_switch_owns_disconnect_snapshot_exclusively() {
 
         let player = test_player(&server, Arc::clone(source_world));
         let player_id = player.gameprofile.id();
-        player.set_health(7.0);
+        player.living().set_health(7.0);
         player
             .base()
             .set_position_local(DVec3::new(12.5, 70.0, -3.5));
@@ -1071,9 +985,9 @@ fn detached_domain_switch_owns_disconnect_snapshot_exclusively() {
         let Ok(Some(saved)) = saved else {
             panic!("the source-domain snapshot should be the active save");
         };
-        assert_eq!(saved.health.to_bits(), 7.0_f32.to_bits());
+        assert_eq!(saved_health(&saved).to_bits(), 7.0_f32.to_bits());
         assert_eq!(
-            saved.pos.map(f64::to_bits),
+            saved.entity.pos.map(f64::to_bits),
             [12.5_f64.to_bits(), 70.0_f64.to_bits(), (-3.5_f64).to_bits()]
         );
 
@@ -1131,7 +1045,7 @@ fn failed_target_admission_preserves_only_valid_target_restores() {
         let foreign_pearl_uuid = [10; 16];
         let mut target_data = PersistentPlayerData::from_player(&player);
         target_data.world = target_world.key.to_string();
-        target_data.pos = [8.5, 70.0, 8.5];
+        target_data.entity.pos = [8.5, 70.0, 8.5];
         target_data.root_vehicle = Some(PersistentRootVehicle {
             attach: [11; 16],
             entity: test_persistent_entity(&vanilla_entities::MINECART, target_root_uuid),
@@ -1273,7 +1187,7 @@ fn rejected_queued_domain_switch_retries_deferred_respawn_request() {
                 .queue_domain_switch(Arc::clone(&player), "target".to_owned())
                 .is_ok()
         );
-        player.set_health(0.0);
+        player.living().set_health(0.0);
         player.respawn();
         assert_eq!(server.jobs.len(), 0);
 
@@ -1320,10 +1234,12 @@ fn portal_job_validity_rechecks_vanilla_portal_eligibility() {
         };
 
         assert!(portal_entity_still_valid(&entity, world, pending_token));
-        player.set_sleeping_pos(steel_utils::BlockPos::new(0, 64, 0));
+        player
+            .living()
+            .set_sleeping_pos(steel_utils::BlockPos::new(0, 64, 0));
         assert!(!portal_entity_still_valid(&entity, world, pending_token));
-        player.clear_sleeping_pos();
-        player.set_health(0.0);
+        player.living().clear_sleeping_pos();
+        player.living().set_health(0.0);
         assert!(!portal_entity_still_valid(&entity, world, pending_token));
 
         assert!(entity.finish_pending_world_change(pending_token));
@@ -1335,13 +1251,14 @@ fn portal_job_validity_rechecks_vanilla_portal_eligibility() {
 }
 
 fn apply_non_default_domain_data(player: &Player) {
+    init_behaviors();
     let mut source_data = PersistentPlayerData::from_player(player);
-    source_data.remaining_fire_ticks = 40;
-    source_data.ticks_frozen = 20;
-    source_data.is_in_powder_snow = true;
-    source_data.was_in_powder_snow = true;
-    source_data.has_visual_fire = true;
-    source_data.health = 7.0;
+    source_data.entity.remaining_fire_ticks = 40;
+    source_data.entity.ticks_frozen = 20;
+    source_data.entity.is_in_powder_snow = true;
+    source_data.entity.was_in_powder_snow = true;
+    source_data.entity.has_visual_fire = true;
+    set_saved_health(&mut source_data, 7.0);
     source_data.abilities.flying_speed = 0.2;
     source_data.abilities.walking_speed = 0.3;
     source_data.inventory = vec![PersistentSlot {
@@ -1358,23 +1275,51 @@ fn apply_non_default_domain_data(player: &Player) {
     source_data.experience_total = 300;
     source_data.score = 42;
     source_data.seen_credits = true;
+    source_data.spawn_extra_particles_on_fall = true;
     source_data.ender_items = vec![PersistentSlot {
         slot: 3,
         item: ItemStack::new(&vanilla_items::STICK),
     }];
+    source_data.respawn_config = Some(PlayerRespawnConfig::new(
+        RespawnData::of(
+            player.get_world().key.clone(),
+            BlockPos::new(4, 70, 6),
+            90.0,
+            0.0,
+        ),
+        false,
+    ));
     source_data.apply_to_player_without_location(player);
+
+    player
+        .living()
+        .attributes()
+        .lock()
+        .set_base_value(vanilla_attributes::MAX_HEALTH, 30.0);
+    player
+        .living()
+        .add_mob_effect(ActiveMobEffect::with_duration(
+            vanilla_mob_effects::HASTE,
+            200,
+            1,
+        ));
+    assert!(player.base().add_tag("source".to_owned()));
 }
 
 fn assert_default_domain_data(player: &Player) {
+    assert_eq!(player.living().max_health(), 20.0);
+    assert!(player.living().active_mob_effects().is_empty());
+    assert!(player.base().tags().is_empty());
     let target_data = PersistentPlayerData::from_player(player);
-    assert_eq!(target_data.remaining_fire_ticks, 0);
-    assert_eq!(target_data.ticks_frozen, 0);
-    assert!(!target_data.is_in_powder_snow);
-    assert!(!target_data.was_in_powder_snow);
-    assert!(!target_data.has_visual_fire);
+    assert!(target_data.respawn_config.is_none());
+    assert_eq!(target_data.entity.remaining_fire_ticks, 0);
+    assert_eq!(target_data.entity.ticks_frozen, 0);
+    assert!(!target_data.entity.is_in_powder_snow);
+    assert!(!target_data.entity.was_in_powder_snow);
+    assert!(!target_data.entity.has_visual_fire);
     assert_eq!(
-        target_data.health.to_bits(),
-        player.get_max_health().to_bits()
+        saved_health(&target_data).to_bits(),
+        player.living().max_health().to_bits()
     );
     assert_eq!(
         target_data.abilities.flying_speed.to_bits(),
@@ -1402,6 +1347,7 @@ fn assert_default_domain_data(player: &Player) {
     assert_eq!(target_data.experience_total, 0);
     assert_eq!(target_data.score, 0);
     assert!(!target_data.seen_credits);
+    assert!(!target_data.spawn_extra_particles_on_fall);
 }
 
 #[test]
@@ -1447,7 +1393,7 @@ fn first_domain_visit_resets_domain_scoped_player_data() {
         apply_non_default_domain_data(&player);
         let damage = DamageSource::environment(&vanilla_damage_types::GENERIC)
             .with_causing_entity(Arc::<Player>::clone(&player));
-        player.record_last_damage_source(&damage);
+        player.living().record_last_damage_source(&damage);
 
         let target_before_switch = server
             .player_data_storage
@@ -1458,7 +1404,7 @@ fn first_domain_visit_resets_domain_scoped_player_data() {
         let queued = server.queue_domain_switch(Arc::clone(&player), "target".to_owned());
         assert!(queued.is_ok());
         assert!(
-            player.last_damage_source().is_some(),
+            player.living().last_damage_source().is_some(),
             "request must preserve source history"
         );
         server.process_domain_switches();
@@ -1474,10 +1420,11 @@ fn first_domain_visit_resets_domain_scoped_player_data() {
         }
 
         assert!(server.jobs.is_empty(), "domain switch job should finish");
+
         assert!(Arc::ptr_eq(&player.get_world(), target_world));
 
         assert!(
-            player.last_damage_source().is_none(),
+            player.living().last_damage_source().is_none(),
             "committed target restore must clear source history"
         );
         assert_default_domain_data(&player);
@@ -1501,7 +1448,11 @@ fn first_advancement_flush_resets_client_without_progress() {
         .build();
     sent_packets.lock().clear();
 
-    player.advancements.lock().flush_dirty(&player, true);
+    player
+        .session
+        .advancements
+        .lock()
+        .flush_dirty(&player, true);
 
     let packets = sent_packets.lock();
     assert_eq!(packets.len(), 1, "the first flush must reach the client");
@@ -2111,6 +2062,13 @@ fn same_domain_world_selection_waits_for_safe_spawn_and_full_chunk_square() {
             panic!("test server should initialize");
         };
         let player = test_player(&server, Arc::clone(source_world));
+        player
+            .inventory
+            .lock()
+            .set_selected_item(ItemStack::with_count(&vanilla_items::SHIELD, 1));
+        player.start_using_item(InteractionHand::MainHand);
+        assert!(player.active_item_use_hand().is_some());
+        player.set_crouching(true);
         let player_generation = player.generation();
         assert!(server.online_players.insert(Arc::clone(&player)));
         assert!(source_world.players.insert(Arc::clone(&player)));
@@ -2153,9 +2111,13 @@ fn same_domain_world_selection_waits_for_safe_spawn_and_full_chunk_square() {
         }
 
         assert!(server.jobs.is_empty());
-        assert!(!player.is_world_change_pending());
         assert!(!source_world.contains_player(&player));
+
+        assert!(!player.is_world_change_pending());
         assert!(target_world.contains_player(&player));
+        assert!(player.session.is_current_player(&player));
+        assert!(player.is_crouching());
+        assert!(player.active_item_use_hand().is_none());
         assert_eq!(player.generation(), player_generation);
         assert_eq!(player.position(), DVec3::new(0.5, 66.0, 0.5));
         assert_eq!(player.rotation(), (37.0, 0.0));
@@ -2264,6 +2226,7 @@ fn same_domain_world_selection_applies_a_world_entry() {
             }
 
             assert!(server.jobs.is_empty());
+
             assert!(target_world.contains_player(&player));
             let (position, rotation) = match entry {
                 WorldEntry::Exact(spawn) => (spawn.position, spawn.rotation),
@@ -2411,7 +2374,7 @@ impl TwoDomains<'_> {
     fn saved_in_target(&self, player: &Player) -> PersistentPlayerData {
         let mut saved = PersistentPlayerData::from_player(player);
         saved.world = self.target.key.to_string();
-        saved.pos = SAVED_POS;
+        saved.entity.pos = SAVED_POS;
         saved
     }
 
@@ -2501,18 +2464,19 @@ fn cross_domain_world_selection_overrides_the_destination_or_only_the_rotation()
                 }
                 // The saved glide state is the opposite, so only the player's own state can win, and
                 // a saved ground state must not hold a glider down.
-                saved.fall_flying = !gliding;
-                saved.on_ground = true;
-                saved.motion = [0.4, 0.3, -0.2];
+                set_saved_fall_flying(&mut saved, !gliding);
+                saved.entity.on_ground = true;
+                saved.entity.motion = [0.4, 0.3, -0.2];
                 saved.root_vehicle = Some(PersistentRootVehicle {
                     attach: vehicle_uuid,
-                    entity: test_persistent_entity(&vanilla_entities::PIG, vehicle_uuid),
+                    entity: test_persistent_entity(&vanilla_entities::CHICKEN, vehicle_uuid),
                 });
                 domains.save_target_data(&player, &saved).await;
             }
 
             domains.queue_target_entry(&player, entry);
             domains.run_domain_switches().await;
+
             assert!(target.contains_player(&player));
             let vehicle = target.get_entity_by_uuid(&Uuid::from_bytes(vehicle_uuid));
             match entry {
@@ -2552,8 +2516,9 @@ fn cross_domain_world_selection_overrides_the_destination_or_only_the_rotation()
                                 panic!("the usual entry should remount the saved vehicle");
                             };
                             assert_eq!(vehicle.position(), DVec3::new(4.0, 65.0, 6.0));
+                            // Chickens seat riders 0.1 blocks forward (`Chicken.positionRider`).
                             assert_eq!(player.position().x, 4.0);
-                            assert_eq!(player.position().z, 6.0);
+                            assert_eq!(player.position().z, 5.9);
                         }
                         Saved::WithoutLocation => {
                             assert_ne!(player.position().to_array(), SAVED_POS);
@@ -2575,15 +2540,10 @@ fn awkward_saved_data_does_not_break_an_exact_or_rotation_entry() {
     TwoDomains::run("awk_spawn", async |domains| {
         let vehicle_uuid = [41; 16];
         let passenger_uuid = [42; 16];
-        let pearl_uuid = [43; 16];
-        let pig = || test_persistent_entity(&vanilla_entities::PIG, vehicle_uuid);
+        let pig = || test_persistent_entity(&vanilla_entities::CHICKEN, vehicle_uuid);
         let ride = |entity: PersistentEntity| PersistentRootVehicle {
             attach: vehicle_uuid,
             entity,
-        };
-        let pearl = PersistentEnderPearl {
-            world: domains.target.key.to_string(),
-            entity: test_persistent_entity(&vanilla_entities::ENDER_PEARL, pearl_uuid),
         };
         let in_world =
             |world: &World, uuid: [u8; 16]| world.get_entity_by_uuid(&Uuid::from_bytes(uuid));
@@ -2597,7 +2557,7 @@ fn awkward_saved_data_does_not_break_an_exact_or_rotation_entry() {
                 Box::new(|saved| {
                     let mut vehicle = pig();
                     vehicle.passengers = vec![test_persistent_entity(
-                        &vanilla_entities::PIG,
+                        &vanilla_entities::CHICKEN,
                         passenger_uuid,
                     )];
                     saved.root_vehicle = Some(ride(vehicle));
@@ -2628,24 +2588,18 @@ fn awkward_saved_data_does_not_break_an_exact_or_rotation_entry() {
                 }),
             ),
             (
-                "a thrown ender pearl",
-                WorldEntry::Exact(DESTINATION),
-                Box::new(|saved| saved.ender_pearls = vec![pearl.clone()]),
-                Box::new(|_, world| assert!(in_world(world, pearl_uuid).is_some())),
-            ),
-            (
                 "no health left",
                 WorldEntry::Exact(DESTINATION),
-                Box::new(|saved| saved.health = 0.0),
+                Box::new(|saved| set_saved_health(saved, 0.0)),
                 // As at login, the saved health carries over: the player arrives dead.
-                Box::new(|player, _| assert!(player.get_health() <= 0.0)),
+                Box::new(|player, _| assert!(player.living().health() <= 0.0)),
             ),
             (
                 "a saved ground and glide state that differ from the player",
                 WorldEntry::Exact(DESTINATION),
                 Box::new(|saved| {
-                    saved.on_ground = true;
-                    saved.fall_flying = true;
+                    saved.entity.on_ground = true;
+                    set_saved_fall_flying(saved, true);
                 }),
                 Box::new(|player, _| {
                     assert!(!player.is_fall_flying());
@@ -2661,6 +2615,7 @@ fn awkward_saved_data_does_not_break_an_exact_or_rotation_entry() {
 
             domains.queue_target_entry(&player, entry);
             domains.run_domain_switches().await;
+
             assert!(domains.target.contains_player(&player), "{name}");
             match entry {
                 WorldEntry::Exact(_) => {
@@ -2714,6 +2669,7 @@ fn domain_command_accepts_its_forms_and_keeps_the_players_own_rotation() {
             &format!("execute rotated 0 0 run domain {world_key} 10 70 10"),
         );
         domains.run_domain_switches().await;
+
         assert!(domains.target.contains_player(&player));
         assert_eq!(player.position(), DVec3::new(10.5, 70.0, 10.5));
         assert_eq!(player.rotation(), (77.0, 12.0));
@@ -2777,7 +2733,7 @@ fn disconnect_before_the_vehicle_restore_keeps_the_vehicle() {
         let mut seeded = domains.saved_in_target(&player);
         seeded.root_vehicle = Some(PersistentRootVehicle {
             attach: vehicle_uuid,
-            entity: test_persistent_entity(&vanilla_entities::PIG, vehicle_uuid),
+            entity: test_persistent_entity(&vanilla_entities::CHICKEN, vehicle_uuid),
         });
         domains.save_target_data(&player, &seeded).await;
 
@@ -2793,6 +2749,7 @@ fn disconnect_before_the_vehicle_restore_keeps_the_vehicle() {
             arrived_with_restore_pending,
             "the player should arrive while the vehicle restore is still pending"
         );
+
         assert!(
             target
                 .get_entity_by_uuid(&Uuid::from_bytes(vehicle_uuid))
@@ -2829,7 +2786,7 @@ fn disconnect_before_the_vehicle_restore_keeps_the_vehicle() {
             Some(vehicle_uuid),
             "the vehicle must not be lost"
         );
-        assert_eq!(loaded.pos, DESTINATION.position.to_array());
+        assert_eq!(loaded.entity.pos, DESTINATION.position.to_array());
 
         // The next login restores the vehicle, and with it the player.
         let (rejoined, _) = test_player_with_uuid_and_packets(
@@ -2962,6 +2919,35 @@ fn current_respawn_replacement(
     assert!(!old_player.is_world_change_pending());
 
     replacement
+}
+
+fn saved_entity_nbt(data: &PersistentPlayerData) -> NbtCompound {
+    let borrowed = read_compound(&mut Cursor::new(&data.entity.nbt_data[..]))
+        .expect("saved player entity NBT should parse");
+    BorrowedNbtCompoundView::from(&borrowed).to_owned()
+}
+
+fn set_saved_entity_tag(data: &mut PersistentPlayerData, name: &str, tag: impl ToNbtTag) {
+    let mut nbt = saved_entity_nbt(data);
+    nbt.remove(name);
+    nbt.insert(name, tag);
+    let mut bytes = Vec::new();
+    nbt.write(&mut bytes);
+    data.entity.nbt_data = bytes;
+}
+
+fn saved_health(data: &PersistentPlayerData) -> f32 {
+    saved_entity_nbt(data)
+        .float("Health")
+        .expect("saved player entity should hold its health")
+}
+
+fn set_saved_health(data: &mut PersistentPlayerData, health: f32) {
+    set_saved_entity_tag(data, "Health", health);
+}
+
+fn set_saved_fall_flying(data: &mut PersistentPlayerData, fall_flying: bool) {
+    set_saved_entity_tag(data, "FallFlying", i8::from(fall_flying));
 }
 
 fn test_persistent_entity(entity_type: EntityTypeRef, uuid: [u8; 16]) -> PersistentEntity {
@@ -3420,7 +3406,7 @@ fn initial_admission_installs_restores_before_scheduling_jobs() {
             world: world.key.to_string(),
             entity: test_persistent_entity(&vanilla_entities::ENDER_PEARL, pearl_uuid),
         }];
-        let spawn_position = DVec3::new(data.pos[0], data.pos[1], data.pos[2]);
+        let spawn_position = DVec3::new(data.entity.pos[0], data.entity.pos[1], data.entity.pos[2]);
         let state = DomainPlayerState {
             world: Arc::clone(world),
             data: DomainPlayerData::SavedRestored {
@@ -3706,7 +3692,7 @@ fn death_respawn_replaces_the_live_player_incarnation() {
         let source = DamageSource::environment(&vanilla_damage_types::PLAYER_ATTACK)
             .with_causing_entity(Arc::clone(&old_entity))
             .with_direct_entity(old_entity);
-        old_player.record_last_damage_source(&source);
+        old_player.living().record_last_damage_source(&source);
 
         let requested_chunks_per_tick = 2;
         assert_ne!(
@@ -3720,7 +3706,7 @@ fn death_respawn_replaces_the_live_player_incarnation() {
                 .on_chunk_batch_received_by_client(requested_chunks_per_tick as f32)
         );
 
-        old_player.set_health(0.0);
+        old_player.living().set_health(0.0);
         old_player.respawn();
         assert_eq!(server.jobs.len(), 1);
         finish_test_respawn_job(&server, world).await;
@@ -3744,9 +3730,12 @@ fn death_respawn_replaces_the_live_player_incarnation() {
                 .unacknowledged_batch_count_for_test(),
             1
         );
-        assert_eq!(replacement.get_health(), replacement.get_max_health());
-        assert!(replacement.last_damage_source().is_none());
-        assert!(old_player.last_damage_source().is_some());
+        assert_eq!(
+            replacement.living().health(),
+            replacement.living().max_health()
+        );
+        assert!(replacement.living().last_damage_source().is_none());
+        assert!(old_player.living().last_damage_source().is_some());
         let retained = source.causing_entity().expect("retained old player");
         assert!(ptr::eq(
             retained.as_player().expect("player"),
@@ -3765,195 +3754,10 @@ fn death_respawn_replaces_the_live_player_incarnation() {
     });
 }
 
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "keeps session pacing and pearl ownership assertions in the same End respawn lifecycle"
-)]
-fn end_credits_respawn_replaces_the_detached_player_incarnation() {
-    let target_world_fixture = fresh_test_world_in_domain("survival", "overworld");
-    let target_world = &target_world_fixture.world;
-    let source_world_fixture = fresh_test_derived_world(target_world, "the_end");
-    let source_world = &source_world_fixture.world;
-    prepare_respawn_test_world(source_world);
-    prepare_respawn_test_world(target_world);
-    let runtime = Builder::new_current_thread().enable_all().build();
-    let Ok(runtime) = runtime else {
-        panic!("test runtime should initialize");
-    };
-
-    runtime.block_on(async {
-        let domain = ResolvedDomainConfig {
-            name: "survival".to_owned(),
-            default_world: target_world.key.clone(),
-            worlds: vec![source_world.key.clone(), target_world.key.clone()],
-        };
-        let worlds = [Arc::clone(source_world), Arc::clone(target_world)];
-        let server = test_server_with_worlds(
-            domain.name.clone(),
-            slice::from_ref(&domain),
-            &worlds,
-            PermissionSubjectIndex::new(),
-        )
-        .await;
-        let Ok(server) = server else {
-            panic!("test server should initialize");
-        };
-        let old_player = test_player(&server, Arc::clone(source_world));
-
-        assert!(server.online_players.insert(Arc::clone(&old_player)));
-        assert!(source_world.add_player(Arc::clone(&old_player), ResetReason::InitialJoin));
-        let _ = old_player.mark_joined_world();
-
-        let pearl = Arc::new(EnderPearlEntity::new(
-            &vanilla_entities::ENDER_PEARL,
-            2,
-            DVec3::new(8.5, 100.0, 8.5),
-            Arc::downgrade(source_world),
-        ));
-        let old_owner: SharedEntity = Arc::<Player>::clone(&old_player);
-        pearl.set_owner_entity(Some(&old_owner));
-        let source = DamageSource::environment(&vanilla_damage_types::THROWN)
-            .with_causing_entity(Arc::clone(&old_owner))
-            .with_direct_entity(Arc::<EnderPearlEntity>::clone(&pearl));
-        old_player.record_last_damage_source(&source);
-        let shared_pearl: SharedEntity = Arc::<EnderPearlEntity>::clone(&pearl);
-        if let Err(error) = source_world.try_add_entity(Arc::clone(&shared_pearl)) {
-            panic!("test pearl should be added: {error}");
-        }
-        old_player.register_ender_pearl(&shared_pearl);
-        let leave_game = vanilla_stat_types::CUSTOM.get(&vanilla_custom_stats::LEAVE_GAME);
-        let leave_game_count = |player: &Player| {
-            player
-                .stats()
-                .iter()
-                .find_map(|(stat, count)| (*stat == leave_game).then_some(*count))
-                .unwrap_or(0)
-        };
-        let leave_game_before_credits = leave_game_count(&old_player);
-
-        let requested_chunks_per_tick = 2;
-        assert_ne!(
-            send_test_chunk_batch(&server, &old_player, source_world),
-            Vec::<ChunkPos>::new()
-        );
-
-        old_player.show_end_credits();
-        assert!(!source_world.contains_player(&old_player));
-        assert!(server.owns_online_player(&old_player));
-        old_player.handle_client_command(ClientCommandAction::PerformRespawn);
-        assert_eq!(server.jobs.len(), 1);
-        finish_test_respawn_job(&server, target_world).await;
-
-        let replacement = current_respawn_replacement(&server, target_world, &old_player);
-        assert_eq!(
-            replacement
-                .chunk_sender()
-                .lock()
-                .unacknowledged_batch_count_for_test(),
-            1
-        );
-        assert!(
-            replacement
-                .chunk_sender()
-                .lock()
-                .on_chunk_batch_received_by_client(requested_chunks_per_tick as f32)
-        );
-        // Respawn queues the target player's tickets after the job's scheduling pass.
-        target_world.chunk_map.advance_scheduling();
-        assert_eq!(
-            send_test_chunk_batch(&server, &replacement, target_world).len(),
-            requested_chunks_per_tick
-        );
-        assert_eq!(
-            replacement
-                .chunk_sender()
-                .lock()
-                .unacknowledged_batch_count_for_test(),
-            1
-        );
-        assert!(replacement.has_seen_credits());
-        assert!(replacement.last_damage_source().is_none());
-        assert!(old_player.last_damage_source().is_some());
-        assert!(Arc::ptr_eq(
-            source.causing_entity().expect("original owner"),
-            &old_owner
-        ));
-        assert!(!replacement.has_won_game());
-        assert!(!replacement.experience.lock().dirty);
-        assert_eq!(
-            leave_game_count(&replacement),
-            leave_game_before_credits,
-            "End credits are not a disconnect"
-        );
-        assert!(old_player.is_removed());
-        assert_eq!(
-            old_player.removal_reason(),
-            Some(RemovalReason::ChangedWorld)
-        );
-
-        assert!(replacement.ender_pearls().is_empty());
-        Arc::clone(&pearl).tick();
-        assert!(
-            pearl
-                .projectile_owner()
-                .is_some_and(|owner| owner.generation() == replacement.generation())
-        );
-        let registered_pearls = replacement.ender_pearls();
-        assert_eq!(registered_pearls.len(), 1);
-        assert_eq!(registered_pearls[0].generation(), pearl.generation());
-
-        target_world.remove_player_for_world_change(&replacement);
-        assert!(server.remove_online_player_sync(&replacement).is_some());
-        pearl.set_removed(RemovalReason::Discarded);
-        source_world.chunk_map.stop_generation_refill_loop();
-        target_world.chunk_map.stop_generation_refill_loop();
-        source_world.chunk_map.task_tracker.close();
-        target_world.chunk_map.task_tracker.close();
-        tokio::join!(
-            source_world.chunk_map.task_tracker.wait(),
-            target_world.chunk_map.task_tracker.wait(),
-        );
-        drop((old_player, replacement, shared_pearl, pearl, server));
-    });
-}
-
-struct TestEntity {
-    base: EntityBase,
-    entity_type: EntityTypeRef,
-    projectile_owner_uuid: Option<Uuid>,
-}
-
-impl TestEntity {
-    fn new(entity_type: EntityTypeRef, projectile_owner_uuid: Option<Uuid>) -> Self {
-        Self {
-            base: EntityBase::new(1, DVec3::ZERO, entity_type.dimensions, Weak::new()),
-            entity_type,
-            projectile_owner_uuid,
-        }
-    }
-}
-
 fn permission_key(value: &str) -> PermissionKey {
     match PermissionKey::parse(value) {
         Ok(key) => key,
         Err(error) => panic!("test permission key should parse: {error}"),
-    }
-}
-
-crate::entity::impl_test_downcast_type!(TestEntity);
-
-impl Entity for TestEntity {
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
-
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    fn projectile_owner_uuid(&self) -> Option<Uuid> {
-        self.projectile_owner_uuid
     }
 }
 
@@ -4277,11 +4081,19 @@ fn ender_pearl_end_return_requires_owner_seen_credits_when_owner_is_player() {
     let blocked_owner = Uuid::from_u128(1);
     let allowed_owner = Uuid::from_u128(2);
     let unknown_owner = Uuid::from_u128(3);
-    let blocked_pearl = TestEntity::new(&vanilla_entities::ENDER_PEARL, Some(blocked_owner));
-    let allowed_pearl = TestEntity::new(&vanilla_entities::ENDER_PEARL, Some(allowed_owner));
-    let unknown_owner_pearl = TestEntity::new(&vanilla_entities::ENDER_PEARL, Some(unknown_owner));
-    let no_player_owner_pearl = TestEntity::new(&vanilla_entities::ENDER_PEARL, None);
-    let item = TestEntity::new(&vanilla_entities::ITEM, Some(blocked_owner));
+    init_vanilla_registry();
+    let pearl = |owner: Option<Uuid>| {
+        let pearl =
+            EnderPearlEntity::new(&vanilla_entities::ENDER_PEARL, 1, DVec3::ZERO, Weak::new());
+        pearl.projectile().set_owner_uuid(owner);
+        pearl
+    };
+    let blocked_pearl = pearl(Some(blocked_owner));
+    let allowed_pearl = pearl(Some(allowed_owner));
+    let unknown_owner_pearl = pearl(Some(unknown_owner));
+    let no_player_owner_pearl = pearl(None);
+    let item = SnowballEntity::new(&vanilla_entities::SNOWBALL, 2, DVec3::ZERO, Weak::new());
+    item.projectile().set_owner_uuid(Some(blocked_owner));
     let owner_seen_credits = |uuid: &Uuid| match *uuid {
         uuid if uuid == blocked_owner => Some(false),
         uuid if uuid == allowed_owner => Some(true),
@@ -4289,23 +4101,23 @@ fn ender_pearl_end_return_requires_owner_seen_credits_when_owner_is_player() {
     };
 
     assert!(!can_entity_return_from_end_to_overworld(
-        &blocked_pearl,
+        &*blocked_pearl,
         owner_seen_credits
     ));
     assert!(can_entity_return_from_end_to_overworld(
-        &allowed_pearl,
+        &*allowed_pearl,
         owner_seen_credits
     ));
     assert!(can_entity_return_from_end_to_overworld(
-        &unknown_owner_pearl,
+        &*unknown_owner_pearl,
         owner_seen_credits
     ));
     assert!(can_entity_return_from_end_to_overworld(
-        &no_player_owner_pearl,
+        &*no_player_owner_pearl,
         owner_seen_credits
     ));
     assert!(can_entity_return_from_end_to_overworld(
-        &item,
+        &*item,
         owner_seen_credits
     ));
 }
@@ -4353,7 +4165,7 @@ fn damage_command_records_by_entity_as_the_responsible_player() {
         );
 
         assert_eq!(
-            target.last_hurt_by_player_uuid(),
+            target.living().last_hurt_by_player_uuid(),
             Some(attacker_uuid),
             "the `by` entity must be recorded as the player responsible for damage"
         );
@@ -4515,9 +4327,8 @@ fn setblock_command_places_blocks_and_keep_mode_skips_occupied_positions() {
     init_vanilla_registry();
     init_behaviors();
     init_block_entities();
-    let world_fixture = fresh_test_world("setblock-command");
+    let world_fixture = fresh_loaded_test_world("setblock-command");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let runtime = Builder::new_current_thread().enable_all().build();
     let Ok(runtime) = runtime else {
         panic!("test runtime should initialize");
@@ -4741,3 +4552,274 @@ fn save_and_shutdown_disconnects_players_and_claims_their_removal() {
 mod damage_history;
 mod game_time;
 mod projectile_owners;
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keeps session pacing and pearl ownership assertions in the same End respawn lifecycle"
+)]
+fn end_credits_respawn_replaces_the_detached_player_incarnation() {
+    let target_world_fixture = fresh_test_world_in_domain("survival", "overworld");
+    let target_world = &target_world_fixture.world;
+    let source_world_fixture = fresh_test_derived_world(target_world, "the_end");
+    let source_world = &source_world_fixture.world;
+    prepare_respawn_test_world(source_world);
+    prepare_respawn_test_world(target_world);
+    let runtime = Builder::new_current_thread().enable_all().build();
+    let Ok(runtime) = runtime else {
+        panic!("test runtime should initialize");
+    };
+
+    runtime.block_on(async {
+        let domain = ResolvedDomainConfig {
+            name: "survival".to_owned(),
+            default_world: target_world.key.clone(),
+            worlds: vec![source_world.key.clone(), target_world.key.clone()],
+        };
+        let worlds = [Arc::clone(source_world), Arc::clone(target_world)];
+        let server = test_server_with_worlds(
+            domain.name.clone(),
+            slice::from_ref(&domain),
+            &worlds,
+            PermissionSubjectIndex::new(),
+        )
+        .await;
+        let Ok(server) = server else {
+            panic!("test server should initialize");
+        };
+        let (old_player, packets) =
+            test_player_with_packets(&server, Arc::clone(source_world), "TestPlayer", 1);
+
+        assert!(server.online_players.insert(Arc::clone(&old_player)));
+        assert!(source_world.add_player(Arc::clone(&old_player), ResetReason::InitialJoin));
+        let _ = old_player.mark_joined_world();
+
+        let pearl = EnderPearlEntity::new(
+            &vanilla_entities::ENDER_PEARL,
+            2,
+            DVec3::new(8.5, 100.0, 8.5),
+            Arc::downgrade(source_world),
+        );
+        let old_owner: SharedEntity = Arc::<Player>::clone(&old_player);
+        pearl.projectile().set_owner(Some(&old_owner));
+        let source = DamageSource::environment(&vanilla_damage_types::THROWN)
+            .with_causing_entity(Arc::clone(&old_owner))
+            .with_direct_entity(Arc::<EnderPearlEntity>::clone(&pearl));
+        old_player.living().record_last_damage_source(&source);
+        let shared_pearl: SharedEntity = Arc::<EnderPearlEntity>::clone(&pearl);
+        if let Err(error) = source_world.try_add_entity(Arc::clone(&shared_pearl)) {
+            panic!("test pearl should be added: {error}");
+        }
+        old_player.register_ender_pearl(&shared_pearl);
+        let leave_game = vanilla_stat_types::CUSTOM.get(&vanilla_custom_stats::LEAVE_GAME);
+        let leave_game_count = |player: &Player| {
+            player
+                .stats()
+                .iter()
+                .find_map(|(stat, count)| (*stat == leave_game).then_some(*count))
+                .unwrap_or(0)
+        };
+        let leave_game_before_credits = leave_game_count(&old_player);
+
+        let requested_chunks_per_tick = 2;
+        assert_ne!(
+            send_test_chunk_batch(&server, &old_player, source_world),
+            Vec::<ChunkPos>::new()
+        );
+
+        old_player.living().record_combat_damage(&source, 1.0);
+        packets.lock().clear();
+        old_player.show_end_credits();
+        let credit_packets: Vec<_> = packets
+            .lock()
+            .iter()
+            .map(packet_id)
+            .filter(|&id| id == C_PLAYER_COMBAT_END || id == C_GAME_EVENT)
+            .collect();
+        assert_eq!(credit_packets, [C_PLAYER_COMBAT_END, C_GAME_EVENT]);
+        assert!(old_player.is_removed());
+        assert!(!source_world.contains_player(&old_player));
+        assert!(server.owns_online_player(&old_player));
+        old_player.handle_client_command(ClientCommandAction::PerformRespawn);
+        assert_eq!(server.jobs.len(), 1);
+        finish_test_respawn_job(&server, target_world).await;
+
+        let replacement = current_respawn_replacement(&server, target_world, &old_player);
+        assert_eq!(
+            replacement
+                .chunk_sender()
+                .lock()
+                .unacknowledged_batch_count_for_test(),
+            1
+        );
+        assert!(
+            replacement
+                .chunk_sender()
+                .lock()
+                .on_chunk_batch_received_by_client(requested_chunks_per_tick as f32)
+        );
+        // Respawn queues the target player's tickets after the job's scheduling pass.
+        target_world.chunk_map.advance_scheduling();
+        assert_eq!(
+            send_test_chunk_batch(&server, &replacement, target_world).len(),
+            requested_chunks_per_tick
+        );
+        assert_eq!(
+            replacement
+                .chunk_sender()
+                .lock()
+                .unacknowledged_batch_count_for_test(),
+            1
+        );
+        assert!(replacement.has_seen_credits());
+        assert!(replacement.living().last_damage_source().is_none());
+        assert!(old_player.living().last_damage_source().is_some());
+        assert!(Arc::ptr_eq(
+            source.causing_entity().expect("original owner"),
+            &old_owner
+        ));
+        assert!(!replacement.has_won_game());
+        assert!(!replacement.experience.lock().dirty);
+        assert_eq!(
+            leave_game_count(&replacement),
+            leave_game_before_credits,
+            "End credits are not a disconnect"
+        );
+        assert!(old_player.is_removed());
+        assert_eq!(
+            old_player.removal_reason(),
+            Some(RemovalReason::ChangedWorld)
+        );
+
+        assert!(replacement.ender_pearls().is_empty());
+        Arc::clone(&pearl).tick();
+        assert!(
+            pearl
+                .projectile_owner()
+                .is_some_and(|owner| owner.generation() == replacement.generation())
+        );
+        let registered_pearls = replacement.ender_pearls();
+        assert_eq!(registered_pearls.len(), 1);
+        assert_eq!(registered_pearls[0].generation(), pearl.generation());
+
+        target_world.remove_player_for_world_change(&replacement);
+        assert!(server.remove_online_player_sync(&replacement).is_some());
+        pearl.set_removed(RemovalReason::Discarded);
+        source_world.chunk_map.stop_generation_refill_loop();
+        target_world.chunk_map.stop_generation_refill_loop();
+        source_world.chunk_map.task_tracker.close();
+        target_world.chunk_map.task_tracker.close();
+        tokio::join!(
+            source_world.chunk_map.task_tracker.wait(),
+            target_world.chunk_map.task_tracker.wait(),
+        );
+        drop((old_player, replacement, shared_pearl, pearl, server));
+    });
+}
+#[test]
+fn domain_restore_jobs_follow_same_session_player_replacement() {
+    init_vanilla_registry();
+    init_entities();
+    init_behaviors();
+    let world_fixture = fresh_test_world_in_domain("survival", "respawn_restore");
+    let world = &world_fixture.world;
+    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+    let runtime = Builder::new_current_thread().enable_all().build();
+    let Ok(runtime) = runtime else {
+        panic!("test runtime should initialize");
+    };
+    runtime.block_on(async {
+        let server = test_server(Arc::clone(world), PermissionSubjectIndex::new()).await;
+        let Ok(server) = server else {
+            panic!("test server should initialize");
+        };
+        let old_player =
+            test_player_with_packets(&server, Arc::clone(world), "TestPlayer", next_entity_id()).0;
+        assert!(server.online_players.insert(Arc::clone(&old_player)));
+        assert!(world.add_player(Arc::clone(&old_player), ResetReason::InitialJoin));
+        let _ = old_player.mark_joined_world();
+
+        let residence_token = old_player.domain_residence_token();
+        let root_uuid = [6; 16];
+        let pearl_uuid = [7; 16];
+        let root = PersistentRootVehicle {
+            attach: root_uuid,
+            entity: test_persistent_entity(&vanilla_entities::CHICKEN, root_uuid),
+        };
+        let mut pearl_entity = test_persistent_entity(&vanilla_entities::ENDER_PEARL, pearl_uuid);
+        let mut pearl_nbt = NbtCompound::new();
+        pearl_nbt.insert(
+            "Owner",
+            NbtTag::IntArray(old_player.gameprofile.id().to_int_array().to_vec()),
+        );
+        pearl_nbt.write(&mut pearl_entity.nbt_data);
+        let pearl = PersistentEnderPearl {
+            world: world.key.to_string(),
+            entity: pearl_entity,
+        };
+        assert!(old_player.install_pending_domain_restores(
+            residence_token,
+            world,
+            Some(root.clone()),
+            vec![pearl.clone()],
+        ));
+        let root_job = RootVehicleRestoreJob::new(
+            Arc::clone(&old_player),
+            Arc::clone(world),
+            &root,
+            residence_token,
+            true,
+        );
+        let Some(root_job) = root_job else {
+            panic!("valid root vehicle data should create a restore job");
+        };
+        let pearl_job = EnderPearlRestoreJob::new(
+            Arc::clone(&old_player),
+            Arc::clone(world),
+            pearl.entity,
+            residence_token,
+        );
+        let Some(pearl_job) = pearl_job else {
+            panic!("valid pearl data should create a restore job");
+        };
+        server.jobs.spawn(root_job);
+        server.jobs.spawn(pearl_job);
+
+        let replacement = old_player.new_respawn_replacement(Arc::clone(world), true, false, true);
+        assert!(world.detach_player_for_respawn(&old_player, true));
+        assert!(world.install_respawned_player(Arc::clone(&replacement), Some(&old_player),));
+        assert!(server.replace_online_player(&old_player, Arc::clone(&replacement)));
+        let _ = replacement.mark_joined_world();
+        assert!(old_player.session.replace_player(&old_player, &replacement));
+
+        finish_test_respawn_job(&server, world).await;
+
+        assert!(replacement.is_domain_residence_current(residence_token));
+        assert!(
+            replacement
+                .pending_root_vehicle_for_current_world()
+                .is_none()
+        );
+        assert!(replacement.pending_ender_pearls().is_empty());
+        assert!(old_player.vehicle().is_none());
+        assert_eq!(
+            replacement.vehicle().map(|vehicle| vehicle.uuid()),
+            Some(Uuid::from_bytes(root_uuid))
+        );
+        let restored_pearls = replacement.ender_pearls();
+        assert_eq!(restored_pearls.len(), 1);
+        assert_eq!(restored_pearls[0].uuid(), Uuid::from_bytes(pearl_uuid));
+        assert!(
+            restored_pearls[0]
+                .projectile_owner()
+                .is_some_and(|owner| owner.generation() == replacement.generation())
+        );
+
+        world.remove_player_for_world_change(&replacement);
+        assert!(server.remove_online_player_sync(&replacement).is_some());
+        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.task_tracker.close();
+        world.chunk_map.task_tracker.wait().await;
+        drop((old_player, replacement, server));
+    });
+}

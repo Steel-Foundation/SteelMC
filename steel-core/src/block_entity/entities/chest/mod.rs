@@ -1,3 +1,4 @@
+use crate::entity::EntityMethods as _;
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;

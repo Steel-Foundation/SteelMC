@@ -17,6 +17,7 @@ use steel_registry::{REGISTRY, RegistryExt};
 use steel_utils::random::{Random, legacy_random::LegacyRandom};
 use steel_utils::{BlockPos, SectionPos};
 
+use crate::entity::prelude::*;
 use crate::entity::{ENTITIES, Entity, EntityBase, SharedEntity};
 use crate::world::World;
 use crate::worldgen::generator::vanilla::fuzzed_biome_at_block;

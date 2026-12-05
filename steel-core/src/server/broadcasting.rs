@@ -4,6 +4,7 @@ use super::{
     TabListTickStats, TextComponent, Uuid, client_permission_event, command_tree_packet,
     translations,
 };
+use crate::entity::EntityMethods;
 use crate::player::chat::OutgoingChatMessage;
 use steel_protocol::packets::game::ChatTypeBound;
 use steel_registry::{RegistryEntry, vanilla_chat_types};

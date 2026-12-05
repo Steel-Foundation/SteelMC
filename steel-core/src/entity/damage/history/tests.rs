@@ -1,3 +1,4 @@
+use crate::entity::{EntityProps, EntityTable};
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, Ordering},
@@ -26,6 +27,10 @@ impl Entity for ReentrantSourceEntity {
     fn entity_type(&self) -> EntityTypeRef {
         self.entity.entity_type()
     }
+}
+
+impl EntityTable for ReentrantSourceEntity {
+    const ENTITY: EntityProps<Self> = EntityProps::new();
 }
 
 impl Drop for ReentrantSourceEntity {

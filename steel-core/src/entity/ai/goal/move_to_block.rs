@@ -1,16 +1,16 @@
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
-use crate::entity::{PathfinderMob, SharedEntity};
+use crate::entity::Mob;
 use crate::world::World;
 use glam::DVec3;
 use steel_utils::BlockPos;
 
+const DEFAULT_RECALCULATE_PATH_INTERVAL: i32 = 40;
+const DEFAULT_ACCEPTED_DISTANCE: f64 = 1.0;
+
 const GIVE_UP_TICKS: i32 = 1200;
 const STAY_TICKS: i32 = 1200;
 const INTERVAL_TICKS: i32 = 200;
-const DEFAULT_VERTICAL_SEARCH_RANGE: i32 = 1;
-const DEFAULT_RECALCULATE_PATH_INTERVAL: i32 = 40;
-const DEFAULT_ACCEPTED_DISTANCE: f64 = 1.0;
 
 type ValidTargetPredicate = Box<dyn Fn(&World, BlockPos) -> bool + Send + Sync>;
 type MoveToTarget = Box<dyn Fn(BlockPos) -> BlockPos + Send + Sync>;
@@ -38,12 +38,7 @@ impl MoveToBlockGoal {
         search_range: i32,
         target_predicate: impl Fn(&World, BlockPos) -> bool + Send + Sync + 'static,
     ) -> Self {
-        Self::with_vertical_search_range(
-            speed_modifier,
-            search_range,
-            DEFAULT_VERTICAL_SEARCH_RANGE,
-            target_predicate,
-        )
+        Self::with_vertical_search_range(speed_modifier, search_range, 1, target_predicate)
     }
 
     #[must_use]
@@ -110,11 +105,11 @@ impl MoveToBlockGoal {
         self.reached_target
     }
 
-    fn next_start_tick(_mob: &dyn PathfinderMob) -> i32 {
+    fn next_start_tick(_mob: &Mob<'_>) -> i32 {
         reduced_tick_delay(INTERVAL_TICKS + rand::random_range(0..200))
     }
 
-    fn move_mob_to_block(&self, mob: &dyn PathfinderMob) {
+    fn move_mob_to_block(&self, mob: &Mob<'_>) {
         mob.move_to_pos(
             block_center_with_y(self.block_pos, self.block_pos.y() + 1),
             self.speed_modifier,
@@ -129,7 +124,7 @@ impl MoveToBlockGoal {
         self.try_ticks % self.recalculate_path_interval == 0
     }
 
-    fn find_nearest_block(&mut self, mob: &dyn PathfinderMob, level: &World) -> bool {
+    fn find_nearest_block(&mut self, mob: &Mob<'_>, level: &World) -> bool {
         let Some(block_pos) = find_nearest_block_from(
             mob.block_position(),
             self.search_range,
@@ -154,7 +149,7 @@ impl Goal for MoveToBlockGoal {
         true
     }
 
-    fn can_use(&mut self, mob: &dyn PathfinderMob) -> bool {
+    fn can_use(&mut self, mob: &Mob<'_>) -> bool {
         if self.next_start_tick > 0 {
             self.next_start_tick -= 1;
             return false;
@@ -167,7 +162,7 @@ impl Goal for MoveToBlockGoal {
         self.find_nearest_block(mob, world.as_ref())
     }
 
-    fn can_continue_to_use(&mut self, mob: &dyn PathfinderMob) -> bool {
+    fn can_continue_to_use(&mut self, mob: &Mob<'_>) -> bool {
         let Some(world) = mob.level() else {
             return false;
         };
@@ -177,14 +172,14 @@ impl Goal for MoveToBlockGoal {
             && (self.target_predicate)(world.as_ref(), self.block_pos)
     }
 
-    fn start(&mut self, mob: &dyn PathfinderMob) {
+    fn start(&mut self, mob: &Mob<'_>) {
         self.move_mob_to_block(mob);
         self.try_ticks = 0;
         let inner_bound = rand::random_range(0..STAY_TICKS) + STAY_TICKS;
         self.max_stay_ticks = rand::random_range(0..inner_bound) + STAY_TICKS;
     }
 
-    fn tick(&mut self, mob: &dyn PathfinderMob, _entity: &SharedEntity) {
+    fn tick(&mut self, mob: &Mob<'_>) {
         let move_to_target = self.move_to_target();
         if move_to_target.closer_to_center_than(mob.position(), self.accepted_distance) {
             self.reached_target = true;
@@ -245,7 +240,6 @@ const fn next_mirrored_offset(value: i32) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
 
     use std::sync::Weak;
 
@@ -253,7 +247,8 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
-    use crate::entity::entities::PigEntity;
+    use crate::entity::entities::ChickenEntity;
+    use crate::entity::prelude::*;
 
     #[test]
     fn move_to_block_goal_uses_move_and_jump_controls() {
@@ -267,9 +262,9 @@ mod tests {
     fn move_to_block_goal_requires_world_after_start_delay() {
         init_vanilla_registry();
         let mut goal = MoveToBlockGoal::new(1.0, 8, |_, _| true);
-        let pig = PigEntity::new(&vanilla_entities::PIG, 1, DVec3::ZERO, Weak::new());
+        let chicken = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
 
-        assert!(!goal.can_use(&pig));
+        assert!(!goal.can_use(&chicken.mob()));
     }
 
     #[test]
@@ -277,9 +272,9 @@ mod tests {
         init_vanilla_registry();
         let mut goal = MoveToBlockGoal::new(1.0, 8, |_, _| true);
         goal.next_start_tick = 2;
-        let pig = PigEntity::new(&vanilla_entities::PIG, 1, DVec3::ZERO, Weak::new());
+        let chicken = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
 
-        assert!(!goal.can_use(&pig));
+        assert!(!goal.can_use(&chicken.mob()));
 
         assert_eq!(goal.next_start_tick, 1);
     }
@@ -313,15 +308,14 @@ mod tests {
         init_vanilla_registry();
         let mut goal = MoveToBlockGoal::new(1.0, 8, |_, _| false);
         goal.block_pos = BlockPos::new(0, -1, 0);
-        let pig = Arc::new(PigEntity::new(
-            &vanilla_entities::PIG,
+        let chicken = ChickenEntity::new(
+            &vanilla_entities::CHICKEN,
             1,
             DVec3::new(0.5, 0.5, 0.5),
             Weak::new(),
-        ));
-        let pig_entity: SharedEntity = Arc::<PigEntity>::clone(&pig);
+        );
 
-        goal.tick(pig.as_ref(), &pig_entity);
+        goal.tick(&chicken.mob());
 
         assert!(goal.is_reached_target());
         assert_eq!(goal.try_ticks, -1);

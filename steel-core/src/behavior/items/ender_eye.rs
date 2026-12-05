@@ -2,20 +2,20 @@
 
 use std::sync::Arc;
 
-use crate::entity::Entity;
+use crate::entity::{Entity, FromEntityBase as _};
 use crate::worldgen::generator::ChunkGenerator;
 use steel_macros::item_behavior;
 use steel_math::lerp;
 use steel_protocol::packets::game::SoundSource;
+use steel_registry::TaggedRegistryExt;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, Direction};
 use steel_registry::item_stack::ItemStack;
 use steel_registry::stat::vanilla_stat_types;
 use steel_registry::{
     REGISTRY, level_events, sound_events, vanilla_blocks, vanilla_entities, vanilla_game_events,
-    vanilla_structure_tags,
+    vanilla_items, vanilla_structure_tags,
 };
-use steel_registry::{TaggedRegistryExt, vanilla_items};
 use steel_utils::{BlockPos, types::UpdateFlags};
 
 use crate::behavior::ItemBehavior;
@@ -123,7 +123,7 @@ impl ItemBehavior for EnderEyeItem {
 
         let Some(structures) = REGISTRY
             .structures
-            .get_tag(&vanilla_structure_tags::StructureTag::EYE_OF_ENDER_LOCATED)
+            .get_tag(vanilla_structure_tags::StructureTag::EYE_OF_ENDER_LOCATED)
         else {
             log::debug!("Can't find `EYE_OF_ENDER_LOCATED` tag");
             return InteractionResult::Consume;
@@ -146,7 +146,6 @@ impl ItemBehavior for EnderEyeItem {
         let Some(closest_stronghold) = strongholds.first() else {
             return InteractionResult::Consume;
         };
-
         let stronghold_pos = closest_stronghold.locate_pos;
 
         let player_pos = context.player.position();
@@ -154,12 +153,6 @@ impl ItemBehavior for EnderEyeItem {
             player_pos.x,
             player_pos.y + f64::from(context.player.base().dimensions().height * 0.5),
             player_pos.z,
-        );
-
-        let target_pos = DVec3::new(
-            f64::from(stronghold_pos.x()),
-            f64::from(stronghold_pos.y()),
-            f64::from(stronghold_pos.z()),
         );
 
         world.game_event_at(
@@ -178,18 +171,16 @@ impl ItemBehavior for EnderEyeItem {
             None,
         );
 
-        let thrown_stack = context.inv.with_item(|stack| stack.copy_with_count(1));
-        let eye = EyeOfEnderEntity::with_item(
+        let eye = EyeOfEnderEntity::new(
             &vanilla_entities::EYE_OF_ENDER,
             next_entity_id(),
             spawn_pos,
-            thrown_stack,
             Arc::downgrade(world),
         );
+        eye.set_item(&context.inv.with_item(|stack| stack.clone()));
+        eye.signal_to(stronghold_pos.0.as_dvec3());
 
-        eye.init_target_pos(target_pos);
-
-        let entity: SharedEntity = Arc::new(eye);
+        let entity: SharedEntity = eye;
         if let Err(error) = world.try_add_entity(entity) {
             log::debug!("failed to spawn eye of ender: {error}");
             return InteractionResult::Consume;
@@ -203,9 +194,8 @@ impl ItemBehavior for EnderEyeItem {
             .player
             .award_stat(&vanilla_stat_types::ITEM_USED, &vanilla_items::ENDER_EYE);
 
+        // TODO: trigger USED_ENDER_EYE once advancement criteria exist.
         InteractionResult::SuccessServer
-
-        // TODO implement advancment
     }
 }
 

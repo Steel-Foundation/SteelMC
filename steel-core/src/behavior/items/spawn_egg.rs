@@ -1,5 +1,6 @@
 //! Data-driven vanilla spawn-egg behavior.
 
+use crate::entity::prelude::*;
 use std::sync::Arc;
 
 use steel_macros::item_behavior;
@@ -20,7 +21,7 @@ use crate::behavior::{
     InteractionResult, InventoryAccess, ItemBehavior, UseItemContext, UseOnContext,
 };
 use crate::entity::{
-    EntitySpawnPlacement, EntitySpawnReason, EntitySpawnRequest, Mob, SharedEntity,
+    Ageable, EntitySpawnPlacement, EntitySpawnReason, EntitySpawnRequest, Mob, SharedEntity,
     add_spawned_entity, apply_implicit_item_stack_components, create_entity_instance, spawn_entity,
 };
 use crate::player::Player;
@@ -77,10 +78,10 @@ impl SpawnEggItem {
     }
 
     /// Runs the interaction before normal mob handling.
-    pub(crate) fn interact_with_mob<M: Mob + ?Sized>(
+    pub(crate) fn interact_with_mob(
         stack: &mut ItemStack,
         player: &Player,
-        parent: &M,
+        parent: &Mob<'_>,
     ) -> InteractionResult {
         if ITEM_BEHAVIORS
             .get_behavior(stack.item())
@@ -97,15 +98,15 @@ impl SpawnEggItem {
         InteractionResult::SuccessServer
     }
 
-    fn spawn_offspring<M: Mob + ?Sized>(stack: &ItemStack, parent: &M) -> Option<SharedEntity> {
+    fn spawn_offspring(stack: &ItemStack, parent: &Mob<'_>) -> Option<SharedEntity> {
         let entity_type = Self::entity_type(stack)?;
         if entity_type != parent.entity_type() {
             return None;
         }
 
         let world = parent.level()?;
-        let offspring = if let Some(ageable) = parent.as_ageable_mob() {
-            ageable.get_breed_offspring(&world, ageable)?
+        let offspring = if let Some(ageable) = Ageable::of(parent.as_entity()) {
+            ageable.breed_offspring(&world, &ageable)?
         } else {
             match create_entity_instance(&world, entity_type, parent.position()) {
                 Ok(offspring) => offspring,

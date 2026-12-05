@@ -732,6 +732,7 @@ mod tests {
             "sneak edge should trim movement instead of fully allowing or fully blocking it: {:?}",
             result.actual_movement
         );
+
         assert!(result.actual_movement.y.abs() < EDGE_COLLISION_EPSILON);
     }
 

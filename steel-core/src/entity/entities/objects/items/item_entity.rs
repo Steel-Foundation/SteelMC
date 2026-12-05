@@ -4,7 +4,10 @@
 //! (gravity, friction), despawns after 5 minutes, and can be picked up
 //! by players after a short delay.
 
+use crate::entity::entity;
+use crate::entity::prelude::*;
 use std::sync::{Arc, Weak};
+use steel_utils::nbt::NbtValueInput as _;
 
 use glam::DVec3;
 use steel_macros::entity_behavior;
@@ -13,31 +16,32 @@ use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_entity_data::ItemEntityData;
 use steel_registry::vanilla_game_rules::MOB_GRIEFING;
-use steel_registry::{vanilla_custom_stats, vanilla_damage_types};
+use steel_registry::{vanilla_damage_types, vanilla_game_events};
+use steel_utils::Downcast as _;
 use steel_utils::UuidExt;
 use steel_utils::locks::SyncMutex;
-use steel_utils::nbt::NbtValueInput as _;
-use steel_utils::{Downcast as _, DowncastType, DowncastTypeKey};
 use uuid::Uuid;
 
+use crate::behavior::ITEM_BEHAVIORS;
 use crate::entity::damage::DamageSource;
 use crate::entity::{
-    DEFAULT_AIR_DRAG, DefaultEntityPush, Entity, EntityBase, EntityBaseLoad, EntityBaseState,
-    EntityMovementEmission, EntitySyncedData, RemovalReason,
+    Entity, EntityBase, EntityBaseLoad, EntityBaseState, EntityMovementEmission, RemovalReason,
+    WeakSelf,
 };
 use crate::inventory::container::Container;
 use crate::physics::MoverType;
 use crate::player::Player;
-use crate::world::{Explosion, World};
+use crate::world::World;
+use text_components::TextComponent;
 
+use crate::entity::EntityProps;
+use crate::entity::EntityTable;
 use simdnbt::ToNbtTag;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use steel_protocol::packets::game::CTakeItemEntity;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::stat::vanilla_stat_types;
-use steel_registry::vanilla_item_tags::ItemTag;
-use steel_utils::BlockPos;
 
 /// Maximum age in ticks before despawn (5 minutes = 6000 ticks).
 const LIFETIME: i32 = 6000;
@@ -55,15 +59,7 @@ const INFINITE_LIFETIME: i32 = -32768;
 /// Default health (damage resistance).
 const DEFAULT_HEALTH: i32 = 5;
 
-/// Gravity applied per tick (blocks/tick^2).
-const DEFAULT_GRAVITY: f64 = 0.04;
-
-/// Air/vertical drag multiplier per tick.
-const FLUID_VERTICAL_NUDGE: f64 = 5.0e-4;
-const ITEM_FLUID_HEIGHT_THRESHOLD: f64 = 0.1;
-const ITEM_WATER_DRAG: f64 = 0.99;
-const ITEM_LAVA_DRAG: f64 = 0.95;
-const MERGE_MAX_STACK_SIZE: i32 = 64;
+const FLOAT_HEIGHT: f32 = 0.1;
 
 /// Mutable item-specific state that changes during item ticks, pickup, damage,
 /// merging, and save/load.
@@ -101,6 +97,8 @@ impl ItemEntityState {
 /// - Despawns after 5 minutes (6000 ticks)
 /// - Has pickup delay before players can collect it
 #[entity_behavior]
+#[derive(Entity)]
+#[entity(save = Self::save_item, load = Self::load_item)]
 pub struct ItemEntity {
     /// Common entity fields (id, uuid, position, etc.).
     base: EntityBase,
@@ -112,12 +110,7 @@ pub struct ItemEntity {
     entity_data: SyncMutex<ItemEntityData>,
 
     /// Item-specific mutable state.
-    item_state: SyncMutex<ItemEntityState>,
-}
-
-// SAFETY: This key is owned by Steel and uniquely identifies `ItemEntity`.
-unsafe impl DowncastType for ItemEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/item");
+    state: SyncMutex<ItemEntityState>,
 }
 
 impl ItemEntity {
@@ -125,7 +118,12 @@ impl ItemEntity {
     ///
     /// Use `set_item()` to set the actual item after creation, or use `with_item()`.
     #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
+    pub fn new(
+        entity_type: EntityTypeRef,
+        id: i32,
+        position: DVec3,
+        world: Weak<World>,
+    ) -> Arc<Self> {
         Self::with_item_and_velocity(
             entity_type,
             id,
@@ -144,7 +142,7 @@ impl ItemEntity {
         position: DVec3,
         item: ItemStack,
         world: Weak<World>,
-    ) -> Self {
+    ) -> Arc<Self> {
         Self::with_item_and_velocity(
             entity_type,
             id,
@@ -164,25 +162,25 @@ impl ItemEntity {
         item: ItemStack,
         velocity: DVec3,
         world: Weak<World>,
-    ) -> Self {
+    ) -> Arc<Self> {
         // Random yaw rotation for visual variety
         let yaw = rand::random_range(0.0..DEGREE_360);
 
-        let mut entity_data = ItemEntityData::new();
-        entity_data.item.set(item);
-
-        Self {
-            base: EntityBase::new_with_state(
-                id,
-                EntityBaseState::new(position, entity_type.dimensions)
-                    .with_velocity(velocity)
-                    .with_rotation((yaw, 0.0)),
-                world,
-            ),
-            entity_type,
-            entity_data: SyncMutex::new(entity_data),
-            item_state: SyncMutex::new(ItemEntityState::new()),
-        }
+        WeakSelf::build(|this| {
+            let mut entity = Self::from_base(
+                EntityBase::new_with_state(
+                    id,
+                    EntityBaseState::new(position, entity_type.dimensions)
+                        .with_velocity(velocity)
+                        .with_rotation((yaw, 0.0)),
+                    world,
+                    this,
+                ),
+                entity_type,
+            );
+            entity.entity_data.get_mut().item.set(item);
+            entity
+        })
     }
 
     pub(crate) fn default_spawn_velocity() -> DVec3 {
@@ -198,18 +196,27 @@ impl ItemEntity {
     /// Used when loading entities from disk. Type-specific data (item, age, etc.)
     /// is restored via `load_additional()` after this constructor.
     #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
+    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Arc<Self> {
+        WeakSelf::build(|this| {
+            Self::from_base(
+                EntityBase::from_load(load, entity_type.dimensions, this),
+                entity_type,
+            )
+        })
+    }
+
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         Self {
-            base: EntityBase::from_load(load, entity_type.dimensions),
+            base,
             entity_type,
             entity_data: SyncMutex::new(ItemEntityData::new()),
-            item_state: SyncMutex::new(ItemEntityState::new()),
+            state: SyncMutex::new(ItemEntityState::new()),
         }
     }
 
     /// Gets a clone of the item stack.
     #[must_use]
-    pub fn get_item(&self) -> ItemStack {
+    pub fn item(&self) -> ItemStack {
         self.entity_data.lock().item.get().clone()
     }
 
@@ -220,69 +227,69 @@ impl ItemEntity {
 
     /// Gets the current age in ticks.
     #[must_use]
-    pub fn get_age(&self) -> i32 {
-        self.item_state.lock().age
+    pub fn age(&self) -> i32 {
+        self.state.lock().age
     }
 
     /// Sets the age in ticks.
     pub fn set_age(&self, age: i32) {
-        self.item_state.lock().age = age;
+        self.state.lock().age = age;
     }
 
     /// Makes this a one-tick visual pickup item that cannot be collected.
     pub fn make_fake_item(&self) {
-        let mut state = self.item_state.lock();
+        let mut state = self.state.lock();
         state.pickup_delay = INFINITE_PICKUP_DELAY;
         state.age = LIFETIME - 1;
     }
 
     /// Gets the pickup delay in ticks.
     #[must_use]
-    pub fn get_pickup_delay(&self) -> i32 {
-        self.item_state.lock().pickup_delay
+    pub fn pickup_delay(&self) -> i32 {
+        self.state.lock().pickup_delay
     }
 
     /// Sets the default pickup delay (10 ticks = 0.5 seconds).
     pub fn set_default_pickup_delay(&self) {
-        self.item_state.lock().pickup_delay = DEFAULT_PICKUP_DELAY;
+        self.state.lock().pickup_delay = DEFAULT_PICKUP_DELAY;
     }
 
     /// Sets the pickup delay to zero (immediately pickupable).
     pub fn set_no_pickup_delay(&self) {
-        self.item_state.lock().pickup_delay = 0;
+        self.state.lock().pickup_delay = 0;
     }
 
     /// Sets a custom pickup delay in ticks.
     pub fn set_pickup_delay(&self, delay: i32) {
-        self.item_state.lock().pickup_delay = delay;
+        self.state.lock().pickup_delay = delay;
     }
 
     /// Returns true if the item has a pickup delay (cannot be picked up yet).
     #[must_use]
     pub fn has_pickup_delay(&self) -> bool {
-        self.item_state.lock().pickup_delay > 0
+        self.state.lock().pickup_delay > 0
     }
 
     /// Gets the health (damage resistance).
     #[must_use]
-    pub fn get_health(&self) -> i32 {
-        self.item_state.lock().health
+    pub fn health(&self) -> i32 {
+        self.state.lock().health
     }
 
     /// Sets the health.
     pub fn set_health(&self, health: i32) {
-        self.item_state.lock().health = health;
+        self.state.lock().health = health;
     }
 
     /// Sets the entity that threw/dropped this item.
     pub fn set_thrower(&self, uuid: Uuid) {
-        self.item_state.lock().thrower = Some(uuid);
+        self.state.lock().thrower = Some(uuid);
     }
 
     /// Gets the UUID of the entity that threw/dropped this item.
     #[must_use]
-    pub fn get_thrower(&self) -> Option<Uuid> {
-        self.item_state.lock().thrower
+    pub fn thrower(&self) -> Option<Uuid> {
+        self.state.lock().thrower
     }
 
     /// Sets the owner (the only entity that can pick up this item).
@@ -290,15 +297,15 @@ impl ItemEntity {
     /// Pass `None` to allow any player to pick it up.
     /// Vanilla calls this `target`.
     pub fn set_owner(&self, uuid: Option<Uuid>) {
-        self.item_state.lock().owner = uuid;
+        self.state.lock().owner = uuid;
     }
 
     /// Gets the owner UUID (the only entity that can pick up this item).
     ///
     /// Returns `None` if any player can pick it up.
     #[must_use]
-    pub fn get_owner(&self) -> Option<Uuid> {
-        self.item_state.lock().owner
+    pub fn owner(&self) -> Option<Uuid> {
+        self.state.lock().owner
     }
 
     /// Attempts to have a player pick up this item.
@@ -306,65 +313,44 @@ impl ItemEntity {
     /// Returns `true` if the item was fully picked up (and the entity should be removed),
     /// `false` if pickup failed or was only partial.
     pub fn try_pickup(&self, player: &Arc<Player>) -> bool {
-        // Check pickup delay
-        if self.has_pickup_delay() {
+        // Vanilla requires exactly 0, so a negative loaded delay blocks pickup.
+        if self.state.lock().pickup_delay != 0 {
             return false;
         }
 
-        // Check owner restriction
-        if let Some(owner_uuid) = self.get_owner()
+        if let Some(owner_uuid) = self.owner()
             && owner_uuid != player.gameprofile.id()
         {
             return false;
         }
 
-        // Get the item and try to add to inventory
-        let mut item = self.get_item();
+        let mut item = self.item();
         let original_count = item.count();
-
-        // Try to add to player's inventory
-        let added = player.inventory.lock().add(&mut item);
-
-        // If nothing was added, bail out
+        // `Inventory.add` is true whenever anything fit; Steel's is true only
+        // once the stack is empty, so a partial pickup is detected by count.
+        let fully_added = player.inventory.lock().add(&mut item);
         if item.count() == original_count {
             return false;
         }
 
-        // Calculate how many items were picked up
-        let picked_up_count = original_count - item.count();
-
-        // Vanilla uses the stack's count to award the stat that many items picked up, which is
-        // wrong if not all the items get picked up by the player. This could be considered
-        // buggy, but it's possible that people depend on this behavior.
-        player.award_stat_with_count(
-            &vanilla_stat_types::ITEM_PICKED_UP,
-            item.item,
-            original_count,
-        );
-
-        if item.item.has_tag(&ItemTag::FISHES) {
-            player.award_custom_stat(&vanilla_custom_stats::FISH_CAUGHT);
-        }
-
-        // Send the take animation packet to nearby players
+        // Vanilla animates and counts the whole stack even when only part of it fit.
         if let Some(world) = self.level() {
-            let pos = self.position();
-            let chunk_pos = steel_utils::ChunkPos::from_entity_pos(pos);
-
-            let take_packet = CTakeItemEntity::new(self.id(), player.id(), picked_up_count);
+            let chunk_pos = steel_utils::ChunkPos::from_entity_pos(self.position());
+            let take_packet = CTakeItemEntity::new(self.id(), player.id(), original_count);
             world.broadcast_to_nearby(chunk_pos, take_packet, None);
         }
-
-        // Update or remove the item entity
-        if added {
-            // Fully picked up - mark for removal
+        let picked_item = item.item;
+        if fully_added {
             self.set_removed(RemovalReason::Discarded);
-            true
         } else {
-            // Partial pickup - update the remaining item
             self.set_item(item);
-            false
         }
+        player.award_stat_with_count(
+            &vanilla_stat_types::ITEM_PICKED_UP,
+            picked_item,
+            original_count,
+        );
+        fully_added
     }
 
     /// Returns true if this item entity can be merged with others.
@@ -377,8 +363,8 @@ impl ItemEntity {
     /// - Its count is less than max stack size
     #[must_use]
     pub fn is_mergeable(&self) -> bool {
-        let item = self.get_item();
-        let state = self.item_state.lock();
+        let item = self.item();
+        let state = self.state.lock();
         !self.is_removed()
             && state.pickup_delay != INFINITE_PICKUP_DELAY
             && state.age != INFINITE_LIFETIME
@@ -404,11 +390,11 @@ impl ItemEntity {
     ///
     /// The item with fewer items is merged into the one with more.
     fn try_to_merge(&self, other: &Self) {
-        let this_stack = self.get_item();
-        let other_stack = other.get_item();
+        let this_stack = self.item();
+        let other_stack = other.item();
 
         // Both items must have the same owner (target)
-        if self.get_owner() != other.get_owner() {
+        if self.owner() != other.owner() {
             return;
         }
 
@@ -431,13 +417,10 @@ impl ItemEntity {
         from_item: &Self,
         from_stack: &ItemStack,
     ) {
-        // Calculate how many items to transfer
-        let max_count = to_stack.max_stack_size().min(MERGE_MAX_STACK_SIZE);
-        if to_stack.count() >= max_count {
-            return;
-        }
-        let space_available = max_count - to_stack.count();
-        let transfer_count = space_available.min(from_stack.count());
+        // Vanilla `ItemEntity.merge`: negative when `to_stack` is already above 64,
+        // which moves items back to `from_stack`.
+        let transfer_count =
+            (to_stack.max_stack_size().min(64) - to_stack.count()).min(from_stack.count());
 
         // Create new stacks
         let new_to_stack = to_stack.copy_with_count(to_stack.count() + transfer_count);
@@ -446,7 +429,7 @@ impl ItemEntity {
 
         // Update the destination item
         let (from_pickup_delay, from_age) = {
-            let state = from_item.item_state.lock();
+            let state = from_item.state.lock();
             (state.pickup_delay, state.age)
         };
         to_item.set_item(new_to_stack);
@@ -454,7 +437,7 @@ impl ItemEntity {
         // Pickup delay is the max of both so merged items do not become instantly pickable.
         // Age is the min of both so merged items do not despawn prematurely.
         {
-            let mut state = to_item.item_state.lock();
+            let mut state = to_item.state.lock();
             state.pickup_delay = state.pickup_delay.max(from_pickup_delay);
             state.age = state.age.min(from_age);
         }
@@ -501,68 +484,58 @@ impl ItemEntity {
 
     fn apply_fluid_movement_or_gravity(&self) {
         let contact = self.fluid_contact();
-        if contact.water_height() > ITEM_FLUID_HEIGHT_THRESHOLD {
-            self.apply_fluid_movement(ITEM_WATER_DRAG);
-        } else if contact.lava_height() > ITEM_FLUID_HEIGHT_THRESHOLD {
-            self.apply_fluid_movement(ITEM_LAVA_DRAG);
+        if contact.water_height() > f64::from(FLOAT_HEIGHT) {
+            self.apply_fluid_movement(0.99);
+        } else if contact.lava_height() > f64::from(FLOAT_HEIGHT) {
+            self.apply_fluid_movement(0.95);
         } else {
             self.apply_gravity();
         }
     }
 
-    fn apply_fluid_movement(&self, horizontal_drag: f64) {
+    fn apply_fluid_movement(&self, multiplier: f32) {
         let movement = self.velocity();
+        let multiplier = f64::from(multiplier);
+        let lift = if movement.y < f64::from(0.06_f32) {
+            f64::from(5.0e-4_f32)
+        } else {
+            0.0
+        };
         self.set_velocity(DVec3::new(
-            movement.x * horizontal_drag,
-            movement.y
-                + if movement.y < 0.06 {
-                    FLUID_VERTICAL_NUDGE
-                } else {
-                    0.0
-                },
-            movement.z * horizontal_drag,
+            movement.x * multiplier,
+            movement.y + lift,
+            movement.z * multiplier,
         ));
     }
-}
 
-impl DefaultEntityPush for ItemEntity {}
-
-impl Entity for ItemEntity {
-    fn is_hard_collision_relevant(&self) -> bool {
-        false
+    fn entity_on_teleported(&self) {
+        if let Some(world) = self.level() {
+            self.merge_with_neighbors(&world);
+        }
     }
 
-    fn as_default_entity_push(&self) -> Option<&dyn DefaultEntityPush> {
-        Some(self)
+    /// Unlike other entities, the custom name keeps its click and hover actions.
+    fn entity_name(&self) -> TextComponent {
+        self.custom_name().unwrap_or_else(|| {
+            let item = self.item();
+            ITEM_BEHAVIORS
+                .get_behavior(item.item())
+                .get_name(&item)
+                .into_owned()
+        })
     }
 
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
-
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    fn ignore_explosion(&self, explosion: &dyn Explosion) -> bool {
-        !explosion.should_affect_blocklike_entities()
-    }
-
-    fn movement_emission(&self) -> EntityMovementEmission {
-        EntityMovementEmission::None
-    }
-
-    fn tick(self: Arc<Self>) {
-        // Check if item is empty
-        if self.get_item().is_empty() {
+    /// `ItemEntity.tick`: an empty stack is discarded instead of ticking.
+    fn entity_tick(&self) {
+        if self.item().is_empty() {
             self.set_removed(RemovalReason::Discarded);
             return;
         }
 
-        self.default_tick();
+        entity::tick(self);
 
         {
-            let mut state = self.item_state.lock();
+            let mut state = self.state.lock();
             if state.pickup_delay > 0 && state.pickup_delay != INFINITE_PICKUP_DELAY {
                 state.pickup_delay -= 1;
             }
@@ -588,14 +561,12 @@ impl Entity for ItemEntity {
         let vel = self.velocity();
         let horizontal_movement_sq = vel.x * vel.x + vel.z * vel.z;
         let should_move = !self.on_ground()
-            || horizontal_movement_sq > 1.0e-5
+            || horizontal_movement_sq > f64::from(1.0e-5_f32)
             || (self.tick_count() + self.id()) % 4 == 0;
 
         if should_move {
             // Move with collision detection; movement handles velocity zeroing on collision.
-            if let Some(result) =
-                Arc::clone(&self).move_entity(MoverType::SelfMovement, self.velocity())
-            {
+            if let Some(result) = self.move_entity(MoverType::SelfMovement, self.velocity()) {
                 self.apply_effects_from_blocks();
                 if self.is_removed() {
                     return;
@@ -604,19 +575,19 @@ impl Entity for ItemEntity {
                 // Get world for block queries
                 if let Some(world) = self.level() {
                     // Apply friction (vanilla: ItemEntity.tick line 125-128)
-                    let friction = if result.on_ground
+                    let air_drag = self.air_drag();
+                    let ground_friction = if result.on_ground
                         && let Some(block_pos) = self.block_pos_below_that_affects_movement()
                     {
-                        let block_state = world.get_block_state(block_pos);
-                        f64::from(block_state.get_block().config.friction) * DEFAULT_AIR_DRAG
+                        air_drag * world.get_block_state(block_pos).get_block().config.friction
                     } else {
-                        DEFAULT_AIR_DRAG
+                        air_drag
                     };
 
                     let mut velocity = self.velocity();
-                    velocity.x *= friction;
-                    velocity.z *= friction;
-                    velocity.y *= DEFAULT_AIR_DRAG;
+                    velocity.x *= f64::from(ground_friction);
+                    velocity.z *= f64::from(ground_friction);
+                    velocity.y *= f64::from(air_drag);
 
                     // Bounce when landing on ground (vanilla: ItemEntity.tick lines 145-149)
                     if result.on_ground && velocity.y < 0.0 {
@@ -673,7 +644,7 @@ impl Entity for ItemEntity {
         }
 
         let should_despawn = {
-            let mut state = self.item_state.lock();
+            let mut state = self.state.lock();
             if state.age == INFINITE_LIFETIME {
                 false
             } else {
@@ -687,39 +658,23 @@ impl Entity for ItemEntity {
         }
     }
 
-    fn get_default_gravity(&self) -> f64 {
-        DEFAULT_GRAVITY
+    fn entity_should_play_lava_hurt_sound(&self) -> bool {
+        self.health() <= 0 || self.tick_count() % 10 == 0
     }
 
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn block_pos_below_that_affects_movement(&self) -> Option<BlockPos> {
-        self.on_pos(0.999_999)
-    }
-
-    fn attackable(&self) -> bool {
-        false
-    }
-
-    fn should_play_lava_hurt_sound(&self) -> bool {
-        self.get_health() <= 0 || self.tick_count() % 10 == 0
-    }
-
-    fn fire_immune(&self) -> bool {
-        !self
-            .get_item()
-            .can_be_hurt_by(&vanilla_damage_types::IN_FIRE)
+    fn entity_fire_immune(&self) -> bool {
+        !self.item().can_be_hurt_by(&vanilla_damage_types::IN_FIRE)
             || self.entity_type().fire_immune
     }
 
-    fn player_touch(self: Arc<Self>, player: &Arc<Player>) {
+    fn entity_player_touch(&self, player: &Arc<Player>) {
         self.try_pickup(player);
     }
 
-    fn hurt(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
-        // TODO: Check isInvulnerableToBase once the shared non-living entity hook is ported.
+    fn entity_hurt(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
+        if self.is_invulnerable_to_base(source) {
+            return false;
+        }
         if !world.get_game_rule(&MOB_GRIEFING)
             && source
                 .causing_entity()
@@ -727,24 +682,29 @@ impl Entity for ItemEntity {
         {
             return false;
         }
-        if !self.get_item().can_be_hurt_by(source.damage_type) {
+        if !self.item().can_be_hurt_by(source.damage_type) {
             return false;
         }
+        self.mark_hurt();
         let new_health = {
-            let mut state = self.item_state.lock();
+            let mut state = self.state.lock();
             state.health = (state.health as f32 - amount) as i32;
             state.health
         };
+        self.game_event_with_source_entity(
+            &vanilla_game_events::ENTITY_DAMAGE,
+            source.causing_entity().as_ref().map(AsRef::as_ref),
+        );
         if new_health <= 0 {
             // TODO: Call item.onDestroyed() when implemented
-            self.set_removed(RemovalReason::Killed);
+            self.set_removed(RemovalReason::Discarded);
         }
         true
     }
 
-    fn save_additional(&self, nbt: &mut NbtCompound) {
+    fn save_item(&self, nbt: &mut NbtCompound) {
         // Match vanilla's ItemEntity.addAdditionalSaveData
-        let state = self.item_state.lock();
+        let state = self.state.lock();
         nbt.insert("Health", state.health as i16);
         nbt.insert("Age", state.age as i16);
         nbt.insert("PickupDelay", state.pickup_delay as i16);
@@ -757,15 +717,15 @@ impl Entity for ItemEntity {
         }
         drop(state);
 
-        let item = self.get_item();
+        let item = self.item();
         if !item.is_empty() {
             nbt.insert("Item", item.to_nbt_tag());
         }
     }
 
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+    fn load_item(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
         // Match vanilla's ItemEntity.readAdditionalSaveData
-        let mut state = self.item_state.lock();
+        let mut state = self.state.lock();
         if let Some(health) = nbt.short_value("Health") {
             state.health = i32::from(health);
         }
@@ -795,14 +755,35 @@ impl Entity for ItemEntity {
         }
 
         // Vanilla behavior: discard if item is empty after load
-        if self.get_item().is_empty() {
+        if self.item().is_empty() {
             self.set_removed(RemovalReason::Discarded);
         }
     }
 }
 
+impl EntityTable for ItemEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        tick: Self::entity_tick,
+        hurt: Self::entity_hurt,
+        uses_default_push: |_| true,
+        is_hard_collision_relevant: |_| false,
+        ignore_explosion: |_, explosion| !explosion.should_affect_blocklike_entities(),
+        movement_emission: |_| EntityMovementEmission::None,
+        default_gravity: |_| 0.04,
+        block_pos_below_that_affects_movement: |entity| entity.on_pos(0.999_999),
+        attackable: |_| false,
+        should_play_lava_hurt_sound: Self::entity_should_play_lava_hurt_sound,
+        fire_immune: Self::entity_fire_immune,
+        player_touch: Self::entity_player_touch,
+        name: Self::entity_name,
+        on_teleported: Self::entity_on_teleported,
+        ..EntityProps::new()
+    };
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::entity::prelude::*;
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
@@ -811,11 +792,13 @@ mod tests {
         init_vanilla_registry, item_stack::ItemStack, vanilla_blocks, vanilla_damage_types,
         vanilla_entities, vanilla_items,
     };
-    use steel_utils::{BlockPos, ChunkPos, types::UpdateFlags};
+    use steel_utils::{BlockPos, types::UpdateFlags};
+
+    use steel_registry::data_components::vanilla_components::ITEM_NAME;
 
     use crate::behavior::init_behaviors;
     use crate::entity::{Entity, damage::DamageSource};
-    use crate::test_support::{fresh_test_world, insert_ready_full_chunk, test_world};
+    use crate::test_support::{fresh_loaded_test_world, test_world};
     use crate::world::World;
 
     use super::ItemEntity;
@@ -830,6 +813,25 @@ mod tests {
         );
 
         assert!(!item.blocks_building());
+    }
+
+    #[test]
+    fn unnamed_item_entity_is_named_after_its_stack() {
+        init_vanilla_registry();
+        init_behaviors();
+        let item = ItemEntity::new(
+            &vanilla_entities::ITEM,
+            1,
+            DVec3::ZERO,
+            Weak::<World>::new(),
+        );
+        let stack = ItemStack::new(&vanilla_items::DIAMOND);
+        let Some(item_name) = stack.get(ITEM_NAME).cloned() else {
+            panic!("diamond should have an item name");
+        };
+        item.set_item(stack);
+
+        assert_eq!(item.name(), item_name);
     }
 
     #[test]
@@ -877,24 +879,23 @@ mod tests {
     fn item_tick_refreshes_fluid_after_movement() {
         init_vanilla_registry();
         init_behaviors();
-        let fixture = fresh_test_world("item_post_move_fluid_update");
+        let fixture = fresh_loaded_test_world("item_post_move_fluid_update");
         let world = &fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         assert!(world.set_block(
             BlockPos::new(8, 64, 8),
             vanilla_blocks::WATER.default_state(),
             UpdateFlags::UPDATE_NONE,
         ));
-        let item = Arc::new(ItemEntity::with_item(
+        let item = ItemEntity::with_item(
             &vanilla_entities::ITEM,
             1,
             DVec3::new(8.5, 65.1, 8.5),
             ItemStack::new(&vanilla_items::STONE),
             Arc::downgrade(world),
-        ));
+        );
         item.set_velocity(DVec3::new(0.0, -0.2, 0.0));
 
-        Arc::clone(&item).tick();
+        item.tick();
 
         assert!(item.fluid_contact().water_height() > 0.0);
         assert!(item.needs_velocity_sync());
@@ -912,8 +913,8 @@ mod tests {
 
         item.make_fake_item();
 
-        assert_eq!(item.get_pickup_delay(), 32_767);
-        assert_eq!(item.get_age(), 5_999);
+        assert_eq!(item.pickup_delay(), 32_767);
+        assert_eq!(item.age(), 5_999);
     }
 
     #[test]
@@ -943,9 +944,9 @@ mod tests {
         source.try_to_merge(&target);
 
         assert!(source.is_removed());
-        assert_eq!(target.get_item().count(), 30);
-        assert_eq!(target.get_pickup_delay(), 5);
-        assert_eq!(target.get_age(), 20);
+        assert_eq!(target.item().count(), 30);
+        assert_eq!(target.pickup_delay(), 5);
+        assert_eq!(target.age(), 20);
     }
 
     #[test]
@@ -963,7 +964,7 @@ mod tests {
             0.75
         ));
 
-        assert_eq!(item.get_health(), 4);
+        assert_eq!(item.health(), 4);
     }
 
     #[test]
@@ -984,13 +985,13 @@ mod tests {
             &DamageSource::environment(&vanilla_damage_types::IN_FIRE),
             1.0
         ));
-        assert_eq!(item.get_health(), 5);
+        assert_eq!(item.health(), 5);
 
         assert!(item.hurt(
             test_world(),
             &DamageSource::environment(&vanilla_damage_types::GENERIC),
             1.0
         ));
-        assert_eq!(item.get_health(), 4);
+        assert_eq!(item.health(), 4);
     }
 }

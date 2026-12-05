@@ -98,7 +98,7 @@ impl BubbleColumnBlock {
             && fluid_state.is_full()
             && fluid_state
                 .fluid_id
-                .has_tag(&FluidTag::BUBBLE_COLUMN_CAN_OCCUPY)
+                .has_tag(FluidTag::BUBBLE_COLUMN_CAN_OCCUPY)
     }
 
     fn column_state(
@@ -111,13 +111,13 @@ impl BubbleColumnBlock {
         }
         if below_state
             .get_block()
-            .has_tag(&BlockTag::ENABLES_BUBBLE_COLUMN_PUSH_UP)
+            .has_tag(BlockTag::ENABLES_BUBBLE_COLUMN_PUSH_UP)
         {
             return bubble_column.default_state().set_value(DRAG, false);
         }
         if below_state
             .get_block()
-            .has_tag(&BlockTag::ENABLES_BUBBLE_COLUMN_DRAG_DOWN)
+            .has_tag(BlockTag::ENABLES_BUBBLE_COLUMN_DRAG_DOWN)
         {
             return bubble_column.default_state().set_value(DRAG, true);
         }
@@ -169,10 +169,10 @@ impl BlockBehavior for BubbleColumnBlock {
         below.get_block() == self.block
             || below
                 .get_block()
-                .has_tag(&BlockTag::ENABLES_BUBBLE_COLUMN_PUSH_UP)
+                .has_tag(BlockTag::ENABLES_BUBBLE_COLUMN_PUSH_UP)
             || below
                 .get_block()
-                .has_tag(&BlockTag::ENABLES_BUBBLE_COLUMN_DRAG_DOWN)
+                .has_tag(BlockTag::ENABLES_BUBBLE_COLUMN_DRAG_DOWN)
     }
 
     fn update_shape(
@@ -246,6 +246,8 @@ impl BlockBehavior for BubbleColumnBlock {
 
 #[cfg(test)]
 mod tests {
+    use crate::entity::EntityTable;
+    use crate::entity::WeakSelf;
     use std::sync::Weak;
 
     use glam::DVec3;
@@ -257,6 +259,7 @@ mod tests {
     use super::*;
     use crate::behavior::init_behaviors;
     use crate::entity::EntityBase;
+    use crate::entity::EntityProps;
     use crate::test_support::{TestLevel, fresh_test_world, insert_ready_full_chunk};
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,6 +281,7 @@ mod tests {
                     DVec3::ZERO,
                     vanilla_entities::ITEM.dimensions,
                     Weak::new(),
+                    WeakSelf::detached(),
                 ),
                 calls: SyncMutex::new(Vec::new()),
             }
@@ -290,6 +294,28 @@ mod tests {
 
     crate::entity::impl_test_downcast_type!(RecordingEntity);
 
+    impl EntityTable for RecordingEntity {
+        const ENTITY: EntityProps<Self> = EntityProps {
+            on_above_bubble_column: Self::entity_on_above_bubble_column,
+            on_inside_bubble_column: Self::entity_on_inside_bubble_column,
+            ..EntityProps::new()
+        };
+    }
+
+    impl RecordingEntity {
+        fn entity_on_above_bubble_column(&self, drag_down: bool, pos: BlockPos) {
+            self.calls
+                .lock()
+                .push(BubbleColumnCall::Above { drag_down, pos });
+        }
+
+        fn entity_on_inside_bubble_column(&self, drag_down: bool) {
+            self.calls
+                .lock()
+                .push(BubbleColumnCall::Inside { drag_down });
+        }
+    }
+
     impl Entity for RecordingEntity {
         fn base(&self) -> &EntityBase {
             &self.base
@@ -297,18 +323,6 @@ mod tests {
 
         fn entity_type(&self) -> EntityTypeRef {
             &vanilla_entities::ITEM
-        }
-
-        fn on_above_bubble_column(&self, drag_down: bool, pos: BlockPos) {
-            self.calls
-                .lock()
-                .push(BubbleColumnCall::Above { drag_down, pos });
-        }
-
-        fn on_inside_bubble_column(&self, drag_down: bool) {
-            self.calls
-                .lock()
-                .push(BubbleColumnCall::Inside { drag_down });
         }
     }
 

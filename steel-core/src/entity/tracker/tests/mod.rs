@@ -1,7 +1,16 @@
+use crate::entity::EntitySyncedData;
+use crate::entity::EntityTable;
+use crate::entity::LivingProps;
+use crate::entity::LivingTable;
+use crate::entity::WeakSelf;
+use crate::entity::component::Component;
+use crate::entity::component::Has;
 use std::{
     mem,
     sync::{Arc, Weak},
 };
+use steel_registry::vanilla_entity_data::LivingEntityData;
+use steel_utils::locks::SyncMutex;
 
 use steel_protocol::packets::game::{AttributeSnapshot, EquipmentSlotItem};
 use steel_registry::item_stack::ItemStack;
@@ -12,21 +21,21 @@ use steel_utils::BlockPos;
 
 use super::*;
 use crate::entity::{
-    EntityBase, LivingEntity, LivingEntityBase,
-    entities::{LeashFenceKnotEntity, PigEntity},
+    EntityBase, LivingEntityBase,
+    entities::{ChickenEntity, LeashFenceKnotEntity},
 };
+use crate::entity::{EntityProps, living_entity};
 use crate::inventory::equipment::EquipmentSlot;
 
 struct PairingTestEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
     living_base: LivingEntityBase,
+    entity_data: SyncMutex<LivingEntityData>,
     attributes: Vec<AttributeSnapshot>,
     dirty_attributes: SyncMutex<Vec<AttributeSnapshot>>,
     equipment: SyncMutex<Vec<EquipmentSlotItem>>,
     dirty_equipment: SyncMutex<Vec<EquipmentSlotItem>>,
-    passengers: SyncMutex<Vec<WeakEntity>>,
-    vehicle: SyncMutex<Option<WeakEntity>>,
 }
 
 impl PairingTestEntity {
@@ -40,15 +49,20 @@ impl PairingTestEntity {
         attributes: Vec<AttributeSnapshot>,
     ) -> Arc<Self> {
         Arc::new(Self {
-            base: EntityBase::new(id, DVec3::ZERO, entity_type.dimensions, Weak::new()),
+            base: EntityBase::new(
+                id,
+                DVec3::ZERO,
+                entity_type.dimensions,
+                Weak::new(),
+                WeakSelf::detached(),
+            ),
             entity_type,
-            living_base: LivingEntityBase::new(&vanilla_entities::PIG),
+            living_base: LivingEntityBase::without_synced_data(&vanilla_entities::PIG),
+            entity_data: SyncMutex::new(LivingEntityData::new()),
             attributes,
             dirty_attributes: SyncMutex::new(Vec::new()),
             equipment: SyncMutex::new(Vec::new()),
             dirty_equipment: SyncMutex::new(Vec::new()),
-            passengers: SyncMutex::new(Vec::new()),
-            vehicle: SyncMutex::new(None),
         })
     }
 
@@ -56,16 +70,15 @@ impl PairingTestEntity {
         Self::new(1, attributes)
     }
 
-    fn add_passenger(&self, passenger: &SharedEntity) {
-        self.passengers.lock().push(Arc::downgrade(passenger));
+    fn add_passenger(self: &Arc<Self>, passenger: &SharedEntity) {
+        let vehicle: SharedEntity = Arc::<Self>::clone(self);
+        EntityBase::restore_passenger_relationship(&vehicle, passenger);
     }
 
     fn clear_passengers(&self) {
-        self.passengers.lock().clear();
-    }
-
-    fn set_vehicle(&self, vehicle: &SharedEntity) {
-        *self.vehicle.lock() = Some(Arc::downgrade(vehicle));
+        for passenger in self.base.passengers() {
+            passenger.base().stop_riding();
+        }
     }
 
     fn set_dirty_attributes(&self, attributes: Vec<AttributeSnapshot>) {
@@ -83,7 +96,21 @@ impl PairingTestEntity {
 
 crate::entity::impl_test_downcast_type!(PairingTestEntity);
 
+impl EntityTable for PairingTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        ..living_entity::entity_props()
+    };
+}
+
 impl Entity for PairingTestEntity {
+    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
+        Some(&self.entity_data)
+    }
+
+    fn for_each_component<'a>(&'a self, visit: &mut dyn FnMut(&'a dyn Component)) {
+        visit(&self.living_base);
+    }
+
     fn base(&self) -> &EntityBase {
         &self.base
     }
@@ -91,49 +118,39 @@ impl Entity for PairingTestEntity {
     fn entity_type(&self) -> EntityTypeRef {
         self.entity_type
     }
-
-    fn vehicle(&self) -> Option<SharedEntity> {
-        self.vehicle.lock().as_ref().and_then(Weak::upgrade)
-    }
-
-    fn passengers(&self) -> Vec<SharedEntity> {
-        let mut live_passengers = Vec::new();
-        self.passengers.lock().retain(|passenger| {
-            let Some(entity) = passenger.upgrade() else {
-                return false;
-            };
-            live_passengers.push(entity);
-            true
-        });
-        live_passengers
-    }
 }
 
-impl LivingEntity for PairingTestEntity {
-    fn living_base(&self) -> &LivingEntityBase {
-        &self.living_base
-    }
-
-    fn get_health(&self) -> f32 {
-        20.0
-    }
-
-    fn set_health(&self, _health: f32) {}
-
-    fn pack_syncable_attributes(&self) -> Vec<AttributeSnapshot> {
+impl PairingTestEntity {
+    fn living_pack_syncable_attributes(&self) -> Vec<AttributeSnapshot> {
         self.attributes.clone()
     }
 
-    fn drain_dirty_syncable_attributes(&self) -> Vec<AttributeSnapshot> {
+    fn living_drain_dirty_syncable_attributes(&self) -> Vec<AttributeSnapshot> {
         mem::take(&mut *self.dirty_attributes.lock())
     }
 
-    fn pack_all_equipment(&self) -> Vec<EquipmentSlotItem> {
+    fn living_pack_all_equipment(&self) -> Vec<EquipmentSlotItem> {
         self.equipment.lock().clone()
     }
 
-    fn drain_dirty_equipment(&self) -> Vec<EquipmentSlotItem> {
+    fn living_drain_dirty_equipment(&self) -> Vec<EquipmentSlotItem> {
         mem::take(&mut *self.dirty_equipment.lock())
+    }
+}
+
+impl LivingTable for PairingTestEntity {
+    const LIVING: LivingProps<Self> = LivingProps {
+        pack_syncable_attributes: Self::living_pack_syncable_attributes,
+        drain_dirty_syncable_attributes: Self::living_drain_dirty_syncable_attributes,
+        pack_all_equipment: Self::living_pack_all_equipment,
+        drain_dirty_equipment: Self::living_drain_dirty_equipment,
+        ..LivingProps::new()
+    };
+}
+
+impl Has<LivingEntityBase> for PairingTestEntity {
+    fn component(&self) -> &LivingEntityBase {
+        &self.living_base
     }
 }
 
@@ -148,7 +165,7 @@ fn track_entity_for_player(tracker: &EntityTracker, entity: &SharedEntity, playe
             entity.velocity(),
             entity.on_ground(),
             entity.rotation(),
-            entity.head_yaw(),
+            entity.y_head_rot(),
             entity.entity_type().update_interval,
             entity.entity_type().track_deltas,
         )),

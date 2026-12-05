@@ -176,7 +176,7 @@ impl Placement {
         let block = state.get_block();
         if block.spawn_signal_source
             || state.has_fluid()
-            || block.has_tag(&tags::PREVENT_MOB_SPAWNING_INSIDE)
+            || block.has_tag(tags::PREVENT_MOB_SPAWNING_INSIDE)
         {
             return false;
         }
@@ -202,11 +202,11 @@ impl Placement {
         }
 
         let hazardous_fire = !self.entity_type.fire_immune
-            && (block.has_tag(&tags::FIRE)
+            && (block.has_tag(tags::FIRE)
                 || block == &vanilla_blocks::LAVA
                 || block == &vanilla_blocks::MAGMA_BLOCK
                 || block == &vanilla_blocks::LAVA_CAULDRON
-                || (block.has_tag(&tags::CAMPFIRES)
+                || (block.has_tag(tags::CAMPFIRES)
                     && state.try_get_value(&BlockStateProperties::LIT) == Some(true)));
 
         !hazardous_fire

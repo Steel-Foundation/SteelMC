@@ -1,5 +1,6 @@
 //! Nether portal block behavior.
 
+use crate::entity::prelude::*;
 use std::sync::Arc;
 
 use crate::behavior::block::BlockBehavior;
@@ -81,6 +82,8 @@ impl BlockBehavior for NetherPortalBlock {
 
 #[cfg(test)]
 mod tests {
+    use crate::entity::WeakSelf;
+    use crate::entity::{EntityProps, EntityTable};
     use std::sync::Weak;
 
     use glam::DVec3;
@@ -102,6 +105,7 @@ mod tests {
                     DVec3::ZERO,
                     vanilla_entities::ITEM.dimensions,
                     Weak::new(),
+                    WeakSelf::detached(),
                 ),
             }
         }
@@ -117,6 +121,10 @@ mod tests {
         fn entity_type(&self) -> EntityTypeRef {
             &vanilla_entities::ITEM
         }
+    }
+
+    impl EntityTable for TestEntity {
+        const ENTITY: EntityProps<Self> = EntityProps::new();
     }
 
     #[test]

@@ -7,6 +7,7 @@ mod kind;
 pub mod kinds;
 mod layout;
 
+use crate::entity::prelude::*;
 use crate::player::player_inventory::Prediction;
 use std::sync::Arc;
 
@@ -36,7 +37,6 @@ use crate::inventory::container::CraftingContainer;
 use crate::inventory::menu::kinds::InventoryKind;
 use crate::loot::LootResult;
 use crate::{
-    entity::LivingEntity,
     inventory::lock::{ContainerId, ContainerLockGuard, ContainerRef},
     inventory::slots::{ArmorSlot, Slot},
     player::{Player, PlayerConnection},
@@ -418,7 +418,7 @@ impl Menu {
             return;
         };
         for ((slot, previous), (_, current)) in armor_before.into_iter().zip(armor_after) {
-            player.on_equip_item(slot, &previous, &current);
+            player.living().on_equip_item(slot, &previous, &current);
         }
     }
 

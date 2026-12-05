@@ -18,8 +18,8 @@ use crate::{
     bootstrap::init_globals,
     chunk::{chunk_request::ChunkTicketKind, status::ChunkStatus},
     entity::{
-        BlockAttachedEntity, Entity, HangingEntity, ItemFrame, SharedEntity, damage::DamageSource,
-        entities::ItemFrameEntity,
+        HangingEntity, ItemFrame, SharedEntity, damage::DamageSource, entities::ItemFrameEntity,
+        prelude::*,
     },
     inventory::container::Container,
     player::Player,
@@ -42,13 +42,13 @@ fn framed_maps_consume_one_rotate_and_remove_the_shared_marker_on_damage_and_kil
         vanilla_blocks::STONE.default_state(),
         UpdateFlags::UPDATE_NONE
     ));
-    let frame = Arc::new(ItemFrameEntity::new_attached(
+    let frame = ItemFrameEntity::new_attached(
         &vanilla_entities::ITEM_FRAME,
         11,
         POS,
         Direction::East,
         Arc::downgrade(world),
-    ));
+    );
     assert!(frame.survives());
     let entity: SharedEntity = Arc::<ItemFrameEntity>::clone(&frame);
     world.try_add_entity(entity).expect("frame");
@@ -130,7 +130,7 @@ fn nether_frame_marker_pauses_outside_entity_simulation_range() {
     let id = *stack.get(MAP_ID).expect("map ID");
     let data = world.get_map_data(id).expect("map");
     frame.set_item(stack);
-    let frame: SharedEntity = Arc::new(frame);
+    let frame: SharedEntity = frame;
     world
         .try_add_entity(Arc::clone(&frame))
         .expect("track frame");
@@ -211,7 +211,7 @@ fn framed_map_sync_removes_each_viewers_marker_when_they_stop_carrying_it() {
         .lock()
         .set_item_in_hand(InteractionHand::MainHand, ItemStack::empty());
 
-    MapItemSavedData::synchronize_frame(&frame);
+    MapItemSavedData::synchronize_frame(frame.as_ref());
 
     let mut data = data.lock();
     assert_eq!(data.carried_by.len(), 2);
@@ -254,7 +254,7 @@ fn loading_frame_flags_preserves_fixed_invisible_and_drop_chance_and_removes_rep
     let stack = MapItem::create(world, 8, 8, 0, true, false);
     let id = *stack.get(MAP_ID).expect("map ID");
     frame.set_item(stack);
-    MapItemSavedData::synchronize_frame(&frame);
+    MapItemSavedData::synchronize_frame(frame.as_ref());
     let data = world.get_map_data(id).expect("map");
     assert_eq!(data.lock().frames.len(), 1);
     let mut nbt = NbtCompound::new();

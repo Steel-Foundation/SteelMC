@@ -1,5 +1,6 @@
 use std::io::Cursor;
 
+use glam::DVec3;
 use simdnbt::borrow::read_compound;
 use steel_registry::vanilla_game_rules::ENTITY_DROPS;
 use steel_registry::{vanilla_damage_types, vanilla_entities};
@@ -7,20 +8,22 @@ use steel_utils::types::UpdateFlags;
 use steel_utils::{ChunkPos, WorldAabb};
 
 use super::*;
+use crate::entity::entities::objects::vehicles::abstract_minecart::Parts as _;
 use crate::entity::entities::objects::vehicles::test_support::test_world;
+use crate::entity::entities::objects::vehicles::vehicle_entity::VehicleEntity as _;
 use crate::entity::next_entity_id;
 
 const CART_BLOCK_POS: BlockPos = BlockPos::new(8, 64, 8);
 
 fn spawned_tnt_minecart(world: &Arc<World>) -> Arc<TntMinecartEntity> {
-    let cart = Arc::new(TntMinecartEntity::new(
+    let cart = TntMinecartEntity::new(
         &vanilla_entities::TNT_MINECART,
         next_entity_id(),
         CART_BLOCK_POS.get_bottom_center(),
         Arc::downgrade(world),
-    ));
+    );
     world
-        .try_add_entity(Arc::clone(&cart).into_shared_entity())
+        .try_add_entity(Arc::<TntMinecartEntity>::clone(&cart))
         .expect("test TNT minecart should enter the loaded chunk");
     cart
 }
@@ -46,15 +49,18 @@ fn only_powered_activator_rails_prime_the_fuse() {
     let world = &fixture.world;
     let cart = spawned_tnt_minecart(world);
 
-    cart.activate_minecart(world, CART_BLOCK_POS, false);
+    cart.abstract_minecart()
+        .activate_minecart(world, CART_BLOCK_POS, false);
     assert!(!cart.is_primed());
 
-    cart.activate_minecart(world, CART_BLOCK_POS, true);
+    cart.abstract_minecart()
+        .activate_minecart(world, CART_BLOCK_POS, true);
     assert_eq!(cart.fuse(), Some(PrimedTntEntity::DEFAULT_FUSE_TIME));
 
     // A lit fuse is not restarted by later activator rails.
     cart.state.lock().fuse = Some(5);
-    cart.activate_minecart(world, CART_BLOCK_POS, true);
+    cart.abstract_minecart()
+        .activate_minecart(world, CART_BLOCK_POS, true);
     assert_eq!(cart.fuse(), Some(5));
 }
 
@@ -71,7 +77,7 @@ fn burnt_out_fuse_explodes_but_spares_rails_and_their_support() {
 
     cart.prime_fuse(None);
     cart.state.lock().fuse = Some(0);
-    Arc::clone(&cart).tick();
+    cart.tick();
 
     assert!(cart.is_removed());
     assert_eq!(
@@ -92,7 +98,7 @@ fn slow_non_igniting_destruction_drops_the_cart_item() {
     assert!(world.set_game_rule(&ENTITY_DROPS, true));
     let cart = spawned_tnt_minecart(world);
 
-    cart.vehicle_destroy(
+    cart.destroy(
         world,
         &DamageSource::environment(&vanilla_damage_types::GENERIC),
     );
@@ -129,7 +135,7 @@ fn ignition_cause_keeps_attribution_after_removal() {
     let fixture = test_world("tnt_minecart_removed_cause", ChunkPos::new(0, 0));
     let world = &fixture.world;
     let cart = spawned_tnt_minecart(world);
-    let cause = spawned_tnt_minecart(world).into_shared_entity();
+    let cause: SharedEntity = spawned_tnt_minecart(world);
 
     cart.prime_fuse(Some(&DamageSource::explosion(
         Some(Arc::clone(&cause)),
@@ -138,9 +144,8 @@ fn ignition_cause_keeps_attribution_after_removal() {
     // A creeper is discarded by its own explosion before the cart's fuse burns out.
     cause.set_removed(RemovalReason::Discarded);
 
-    let this = Arc::clone(&cart).into_shared_entity();
     let source = cart
-        .ignition_damage_source(&this)
+        .ignition_damage_source()
         .expect("ignited cart should have an ignition source");
     assert!(
         source
@@ -158,17 +163,18 @@ fn disabled_tnt_still_burns_a_destroyed_fuse_then_discards_without_exploding() {
     set_block(world, glass_pos, vanilla_blocks::GLASS.default_state());
     let cart = spawned_tnt_minecart(world);
 
-    cart.activate_minecart(world, CART_BLOCK_POS, true);
+    cart.abstract_minecart()
+        .activate_minecart(world, CART_BLOCK_POS, true);
     assert!(!cart.is_primed());
 
-    cart.vehicle_destroy(
+    cart.destroy(
         world,
         &DamageSource::environment(&vanilla_damage_types::IN_FIRE),
     );
     assert!(cart.is_primed());
 
     cart.state.lock().fuse = Some(0);
-    Arc::clone(&cart).tick();
+    cart.tick();
 
     assert!(cart.is_removed());
     assert_eq!(
@@ -184,11 +190,11 @@ fn only_falls_of_three_blocks_or_more_explode() {
     let source = DamageSource::environment(&vanilla_damage_types::FALL);
 
     let short_fall = spawned_tnt_minecart(world);
-    Arc::clone(&short_fall).cause_fall_damage(2.9, 1.0, &source);
+    short_fall.cause_fall_damage(2.9, 1.0, &source);
     assert!(!short_fall.is_removed());
 
     let long_fall = spawned_tnt_minecart(world);
-    Arc::clone(&long_fall).cause_fall_damage(MIN_EXPLOSIVE_FALL_DISTANCE, 1.0, &source);
+    long_fall.cause_fall_damage(MIN_EXPLOSIVE_FALL_DISTANCE, 1.0, &source);
     assert!(long_fall.is_removed());
 }
 

@@ -14,7 +14,8 @@ use steel_registry::{RegistryExt, block_entity_type::BlockEntityTypeRef};
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, locks::SyncMutex};
 
 use crate::block_entity::{BlockEntityBase, ImplicitComponentGetter, RandomizableContainer};
-use crate::entity::{LivingEntity, entity_loot_ref, living_loot_equipment};
+use crate::entity::prelude::*;
+use crate::entity::{entity_loot_ref, living_loot_equipment};
 use crate::inventory::container::{Container, load_all_items};
 use crate::inventory::lock::{ContainerRef, SharedContainer};
 use crate::loot::{GeneratedLoot, LOOT_TABLES, LootContext, LootError, LootResult};
@@ -215,7 +216,7 @@ impl RandomizableContainerStorage {
         };
         let result = {
             let table = LOOT_TABLES.by_key(loot.loot_table());
-            let equipment = player.map(living_loot_equipment);
+            let equipment = player.map(|player| living_loot_equipment(&player.living()));
             world.with_loot_random(table, loot.seed(), |random| {
                 let mut context = LootContext::new(random)
                     .with_world(&world)
@@ -223,7 +224,7 @@ impl RandomizableContainerStorage {
                 if let Some(player) = player {
                     // TODO: Trigger GENERATE_LOOT once advancement criteria exist.
                     context = context
-                        .with_luck(player.get_luck())
+                        .with_luck(player.living().luck())
                         .with_this_entity(entity_loot_ref(player, equipment.as_ref()));
                 }
                 let generated = match table {

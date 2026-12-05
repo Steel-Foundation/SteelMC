@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use std::sync::Weak;
 
 use steel_registry::init_vanilla_registry;
@@ -5,8 +7,9 @@ use steel_utils::{ChunkPos, types::UpdateFlags};
 
 use super::*;
 use crate::entity::entities::objects::vehicles::MinecartEntity;
+use crate::entity::entities::objects::vehicles::abstract_minecart::Parts as _;
 use crate::entity::entities::objects::vehicles::test_support::{assert_vec_close, test_world};
-use crate::entity::{Entity, EntityEventSource};
+use crate::entity::{Entity, SharedEntity};
 
 fn run_flat_track_case(
     key: &'static str,
@@ -37,13 +40,13 @@ fn run_flat_track_case(
     assert_eq!(world.get_block_state(pos), state);
 
     let start = DVec3::new(8.5, 64.0625, 8.5);
-    let cart = Arc::new(MinecartEntity::new(
+    let cart = MinecartEntity::new(
         &vanilla_entities::MINECART,
         8_001,
         start,
         Arc::downgrade(world),
-    ));
-    let entity = Arc::clone(&cart).into_shared_entity();
+    );
+    let entity: SharedEntity = Arc::<MinecartEntity>::clone(&cart);
 
     world
         .try_add_entity(Arc::clone(&entity))
@@ -52,7 +55,7 @@ fn run_flat_track_case(
     cart.set_old_position_to_current();
     cart.set_velocity(DVec3::new(initial_vx, 0.0, 0.0));
 
-    MinecartBehavior::move_along_track(cart.as_ref(), &entity, world);
+    MinecartBehavior::move_along_track(&cart.abstract_minecart(), world);
 
     (cart.position() - start, cart.velocity())
 }
@@ -158,12 +161,12 @@ fn rotation_flip_boundaries_are_asymmetric() {
         cart.set_old_position_to_current();
         cart.base().set_old_rotation((0.0, 0.0));
         cart.set_rotation((initial_yaw, 35.0));
-        cart.minecart_base().set_flipped(false);
+        cart.abstract_minecart().set_flipped(false);
 
-        MinecartBehavior::update_rotation_from_movement(&cart);
+        MinecartBehavior::update_rotation_from_movement(&cart.abstract_minecart());
 
         assert_eq!(
-            cart.is_flipped(),
+            cart.abstract_minecart().is_flipped(),
             expected_flipped,
             "starting yaw: {initial_yaw}",
         );

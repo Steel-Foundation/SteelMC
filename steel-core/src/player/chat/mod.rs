@@ -216,7 +216,7 @@ impl OutgoingChatMessage {
     /// Dispatches the appropriate packet to the given recipient.
     pub fn send_to_player(&self, recipient: &Player, chat_type: &ChatTypeBound) {
         if !matches!(
-            recipient.client_information.lock().chat_visibility,
+            recipient.session.client_information.lock().chat_visibility,
             ChatVisibility::Full
         ) {
             return;
@@ -509,7 +509,7 @@ impl Player {
         }
 
         if matches!(
-            self.client_information.lock().chat_visibility,
+            self.session.client_information.lock().chat_visibility,
             ChatVisibility::Hidden
         ) {
             self.send_message(

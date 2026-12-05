@@ -1,6 +1,7 @@
+use crate::entity::prelude::*;
 use std::sync::{Arc, Weak};
 
-use crate::{entity::LivingEntity as _, world::World};
+use crate::world::World;
 
 use super::super::{Abilities, Player, experience::Experience};
 
@@ -18,7 +19,8 @@ impl Player {
         transfer_inventory: bool,
         spawn_block_valid: bool,
     ) -> Arc<Self> {
-        let mut replacement = Self::new(
+        // Vanilla ServerPlayer.restoreFrom retains the same ender chest container.
+        let replacement = Self::with_ender_chest(
             self.gameprofile.clone(),
             Arc::clone(&self.connection),
             Arc::clone(&self.session),
@@ -26,11 +28,8 @@ impl Player {
             Weak::clone(&self.server),
             Arc::clone(&self.config),
             self.base.id(),
-            self.client_information(),
+            Arc::clone(&self.ender_chest_inventory),
         );
-        // Vanilla ServerPlayer.restoreFrom retains the same ender chest container.
-        replacement.ender_chest_inventory = Arc::clone(&self.ender_chest_inventory);
-        let replacement = Arc::new(replacement);
 
         replacement.restore_respawn_state_from(
             self,
@@ -66,14 +65,7 @@ impl Player {
             }
         }
 
-        let permission_state = old_player.permissions.lock().clone();
-        *self.permissions.lock() = permission_state;
-        {
-            let old_stats = old_player.stats.lock();
-            self.stats.lock().stats.clone_from(&old_stats.stats);
-        }
-        *self.advancements.lock() = old_player.advancements.lock().clone();
-        *self.seen_credits.lock() = *old_player.seen_credits.lock();
+        self.set_seen_credits(old_player.has_seen_credits());
         let residence = old_player.residence.lock().clone();
         *self.residence.lock() = residence;
 
@@ -89,7 +81,7 @@ impl Player {
         if restore_all {
             self.restore_all_respawn_state_from(old_player);
         } else {
-            self.set_health(self.get_max_health());
+            self.living().set_health(self.living().max_health());
             if transfer_inventory {
                 self.restore_inventory_experience_and_score_from(old_player);
             }
@@ -101,11 +93,11 @@ impl Player {
     }
 
     fn restore_all_respawn_state_from(&self, old_player: &Self) {
-        self.set_health(old_player.get_health());
+        self.living().set_health(old_player.living().health());
         *self.food_data.lock() = old_player.food_data.lock().clone();
 
         for effect in old_player.living_base.active_mob_effects() {
-            self.add_mob_effect(effect);
+            self.living().add_mob_effect(effect);
         }
 
         self.restore_inventory_experience_and_score_from(old_player);
@@ -134,24 +126,25 @@ impl Player {
 
 #[cfg(test)]
 mod tests {
+    use crate::entity::prelude::*;
     use std::sync::Arc;
 
     use glam::DVec3;
     use steel_registry::{
-        init_vanilla_registry, item_stack::ItemStack, vanilla_attributes, vanilla_custom_stats,
-        vanilla_items, vanilla_mob_effects,
+        init_vanilla_registry, item_stack::ItemStack, vanilla_attributes, vanilla_items,
+        vanilla_mob_effects,
     };
     use steel_utils::{BlockPos, Identifier, types::GameType};
 
     use crate::{
         behavior::init_behaviors,
         entity::{
-            Entity as _, LivingEntity as _, MobEffectInstance,
+            MobEffectInstance,
             attribute::{AttributeModifier, AttributeModifierOperation},
         },
         inventory::container::Container as _,
         level_data::RespawnData,
-        player::{ClientInformation, PlayerRespawnConfig, experience::Experience},
+        player::{PlayerRespawnConfig, experience::Experience},
         portal::{PortalKind, PortalProcessor},
         test_support::{TestPlayerBuilder, fresh_test_world},
     };
@@ -191,14 +184,8 @@ mod tests {
         let source_world = &source_world_fixture.world;
         let target_world_fixture = fresh_test_world("respawn_restore_identity_target");
         let target_world = &target_world_fixture.world;
-        let client_information = ClientInformation {
-            language: "en_gb".to_owned(),
-            view_distance: 3,
-            ..ClientInformation::default()
-        };
-        let old_player = TestPlayerBuilder::new(Arc::clone(source_world), "Respawning", ENTITY_ID)
-            .client_information(client_information)
-            .build();
+        let old_player =
+            TestPlayerBuilder::new(Arc::clone(source_world), "Respawning", ENTITY_ID).build();
         old_player.teleport_state.lock().teleport_id = 41;
 
         let replacement =
@@ -212,8 +199,6 @@ mod tests {
         assert!(Arc::ptr_eq(&replacement.session, &old_player.session));
         assert!(Arc::ptr_eq(&replacement.config, &old_player.config));
         assert!(Arc::ptr_eq(&replacement.get_world(), target_world));
-        assert_eq!(replacement.client_information().language, "en_gb");
-        assert_eq!(replacement.client_information().view_distance, 3);
         assert_eq!(replacement.teleport_state.lock().teleport_id, 41);
         replacement.synchronize_respawn_replacement(DVec3::new(1.0, 64.0, 1.0), (0.0, 0.0));
         let mut teleport_state = replacement.teleport_state.lock();
@@ -284,7 +269,7 @@ mod tests {
         old_player.restore_game_modes(GameType::Spectator, Some(GameType::Creative));
         old_player.abilities.lock().walking_speed = 0.7;
         {
-            let mut attributes = old_player.attributes().lock();
+            let mut attributes = old_player.living().attributes().lock();
             attributes.set_base_value(vanilla_attributes::MAX_HEALTH, 30.0);
             assert!(attributes.add_modifier(
                 vanilla_attributes::MAX_HEALTH,
@@ -296,13 +281,17 @@ mod tests {
                 true,
             ));
         }
-        old_player.set_health(12.0);
+        old_player.living().set_health(12.0);
         old_player.food_data.lock().food_level = 7;
-        assert!(old_player.add_mob_effect(MobEffectInstance::with_duration(
-            vanilla_mob_effects::SPEED,
-            200,
-            1,
-        )));
+        assert!(
+            old_player
+                .living()
+                .add_mob_effect(MobEffectInstance::with_duration(
+                    vanilla_mob_effects::SPEED,
+                    200,
+                    1,
+                ))
+        );
         old_player
             .inventory
             .lock()
@@ -316,15 +305,8 @@ mod tests {
                 PortalKind::Nether,
                 BlockPos::new(1, 64, 1),
             )));
-        old_player.award_custom_stat_with_count(&vanilla_custom_stats::JUMP, 9);
-        old_player
-            .permissions
-            .lock()
-            .groups
-            .push("builders".to_owned());
-        old_player.permissions.lock().version = 7;
-        *old_player.seen_credits.lock() = true;
-        *old_player.won_game.lock() = true;
+        old_player.set_seen_credits(true);
+        old_player.set_won_game(true);
         old_player.base.add_tag("credits-return".to_owned());
         let respawn_config = PlayerRespawnConfig::new(
             RespawnData::of(target_world.key.clone(), BlockPos::new(4, 70, 6), 90.0, 0.0),
@@ -347,18 +329,22 @@ mod tests {
         assert!(abilities.flying);
         assert_eq!(abilities.walking_speed, 0.1);
         drop(abilities);
-        assert_eq!(replacement.get_health().to_bits(), 12.0_f32.to_bits());
-        assert_eq!(replacement.get_max_health().to_bits(), 35.0_f32.to_bits());
+        assert_eq!(replacement.living().health().to_bits(), 12.0_f32.to_bits());
+        assert_eq!(
+            replacement.living().max_health().to_bits(),
+            35.0_f32.to_bits()
+        );
         assert!(
             replacement
+                .living()
                 .attributes()
                 .lock()
                 .has_modifier(vanilla_attributes::MAX_HEALTH, &permanent_modifier_id)
         );
         assert_eq!(replacement.food_data.lock().food_level, 7);
         assert_eq!(
-            replacement.mob_effect(vanilla_mob_effects::SPEED),
-            old_player.mob_effect(vanilla_mob_effects::SPEED)
+            replacement.living().mob_effect(vanilla_mob_effects::SPEED),
+            old_player.living().mob_effect(vanilla_mob_effects::SPEED)
         );
         assert_eq!(replacement.inventory.lock().get_item(0).count(), 4);
         assert_eq!(replacement.experience.lock().level(), 8);
@@ -374,22 +360,27 @@ mod tests {
             replacement.base.portal_process(),
             old_player.base.portal_process()
         );
-        assert_eq!(replacement.stats(), old_player.stats());
-        assert_eq!(replacement.permissions.lock().groups, ["builders"]);
-        assert_eq!(replacement.permissions.lock().version, 7);
-        assert!(*replacement.seen_credits.lock());
+        assert!(replacement.has_seen_credits());
         assert_eq!(replacement.respawn_config(), Some(respawn_config));
         assert_eq!(replacement.tags(), ["credits-return"]);
         assert_eq!(replacement.position(), DVec3::ZERO);
         assert!(!replacement.has_joined_world());
-        assert!(!*replacement.won_game.lock());
+        assert!(!replacement.has_won_game());
 
         replacement.inventory.lock().clear_content();
         replacement.food_data.lock().food_level = 2;
-        assert!(replacement.remove_mob_effect(vanilla_mob_effects::SPEED));
+        assert!(
+            replacement
+                .living()
+                .remove_mob_effect(vanilla_mob_effects::SPEED)
+        );
         assert_eq!(old_player.inventory.lock().get_item(0).count(), 4);
         assert_eq!(old_player.food_data.lock().food_level, 7);
-        assert!(old_player.has_mob_effect(vanilla_mob_effects::SPEED));
+        assert!(
+            old_player
+                .living()
+                .has_mob_effect(vanilla_mob_effects::SPEED)
+        );
     }
 
     #[test]
@@ -405,7 +396,7 @@ mod tests {
         let permanent_modifier_id = Identifier::vanilla_static("death_restore_test");
 
         {
-            let mut attributes = old_player.attributes().lock();
+            let mut attributes = old_player.living().attributes().lock();
             attributes.set_base_value(vanilla_attributes::MAX_HEALTH, 30.0);
             assert!(attributes.add_modifier(
                 vanilla_attributes::MAX_HEALTH,
@@ -417,13 +408,17 @@ mod tests {
                 true,
             ));
         }
-        old_player.set_health(0.0);
+        old_player.living().set_health(0.0);
         old_player.food_data.lock().food_level = 4;
-        assert!(old_player.add_mob_effect(MobEffectInstance::with_duration(
-            vanilla_mob_effects::SPEED,
-            100,
-            0,
-        )));
+        assert!(
+            old_player
+                .living()
+                .add_mob_effect(MobEffectInstance::with_duration(
+                    vanilla_mob_effects::SPEED,
+                    100,
+                    0,
+                ))
+        );
         old_player
             .inventory
             .lock()
@@ -447,22 +442,23 @@ mod tests {
         let transferred =
             old_player.new_respawn_replacement(Arc::clone(target_world), false, true, true);
 
-        assert_eq!(fresh.get_health().to_bits(), 30.0_f32.to_bits());
+        assert_eq!(fresh.living().health().to_bits(), 30.0_f32.to_bits());
         assert!(
             !fresh
+                .living()
                 .attributes()
                 .lock()
                 .has_modifier(vanilla_attributes::MAX_HEALTH, &permanent_modifier_id)
         );
         assert_eq!(fresh.food_data.lock().food_level, 20);
-        assert!(!fresh.has_mob_effect(vanilla_mob_effects::SPEED));
+        assert!(!fresh.living().has_mob_effect(vanilla_mob_effects::SPEED));
         assert!(fresh.inventory.lock().get_item(0).is_empty());
         assert_eq!(fresh.experience.lock().total_points(), 0);
         assert_eq!(fresh.score(), 0);
         assert_eq!(fresh.base.portal_process(), None);
         assert_eq!(fresh.respawn_config(), None);
 
-        assert_eq!(transferred.get_health().to_bits(), 30.0_f32.to_bits());
+        assert_eq!(transferred.living().health().to_bits(), 30.0_f32.to_bits());
         assert_eq!(transferred.inventory.lock().get_item(0).count(), 3);
         assert_eq!(transferred.experience.lock().level(), 4);
         assert_eq!(transferred.experience.lock().total_points(), 36);
@@ -470,9 +466,13 @@ mod tests {
         assert_eq!(transferred.score(), 11);
         assert_eq!(transferred.respawn_config(), old_player.respawn_config());
 
-        assert_eq!(old_player.get_health().to_bits(), 0.0_f32.to_bits());
+        assert_eq!(old_player.living().health().to_bits(), 0.0_f32.to_bits());
         assert_eq!(old_player.inventory.lock().get_item(0).count(), 3);
         assert_eq!(old_player.experience.lock().total_points(), 36);
-        assert!(old_player.has_mob_effect(vanilla_mob_effects::SPEED));
+        assert!(
+            old_player
+                .living()
+                .has_mob_effect(vanilla_mob_effects::SPEED)
+        );
     }
 }

@@ -1,3 +1,6 @@
+use crate::entity::EntityTable;
+use crate::entity::WeakSelf;
+use crate::entity::entity;
 use std::sync::{
     Arc, Barrier, Weak,
     atomic::{AtomicUsize, Ordering},
@@ -11,6 +14,7 @@ use uuid::Uuid;
 use crate::entity::{Entity, EntityBase, EntityLevelCallback, InactiveEntityCallback};
 
 use super::*;
+use crate::entity::{EntityMethods, EntityProps};
 
 struct ManagerTestEntity {
     base: EntityBase,
@@ -59,7 +63,14 @@ impl ManagerTestEntity {
         entity_type: EntityTypeRef,
     ) -> SharedEntity {
         Arc::new(Self {
-            base: EntityBase::with_uuid(id, uuid, position, entity_type.dimensions, Weak::new()),
+            base: EntityBase::with_uuid(
+                id,
+                uuid,
+                position,
+                entity_type.dimensions,
+                Weak::new(),
+                WeakSelf::detached(),
+            ),
             entity_type,
             always_ticking: false,
             hard_collision_relevant: true,
@@ -74,6 +85,7 @@ impl ManagerTestEntity {
                 position,
                 vanilla_entities::ITEM.dimensions,
                 Weak::new(),
+                WeakSelf::detached(),
             ),
             entity_type: &vanilla_entities::ITEM,
             always_ticking: false,
@@ -89,6 +101,7 @@ impl ManagerTestEntity {
                 position,
                 vanilla_entities::ITEM.dimensions,
                 Weak::new(),
+                WeakSelf::detached(),
             ),
             entity_type: &vanilla_entities::ITEM,
             always_ticking: true,
@@ -118,6 +131,7 @@ impl MovingTickTestEntity {
                 position,
                 vanilla_entities::ITEM.dimensions,
                 Weak::new(),
+                WeakSelf::detached(),
             ),
             tick_position,
             tick_rotation,
@@ -127,6 +141,25 @@ impl MovingTickTestEntity {
 
 crate::entity::impl_test_downcast_type!(MovingTickTestEntity);
 
+impl EntityTable for MovingTickTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        tick: |entity| {
+            entity::tick(entity);
+            entity.entity_tick();
+        },
+        ..EntityProps::new()
+    };
+}
+
+impl MovingTickTestEntity {
+    fn entity_tick(&self) {
+        if let Err(error) = self.try_set_position(self.tick_position) {
+            panic!("moving tick test entity failed to move during tick: {error}");
+        }
+        self.set_rotation(self.tick_rotation);
+    }
+}
+
 impl Entity for MovingTickTestEntity {
     fn base(&self) -> &EntityBase {
         &self.base
@@ -134,14 +167,6 @@ impl Entity for MovingTickTestEntity {
 
     fn entity_type(&self) -> EntityTypeRef {
         &vanilla_entities::ITEM
-    }
-
-    fn tick(self: Arc<Self>) {
-        self.default_tick();
-        if let Err(error) = self.try_set_position(self.tick_position) {
-            panic!("moving tick test entity failed to move during tick: {error}");
-        }
-        self.set_rotation(self.tick_rotation);
     }
 }
 
@@ -166,6 +191,7 @@ impl AddDuringTickTestEntity {
                 position,
                 vanilla_entities::ITEM.dimensions,
                 Weak::new(),
+                WeakSelf::detached(),
             ),
             manager,
             entity_to_add: SyncMutex::new(Some(entity_to_add)),
@@ -175,17 +201,18 @@ impl AddDuringTickTestEntity {
 
 crate::entity::impl_test_downcast_type!(AddDuringTickTestEntity);
 
-impl Entity for AddDuringTickTestEntity {
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
+impl EntityTable for AddDuringTickTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        tick: |entity| {
+            entity::tick(entity);
+            entity.entity_tick();
+        },
+        ..EntityProps::new()
+    };
+}
 
-    fn entity_type(&self) -> EntityTypeRef {
-        &vanilla_entities::ITEM
-    }
-
-    fn tick(self: Arc<Self>) {
-        self.default_tick();
+impl AddDuringTickTestEntity {
+    fn entity_tick(&self) {
         let Some(entity) = self.entity_to_add.lock().take() else {
             return;
         };
@@ -195,6 +222,16 @@ impl Entity for AddDuringTickTestEntity {
         {
             panic!("add-during-tick test entity failed to add live entity: {error}");
         }
+    }
+}
+
+impl Entity for AddDuringTickTestEntity {
+    fn base(&self) -> &EntityBase {
+        &self.base
+    }
+
+    fn entity_type(&self) -> EntityTypeRef {
+        &vanilla_entities::ITEM
     }
 }
 
@@ -211,12 +248,26 @@ impl DespawnOnCheckTestEntity {
                 position,
                 vanilla_entities::ITEM.dimensions,
                 Weak::new(),
+                WeakSelf::detached(),
             ),
         })
     }
 }
 
 crate::entity::impl_test_downcast_type!(DespawnOnCheckTestEntity);
+
+impl EntityTable for DespawnOnCheckTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        check_despawn: Self::entity_check_despawn,
+        ..EntityProps::new()
+    };
+}
+
+impl DespawnOnCheckTestEntity {
+    fn entity_check_despawn(&self) {
+        self.set_removed(RemovalReason::Discarded);
+    }
+}
 
 impl Entity for DespawnOnCheckTestEntity {
     fn base(&self) -> &EntityBase {
@@ -226,13 +277,17 @@ impl Entity for DespawnOnCheckTestEntity {
     fn entity_type(&self) -> EntityTypeRef {
         &vanilla_entities::ITEM
     }
-
-    fn check_despawn(&self) {
-        self.set_removed(RemovalReason::Discarded);
-    }
 }
 
 crate::entity::impl_test_downcast_type!(ManagerTestEntity);
+
+impl EntityTable for ManagerTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        is_always_ticking: |entity| entity.always_ticking,
+        is_hard_collision_relevant: |entity| entity.hard_collision_relevant,
+        ..EntityProps::new()
+    };
+}
 
 impl Entity for ManagerTestEntity {
     fn base(&self) -> &EntityBase {
@@ -241,14 +296,6 @@ impl Entity for ManagerTestEntity {
 
     fn entity_type(&self) -> EntityTypeRef {
         self.entity_type
-    }
-
-    fn is_always_ticking(&self) -> bool {
-        self.always_ticking
-    }
-
-    fn is_hard_collision_relevant(&self) -> bool {
-        self.hard_collision_relevant
     }
 }
 

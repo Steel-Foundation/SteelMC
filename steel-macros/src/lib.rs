@@ -3,6 +3,7 @@
 //! Macros for the Steel Minecraft server.
 
 mod behavior;
+mod entity;
 mod packet;
 mod read_from;
 mod strategy;
@@ -49,6 +50,33 @@ pub fn item_behavior(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn entity_behavior(attr: TokenStream, item: TokenStream) -> TokenStream {
     behavior::entity_behavior(attr.into(), item.into()).into()
+}
+
+/// Derives `Entity` and `DowncastType` for a struct of entity components.
+///
+/// Fields take their role from their name, components from an attribute:
+/// - `base`: the `EntityBase`.
+/// - `entity_type`: the `EntityTypeRef`, unless the struct option
+///   `entity_type = ..` gives a fixed one.
+/// - `entity_data`: the generated synced entity data, for a type that has any.
+/// - `#[entity(component)]`: a `Component`. Emits `Has<C>`, keyed lookup
+///   through `erased_component`, and saves/loads it in field order.
+///
+/// Struct options in `#[entity(..)]`:
+/// - `entity_type = <expr>`: a fixed `EntityTypeRef` instead of a field.
+/// - `save = Self::save_x, load = Self::load_x`: type-specific NBT, run after
+///   the components (must be specified together).
+/// - `no_save_data`: the type saves nothing beyond the base entity data.
+///
+/// The `DowncastType` key is `steel:entity/<module_path>::<StructName>`.
+///
+/// This derive does not implement `EntityTable`; each entity type implements
+/// `EntityTable` (and its layer tables) explicitly, choosing the layer preset.
+///
+/// Expands to `crate::` paths, so it is only usable inside `steel-core`.
+#[proc_macro_derive(Entity, attributes(entity))]
+pub fn entity_derive(input: TokenStream) -> TokenStream {
+    entity::derive(input.into()).into()
 }
 
 /// Derives the `ReadFrom` trait for a struct.

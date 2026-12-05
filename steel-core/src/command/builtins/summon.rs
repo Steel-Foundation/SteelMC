@@ -17,6 +17,7 @@ use super::super::{
     registration::CommandRegistration,
 };
 use crate::entity::load_entity_recursive_owned;
+use crate::entity::prelude::*;
 use crate::{
     entity::{AddEntityError, EntitySpawnReason, SharedEntity},
     world::World,

@@ -4,6 +4,7 @@
 //! entity tracking range as client chunks, multiplies it by 16, caps it by the
 //! player's view distance, and then checks horizontal squared distance.
 
+use crate::entity::prelude::*;
 use crate::maps::MapItemSavedData;
 use std::{mem, sync::Arc};
 
@@ -22,7 +23,7 @@ use steel_utils::{ChunkPos, SectionPos};
 use crate::chunk::player_chunk_view::PlayerChunkView;
 use crate::entity::leash::Leashable;
 use crate::entity::{
-    AbstractHurtingProjectile, Entity, EntityMovementSyncPacket, ItemFrame, MobEffectSyncPacket,
+    Entity, EntityMovementSyncPacket, HurtingProjectileBase, ItemFrame, MobEffectSyncPacket,
     ServerEntityMovementSyncState, ServerEntityMovementSyncUpdate, SharedEntity, WeakEntity,
 };
 use crate::player::Player;
@@ -194,7 +195,7 @@ impl EntityTracker {
                 entity.velocity(),
                 entity.on_ground(),
                 entity.rotation(),
-                entity.head_yaw(),
+                entity.y_head_rot(),
                 entity.entity_type().update_interval,
                 entity.entity_type().track_deltas,
             )),
@@ -421,40 +422,39 @@ impl EntityTracker {
 
             let dirty_entity_data = entity.pack_dirty_entity_data();
             let has_dirty_entity_data = dirty_entity_data.is_some();
-            let (predicted_movement, sync_position) = entity.base().take_movement_interpolation();
-
+            let base = entity.base().take_tracker_snapshot();
             let result =
                 tracked
                     .server_entity
                     .lock()
                     .record_send_changes(ServerEntityMovementSyncUpdate {
                         entity_type: entity.entity_type(),
-                        vertical_collision: entity.vertical_collision(),
-                        horizontal_collision: entity.horizontal_collision(),
-                        requires_precise_position: entity.base().requires_precise_position(),
+                        vertical_collision: base.movement_flags.vertical_collision(),
+                        horizontal_collision: base.movement_flags.horizontal_collision(),
+                        requires_precise_position: base.requires_precise_position,
                         entity_id,
                         is_passenger: entity.is_passenger(),
-                        position: entity.position(),
-                        velocity: entity.velocity(),
-                        body_rotation: entity.rotation(),
-                        head_yaw: entity.head_yaw(),
-                        on_ground: entity.on_ground(),
+                        position: base.position,
+                        velocity: base.velocity,
+                        body_rotation: base.rotation,
+                        head_yaw: entity.y_head_rot(),
+                        on_ground: base.movement_flags.on_ground(),
                         uses_stepped_interpolation: entity.uses_stepped_interpolation(),
-                        predicted_movement,
-                        sync_position,
-                        needs_velocity_sync: entity.needs_velocity_sync(),
+                        predicted_movement: base.predicted_movement,
+                        sync_position: base.sync_position,
+                        needs_velocity_sync: base.needs_velocity_sync,
                         has_dirty_entity_data,
                         force_velocity_sync: entity.forces_fall_flying_velocity_sync(),
                         projectile_acceleration_power: entity
                             .as_hurting_projectile()
-                            .map(AbstractHurtingProjectile::acceleration_power),
+                            .map(HurtingProjectileBase::acceleration_power),
                     });
             if result.should_clear_velocity_sync() {
                 entity.clear_velocity_sync();
             }
             result.for_each_packet(|packet| packets_to_broadcast.push((entity_id, packet)));
-            if entity.hurt_marked() {
-                let velocity = entity.velocity();
+            if base.hurt_marked {
+                let velocity = base.velocity;
                 packets_to_broadcast.push((
                     entity_id,
                     EntityMovementSyncPacket::from(CSetEntityMotion::new(entity_id, velocity)),
@@ -917,7 +917,7 @@ impl EntitySpawnPairing {
         let pos = entity.spawn_position();
         let vel = entity.velocity();
         let (yaw, pitch) = entity.rotation();
-        let head_yaw = entity.head_yaw();
+        let head_yaw = entity.y_head_rot();
         let entity_type_id = entity.entity_type().id() as i32;
 
         // Convert rotation from degrees to protocol byte format (256th of a full rotation)

@@ -1,5 +1,6 @@
 //! Entity damage, knockback, and post-explosion callbacks.
 
+use crate::entity::EntityMethods;
 use glam::DVec3;
 use steel_registry::vanilla_entity_type_tags::EntityTypeTag;
 use steel_registry::{REGISTRY, TaggedRegistryExt as _, vanilla_attributes};
@@ -111,12 +112,12 @@ impl ServerExplosion<'_> {
             let knockback = direction * knockback_power;
             entity.push_impulse(knockback);
 
-            if REGISTRY.entity_types.is_in_tag(
-                entity.entity_type(),
-                &EntityTypeTag::REDIRECTABLE_PROJECTILE,
-            ) {
+            if REGISTRY
+                .entity_types
+                .is_in_tag(entity.entity_type(), EntityTypeTag::REDIRECTABLE_PROJECTILE)
+            {
                 if let Some(projectile) = entity.as_projectile() {
-                    projectile.set_owner_entity(self.damage_source.causing_entity());
+                    projectile.set_owner(self.damage_source.causing_entity());
                 }
             } else if let Some(player) = entity.as_player()
                 && !player.is_spectator()

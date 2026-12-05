@@ -6,7 +6,7 @@ use std::io::Cursor;
 use std::string::ToString;
 use steel_registry::{vanilla_entities, vanilla_items};
 
-fn frame_loaded_from(nbt: &NbtCompound) -> ItemFrameEntity {
+fn frame_loaded_from(nbt: &NbtCompound) -> Arc<ItemFrameEntity> {
     let frame = ItemFrameEntity::new_attached(
         &vanilla_entities::ITEM_FRAME,
         1,

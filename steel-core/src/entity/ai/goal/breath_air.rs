@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use crate::entity::prelude::*;
 
 use glam::DVec3;
 use steel_math::fast_floor;
@@ -8,16 +8,14 @@ use steel_utils::BlockPos;
 
 use super::selector::{Goal, GoalControls};
 use crate::behavior::BlockStateBehaviorExt as _;
+use crate::entity::Mob;
 use crate::entity::ai::path::PathComputationType;
-use crate::entity::{PathfinderMob, SharedEntity};
 use crate::physics::MoverType;
 use crate::world::World;
 
 const BREATH_AIR_THRESHOLD: i32 = 140;
 const AIR_SEARCH_HORIZONTAL_RADIUS: f64 = 1.0;
 const AIR_SEARCH_VERTICAL_ABOVE: f64 = 8.0;
-const BREATH_MOVE_SPEED: f32 = 0.02;
-const AIR_NAVIGATION_SPEED_MODIFIER: f64 = 1.0;
 
 pub struct BreathAirGoal;
 
@@ -33,11 +31,11 @@ impl Goal for BreathAirGoal {
         GoalControls::MOVE | GoalControls::LOOK
     }
 
-    fn can_use(&mut self, mob: &dyn PathfinderMob) -> bool {
+    fn can_use(&mut self, mob: &Mob<'_>) -> bool {
         mob.air_supply() < BREATH_AIR_THRESHOLD
     }
 
-    fn can_continue_to_use(&mut self, mob: &dyn PathfinderMob) -> bool {
+    fn can_continue_to_use(&mut self, mob: &Mob<'_>) -> bool {
         self.can_use(mob)
     }
 
@@ -45,27 +43,27 @@ impl Goal for BreathAirGoal {
         false
     }
 
-    fn start(&mut self, mob: &dyn PathfinderMob) {
+    fn start(&mut self, mob: &Mob<'_>) {
         find_air_position(mob);
         mob.mob_base().navigation().lock().stop();
     }
 
-    fn tick(&mut self, mob: &dyn PathfinderMob, entity: &SharedEntity) {
+    fn tick(&mut self, mob: &Mob<'_>) {
         find_air_position(mob);
         let input = mob.travel_input();
         mob.move_relative(
-            BREATH_MOVE_SPEED,
+            0.02,
             DVec3::new(
                 f64::from(input.sideways()),
                 f64::from(input.vertical()),
                 f64::from(input.forward()),
             ),
         );
-        Arc::clone(entity).move_entity(MoverType::SelfMovement, mob.velocity());
+        mob.move_entity(MoverType::SelfMovement, mob.velocity());
     }
 }
 
-fn find_air_position(mob: &dyn PathfinderMob) {
+fn find_air_position(mob: &Mob<'_>) {
     let position = mob.position();
     let destination_pos = mob
         .level()
@@ -84,7 +82,7 @@ fn find_air_position(mob: &dyn PathfinderMob) {
             f64::from(destination_pos.y() + 1),
             f64::from(destination_pos.z()),
         ),
-        AIR_NAVIGATION_SPEED_MODIFIER,
+        1.0,
     );
 }
 
@@ -134,14 +132,16 @@ fn gives_air(level: &World, pos: BlockPos) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Weak};
+
+    use std::sync::Weak;
 
     use glam::DVec3;
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
-    use crate::entity::entities::PigEntity;
-    use crate::entity::{Entity, LivingEntity, LivingTravelInput};
+
+    use crate::entity::LivingTravelInput;
+    use crate::entity::entities::ChickenEntity;
 
     #[test]
     fn breath_air_goal_uses_move_and_look_controls() {
@@ -155,30 +155,25 @@ mod tests {
     fn breath_air_goal_uses_vanilla_air_threshold() {
         init_vanilla_registry();
         let mut goal = BreathAirGoal::new();
-        let mob = PigEntity::new(&vanilla_entities::PIG, 1, DVec3::ZERO, Weak::new());
+        let mob = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
 
         mob.set_air_supply(BREATH_AIR_THRESHOLD);
-        assert!(!goal.can_use(&mob));
+        assert!(!goal.can_use(&mob.mob()));
 
         mob.set_air_supply(BREATH_AIR_THRESHOLD - 1);
-        assert!(goal.can_use(&mob));
-        assert!(goal.can_continue_to_use(&mob));
+        assert!(goal.can_use(&mob.mob()));
+        assert!(goal.can_continue_to_use(&mob.mob()));
     }
 
     #[test]
     fn breath_air_goal_tick_applies_travel_input_to_velocity() {
         init_vanilla_registry();
         let mut goal = BreathAirGoal::new();
-        let mob = Arc::new(PigEntity::new(
-            &vanilla_entities::PIG,
-            1,
-            DVec3::ZERO,
-            Weak::new(),
-        ));
-        let mob_entity: SharedEntity = Arc::<PigEntity>::clone(&mob);
-        mob.set_travel_input(LivingTravelInput::new(1.0, 0.0, 0.0));
+        let mob = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
+        mob.living()
+            .set_travel_input(LivingTravelInput::new(1.0, 0.0, 0.0));
 
-        goal.tick(mob.as_ref(), &mob_entity);
+        goal.tick(&mob.mob());
 
         assert!(mob.velocity().length_squared() > 0.0);
     }

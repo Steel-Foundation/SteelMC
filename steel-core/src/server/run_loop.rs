@@ -12,7 +12,7 @@ use super::{
     command_suggestions_packet, sleep, spawn_blocking,
 };
 use crate::command::signing_context::CommandSigningContext;
-use crate::entity::Entity;
+use crate::entity::EntityMethods as _;
 use steel_protocol::packets::game::ChatTypeBound;
 use steel_registry::{RegistryEntry, vanilla_chat_types, vanilla_custom_stats};
 use steel_utils::threading::{available_worker_threads, worker_threads_for_available};

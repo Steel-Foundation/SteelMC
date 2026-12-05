@@ -1,8 +1,19 @@
-//! Shared vanilla `Animal` state and hooks.
+//! Vanilla `Animal`: feeding, love mode and breeding.
+//!
+//! State lives in the [`Breeding`] component; behavior lives on the [`Animal`]
+//! view. [`AnimalProps`] holds the methods `Animal` declares; [`living_props`],
+//! [`mob_props`] and [`entity_props`] are the presets an animal type builds its
+//! other tables on, and [`construct`] is `Animal`'s part of the constructor.
 
-use std::ops::RangeInclusive;
+use crate::entity::entity;
+use crate::entity::prelude::*;
+use crate::physics::MoveResult;
+use std::ops::{Deref, RangeInclusive};
 use std::sync::Arc;
+use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::types::InteractionHand;
 
+use glam::DVec3;
 use rand::Rng;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
@@ -12,366 +23,208 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_game_rules::MOB_DROPS;
 use steel_registry::{vanilla_blocks, vanilla_entities};
+use steel_utils::axis::Axis;
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
-use steel_utils::nbt::NbtValueInput as _;
-use steel_utils::types::InteractionHand;
-use steel_utils::{BlockPos, UuidExt};
+use steel_utils::{BlockPos, DowncastType, DowncastTypeKey, UuidExt};
 use uuid::Uuid;
 
 use crate::behavior::InteractionResult;
+use crate::entity::ageable::{self, Ageable};
 use crate::entity::ai::path::PathType;
+use crate::entity::component::props::layer_props;
+use crate::entity::component::{Component, Components as _, Has};
+use crate::entity::dismount_helper;
 use crate::entity::entities::ExperienceOrbEntity;
 use crate::entity::{
-    AgeableMob, AgeableMobBase, EntitySpawnReason, Mob, MobBase, SharedEntity, next_entity_id,
+    Entity, EntityProps, EntitySpawnReason, Living, LivingProps, Mob, MobBase, MobProps,
+    SharedEntity, mob, next_entity_id,
 };
 use crate::player::Player;
 use crate::world::{LevelReader, World};
 
 const PARENT_AGE_AFTER_BREEDING: i32 = 6000;
-const IN_LOVE_TIME: i32 = 600;
 const BREEDING_XP: RangeInclusive<i32> = 1..=7;
+/// `Animal`'s [`LivingProps::ai_step`].
+pub fn ai_step<E: Parts>(animal: &E) -> Option<MoveResult> {
+    let movement = ageable::ai_step(animal);
+    animal.animal().tick_love();
+    movement
+}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct AnimalState {
+/// `Animal`'s [`LivingProps::base_experience_reward`].
+///
+/// `Animal.getBaseExperienceReward` replaces `Mob`'s.
+pub fn base_experience_reward<E: Parts>(_: &E) -> i32 {
+    Animal::base_experience_reward()
+}
+
+/// `Animal`'s changes to the living defaults.
+#[must_use]
+pub const fn living_props<E: Parts>() -> LivingProps<E> {
+    LivingProps {
+        ai_step: ai_step::<E>,
+        base_experience_reward: base_experience_reward::<E>,
+        ..ageable::living_props()
+    }
+}
+
+/// `Animal`'s overrides of the entity properties.
+#[must_use]
+pub const fn entity_props<E: Parts>() -> EntityProps<E> {
+    EntityProps {
+        dismount_location_for_passenger: dismount_location_for_passenger::<E>,
+        ..mob::entity_props()
+    }
+}
+
+/// Vanilla `Animal.getDismountLocationForPassenger`: a floor beside the
+/// animal at its height, else on top of it.
+pub fn dismount_location_for_passenger<E: Parts>(animal: &E, passenger: &Living<'_>) -> DVec3 {
+    let forward = animal.motion_direction();
+    let Some(world) = animal.level() else {
+        return entity::dismount_location_for_passenger(animal, passenger);
+    };
+    if forward.axis() == Axis::Y {
+        return entity::dismount_location_for_passenger(animal, passenger);
+    }
+
+    let vehicle_pos = animal.block_position();
+    let offsets = dismount_helper::offsets_for_direction(forward);
+    for &pose in passenger.dismount_poses() {
+        for (offset_x, offset_z) in offsets {
+            let target = vehicle_pos.offset(offset_x, 0, offset_z);
+            let floor = dismount_helper::block_floor_height_at(&world, target);
+            if !dismount_helper::is_block_floor_valid(floor) {
+                continue;
+            }
+            let location = dismount_helper::up_from_bottom_center_of(target, floor);
+            if dismount_helper::can_dismount_to_pose(&world, location, passenger.entity(), pose) {
+                passenger.set_pose(pose);
+                return location;
+            }
+        }
+    }
+    entity::dismount_location_for_passenger(animal, passenger)
+}
+
+/// `Animal`'s [`MobProps::ambient_sound_interval`].
+pub const fn ambient_sound_interval<E: Parts>(_: &E) -> i32 {
+    120
+}
+
+/// `Animal`'s [`MobProps::remove_when_far_away`].
+pub const fn remove_when_far_away<E: Parts>(_: &E, _: f64) -> bool {
+    false
+}
+
+/// `Animal`'s [`MobProps::custom_server_ai_step`].
+///
+/// `Animal.customServerAiStep` ends love mode for non-adults.
+pub fn custom_server_ai_step<E: Parts>(entity: &E) {
+    let animal = entity.animal();
+    if animal.ageable.age() != 0 {
+        animal.reset_love();
+    }
+    mob::custom_server_ai_step(entity);
+}
+
+/// `Animal`'s [`MobProps::mob_interact`].
+///
+/// `Animal.mobInteract`: feeding comes before `super`'s age lock.
+pub fn mob_interact<E: Parts>(
+    entity: &E,
+    player: &Player,
+    hand: InteractionHand,
+) -> InteractionResult {
+    if let Some(result) = entity.animal().feed(&entity.mob(), player, hand) {
+        return result;
+    }
+    ageable::mob_interact(entity, player, hand)
+}
+
+/// `Animal`'s changes to the mob defaults.
+#[must_use]
+pub const fn mob_props<E: Parts>() -> MobProps<E> {
+    MobProps {
+        ambient_sound_interval: ambient_sound_interval::<E>,
+        remove_when_far_away: remove_when_far_away::<E>,
+        walk_target_value: walk_target_value::<E>,
+        custom_server_ai_step: custom_server_ai_step::<E>,
+        mob_interact: mob_interact::<E>,
+        ..ageable::mob_props()
+    }
+}
+
+/// `Animal`'s constructor: the danger pathfinding malus every animal starts
+/// with. A type's constructor chain runs it after `Mob.registerGoals`.
+pub fn construct(mob_base: &MobBase) {
+    Breeding::initialize_pathfinding_malus(mob_base);
+}
+
+layer_props! {
+    /// Per-type properties of a vanilla `Animal`.
+    pub struct AnimalProps<E>: AnimalMethods for Animal
+    where E: Parts,
+    table AnimalTable::ANIMAL,
+    component Breeding {
+        /// `Animal.isFood`.
+        fn is_food(item_stack: &ItemStack) -> bool;
+        /// `Animal.playEatingSound`.
+        fn play_eating_sound();
+    }
+}
+
+/// `Animal`'s [`AnimalProps::is_food`]: vanilla's is abstract, so a type
+/// without one eats nothing.
+pub const fn is_food<E: Parts>(_entity: &E, _item_stack: &ItemStack) -> bool {
+    false
+}
+
+/// `Animal`'s [`AnimalProps::play_eating_sound`]: plays nothing.
+pub const fn play_eating_sound<E: Parts>(_entity: &E) {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct LoveState {
     in_love: i32,
     love_cause: Option<Uuid>,
 }
 
-impl AnimalState {
-    const fn new() -> Self {
-        Self {
-            in_love: 0,
-            love_cause: None,
-        }
-    }
+/// Love state of a vanilla `Animal`.
+pub struct Breeding {
+    state: SyncMutex<LoveState>,
 }
 
-/// Runtime fields shared by vanilla animals.
-#[derive(Debug)]
-pub struct AnimalBase {
-    state: SyncMutex<AnimalState>,
-}
-
-impl AnimalBase {
-    /// Creates default animal runtime state.
+impl Breeding {
+    /// Not in love.
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            state: SyncMutex::new(AnimalState::new()),
+            state: SyncMutex::new(LoveState {
+                in_love: 0,
+                love_cause: None,
+            }),
         }
     }
 
+    /// The pathfinding malus every animal starts with (`Animal` constructor).
     pub fn initialize_pathfinding_malus(mob_base: &MobBase) {
         let mut malus = mob_base.pathfinding_malus().lock();
         malus.set(PathType::FireInNeighbor, 16.0);
         malus.set(PathType::Fire, -1.0);
     }
-
-    /// Ticks remaining in this animal's in-love state.
-    #[must_use]
-    pub fn in_love_time(&self) -> i32 {
-        self.state.lock().in_love
-    }
-
-    /// Sets the ticks remaining in this animal's in-love state.
-    pub fn set_in_love_time(&self, in_love: i32) {
-        self.state.lock().in_love = in_love;
-    }
-
-    /// Decrements vanilla `Animal.inLove` when it is active.
-    pub fn tick_in_love_time(&self) {
-        let mut state = self.state.lock();
-        if state.in_love > 0 {
-            state.in_love -= 1;
-        }
-    }
-
-    /// Returns the UUID of the player who caused this animal to fall in love, if any.
-    #[must_use]
-    pub fn love_cause_uuid(&self) -> Option<Uuid> {
-        self.state.lock().love_cause
-    }
-
-    /// Sets the UUID of the player who caused this animal to fall in love.
-    pub fn set_love_cause_uuid(&self, love_cause: Option<Uuid>) {
-        self.state.lock().love_cause = love_cause;
-    }
 }
 
-impl Default for AnimalBase {
-    fn default() -> Self {
-        Self::new()
-    }
+// SAFETY: This key is owned by Steel and uniquely identifies `Breeding`.
+unsafe impl DowncastType for Breeding {
+    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity_component/breeding");
 }
 
-/// Vanilla-shaped behavior shared by entities that extend `Animal`.
-pub trait Animal: AgeableMob {
-    /// Returns shared animal runtime state.
-    fn animal_base(&self) -> &AnimalBase;
-
-    /// Ticks remaining in this animal's in-love state.
-    fn in_love_time(&self) -> i32 {
-        self.animal_base().in_love_time()
-    }
-
-    /// Sets the ticks remaining in this animal's in-love state.
-    fn set_in_love_time(&self, in_love: i32) {
-        self.animal_base().set_in_love_time(in_love);
-    }
-
-    /// Returns the UUID of the player who caused this animal to fall in love, if any.
-    fn love_cause_uuid(&self) -> Option<Uuid> {
-        self.animal_base().love_cause_uuid()
-    }
-
-    /// Sets the UUID of the player who caused this animal to fall in love.
-    fn set_love_cause_uuid(&self, love_cause: Option<Uuid>) {
-        self.animal_base().set_love_cause_uuid(love_cause);
-    }
-
-    /// Returns whether this animal is currently in love.
-    fn is_in_love(&self) -> bool {
-        self.in_love_time() > 0
-    }
-
-    /// Returns whether this animal can currently be fed to fall in love.
-    fn can_fall_in_love(&self) -> bool {
-        self.in_love_time() <= 0
-    }
-
-    /// Sets vanilla love mode and records the player that caused it.
-    fn set_in_love(&self, player: Option<&Player>) {
-        self.set_in_love_time(IN_LOVE_TIME);
-        if let Some(player) = player {
-            self.set_love_cause_uuid(Some(player.gameprofile.id()));
-        }
-
-        self.broadcast_entity_event(EntityStatus::InLoveHearts);
-    }
-
-    /// Resets vanilla love mode without clearing the stored love cause.
-    fn reset_love(&self) {
-        self.set_in_love_time(0);
-    }
-
-    /// Returns whether this animal and `partner` are eligible to breed:
-    /// distinct entities of the same type, both currently in love.
-    fn can_mate(&self, partner: &dyn Animal) -> bool {
-        self.uuid() != partner.uuid()
-            && self.entity_type() == partner.entity_type()
-            && self.is_in_love()
-            && partner.is_in_love()
-    }
-
-    /// Returns whether the stack is valid food for this animal.
-    fn is_food(&self, _item_stack: &ItemStack) -> bool {
-        false
-    }
-
-    /// Returns the base breeding experience reward: 1 to 3, randomly.
-    fn base_experience_reward_animal(&self) -> i32 {
-        1 + rand::random_range(0..3)
-    }
-
-    /// Returns the default ticks between ambient sounds for animals.
-    fn ambient_sound_interval_animal(&self) -> i32 {
-        120
-    }
-
-    /// Returns how attractive `pos` is as an AI walk target: favors grass
-    /// blocks, otherwise falls back to light-level pathfinding cost.
-    fn animal_walk_target_value(&self, pos: BlockPos) -> f32 {
-        let Some(world) = self.level() else {
-            return 0.0;
-        };
-
-        if world.get_block_state(pos.below()).get_block() == &vanilla_blocks::GRASS_BLOCK {
-            10.0
-        } else {
-            world.pathfinding_cost_from_light_levels(pos)
-        }
-    }
-
-    /// Returns whether light at `pos` is bright enough for an animal to naturally spawn.
-    fn is_bright_enough_to_spawn(level: &(impl LevelReader + ?Sized), pos: BlockPos) -> bool
-    where
-        Self: Sized,
-    {
-        level.raw_brightness(pos, 0) > 8
-    }
-
-    /// Returns whether an animal may naturally spawn at `pos`: the block
-    /// below must allow animal spawning, and light must be sufficient unless
-    /// the spawn reason ignores light requirements.
-    fn check_animal_spawn_rules(
-        _entity_type: EntityTypeRef,
-        level: &(impl LevelReader + ?Sized),
-        spawn_reason: EntitySpawnReason,
-        pos: BlockPos,
-        _random: &mut dyn Rng,
-    ) -> bool
-    where
-        Self: Sized,
-    {
-        Self::check_animal_spawn_placement(level, spawn_reason, pos)
-    }
-
-    /// Checks the animal's supporting block and light for either spawn path.
-    fn check_animal_spawn_placement(
-        level: &(impl LevelReader + ?Sized),
-        spawn_reason: EntitySpawnReason,
-        pos: BlockPos,
-    ) -> bool
-    where
-        Self: Sized,
-    {
-        let bright_enough = spawn_reason.ignores_light_requirements()
-            || Self::is_bright_enough_to_spawn(level, pos);
-        level
-            .get_block_state(pos.below())
-            .get_block()
-            .has_tag(&BlockTag::ANIMALS_SPAWNABLE_ON)
-            && bright_enough
-    }
-
-    /// Plays this animal's vanilla eating sound.
-    fn play_eating_sound(&self) {}
-
-    /// Feeds this animal when holding valid food: triggers love mode for
-    /// adults, or speeds up growth for babies; falls back to the
-    /// ageable-mob interaction otherwise.
-    fn mob_interact_animal(&self, player: &Player, hand: InteractionHand) -> InteractionResult {
-        let item_stack = {
-            let inventory = player.inventory.lock();
-            let item_stack = inventory.get_item_in_hand(hand);
-            item_stack.copy_with_count(item_stack.count())
-        };
-
-        if !self.is_food(&item_stack) {
-            return self.mob_interact_ageable(player, hand);
-        }
-
-        let age = self.get_age();
-        if age == 0 && self.can_fall_in_love() {
-            Mob::use_player_item(self, player, hand);
-            self.set_in_love(Some(player));
-            self.play_eating_sound();
-            return InteractionResult::SuccessServer;
-        }
-
-        if self.can_age_up() {
-            Mob::use_player_item(self, player, hand);
-            self.age_up(
-                AgeableMobBase::get_speed_up_seconds_when_feeding(-age),
-                true,
-            );
-            self.play_eating_sound();
-            return InteractionResult::Success;
-        }
-
-        self.mob_interact_ageable(player, hand)
-    }
-
-    /// Creates, initializes, and inserts vanilla breeding offspring.
-    fn spawn_child_from_breeding(&self, world: &Arc<World>, partner: &dyn Animal) {
-        let Some(offspring) = self.get_breed_offspring(world, partner) else {
-            return;
-        };
-
-        {
-            let Some(offspring_animal) = offspring.as_animal() else {
-                log::error!(
-                    "breeding entity type {} created non-animal offspring",
-                    self.entity_type().key
-                );
-                return;
-            };
-            offspring_animal.set_baby(true);
-            if let Err(error) = offspring_animal.try_set_position(self.position()) {
-                log::error!(
-                    "failed to position breeding offspring {} at parent {}: {error}",
-                    offspring.id(),
-                    self.id()
-                );
-                return;
-            }
-            offspring_animal.set_rotation((0.0, 0.0));
-            offspring_animal.set_old_position_to_current();
-
-            self.finalize_spawn_child_from_breeding(world, partner, Some(offspring_animal));
-        }
-
-        if let Err(error) = world.try_add_entity(offspring) {
-            log::error!(
-                "failed to add breeding offspring for entity {} to world: {error}",
-                self.id()
-            );
-        }
-    }
-
-    /// Applies vanilla breeding side effects after offspring creation.
-    fn finalize_spawn_child_from_breeding(
-        &self,
-        world: &Arc<World>,
-        partner: &dyn Animal,
-        _offspring: Option<&dyn Animal>,
-    ) {
-        if self
-            .love_cause_uuid()
-            .or_else(|| partner.love_cause_uuid())
-            .is_some()
-        {
-            // TODO: Award the animals-bred stat and advancement once those foundations exist.
-        }
-
-        self.set_age(PARENT_AGE_AFTER_BREEDING);
-        partner.set_age(PARENT_AGE_AFTER_BREEDING);
-        self.reset_love();
-        partner.reset_love();
-        self.broadcast_entity_event(EntityStatus::InLoveHearts);
-
-        if world.get_game_rule(&MOB_DROPS) {
-            let orb: SharedEntity = Arc::new(ExperienceOrbEntity::with_value(
-                &vanilla_entities::EXPERIENCE_ORB,
-                next_entity_id(),
-                self.position(),
-                rand::random_range(BREEDING_XP),
-                Arc::downgrade(world),
-            ));
-            if let Err(error) = world.try_add_entity(orb) {
-                log::debug!("failed to add breeding experience orb: {error}");
-            }
-        }
-    }
-
-    /// Ticks vanilla animal love state.
-    fn tick_animal_love(&self) {
-        if self.get_age() != 0 {
-            self.reset_love();
-            return;
-        }
-
-        self.animal_base().tick_in_love_time();
-        // VANILLA CLIENT-LOCAL: `Animal.aiStep` creates the periodic heart particles.
-    }
-
-    /// Clears this animal's in-love state whenever its age isn't exactly zero (adult).
-    fn custom_server_ai_step_animal(&self) {
-        if self.get_age() != 0 {
-            self.reset_love();
-        }
-    }
-
-    /// Returns vanilla animal far-away despawn behavior.
-    fn remove_when_far_away_animal(&self, _dist_sqr: f64) -> bool {
-        false
-    }
-
-    /// Saves vanilla animal fields.
-    fn save_animal(&self, nbt: &mut NbtCompound) {
-        nbt.insert("InLove", self.in_love_time());
-        if let Some(love_cause) = self.love_cause_uuid() {
+impl Component for Breeding {
+    fn save(&self, _owner: &dyn Entity, nbt: &mut NbtCompound) {
+        let state = *self.state.lock();
+        nbt.insert("InLove", state.in_love);
+        if let Some(love_cause) = state.love_cause {
             nbt.insert(
                 "LoveCause",
                 NbtTag::IntArray(love_cause.to_int_array().to_vec()),
@@ -379,15 +232,299 @@ pub trait Animal: AgeableMob {
         }
     }
 
-    /// Loads vanilla animal fields.
-    fn load_animal(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.set_in_love_time(nbt.int_value("InLove").unwrap_or(0));
+    fn load(&self, _owner: &dyn Entity, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        let mut state = self.state.lock();
+        state.in_love = nbt.int_value("InLove").unwrap_or(0);
         if let Some(love_cause) = nbt.int_array("LoveCause")
             && let Some(uuid) = Uuid::from_int_array(&love_cause)
         {
-            self.set_love_cause_uuid(Some(uuid));
+            state.love_cause = Some(uuid);
         }
     }
+}
+
+/// An entity seen as a vanilla `Animal`. Derefs to [`Ageable`].
+#[derive(Clone, Copy)]
+pub struct Animal<'a> {
+    ageable: Ageable<'a>,
+    breeding: &'a Breeding,
+    methods: &'a dyn AnimalMethods,
+}
+
+impl<'a> Deref for Animal<'a> {
+    type Target = Ageable<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.ageable
+    }
+}
+
+impl<'a> Animal<'a> {
+    /// Pairs a concrete animal with its state.
+    #[must_use]
+    pub fn new<E: Parts>(entity: &'a E) -> Self {
+        Self {
+            ageable: entity.ageable(),
+            breeding: entity.get::<Breeding>(),
+            methods: entity,
+        }
+    }
+
+    /// Returns `entity` as an animal, if it is one.
+    #[must_use]
+    pub fn of(entity: &'a dyn Entity) -> Option<Self> {
+        let methods = entity.as_animal_methods()?;
+        Some(Self {
+            ageable: Ageable::of(entity)?,
+            breeding: methods.layer_component(),
+            methods,
+        })
+    }
+
+    /// Returns this animal's age view.
+    #[must_use]
+    pub const fn ageable(&self) -> Ageable<'a> {
+        self.ageable
+    }
+
+    /// Returns the entity this view belongs to.
+    #[must_use]
+    pub const fn entity(&self) -> &'a dyn Entity {
+        self.ageable.entity()
+    }
+
+    /// Ticks remaining in love mode.
+    #[must_use]
+    pub fn in_love_time(&self) -> i32 {
+        self.breeding.state.lock().in_love
+    }
+
+    /// Returns whether this animal is in love mode.
+    #[must_use]
+    pub fn is_in_love(&self) -> bool {
+        self.in_love_time() > 0
+    }
+
+    /// Returns whether this animal can be fed into love mode.
+    #[must_use]
+    pub fn can_fall_in_love(&self) -> bool {
+        self.in_love_time() <= 0
+    }
+
+    /// The player who caused this animal to fall in love, if any.
+    #[must_use]
+    pub fn love_cause(&self) -> Option<Uuid> {
+        self.breeding.state.lock().love_cause
+    }
+
+    /// Starts love mode, recording `player` as its cause (`Animal.setInLove`).
+    pub fn set_in_love(&self, player: Option<&Player>) {
+        {
+            let mut state = self.breeding.state.lock();
+            state.in_love = 600;
+            if let Some(player) = player {
+                state.love_cause = Some(player.gameprofile.id());
+            }
+        }
+        self.entity()
+            .broadcast_entity_event(EntityStatus::InLoveHearts);
+    }
+
+    /// Ends love mode without clearing its cause (`Animal.resetLove`).
+    pub fn reset_love(&self) {
+        self.breeding.state.lock().in_love = 0;
+    }
+
+    /// Returns whether this animal and `partner` can breed: distinct animals
+    /// of the same type, both in love (`Animal.canMate`).
+    #[must_use]
+    pub fn can_mate(&self, partner: &Animal<'_>) -> bool {
+        self.entity().uuid() != partner.entity().uuid()
+            && self.entity().entity_type() == partner.entity().entity_type()
+            && self.is_in_love()
+            && partner.is_in_love()
+    }
+
+    /// Random breeding experience: 1 to 3 (`Animal.getBaseExperienceReward`).
+    #[must_use]
+    pub fn base_experience_reward() -> i32 {
+        1 + rand::random_range(0..3)
+    }
+
+    /// Creates offspring with `partner` and adds it to `world`
+    /// (`Animal.spawnChildFromBreeding`).
+    pub fn spawn_child_from_breeding(&self, world: &Arc<World>, partner: &Animal<'_>) {
+        let Some(offspring) = self.ageable.breed_offspring(world, &partner.ageable) else {
+            return;
+        };
+
+        let Some(offspring_ageable) = Ageable::of(offspring.as_ref()) else {
+            log::error!(
+                "breeding entity type {} created non-ageable offspring",
+                self.entity().entity_type().key
+            );
+            return;
+        };
+        offspring_ageable.set_baby(true);
+        if let Err(error) = offspring.try_set_position(self.entity().position()) {
+            log::error!(
+                "failed to position breeding offspring {} at parent {}: {error}",
+                offspring.id(),
+                self.entity().id()
+            );
+            return;
+        }
+        offspring.set_rotation((0.0, 0.0));
+        offspring.set_old_position_to_current();
+
+        self.finalize_spawn_child_from_breeding(world, partner);
+
+        if let Err(error) = world.try_add_entity(offspring) {
+            log::error!(
+                "failed to add breeding offspring for entity {} to world: {error}",
+                self.entity().id()
+            );
+        }
+    }
+
+    /// Breeding side effects on both parents (`Animal.finalizeSpawnChildFromBreeding`).
+    fn finalize_spawn_child_from_breeding(&self, world: &Arc<World>, partner: &Animal<'_>) {
+        if self.love_cause().or_else(|| partner.love_cause()).is_some() {
+            // TODO: Award the animals-bred stat and advancement once those foundations exist.
+        }
+
+        self.ageable.set_age(PARENT_AGE_AFTER_BREEDING);
+        partner.ageable.set_age(PARENT_AGE_AFTER_BREEDING);
+        self.reset_love();
+        partner.reset_love();
+        self.entity()
+            .broadcast_entity_event(EntityStatus::InLoveHearts);
+
+        if world.get_game_rule(&MOB_DROPS) {
+            let orb: SharedEntity = ExperienceOrbEntity::with_value(
+                &vanilla_entities::EXPERIENCE_ORB,
+                next_entity_id(),
+                self.entity().position(),
+                rand::random_range(BREEDING_XP),
+                Arc::downgrade(world),
+            );
+            if let Err(error) = world.try_add_entity(orb) {
+                log::debug!("failed to add breeding experience orb: {error}");
+            }
+        }
+    }
+
+    /// `Animal.aiStep` after `super`: love mode only lasts for adults and
+    /// counts down. Vanilla's periodic heart particles are client-local.
+    fn tick_love(&self) {
+        if self.ageable.age() != 0 {
+            self.reset_love();
+            return;
+        }
+        let mut state = self.breeding.state.lock();
+        if state.in_love > 0 {
+            state.in_love -= 1;
+        }
+    }
+
+    /// `Animal.mobInteract`: feeding food starts love mode for adults and
+    /// speeds up growth for babies.
+    fn feed(
+        &self,
+        mob: &Mob<'_>,
+        player: &Player,
+        hand: InteractionHand,
+    ) -> Option<InteractionResult> {
+        let is_food = {
+            let inventory = player.inventory.lock();
+            self.is_food(inventory.get_item_in_hand(hand))
+        };
+        if !is_food {
+            return None;
+        }
+
+        let age = self.ageable.age();
+        if age == 0 && self.can_fall_in_love() {
+            mob.use_player_item(player, hand);
+            self.set_in_love(Some(player));
+            self.play_eating_sound();
+            return Some(InteractionResult::SuccessServer);
+        }
+
+        if self.ageable.can_age_up() {
+            mob.use_player_item(player, hand);
+            self.ageable
+                .age_up(Ageable::speed_up_seconds_when_feeding(-age), true);
+            self.play_eating_sound();
+            return Some(InteractionResult::Success);
+        }
+
+        None
+    }
+}
+
+/// A concrete animal type: its love component and its table.
+pub trait AnimalTable: ageable::Parts + Has<Breeding> {
+    /// The `Animal` properties this type runs.
+    const ANIMAL: AnimalProps<Self>;
+}
+
+/// Every animal type; keeps generic bounds short.
+pub trait Parts: AnimalTable {
+    /// Returns this entity as an animal.
+    fn animal(&self) -> Animal<'_>;
+}
+
+impl<E: AnimalTable> Parts for E {
+    fn animal(&self) -> Animal<'_> {
+        Animal::new(self)
+    }
+}
+
+/// How attractive `pos` is as a walk target: grass first, then light
+/// (`Animal.getWalkTargetValue`).
+pub fn walk_target_value<E: Parts>(entity: &E, pos: BlockPos) -> f32 {
+    let Some(world) = entity.level() else {
+        return 0.0;
+    };
+
+    if world.get_block_state(pos.below()).get_block() == &vanilla_blocks::GRASS_BLOCK {
+        10.0
+    } else {
+        world.pathfinding_cost_from_light_levels(pos)
+    }
+}
+
+/// Returns whether light at `pos` allows animals to spawn naturally.
+pub fn is_bright_enough_to_spawn(level: &(impl LevelReader + ?Sized), pos: BlockPos) -> bool {
+    level.raw_brightness(pos, 0) > 8
+}
+
+/// `Animal.checkAnimalSpawnRules`: the block below must allow animals, and
+/// light must suffice unless the spawn reason ignores it.
+pub fn check_animal_spawn_rules(
+    _entity_type: EntityTypeRef,
+    level: &(impl LevelReader + ?Sized),
+    spawn_reason: EntitySpawnReason,
+    pos: BlockPos,
+    _random: &mut dyn Rng,
+) -> bool {
+    check_animal_spawn_placement(level, spawn_reason, pos)
+}
+
+/// Checks the animal's supporting block and light for either spawn path.
+pub fn check_animal_spawn_placement(
+    level: &(impl LevelReader + ?Sized),
+    spawn_reason: EntitySpawnReason,
+    pos: BlockPos,
+) -> bool {
+    let bright_enough =
+        spawn_reason.ignores_light_requirements() || is_bright_enough_to_spawn(level, pos);
+    level
+        .get_block_state(pos.below())
+        .get_block()
+        .has_tag(BlockTag::ANIMALS_SPAWNABLE_ON)
+        && bright_enough
 }
 
 #[cfg(test)]
@@ -397,7 +534,6 @@ mod tests {
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
     use super::*;
-    use crate::entity::entities::PigEntity;
 
     struct SpawnRuleLevel {
         below_pos: BlockPos,
@@ -439,55 +575,37 @@ mod tests {
         }
     }
 
+    fn natural_spawn(level: &SpawnRuleLevel, reason: EntitySpawnReason) -> bool {
+        check_animal_spawn_rules(
+            &vanilla_entities::PIG,
+            level,
+            reason,
+            BlockPos::new(0, 64, 0),
+            &mut rand::rng(),
+        )
+    }
+
     #[test]
     fn animal_spawn_rules_require_spawnable_block_tag() {
         init_vanilla_registry();
         let level = spawn_rule_level(vanilla_blocks::STONE.default_state(), 15);
-
-        assert!(!<PigEntity as Animal>::check_animal_spawn_rules(
-            &vanilla_entities::PIG,
-            &level,
-            EntitySpawnReason::Natural,
-            BlockPos::new(0, 64, 0),
-            &mut rand::rng(),
-        ));
+        assert!(!natural_spawn(&level, EntitySpawnReason::Natural));
     }
 
     #[test]
     fn animal_spawn_rules_require_raw_brightness_above_eight() {
         init_vanilla_registry();
-        let level = spawn_rule_level(vanilla_blocks::GRASS_BLOCK.default_state(), 8);
+        let dark = spawn_rule_level(vanilla_blocks::GRASS_BLOCK.default_state(), 8);
+        assert!(!natural_spawn(&dark, EntitySpawnReason::Natural));
 
-        assert!(!<PigEntity as Animal>::check_animal_spawn_rules(
-            &vanilla_entities::PIG,
-            &level,
-            EntitySpawnReason::Natural,
-            BlockPos::new(0, 64, 0),
-            &mut rand::rng(),
-        ));
-
-        let level = spawn_rule_level(vanilla_blocks::GRASS_BLOCK.default_state(), 9);
-
-        assert!(<PigEntity as Animal>::check_animal_spawn_rules(
-            &vanilla_entities::PIG,
-            &level,
-            EntitySpawnReason::Natural,
-            BlockPos::new(0, 64, 0),
-            &mut rand::rng(),
-        ));
+        let lit = spawn_rule_level(vanilla_blocks::GRASS_BLOCK.default_state(), 9);
+        assert!(natural_spawn(&lit, EntitySpawnReason::Natural));
     }
 
     #[test]
     fn animal_spawn_rules_trial_spawner_ignores_light() {
         init_vanilla_registry();
         let level = spawn_rule_level(vanilla_blocks::GRASS_BLOCK.default_state(), 0);
-
-        assert!(<PigEntity as Animal>::check_animal_spawn_rules(
-            &vanilla_entities::PIG,
-            &level,
-            EntitySpawnReason::TrialSpawner,
-            BlockPos::new(0, 64, 0),
-            &mut rand::rng(),
-        ));
+        assert!(natural_spawn(&level, EntitySpawnReason::TrialSpawner));
     }
 }

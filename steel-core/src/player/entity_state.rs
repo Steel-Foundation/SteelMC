@@ -2,13 +2,14 @@
 //!
 //! Groups player pose and shared-flag helpers.
 
+use crate::entity::prelude::*;
 use steel_registry::entity_data::EntityPose;
 use steel_registry::entity_type::{EntityAttachmentPoint, EntityAttachments, EntityDimensions};
 use steel_utils::WorldAabb;
 use steel_utils::types::GameType;
 
 use crate::behavior::{BlockCollisionContext, blocks::PowderSnowBlock};
-use crate::entity::{Entity, EntitySyncedData, LivingEntity};
+use crate::entity::{Entity, EntitySyncedData};
 use crate::physics::{CollisionWorld, WorldCollisionProvider};
 use crate::player::Player;
 
@@ -85,7 +86,7 @@ impl Player {
     #[must_use]
     fn bounding_box_for_pose(&self, pose: EntityPose) -> WorldAabb {
         let position = self.base.position();
-        let dimensions = <Self as Entity>::dimensions_for_pose(self, pose);
+        let dimensions = <Self as EntityMethods>::dimensions_for_pose(self, pose);
         WorldAabb::entity_box(
             position.x,
             position.y,
@@ -108,14 +109,6 @@ impl Player {
                     self,
                 )),
         )
-    }
-
-    pub(super) fn reset_entity_state(&self) {
-        self.set_shared_swimming(false);
-        self.set_shared_shift_key_down(false);
-        self.clear_sleeping_pos();
-        self.set_fall_flying(false);
-        self.set_sprinting(false);
     }
 
     /// Returns true if the player is shifting (sneaking).
@@ -147,7 +140,7 @@ impl Player {
     /// Returns true if the player is currently fall flying (elytra).
     #[must_use]
     pub fn is_fall_flying(&self) -> bool {
-        LivingEntity::is_fall_flying(self)
+        self.living().is_fall_flying()
     }
 
     /// Returns true if vanilla rules consider this player to be on a climbable block.
@@ -157,19 +150,19 @@ impl Player {
             return false;
         }
 
-        self.default_living_on_climbable()
+        self.living().default_living_on_climbable()
     }
 
     /// Sets the player's fall flying state.
     pub fn set_fall_flying(&self, fall_flying: bool) {
-        LivingEntity::set_fall_flying(self, fall_flying);
+        self.living().set_fall_flying(fall_flying);
     }
 
     /// Determines the desired pose based on current player state.
     /// Priority: `Sleeping` > `Swimming` > `FallFlying` > `Sneaking` > `Standing`
     // TODO: Add SpinAttack pose (requires riptide trident)
     pub(super) fn get_desired_pose(&self) -> EntityPose {
-        if self.is_sleeping() {
+        if self.living().is_sleeping() {
             EntityPose::Sleeping
         } else if self.is_swimming() {
             EntityPose::Swimming
@@ -210,7 +203,7 @@ impl Player {
 
         self.base.set_pose_and_dimensions(
             actual_pose,
-            <Self as Entity>::dimensions_for_pose(self, actual_pose),
+            <Self as EntityMethods>::dimensions_for_pose(self, actual_pose),
         );
         self.entity_data.lock().base_mut().pose.set(actual_pose);
     }

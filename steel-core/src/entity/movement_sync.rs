@@ -1400,6 +1400,29 @@ mod tests {
     }
 
     #[test]
+    fn bounce_starts_a_new_tracking_interval() {
+        let mut state = ServerEntityMovementSyncState::new(
+            DVec3::ZERO,
+            DVec3::ZERO,
+            false,
+            (0.0, 0.0),
+            0.0,
+            3,
+            false,
+        );
+        let mut update = server_update(DVec3::ZERO, DVec3::ZERO);
+        let _ = state.record_send_changes(update);
+        update.sync_position = true;
+        update.position.x = 1.0;
+        assert_eq!(collect_server_packets(&mut state, update).len(), 1);
+        update.sync_position = false;
+        update.position.x = 2.0;
+        assert!(collect_server_packets(&mut state, update).is_empty());
+        assert!(collect_server_packets(&mut state, update).is_empty());
+        assert_eq!(collect_server_packets(&mut state, update).len(), 1);
+    }
+
+    #[test]
     fn server_entity_sync_processes_dirty_data_gate_between_intervals() {
         let mut state = ServerEntityMovementSyncState::new(
             DVec3::ZERO,

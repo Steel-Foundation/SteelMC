@@ -20,6 +20,7 @@ mod template_piece;
 mod template_processors;
 mod woodland_mansion;
 
+use crate::entity::prelude::*;
 use std::sync::Weak;
 
 use glam::DVec3;
@@ -431,7 +432,7 @@ mod tests {
 
         for persistence_required in [false, true] {
             let Some(entity) = StructurePiecePlacer::create_mob(
-                &vanilla_entities::PIG,
+                &vanilla_entities::CHICKEN,
                 position,
                 Weak::new(),
                 persistence_required,

@@ -7,7 +7,7 @@ use super::super::{
 };
 use crate::command::brigadier::CommandSyntaxError;
 use crate::command::execution::SteelCommandContext;
-use crate::entity::Entity;
+use crate::entity::EntityMethods as _;
 use crate::player::chat::OutgoingChatMessage;
 use steel_registry::{RegistryEntry, vanilla_chat_types};
 use steel_utils::{Identifier, translations};

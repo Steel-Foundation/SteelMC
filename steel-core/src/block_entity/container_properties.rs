@@ -12,11 +12,7 @@ use steel_registry::{
 use steel_utils::locks::SyncRwLock;
 use text_components::TextComponent;
 
-use crate::{
-    block_entity::ImplicitComponentGetter,
-    entity::{Entity as _, LivingEntity as _},
-    player::Player,
-};
+use crate::{block_entity::ImplicitComponentGetter, entity::prelude::*, player::Player};
 
 struct Properties {
     name: Option<TextComponent>,
@@ -94,9 +90,11 @@ impl ContainerProperties {
             Arc::clone(&properties)
         };
         let mut can_open = false;
-        player.with_equipment_slot(EquipmentSlot::MainHand, &mut |item| {
-            can_open = properties.lock.predicate().matches(item);
-        });
+        player
+            .living()
+            .with_equipment_slot(EquipmentSlot::MainHand, &mut |item| {
+                can_open = properties.lock.predicate().matches(item);
+            });
         can_open
     }
 }

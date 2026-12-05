@@ -1,7 +1,9 @@
 //! Vanilla falling-block entity.
 
+use crate::entity::prelude::*;
 use std::io::Cursor;
 use std::sync::{Arc, Weak};
+use steel_utils::nbt::NbtValueInput as _;
 
 use glam::DVec3;
 use simdnbt::borrow::{NbtCompound as BorrowedNbtCompoundView, read_compound};
@@ -21,17 +23,16 @@ use steel_registry::{
     REGISTRY, vanilla_blocks, vanilla_damage_types, vanilla_entities, vanilla_fluids,
 };
 use steel_utils::locks::SyncMutex;
-use steel_utils::nbt::NbtValueInput as _;
-use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, types::UpdateFlags};
+use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
 use crate::behavior::blocks::{AnvilBlock, FallingBlock};
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext, BlockPlaceContext, Fallable};
 use crate::block_entity::block_state_nbt;
-use crate::entity::DEFAULT_AIR_DRAG;
+use crate::entity::EntityProps;
+use crate::entity::EntityTable;
 use crate::entity::damage::DamageSource;
 use crate::entity::{
-    Entity, EntityBase, EntityBaseLoad, EntityMovementEmission, EntitySyncedData, RemovalReason,
-    next_entity_id,
+    Entity, EntityBase, EntityMovementEmission, RemovalReason, WeakSelf, next_entity_id,
 };
 use crate::fluid::fluid_state_to_block;
 use crate::physics::MoverType;
@@ -39,9 +40,7 @@ use crate::world::{ClipBlockShape, ClipFluid, World};
 
 const DEFAULT_FALL_DAMAGE_PER_DISTANCE: f32 = 0.0;
 const DEFAULT_MAX_FALL_DAMAGE: i32 = 40;
-const DEFAULT_GRAVITY: f64 = 0.04;
 const LANDED_HORIZONTAL_DRAG: f64 = 0.7;
-const LANDED_VERTICAL_BOUNCE: f64 = -0.5;
 
 struct FallingBlockState {
     block_state: BlockStateId,
@@ -52,6 +51,9 @@ struct FallingBlockState {
     fall_damage_max: i32,
     fall_damage_per_distance: f32,
     block_data: Option<NbtCompound>,
+    /// Only blocks that start falling block building; summoned and loaded
+    /// ones do not.
+    blocks_building: bool,
 }
 
 impl FallingBlockState {
@@ -65,12 +67,15 @@ impl FallingBlockState {
             fall_damage_max: DEFAULT_MAX_FALL_DAMAGE,
             fall_damage_per_distance: DEFAULT_FALL_DAMAGE_PER_DISTANCE,
             block_data: None,
+            blocks_building: false,
         }
     }
 }
 
 /// Entity carrying a block state while it falls under vanilla physics.
-#[entity_behavior(class = "FallingBlockEntity")]
+#[entity_behavior]
+#[derive(Entity)]
+#[entity(save = Self::save_falling_block, load = Self::load_falling_block)]
 pub struct FallingBlockEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
@@ -78,53 +83,38 @@ pub struct FallingBlockEntity {
     state: SyncMutex<FallingBlockState>,
 }
 
-// SAFETY: This Steel-owned key uniquely identifies `FallingBlockEntity`.
-unsafe impl DowncastType for FallingBlockEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/falling_block");
-}
-
-impl FallingBlockEntity {
-    /// Creates the default sand-backed entity used by vanilla entity factories.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
+impl FromEntityBase for FallingBlockEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         Self {
-            base: EntityBase::new(id, position, entity_type.dimensions, world),
+            base,
             entity_type,
             entity_data: SyncMutex::new(FallingBlockEntityData::new()),
             state: SyncMutex::new(FallingBlockState::new(vanilla_blocks::SAND.default_state())),
         }
     }
+}
 
+impl FallingBlockEntity {
     fn with_block_state(
         entity_type: EntityTypeRef,
         id: i32,
         position: DVec3,
         block_state: BlockStateId,
         world: Weak<World>,
-    ) -> Self {
-        let mut entity_data = FallingBlockEntityData::new();
-        entity_data.start_pos.set(BlockPos::new(
-            position.x.floor() as i32,
-            position.y.floor() as i32,
-            position.z.floor() as i32,
-        ));
-        Self {
-            base: EntityBase::new(id, position, entity_type.dimensions, world),
-            entity_type,
-            entity_data: SyncMutex::new(entity_data),
-            state: SyncMutex::new(FallingBlockState::new(block_state)),
-        }
-    }
-
-    /// Creates a falling block from saved base data.
-    #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
-        Self {
-            base: EntityBase::from_load(load, entity_type.dimensions),
-            entity_type,
-            entity_data: SyncMutex::new(FallingBlockEntityData::new()),
-            state: SyncMutex::new(FallingBlockState::new(vanilla_blocks::SAND.default_state())),
-        }
+    ) -> Arc<Self> {
+        WeakSelf::build(|this| {
+            let mut entity = Self::from_base(
+                EntityBase::new(id, position, entity_type.dimensions, world, this),
+                entity_type,
+            );
+            entity.entity_data.get_mut().start_pos.set(BlockPos::new(
+                position.x.floor() as i32,
+                position.y.floor() as i32,
+                position.z.floor() as i32,
+            ));
+            entity.state.get_mut().block_state = block_state;
+            entity
+        })
     }
 
     /// Replaces a world block with its legacy fluid and spawns its falling entity.
@@ -138,7 +128,7 @@ impl FallingBlockEntity {
         } else {
             state
         };
-        let entity = Arc::new(Self::with_block_state(
+        let entity = Self::with_block_state(
             &vanilla_entities::FALLING_BLOCK,
             next_entity_id(),
             DVec3::new(
@@ -148,7 +138,8 @@ impl FallingBlockEntity {
             ),
             carried_state,
             Arc::downgrade(world),
-        ));
+        );
+        entity.state.lock().blocks_building = true;
 
         world.set_block(
             pos,
@@ -330,7 +321,10 @@ impl FallingBlockEntity {
         };
 
         if !world.set_block(pos, placed_state, UpdateFlags::UPDATE_ALL) {
-            self.break_after_failed_placement(world, pos, block);
+            // Vanilla keeps the entity when nothing would drop.
+            if self.should_drop_item(world) {
+                self.break_after_failed_placement(world, pos, block);
+            }
             return;
         }
 
@@ -368,7 +362,7 @@ impl FallingBlockEntity {
         let velocity = self.velocity();
         self.set_velocity(DVec3::new(
             velocity.x * LANDED_HORIZONTAL_DRAG,
-            velocity.y * LANDED_VERTICAL_BOUNCE,
+            velocity.y * -0.5,
             velocity.z * LANDED_HORIZONTAL_DRAG,
         ));
         if current_state.get_block() == &vanilla_blocks::MOVING_PISTON {
@@ -382,18 +376,8 @@ impl FallingBlockEntity {
         }
         self.try_place_carried_block(world, pos, current_state, is_stuck_in_water, block);
     }
-}
 
-impl Entity for FallingBlockEntity {
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
-
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    fn tick(self: Arc<Self>) {
+    fn entity_tick(&self) {
         let block_state = self.block_state();
         if block_state.is_air() {
             self.set_removed(RemovalReason::Discarded);
@@ -406,7 +390,7 @@ impl Entity for FallingBlockEntity {
             state.time = state.time.wrapping_add(1);
         }
         self.apply_gravity();
-        let _ = Arc::clone(&self).move_entity(MoverType::SelfMovement, self.velocity());
+        let _ = self.move_entity(MoverType::SelfMovement, self.velocity());
         self.apply_effects_from_blocks();
         self.handle_portal();
         if let Some(world) = self.level()
@@ -414,49 +398,21 @@ impl Entity for FallingBlockEntity {
         {
             self.tick_server(&world, block);
         }
-        self.set_velocity(self.velocity() * DEFAULT_AIR_DRAG);
+        self.set_velocity(self.velocity() * f64::from(self.air_drag()));
         self.base.set_requires_precise_position(
             self.horizontal_collision() || self.vertical_collision(),
         );
     }
 
-    fn get_default_gravity(&self) -> f64 {
-        DEFAULT_GRAVITY
-    }
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn spawn_data(&self) -> i32 {
-        i32::from(self.block_state().0)
-    }
-
-    fn blocks_building(&self) -> bool {
-        true
-    }
-
-    fn is_pickable(&self) -> bool {
-        !self.is_removed()
-    }
-
-    fn attackable(&self) -> bool {
-        false
-    }
-
-    fn movement_emission(&self) -> EntityMovementEmission {
-        EntityMovementEmission::None
-    }
-
-    fn hurt(&self, _world: &World, source: &DamageSource, _amount: f32) -> bool {
+    fn entity_hurt(&self, _world: &World, source: &DamageSource, _amount: f32) -> bool {
         if !self.is_invulnerable_to_base(source) {
             self.mark_hurt();
         }
         false
     }
 
-    fn cause_fall_damage(
-        self: Arc<Self>,
+    fn entity_cause_fall_damage(
+        &self,
         fall_distance: f64,
         _damage_modifier: f32,
         _source: &DamageSource,
@@ -478,17 +434,15 @@ impl Entity for FallingBlockEntity {
             return false;
         }
 
+        let Some(this) = self.shared() else {
+            return false;
+        };
         let source = BLOCK_BEHAVIORS
             .get_behavior(self.block_state().get_block())
             .as_fallable()
             .map_or_else(
-                || {
-                    DamageSource::direct(
-                        &vanilla_damage_types::FALLING_BLOCK,
-                        Arc::<FallingBlockEntity>::clone(&self),
-                    )
-                },
-                |fallable| fallable.get_fall_damage_source(&self),
+                || DamageSource::direct(&vanilla_damage_types::FALLING_BLOCK, Arc::clone(&this)),
+                |fallable| fallable.get_fall_damage_source(&this),
             );
         let damage = (fall_distance as f32 * damage_per_distance)
             .floor()
@@ -508,7 +462,7 @@ impl Entity for FallingBlockEntity {
         }
 
         let block_state = self.block_state();
-        if block_state.get_block().has_tag(&BlockTag::ANVIL)
+        if block_state.get_block().has_tag(BlockTag::ANVIL)
             && damage > 0.0
             && rand::random::<f32>() < 0.05 + fall_distance as f32 * 0.05
         {
@@ -522,7 +476,7 @@ impl Entity for FallingBlockEntity {
         false
     }
 
-    fn save_additional(&self, nbt: &mut NbtCompound) {
+    fn save_falling_block(&self, nbt: &mut NbtCompound) {
         let state = self.state.lock();
         nbt.insert("BlockState", block_state_nbt::save(state.block_state));
         nbt.insert("Time", state.time);
@@ -536,7 +490,7 @@ impl Entity for FallingBlockEntity {
         nbt.insert("CancelDrop", i8::from(state.cancel_drop));
     }
 
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+    fn load_falling_block(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
         let block_state = nbt
             .get("BlockState")
             .and_then(block_state_nbt::load)
@@ -545,7 +499,7 @@ impl Entity for FallingBlockEntity {
         state.block_state = block_state;
         state.time = nbt.int_value("Time").unwrap_or(0);
         state.hurt_entities = nbt.byte_value("HurtEntities").map_or_else(
-            || block_state.get_block().has_tag(&BlockTag::ANVIL),
+            || block_state.get_block().has_tag(BlockTag::ANVIL),
             |value| value != 0,
         );
         state.fall_damage_per_distance = nbt
@@ -558,6 +512,25 @@ impl Entity for FallingBlockEntity {
         state.block_data = nbt.compound("TileEntityData").map(|data| data.to_owned());
         state.cancel_drop = nbt.byte_value("CancelDrop").is_some_and(|value| value != 0);
     }
+}
+
+impl EntityTable for FallingBlockEntity {
+    // TODO: vanilla names falling blocks `entity.minecraft.falling_block_type` with the
+    // block's name. Needs extracted block description ids: wall variants override theirs
+    // (`wall_torch` -> `block.minecraft.torch`), so they can't be derived from the key.
+    const ENTITY: EntityProps<Self> = EntityProps {
+        // `FallingBlockEntity.tick` never calls `super`.
+        tick: Self::entity_tick,
+        hurt: Self::entity_hurt,
+        cause_fall_damage: Self::entity_cause_fall_damage,
+        default_gravity: |_| 0.04,
+        spawn_data: |entity| i32::from(entity.block_state().0),
+        blocks_building: |falling| falling.state.lock().blocks_building,
+        is_pickable: |entity| !entity.is_removed(),
+        attackable: |_| false,
+        movement_emission: |_| EntityMovementEmission::None,
+        ..EntityProps::new()
+    };
 }
 
 #[cfg(test)]

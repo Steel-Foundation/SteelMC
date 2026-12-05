@@ -1,5 +1,7 @@
 //! `PotentSulfurBlockEntity` for geyser eruption
 
+use crate::entity::prelude::*;
+use crate::player::Player;
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
@@ -226,16 +228,16 @@ impl PotentSulfurBlockEntity {
             if !entity.can_simulate_movement() {
                 continue;
             }
-            if entity.is_flying_player() {
+            if entity.as_player().is_some_and(Player::is_flying) {
                 continue;
             }
             if entity.is_passenger() {
                 continue;
             }
-            if REGISTRY.entity_types.is_in_tag(
-                entity.entity_type(),
-                &EntityTypeTag::NOT_AFFECTED_BY_GEYSERS,
-            ) {
+            if REGISTRY
+                .entity_types
+                .is_in_tag(entity.entity_type(), EntityTypeTag::NOT_AFFECTED_BY_GEYSERS)
+            {
                 continue;
             }
             if vel.y >= velocity_threshold {
@@ -264,7 +266,7 @@ impl PotentSulfurBlockEntity {
                 continue;
             };
             let feet = e.position();
-            let eye = DVec3::new(feet.x, e.get_eye_y(), feet.z);
+            let eye = DVec3::new(feet.x, e.eye_y(), feet.z);
             if !Self::can_get_nausea(world, source, eye) {
                 continue;
             }

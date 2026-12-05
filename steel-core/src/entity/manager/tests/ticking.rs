@@ -1,6 +1,9 @@
+use crate::entity::EntityTable;
+use crate::entity::WeakSelf;
 use std::mem;
 
 use super::*;
+use crate::entity::EntityProps;
 
 #[derive(Default)]
 enum RelationshipTickAction {
@@ -24,6 +27,7 @@ impl RelationshipTickTestEntity {
                 DVec3::new(1.0, 64.0, 1.0),
                 vanilla_entities::ITEM.dimensions,
                 Weak::new(),
+                WeakSelf::detached(),
             ),
             events: Arc::clone(events),
             action: SyncMutex::new(RelationshipTickAction::None),
@@ -45,6 +49,26 @@ impl RelationshipTickTestEntity {
 
 crate::entity::impl_test_downcast_type!(RelationshipTickTestEntity);
 
+impl EntityTable for RelationshipTickTestEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        tick: Self::entity_tick,
+        ride_tick: Self::entity_ride_tick,
+        ..EntityProps::new()
+    };
+}
+
+impl RelationshipTickTestEntity {
+    fn entity_tick(&self) {
+        self.events.lock().push((self.id(), "tick"));
+        self.run_action();
+    }
+
+    fn entity_ride_tick(&self) {
+        self.events.lock().push((self.id(), "ride_tick"));
+        self.run_action();
+    }
+}
+
 impl Entity for RelationshipTickTestEntity {
     fn base(&self) -> &EntityBase {
         &self.base
@@ -52,16 +76,6 @@ impl Entity for RelationshipTickTestEntity {
 
     fn entity_type(&self) -> EntityTypeRef {
         &vanilla_entities::ITEM
-    }
-
-    fn tick(self: Arc<Self>) {
-        self.events.lock().push((self.id(), "tick"));
-        self.run_action();
-    }
-
-    fn ride_tick(self: Arc<Self>) {
-        self.events.lock().push((self.id(), "ride_tick"));
-        self.run_action();
     }
 }
 

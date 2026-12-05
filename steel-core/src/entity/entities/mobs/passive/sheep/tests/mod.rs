@@ -1,19 +1,20 @@
-use std::io::Cursor;
+use std::sync::{Arc, Weak};
 
-use simdnbt::borrow::read_compound as read_borrowed_compound;
-use steel_registry::{
-    init_vanilla_registry, vanilla_attributes, vanilla_damage_types, vanilla_entities,
-    vanilla_items,
-};
+use glam::DVec3;
+use steel_registry::{init_vanilla_registry, vanilla_attributes, vanilla_entities};
+use steel_utils::ChunkPos;
 use steel_utils::types::InteractionHand;
 
-use crate::entity::damage::DamageSource;
-use crate::entity::init_entities;
-use crate::entity::{SharedEntity, next_entity_id};
+use crate::behavior::{ITEM_BEHAVIORS, InteractionResult};
+use crate::bootstrap::init_globals;
+use crate::player::{Player, ResetReason};
 use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
-use steel_utils::ChunkPos;
 
 use super::*;
 
 mod core;
-mod persistence;
+mod shearing;
+
+fn sheep(id: i32) -> Arc<SheepEntity> {
+    SheepEntity::new(&vanilla_entities::SHEEP, id, DVec3::ZERO, Weak::new())
+}

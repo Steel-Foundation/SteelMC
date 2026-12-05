@@ -1,5 +1,6 @@
 //! use to manage rewards
 
+use crate::entity::prelude::*;
 use crate::entity::{Entity, entity_loot_ref, living_loot_equipment};
 use crate::loot::{LOOT_TABLES, LootContext};
 use crate::player::Player;
@@ -18,7 +19,7 @@ pub fn grant_reward(player: &Player, reward: &AdvancementRewards) {
         return;
     };
     let position = player.position();
-    let equipment = living_loot_equipment(player);
+    let equipment = living_loot_equipment(&player.living());
 
     let mut changes = false;
     for key in &reward.loots {

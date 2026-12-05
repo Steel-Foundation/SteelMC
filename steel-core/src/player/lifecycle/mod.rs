@@ -281,15 +281,6 @@ impl PlayerLifecycleState {
 }
 
 impl Player {
-    /// Sets the world the player is in.
-    ///
-    /// This is used when the correct world isn't known at construction time
-    /// (e.g., when loading saved player data determines the actual world).
-    pub(crate) fn set_world(&self, world: Arc<World>) {
-        self.base.set_world(Arc::downgrade(&world));
-        self.world.store(world);
-    }
-
     /// Marks the player as switching domains if they are not already in a transition.
     pub(crate) fn begin_domain_switch(&self, token: PendingWorldChangeToken) -> bool {
         self.lifecycle.lock().begin_domain_switch(token)
@@ -358,7 +349,7 @@ impl Player {
         if !self.lifecycle.lock().take_deferred_death_respawn() {
             return;
         }
-        if self.connection.closed() || self.get_health() > 0.0 {
+        if self.connection.closed() || self.living().health() > 0.0 {
             return;
         }
         self.respawn();
@@ -383,7 +374,7 @@ impl Player {
         handshake_packet: bool,
         perform_respawn: bool,
     ) -> bool {
-        let defer_death_respawn = perform_respawn && self.get_health() <= 0.0;
+        let defer_death_respawn = perform_respawn && self.living().health() <= 0.0;
         self.lifecycle
             .lock()
             .gate_domain_switch_packet(handshake_packet, defer_death_respawn)

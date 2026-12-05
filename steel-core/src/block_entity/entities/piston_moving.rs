@@ -1,5 +1,6 @@
 //! Vanilla moving-piston block entity.
 
+use crate::entity::prelude::*;
 use std::cell::Cell;
 use std::sync::{Arc, Weak};
 
@@ -145,7 +146,7 @@ impl PistonMovingBlockEntity {
     pub fn progress(&self, partial_tick: f32) -> f32 {
         let partial_tick = partial_tick.min(1.0);
         let moving = self.moving.lock();
-        (moving.progress - moving.progress_o).mul_add(partial_tick, moving.progress_o)
+        moving.progress_o + partial_tick * (moving.progress - moving.progress_o)
     }
 
     /// Returns the movement direction, which reverses while retracting.

@@ -1048,6 +1048,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use crate::entity::prelude::*;
     use std::{
         sync::{Arc, Weak, mpsc},
         thread,
@@ -1058,8 +1059,7 @@ mod tests {
     use tokio::time::timeout;
 
     use crate::{
-        entity::{Entity as _, LivingEntity as _},
-        player::{ClientInformation, Player, connection::ScheduledPlayPacket},
+        player::{Player, connection::ScheduledPlayPacket},
         test_support::{TestPlayerBuilder, fresh_test_world},
     };
 
@@ -1076,7 +1076,7 @@ mod tests {
     }
 
     fn replacement_for(player: &Arc<Player>) -> Arc<Player> {
-        Arc::new(Player::new(
+        Player::new(
             player.gameprofile.clone(),
             Arc::clone(&player.connection),
             Arc::clone(&player.session),
@@ -1084,8 +1084,7 @@ mod tests {
             Weak::clone(&player.server),
             Arc::clone(&player.config),
             player.id(),
-            ClientInformation::default(),
-        ))
+        )
     }
 
     #[test]
@@ -1121,7 +1120,7 @@ mod tests {
             panic!("test player should acquire a world-change token");
         };
         assert!(player.begin_domain_switch(token));
-        player.set_health(0.0);
+        player.living().set_health(0.0);
 
         assert!(!PacketProcessor::packet_is_runnable(
             &player, &packet, false

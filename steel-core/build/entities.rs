@@ -60,7 +60,9 @@ pub fn build(entities: &[EntityClass]) -> String {
         let factory = format_ident!("{entity_type_ident}_FACTORY");
         factory_definitions.push(quote! {
             const #factory: EntityFactory = |entity_type, id, pos, world| {
-                Arc::new(#struct_ident::new(entity_type, id, pos, world #(, #args)*))
+                let entity: SharedEntity =
+                    #struct_ident::new(entity_type, id, pos, world #(, #args)*);
+                entity
             };
         });
         let registration = quote! {
@@ -70,7 +72,7 @@ pub fn build(entities: &[EntityClass]) -> String {
                 &vanilla_entities::#entity_type_ident,
                 |entity_type, load| {
                     let entity: SharedEntity =
-                        Arc::new(#struct_ident::from_saved(entity_type, load #(, #args)*));
+                        #struct_ident::from_saved(entity_type, load #(, #args)*);
                     entity
                 },
             );
@@ -105,9 +107,8 @@ pub fn build(entities: &[EntityClass]) -> String {
     let output = quote! {
         //! Generated entity factory and spawn rule registrations.
 
-        use std::sync::Arc;
         use steel_registry::{vanilla_entities #(#registry_import_tokens)*};
-        use crate::entity::{EntityFactory, EntityRegistry, SharedEntity};
+        use crate::entity::{EntityFactory, EntityRegistry, FromEntityBase as _, SharedEntity};
         #[expect(
             clippy::wildcard_imports,
             reason = "the registry intentionally imports every entity implementation"

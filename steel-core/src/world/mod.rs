@@ -18,6 +18,8 @@ use crate::chunk::light::{
     LightLayer, LightSectionEmptinessChange, MAX_LIGHT_LEVEL, has_different_light_properties,
 };
 use crate::chunk::status::ChunkStatus;
+use crate::entity::EntityMethods as _;
+use crate::entity::ai::path::PathTypeCache;
 use crate::entity::damage::DamageHistory;
 use crate::maps::MapStorage;
 use crate::poi::OccupationStatus;
@@ -309,6 +311,8 @@ pub struct World {
     entity_tracker: EntityTracker,
     /// Runtime IDs for pathfinder mobs currently visible to the active world.
     navigating_mobs: NavigatingMobTracker,
+    /// Block path types shared by every mob pathfinding in this world.
+    pub(crate) path_type_cache: SyncMutex<PathTypeCache>,
     /// Weather Data needed for animating starting and stopping of rain clientside
     pub weather: SyncMutex<Weather>,
     /// Per-level recent toggle history used by vanilla redstone-torch burnout.
@@ -363,6 +367,10 @@ impl World {
         .await
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "wires world subsystems in one constructor"
+    )]
     pub(crate) async fn new_with_config_and_encoding_pool(
         chunk_runtime: Arc<Runtime>,
         key: Identifier,
@@ -474,6 +482,7 @@ impl World {
                 game_event_listener_count: GameEventListenerCount::shared(),
                 entity_tracker: EntityTracker::new(),
                 navigating_mobs: NavigatingMobTracker::new(),
+                path_type_cache: SyncMutex::new(PathTypeCache::new()),
                 weather: SyncMutex::new(weather),
                 redstone_torch_toggles: SyncMutex::new(
                     redstone::RedstoneTorchToggleTracker::default(),
@@ -545,7 +554,7 @@ impl World {
     fn tick_removed_players(&self) {
         self.players.iter_players(|_, player| {
             if player.is_removed() {
-                Arc::clone(player).tick();
+                player.tick();
             }
             true
         });

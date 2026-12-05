@@ -1,3 +1,4 @@
+use crate::entity::prelude::*;
 use rand::{Rng, RngExt};
 use std::sync::Arc;
 use steel_macros::block_behavior;
@@ -173,7 +174,7 @@ impl BlockBehavior for BigDripleafBlock {
         let below_block = below.get_block();
         below_block == self.block
             || below_block == &vanilla_blocks::BIG_DRIPLEAF_STEM
-            || below_block.has_tag(&BlockTag::SUPPORTS_BIG_DRIPLEAF)
+            || below_block.has_tag(BlockTag::SUPPORTS_BIG_DRIPLEAF)
     }
 
     fn update_shape(
@@ -247,7 +248,7 @@ impl BlockBehavior for BigDripleafBlock {
         state: BlockStateId,
         world: &Arc<World>,
         hit: &ClipHitResult,
-        _projectile: &dyn Projectile,
+        _projectile: &Projectile<'_>,
     ) {
         self.set_tilt_and_schedule_tick(
             state,
@@ -350,6 +351,7 @@ impl Bonemealable for BigDripleafBlock {
 
 #[cfg(test)]
 mod tests {
+
     use std::sync::Arc;
 
     use glam::DVec3;

@@ -1,3 +1,4 @@
+use crate::entity::prelude::*;
 use std::{
     mem,
     sync::{Arc, Weak, mpsc},
@@ -179,9 +180,9 @@ impl DomainSwitchJob {
         };
         if let UnpreparedDomainPlayerData::SavedRestored { mut data } = data {
             if let Some((yaw, pitch)) = rotation_override {
-                data.rotation = [yaw, pitch];
+                data.entity.rotation = [yaw, pitch];
             }
-            let spawn_position = DVec3::new(data.pos[0], data.pos[1], data.pos[2]);
+            let spawn_position = DVec3::from_array(data.entity.pos);
             let request = world.request_player_spawn_chunks(spawn_position);
             return Ok(DomainSwitchJobPhase::LoadingSpawn {
                 state: DomainPlayerState {
@@ -234,9 +235,9 @@ impl DomainSwitchJob {
     ) -> Result<DomainSwitchJobPhase, String> {
         let state = match data {
             UnpreparedDomainPlayerData::SavedRestored { mut data } => {
-                data.pos = destination.position.to_array();
-                data.rotation = [destination.rotation.0, destination.rotation.1];
-                data.motion = [0.0; 3];
+                data.entity.pos = destination.position.to_array();
+                data.entity.rotation = [destination.rotation.0, destination.rotation.1];
+                data.entity.motion = [0.0; 3];
                 let request = world.request_player_spawn_chunks(destination.position);
                 DomainPlayerState {
                     world,
@@ -271,6 +272,18 @@ impl DomainSwitchJob {
         })
     }
 
+    fn restore_player_in_target(&self, state: &DomainPlayerState) -> bool {
+        let fall_flying = self.player.is_fall_flying();
+        self.player.enter_domain_world(&state.world, |player| {
+            Server::apply_domain_player_state(player, state);
+            if matches!(self.entry, WorldEntry::Exact(_)) {
+                player.set_fall_flying(fall_flying);
+                player.set_on_ground(false);
+                player.land_after_teleport();
+            }
+        })
+    }
+
     fn commit_target_state(&mut self, server: &Arc<Server>, state: DomainPlayerState) -> JobPoll {
         if !self
             .player
@@ -291,19 +304,11 @@ impl DomainSwitchJob {
 
         let mount_player = !matches!(self.entry, WorldEntry::Exact(_));
         let restores = server.prepare_domain_restores(&self.player, &state, mount_player);
-        let restore_player = Arc::clone(&self.player);
-        let fall_flying = self.player.is_fall_flying();
-        self.player
-            .reset_after_detached_domain_restore(Arc::clone(&state.world), || {
-                Server::apply_domain_player_state(&restore_player, &state);
-                if matches!(self.entry, WorldEntry::Exact(_)) {
-                    // Like `/teleport`, the gliding state carries over. A glider stays airborne,
-                    // so it must not keep a saved `on_ground`.
-                    restore_player.set_fall_flying(fall_flying);
-                    restore_player.set_on_ground(false);
-                    restore_player.land_after_teleport();
-                }
-            });
+        if !self.restore_player_in_target(&state) {
+            return self.finish_source_disconnect(Some(
+                "domain switch lost its online registration before target synchronization",
+            ));
+        }
         if !Server::install_domain_restores(&self.player, self.residence_token, &restores) {
             return self.finish_source_disconnect(Some(
                 "domain switch lost its residence before target restore installation",

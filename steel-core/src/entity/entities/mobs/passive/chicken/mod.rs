@@ -1,102 +1,57 @@
 //! Vanilla Chicken entity with variant + sound-variant parity, wing-flap
 //! slow-fall, and periodic egg-laying behavior.
 
-use std::str::FromStr;
-use std::sync::{Arc, Weak};
-use steel_utils::random::legacy_random::LegacyRandom;
-
-use crate::loot::vanilla_loot_tables;
-use crate::loot::{LootContext, LootTableRef};
-use glam::DVec3;
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::NbtCompound;
-use steel_macros::entity_behavior;
-use steel_registry::chicken_sound_variant::{ChickenAge, ChickenSoundVariantRef};
-use steel_registry::chicken_variant::ChickenVariantRef;
-use steel_registry::data_components::vanilla_components::{CHICKEN_SOUND_VARIANT, CHICKEN_VARIANT};
-use steel_registry::entity_type::{
-    EntityAttachmentPoint, EntityAttachments, EntityDimensions, EntityTypeRef,
-};
-use steel_registry::item_stack::ItemStack;
-use steel_registry::sound_event::SoundEventRef;
-use steel_registry::vanilla_entity_data::ChickenEntityData;
-use steel_registry::vanilla_item_tags::ItemTag;
-use steel_registry::{
-    REGISTRY, RegistryExt, RegistryReference, TaggedRegistryExt, sound_events, vanilla_game_events,
-};
-use steel_utils::locks::SyncMutex;
-use steel_utils::nbt::NbtValueInput as _;
-use steel_utils::types::InteractionHand;
-use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, Identifier};
-
-use crate::behavior::InteractionResult;
-use crate::entity::ai::goal::{
-    BreedGoal, FloatGoal, FollowParentGoal, LookAtPlayerGoal, PanicGoal, RandomLookAroundGoal,
-    TemptGoal, WaterAvoidingRandomStrollGoal,
-};
-use crate::entity::ai::path::PathType;
-use crate::entity::damage::DamageSource;
-use crate::entity::{
-    AgeableMob, AgeableMobBase, Animal, AnimalBase, DefaultEntityPush, Entity, EntityBase,
-    EntityBaseLoad, EntityPose, EntitySpawnReason, EntitySyncedData, LivingEntity,
-    LivingEntityBase, Mob, MobBase, PathfinderMob, RiderMove, SharedEntity, SpawnGroupData,
-    SpawnRule, entity_loot_ref, living_loot_equipment, position_rider_default,
-    sync_dirty_mob_effects,
-};
+use crate::entity::EntitySpawnReason;
+use crate::entity::LivingTable;
+use crate::entity::SpawnGroupData;
+use crate::entity::ageable;
+use crate::entity::entity;
+use crate::entity::prelude::*;
+use crate::entity::{MobTable, RiderMove};
 use crate::physics::MoveResult;
-use crate::player::Player;
 use crate::world::{DifficultyInstance, World};
 use crate::worldgen::spawn::finalize::{
     DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, required_variant, variant_initializer,
     with_ageable_group,
 };
 use crate::worldgen::spawn::rules::WorldgenSpawnRule;
+use std::sync::Arc;
+use steel_registry::{SoundVariantRegistry as _, SpawnVariantRegistry as _};
+use steel_utils::nbt::NbtValueInput as _;
 
-const CHICKEN_BABY_PASSENGER_ATTACHMENTS: [EntityAttachmentPoint; 1] =
-    [EntityAttachmentPoint::new(0.0, 0.375, 0.0)];
-const CHICKEN_BABY_WIDTH: f32 = 0.3;
-const CHICKEN_BABY_HEIGHT: f32 = 0.4;
-const CHICKEN_BABY_EYE_HEIGHT: f32 = 0.28125;
+use crate::loot::vanilla_loot_tables;
+use glam::DVec3;
+use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
+use simdnbt::owned::NbtCompound;
+use steel_macros::entity_behavior;
+use steel_registry::chicken_sound_variant::{
+    ChickenAge, ChickenSoundVariantRef, ChickenSoundVariantRegistry,
+};
+use steel_registry::chicken_variant::{ChickenVariantRef, ChickenVariantRegistry};
+use steel_registry::data_components::vanilla_components::{CHICKEN_SOUND_VARIANT, CHICKEN_VARIANT};
+use steel_registry::entity_type::EntityTypeRef;
+use steel_registry::item_stack::ItemStack;
+use steel_registry::vanilla_entity_data::ChickenEntityData;
+use steel_registry::vanilla_item_tags::ItemTag;
+use steel_registry::{
+    REGISTRY, RegistryReference, TaggedRegistryExt, sound_events, vanilla_game_events,
+};
+use steel_utils::locks::SyncMutex;
+use steel_utils::{BlockPos, BlockStateId};
 
-const CHICKEN_BABY_DIMENSIONS: EntityDimensions = EntityDimensions::new_with_attachments(
-    CHICKEN_BABY_WIDTH,
-    CHICKEN_BABY_HEIGHT,
-    CHICKEN_BABY_EYE_HEIGHT,
-    EntityAttachments::new(&CHICKEN_BABY_PASSENGER_ATTACHMENTS, &[], &[], &[]),
-);
-
-/// Flap speed gained per tick while airborne (vanilla `Chicken.aiStep`).
-const FLAP_SPEED_AIR_GAIN: f32 = 4.0;
-/// Flap speed lost per tick while grounded (vanilla `Chicken.aiStep`).
-const FLAP_SPEED_GROUND_LOSS: f32 = 1.0;
-/// Scales the per-tick flap-speed adjustment (vanilla `Chicken.aiStep`).
-const FLAP_SPEED_ADJUST_SCALE: f32 = 0.3;
-const FLAP_SPEED_MIN: f32 = 0.0;
-const FLAP_SPEED_MAX: f32 = 1.0;
-/// Flapping strength restored whenever the chicken is airborne.
-const MIN_FLAPPING_STRENGTH: f32 = 1.0;
-/// Multiplicative flapping-strength decay per tick.
-const FLAPPING_STRENGTH_DECAY: f32 = 0.9;
-/// Scales accumulated flap rotation (vanilla `Chicken.aiStep`).
-const FLAP_ROTATION_SCALE: f32 = 2.0;
-/// Downward velocity multiplier while airborne, producing the chicken slow-fall.
-const FALL_DRAG_Y: f32 = 0.6;
-/// Divisor converting flap speed into the next flap distance threshold.
-const NEXT_FLAP_SPEED_DIVISOR: f32 = 2.0;
-
-/// Minimum ticks between egg lays (vanilla `nextInt(6000) + 6000`).
-const EGG_LAY_MIN_DELAY_TICKS: i32 = 6000;
-/// Range of the randomized egg-lay delay in ticks.
-const EGG_LAY_RANDOM_RANGE_TICKS: i32 = 6000;
-const EGG_LAY_SOUND_VOLUME: f32 = 1.0;
-const EGG_LAY_SOUND_BASE_PITCH: f32 = 1.0;
-/// Pitch jitter around the base egg-lay sound pitch.
-const EGG_LAY_SOUND_PITCH_JITTER: f32 = 0.2;
-/// Offset at which laid eggs spawn above the chicken's feet.
-const EGG_LAY_SPAWN_Y_OFFSET: f64 = 0.0;
-
-/// Experience rewarded for a chicken jockey (vanilla `Chicken.getBaseExperienceReward`).
-const CHICKEN_JOCKEY_EXPERIENCE_REWARD: i32 = 10;
+use crate::entity::EntityProps;
+use crate::entity::EntityTable;
+use crate::entity::ageable::{Age, AgeableProps, AgeableTable};
+use crate::entity::ai::goal::{
+    BreedGoal, FloatGoal, FollowParentGoal, LookAtPlayerGoal, PanicGoal, RandomLookAroundGoal,
+    TemptGoal, WaterAvoidingRandomStrollGoal,
+};
+use crate::entity::ai::path::PathType;
+use crate::entity::animal::{self, AnimalProps, AnimalTable, Breeding};
+use crate::entity::variant::{self, Variants};
+use crate::entity::{
+    Entity, EntityBase, LivingEntityBase, LivingProps, MobBase, MobProps, SpawnRule,
+};
 
 /// Runtime state unique to chickens: wing-flap animation, egg timer, and jockey flag.
 #[derive(Debug, Clone, Copy)]
@@ -128,31 +83,66 @@ impl ChickenState {
 
 /// Vanilla chicken entity.
 #[entity_behavior(class = "Chicken", spawn_rule)]
+#[derive(Entity)]
+#[entity(save = Self::save_chicken, load = Self::load_chicken)]
 pub struct ChickenEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
+    #[entity(component)]
     living_base: LivingEntityBase,
+    #[entity(component)]
     mob_base: MobBase,
-    ageable_base: AgeableMobBase,
-    animal_base: AnimalBase,
-    chicken_state: SyncMutex<ChickenState>,
+    #[entity(component)]
+    age: Age,
+    #[entity(component)]
+    breeding: Breeding,
+    state: SyncMutex<ChickenState>,
     entity_data: SyncMutex<ChickenEntityData>,
 }
 
-// SAFETY: This key is owned by Steel and uniquely identifies `ChickenEntity`.
-unsafe impl DowncastType for ChickenEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/chicken");
+impl FromEntityBase for ChickenEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        let mut entity_data = ChickenEntityData::new();
+        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
+        let mob_base = MobBase::new(Self::construct);
+        let mut state = ChickenState::new();
+        state.egg_time = Self::roll_egg_lay_time();
+
+        Self {
+            base,
+            entity_type,
+            living_base,
+            mob_base,
+            age: Age::new(),
+            breeding: Breeding::new(),
+            state: SyncMutex::new(state),
+            entity_data: SyncMutex::new(entity_data),
+        }
+    }
+}
+
+impl AgeableTable for ChickenEntity {
+    const AGEABLE: AgeableProps<Self> = AgeableProps {
+        breed_offspring: variant::breed_offspring::<Self>,
+    };
+}
+
+impl AnimalTable for ChickenEntity {
+    const ANIMAL: AnimalProps<Self> = AnimalProps {
+        is_food: |_, item_stack| Self::is_food(item_stack),
+        ..AnimalProps::new()
+    };
 }
 
 impl ChickenEntity {
     /// Vanilla `SpawnPlacements` predicate: `Animal.checkAnimalSpawnRules`.
     pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, random| {
-        <Self as Animal>::check_animal_spawn_rules(entity_type, level, spawn_reason, pos, random)
+        animal::check_animal_spawn_rules(entity_type, level, spawn_reason, pos, random)
     };
 
     pub(crate) const WORLDGEN_SPAWN_RULE: WorldgenSpawnRule =
         WorldgenSpawnRule::new(|level, spawn_reason, pos| {
-            <Self as Animal>::check_animal_spawn_placement(level, spawn_reason, pos)
+            animal::check_animal_spawn_placement(level, spawn_reason, pos)
         });
 
     pub(crate) const WORLDGEN_SPAWN_GROUP: SpawnGroupFactory = |run| {
@@ -171,122 +161,35 @@ impl ChickenEntity {
         });
     };
 
-    /// Creates a new chicken at runtime.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
-        Self::new_with_base(
-            EntityBase::new(id, position, entity_type.dimensions, world),
-            entity_type,
-        )
-    }
-
-    /// Reconstructs a chicken from persisted base entity state.
-    #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
-        Self::new_with_base(
-            EntityBase::from_load(load, entity_type.dimensions),
-            entity_type,
-        )
-    }
-
-    fn new_with_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        let living_base = LivingEntityBase::new(entity_type);
-        let mob_base = MobBase::new();
-        let ageable_base = AgeableMobBase::new();
-        let animal_base = AnimalBase::new();
-        AnimalBase::initialize_pathfinding_malus(&mob_base);
-        // Chickens do not avoid water (`setPathfindingMalus(PathType.WATER, 0.0F)`).
+    /// `Mob`'s constructor registers goals before `Animal`'s sets its malus;
+    /// `Chicken`'s then clears the water malus.
+    fn construct(mob_base: &MobBase) {
+        Self::register_goals(mob_base);
+        animal::construct(mob_base);
+        // Chickens do not avoid water.
         mob_base
             .pathfinding_malus()
             .lock()
             .set(PathType::Water, 0.0);
-        let mut chicken_state = ChickenState::new();
-        chicken_state.egg_time = Self::roll_egg_lay_time();
-        let mut entity_data = ChickenEntityData::new();
-        living_base.initialize_synced_data(&mut entity_data);
-
-        {
-            // Keep vanilla Chicken goal priorities and speeds in the same order.
-            let mut goal_selector = mob_base.goal_selector().lock();
-            goal_selector.add_goal(0, FloatGoal::new(&mob_base));
-            goal_selector.add_goal(1, PanicGoal::new(1.4));
-            goal_selector.add_goal(2, BreedGoal::new(1.0));
-            goal_selector.add_goal(
-                3,
-                TemptGoal::new(
-                    1.0,
-                    |item_stack| {
-                        REGISTRY
-                            .items
-                            .is_in_tag(item_stack.item(), &ItemTag::CHICKEN_FOOD)
-                    },
-                    false,
-                ),
-            );
-            goal_selector.add_goal(4, FollowParentGoal::new(1.1));
-            goal_selector.add_goal(5, WaterAvoidingRandomStrollGoal::new(1.0));
-            goal_selector.add_goal(6, LookAtPlayerGoal::new(6.0));
-            goal_selector.add_goal(7, RandomLookAroundGoal::new());
-        }
-
-        Self {
-            base,
-            entity_type,
-            living_base,
-            mob_base,
-            ageable_base,
-            animal_base,
-            chicken_state: SyncMutex::new(chicken_state),
-            entity_data: SyncMutex::new(entity_data),
-        }
     }
 
-    /// Sets the active chicken variant by registry entry.
-    pub fn set_variant(&self, variant: ChickenVariantRef) {
-        self.entity_data
-            .lock()
-            .variant
-            .set(RegistryReference::new(variant));
-    }
-
-    /// Returns the active chicken variant, falling back to temperate when invalid.
-    #[must_use]
-    pub fn variant(&self) -> ChickenVariantRef {
-        self.entity_data.lock().variant.get().value()
-    }
-
-    /// Sets the active chicken sound variant by registry entry.
-    pub fn set_sound_variant(&self, sound_variant: ChickenSoundVariantRef) {
-        self.entity_data
-            .lock()
-            .sound_variant
-            .set(RegistryReference::new(sound_variant));
-    }
-
-    /// Returns the active chicken sound variant, falling back to classic when invalid.
-    #[must_use]
-    pub fn sound_variant(&self) -> ChickenSoundVariantRef {
-        self.entity_data.lock().sound_variant.get().value()
-    }
-
-    fn set_variant_by_key(&self, key: &Identifier) -> bool {
-        let Some(variant) = REGISTRY.chicken_variants.by_key(key) else {
-            return false;
-        };
-        self.set_variant(variant);
-        true
-    }
-
-    fn set_sound_variant_by_key(&self, key: &Identifier) {
-        if let Some(sound_variant) = REGISTRY.chicken_sound_variants.by_key(key) {
-            self.set_sound_variant(sound_variant);
-        }
+    /// `Chicken.registerGoals`.
+    fn register_goals(mob_base: &MobBase) {
+        let goal_selector = mob_base.goal_selector();
+        goal_selector.add_goal(0, FloatGoal::new(mob_base));
+        goal_selector.add_goal(1, PanicGoal::new(1.4));
+        goal_selector.add_goal(2, BreedGoal::new(1.0));
+        goal_selector.add_goal(3, TemptGoal::new(1.0, Self::is_food, false));
+        goal_selector.add_goal(4, FollowParentGoal::new(1.1));
+        goal_selector.add_goal(5, WaterAvoidingRandomStrollGoal::new(1.0));
+        goal_selector.add_goal(6, LookAtPlayerGoal::new(6.0));
+        goal_selector.add_goal(7, RandomLookAroundGoal::new());
     }
 
     /// Returns the sound set for this chicken's current age (vanilla `Chicken.getSoundSet`).
     fn current_sound_set(&self) -> &'static ChickenAge {
         let sound_variant = self.sound_variant();
-        if AgeableMob::is_baby(self) {
+        if self.animal().is_baby() {
             &sound_variant.baby_sounds
         } else {
             &sound_variant.adult_sounds
@@ -298,33 +201,33 @@ impl ChickenEntity {
     pub fn is_food(item_stack: &ItemStack) -> bool {
         REGISTRY
             .items
-            .is_in_tag(item_stack.item(), &ItemTag::CHICKEN_FOOD)
+            .is_in_tag(item_stack.item(), ItemTag::CHICKEN_FOOD)
     }
 
     /// Returns whether this chicken is currently ridden by a chicken jockey mob.
     #[must_use]
     pub fn is_chicken_jockey(&self) -> bool {
-        self.chicken_state.lock().is_chicken_jockey
+        self.state.lock().is_chicken_jockey
     }
 
     /// Sets whether this chicken is a chicken jockey mount.
     pub fn set_chicken_jockey(&self, is_chicken_jockey: bool) {
-        self.chicken_state.lock().is_chicken_jockey = is_chicken_jockey;
+        self.state.lock().is_chicken_jockey = is_chicken_jockey;
     }
 
     /// Returns the remaining ticks before the next egg is laid.
     fn egg_time(&self) -> i32 {
-        self.chicken_state.lock().egg_time
+        self.state.lock().egg_time
     }
 
     /// Sets the remaining ticks before the next egg is laid.
     fn set_egg_time(&self, egg_time: i32) {
-        self.chicken_state.lock().egg_time = egg_time;
+        self.state.lock().egg_time = egg_time;
     }
 
     /// Rolls the vanilla randomized delay before the next egg lay.
     fn roll_egg_lay_time() -> i32 {
-        EGG_LAY_MIN_DELAY_TICKS + rand::random_range(0..EGG_LAY_RANDOM_RANGE_TICKS)
+        6000 + rand::random_range(0..6000)
     }
 
     /// Runs vanilla `Chicken.aiStep` wing-flap and slow-fall side effects.
@@ -333,40 +236,31 @@ impl ChickenEntity {
         let velocity = self.velocity();
 
         {
-            let mut state = self.chicken_state.lock();
+            let mut state = self.state.lock();
             state.o_flap = state.flap;
             state.o_flap_speed = state.flap_speed;
-            let adjustment = if on_ground {
-                -FLAP_SPEED_GROUND_LOSS
-            } else {
-                FLAP_SPEED_AIR_GAIN
-            };
-            state.flap_speed = (state.flap_speed + adjustment * FLAP_SPEED_ADJUST_SCALE)
-                .clamp(FLAP_SPEED_MIN, FLAP_SPEED_MAX);
-            if !on_ground && state.flapping < MIN_FLAPPING_STRENGTH {
-                state.flapping = MIN_FLAPPING_STRENGTH;
+            let adjustment = if on_ground { -1.0 } else { 4.0 };
+            state.flap_speed = (state.flap_speed + adjustment * 0.3).clamp(0.0, 1.0);
+            if !on_ground && state.flapping < 1.0 {
+                state.flapping = 1.0;
             }
-            state.flapping *= FLAPPING_STRENGTH_DECAY;
-            state.flap += state.flapping * FLAP_ROTATION_SCALE;
+            state.flapping *= 0.9;
+            state.flap += state.flapping * 2.0;
         }
 
         if !on_ground && velocity.y < 0.0 {
-            self.set_velocity(DVec3::new(
-                velocity.x,
-                velocity.y * f64::from(FALL_DRAG_Y),
-                velocity.z,
-            ));
+            self.set_velocity(DVec3::new(velocity.x, velocity.y * 0.6, velocity.z));
         }
     }
 
     /// Runs vanilla `Chicken.aiStep` egg-laying side effects.
     fn tick_egg_laying(&self) {
-        if self.level().is_none() || !Entity::is_alive(self) || AgeableMob::is_baby(self) {
+        if self.level().is_none() || !self.is_alive() || self.animal().is_baby() {
             return;
         }
 
         let should_lay_egg = {
-            let mut state = self.chicken_state.lock();
+            let mut state = self.state.lock();
             // Vanilla gates egg laying on `!isChickenJockey()`.
             if state.is_chicken_jockey {
                 return;
@@ -376,73 +270,55 @@ impl ChickenEntity {
         };
 
         if should_lay_egg {
-            if self.drop_gift_loot_table(&vanilla_loot_tables::GAMEPLAY_CHICKEN_LAY) {
-                let pitch = EGG_LAY_SOUND_BASE_PITCH
-                    + (rand::random::<f32>() - rand::random::<f32>()) * EGG_LAY_SOUND_PITCH_JITTER;
-                self.play_sound(
-                    &sound_events::ENTITY_CHICKEN_EGG,
-                    EGG_LAY_SOUND_VOLUME,
-                    pitch,
-                );
+            if self
+                .living()
+                .drop_from_gift_loot_table(&vanilla_loot_tables::GAMEPLAY_CHICKEN_LAY)
+            {
+                let pitch = 1.0 + (rand::random::<f32>() - rand::random::<f32>()) * 0.2;
+                self.play_sound(&sound_events::ENTITY_CHICKEN_EGG, 1.0, pitch);
                 self.game_event(&vanilla_game_events::ENTITY_PLACE);
             }
             self.set_egg_time(Self::roll_egg_lay_time());
         }
     }
 
-    /// Rolls a gift loot table at this entity's position and drops each result.
-    ///
-    /// Mirrors vanilla `LivingEntity.dropFromGiftLootTable` for the
-    /// `gameplay/chicken_lay` table, returning whether any item was dropped.
-    fn drop_gift_loot_table(&self, loot_table: LootTableRef) -> bool {
-        let Some(world) = self.level() else {
-            return false;
-        };
-        let position = self.position();
-        let equipment = living_loot_equipment(self);
-        let items = world.with_loot_random(Some(loot_table), 0, |rng| {
-            // Vanilla `LootContextParamSets.GIFT` carries only ORIGIN and THIS_ENTITY.
-            let mut context = LootContext::new(rng)
-                .with_world(&world)
-                .with_origin(position)
-                .with_this_entity(entity_loot_ref(self, Some(&equipment)));
-            loot_table.get_random_items(&mut context)
-        });
-        let items = match items {
-            Ok(items) => items,
-            Err(error) => {
-                log::error!("Failed to generate gift loot {}: {error}", loot_table.key);
-                return false;
-            }
-        };
-        let dropped_any = !items.is_empty();
-        for item in items {
-            self.spawn_at_location(item, EGG_LAY_SPAWN_Y_OFFSET);
+    /// `Chicken.finalizeSpawn` picks the variants before `super`.
+    fn mob_finalize_spawn(
+        &self,
+        world: &Arc<World>,
+        difficulty: DifficultyInstance,
+        reason: EntitySpawnReason,
+        group_data: Option<SpawnGroupData>,
+    ) -> Option<SpawnGroupData> {
+        variant::pick_spawn_variants(self, world);
+        ageable::finalize_spawn(self, world, difficulty, reason, group_data)
+    }
+
+    /// `Chicken.aiStep`: flapping and egg laying after `super`.
+    fn living_ai_step(&self) -> Option<MoveResult> {
+        let movement = animal::ai_step(self);
+        self.tick_flapping();
+        self.tick_egg_laying();
+        movement
+    }
+
+    /// `Chicken.getBaseExperienceReward`: jockeys give 10 instead of `super`.
+    fn living_base_experience_reward(&self) -> i32 {
+        if self.is_chicken_jockey() {
+            return 10;
         }
-        dropped_any
-    }
-}
-
-impl DefaultEntityPush for ChickenEntity {}
-
-impl Entity for ChickenEntity {
-    fn is_hard_collision_relevant(&self) -> bool {
-        false
+        animal::base_experience_reward(self)
     }
 
-    fn as_default_entity_push(&self) -> Option<&dyn DefaultEntityPush> {
-        Some(self)
+    /// `Chicken.positionRider` after `super`: the rider faces the chicken's way.
+    fn entity_position_rider(&self, passenger: &dyn Entity, move_behavior: RiderMove) {
+        entity::position_rider(self, passenger, move_behavior);
+        if let Some(living) = passenger.as_living_entity() {
+            living.set_y_body_rot(self.living().y_body_rot());
+        }
     }
 
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
-
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    fn apply_implicit_item_components(&self, item_stack: &ItemStack) {
+    fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
         if let Some(variant) = item_stack.get(CHICKEN_VARIANT) {
             self.set_variant(variant.value());
         }
@@ -451,69 +327,28 @@ impl Entity for ChickenEntity {
         }
     }
 
-    fn base_tick(&self) {
-        Mob::base_tick_mob(self);
-    }
-
-    fn dimensions_for_pose(&self, _pose: EntityPose) -> EntityDimensions {
-        let scale = LivingEntity::get_scale(self);
-        if AgeableMob::is_baby(self) {
-            CHICKEN_BABY_DIMENSIONS.scale(scale)
-        } else if self.entity_type.fixed {
-            self.entity_type.dimensions
-        } else {
-            self.entity_type.dimensions.scale(scale)
-        }
-    }
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn update_data_before_sync(&self) {
-        if let Some(display) = sync_dirty_mob_effects(&self.living_base, &self.entity_data) {
-            self.entity_data
-                .set_base_glowing_flag(self.has_glowing_tag() || display.glowing);
-        }
-    }
-
-    fn play_step_sound(&self, _pos: BlockPos, _block_state: BlockStateId) {
+    fn entity_play_step_sound(&self, _pos: BlockPos, _block_state: BlockStateId) {
         self.play_sound(self.current_sound_set().step_sound, 0.15, 1.0);
     }
 
-    fn is_flapping(&self) -> bool {
+    fn entity_is_flapping(&self) -> bool {
         let fly_dist = self.base().movement_progress().fly_dist();
-        fly_dist > self.chicken_state.lock().next_flap
+        fly_dist > self.state.lock().next_flap
     }
 
-    fn on_flap(&self) {
+    fn entity_on_flap(&self) {
         let fly_dist = self.base().movement_progress().fly_dist();
-        let mut state = self.chicken_state.lock();
-        state.next_flap = fly_dist + state.flap_speed / NEXT_FLAP_SPEED_DIVISOR;
+        let mut state = self.state.lock();
+        state.next_flap = fly_dist + state.flap_speed / 2.0;
     }
 
-    fn position_rider(&self, passenger: &dyn Entity, move_behavior: RiderMove) {
-        position_rider_default(self, passenger, move_behavior);
-        if let Some(living) = passenger.as_living_entity() {
-            living.set_y_body_rot(self.y_body_rot());
-        }
-    }
-
-    fn save_additional(&self, nbt: &mut NbtCompound) {
-        self.save_mob(nbt);
-        self.save_ageable_mob(nbt);
-        self.save_animal(nbt);
+    fn save_chicken(&self, nbt: &mut NbtCompound) {
         nbt.insert("IsChickenJockey", i8::from(self.is_chicken_jockey()));
         nbt.insert("EggLayTime", self.egg_time());
-        nbt.insert("variant", self.variant().key.to_string());
-        nbt.insert("sound_variant", self.sound_variant().key.to_string());
+        variant::save(self, nbt);
     }
 
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.load_mob(nbt);
-        self.load_ageable_mob(nbt);
-        self.load_animal(nbt);
-
+    fn load_chicken(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
         self.set_chicken_jockey(
             nbt.byte_value("IsChickenJockey")
                 .is_some_and(|value| value != 0),
@@ -521,204 +356,76 @@ impl Entity for ChickenEntity {
         if let Some(egg_time) = nbt.int_value("EggLayTime") {
             self.set_egg_time(egg_time);
         }
-        if let Some(variant) = nbt.string("variant")
-            && let Ok(key) = Identifier::from_str(variant.to_str().as_ref())
-        {
-            self.set_variant_by_key(&key);
-        }
-        if let Some(sound_variant) = nbt.string("sound_variant")
-            && let Ok(key) = Identifier::from_str(sound_variant.to_str().as_ref())
-        {
-            self.set_sound_variant_by_key(&key);
-        }
+        variant::load(self, nbt);
     }
 }
 
-impl LivingEntity for ChickenEntity {
-    fn living_base(&self) -> &LivingEntityBase {
-        &self.living_base
+impl MobTable for ChickenEntity {
+    const MOB: MobProps<Self> = MobProps {
+        ambient_sound: |chicken| Some(chicken.current_sound_set().ambient_sound),
+        // Chicken jockeys persist like their rider.
+        remove_when_far_away: |chicken, _| chicken.is_chicken_jockey(),
+        finalize_spawn: Self::mob_finalize_spawn,
+        ..animal::mob_props()
+    };
+}
+
+impl LivingTable for ChickenEntity {
+    const LIVING: LivingProps<Self> = LivingProps {
+        hurt_sound: |chicken, _| Some(chicken.current_sound_set().hurt_sound),
+        death_sound: |chicken| Some(chicken.current_sound_set().death_sound),
+        chicken_loot_variant: |chicken| Some(&chicken.variant().key),
+        ai_step: Self::living_ai_step,
+        base_experience_reward: Self::living_base_experience_reward,
+        ..animal::living_props()
+    };
+}
+
+impl Variants for ChickenEntity {
+    type VariantRegistry = ChickenVariantRegistry;
+    type SoundVariantRegistry = ChickenSoundVariantRegistry;
+
+    fn variant_registry() -> &'static ChickenVariantRegistry {
+        &REGISTRY.chicken_variants
     }
 
-    fn get_health(&self) -> f32 {
-        *self.entity_data.lock().living_entity().health.get()
+    fn sound_variant_registry() -> &'static ChickenSoundVariantRegistry {
+        &REGISTRY.chicken_sound_variants
     }
 
-    fn set_health(&self, health: f32) {
-        let max_health = self.get_max_health();
-        let clamped = health.clamp(0.0, max_health);
+    fn variant(&self) -> ChickenVariantRef {
+        self.entity_data.lock().variant.get().value()
+    }
+
+    fn set_variant(&self, variant: ChickenVariantRef) {
         self.entity_data
             .lock()
-            .living_entity_mut()
-            .health
-            .set(clamped);
+            .variant
+            .set(RegistryReference::new(variant));
     }
 
-    fn hurt_sound(&self, _source: &DamageSource) -> Option<SoundEventRef> {
-        Some(self.current_sound_set().hurt_sound)
+    fn sound_variant(&self) -> ChickenSoundVariantRef {
+        self.entity_data.lock().sound_variant.get().value()
     }
 
-    fn death_sound(&self) -> Option<SoundEventRef> {
-        Some(self.current_sound_set().death_sound)
-    }
-
-    fn chicken_loot_variant(&self) -> Option<&Identifier> {
-        Some(&self.variant().key)
-    }
-
-    fn base_experience_reward(&self) -> i32 {
-        if self.is_chicken_jockey() {
-            CHICKEN_JOCKEY_EXPERIENCE_REWARD
-        } else {
-            Animal::base_experience_reward_animal(self)
-        }
-    }
-
-    fn server_ai_step(&self, entity: &SharedEntity) {
-        Mob::mob_server_ai_step(self, entity);
-    }
-
-    fn ai_step(&self, entity: &SharedEntity) -> Option<MoveResult> {
-        let result = Mob::mob_ai_step(self, entity);
-
-        AgeableMob::tick_ageable_mob(self);
-        Animal::tick_animal_love(self);
-        self.tick_flapping();
-        self.tick_egg_laying();
-        result
-    }
-}
-
-impl AgeableMob for ChickenEntity {
-    fn ageable_base(&self) -> &AgeableMobBase {
-        &self.ageable_base
-    }
-
-    fn is_age_locked(&self) -> bool {
-        *self.entity_data.lock().ageable_mob().age_locked.get()
-    }
-
-    fn set_age_locked(&self, age_locked: bool) {
+    fn set_sound_variant(&self, sound_variant: ChickenSoundVariantRef) {
         self.entity_data
             .lock()
-            .ageable_mob_mut()
-            .age_locked
-            .set(age_locked);
-    }
-
-    fn set_synced_baby(&self, baby: bool) {
-        self.entity_data.lock().ageable_mob_mut().baby.set(baby);
-    }
-
-    fn age_boundary_changed(&self, _baby: bool) {
-        self.refresh_dimensions();
-    }
-
-    fn breed_variant_key(&self) -> Option<&Identifier> {
-        Some(&self.variant().key)
-    }
-
-    fn set_breed_variant_key(&self, key: &Identifier) -> bool {
-        self.set_variant_by_key(key)
-    }
-
-    fn initialize_breed_offspring(&self, partner: &dyn AgeableMob, offspring: &dyn AgeableMob) {
-        let use_self_variant = rand::random::<bool>();
-        let variant_key = if use_self_variant {
-            self.breed_variant_key()
-        } else {
-            partner.breed_variant_key()
-        };
-        let Some(variant_key) = variant_key else {
-            return;
-        };
-
-        if !offspring.set_breed_variant_key(variant_key) {
-            log::error!("chicken offspring could not inherit breeding variant {variant_key}");
-        }
+            .sound_variant
+            .set(RegistryReference::new(sound_variant));
     }
 }
 
-impl Animal for ChickenEntity {
-    fn animal_base(&self) -> &AnimalBase {
-        &self.animal_base
-    }
-
-    fn is_food(&self, item_stack: &ItemStack) -> bool {
-        ChickenEntity::is_food(item_stack)
-    }
+impl EntityTable for ChickenEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        apply_implicit_item_components: Self::entity_apply_implicit_item_components,
+        play_step_sound: Self::entity_play_step_sound,
+        is_flapping: Self::entity_is_flapping,
+        on_flap: Self::entity_on_flap,
+        position_rider: Self::entity_position_rider,
+        ..animal::entity_props()
+    };
 }
-
-impl Mob for ChickenEntity {
-    fn mob_base(&self) -> &MobBase {
-        &self.mob_base
-    }
-
-    fn tick_goal_selectors(&self, entity: &SharedEntity) {
-        PathfinderMob::tick_pathfinder_goal_selectors(self, entity);
-    }
-
-    fn tick_path_navigation(&self) {
-        PathfinderMob::tick_pathfinder_path_navigation(self);
-    }
-
-    fn custom_server_ai_step(&self) {
-        Animal::custom_server_ai_step_animal(self);
-    }
-
-    fn ambient_sound(&self) -> Option<SoundEventRef> {
-        Some(self.current_sound_set().ambient_sound)
-    }
-
-    fn remove_when_far_away(&self, _dist_sqr: f64) -> bool {
-        // Chicken jockeys persist like their rider (vanilla `Chicken.removeWhenFarAway`).
-        self.is_chicken_jockey()
-    }
-
-    fn finalize_spawn(
-        &self,
-        world: &Arc<World>,
-        difficulty: DifficultyInstance,
-        spawn_reason: EntitySpawnReason,
-        group_data: Option<SpawnGroupData>,
-    ) -> Option<SpawnGroupData> {
-        let biome = world.biome_at(self.block_position());
-        // Mirrors the cow/pig convention.
-        let (variant, sound_variant) = {
-            let mut random = LegacyRandom::from_seed(rand::random());
-            let variant = biome.and_then(|biome| {
-                REGISTRY
-                    .chicken_variants
-                    .select_spawn_variant(biome, &mut random)
-            });
-            let sound_variant = REGISTRY.chicken_sound_variants.pick_random(&mut random);
-            (variant, sound_variant)
-        };
-
-        if let Some(variant) = variant {
-            self.set_variant(variant);
-        }
-
-        if let Some(sound_variant) = sound_variant {
-            self.set_sound_variant(sound_variant);
-        }
-
-        self.finalize_spawn_ageable_mob(world, difficulty, spawn_reason, group_data)
-    }
-
-    fn mob_interact(&self, player: &Player, hand: InteractionHand) -> InteractionResult {
-        Animal::mob_interact_animal(self, player, hand)
-    }
-
-    fn mob_flags(&self) -> i8 {
-        *self.entity_data.lock().mob().mob_flags.get()
-    }
-
-    fn set_mob_flags(&self, flags: i8) {
-        self.entity_data.lock().mob_mut().mob_flags.set(flags);
-    }
-}
-
-impl PathfinderMob for ChickenEntity {}
 
 #[cfg(test)]
 mod tests;

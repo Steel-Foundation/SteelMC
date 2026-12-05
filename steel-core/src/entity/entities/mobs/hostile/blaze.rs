@@ -1,41 +1,32 @@
-use std::iter::empty;
-use std::sync::Weak;
+//! Vanilla `Blaze`.
 
 use glam::DVec3;
-use rand::Rng;
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::NbtCompound;
 use steel_macros::entity_behavior;
-use steel_protocol::packets::game::SoundSource;
-use steel_registry::entity_type::{EntityDimensions, EntityTypeRef};
-use steel_registry::sound_event::SoundEventRef;
+use steel_registry::entity_type::EntityTypeRef;
+use steel_registry::sound_events;
 use steel_registry::vanilla_entity_data::BlazeEntityData;
-use steel_registry::{sound_events, vanilla_attributes};
 use steel_utils::locks::SyncMutex;
-use steel_utils::{BlockPos, DowncastType, DowncastTypeKey};
 
 use crate::entity::ai::goal::{
     BlazeAttackGoal, HurtByTargetGoal, LookAtPlayerGoal, MoveTowardsRestrictionGoal,
     NearestAttackableTargetGoal, RandomLookAroundGoal, WaterAvoidingRandomStrollGoal,
 };
 use crate::entity::ai::path::PathType;
-use crate::entity::damage::DamageSource;
+use crate::entity::mob;
+use crate::entity::monster::{self, Enemy};
+use crate::entity::prelude::*;
 use crate::entity::projectile::triangle_random;
 use crate::entity::{
-    DefaultEntityPush, Entity, EntityBase, EntityBaseLoad, EntityPose, EntitySpawnReason,
-    EntitySyncedData, LivingEntity, LivingEntityBase, Mob, MobBase, Monster, PathfinderMob,
-    SharedEntity, SpawnRule, sync_dirty_mob_effects,
+    EntityBase, EntityProps, EntityTable, LivingEntityBase, LivingProps, LivingTable, MobBase,
+    MobProps, MobTable, SpawnRule,
 };
 use crate::physics::MoveResult;
-use crate::world::{LevelReader, World};
 
-const DEFAULT_STEP_HEIGHT: f32 = 0.6;
 const FALL_SPEED_MULTIPLIER: f64 = 0.6;
 const LOOK_AT_PLAYER_RANGE: f64 = 8.0;
 const XP_REWARD: i32 = 10;
-/// Vanilla `Blaze.allowedHeightOffset` initial value.
 const ALLOWED_HEIGHT_OFFSET_INITIAL: f32 = 0.5;
-/// Vanilla triangle mode for the random allowed height offset.
+/// Triangle mode of the random allowed height offset.
 const ALLOWED_HEIGHT_OFFSET_MODE: f64 = 0.5;
 const ALLOWED_HEIGHT_OFFSET_DEVIATION: f64 = 6.891;
 const ALLOWED_HEIGHT_OFFSET_CHANGE_INTERVAL: i32 = 100;
@@ -43,7 +34,6 @@ const ALLOWED_HEIGHT_OFFSET_CHANGE_INTERVAL: i32 = 100;
 /// double expression.
 const RISE_IMPULSE_TARGET_Y: f64 = 0.3_f32 as f64;
 const RISE_IMPULSE_SCALE: f64 = 0.3_f32 as f64;
-/// Vanilla pathfinding maluses.
 const WATER_MALUS: f32 = -1.0;
 const LAVA_MALUS: f32 = 8.0;
 const FIRE_MALUS: f32 = 0.0;
@@ -51,62 +41,67 @@ const FIRE_MALUS: f32 = 0.0;
 const STROLL_WATER_PROBABILITY: f32 = 0.0;
 /// Charged flag bit in the synced `flags` byte.
 const CHARGED_FLAG: i8 = 1;
+/// A blaze always renders at full brightness.
+const LIGHT_LEVEL_DEPENDENT_MAGIC_VALUE: f32 = 1.0;
 
-/// A blaze entity.
+/// How far above its own eyes a blaze lets its target be before rising.
+struct HeightOffset {
+    allowed: f32,
+    next_change_tick: i32,
+}
+
+/// A blaze.
 #[entity_behavior(class = "Blaze", spawn_rule)]
+#[derive(Entity)]
 pub struct BlazeEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
+    #[entity(component)]
     living_base: LivingEntityBase,
+    #[entity(component)]
     mob_base: MobBase,
+    height_offset: SyncMutex<HeightOffset>,
     entity_data: SyncMutex<BlazeEntityData>,
-    allowed_height_offset: SyncMutex<f32>,
-    next_height_offset_change_tick: SyncMutex<i32>,
 }
 
-// SAFETY: The owner-scoped type key uniquely identifies BlazeEntity.
-unsafe impl DowncastType for BlazeEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/blaze");
+impl FromEntityBase for BlazeEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        let mut entity_data = BlazeEntityData::new();
+        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
+        Self {
+            base,
+            entity_type,
+            living_base,
+            mob_base: MobBase::new(Self::construct),
+            height_offset: SyncMutex::new(HeightOffset {
+                allowed: ALLOWED_HEIGHT_OFFSET_INITIAL,
+                next_change_tick: 0,
+            }),
+            entity_data: SyncMutex::new(entity_data),
+        }
+    }
+}
+
+impl Enemy for BlazeEntity {}
+
+impl EntityTable for BlazeEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        // `Blaze.isOnFire` reports the charged state instead of fire ticks.
+        is_on_fire: Self::is_charged,
+        light_level_dependent_magic_value: |_| LIGHT_LEVEL_DEPENDENT_MAGIC_VALUE,
+        ..monster::entity_props()
+    };
 }
 
 impl BlazeEntity {
-    /// Vanilla `SpawnPlacements` predicate: `Monster.checkAnyLightMonsterSpawnRules`,
-    /// which only delegates to `Mob.checkMobSpawnRules`.
-    pub(crate) const SPAWN_RULE: SpawnRule = Self::check_blaze_spawn_rules;
+    pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, _| {
+        monster::check_any_light_monster_spawn_rules(entity_type, level, spawn_reason, pos)
+    };
 
-    /// Checks the Blaze placement predicate for the spawner-only dispatcher.
-    pub(crate) fn check_blaze_spawn_rules(
-        entity_type: EntityTypeRef,
-        level: &dyn LevelReader,
-        spawn_reason: EntitySpawnReason,
-        pos: BlockPos,
-        _random: &mut dyn Rng,
-    ) -> bool {
-        <Self as Mob>::check_mob_spawn_rules(entity_type, level, spawn_reason, pos)
-    }
-
-    /// Creates a new blaze entity instance.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
-        Self::new_with_base(
-            EntityBase::new(id, position, entity_type.dimensions, world),
-            entity_type,
-        )
-    }
-
-    /// Loads a saved blaze entity.
-    #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
-        Self::new_with_base(
-            EntityBase::from_load(load, entity_type.dimensions),
-            entity_type,
-        )
-    }
-
-    fn new_with_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        let living_base = LivingEntityBase::new(entity_type);
-        let mob_base = MobBase::new();
-        mob_base.set_xp_reward(XP_REWARD);
+    /// `Blaze`'s constructor chain: `Monster`'s, then its own malus, reward
+    /// and goals.
+    fn construct(mob_base: &MobBase) {
+        monster::construct(mob_base);
         {
             let mut malus = mob_base.pathfinding_malus().lock();
             malus.set(PathType::Water, WATER_MALUS);
@@ -114,43 +109,31 @@ impl BlazeEntity {
             malus.set(PathType::FireInNeighbor, FIRE_MALUS);
             malus.set(PathType::Fire, FIRE_MALUS);
         }
-
-        let mut entity_data = BlazeEntityData::new();
-        living_base.initialize_synced_data(&mut entity_data);
-
-        {
-            let mut goal_selector = mob_base.goal_selector().lock();
-            goal_selector.add_goal(4, BlazeAttackGoal::new());
-            goal_selector.add_goal(5, MoveTowardsRestrictionGoal::new(1.0));
-            goal_selector.add_goal(
-                7,
-                WaterAvoidingRandomStrollGoal::with_probability(1.0, STROLL_WATER_PROBABILITY),
-            );
-            goal_selector.add_goal(8, LookAtPlayerGoal::new(LOOK_AT_PLAYER_RANGE));
-            goal_selector.add_goal(8, RandomLookAroundGoal::new());
-        }
-
-        {
-            let mut target_selector = mob_base.target_selector().lock();
-            target_selector.add_goal(1, HurtByTargetGoal::new().set_alert_others(empty()));
-            target_selector.add_goal(
-                2,
-                NearestAttackableTargetGoal::new_for_players(true, |_, _| true),
-            );
-        }
-
-        Self {
-            base,
-            entity_type,
-            living_base,
-            mob_base,
-            entity_data: SyncMutex::new(entity_data),
-            allowed_height_offset: SyncMutex::new(ALLOWED_HEIGHT_OFFSET_INITIAL),
-            next_height_offset_change_tick: SyncMutex::new(0),
-        }
+        mob_base.set_xp_reward(XP_REWARD);
+        Self::register_goals(mob_base);
     }
 
-    /// Returns whether this blaze is charged and readying a fireball volley.
+    fn register_goals(mob_base: &MobBase) {
+        let goal_selector = mob_base.goal_selector();
+        goal_selector.add_goal(4, BlazeAttackGoal::new());
+        goal_selector.add_goal(5, MoveTowardsRestrictionGoal::new(1.0));
+        goal_selector.add_goal(
+            7,
+            WaterAvoidingRandomStrollGoal::with_probability(1.0, STROLL_WATER_PROBABILITY),
+        );
+        goal_selector.add_goal(8, LookAtPlayerGoal::new(LOOK_AT_PLAYER_RANGE));
+        goal_selector.add_goal(8, RandomLookAroundGoal::new());
+
+        let target_selector = mob_base.target_selector();
+        target_selector.add_goal(1, HurtByTargetGoal::new().set_alert_others([]));
+        target_selector.add_goal(
+            2,
+            NearestAttackableTargetGoal::new_for_players(true, |_, _| true),
+        );
+    }
+
+    /// Whether this blaze is charged and readying a fireball volley.
+    #[must_use]
     pub fn is_charged(&self) -> bool {
         *self.entity_data.lock().flags.get() & CHARGED_FLAG != 0
     }
@@ -166,33 +149,32 @@ impl BlazeEntity {
         });
     }
 
-    /// Rolls a new allowed height offset every vanilla interval.
+    /// Rolls a new allowed height offset every
+    /// [`ALLOWED_HEIGHT_OFFSET_CHANGE_INTERVAL`] ticks.
     fn tick_height_offset(&self) {
-        {
-            let mut next_change = self.next_height_offset_change_tick.lock();
-            *next_change -= 1;
-            if *next_change > 0 {
-                return;
-            }
-
-            *next_change = ALLOWED_HEIGHT_OFFSET_CHANGE_INTERVAL;
+        let mut height_offset = self.height_offset.lock();
+        height_offset.next_change_tick -= 1;
+        if height_offset.next_change_tick > 0 {
+            return;
         }
 
-        *self.allowed_height_offset.lock() =
+        height_offset.next_change_tick = ALLOWED_HEIGHT_OFFSET_CHANGE_INTERVAL;
+        height_offset.allowed =
             triangle_random(ALLOWED_HEIGHT_OFFSET_MODE, ALLOWED_HEIGHT_OFFSET_DEVIATION) as f32;
     }
 
     /// Floats upward while the target is above the allowed height offset.
     fn apply_rise_impulse(&self) {
-        let Some(target) = self.target() else {
+        let mob = self.mob();
+        let Some(target) = mob.target() else {
             return;
         };
         let Some(target_living) = target.as_living_entity() else {
             return;
         };
-        let allowed_height_offset = *self.allowed_height_offset.lock();
-        if target.get_eye_y() <= self.get_eye_y() + f64::from(allowed_height_offset)
-            || !Mob::can_attack(self, target_living)
+        let allowed_height_offset = self.height_offset.lock().allowed;
+        if target.eye_y() <= self.eye_y() + f64::from(allowed_height_offset)
+            || !mob.can_attack(&target_living)
         {
             return;
         }
@@ -201,173 +183,40 @@ impl BlazeEntity {
         self.set_velocity(velocity + DVec3::new(0.0, impulse, 0.0));
         self.mark_velocity_sync();
     }
-}
 
-impl DefaultEntityPush for BlazeEntity {}
-
-impl Entity for BlazeEntity {
-    fn is_hard_collision_relevant(&self) -> bool {
-        false
+    fn mob_custom_server_ai_step(&self) {
+        self.tick_height_offset();
+        self.apply_rise_impulse();
+        mob::custom_server_ai_step(self);
     }
 
-    fn as_default_entity_push(&self) -> Option<&dyn DefaultEntityPush> {
-        Some(self)
-    }
-
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
-
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    fn base_tick(&self) {
-        Mob::base_tick_mob(self);
-    }
-
-    fn dimensions_for_pose(&self, _pose: EntityPose) -> EntityDimensions {
-        let scale = LivingEntity::get_scale(self);
-        if self.entity_type.fixed {
-            self.entity_type.dimensions
-        } else {
-            self.entity_type.dimensions.scale(scale)
-        }
-    }
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn update_data_before_sync(&self) {
-        sync_dirty_mob_effects(&self.living_base, &self.entity_data);
-    }
-
-    fn max_up_step(&self) -> f32 {
-        self.attributes()
-            .lock()
-            .get_value(vanilla_attributes::STEP_HEIGHT)
-            .unwrap_or(f64::from(DEFAULT_STEP_HEIGHT)) as f32
-    }
-
-    fn sound_source(&self) -> SoundSource {
-        Monster::sound_source_monster(self)
-    }
-
-    fn fall_sounds(&self) -> (SoundEventRef, SoundEventRef) {
-        Monster::fall_sounds_monster(self)
-    }
-
-    fn swim_sound(&self) -> SoundEventRef {
-        Monster::swim_sound_monster(self)
-    }
-
-    fn swim_splash_sound(&self) -> SoundEventRef {
-        Monster::swim_splash_sound_monster(self)
-    }
-
-    /// Vanilla `Blaze.isOnFire` reports the charged state instead of fire ticks.
-    fn is_on_fire(&self) -> bool {
-        self.is_charged()
-    }
-
-    /// Vanilla `Blaze.getLightLevelDependentMagicValue` is a constant `1.0`.
-    fn get_light_level_dependent_magic_value(&self) -> f32 {
-        1.0
-    }
-
-    fn save_additional(&self, nbt: &mut NbtCompound) {
-        self.save_mob(nbt);
-    }
-
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.load_mob(nbt);
-    }
-}
-
-impl LivingEntity for BlazeEntity {
-    fn living_base(&self) -> &LivingEntityBase {
-        &self.living_base
-    }
-
-    fn get_health(&self) -> f32 {
-        *self.entity_data.lock().living_entity().health.get()
-    }
-
-    fn set_health(&self, health: f32) {
-        let max_health = self.get_max_health();
-        let clamped = health.clamp(0.0, max_health);
-        self.entity_data
-            .lock()
-            .living_entity_mut()
-            .health
-            .set(clamped);
-    }
-
-    fn hurt_sound(&self, _source: &DamageSource) -> Option<SoundEventRef> {
-        Some(&sound_events::ENTITY_BLAZE_HURT)
-    }
-
-    fn death_sound(&self) -> Option<SoundEventRef> {
-        Some(&sound_events::ENTITY_BLAZE_DEATH)
-    }
-
-    fn should_drop_experience(&self) -> bool {
-        Monster::should_drop_experience_monster(self)
-    }
-
-    fn should_drop_loot(&self, world: &World) -> bool {
-        Monster::should_drop_loot_monster(self, world)
-    }
-
-    fn server_ai_step(&self, entity: &SharedEntity) {
-        Mob::mob_server_ai_step(self, entity);
-    }
-
-    fn ai_step(&self, entity: &SharedEntity) -> Option<MoveResult> {
+    /// `Blaze.aiStep` slows its fall before `super`.
+    fn living_ai_step(&self) -> Option<MoveResult> {
         let velocity = self.velocity();
         if !self.on_ground() && velocity.y < 0.0 {
             self.set_velocity(velocity * DVec3::new(1.0, FALL_SPEED_MULTIPLIER, 1.0));
         }
-
-        Monster::monster_ai_step(self, entity)
+        // VANILLA CLIENT-LOCAL: the burn sound and smoke particles.
+        monster::ai_step(self)
     }
 }
 
-impl Mob for BlazeEntity {
-    fn mob_base(&self) -> &MobBase {
-        &self.mob_base
-    }
-
-    fn tick_goal_selectors(&self, entity: &SharedEntity) {
-        PathfinderMob::tick_pathfinder_goal_selectors(self, entity);
-    }
-
-    fn tick_path_navigation(&self) {
-        PathfinderMob::tick_pathfinder_path_navigation(self);
-    }
-
-    fn ambient_sound(&self) -> Option<SoundEventRef> {
-        Some(&sound_events::ENTITY_BLAZE_AMBIENT)
-    }
-
-    fn custom_server_ai_step(&self) {
-        self.tick_height_offset();
-        self.apply_rise_impulse();
-    }
-
-    fn mob_flags(&self) -> i8 {
-        *self.entity_data.lock().mob().mob_flags.get()
-    }
-
-    fn set_mob_flags(&self, flags: i8) {
-        self.entity_data.lock().mob_mut().mob_flags.set(flags);
-    }
+impl MobTable for BlazeEntity {
+    const MOB: MobProps<Self> = MobProps {
+        ambient_sound: |_| Some(&sound_events::ENTITY_BLAZE_AMBIENT),
+        custom_server_ai_step: Self::mob_custom_server_ai_step,
+        ..monster::mob_props()
+    };
 }
 
-impl Monster for BlazeEntity {}
-
-impl PathfinderMob for BlazeEntity {}
+impl LivingTable for BlazeEntity {
+    const LIVING: LivingProps<Self> = LivingProps {
+        hurt_sound: |_, _| Some(&sound_events::ENTITY_BLAZE_HURT),
+        death_sound: |_| Some(&sound_events::ENTITY_BLAZE_DEATH),
+        ai_step: Self::living_ai_step,
+        ..monster::living_props()
+    };
+}
 
 #[cfg(test)]
 mod tests {
@@ -397,18 +246,17 @@ mod tests {
             UpdateFlags::UPDATE_ALL,
         ));
 
-        let blaze = Arc::new(BlazeEntity::new(
+        let blaze = BlazeEntity::new(
             &vanilla_entities::BLAZE,
             next_entity_id(),
             position,
             Arc::downgrade(world),
-        ));
-        let entity: SharedEntity = Arc::<BlazeEntity>::clone(&blaze);
+        );
 
-        assert!(Entity::update_fluid_interaction(&*blaze));
-        assert!(Entity::is_in_water(&*blaze));
-        LivingEntity::ai_step(&*blaze, &entity);
+        assert!(blaze.update_fluid_interaction());
+        assert!(blaze.is_in_water());
+        let _ = blaze.living().ai_step();
 
-        assert_eq!(blaze.get_health(), 19.0);
+        assert_eq!(blaze.living().health(), 19.0);
     }
 }

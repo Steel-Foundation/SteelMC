@@ -1,12 +1,11 @@
 use crate::entity::ai::goal::selector::{Goal, GoalControls};
-use crate::entity::{PathfinderMob, SharedEntity};
+use crate::entity::{Animal, Mob, SharedEntity};
 
 use super::reduced_tick_delay;
 
 const HORIZONTAL_SCAN_RANGE: f64 = 8.0;
 const VERTICAL_SCAN_RANGE: f64 = 4.0;
 const DONT_FOLLOW_IF_CLOSER_THAN_SQR: f64 = 9.0;
-const STOP_FOLLOW_IF_FARTHER_THAN_SQR: f64 = 256.0;
 
 pub struct FollowParentGoal {
     parent: Option<SharedEntity>,
@@ -30,11 +29,11 @@ impl Goal for FollowParentGoal {
         GoalControls::EMPTY
     }
 
-    fn can_use(&mut self, mob: &dyn PathfinderMob) -> bool {
-        let Some(animal) = mob.as_animal() else {
+    fn can_use(&mut self, mob: &Mob<'_>) -> bool {
+        let Some(animal) = Animal::of(mob.as_entity()) else {
             return false;
         };
-        if animal.get_age() >= 0 {
+        if animal.ageable().age() >= 0 {
             return false;
         }
 
@@ -49,9 +48,7 @@ impl Goal for FollowParentGoal {
         let parent = world.nearest_entity_in_aabb_matching(&search_box, mob.position(), |entity| {
             entity.uuid() != mob.uuid()
                 && entity.entity_type() == mob.entity_type()
-                && entity
-                    .as_animal()
-                    .is_some_and(|candidate| candidate.get_age() >= 0)
+                && Animal::of(entity).is_some_and(|candidate| candidate.ageable().age() >= 0)
         });
         let Some(parent) = parent else {
             return false;
@@ -64,11 +61,11 @@ impl Goal for FollowParentGoal {
         true
     }
 
-    fn can_continue_to_use(&mut self, mob: &dyn PathfinderMob) -> bool {
-        let Some(animal) = mob.as_animal() else {
+    fn can_continue_to_use(&mut self, mob: &Mob<'_>) -> bool {
+        let Some(animal) = Animal::of(mob.as_entity()) else {
             return false;
         };
-        if animal.get_age() >= 0 {
+        if animal.ageable().age() >= 0 {
             return false;
         }
 
@@ -80,19 +77,18 @@ impl Goal for FollowParentGoal {
         }
 
         let distance_sqr = mob.position().distance_squared(parent.position());
-        !(distance_sqr < DONT_FOLLOW_IF_CLOSER_THAN_SQR
-            || distance_sqr > STOP_FOLLOW_IF_FARTHER_THAN_SQR)
+        !(distance_sqr < DONT_FOLLOW_IF_CLOSER_THAN_SQR || distance_sqr > 256.0)
     }
 
-    fn start(&mut self, _mob: &dyn PathfinderMob) {
+    fn start(&mut self, _mob: &Mob<'_>) {
         self.time_to_recalc_path = 0;
     }
 
-    fn stop(&mut self, _mob: &dyn PathfinderMob) {
+    fn stop(&mut self, _mob: &Mob<'_>) {
         self.parent = None;
     }
 
-    fn tick(&mut self, mob: &dyn PathfinderMob, _entity: &SharedEntity) {
+    fn tick(&mut self, mob: &Mob<'_>) {
         self.time_to_recalc_path -= 1;
         if self.time_to_recalc_path > 0 {
             return;

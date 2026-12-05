@@ -1,417 +1,239 @@
-use std::iter::empty;
-use std::sync::Weak;
+//! Vanilla `Endermite`.
 
-use glam::DVec3;
-use rand::Rng;
+use crate::entity::LivingTable;
+use crate::entity::MobTable;
+use crate::entity::living_entity;
+use crate::entity::mob;
+use crate::physics::MoveResult;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use steel_macros::entity_behavior;
-use steel_protocol::packets::game::SoundSource;
-use steel_registry::entity_type::{EntityDimensions, EntityTypeRef};
-use steel_registry::sound_event::SoundEventRef;
+use steel_registry::entity_type::EntityTypeRef;
+use steel_registry::sound_events;
 use steel_registry::vanilla_entity_data::EndermiteEntityData;
-use steel_registry::{sound_events, vanilla_attributes};
+use steel_utils::BlockPos;
+use steel_utils::BlockStateId;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
-use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
 
+use crate::entity::EntityTable;
 use crate::entity::ai::goal::{
     ClimbOnTopOfPowderSnowGoal, FloatGoal, HurtByTargetGoal, LookAtPlayerGoal, MeleeAttackGoal,
     NearestAttackableTargetGoal, RandomLookAroundGoal, WaterAvoidingRandomStrollGoal,
 };
-use crate::entity::damage::DamageSource;
+use crate::entity::monster::{self, Enemy};
+use crate::entity::prelude::*;
 use crate::entity::{
-    DefaultEntityPush, Entity, EntityBase, EntityBaseLoad, EntityMovementEmission, EntityPose,
-    EntitySpawnReason, EntitySyncedData, LivingEntity, LivingEntityBase, Mob, MobBase, Monster,
-    PathfinderMob, RemovalReason, SharedEntity, SpawnRule, sync_dirty_mob_effects,
+    EntityBase, EntityMovementEmission, EntityProps, LivingEntityBase, LivingProps, MobBase,
+    MobProps, RemovalReason, SpawnRule,
 };
-use crate::physics::MoveResult;
-use crate::world::{LevelReader, World};
 
-const DEFAULT_STEP_HEIGHT: f32 = 0.6;
-const MAX_LIFETIME: i32 = 2400;
+/// Ticks an endermite lives unless it is persistent.
+const MAX_LIFE: i32 = 2400;
 const XP_REWARD: i32 = 3;
 
-/// A hostile endermite entity.
+/// An endermite: a short-lived hostile mob.
 #[entity_behavior(class = "Endermite", spawn_rule)]
+#[derive(Entity)]
+#[entity(save = Self::save_life, load = Self::load_life)]
 pub struct EndermiteEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
+    #[entity(component)]
     living_base: LivingEntityBase,
+    #[entity(component)]
     mob_base: MobBase,
+    life: SyncMutex<i32>,
     entity_data: SyncMutex<EndermiteEntityData>,
-    lifetime: SyncMutex<i32>,
-    player_spawned: SyncMutex<bool>,
 }
 
-// SAFETY: The owner-scoped type key uniquely identifies EndermiteEntity.
-unsafe impl DowncastType for EndermiteEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/endermite");
-}
-
-impl EndermiteEntity {
-    /// Vanilla `SpawnPlacements` predicate: `Endermite.checkEndermiteSpawnRules`.
-    pub(crate) const SPAWN_RULE: SpawnRule = Self::check_endermite_spawn_rules;
-
-    /// Checks the Endermite placement predicate for the spawner-only dispatcher.
-    pub(crate) fn check_endermite_spawn_rules(
-        _entity_type: EntityTypeRef,
-        _level: &dyn LevelReader,
-        spawn_reason: EntitySpawnReason,
-        _pos: BlockPos,
-        _random: &mut dyn Rng,
-    ) -> bool {
-        spawn_reason.is_spawner()
-    }
-
-    /// Creates a new endermite entity instance.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
-        Self::new_with_base(
-            EntityBase::new(id, position, entity_type.dimensions, world),
-            entity_type,
-        )
-    }
-
-    /// Loads a saved endermite entity.
-    #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
-        Self::new_with_base(
-            EntityBase::from_load(load, entity_type.dimensions),
-            entity_type,
-        )
-    }
-
-    fn new_with_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        let living_base = LivingEntityBase::new(entity_type);
-        let mob_base = MobBase::new();
-        mob_base.set_xp_reward(XP_REWARD);
+impl FromEntityBase for EndermiteEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         let mut entity_data = EndermiteEntityData::new();
-        living_base.initialize_synced_data(&mut entity_data);
-
-        {
-            let mut goal_selector = mob_base.goal_selector().lock();
-            goal_selector.add_goal(1, FloatGoal::new(&mob_base));
-            goal_selector.add_goal(1, ClimbOnTopOfPowderSnowGoal::new());
-            goal_selector.add_goal(2, MeleeAttackGoal::new(1.0, false));
-            goal_selector.add_goal(3, WaterAvoidingRandomStrollGoal::new(1.0));
-            goal_selector.add_goal(7, LookAtPlayerGoal::new(8.0));
-            goal_selector.add_goal(8, RandomLookAroundGoal::new());
-        }
-
-        {
-            let mut target_selector = mob_base.target_selector().lock();
-            target_selector.add_goal(1, HurtByTargetGoal::new().set_alert_others(empty()));
-            target_selector.add_goal(
-                2,
-                NearestAttackableTargetGoal::new_for_players(true, |_, _| true),
-            );
-        }
-
+        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
         Self {
             base,
             entity_type,
             living_base,
-            mob_base,
+            mob_base: MobBase::new(Self::construct),
+            life: SyncMutex::new(0),
             entity_data: SyncMutex::new(entity_data),
-            lifetime: SyncMutex::new(0),
-            player_spawned: SyncMutex::new(false),
         }
-    }
-
-    /// Returns true if the endermite was spawned by a player.
-    pub fn player_spawned(&self) -> bool {
-        *self.player_spawned.lock()
-    }
-
-    /// Sets whether the endermite was spawned by a player.
-    pub fn set_player_spawned(&self, player_spawned: bool) {
-        *self.player_spawned.lock() = player_spawned;
-    }
-
-    /// Returns the endermite's lifetime in ticks.
-    pub fn lifetime(&self) -> i32 {
-        *self.lifetime.lock()
-    }
-
-    /// Sets the endermite's lifetime in ticks.
-    pub fn set_lifetime(&self, lifetime: i32) {
-        *self.lifetime.lock() = lifetime;
     }
 }
 
-impl DefaultEntityPush for EndermiteEntity {}
+impl Enemy for EndermiteEntity {}
 
-impl Entity for EndermiteEntity {
-    fn is_hard_collision_relevant(&self) -> bool {
-        false
-    }
+impl EntityTable for EndermiteEntity {
+    const ENTITY: EntityProps<Self> = EntityProps {
+        movement_emission: |_| EntityMovementEmission::Events,
+        play_step_sound: Self::entity_play_step_sound,
+        tick: Self::entity_tick,
+        set_y_body_rot: Self::entity_set_y_body_rot,
+        ..monster::entity_props()
+    };
+}
 
-    fn as_default_entity_push(&self) -> Option<&dyn DefaultEntityPush> {
-        Some(self)
-    }
-
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
-
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    fn movement_emission(&self) -> EntityMovementEmission {
-        EntityMovementEmission::Events
-    }
-
-    fn base_tick(&self) {
-        Mob::base_tick_mob(self);
-    }
-
-    fn dimensions_for_pose(&self, _pose: EntityPose) -> EntityDimensions {
-        let scale = LivingEntity::get_scale(self);
-        if self.entity_type.fixed {
-            self.entity_type.dimensions
-        } else {
-            self.entity_type.dimensions.scale(scale)
-        }
-    }
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn update_data_before_sync(&self) {
-        sync_dirty_mob_effects(&self.living_base, &self.entity_data);
-    }
-
-    fn max_up_step(&self) -> f32 {
-        self.attributes()
-            .lock()
-            .get_value(vanilla_attributes::STEP_HEIGHT)
-            .unwrap_or(f64::from(DEFAULT_STEP_HEIGHT)) as f32
-    }
-
-    fn sound_source(&self) -> SoundSource {
-        Monster::sound_source_monster(self)
-    }
-
-    fn fall_sounds(&self) -> (SoundEventRef, SoundEventRef) {
-        Monster::fall_sounds_monster(self)
-    }
-
-    fn swim_sound(&self) -> SoundEventRef {
-        Monster::swim_sound_monster(self)
-    }
-
-    fn swim_splash_sound(&self) -> SoundEventRef {
-        Monster::swim_splash_sound_monster(self)
-    }
-
-    fn play_step_sound(&self, _pos: BlockPos, _block_state: BlockStateId) {
+impl EndermiteEntity {
+    fn entity_play_step_sound(&self, _: BlockPos, _: BlockStateId) {
         self.play_sound(&sound_events::ENTITY_ENDERMITE_STEP, 0.15, 1.0);
     }
 
-    fn save_additional(&self, nbt: &mut NbtCompound) {
-        self.save_mob(nbt);
-        nbt.insert("Lifetime", *self.lifetime.lock());
-        nbt.insert("PlayerSpawned", i8::from(*self.player_spawned.lock()));
+    /// `Endermite.tick` faces its body forward before `super.tick()`.
+    fn entity_tick(&self) {
+        self.living().set_y_body_rot(self.rotation().0);
+        mob::tick(self);
     }
 
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.load_mob(nbt);
-        *self.lifetime.lock() = nbt.int_value("Lifetime").unwrap_or(0);
-        *self.player_spawned.lock() = nbt.byte_value("PlayerSpawned").is_some_and(|b| b != 0);
-    }
-}
-
-impl LivingEntity for EndermiteEntity {
-    fn living_base(&self) -> &LivingEntityBase {
-        &self.living_base
+    /// `Endermite.setYBodyRot` turns the whole endermite before `super`.
+    fn entity_set_y_body_rot(&self, y_body_rot: f32) {
+        self.set_rotation((y_body_rot, self.rotation().1));
+        living_entity::set_y_body_rot(self, y_body_rot);
     }
 
-    fn get_health(&self) -> f32 {
-        *self.entity_data.lock().living_entity().health.get()
+    /// `Endermite.checkEndermiteSpawnRules`.
+    // TODO: outside spawners, vanilla also requires no player within 5
+    // blocks; spawn rules get a `LevelReader`, which cannot find players.
+    pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, _| {
+        monster::check_any_light_monster_spawn_rules(entity_type, level, spawn_reason, pos)
+            && spawn_reason.is_spawner()
+    };
+
+    /// `Endermite`'s constructor chain: `Monster`'s, then its own reward and
+    /// goals.
+    fn construct(mob_base: &MobBase) {
+        monster::construct(mob_base);
+        mob_base.set_xp_reward(XP_REWARD);
+        Self::register_goals(mob_base);
     }
 
-    fn set_health(&self, health: f32) {
-        let max_health = self.get_max_health();
-        let clamped = health.clamp(0.0, max_health);
-        self.entity_data
-            .lock()
-            .living_entity_mut()
-            .health
-            .set(clamped);
+    /// `Endermite.registerGoals`.
+    fn register_goals(mob_base: &MobBase) {
+        let goal_selector = mob_base.goal_selector();
+        goal_selector.add_goal(1, FloatGoal::new(mob_base));
+        goal_selector.add_goal(1, ClimbOnTopOfPowderSnowGoal::new());
+        goal_selector.add_goal(2, MeleeAttackGoal::new(1.0, false));
+        goal_selector.add_goal(3, WaterAvoidingRandomStrollGoal::new(1.0));
+        goal_selector.add_goal(7, LookAtPlayerGoal::new(8.0));
+        goal_selector.add_goal(8, RandomLookAroundGoal::new());
+
+        let target_selector = mob_base.target_selector();
+        target_selector.add_goal(1, HurtByTargetGoal::new().set_alert_others([]));
+        target_selector.add_goal(
+            2,
+            NearestAttackableTargetGoal::new_for_players(true, |_, _| true),
+        );
     }
 
-    fn sound_volume(&self) -> f32 {
-        0.4
-    }
-
-    fn hurt_sound(&self, _source: &DamageSource) -> Option<SoundEventRef> {
-        Some(&sound_events::ENTITY_ENDERMITE_HURT)
-    }
-
-    fn death_sound(&self) -> Option<SoundEventRef> {
-        Some(&sound_events::ENTITY_ENDERMITE_DEATH)
-    }
-
-    fn should_drop_experience(&self) -> bool {
-        Monster::should_drop_experience_monster(self)
-    }
-
-    fn should_drop_loot(&self, world: &World) -> bool {
-        Monster::should_drop_loot_monster(self, world)
-    }
-
-    fn server_ai_step(&self, entity: &SharedEntity) {
-        Mob::mob_server_ai_step(self, entity);
-    }
-
-    fn ai_step(&self, entity: &SharedEntity) -> Option<MoveResult> {
-        let result = Monster::monster_ai_step(self, entity);
-        // Persistence pauses aging but does not bypass the lifetime cap.
-        if self.level().is_some() {
-            let discard = {
-                let mut lifetime = self.lifetime.lock();
-                if !self.is_persistence_required() {
-                    *lifetime += 1;
-                }
-                *lifetime >= MAX_LIFETIME
-            };
-            if discard {
-                self.set_removed(RemovalReason::Discarded);
+    /// `Endermite.aiStep` after `super`: ages unless persistent, and
+    /// disappears at the end of its life.
+    fn age(&self) {
+        // VANILLA CLIENT-LOCAL: the portal particles.
+        let expired = {
+            let mut life = self.life.lock();
+            if !self.mob().is_persistence_required() {
+                *life += 1;
             }
+            *life >= MAX_LIFE
+        };
+        if expired {
+            self.set_removed(RemovalReason::Discarded);
         }
-        result
+    }
+
+    fn save_life(&self, nbt: &mut NbtCompound) {
+        nbt.insert("Lifetime", *self.life.lock());
+    }
+
+    fn load_life(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        *self.life.lock() = nbt.int_value("Lifetime").unwrap_or(0);
+    }
+
+    fn living_ai_step(&self) -> Option<MoveResult> {
+        let movement = monster::ai_step(self);
+        self.age();
+        movement
     }
 }
 
-impl Mob for EndermiteEntity {
-    fn mob_base(&self) -> &MobBase {
-        &self.mob_base
-    }
-
-    fn tick_goal_selectors(&self, entity: &SharedEntity) {
-        PathfinderMob::tick_pathfinder_goal_selectors(self, entity);
-    }
-
-    fn tick_path_navigation(&self) {
-        PathfinderMob::tick_pathfinder_path_navigation(self);
-    }
-
-    fn ambient_sound(&self) -> Option<SoundEventRef> {
-        Some(&sound_events::ENTITY_ENDERMITE_AMBIENT)
-    }
-
-    fn mob_flags(&self) -> i8 {
-        *self.entity_data.lock().mob().mob_flags.get()
-    }
-
-    fn set_mob_flags(&self, flags: i8) {
-        self.entity_data.lock().mob_mut().mob_flags.set(flags);
-    }
+impl MobTable for EndermiteEntity {
+    const MOB: MobProps<Self> = MobProps {
+        ambient_sound: |_| Some(&sound_events::ENTITY_ENDERMITE_AMBIENT),
+        ..monster::mob_props()
+    };
 }
 
-impl Monster for EndermiteEntity {}
-
-impl PathfinderMob for EndermiteEntity {}
+impl LivingTable for EndermiteEntity {
+    const LIVING: LivingProps<Self> = LivingProps {
+        hurt_sound: |_, _| Some(&sound_events::ENTITY_ENDERMITE_HURT),
+        death_sound: |_| Some(&sound_events::ENTITY_ENDERMITE_DEATH),
+        ai_step: Self::living_ai_step,
+        ..monster::living_props()
+    };
+}
 
 #[cfg(test)]
 mod tests {
-    use std::io::Cursor;
-    use std::sync::{Arc, Weak};
+    use std::sync::Arc;
 
-    use glam::DVec3;
-    use simdnbt::borrow::read_compound;
-    use simdnbt::owned::NbtCompound;
     use steel_registry::{init_vanilla_registry, vanilla_entities};
-    use steel_utils::{ChunkPos, Downcast as _};
 
-    use super::{EndermiteEntity, MAX_LIFETIME};
-    use crate::entity::{Entity, LivingEntity, Mob, SharedEntity, next_entity_id};
-    use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
+    use super::*;
+    use glam::DVec3;
+    use std::sync::Weak;
+
+    use crate::entity::{SharedEntity, next_entity_id};
+    use crate::test_support::fresh_loaded_test_world;
+    use crate::test_support::load_additional;
 
     #[test]
-    fn endermite_discards_after_max_lifetime_unless_persistence_required() {
+    fn endermite_disappears_at_the_end_of_its_life_unless_persistent() {
         init_vanilla_registry();
-        let world_fixture = fresh_test_world("endermite_lifetime");
+        let world_fixture = fresh_loaded_test_world("endermite_lifetime");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
 
-        let endermite: SharedEntity = Arc::new(EndermiteEntity::new(
-            &vanilla_entities::ENDERMITE,
-            next_entity_id(),
-            DVec3::new(8.0, 65.0, 8.0),
-            Arc::downgrade(world),
-        ));
-        world
-            .try_add_entity(Arc::clone(&endermite))
-            .expect("test endermite should attach to the loaded chunk");
-        let endermite_entity = endermite;
-        let endermite = endermite_entity
-            .downcast_ref::<EndermiteEntity>()
-            .expect("endermite is concrete");
-        endermite.set_lifetime(MAX_LIFETIME - 2);
-        endermite.ai_step(&endermite_entity);
-        assert!(
-            !endermite.is_removed(),
-            "lifetime below the cap keeps the mob alive"
-        );
-        endermite.ai_step(&endermite_entity);
-        assert!(endermite.is_removed(), "reaching the cap discards the mob");
+        let spawn = |x| {
+            let endermite = EndermiteEntity::new(
+                &vanilla_entities::ENDERMITE,
+                next_entity_id(),
+                DVec3::new(x, 65.0, 8.0),
+                Arc::downgrade(world),
+            );
+            world
+                .try_add_entity(Arc::clone(&endermite) as SharedEntity)
+                .expect("test endermite should attach to the loaded chunk");
+            endermite
+        };
 
-        let persistent: SharedEntity = Arc::new(EndermiteEntity::new(
-            &vanilla_entities::ENDERMITE,
-            next_entity_id(),
-            DVec3::new(9.0, 65.0, 8.0),
-            Arc::downgrade(world),
-        ));
-        world
-            .try_add_entity(Arc::clone(&persistent))
-            .expect("test endermite should attach to the loaded chunk");
-        let persistent_entity = persistent;
-        let persistent = persistent_entity
-            .downcast_ref::<EndermiteEntity>()
-            .expect("endermite is concrete");
-        persistent.set_persistence_required();
-        persistent.set_lifetime(MAX_LIFETIME - 1);
-        persistent.ai_step(&persistent_entity);
-        assert!(
-            !persistent.is_removed(),
-            "persistence-required endermites must not expire"
-        );
+        let endermite = spawn(8.0);
+        *endermite.life.lock() = MAX_LIFE - 2;
+        endermite.age();
+        assert!(!endermite.is_removed());
+        endermite.age();
+        assert!(endermite.is_removed());
+
+        let persistent = spawn(9.0);
+        persistent.mob().set_persistence_required();
+        *persistent.life.lock() = MAX_LIFE - 1;
+        persistent.age();
+        assert!(!persistent.is_removed());
     }
 
     #[test]
-    fn endermite_nbt_round_trip() {
+    fn endermite_saves_and_loads_its_life() {
         init_vanilla_registry();
-
         let endermite =
             EndermiteEntity::new(&vanilla_entities::ENDERMITE, 1, DVec3::ZERO, Weak::new());
-
-        assert!(!endermite.player_spawned());
-        assert_eq!(endermite.lifetime(), 0);
-
-        endermite.set_player_spawned(true);
-        endermite.set_lifetime(1234);
-        assert!(endermite.player_spawned());
-        assert_eq!(endermite.lifetime(), 1234);
+        *endermite.life.lock() = 1234;
+        assert_eq!(endermite.mob().xp_reward(), XP_REWARD);
 
         let mut nbt = NbtCompound::new();
         endermite.save_additional(&mut nbt);
-
         assert_eq!(nbt.int("Lifetime"), Some(1234));
-        assert_eq!(nbt.byte("PlayerSpawned"), Some(1));
 
         let loaded =
             EndermiteEntity::new(&vanilla_entities::ENDERMITE, 2, DVec3::ZERO, Weak::new());
-        let mut bytes = Vec::new();
-        nbt.write(&mut bytes);
-        let borrowed = read_compound(&mut Cursor::new(&bytes))
-            .unwrap_or_else(|error| panic!("reborrow failed: {error}"));
-        loaded.load_additional((&borrowed).into());
-
-        assert!(loaded.player_spawned());
-        assert_eq!(loaded.lifetime(), 1234);
+        load_additional(&*loaded, &nbt);
+        assert_eq!(*loaded.life.lock(), 1234);
     }
 }

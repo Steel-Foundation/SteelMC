@@ -117,6 +117,8 @@ impl BlockBehavior for RedStoneOreBlock {
 
 #[cfg(test)]
 mod tests {
+    use crate::entity::EntityTable;
+    use crate::entity::WeakSelf;
     use std::sync::Arc;
 
     use glam::DVec3;
@@ -128,6 +130,7 @@ mod tests {
     use super::*;
     use crate::behavior::{BLOCK_BEHAVIORS, init_behaviors};
     use crate::entity::EntityBase;
+    use crate::entity::EntityProps;
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 
     struct StepEntity {
@@ -145,10 +148,18 @@ mod tests {
                     DVec3::new(8.5, 65.0, 8.5),
                     vanilla_entities::PIG.dimensions,
                     Arc::downgrade(world),
+                    WeakSelf::detached(),
                 ),
                 careful,
             }
         }
+    }
+
+    impl EntityTable for StepEntity {
+        const ENTITY: EntityProps<Self> = EntityProps {
+            is_stepping_carefully: |entity| entity.careful,
+            ..EntityProps::new()
+        };
     }
 
     impl Entity for StepEntity {
@@ -158,10 +169,6 @@ mod tests {
 
         fn entity_type(&self) -> EntityTypeRef {
             &vanilla_entities::PIG
-        }
-
-        fn is_stepping_carefully(&self) -> bool {
-            self.careful
         }
     }
 

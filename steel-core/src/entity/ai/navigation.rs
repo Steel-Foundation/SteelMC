@@ -11,10 +11,7 @@ use crate::entity::ai::pathfinder::{PathFinder, PathRequest};
 use crate::entity::ai::walk::{WalkNodeCollision, WalkNodeEvaluator};
 use crate::world::LevelReader;
 
-const DIRECT_TARGET_REACHED_DISTANCE_SQR: f64 = 2.500_000_3e-7;
-const DEFAULT_REQUIRED_PATH_LENGTH: f32 = 16.0;
 const MAX_TIME_RECOMPUTE: i64 = 20;
-const MAX_VISITED_NODES_SCALE: f32 = 16.0;
 const STUCK_CHECK_INTERVAL: i32 = 100;
 const STUCK_THRESHOLD_DISTANCE_FACTOR: f32 = 0.25;
 
@@ -48,7 +45,6 @@ pub struct NavigationRecomputeRequest {
 pub struct PathNavigation {
     path: Option<Path>,
     path_finder: PathFinder,
-    path_type_cache: PathTypeCache,
     direct_target: Option<DVec3>,
     target_pos: Option<BlockPos>,
     speed_modifier: f64,
@@ -75,16 +71,15 @@ pub struct PathNavigation {
 
 impl PathNavigation {
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             path: None,
             path_finder: PathFinder::new(0),
-            path_type_cache: PathTypeCache::new(),
             direct_target: None,
             target_pos: None,
             speed_modifier: 0.0,
             max_visited_nodes_multiplier: 1.0,
-            required_path_length: DEFAULT_REQUIRED_PATH_LENGTH,
+            required_path_length: 16.0,
             reach_range: 0,
             tick: 0,
             last_stuck_check: 0,
@@ -224,10 +219,6 @@ impl PathNavigation {
         self.tick = self.tick.wrapping_add(1);
     }
 
-    pub fn invalidate_path_type(&mut self, pos: BlockPos) {
-        self.path_type_cache.invalidate(pos);
-    }
-
     pub fn stop(&mut self) {
         self.path = None;
         self.done = true;
@@ -239,9 +230,7 @@ impl PathNavigation {
     }
 
     pub fn update_pathfinder_max_visited_nodes(&mut self, follow_range: f64) {
-        let max_visited_nodes = fast_floor(f64::from(
-            self.max_path_length(follow_range) * MAX_VISITED_NODES_SCALE,
-        ));
+        let max_visited_nodes = fast_floor(f64::from(self.max_path_length(follow_range) * 16.0));
         self.path_finder.set_max_visited_nodes(max_visited_nodes);
     }
 
@@ -249,6 +238,7 @@ impl PathNavigation {
         &mut self,
         evaluator: &mut WalkNodeEvaluator,
         level: &dyn LevelReader,
+        path_type_cache: &mut PathTypeCache,
         collision: &mut impl WalkNodeCollision,
         request: NavigationPathRequest<'_>,
     ) -> Option<Path> {
@@ -260,7 +250,7 @@ impl PathNavigation {
         }
 
         let mut context =
-            PathfindingContext::with_cache(level, request.mob_position, &mut self.path_type_cache);
+            PathfindingContext::with_cache(level, request.mob_position, path_type_cache);
         let path = self.path_finder.find_path(
             evaluator,
             &mut context,
@@ -331,7 +321,7 @@ impl PathNavigation {
             else {
                 continue;
             };
-            if !block.has_tag(&BlockTag::CAULDRONS) {
+            if !block.has_tag(BlockTag::CAULDRONS) {
                 continue;
             }
 
@@ -446,8 +436,7 @@ impl PathNavigation {
         }
 
         let target = self.direct_target?;
-        if target.distance_squared(context.ground_mob_position) < DIRECT_TARGET_REACHED_DISTANCE_SQR
-        {
+        if target.distance_squared(context.ground_mob_position) < 2.500_000_3e-7 {
             self.stop();
             return None;
         }
@@ -736,7 +725,7 @@ mod tests {
     use super::{NavigationPathRequest, NavigationTickContext, PathNavigation};
     use crate::behavior::init_behaviors;
     use crate::entity::ai::node::Node;
-    use crate::entity::ai::path::{Path, PathType, PathfindingMalus};
+    use crate::entity::ai::path::{Path, PathType, PathTypeCache, PathfindingMalus};
     use crate::entity::ai::walk::{MobPathSettings, WalkNodeEvaluator};
     use crate::world::LevelReader;
 
@@ -1440,6 +1429,7 @@ mod tests {
         let reused = navigation.create_path(
             &mut evaluator,
             &level,
+            &mut PathTypeCache::new(),
             &mut no_collision,
             NavigationPathRequest {
                 mob_position: BlockPos::new(0, 64, 0),
@@ -1527,6 +1517,7 @@ mod tests {
         let path = navigation.create_path(
             &mut evaluator,
             &level,
+            &mut PathTypeCache::new(),
             &mut no_collision,
             NavigationPathRequest {
                 mob_position: BlockPos::new(0, 64, 0),
