@@ -6,12 +6,12 @@
 
 use crate::common::{self, GeneratedImports, scan_object_behaviors_with_pattern};
 use proc_macro2::{Ident, Span};
-use quote::quote;
+use quote::{format_ident, quote};
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 
-use crate::to_block_ident;
+use crate::{to_block_ident, worldgen_spawns};
 
 #[derive(Debug, Deserialize)]
 pub struct EntityClass {
@@ -27,6 +27,8 @@ pub fn build(entities: &[EntityClass]) -> String {
     let discovered = scan_object_behaviors_with_pattern(&pattern, "entity_behavior");
 
     let mut imports = GeneratedImports::default();
+    let mut factories = BTreeMap::new();
+    let mut factory_definitions = Vec::new();
     let mut registrations = Vec::new();
     let mut spawn_rules = Vec::new();
     let mut matched_classes = BTreeSet::new();
@@ -55,16 +57,15 @@ pub fn build(entities: &[EntityClass]) -> String {
             }
         });
 
+        let factory = format_ident!("{entity_type_ident}_FACTORY");
+        factory_definitions.push(quote! {
+            const #factory: EntityFactory = |entity_type, id, pos, world| {
+                Arc::new(#struct_ident::new(entity_type, id, pos, world #(, #args)*))
+            };
+        });
         let registration = quote! {
             #parts_registration
-            registry.register(
-                &vanilla_entities::#entity_type_ident,
-                |entity_type, id, pos, world| {
-                    let entity: SharedEntity =
-                        Arc::new(#struct_ident::new(entity_type, id, pos, world #(, #args)*));
-                    entity
-                },
-            );
+            registry.register(&vanilla_entities::#entity_type_ident, #factory);
             registry.register_load(
                 &vanilla_entities::#entity_type_ident,
                 |entity_type, load| {
@@ -85,6 +86,7 @@ pub fn build(entities: &[EntityClass]) -> String {
                 );
             });
         }
+        factories.insert(entity.name.as_str(), (factory, struct_ident));
     }
 
     for (class_name, info) in &discovered {
@@ -98,19 +100,22 @@ pub fn build(entities: &[EntityClass]) -> String {
 
     let enum_import_tokens = imports.enum_import_tokens();
     let registry_import_tokens = imports.registry_import_tokens("vanilla_entities");
+    let worldgen_spawns = worldgen_spawns::build(&factories);
 
     let output = quote! {
         //! Generated entity factory and spawn rule registrations.
 
         use std::sync::Arc;
         use steel_registry::{vanilla_entities #(#registry_import_tokens)*};
-        use crate::entity::{EntityRegistry, SharedEntity};
+        use crate::entity::{EntityFactory, EntityRegistry, SharedEntity};
         #[expect(
             clippy::wildcard_imports,
             reason = "the registry intentionally imports every entity implementation"
         )]
         use crate::entity::entities::*;
         #(#enum_import_tokens)*
+
+        #(#factory_definitions)*
 
         pub fn register_entity_factories(registry: &mut EntityRegistry) {
             #(#registrations)*
@@ -119,6 +124,8 @@ pub fn build(entities: &[EntityClass]) -> String {
         pub fn register_spawn_rules(registry: &mut EntityRegistry) {
             #(#spawn_rules)*
         }
+
+        #worldgen_spawns
     };
 
     output.to_string()

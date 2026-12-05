@@ -85,8 +85,8 @@ const REVERSE_VELOCITY_SCALE: f64 = 0.5;
 
 const ROTATION_LERP_FACTOR: f32 = 0.2;
 
-/// Spawn offset below the shooter's eye for thrown item projectiles.
-const THROWN_ITEM_SPAWN_EYE_OFFSET: f64 = 0.1;
+/// Vanilla `ThrowableItemProjectile` spawn offset below the shooter's eye.
+const THROWN_ITEM_SPAWN_EYE_OFFSET: f64 = 0.1_f32 as f64;
 const CAN_BREAK_TAG: &str = "can_break";
 
 /// Returns a triangle-distributed random value.

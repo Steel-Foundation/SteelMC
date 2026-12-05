@@ -9,17 +9,21 @@ use simdnbt::borrow::{
     BaseNbtCompound as BorrowedNbtCompound, NbtCompound as BorrowedNbtCompoundView,
 };
 use steel_registry::RegistryExt;
+use steel_registry::biome::BiomeRef;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::{REGISTRY, RegistryEntry};
 use steel_utils::BlockPos;
 use uuid::Uuid;
 
-use super::generated_entities::{register_entity_factories, register_spawn_rules};
+use super::generated_entities::{
+    register_entity_factories, register_spawn_rules, register_worldgen_creature_spawns,
+};
 use super::{
     EntityBaseLoad, EntityBaseSaveData, EntityFireFreezeState, EntityIdBlock, EntitySpawnReason,
     SharedEntity, reserve_entity_ids,
 };
 use crate::world::{LevelReader, World};
+use crate::worldgen::spawn::WorldgenCreatureSpawn;
 
 /// Factory function type for creating entities.
 ///
@@ -100,6 +104,7 @@ struct EntityEntry {
 /// This is used when loading entities from disk or when entities are spawned.
 pub struct EntityRegistry {
     entries: Vec<EntityEntry>,
+    worldgen_creature_spawns: Vec<&'static [WorldgenCreatureSpawn]>,
 }
 
 impl EntityRegistry {
@@ -132,7 +137,10 @@ impl EntityRegistry {
             })
             .collect();
 
-        Self { entries }
+        Self {
+            entries,
+            worldgen_creature_spawns: vec![&[]; REGISTRY.biomes.len()],
+        }
     }
 
     /// Declares how many sub-entities `entity_type` owns, such as the length of
@@ -203,6 +211,21 @@ impl EntityRegistry {
         self.entries.get(entity_type.id())?.spawn_rule
     }
 
+    pub(crate) fn register_worldgen_creature_spawns(
+        &mut self,
+        biome: BiomeRef,
+        spawns: &'static [WorldgenCreatureSpawn],
+    ) {
+        self.worldgen_creature_spawns[biome.id()] = spawns;
+    }
+
+    pub(crate) fn worldgen_creature_spawns(
+        &self,
+        biome: BiomeRef,
+    ) -> &'static [WorldgenCreatureSpawn] {
+        self.worldgen_creature_spawns[biome.id()]
+    }
+
     /// Creates a new entity instance, reserving its ID block (see [`Self::reserve_id`]).
     ///
     /// Returns `None` if no factory is registered for the given type.
@@ -214,12 +237,8 @@ impl EntityRegistry {
         world: Weak<World>,
     ) -> Option<SharedEntity> {
         let factory = self.entries.get(entity_type.id())?.factory?;
-        Some(factory(
-            entity_type,
-            self.reserve_id(entity_type).first(),
-            pos,
-            world,
-        ))
+        let id = self.reserve_id(entity_type).first();
+        Some(factory(entity_type, id, pos, world))
     }
 
     /// Creates an entity from persisted data.
@@ -328,12 +347,13 @@ impl EntityRegistryLock {
 /// Access via deref: `ENTITIES.create(type, pos, world)`
 pub static ENTITIES: EntityRegistryLock = EntityRegistryLock(OnceLock::new());
 
-/// Initializes the global entity registry, once the main registry is frozen.
+/// Initializes the global entity registry after the main registry freezes.
 pub fn init_entities() {
     ENTITIES.get_or_init(|| {
         let mut registry = EntityRegistry::new();
         register_entity_factories(&mut registry);
         register_spawn_rules(&mut registry);
+        register_worldgen_creature_spawns(&mut registry);
         registry
     });
 }
