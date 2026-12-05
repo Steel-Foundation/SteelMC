@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["INITIAL_LAST_MAP_ID"],"struct":["DomainMaps","MapState","MapStorage","PersistentBanner","PersistentFrame","PersistentMap","PersistentMapIndex"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BITS_PER_WORD"],"enum":["PaletteMode","PalettedContainer"],"fn":["biome_global_bits","block_state_global_bits","storage_bits"],"mod":["encode"],"struct":["HeterogeneousPalette"],"trait":["ToGlobalId"],"type":["BiomePalette","BlockPalette","Cube"]};

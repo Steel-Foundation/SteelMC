@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["SpawnCount"],"struct":["WorldgenCreature","WorldgenCreatureSpawn"]};

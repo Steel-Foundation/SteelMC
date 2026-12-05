@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DECORATION_EDGE","HALF_MAP_SIZE","MAP_SIZE"],"mod":["banners","carrying","chunk_io","data","storage","terrain","world"]};
