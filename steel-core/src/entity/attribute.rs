@@ -120,6 +120,11 @@ impl AttributeInstance {
         self.base_value
     }
 
+    /// Returns an iterator over all applied modifiers (transient and permanent).
+    pub fn modifiers(&self) -> impl Iterator<Item = &AttributeModifier> {
+        self.modifiers.iter()
+    }
+
     /// Sets the base value and recalculates. Returns `true` if changed
     #[expect(
         clippy::float_cmp,
@@ -138,6 +143,12 @@ impl AttributeInstance {
     #[must_use]
     pub const fn value(&self) -> f64 {
         self.cached_value
+    }
+
+    /// Returns a modifier by ID if present.
+    #[must_use]
+    pub fn get_modifier(&self, id: &Identifier) -> Option<&AttributeModifier> {
+        self.modifiers.iter().find(|modifier| modifier.id == *id)
     }
 
     /// Adds a modifier. Returns `false` if a modifier with this ID already exists
@@ -366,6 +377,14 @@ impl AttributeMap {
             .map(AttributeInstance::base_value)
     }
 
+    /// Returns all modifier IDs currently applied to an attribute on this entity.
+    #[must_use]
+    pub fn modifier_ids(&self, attribute: AttributeRef) -> Vec<Identifier> {
+        self.get_instance(attribute)
+            .map(|instance| instance.modifiers().map(|m| m.id.clone()).collect())
+            .unwrap_or_default()
+    }
+
     /// Gets a reference to an attribute instance
     #[must_use]
     pub fn get_instance(&self, attribute: AttributeRef) -> Option<&AttributeInstance> {
@@ -573,6 +592,16 @@ impl AttributeMap {
                 }
             }
         }
+    }
+
+    /// Returns a modifier on an attribute by ID if present.
+    #[must_use]
+    pub fn get_modifier(
+        &self,
+        attribute: AttributeRef,
+        modifier_id: &Identifier,
+    ) -> Option<&AttributeModifier> {
+        self.get_instance(attribute)?.get_modifier(modifier_id)
     }
 
     /// Adds a modifier to an attribute. Returns `false` if the modifier ID already exists
