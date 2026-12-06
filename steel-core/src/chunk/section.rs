@@ -510,13 +510,27 @@ impl Sections {
         if buf.len() != total {
             buf.resize(total, BlockStateId::default());
         }
-        for (i, holder) in self.sections.iter().enumerate() {
-            let guard = holder.read();
-            let base = i * 16;
-            guard
-                .states
-                .copy_column_into(x, z, &mut buf[base..base + 16]);
+        self.read_column_prefix_into(x, z, self.sections.len(), buf);
+    }
+
+    /// Copies the first `section_count` sections of the column into reusable scratch
+    pub(crate) fn read_column_prefix_into<'a>(
+        &self,
+        x: usize,
+        z: usize,
+        section_count: usize,
+        scratch: &'a mut [BlockStateId],
+    ) -> &'a mut [BlockStateId] {
+        const DIM: usize = BlockPalette::SIZE;
+        let sections = &self.sections[..section_count];
+        let output = &mut scratch[..section_count * DIM];
+
+        let (columns, _) = output.as_chunks_mut::<DIM>();
+        for (holder, column) in sections.iter().zip(columns) {
+            holder.read().states.copy_column_into(x, z, column);
         }
+
+        output
     }
 
     /// Reads all biome palette values into a flat array.
