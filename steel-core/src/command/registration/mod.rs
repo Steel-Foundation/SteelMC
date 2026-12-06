@@ -14,22 +14,26 @@ use super::{
     execution::{CommandPermissionSource, SteelCommandRuntime},
 };
 use crate::permission::{
-    PermissionExpr, PermissionKey, PermissionKeyError, PermissionSegment, PermissionState,
+    OWNERS_COLLECTION, PermissionCollectionMember, PermissionCollections, PermissionExpr,
+    PermissionGroupRule, PermissionKey, PermissionKeyError, PermissionManagerError,
+    PermissionSegment, PermissionState,
 };
 
 type CommandFactory<S> =
     dyn FnOnce(NodeId) -> CommandNodeBuilder<S, SteelCommandRuntime> + Send + 'static;
 
-pub(crate) const ENTITY_SELECTOR_PERMISSION_KEY: &str = "minecraft.selector";
-pub(crate) const ENTITY_SELECTOR_ADVANCED_PERMISSION_KEY: &str = "minecraft.selector.advanced";
+pub(crate) const ENTITY_SELECTOR_PERMISSION_KEY: &str = "minecraft:selector";
+pub(crate) const ENTITY_SELECTOR_ADVANCED_PERMISSION_KEY: &str = "minecraft:selector.advanced";
 
-pub(crate) fn entity_selector_permission_expr() -> Result<PermissionExpr, PermissionKeyError> {
-    PermissionKey::parse(ENTITY_SELECTOR_PERMISSION_KEY).map(PermissionExpr::key)
+/// Permission collection that receives commands that declare no collection.
+const DEFAULT_COMMAND_COLLECTION: Identifier = OWNERS_COLLECTION;
+
+pub(crate) const fn entity_selector_permission_expr() -> PermissionExpr {
+    PermissionExpr::key(Identifier::vanilla_static("selector"))
 }
 
-pub(crate) fn entity_selector_advanced_permission_expr()
--> Result<PermissionExpr, PermissionKeyError> {
-    PermissionKey::parse(ENTITY_SELECTOR_ADVANCED_PERMISSION_KEY).map(PermissionExpr::key)
+pub(crate) const fn entity_selector_advanced_permission_expr() -> PermissionExpr {
+    PermissionExpr::key(Identifier::vanilla_static("selector.advanced"))
 }
 
 /// One complete command tree and its stable owner identity.
@@ -41,7 +45,8 @@ where
     aliases: Vec<Box<str>>,
     permission: Option<PermissionExpr>,
     subcommand_permissions: Vec<Vec<Box<str>>>,
-    default_access: bool,
+    collection: Option<Identifier>,
+    collection_members: Vec<(Option<Identifier>, PermissionCollectionMember)>,
     factory: Box<CommandFactory<S>>,
 }
 
@@ -59,7 +64,8 @@ where
             aliases: Vec::new(),
             permission: None,
             subcommand_permissions: Vec::new(),
-            default_access: false,
+            collection: None,
+            collection_members: Vec::new(),
             factory: Box::new(factory),
         }
     }
@@ -71,10 +77,33 @@ where
         self
     }
 
-    /// Allows an unset root permission while still respecting an explicit deny.
+    /// Declares the permission collection that grants this command's derived permission.
+    ///
+    /// Commands that do not declare a collection fall back to [`DEFAULT_COMMAND_COLLECTION`].
     #[must_use]
-    pub(crate) const fn default_access(mut self) -> Self {
-        self.default_access = true;
+    pub(crate) fn permission_collection(mut self, collection: Identifier) -> Self {
+        self.collection = Some(collection);
+        self
+    }
+
+    /// Adds a permission to this command's collection.
+    pub(crate) fn collection_permission(mut self, permission: Identifier) -> Self {
+        self.collection_members
+            .push((None, PermissionGroupRule::permission(permission)));
+        self
+    }
+
+    /// Adds a permission to an explicit collection instead of this command's collection.
+    #[cfg(test)]
+    pub(crate) fn collection_permission_in(
+        mut self,
+        collection: Identifier,
+        permission: Identifier,
+    ) -> Self {
+        self.collection_members.push((
+            Some(collection),
+            PermissionGroupRule::permission(permission),
+        ));
         self
     }
 
@@ -153,18 +182,34 @@ where
                 );
             }
         }
+        if let Some(collection) = &self.collection
+            && !Identifier::validate(&collection.namespace, &collection.path)
+        {
+            return Err(CommandRegistrationError::InvalidPermissionCollection {
+                id: self.id.clone(),
+                collection: collection.clone(),
+            });
+        }
+        for (collection, _) in &self.collection_members {
+            if let Some(collection) = collection
+                && !Identifier::validate(&collection.namespace, &collection.path)
+            {
+                return Err(CommandRegistrationError::InvalidCollectionMemberTarget {
+                    collection: collection.clone(),
+                });
+            }
+        }
         Ok(())
     }
 }
 
-/// Collects declarations before atomically constructing a dispatcher.
+/// Collects command declarations before atomically constructing a dispatcher.
 pub(crate) struct CommandDispatcherBuilder<S>
 where
     S: CommandPermissionSource,
 {
     registrations: Vec<CommandRegistration<S>>,
     ids: FxHashSet<Identifier>,
-    declared_permissions: BTreeSet<PermissionKey>,
 }
 
 /// Built dispatcher and its discovery-only permission declarations.
@@ -174,6 +219,20 @@ where
 {
     pub(crate) dispatcher: CommandDispatcher<S, SteelCommandRuntime>,
     pub(crate) permissions: Vec<PermissionKey>,
+    collection_contributions: PermissionCollections,
+}
+
+impl<S> RegisteredCommandDispatcher<S>
+where
+    S: CommandPermissionSource,
+{
+    /// Returns the collection members contributed by commands.
+    ///
+    /// Command-derived permissions and explicit command collection grants are
+    /// merged into one set keyed by collection id.
+    pub(crate) const fn collection_contributions(&self) -> &PermissionCollections {
+        &self.collection_contributions
+    }
 }
 
 impl<S> CommandDispatcherBuilder<S>
@@ -184,21 +243,7 @@ where
         Self {
             registrations: Vec::new(),
             ids: FxHashSet::default(),
-            declared_permissions: BTreeSet::new(),
         }
-    }
-
-    /// Declares a non-command permission for discovery and autocomplete.
-    pub(crate) fn declare_permission(
-        &mut self,
-        permission: impl Into<String>,
-    ) -> Result<(), CommandRegistrationError> {
-        let value = permission.into();
-        let permission = PermissionKey::parse(value.clone()).map_err(|source| {
-            CommandRegistrationError::InvalidInternalPermission { value, source }
-        })?;
-        self.declared_permissions.insert(permission);
-        Ok(())
     }
 
     /// Adds one declaration. Earlier declarations win unqualified collisions.
@@ -217,12 +262,7 @@ where
     }
 
     pub(crate) fn extend(&mut self, other: Self) -> Result<(), CommandRegistrationError> {
-        let Self {
-            registrations,
-            declared_permissions,
-            ..
-        } = other;
-        self.declared_permissions.extend(declared_permissions);
+        let Self { registrations, .. } = other;
         for registration in registrations {
             self.register(registration)?;
         }
@@ -233,19 +273,25 @@ where
     #[cfg(test)]
     pub(crate) fn build(
         self,
+        declared_collections: &PermissionCollections,
     ) -> Result<CommandDispatcher<S, SteelCommandRuntime>, CommandRegistrationError> {
-        self.build_with_permissions()
+        self.build_with_permissions(declared_collections)
             .map(|registered| registered.dispatcher)
     }
 
     /// Builds the graph and retains permission keys for command autocomplete.
+    ///
+    /// `declared_collections` contains every collection code or vanilla data declared.
+    /// Commands may contribute to those collections but cannot create new ones.
     pub(crate) fn build_with_permissions(
         self,
+        declared_collections: &PermissionCollections,
     ) -> Result<RegisteredCommandDispatcher<S>, CommandRegistrationError> {
         let mut dispatcher = CommandDispatcher::new();
         let dispatcher_root = dispatcher.root();
         let mut resolved = Vec::with_capacity(self.registrations.len());
-        let mut permissions = self.declared_permissions;
+        let mut permissions = BTreeSet::new();
+        let mut contributions = PermissionCollections::new();
 
         for registration in self.registrations {
             let CommandRegistration {
@@ -253,15 +299,35 @@ where
                 aliases,
                 permission,
                 subcommand_permissions,
-                default_access,
+                collection,
+                collection_members,
                 factory,
             } = registration;
+            let derived_key = derived_command_permission_key(&id)?;
             let (root_permission, derived_root) = if let Some(permission) = permission {
                 (permission, None)
             } else {
-                let key = derived_command_permission_key(&id)?;
-                (PermissionExpr::key(key.clone()), Some(key))
+                (
+                    PermissionExpr::key(derived_key.clone()),
+                    Some(derived_key.clone()),
+                )
             };
+            let collection = collection.unwrap_or(DEFAULT_COMMAND_COLLECTION);
+            ensure_declared_collection(declared_collections, collection.clone())?;
+            contributions.push_managed_permission(collection.clone(), derived_key);
+            for (member_collection, member) in collection_members {
+                let target = member_collection.unwrap_or_else(|| collection.clone());
+                ensure_declared_collection(declared_collections, target.clone())?;
+                match &member {
+                    PermissionGroupRule::Expression(expression) => {
+                        if let Some(identifier) = expression.key().as_identifier() {
+                            permissions.insert(PermissionKey::from_identifier(&identifier));
+                        }
+                    }
+                    PermissionGroupRule::Collection(_) => {}
+                }
+                contributions.push_managed_member(target, member);
+            }
             collect_permission_keys(&root_permission, &mut permissions);
             let root = apply_registration_requirements(
                 factory(dispatcher_root),
@@ -269,7 +335,6 @@ where
                 root_permission,
                 derived_root.as_ref(),
                 &subcommand_permissions,
-                default_access,
                 &mut permissions,
             )?;
             let Some(root_name) = root.literal_name() else {
@@ -313,28 +378,34 @@ where
         Ok(RegisteredCommandDispatcher {
             dispatcher,
             permissions: permissions.into_iter().collect(),
+            collection_contributions: contributions,
         })
     }
+}
+
+fn ensure_declared_collection(
+    declared_collections: &PermissionCollections,
+    collection: Identifier,
+) -> Result<(), CommandRegistrationError> {
+    if declared_collections.contains(&collection) {
+        return Ok(());
+    }
+    Err(CommandRegistrationError::UnknownPermissionCollection { collection })
 }
 
 fn apply_registration_requirements<S>(
     mut root: CommandNodeBuilder<S, SteelCommandRuntime>,
     id: &Identifier,
     root_permission: PermissionExpr,
-    derived_root: Option<&PermissionKey>,
+    derived_root: Option<&Identifier>,
     subcommand_permissions: &[Vec<Box<str>>],
-    default_access: bool,
     permissions: &mut BTreeSet<PermissionKey>,
 ) -> Result<CommandNodeBuilder<S, SteelCommandRuntime>, CommandRegistrationError>
 where
     S: CommandPermissionSource,
 {
     if subcommand_permissions.is_empty() {
-        return Ok(root.also_requires(root_permission_requirement(
-            root_permission,
-            Vec::new(),
-            default_access,
-        )));
+        return Ok(root.also_requires(root_permission_requirement(root_permission, Vec::new())));
     }
     let Some(derived_root) = derived_root else {
         return Err(
@@ -345,7 +416,7 @@ where
     let mut scoped_permissions = Vec::with_capacity(subcommand_permissions.len());
     for path in subcommand_permissions {
         let permission = derived_subcommand_permission(id, derived_root, path)?;
-        permissions.insert(permission.clone());
+        permissions.insert(PermissionKey::from_identifier(&permission));
         match root.literal_path_match_count(path) {
             1 => scoped_permissions.push(permission),
             0 => {
@@ -375,12 +446,12 @@ where
             let traversal = if let Some(index) = governing_scope {
                 scoped_permission_requirement(derived_root, &scoped_permissions[index], descendants)
             } else {
-                root_permission_requirement(root_permission.clone(), descendants, default_access)
+                root_permission_requirement(root_permission.clone(), descendants)
             };
             let execution = if let Some(index) = governing_scope {
                 scoped_permission_requirement(derived_root, &scoped_permissions[index], Vec::new())
             } else {
-                root_permission_requirement(root_permission.clone(), Vec::new(), default_access)
+                root_permission_requirement(root_permission.clone(), Vec::new())
             };
             CommandRequirementRoute::new(traversal, execution)
         },
@@ -415,23 +486,26 @@ where
     }
 }
 
-fn derived_command_permission_key(
-    id: &Identifier,
-) -> Result<PermissionKey, CommandRegistrationError> {
-    PermissionKey::parse(format!("{}.command.{}", id.namespace, id.path)).map_err(|source| {
+fn derived_command_permission_key(id: &Identifier) -> Result<Identifier, CommandRegistrationError> {
+    let value = format!("{}.command.{}", id.namespace, id.path);
+    PermissionKey::parse(value).map_err(|source| {
         CommandRegistrationError::InvalidDerivedPermission {
             id: id.clone(),
             source,
         }
-    })
+    })?;
+    Ok(Identifier::new(
+        id.namespace.clone(),
+        format!("command.{}", id.path),
+    ))
 }
 
 fn derived_subcommand_permission(
     id: &Identifier,
-    root: &PermissionKey,
+    root: &Identifier,
     path: &[Box<str>],
-) -> Result<PermissionKey, CommandRegistrationError> {
-    let mut permission = root.clone();
+) -> Result<Identifier, CommandRegistrationError> {
+    let mut permission = root.path.to_string();
     for segment in path {
         let segment = PermissionSegment::parse(segment.to_string()).map_err(|source| {
             CommandRegistrationError::InvalidSubcommandPermissionPath {
@@ -440,41 +514,19 @@ fn derived_subcommand_permission(
                 source,
             }
         })?;
-        permission = permission.child(&segment).map_err(|source| {
-            CommandRegistrationError::InvalidSubcommandPermissionPath {
-                id: id.clone(),
-                path: display_permission_path(path),
-                source,
-            }
-        })?;
+        permission.push('.');
+        permission.push_str(segment.as_str());
     }
-    Ok(permission)
+    Ok(Identifier::new(root.namespace.clone(), permission))
 }
 
 fn root_permission_requirement<S>(
     root: PermissionExpr,
-    alternatives: Vec<PermissionKey>,
-    default_access: bool,
+    alternatives: Vec<Identifier>,
 ) -> CommandRequirement<S>
 where
     S: CommandPermissionSource,
 {
-    if default_access {
-        let alternatives = if alternatives.is_empty() {
-            None
-        } else {
-            Some(PermissionExpr::Any(
-                alternatives.into_iter().map(PermissionExpr::key).collect(),
-            ))
-        };
-        return CommandRequirement::contextual(move |source: &S| {
-            source.permission_state(&root) != Some(PermissionState::Deny)
-                || alternatives.as_ref().is_some_and(|alternatives| {
-                    source.permission_state(alternatives) == Some(PermissionState::Allow)
-                })
-        });
-    }
-
     let permission = alternatives
         .into_iter()
         .fold(root, |permission, alternative| {
@@ -493,9 +545,9 @@ where
 }
 
 fn scoped_permission_requirement<S>(
-    root: &PermissionKey,
-    scoped: &PermissionKey,
-    alternatives: Vec<PermissionKey>,
+    root: &Identifier,
+    scoped: &Identifier,
+    alternatives: Vec<Identifier>,
 ) -> CommandRequirement<S>
 where
     S: CommandPermissionSource,
@@ -509,12 +561,12 @@ where
 
 fn collect_permission_keys(expression: &PermissionExpr, keys: &mut BTreeSet<PermissionKey>) {
     match expression {
-        PermissionExpr::Key(key) => {
-            keys.insert(key.clone());
+        PermissionExpr::Key(identifier) => {
+            keys.insert(PermissionKey::from_identifier(identifier));
         }
         PermissionExpr::ScopedKey { parent, key } => {
-            keys.insert(parent.clone());
-            keys.insert(key.clone());
+            keys.insert(PermissionKey::from_identifier(parent));
+            keys.insert(PermissionKey::from_identifier(key));
         }
         PermissionExpr::All(expressions) | PermissionExpr::Any(expressions) => {
             for expression in expressions {
@@ -593,12 +645,19 @@ pub(crate) enum CommandRegistrationError {
         #[source]
         source: PermissionKeyError,
     },
-    #[error("command '{id}' has an invalid explicit permission: {source}")]
-    InvalidExplicitPermission {
+    #[error("command '{id}' declares invalid permission collection '{collection}'")]
+    InvalidPermissionCollection {
         id: Identifier,
-        #[source]
-        source: PermissionKeyError,
+        collection: Identifier,
     },
+    #[error("permission collection '{collection}' is not declared by code or vanilla data")]
+    UnknownPermissionCollection { collection: Identifier },
+    #[error("command collection member target '{collection}' is invalid")]
+    InvalidCollectionMemberTarget { collection: Identifier },
+    #[error("permission manager no longer accepts code declarations")]
+    PermissionManagerNotDeclaring,
+    #[error(transparent)]
+    PermissionManager(#[from] PermissionManagerError),
     #[error("command '{id}' cannot combine explicit and derived subcommand permissions")]
     SubcommandPermissionsRequireDerivedRoot { id: Identifier },
     #[error("command '{id}' has an empty subcommand permission path")]

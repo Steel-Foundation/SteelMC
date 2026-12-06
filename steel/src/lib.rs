@@ -11,7 +11,7 @@ use std::{
 };
 
 use steel_core::{
-    GIT_HASH_SHORT, command::CommandRegistry, permission::PermissionGroupManager, server::Server,
+    GIT_HASH_SHORT, command::CommandRegistry, permission::PermissionManager, server::Server,
 };
 use steel_login::{JavaTcpClient, ServerConnectionSession};
 use tokio::{net::TcpListener, runtime::Runtime, select};
@@ -73,11 +73,13 @@ impl SteelServer {
         chunk_runtime: Arc<Runtime>,
         cancel_token: CancellationToken,
         steel_config: config::SteelConfig,
+        permissions: PermissionManager,
     ) -> Result<Self, SteelServerError> {
         Self::new_with_commands(
             chunk_runtime,
             cancel_token,
             steel_config,
+            permissions,
             CommandRegistry::new(),
         )
         .await
@@ -88,6 +90,7 @@ impl SteelServer {
         chunk_runtime: Arc<Runtime>,
         cancel_token: CancellationToken,
         steel_config: config::SteelConfig,
+        permissions: PermissionManager,
         command_registry: CommandRegistry,
     ) -> Result<Self, SteelServerError> {
         log::info!("Starting Steel Server ({GIT_HASH_SHORT})");
@@ -98,15 +101,8 @@ impl SteelServer {
             );
         }
 
-        let permission_group_store = steel_config.permission_group_store();
         let server_port = steel_config.server.server_port;
         let worlds_config = steel_config.worlds;
-        let permission_groups =
-            PermissionGroupManager::new(steel_config.groups, permission_group_store).map_err(
-                |error| {
-                    SteelServerError::Core(format!("failed to validate groups config: {error}"))
-                },
-            )?;
         let player_idle_timeout = steel_config.server.player_idle_timeout;
         let runtime_config = steel_config.server.into_runtime_config();
 
@@ -115,7 +111,7 @@ impl SteelServer {
             cancel_token.clone(),
             runtime_config,
             worlds_config,
-            permission_groups,
+            permissions,
             command_registry,
         )
         .await

@@ -8,6 +8,7 @@ use super::super::{
 use crate::command::brigadier::CommandSyntaxError;
 use crate::command::execution::SteelCommandContext;
 use crate::entity::Entity;
+use crate::permission::ALL_COLLECTION;
 use crate::player::chat::OutgoingChatMessage;
 use steel_registry::{RegistryEntry, vanilla_chat_types};
 use steel_utils::{Identifier, translations};
@@ -18,7 +19,7 @@ pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("msg"), |_| command())
         .alias("tell")
         .alias("w")
-        .default_access()
+        .collection_permission(ALL_COLLECTION)
 }
 
 fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
