@@ -165,27 +165,28 @@ pub(crate) fn build() -> TokenStream {
         resumable: true,
         ..Compiler::default()
     };
-    let mut direct_registrations = Vec::new();
+    let mut paired_registrations = Vec::new();
     let mut async_registrations = Vec::new();
     for ((key, table), path) in inputs.iter().zip(paths.iter()) {
         let identity = ident(key);
-        let (direct_fn, async_fn) = catch_unwind(AssertUnwindSafe(|| {
-            let direct_fn =
-                (!requirements::requires_resumption(table, &inputs)).then(|| direct.table(table));
-            (direct_fn, resumable.table(table))
+        catch_unwind(AssertUnwindSafe(|| {
+            if requirements::requires_resumption(table, &inputs) {
+                let function = resumable.table(table);
+                async_registrations.push(quote! {
+                    registry.register_async(&vanilla_loot_tables::#identity, #function);
+                });
+            } else {
+                let direct_fn = direct.table(table);
+                let async_fn = resumable.table(table);
+                paired_registrations.push(quote! {
+                    registry.register_pair(&vanilla_loot_tables::#identity, #direct_fn, super::resumable::#async_fn);
+                });
+            }
         }))
         .unwrap_or_else(|error| {
             eprintln!("While compiling loot table {}", path.display());
             resume_unwind(error)
         });
-        if let Some(function) = direct_fn {
-            direct_registrations
-                .push(quote! { registry.register_pair(&vanilla_loot_tables::#identity, #function, super::resumable::#async_fn); });
-        } else {
-            async_registrations.push(
-                quote! { registry.register_async(&vanilla_loot_tables::#identity, #async_fn); },
-            );
-        }
     }
     let metadata = metadata::build(&inputs);
     let direct_definitions = direct.definitions;
@@ -202,7 +203,7 @@ pub(crate) fn build() -> TokenStream {
             use crate::loot::{LootCandidate, LootOutput, OperationResult, with_modifier};
             const fn identity(_: &mut LootContext<'_>, _: &mut ItemStack) -> OperationResult<()> { Ok(()) }
             #direct_definitions
-            pub(super) fn register(registry: &mut LootTableBehaviorRegistry) { #(#direct_registrations)* }
+            pub(super) fn register(registry: &mut LootTableBehaviorRegistry) { #(#paired_registrations)* }
         }
         mod resumable {
             use super::{LootContext, ItemStack, vanilla_items, RegistryExt, BlockStateExt, REGISTRY, TaggedRegistryExt, LootContextEntity, vanilla_loot_tables, LootTableBehaviorRegistry};
