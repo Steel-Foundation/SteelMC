@@ -48,6 +48,31 @@ fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
                             ),
                         )
                         .then(literal("reset").executes(reset_attribute_base)),
+                )
+                .then(
+                    literal("modifier")
+                        .then(
+                            literal("add").then(
+                                argument("id", SteelArgumentType::storage_key()).then(
+                                    argument("value", ArgumentType::double(f64::MIN, f64::MAX))
+                                        .then(literal("add_value"))
+                                        .then(literal("add_multiplied_base"))
+                                        .then(literal("add_multiplied_total")),
+                                ),
+                            ),
+                        )
+                        .then(
+                            literal("remove")
+                                .then(argument("id", SteelArgumentType::storage_key())),
+                        )
+                        .then(literal("value").then(
+                            literal("get").then(
+                                argument("id", SteelArgumentType::storage_key()).then(argument(
+                                    "scale",
+                                    ArgumentType::double(f64::MIN, f64::MAX),
+                                )),
+                            ),
+                        )),
                 ),
         ),
     )
