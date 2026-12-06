@@ -1,4 +1,4 @@
-//! Vanilla emote command.
+//! Vanilla me command.
 
 use super::super::{
     brigadier::CommandNodeBuilder,
@@ -59,7 +59,7 @@ mod tests {
         };
         let me = child(&dispatcher, dispatcher.root(), "me");
         let Some(_me_node) = dispatcher.node(me) else {
-            panic!("clear node should exist");
+            panic!("me node should exist");
         };
 
         let action = child(&dispatcher, me, "action");
