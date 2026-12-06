@@ -154,8 +154,16 @@ impl FilePlayerDataStorage {
             return Ok(None);
         }
         let bytes = fs::read(&path).await?;
-        let file = decode_player_file(&bytes)?;
-        let data = file.into_persistent()?;
+        let data = match decode_player_file(&bytes).and_then(PlayerDataFile::into_persistent) {
+            Ok(data) => data,
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+                log::warn!(
+                    "Ignoring incompatible player data for {uuid} in domain {domain}: {error}"
+                );
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
         log::debug!("Loaded player data for {uuid} in domain {domain}");
 
         Ok(Some(data))
@@ -217,10 +225,14 @@ impl FilePlayerDataStorage {
             return Ok(None);
         }
         let bytes = fs::read(&path).await?;
-        let file = decode_global_file(&bytes)?;
-        Ok(Some(GlobalPlayerData {
-            last_active_domain: file.last_active_domain,
-        }))
+        match decode_global_file(&bytes).and_then(GlobalPlayerDataFile::into_global) {
+            Ok(data) => Ok(Some(data)),
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+                log::warn!("Ignoring incompatible global player data for {uuid}: {error}");
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub(crate) async fn load_permission_subjects(&self) -> io::Result<PermissionSubjectIndex> {
