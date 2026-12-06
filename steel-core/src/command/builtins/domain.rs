@@ -1,6 +1,6 @@
 //! Steel domain switch command.
 
-use std::sync::Arc;
+use std::{mem, ops::Range, sync::Arc};
 
 use steel_registry::{
     data_components::vanilla_components::{CUSTOM_NAME, ENCHANTMENT_GLINT_OVERRIDE},
@@ -11,7 +11,7 @@ use text_components::TextComponent;
 
 use crate::{
     entity::Entity as _,
-    inventory::prelude::*,
+    inventory::{menu::GRID_WIDTH, prelude::*},
     portal::{PreparedSpawn, WorldEntry},
     server::Server,
     world::World,
@@ -44,7 +44,13 @@ fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
             let menu_player = Arc::clone(&player);
 
             player.open_menu("Domains", move |context| {
-                domain_menu(context.container_id, menu_player, context.world, &server)
+                domain_menu(
+                    context.container_id,
+                    menu_player,
+                    context.world,
+                    &server,
+                    DomainMenuState::default(),
+                )
             });
 
             Ok(1)
@@ -147,11 +153,78 @@ fn switch_world_to(
     Ok(1)
 }
 
+const DOMAINS_PER_PAGE: usize = 4;
+const WORLDS_PER_PAGE: usize = 5;
+const DOMAIN_NAVIGATION_ROW: usize = 5;
+const PREVIOUS_PAGE_COLUMN: usize = 6;
+const NEXT_PAGE_COLUMN: usize = 7;
+
+#[derive(Default)]
+struct DomainMenuState {
+    domain_page: usize,
+    world_pages: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+enum MenuNavigation {
+    PreviousDomain,
+    NextDomain,
+    PreviousWorld(usize),
+    NextWorld(usize),
+}
+
+fn page_range(page: &mut usize, item_count: usize, per_page: usize) -> Range<usize> {
+    let page_count = item_count.div_ceil(per_page);
+    *page = (*page).min(page_count.saturating_sub(1));
+    let start = (*page * per_page).min(item_count);
+    let end = (start + per_page).min(item_count);
+    start..end
+}
+
+const fn menu_slot(column: usize, row: usize) -> usize {
+    row * GRID_WIDTH + column
+}
+
+fn navigation_icon(label: &'static str) -> ItemStack {
+    let mut icon = ItemStack::new(&vanilla_items::ARROW);
+    icon.set(CUSTOM_NAME, TextComponent::plain(label));
+    icon
+}
+
+fn paint_domain_navigation(
+    g: &mut GridPlacer<'_>,
+    navigation: &mut Vec<(usize, MenuNavigation)>,
+    domain_page: usize,
+    has_next_page: bool,
+) {
+    if domain_page > 0 {
+        g.paint(
+            Rect::cell(PREVIOUS_PAGE_COLUMN, DOMAIN_NAVIGATION_ROW),
+            navigation_icon("Previous domain page"),
+        );
+        navigation.push((
+            menu_slot(PREVIOUS_PAGE_COLUMN, DOMAIN_NAVIGATION_ROW),
+            MenuNavigation::PreviousDomain,
+        ));
+    }
+    if has_next_page {
+        g.paint(
+            Rect::cell(NEXT_PAGE_COLUMN, DOMAIN_NAVIGATION_ROW),
+            navigation_icon("Next domain page"),
+        );
+        navigation.push((
+            menu_slot(NEXT_PAGE_COLUMN, DOMAIN_NAVIGATION_ROW),
+            MenuNavigation::NextDomain,
+        ));
+    }
+}
+
 fn domain_menu(
     container_id: u8,
     player: Arc<Player>,
     current_world: &Arc<World>,
     server: &Arc<Server>,
+    mut state: DomainMenuState,
 ) -> Menu {
     let mut b = MenuBuilder::new(&vanilla_menu_types::GENERIC_9X6, container_id);
 
@@ -160,6 +233,10 @@ fn domain_menu(
         .domain_names()
         .map(ToOwned::to_owned)
         .collect();
+    state.world_pages.resize(domain_names.len(), 0);
+    let domain_range = page_range(&mut state.domain_page, domain_names.len(), DOMAINS_PER_PAGE);
+    let domain_page = state.domain_page;
+    let mut navigation = Vec::new();
 
     let map: Vec<(Section, Vec<Arc<World>>)> = b.grid(6, |g| {
         g.paint_all(ItemStack::empty());
@@ -180,13 +257,19 @@ fn domain_menu(
             &vanilla_items::GRAY_STAINED_GLASS_PANE,
         );
 
-        // TODO: Add pagination for domains and worlds instead of truncating to the grid capacity.
-        domain_names
+        paint_domain_navigation(
+            g,
+            &mut navigation,
+            domain_page,
+            domain_range.end < domain_names.len(),
+        );
+
+        domain_names[domain_range.clone()]
             .iter()
-            .take(4)
+            .zip(domain_range.clone())
             .enumerate()
-            .map(|(i, domain_name)| {
-                g.subgrid(Rect::cols(..8).rows(i + 1), |g| {
+            .map(|(row, (domain_name, domain_index))| {
+                g.subgrid(Rect::cols(..8).rows(row + 1), |g| {
                     g.paint_all(ItemStack::empty());
 
                     let mut sign = ItemStack::new(&vanilla_items::OAK_SIGN);
@@ -195,19 +278,51 @@ fn domain_menu(
                     g.paint(Rect::cell(0, 0), sign);
 
                     let worlds = server.worlds.worlds_in_domain(domain_name);
+                    let world_range = page_range(
+                        &mut state.world_pages[domain_index],
+                        worlds.len(),
+                        WORLDS_PER_PAGE,
+                    );
+                    let visible_worlds: Vec<Arc<World>> = worlds
+                        .iter()
+                        .skip(world_range.start)
+                        .take(WORLDS_PER_PAGE)
+                        .cloned()
+                        .collect();
 
-                    let icons: Vec<ItemStack> =
-                        worlds.iter().map(|w| icon(w, current_world)).collect();
+                    if world_range.start > 0 {
+                        g.paint(
+                            Rect::cell(PREVIOUS_PAGE_COLUMN, 0),
+                            navigation_icon("Previous world page"),
+                        );
+                        navigation.push((
+                            menu_slot(PREVIOUS_PAGE_COLUMN, row + 1),
+                            MenuNavigation::PreviousWorld(domain_index),
+                        ));
+                    }
+                    if world_range.end < worlds.len() {
+                        g.paint(
+                            Rect::cell(NEXT_PAGE_COLUMN, 0),
+                            navigation_icon("Next world page"),
+                        );
+                        navigation.push((
+                            menu_slot(NEXT_PAGE_COLUMN, row + 1),
+                            MenuNavigation::NextWorld(domain_index),
+                        ));
+                    }
 
+                    let icons: Vec<ItemStack> = visible_worlds
+                        .iter()
+                        .map(|world| icon(world, current_world))
+                        .collect();
                     let len = icons.len();
-
                     let container = SimpleContainer::from_items(icons).into_shared();
 
                     (
-                        g.place(Rect::cols(1..(len + 1).min(6)).rows(0), container)
+                        g.place(Rect::cols(1..(len + 1)).rows(0), container)
                             .display()
                             .section(),
-                        worlds,
+                        visible_worlds,
                     )
                 })
             })
@@ -217,8 +332,10 @@ fn domain_menu(
 
     b.build(DomainMenuKind {
         map,
+        navigation,
         server: Arc::clone(server),
         player,
+        state,
     })
 }
 
@@ -243,8 +360,10 @@ fn icon(world: &Arc<World>, current_world: &Arc<World>) -> ItemStack {
 
 struct DomainMenuKind {
     map: Vec<(Section, Vec<Arc<World>>)>,
+    navigation: Vec<(usize, MenuNavigation)>,
     server: Arc<Server>,
     player: Arc<Player>,
+    state: DomainMenuState,
 }
 
 // SAFETY: This Steel-owned key uniquely identifies the concrete menu kind
@@ -252,6 +371,42 @@ struct DomainMenuKind {
 unsafe impl steel_utils::DowncastType for DomainMenuKind {
     const TYPE_KEY: steel_utils::DowncastTypeKey =
         steel_utils::DowncastTypeKey::new("steel:menu/domain");
+}
+
+impl DomainMenuKind {
+    fn navigate(&mut self, navigation: MenuNavigation) {
+        match navigation {
+            MenuNavigation::PreviousDomain => {
+                self.state.domain_page = self.state.domain_page.saturating_sub(1);
+            }
+            MenuNavigation::NextDomain => self.state.domain_page += 1,
+            MenuNavigation::PreviousWorld(domain_index) => {
+                if let Some(page) = self.state.world_pages.get_mut(domain_index) {
+                    *page = page.saturating_sub(1);
+                }
+            }
+            MenuNavigation::NextWorld(domain_index) => {
+                if let Some(page) = self.state.world_pages.get_mut(domain_index) {
+                    *page += 1;
+                }
+            }
+        }
+    }
+
+    fn reopen(&mut self) {
+        let state = mem::take(&mut self.state);
+        let menu_player = Arc::clone(&self.player);
+        let server = Arc::clone(&self.server);
+        self.player.open_menu("Domains", move |context| {
+            domain_menu(
+                context.container_id,
+                menu_player,
+                context.world,
+                &server,
+                state,
+            )
+        });
+    }
 }
 
 impl MenuKind for DomainMenuKind {
@@ -265,6 +420,16 @@ impl MenuKind for DomainMenuKind {
         let Some(index) = click.slot() else {
             return ClickOutcome::Fallthrough;
         };
+
+        if let Some((_, navigation)) = self.navigation.iter().find(|(slot, _)| *slot == index) {
+            let navigation = *navigation;
+            if !matches!(click, Click::Pickup { .. }) {
+                return ClickOutcome::Consume;
+            }
+            self.navigate(navigation);
+            self.reopen();
+            return ClickOutcome::Consume;
+        }
 
         let Some((section, worlds)) = self
             .map
@@ -301,6 +466,7 @@ impl MenuKind for DomainMenuKind {
 #[cfg(test)]
 mod tests {
     use super::super::create_dispatcher;
+    use super::{DOMAINS_PER_PAGE, WORLDS_PER_PAGE, page_range};
     use crate::command::{
         brigadier::{CommandDispatcher, NodeId},
         execution::{CommandSource, SteelArgumentType, SteelCommandRuntime},
@@ -321,6 +487,20 @@ mod tests {
             panic!("child {name} should exist");
         };
         child
+    }
+
+    #[test]
+    fn pagination_clamps_pages_to_the_available_items() {
+        let mut page = 1;
+        assert_eq!(page_range(&mut page, 12, WORLDS_PER_PAGE), 5..10);
+
+        page = 99;
+        assert_eq!(page_range(&mut page, 9, DOMAINS_PER_PAGE), 8..9);
+        assert_eq!(page, 2);
+
+        page = 3;
+        assert_eq!(page_range(&mut page, 0, DOMAINS_PER_PAGE), 0..0);
+        assert_eq!(page, 0);
     }
 
     #[test]
