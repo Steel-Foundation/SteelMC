@@ -406,7 +406,7 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
             return false;
         }
 
-        !aabb_contains_any_liquid(&world, target_box)
+        !world.contains_any_liquid(target_box)
     }
 
     /// Returns whether this entity obstructs block placement.
@@ -657,7 +657,13 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
 
     /// Returns whether projectile collision may interact with this entity.
     fn can_be_hit_by_projectile(&self) -> bool {
-        !self.is_removed() && self.is_pickable()
+        self.is_alive() && self.is_pickable()
+    }
+
+    /// Returns whether a projectile that hit this entity still applies its side
+    /// effects (hit sound, deflection) when the hit did not hurt.
+    fn projectile_receives_side_effects_on_hit(&self, _was_hurt: bool) -> bool {
+        true
     }
 
     /// Returns this entity's Vanilla projectile deflection behavior.
@@ -922,6 +928,11 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
             return;
         }
 
+        self.default_push_impulse(impulse);
+    }
+
+    /// Base `push` body for overrides that need the default impulse.
+    fn default_push_impulse(&self, impulse: DVec3) {
         if !impulse.is_finite() {
             return;
         }
@@ -1654,6 +1665,11 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
                 .is_some_and(|parent| parent.id() == other.id())
     }
 
+    /// Returns the attachment-geometry capability used by frames and paintings.
+    fn as_hanging_entity(&self) -> Option<&dyn super::HangingEntity> {
+        try_as_dyn::<Self, dyn super::HangingEntity>(self)
+    }
+
     /// Returns this entity as a player when it is the concrete server player.
     fn as_player(&self) -> Option<&Player> {
         self.downcast_ref::<Player>()
@@ -2233,6 +2249,26 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     /// Returns whether the entity is on fire on the server.
     fn is_on_fire(&self) -> bool {
         self.base().is_on_fire(self.fire_immune())
+    }
+
+    /// Returns vanilla `Entity.getLightLevelDependentMagicValue`: the curved
+    /// brightness at this entity's eye, or `0.0` when its chunk is unavailable.
+    fn get_light_level_dependent_magic_value(&self) -> f32 {
+        let Some(world) = self.level() else {
+            return 0.0;
+        };
+
+        let position = self.position();
+        let block_pos = BlockPos::new(
+            position.x.floor() as i32,
+            self.get_eye_y().floor() as i32,
+            position.z.floor() as i32,
+        );
+        if !world.is_full_chunk_loaded_at(block_pos) {
+            return 0.0;
+        }
+
+        world.light_level_dependent_magic_value(block_pos)
     }
 
     /// Returns whether this entity currently renders as visually on fire.
@@ -3816,6 +3852,7 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
                 entity_is_player: self.entity_type() == &vanilla_entities::PLAYER,
             },
             ClipFluid::Water,
+            BlockCollisionContext::entity(self.position().y, self.is_descending()),
         );
         if !hit.is_miss() {
             self.reset_fall_distance();
@@ -4055,7 +4092,35 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     /// Applies entity-specific implicit components carried by an item stack.
     ///
     /// Mirrors the overridable part of vanilla's `Entity.applyImplicitComponents`.
-    fn apply_implicit_item_components(&self, _item_stack: &ItemStack) {}
+    fn apply_implicit_item_components(&self, item_stack: &ItemStack) {
+        if let Some(projectile) = self.as_projectile() {
+            projectile.projectile_apply_implicit_item_components(item_stack);
+        }
+    }
+
+    /// Applies implicit entity components, then the stack's custom name and
+    /// custom data.
+    fn apply_components_from_item_stack(&self, item_stack: &ItemStack) {
+        self.apply_implicit_item_components(item_stack);
+
+        if let Some(custom_name) = item_stack.get(CUSTOM_NAME) {
+            self.set_custom_name(Some(custom_name.clone()));
+        }
+
+        if let Some(custom_data) = item_stack.get(CUSTOM_DATA) {
+            self.set_custom_data(custom_data.copy_tag());
+        }
+    }
+
+    /// Returns whether `take` sends the take-item animation packet for this
+    /// entity type (`ItemEntity`, `AbstractArrow`, `ExperienceOrb`).
+    fn is_takeable(&self) -> bool {
+        self.is_abstract_arrow()
+            || self.downcast_ref::<entities::ItemEntity>().is_some()
+            || self
+                .downcast_ref::<entities::ExperienceOrbEntity>()
+                .is_some()
+    }
 
     /// Spawn-item data is merged into the entity's current save state before it
     /// is loaded. Keeping that merge at the entity boundary preserves defaults

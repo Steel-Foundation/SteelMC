@@ -30,7 +30,7 @@ use steel_registry::blocks::{
 };
 use steel_registry::data_components::DataComponentType;
 use steel_registry::data_components::vanilla_components::{
-    ATTACK_ANIMATION, GLIDER, INTERACT_ANIMATION, SwingAnimation,
+    ATTACK_ANIMATION, CUSTOM_DATA, CUSTOM_NAME, GLIDER, INTERACT_ANIMATION, SwingAnimation,
 };
 use steel_registry::enchantment_effect::EnchantmentEffectComponent;
 use steel_registry::entity_data::{DataValue, EntityPose, HumanoidArm};
@@ -155,8 +155,6 @@ const BUBBLE_COLUMN_INSIDE_UP_ACCELERATION: f64 = 0.06;
 const BUBBLE_COLUMN_ABOVE_UP_ACCELERATION: f64 = 0.1;
 const DAMAGE_KNOCKBACK_POWER: f64 = 0.4_f32 as f64;
 const KNOCKBACK_DIRECTION_EPSILON_SQ: f64 = 1.0e-5_f32 as f64;
-/// Below this length vanilla `Vec3.normalize` returns zero.
-const VEC3_NORMALIZE_EPSILON: f64 = 1.0e-5_f32 as f64;
 /// Damage stats are recorded in tenths of a health point.
 const DAMAGE_STAT_SCALE: f32 = 10.0;
 /// Damage stats are only awarded below vanilla's `3.4028235E37F` bound.
@@ -299,15 +297,6 @@ pub(crate) fn equipment_items_to_packet_items(
         .into_iter()
         .map(|(slot, item_stack)| EquipmentSlotItem { slot, item_stack })
         .collect()
-}
-
-pub(crate) fn aabb_contains_any_liquid(world: &Arc<World>, aabb: WorldAabb) -> bool {
-    (aabb.min_x().floor() as i32..aabb.max_x().ceil() as i32).any(|x| {
-        (aabb.min_y().floor() as i32..aabb.max_y().ceil() as i32).any(|y| {
-            (aabb.min_z().floor() as i32..aabb.max_z().ceil() as i32)
-                .any(|z| !get_fluid_state(world, BlockPos::new(x, y, z)).is_empty())
-        })
-    })
 }
 
 enum BlockEffectSegmentResult {
@@ -810,6 +799,7 @@ mod animal;
 pub mod attribute;
 mod base;
 mod block_attached_entity;
+pub(crate) use block_attached_entity::BlockAttachedEntity;
 mod block_effects;
 pub(crate) mod blocks_attacks;
 mod callback;
@@ -830,6 +820,7 @@ mod fluid_contact;
 #[rustfmt::skip]
 #[path = "generated/entities.rs"]
 mod generated_entities;
+mod hanging_entity;
 mod identity;
 mod inside_block_effects;
 mod item_based_steering;
@@ -882,6 +873,7 @@ pub use entity::{
     AcceptedClientMovement, AcceptedClientMovementOutcome, Entity, EntityEventSource, RiderMove,
 };
 pub use fluid_contact::EntityFluidContact;
+pub use hanging_entity::HangingEntity;
 pub use identity::EntityGeneration;
 pub use inside_block_effects::{
     InsideBlockEffectCallback, InsideBlockEffectCollector, InsideBlockEffectType,
@@ -902,7 +894,7 @@ pub use manager::{
     AddEntityError, ChunkEntityLoadResult, EntityLifecycleChanges, EntityMoveError,
     EntityMoveUpdate, EntityOwnership, EntityVisibility, WorldEntityManager,
 };
-pub(crate) use mob::{Mob, MobBase, PathfinderMob};
+pub(crate) use mob::{Mob, MobBase, MobSpawnState, PathfinderMob};
 pub(crate) use monster::{Enemy, Monster};
 pub use movement_sync::{
     EntityMovementSyncPacket, EntityMovementSyncPackets, EntityMovementSyncState,
@@ -914,7 +906,7 @@ pub use movement_sync::{
 pub use part::{PartEntity, PartEntityBase};
 pub(crate) use potion_contents::apply_potion_contents;
 pub use projectile::{
-    AbstractHurtingProjectile, AbstractThrownPotion, AbstractWindCharge, EntityHitResult,
+    AbstractHurtingProjectile, AbstractThrownPotion, AbstractWindCharge, EntityHitResult, Fireball,
     HurtingProjectileBase, INITIAL_ACCELERATION_POWER, Projectile, ProjectileBase,
     ProjectileDeflection, ProjectileEventSource, ProjectileHit, SPLASH_HORIZONTAL_REACH,
     SPLASH_RANGE_SQ, SPLASH_VERTICAL_REACH, ThrowableItemProjectile, ThrowableProjectile,
@@ -923,14 +915,15 @@ pub use projectile::{
 };
 pub use pushing::{DefaultEntityPush, EntityPushSnapshot};
 pub use reference::EntityReference;
-pub(crate) use registry::SpawnRule;
 pub use registry::{ENTITIES, EntityLoadRequest, EntityRegistry, init_entities};
+pub(crate) use registry::{EntityFactory, SpawnRule};
 pub(crate) use spawn::{
     AgeableMobGroupData, EntitySpawnError, EntitySpawnPlacement, EntitySpawnReason,
     EntitySpawnRequest, SpawnGroupData, add_spawned_entity, apply_implicit_item_stack_components,
     apply_item_stack_components, create_entity_instance, load_entity_recursive_owned, spawn_entity,
 };
 pub(crate) use spawn_placements::SpawnPlacements;
+pub use steel_registry::entity_variant::{HorseMarkings, PandaGene};
 pub(crate) use storage::{EntityStorage, EntityStorageAddResult};
 pub use synced_data::{EntitySyncedData, LivingEntitySyncedData};
 pub(crate) use ticking::{snapshot_old_pos_and_rot_for_tick, tick_vehicle_passengers_if};

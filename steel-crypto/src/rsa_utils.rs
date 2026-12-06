@@ -2,7 +2,7 @@
 //!
 //! Ported from net/minecraft/util/Crypt.java
 
-use rsa::{RsaPrivateKey, RsaPublicKey};
+use rsa::{PrivateKey, PublicKey};
 use thiserror::Error;
 
 /// Errors that can occur during cryptographic operations
@@ -27,17 +27,17 @@ pub enum CryptError {
 /// Generates a 1024-bit RSA key pair.
 ///
 /// Equivalent to `Crypt.generateKeyPair()` in Minecraft.
-pub fn generate_key_pair() -> Result<(RsaPrivateKey, RsaPublicKey), CryptError> {
+pub fn generate_key_pair() -> Result<(PrivateKey, PublicKey), CryptError> {
     let mut rng = rand::rng();
-    let private_key = RsaPrivateKey::new(&mut rng, crate::RSA_KEY_BITS)?;
-    let public_key = RsaPublicKey::from(&private_key);
+    let private_key = PrivateKey::new(&mut rng, crate::RSA_KEY_BITS)?;
+    let public_key = PublicKey::from(&private_key);
     Ok((private_key, public_key))
 }
 
 /// Converts an RSA public key to DER-encoded X.509 format bytes.
 ///
 /// This is the format sent over the network.
-pub fn public_key_to_bytes(key: &RsaPublicKey) -> Result<Vec<u8>, CryptError> {
+pub fn public_key_to_bytes(key: &PublicKey) -> Result<Vec<u8>, CryptError> {
     use rsa::pkcs8::EncodePublicKey;
     key.to_public_key_der()
         .map(|der| der.to_vec())
@@ -47,15 +47,15 @@ pub fn public_key_to_bytes(key: &RsaPublicKey) -> Result<Vec<u8>, CryptError> {
 /// Parses an RSA public key from DER-encoded X.509 format bytes.
 ///
 /// Equivalent to `Crypt.byteToPublicKey()` in Minecraft.
-pub fn public_key_from_bytes(bytes: &[u8]) -> Result<RsaPublicKey, CryptError> {
+pub fn public_key_from_bytes(bytes: &[u8]) -> Result<PublicKey, CryptError> {
     use rsa::pkcs8::DecodePublicKey;
-    RsaPublicKey::from_public_key_der(bytes).map_err(CryptError::from)
+    PublicKey::from_public_key_der(bytes).map_err(CryptError::from)
 }
 
 /// Converts an RSA public key to PEM format string.
 ///
 /// Format: "-----BEGIN RSA PUBLIC KEY-----\n{base64}\n-----END RSA PUBLIC KEY-----\n"
-pub fn public_key_to_pem(key: &RsaPublicKey) -> Result<String, CryptError> {
+pub fn public_key_to_pem(key: &PublicKey) -> Result<String, CryptError> {
     use rsa::pkcs8::EncodePublicKey;
     key.to_public_key_pem(rsa::pkcs8::LineEnding::LF)
         .map_err(CryptError::from)
@@ -64,9 +64,9 @@ pub fn public_key_to_pem(key: &RsaPublicKey) -> Result<String, CryptError> {
 /// Parses an RSA public key from PEM format string.
 ///
 /// Equivalent to `Crypt.stringToRsaPublicKey()` in Minecraft.
-pub fn public_key_from_pem(pem: &str) -> Result<RsaPublicKey, CryptError> {
+pub fn public_key_from_pem(pem: &str) -> Result<PublicKey, CryptError> {
     use rsa::pkcs8::DecodePublicKey;
-    RsaPublicKey::from_public_key_pem(pem).map_err(CryptError::from)
+    PublicKey::from_public_key_pem(pem).map_err(CryptError::from)
 }
 
 #[cfg(test)]

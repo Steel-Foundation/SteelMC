@@ -6,6 +6,7 @@ mod damage;
 mod defaultgamemode;
 mod difficulty;
 mod domain;
+mod emote;
 mod enchant;
 mod execute;
 mod experience;
@@ -19,6 +20,7 @@ mod kick;
 mod kill;
 mod list;
 mod locate;
+mod msg;
 mod operator;
 mod perf;
 mod perms;
@@ -83,6 +85,7 @@ pub(crate) fn create_registered_dispatcher(
     builder.register(defaultgamemode::registration())?;
     builder.register(difficulty::registration())?;
     builder.register(domain::registration())?;
+    builder.register(emote::registration())?;
     builder.register(enchant::registration())?;
     builder.register(execute::registration())?;
     builder.register(experience::registration())?;
@@ -95,6 +98,7 @@ pub(crate) fn create_registered_dispatcher(
     builder.register(kill::registration())?;
     builder.register(list::registration())?;
     builder.register(locate::registration())?;
+    builder.register(msg::registration())?;
     builder.register(operator::op_registration())?;
     builder.register(perf::registration())?;
     builder.register(perms::registration())?;
@@ -172,6 +176,7 @@ mod tests {
                 "defaultgamemode",
                 "difficulty",
                 "domain",
+                "me",
                 "enchant",
                 "execute",
                 "experience",
@@ -185,6 +190,9 @@ mod tests {
                 "kill",
                 "list",
                 "locate",
+                "msg",
+                "tell",
+                "w",
                 "op",
                 "perf",
                 "perms",
