@@ -1,0 +1,67 @@
+name: Crash
+description: The server panicked, froze or failed to start.
+labels: ["Bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What you or the players were doing when it crashed. The log goes in its own box below, not here.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Crash log
+      description: |
+        Paste it as it is. It is shown as a code block automatically, so no backticks are needed.
+        Include the panic message and backtrace; run with `RUST_BACKTRACE=1` to get the backtrace.
+        The server writes the log to `.logs/latest.log` or copy the console output.
+        Write "none" if there is no log.
+      placeholder: Paste the crash log here.
+      render: text
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: SteelMC version or commit
+      description: The release tag, or the commit hash if you built from source (`git rev-parse --short HEAD`).
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you run the server
+      options:
+        - Release binary
+        - Built from source
+        - Docker
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: OS
+      description: For example "Windows 11 24H2" or "Ubuntu 24.04".
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce (if applicable)
+      placeholder: |
+        1.
+        2.
+        3.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: This wasn't already reported (I have searched the issues on GitHub).
+          required: true
