@@ -8,9 +8,9 @@ use steel_core::player::connection::JavaConnection;
 use steel_core::player::{ClientInformation, Player, PlayerSession};
 use steel_protocol::packets::common::CCustomPayload;
 use steel_protocol::packets::common::{SClientInformation, SCustomPayload};
-use steel_protocol::packets::config::CFinishConfiguration;
 use steel_protocol::packets::config::CSelectKnownPacks;
 use steel_protocol::packets::config::SSelectKnownPacks;
+use steel_protocol::packets::config::{CFinishConfiguration, CUpdateEnabledFeatures};
 use steel_protocol::packets::shared_implementation::KnownPack;
 use steel_protocol::utils::ConnectionProtocol;
 use steel_utils::{Identifier, translations};
@@ -63,6 +63,12 @@ impl JavaTcpClient {
         if let Some(server_links) = self.server.config.server_links_packet() {
             self.send_bare_packet_now(server_links).await;
         }
+
+        self.send_bare_packet_now(CUpdateEnabledFeatures::new(vec![
+            Identifier::vanilla_static("vanilla"),
+            Identifier::vanilla_static("minecart_improvements"),
+        ]))
+        .await;
 
         self.send_bare_packet_now(CSelectKnownPacks::new(vec![KnownPack::new(
             "minecraft".to_string(),
