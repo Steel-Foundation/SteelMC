@@ -62,9 +62,7 @@ impl Player {
             self.stop_using_item();
             // TODO: Stop location-based enchantment effects once those effects are implemented.
         } else if was_spectator {
-            self.send_packet(CSetCamera {
-                camera_id: self.id(),
-            });
+            self.set_camera(self.id());
             // TODO: Restart location-based enchantment effects once those effects are implemented.
         }
 
@@ -309,9 +307,7 @@ impl Player {
         if self.is_within_entity_interaction_range(target.bounding_box(), 3.0)
             && target.is_pickable()
         {
-            self.send_packet(CSetCamera {
-                camera_id: target.id(),
-            });
+            self.set_camera(target.id());
         }
     }
 
@@ -331,5 +327,10 @@ impl Player {
             false,
         );
         self.reset_attack_strength_ticker();
+    }
+
+    /// Set the player camera to the given entity id.
+    pub fn set_camera(&self, camera_id: i32) {
+        self.send_packet(CSetCamera { camera_id });
     }
 }

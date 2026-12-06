@@ -967,7 +967,11 @@ impl Player {
 
         self.reset_last_action_time();
 
-        self.set_crouching(input.shift());
+        if input.shift() && self.game_mode() == GameType::Spectator {
+            self.set_camera(self.id());
+        } else {
+            self.set_crouching(input.shift());
+        }
     }
 
     /// Handles a player command packet (sprinting, elytra, leaving bed, etc).
