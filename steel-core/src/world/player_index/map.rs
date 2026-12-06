@@ -113,9 +113,10 @@ impl PlayerMap {
             panic!("player entity id {entity_id} is already registered");
         }
         self.order.rcu(|order| {
-            let mut order = Vec::clone(order);
-            order.push(Arc::clone(&slot));
-            order
+            let mut next = Vec::with_capacity(order.len() + 1);
+            next.extend_from_slice(order);
+            next.push(Arc::clone(&slot));
+            next
         });
         true
     }
@@ -186,9 +187,14 @@ impl PlayerMap {
     /// Publishes an iteration snapshot without `slot`. Callers hold `mutations`.
     fn remove_from_order(&self, slot: &Arc<PlayerSlot>) {
         self.order.rcu(|order| {
-            let mut order = Vec::clone(order);
-            order.retain(|indexed| !Arc::ptr_eq(indexed, slot));
-            order
+            let mut next = Vec::with_capacity(order.len());
+            next.extend(
+                order
+                    .iter()
+                    .filter(|indexed| !Arc::ptr_eq(indexed, slot))
+                    .cloned(),
+            );
+            next
         });
     }
 
