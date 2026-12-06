@@ -108,3 +108,66 @@ fn spectate(
 
     Ok(1)
 }
+
+#[cfg(test)]
+mod tests {
+    use steel_registry::init_vanilla_registry;
+
+    use super::super::create_dispatcher;
+    use super::*;
+    use crate::command::brigadier::{CommandDispatcher, NodeId};
+
+    type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
+
+    fn child(dispatcher: &Dispatcher, parent: NodeId, name: &str) -> NodeId {
+        let Some(children) = dispatcher.children(parent) else {
+            panic!("parent node should exist");
+        };
+        let Some(child) = children.iter().copied().find(|child| {
+            dispatcher
+                .node(*child)
+                .is_some_and(|node| node.name() == name)
+        }) else {
+            panic!("child {name} should exist");
+        };
+        child
+    }
+
+    #[test]
+    fn spectate_graph_matches_vanilla_argument_shape() {
+        init_vanilla_registry();
+        let Ok(dispatcher) = create_dispatcher() else {
+            panic!("built-in commands should register");
+        };
+        let spectate = child(&dispatcher, dispatcher.root(), "spectate");
+        let Some(spectate_node) = dispatcher.node(spectate) else {
+            panic!("spectate node should exist");
+        };
+        assert!(spectate_node.is_restricted());
+        assert!(spectate_node.is_executable());
+
+        let target = child(&dispatcher, spectate, "target");
+        assert_eq!(
+            dispatcher
+                .node(target)
+                .and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::entity())
+        );
+        assert!(matches!(
+            dispatcher.node(target),
+            Some(node) if node.is_executable()
+        ));
+
+        let player = child(&dispatcher, target, "player");
+        assert_eq!(
+            dispatcher
+                .node(player)
+                .and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::entity())
+        );
+        assert!(matches!(
+            dispatcher.node(player),
+            Some(node) if node.is_executable()
+        ));
+    }
+}
