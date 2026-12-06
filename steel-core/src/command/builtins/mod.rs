@@ -34,6 +34,7 @@ mod setblock;
 mod setidletimeout;
 mod setworldspawn;
 mod spawnpoint;
+mod spectate;
 mod stop;
 mod stopsound;
 mod summon;
@@ -109,6 +110,7 @@ pub(crate) fn create_registered_dispatcher(
     builder.register(seed::registration())?;
     builder.register(setblock::registration())?;
     builder.register(spawnpoint::registration())?;
+    builder.register(spectate::registration())?;
     builder.register(setidletimeout::registration())?;
     builder.register(setworldspawn::registration())?;
     builder.register(stop::registration())?;
@@ -203,6 +205,7 @@ mod tests {
                 "seed",
                 "setblock",
                 "spawnpoint",
+                "spectate",
                 "setidletimeout",
                 "setworldspawn",
                 "stop",
