@@ -476,6 +476,32 @@ impl AttributeMap {
         }
     }
 
+    /// Resets the base value of an attribute to the entity type's default value.
+    /// Returns `false` if the entity does not have this attribute.
+    pub fn reset_base_value(
+        &mut self,
+        entity_type: EntityTypeRef,
+        attribute: AttributeRef,
+    ) -> bool {
+        let Some(id) = attribute.try_id() else {
+            return false;
+        };
+        let Some(instance) = self.materialize(id) else {
+            return false;
+        };
+
+        let default_base = entity_type
+            .default_attributes
+            .iter()
+            .find(|&&(name, _)| Identifier::vanilla_static(name) == attribute.key)
+            .map_or(attribute.default_value, |&(_, base)| base);
+
+        if instance.set_base_value(default_base) {
+            self.mark_dirty(id, attribute);
+        }
+        true
+    }
+
     fn materialize(&mut self, id: usize) -> Option<&mut AttributeInstance> {
         let instance = self.instances.get_mut(id)?.as_mut()?;
         instance.materialized = true;
