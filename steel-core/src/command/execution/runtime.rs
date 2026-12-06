@@ -27,7 +27,7 @@ use crate::command::brigadier::{
     ArgumentSuggestionContext, CommandContext, CommandNodeBuilder, CommandRedirectTarget,
     CommandRuntime, CommandSyntaxError, ContextChain,
 };
-use crate::command::execution::argument::CompoundTagValue;
+use crate::command::execution::argument::{AttributeValue, CompoundTagValue};
 use crate::command::incorrectly_typed_argument;
 use crate::{
     chunk::heightmap::HeightmapType,
@@ -36,6 +36,7 @@ use crate::{
     player::Player,
     scoreboard::ScoreHolder,
 };
+use steel_registry::attribute::AttributeRef;
 use steel_registry::damage_type::DamageTypeRef;
 use steel_registry::data_components::vanilla_components::SwingAnimationType;
 use steel_registry::{
@@ -330,6 +331,11 @@ where
 
     pub(crate) fn enchantment(&self, name: &str) -> Result<EnchantmentRef, CommandSyntaxError> {
         self.typed_argument::<EnchantmentValue>(name)
+            .map(|value| value.0)
+    }
+
+    pub(crate) fn attribute(&self, name: &str) -> Result<AttributeRef, CommandSyntaxError> {
+        self.typed_argument::<AttributeValue>(name)
             .map(|value| value.0)
     }
 
