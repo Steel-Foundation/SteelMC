@@ -1,7 +1,8 @@
+use steel_utils::random::{RandomSource, legacy_random::LegacyRandom};
+
 use super::*;
 use crate::entity::living_entity::shearing_loot_items_with_rng;
 use crate::test_support::load_additional;
-use steel_utils::random::{RandomSource, legacy_random::LegacyRandom};
 
 #[test]
 fn sheep_initializes_vanilla_living_attributes_and_health() {

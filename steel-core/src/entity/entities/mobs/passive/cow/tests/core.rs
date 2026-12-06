@@ -1,6 +1,7 @@
+use steel_registry::init_vanilla_registry;
+
 use super::*;
 use crate::bootstrap::init_globals;
-use steel_registry::init_vanilla_registry;
 
 fn cow(id: i32) -> Arc<CowEntity> {
     CowEntity::new(&vanilla_entities::COW, id, DVec3::ZERO, Weak::new())

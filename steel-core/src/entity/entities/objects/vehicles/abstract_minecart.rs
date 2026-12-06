@@ -4,8 +4,6 @@
 //! `AbstractMinecart` data layer, behavior on the [`AbstractMinecart`] view;
 //! per-type properties are [`AbstractMinecartProps`].
 
-use crate::entity::entity;
-use crate::physics::MoveResult;
 use std::ops::Deref;
 use std::sync::Arc;
 
@@ -33,12 +31,14 @@ use crate::block_entity::block_state_nbt;
 use crate::entity::component::props::layer_props;
 use crate::entity::component::{Component, Components as _, Has};
 use crate::entity::dismount_helper;
+use crate::entity::entity;
 use crate::entity::prelude::*;
 use crate::entity::{
     Entity, EntityMovementEmission, EntityProps, EntitySpawnError, EntityTable, Living,
     SharedEntity, apply_item_stack_components, create_entity_instance,
     reset_forward_direction_of_relative_portal_position,
 };
+use crate::physics::MoveResult;
 use crate::physics::MoverType;
 use crate::player::Player;
 use crate::world::World;

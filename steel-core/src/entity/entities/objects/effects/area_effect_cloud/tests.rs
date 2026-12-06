@@ -1,4 +1,3 @@
-use crate::test_support::load_additional;
 use std::sync::Arc;
 
 use glam::DVec3;
@@ -13,6 +12,7 @@ use crate::behavior::init_behaviors;
 use crate::entity::SharedEntity;
 use crate::entity::entities::PigEntity;
 use crate::entity::prelude::*;
+use crate::test_support::load_additional;
 use crate::test_support::{fresh_loaded_test_world, fresh_test_world};
 use crate::world::World;
 

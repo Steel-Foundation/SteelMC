@@ -68,8 +68,8 @@ use crate::entity::damage::DamageSource;
 use crate::entity::entities::objects::items::ItemEntity;
 use crate::entity::living_entity;
 use crate::entity::{
-    ConversionParams, Entity, EntitySpawnReason, Living, LivingParts, LivingProps,
-    LivingTravelInput, RemovalReason, SharedEntity, SpawnGroupData, WeakEntity,
+    ConversionParams, Entity, EntitySpawnReason, Living, LivingProps, LivingTravelInput,
+    RemovalReason, SharedEntity, SpawnGroupData, WeakEntity,
 };
 use crate::inventory::equipment::EquipmentSlot;
 use crate::player::Player;
@@ -708,7 +708,9 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E, MobLayer> {
 }
 
 /// A concrete mob type: its component and its property table.
-pub trait MobTable: LivingParts + EntityTable<Layer: IsA<MobLayer>> + Has<MobBase> {
+pub trait MobTable:
+    living_entity::Parts + EntityTable<Layer: IsA<MobLayer>> + Has<MobBase>
+{
     /// The `Mob` properties this type runs, built on its layer's preset
     /// (`MobProps::new()`, `pathfinder::mob_props()`, ...).
     const MOB: MobProps<Self>;

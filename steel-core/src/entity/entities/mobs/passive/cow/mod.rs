@@ -2,20 +2,7 @@
 
 pub mod abstract_cow;
 
-use crate::entity::EntitySpawnReason;
-use crate::entity::LivingTable;
-use crate::entity::MobTable;
-use crate::entity::SpawnGroupData;
-use crate::entity::ageable;
-use crate::entity::prelude::*;
-use crate::world::{DifficultyInstance, World};
-use crate::worldgen::spawn::finalize::{
-    DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, required_variant, variant_initializer,
-    with_ageable_group,
-};
-use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 use std::sync::Arc;
-use steel_registry::{SoundVariantRegistry as _, SpawnVariantRegistry as _};
 
 use steel_macros::entity_behavior;
 use steel_registry::cow_sound_variant::{CowSoundVariantRef, CowSoundVariantRegistry};
@@ -25,16 +12,29 @@ use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_entity_data::CowEntityData;
 use steel_registry::{REGISTRY, RegistryReference};
+use steel_registry::{SoundVariantRegistry as _, SpawnVariantRegistry as _};
 use steel_utils::locks::SyncMutex;
 use steel_utils::{BlockPos, BlockStateId};
 
+use crate::entity::EntitySpawnReason;
 use crate::entity::EntityTable;
+use crate::entity::LivingTable;
+use crate::entity::MobTable;
+use crate::entity::SpawnGroupData;
+use crate::entity::ageable;
 use crate::entity::ageable::{Age, AgeableProps, AgeableTable};
 use crate::entity::animal::{self, AnimalProps, AnimalTable, Breeding};
+use crate::entity::prelude::*;
 use crate::entity::variant::{self, Variants};
 use crate::entity::{
     EntityBase, EntityProps, LivingEntityBase, LivingProps, MobBase, MobProps, SpawnRule,
 };
+use crate::world::{DifficultyInstance, World};
+use crate::worldgen::spawn::finalize::{
+    DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, required_variant, variant_initializer,
+    with_ageable_group,
+};
+use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 
 /// Vanilla cow entity.
 #[entity_behavior(class = "Cow", spawn_rule)]

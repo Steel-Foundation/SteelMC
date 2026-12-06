@@ -1,25 +1,6 @@
 //! Vanilla Pig entity: variants, saddles and carrot-on-a-stick steering.
 
-use crate::entity::EntitySpawnReason;
-use crate::entity::LivingTable;
-use crate::entity::MobTable;
-use crate::entity::SharedEntity;
-use crate::entity::SpawnGroupData;
-use crate::entity::ageable;
-use crate::entity::living_entity;
-use crate::entity::mob;
-use crate::entity::prelude::*;
-use crate::player::Player;
-use crate::world::{DifficultyInstance, World};
-use crate::worldgen::spawn::finalize::{
-    DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, required_variant, variant_initializer,
-    with_ageable_group,
-};
-use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 use std::sync::Arc;
-use steel_registry::sound_event::SoundEventRef;
-use steel_registry::{SoundVariantRegistry as _, SpawnVariantRegistry as _};
-use steel_utils::types::InteractionHand;
 
 use glam::DVec3;
 use steel_macros::entity_behavior;
@@ -28,16 +9,25 @@ use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::pig_sound_variant::{PigAge, PigSoundVariantRef, PigSoundVariantRegistry};
 use steel_registry::pig_variant::{PigVariantRef, PigVariantRegistry};
+use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_entity_data::PigEntityData;
 use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::{
     REGISTRY, RegistryReference, TaggedRegistryExt, sound_events, vanilla_attributes, vanilla_items,
 };
+use steel_registry::{SoundVariantRegistry as _, SpawnVariantRegistry as _};
 use steel_utils::locks::SyncMutex;
+use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, BlockStateId};
 
 use crate::behavior::InteractionResult;
+use crate::entity::EntitySpawnReason;
 use crate::entity::EntityTable;
+use crate::entity::LivingTable;
+use crate::entity::MobTable;
+use crate::entity::SharedEntity;
+use crate::entity::SpawnGroupData;
+use crate::entity::ageable;
 use crate::entity::ageable::{Age, AgeableProps, AgeableTable};
 use crate::entity::ai::goal::{
     BreedGoal, FloatGoal, FollowParentGoal, LookAtPlayerGoal, PanicGoal, RandomLookAroundGoal,
@@ -45,12 +35,22 @@ use crate::entity::ai::goal::{
 };
 use crate::entity::animal::{self, AnimalProps, AnimalTable, Breeding};
 use crate::entity::item_based_steering::ItemBasedSteering;
+use crate::entity::living_entity;
+use crate::entity::mob;
+use crate::entity::prelude::*;
 use crate::entity::variant::{self, Variants};
 use crate::entity::{
     EntityBase, EntityProps, ItemSteerable, LivingEntityBase, LivingProps, MobBase, MobProps,
     SpawnRule,
 };
 use crate::inventory::equipment::EquipmentSlot;
+use crate::player::Player;
+use crate::world::{DifficultyInstance, World};
+use crate::worldgen::spawn::finalize::{
+    DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, required_variant, variant_initializer,
+    with_ageable_group,
+};
+use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 
 /// Vanilla pig entity.
 // TODO: `Pig.thunderHit` turns pigs into zombified piglins once lightning bolts and

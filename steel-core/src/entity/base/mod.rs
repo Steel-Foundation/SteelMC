@@ -1176,7 +1176,7 @@ impl EntityBase {
     ///
     /// Notifies the level callback on first removal, and returns whether this
     /// was the first removal. [`Entity::set_removed`] runs the dismounting
-    /// between [`Self::mark_removed`] and [`Self::finish_removal`] instead.
+    /// between `mark_removed` and `finish_removal` instead.
     pub fn set_removed(&self, reason: RemovalReason) -> bool {
         let Some(callback) = self.mark_removed(reason) else {
             return false;

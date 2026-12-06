@@ -1,9 +1,5 @@
 //! Vanilla `AbstractCow`: what cows and mooshrooms share on top of `Animal`.
 
-use crate::entity::DamageSource;
-use crate::entity::ageable::AgeableProps;
-use crate::entity::animal::AnimalProps;
-use crate::player::Player;
 use steel_registry::cow_sound_variant::CowSoundVariant;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::sound_event::SoundEventRef;
@@ -16,13 +12,17 @@ use steel_utils::BlockStateId;
 use steel_utils::types::InteractionHand;
 
 use crate::behavior::{ITEM_BEHAVIORS, InteractionResult};
+use crate::entity::DamageSource;
+use crate::entity::ageable::AgeableProps;
 use crate::entity::ai::goal::{
     BreedGoal, FloatGoal, FollowParentGoal, LookAtPlayerGoal, PanicGoal, RandomLookAroundGoal,
     TemptGoal, WaterAvoidingRandomStrollGoal,
 };
+use crate::entity::animal::AnimalProps;
 use crate::entity::animal::{self, Parts};
 use crate::entity::prelude::*;
 use crate::entity::{EntityProps, LivingProps, MobBase, MobProps};
+use crate::player::Player;
 use crate::player::player_inventory::Prediction;
 
 /// `AbstractCow`'s constructor chain: `Mob`'s constructor registers the cow

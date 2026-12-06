@@ -1,7 +1,5 @@
 //! Lingering cloud that applies its potion effects to living entities standing inside it.
 
-use crate::entity::entity;
-use crate::inventory::prelude::ItemStack;
 use rustc_hash::FxHashMap;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
@@ -20,11 +18,13 @@ use steel_utils::nbt::NbtValueInput as _;
 
 use crate::behavior::MOB_EFFECT_BEHAVIORS;
 use crate::entity::EntityTable;
+use crate::entity::entity;
 use crate::entity::potion_contents::to_runtime_instance;
 use crate::entity::prelude::*;
 use crate::entity::{
     EntityBase, EntityProps, EntityReference, Living, RemovalReason, SharedEntity,
 };
+use crate::inventory::prelude::ItemStack;
 use crate::world::World;
 
 /// Ticks between two effect application passes.

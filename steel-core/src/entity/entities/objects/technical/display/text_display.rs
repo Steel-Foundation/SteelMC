@@ -1,6 +1,5 @@
 //! Vanilla `Display.TextDisplay`: renders a text component.
 
-use crate::entity::layer::DisplayLayer;
 use bitflags::bitflags;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
@@ -13,6 +12,7 @@ use steel_utils::nbt::NbtValueInput as _;
 use text_components::TextComponent;
 
 use super::DisplayBase;
+use crate::entity::layer::DisplayLayer;
 use crate::entity::{Entity, EntityBase, EntityProps, EntityTable, FromEntityBase};
 
 /// The default line width of text shown by a text display.

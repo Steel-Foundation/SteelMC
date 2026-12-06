@@ -17,9 +17,10 @@ fn test_hook(world: &Arc<World>, id: i32) -> Arc<FishingHookEntity> {
 
 #[test]
 fn catches_continue_the_named_fishing_sequence() {
+    use steel_utils::ChunkPos;
+
     use crate::loot::random_sequences::RandomSequences;
     use crate::test_support::{dropped_items, insert_ready_full_chunk};
-    use steel_utils::ChunkPos;
 
     steel_registry::init_vanilla_registry();
     init_behaviors();

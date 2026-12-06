@@ -1,6 +1,5 @@
 //! Vanilla `LeashFenceKnotEntity`: the knot a lead ties around a fence.
 
-use crate::entity::entity;
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
@@ -16,6 +15,7 @@ use steel_utils::{BlockPos, Downcast as _, WorldAabb};
 use crate::behavior::InteractionResult;
 use crate::entity::EntityTable;
 use crate::entity::block_attached::{self, BlockAttachment};
+use crate::entity::entity;
 use crate::entity::prelude::*;
 use crate::entity::{
     Entity, EntityBase, EntityBaseLoad, EntityBaseState, EntityMoveError, EntityProps,

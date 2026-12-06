@@ -1,10 +1,10 @@
 //! Vanilla `Marker`: a server-only position holder for data packs and maps.
 
-use crate::entity::layer::EntityLayer;
 use steel_macros::entity_behavior;
 use steel_registry::blocks::behavior::PushReaction;
 use steel_registry::entity_type::EntityTypeRef;
 
+use crate::entity::layer::EntityLayer;
 use crate::entity::{Entity, EntityBase, EntityProps, EntityTable, FromEntityBase};
 
 /// A marker: no physics, no ticking, no damage and no passengers. Never sent

@@ -1,6 +1,7 @@
+use steel_registry::init_vanilla_registry;
+
 use super::*;
 use crate::bootstrap::init_globals;
-use steel_registry::init_vanilla_registry;
 
 #[test]
 fn chicken_initializes_vanilla_living_attributes_and_health() {

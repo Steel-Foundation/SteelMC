@@ -4,10 +4,7 @@
 //! explosion damage; clients draw the trail and explosion from the synced
 //! item and entity event 17.
 
-use crate::entity::Living;
-use crate::entity::projectile::ProjectileTable;
 use std::sync::{Arc, Weak};
-use steel_utils::nbt::NbtValueInput as _;
 
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
@@ -22,11 +19,14 @@ use steel_registry::vanilla_entity_data::FireworkRocketEntityData;
 use steel_registry::{sound_events, vanilla_damage_types, vanilla_game_events, vanilla_items};
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtValueInput as _;
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::entity::EntityTable;
+use crate::entity::Living;
 use crate::entity::damage::DamageSource;
 use crate::entity::prelude::*;
+use crate::entity::projectile::ProjectileTable;
 use crate::entity::projectile::{
     self, ProjectileBase, ProjectileHit, ProjectileProps, triangle_random,
 };

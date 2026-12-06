@@ -25,15 +25,6 @@ use crate::physics::MoveResult;
 const FALL_SPEED_MULTIPLIER: f64 = 0.6;
 const LOOK_AT_PLAYER_RANGE: f64 = 8.0;
 const XP_REWARD: i32 = 10;
-const ALLOWED_HEIGHT_OFFSET_INITIAL: f32 = 0.5;
-/// Triangle mode of the random allowed height offset.
-const ALLOWED_HEIGHT_OFFSET_MODE: f64 = 0.5;
-const ALLOWED_HEIGHT_OFFSET_DEVIATION: f64 = 6.891;
-const ALLOWED_HEIGHT_OFFSET_CHANGE_INTERVAL: i32 = 100;
-/// Vanilla `0.3F` literals, widened the way Java widens floats inside the
-/// double expression.
-const RISE_IMPULSE_TARGET_Y: f64 = 0.3_f32 as f64;
-const RISE_IMPULSE_SCALE: f64 = 0.3_f32 as f64;
 const WATER_MALUS: f32 = -1.0;
 const LAVA_MALUS: f32 = 8.0;
 const FIRE_MALUS: f32 = 0.0;
@@ -43,6 +34,21 @@ const STROLL_WATER_PROBABILITY: f32 = 0.0;
 const CHARGED_FLAG: i8 = 1;
 /// A blaze always renders at full brightness.
 const LIGHT_LEVEL_DEPENDENT_MAGIC_VALUE: f32 = 1.0;
+
+mod height_offset {
+    pub const INITIAL: f32 = 0.5;
+    /// Triangle mode of the random allowed height offset.
+    pub const MODE: f64 = 0.5;
+    pub const DEVIATION: f64 = 6.891;
+    pub const CHANGE_INTERVAL: i32 = 100;
+}
+
+/// Vanilla `0.3F` literals, widened the way Java widens floats inside the
+/// double expression.
+mod rise_impulse {
+    pub const TARGET_Y: f64 = 0.3_f32 as f64;
+    pub const SCALE: f64 = 0.3_f32 as f64;
+}
 
 /// How far above its own eyes a blaze lets its target be before rising.
 struct HeightOffset {
@@ -74,7 +80,7 @@ impl FromEntityBase for BlazeEntity {
             living_base,
             mob_base: MobBase::new(Self::construct),
             height_offset: SyncMutex::new(HeightOffset {
-                allowed: ALLOWED_HEIGHT_OFFSET_INITIAL,
+                allowed: height_offset::INITIAL,
                 next_change_tick: 0,
             }),
             entity_data: SyncMutex::new(entity_data),
@@ -150,8 +156,7 @@ impl BlazeEntity {
         });
     }
 
-    /// Rolls a new allowed height offset every
-    /// [`ALLOWED_HEIGHT_OFFSET_CHANGE_INTERVAL`] ticks.
+    /// Rolls a new allowed height offset every [`height_offset::CHANGE_INTERVAL`] ticks.
     fn tick_height_offset(&self) {
         let mut height_offset = self.height_offset.lock();
         height_offset.next_change_tick -= 1;
@@ -159,9 +164,9 @@ impl BlazeEntity {
             return;
         }
 
-        height_offset.next_change_tick = ALLOWED_HEIGHT_OFFSET_CHANGE_INTERVAL;
+        height_offset.next_change_tick = height_offset::CHANGE_INTERVAL;
         height_offset.allowed =
-            triangle_random(ALLOWED_HEIGHT_OFFSET_MODE, ALLOWED_HEIGHT_OFFSET_DEVIATION) as f32;
+            triangle_random(height_offset::MODE, height_offset::DEVIATION) as f32;
     }
 
     /// Floats upward while the target is above the allowed height offset.
@@ -180,7 +185,7 @@ impl BlazeEntity {
             return;
         }
         let velocity = self.velocity();
-        let impulse = (RISE_IMPULSE_TARGET_Y - velocity.y) * RISE_IMPULSE_SCALE;
+        let impulse = (rise_impulse::TARGET_Y - velocity.y) * rise_impulse::SCALE;
         self.set_velocity(velocity + DVec3::new(0.0, impulse, 0.0));
         self.mark_velocity_sync();
     }

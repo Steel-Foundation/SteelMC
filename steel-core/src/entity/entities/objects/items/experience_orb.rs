@@ -1,10 +1,6 @@
 //! Experience orb entity implementation.
 
-use crate::entity::entity;
-use crate::entity::prelude::*;
 use std::sync::{Arc, Weak};
-use steel_utils::nbt::NbtNumeric as _;
-use steel_utils::nbt::NbtValueInput as _;
 
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
@@ -18,11 +14,15 @@ use steel_registry::fluid::FluidStateExt as _;
 use steel_registry::vanilla_entities;
 use steel_registry::vanilla_entity_data::ExperienceOrbEntityData;
 use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtNumeric as _;
+use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::{ChunkPos, Downcast as _, WorldAabb};
 
 use crate::entity::EntityProps;
 use crate::entity::EntityTable;
 use crate::entity::damage::DamageSource;
+use crate::entity::entity;
+use crate::entity::prelude::*;
 use crate::entity::{
     Entity, EntityBase, EntityMovementEmission, RemovalReason, SharedEntity, next_entity_id,
 };
@@ -538,11 +538,9 @@ mod tests {
 
     use steel_registry::{init_vanilla_registry, vanilla_damage_types};
 
-    use crate::test_support::test_world;
-
     use super::*;
-
     use crate::test_support::load_additional;
+    use crate::test_support::test_world;
 
     #[test]
     fn experience_value_buckets_match_vanilla() {

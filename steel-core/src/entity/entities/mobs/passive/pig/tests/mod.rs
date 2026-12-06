@@ -9,12 +9,11 @@ use steel_registry::{
 use steel_utils::Downcast as _;
 use steel_utils::types::InteractionHand;
 
+use super::*;
 use crate::bootstrap::init_globals;
 use crate::entity::EntityBase;
 use crate::player::ResetReason;
 use crate::test_support::{TestPlayerBuilder, fresh_test_world};
-
-use super::*;
 
 mod core;
 mod riding;

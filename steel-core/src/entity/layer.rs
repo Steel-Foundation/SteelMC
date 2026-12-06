@@ -8,9 +8,10 @@
 //! [`MobLayer`].
 //!
 //! A layer's preset starts from its parent's with `.inherited()`, which only
-//! accepts the direct parent and belongs in presets, not in entity types. The preset chain of a table therefore walks the
-//! layer tree one layer at a time; a layer whose class overrides nothing of a
-//! table passes its parent's preset through.
+//! accepts the direct parent and belongs in presets, not in entity types. The
+//! preset chain of a table therefore walks the layer tree one layer at a time;
+//! a layer whose class overrides nothing of a table passes its parent's preset
+//! through.
 //!
 //! [`EntityTable::Layer`]: crate::entity::EntityTable::Layer
 

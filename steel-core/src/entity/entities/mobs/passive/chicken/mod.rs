@@ -1,25 +1,8 @@
 //! Vanilla Chicken entity with variant + sound-variant parity, wing-flap
 //! slow-fall, and periodic egg-laying behavior.
 
-use crate::entity::EntitySpawnReason;
-use crate::entity::LivingTable;
-use crate::entity::SpawnGroupData;
-use crate::entity::ageable;
-use crate::entity::entity;
-use crate::entity::prelude::*;
-use crate::entity::{MobTable, RiderMove};
-use crate::physics::MoveResult;
-use crate::world::{DifficultyInstance, World};
-use crate::worldgen::spawn::finalize::{
-    DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, required_variant, variant_initializer,
-    with_ageable_group,
-};
-use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 use std::sync::Arc;
-use steel_registry::{SoundVariantRegistry as _, SpawnVariantRegistry as _};
-use steel_utils::nbt::NbtValueInput as _;
 
-use crate::loot::vanilla_loot_tables;
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
@@ -36,11 +19,17 @@ use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::{
     REGISTRY, RegistryReference, TaggedRegistryExt, sound_events, vanilla_game_events,
 };
+use steel_registry::{SoundVariantRegistry as _, SpawnVariantRegistry as _};
 use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::{BlockPos, BlockStateId};
 
 use crate::entity::EntityProps;
+use crate::entity::EntitySpawnReason;
 use crate::entity::EntityTable;
+use crate::entity::LivingTable;
+use crate::entity::SpawnGroupData;
+use crate::entity::ageable;
 use crate::entity::ageable::{Age, AgeableProps, AgeableTable};
 use crate::entity::ai::goal::{
     BreedGoal, FloatGoal, FollowParentGoal, LookAtPlayerGoal, PanicGoal, RandomLookAroundGoal,
@@ -48,10 +37,21 @@ use crate::entity::ai::goal::{
 };
 use crate::entity::ai::path::PathType;
 use crate::entity::animal::{self, AnimalProps, AnimalTable, Breeding};
+use crate::entity::entity;
+use crate::entity::prelude::*;
 use crate::entity::variant::{self, Variants};
 use crate::entity::{
     Entity, EntityBase, LivingEntityBase, LivingProps, MobBase, MobProps, SpawnRule,
 };
+use crate::entity::{MobTable, RiderMove};
+use crate::loot::vanilla_loot_tables;
+use crate::physics::MoveResult;
+use crate::world::{DifficultyInstance, World};
+use crate::worldgen::spawn::finalize::{
+    DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, required_variant, variant_initializer,
+    with_ageable_group,
+};
+use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 
 mod flapping {
     pub const AIR_GAIN: f32 = 4.0;

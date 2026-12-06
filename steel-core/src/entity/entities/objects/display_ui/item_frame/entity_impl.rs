@@ -1,3 +1,15 @@
+use glam::DVec3;
+use simdnbt::{borrow::NbtCompound as BorrowedNbtCompoundView, owned::NbtCompound};
+use steel_registry::{
+    data_components::vanilla_components::MAP_ID, item_stack::ItemStack, sound_events,
+    vanilla_damage_type_tags::DamageTypeTag, vanilla_entities, vanilla_game_events,
+};
+use steel_utils::{
+    Direction,
+    nbt::{NbtNumeric, NbtValueInput},
+    types::InteractionHand,
+};
+
 use super::ItemFrameEntity;
 use crate::{
     behavior::InteractionResult,
@@ -9,17 +21,6 @@ use crate::{
     physics::{MoveResult, MoverType},
     player::Player,
     world::World,
-};
-use glam::DVec3;
-use simdnbt::{borrow::NbtCompound as BorrowedNbtCompoundView, owned::NbtCompound};
-use steel_registry::{
-    data_components::vanilla_components::MAP_ID, item_stack::ItemStack, sound_events,
-    vanilla_damage_type_tags::DamageTypeTag, vanilla_entities, vanilla_game_events,
-};
-use steel_utils::{
-    Direction,
-    nbt::{NbtNumeric, NbtValueInput},
-    types::InteractionHand,
 };
 
 impl EntityTable for ItemFrameEntity {

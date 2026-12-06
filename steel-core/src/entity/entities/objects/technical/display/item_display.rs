@@ -1,6 +1,5 @@
 //! Vanilla `Display.ItemDisplay`: renders an item model.
 
-use crate::entity::layer::DisplayLayer;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
@@ -11,6 +10,7 @@ use steel_registry::vanilla_entity_data::ItemDisplayEntityData;
 use steel_utils::locks::SyncMutex;
 
 use super::DisplayBase;
+use crate::entity::layer::DisplayLayer;
 use crate::entity::{Entity, EntityBase, EntityProps, EntityTable, FromEntityBase};
 
 /// A display entity that renders the model of an [`ItemStack`] using an [`ItemDisplayContext`].

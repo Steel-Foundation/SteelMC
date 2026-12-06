@@ -1,7 +1,5 @@
 //! Vanilla `ThrownLingeringPotion`.
 
-use crate::entity::prelude::*;
-use crate::entity::projectile::ProjectileTable;
 use std::sync::Arc;
 
 use steel_macros::entity_behavior;
@@ -13,6 +11,8 @@ use steel_utils::locks::SyncMutex;
 
 use crate::entity::EntityTable;
 use crate::entity::entities::AreaEffectCloudEntity;
+use crate::entity::prelude::*;
+use crate::entity::projectile::ProjectileTable;
 use crate::entity::projectile::throwable_item::ThrownItem;
 use crate::entity::projectile::{ProjectileBase, ProjectileHit, ProjectileProps, thrown_potion};
 use crate::entity::{

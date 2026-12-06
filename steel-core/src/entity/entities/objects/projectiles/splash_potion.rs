@@ -1,7 +1,5 @@
 //! Vanilla `ThrownSplashPotion`.
 
-use crate::entity::prelude::*;
-use crate::entity::projectile::ProjectileTable;
 use std::sync::Arc;
 
 use steel_macros::entity_behavior;
@@ -16,6 +14,8 @@ use steel_utils::locks::SyncMutex;
 use crate::behavior::MOB_EFFECT_BEHAVIORS;
 use crate::entity::EntityTable;
 use crate::entity::potion_contents::to_runtime_instance_icon_from_visibility;
+use crate::entity::prelude::*;
+use crate::entity::projectile::ProjectileTable;
 use crate::entity::projectile::throwable_item::ThrownItem;
 use crate::entity::projectile::{ProjectileBase, ProjectileHit, ProjectileProps, thrown_potion};
 use crate::entity::{
@@ -160,6 +160,7 @@ impl thrown_potion::ThrownPotion for SplashPotionEntity {
 
 #[cfg(test)]
 mod tests {
+    use glam::DVec3;
     use steel_registry::{init_vanilla_registry, vanilla_entities};
     use steel_utils::{BlockPos, Direction};
 
@@ -167,7 +168,6 @@ mod tests {
     use crate::behavior::init_behaviors;
     use crate::test_support::test_world;
     use crate::world::ClipHitResult;
-    use glam::DVec3;
 
     #[test]
     fn hitting_a_block_discards_the_splash_potion() {

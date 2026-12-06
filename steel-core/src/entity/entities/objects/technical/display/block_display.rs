@@ -1,6 +1,5 @@
 //! Vanilla `Display.BlockDisplay`: renders a block state without collision.
 
-use crate::entity::layer::DisplayLayer;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use steel_macros::entity_behavior;
@@ -12,6 +11,7 @@ use steel_utils::locks::SyncMutex;
 
 use super::DisplayBase;
 use crate::block_entity::block_state_nbt;
+use crate::entity::layer::DisplayLayer;
 use crate::entity::{Entity, EntityBase, EntityProps, EntityTable, FromEntityBase};
 
 /// A display entity that renders the block model associated with a [`BlockStateId`].

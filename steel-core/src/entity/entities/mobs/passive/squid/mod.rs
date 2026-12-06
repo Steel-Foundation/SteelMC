@@ -2,16 +2,12 @@
 
 mod goals;
 
-use crate::entity::LivingTable;
-use crate::entity::MobTable;
-use crate::entity::living_entity;
-use crate::physics::MoveResult;
-use crate::world::World;
 use std::f32::consts::{PI, TAU};
 use std::f64::consts::TAU as TAU_F64;
 use std::sync::Arc;
 
 use glam::DVec3;
+use goals::{SquidFleeGoal, SquidRandomMovementGoal};
 use steel_macros::entity_behavior;
 use steel_math::{DEGREE_90, RAD_TO_DEG, trig, vector};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -27,17 +23,21 @@ use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
 
 use crate::entity::EntityTable;
+use crate::entity::LivingTable;
+use crate::entity::MobTable;
 use crate::entity::ageable::{self, Age, AgeableProps, AgeableTable};
 use crate::entity::ai::path::PathType;
 use crate::entity::damage::DamageSource;
+use crate::entity::living_entity;
 use crate::entity::mob::{self};
 use crate::entity::prelude::*;
 use crate::entity::{
     EntityBase, EntityMovementEmission, EntityProps, LivingEntityBase, LivingProps, MobBase,
     MobProps, SharedEntity, SpawnRule, horizontal_distance, next_entity_id,
 };
+use crate::physics::MoveResult;
 use crate::physics::MoverType;
-use goals::{SquidFleeGoal, SquidRandomMovementGoal};
+use crate::world::World;
 
 const MOVEMENT_THRESHOLD_SQR: f64 = 1.0e-5_f32 as f64;
 const MAX_AIR_SUPPLY: i32 = 300;

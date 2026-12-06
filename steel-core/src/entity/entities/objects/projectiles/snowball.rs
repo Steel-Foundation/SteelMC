@@ -1,9 +1,5 @@
 //! Vanilla `Snowball`.
 
-use crate::entity::ProjectileHit;
-use crate::entity::SharedEntity;
-use crate::entity::projectile;
-use crate::entity::projectile::ProjectileTable;
 use glam::DVec3;
 use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
@@ -13,7 +9,11 @@ use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
 
 use crate::entity::EntityTable;
+use crate::entity::ProjectileHit;
+use crate::entity::SharedEntity;
 use crate::entity::prelude::*;
+use crate::entity::projectile;
+use crate::entity::projectile::ProjectileTable;
 use crate::entity::projectile::throwable;
 use crate::entity::projectile::throwable_item::ThrownItem;
 use crate::entity::projectile::{ProjectileBase, ProjectileProps};
@@ -89,16 +89,15 @@ impl ProjectileTable for SnowballEntity {
 mod tests {
     use std::sync::Arc;
 
+    use glam::DVec3;
     use steel_registry::{init_vanilla_registry, vanilla_damage_types};
     use steel_utils::{BlockPos, Direction};
 
     use super::*;
-
     use crate::entity::damage::DamageSource;
     use crate::entity::projectile::ProjectileHit;
     use crate::test_support::test_world;
     use crate::world::ClipHitResult;
-    use glam::DVec3;
 
     fn snowball() -> Arc<SnowballEntity> {
         SnowballEntity::new(

@@ -4,7 +4,6 @@ use steel_registry::vanilla_entities;
 use steel_utils::types::InteractionHand;
 
 use super::*;
-
 use crate::test_support::load_additional;
 use crate::test_support::{TestPlayerBuilder, fresh_test_world, tick_test_world};
 

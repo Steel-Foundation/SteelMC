@@ -11,6 +11,7 @@ use parking_lot::MappedMutexGuard;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+use steel_math::vector;
 use steel_protocol::packets::game::{CGameEvent, GameEventType, SoundSource};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::item_stack::ItemStack;
@@ -865,12 +866,7 @@ fn do_knockback<E: AbstractArrow>(arrow: &E, mob: &Living<'_>, damage_source: &D
     let scale = f64::from(knockback) * KNOCKBACK_VELOCITY_SCALE * knockback_resistance;
     let velocity = arrow.velocity();
     let horizontal = DVec3::new(velocity.x, 0.0, velocity.z);
-    let length = horizontal.length();
-    if length < f64::from(1.0e-5_f32) {
-        return;
-    }
-
-    let movement = horizontal / length * scale;
+    let movement = vector::normalize(horizontal) * scale;
     if movement.length_squared() > 0.0 {
         mob.push_impulse(DVec3::new(movement.x, KNOCKBACK_LIFT, movement.z));
     }

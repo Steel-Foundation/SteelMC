@@ -1,12 +1,5 @@
 //! Vanilla `Bat`: rests on cave ceilings and flutters through the dark.
 
-use crate::entity::DamageSource;
-use crate::entity::LivingTable;
-use crate::entity::MobTable;
-use crate::entity::living_entity;
-use steel_registry::sound_event::SoundEventRef;
-use steel_utils::nbt::NbtValueInput as _;
-
 use glam::DVec3;
 use rand::RngExt as _;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
@@ -16,16 +9,22 @@ use steel_math::trig;
 use steel_math::{DEGREE_90, wrap_degrees};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::entity_type::EntityTypeRef;
+use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_entity_data::BatEntityData;
 use steel_registry::{level_events, sound_events};
 use steel_utils::BlockPos;
 use steel_utils::java::signum;
 use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtValueInput as _;
 
 use crate::chunk::heightmap::HeightmapType;
+use crate::entity::DamageSource;
 use crate::entity::EntityTable;
+use crate::entity::LivingTable;
+use crate::entity::MobTable;
 use crate::entity::ai::targeting::{TargetingConditions, UNBOUNDED_PLAYER_SEARCH_DISTANCE};
+use crate::entity::living_entity;
 use crate::entity::mob;
 use crate::entity::prelude::*;
 use crate::entity::{
@@ -343,11 +342,11 @@ impl LivingTable for BatEntity {
 #[cfg(test)]
 mod tests {
 
+    use std::sync::Weak;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
-    use std::sync::Weak;
-
     use crate::entity::leash::Leashable;
     use crate::test_support::load_additional;
 

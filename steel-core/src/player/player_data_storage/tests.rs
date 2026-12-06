@@ -1,5 +1,6 @@
 use crate::bootstrap::init_globals;
-use crate::entity::{DEFAULT_MAX_AIR_SUPPLY, LivingParts as _, MobEffectInstance};
+use crate::entity::prelude::*;
+use crate::entity::{DEFAULT_MAX_AIR_SUPPLY, MobEffectInstance};
 use crate::permission::PermissionSet;
 use crate::player::KnownPlayer;
 use crate::player::advancement::progress::AdvancementProgress;

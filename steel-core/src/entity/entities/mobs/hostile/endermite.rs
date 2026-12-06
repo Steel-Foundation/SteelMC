@@ -1,10 +1,5 @@
 //! Vanilla `Endermite`.
 
-use crate::entity::LivingTable;
-use crate::entity::MobTable;
-use crate::entity::living_entity;
-use crate::entity::mob;
-use crate::physics::MoveResult;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use steel_macros::entity_behavior;
@@ -17,16 +12,21 @@ use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
 
 use crate::entity::EntityTable;
+use crate::entity::LivingTable;
+use crate::entity::MobTable;
 use crate::entity::ai::goal::{
     ClimbOnTopOfPowderSnowGoal, FloatGoal, HurtByTargetGoal, LookAtPlayerGoal, MeleeAttackGoal,
     NearestAttackableTargetGoal, RandomLookAroundGoal, WaterAvoidingRandomStrollGoal,
 };
+use crate::entity::living_entity;
+use crate::entity::mob;
 use crate::entity::monster::{self, Enemy};
 use crate::entity::prelude::*;
 use crate::entity::{
     EntityBase, EntityMovementEmission, EntityProps, LivingEntityBase, LivingProps, MobBase,
     MobProps, RemovalReason, SpawnRule,
 };
+use crate::physics::MoveResult;
 
 /// Ticks an endermite lives unless it is persistent.
 const MAX_LIFE: i32 = 2400;
@@ -176,13 +176,12 @@ impl LivingTable for EndermiteEntity {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::sync::Weak;
 
+    use glam::DVec3;
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
-    use glam::DVec3;
-    use std::sync::Weak;
-
     use crate::entity::{SharedEntity, next_entity_id};
     use crate::test_support::fresh_loaded_test_world;
     use crate::test_support::load_additional;

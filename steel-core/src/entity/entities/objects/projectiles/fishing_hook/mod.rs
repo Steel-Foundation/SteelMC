@@ -3,8 +3,6 @@
 //! The owning player keeps a weak reference to its hook, cleared when the
 //! hook is removed.
 
-use crate::entity::projectile::ProjectileTable;
-use crate::world::ClipHitResult;
 use std::f32::consts::PI;
 use std::sync::Arc;
 
@@ -33,6 +31,7 @@ use steel_utils::{BlockPos, Downcast as _};
 use crate::entity::EntityTable;
 use crate::entity::entities::{ExperienceOrbEntity, ItemEntity};
 use crate::entity::prelude::*;
+use crate::entity::projectile::ProjectileTable;
 use crate::entity::projectile::{self, ProjectileBase, ProjectileProps, triangle_random};
 use crate::entity::{
     EntityBase, EntityMovementEmission, EntityProps, RemovalReason, SharedEntity, entity_loot_ref,
@@ -42,6 +41,7 @@ use crate::fluid::get_height;
 use crate::loot::{LootContext, vanilla_loot_tables};
 use crate::physics::MoverType;
 use crate::player::Player;
+use crate::world::ClipHitResult;
 use crate::world::{LevelReader, World};
 
 /// Ticks a bobbing hook may spend out of water before it stops counting as

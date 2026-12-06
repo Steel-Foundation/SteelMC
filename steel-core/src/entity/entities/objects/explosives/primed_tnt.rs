@@ -1,8 +1,6 @@
 //! Primed TNT entity behavior.
 
-use crate::entity::prelude::*;
 use std::{f32::consts::TAU, sync::Arc};
-use steel_utils::nbt::NbtValueInput as _;
 
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
@@ -15,11 +13,13 @@ use steel_registry::vanilla_blocks;
 use steel_registry::vanilla_entity_data::PrimedTntEntityData;
 use steel_registry::vanilla_game_rules::TNT_EXPLODES;
 use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::{BlockPos, BlockStateId};
 
 use crate::block_entity::block_state_nbt;
 use crate::entity::EntityProps;
 use crate::entity::EntityTable;
+use crate::entity::prelude::*;
 use crate::entity::{
     Entity, EntityBase, EntityMovementEmission, EntityReference, RemovalReason, SharedEntity,
 };

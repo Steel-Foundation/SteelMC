@@ -108,8 +108,7 @@ impl Component for BlockAttachment {
 pub trait BlockAttached:
     EntityTable<Layer: IsA<BlockAttachedLayer>> + Has<BlockAttachment>
 {
-    /// Whether the entity can stay attached; checked every
-    /// [`CHECK_INTERVAL`] ticks.
+    /// Whether the entity can stay attached; checked every `CHECK_INTERVAL` ticks.
     fn survives(&self) -> bool;
 
     /// Drops what the entity leaves behind when it pops off.

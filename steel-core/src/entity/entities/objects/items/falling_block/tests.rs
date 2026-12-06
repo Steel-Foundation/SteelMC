@@ -3,9 +3,8 @@ use steel_utils::ChunkPos;
 use uuid::Uuid;
 
 use super::*;
-use crate::entity::EntityBaseLoad;
-
 use crate::behavior::init_behaviors;
+use crate::entity::EntityBaseLoad;
 use crate::entity::{EntityBaseSaveData, EntityFireFreezeState};
 use crate::test_support::load_additional;
 use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};

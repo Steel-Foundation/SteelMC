@@ -1,6 +1,5 @@
 //! Vanilla `Minecart`: the rideable minecart.
 
-use crate::entity::entities::objects::vehicles::abstract_minecart::AbstractMinecartTable;
 use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::items::ItemRef;
@@ -13,6 +12,7 @@ use super::abstract_minecart::{self, AbstractMinecartBase, AbstractMinecartProps
 use super::vehicle_entity::{HURT_DURATION, VehicleEntity};
 use crate::behavior::InteractionResult;
 use crate::entity::EntityTable;
+use crate::entity::entities::objects::vehicles::abstract_minecart::AbstractMinecartTable;
 use crate::entity::prelude::*;
 use crate::entity::{EntityBase, EntityProps};
 use crate::player::Player;

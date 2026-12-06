@@ -1,6 +1,7 @@
+use steel_registry::init_vanilla_registry;
+
 use super::*;
 use crate::test_support::load_additional;
-use steel_registry::init_vanilla_registry;
 
 #[test]
 fn chicken_saves_vanilla_state_and_variant_data() {

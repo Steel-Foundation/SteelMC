@@ -50,6 +50,7 @@ use crate::world::game_event::GameEventContext;
 use crate::world::game_event::{GameEventListener, SharedGameEventListener};
 use crate::world::{LevelReader, World};
 
+use super::prelude::*;
 use super::*;
 use crate::entity::{EntityMethods, EntityProps, living_entity};
 

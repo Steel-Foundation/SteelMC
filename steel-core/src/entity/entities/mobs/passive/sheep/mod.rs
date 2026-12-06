@@ -2,22 +2,8 @@
 
 mod color_spawn_rules;
 
-use crate::entity::EntitySpawnReason;
-use crate::entity::LivingTable;
-use crate::entity::MobTable;
-use crate::entity::SpawnGroupData;
-use crate::entity::ageable;
-use crate::entity::mob;
-use crate::entity::prelude::*;
-use crate::player::Player;
 use std::sync::Arc;
-use steel_utils::BlockPos;
-use steel_utils::BlockStateId;
-use steel_utils::nbt::NbtNumeric as _;
-use steel_utils::nbt::NbtValueInput as _;
-use steel_utils::types::InteractionHand;
 
-use crate::loot::vanilla_loot_tables;
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
@@ -29,23 +15,37 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_entity_data::SheepEntityData;
 use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::{DyeColor, REGISTRY, TaggedRegistryExt, sound_events, vanilla_items};
+use steel_utils::BlockPos;
+use steel_utils::BlockStateId;
 use steel_utils::Downcast as _;
 use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtNumeric as _;
+use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::random::legacy_random::LegacyRandom;
+use steel_utils::types::InteractionHand;
 
 use crate::behavior::InteractionResult;
+use crate::entity::EntitySpawnReason;
 use crate::entity::EntityTable;
+use crate::entity::LivingTable;
+use crate::entity::MobTable;
+use crate::entity::SpawnGroupData;
+use crate::entity::ageable;
 use crate::entity::ageable::{Age, Ageable, AgeableProps, AgeableTable};
 use crate::entity::ai::goal::{
     BreedGoal, EatBlockGoal, FloatGoal, FollowParentGoal, LookAtPlayerGoal, PanicGoal,
     RandomLookAroundGoal, TemptGoal, WaterAvoidingRandomStrollGoal,
 };
 use crate::entity::animal::{self, AnimalProps, AnimalTable, Breeding};
+use crate::entity::mob;
+use crate::entity::prelude::*;
 use crate::entity::shearable::{self, Shearable};
 use crate::entity::{
     EntityBase, EntityProps, LivingEntityBase, LivingProps, MobBase, MobProps, SharedEntity,
     SpawnRule,
 };
+use crate::loot::vanilla_loot_tables;
+use crate::player::Player;
 use crate::world::{DifficultyInstance, World};
 use crate::worldgen::spawn::finalize::{
     DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, typed_initializer, with_ageable_group,

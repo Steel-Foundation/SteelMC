@@ -1,9 +1,7 @@
 //! Vanilla falling-block entity.
 
-use crate::entity::prelude::*;
 use std::io::Cursor;
 use std::sync::{Arc, Weak};
-use steel_utils::nbt::NbtValueInput as _;
 
 use glam::DVec3;
 use simdnbt::borrow::{NbtCompound as BorrowedNbtCompoundView, read_compound};
@@ -23,6 +21,7 @@ use steel_registry::{
     REGISTRY, vanilla_blocks, vanilla_damage_types, vanilla_entities, vanilla_fluids,
 };
 use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
 use crate::behavior::blocks::{AnvilBlock, FallingBlock};
@@ -31,6 +30,7 @@ use crate::block_entity::block_state_nbt;
 use crate::entity::EntityProps;
 use crate::entity::EntityTable;
 use crate::entity::damage::DamageSource;
+use crate::entity::prelude::*;
 use crate::entity::{
     Entity, EntityBase, EntityMovementEmission, RemovalReason, WeakSelf, next_entity_id,
 };

@@ -1,9 +1,6 @@
 //! Vanilla `Interaction`: an invisible box that records player clicks.
 
-use crate::entity::EntityPose;
 use std::sync::{Arc, Weak};
-use steel_utils::nbt::NbtNumeric as _;
-use steel_utils::nbt::NbtValueInput as _;
 
 use glam::DVec3;
 use parking_lot::MutexGuard;
@@ -16,9 +13,12 @@ use steel_registry::entity_type::{EntityDimensions, EntityTypeRef};
 use steel_registry::vanilla_entity_data::InteractionEntityData;
 use steel_utils::UuidExt;
 use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtNumeric as _;
+use steel_utils::nbt::NbtValueInput as _;
 use uuid::Uuid;
 
 use crate::behavior::InteractionResult;
+use crate::entity::EntityPose;
 use crate::entity::EntityTable;
 use crate::entity::prelude::*;
 use crate::entity::{EntityBase, EntityBaseLoad, EntityProps, SharedEntity, WeakSelf};

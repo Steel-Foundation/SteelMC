@@ -9,11 +9,10 @@ use steel_registry::{
 };
 use steel_utils::Downcast as _;
 
+use super::*;
 use crate::entity::damage::DamageSource;
 use crate::entity::{Entity, EntitySpawnReason};
 use crate::test_support::fresh_test_world;
-
-use super::*;
 
 mod core;
 mod persistence;

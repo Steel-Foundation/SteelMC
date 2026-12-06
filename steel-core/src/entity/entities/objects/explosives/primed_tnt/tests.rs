@@ -6,9 +6,8 @@ use steel_utils::types::UpdateFlags;
 use steel_utils::{ChunkPos, Identifier};
 
 use super::*;
-use crate::entity::SharedEntity;
-
 use crate::behavior::init_behaviors;
+use crate::entity::SharedEntity;
 use crate::entity::entities::ChickenEntity;
 use crate::entity::{change_entity_world, init_entities, next_entity_id};
 use crate::player::ResetReason;

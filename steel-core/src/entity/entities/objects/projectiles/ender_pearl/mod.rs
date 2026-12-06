@@ -3,10 +3,6 @@
 //! The pearl keeps its chunk loaded with a timed ticket while it flies and is
 //! registered on its owning player, so it is saved and respawned with them.
 
-use crate::entity::ProjectileHit;
-use crate::entity::entity;
-use crate::entity::projectile;
-use crate::entity::projectile::ProjectileTable;
 use std::sync::Arc;
 
 use glam::DVec3;
@@ -24,8 +20,12 @@ use steel_utils::types::Difficulty;
 
 use crate::chunk::chunk_map::ENDER_PEARL_TICKET_TIMEOUT;
 use crate::entity::EntityTable;
+use crate::entity::ProjectileHit;
 use crate::entity::damage::DamageSource;
+use crate::entity::entity;
 use crate::entity::prelude::*;
+use crate::entity::projectile;
+use crate::entity::projectile::ProjectileTable;
 use crate::entity::projectile::throwable_item::ThrownItem;
 use crate::entity::projectile::{ProjectileBase, ProjectileProps, throwable};
 use crate::entity::{

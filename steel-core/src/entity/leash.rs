@@ -136,6 +136,7 @@ pub trait Leashable: Entity {
         leash_data.lock().as_ref().and_then(LeashData::holder)
     }
 
+    /// Returns the persisted leash attachment (holder UUID or fence block), if any.
     fn leash_attachment(&self) -> Option<LeashAttachment> {
         let leash_data = self.leash_data();
         if !leash_data.is_present() {
@@ -144,6 +145,7 @@ pub trait Leashable: Entity {
         leash_data.lock().as_ref().and_then(LeashData::attachment)
     }
 
+    /// Stores a pending leash attachment to resolve on a later tick.
     fn set_delayed_leash_attachment(&self, attachment: LeashAttachment) {
         *self.leash_data().lock() = Some(LeashData::from_delayed_attachment(attachment));
         self.remove_leash();

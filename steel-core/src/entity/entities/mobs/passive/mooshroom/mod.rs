@@ -1,13 +1,7 @@
 //! Vanilla Mooshroom (`MushroomCow`): mushroom stew, suspicious stew from fed
 //! flowers, and shearing into a cow.
 
-use crate::entity::LivingTable;
-use crate::entity::MobTable;
-use crate::entity::prelude::*;
-use crate::loot::vanilla_loot_tables;
-use crate::player::Player;
 use std::sync::Arc;
-use steel_utils::types::InteractionHand;
 
 use glam::DVec3;
 use rand::RngExt as _;
@@ -33,19 +27,25 @@ use steel_registry::{
 };
 use steel_utils::color::RgbColor;
 use steel_utils::locks::SyncMutex;
+use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, Downcast as _};
 
 use crate::behavior::InteractionResult;
 use crate::entity::EntityTable;
+use crate::entity::LivingTable;
+use crate::entity::MobTable;
 use crate::entity::ageable::{Age, Ageable, AgeableProps, AgeableTable};
 use crate::entity::animal::{self, AnimalProps, AnimalTable, Breeding};
 use crate::entity::entities::ItemEntity;
 use crate::entity::entities::mobs::passive::cow::abstract_cow;
+use crate::entity::prelude::*;
 use crate::entity::shearable::{self, Shearable};
 use crate::entity::{
     ConversionParams, EntityBase, EntityProps, EntitySpawnReason, LivingEntityBase, LivingProps,
     Mob, MobBase, MobProps, SharedEntity, SpawnRule, next_entity_id,
 };
+use crate::loot::vanilla_loot_tables;
+use crate::player::Player;
 use crate::player::player_inventory::Prediction;
 use crate::world::{LevelReader, World};
 use crate::worldgen::spawn::finalize::{

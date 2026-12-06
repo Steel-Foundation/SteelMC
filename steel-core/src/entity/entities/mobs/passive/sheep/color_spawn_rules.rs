@@ -1,10 +1,9 @@
 //! Vanilla `SheepColorSpawnRules`: the wool color a sheep spawns with, by biome.
 
+use SheepColorProvider::{Single, Weighted};
 use steel_registry::biome::BiomeRef;
 use steel_registry::{DyeColor, vanilla_biome_tags::BiomeTag};
 use steel_utils::random::Random;
-
-use SheepColorProvider::{Single, Weighted};
 
 const TEMPERATE_SPAWN_CONFIGURATION: SheepColorProvider = Weighted(&[
     (Single(DyeColor::Black), 5),

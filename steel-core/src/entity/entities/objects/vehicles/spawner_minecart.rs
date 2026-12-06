@@ -1,6 +1,5 @@
 //! Vanilla `MinecartSpawner`: a minecart carrying a mob spawner.
 
-use crate::entity::entities::objects::vehicles::abstract_minecart::AbstractMinecartTable;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use steel_macros::entity_behavior;
@@ -15,6 +14,7 @@ use super::abstract_minecart::{self, AbstractMinecartBase, AbstractMinecartProps
 use super::vehicle_entity;
 use crate::block_entity::entities::BaseSpawner;
 use crate::entity::EntityTable;
+use crate::entity::entities::objects::vehicles::abstract_minecart::AbstractMinecartTable;
 use crate::entity::prelude::*;
 use crate::entity::{EntityBase, EntityProps};
 

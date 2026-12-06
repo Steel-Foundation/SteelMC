@@ -1,12 +1,8 @@
 //! Vanilla `ThrownEgg`.
 
-use crate::entity::ProjectileHit;
-use crate::entity::SharedEntity;
-use crate::entity::projectile;
-use crate::entity::projectile::ProjectileTable;
-use glam::DVec3;
 use std::sync::Arc;
 
+use glam::DVec3;
 use steel_macros::entity_behavior;
 use steel_registry::data_components::vanilla_components::CHICKEN_VARIANT;
 use steel_registry::entity_type::{EntityDimensions, EntityTypeRef};
@@ -16,9 +12,13 @@ use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
 
 use crate::entity::EntityTable;
+use crate::entity::ProjectileHit;
+use crate::entity::SharedEntity;
 use crate::entity::ageable::BABY_START_AGE;
 use crate::entity::entities::ChickenEntity;
 use crate::entity::prelude::*;
+use crate::entity::projectile;
+use crate::entity::projectile::ProjectileTable;
 use crate::entity::projectile::throwable;
 use crate::entity::projectile::throwable_item::ThrownItem;
 use crate::entity::projectile::{ProjectileBase, ProjectileProps};
@@ -136,6 +136,7 @@ impl ProjectileTable for ThrownEggEntity {
 
 #[cfg(test)]
 mod tests {
+    use glam::DVec3;
     use steel_registry::item_stack::ItemStack;
     use steel_registry::{
         RegistryReference, init_vanilla_registry, vanilla_blocks, vanilla_chicken_variants,
@@ -147,7 +148,6 @@ mod tests {
     use crate::behavior::init_behaviors;
     use crate::entity::SharedEntity;
     use crate::test_support::{fresh_loaded_test_world, fresh_test_world, insert_ready_full_chunk};
-    use glam::DVec3;
 
     fn egg(world: &Arc<World>, pos: DVec3) -> Arc<ThrownEggEntity> {
         ThrownEggEntity::new(

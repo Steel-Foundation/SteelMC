@@ -2,9 +2,6 @@
 
 use std::sync::Arc;
 
-use crate::entity::prelude::*;
-use steel_utils::nbt::NbtValueInput as _;
-
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use steel_macros::entity_behavior;
@@ -14,9 +11,11 @@ use steel_registry::vanilla_entities;
 use steel_registry::vanilla_entity_data::EndCrystalEntityData;
 use steel_utils::BlockPos;
 use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtValueInput as _;
 
 use crate::entity::EntityTable;
 use crate::entity::damage::DamageSource;
+use crate::entity::prelude::*;
 use crate::entity::{Entity, EntityBase, EntityMovementEmission, EntityProps, RemovalReason};
 use crate::world::explosion::{
     DefaultExplosionDamageCalculator, ExplosionInteraction, ExplosionOptions,
@@ -154,17 +153,15 @@ impl EndCrystalEntity {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     use std::sync::Weak;
 
     use glam::DVec3;
-
     use steel_registry::blocks::block_state_ext::BlockStateExt as _;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_damage_types};
     use steel_utils::ChunkPos;
     use steel_utils::types::UpdateFlags;
 
+    use super::*;
     use crate::behavior::init_behaviors;
     use crate::entity::next_entity_id;
     use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};

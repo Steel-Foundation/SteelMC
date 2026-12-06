@@ -4,26 +4,35 @@
 //! (gravity, friction), despawns after 5 minutes, and can be picked up
 //! by players after a short delay.
 
-use crate::entity::entity;
-use crate::entity::prelude::*;
 use std::sync::{Arc, Weak};
-use steel_utils::nbt::NbtValueInput as _;
 
 use glam::DVec3;
+use simdnbt::ToNbtTag;
+use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
+use simdnbt::owned::{NbtCompound, NbtTag};
 use steel_macros::entity_behavior;
 use steel_math::DEGREE_360;
+use steel_protocol::packets::game::CTakeItemEntity;
+use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_entity_data::ItemEntityData;
 use steel_registry::vanilla_game_rules::MOB_GRIEFING;
 use steel_registry::{vanilla_damage_types, vanilla_game_events};
 use steel_utils::Downcast as _;
 use steel_utils::UuidExt;
 use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtValueInput as _;
+use text_components::TextComponent;
 use uuid::Uuid;
 
 use crate::behavior::ITEM_BEHAVIORS;
+use crate::entity::EntityProps;
+use crate::entity::EntityTable;
 use crate::entity::damage::DamageSource;
+use crate::entity::entity;
+use crate::entity::prelude::*;
 use crate::entity::{
     Entity, EntityBase, EntityBaseLoad, EntityBaseState, EntityMovementEmission, RemovalReason,
     WeakSelf,
@@ -32,16 +41,6 @@ use crate::inventory::container::Container;
 use crate::physics::MoverType;
 use crate::player::Player;
 use crate::world::World;
-use text_components::TextComponent;
-
-use crate::entity::EntityProps;
-use crate::entity::EntityTable;
-use simdnbt::ToNbtTag;
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::{NbtCompound, NbtTag};
-use steel_protocol::packets::game::CTakeItemEntity;
-use steel_registry::blocks::block_state_ext::BlockStateExt;
-use steel_registry::stat::vanilla_stat_types;
 
 /// Maximum age in ticks before despawn (5 minutes = 6000 ticks).
 const LIFETIME: i32 = 6000;
@@ -790,25 +789,22 @@ impl EntityTable for ItemEntity {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::prelude::*;
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
-
+    use steel_registry::data_components::vanilla_components::ITEM_NAME;
     use steel_registry::{
         init_vanilla_registry, item_stack::ItemStack, vanilla_blocks, vanilla_damage_types,
         vanilla_entities, vanilla_items,
     };
     use steel_utils::{BlockPos, types::UpdateFlags};
 
-    use steel_registry::data_components::vanilla_components::ITEM_NAME;
-
+    use super::ItemEntity;
     use crate::behavior::init_behaviors;
+    use crate::entity::prelude::*;
     use crate::entity::{Entity, damage::DamageSource};
     use crate::test_support::{fresh_loaded_test_world, test_world};
     use crate::world::World;
-
-    use super::ItemEntity;
 
     #[test]
     fn item_entities_do_not_obstruct_block_placement() {

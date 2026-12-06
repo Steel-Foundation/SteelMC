@@ -1,4 +1,3 @@
-use crate::entity::LivingParts as _;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::block_transformer::{
     BlockTransformData, DropStrategy, TransformParticle, TransformType,
@@ -16,7 +15,7 @@ use steel_utils::types::{InteractionHand, UpdateFlags};
 use crate::behavior::block::drop_from_block_interact_loot_table;
 use crate::behavior::{InteractionResult, UseOnContext};
 use crate::block_state_provider::BlockStateProviderEvaluator;
-use crate::entity::Entity as _;
+use crate::entity::prelude::*;
 use crate::inventory::equipment::EquipmentSlot;
 use crate::loot::LOOT_TABLES;
 use crate::player::Player;

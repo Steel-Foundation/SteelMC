@@ -3,7 +3,6 @@
 //! Despite its package, vanilla's eye is a plain entity that steers itself,
 //! not a projectile.
 
-use crate::entity::entity;
 use std::sync::Arc;
 
 use glam::DVec3;
@@ -21,6 +20,7 @@ use steel_utils::locks::SyncMutex;
 
 use crate::entity::EntityTable;
 use crate::entity::entities::ItemEntity;
+use crate::entity::entity;
 use crate::entity::prelude::*;
 use crate::entity::{EntityBase, EntityProps, RemovalReason, next_entity_id};
 

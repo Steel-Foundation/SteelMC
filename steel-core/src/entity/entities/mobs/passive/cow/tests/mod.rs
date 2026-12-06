@@ -1,7 +1,6 @@
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
-
 use simdnbt::owned::NbtCompound;
 use steel_registry::RegistryExt as _;
 use steel_registry::{
@@ -11,12 +10,11 @@ use steel_registry::{
 use steel_utils::Downcast as _;
 use steel_utils::types::InteractionHand;
 
+use super::*;
 use crate::behavior::InteractionResult;
 use crate::entity::EntitySpawnReason;
 use crate::entity::damage::DamageSource;
 use crate::test_support::{TestPlayerBuilder, fresh_test_world};
-
-use super::*;
 
 mod core;
 mod persistence;

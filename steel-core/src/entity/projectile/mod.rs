@@ -69,7 +69,6 @@ const SHOOT_INACCURACY_SCALE: f64 = 0.0172_275;
 /// Spawn offset below the shooter's eye for thrown item projectiles.
 const THROWN_ITEM_SPAWN_EYE_OFFSET: f32 = 0.1;
 const ROTATION_LERP_FACTOR: f32 = 0.2;
-const NORMALIZE_EPSILON: f64 = 1.0e-5;
 
 mod hit_margin {
     pub const START_TICKS: i32 = 2;
@@ -171,14 +170,7 @@ impl ProjectileDeflection {
                 let Some(entity) = deflecting_entity else {
                     return;
                 };
-                let movement = entity.known_speed();
-                let length = movement.length();
-                let normalized = if length < NORMALIZE_EPSILON {
-                    DVec3::ZERO
-                } else {
-                    movement / length
-                };
-                projectile.set_velocity(normalized * power);
+                projectile.set_velocity(vector::normalize(entity.known_speed()) * power);
                 projectile.mark_velocity_sync();
             }
         }

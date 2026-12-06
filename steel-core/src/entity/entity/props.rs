@@ -419,7 +419,7 @@ entity_props! {
     fn set_no_physics(no_physics: bool);
     /// Attempts to set the entity's position through world lifecycle validation.
     ///
-    /// For the base method, see [`Self::try_set_position_base`]
+    /// For the base method, see [`crate::entity::EntityMotion::try_set_position_base`].
     fn try_set_position(pos: DVec3) -> Result<(), EntityMoveError>;
     /// `Entity.onRemoval`: runs once, after the entity is first removed.
     fn on_removal(reason: RemovalReason);

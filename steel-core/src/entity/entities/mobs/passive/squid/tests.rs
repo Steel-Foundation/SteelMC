@@ -1,8 +1,9 @@
+use std::sync::Weak;
+
 use steel_registry::init_vanilla_registry;
 
 use super::*;
 use crate::entity::EntityFluidContact;
-use std::sync::Weak;
 
 fn squid() -> Arc<SquidEntity> {
     init_vanilla_registry();

@@ -3,7 +3,6 @@ use steel_utils::types::UpdateFlags;
 
 use super::*;
 use crate::entity::{SharedEntity, next_entity_id};
-
 use crate::test_support::fresh_loaded_test_world;
 
 #[test]

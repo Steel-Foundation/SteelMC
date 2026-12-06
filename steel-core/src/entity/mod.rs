@@ -818,13 +818,14 @@ pub use inside_block_effects::{
 };
 pub(crate) use item_based_steering::ItemSteerable;
 pub use item_frame::ItemFrame;
+pub use leash::Leashable;
 pub use living_base::{
     ActiveItemUseState, ActiveMobEffect, DEATH_DURATION, DEFAULT_SWING_DURATION,
     HURT_DURATION_TICKS, LivingEntityBase, LivingRotationState, LivingSwingState,
     LivingTravelInput, MobEffectAddResult, MobEffectInstance, MobEffectSyncChange,
     MobEffectSyncPacket,
 };
-pub use living_entity::{Living, LivingMethods, LivingProps, LivingTable, Parts as LivingParts};
+pub use living_entity::{Living, LivingMethods, LivingProps, LivingTable};
 pub(crate) use manager::EntityCollisionCandidates;
 #[cfg(feature = "benchmark-support")]
 pub use manager::benchmark_support as entity_manager_benchmark_support;
@@ -854,6 +855,7 @@ pub use pushing::EntityPushSnapshot;
 pub use reference::EntityReference;
 pub use registry::{ENTITIES, EntityLoadRequest, EntityRegistry, init_entities};
 pub(crate) use registry::{EntityFactory, SpawnRule};
+pub use shearable::Shearable;
 pub(crate) use spawn::{
     AgeableMobGroupData, EntitySpawnError, EntitySpawnPlacement, EntitySpawnReason,
     EntitySpawnRequest, SpawnGroupData, add_spawned_entity, apply_implicit_item_stack_components,

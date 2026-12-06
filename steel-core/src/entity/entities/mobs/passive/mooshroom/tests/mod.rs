@@ -1,17 +1,16 @@
-use crate::entity::living_entity::shearing_loot_items_with_rng;
 use std::sync::{Arc, Weak};
-use steel_utils::random::{RandomSource, legacy_random::LegacyRandom};
 
 use glam::DVec3;
 use steel_registry::{init_vanilla_registry, vanilla_entities};
+use steel_utils::random::{RandomSource, legacy_random::LegacyRandom};
 use steel_utils::types::InteractionHand;
 
+use super::*;
 use crate::bootstrap::init_globals;
 use crate::entity::entities::CowEntity;
+use crate::entity::living_entity::shearing_loot_items_with_rng;
 use crate::player::{Player, ResetReason};
 use crate::test_support::{TestPlayerBuilder, fresh_test_world};
-
-use super::*;
 
 mod core;
 
