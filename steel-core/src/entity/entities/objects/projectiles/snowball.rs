@@ -19,6 +19,8 @@ use crate::entity::projectile::throwable_item::ThrownItem;
 use crate::entity::projectile::{ProjectileBase, ProjectileProps};
 use crate::entity::{Entity, EntityBase, EntityProps, RemovalReason};
 
+const BLAZE_HIT_DAMAGE: f32 = 3.0;
+
 /// A thrown snowball.
 #[entity_behavior(class = "Snowball")]
 #[derive(Entity)]
@@ -63,7 +65,7 @@ impl SnowballEntity {
     fn projectile_on_hit_entity(&self, target: &SharedEntity, location: DVec3) {
         projectile::on_hit_entity(self, target, location);
         let damage = if target.entity_type() == &vanilla_entities::BLAZE {
-            3.0
+            BLAZE_HIT_DAMAGE
         } else {
             0.0
         };

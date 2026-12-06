@@ -38,6 +38,14 @@ const MAX_FOLLOW_DIST_SQR: f64 = MAX_FOLLOW_DIST * MAX_FOLLOW_DIST;
 const ORB_GROUPS_PER_AREA: i32 = 40;
 const ORB_MERGE_DISTANCE: f64 = 0.5;
 const DEFAULT_HEALTH: i32 = 5;
+const BOUNCE_SCALE: f64 = 0.4;
+const FOLLOW_ACCELERATION: f64 = 0.1;
+
+mod underwater {
+    pub const DRAG: f32 = 0.99;
+    pub const VERTICAL_ACCEL: f32 = 5.0e-4;
+    pub const MAX_Y: f32 = 0.06;
+}
 
 struct ExperienceOrbState {
     age: i32,
@@ -285,9 +293,9 @@ impl ExperienceOrbEntity {
     fn set_underwater_movement(&self) {
         let velocity = self.velocity();
         self.set_velocity(DVec3::new(
-            velocity.x * f64::from(0.99_f32),
-            (velocity.y + f64::from(5.0e-4_f32)).min(f64::from(0.06_f32)),
-            velocity.z * f64::from(0.99_f32),
+            velocity.x * f64::from(underwater::DRAG),
+            (velocity.y + f64::from(underwater::VERTICAL_ACCEL)).min(f64::from(underwater::MAX_Y)),
+            velocity.z * f64::from(underwater::DRAG),
         ));
     }
 
@@ -345,7 +353,9 @@ impl ExperienceOrbEntity {
             player_pos.z - self.position().z,
         );
         let power = 1.0 - delta.length_squared().sqrt() / MAX_FOLLOW_DIST;
-        self.set_velocity(self.velocity() + vector::normalize(delta) * (power * power * 0.1));
+        self.set_velocity(
+            self.velocity() + vector::normalize(delta) * (power * power * FOLLOW_ACCELERATION),
+        );
     }
 
     fn apply_friction_and_bounce(&self, world: &Arc<World>, fall_speed: f64) {
@@ -358,7 +368,7 @@ impl ExperienceOrbEntity {
 
         let mut velocity = self.velocity() * f64::from(friction);
         if self.vertical_collision_below() && fall_speed < -self.gravity() {
-            velocity.y = -fall_speed * 0.4;
+            velocity.y = -fall_speed * BOUNCE_SCALE;
         }
         self.set_velocity(velocity);
     }

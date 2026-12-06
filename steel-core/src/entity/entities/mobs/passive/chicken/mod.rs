@@ -53,6 +53,23 @@ use crate::entity::{
     Entity, EntityBase, LivingEntityBase, LivingProps, MobBase, MobProps, SpawnRule,
 };
 
+mod flapping {
+    pub const AIR_GAIN: f32 = 4.0;
+    pub const GROUND_LOSS: f32 = 1.0;
+    pub const ADJUST_SCALE: f32 = 0.3;
+    pub const STRENGTH_DECAY: f32 = 0.9;
+    pub const ROTATION_SCALE: f32 = 2.0;
+    pub const FALL_DRAG_Y: f64 = 0.6;
+}
+
+mod egg_lay {
+    pub const MIN_DELAY_TICKS: i32 = 6000;
+    pub const RANDOM_RANGE_TICKS: i32 = 6000;
+    pub const SOUND_PITCH_JITTER: f32 = 0.2;
+}
+
+const JOCKEY_EXPERIENCE_REWARD: i32 = 10;
+
 /// Runtime state unique to chickens: wing-flap animation, egg timer, and jockey flag.
 #[derive(Debug, Clone, Copy)]
 struct ChickenState {
@@ -228,7 +245,7 @@ impl ChickenEntity {
 
     /// Rolls the vanilla randomized delay before the next egg lay.
     fn roll_egg_lay_time() -> i32 {
-        6000 + rand::random_range(0..6000)
+        egg_lay::MIN_DELAY_TICKS + rand::random_range(0..egg_lay::RANDOM_RANGE_TICKS)
     }
 
     /// Runs vanilla `Chicken.aiStep` wing-flap and slow-fall side effects.
@@ -240,17 +257,26 @@ impl ChickenEntity {
             let mut state = self.state.lock();
             state.o_flap = state.flap;
             state.o_flap_speed = state.flap_speed;
-            let adjustment = if on_ground { -1.0 } else { 4.0 };
-            state.flap_speed = (state.flap_speed + adjustment * 0.3).clamp(0.0, 1.0);
+            let adjustment = if on_ground {
+                -flapping::GROUND_LOSS
+            } else {
+                flapping::AIR_GAIN
+            };
+            state.flap_speed =
+                (state.flap_speed + adjustment * flapping::ADJUST_SCALE).clamp(0.0, 1.0);
             if !on_ground && state.flapping < 1.0 {
                 state.flapping = 1.0;
             }
-            state.flapping *= 0.9;
-            state.flap += state.flapping * 2.0;
+            state.flapping *= flapping::STRENGTH_DECAY;
+            state.flap += state.flapping * flapping::ROTATION_SCALE;
         }
 
         if !on_ground && velocity.y < 0.0 {
-            self.set_velocity(DVec3::new(velocity.x, velocity.y * 0.6, velocity.z));
+            self.set_velocity(DVec3::new(
+                velocity.x,
+                velocity.y * flapping::FALL_DRAG_Y,
+                velocity.z,
+            ));
         }
     }
 
@@ -275,7 +301,8 @@ impl ChickenEntity {
                 .living()
                 .drop_from_gift_loot_table(&vanilla_loot_tables::GAMEPLAY_CHICKEN_LAY)
             {
-                let pitch = 1.0 + (rand::random::<f32>() - rand::random::<f32>()) * 0.2;
+                let pitch = 1.0
+                    + (rand::random::<f32>() - rand::random::<f32>()) * egg_lay::SOUND_PITCH_JITTER;
                 self.play_sound(&sound_events::ENTITY_CHICKEN_EGG, 1.0, pitch);
                 self.game_event(&vanilla_game_events::ENTITY_PLACE);
             }
@@ -306,7 +333,7 @@ impl ChickenEntity {
     /// `Chicken.getBaseExperienceReward`: jockeys give 10 instead of `super`.
     fn living_base_experience_reward(&self) -> i32 {
         if self.is_chicken_jockey() {
-            return 10;
+            return JOCKEY_EXPERIENCE_REWARD;
         }
         animal::base_experience_reward(self)
     }

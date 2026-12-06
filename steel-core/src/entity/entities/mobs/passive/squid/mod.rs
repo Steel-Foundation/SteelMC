@@ -39,6 +39,19 @@ use crate::entity::{
 use crate::physics::MoverType;
 use goals::{SquidFleeGoal, SquidRandomMovementGoal};
 
+const MOVEMENT_THRESHOLD_SQR: f64 = 1.0e-5_f32 as f64;
+const MAX_AIR_SUPPLY: i32 = 300;
+/// The share of a stroke after which the tentacles push the squid.
+const STROKE_PUSH_START: f32 = 0.75;
+const STROKE_SPEED_ROLL_CHANCE: i32 = 10;
+const WATER_DRAG: f64 = 0.9;
+
+mod ink {
+    pub const PARTICLE_COUNT: u32 = 30;
+    pub const ADULT_POSITION_SCALE: f32 = 0.3;
+    pub const BABY_POSITION_SCALE: f32 = 0.1;
+}
+
 /// The squid's swimming state.
 struct Swimming {
     x_body_rot: f32,
@@ -156,7 +169,7 @@ impl SquidEntity {
 
     /// Whether the squid is set to move somewhere.
     fn has_movement_vector(&self) -> bool {
-        self.swimming.lock().movement_vector.length_squared() > f64::from(1.0e-5_f32)
+        self.swimming.lock().movement_vector.length_squared() > MOVEMENT_THRESHOLD_SQR
     }
 
     fn set_movement_vector(&self, movement_vector: DVec3) {
@@ -178,7 +191,7 @@ impl SquidEntity {
                 }
             }
         } else {
-            self.set_air_supply(300);
+            self.set_air_supply(MAX_AIR_SUPPLY);
         }
     }
 
@@ -203,8 +216,12 @@ impl SquidEntity {
         let position = self.position() + self.rotate_vector(DVec3::new(0.0, -1.0, 0.0));
         let particle_position = position + DVec3::new(0.0, 0.5, 0.0);
         let particle = ParticleData::simple(&vanilla_particle_types::SQUID_INK);
-        let position_scale = if self.living().is_baby() { 0.1 } else { 0.3 };
-        for _ in 0..30 {
+        let position_scale = if self.living().is_baby() {
+            ink::BABY_POSITION_SCALE
+        } else {
+            ink::ADULT_POSITION_SCALE
+        };
+        for _ in 0..ink::PARTICLE_COUNT {
             let direction = self.rotate_vector(DVec3::new(
                 f64::from(rand::random::<f32>()) * 0.6 - 0.3,
                 -1.0,
@@ -228,7 +245,7 @@ impl SquidEntity {
             let stroke_ended = f64::from(swimming.tentacle_movement) > TAU_F64;
             if stroke_ended {
                 swimming.tentacle_movement -= TAU;
-                if rand::random_range(0..10) == 0 {
+                if rand::random_range(0..STROKE_SPEED_ROLL_CHANCE) == 0 {
                     swimming.tentacle_speed = 1.0 / (rand::random::<f32>() + 1.0) * 0.2;
                 }
             }
@@ -247,11 +264,11 @@ impl SquidEntity {
         if self.is_in_water() {
             // VANILLA CLIENT-LOCAL: the tentacle angle and rotate speed.
             if tentacle_movement < PI {
-                if tentacle_movement / PI > 0.75 {
+                if tentacle_movement / PI > STROKE_PUSH_START {
                     self.set_velocity(movement_vector);
                 }
             } else {
-                self.set_velocity(self.velocity() * 0.9);
+                self.set_velocity(self.velocity() * WATER_DRAG);
             }
 
             let movement = self.velocity();

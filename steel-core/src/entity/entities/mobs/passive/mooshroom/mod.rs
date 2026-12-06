@@ -55,6 +55,7 @@ use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 
 /// `MushroomCow.MUTATE_CHANCE`: one in this many same-variant calves flips variant.
 const MUTATE_CHANCE: u32 = 1024;
+const MYCELIUM_WALK_TARGET_VALUE: f32 = 10.0;
 
 /// Vanilla mooshroom entity.
 // TODO: `MushroomCow.thunderHit` swaps the variant once lightning bolts are ported.
@@ -165,7 +166,7 @@ impl MushroomCowEntity {
             return 0.0;
         };
         if world.get_block_state(pos.below()).get_block() == &vanilla_blocks::MYCELIUM {
-            10.0
+            MYCELIUM_WALK_TARGET_VALUE
         } else {
             world.pathfinding_cost_from_light_levels(pos)
         }

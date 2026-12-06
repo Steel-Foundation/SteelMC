@@ -56,6 +56,7 @@ use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 const COLOR_ID_MASK: i8 = 0x0F;
 /// Bit 5 of the synced wool byte: sheared.
 const SHEARED_BIT: i8 = 0x10;
+const ATE_AGE_UP_SECONDS: i32 = 60;
 
 /// Vanilla sheep entity.
 #[entity_behavior(class = "Sheep", spawn_rule)]
@@ -213,7 +214,7 @@ impl SheepEntity {
         self.set_sheared(false);
         let ageable = self.animal().ageable();
         if ageable.can_age_up() {
-            ageable.age_up(60, false);
+            ageable.age_up(ATE_AGE_UP_SECONDS, false);
         }
     }
 

@@ -39,6 +39,7 @@ const INFINITE_DURATION: i32 = -1;
 const DEFAULT_WAIT_TIME: i32 = 20;
 const DEFAULT_REAPPLICATION_DELAY: i32 = 20;
 const DEFAULT_POTION_DURATION_SCALE: f32 = 1.0;
+const INSTANTANEOUS_EFFECT_SCALE: f64 = 0.5;
 
 /// Server-side cloud state that is persisted but not synced.
 struct AreaEffectCloudState {
@@ -354,7 +355,7 @@ impl AreaEffectCloudEntity {
                 effect.amplifier(),
                 Some(this),
                 owner,
-                0.5,
+                INSTANTANEOUS_EFFECT_SCALE,
             );
         } else {
             living.add_mob_effect_with_source(

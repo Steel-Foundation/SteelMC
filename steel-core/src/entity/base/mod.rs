@@ -45,7 +45,18 @@ use crate::portal::{PortalKind, PortalProcessResult, PortalProcessor};
 use crate::world::World;
 
 const BOARDING_COOLDOWN: i32 = 60;
-const PISTON_MOVEMENT_LIMIT: f64 = 0.51;
+const STUCK_SPEED_MULTIPLIER_EPSILON: f64 = 1.0e-7;
+
+mod piston {
+    pub const MOVEMENT_LIMIT: f64 = 0.51;
+    pub const ZERO_MOVEMENT_EPSILON: f64 = 1.0e-7;
+    pub const APPLIED_MOVEMENT_EPSILON: f64 = 1.0e-5;
+}
+
+mod movement_trace {
+    pub const LIMIT: usize = 100;
+    pub const POSITION_EPSILON_SQ: f64 = 9.999_999_4e-11;
+}
 /// Default ticks of powder-snow exposure required before an entity starts
 /// taking freeze damage.
 pub const DEFAULT_TICKS_REQUIRED_TO_FREEZE: i32 = 140;
@@ -100,7 +111,7 @@ struct EntityMovementTrace {
 
 impl EntityMovementTrace {
     fn record(&mut self, movement: EntityMovement) {
-        if self.movement_this_tick.len() >= 100 {
+        if self.movement_this_tick.len() >= movement_trace::LIMIT {
             let first = self.movement_this_tick.remove(0);
             let second = self.movement_this_tick.remove(0);
             self.movement_this_tick
@@ -129,7 +140,9 @@ impl EntityMovementTrace {
             .extend(self.movement_this_tick.drain(..));
 
         if let Some(last_movement) = self.final_movements_this_tick.last().copied() {
-            if (last_movement.to() - position).length_squared() > 9.999_999_4e-11 {
+            if (last_movement.to() - position).length_squared()
+                > movement_trace::POSITION_EPSILON_SQ
+            {
                 self.final_movements_this_tick
                     .push(EntityMovement::new(last_movement.to(), position));
             }
@@ -162,7 +175,7 @@ impl EntityPistonMovement {
     }
 
     fn limit_movement(&mut self, movement: DVec3, current_game_time: i64) -> DVec3 {
-        if movement.length_squared() <= 1.0e-7 {
+        if movement.length_squared() <= piston::ZERO_MOVEMENT_EPSILON {
             return movement;
         }
 
@@ -186,11 +199,11 @@ impl EntityPistonMovement {
 
     fn apply_axis_restriction(&mut self, axis: usize, amount: f64, unit: DVec3) -> DVec3 {
         let limited =
-            (amount + self.deltas[axis]).clamp(-PISTON_MOVEMENT_LIMIT, PISTON_MOVEMENT_LIMIT);
+            (amount + self.deltas[axis]).clamp(-piston::MOVEMENT_LIMIT, piston::MOVEMENT_LIMIT);
         let applied = limited - self.deltas[axis];
         self.deltas[axis] = limited;
 
-        if applied.abs() <= 1.0e-5 {
+        if applied.abs() <= piston::APPLIED_MOVEMENT_EPSILON {
             DVec3::ZERO
         } else {
             unit * applied
@@ -1965,7 +1978,7 @@ impl EntityBase {
     #[must_use]
     pub fn consume_stuck_speed_multiplier(&self, movement: DVec3, apply_multiplier: bool) -> DVec3 {
         let mut state = self.state.lock();
-        if state.stuck_speed_multiplier.length_squared() <= 1.0e-7 {
+        if state.stuck_speed_multiplier.length_squared() <= STUCK_SPEED_MULTIPLIER_EPSILON {
             return movement;
         }
 

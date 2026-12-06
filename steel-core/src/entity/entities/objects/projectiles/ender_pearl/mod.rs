@@ -35,6 +35,9 @@ use crate::player::Player;
 use crate::portal::{TeleportPostTransition, TeleportTransition};
 use crate::world::World;
 
+const TELEPORT_DAMAGE: f32 = 5.0;
+const ENDERMITE_SPAWN_CHANCE: f32 = 0.05;
+
 /// A thrown ender pearl.
 #[entity_behavior(class = "ThrownEnderpearl")]
 #[derive(Entity)]
@@ -190,7 +193,7 @@ impl EnderPearlEntity {
     ) {
         // TODO: skip this while the player's connection is not accepting
         // messages (vanilla `connection.isAcceptingMessages`).
-        if rand::random::<f32>() < 0.05
+        if rand::random::<f32>() < ENDERMITE_SPAWN_CHANCE
             && world.get_game_rule(&SPAWN_MOBS)
             && world.get_game_rule(&SPAWN_MONSTERS)
             && world.difficulty() != Difficulty::Peaceful
@@ -225,7 +228,7 @@ impl EnderPearlEntity {
                 living.reset_current_impulse_context();
             }
             let damage = DamageSource::environment(&vanilla_damage_types::ENDER_PEARL);
-            new_owner.hurt(world, &damage, 5.0);
+            new_owner.hurt(world, &damage, TELEPORT_DAMAGE);
         }
         Self::play_teleport_sound(world, teleport_pos);
     }

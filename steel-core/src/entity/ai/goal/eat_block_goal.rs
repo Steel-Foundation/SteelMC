@@ -19,6 +19,9 @@ const EAT_BLOCK_TICK: i32 = 4;
 /// Constant mirroring vanilla `EatBlockGoal.EAT_ANIMATION_TICKS`, the full animation
 /// length before the goal's tick reaches the block-eating step.
 const EAT_ANIMATION_TICKS: i32 = 40;
+/// Babies check far more often than adults so they regrow wool quickly.
+const BABY_EAT_CHECK_TICKS: i32 = 50;
+const ADULT_EAT_CHECK_TICKS: i32 = 1000;
 
 /// A goal where a mob stands still and chews before eating an edible block.
 ///
@@ -52,9 +55,9 @@ impl Goal for EatBlockGoal {
     fn can_use(&mut self, mob: &Mob<'_>) -> bool {
         let interval =
             if Animal::of(mob.as_entity()).is_some_and(|animal| animal.ageable().is_baby()) {
-                50
+                BABY_EAT_CHECK_TICKS
             } else {
-                1000
+                ADULT_EAT_CHECK_TICKS
             };
         let adjusted = reduced_tick_delay(interval);
         if rand::random_range(0..adjusted) != 0 {

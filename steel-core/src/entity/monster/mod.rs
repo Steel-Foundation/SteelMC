@@ -19,13 +19,16 @@ use crate::entity::mob::{self, LIGHT_MAGIC_VALUE_BRIGHTNESS_GATE, Parts};
 use crate::entity::{Entity, EntityProps, EntitySpawnReason, LivingProps, Mob, MobBase, MobProps};
 use crate::world::LevelReader;
 
+const DEFAULT_XP_REWARD: i32 = 5;
+const BRIGHT_LIGHT_NO_ACTION_TIME_INCREMENT: i32 = 2;
+
 /// Marks hostile entities, including those outside the `Monster` hierarchy.
 /// Shared rules use this marker to reject leashing.
 pub trait Enemy {}
 
 /// `Monster`'s constructor: the experience reward every monster starts with.
 pub fn construct(mob_base: &MobBase) {
-    mob_base.set_xp_reward(5);
+    mob_base.set_xp_reward(DEFAULT_XP_REWARD);
 }
 
 /// `Monster`'s [`LivingProps::hurt_sound`].
@@ -141,7 +144,7 @@ fn update_no_action_time(monster: &dyn Entity) {
         return;
     };
     if monster.light_level_dependent_magic_value() > LIGHT_MAGIC_VALUE_BRIGHTNESS_GATE {
-        living.set_no_action_time(living.no_action_time() + 2);
+        living.set_no_action_time(living.no_action_time() + BRIGHT_LIGHT_NO_ACTION_TIME_INCREMENT);
     }
 }
 

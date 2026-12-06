@@ -47,8 +47,8 @@ use steel_utils::locks::SyncMutex;
 use steel_utils::random::Random;
 use steel_utils::types::{Difficulty, InteractionHand};
 use steel_utils::{
-    BlockPos, ChunkPos, Downcast as _, DowncastType, DowncastTypeKey, Identifier, TICKS_PER_SECOND,
-    WorldAabb, axis::Axis,
+    BlockPos, ChunkPos, Downcast as _, DowncastType, DowncastTypeKey, Identifier, WorldAabb,
+    axis::Axis,
 };
 
 use crate::behavior::items::SpawnEggItem;
@@ -85,6 +85,9 @@ const RANDOM_DESPAWN_MIN_IDLE_TICKS: i32 = 600;
 const RANDOM_DESPAWN_CHANCE_BOUND: i32 = 800;
 const MOVE_CONTROL_MAX_TURN: f32 = DEGREE_90;
 const DEFAULT_EQUIPMENT_DROP_CHANCE: f32 = 0.085;
+/// Bias subtracted from the roll before comparing against a slot's drop chance
+/// when a mob swaps out worn gear it picked something better up over.
+const REPLACED_EQUIPMENT_DROP_BIAS: f32 = 0.1;
 const PRESERVE_ITEM_DROP_CHANCE_THRESHOLD: f32 = 1.0;
 const PRESERVE_ITEM_DROP_CHANCE: f32 = 2.0;
 const TARGET_REACH_DISTANCE_SQR: f64 = 2.25;
@@ -97,10 +100,19 @@ const LEFT_HANDED_SPAWN_CHANCE: f32 = 0.05;
 /// Vanilla `Mob.ITEM_PICKUP_REACH`: the per-axis distance the item-pickup search
 /// box is inflated by when a mob looks for nearby dropped items to collect.
 const ITEM_PICKUP_REACH: DVec3 = DVec3::new(1.0, 0.0, 1.0);
-const SUN_BURN_IGNITE_SECONDS: f32 = 8.0;
-const SUN_BURN_IGNITE_TICKS: i32 = (SUN_BURN_IGNITE_SECONDS * TICKS_PER_SECOND as f32) as i32;
 /// Brightness threshold shared by daylight burning and monster idle-time growth.
 pub(crate) const LIGHT_MAGIC_VALUE_BRIGHTNESS_GATE: f32 = 0.5;
+
+mod sun_burn {
+    use steel_utils::TICKS_PER_SECOND;
+
+    pub const IGNITE_SECONDS: f32 = 8.0;
+    pub const IGNITE_TICKS: i32 = (IGNITE_SECONDS * TICKS_PER_SECOND as f32) as i32;
+    pub const RANDOM_SCALE: f32 = 30.0;
+    pub const LIGHT_OFFSET: f32 = 0.4;
+    pub const LIGHT_GAIN: f32 = 2.0;
+    pub const DURABILITY_ROLL_BOUND: i32 = 2;
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MobSpawnState {
@@ -1164,7 +1176,9 @@ impl<'a> Mob<'a> {
         }
 
         let drop_chance = self.equipment_drop_chance(slot);
-        if !current.is_empty() && (rand::random::<f32>() - 0.1).max(0.0) < drop_chance {
+        if !current.is_empty()
+            && (rand::random::<f32>() - REPLACED_EQUIPMENT_DROP_BIAS).max(0.0) < drop_chance
+        {
             self.spawn_at_location(current, 0.0);
         }
 
@@ -1828,7 +1842,8 @@ impl<'a> Mob<'a> {
         let in_non_burnable_block =
             self.is_in_water() || in_rain || self.is_in_powder_snow() || self.was_in_powder_snow();
         brightness > LIGHT_MAGIC_VALUE_BRIGHTNESS_GATE
-            && rand::random::<f32>() * 30.0 < (brightness - 0.4) * 2.0
+            && rand::random::<f32>() * sun_burn::RANDOM_SCALE
+                < (brightness - sun_burn::LIGHT_OFFSET) * sun_burn::LIGHT_GAIN
             && !in_non_burnable_block
             && world.can_see_sky(eye_pos)
     }
@@ -1847,13 +1862,16 @@ impl<'a> Mob<'a> {
             let mut equipment = self.living_base().equipment().lock();
             if equipment.get_ref(slot).is_empty() {
                 drop(equipment);
-                self.ignite_for_ticks(SUN_BURN_IGNITE_TICKS);
+                self.ignite_for_ticks(sun_burn::IGNITE_TICKS);
                 return;
             }
             if equipment.get_ref(slot).is_damageable_item() {
                 let item = equipment.get_ref(slot).item();
                 let sun_blocker = equipment.get_mut(slot);
-                if sun_blocker.hurt_and_break(rand::random_range(0..2), has_infinite_materials) {
+                if sun_blocker.hurt_and_break(
+                    rand::random_range(0..sun_burn::DURABILITY_ROLL_BOUND),
+                    has_infinite_materials,
+                ) {
                     broke_sun_blocker = Some(item);
                 }
             }

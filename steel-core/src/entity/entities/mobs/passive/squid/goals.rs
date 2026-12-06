@@ -14,7 +14,18 @@ use crate::entity::ai::goal::{Goal, GoalControls, reduced_tick_delay};
 use crate::entity::prelude::*;
 use crate::world::LevelReader as _;
 
-const FLEE_MIN_DISTANCE: f64 = 5.0;
+mod wander {
+    pub const NO_ACTION_TIME_LIMIT: i32 = 100;
+    pub const DIRECTION_CHANGE_INTERVAL: i32 = 50;
+    pub const SPEED: f32 = 0.2;
+    pub const VERTICAL_BASE: f32 = -0.1;
+}
+
+mod flee {
+    pub const MAX_ATTACKER_DISTANCE_SQR: f64 = 100.0;
+    pub const SPEED: f64 = 3.0;
+    pub const MIN_DISTANCE: f64 = 5.0;
+}
 
 /// Swims in a random direction now and then, or keeps still when idle.
 pub(super) struct SquidRandomMovementGoal;
@@ -32,17 +43,17 @@ impl Goal for SquidRandomMovementGoal {
         let Some(squid) = mob.entity().downcast_ref::<SquidEntity>() else {
             return;
         };
-        if mob.no_action_time() > 100 {
+        if mob.no_action_time() > wander::NO_ACTION_TIME_LIMIT {
             squid.set_movement_vector(DVec3::ZERO);
-        } else if rand::random_range(0..reduced_tick_delay(50)) == 0
+        } else if rand::random_range(0..reduced_tick_delay(wander::DIRECTION_CHANGE_INTERVAL)) == 0
             || !squid.is_in_water()
             || !squid.has_movement_vector()
         {
             let angle = rand::random::<f32>() * TAU;
             squid.set_movement_vector(DVec3::new(
-                f64::from(trig::cos(angle) * 0.2),
-                f64::from(-0.1 + rand::random::<f32>() * 0.2),
-                f64::from(trig::sin(angle) * 0.2),
+                f64::from(trig::cos(angle) * wander::SPEED),
+                f64::from(wander::VERTICAL_BASE + rand::random::<f32>() * wander::SPEED),
+                f64::from(trig::sin(angle) * wander::SPEED),
             ));
         }
     }
@@ -66,9 +77,9 @@ impl Goal for SquidFleeGoal {
 
     fn can_use(&mut self, mob: &Mob<'_>) -> bool {
         mob.is_in_water()
-            && mob
-                .last_hurt_by_mob()
-                .is_some_and(|attacker| mob.distance_to_sqr(attacker.position()) < 100.0)
+            && mob.last_hurt_by_mob().is_some_and(|attacker| {
+                mob.distance_to_sqr(attacker.position()) < flee::MAX_ATTACKER_DISTANCE_SQR
+            })
     }
 
     fn requires_update_every_tick(&self) -> bool {
@@ -101,9 +112,9 @@ impl Goal for SquidFleeGoal {
         if distance > 0.0 {
             // Vanilla calls `fleeTo.normalize()` and drops the result, so the
             // vector stays unnormalized.
-            let mut avoid_speed = 3.0;
-            if distance > FLEE_MIN_DISTANCE {
-                avoid_speed -= (distance - FLEE_MIN_DISTANCE) / FLEE_MIN_DISTANCE;
+            let mut avoid_speed = flee::SPEED;
+            if distance > flee::MIN_DISTANCE {
+                avoid_speed -= (distance - flee::MIN_DISTANCE) / flee::MIN_DISTANCE;
             }
             if avoid_speed > 0.0 {
                 flee_to *= avoid_speed;

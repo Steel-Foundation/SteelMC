@@ -7,16 +7,19 @@ use crate::entity::ai::path::Path;
 use crate::entity::entity_selector;
 use crate::entity::{Living, Mob, SharedEntity};
 
-const PATH_RECALC_BASE_TICKS: i32 = 4;
-const PATH_RECALC_RANDOM_TICKS: i32 = 7;
-const PATH_RECALC_LONG_DISTANCE_SQR: f64 = 1024.0;
-const PATH_RECALC_MEDIUM_DISTANCE_SQR: f64 = 256.0;
-const PATH_RECALC_LONG_DISTANCE_PENALTY: i32 = 10;
-const PATH_RECALC_MEDIUM_DISTANCE_PENALTY: i32 = 5;
-const PATH_RECALC_FAILED_MOVE_PENALTY: i32 = 15;
-const RANDOM_PATH_RECALC_CHANCE: f32 = 0.05;
-
+const ATTACK_INTERVAL_TICKS: i32 = 20;
 const COOLDOWN_BETWEEN_CAN_USE_CHECKS: i64 = 20;
+
+mod path_recalc {
+    pub const BASE_TICKS: i32 = 4;
+    pub const RANDOM_TICKS: i32 = 7;
+    pub const LONG_DISTANCE_SQR: f64 = 1024.0;
+    pub const MEDIUM_DISTANCE_SQR: f64 = 256.0;
+    pub const LONG_DISTANCE_PENALTY: i32 = 10;
+    pub const MEDIUM_DISTANCE_PENALTY: i32 = 5;
+    pub const FAILED_MOVE_PENALTY: i32 = 15;
+    pub const RANDOM_CHANCE: f32 = 0.05;
+}
 
 pub(crate) struct MeleeAttackGoal {
     speed_modifier: f64,
@@ -76,7 +79,7 @@ impl MeleeAttackGoal {
     }
 
     fn attack_interval(&self) -> i32 {
-        self.adjusted_tick_delay(20)
+        self.adjusted_tick_delay(ATTACK_INTERVAL_TICKS)
     }
 
     fn has_no_pathed_target(&self) -> bool {
@@ -102,23 +105,23 @@ impl MeleeAttackGoal {
             return true;
         }
 
-        rand::random::<f32>() < RANDOM_PATH_RECALC_CHANCE
+        rand::random::<f32>() < path_recalc::RANDOM_CHANCE
     }
 
     fn recalculate_path(&mut self, mob: &Mob<'_>, target: &SharedEntity) {
         self.pathed_target = target.position();
-        let random_delay = rand::random_range(0..PATH_RECALC_RANDOM_TICKS);
-        self.ticks_until_next_path_recalculation = PATH_RECALC_BASE_TICKS + random_delay;
+        let random_delay = rand::random_range(0..path_recalc::RANDOM_TICKS);
+        self.ticks_until_next_path_recalculation = path_recalc::BASE_TICKS + random_delay;
 
         let target_distance_sqr = mob.position().distance_squared(target.position());
-        if target_distance_sqr > PATH_RECALC_LONG_DISTANCE_SQR {
-            self.ticks_until_next_path_recalculation += PATH_RECALC_LONG_DISTANCE_PENALTY;
-        } else if target_distance_sqr > PATH_RECALC_MEDIUM_DISTANCE_SQR {
-            self.ticks_until_next_path_recalculation += PATH_RECALC_MEDIUM_DISTANCE_PENALTY;
+        if target_distance_sqr > path_recalc::LONG_DISTANCE_SQR {
+            self.ticks_until_next_path_recalculation += path_recalc::LONG_DISTANCE_PENALTY;
+        } else if target_distance_sqr > path_recalc::MEDIUM_DISTANCE_SQR {
+            self.ticks_until_next_path_recalculation += path_recalc::MEDIUM_DISTANCE_PENALTY;
         }
 
         if !mob.move_to_pos_with_reach(target.position(), 0, self.speed_modifier) {
-            self.ticks_until_next_path_recalculation += PATH_RECALC_FAILED_MOVE_PENALTY;
+            self.ticks_until_next_path_recalculation += path_recalc::FAILED_MOVE_PENALTY;
         }
 
         self.ticks_until_next_path_recalculation =

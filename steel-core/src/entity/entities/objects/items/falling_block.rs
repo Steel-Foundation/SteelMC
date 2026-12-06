@@ -41,6 +41,7 @@ use crate::world::{ClipBlockShape, ClipFluid, World};
 const DEFAULT_FALL_DAMAGE_PER_DISTANCE: f32 = 0.0;
 const DEFAULT_MAX_FALL_DAMAGE: i32 = 40;
 const LANDED_HORIZONTAL_DRAG: f64 = 0.7;
+const LANDED_VERTICAL_BOUNCE: f64 = -0.5;
 
 struct FallingBlockState {
     block_state: BlockStateId,
@@ -362,7 +363,7 @@ impl FallingBlockEntity {
         let velocity = self.velocity();
         self.set_velocity(DVec3::new(
             velocity.x * LANDED_HORIZONTAL_DRAG,
-            velocity.y * -0.5,
+            velocity.y * LANDED_VERTICAL_BOUNCE,
             velocity.z * LANDED_HORIZONTAL_DRAG,
         ));
         if current_state.get_block() == &vanilla_blocks::MOVING_PISTON {

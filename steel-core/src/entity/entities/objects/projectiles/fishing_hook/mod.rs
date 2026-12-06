@@ -49,6 +49,26 @@ use crate::world::{LevelReader, World};
 pub const MAX_OUT_OF_WATER_TIME: i32 = 10;
 const MAX_DISTANCE_SQR: f64 = 32.0 * 32.0;
 
+mod rod_damage {
+    pub const DEFAULT: i32 = 5;
+    pub const ITEM_ENTITY: i32 = 3;
+    pub const ON_GROUND: i32 = 2;
+    pub const CAUGHT: i32 = 1;
+}
+
+mod fishing {
+    pub const RAINING_BONUS_CHANCE: f64 = 0.25;
+    pub const SKY_OBSTRUCTION_PENALTY_CHANCE: f64 = 0.5;
+    pub const BUBBLE_PARTICLE_CHANCE: f32 = 0.15;
+    pub const MAX_LIFE_TICKS: i32 = 1200;
+    pub const NIBBLE_MIN_TICKS: i32 = 20;
+    pub const NIBBLE_MAX_TICKS: i32 = 40;
+    pub const HOOKED_MIN_TICKS: i32 = 20;
+    pub const HOOKED_MAX_TICKS: i32 = 80;
+    pub const LURE_MIN_TICKS: i32 = 100;
+    pub const LURE_MAX_TICKS: i32 = 600;
+}
+
 /// A fishing hook.
 #[entity_behavior(class = "FishingHook")]
 #[derive(Entity)]
@@ -262,11 +282,13 @@ impl FishingHookEntity {
             return;
         };
 
-        if rng().random::<f64>() < 0.25 && world.is_raining_at(above) {
+        if rng().random::<f64>() < fishing::RAINING_BONUS_CHANCE && world.is_raining_at(above) {
             fishing_speed += 1;
         }
 
-        if rng().random::<f64>() < 0.5 && !world.can_see_sky(above) {
+        if rng().random::<f64>() < fishing::SKY_OBSTRUCTION_PENALTY_CHANCE
+            && !world.can_see_sky(above)
+        {
             fishing_speed -= 1;
         }
 
@@ -302,7 +324,7 @@ impl FishingHookEntity {
                     world.get_block_state(BlockPos::containing(fish_x, fish_y - 1.0, fish_z));
 
                 if splash_block_state.get_block() == &vanilla_blocks::WATER {
-                    if rng().random::<f32>() < 0.15 {
+                    if rng().random::<f32>() < fishing::BUBBLE_PARTICLE_CHANCE {
                         world.send_particles(
                             ParticleData::simple(&BUBBLE),
                             DVec3::new(fish_x, fish_y - 0.1, fish_z),
@@ -363,7 +385,8 @@ impl FishingHookEntity {
                     0.2,
                 );
 
-                state.nibble = rng().random_range(20..=40);
+                state.nibble =
+                    rng().random_range(fishing::NIBBLE_MIN_TICKS..=fishing::NIBBLE_MAX_TICKS);
                 self.set_biting(true);
             }
         } else if state.time_until_lured > 0 {
@@ -406,10 +429,12 @@ impl FishingHookEntity {
 
             if state.time_until_lured <= 0 {
                 state.fish_angle = rng().random_range(0.0..=DEGREE_360);
-                state.time_until_hooked = rng().random_range(20..=80);
+                state.time_until_hooked =
+                    rng().random_range(fishing::HOOKED_MIN_TICKS..=fishing::HOOKED_MAX_TICKS);
             }
         } else {
-            state.time_until_lured = rng().random_range(100..=600);
+            state.time_until_lured =
+                rng().random_range(fishing::LURE_MIN_TICKS..=fishing::LURE_MAX_TICKS);
             state.time_until_lured -= state.lure_speed;
         }
     }
@@ -507,7 +532,11 @@ impl FishingHookEntity {
             self.pull_entity(&hooked);
             // TODO: trigger FISHING_ROD_HOOKED once advancement criteria exist.
             self.broadcast_entity_event(EntityStatus::FishingRodReelIn);
-            damage = if hooked.is::<ItemEntity>() { 3 } else { 5 };
+            damage = if hooked.is::<ItemEntity>() {
+                rod_damage::ITEM_ENTITY
+            } else {
+                rod_damage::DEFAULT
+            };
         } else {
             let luck = {
                 let state = self.hook_state.lock();
@@ -536,12 +565,12 @@ impl FishingHookEntity {
                 };
                 // TODO: trigger FISHING_ROD_HOOKED once advancement criteria exist.
                 self.spawn_catch(items, &world, player);
-                damage = 1;
+                damage = rod_damage::CAUGHT;
             }
         }
 
         if self.on_ground() {
-            damage = 2;
+            damage = rod_damage::ON_GROUND;
         }
         self.set_removed(RemovalReason::Discarded);
         damage
@@ -561,11 +590,12 @@ impl FishingHookEntity {
     /// counts caught fish.
     fn spawn_catch(&self, items: Vec<ItemStack>, world: &Arc<World>, player: &Player) {
         const SPEED: f64 = 0.1;
+        const ARC: f64 = 0.08;
         for item_stack in items {
             let delta = player.position() - self.position();
             let velocity = DVec3::new(
                 delta.x * SPEED,
-                delta.y * SPEED + delta.length().sqrt() * 0.08,
+                delta.y * SPEED + delta.length().sqrt() * ARC,
                 delta.z * SPEED,
             );
             let is_fish = item_stack.item().has_tag(ItemTag::FISHES);
@@ -696,7 +726,7 @@ impl FishingHookEntity {
         let expired = {
             let mut state = self.hook_state.lock();
             state.life += 1;
-            state.life >= 1200
+            state.life >= fishing::MAX_LIFE_TICKS
         };
         if expired {
             self.set_removed(RemovalReason::Discarded);

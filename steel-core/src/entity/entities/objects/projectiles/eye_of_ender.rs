@@ -24,10 +24,20 @@ use crate::entity::entities::ItemEntity;
 use crate::entity::prelude::*;
 use crate::entity::{EntityBase, EntityProps, RemovalReason, next_entity_id};
 
+const LIFE_TICKS: u32 = 80;
+/// One in this many throws shatters instead of dropping as an item.
+const SHATTER_CHANCE: i32 = 5;
 /// Targets further than this horizontally are replaced by a point this far
 /// along the way and [`TOO_FAR_SIGNAL_HEIGHT`] up.
 const TOO_FAR_DISTANCE: f64 = 12.0;
 const TOO_FAR_SIGNAL_HEIGHT: f64 = 8.0;
+
+mod steering {
+    pub const VELOCITY_LERP_ALPHA: f64 = 0.0025;
+    pub const NEAR_TARGET_THRESHOLD: f64 = 1.0;
+    pub const NEAR_TARGET_DAMPING: f64 = 0.8;
+    pub const VERTICAL_NUDGE: f64 = 0.015;
+}
 
 #[derive(Default)]
 struct Flight {
@@ -110,7 +120,7 @@ impl EyeOfEnderEntity {
         let mut flight = self.flight.lock();
         flight.target = Some(target);
         flight.life = 0;
-        flight.survive_after_death = rand::random_range(0..5) > 0;
+        flight.survive_after_death = rand::random_range(0..SHATTER_CHANCE) > 0;
     }
 
     /// `EyeOfEnder.tick`: after `super`, flies toward its target and, when its
@@ -137,7 +147,7 @@ impl EyeOfEnderEntity {
             flight.life += 1;
             (flight.life, flight.survive_after_death)
         };
-        if life <= 80 {
+        if life <= LIFE_TICKS {
             return;
         }
         self.play_sound(&sound_events::ENTITY_ENDER_EYE_DEATH, 1.0, 1.0);
@@ -175,14 +185,14 @@ impl EyeOfEnderEntity {
         let horizontal_delta = DVec3::new(target.x - position.x, 0.0, target.z - position.z);
         let horizontal_length = horizontal_delta.length();
         let mut wanted_speed = lerp(
-            0.0025,
+            steering::VELOCITY_LERP_ALPHA,
             DVec3::new(old_movement.x, 0.0, old_movement.z).length(),
             horizontal_length,
         );
         let mut movement_y = old_movement.y;
-        if horizontal_length < 1.0 {
-            wanted_speed *= 0.8;
-            movement_y *= 0.8;
+        if horizontal_length < steering::NEAR_TARGET_THRESHOLD {
+            wanted_speed *= steering::NEAR_TARGET_DAMPING;
+            movement_y *= steering::NEAR_TARGET_DAMPING;
         }
         let wanted_movement_y = if position.y - old_movement.y < target.y {
             1.0
@@ -191,7 +201,7 @@ impl EyeOfEnderEntity {
         };
         let vertical = DVec3::new(
             0.0,
-            movement_y + (wanted_movement_y - movement_y) * 0.015,
+            movement_y + (wanted_movement_y - movement_y) * steering::VERTICAL_NUDGE,
             0.0,
         );
         if horizontal_length == 0.0 {

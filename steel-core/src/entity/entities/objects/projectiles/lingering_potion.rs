@@ -21,6 +21,13 @@ use crate::entity::{
 };
 use crate::world::World;
 
+mod cloud {
+    pub const RADIUS: f32 = 3.0;
+    pub const RADIUS_ON_USE: f32 = -0.5;
+    pub const DURATION_TICKS: i32 = 600;
+    pub const WAIT_TIME_TICKS: i32 = 10;
+}
+
 /// A thrown lingering potion, which leaves an effect cloud where it lands.
 #[entity_behavior(class = "ThrownLingeringPotion")]
 #[derive(Entity)]
@@ -78,10 +85,10 @@ impl thrown_potion::ThrownPotion for LingeringPotionEntity {
             Arc::downgrade(world),
         );
         cloud.set_owner(self.projectile().owner().as_ref());
-        cloud.set_radius(3.0);
-        cloud.set_radius_on_use(-0.5);
-        cloud.set_duration(600);
-        cloud.set_wait_time(10);
+        cloud.set_radius(cloud::RADIUS);
+        cloud.set_radius_on_use(cloud::RADIUS_ON_USE);
+        cloud.set_duration(cloud::DURATION_TICKS);
+        cloud.set_wait_time(cloud::WAIT_TIME_TICKS);
         cloud.set_radius_per_tick(-cloud.radius() / cloud.duration() as f32);
 
         let cloud: SharedEntity = cloud;

@@ -4,6 +4,9 @@ use super::MobEffectBehavior;
 use crate::entity::Living;
 use crate::world::World;
 
+/// Food exhaustion caused per amplifier level, per tick.
+const EXHAUSTION_PER_LEVEL: f32 = 0.005;
+
 /// Hunger mob effect behavior.
 pub struct HungerBehavior;
 
@@ -14,7 +17,7 @@ impl MobEffectBehavior for HungerBehavior {
 
     fn apply_effect_tick(&self, _world: &World, user: &Living<'_>, amplifier: i32) -> bool {
         if let Some(player) = user.as_player() {
-            player.cause_food_exhaustion(0.005 * (amplifier + 1) as f32);
+            player.cause_food_exhaustion(EXHAUSTION_PER_LEVEL * (amplifier + 1) as f32);
         }
         true
     }

@@ -36,8 +36,21 @@ use crate::entity::{
 use crate::physics::MoverType;
 use crate::world::{ClipBlockShape, ClipFluid, ClipHitResult, World};
 
-const INITIAL_HORIZONTAL_DEVIATION: f64 = 0.002_297;
 const EXPLOSION_RADIUS: f64 = 5.0;
+const EXPLOSION_RADIUS_SQR: f64 = EXPLOSION_RADIUS * EXPLOSION_RADIUS;
+
+mod flight {
+    pub const INITIAL_VERTICAL_VELOCITY: f64 = 0.05;
+    pub const INITIAL_HORIZONTAL_DEVIATION: f64 = 0.002_297;
+    pub const HORIZONTAL_ACCELERATION: f64 = 1.15;
+    pub const VERTICAL_ACCELERATION: f64 = 0.04;
+}
+
+mod elytra_boost {
+    pub const TARGET_SPEED: f64 = 1.5;
+    pub const POWER_ADD: f64 = 0.1;
+    pub const VELOCITY_BLEND: f64 = 0.5;
+}
 
 #[derive(Default)]
 struct Flight {
@@ -101,9 +114,9 @@ impl FireworkRocketEntity {
             .map_or(1, |fireworks| 1 + fireworks.flight_duration());
         rocket.entity_data.lock().id_fireworks_item.set(source_item);
         rocket.set_velocity(DVec3::new(
-            triangle_random(0.0, INITIAL_HORIZONTAL_DEVIATION),
-            0.05,
-            triangle_random(0.0, INITIAL_HORIZONTAL_DEVIATION),
+            triangle_random(0.0, flight::INITIAL_HORIZONTAL_DEVIATION),
+            flight::INITIAL_VERTICAL_VELOCITY,
+            triangle_random(0.0, flight::INITIAL_HORIZONTAL_DEVIATION),
         ));
         rocket.flight.lock().lifetime =
             10 * flight_count + rand::random_range(0..6) + rand::random_range(0..7);
@@ -237,12 +250,12 @@ impl FireworkRocketEntity {
             let horizontal_acceleration = if self.horizontal_collision() {
                 1.0
             } else {
-                1.15
+                flight::HORIZONTAL_ACCELERATION
             };
             let movement = self.velocity();
             self.set_velocity(DVec3::new(
                 movement.x * horizontal_acceleration,
-                movement.y + 0.04,
+                movement.y + flight::VERTICAL_ACCELERATION,
                 movement.z * horizontal_acceleration,
             ));
         }
@@ -298,7 +311,7 @@ impl FireworkRocketEntity {
                 continue;
             }
             let distance_squared = rocket_position.distance_squared(target.position());
-            if distance_squared > EXPLOSION_RADIUS * EXPLOSION_RADIUS {
+            if distance_squared > EXPLOSION_RADIUS_SQR {
                 continue;
             }
             let target_height = f64::from(target.base().dimensions().height);
@@ -409,7 +422,9 @@ impl ProjectileTable for FireworkRocketEntity {
 
 /// The velocity a rocket gives a gliding entity looking along `look_angle`.
 fn elytra_boosted_velocity(movement: DVec3, look_angle: DVec3) -> DVec3 {
-    movement + look_angle * 0.1 + (look_angle * 1.5 - movement) * 0.5
+    movement
+        + look_angle * elytra_boost::POWER_ADD
+        + (look_angle * elytra_boost::TARGET_SPEED - movement) * elytra_boost::VELOCITY_BLEND
 }
 
 #[cfg(test)]

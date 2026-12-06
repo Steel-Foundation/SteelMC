@@ -7,6 +7,7 @@ use crate::entity::ai::targeting::TargetingConditions;
 use crate::entity::{Mob, SharedEntity};
 
 const ALERT_RANGE_Y: f64 = 10.0;
+const UNSEEN_MEMORY_TICKS: i32 = 300;
 
 pub(crate) struct HurtByTargetGoal {
     target_goal: TargetGoalBase,
@@ -148,7 +149,8 @@ impl Goal for HurtByTargetGoal {
         let _ = mob.set_target(Some(&hurt_by_mob));
         self.target_goal.set_target_mob(mob.target());
         self.timestamp = mob.last_hurt_by_mob_timestamp();
-        self.target_goal.set_unseen_memory_ticks(300);
+        self.target_goal
+            .set_unseen_memory_ticks(UNSEEN_MEMORY_TICKS);
 
         if self.alert_same_type {
             self.alert_others(mob, &hurt_by_mob);

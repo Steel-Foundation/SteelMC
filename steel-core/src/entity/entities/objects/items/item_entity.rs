@@ -59,7 +59,13 @@ const INFINITE_LIFETIME: i32 = -32768;
 /// Default health (damage resistance).
 const DEFAULT_HEALTH: i32 = 5;
 
-const FLOAT_HEIGHT: f32 = 0.1;
+mod fluid {
+    pub const FLOAT_HEIGHT: f32 = 0.1;
+    pub const WATER_DRAG: f32 = 0.99;
+    pub const LAVA_DRAG: f32 = 0.95;
+    pub const VERTICAL_NUDGE: f32 = 5.0e-4;
+    pub const MAX_BUOYANT_Y: f32 = 0.06;
+}
 
 /// Mutable item-specific state that changes during item ticks, pickup, damage,
 /// merging, and save/load.
@@ -484,10 +490,10 @@ impl ItemEntity {
 
     fn apply_fluid_movement_or_gravity(&self) {
         let contact = self.fluid_contact();
-        if contact.water_height() > f64::from(FLOAT_HEIGHT) {
-            self.apply_fluid_movement(0.99);
-        } else if contact.lava_height() > f64::from(FLOAT_HEIGHT) {
-            self.apply_fluid_movement(0.95);
+        if contact.water_height() > f64::from(fluid::FLOAT_HEIGHT) {
+            self.apply_fluid_movement(fluid::WATER_DRAG);
+        } else if contact.lava_height() > f64::from(fluid::FLOAT_HEIGHT) {
+            self.apply_fluid_movement(fluid::LAVA_DRAG);
         } else {
             self.apply_gravity();
         }
@@ -496,8 +502,8 @@ impl ItemEntity {
     fn apply_fluid_movement(&self, multiplier: f32) {
         let movement = self.velocity();
         let multiplier = f64::from(multiplier);
-        let lift = if movement.y < f64::from(0.06_f32) {
-            f64::from(5.0e-4_f32)
+        let lift = if movement.y < f64::from(fluid::MAX_BUOYANT_Y) {
+            f64::from(fluid::VERTICAL_NUDGE)
         } else {
             0.0
         };

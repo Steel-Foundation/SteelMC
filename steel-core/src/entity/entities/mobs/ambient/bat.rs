@@ -35,7 +35,27 @@ use crate::entity::{
 use crate::world::{World, is_redstone_conductor};
 
 const FLAG_RESTING: i8 = 1;
-const RESTING_TARGETING_RANGE: f64 = 4.0;
+
+mod resting {
+    pub const TARGETING_RANGE: f64 = 4.0;
+    pub const YAW_ROLL_CHANCE: i32 = 200;
+    pub const SETTLE_CHANCE: i32 = 100;
+    pub const AMBIENT_SOUND_CHANCE: i32 = 4;
+}
+
+mod flight {
+    pub const FLAP_INTERVAL_TICKS: i32 = 10;
+    pub const AIRBORNE_Y_DRAG: f64 = 0.6;
+    pub const RETARGET_CHANCE: i32 = 30;
+    pub const TARGET_HORIZONTAL_RANGE: i32 = 7;
+    pub const TARGET_VERTICAL_RANGE: i32 = 6;
+    pub const TARGET_VERTICAL_OFFSET: f64 = 2.0;
+    pub const TARGET_RECENTER_DISTANCE: f64 = 2.0;
+    pub const STEER_TARGET_XZ: f64 = 0.5;
+    pub const STEER_TARGET_Y: f32 = 0.7;
+    pub const STEER_STEP: f32 = 0.1;
+    pub const FORWARD_INPUT: f32 = 0.5;
+}
 
 /// A bat.
 #[entity_behavior(class = "Bat", spawn_rule)]
@@ -72,7 +92,7 @@ impl EntityTable for BatEntity {
     type Layer = MobLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         movement_emission: |_| EntityMovementEmission::Events,
-        is_flapping: |bat| !bat.is_resting() && bat.tick_count() % 10 == 0,
+        is_flapping: |bat| !bat.is_resting() && bat.tick_count() % flight::FLAP_INTERVAL_TICKS == 0,
         is_pushable: |_| false,
         uses_default_push: |_| false,
         is_ignoring_block_triggers: |_| true,
@@ -152,7 +172,11 @@ impl BatEntity {
             }
         } else {
             let velocity = self.velocity();
-            self.set_velocity(DVec3::new(velocity.x, velocity.y * 0.6, velocity.z));
+            self.set_velocity(DVec3::new(
+                velocity.x,
+                velocity.y * flight::AIRBORNE_Y_DRAG,
+                velocity.z,
+            ));
         }
     }
 
@@ -174,10 +198,10 @@ impl BatEntity {
     /// a player comes close.
     fn tick_resting(&self, world: &World, pos: BlockPos, above: BlockPos) {
         if is_redstone_conductor(world, world.get_block_state(above), pos) {
-            if rand::random_range(0..200) == 0 {
+            if rand::random_range(0..resting::YAW_ROLL_CHANCE) == 0 {
                 self.set_y_head_rot(rand::random_range(0..360) as f32);
             }
-            let conditions = TargetingConditions::for_non_combat().range(RESTING_TARGETING_RANGE);
+            let conditions = TargetingConditions::for_non_combat().range(resting::TARGETING_RANGE);
             let living = self.living();
             let player_near = world
                 .nearest_player(
@@ -207,8 +231,10 @@ impl BatEntity {
             target = None;
         }
         if target.is_none()
-            || rand::random_range(0..30) == 0
-            || target.is_some_and(|target| target.closer_to_center_than(self.position(), 2.0))
+            || rand::random_range(0..flight::RETARGET_CHANCE) == 0
+            || target.is_some_and(|target| {
+                target.closer_to_center_than(self.position(), flight::TARGET_RECENTER_DISTANCE)
+            })
         {
             target = Some(self.random_target_position());
         }
@@ -226,9 +252,12 @@ impl BatEntity {
         let movement = self.velocity();
         let new_movement = movement
             + DVec3::new(
-                (signum(delta.x) * 0.5 - movement.x) * f64::from(0.1_f32),
-                (signum(delta.y) * f64::from(0.7_f32) - movement.y) * f64::from(0.1_f32),
-                (signum(delta.z) * 0.5 - movement.z) * f64::from(0.1_f32),
+                (signum(delta.x) * flight::STEER_TARGET_XZ - movement.x)
+                    * f64::from(flight::STEER_STEP),
+                (signum(delta.y) * f64::from(flight::STEER_TARGET_Y) - movement.y)
+                    * f64::from(flight::STEER_STEP),
+                (signum(delta.z) * flight::STEER_TARGET_XZ - movement.z)
+                    * f64::from(flight::STEER_STEP),
             );
         self.set_velocity(new_movement);
 
@@ -240,12 +269,12 @@ impl BatEntity {
         living.set_travel_input(LivingTravelInput::new(
             input.sideways(),
             input.vertical(),
-            0.5,
+            flight::FORWARD_INPUT,
         ));
 
         self.base().set_y_rot(yaw + rot_diff);
 
-        if rand::random_range(0..100) == 0
+        if rand::random_range(0..resting::SETTLE_CHANCE) == 0
             && is_redstone_conductor(world, world.get_block_state(above), above)
         {
             self.set_resting(true);
@@ -255,9 +284,12 @@ impl BatEntity {
     fn random_target_position(&self) -> BlockPos {
         let position = self.position();
         BlockPos::containing(
-            position.x + f64::from(rand::random_range(0..7)) - f64::from(rand::random_range(0..7)),
-            position.y + f64::from(rand::random_range(0..6)) - 2.0,
-            position.z + f64::from(rand::random_range(0..7)) - f64::from(rand::random_range(0..7)),
+            position.x + f64::from(rand::random_range(0..flight::TARGET_HORIZONTAL_RANGE))
+                - f64::from(rand::random_range(0..flight::TARGET_HORIZONTAL_RANGE)),
+            position.y + f64::from(rand::random_range(0..flight::TARGET_VERTICAL_RANGE))
+                - flight::TARGET_VERTICAL_OFFSET,
+            position.z + f64::from(rand::random_range(0..flight::TARGET_HORIZONTAL_RANGE))
+                - f64::from(rand::random_range(0..flight::TARGET_HORIZONTAL_RANGE)),
         )
     }
 
@@ -273,7 +305,7 @@ impl BatEntity {
     }
 
     fn mob_ambient_sound(&self) -> Option<SoundEventRef> {
-        if self.is_resting() && rand::random_range(0..4) != 0 {
+        if self.is_resting() && rand::random_range(0..resting::AMBIENT_SOUND_CHANCE) != 0 {
             None
         } else {
             Some(&sound_events::ENTITY_BAT_AMBIENT)

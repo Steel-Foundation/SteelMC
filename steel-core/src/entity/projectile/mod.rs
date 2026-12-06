@@ -64,6 +64,24 @@ pub use wind_charge::AbstractWindCharge;
 
 const CAN_BREAK_TAG: &str = "can_break";
 const WORLD_BORDER_REVERSE_POWER: DVec3 = DVec3::splat(0.2);
+/// Per-axis spread scale in `Projectile.shoot` (`0.0172275 * uncertainty`).
+const SHOOT_INACCURACY_SCALE: f64 = 0.0172_275;
+/// Spawn offset below the shooter's eye for thrown item projectiles.
+const THROWN_ITEM_SPAWN_EYE_OFFSET: f32 = 0.1;
+const ROTATION_LERP_FACTOR: f32 = 0.2;
+const NORMALIZE_EPSILON: f64 = 1.0e-5;
+
+mod hit_margin {
+    pub const START_TICKS: i32 = 2;
+    pub const RAMP_TICKS: f32 = 20.0;
+    pub const MAX: f32 = 0.3;
+}
+
+mod reverse_deflection {
+    pub const MIN_ROTATION_DEGREES: f32 = 170.0;
+    pub const MAX_ROTATION_DEGREES: f32 = 190.0;
+    pub const VELOCITY_SCALE: f64 = -0.5;
+}
 
 /// Returns a triangle-distributed random value.
 #[must_use]
@@ -126,8 +144,13 @@ impl ProjectileDeflection {
         match self {
             Self::None => {}
             Self::Reverse => {
-                let rotation = rand::random_range(170.0..190.0);
-                projectile.set_velocity(projectile.velocity() * (power * -0.5));
+                let rotation = rand::random_range(
+                    reverse_deflection::MIN_ROTATION_DEGREES
+                        ..reverse_deflection::MAX_ROTATION_DEGREES,
+                );
+                projectile.set_velocity(
+                    projectile.velocity() * (power * reverse_deflection::VELOCITY_SCALE),
+                );
                 projectile
                     .base()
                     .set_y_rot(projectile.rotation().0 + rotation);
@@ -150,7 +173,7 @@ impl ProjectileDeflection {
                 };
                 let movement = entity.known_speed();
                 let length = movement.length();
-                let normalized = if length < 1.0e-5 {
+                let normalized = if length < NORMALIZE_EPSILON {
                     DVec3::ZERO
                 } else {
                     movement / length
@@ -601,7 +624,7 @@ impl<'a> Projectile<'a> {
     /// spread scaled by `uncertainty`.
     #[must_use]
     pub fn movement_to_shoot(direction: DVec3, power: f32, uncertainty: f32) -> DVec3 {
-        let deviation = 0.0172_275 * f64::from(uncertainty);
+        let deviation = SHOOT_INACCURACY_SCALE * f64::from(uncertainty);
         let jitter = DVec3::new(
             triangle_random(0.0, deviation),
             triangle_random(0.0, deviation),
@@ -929,7 +952,7 @@ pub fn spawn_throwable_item_projectile<E: throwable_item::Parts>(
     let player_pos = player.position();
     let spawn_pos = DVec3::new(
         player_pos.x,
-        player.eye_y() - f64::from(0.1_f32),
+        player.eye_y() - f64::from(THROWN_ITEM_SPAWN_EYE_OFFSET),
         player_pos.z,
     );
 
@@ -1022,7 +1045,10 @@ pub fn spawn_projectile(
 /// 0.3 over the first ticks of flight.
 #[must_use]
 pub fn compute_margin(tick_count: i32) -> f64 {
-    f64::from(((tick_count - 2) as f32 / 20.0).clamp(0.0, 0.3))
+    f64::from(
+        ((tick_count - hit_margin::START_TICKS) as f32 / hit_margin::RAMP_TICKS)
+            .clamp(0.0, hit_margin::MAX),
+    )
 }
 
 /// Outcome of casting a projectile-style ray along an entity's view vector.
@@ -1205,7 +1231,7 @@ pub(crate) fn lerp_rotation(mut rot_old: f32, rot: f32) -> f32 {
     while rot - rot_old >= DEGREE_180 {
         rot_old += DEGREE_360;
     }
-    rot_old + 0.2 * (rot - rot_old)
+    rot_old + ROTATION_LERP_FACTOR * (rot - rot_old)
 }
 
 #[cfg(test)]

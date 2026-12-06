@@ -29,6 +29,12 @@ use crate::world::World;
 /// The size a hatched chick grows from when it is fitted into the world.
 const ZERO_SIZED_DIMENSIONS: EntityDimensions = EntityDimensions::new(0.0, 0.0, 0.0);
 
+mod hatch {
+    pub const CHANCE: u32 = 8;
+    pub const QUAD_CHANCE: u32 = 32;
+    pub const QUAD_COUNT: usize = 4;
+}
+
 /// A thrown egg, which may hatch chicks where it lands.
 #[entity_behavior(class = "ThrownEgg")]
 #[derive(Entity)]
@@ -69,8 +75,12 @@ impl ThrownEggEntity {
         let Some(world) = self.level() else {
             return;
         };
-        if rand::random_range(0..8) == 0 {
-            let count = if rand::random_range(0..32) == 0 { 4 } else { 1 };
+        if rand::random_range(0..hatch::CHANCE) == 0 {
+            let count = if rand::random_range(0..hatch::QUAD_CHANCE) == 0 {
+                hatch::QUAD_COUNT
+            } else {
+                1
+            };
             for _ in 0..count {
                 if !self.hatch_chick(&world) {
                     break;
