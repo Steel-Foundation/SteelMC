@@ -26,6 +26,7 @@ body:
         - Release binary
         - Built from source
         - Docker
+        - Pterodactyl
     validations:
       required: true
 
@@ -39,7 +40,9 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce (if applicable)
-      description: Include the commands you ran, if any.
+      description: |
+        Include the commands you ran, if any.
+        Or paste a [Flint](https://github.com/FlintTestMC/FlintBenchmark) test that reproduces the bug, to add to the test suite.
       placeholder: |
         1.
         2.

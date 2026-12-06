@@ -40,6 +40,7 @@ body:
         - Release binary
         - Built from source
         - Docker
+        - Pterodactyl
     validations:
       required: true
 
