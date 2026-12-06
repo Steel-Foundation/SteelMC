@@ -94,6 +94,7 @@ mod tests {
     use steel_utils::{BlockPos, Direction};
 
     use super::*;
+    use crate::behavior::init_behaviors;
     use crate::entity::damage::DamageSource;
     use crate::entity::projectile::ProjectileHit;
     use crate::test_support::test_world;
@@ -137,6 +138,7 @@ mod tests {
     #[test]
     fn hitting_a_block_discards_the_snowball() {
         init_vanilla_registry();
+        init_behaviors();
         let snowball = snowball();
         let hit = ProjectileHit::Block {
             location: DVec3::ZERO,
