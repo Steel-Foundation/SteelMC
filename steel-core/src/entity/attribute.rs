@@ -381,8 +381,7 @@ impl AttributeMap {
     #[must_use]
     pub fn modifier_ids(&self, attribute: AttributeRef) -> Vec<Identifier> {
         self.get_instance(attribute)
-            .map(|instance| instance.modifiers().map(|m| m.id.clone()).collect())
-            .unwrap_or_default()
+            .map_or_default(|instance| instance.modifiers().map(|m| m.id.clone()).collect())
     }
 
     /// Gets a reference to an attribute instance

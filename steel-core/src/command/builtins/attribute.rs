@@ -256,7 +256,7 @@ fn get_attribute_modifier(
     let scale = ctx.double("scale").unwrap_or(1.0);
 
     let result = with_attribute_map(&target, attribute, |map| {
-        let modifier = map.get_modifier(attribute, &id).ok_or_else(|| {
+        let modifier = map.get_modifier(attribute, id).ok_or_else(|| {
             CommandSyntaxError::dynamic(
                 COMMANDS_ATTRIBUTE_FAILED_NO_MODIFIER
                     .message([
@@ -445,13 +445,13 @@ mod tests {
         dispatcher: &CommandDispatcher<CommandSource, SteelCommandRuntime>,
         parent: NodeId,
     ) {
-        let get = child(&dispatcher, parent, "get");
+        let get = child(dispatcher, parent, "get");
         assert!(matches!(
             dispatcher.node(get),
             Some(node) if node.is_executable()
         ));
 
-        let get_scale = child(&dispatcher, get, "scale");
+        let get_scale = child(dispatcher, get, "scale");
         assert_eq!(
             dispatcher
                 .node(get_scale)
@@ -471,10 +471,10 @@ mod tests {
         dispatcher: &CommandDispatcher<CommandSource, SteelCommandRuntime>,
         parent: NodeId,
     ) {
-        let base = child(&dispatcher, parent, "base");
-        let set = child(&dispatcher, base, "set");
+        let base = child(dispatcher, parent, "base");
+        let set = child(dispatcher, base, "set");
 
-        let value = child(&dispatcher, set, "value");
+        let value = child(dispatcher, set, "value");
         assert_eq!(
             dispatcher.node(value).and_then(|node| node.argument_type()),
             Some(&SteelArgumentType::from(ArgumentType::double(
@@ -487,13 +487,13 @@ mod tests {
             Some(node) if node.is_executable()
         ));
 
-        let get = child(&dispatcher, base, "get");
+        let get = child(dispatcher, base, "get");
         assert!(matches!(
             dispatcher.node(get),
             Some(node) if node.is_executable()
         ));
 
-        let scale = child(&dispatcher, get, "scale");
+        let scale = child(dispatcher, get, "scale");
         assert_eq!(
             dispatcher.node(scale).and_then(|node| node.argument_type()),
             Some(&SteelArgumentType::from(ArgumentType::double(
@@ -506,7 +506,7 @@ mod tests {
             Some(node) if node.is_executable()
         ));
 
-        let reset = child(&dispatcher, base, "reset");
+        let reset = child(dispatcher, base, "reset");
         assert!(matches!(
             dispatcher.node(reset),
             Some(node) if node.is_executable()
@@ -517,16 +517,16 @@ mod tests {
         dispatcher: &CommandDispatcher<CommandSource, SteelCommandRuntime>,
         parent: NodeId,
     ) {
-        let modifier = child(&dispatcher, parent, "modifier");
-        let add = child(&dispatcher, modifier, "add");
+        let modifier = child(dispatcher, parent, "modifier");
+        let add = child(dispatcher, modifier, "add");
 
-        let id = child(&dispatcher, add, "id");
+        let id = child(dispatcher, add, "id");
         assert_eq!(
             dispatcher.node(id).and_then(|node| node.argument_type()),
             Some(&SteelArgumentType::storage_key())
         );
 
-        let value = child(&dispatcher, id, "value");
+        let value = child(dispatcher, id, "value");
         assert_eq!(
             dispatcher.node(value).and_then(|node| node.argument_type()),
             Some(&SteelArgumentType::from(ArgumentType::double(
@@ -535,26 +535,26 @@ mod tests {
             )))
         );
 
-        let add_value = child(&dispatcher, value, "add_value");
+        let add_value = child(dispatcher, value, "add_value");
         assert!(matches!(
             dispatcher.node(add_value),
             Some(node) if node.is_executable()
         ));
 
-        let add_multiplied_base = child(&dispatcher, value, "add_multiplied_base");
+        let add_multiplied_base = child(dispatcher, value, "add_multiplied_base");
         assert!(matches!(
             dispatcher.node(add_multiplied_base),
             Some(node) if node.is_executable()
         ));
 
-        let add_multiplied_total = child(&dispatcher, value, "add_multiplied_total");
+        let add_multiplied_total = child(dispatcher, value, "add_multiplied_total");
         assert!(matches!(
             dispatcher.node(add_multiplied_total),
             Some(node) if node.is_executable()
         ));
 
-        let remove = child(&dispatcher, modifier, "remove");
-        let id = child(&dispatcher, remove, "id");
+        let remove = child(dispatcher, modifier, "remove");
+        let id = child(dispatcher, remove, "id");
         assert_eq!(
             dispatcher.node(id).and_then(|node| node.argument_type()),
             Some(&SteelArgumentType::storage_key())
@@ -564,9 +564,9 @@ mod tests {
             Some(node) if node.is_executable()
         ));
 
-        let value = child(&dispatcher, modifier, "value");
-        let get = child(&dispatcher, value, "get");
-        let id = child(&dispatcher, get, "id");
+        let value = child(dispatcher, modifier, "value");
+        let get = child(dispatcher, value, "get");
+        let id = child(dispatcher, get, "id");
         assert_eq!(
             dispatcher.node(id).and_then(|node| node.argument_type()),
             Some(&SteelArgumentType::storage_key())
@@ -576,7 +576,7 @@ mod tests {
             Some(node) if node.is_executable()
         ));
 
-        let scale = child(&dispatcher, id, "scale");
+        let scale = child(dispatcher, id, "scale");
         assert_eq!(
             dispatcher.node(scale).and_then(|node| node.argument_type()),
             Some(&SteelArgumentType::from(ArgumentType::double(
