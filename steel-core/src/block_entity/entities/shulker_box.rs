@@ -28,7 +28,7 @@ use steel_utils::{
 };
 
 use crate::{
-    behavior::blocks::ShulkerBoxBlock,
+    behavior::{ITEM_BEHAVIORS, blocks::ShulkerBoxBlock},
     block_entity::{BlockEntity, BlockEntityBase, ImplicitComponentGetter},
     inventory::{
         container::{Container, load_all_items},
@@ -417,4 +417,16 @@ impl Container for ShulkerBoxContainer {
     }
 
     fn set_changed(&mut self) {}
+
+    /// Stops automation from nesting shulker boxes.
+    fn can_place_item_through_face(
+        &self,
+        _slot: usize,
+        stack: &ItemStack,
+        _direction: Direction,
+    ) -> bool {
+        ITEM_BEHAVIORS
+            .get_behavior(stack.item())
+            .can_fit_inside_container_items()
+    }
 }

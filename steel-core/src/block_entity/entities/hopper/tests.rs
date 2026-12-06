@@ -189,6 +189,28 @@ fn side_hopper_feeds_furnace_fuel_slot_only() {
 }
 
 #[test]
+fn does_not_push_a_shulker_box_into_a_shulker_box() {
+    let fixture = setup("hopper_shulker_nesting");
+    let world = &fixture.world;
+    let hopper_entity = place_hopper(world, HOPPER_POS, Direction::Down);
+    let shulker_box = place(
+        world,
+        HOPPER_POS.below(),
+        vanilla_blocks::SHULKER_BOX.default_state(),
+    );
+    set_slot(
+        &hopper_entity,
+        0,
+        ItemStack::new(&vanilla_items::RED_SHULKER_BOX),
+    );
+
+    hopper_entity.tick(world);
+
+    assert_eq!(count(&shulker_box), 0);
+    assert_eq!(count(&hopper_entity), 1);
+}
+
+#[test]
 fn receiving_hopper_cooldown_depends_on_whether_it_already_ticked() {
     let fixture = setup("hopper_chain");
     let world = &fixture.world;
