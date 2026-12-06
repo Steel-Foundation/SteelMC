@@ -383,3 +383,210 @@ fn suggest_attribute_modifiers(
 fn get_attribute_description(attribute: AttributeRef) -> TextComponent {
     Translation(attribute.translation_key).msg().component()
 }
+
+#[cfg(test)]
+mod tests {
+    use steel_registry::init_vanilla_registry;
+
+    use super::super::create_dispatcher;
+    use super::*;
+    use crate::command::brigadier::{CommandDispatcher, NodeId};
+
+    type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
+
+    fn child(dispatcher: &Dispatcher, parent: NodeId, name: &str) -> NodeId {
+        let Some(children) = dispatcher.children(parent) else {
+            panic!("parent node should exist");
+        };
+        let Some(child) = children.iter().copied().find(|child| {
+            dispatcher
+                .node(*child)
+                .is_some_and(|node| node.name() == name)
+        }) else {
+            panic!("child {name} should exist");
+        };
+        child
+    }
+
+    #[test]
+    fn attribute_graph_matches_vanilla_argument_shape() {
+        init_vanilla_registry();
+        let Ok(dispatcher) = create_dispatcher() else {
+            panic!("built-in commands should register");
+        };
+        let attribute = child(&dispatcher, dispatcher.root(), "attribute");
+        let Some(attribute_node) = dispatcher.node(attribute) else {
+            panic!("attribute node should exist");
+        };
+        assert!(attribute_node.is_restricted());
+
+        let target = child(&dispatcher, attribute, "target");
+        assert_eq!(
+            dispatcher
+                .node(target)
+                .and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::entity())
+        );
+
+        let attribute_arg = child(&dispatcher, target, "attribute");
+        assert_eq!(
+            dispatcher
+                .node(attribute_arg)
+                .and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::attribute())
+        );
+
+        get_node(&dispatcher, attribute_arg);
+        base_node(&dispatcher, attribute_arg);
+        modifier_node(&dispatcher, attribute_arg);
+    }
+
+    fn get_node(
+        dispatcher: &CommandDispatcher<CommandSource, SteelCommandRuntime>,
+        parent: NodeId,
+    ) {
+        let get = child(&dispatcher, parent, "get");
+        assert!(matches!(
+            dispatcher.node(get),
+            Some(node) if node.is_executable()
+        ));
+
+        let get_scale = child(&dispatcher, get, "scale");
+        assert_eq!(
+            dispatcher
+                .node(get_scale)
+                .and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::from(ArgumentType::double(
+                f64::MIN,
+                f64::MAX
+            )))
+        );
+        assert!(matches!(
+            dispatcher.node(get_scale),
+            Some(node) if node.is_executable()
+        ));
+    }
+
+    fn base_node(
+        dispatcher: &CommandDispatcher<CommandSource, SteelCommandRuntime>,
+        parent: NodeId,
+    ) {
+        let base = child(&dispatcher, parent, "base");
+        let set = child(&dispatcher, base, "set");
+
+        let value = child(&dispatcher, set, "value");
+        assert_eq!(
+            dispatcher.node(value).and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::from(ArgumentType::double(
+                f64::MIN,
+                f64::MAX
+            )))
+        );
+        assert!(matches!(
+            dispatcher.node(value),
+            Some(node) if node.is_executable()
+        ));
+
+        let get = child(&dispatcher, base, "get");
+        assert!(matches!(
+            dispatcher.node(get),
+            Some(node) if node.is_executable()
+        ));
+
+        let scale = child(&dispatcher, get, "scale");
+        assert_eq!(
+            dispatcher.node(scale).and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::from(ArgumentType::double(
+                f64::MIN,
+                f64::MAX
+            )))
+        );
+        assert!(matches!(
+            dispatcher.node(scale),
+            Some(node) if node.is_executable()
+        ));
+
+        let reset = child(&dispatcher, base, "reset");
+        assert!(matches!(
+            dispatcher.node(reset),
+            Some(node) if node.is_executable()
+        ));
+    }
+
+    fn modifier_node(
+        dispatcher: &CommandDispatcher<CommandSource, SteelCommandRuntime>,
+        parent: NodeId,
+    ) {
+        let modifier = child(&dispatcher, parent, "modifier");
+        let add = child(&dispatcher, modifier, "add");
+
+        let id = child(&dispatcher, add, "id");
+        assert_eq!(
+            dispatcher.node(id).and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::storage_key())
+        );
+
+        let value = child(&dispatcher, id, "value");
+        assert_eq!(
+            dispatcher.node(value).and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::from(ArgumentType::double(
+                f64::MIN,
+                f64::MAX
+            )))
+        );
+
+        let add_value = child(&dispatcher, value, "add_value");
+        assert!(matches!(
+            dispatcher.node(add_value),
+            Some(node) if node.is_executable()
+        ));
+
+        let add_multiplied_base = child(&dispatcher, value, "add_multiplied_base");
+        assert!(matches!(
+            dispatcher.node(add_multiplied_base),
+            Some(node) if node.is_executable()
+        ));
+
+        let add_multiplied_total = child(&dispatcher, value, "add_multiplied_total");
+        assert!(matches!(
+            dispatcher.node(add_multiplied_total),
+            Some(node) if node.is_executable()
+        ));
+
+        let remove = child(&dispatcher, modifier, "remove");
+        let id = child(&dispatcher, remove, "id");
+        assert_eq!(
+            dispatcher.node(id).and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::storage_key())
+        );
+        assert!(matches!(
+            dispatcher.node(id),
+            Some(node) if node.is_executable()
+        ));
+
+        let value = child(&dispatcher, modifier, "value");
+        let get = child(&dispatcher, value, "get");
+        let id = child(&dispatcher, get, "id");
+        assert_eq!(
+            dispatcher.node(id).and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::storage_key())
+        );
+        assert!(matches!(
+            dispatcher.node(id),
+            Some(node) if node.is_executable()
+        ));
+
+        let scale = child(&dispatcher, id, "scale");
+        assert_eq!(
+            dispatcher.node(scale).and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::from(ArgumentType::double(
+                f64::MIN,
+                f64::MAX
+            )))
+        );
+        assert!(matches!(
+            dispatcher.node(scale),
+            Some(node) if node.is_executable()
+        ));
+    }
+}
