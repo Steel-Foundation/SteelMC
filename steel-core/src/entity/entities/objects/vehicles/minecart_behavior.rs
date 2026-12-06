@@ -101,7 +101,7 @@ impl MinecartBehavior {
         )
     }
 
-    /// TODO listen to the experimental gamerule MAX_MINECART_SPEED (NewMinecartBehavior)
+    /// TODO listen to the experimental gamerule `MAX_MINECART_SPEED` (`NewMinecartBehavior`)
     pub(crate) fn max_speed(minecart: &dyn AbstractMinecart, _world: &World) -> f64 {
         if minecart.is_in_water() {
             MAX_SPEED_IN_WATER
