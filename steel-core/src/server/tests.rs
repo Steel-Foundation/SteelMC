@@ -2392,7 +2392,7 @@ impl TwoDomains<'_> {
 
     /// Makes `player` an operator and returns a command source for it.
     fn operator_source(&self, player: &Arc<Player>) -> CommandSource {
-        let op_group = self.server.permission_groups.op_group();
+        let op_group = self.server.permissions.op_group();
         self.server.player_permission_states.write().set(
             player.gameprofile.id(),
             PermissionSubjectState::new(vec![op_group.clone()], PermissionSet::new()),
@@ -4093,10 +4093,9 @@ fn permission_updates_reject_only_new_unknown_group_assignments() {
     let manager = PermissionManager::transient(
         PermissionGroupsConfig::default(),
         PermissionCollectionsConfig::default(),
-    );
-    let Ok(manager) = manager else {
-        panic!("default permission groups should resolve");
-    };
+    )
+    .load_config()
+    .expect("default permission groups should resolve");
 
     let op_group = manager.op_group();
     assert!(
@@ -4134,7 +4133,7 @@ fn command_source_and_operator_checks_use_published_subject_state() {
             panic!("test server should initialize");
         };
         let player = test_player_with_uuid(&server, Arc::clone(world), uuid);
-        let op_group = server.permission_groups.op_group();
+        let op_group = server.permissions.op_group();
         let permission = Identifier::new("minecraft", "command.stop");
         let stale_player_permissions = PermissionSet::from_entries([PermissionEntry::allow(
             PermissionKey::from_identifier(&permission),
@@ -4234,10 +4233,9 @@ async fn effective_permissions_reflect_published_group_revocation() {
             ..PermissionGroupConfig::default()
         },
     );
-    let manager = PermissionManager::transient(config, PermissionCollectionsConfig::default());
-    let Ok(manager) = manager else {
-        panic!("test permission groups should resolve");
-    };
+    let manager = PermissionManager::transient(config, PermissionCollectionsConfig::default())
+        .load_config()
+        .expect("test permission groups should resolve");
     let subject = PermissionSubjectState::new(vec!["staff".to_owned()], PermissionSet::new());
     let permission = permission_key("minecraft:command.stop");
     let stale_player_snapshot =
@@ -4600,8 +4598,7 @@ default = true
         PermissionManager::transient(
             PermissionGroupsConfig::default(),
             PermissionCollectionsConfig::default(),
-        )
-        .expect("default permission groups should resolve"),
+        ),
     )
     .await
 }

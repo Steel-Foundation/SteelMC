@@ -4,9 +4,9 @@ use futures::future::BoxFuture;
 use steel_utils::{Identifier, locks::SyncMutex};
 
 use super::super::{
-    PermissionCollections, PermissionCollectionsConfig, PermissionGroupConfig,
-    PermissionGroupManagerError, PermissionGroupStore, PermissionGroupStoreError,
-    PermissionGroupUpdateError, PermissionGroupsConfig, PermissionManager,
+    PermissionCollectionsConfig, PermissionGroupConfig, PermissionGroupManagerError,
+    PermissionGroupStore, PermissionGroupStoreError, PermissionGroupUpdateError,
+    PermissionGroupsConfig, PermissionManager,
 };
 
 #[derive(Debug)]
@@ -123,14 +123,13 @@ impl PermissionGroupStore for FailingStore {
 }
 
 fn manager(store: Option<Arc<dyn PermissionGroupStore>>) -> PermissionManager {
-    match PermissionManager::new(
+    PermissionManager::new(
         PermissionGroupsConfig::default(),
         PermissionCollectionsConfig::default(),
         store,
-    ) {
-        Ok(manager) => manager,
-        Err(error) => panic!("default permission groups should resolve: {error}"),
-    }
+    )
+    .load_config()
+    .expect("default permission groups should resolve")
 }
 
 fn config_with_builder() -> PermissionGroupsConfig {
@@ -283,28 +282,23 @@ async fn manager_reloads_configs_from_store_without_writing_them_back() {
 
 #[tokio::test]
 async fn manager_reload_preserves_code_declared_collections() {
-    let mut declared_config = PermissionCollectionsConfig::default();
-    declared_config
-        .collections
-        .entry("test".to_owned())
-        .or_default()
-        .insert(
-            "declared".to_owned(),
-            vec!["steel:test.permission".to_owned()],
-        );
-    let declared = match PermissionCollections::from_config(&declared_config) {
-        Ok(collections) => collections,
-        Err(error) => panic!("declared collection should parse: {error}"),
-    };
     let declared_id = Identifier::new("test", "declared");
-    let manager = manager(Some(Arc::new(ReloadStore {
-        groups: PermissionGroupsConfig::default(),
-        collections: PermissionCollectionsConfig::default(),
-        saves: Arc::new(SyncMutex::new(0)),
-    })));
-    if let Err(error) = manager.set_declared_collections(declared) {
-        panic!("declared collections should resolve: {error}");
-    }
+    let mut manager = PermissionManager::new(
+        PermissionGroupsConfig::default(),
+        PermissionCollectionsConfig::default(),
+        Some(Arc::new(ReloadStore {
+            groups: PermissionGroupsConfig::default(),
+            collections: PermissionCollectionsConfig::default(),
+            saves: Arc::new(SyncMutex::new(0)),
+        })),
+    );
+    manager
+        .create_collection(declared_id.clone())
+        .expect("declaring manager should accept collections")
+        .push_managed_permission(Identifier::new("steel", "test.permission"));
+    let manager = manager
+        .load_config()
+        .expect("declared collections should resolve");
 
     assert_eq!(manager.reload_from_store().await, Ok(()));
     assert!(manager.contains_collection(&declared_id));

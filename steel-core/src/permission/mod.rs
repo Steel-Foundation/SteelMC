@@ -41,7 +41,7 @@ pub use groups::{
 pub use key::{PermissionKey, PermissionKeyError, PermissionSegment, management_authority};
 pub use manager::{
     PermissionGroupManagerError, PermissionGroupStore, PermissionGroupStoreError,
-    PermissionGroupUpdateError, PermissionManager,
+    PermissionGroupUpdateError, PermissionManager, PermissionManagerError,
 };
 pub use metadata::{
     PermissionMetadataEntry, PermissionMetadataExpression, PermissionMetadataExpressionError,

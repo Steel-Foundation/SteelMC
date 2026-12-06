@@ -15,7 +15,8 @@ use super::{
 };
 use crate::permission::{
     OWNERS_COLLECTION, PermissionCollectionMember, PermissionCollections, PermissionExpr,
-    PermissionGroupRule, PermissionKey, PermissionKeyError, PermissionSegment, PermissionState,
+    PermissionGroupRule, PermissionKey, PermissionKeyError, PermissionManagerError,
+    PermissionSegment, PermissionState,
 };
 
 type CommandFactory<S> =
@@ -193,7 +194,7 @@ where
             if let Some(collection) = collection
                 && !Identifier::validate(&collection.namespace, &collection.path)
             {
-                return Err(CommandRegistrationError::InvalidDeclaredCollection {
+                return Err(CommandRegistrationError::InvalidCollectionMemberTarget {
                     collection: collection.clone(),
                 });
             }
@@ -202,15 +203,13 @@ where
     }
 }
 
-/// Collects declarations before atomically constructing a dispatcher.
+/// Collects command declarations before atomically constructing a dispatcher.
 pub(crate) struct CommandDispatcherBuilder<S>
 where
     S: CommandPermissionSource,
 {
     registrations: Vec<CommandRegistration<S>>,
     ids: FxHashSet<Identifier>,
-    declared_permissions: BTreeSet<PermissionKey>,
-    declared_collections: PermissionCollections,
 }
 
 /// Built dispatcher and its discovery-only permission declarations.
@@ -220,19 +219,19 @@ where
 {
     pub(crate) dispatcher: CommandDispatcher<S, SteelCommandRuntime>,
     pub(crate) permissions: Vec<PermissionKey>,
-    declared_collections: PermissionCollections,
+    collection_contributions: PermissionCollections,
 }
 
 impl<S> RegisteredCommandDispatcher<S>
 where
     S: CommandPermissionSource,
 {
-    /// Returns the permission collections declared by code at runtime.
+    /// Returns the collection members contributed by commands.
     ///
-    /// Command-derived permissions and explicit extension declarations are merged
-    /// into one set keyed by collection id.
-    pub(crate) fn declared_collections(&self) -> PermissionCollections {
-        self.declared_collections.clone()
+    /// Command-derived permissions and explicit command collection grants are
+    /// merged into one set keyed by collection id.
+    pub(crate) const fn collection_contributions(&self) -> &PermissionCollections {
+        &self.collection_contributions
     }
 }
 
@@ -244,39 +243,7 @@ where
         Self {
             registrations: Vec::new(),
             ids: FxHashSet::default(),
-            declared_permissions: BTreeSet::new(),
-            declared_collections: PermissionCollections::new(),
         }
-    }
-
-    /// Declares a non-command permission for discovery and autocomplete.
-    pub(crate) fn declare_permission(
-        &mut self,
-        permission: impl Into<String>,
-    ) -> Result<(), CommandRegistrationError> {
-        let value = permission.into();
-        let permission = PermissionKey::parse(value.clone()).map_err(|source| {
-            CommandRegistrationError::InvalidInternalPermission { value, source }
-        })?;
-        self.declared_permissions.insert(permission);
-        Ok(())
-    }
-
-    /// Adds a permission or nested collection to a code-declared collection.
-    ///
-    /// Declarations are independent of commands: any permission can be contributed
-    /// to any collection, including the generated vanilla collections.
-    pub(crate) fn declare_collection_member(
-        &mut self,
-        collection: Identifier,
-        member: PermissionCollectionMember,
-    ) -> Result<(), CommandRegistrationError> {
-        if !Identifier::validate(&collection.namespace, &collection.path) {
-            return Err(CommandRegistrationError::InvalidDeclaredCollection { collection });
-        }
-        self.declared_collections
-            .push_managed_member(collection, member);
-        Ok(())
     }
 
     /// Adds one declaration. Earlier declarations win unqualified collisions.
@@ -295,14 +262,7 @@ where
     }
 
     pub(crate) fn extend(&mut self, other: Self) -> Result<(), CommandRegistrationError> {
-        let Self {
-            registrations,
-            declared_permissions,
-            declared_collections,
-            ..
-        } = other;
-        self.declared_permissions.extend(declared_permissions);
-        self.declared_collections.extend(&declared_collections);
+        let Self { registrations, .. } = other;
         for registration in registrations {
             self.register(registration)?;
         }
@@ -313,20 +273,25 @@ where
     #[cfg(test)]
     pub(crate) fn build(
         self,
+        declared_collections: &PermissionCollections,
     ) -> Result<CommandDispatcher<S, SteelCommandRuntime>, CommandRegistrationError> {
-        self.build_with_permissions()
+        self.build_with_permissions(declared_collections)
             .map(|registered| registered.dispatcher)
     }
 
     /// Builds the graph and retains permission keys for command autocomplete.
+    ///
+    /// `declared_collections` contains every collection code or vanilla data declared.
+    /// Commands may contribute to those collections but cannot create new ones.
     pub(crate) fn build_with_permissions(
         self,
+        declared_collections: &PermissionCollections,
     ) -> Result<RegisteredCommandDispatcher<S>, CommandRegistrationError> {
         let mut dispatcher = CommandDispatcher::new();
         let dispatcher_root = dispatcher.root();
         let mut resolved = Vec::with_capacity(self.registrations.len());
-        let mut permissions = self.declared_permissions;
-        let mut declared_collections = self.declared_collections;
+        let mut permissions = BTreeSet::new();
+        let mut contributions = PermissionCollections::new();
 
         for registration in self.registrations {
             let CommandRegistration {
@@ -348,9 +313,11 @@ where
                 )
             };
             let collection = collection.unwrap_or(DEFAULT_COMMAND_COLLECTION);
-            declared_collections.push_managed_permission(collection.clone(), derived_key);
+            ensure_declared_collection(declared_collections, collection.clone())?;
+            contributions.push_managed_permission(collection.clone(), derived_key);
             for (member_collection, member) in collection_members {
                 let target = member_collection.unwrap_or_else(|| collection.clone());
+                ensure_declared_collection(declared_collections, target.clone())?;
                 match &member {
                     PermissionGroupRule::Expression(expression) => {
                         if let Some(identifier) = expression.key().as_identifier() {
@@ -359,7 +326,7 @@ where
                     }
                     PermissionGroupRule::Collection(_) => {}
                 }
-                declared_collections.push_managed_member(target, member);
+                contributions.push_managed_member(target, member);
             }
             collect_permission_keys(&root_permission, &mut permissions);
             let root = apply_registration_requirements(
@@ -411,9 +378,19 @@ where
         Ok(RegisteredCommandDispatcher {
             dispatcher,
             permissions: permissions.into_iter().collect(),
-            declared_collections,
+            collection_contributions: contributions,
         })
     }
+}
+
+fn ensure_declared_collection(
+    declared_collections: &PermissionCollections,
+    collection: Identifier,
+) -> Result<(), CommandRegistrationError> {
+    if declared_collections.contains(&collection) {
+        return Ok(());
+    }
+    Err(CommandRegistrationError::UnknownPermissionCollection { collection })
 }
 
 fn apply_registration_requirements<S>(
@@ -673,10 +650,14 @@ pub(crate) enum CommandRegistrationError {
         id: Identifier,
         collection: Identifier,
     },
-    #[error("declared permission collection '{collection}' is invalid")]
-    InvalidDeclaredCollection { collection: Identifier },
-    #[error("grant_collection_to requires in_collection on the permission declaration")]
-    CollectionRequiredForGrant,
+    #[error("permission collection '{collection}' is not declared by code or vanilla data")]
+    UnknownPermissionCollection { collection: Identifier },
+    #[error("command collection member target '{collection}' is invalid")]
+    InvalidCollectionMemberTarget { collection: Identifier },
+    #[error("permission manager no longer accepts code declarations")]
+    PermissionManagerNotDeclaring,
+    #[error(transparent)]
+    PermissionManager(#[from] PermissionManagerError),
     #[error("command '{id}' cannot combine explicit and derived subcommand permissions")]
     SubcommandPermissionsRequireDerivedRoot { id: Identifier },
     #[error("command '{id}' has an empty subcommand permission path")]

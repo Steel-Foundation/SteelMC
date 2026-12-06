@@ -119,7 +119,7 @@ async fn update_operator_group(
     uuid: uuid::Uuid,
     action: OperatorAction,
 ) -> Result<bool, CommandSyntaxError> {
-    let op_group = server.permission_groups.op_group();
+    let op_group = server.permissions.op_group();
     let result = server
         .try_update_player_permissions(uuid, move |state| {
             let (mut groups, overrides, metadata) = state.into_parts();

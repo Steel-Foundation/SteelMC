@@ -24,6 +24,7 @@ use steel_utils::Identifier;
 use text_components::{Modifier, TextComponent, format::Color};
 use tokio::{sync::oneshot, task::JoinHandle};
 
+#[cfg(test)]
 pub(super) const MANAGE_ALL_PERMISSION: &str = "steel:permission.manage.*";
 #[cfg(test)]
 pub(super) const GROUP_ALL_PERMISSION: &str = "steel:permission.group.*";
@@ -657,8 +658,8 @@ fn groups_list(
 fn reload(
     context: &SteelCommandContext<CommandSource>,
 ) -> Result<PermsCommandSuspension, CommandSyntaxError> {
-    let key = management_key(MANAGE_ALL_PERMISSION.to_owned())?;
-    require_pattern_permission(context.source(), &key)?;
+    // Reload only re-applies the operator-owned config, never grants new
+    // permissions, so command access is the only gate.
     start(context, Operation::Reload)
 }
 
@@ -712,6 +713,7 @@ fn collection_member(
         .clone();
     require_collection_management(context.source(), &collection)?;
     let member = context.permission_collection_member("member")?.clone();
+    require_collection_member_management(context.source(), &member, add)?;
     start(
         context,
         Operation::CollectionMember {
@@ -829,8 +831,8 @@ fn require_permission_management(
     require_pattern_permission(source, &permission.manage_authority())
 }
 
-fn require_group_rule_management(
-    source: &CommandSource,
+fn require_group_rule_management<S: CommandPermissionSource>(
+    source: &S,
     rule: &PermissionGroupRule,
 ) -> Result<(), CommandSyntaxError> {
     if source.can_manage_group_rule(rule) {
@@ -840,6 +842,19 @@ fn require_group_rule_management(
         "Requires permission {}",
         group_rule_authority(rule)
     )))
+}
+
+/// Guards collection membership edits: adding a member requires managing that
+/// member, while removal only drops an existing grant.
+fn require_collection_member_management<S: CommandPermissionSource>(
+    source: &S,
+    member: &PermissionCollectionMember,
+    add: bool,
+) -> Result<(), CommandSyntaxError> {
+    if add {
+        require_group_rule_management(source, member)?;
+    }
+    Ok(())
 }
 
 fn require_collection_management(
@@ -1113,7 +1128,7 @@ async fn user_check_operation(
             .unwrap_or_default();
         let effective = source
             .server()
-            .permission_groups
+            .permissions
             .effective_permissions(state.groups(), state.overrides());
         let resolution = effective.resolve_key_in_detailed(expression.key(), &context);
         let detail = resolution.as_ref().map_or_else(
@@ -1214,7 +1229,7 @@ async fn user_metadata_check_operation(
             .unwrap_or_default();
         let effective = source
             .server()
-            .permission_groups
+            .permissions
             .effective_metadata(state.groups(), state.metadata_overrides());
         let resolution = effective.resolve_in_detailed(expression.key(), &context);
         let detail = resolution.as_ref().map_or_else(
@@ -1293,7 +1308,7 @@ fn group_info_operation(
     source: &CommandSource,
     group: String,
 ) -> Result<OperationResult, CommandSyntaxError> {
-    let config = source.server().permission_groups.group_config_snapshot();
+    let config = source.server().permissions.group_config_snapshot();
     let Some(group_config) = config.groups.get(&group) else {
         return Err(CommandSyntaxError::dynamic(format!(
             "Unknown permission group '{group}'"
@@ -1431,7 +1446,7 @@ fn group_inheritance_list_operation(
     source: &CommandSource,
     group: String,
 ) -> Result<OperationResult, CommandSyntaxError> {
-    let config = source.server().permission_groups.group_config_snapshot();
+    let config = source.server().permissions.group_config_snapshot();
     let Some(group_config) = config.groups.get(&group) else {
         return Err(CommandSyntaxError::dynamic(format!(
             "Unknown permission group '{group}'"
@@ -1502,7 +1517,7 @@ async fn group_metadata_operation(
 }
 
 fn groups_list_operation(source: &CommandSource) -> OperationResult {
-    let config = source.server().permission_groups.group_config_snapshot();
+    let config = source.server().permissions.group_config_snapshot();
     let defaults = config
         .default_groups
         .iter()
@@ -1543,7 +1558,7 @@ fn collection_info_operation(
     source: &CommandSource,
     collection: Identifier,
 ) -> Result<OperationResult, CommandSyntaxError> {
-    let collections = source.server().permission_groups.collections_snapshot();
+    let collections = source.server().permissions.collections_snapshot();
     let Some(entry) = collections.get(&collection) else {
         return Err(CommandSyntaxError::dynamic(format!(
             "Unknown permission collection '{collection}'"
@@ -1608,7 +1623,7 @@ async fn collection_export_operation(
     source: &CommandSource,
     collection: Option<Identifier>,
 ) -> Result<OperationResult, CommandSyntaxError> {
-    let collections = source.server().permission_groups.collections_snapshot();
+    let collections = source.server().permissions.collections_snapshot();
     let ids = match &collection {
         Some(id) => {
             if !collections.contains(id) {
@@ -1640,10 +1655,7 @@ async fn collection_export_operation(
         exported.push((id.clone(), members));
     }
 
-    let before = source
-        .server()
-        .permission_groups
-        .collections_config_snapshot();
+    let before = source.server().permissions.collections_config_snapshot();
     let newly_configured = ids
         .iter()
         .filter(|id| !is_configured_collection(&before, id))
@@ -1661,11 +1673,7 @@ async fn collection_export_operation(
         })
         .await
         .map_err(dynamic_error)?;
-    let changed = before
-        != source
-            .server()
-            .permission_groups
-            .collections_config_snapshot();
+    let changed = before != source.server().permissions.collections_config_snapshot();
 
     let target = collection.map_or_else(
         || format!("{} permission collections", ids.len()),
@@ -1689,7 +1697,7 @@ async fn collection_member_operation(
     member: PermissionCollectionMember,
     add: bool,
 ) -> Result<OperationResult, CommandSyntaxError> {
-    let collections = source.server().permission_groups.collections_snapshot();
+    let collections = source.server().permissions.collections_snapshot();
     let Some(entry) = collections.get(&collection) else {
         return Err(CommandSyntaxError::dynamic(format!(
             "Unknown permission collection '{collection}'"
@@ -1711,10 +1719,7 @@ async fn collection_member_operation(
         ));
     }
 
-    let before = source
-        .server()
-        .permission_groups
-        .collections_config_snapshot();
+    let before = source.server().permissions.collections_config_snapshot();
     let newly_configured = usize::from(!is_configured_collection(&before, &collection));
     let stored_id = collection.clone();
     source
@@ -1890,16 +1895,20 @@ mod tests {
 
     use super::{
         GROUP_ALL_PERMISSION, MANAGE_ALL_PERMISSION, METADATA_PERMISSION, PERMS_COLLECTION,
-        config_precedence_notice, is_configured_collection,
+        config_precedence_notice, is_configured_collection, require_collection_member_management,
     };
     use crate::command::{
         CommandRegistry,
-        brigadier::{CommandDispatcher, NodeId},
-        builtins::{create_dispatcher, create_registered_dispatcher},
-        execution::{CommandSource, SteelCommandRuntime},
+        brigadier::{CommandDispatcher, CommandSyntaxError, NodeId},
+        builtins::{create_dispatcher, create_registered_dispatcher, test_permission_manager},
+        execution::{
+            CommandArgumentSource, CommandPermissionSource, CommandResultCallback, CommandSource,
+            ExecutionCommandSource, SteelCommandRuntime,
+        },
     };
     use crate::permission::{
-        PermissionCollection, PermissionCollectionsConfig, PermissionGroupRule, PermissionKey,
+        PermissionCollection, PermissionCollectionsConfig, PermissionExpr, PermissionGroupRule,
+        PermissionKey, PermissionSet, PermissionState,
     };
     use steel_utils::Identifier;
     use text_components::format::Color;
@@ -1975,11 +1984,13 @@ mod tests {
     #[test]
     fn perms_discovery_excludes_admin_wildcards_and_keeps_granular_commands() {
         init_vanilla_registry();
-        let Ok(registered) = create_registered_dispatcher(CommandRegistry::new()) else {
+        let mut manager = test_permission_manager();
+        let Ok(_registered) = create_registered_dispatcher(CommandRegistry::new(), &mut manager)
+        else {
             panic!("built-in dispatcher should build");
         };
-        let permissions = registered
-            .permissions
+        let declared_keys = manager.declared_permission_keys();
+        let permissions = declared_keys
             .iter()
             .map(PermissionKey::as_str)
             .collect::<Vec<_>>();
@@ -2007,11 +2018,15 @@ mod tests {
     #[test]
     fn perms_command_is_declared_in_its_default_collection() {
         init_vanilla_registry();
-        let registered = match create_registered_dispatcher(CommandRegistry::new()) {
+        let mut manager = test_permission_manager();
+        let _registered = match create_registered_dispatcher(CommandRegistry::new(), &mut manager) {
             Ok(registered) => registered,
             Err(error) => panic!("built-in dispatcher should build: {error}"),
         };
-        let declared = registered.declared_collections();
+        let declared = manager
+            .load_config()
+            .expect("built-in permissions should resolve")
+            .collections_snapshot();
         let members = declared
             .get(&PERMS_COLLECTION)
             .map(PermissionCollection::members);
@@ -2065,5 +2080,89 @@ mod tests {
             &config,
             &Identifier::new("other", "staff")
         ));
+    }
+
+    struct TestPermissionSource {
+        permissions: PermissionSet,
+    }
+
+    impl CommandArgumentSource for TestPermissionSource {}
+
+    impl ExecutionCommandSource for TestPermissionSource {
+        fn with_callback(&self, _callback: CommandResultCallback) -> Self {
+            Self {
+                permissions: self.permissions.clone(),
+            }
+        }
+
+        fn callback(&self) -> CommandResultCallback {
+            CommandResultCallback::empty()
+        }
+
+        fn handle_error(&self, _error: &CommandSyntaxError, _forked: bool) {}
+    }
+
+    impl CommandPermissionSource for TestPermissionSource {
+        fn permission_state(&self, permission: &PermissionExpr) -> Option<PermissionState> {
+            self.permissions.resolve(permission)
+        }
+
+        fn permission_pattern_state(&self, key: &PermissionKey) -> Option<PermissionState> {
+            self.permissions.resolve_key(key)
+        }
+    }
+
+    fn member(value: &str) -> PermissionGroupRule {
+        PermissionGroupRule::parse(value.to_owned()).expect("collection member should parse")
+    }
+
+    #[test]
+    fn collection_member_add_requires_managing_the_added_member() {
+        let mut moderator_permissions = PermissionSet::new();
+        moderator_permissions.allow(
+            PermissionKey::parse("steel:permission.manage.minecraft.moderators")
+                .expect("management authority should parse"),
+        );
+        let moderator = TestPermissionSource {
+            permissions: moderator_permissions,
+        };
+
+        for denied in [
+            "minecraft:command.give",
+            "#minecraft:owners",
+            "steel:permission.manage.*",
+        ] {
+            assert!(
+                require_collection_member_management(&moderator, &member(denied), true).is_err(),
+                "moderator must not add {denied}"
+            );
+        }
+        assert!(
+            require_collection_member_management(
+                &moderator,
+                &member("minecraft:command.give"),
+                false
+            )
+            .is_ok(),
+            "removing a grant does not require managing it"
+        );
+
+        let mut owner_permissions = PermissionSet::new();
+        owner_permissions.allow(
+            PermissionKey::parse("steel:permission.manage.*").expect("wildcard should parse"),
+        );
+        let owner = TestPermissionSource {
+            permissions: owner_permissions,
+        };
+        for allowed in [
+            "minecraft:command.give",
+            "#minecraft:owners",
+            "steel:permission.manage.*",
+        ] {
+            assert!(
+                require_collection_member_management(&owner, &member(allowed), true).is_ok(),
+                "owner must add {allowed}"
+            );
+        }
     }
 }

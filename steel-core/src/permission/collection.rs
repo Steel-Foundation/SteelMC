@@ -46,6 +46,31 @@ impl PermissionCollection {
     pub fn push_permission(&mut self, permission: Identifier) {
         self.push(PermissionGroupRule::permission(permission));
     }
+
+    /// Adds a member and its matching management authority.
+    ///
+    /// Collection references are pushed unchanged; rule expressions receive the
+    /// authority derived from their key, preserving wildcard and context selectors.
+    pub fn push_managed(&mut self, member: PermissionCollectionMember) {
+        let authority = match &member {
+            PermissionGroupRule::Expression(expression) => Some(PermissionGroupRule::Expression(
+                PermissionRuleExpression::new(
+                    expression.key().manage_authority(),
+                    expression.context().clone(),
+                ),
+            )),
+            PermissionGroupRule::Collection(_) => None,
+        };
+        self.push(member);
+        if let Some(authority) = authority {
+            self.push(authority);
+        }
+    }
+
+    /// Adds a concrete permission member and its management authority.
+    pub fn push_managed_permission(&mut self, permission: Identifier) {
+        self.push_managed(PermissionGroupRule::permission(permission));
+    }
 }
 
 /// A set of named permission collections.
@@ -77,6 +102,16 @@ impl PermissionCollections {
         self.collections.get(id)
     }
 
+    /// Returns the mutable collection registered under `id`.
+    pub fn get_mut(&mut self, id: &Identifier) -> Option<&mut PermissionCollection> {
+        self.collections.get_mut(id)
+    }
+
+    /// Returns the mutable collection registered under `id`, creating it when absent.
+    pub fn create_or_get_mut(&mut self, id: Identifier) -> &mut PermissionCollection {
+        self.collections.entry(id).or_default()
+    }
+
     /// Returns whether a collection is registered under `id`.
     #[must_use]
     pub fn contains(&self, id: &Identifier) -> bool {
@@ -86,6 +121,11 @@ impl PermissionCollections {
     /// Returns every registered collection id in deterministic order.
     pub fn ids(&self) -> impl Iterator<Item = &Identifier> {
         self.collections.keys()
+    }
+
+    /// Returns every registered collection in deterministic order.
+    pub fn iter(&self) -> impl Iterator<Item = (&Identifier, &PermissionCollection)> {
+        self.collections.iter()
     }
 
     /// Returns the permission rules granted by `id`, following nested references.
@@ -157,14 +197,14 @@ impl PermissionCollections {
         Ok(Self { collections })
     }
 
-    /// Merges generated vanilla collections, code-declared contributions, and config overrides.
+    /// Applies config overrides on top of a declaration base.
     ///
-    /// Declared contributions extend the built-in collection with the same id. A config
-    /// collection replaces the built-in collection with the same id entirely.
+    /// The base is expected to already contain the generated vanilla collections and
+    /// every collection declared by code. A config collection replaces the base
+    /// collection with the same id entirely.
     #[must_use]
-    pub fn effective(declared: &Self, overrides: &Self) -> Self {
-        let mut collections = Self::vanilla();
-        collections.extend(declared);
+    pub fn effective(base: &Self, overrides: &Self) -> Self {
+        let mut collections = base.clone();
         for (id, collection) in &overrides.collections {
             collections
                 .collections
@@ -183,27 +223,15 @@ impl PermissionCollections {
     /// Every permission contributed by code can then be administered through
     /// `/perms` without a separate authority declaration.
     pub fn push_managed_permission(&mut self, id: Identifier, permission: Identifier) {
-        self.push_managed_member(id, PermissionGroupRule::permission(permission));
+        self.collections
+            .entry(id)
+            .or_default()
+            .push_managed_permission(permission);
     }
 
     /// Adds a member and its matching management authority to the collection `id`.
-    ///
-    /// Collection references are pushed unchanged; rule expressions receive the
-    /// authority derived from their key, preserving wildcard and context selectors.
     pub fn push_managed_member(&mut self, id: Identifier, member: PermissionCollectionMember) {
-        let authority = match &member {
-            PermissionGroupRule::Expression(expression) => Some(PermissionGroupRule::Expression(
-                PermissionRuleExpression::new(
-                    expression.key().manage_authority(),
-                    expression.context().clone(),
-                ),
-            )),
-            PermissionGroupRule::Collection(_) => None,
-        };
-        self.push(id.clone(), member);
-        if let Some(authority) = authority {
-            self.push(id, authority);
-        }
+        self.collections.entry(id).or_default().push_managed(member);
     }
 
     /// Additively merges the members of `other` into this set.
@@ -227,10 +255,6 @@ pub struct PermissionCollectionsConfig {
 
 /// Invalid permission collection configuration or reference.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[expect(
-    clippy::enum_variant_names,
-    reason = "variants intentionally name what is invalid in a collection definition"
-)]
 pub enum PermissionCollectionError {
     /// A collection namespace contains unsupported characters.
     #[error("permission collection namespace '{0}' is invalid")]
@@ -246,4 +270,7 @@ pub enum PermissionCollectionError {
     /// A collection member is not a valid group-style rule.
     #[error(transparent)]
     InvalidRule(#[from] PermissionGroupRuleError),
+    /// Code tried to contribute to a collection it did not declare.
+    #[error("permission collection '{0}' is not declared by code or vanilla data")]
+    UnknownCollection(Identifier),
 }

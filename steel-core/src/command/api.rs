@@ -31,10 +31,7 @@ use crate::command::brigadier::ArgumentSuggestionContext;
 use crate::command::signing_context::CommandSigningContext;
 use crate::{
     entity::SharedEntity,
-    permission::{
-        PermissionDeclaration, PermissionExpr, PermissionGroupRule, PermissionRuleContext,
-        PermissionRuleExpression, PermissionState,
-    },
+    permission::{PermissionExpr, PermissionState},
     player::Player,
     server::Server,
     world::World,
@@ -64,8 +61,8 @@ impl CommandRegistration {
     ///
     /// Commands that do not declare a collection fall back to
     /// [`OWNERS_COLLECTION`](crate::permission::OWNERS_COLLECTION). Permissions that
-    /// are not derived from a command are declared with
-    /// [`CommandRegistry::declare_permission`].
+    /// are not derived from a command are declared on
+    /// [`PermissionManager`](crate::permission::PermissionManager).
     #[must_use]
     pub fn permission_collection(mut self, collection: Identifier) -> Self {
         self.inner = self.inner.permission_collection(collection);
@@ -103,55 +100,6 @@ impl CommandRegistry {
         Self {
             inner: CommandDispatcherBuilder::new(),
         }
-    }
-
-    /// Declares one permission for discovery and optional collection membership.
-    ///
-    /// [`PermissionDeclaration::in_collection`] makes the permission a managed member
-    /// of that collection. Use [`PermissionDeclaration::grant_permission_to`] to add the
-    /// permission directly to an existing collection, or
-    /// [`PermissionDeclaration::grant_collection_to`] to reference the declared
-    /// collection from another collection.
-    ///
-    /// A declaration made in `collections.toml` with the same collection id replaces
-    /// these code declarations entirely: the configuration has final say.
-    pub fn declare_permission(
-        &mut self,
-        declaration: PermissionDeclaration,
-    ) -> Result<&mut Self, CommandRegistrationError> {
-        let (key, collection, permission_grants, collection_grants) = declaration.into_parts();
-        if !collection_grants.is_empty() && collection.is_none() {
-            return Err(InternalCommandRegistrationError::CollectionRequiredForGrant.into());
-        }
-
-        self.inner
-            .declare_permission(key.as_str())
-            .map_err(CommandRegistrationError::from)?;
-
-        let rule = PermissionGroupRule::Expression(PermissionRuleExpression::new(
-            key,
-            PermissionRuleContext::Global,
-        ));
-
-        if let Some(collection) = collection {
-            self.inner
-                .declare_collection_member(collection.clone(), rule.clone())
-                .map_err(CommandRegistrationError::from)?;
-            for target in collection_grants {
-                self.inner
-                    .declare_collection_member(
-                        target,
-                        PermissionGroupRule::Collection(collection.clone()),
-                    )
-                    .map_err(CommandRegistrationError::from)?;
-            }
-        }
-        for target in permission_grants {
-            self.inner
-                .declare_collection_member(target, rule.clone())
-                .map_err(CommandRegistrationError::from)?;
-        }
-        Ok(self)
     }
 
     /// Adds one command declaration to this startup registry.
@@ -1003,23 +951,28 @@ mod tests {
         let collection = Identifier::new("steel_test", "commands");
         let key = PermissionKey::parse("steel_test:build").expect("Could not parse permission key");
 
-        let mut registry = CommandRegistry::new();
-        registry
+        let mut manager = PermissionManager::transient(
+            PermissionGroupsConfig::default(),
+            PermissionCollectionsConfig::default(),
+        );
+        manager
+            .create_collection(collection.clone())
+            .expect("declaring manager should accept collections")
+            .push_managed_permission(Identifier::new("steel_test", "build"));
+        manager
             .declare_permission(
                 PermissionDeclaration::new("steel_test:build")
-                    .expect("Could not declare permission")
-                    .in_collection(collection.clone()),
+                    .expect("Could not declare permission"),
             )
             .expect("Could not declare permission");
+        let manager = manager
+            .load_config()
+            .expect("Could not load permission config");
 
-        let registered = registry
-            .into_inner()
-            .build_with_permissions()
-            .expect("Could not build command registry");
-        assert!(registered.permissions.contains(&key));
+        assert!(manager.declared_permission_keys().contains(&key));
 
-        let members = registered
-            .declared_collections()
+        let members = manager
+            .collections_snapshot()
             .get(&collection)
             .expect("Could not find permissions for collection")
             .members()
@@ -1034,27 +987,29 @@ mod tests {
     }
 
     #[test]
-    fn declared_permission_grants_its_collection_to_a_target() {
+    fn declared_collection_can_reference_another_collection() {
         let collection = Identifier::new("steel_test", "commands");
         let target = Identifier::new("minecraft", "moderators");
 
-        let mut registry = CommandRegistry::new();
-        registry
-            .declare_permission(
-                PermissionDeclaration::new("steel_test:build")
-                    .expect("Could not declare permission")
-                    .in_collection(collection.clone())
-                    .grant_collection_to(target.clone()),
-            )
-            .expect("Could not declare permission");
+        let mut manager = PermissionManager::transient(
+            PermissionGroupsConfig::default(),
+            PermissionCollectionsConfig::default(),
+        );
+        manager
+            .create_collection(collection.clone())
+            .expect("declaring manager should accept collections");
+        manager
+            .collection_mut(&target)
+            .expect("declaring manager should expose vanilla collections")
+            .expect("moderators collection should exist")
+            .push_managed(PermissionGroupRule::Collection(collection.clone()));
+        let manager = manager
+            .load_config()
+            .expect("Could not load permission config");
 
-        let registered = registry
-            .into_inner()
-            .build_with_permissions()
-            .expect("Could not build command registry");
-        let declared = registered.declared_collections();
         assert!(
-            declared
+            manager
+                .collections_snapshot()
                 .get(&target)
                 .expect("Could not find permissions for target")
                 .members()
@@ -1063,26 +1018,26 @@ mod tests {
     }
 
     #[test]
-    fn grant_permission_to_adds_the_permission_directly() {
+    fn managed_permission_adds_the_permission_directly() {
         let target = Identifier::new("minecraft", "gamemasters");
         let key = PermissionKey::parse("steel_test:fly").expect("Could not parse permission key");
 
-        let mut registry = CommandRegistry::new();
-        registry
-            .declare_permission(
-                PermissionDeclaration::new("steel_test:fly")
-                    .expect("Could not declare permission")
-                    .grant_permission_to(target.clone()),
-            )
-            .expect("Could not declare permission");
+        let mut manager = PermissionManager::transient(
+            PermissionGroupsConfig::default(),
+            PermissionCollectionsConfig::default(),
+        );
+        manager
+            .collection_mut(&target)
+            .expect("declaring manager should expose vanilla collections")
+            .expect("gamemasters collection should exist")
+            .push_managed_permission(Identifier::new("steel_test", "fly"));
+        let manager = manager
+            .load_config()
+            .expect("Could not load permission config");
 
-        let registered = registry
-            .into_inner()
-            .build_with_permissions()
-            .expect("Could not build command registry");
-        let declared = registered.declared_collections();
         assert!(
-            declared
+            manager
+                .collections_snapshot()
                 .get(&target)
                 .expect("Could not find permissions for target")
                 .members()
@@ -1095,29 +1050,8 @@ mod tests {
     }
 
     #[test]
-    fn collection_grant_requires_in_collection() {
-        let mut registry = CommandRegistry::new();
-        let result = registry.declare_permission(
-            PermissionDeclaration::new("steel_test:fly")
-                .expect("Could not declare permission")
-                .grant_collection_to(Identifier::new("minecraft", "moderators")),
-        );
-        let Err(error) = result else {
-            panic!("collection grant without in_collection should be rejected")
-        };
-        assert!(error.to_string().contains("requires in_collection"));
-    }
-
-    #[test]
     fn declared_permissions_reach_effective_group_sets() {
         let mut registry = CommandRegistry::new();
-        registry
-            .declare_permission(
-                PermissionDeclaration::new("steel_test:fly")
-                    .expect("Could not declare permission")
-                    .grant_permission_to(Identifier::new("minecraft", "moderators")),
-            )
-            .expect("Could not declare permission");
         registry
             .register(
                 CommandRegistration::new(Identifier::new("steel_test", "dash"), || {
@@ -1127,18 +1061,37 @@ mod tests {
             )
             .expect("Could not register command");
 
-        let registered = registry
-            .into_inner()
-            .build_with_permissions()
-            .expect("Could not build command registry");
-        let manager = PermissionManager::transient(
+        let mut manager = PermissionManager::transient(
             PermissionGroupsConfig::default(),
             PermissionCollectionsConfig::default(),
-        )
-        .expect("Could not create manager");
+        );
         manager
-            .set_declared_collections(registered.declared_collections())
-            .expect("Could not set declared collections");
+            .declare_permission(
+                PermissionDeclaration::new("steel_test:fly").expect("Could not declare permission"),
+            )
+            .expect("Could not declare permission");
+        manager
+            .collection_mut(&Identifier::new("minecraft", "moderators"))
+            .expect("declaring manager should expose vanilla collections")
+            .expect("moderators collection should exist")
+            .push_managed_permission(Identifier::new("steel_test", "fly"));
+        let registered = registry
+            .into_inner()
+            .build_with_permissions(
+                manager
+                    .declaring_collections()
+                    .expect("manager should still accept declarations"),
+            )
+            .expect("Could not build command registry");
+        manager
+            .apply_command_declarations(
+                registered.permissions.iter().cloned(),
+                registered.collection_contributions(),
+            )
+            .expect("Could not apply command declarations");
+        let manager = manager
+            .load_config()
+            .expect("Could not load permission config");
 
         let effective =
             manager.effective_permissions(&["moderators".to_owned()], &PermissionSet::new());

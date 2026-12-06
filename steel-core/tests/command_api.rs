@@ -5,7 +5,10 @@ use steel_core::command::{
     CommandRegistration, CommandRegistry, CommandSuggestionContext, CommandSuggestions,
     SuspendedCommand, SuspendedCommandPoll, argument, literal,
 };
-use steel_core::permission::PermissionDeclaration;
+use steel_core::permission::{
+    GAMEMASTERS_COLLECTION, PermissionCollectionsConfig, PermissionDeclaration,
+    PermissionGroupsConfig, PermissionManager,
+};
 use steel_protocol::packets::game::{
     ArgumentType as ProtocolArgumentType, SuggestionType as ProtocolSuggestionType,
 };
@@ -89,18 +92,27 @@ fn downstream_commands_can_register_primitive_keyed_and_suspended_nodes() {
             .then(literal("wait").executes_suspended(|_| Ok(ReadySuspension)))
     })
     .alias("extension_alias")
-    .permission_collection(Identifier::new("minecraft", "gamemasters"))
+    .permission_collection(GAMEMASTERS_COLLECTION)
     .subcommand_permission(["wait"]);
 
-    let mut registry = CommandRegistry::new();
+    let mut permissions = PermissionManager::transient(
+        PermissionGroupsConfig::default(),
+        PermissionCollectionsConfig::default(),
+    );
     assert!(
-        registry
+        permissions
             .declare_permission(
                 PermissionDeclaration::new("steel_test:extra")
                     .expect("Could not declare permission key")
-                    .in_collection(Identifier::new("minecraft", "gamemasters"))
             )
             .is_ok()
     );
+    permissions
+        .collection_mut(&GAMEMASTERS_COLLECTION)
+        .expect("declaring manager should expose vanilla collections")
+        .expect("gamemasters collection should be declared")
+        .push_managed_permission(Identifier::new("steel_test", "extra"));
+
+    let mut registry = CommandRegistry::new();
     assert!(registry.register(command).is_ok());
 }

@@ -11,8 +11,8 @@ use crate::command::{
     },
 };
 use crate::permission::{
-    OWNERS_COLLECTION, PermissionCollectionMember, PermissionEntry, PermissionExpr,
-    PermissionGroupRule, PermissionKey, PermissionSet, PermissionState,
+    OWNERS_COLLECTION, PermissionCollectionMember, PermissionCollections, PermissionEntry,
+    PermissionExpr, PermissionGroupRule, PermissionKey, PermissionSet, PermissionState,
 };
 
 use super::{CommandDispatcherBuilder, CommandRegistration, CommandRegistrationError};
@@ -83,6 +83,10 @@ fn self_redirecting_command(id: Identifier) -> CommandRegistration<TestSource> {
     })
 }
 
+fn declared_collections() -> PermissionCollections {
+    PermissionCollections::vanilla()
+}
+
 fn build(
     registrations: impl IntoIterator<Item = CommandRegistration<TestSource>>,
 ) -> TestDispatcher {
@@ -90,7 +94,8 @@ fn build(
     for registration in registrations {
         assert!(builder.register(registration).is_ok());
     }
-    let Ok(dispatcher) = builder.build() else {
+    let collections = declared_collections();
+    let Ok(dispatcher) = builder.build(&collections) else {
         panic!("valid command declarations should build");
     };
     dispatcher
@@ -245,7 +250,8 @@ fn duplicate_command_ids_are_rejected_without_replacing_the_first() {
         Err(CommandRegistrationError::DuplicateCommandId(id))
             if id == Identifier::new_static("example", "home")
     ));
-    let Ok(dispatcher) = builder.build() else {
+    let collections = declared_collections();
+    let Ok(dispatcher) = builder.build(&collections) else {
         panic!("the first declaration should remain buildable");
     };
     assert_eq!(child_names(&dispatcher, "home"), ["first"]);
@@ -289,8 +295,9 @@ fn command_root_must_match_its_stable_id_path() {
             .is_ok()
     );
 
+    let collections = declared_collections();
     assert!(matches!(
-        builder.build(),
+        builder.build(&collections),
         Err(CommandRegistrationError::RootDoesNotMatchId { id, root })
             if id == Identifier::new_static("example", "home") && root.as_ref() == "warp"
     ));
@@ -307,7 +314,8 @@ fn factories_receive_the_built_dispatcher_root_for_redirects() {
             ))
             .is_ok()
     );
-    let Ok(dispatcher) = builder.build() else {
+    let collections = declared_collections();
+    let Ok(dispatcher) = builder.build(&collections) else {
         panic!("redirect to the built dispatcher's root should be valid");
     };
     let forward = child(&dispatcher, dispatcher.root(), "forward");
@@ -342,9 +350,8 @@ fn required_root_permissions_are_derived_from_stable_command_ids() {
 }
 
 #[test]
-fn dispatcher_build_retains_declared_and_derived_permission_keys() {
+fn dispatcher_build_retains_derived_permission_keys() {
     let mut builder = CommandDispatcherBuilder::new();
-    assert!(builder.declare_permission("minecraft:selector").is_ok());
     assert!(
         builder
             .register(
@@ -353,7 +360,8 @@ fn dispatcher_build_retains_declared_and_derived_permission_keys() {
             )
             .is_ok()
     );
-    let Ok(registered) = builder.build_with_permissions() else {
+    let collections = declared_collections();
+    let Ok(registered) = builder.build_with_permissions(&collections) else {
         panic!("valid command declarations should build");
     };
     let permissions = registered
@@ -364,11 +372,7 @@ fn dispatcher_build_retains_declared_and_derived_permission_keys() {
 
     assert_eq!(
         permissions,
-        [
-            "minecraft:command.tick",
-            "minecraft:command.tick.freeze",
-            "minecraft:selector"
-        ]
+        ["minecraft:command.tick", "minecraft:command.tick.freeze"]
     );
 }
 
@@ -388,10 +392,12 @@ fn command_collection_permissions_resolve_default_and_explicit_collections() {
             )
             .is_ok()
     );
-    let Ok(registered) = builder.build_with_permissions() else {
+    let mut declared = declared_collections();
+    declared.create_or_get_mut(custom.clone());
+    let Ok(registered) = builder.build_with_permissions(&declared) else {
         panic!("valid command declarations should build");
     };
-    let collections = registered.declared_collections();
+    let collections = registered.collection_contributions();
 
     let Some(custom_members) = collections.get(&custom) else {
         panic!("command collection should be declared");
@@ -417,12 +423,11 @@ fn command_collection_permissions_resolve_default_and_explicit_collections() {
 }
 
 #[test]
-fn declared_permissions_grant_their_management_authorities() {
+fn command_permissions_grant_their_management_authorities() {
     let mut builder = CommandDispatcherBuilder::new();
     let custom = Identifier::new("example", "custom");
     let granted = Identifier::new("example", "extra");
     let owner_only = Identifier::new("example", "owner_only");
-    let independent = Identifier::new("example", "independent");
     assert!(
         builder
             .register(
@@ -433,18 +438,12 @@ fn declared_permissions_grant_their_management_authorities() {
             )
             .is_ok()
     );
-    assert!(
-        builder
-            .declare_collection_member(
-                custom.clone(),
-                PermissionGroupRule::permission(independent.clone()),
-            )
-            .is_ok()
-    );
-    let Ok(registered) = builder.build_with_permissions() else {
+    let mut declared = declared_collections();
+    declared.create_or_get_mut(custom.clone());
+    let Ok(registered) = builder.build_with_permissions(&declared) else {
         panic!("valid command declarations should build");
     };
-    let collections = registered.declared_collections();
+    let collections = registered.collection_contributions();
 
     let assert_managed = |members: &[PermissionCollectionMember], permission: &Identifier| {
         let authority = Identifier::new(
@@ -469,7 +468,6 @@ fn declared_permissions_grant_their_management_authorities() {
         &Identifier::new("example", "command.inspect"),
     );
     assert_managed(custom_members.members(), &granted);
-    assert_managed(custom_members.members(), &independent);
     let Some(owners) = collections.get(&OWNERS_COLLECTION) else {
         panic!("explicit member collection should be declared");
     };
@@ -504,7 +502,8 @@ fn registration_composes_authorization_with_existing_context_requirements() {
             }))
         });
     assert!(builder.register(registration).is_ok());
-    let Ok(dispatcher) = builder.build() else {
+    let collections = declared_collections();
+    let Ok(dispatcher) = builder.build(&collections) else {
         panic!("composed requirements should build");
     };
     let inspect = child(&dispatcher, dispatcher.root(), "inspect");
@@ -687,8 +686,9 @@ fn missing_subcommand_permission_paths_fail_the_build() {
         .subcommand_permission(["freeze"]);
     assert!(builder.register(registration).is_ok());
 
+    let collections = declared_collections();
     assert!(matches!(
-        builder.build(),
+        builder.build(&collections),
         Err(CommandRegistrationError::MissingSubcommandPermissionPath { id, path })
             if id == Identifier::new_static("minecraft", "tick") && path == "freeze"
     ));

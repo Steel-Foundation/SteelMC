@@ -778,7 +778,7 @@ impl CommandArgumentSource for CommandSource {
             return Vec::new();
         }
         self.server
-            .permission_groups
+            .permissions
             .group_config_snapshot()
             .groups
             .get(group)
@@ -798,7 +798,7 @@ impl CommandArgumentSource for CommandSource {
             return Vec::new();
         }
         self.server
-            .permission_groups
+            .permissions
             .group_config_snapshot()
             .groups
             .get(group)
@@ -810,30 +810,30 @@ impl CommandArgumentSource for CommandSource {
     }
 
     fn permission_group_names(&self) -> Vec<String> {
-        self.server.permission_groups.group_names()
+        self.server.permissions.group_names()
     }
 
     fn default_permission_group_suggestions(&self) -> Vec<String> {
         self.server
-            .permission_groups
+            .permissions
             .group_config_snapshot()
             .default_groups
     }
 
     fn command_block_permission_group_suggestions(&self) -> Vec<String> {
         self.server
-            .permission_groups
+            .permissions
             .group_config_snapshot()
             .command_block_groups
     }
 
     fn permission_collection_names(&self) -> Vec<Identifier> {
-        self.server.permission_groups.collection_names()
+        self.server.permissions.collection_names()
     }
 
     fn permission_collection_member_suggestions(&self, collection: &Identifier) -> Vec<String> {
         self.server
-            .permission_groups
+            .permissions
             .collections_snapshot()
             .get(collection)
             .into_iter()
