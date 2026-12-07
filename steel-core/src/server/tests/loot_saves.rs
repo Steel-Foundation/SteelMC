@@ -13,11 +13,20 @@ use crate::{
     inventory::container::Container,
     player::{ResetReason, connection::NetworkConnection},
 };
-use steel_registry::{item_stack::ItemStack, vanilla_items};
+use steel_registry::{
+    data_components::vanilla_components::SeededContainerLoot, item_stack::ItemStack,
+    vanilla_blocks, vanilla_items,
+};
+use steel_utils::{BlockPos, ChunkPos, types::UpdateFlags};
 use tokio::{runtime::Builder, sync::oneshot};
 
 use super::{test_connection, test_player_with_connection, test_server};
-use crate::{loot::*, permission::PermissionSubjectIndex, test_support::fresh_test_world};
+use crate::{
+    bootstrap::init_globals,
+    loot::*,
+    permission::PermissionSubjectIndex,
+    test_support::{fresh_test_world, insert_ready_full_chunk},
+};
 
 #[test]
 fn save_waits_for_delivery_and_prevents_later_loot_from_crossing_the_snapshot() {
@@ -112,7 +121,8 @@ fn cancelling_a_queued_operation_releases_random_ownership_and_save_admission() 
 }
 
 #[test]
-fn disconnect_defers_its_player_snapshot_until_pending_loot_is_delivered() {
+fn disconnect_saves_player_while_container_loot_is_pending() {
+    init_globals();
     let fixture = fresh_test_world("loot_disconnect_snapshot");
     let runtime = Builder::new_current_thread()
         .enable_all()
@@ -132,28 +142,34 @@ fn disconnect_defers_its_player_snapshot_until_pending_loot_is_delivered() {
         );
         assert!(server.online_players.insert(Arc::clone(&player)));
         assert!(world.add_player(Arc::clone(&player), ResetReason::InitialJoin));
-        let (release, wait) = oneshot::channel();
-        let recipient = Arc::clone(&player);
-        let completion = world
-            .run_loot(
-                Box::pin(async move {
-                    wait.await.map_err(|_| OperationError::Cancelled)?;
-                    Ok(ItemStack::with_count(&vanilla_items::DIAMOND, 7))
-                }),
-                move |result| {
-                    recipient.inventory.lock().set_item(0, result?);
-                    Ok(())
-                },
-            )
-            .expect("pending delivery");
+        player
+            .inventory
+            .lock()
+            .set_item(0, ItemStack::with_count(&vanilla_items::DIAMOND, 7));
+
+        let pos = BlockPos::new(8, 64, 8);
+        insert_ready_full_chunk(world, ChunkPos::from_block_pos(pos));
+        assert!(world.set_block(
+            pos,
+            vanilla_blocks::BARREL.default_state(),
+            UpdateFlags::UPDATE_NONE,
+        ));
+        let owner = world.get_block_entity(pos).expect("barrel");
+        let loot = owner.as_randomizable_container().expect("loot capability");
+        let table = &vanilla_loot_tables::CHESTS_SPAWN_BONUS_CHEST;
+        let reservation = world
+            .request_loot_random(Some(table), 0)
+            .await
+            .expect("reserve loot stream");
+        loot.set_loot_table(Some(SeededContainerLoot::new(table.key.clone(), 0)));
+        let Err(OperationError::Pending(completion)) = loot.unpack_loot_table(Some(&player)) else {
+            panic!("container loot should wait for the stream");
+        };
+
         player.connection.close();
-        assert!(server.process_player_disconnects().is_empty());
-        assert!(world.contains_player(&player));
-        release.send(()).expect("release loot");
-        server.tick_jobs(1, false);
-        assert!(matches!(completion.poll_result(), Poll::Ready(Ok(()))));
         let mut disconnect_tasks = JoinSet::new();
         server.start_player_disconnect_saves(&mut disconnect_tasks);
+        assert!(!world.contains_player(&player));
         while let Some(result) = disconnect_tasks.join_next().await {
             result.expect("player save");
         }
@@ -167,9 +183,15 @@ fn disconnect_defers_its_player_snapshot_until_pending_loot_is_delivered() {
             .inventory
             .iter()
             .find(|slot| slot.slot == 0)
-            .expect("delivered slot");
+            .expect("saved inventory slot");
         assert!(item.item.is(&vanilla_items::DIAMOND));
         assert_eq!(item.item.count(), 7);
+        assert!(completion.poll_result().is_pending());
+
+        drop(reservation);
+        server.tick_jobs(1, false);
+        assert!(matches!(completion.poll_result(), Poll::Ready(Ok(()))));
+        assert!(loot.loot_table().is_none());
     });
 }
 

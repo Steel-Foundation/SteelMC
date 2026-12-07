@@ -584,11 +584,6 @@ impl Server {
         player: Arc<Player>,
     ) -> Option<PendingPlayerDisconnect> {
         let world = player.get_world();
-        let lifecycle = Arc::clone(&world.loot_lifecycle.read());
-        let Some(_barrier) = lifecycle.try_save_barrier() else {
-            // The online-player scan retries closed connections next tick.
-            return None;
-        };
         let uuid = player.gameprofile.id();
         if !self.reserve_player_disconnect(&player) {
             return None;
