@@ -42,7 +42,7 @@ pub struct Hierarchy {
     pub slots: Vec<Slot>,
     /// Transitive super-interfaces of each interface.
     interface_supers: FxHashMap<&'static str, FxHashSet<&'static str>>,
-    /// Interfaces reachable from `classes[k..]`, indexed by `k`.
+    /// Interfaces reachable from `classes[class_index..]`, indexed by `class_index`.
     interfaces_from_class: Vec<FxHashSet<&'static str>>,
 }
 
@@ -63,7 +63,11 @@ impl Hierarchy {
         } else {
             let mut current = Some(target);
             while let Some(class) = current {
-                if hierarchy.classes.iter().any(|c| c.fqn == class.fqn) {
+                if hierarchy
+                    .classes
+                    .iter()
+                    .any(|existing| existing.fqn == class.fqn)
+                {
                     break;
                 }
                 hierarchy.classes.push(class);
@@ -78,8 +82,8 @@ impl Hierarchy {
                     resolved
                 });
             }
-            for k in (0..hierarchy.classes.len()).rev() {
-                let class = hierarchy.classes[k];
+            for class_index in (0..hierarchy.classes.len()).rev() {
+                let class = hierarchy.classes[class_index];
                 let mut reachable = hierarchy
                     .interfaces_from_class
                     .first()
@@ -175,19 +179,19 @@ impl Hierarchy {
         self.interfaces_from_class
             .iter()
             .rposition(|reachable| reachable.contains(interface.fqn.as_str()))
-            .map(|k| self.classes[k])
+            .map(|class_index| self.classes[class_index])
     }
 
     /// Chain index of a class, or `None` for interfaces.
     pub fn class_index(&self, fqn: &str) -> Option<usize> {
-        self.classes.iter().position(|c| c.fqn == fqn)
+        self.classes.iter().position(|class| class.fqn == fqn)
     }
 
     pub fn type_decl(&self, fqn: &str) -> Option<&'static TypeDecl> {
         self.classes
             .iter()
             .chain(self.interfaces.iter())
-            .find(|t| t.fqn == fqn)
+            .find(|ty| ty.fqn == fqn)
             .copied()
     }
 
@@ -199,14 +203,14 @@ impl Hierarchy {
     /// What code declared in `ty` sees through `this`.
     pub fn view_from(&self, ty: &'static TypeDecl) -> View {
         match self.class_index(&ty.fqn) {
-            Some(k) => self.class_view(k, &ty.fqn),
+            Some(class_index) => self.class_view(class_index, &ty.fqn),
             None => self.interface_view(ty, &ty.fqn),
         }
     }
 
-    /// What `super.m()` sees from the class at chain index `k`.
-    pub fn super_view(&self, k: usize) -> View {
-        self.class_view(k + 1, &self.classes[k].fqn)
+    /// What `super.m()` sees from the class at chain index `class_index`.
+    pub fn super_view(&self, class_index: usize) -> View {
+        self.class_view(class_index + 1, &self.classes[class_index].fqn)
     }
 
     /// What `I.super.m()` sees.
@@ -214,12 +218,12 @@ impl Hierarchy {
         self.interface_view(interface, caller)
     }
 
-    fn class_view(&self, k: usize, caller: &'static str) -> View {
+    fn class_view(&self, class_index: usize, caller: &'static str) -> View {
         View {
-            min_class: (k < self.classes.len()).then_some(k),
+            min_class: (class_index < self.classes.len()).then_some(class_index),
             interfaces: self
                 .interfaces_from_class
-                .get(k)
+                .get(class_index)
                 .cloned()
                 .unwrap_or_default(),
             caller,

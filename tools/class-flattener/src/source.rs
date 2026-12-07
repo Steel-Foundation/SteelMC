@@ -37,7 +37,7 @@ impl SourceTree {
         let mut parser = Parser::new();
         parser
             .set_language(&tree_sitter_java::LANGUAGE.into())
-            .map_err(|e| format!("failed to load the Java grammar: {e}"))?;
+            .map_err(|error| format!("failed to load the Java grammar: {error}"))?;
         Ok(Self {
             root,
             parser: RefCell::new(parser),
@@ -84,7 +84,7 @@ impl SourceTree {
             )),
             [single] => Ok(single),
             _ => {
-                let mut names: Vec<&str> = matches.iter().map(|t| t.fqn.as_str()).collect();
+                let mut names: Vec<&str> = matches.iter().map(|ty| ty.fqn.as_str()).collect();
                 names.sort_unstable();
                 Err(format!(
                     "`{query}` is ambiguous; pass one of:\n  {}",
@@ -98,7 +98,7 @@ impl SourceTree {
         self.types
             .borrow()
             .values()
-            .filter(|t| t.display_name() == display_name || t.name == display_name)
+            .filter(|ty| ty.display_name() == display_name || ty.name == display_name)
             .copied()
             .collect()
     }
@@ -197,7 +197,7 @@ impl SourceTree {
         };
         let mut pending = VecDeque::from([ty]);
         while let Some(current) = pending.pop_front() {
-            if ancestry.types.iter().any(|t| t.fqn == current.fqn) {
+            if ancestry.types.iter().any(|ty| ty.fqn == current.fqn) {
                 continue;
             }
             ancestry.types.push(current);
@@ -223,7 +223,7 @@ impl SourceTree {
             return Ok(());
         }
         let src = fs::read_to_string(path)
-            .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+            .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
         let tree = self
             .parser
             .borrow_mut()
@@ -264,10 +264,10 @@ impl SourceTree {
 
 fn collect_java_files(dir: &Path, visit: &mut dyn FnMut(&Path)) -> Result<(), String> {
     let entries =
-        fs::read_dir(dir).map_err(|e| format!("failed to read {}: {e}", dir.display()))?;
+        fs::read_dir(dir).map_err(|error| format!("failed to read {}: {error}", dir.display()))?;
     for entry in entries {
         let path = entry
-            .map_err(|e| format!("failed to read {}: {e}", dir.display()))?
+            .map_err(|error| format!("failed to read {}: {error}", dir.display()))?
             .path();
         if path.is_dir() {
             collect_java_files(&path, visit)?;
@@ -294,17 +294,17 @@ fn read_header(file: &mut JavaFile) {
             "import_declaration" => {
                 let mut inner = child.walk();
                 let children: Vec<Node> = child.children(&mut inner).collect();
-                if children.iter().any(|c| c.kind() == "static") {
+                if children.iter().any(|child| child.kind() == "static") {
                     continue;
                 }
                 let Some(name) = children
                     .iter()
-                    .find(|c| matches!(c.kind(), "scoped_identifier" | "identifier"))
+                    .find(|child| matches!(child.kind(), "scoped_identifier" | "identifier"))
                 else {
                     continue;
                 };
                 let name = file.text(*name).to_owned();
-                if children.iter().any(|c| c.kind() == "asterisk") {
+                if children.iter().any(|child| child.kind() == "asterisk") {
                     wildcard.push(name);
                 } else {
                     single.push(name);
@@ -377,8 +377,8 @@ fn extract_type(
 
     let superclass = node
         .child_by_field_name("superclass")
-        .and_then(|s| s.named_child(0))
-        .map(|t| base_type_text(file, t));
+        .and_then(|superclass| superclass.named_child(0))
+        .map(|type_node| base_type_text(file, type_node));
     let interface_list = match kind {
         TypeKind::Interface => find_child(node, "extends_interfaces"),
         _ => node.child_by_field_name("interfaces"),
@@ -388,7 +388,7 @@ fn extract_type(
         .map_or_default(|list| {
             let mut cursor = list.walk();
             list.named_children(&mut cursor)
-                .map(|t| base_type_text(file, t))
+                .map(|type_node| base_type_text(file, type_node))
                 .collect()
         });
 
@@ -478,7 +478,8 @@ fn add_members(
 
 fn find_child<'t>(node: Node<'t>, kind: &str) -> Option<Node<'t>> {
     let mut cursor = node.walk();
-    node.named_children(&mut cursor).find(|c| c.kind() == kind)
+    node.named_children(&mut cursor)
+        .find(|child| child.kind() == kind)
 }
 
 fn type_parameter_names(file: &JavaFile, node: Node) -> Vec<String> {
@@ -488,12 +489,13 @@ fn type_parameter_names(file: &JavaFile, node: Node) -> Vec<String> {
     let mut cursor = params.walk();
     params
         .named_children(&mut cursor)
-        .filter(|p| p.kind() == "type_parameter")
-        .filter_map(|p| {
-            let mut inner = p.walk();
-            p.named_children(&mut inner)
-                .find(|c| c.kind() == "type_identifier")
-                .map(|c| file.text(c).to_owned())
+        .filter(|param| param.kind() == "type_parameter")
+        .filter_map(|param| {
+            let mut inner = param.walk();
+            param
+                .named_children(&mut inner)
+                .find(|child| child.kind() == "type_identifier")
+                .map(|child| file.text(child).to_owned())
         })
         .collect()
 }
@@ -507,14 +509,16 @@ fn type_parameter_bounds(file: &JavaFile, node: Node) -> Vec<(String, String)> {
     let mut cursor = params.walk();
     params
         .named_children(&mut cursor)
-        .filter(|p| p.kind() == "type_parameter")
-        .filter_map(|p| {
-            let mut inner = p.walk();
-            let children: Vec<Node> = p.named_children(&mut inner).collect();
-            let name = children.iter().find(|c| c.kind() == "type_identifier")?;
+        .filter(|param| param.kind() == "type_parameter")
+        .filter_map(|param| {
+            let mut inner = param.walk();
+            let children: Vec<Node> = param.named_children(&mut inner).collect();
+            let name = children
+                .iter()
+                .find(|child| child.kind() == "type_identifier")?;
             let bound = children
                 .iter()
-                .find(|c| c.kind() == "type_bound")?
+                .find(|child| child.kind() == "type_bound")?
                 .named_child(0)?;
             Some((file.text(*name).to_owned(), base_type_text(file, bound)))
         })
@@ -553,14 +557,14 @@ fn field_decl(
     let mut cursor = node.walk();
     let names = node
         .children_by_field_name("declarator", &mut cursor)
-        .filter_map(|d| d.child_by_field_name("name"))
-        .map(|n| file.text(n).to_owned())
+        .filter_map(|declarator| declarator.child_by_field_name("name"))
+        .map(|name| file.text(name).to_owned())
         .collect();
     FieldDecl {
         node,
         names,
-        ty: ty_node.map_or_default(|t| erase(file, t, type_params)),
-        raw_ty: ty_node.map_or_default(|t| base_type_text(file, t)),
+        ty: ty_node.map_or_default(|type_node| erase(file, type_node, type_params)),
+        raw_ty: ty_node.map_or_default(|type_node| base_type_text(file, type_node)),
         is_static: in_interface || modifiers(file, node, false).is_static,
     }
 }
@@ -579,7 +583,7 @@ fn method_decl(
     type_bounds.extend(type_parameter_bounds(file, node));
 
     let name_node = node.child_by_field_name("name");
-    let name = name_node.map_or_default(|n| file.text(n).to_owned());
+    let name = name_node.map_or_default(|name| file.text(name).to_owned());
     let mut mods = modifiers(file, node, in_interface);
     let body = node.child_by_field_name("body");
     if in_interface && body.is_none() && !mods.is_static {
@@ -597,10 +601,10 @@ fn method_decl(
         params,
         return_type: node
             .child_by_field_name("type")
-            .map_or_default(|t| erase(file, t, &type_params)),
+            .map_or_default(|type_node| erase(file, type_node, &type_params)),
         raw_return_type: node
             .child_by_field_name("type")
-            .map_or_default(|t| base_type_text(file, t)),
+            .map_or_default(|type_node| base_type_text(file, type_node)),
         mods,
         type_bounds,
         node,
@@ -622,7 +626,7 @@ fn parameters(file: &JavaFile, list: Node, type_params: &[String]) -> Vec<Param>
         match param.kind() {
             "formal_parameter" => {
                 let ty = param.child_by_field_name("type");
-                let mut erased = ty.map_or_default(|t| erase(file, t, type_params));
+                let mut erased = ty.map_or_default(|type_node| erase(file, type_node, type_params));
                 // C-style `Type name[]`.
                 if let Some(dims) = param.child_by_field_name("dimensions") {
                     erased.push_str(&"[]".repeat(file.text(dims).matches('[').count()));
@@ -630,9 +634,9 @@ fn parameters(file: &JavaFile, list: Node, type_params: &[String]) -> Vec<Param>
                 params.push(Param {
                     name: param
                         .child_by_field_name("name")
-                        .map_or_default(|n| file.text(n).to_owned()),
+                        .map_or_default(|name| file.text(name).to_owned()),
                     ty: erased,
-                    raw_ty: ty.map_or_default(|t| base_type_text(file, t)),
+                    raw_ty: ty.map_or_default(|type_node| base_type_text(file, type_node)),
                     varargs: false,
                 });
             }
@@ -641,15 +645,17 @@ fn parameters(file: &JavaFile, list: Node, type_params: &[String]) -> Vec<Param>
                 let children: Vec<Node> = param.named_children(&mut inner).collect();
                 let ty = children
                     .iter()
-                    .find(|c| !matches!(c.kind(), "modifiers" | "variable_declarator"));
+                    .find(|child| !matches!(child.kind(), "modifiers" | "variable_declarator"));
                 let name = children
                     .iter()
-                    .find(|c| c.kind() == "variable_declarator")
-                    .and_then(|d| d.child_by_field_name("name"));
+                    .find(|child| child.kind() == "variable_declarator")
+                    .and_then(|declarator| declarator.child_by_field_name("name"));
                 params.push(Param {
-                    name: name.map_or_default(|n| file.text(n).to_owned()),
-                    ty: ty.map_or_default(|t| format!("{}[]", erase(file, *t, type_params))),
-                    raw_ty: ty.map_or_default(|t| base_type_text(file, *t)),
+                    name: name.map_or_default(|name| file.text(name).to_owned()),
+                    ty: ty.map_or_default(|type_node| {
+                        format!("{}[]", erase(file, *type_node, type_params))
+                    }),
+                    raw_ty: ty.map_or_default(|type_node| base_type_text(file, *type_node)),
                     varargs: true,
                 });
             }
@@ -665,7 +671,7 @@ pub fn erase(file: &JavaFile, node: Node, type_params: &[String]) -> String {
     match node.kind() {
         "type_identifier" => {
             let name = file.text(node);
-            if type_params.iter().any(|p| p == name) {
+            if type_params.iter().any(|param| param == name) {
                 "*".to_owned()
             } else {
                 name.to_owned()
@@ -685,10 +691,10 @@ pub fn erase(file: &JavaFile, node: Node, type_params: &[String]) -> String {
         "array_type" => {
             let element = node
                 .child_by_field_name("element")
-                .map_or_default(|e| erase(file, e, type_params));
+                .map_or_default(|element| erase(file, element, type_params));
             let dims = node
                 .child_by_field_name("dimensions")
-                .map_or(1, |d| file.text(d).matches('[').count());
+                .map_or(1, |dimensions| file.text(dimensions).matches('[').count());
             format!("{element}{}", "[]".repeat(dims))
         }
         _ => file.text(node).split_whitespace().collect(),

@@ -138,9 +138,9 @@ fn source_label(src: &Path) -> String {
         .args(["log", "-1", "--format=%s", "--", "."])
         .output()
         .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-        .filter(|v| !v.is_empty());
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        .filter(|version| !version.is_empty());
     match version {
         Some(version) => format!("minecraft-src ({version})"),
         None => format!("{} (version unknown)", src.display()),
