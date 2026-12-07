@@ -21,7 +21,7 @@ impl World {
         }
 
         self.chunk_map
-            .get_block_state(pos)
+            .full_chunk_block_state(pos)
             .unwrap_or_else(|| REGISTRY.blocks.get_base_state_id(&vanilla_blocks::AIR))
     }
 
