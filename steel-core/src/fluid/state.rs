@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+use steel_math::vector;
 use steel_registry::REGISTRY;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -21,7 +22,6 @@ use steel_registry::vanilla_fluids;
 
 const FLOW_BELOW_HEIGHT_OFFSET: f32 = 0.888_888_9;
 const FALLING_FLOW_DOWNWARD: f64 = -6.0;
-const MIN_NORMALIZABLE_CURRENT_LENGTH: f32 = 1.0e-5;
 
 /// Gets the fluid state at a given position.
 ///
@@ -230,23 +230,13 @@ where
                 &mut block_at,
                 &mut face_sturdy_at,
             ) {
-                flow = normalize_current(flow) + DVec3::new(0.0, FALLING_FLOW_DOWNWARD, 0.0);
+                flow = vector::normalize(flow) + DVec3::new(0.0, FALLING_FLOW_DOWNWARD, 0.0);
                 break;
             }
         }
     }
 
-    normalize_current(flow)
-}
-
-pub(crate) fn normalize_current(current: DVec3) -> DVec3 {
-    let length = current.length();
-
-    if length < f64::from(MIN_NORMALIZABLE_CURRENT_LENGTH) {
-        DVec3::ZERO
-    } else {
-        current / length
-    }
+    vector::normalize(flow)
 }
 
 fn affects_flow_with<S>(neighbor_fluid: FluidState, same_fluid: &S) -> bool
