@@ -57,8 +57,8 @@ fn mount(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, CommandSyntaxE
     }
 
     if let Some(target_world) = target.level()
-        && let Some(vehicule_world) = vehicle.level()
-        && target_world.key != vehicule_world.key
+        && let Some(vehicle_world) = vehicle.level()
+        && target_world.key != vehicle_world.key
     {
         return Err(CommandSyntaxError::dynamic(
             COMMANDS_RIDE_MOUNT_FAILURE_WRONG_DIMENSION
