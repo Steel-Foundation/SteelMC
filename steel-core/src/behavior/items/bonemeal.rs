@@ -97,10 +97,10 @@ impl BoneMealItem {
 
             if world
                 .biome_at(new_pos)
-                .is_some_and(|biome| biome.has_tag(&BiomeTag::PRODUCES_CORALS_FROM_BONEMEAL))
+                .is_some_and(|biome| biome.has_tag(BiomeTag::PRODUCES_CORALS_FROM_BONEMEAL))
             {
                 if i == 0 && clicked_face.is_horizontal() {
-                    if let Some(corals) = REGISTRY.blocks.get_tag(&BlockTag::WALL_CORALS) {
+                    if let Some(corals) = REGISTRY.blocks.get_tag(BlockTag::WALL_CORALS) {
                         let mut state = corals[rng.random_range(0..corals.len())].default_state();
                         if state
                             .try_get_value(&BlockStateProperties::HORIZONTAL_FACING)
@@ -112,14 +112,14 @@ impl BoneMealItem {
                         state_to_grow = state;
                     }
                 } else if rng.random_range(0..4) == 0
-                    && let Some(plants) = REGISTRY.blocks.get_tag(&BlockTag::UNDERWATER_BONEMEALS)
+                    && let Some(plants) = REGISTRY.blocks.get_tag(BlockTag::UNDERWATER_BONEMEALS)
                     && !plants.is_empty()
                 {
                     state_to_grow = plants[rng.random_range(0..plants.len())].default_state();
                 }
             }
 
-            if state_to_grow.get_block().has_tag(&BlockTag::WALL_CORALS)
+            if state_to_grow.get_block().has_tag(BlockTag::WALL_CORALS)
                 && state_to_grow
                     .try_get_value(&BlockStateProperties::HORIZONTAL_FACING)
                     .is_some()

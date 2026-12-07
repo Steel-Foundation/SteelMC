@@ -231,7 +231,7 @@ impl SoulFireBlock {
 
     fn can_survive_at(world: &dyn LevelReader, pos: BlockPos) -> bool {
         let block_below = world.get_block_state(pos.below()).get_block();
-        block_below.has_tag(&BlockTag::SOUL_FIRE_BASE_BLOCKS)
+        block_below.has_tag(BlockTag::SOUL_FIRE_BASE_BLOCKS)
     }
 }
 

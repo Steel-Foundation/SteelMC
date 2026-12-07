@@ -63,15 +63,15 @@ impl FenceBlock {
     ) -> bool {
         let neighbor_block = neighbor_state.get_block();
 
-        if neighbor_block.has_tag(&BlockTag::FENCES)
-            && neighbor_block.has_tag(&BlockTag::WOODEN_FENCES)
-                == self.block.has_tag(&BlockTag::WOODEN_FENCES)
+        if neighbor_block.has_tag(BlockTag::FENCES)
+            && neighbor_block.has_tag(BlockTag::WOODEN_FENCES)
+                == self.block.has_tag(BlockTag::WOODEN_FENCES)
         {
             return true;
         }
 
         // Check if it's a fence gate facing the right direction
-        if neighbor_block.has_tag(&BlockTag::FENCE_GATES) {
+        if neighbor_block.has_tag(BlockTag::FENCE_GATES) {
             // Fence gates connect perpendicular to their facing direction
             // A gate facing north/south connects to fences to its east/west
             // A gate facing east/west connects to fences to its north/south

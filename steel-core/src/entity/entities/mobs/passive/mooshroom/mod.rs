@@ -123,7 +123,7 @@ impl MushroomCowEntity {
         level
             .get_block_state(pos.below())
             .get_block()
-            .has_tag(&BlockTag::MOOSHROOMS_SPAWNABLE_ON)
+            .has_tag(BlockTag::MOOSHROOMS_SPAWNABLE_ON)
             && <Self as Animal>::is_bright_enough_to_spawn(level, pos)
     }
 
@@ -166,7 +166,7 @@ impl MushroomCowEntity {
                     |item_stack| {
                         REGISTRY
                             .items
-                            .is_in_tag(item_stack.item(), &ItemTag::COW_FOOD)
+                            .is_in_tag(item_stack.item(), ItemTag::COW_FOOD)
                     },
                     false,
                 ),

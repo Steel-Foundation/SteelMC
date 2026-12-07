@@ -119,7 +119,7 @@ impl Bonemealable for SeaPickleBlock {
             && world
                 .get_block_state(pos.below())
                 .get_block()
-                .has_tag(&BlockTag::CORAL_BLOCKS)
+                .has_tag(BlockTag::CORAL_BLOCKS)
     }
     fn perform_bonemeal(
         &self,
@@ -145,7 +145,7 @@ impl Bonemealable for SeaPickleBlock {
                     {
                         let below_state = world.get_block_state(position.below());
 
-                        if below_state.get_block().has_tag(&BlockTag::CORAL_BLOCKS) {
+                        if below_state.get_block().has_tag(BlockTag::CORAL_BLOCKS) {
                             let sea_pickle_state = vanilla_blocks::SEA_PICKLE
                                 .default_state()
                                 .set_value(PICKLES, rng.random_range(0..MAX_PICKLES) + 1);

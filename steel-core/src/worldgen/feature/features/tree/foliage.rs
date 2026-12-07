@@ -1276,7 +1276,7 @@ impl FeatureDecorationRunner {
         let valid_tree_pos = current_state.is_air()
             || current_state
                 .get_block()
-                .has_tag(&BlockTag::REPLACEABLE_BY_TREES);
+                .has_tag(BlockTag::REPLACEABLE_BY_TREES);
         if is_persistent || !valid_tree_pos {
             return false;
         }

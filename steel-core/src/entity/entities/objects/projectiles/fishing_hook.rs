@@ -654,7 +654,7 @@ impl FishingHookEntity {
 
                 World::spawn_item_with_velocity(world, self.position(), item_stack.clone(), vel);
 
-                if item_stack.item().has_tag(&ItemTag::FISHES) {
+                if item_stack.item().has_tag(ItemTag::FISHES) {
                     player.award_custom_stat(&vanilla_custom_stats::FISH_CAUGHT);
                 }
             } else {

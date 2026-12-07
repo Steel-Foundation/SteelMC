@@ -26,11 +26,11 @@ use steel_registry::data_components::vanilla_components::CUSTOM_NAME;
 use steel_registry::enchantment_effect::EnchantmentEffectComponent;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
-use steel_registry::items::ItemRef;
+use steel_registry::items::{Item, ItemRef};
 use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::{
-    REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_attributes, vanilla_damage_types,
+    REGISTRY, RegistryExt, TagRef, TaggedRegistryExt, vanilla_attributes, vanilla_damage_types,
     vanilla_entities, vanilla_entity_type_tags::EntityTypeTag, vanilla_game_events,
     vanilla_game_rules, vanilla_items,
 };
@@ -963,7 +963,7 @@ pub trait Mob: LivingEntity + Leashable {
     /// Vanilla `Mob.getPreferredWeaponType`: the item tag a mob favors for its
     /// main hand regardless of raw damage (a skeleton keeps its bow over a
     /// stronger sword). The base mob has no preference; specific mobs override it.
-    fn get_preferred_weapon_type(&self) -> Option<Identifier> {
+    fn get_preferred_weapon_type(&self) -> Option<TagRef<Item>> {
         None
     }
 
@@ -983,10 +983,10 @@ pub trait Mob: LivingEntity + Leashable {
         if let Some(preferred_weapon_type) = self.get_preferred_weapon_type() {
             let current_is_preferred = REGISTRY
                 .items
-                .is_in_tag(current_item_stack.item(), &preferred_weapon_type);
+                .is_in_tag(current_item_stack.item(), preferred_weapon_type);
             let new_is_preferred = REGISTRY
                 .items
-                .is_in_tag(new_item_stack.item(), &preferred_weapon_type);
+                .is_in_tag(new_item_stack.item(), preferred_weapon_type);
             if current_is_preferred && !new_is_preferred {
                 return false;
             }
@@ -1649,7 +1649,7 @@ pub trait Mob: LivingEntity + Leashable {
         let result = self.default_ai_step(entity);
         if REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::BURN_IN_DAYLIGHT)
+            .is_in_tag(self.entity_type(), EntityTypeTag::BURN_IN_DAYLIGHT)
         {
             self.tick_daylight_burning();
         }
@@ -2074,8 +2074,8 @@ fn should_jump_to_wanted_position<M: Mob + ?Sized>(mob: &M, xd: f64, yd: f64, zd
     let block = block_state.get_block();
     !shape.is_empty()
         && mob.position().y < shape_top
-        && !block.has_tag(&BlockTag::DOORS)
-        && !block.has_tag(&BlockTag::FENCES)
+        && !block.has_tag(BlockTag::DOORS)
+        && !block.has_tag(BlockTag::FENCES)
 }
 
 fn position_shape_top(pos: BlockPos, local_y: f64) -> f64 {

@@ -177,7 +177,7 @@ crate::impl_registry!(
     trim_patterns_by_key,
     trim_patterns
 );
-crate::impl_tagged_registry!(TrimPatternRegistry, trim_patterns_by_key, "trim pattern");
+crate::impl_tagged_registry!(TrimPatternRegistry, "trim pattern");
 
 impl RegistryHolderEntry for TrimPattern {
     type Value = TrimPatternValue;

@@ -75,7 +75,7 @@ pub(super) fn potion_use_on(context: &mut UseOnContext) -> InteractionResult {
     let block_state = context.world.get_block_state(pos);
     if !block_state
         .get_block()
-        .has_tag(&BlockTag::CONVERTIBLE_TO_MUD)
+        .has_tag(BlockTag::CONVERTIBLE_TO_MUD)
     {
         return InteractionResult::Pass;
     }

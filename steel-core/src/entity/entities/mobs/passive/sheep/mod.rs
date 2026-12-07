@@ -141,7 +141,7 @@ impl SheepEntity {
                     |item_stack| {
                         REGISTRY
                             .items
-                            .is_in_tag(item_stack.item(), &ItemTag::SHEEP_FOOD)
+                            .is_in_tag(item_stack.item(), ItemTag::SHEEP_FOOD)
                     },
                     false,
                 ),
@@ -169,7 +169,7 @@ impl SheepEntity {
     pub fn is_food(item_stack: &ItemStack) -> bool {
         REGISTRY
             .items
-            .is_in_tag(item_stack.item(), &ItemTag::SHEEP_FOOD)
+            .is_in_tag(item_stack.item(), ItemTag::SHEEP_FOOD)
     }
 
     /// Returns the current wool color (vanilla `Sheep.getColor`).

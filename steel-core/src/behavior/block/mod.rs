@@ -1142,7 +1142,7 @@ pub trait BlockBehavior: Send + Sync {
         if context.velocity.y >= 0.0
             || restitution <= 0.0
             || context.suppresses_bounce
-            || state.get_block().has_tag(&BlockTag::SUPPRESSES_BOUNCE)
+            || state.get_block().has_tag(BlockTag::SUPPRESSES_BOUNCE)
             || -context.velocity.y <= context.gravity
         {
             (
@@ -1265,10 +1265,10 @@ pub trait BlockBehavior: Send + Sync {
         let old_block = old_state.get_block();
         let new_block = new_state.get_block();
         new_block.key.namespace == Identifier::VANILLA_NAMESPACE
-            && ((old_block.has_tag(&BlockTag::COPPER_CHESTS)
-                && new_block.has_tag(&BlockTag::COPPER_CHESTS))
-                || (old_block.has_tag(&BlockTag::COPPER_GOLEM_STATUES)
-                    && new_block.has_tag(&BlockTag::COPPER_GOLEM_STATUES)))
+            && ((old_block.has_tag(BlockTag::COPPER_CHESTS)
+                && new_block.has_tag(BlockTag::COPPER_CHESTS))
+                || (old_block.has_tag(BlockTag::COPPER_GOLEM_STATUES)
+                    && new_block.has_tag(BlockTag::COPPER_GOLEM_STATUES)))
     }
 
     /// Returns brushable-block data for archaeology brushing

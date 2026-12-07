@@ -179,7 +179,7 @@ impl BlockStateProviderEvaluator {
         let entries = match blocks {
             BlockHolderSet::Entries(entries) => entries.as_slice(),
             BlockHolderSet::Tag(tag) => {
-                tagged_blocks = registry.blocks.iter_tag(tag).collect();
+                tagged_blocks = registry.blocks.iter_tag(*tag).collect();
                 tagged_blocks.as_slice()
             }
         };

@@ -182,7 +182,7 @@ impl EnchantmentKind {
             enchantment_cost,
             REGISTRY
                 .enchantments
-                .iter_tag(&EnchantmentTag::IN_ENCHANTING_TABLE),
+                .iter_tag(EnchantmentTag::IN_ENCHANTING_TABLE),
         );
         if stack.is(&vanilla_items::BOOK) && list.len() > 1 {
             let removed = random.next_i32_bounded(list.len() as i32) as usize;

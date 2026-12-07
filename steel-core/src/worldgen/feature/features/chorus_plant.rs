@@ -15,7 +15,7 @@ impl FeatureDecorationRunner {
             || !region
                 .block_state(origin.below())
                 .get_block()
-                .has_tag(&BlockTag::SUPPORTS_CHORUS_PLANT)
+                .has_tag(BlockTag::SUPPORTS_CHORUS_PLANT)
         {
             return false;
         }

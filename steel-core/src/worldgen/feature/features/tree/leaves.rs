@@ -203,7 +203,7 @@ impl FeatureDecorationRunner {
         state: BlockStateId,
         neighbor_state: BlockStateId,
     ) {
-        if !state.get_block().has_tag(&BlockTag::LEAVES) {
+        if !state.get_block().has_tag(BlockTag::LEAVES) {
             return;
         }
 
@@ -228,7 +228,7 @@ impl FeatureDecorationRunner {
     fn tree_optional_leaf_distance_at(state: BlockStateId) -> Option<u8> {
         if state
             .get_block()
-            .has_tag(&BlockTag::PREVENTS_NEARBY_LEAF_DECAY)
+            .has_tag(BlockTag::PREVENTS_NEARBY_LEAF_DECAY)
         {
             return Some(0);
         }
