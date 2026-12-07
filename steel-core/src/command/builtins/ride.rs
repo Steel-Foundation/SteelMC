@@ -135,20 +135,36 @@ mod tests {
         let Ok(dispatcher) = create_dispatcher() else {
             panic!("built-in commands should register");
         };
-        let me = child(&dispatcher, dispatcher.root(), "me");
-        let Some(_me_node) = dispatcher.node(me) else {
-            panic!("clear node should exist");
+        let ride = child(&dispatcher, dispatcher.root(), "ride");
+        let Some(ride_node) = dispatcher.node(ride) else {
+            panic!("ride node should exist");
         };
+        assert!(ride_node.is_restricted());
 
-        let action = child(&dispatcher, me, "action");
+        let target = child(&dispatcher, ride, "target");
         assert_eq!(
             dispatcher
-                .node(action)
+                .node(target)
                 .and_then(|node| node.argument_type()),
-            Some(&SteelArgumentType::message())
+            Some(&SteelArgumentType::entity())
+        );
+        let mount = child(&dispatcher, target, "mount");
+
+        let vehicle = child(&dispatcher, mount, "vehicle");
+        assert_eq!(
+            dispatcher
+                .node(target)
+                .and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::entity())
         );
         assert!(matches!(
-            dispatcher.node(action),
+            dispatcher.node(vehicle),
+            Some(node) if node.is_executable()
+        ));
+
+        let dismount = child(&dispatcher, target, "dismount");
+        assert!(matches!(
+            dispatcher.node(dismount),
             Some(node) if node.is_executable()
         ));
     }
