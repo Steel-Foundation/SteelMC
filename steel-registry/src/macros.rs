@@ -36,13 +36,17 @@ macro_rules! impl_registry_ext {
     };
 }
 
-/// Implements registry-identity equality for an entry type by key.
+/// Implements registry-identity equality for an entry type by address.
+///
+/// A registered entry lives at one address for the whole process, so two
+/// references are the same entry exactly when they point to the same place.
+/// Registering two entries under one key is not supported.
 #[macro_export]
 macro_rules! impl_registry_entry_eq {
     ($Entry:ty) => {
         impl ::core::cmp::PartialEq for $Entry {
             fn eq(&self, other: &Self) -> bool {
-                self.key == other.key
+                ::core::ptr::eq(self, other)
             }
         }
 
