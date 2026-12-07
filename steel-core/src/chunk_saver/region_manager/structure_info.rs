@@ -1,17 +1,14 @@
 use std::io;
 
 use steel_utils::ChunkPos;
-use tokio::{fs::File, io::AsyncReadExt, sync::oneshot};
+use tokio::{fs::File, sync::oneshot};
 
-use super::RegionManager;
+use super::{CorruptChunkData, RegionManager};
 use crate::{
     chunk::status::ChunkStatus,
     chunk_saver::{
-        ChunkStructureInfo, PersistentChunk,
-        format::{
-            CHUNK_TABLE_SIZE, FILE_HEADER_SIZE, FORMAT_VERSION, REGION_MAGIC, RegionHeader,
-            RegionPos, SECTOR_SIZE,
-        },
+        ChunkStructureInfo,
+        format::{RegionHeader, RegionPos},
     },
 };
 
@@ -44,53 +41,23 @@ impl RegionManager {
         let index = RegionHeader::chunk_index(x, z);
         // Serializes the read with region writes even when the file is not cached.
         let mut regions = self.regions.write().await;
-        if let Some(handle) = regions.get_mut(&region) {
-            let entry = handle.header.entries[index];
-            if !entry.exists() || entry.status < ChunkStatus::StructureStarts {
-                return Ok(None);
-            }
-            Self::validate_chunk_entry(entry, handle.file_sectors)?;
-            let bytes =
-                Self::read_chunk_data(&mut handle.file, entry.sector_offset, entry.size_bytes)
-                    .await?;
-            return Ok(Some((bytes, entry.status)));
-        }
-        let mut file = match File::open(self.region_path(region)).await {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
+        let mut uncached_handle;
+        let handle = if let Some(handle) = regions.get_mut(&region) {
+            handle
+        } else {
+            let file = match File::open(self.region_path(region)).await {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            uncached_handle = Self::read_region_file(file).await?;
+            &mut uncached_handle
         };
-        let mut prefix = [0; FILE_HEADER_SIZE];
-        file.read_exact(&mut prefix).await?;
-        if prefix[..4] != REGION_MAGIC
-            || u16::from_le_bytes([prefix[4], prefix[5]]) != FORMAT_VERSION
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "unsupported region header in structure scan",
-            ));
-        }
-        let mut table = vec![0; CHUNK_TABLE_SIZE];
-        file.read_exact(&mut table).await?;
-        let header = RegionHeader::from_bytes(&table).map_err(|index| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("invalid region chunk entry {index}"),
-            )
-        })?;
-        let size = file.metadata().await?.len();
-        let sectors = u32::try_from(size.div_ceil(SECTOR_SIZE as u64)).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "region file exceeds sector range",
-            )
-        })?;
-        Self::validate_region_entries(&header, sectors)?;
-        let entry = header.entries[index];
+        let entry = handle.header.entries[index];
         if !entry.exists() || entry.status < ChunkStatus::StructureStarts {
             return Ok(None);
         }
-        let bytes = Self::read_chunk_data(&mut file, entry.sector_offset, entry.size_bytes).await?;
+        let bytes = Self::read_chunk_data(handle, entry).await?;
         Ok(Some((bytes, entry.status)))
     }
 
@@ -98,10 +65,13 @@ impl RegionManager {
         compressed: &[u8],
         status: ChunkStatus,
     ) -> io::Result<Option<ChunkStructureInfo>> {
-        let data = zstd::decode_all(compressed)?;
-        let persistent: PersistentChunk<'_> = wincode::deserialize(&data)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        Ok(ChunkStructureInfo::from_persistent(&persistent, status))
+        Self::with_persistent_chunk(compressed, |persistent| {
+            Ok(ChunkStructureInfo::from_persistent(persistent, status))
+        })
+        .map_err(|error| match error {
+            CorruptChunkData::Decompression(error) => error,
+            error => io::Error::new(io::ErrorKind::InvalidData, error),
+        })
     }
 }
 
@@ -112,7 +82,7 @@ mod tests {
         Chunk,
         section::{ChunkSection, Sections},
     };
-    use crate::chunk_saver::ChunkStorage;
+    use crate::chunk_saver::{ChunkStorage, format::SECTOR_SIZE};
     use std::{env::temp_dir, sync::Weak};
     use steel_registry::init_vanilla_registry;
     use tokio::{
