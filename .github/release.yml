@@ -10,7 +10,7 @@ changelog:
       labels: [Entity, Mob]
     - title: Performance
       labels: [Performance]
-    - title: Features
-      labels: ["*"]
     - title: Bugs
       labels: [Bug]
+    - title: Features
+      labels: ["*"]
