@@ -119,7 +119,7 @@ impl StructureTemplate {
             StructureProcessorKind::ProtectedBlocks { cannot_replace } => {
                 let existing =
                     Self::block_for_state(registry, region.block_state(current.world_pos));
-                (!existing.has_tag(cannot_replace)).then_some(current)
+                (!existing.has_tag(cannot_replace.as_ref())).then_some(current)
             }
             StructureProcessorKind::Rule { rules } => {
                 let mut rule_random =

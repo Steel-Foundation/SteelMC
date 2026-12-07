@@ -320,8 +320,8 @@ mod tests {
         );
         assert_eq!(
             saddle_equippable.allowed_entities,
-            Some(EquippableAllowedEntities::Tag(
-                EntityTypeTag::CAN_EQUIP_SADDLE.key().clone()
+            Some(EquippableAllowedEntities::from_tag(
+                EntityTypeTag::CAN_EQUIP_SADDLE
             ))
         );
 

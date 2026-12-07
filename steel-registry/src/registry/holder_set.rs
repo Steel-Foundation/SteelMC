@@ -1,5 +1,6 @@
 //! Registry-backed holder sets used by vanilla codecs.
 
+use std::borrow::Cow;
 use std::fmt::Debug;
 use std::io::{Cursor, Error, Result, Write};
 use std::str::FromStr;
@@ -26,7 +27,7 @@ use crate::potion::Potion;
 use crate::trim_material::TrimMaterial;
 use crate::trim_pattern::TrimPattern;
 use crate::villager_type::VillagerType;
-use crate::{REGISTRY, RegistryEntry, RegistryExt, TaggedRegistryExt};
+use crate::{REGISTRY, RegistryEntry, RegistryExt, TagRef, TaggedRegistryExt};
 
 /// Registry operations required by a [`RegistryHolderSet`].
 ///
@@ -54,7 +55,7 @@ pub trait RegistryHolderSetEntry: RegistryEntry + Debug + Send + Sync {
 #[derive(Debug, PartialEq, Eq)]
 pub enum RegistryHolderSet<T: RegistryHolderSetEntry> {
     /// A named registry tag.
-    Tag(Identifier),
+    Tag(Cow<'static, Identifier>),
     /// An ordered list of direct registry references.
     Direct(Vec<&'static T>),
 }
@@ -69,6 +70,18 @@ impl<T: RegistryHolderSetEntry> Clone for RegistryHolderSet<T> {
 }
 
 impl<T: RegistryHolderSetEntry> RegistryHolderSet<T> {
+    /// Builds a holder set that borrows a typed tag's static key.
+    #[must_use]
+    pub const fn from_tag(tag: TagRef<T>) -> Self {
+        Self::Tag(Cow::Borrowed(tag.key()))
+    }
+
+    /// Builds a holder set from an owned tag key, such as a decoded identifier.
+    #[must_use]
+    pub const fn from_tag_key(key: Identifier) -> Self {
+        Self::Tag(Cow::Owned(key))
+    }
+
     /// Returns whether this holder set contains `entry`.
     #[must_use]
     pub fn contains(&self, entry: &'static T) -> bool {
@@ -86,7 +99,7 @@ impl<T: RegistryHolderSetEntry> RegistryHolderSet<T> {
                 if !T::holder_set_tag_exists(&tag) {
                     return None;
                 }
-                return Some(Self::Tag(tag));
+                return Some(Self::from_tag_key(tag));
             }
 
             let key = Identifier::from_str(&value).ok()?;
@@ -164,7 +177,7 @@ impl<T: RegistryHolderSetEntry> ReadFrom for RegistryHolderSet<T> {
                     T::REGISTRY_NAME
                 )));
             }
-            return Ok(Self::Tag(tag));
+            return Ok(Self::from_tag_key(tag));
         }
 
         let count = encoded_count
@@ -299,7 +312,7 @@ mod tests {
     fn persistent_codec_matches_vanilla_holder_set_shapes() {
         init_vanilla_registry();
 
-        let tag = RegistryHolderSet::<Item>::Tag(ItemTag::WOOL.key().clone());
+        let tag = RegistryHolderSet::from_tag(ItemTag::WOOL);
         assert_eq!(
             tag.clone().to_nbt_tag(),
             NbtTag::String("#minecraft:wool".into())
@@ -312,7 +325,7 @@ mod tests {
             Some(tag)
         );
         assert_eq!(
-            RegistryHolderSet::<Item>::Tag(ItemTag::WOOL.key().clone()).compute_hash(),
+            RegistryHolderSet::from_tag(ItemTag::WOOL).compute_hash(),
             NbtTag::String("#minecraft:wool".into()).compute_hash()
         );
 
@@ -357,7 +370,7 @@ mod tests {
         init_vanilla_registry();
 
         for holder_set in [
-            RegistryHolderSet::<Item>::Tag(ItemTag::WOOL.key().clone()),
+            RegistryHolderSet::from_tag(ItemTag::WOOL),
             RegistryHolderSet::Direct(vec![&vanilla_items::STICK, &vanilla_items::DIAMOND]),
             RegistryHolderSet::Direct(Vec::new()),
         ] {
@@ -410,7 +423,7 @@ mod tests {
     fn contains_resolves_tags_and_direct_entries() {
         init_vanilla_registry();
 
-        let tag = RegistryHolderSet::<Item>::Tag(ItemTag::WOOL.key().clone());
+        let tag = RegistryHolderSet::from_tag(ItemTag::WOOL);
         assert!(tag.contains(&vanilla_items::WHITE_WOOL));
         assert!(!tag.contains(&vanilla_items::STICK));
 
@@ -431,7 +444,7 @@ mod tests {
         );
         let missing_tag = Identifier::new_static("steel", "missing");
         assert!(
-            RegistryHolderSet::<Item>::Tag(missing_tag)
+            RegistryHolderSet::<Item>::from_tag_key(missing_tag)
                 .write(&mut Vec::new())
                 .is_err()
         );
