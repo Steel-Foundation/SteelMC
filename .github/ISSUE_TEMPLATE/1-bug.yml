@@ -1,0 +1,67 @@
+name: Bug
+description: Something behaves differently from vanilla, or works wrong.
+labels: ["Bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened, and what vanilla does instead.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: SteelMC version or commit
+      description: The release tag, or the commit hash if you built from source.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you run the server
+      options:
+        - Release binary
+        - Built from source
+        - Docker
+        - Pterodactyl
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: OS
+      description: For example "Windows 11 24H2", "Ubuntu 24.04" or "macOS 15".
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce (if applicable)
+      description: |
+        Include the commands you ran, if any.
+        Or paste a [Flint](https://github.com/FlintTestMC/FlintBenchmark) test that reproduces the bug, to add to the test suite.
+      placeholder: |
+        1.
+        2.
+        3.
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (if applicable)
+      description: |
+        Paste the log as it is. It is shown as a code block automatically, so no backticks are needed.
+        The server writes it to `.logs/latest.log` or copy the console output.
+      placeholder: Paste the full log here.
+      render: text
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: This wasn't already reported (I have searched the issues on GitHub).
+          required: true
