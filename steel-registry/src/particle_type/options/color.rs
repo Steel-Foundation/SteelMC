@@ -1,4 +1,5 @@
 use crate::particle_type::ParticleOptions;
+use crate::particle_type::options::{get_tag, parse_argb_color};
 use simdnbt::owned::NbtCompound;
 use std::io::Cursor;
 use steel_utils::serial::{ReadFrom, WriteTo};
@@ -36,6 +37,8 @@ impl ParticleOptions for ColorParticleOption {
     }
 
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
-        todo!()
+        Ok(Self::new(ArgbColor::new(parse_argb_color(get_tag(
+            nbt, "color",
+        )?)?)))
     }
 }
