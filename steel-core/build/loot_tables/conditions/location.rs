@@ -9,13 +9,13 @@ use super::super::{
 };
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct LocationCheck {
-    #[serde(default, rename = "offsetX")]
+    #[serde(default)]
     offset_x: i32,
-    #[serde(default, rename = "offsetY")]
+    #[serde(default)]
     offset_y: i32,
-    #[serde(default, rename = "offsetZ")]
+    #[serde(default)]
     offset_z: i32,
     predicate: Option<LocationPredicate>,
 }
