@@ -1,5 +1,5 @@
 use std::{
-    mem,
+    mem, ptr,
     sync::{Arc, Weak},
 };
 
@@ -11,9 +11,12 @@ use steel_registry::data_components::vanilla_components::{
 };
 use steel_registry::item_stack::ItemStack;
 use steel_registry::{RegistryExt, block_entity_type::BlockEntityTypeRef};
-use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, locks::SyncMutex};
+use steel_utils::{
+    BlockPos, BlockStateId, ChunkPos, DowncastType, DowncastTypeKey, locks::SyncMutex,
+};
 
 use crate::block_entity::{BlockEntityBase, ImplicitComponentGetter, RandomizableContainer};
+use crate::chunk::status::ChunkStatus;
 use crate::entity::LivingEntity;
 use crate::inventory::container::{Container, load_all_items};
 use crate::inventory::lock::{ContainerRef, SharedContainer};
@@ -234,8 +237,19 @@ impl RandomizableContainerStorage {
             container.generation = container.generation.wrapping_add(1);
             (loot, container.generation, completion)
         };
+        let pos = base.pos();
+        // Keep the holder to mark it dirty during unload.
+        let owning_holder = world
+            .chunk_map
+            .active_full_chunk_holder(ChunkPos::from_block_pos(pos))
+            .filter(|holder| {
+                holder
+                    .try_chunk(ChunkStatus::Full)
+                    .and_then(|chunk| chunk.get_block_entity(pos))
+                    .is_some_and(|owner| ptr::eq(owner.base(), base.as_ref()))
+            });
         let params = LootParams {
-            origin: Some(base.pos().get_center()),
+            origin: Some(pos.get_center()),
             luck: player.map_or(0.0, LivingEntity::get_luck),
             this_entity: player.map(|player| LootEntitySnapshot::capture(player)),
             ..LootParams::default()
@@ -254,6 +268,12 @@ impl RandomizableContainerStorage {
                 container.loot_table = None;
                 container.pending = None;
                 generated.fill(&mut *container);
+            }
+            if let Some(chunk) = owning_holder
+                .as_deref()
+                .and_then(|holder| holder.try_chunk(ChunkStatus::Full))
+            {
+                chunk.mark_dirty();
             }
             base.set_changed();
             Ok(())
