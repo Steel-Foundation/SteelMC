@@ -1,6 +1,8 @@
 use crate::particle_type::ParticleOptions;
+use crate::particle_type::options::get_tag;
 use simdnbt::owned::NbtCompound;
 use std::io::Cursor;
+use steel_utils::nbt::NbtNumeric;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, DowncastTypeKey};
 
@@ -36,6 +38,8 @@ impl ParticleOptions for GeyserParticleOptions {
     }
 
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
-        todo!()
+        let tag = get_tag(nbt, "water_blocks")?;
+        let delay = tag.codec_i32().ok_or_else(|| "Not a number".to_owned())?;
+        Ok(Self::new(delay))
     }
 }
