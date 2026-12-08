@@ -7,6 +7,7 @@ use crate::{REGISTRY, RegistryExt};
 use glam::DVec3;
 use rustc_hash::FxHashMap;
 use simdnbt::owned::NbtCompound;
+use simdnbt::owned::NbtTag;
 use steel_utils::codec::VarInt;
 use steel_utils::nbt::NbtNumeric;
 use steel_utils::serial::{ReadFrom, WriteTo};
@@ -680,7 +681,9 @@ impl ParticleOptions for SculkChargeParticleOptions {
     }
 
     fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String> {
-        todo!()
+        let tag = get_tag(nbt, "roll")?;
+        let roll = tag.codec_f32().ok_or_else(|| "Not a number".to_owned())?;
+        Ok(Self::new(roll))
     }
 }
 
@@ -716,9 +719,7 @@ impl ParticleOptions for ShriekParticleOption {
     }
 
     fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String> {
-        let Some(tag) = nbt.get("delay") else {
-            return Err(format!("No key delay in MapLike[{}]", nbt.to_snbt()));
-        };
+        let tag = get_tag(nbt, "delay")?;
         let delay = tag.codec_i32().ok_or_else(|| "Not a number".to_owned())?;
         Ok(Self::new(delay))
     }
@@ -854,6 +855,13 @@ fn read_nbt<T: ParticleOptions>(
     nbt: &NbtCompound,
 ) -> std::result::Result<Box<dyn ErasedParticleOptions>, String> {
     Ok(Box::new(T::from_nbt(nbt)?))
+}
+
+fn get_tag<'a>(nbt: &'a NbtCompound, key: &str) -> std::result::Result<&'a NbtTag, String> {
+    let Some(tag) = nbt.get(key) else {
+        return Err(format!("No key {} in MapLike[{}]", key, nbt.to_snbt()));
+    };
+    Ok(tag)
 }
 
 #[cfg(test)]

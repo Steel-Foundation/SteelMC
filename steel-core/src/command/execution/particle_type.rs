@@ -1,7 +1,7 @@
 use super::argument::parse_identifier;
 use crate::command::brigadier::{CommandSyntaxError, CommandSyntaxErrorKind, StringReader};
 use simdnbt::owned::NbtCompound;
-use steel_registry::particle_type::{ParticleData, ParticleType, ParticleTypeRef};
+use steel_registry::particle_type::ParticleData;
 use steel_registry::{REGISTRY, RegistryExt as _};
 use steel_utils::nbt::parse_snbt_compound_argument;
 use steel_utils::translations;
@@ -9,13 +9,13 @@ use steel_utils::translations::PARTICLE_INVALID_OPTIONS;
 
 pub(super) fn parse_particle(
     reader: &mut StringReader<'_>,
-) -> Result<ParticleTypeRef, CommandSyntaxError> {
+) -> Result<ParticleData, CommandSyntaxError> {
     let start = reader.checkpoint();
     let result = parse_particle_inner(reader);
     if result.is_err() {
         reader.restore(start);
     }
-    Ok(result?.particle_type())
+    result
 }
 
 fn parse_particle_inner(reader: &mut StringReader<'_>) -> Result<ParticleData, CommandSyntaxError> {
