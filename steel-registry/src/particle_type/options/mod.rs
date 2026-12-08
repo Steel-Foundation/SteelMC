@@ -19,6 +19,7 @@ pub use dust::DustParticleOptions;
 pub use dust_color_transition::DustColorTransitionOptions;
 pub use geyser::GeyserParticleOptions;
 pub use geyser_base::GeyserBaseParticleOptions;
+use glam::DVec3;
 pub use item::ItemParticleOption;
 pub use power::PowerParticleOption;
 pub use sculk_charge::SculkChargeParticleOptions;
@@ -76,4 +77,23 @@ fn parse_rgb_color(tag: &NbtTag) -> Result<i32, String> {
 
 fn parse_argb_color(tag: &NbtTag) -> Result<i32, String> {
     parse_packed_color(tag, true)
+}
+
+pub(super) fn parse_dvec3(tag: &NbtTag) -> Result<DVec3, String> {
+    let values = nbt_collection_values(tag).ok_or_else(|| "Not a list".to_owned())?;
+    if values.len() != 3 {
+        return Err(format!("List must have 3 elements, got {}", values.len()));
+    }
+
+    let x = values[0]
+        .codec_f64()
+        .ok_or_else(|| "Not a number".to_owned())?;
+    let y = values[1]
+        .codec_f64()
+        .ok_or_else(|| "Not a number".to_owned())?;
+    let z = values[2]
+        .codec_f64()
+        .ok_or_else(|| "Not a number".to_owned())?;
+
+    Ok(DVec3::new(x, y, z))
 }

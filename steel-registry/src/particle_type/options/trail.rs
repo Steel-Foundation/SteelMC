@@ -1,8 +1,10 @@
 use crate::particle_type::ParticleOptions;
+use crate::particle_type::options::{get_tag, parse_dvec3, parse_rgb_color};
 use glam::DVec3;
 use simdnbt::owned::NbtCompound;
 use std::io::Cursor;
 use steel_utils::codec::VarInt;
+use steel_utils::nbt::NbtNumeric;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, DowncastTypeKey, RgbColor};
 
@@ -60,6 +62,15 @@ impl ParticleOptions for TrailParticleOption {
     }
 
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
-        todo!()
+        let target = parse_dvec3(get_tag(nbt, "target")?)?;
+        let color = parse_rgb_color(get_tag(nbt, "color")?)?;
+        let duration = get_tag(nbt, "duration")?
+            .codec_i32()
+            .ok_or_else(|| "Not a number".to_owned())?;
+        if duration < 1 {
+            return Err(format!("Value must be positive: {duration}"));
+        }
+
+        Ok(Self::new(target, RgbColor::new(color), duration))
     }
 }
