@@ -27,6 +27,7 @@ pub use shriek::ShriekParticleOption;
 use simdnbt::owned::{NbtCompound, NbtTag};
 pub use simple::SimpleParticleOptions;
 pub use spell::SpellParticleOption;
+use steel_utils::Identifier;
 use steel_utils::nbt::{NbtNumeric, nbt_collection_values};
 use text_components::nbt::ToSNBT;
 pub use trail::TrailParticleOption;
@@ -96,4 +97,17 @@ pub(super) fn parse_dvec3(tag: &NbtTag) -> Result<DVec3, String> {
         .ok_or_else(|| "Not a number".to_owned())?;
 
     Ok(DVec3::new(x, y, z))
+}
+
+fn parse_identifier(raw: &str) -> Result<Identifier, String> {
+    let (namespace, path) = match raw.split_once(':') {
+        Some((ns, path)) => (ns, path),
+        None => ("minecraft", raw),
+    };
+
+    if !Identifier::validate(namespace, path) {
+        return Err(format!("Not a valid resource location: {raw}"));
+    }
+
+    Ok(Identifier::new(namespace.to_owned(), path.to_owned()))
 }
