@@ -3,7 +3,6 @@ use crate::particle_type::options::{get_tag, parse_rgb_color};
 use simdnbt::owned::NbtCompound;
 use std::io::Cursor;
 use steel_utils::nbt::NbtNumeric;
-use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, DowncastTypeKey, RgbColor};
 

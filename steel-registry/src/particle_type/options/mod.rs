@@ -58,7 +58,7 @@ fn parse_packed_color(tag: &NbtTag, has_alpha: bool) -> Result<i32, String> {
     let read_channel = |index: usize| -> Result<i32, String> {
         let v = values[index]
             .codec_f32()
-            .ok_or_else(|| "Not a number".to_owned())?;
+            .ok_or_else(|| format!("Index {} is not a number", index))?;
         Ok(((v * 255.0).floor() as i32).clamp(0, 255))
     };
 

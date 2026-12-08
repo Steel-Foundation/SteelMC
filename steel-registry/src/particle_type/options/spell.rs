@@ -1,6 +1,8 @@
 use crate::particle_type::ParticleOptions;
+use crate::particle_type::options::parse_rgb_color;
 use simdnbt::owned::NbtCompound;
 use std::io::Cursor;
+use steel_utils::nbt::NbtNumeric;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, DowncastTypeKey, RgbColor};
 
@@ -43,6 +45,11 @@ impl ParticleOptions for SpellParticleOption {
     }
 
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
-        todo!()
+        let color = nbt.get("color").map_or(Ok(-1), parse_rgb_color)?;
+        let power = nbt.get("power").map_or(Ok(1.0), |tag| {
+            tag.codec_f32().ok_or_else(|| "Not a number".to_owned())
+        })?;
+
+        Ok(Self::new(RgbColor::new(color), power))
     }
 }
