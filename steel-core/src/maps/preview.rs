@@ -1,6 +1,5 @@
 use std::{io, sync::Arc};
 
-use rustc_hash::FxHashMap;
 use steel_math::trig;
 use steel_registry::{
     REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_biome_tags,
@@ -77,10 +76,10 @@ impl MapItemSavedData {
         let mut cached: Option<MapChunk> = None;
         let mut cached_pos = None;
         let mut generated_positions = Vec::new();
-        let mut generated_indices = FxHashMap::default();
         let mut generated_pixels = Vec::new();
         for row in 0..MAP_SIZE {
             for column in 0..MAP_SIZE {
+                let pixel = row * MAP_SIZE + column;
                 let sample = BlockPos::new(
                     start_x.wrapping_add(column as i32).wrapping_mul(scale),
                     world.sea_level(),
@@ -120,15 +119,12 @@ impl MapItemSavedData {
                     };
                     biome
                 } else {
-                    let index = *generated_indices.entry(quart).or_insert_with(|| {
-                        let index = generated_positions.len();
-                        generated_positions.push(quart);
-                        index
-                    });
-                    generated_pixels.push((row * MAP_SIZE + column, index));
+                    // Repeated positions can update the biome hint.
+                    generated_positions.push(quart);
+                    generated_pixels.push(pixel);
                     continue;
                 };
-                watery[row * MAP_SIZE + column] = REGISTRY
+                watery[pixel] = REGISTRY
                     .biomes
                     .is_in_tag(biome, &vanilla_biome_tags::BiomeTag::WATER_ON_MAP_OUTLINES);
             }
@@ -141,11 +137,10 @@ impl MapItemSavedData {
                 return;
             }
             let generated = context.generator.noise_biomes(&generated_positions);
-            for (pixel, index) in generated_pixels {
-                watery[pixel] = REGISTRY.biomes.is_in_tag(
-                    generated[index],
-                    &vanilla_biome_tags::BiomeTag::WATER_ON_MAP_OUTLINES,
-                );
+            for (pixel, biome) in generated_pixels.into_iter().zip(generated) {
+                watery[pixel] = REGISTRY
+                    .biomes
+                    .is_in_tag(biome, &vanilla_biome_tags::BiomeTag::WATER_ON_MAP_OUTLINES);
             }
             if ready.send(Self::draw_biome_preview(&watery)).is_err() {
                 tracing::trace!("Discarding cancelled map biome preview");

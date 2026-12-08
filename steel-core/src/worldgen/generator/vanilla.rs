@@ -375,7 +375,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
         let mut sampler = self.biome_source.chunk_sampler();
         positions
             .iter()
-            .map(|pos| sampler.sample_without_biome_cache(pos.x, pos.y, pos.z))
+            .map(|pos| sampler.sample(pos.x, pos.y, pos.z))
             .collect()
     }
 

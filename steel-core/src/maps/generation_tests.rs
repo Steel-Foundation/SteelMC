@@ -341,6 +341,71 @@ impl MapWorld {
 }
 
 #[test]
+fn biome_preview_keeps_the_hint_in_pixel_order() {
+    use crate::maps::{HALF_MAP_SIZE, MAP_SIZE};
+    use crate::world::LevelReader;
+    use crate::worldgen::generator::vanilla::fuzzed_biome_quart_position;
+    use steel_registry::{REGISTRY, TaggedRegistryExt, vanilla_biome_tags::BiomeTag};
+    use steel_worldgen::biomes::{BiomeSourceKind, obfuscate_biome_seed};
+
+    // This coastline has biome ties at repeated quart positions.
+    const CENTER_X: i32 = 896;
+    const CENTER_Z: i32 = -1024;
+    let test = MapWorld::new(0, 1);
+    let world = &test.world;
+    let data = Arc::new(SyncMutex::new(MapItemSavedData::create_fresh(
+        f64::from(CENTER_X),
+        f64::from(CENTER_Z),
+        0,
+        true,
+        true,
+        world.key.clone(),
+    )));
+
+    let source = BiomeSourceKind::overworld(test.seed as u64);
+    let mut sampler = source.chunk_sampler();
+    let seed = obfuscate_biome_seed(test.seed);
+    let mut watery = [false; MAP_SIZE * MAP_SIZE];
+    for (pixel, is_watery) in watery.iter_mut().enumerate() {
+        let pos = BlockPos::new(
+            CENTER_X + (pixel % MAP_SIZE) as i32 - HALF_MAP_SIZE,
+            world.sea_level(),
+            CENTER_Z + (pixel / MAP_SIZE) as i32 - HALF_MAP_SIZE,
+        );
+        let quart = fuzzed_biome_quart_position(seed, pos);
+        let biome = sampler.sample(quart.x, quart.y, quart.z);
+        *is_watery = REGISTRY
+            .biomes
+            .is_in_tag(biome, &BiomeTag::WATER_ON_MAP_OUTLINES);
+    }
+    let mut expected = [0; MAP_SIZE * MAP_SIZE];
+    for (x, z, color) in MapItemSavedData::draw_biome_preview(&watery) {
+        expected[usize::from(z) * MAP_SIZE + usize::from(x)] = color;
+    }
+
+    test.runtime.block_on(async {
+        MapItemSavedData::render_biome_preview(&data, world)
+            .await
+            .expect("biome preview");
+        test.stop_generation().await;
+    });
+    let root = test.root.clone();
+    drop(test);
+    fs::remove_dir_all(root).expect("remove preview test world");
+
+    let different_pixel = data
+        .lock()
+        .colors()
+        .iter()
+        .zip(&expected)
+        .position(|(actual, expected)| actual != expected);
+    assert_eq!(
+        different_pixel, None,
+        "map must match serial biome sampling"
+    );
+}
+
+#[test]
 fn generated_exploration_map_and_structure_claims_survive_save_reload() {
     thread::Builder::new()
         .stack_size(DEBUG_STACK_SIZE)
