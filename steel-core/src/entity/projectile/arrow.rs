@@ -437,8 +437,13 @@ pub(crate) trait AbstractArrow: Projectile + Sized {
     /// weapon is a different item (for example a bow firing an arrow).
     ///
     /// Arrow overrides call this from [`Projectile::apply_on_projectile_spawned`].
-    fn arrow_apply_on_projectile_spawned(&self, world: &World, pickup_item_stack: &mut ItemStack) {
-        self.projectile_apply_on_projectile_spawned(world, pickup_item_stack);
+    fn arrow_apply_on_projectile_spawned(
+        &self,
+        projectile: &SharedEntity,
+        world: &World,
+        pickup_item_stack: &mut ItemStack,
+    ) {
+        self.projectile_apply_on_projectile_spawned(projectile, world, pickup_item_stack);
 
         let Some(mut weapon) = self.get_weapon_item() else {
             return;
@@ -449,7 +454,7 @@ pub(crate) trait AbstractArrow: Projectile + Sized {
         if enchantment_helper::on_projectile_spawned(
             world,
             &mut weapon,
-            self.as_entity_event_source(),
+            projectile,
             self.get_owner().as_ref(),
         ) {
             self.on_item_break(&weapon);

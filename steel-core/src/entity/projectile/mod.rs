@@ -805,8 +805,16 @@ pub trait Projectile: Entity + ProjectileEventSource {
 
     /// Overrides call [`Projectile::projectile_apply_on_projectile_spawned`] to
     /// run the base behavior.
-    fn apply_on_projectile_spawned(&self, world: &World, pickup_item_stack: &mut ItemStack) {
-        self.projectile_apply_on_projectile_spawned(world, pickup_item_stack);
+    ///
+    /// `projectile` is this entity's shared handle; enchantment effects such as
+    /// `minecraft:explode` need it as an owned source.
+    fn apply_on_projectile_spawned(
+        &self,
+        projectile: &SharedEntity,
+        world: &World,
+        pickup_item_stack: &mut ItemStack,
+    ) {
+        self.projectile_apply_on_projectile_spawned(projectile, world, pickup_item_stack);
     }
 
     /// Shared `Projectile.applyOnProjectileSpawned` body.
@@ -815,6 +823,7 @@ pub trait Projectile: Entity + ProjectileEventSource {
     /// handler for this call.
     fn projectile_apply_on_projectile_spawned(
         &self,
+        projectile: &SharedEntity,
         world: &World,
         pickup_item_stack: &mut ItemStack,
     ) {
@@ -822,7 +831,7 @@ pub trait Projectile: Entity + ProjectileEventSource {
         let _ = enchantment_helper::on_projectile_spawned(
             world,
             pickup_item_stack,
-            self.as_entity_event_source(),
+            projectile,
             owner.as_ref(),
         );
     }
@@ -934,7 +943,7 @@ where
         return None;
     }
     if let Some(projectile) = entity.as_projectile() {
-        projectile.apply_on_projectile_spawned(world, item_stack);
+        projectile.apply_on_projectile_spawned(&entity, world, item_stack);
     }
 
     Some(entity)
@@ -963,7 +972,7 @@ pub fn spawn_projectile(
         return None;
     }
     if let Some(projectile_capability) = projectile.as_projectile() {
-        projectile_capability.apply_on_projectile_spawned(world, pickup_item_stack);
+        projectile_capability.apply_on_projectile_spawned(&projectile, world, pickup_item_stack);
     }
 
     Some(projectile)
