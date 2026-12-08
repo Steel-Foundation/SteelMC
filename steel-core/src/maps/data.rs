@@ -7,8 +7,13 @@ use std::{
 use steel_math::{DEGREE_180, DEGREE_360};
 use steel_protocol::packets::game::{CMapItemData, MapDecoration, MapPatch};
 use steel_registry::{
-    DyeColor, RegistryReference, data_components::vanilla_components::MapId, item_stack::ItemStack,
-    map_decoration_type::MapDecorationTypeRef, vanilla_map_decoration_types,
+    DyeColor, RegistryReference,
+    data_components::vanilla_components::{
+        MAP_DECORATIONS, MapDecorationEntry, MapDecorations, MapId,
+    },
+    item_stack::ItemStack,
+    map_decoration_type::MapDecorationTypeRef,
+    vanilla_map_decoration_types,
 };
 use steel_utils::{BlockPos, Identifier};
 use text_components::TextComponent;
@@ -140,9 +145,6 @@ impl MapItemSavedData {
         key: String,
         decoration_type: MapDecorationTypeRef,
     ) {
-        use steel_registry::data_components::vanilla_components::{
-            MAP_DECORATIONS, MapDecorationEntry, MapDecorations,
-        };
         let entry = MapDecorationEntry::new(
             RegistryReference::new(decoration_type),
             f64::from(pos.0.x),
