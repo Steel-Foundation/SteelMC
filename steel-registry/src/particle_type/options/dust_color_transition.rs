@@ -1,6 +1,8 @@
 use crate::particle_type::ParticleOptions;
+use crate::particle_type::options::{get_tag, parse_rgb_color};
 use simdnbt::owned::NbtCompound;
 use std::io::Cursor;
+use steel_utils::nbt::NbtNumeric;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, DowncastTypeKey, RgbColor};
 
@@ -59,6 +61,19 @@ impl ParticleOptions for DustColorTransitionOptions {
     }
 
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
-        todo!()
+        let from_color = parse_rgb_color(get_tag(nbt, "from_color")?)?;
+        let to_color = parse_rgb_color(get_tag(nbt, "to_color")?)?;
+        let scale_tag = get_tag(nbt, "scale")?;
+        let scale = scale_tag
+            .codec_f32()
+            .ok_or_else(|| "Not a number".to_owned())?;
+        if !scale.is_finite() || !(0.01..=4.0).contains(&scale) {
+            return Err(format!("Value must be within range [0.01:4.0]: {scale}"));
+        }
+        Ok(Self::new(
+            RgbColor::new(from_color),
+            RgbColor::new(to_color),
+            scale,
+        ))
     }
 }
