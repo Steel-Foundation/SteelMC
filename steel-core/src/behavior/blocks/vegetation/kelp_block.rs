@@ -59,7 +59,7 @@ impl KelpBlock {
         let attached_state = world.get_block_state(attached_pos);
         if attached_state
             .get_block()
-            .has_tag(&BlockTag::CANNOT_SUPPORT_KELP)
+            .has_tag(BlockTag::CANNOT_SUPPORT_KELP)
         {
             return false;
         }

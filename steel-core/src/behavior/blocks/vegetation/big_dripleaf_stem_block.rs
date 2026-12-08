@@ -63,7 +63,7 @@ impl BlockBehavior for BigDripleafStemBlock {
         let above_block = above.get_block();
 
         let below_check =
-            below_block == self.block || below_block.has_tag(&BlockTag::SUPPORTS_BIG_DRIPLEAF);
+            below_block == self.block || below_block.has_tag(BlockTag::SUPPORTS_BIG_DRIPLEAF);
         let above_check = above_block == self.block || above_block == &vanilla_blocks::BIG_DRIPLEAF;
 
         below_check && above_check

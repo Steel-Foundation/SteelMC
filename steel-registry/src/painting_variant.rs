@@ -146,11 +146,7 @@ crate::impl_registry!(
     painting_variants_by_key,
     painting_variants
 );
-crate::impl_tagged_registry!(
-    PaintingVariantRegistry,
-    painting_variants_by_key,
-    "painting variant"
-);
+crate::impl_tagged_registry!(PaintingVariantRegistry, "painting variant");
 
 impl RegistryHolderEntry for PaintingVariant {
     type Value = PaintingVariantValue;

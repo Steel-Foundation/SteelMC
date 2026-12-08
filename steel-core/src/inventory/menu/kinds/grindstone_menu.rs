@@ -196,7 +196,7 @@ impl GrindstoneKind {
             let is_curse = REGISTRY.enchantments.by_key(id).is_some_and(|enchantment| {
                 REGISTRY
                     .enchantments
-                    .is_in_tag(enchantment, &EnchantmentTag::CURSE)
+                    .is_in_tag(enchantment, EnchantmentTag::CURSE)
             });
 
             let target_level = target
@@ -224,7 +224,7 @@ impl GrindstoneKind {
                 REGISTRY.enchantments.by_key(id).is_some_and(|enchantment| {
                     REGISTRY
                         .enchantments
-                        .is_in_tag(enchantment, &EnchantmentTag::CURSE)
+                        .is_in_tag(enchantment, EnchantmentTag::CURSE)
                 })
             })
             .for_each(|(id, level)| new_enchantments.set(id.clone(), *level));

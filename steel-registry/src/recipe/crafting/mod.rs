@@ -529,10 +529,10 @@ fn assemble_repair(input: &CraftingInput) -> ItemStack {
             let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
                 continue;
             };
-            if REGISTRY.enchantments.is_in_tag(
-                enchantment,
-                &vanilla_enchantment_tags::EnchantmentTag::CURSE,
-            ) {
+            if REGISTRY
+                .enchantments
+                .is_in_tag(enchantment, vanilla_enchantment_tags::EnchantmentTag::CURSE)
+            {
                 curses.upgrade(key.clone(), *level);
             }
         }

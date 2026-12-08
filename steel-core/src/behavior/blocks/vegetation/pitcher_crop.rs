@@ -68,7 +68,7 @@ impl PitcherCropBlock {
                 let block_state = world.get_block_state(check_pos);
                 let mut block_speed = 0.0f32;
 
-                if block_state.get_block().has_tag(&BlockTag::GROWS_CROPS) {
+                if block_state.get_block().has_tag(BlockTag::GROWS_CROPS) {
                     block_speed = 1.0;
                     // Check moisture level (defaults to 0 for non-farmland blocks)
                     let moisture = block_state.try_get_value(MOISTURE).unwrap_or(0);
@@ -238,7 +238,7 @@ impl BlockBehavior for PitcherCropBlock {
 
 impl Vegetation for PitcherCropBlock {
     fn may_place_on(&self, state: BlockStateId, _world: &dyn LevelReader, _pos: BlockPos) -> bool {
-        state.get_block().has_tag(&BlockTag::SUPPORTS_CROPS)
+        state.get_block().has_tag(BlockTag::SUPPORTS_CROPS)
     }
 }
 

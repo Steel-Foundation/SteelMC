@@ -28,7 +28,7 @@ impl BlockStateProviderEvaluator {
             }
             BlockPredicate::MatchingBlockTag { tag, offset } => {
                 let state = level.get_block_state(Self::offset(origin, offset));
-                state.get_block().has_tag(tag)
+                state.get_block().has_tag(*tag)
             }
             BlockPredicate::MatchingBlocks { blocks, offset } => {
                 let state = level.get_block_state(Self::offset(origin, offset));

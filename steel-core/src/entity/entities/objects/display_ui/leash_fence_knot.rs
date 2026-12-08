@@ -299,7 +299,7 @@ impl BlockAttachedEntity for LeashFenceKnotEntity {
         world
             .get_block_state(self.block_pos())
             .get_block()
-            .has_tag(&BlockTag::FENCES)
+            .has_tag(BlockTag::FENCES)
     }
 
     fn drop_item(&self, _caused_by: Option<&dyn Entity>) {

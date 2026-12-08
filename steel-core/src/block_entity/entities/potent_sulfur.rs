@@ -232,10 +232,10 @@ impl PotentSulfurBlockEntity {
             if entity.is_passenger() {
                 continue;
             }
-            if REGISTRY.entity_types.is_in_tag(
-                entity.entity_type(),
-                &EntityTypeTag::NOT_AFFECTED_BY_GEYSERS,
-            ) {
+            if REGISTRY
+                .entity_types
+                .is_in_tag(entity.entity_type(), EntityTypeTag::NOT_AFFECTED_BY_GEYSERS)
+            {
                 continue;
             }
             if vel.y >= velocity_threshold {

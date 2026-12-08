@@ -268,7 +268,7 @@ pub trait AgeableMob: Mob {
             || self.age_lock_particle_timer() != 0
             || REGISTRY
                 .entity_types
-                .is_in_tag(self.entity_type(), &EntityTypeTag::CANNOT_BE_AGE_LOCKED)
+                .is_in_tag(self.entity_type(), EntityTypeTag::CANNOT_BE_AGE_LOCKED)
         {
             return InteractionResult::Pass;
         }

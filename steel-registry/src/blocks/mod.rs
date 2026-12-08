@@ -21,7 +21,7 @@ use crate::blocks::properties::Property;
 use crate::blocks::shapes::ShapeChannel;
 use crate::entity_type::EntityTypeRef;
 use crate::fluid::{FluidRef, FluidState};
-use crate::{RegistryExt, RegistryTags, TaggedRegistryExt};
+use crate::{RegistryExt, RegistryTags, TagQuery, TaggedRegistryExt};
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
 
 /// Function type for shape lookups. Takes a state offset and returns the shape.
@@ -503,7 +503,7 @@ impl Block {
     }
 
     /// Returns `true` if this block is tagged with the given tag.
-    pub fn has_tag(&'static self, tag: &Identifier) -> bool {
+    pub fn has_tag(&'static self, tag: &(impl TagQuery<Self> + ?Sized)) -> bool {
         crate::REGISTRY.blocks.is_in_tag(self, tag)
     }
 }
@@ -997,7 +997,7 @@ impl crate::RegistryEntry for Block {
         self.id.get().copied()
     }
 }
-crate::impl_tagged_registry!(BlockRegistry, blocks_by_key, "block");
+crate::impl_tagged_registry!(BlockRegistry, "block");
 
 // Shape lookup methods
 impl BlockRegistry {
@@ -1313,7 +1313,7 @@ use steel_utils::Identifier;
 mod tests {
     use super::*;
     use crate::blocks::properties::{BlockStateProperties, Direction};
-    use crate::vanilla_blocks;
+    use crate::{Tag, vanilla_blocks};
 
     fn create_test_registry() -> BlockRegistry {
         let mut registry = BlockRegistry::new();
@@ -1326,22 +1326,21 @@ mod tests {
     fn tag_modification_keeps_order_and_membership_in_sync() {
         let mut registry = BlockRegistry::new();
         vanilla_blocks::register_blocks(&mut registry);
-        let tag = Identifier::new_static("test", "ordered_membership");
-        registry.register_tag(
-            Identifier::new_static("test", "ordered_membership"),
-            &["stone", "dirt"],
-        );
+        static ORDERED_MEMBERSHIP: Tag<Block> =
+            Tag::new(Identifier::new_static("test", "ordered_membership"));
+        let tag = ORDERED_MEMBERSHIP.key();
+        registry.register_tag(&ORDERED_MEMBERSHIP, &["stone", "dirt"]);
 
-        assert!(registry.is_in_tag(&vanilla_blocks::STONE, &tag));
+        assert!(registry.is_in_tag(&vanilla_blocks::STONE, tag));
         assert_eq!(
             registry
-                .iter_tag(&tag)
+                .iter_tag(tag)
                 .map(|block| block.key.path.as_ref())
                 .collect::<Vec<_>>(),
             ["stone", "dirt"]
         );
 
-        registry.modify_tag(&tag, |_| {
+        registry.modify_tag(tag, |_| {
             vec![
                 Identifier::vanilla_static("oak_log"),
                 Identifier::vanilla_static("dirt"),
@@ -1349,12 +1348,12 @@ mod tests {
         });
         registry.freeze();
 
-        assert!(!registry.is_in_tag(&vanilla_blocks::STONE, &tag));
-        assert!(registry.is_in_tag(&vanilla_blocks::OAK_LOG, &tag));
-        assert!(registry.is_in_tag(&vanilla_blocks::DIRT, &tag));
+        assert!(!registry.is_in_tag(&vanilla_blocks::STONE, tag));
+        assert!(registry.is_in_tag(&vanilla_blocks::OAK_LOG, tag));
+        assert!(registry.is_in_tag(&vanilla_blocks::DIRT, tag));
         assert_eq!(
             registry
-                .iter_tag(&tag)
+                .iter_tag(tag)
                 .map(|block| block.key.path.as_ref())
                 .collect::<Vec<_>>(),
             ["oak_log", "dirt"]

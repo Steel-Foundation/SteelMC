@@ -70,7 +70,7 @@ impl CandleBlock {
     #[must_use]
     pub fn is_lit(state: steel_utils::BlockStateId) -> bool {
         let block = state.get_block();
-        (block.has_tag(&BlockTag::CANDLES) || block.has_tag(&BlockTag::CANDLE_CAKES))
+        (block.has_tag(BlockTag::CANDLES) || block.has_tag(BlockTag::CANDLE_CAKES))
             && state.try_get_value(LIT_PROPERTY) == Some(true)
     }
 
