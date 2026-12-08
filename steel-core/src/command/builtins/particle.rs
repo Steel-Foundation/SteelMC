@@ -113,3 +113,110 @@ fn send_particle(
     );
     Ok(result)
 }
+
+#[cfg(test)]
+mod tests {
+    use steel_registry::init_vanilla_registry;
+
+    use super::super::create_dispatcher;
+    use super::*;
+    use crate::command::brigadier::{CommandDispatcher, NodeId};
+
+    type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
+
+    fn child(dispatcher: &Dispatcher, parent: NodeId, name: &str) -> NodeId {
+        let Some(children) = dispatcher.children(parent) else {
+            panic!("parent node should exist");
+        };
+        let Some(child) = children.iter().copied().find(|child| {
+            dispatcher
+                .node(*child)
+                .is_some_and(|node| node.name() == name)
+        }) else {
+            panic!("child {name} should exist");
+        };
+        child
+    }
+
+    #[test]
+    fn particle_graph_matches_vanilla_argument_shape() {
+        init_vanilla_registry();
+        let Ok(dispatcher) = create_dispatcher() else {
+            panic!("built-in commands should register");
+        };
+        let particle = child(&dispatcher, dispatcher.root(), "particle");
+        let Some(particle_node) = dispatcher.node(particle) else {
+            panic!("particle node should exist");
+        };
+        assert!(particle_node.is_restricted());
+
+        let name = child(&dispatcher, particle, "name");
+        assert_eq!(
+            dispatcher.node(name).and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::particle_data())
+        );
+        assert!(matches!(
+            dispatcher.node(name),
+            Some(node) if node.is_executable()
+        ));
+
+        let pos = child(&dispatcher, name, "pos");
+        assert_eq!(
+            dispatcher.node(pos).and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::vec3(true))
+        );
+        assert!(matches!(
+            dispatcher.node(pos),
+            Some(node) if node.is_executable()
+        ));
+
+        let delta = child(&dispatcher, pos, "delta");
+        assert_eq!(
+            dispatcher.node(delta).and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::vec3(false))
+        );
+
+        let speed = child(&dispatcher, delta, "speed");
+        assert_eq!(
+            dispatcher.node(speed).and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::from(ArgumentType::float(0.0, f32::MAX)))
+        );
+
+        let count = child(&dispatcher, speed, "count");
+        assert_eq!(
+            dispatcher.node(count).and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::from(ArgumentType::integer(0, i32::MAX)))
+        );
+        assert!(matches!(
+            dispatcher.node(count),
+            Some(node) if node.is_executable()
+        ));
+
+        let force = child(&dispatcher, count, "force");
+        let viewers = child(&dispatcher, force, "viewers");
+        assert_eq!(
+            dispatcher
+                .node(viewers)
+                .and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::players())
+        );
+        assert!(matches!(
+            dispatcher.node(viewers),
+            Some(node) if node.is_executable()
+        ));
+
+        let normal = child(&dispatcher, count, "normal");
+
+        let viewers = child(&dispatcher, normal, "viewers");
+        assert_eq!(
+            dispatcher
+                .node(viewers)
+                .and_then(|node| node.argument_type()),
+            Some(&SteelArgumentType::players())
+        );
+        assert!(matches!(
+            dispatcher.node(viewers),
+            Some(node) if node.is_executable()
+        ));
+    }
+}
