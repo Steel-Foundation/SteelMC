@@ -1,30 +1,5 @@
 use std::{fmt, sync::Arc};
 
-use glam::DVec3;
-use simdnbt::owned::NbtCompound;
-use text_components::TextComponent;
-
-use steel_math::round_f32;
-use steel_protocol::packets::game::{
-    ArgumentStringTypeBehavior, ArgumentType as ProtocolArgumentType,
-    SuggestionType as ProtocolSuggestionType,
-};
-use steel_registry::advancement::Advancement;
-use steel_registry::damage_type::DamageTypeRef;
-use steel_registry::mob_effect::MobEffectRef;
-use steel_registry::{
-    DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY, ENTITY_TYPE_REGISTRY, MOB_EFFECT_REGISTRY,
-    REGISTRY, RegistryExt as _, TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY,
-    enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
-    timeline::TimelineRef, world_clock::WorldClockRef,
-};
-use steel_utils::{
-    Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier,
-    nbt::{NbtPath, parse_snbt_argument},
-    translations,
-    types::GameType,
-};
-
 use super::{
     BiomeOrTag, BlockInput, BlockPredicate, CommandArgumentSource, Coordinates, IntRange,
     ItemPredicate, ScoreHolderArgument, StructureOrTagKey, WorldArgument,
@@ -68,6 +43,7 @@ use steel_protocol::packets::game::{
 use steel_registry::advancement::Advancement;
 use steel_registry::damage_type::DamageTypeRef;
 use steel_registry::mob_effect::MobEffectRef;
+use steel_registry::particle_type::ParticleData;
 use steel_registry::{
     DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY, ENTITY_TYPE_REGISTRY, MOB_EFFECT_REGISTRY,
     REGISTRY, RegistryExt as _, TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY,
@@ -380,8 +356,8 @@ impl SteelArgumentType {
         Self::new(MobEffectParser)
     }
 
-    pub(crate) fn particle_type() -> Self {
-        Self::new(ParticleTypeParser)
+    pub(crate) fn particle_data() -> Self {
+        Self::new(ParticleDataParser)
     }
 
     pub(crate) fn item_stack() -> Self {
@@ -604,16 +580,16 @@ argument_value_wrapper!(
     "steel:command/value/enchantment"
 );
 argument_value_wrapper!(
+    ParticleDataValue(ParticleData),
+    "steel:command/value/particle_data"
+);
+argument_value_wrapper!(
     AdvancementValue(Identifier),
     "steel:command/value/advancement"
 );
 argument_value_wrapper!(
     DamageTypeValue(DamageTypeRef),
     "steel:command/value/damage_type"
-);
-argument_value_wrapper!(
-    ParticleTypeValue(ParticleTypeRef),
-    "steel:command/value/particle_type"
 );
 argument_value_wrapper!(
     MobEffectValue(MobEffectRef),
@@ -1260,11 +1236,11 @@ unit_argument_parser!(
     )
 );
 unit_argument_parser!(
-    ParticleTypeParser,
-    "steel:command/parser/particle_type",
-    ParticleTypeValue,
+    ParticleDataParser,
+    "steel:command/parser/particle_data",
+    ParticleDataValue,
     parse | reader,
-    _source | { parse_particle(reader).map(ParticleTypeValue) },
+    _source | { parse_particle(reader).map(ParticleDataValue) },
     suggest | _context,
     builder | {
         suggest_resources(

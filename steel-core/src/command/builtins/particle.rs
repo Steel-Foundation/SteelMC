@@ -5,8 +5,12 @@ use super::super::{
     execution::{CommandSource, SteelCommandRuntime, literal},
     registration::CommandRegistration,
 };
-use crate::command::execution::{SteelArgumentType, argument};
-use steel_utils::Identifier;
+use crate::command::brigadier::{ArgumentType, CommandSyntaxError};
+use crate::command::execution::{SteelArgumentType, SteelCommandContext, argument};
+use glam::DVec3;
+use steel_utils::translations::{COMMANDS_PARTICLE_FAILED, COMMANDS_PARTICLE_SUCCESS};
+use steel_utils::{Identifier, translations};
+use text_components::TextComponent;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("particle"), |_| command())
@@ -14,19 +18,98 @@ pub(super) fn registration() -> CommandRegistration<CommandSource> {
 
 fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
     literal("particle").then(
-        argument("particle", SteelArgumentType::particle_type())
-            .executes(|ctx| {
-                let particle = ctx.particle_type("particle")?;
-
-                Ok(1)
-            })
+        argument("name", SteelArgumentType::particle_data())
+            .executes(send_particle_normal)
             .then(
-                argument("pos", SteelArgumentType::vec3(true)).executes(|ctx| {
-                    let particle = ctx.particle_type("particle")?;
-                    let pos = ctx.coordinates("pos")?;
-
-                    Ok(1)
-                }),
+                argument("pos", SteelArgumentType::vec3(true))
+                    .executes(send_particle_normal)
+                    .then(
+                        argument("delta", SteelArgumentType::vec3(false)).then(
+                            argument("speed", ArgumentType::float(0.0, f32::MAX)).then(
+                                argument("count", ArgumentType::integer(0, i32::MAX))
+                                    .executes(send_particle_normal)
+                                    .then(
+                                        literal("force").executes(send_particle_force).then(
+                                            argument("viewers", SteelArgumentType::players())
+                                                .executes(send_particle_force),
+                                        ),
+                                    )
+                                    .then(
+                                        literal("normal").executes(send_particle_normal).then(
+                                            argument("viewers", SteelArgumentType::players())
+                                                .executes(send_particle_normal),
+                                        ),
+                                    ),
+                            ),
+                        ),
+                    ),
             ),
     )
+}
+
+fn send_particle_force(
+    ctx: &SteelCommandContext<CommandSource>,
+) -> Result<i32, CommandSyntaxError> {
+    send_particle(ctx, true)
+}
+fn send_particle_normal(
+    ctx: &SteelCommandContext<CommandSource>,
+) -> Result<i32, CommandSyntaxError> {
+    send_particle(ctx, false)
+}
+
+fn send_particle(
+    ctx: &SteelCommandContext<CommandSource>,
+    force: bool,
+) -> Result<i32, CommandSyntaxError> {
+    let particle = ctx.particle_data("name")?;
+    let pos = match ctx.coordinates("pos") {
+        Ok(coordinates) => coordinates.position(ctx.source()),
+        Err(_) => ctx.source().position(),
+    };
+    let delta = match ctx.coordinates("delta") {
+        Ok(coordinates) => coordinates.position(ctx.source()),
+        Err(_) => DVec3::ZERO,
+    };
+    let speed = ctx.float("speed").unwrap_or(0.0);
+    let count = ctx.integer("count").unwrap_or(0);
+    let viewers = match ctx.players("viewers") {
+        Ok(players) => players,
+        Err(_) => vec![ctx.source().player().cloned().ok_or_else(|| {
+            CommandSyntaxError::dynamic(TextComponent::from(
+                &translations::PERMISSIONS_REQUIRES_ENTITY,
+            ))
+        })?],
+    };
+
+    let mut result = 0;
+
+    for player in &viewers {
+        if ctx.source().world().send_particles_to(
+            player,
+            particle.clone(),
+            force,
+            false,
+            pos,
+            count,
+            delta,
+            speed as f64,
+        ) {
+            result += 1;
+        }
+    }
+
+    if result == 0 {
+        return Err(CommandSyntaxError::dynamic(
+            COMMANDS_PARTICLE_FAILED.msg().component(),
+        ));
+    }
+
+    ctx.source().send_success(
+        &COMMANDS_PARTICLE_SUCCESS
+            .message([particle.particle_type().key.to_string()])
+            .component(),
+        true,
+    );
+    Ok(result)
 }
