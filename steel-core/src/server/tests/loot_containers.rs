@@ -1,5 +1,6 @@
 use std::{
     future::Future,
+    mem,
     pin::pin,
     sync::{
         Arc,
@@ -85,6 +86,66 @@ fn concurrent_container_access_joins_one_generation_and_waits_without_inventory_
                 !guard
                     .get(container.container_id())
                     .expect("container")
+                    .is_empty()
+            );
+        });
+}
+
+#[test]
+fn container_loot_retries_when_scheduling_fails_or_the_job_is_cancelled() {
+    init_globals();
+    let fixture = fresh_test_world("loot_container_retry");
+    Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(async {
+            let world = &fixture.world;
+            let server = test_server(Arc::clone(world), PermissionSubjectIndex::new())
+                .await
+                .expect("server");
+            insert_ready_full_chunk(world, ChunkPos::from_block_pos(POS));
+            assert!(world.set_block(
+                POS,
+                vanilla_blocks::BARREL.default_state(),
+                UpdateFlags::UPDATE_NONE,
+            ));
+            let owner = world.get_block_entity(POS).expect("barrel");
+            let loot = owner.as_randomizable_container().expect("loot capability");
+            let key = Identifier::vanilla_static("chests/spawn_bonus_chest");
+            let reservation = world
+                .request_loot_random(LOOT_TABLES.by_key(&key), 0)
+                .await
+                .expect("reserve stream");
+            let table = SeededContainerLoot::new(key, 0);
+            loot.set_loot_table(Some(table.clone()));
+
+            let jobs = mem::take(&mut *world.loot_jobs.write());
+            assert!(matches!(
+                loot.unpack_loot_table(None),
+                Err(OperationError::SchedulerUnavailable)
+            ));
+            *world.loot_jobs.write() = jobs;
+            let Err(OperationError::Pending(completion)) = loot.unpack_loot_table(None) else {
+                panic!("access after scheduler recovery should start a new job");
+            };
+
+            server.jobs.cancel_all();
+            assert!(matches!(
+                completion.poll_result(),
+                Poll::Ready(Err(OperationError::Cancelled))
+            ));
+            assert_eq!(loot.loot_table(), Some(table));
+            drop(reservation);
+
+            loot.unpack_loot_table(None).expect("retry cancelled loot");
+            assert!(loot.loot_table().is_none());
+            let container = owner.container_ref().expect("inventory");
+            let guard = ContainerLockGuard::lock_all(&[&container]).expect("ready inventory");
+            assert!(
+                !guard
+                    .get(container.container_id())
+                    .expect("barrel container")
                     .is_empty()
             );
         });

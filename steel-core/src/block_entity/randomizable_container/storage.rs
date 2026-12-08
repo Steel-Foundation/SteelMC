@@ -256,6 +256,19 @@ impl RandomizableContainerStorage {
         };
         // TODO: Trigger GENERATE_LOOT once advancement criteria exist.
         let work = world.prepare_loot(LOOT_TABLES.by_key(loot.loot_table()), loot.seed(), params);
+        let pending_storage = Arc::downgrade(storage);
+        completion.on_complete(move |result| {
+            if matches!(
+                result,
+                Err(OperationError::Cancelled | OperationError::RandomUnavailable(_))
+            ) && let Some(storage) = pending_storage.upgrade()
+            {
+                let mut container = storage.lock();
+                if container.generation == generation {
+                    container.pending = None;
+                }
+            }
+        });
         let storage = Arc::clone(storage);
         let base = Arc::clone(base);
         world.run_loot_with_completion(work, completion.clone(), move |result| {
