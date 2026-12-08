@@ -1,19 +1,20 @@
 use std::fmt::{self, Debug, Formatter};
 use std::io::{Cursor, Error, Result, Write};
 
+use crate::item_stack_template::ItemStackTemplate;
+use crate::position_source::PositionSource;
+use crate::{REGISTRY, RegistryExt};
 use glam::DVec3;
 use rustc_hash::FxHashMap;
-
+use simdnbt::owned::NbtCompound;
 use steel_utils::codec::VarInt;
+use steel_utils::nbt::NbtNumeric;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{
     ArgbColor, BlockStateId, Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier,
     RgbColor,
 };
-
-use crate::item_stack_template::ItemStackTemplate;
-use crate::position_source::PositionSource;
-use crate::{REGISTRY, RegistryExt};
+use text_components::nbt::ToSNBT;
 
 /// Concrete network payload behavior for a registered particle type.
 pub trait ParticleOptions:
@@ -21,6 +22,7 @@ pub trait ParticleOptions:
 {
     fn read_network(data: &mut Cursor<&[u8]>) -> Result<Self>;
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()>;
+    fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String>;
 }
 
 trait ErasedParticleOptions: ErasedType + Debug + Send + Sync {
@@ -40,6 +42,7 @@ impl<T: ParticleOptions> ErasedParticleOptions for T {
 
 type NetworkReader = fn(&mut Cursor<&[u8]>) -> Result<Box<dyn ErasedParticleOptions>>;
 type NetworkWriter = fn(&dyn ErasedParticleOptions, &mut Vec<u8>) -> Result<()>;
+type NbtReader = fn(&NbtCompound) -> std::result::Result<Box<dyn ErasedParticleOptions>, String>;
 
 /// A registered particle discriminator, limiter behavior, and payload codec.
 pub struct ParticleType {
@@ -48,6 +51,7 @@ pub struct ParticleType {
     expected_type_key: DowncastTypeKey,
     network_reader: NetworkReader,
     network_writer: NetworkWriter,
+    nbt_reader: NbtReader,
 }
 
 impl ParticleType {
@@ -59,7 +63,26 @@ impl ParticleType {
             expected_type_key: T::TYPE_KEY,
             network_reader: read_network::<T>,
             network_writer: write_network::<T>,
+            nbt_reader: read_nbt::<T>,
         }
+    }
+
+    /// Returns `true` when this particle expects structured options rather than [`SimpleParticleOptions`].
+    #[must_use]
+    pub fn expects_options(&self) -> bool {
+        self.expected_type_key != SimpleParticleOptions::TYPE_KEY
+    }
+
+    /// Decodes a [`ParticleData`] payload from an SNBT compound for this particle type.
+    pub fn parse_nbt(
+        &'static self,
+        nbt: &NbtCompound,
+    ) -> std::result::Result<ParticleData, String> {
+        let options = (self.nbt_reader)(nbt)?;
+        Ok(ParticleData {
+            particle_type: self,
+            options,
+        })
     }
 }
 
@@ -232,6 +255,10 @@ impl ParticleOptions for SimpleParticleOptions {
     fn write_network(&self, _writer: &mut Vec<u8>) -> Result<()> {
         Ok(())
     }
+
+    fn from_nbt(_nbt: &NbtCompound) -> std::result::Result<Self, String> {
+        Ok(Self)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,6 +304,10 @@ impl ParticleOptions for BlockParticleOption {
         }
         self.state.write(writer)
     }
+
+    fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String> {
+        todo!()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,6 +339,10 @@ impl ParticleOptions for ColorParticleOption {
 
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.color.write(writer)
+    }
+
+    fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String> {
+        todo!()
     }
 }
 
@@ -350,6 +385,10 @@ impl ParticleOptions for DustParticleOptions {
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.color.write(writer)?;
         self.scale.write(writer)
+    }
+
+    fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String> {
+        todo!()
     }
 }
 
@@ -406,6 +445,10 @@ impl ParticleOptions for DustColorTransitionOptions {
         self.to_color.write(writer)?;
         self.scale.write(writer)
     }
+
+    fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String> {
+        todo!()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -437,6 +480,10 @@ impl ParticleOptions for GeyserParticleOptions {
 
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.water_blocks.write(writer)
+    }
+
+    fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String> {
+        todo!()
     }
 }
 
@@ -480,6 +527,10 @@ impl ParticleOptions for GeyserBaseParticleOptions {
         self.water_blocks.write(writer)?;
         self.burst_impulse_base.write(writer)
     }
+
+    fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String> {
+        todo!()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -511,6 +562,10 @@ impl ParticleOptions for PowerParticleOption {
 
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.power.write(writer)
+    }
+
+    fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String> {
+        todo!()
     }
 }
 
@@ -551,6 +606,10 @@ impl ParticleOptions for SpellParticleOption {
         self.color.write(writer)?;
         self.power.write(writer)
     }
+
+    fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String> {
+        todo!()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -582,6 +641,10 @@ impl ParticleOptions for ItemParticleOption {
 
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.item.write(writer)
+    }
+
+    fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String> {
+        todo!()
     }
 }
 
@@ -615,6 +678,10 @@ impl ParticleOptions for SculkChargeParticleOptions {
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.roll.write(writer)
     }
+
+    fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String> {
+        todo!()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -646,6 +713,14 @@ impl ParticleOptions for ShriekParticleOption {
 
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         VarInt(self.delay).write(writer)
+    }
+
+    fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String> {
+        let Some(tag) = nbt.get("delay") else {
+            return Err(format!("No key delay in MapLike[{}]", nbt.to_snbt()));
+        };
+        let delay = tag.codec_i32().ok_or_else(|| "Not a number".to_owned())?;
+        Ok(Self::new(delay))
     }
 }
 
@@ -701,6 +776,10 @@ impl ParticleOptions for TrailParticleOption {
         self.color.write(writer)?;
         VarInt(self.duration).write(writer)
     }
+
+    fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String> {
+        todo!()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -746,6 +825,10 @@ impl ParticleOptions for VibrationParticleOption {
         self.destination.write(writer)?;
         VarInt(self.arrival_in_ticks).write(writer)
     }
+
+    fn from_nbt(nbt: &NbtCompound) -> std::result::Result<Self, String> {
+        todo!()
+    }
 }
 
 fn read_network<T: ParticleOptions>(
@@ -767,15 +850,27 @@ fn write_network<T: ParticleOptions>(
     options.write_network(writer)
 }
 
+fn read_nbt<T: ParticleOptions>(
+    nbt: &NbtCompound,
+) -> std::result::Result<Box<dyn ErasedParticleOptions>, String> {
+    Ok(Box::new(T::from_nbt(nbt)?))
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
 
     use glam::DVec3;
-
     use steel_utils::codec::VarInt;
     use steel_utils::serial::{ReadFrom, WriteTo};
     use steel_utils::{ArgbColor, BlockPos, BlockStateId, Identifier, RgbColor};
+
+    use crate::item_stack_template::ItemStackTemplate;
+    use crate::position_source::{BlockPositionSource, EntityPositionSource, PositionSource};
+    use crate::{
+        REGISTRY, init_vanilla_registry, vanilla_items, vanilla_particle_types,
+        vanilla_position_source_types,
+    };
 
     use super::{
         BlockParticleOption, ColorParticleOption, DustColorTransitionOptions, DustParticleOptions,
@@ -783,12 +878,6 @@ mod tests {
         ParticleOptions, ParticleType, ParticleTypeRegistry, PowerParticleOption,
         SculkChargeParticleOptions, ShriekParticleOption, SpellParticleOption, TrailParticleOption,
         VibrationParticleOption,
-    };
-    use crate::item_stack_template::ItemStackTemplate;
-    use crate::position_source::{BlockPositionSource, EntityPositionSource, PositionSource};
-    use crate::{
-        REGISTRY, init_vanilla_registry, vanilla_items, vanilla_particle_types,
-        vanilla_position_source_types,
     };
 
     static FORGED_FLAME: ParticleType =
