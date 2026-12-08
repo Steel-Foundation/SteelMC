@@ -93,7 +93,7 @@ fn send_particle(
             pos,
             count,
             delta,
-            speed as f64,
+            f64::from(speed),
         ) {
             result += 1;
         }

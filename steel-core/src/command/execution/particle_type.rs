@@ -53,9 +53,7 @@ fn parse_particle_inner(reader: &mut StringReader<'_>) -> Result<ParticleData, C
 
     let particle_data = particle_type.parse_nbt(&nbt).map_err(|err| {
         reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(
-            PARTICLE_INVALID_OPTIONS
-                .message([err.to_string()])
-                .component(),
+            PARTICLE_INVALID_OPTIONS.message([err]).component(),
         )))
     })?;
 
