@@ -1,6 +1,7 @@
 use crate::particle_type::ParticleOptions;
 use simdnbt::owned::NbtCompound;
 use std::io::Cursor;
+use steel_utils::nbt::NbtNumeric;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, DowncastTypeKey};
 
@@ -36,6 +37,10 @@ impl ParticleOptions for PowerParticleOption {
     }
 
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
-        todo!()
+        let power = match nbt.get("power") {
+            Some(tag) => tag.codec_f32().ok_or_else(|| "Not a number".to_owned())?,
+            None => 1.0,
+        };
+        Ok(Self::new(power))
     }
 }
