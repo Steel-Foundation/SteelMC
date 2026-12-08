@@ -8,7 +8,7 @@ use rand::{RngExt, rng};
 
 use steel_macros::entity_behavior;
 use steel_math::trig;
-use steel_math::{DEG_TO_RAD, DEGREE_360, RAD_TO_DEG_F64};
+use steel_math::{DEGREE_360, DEG_TO_RAD, RAD_TO_DEG_F64};
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::fluid::FluidStateExt;
