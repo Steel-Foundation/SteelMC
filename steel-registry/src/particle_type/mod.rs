@@ -6,11 +6,9 @@ use std::io::{Cursor, Error, Result, Write};
 
 use crate::{REGISTRY, RegistryExt};
 use simdnbt::owned::NbtCompound;
-use simdnbt::owned::NbtTag;
 use steel_utils::codec::VarInt;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier};
-use text_components::nbt::ToSNBT;
 
 pub use options::{
     BlockParticleOption, ColorParticleOption, DustColorTransitionOptions, DustParticleOptions,
@@ -73,7 +71,7 @@ impl ParticleType {
 
     /// Returns `true` when this particle expects structured options rather than [`SimpleParticleOptions`].
     #[must_use]
-    pub const fn expects_options(&self) -> bool {
+    pub fn expects_options(&self) -> bool {
         self.expected_type_key != SimpleParticleOptions::TYPE_KEY
     }
 
@@ -226,13 +224,6 @@ fn read_nbt<T: ParticleOptions>(
     nbt: &NbtCompound,
 ) -> std::result::Result<Box<dyn ErasedParticleOptions>, String> {
     Ok(Box::new(T::from_nbt(nbt)?))
-}
-
-fn get_tag<'a>(nbt: &'a NbtCompound, key: &str) -> std::result::Result<&'a NbtTag, String> {
-    let Some(tag) = nbt.get(key) else {
-        return Err(format!("No key {} in MapLike[{}]", key, nbt.to_snbt()));
-    };
-    Ok(tag)
 }
 
 #[cfg(test)]

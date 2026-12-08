@@ -1,4 +1,5 @@
-use crate::particle_type::{ParticleOptions, get_tag};
+use crate::particle_type::ParticleOptions;
+use crate::particle_type::options::get_tag;
 use simdnbt::owned::NbtCompound;
 use std::io::Cursor;
 use steel_utils::nbt::NbtNumeric;

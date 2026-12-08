@@ -23,7 +23,57 @@ pub use item::ItemParticleOption;
 pub use power::PowerParticleOption;
 pub use sculk_charge::SculkChargeParticleOptions;
 pub use shriek::ShriekParticleOption;
+use simdnbt::owned::{NbtCompound, NbtTag};
 pub use simple::SimpleParticleOptions;
 pub use spell::SpellParticleOption;
+use steel_utils::nbt::{NbtNumeric, nbt_collection_values};
+use text_components::nbt::ToSNBT;
 pub use trail::TrailParticleOption;
 pub use vibration::VibrationParticleOption;
+
+fn get_tag<'a>(nbt: &'a NbtCompound, key: &str) -> Result<&'a NbtTag, String> {
+    let Some(tag) = nbt.get(key) else {
+        return Err(format!("No key {} in MapLike[{}]", key, nbt.to_snbt()));
+    };
+    Ok(tag)
+}
+fn parse_packed_color(tag: &NbtTag, has_alpha: bool) -> Result<i32, String> {
+    if let Some(packed) = tag.codec_i32() {
+        return Ok(packed);
+    }
+
+    let expected_len = if has_alpha { 4 } else { 3 };
+    let values = nbt_collection_values(tag).ok_or_else(|| {
+        format!(
+            "Failed to parse either. First: Not a number; Second: Input is not a list of {expected_len} elements"
+        )
+    })?;
+    if values.len() != expected_len {
+        return Err(format!(
+            "List must have {expected_len} elements, got {}",
+            values.len()
+        ));
+    }
+
+    let read_channel = |index: usize| -> Result<i32, String> {
+        let v = values[index]
+            .codec_f32()
+            .ok_or_else(|| "Not a number".to_owned())?;
+        Ok(((v * 255.0).floor() as i32).clamp(0, 255))
+    };
+
+    let r = read_channel(0)?;
+    let g = read_channel(1)?;
+    let b = read_channel(2)?;
+    let a = if has_alpha { read_channel(3)? } else { 0xFF };
+
+    Ok((a << 24) | (r << 16) | (g << 8) | b)
+}
+
+fn parse_rgb_color(tag: &NbtTag) -> Result<i32, String> {
+    parse_packed_color(tag, false)
+}
+
+fn parse_argb_color(tag: &NbtTag) -> Result<i32, String> {
+    parse_packed_color(tag, true)
+}
