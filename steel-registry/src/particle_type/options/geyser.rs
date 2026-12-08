@@ -39,7 +39,7 @@ impl ParticleOptions for GeyserParticleOptions {
 
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
         let tag = get_tag(nbt, "water_blocks")?;
-        let delay = tag.codec_i32().ok_or_else(|| "Not a number".to_owned())?;
-        Ok(Self::new(delay))
+        let water_blocks = tag.codec_i32().ok_or_else(|| "Not a number".to_owned())?;
+        Ok(Self::new(water_blocks))
     }
 }
