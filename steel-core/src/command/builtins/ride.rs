@@ -67,7 +67,7 @@ fn mount(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, CommandSyntaxE
         ));
     }
 
-    if !target.start_riding(&vehicle) {
+    if !target.start_riding(&vehicle, true) {
         return Err(CommandSyntaxError::dynamic(
             COMMANDS_RIDE_MOUNT_FAILURE_GENERIC
                 .message([target.display_name(), vehicle.display_name()])
