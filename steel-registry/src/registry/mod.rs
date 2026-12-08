@@ -175,6 +175,7 @@ pub trait TaggedRegistryExt: RegistryExt {
     fn tag_keys(&self) -> impl Iterator<Item = &Identifier> + '_;
 }
 
+pub const ATTRIBUTE_REGISTRY: Identifier = Identifier::vanilla_static("attribute");
 pub const ADVANCEMENT_REGISTRY: Identifier = Identifier::vanilla_static("advancement");
 pub const BLOCKS_REGISTRY: Identifier = Identifier::vanilla_static("block");
 pub const ITEMS_REGISTRY: Identifier = Identifier::vanilla_static("item");

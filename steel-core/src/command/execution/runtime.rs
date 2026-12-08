@@ -27,7 +27,7 @@ use crate::command::brigadier::{
     ArgumentSuggestionContext, CommandContext, CommandNodeBuilder, CommandRedirectTarget,
     CommandRuntime, CommandSyntaxError, ContextChain,
 };
-use crate::command::execution::argument::CompoundTagValue;
+use crate::command::execution::argument::{AttributeValue, CompoundTagValue};
 use crate::command::incorrectly_typed_argument;
 use crate::{
     chunk::heightmap::HeightmapType,
@@ -36,6 +36,7 @@ use crate::{
     player::Player,
     scoreboard::ScoreHolder,
 };
+use steel_registry::attribute::AttributeRef;
 use steel_registry::damage_type::DamageTypeRef;
 use steel_registry::data_components::vanilla_components::SwingAnimationType;
 use steel_registry::{
@@ -333,6 +334,11 @@ where
             .map(|value| value.0)
     }
 
+    pub(crate) fn attribute(&self, name: &str) -> Result<AttributeRef, CommandSyntaxError> {
+        self.typed_argument::<AttributeValue>(name)
+            .map(|value| value.0)
+    }
+
     pub(crate) fn damage_type(&self, name: &str) -> Result<DamageTypeRef, CommandSyntaxError> {
         self.typed_argument::<DamageTypeValue>(name)
             .map(|value| value.0)
@@ -434,6 +440,20 @@ impl<S> SteelSuggestionContext<'_, S> {
         self.typed_argument::<AdvancementValue>(name)
             .map(|value| value.0.clone())
     }
+
+    /// Returns a parsed attribute argument.
+    pub(crate) fn attribute(&self, name: &str) -> Result<AttributeRef, CommandSyntaxError> {
+        self.typed_argument::<AttributeValue>(name)
+            .map(|value| value.0)
+    }
+
+    /// Returns a parsed entity selector argument.
+    pub(crate) fn entity_selector(
+        &self,
+        name: &str,
+    ) -> Result<&EntitySelector, CommandSyntaxError> {
+        self.typed_argument(name)
+    }
 }
 
 impl SteelCommandContext<CommandSource> {
@@ -513,5 +533,35 @@ impl SteelCommandContext<CommandSource> {
             )));
         }
         Ok(players.remove(0))
+    }
+}
+
+impl SteelSuggestionContext<'_, CommandSource> {
+    pub(crate) fn optional_entities(
+        &self,
+        name: &str,
+    ) -> Result<Vec<SharedEntity>, CommandSyntaxError> {
+        self.entity_selector(name)?.find_entities(self.source())
+    }
+
+    pub(crate) fn entities(&self, name: &str) -> Result<Vec<SharedEntity>, CommandSyntaxError> {
+        let entities = self.optional_entities(name)?;
+        if entities.is_empty() {
+            Err(CommandSyntaxError::dynamic(TextComponent::from(
+                &translations::ARGUMENT_ENTITY_NOTFOUND_ENTITY,
+            )))
+        } else {
+            Ok(entities)
+        }
+    }
+
+    pub(crate) fn entity(&self, name: &str) -> Result<SharedEntity, CommandSyntaxError> {
+        let mut entities = self.entities(name)?;
+        if entities.len() != 1 {
+            return Err(CommandSyntaxError::dynamic(TextComponent::from(
+                &translations::ARGUMENT_ENTITY_TOOMANY,
+            )));
+        }
+        Ok(entities.remove(0))
     }
 }
