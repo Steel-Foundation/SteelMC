@@ -13,6 +13,7 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
+use crate::command::builtins::perms::config::ConfigOperation;
 use crate::command::missing_argument;
 use crate::permission::{
     MODERATORS_COLLECTION, PermissionCollectionMember, PermissionCollectionsConfig,
@@ -362,11 +363,11 @@ enum Operation {
     GroupsList,
     DefaultGroup {
         group: String,
-        add: bool,
+        operation: ConfigOperation,
     },
     CommandBlockGroup {
         group: String,
-        add: bool,
+        operation: ConfigOperation,
     },
     OpGroup(String),
     CollectionInfo(Identifier),
@@ -374,7 +375,7 @@ enum Operation {
     CollectionMember {
         collection: Identifier,
         member: PermissionCollectionMember,
-        add: bool,
+        operation: ConfigOperation,
     },
     Reload,
 }
@@ -694,18 +695,18 @@ fn collection_export(
 fn collection_add(
     context: &SteelCommandContext<CommandSource>,
 ) -> Result<PermsCommandSuspension, CommandSyntaxError> {
-    collection_member(context, true)
+    collection_member(context, ConfigOperation::Add)
 }
 
 fn collection_remove(
     context: &SteelCommandContext<CommandSource>,
 ) -> Result<PermsCommandSuspension, CommandSyntaxError> {
-    collection_member(context, false)
+    collection_member(context, ConfigOperation::Remove)
 }
 
 fn collection_member(
     context: &SteelCommandContext<CommandSource>,
-    add: bool,
+    operation: ConfigOperation,
 ) -> Result<PermsCommandSuspension, CommandSyntaxError> {
     let collection = context
         .permission_collection("collection")?
@@ -713,13 +714,13 @@ fn collection_member(
         .clone();
     require_collection_management(context.source(), &collection)?;
     let member = context.permission_collection_member("member")?.clone();
-    require_collection_member_management(context.source(), &member, add)?;
+    require_collection_member_management(context.source(), &member, operation)?;
     start(
         context,
         Operation::CollectionMember {
             collection,
             member,
-            add,
+            operation,
         },
     )
 }
@@ -727,43 +728,45 @@ fn collection_member(
 fn default_group_add(
     context: &SteelCommandContext<CommandSource>,
 ) -> Result<PermsCommandSuspension, CommandSyntaxError> {
-    default_group(context, true)
+    default_group(context, ConfigOperation::Remove)
 }
 
 fn default_group_remove(
     context: &SteelCommandContext<CommandSource>,
 ) -> Result<PermsCommandSuspension, CommandSyntaxError> {
-    default_group(context, false)
+    default_group(context, ConfigOperation::Add)
 }
 
 fn default_group(
     context: &SteelCommandContext<CommandSource>,
-    add: bool,
+    operation: ConfigOperation,
 ) -> Result<PermsCommandSuspension, CommandSyntaxError> {
     let group = group_argument(context, "group")?;
     require_group_management(context.source(), &group)?;
-    start(context, Operation::DefaultGroup { group, add })
+    start(context, Operation::DefaultGroup { group, operation })
 }
 
+#[inline]
 fn command_block_group_add(
     context: &SteelCommandContext<CommandSource>,
 ) -> Result<PermsCommandSuspension, CommandSyntaxError> {
-    command_block_group(context, true)
+    command_block_group(context, ConfigOperation::Add)
 }
 
+#[inline]
 fn command_block_group_remove(
     context: &SteelCommandContext<CommandSource>,
 ) -> Result<PermsCommandSuspension, CommandSyntaxError> {
-    command_block_group(context, false)
+    command_block_group(context, ConfigOperation::Remove)
 }
 
 fn command_block_group(
     context: &SteelCommandContext<CommandSource>,
-    add: bool,
+    operation: ConfigOperation,
 ) -> Result<PermsCommandSuspension, CommandSyntaxError> {
     let group = group_argument(context, "group")?;
     require_group_management(context.source(), &group)?;
-    start(context, Operation::CommandBlockGroup { group, add })
+    start(context, Operation::CommandBlockGroup { group, operation })
 }
 
 fn op_group_set(
@@ -849,9 +852,9 @@ fn require_group_rule_management<S: CommandPermissionSource>(
 fn require_collection_member_management<S: CommandPermissionSource>(
     source: &S,
     member: &PermissionCollectionMember,
-    add: bool,
+    operation: ConfigOperation,
 ) -> Result<(), CommandSyntaxError> {
-    if add {
+    if operation == ConfigOperation::Add {
         require_group_rule_management(source, member)?;
     }
     Ok(())
@@ -975,9 +978,11 @@ async fn run_operation(
             value,
         } => group_metadata_operation(source, group, expression, value).await,
         Operation::GroupsList => Ok(groups_list_operation(source)),
-        Operation::DefaultGroup { group, add } => default_group_operation(source, group, add).await,
-        Operation::CommandBlockGroup { group, add } => {
-            command_block_group_operation(source, group, add).await
+        Operation::DefaultGroup { group, operation } => {
+            default_group_operation(source, group, operation).await
+        }
+        Operation::CommandBlockGroup { group, operation } => {
+            command_block_group_operation(source, group, operation).await
         }
         Operation::OpGroup(group) => op_group_operation(source, group).await,
         Operation::CollectionInfo(collection) => collection_info_operation(source, collection),
@@ -987,8 +992,8 @@ async fn run_operation(
         Operation::CollectionMember {
             collection,
             member,
-            add,
-        } => collection_member_operation(source, collection, member, add).await,
+            operation,
+        } => collection_member_operation(source, collection, member, operation).await,
         Operation::Reload => reload_operation(source).await,
     }
 }
@@ -1695,7 +1700,7 @@ async fn collection_member_operation(
     source: &CommandSource,
     collection: Identifier,
     member: PermissionCollectionMember,
-    add: bool,
+    operation: ConfigOperation,
 ) -> Result<OperationResult, CommandSyntaxError> {
     let collections = source.server().permissions.collections_snapshot();
     let Some(entry) = collections.get(&collection) else {
@@ -1705,12 +1710,12 @@ async fn collection_member_operation(
     };
 
     let mut members = entry.members().to_vec();
-    if !config::edit_collection_members(&mut members, &member, add) {
+    if !config::edit_collection_members(&mut members, &member, operation) {
         return Ok(change_result(
             false,
             format!(
                 "Collection '{collection}': member '{member}' {}",
-                if add {
+                if operation == ConfigOperation::Add {
                     "already present"
                 } else {
                     "not present"
@@ -1734,7 +1739,11 @@ async fn collection_member_operation(
         true,
         format!(
             "Collection '{collection}': {} member '{member}'",
-            if add { "added" } else { "removed" }
+            if operation == ConfigOperation::Add {
+                "added"
+            } else {
+                "removed"
+            }
         ),
     );
     result.messages.extend(config_precedence_notice(
@@ -1747,13 +1756,13 @@ async fn collection_member_operation(
 async fn default_group_operation(
     source: &CommandSource,
     group: String,
-    add: bool,
+    operation: ConfigOperation,
 ) -> Result<OperationResult, CommandSyntaxError> {
     let edit_group = group.clone();
     let changed = source
         .server()
         .try_update_permission_groups(move |config| {
-            config::set_default_group(config, &edit_group, add)
+            config::edit_default_group(config, &edit_group, operation)
         })
         .await
         .map_err(dynamic_error)?;
@@ -1761,7 +1770,11 @@ async fn default_group_operation(
         changed,
         format!(
             "Group '{group}': {} default assignment",
-            if add { "added" } else { "removed" }
+            if operation == ConfigOperation::Add {
+                "added"
+            } else {
+                "removed"
+            }
         ),
     ))
 }
@@ -1769,13 +1782,13 @@ async fn default_group_operation(
 async fn command_block_group_operation(
     source: &CommandSource,
     group: String,
-    add: bool,
+    operation: ConfigOperation,
 ) -> Result<OperationResult, CommandSyntaxError> {
     let edit_group = group.clone();
     let changed = source
         .server()
         .try_update_permission_groups(move |config| {
-            config::set_command_block_group(config, &edit_group, add)
+            config::edit_command_block_group(config, &edit_group, operation)
         })
         .await
         .map_err(dynamic_error)?;
@@ -1783,7 +1796,11 @@ async fn command_block_group_operation(
         changed,
         format!(
             "Group '{group}': {} command block assignment",
-            if add { "added" } else { "removed" }
+            if operation == ConfigOperation::Add {
+                "added"
+            } else {
+                "removed"
+            }
         ),
     ))
 }
@@ -1897,6 +1914,7 @@ mod tests {
         GROUP_ALL_PERMISSION, MANAGE_ALL_PERMISSION, METADATA_PERMISSION, PERMS_COLLECTION,
         config_precedence_notice, is_configured_collection, require_collection_member_management,
     };
+    use crate::command::builtins::perms::config::ConfigOperation;
     use crate::command::{
         CommandRegistry,
         brigadier::{CommandDispatcher, CommandSyntaxError, NodeId},
@@ -2133,7 +2151,12 @@ mod tests {
             "steel:permission.manage.*",
         ] {
             assert!(
-                require_collection_member_management(&moderator, &member(denied), true).is_err(),
+                require_collection_member_management(
+                    &moderator,
+                    &member(denied),
+                    ConfigOperation::Add
+                )
+                .is_err(),
                 "moderator must not add {denied}"
             );
         }
@@ -2141,7 +2164,7 @@ mod tests {
             require_collection_member_management(
                 &moderator,
                 &member("minecraft:command.give"),
-                false
+                ConfigOperation::Remove
             )
             .is_ok(),
             "removing a grant does not require managing it"
@@ -2160,7 +2183,12 @@ mod tests {
             "steel:permission.manage.*",
         ] {
             assert!(
-                require_collection_member_management(&owner, &member(allowed), true).is_ok(),
+                require_collection_member_management(
+                    &owner,
+                    &member(allowed),
+                    ConfigOperation::Add
+                )
+                .is_ok(),
                 "owner must add {allowed}"
             );
         }

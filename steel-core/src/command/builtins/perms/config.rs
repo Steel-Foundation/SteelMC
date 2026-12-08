@@ -1,5 +1,6 @@
 //! Permission group config editing helpers.
 
+use std::cmp::PartialEq;
 use steel_utils::Identifier;
 
 use crate::permission::{
@@ -24,6 +25,12 @@ pub(super) enum PermissionGroupEditError {
     SelfInheritance(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Copy)]
+pub(super) enum ConfigOperation {
+    Add,
+    Remove,
+}
+
 pub(super) fn create_group(
     config: &mut PermissionGroupsConfig,
     group: &str,
@@ -41,12 +48,12 @@ pub(super) fn delete_group(
     config: &mut PermissionGroupsConfig,
     group: &str,
 ) -> Result<bool, PermissionGroupEditError> {
-    let is_required = config.op_group == group
+    if config.op_group == group
         || config
             .command_block_groups
             .iter()
-            .any(|required| required == group);
-    if is_required {
+            .any(|required| required == group)
+    {
         return Err(PermissionGroupEditError::Required(group.to_owned()));
     }
     if !config.groups.contains_key(group) {
@@ -69,16 +76,16 @@ pub(super) fn delete_group(
     Ok(true)
 }
 
-pub(super) fn set_default_group(
+pub(super) fn edit_default_group(
     config: &mut PermissionGroupsConfig,
     group: &str,
-    add: bool,
+    operation: ConfigOperation,
 ) -> Result<bool, PermissionGroupEditError> {
     if !config.groups.contains_key(group) {
         return Err(PermissionGroupEditError::Missing(group.to_owned()));
     }
     let present = config.default_groups.iter().any(|default| default == group);
-    if add {
+    if operation == ConfigOperation::Add {
         if present {
             return Ok(false);
         }
@@ -92,10 +99,10 @@ pub(super) fn set_default_group(
     Ok(true)
 }
 
-pub(super) fn set_command_block_group(
+pub(super) fn edit_command_block_group(
     config: &mut PermissionGroupsConfig,
     group: &str,
-    add: bool,
+    operation: ConfigOperation,
 ) -> Result<bool, PermissionGroupEditError> {
     if !config.groups.contains_key(group) {
         return Err(PermissionGroupEditError::Missing(group.to_owned()));
@@ -104,7 +111,7 @@ pub(super) fn set_command_block_group(
         .command_block_groups
         .iter()
         .any(|command_block| command_block == group);
-    if add {
+    if operation == ConfigOperation::Add {
         if present {
             return Ok(false);
         }
@@ -212,9 +219,9 @@ fn group_rule_matches(configured: &str, rule: &PermissionGroupRule) -> bool {
 pub(super) fn edit_collection_members(
     members: &mut Vec<PermissionCollectionMember>,
     member: &PermissionCollectionMember,
-    add: bool,
+    operation: ConfigOperation,
 ) -> bool {
-    if add {
+    if operation == ConfigOperation::Add {
         if members.contains(member) {
             return false;
         }
@@ -399,11 +406,11 @@ mod tests {
         ));
 
         assert_eq!(
-            set_command_block_group(&mut config, "moderators", true),
+            edit_command_block_group(&mut config, "moderators", ConfigOperation::Add),
             Ok(true)
         );
         assert_eq!(
-            set_command_block_group(&mut config, "moderators", true),
+            edit_command_block_group(&mut config, "moderators", ConfigOperation::Add),
             Ok(false)
         );
         assert_eq!(
@@ -411,12 +418,12 @@ mod tests {
             [COMMAND_BLOCK_GROUPS[0], "moderators"]
         );
         assert_eq!(
-            set_command_block_group(&mut config, "moderators", false),
+            edit_command_block_group(&mut config, "moderators", ConfigOperation::Remove),
             Ok(true)
         );
         assert_eq!(config.command_block_groups, COMMAND_BLOCK_GROUPS);
         assert!(matches!(
-            set_command_block_group(&mut config, "missing", true),
+            edit_command_block_group(&mut config, "missing", ConfigOperation::Add),
             Err(PermissionGroupEditError::Missing(_))
         ));
     }
@@ -459,17 +466,17 @@ mod tests {
         assert!(!edit_collection_members(
             &mut members,
             &member("steel:build"),
-            true
+            ConfigOperation::Add
         ));
         assert!(!edit_collection_members(
             &mut members,
             &member("steel:mine"),
-            false
+            ConfigOperation::Add
         ));
         assert!(edit_collection_members(
             &mut members,
             &member("#minecraft:gamemasters"),
-            true
+            ConfigOperation::Add
         ));
         assert_eq!(
             members,
@@ -478,7 +485,7 @@ mod tests {
         assert!(edit_collection_members(
             &mut members,
             &member("steel:build"),
-            false
+            ConfigOperation::Remove
         ));
         assert_eq!(members, [member("#minecraft:gamemasters")]);
     }
