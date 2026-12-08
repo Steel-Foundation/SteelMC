@@ -1,4 +1,5 @@
 //! This module contains the `Server` struct, which is the main entry point for the server.
+pub mod access;
 mod broadcasting;
 /// Tick-polled server jobs.
 pub mod jobs;
@@ -291,6 +292,7 @@ pub async fn test_server_with_worlds_and_config(
         pending_world_changes: SyncMutex::new(Vec::new()),
         pending_domain_switches: SyncMutex::new(Vec::new()),
         player_idle_timeout: AtomicI32::new(0),
+        access_control: AccessControl::new(),
     }))
 }
 
@@ -476,6 +478,7 @@ use player_admission::{PlayerAdmissionState, PlayerDisconnectQueue, PlayerJoinQu
 mod world_changes;
 
 use crate::command::signing_context::CommandSigningContext;
+use crate::server::access::AccessControl;
 use jobs::domain_switch::DomainSwitchJob;
 use jobs::teleport::{
     EndGatewayTeleportJob, EndPortalTeleportJob, EnderPearlRestoreJob, NetherPortalTeleportJob,
@@ -553,6 +556,8 @@ pub struct Server {
     pub pending_world_changes: SyncMutex<Vec<(SharedEntity, WorldChangeRequest)>>,
     /// Queued domain switches to process after world ticks.
     pending_domain_switches: SyncMutex<Vec<DomainSwitchRequest>>,
+    /// Control the connections of player with a whitelist / ban system.
+    pub access_control: AccessControl,
 }
 
 struct GameTickTaskGuard {
@@ -854,6 +859,9 @@ impl Server {
         let jobs = Arc::new(ServerJobQueue::new());
         maps.bind_jobs(&jobs);
 
+        let access_control = AccessControl::new();
+        access_control.load_all();
+
         // Steel finishes the initial attempt before opening its listener, except offline,
         // where `enforces_secure_chat` needs online mode so nothing acts on the result.
         if config.online_mode && service_keys_ready.await.is_err() {
@@ -896,6 +904,7 @@ impl Server {
             pending_player_disconnects: PlayerDisconnectQueue::new(),
             pending_world_changes: SyncMutex::new(vec![]),
             pending_domain_switches: SyncMutex::new(vec![]),
+            access_control,
         })
     }
 
