@@ -10,16 +10,19 @@ use std::{
 };
 
 use steel_registry::{
-    RegistryExt, data_components::vanilla_components::SeededContainerLoot, vanilla_blocks,
-    vanilla_entities,
+    RegistryExt, blocks::block_state_ext::BlockStateExt,
+    data_components::vanilla_components::SeededContainerLoot, vanilla_blocks, vanilla_items,
 };
-use steel_utils::{BlockPos, ChunkPos, Identifier, WorldAabb, types::UpdateFlags};
+use steel_utils::{BlockPos, ChunkPos, Downcast as _, Identifier, WorldAabb, types::UpdateFlags};
 use tokio::runtime::Builder;
 
-use super::{test_connection, test_player_with_connection, test_server};
+use super::{
+    CommandSender, CommandSource, run_command, test_connection, test_player_with_connection,
+    test_server,
+};
 use crate::{
     bootstrap::init_globals,
-    entity::Entity,
+    entity::{Entity, entities::ItemEntity},
     inventory::lock::ContainerLockGuard,
     loot::{LOOT_TABLES, OperationError},
     permission::PermissionSubjectIndex,
@@ -152,7 +155,7 @@ fn container_loot_retries_when_scheduling_fails_or_the_job_is_cancelled() {
 }
 
 #[test]
-fn removal_delivers_pending_contents_before_a_save_can_snapshot_entities() {
+fn setblock_destroy_delivers_pending_contents_before_a_save_can_snapshot_entities() {
     init_globals();
     let fixture = fresh_test_world("loot_container_removal");
     Builder::new_current_thread()
@@ -182,7 +185,25 @@ fn removal_delivers_pending_contents_before_a_save_can_snapshot_entities() {
                 loot.unpack_loot_table(None),
                 Err(OperationError::Pending(_))
             ));
-            owner.pre_remove_side_effects(POS, vanilla_blocks::BARREL.default_state());
+            let source = CommandSource::new(CommandSender::Console, Arc::clone(&server));
+            run_command(&server, source, "setblock 8 64 8 minecraft:stone destroy");
+            assert_eq!(
+                world.get_block_state(POS).get_block(),
+                &vanilla_blocks::STONE
+            );
+            assert!(world.get_block_entity(POS).is_none());
+
+            let bounds = WorldAabb::new(0.0, 60.0, 0.0, 16.0, 70.0, 16.0);
+            let has_contents_drops = || {
+                !world
+                    .get_entities_in_aabb_matching(&bounds, |entity| {
+                        entity
+                            .downcast_ref::<ItemEntity>()
+                            .is_some_and(|item| !item.get_item().is(&vanilla_items::BARREL))
+                    })
+                    .is_empty()
+            };
+            assert!(!has_contents_drops());
             let lifecycle = Arc::clone(&world.loot_lifecycle.read());
             let mut save = pin!(lifecycle.save_barrier());
             let mut task = Context::from_waker(Waker::noop());
@@ -192,13 +213,7 @@ fn removal_delivers_pending_contents_before_a_save_can_snapshot_entities() {
             let Poll::Ready(_snapshot) = save.as_mut().poll(&mut task) else {
                 panic!("loot must finish")
             };
-            let bounds = WorldAabb::new(0.0, 60.0, 0.0, 16.0, 70.0, 16.0);
-            assert!(
-                !world
-                    .get_entities_in_aabb_matching(&bounds, |entity| entity.entity_type()
-                        == &vanilla_entities::ITEM)
-                    .is_empty()
-            );
+            assert!(has_contents_drops());
             let container = owner.container_ref().expect("inventory");
             let guard = ContainerLockGuard::lock_all(&[&container]).expect("ready");
             assert!(
