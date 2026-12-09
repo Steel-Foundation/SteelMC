@@ -360,6 +360,13 @@ fn create_test_world_with_storage(
 ) -> Arc<World> {
     use crate::loot::random_sequences::RandomSequences;
 
+    // Test worlds with disk storage keep level data beside their region files
+    // because POI storage needs a level data directory.
+    let level_data_path = match &storage {
+        WorldStorageConfig::Disk { path } => Some(path.clone()),
+        WorldStorageConfig::RamOnly => None,
+    };
+
     init_vanilla_registry();
     let resources = test_world_resources();
     let generator = Arc::new(ChunkGeneratorType::Empty(EmptyChunkGenerator::new()));
@@ -390,7 +397,7 @@ fn create_test_world_with_storage(
                 damage_history: Arc::clone(history),
                 game_time_source,
                 storage,
-                level_data_path: None,
+                level_data_path,
                 generator,
                 generation_settings,
                 view_distance: 2,
