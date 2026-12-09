@@ -43,6 +43,11 @@ use crate::entity::{
 use crate::physics::MoveResult;
 use crate::player::Player;
 use crate::world::{DifficultyInstance, World};
+use crate::worldgen::spawn::finalize::{
+    DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, required_variant, variant_initializer,
+    with_ageable_group,
+};
+use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 
 const COW_BABY_PASSENGER_ATTACHMENTS: [EntityAttachmentPoint; 1] =
     [EntityAttachmentPoint::new(0.0, 0.75, 0.0)];
@@ -79,6 +84,26 @@ impl CowEntity {
     /// Vanilla `SpawnPlacements` predicate: `Animal.checkAnimalSpawnRules`.
     pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, random| {
         <Self as Animal>::check_animal_spawn_rules(entity_type, level, spawn_reason, pos, random)
+    };
+
+    pub(crate) const WORLDGEN_SPAWN_RULE: WorldgenSpawnRule =
+        WorldgenSpawnRule::new(|level, spawn_reason, pos| {
+            <Self as Animal>::check_animal_spawn_placement(level, spawn_reason, pos)
+        });
+
+    pub(crate) const WORLDGEN_SPAWN_GROUP: SpawnGroupFactory = |run| {
+        with_ageable_group(run, DEFAULT_AGEABLE_GROUP_DATA, (), |(), _, context| {
+            let variant = REGISTRY
+                .cow_variants
+                .select_spawn_variant(context.biome, context.random);
+            let sound = required_variant(REGISTRY.cow_sound_variants.pick_random(context.random));
+            Sample::typed(variant_initializer(
+                variant,
+                sound,
+                Self::set_variant,
+                Self::set_sound_variant,
+            ))
+        });
     };
 
     /// Creates a new cow at runtime.
@@ -121,7 +146,7 @@ impl CowEntity {
                     |item_stack| {
                         REGISTRY
                             .items
-                            .is_in_tag(item_stack.item(), &ItemTag::COW_FOOD)
+                            .is_in_tag(item_stack.item(), ItemTag::COW_FOOD)
                     },
                     false,
                 ),
@@ -190,7 +215,7 @@ impl CowEntity {
     pub fn is_food(item_stack: &ItemStack) -> bool {
         REGISTRY
             .items
-            .is_in_tag(item_stack.item(), &ItemTag::COW_FOOD)
+            .is_in_tag(item_stack.item(), ItemTag::COW_FOOD)
     }
 
     fn try_milk(&self, player: &Player, hand: InteractionHand) -> bool {

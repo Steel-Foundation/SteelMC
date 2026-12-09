@@ -10,8 +10,9 @@ use steel_registry::fluid::FluidState;
 use steel_registry::recipe::{SingleItemRecipeInput, vanilla_recipe_types};
 use steel_registry::vanilla_damage_types;
 use steel_registry::{
-    REGISTRY, sound_events, vanilla_block_entity_types, vanilla_block_tags::BlockTag,
+    REGISTRY, level_events, sound_events, vanilla_block_entity_types, vanilla_block_tags::BlockTag,
     vanilla_blocks, vanilla_custom_stats, vanilla_fluids, vanilla_game_events,
+    vanilla_item_tags::ItemTag,
 };
 use steel_utils::{
     BlockPos, BlockStateId, Downcast as _,
@@ -103,7 +104,7 @@ impl CampfireBlock {
     /// Whether `state` is a lit campfire or soul campfire.
     #[must_use]
     pub fn is_lit_campfire(state: BlockStateId) -> bool {
-        state.get_block().has_tag(&BlockTag::CAMPFIRES) && state.try_get_value(LIT) == Some(true)
+        state.get_block().has_tag(BlockTag::CAMPFIRES) && state.try_get_value(LIT) == Some(true)
     }
 
     /// The shared part of putting out a campfire (shovels, water potions,
@@ -126,7 +127,7 @@ impl BlockBehavior for CampfireBlock {
 
     fn use_item_on(
         &self,
-        _state: BlockStateId,
+        state: BlockStateId,
         world: &Arc<World>,
         pos: BlockPos,
         player: &Player,
@@ -134,34 +135,44 @@ impl BlockBehavior for CampfireBlock {
         _hit_result: &BlockHitResult,
         inv: &mut InventoryAccess,
     ) -> InteractionResult {
-        let accepted = inv.with_item(|stack| {
-            REGISTRY
-                .recipes
-                .find_match(
-                    &vanilla_recipe_types::CAMPFIRE_COOKING,
-                    &SingleItemRecipeInput::new(stack.clone()),
-                )
-                .is_some()
-        });
-        if !accepted {
-            return InteractionResult::TryEmptyHandInteraction;
+        if let Some(block_entity) = world.get_block_entity(pos)
+            && let Some(campfire) = block_entity.downcast_ref::<CampfireBlockEntity>()
+        {
+            let accepted = inv.with_item(|stack| {
+                REGISTRY
+                    .recipes
+                    .find_match(
+                        &vanilla_recipe_types::CAMPFIRE_COOKING,
+                        &SingleItemRecipeInput::new(stack.clone()),
+                    )
+                    .is_some()
+            });
+            if accepted {
+                let item = inv.with_item(|stack| stack.copy_with_count(1));
+                if !campfire.place_food(player, item) {
+                    return InteractionResult::Consume;
+                }
+                if !player.has_infinite_materials() {
+                    inv.with_item(|stack| stack.shrink(1));
+                }
+                player.award_custom_stat(&vanilla_custom_stats::INTERACT_WITH_CAMPFIRE);
+                return InteractionResult::SuccessServer;
+            }
         }
 
-        let Some(block_entity) = world.get_block_entity(pos) else {
-            return InteractionResult::TryEmptyHandInteraction;
-        };
-        let Some(campfire) = block_entity.downcast_ref::<CampfireBlockEntity>() else {
-            return InteractionResult::TryEmptyHandInteraction;
-        };
-        let item = inv.with_item(|stack| stack.copy_with_count(1));
-        if !campfire.place_food(player, item) {
-            return InteractionResult::Consume;
+        let douses = inv.with_item(|stack| stack.item().has_tag(ItemTag::DOUSES_CAMPFIRES));
+        if douses && state.get_value(LIT) {
+            world.level_event(level_events::SOUND_EXTINGUISH_FIRE, pos, 0, None);
+            Self::douse(Some(player), world, pos);
+            world.set_block(pos, state.set_value(LIT, false), UpdateFlags::UPDATE_ALL);
+            let infinite_materials = player.has_infinite_materials();
+            inv.with_item(|stack| {
+                stack.hurt_and_break(1, infinite_materials);
+            });
+            return InteractionResult::Success;
         }
-        if !player.has_infinite_materials() {
-            inv.with_item(|stack| stack.shrink(1));
-        }
-        player.award_custom_stat(&vanilla_custom_stats::INTERACT_WITH_CAMPFIRE);
-        InteractionResult::SuccessServer
+
+        InteractionResult::TryEmptyHandInteraction
     }
 
     fn update_shape(

@@ -147,7 +147,7 @@ impl BlockBehavior for MushroomBlock {
         let below = world.get_block_state(below_pos);
         if below
             .get_block()
-            .has_tag(&BlockTag::OVERRIDES_MUSHROOM_LIGHT_REQUIREMENT)
+            .has_tag(BlockTag::OVERRIDES_MUSHROOM_LIGHT_REQUIREMENT)
         {
             return true;
         }

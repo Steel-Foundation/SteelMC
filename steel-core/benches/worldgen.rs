@@ -3,9 +3,11 @@
 #![recursion_limit = "256"]
 #![expect(missing_docs, clippy::similar_names, reason = "benchmarks")]
 
-use criterion::{Criterion, Throughput, criterion_group, criterion_main};
+use criterion::measurement::WallTime;
+use criterion::{BenchmarkGroup, Criterion, Throughput, criterion_group, criterion_main};
 use futures::future::join_all;
 use glam::IVec3;
+use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::env;
 use std::hint::black_box;
@@ -17,7 +19,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use steel_core::bootstrap::init_globals;
 use steel_core::chunk::Chunk;
-use steel_core::chunk::chunk_generation_task::StaticCache2D;
+use steel_core::chunk::chunk_generation_task::ChunkHolderCache;
 use steel_core::chunk::chunk_holder::ChunkHolder;
 use steel_core::chunk::chunk_map::ChunkMap;
 use steel_core::chunk::chunk_pyramid::{ChunkDependencies, ChunkStep, GENERATION_PYRAMID};
@@ -30,6 +32,7 @@ use steel_core::entity::damage::DamageHistory;
 use steel_core::level_data::{GameTimeSource, WorldGenerationSettings};
 use steel_core::world::{World, WorldConfig, WorldStorageConfig};
 use steel_core::worldgen::generator::generation_benchmark_support;
+use steel_core::worldgen::spawn_benchmark_support::{PLAINS_SPAWN_SEED, prepare_plains_spawn};
 use steel_core::worldgen::{
     ChunkGenerator, ChunkGeneratorType, EndGenerator, GeneratorOutput, NetherGenerator,
     OverworldGenerator, WorldGenContext, WorldGeneratorRegistry,
@@ -533,7 +536,7 @@ fn make_holder_for_feature_centers(
 
 struct FeatureFixture {
     context: Arc<WorldGenContext>,
-    cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    cache: Arc<ChunkHolderCache>,
     target: Arc<ChunkHolder>,
     _world: Arc<World>,
     _damage_history: Arc<DamageHistory>,
@@ -605,7 +608,7 @@ fn build_feature_fixture_at(
     let context = Arc::clone(&world.chunk_map.world_gen_context);
 
     let generator_for_factory = Arc::clone(&generator);
-    let cache = Arc::new(StaticCache2D::create(
+    let cache = Arc::new(ChunkHolderCache::create(
         center.0.x,
         center.0.y,
         8,
@@ -624,7 +627,7 @@ fn build_feature_fixture_at(
 
 struct ConcurrentFeatureFixture {
     context: Arc<WorldGenContext>,
-    cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    cache: Arc<ChunkHolderCache>,
     targets: Vec<Arc<ChunkHolder>>,
     generation_pool: Arc<rayon::ThreadPool>,
     _world: Arc<World>,
@@ -645,7 +648,7 @@ struct FullPipelineStage {
 struct ConcurrentFullPipelineFixture {
     chunk_runtime: Arc<Runtime>,
     chunk_map: Arc<ChunkMap>,
-    cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    cache: Arc<ChunkHolderCache>,
     stages: Vec<FullPipelineStage>,
     generation_pool: Arc<rayon::ThreadPool>,
     targets: Vec<Arc<ChunkHolder>>,
@@ -656,12 +659,12 @@ struct ConcurrentFullPipelineFixture {
 struct ConcurrentLightFixture {
     chunk_runtime: Arc<Runtime>,
     chunk_map: Arc<ChunkMap>,
-    cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    cache: Arc<ChunkHolderCache>,
     setup_stages: Vec<FullPipelineStage>,
     light_stage: FullPipelineStage,
     generation_pool: Arc<rayon::ThreadPool>,
     targets: Vec<Arc<ChunkHolder>>,
-    _world: Arc<World>,
+    world: Arc<World>,
     _damage_history: Arc<DamageHistory>,
 }
 
@@ -752,15 +755,52 @@ fn concurrent_feature_cache_radius(centers: &[ChunkPos]) -> i32 {
         .unwrap_or(8)
 }
 
-fn concurrent_pipeline_cache_radius(centers: &[ChunkPos], target_status: ChunkStatus) -> i32 {
+fn concurrent_pipeline_cache_radius(
+    centers: &[ChunkPos],
+    cache_center: ChunkPos,
+    target_status: ChunkStatus,
+) -> i32 {
     let target_step = GENERATION_PYRAMID.get_step_to(target_status);
     let dependency_radius = target_step.get_accumulated_radius_of(ChunkStatus::Empty) as i32;
 
     centers
         .iter()
-        .map(|center| center.0.x.abs().max(center.0.y.abs()) + dependency_radius)
+        .map(|center| {
+            let offset = (center.0 - cache_center.0).abs();
+            offset.x.max(offset.y) + dependency_radius
+        })
         .max()
         .unwrap_or(dependency_radius)
+}
+
+fn build_pipeline_cache(
+    chunk_map: &Arc<ChunkMap>,
+    dim: &'static DimensionType,
+    centers: &[ChunkPos],
+    cache_center: ChunkPos,
+    target_status: ChunkStatus,
+) -> Arc<ChunkHolderCache> {
+    let cache_radius = concurrent_pipeline_cache_radius(centers, cache_center, target_status);
+    let chunk_map = Arc::clone(chunk_map);
+
+    Arc::new(ChunkHolderCache::create(
+        cache_center.0.x,
+        cache_center.0.y,
+        cache_radius,
+        move |x, z| {
+            let pos = ChunkPos::new(x, z);
+            let holder = Arc::new(ChunkHolder::new(
+                pos,
+                BENCH_HOLDER_LOAD_LEVEL,
+                None,
+                dim.min_y,
+                dim.height,
+            ));
+
+            chunk_map.insert_benchmark_chunk_holder(pos, Arc::clone(&holder));
+            holder
+        },
+    ))
 }
 
 fn pipeline_positions_for_status(
@@ -785,7 +825,7 @@ fn pipeline_positions_for_status(
 }
 
 fn pipeline_stages_for_statuses(
-    cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    cache: &Arc<ChunkHolderCache>,
     centers: &[ChunkPos],
     target_status: ChunkStatus,
     statuses: &[ChunkStatus],
@@ -810,7 +850,7 @@ fn pipeline_stages_for_statuses(
 }
 
 fn full_pipeline_stages(
-    cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    cache: &Arc<ChunkHolderCache>,
     centers: &[ChunkPos],
 ) -> Vec<FullPipelineStage> {
     pipeline_stages_for_statuses(cache, centers, ChunkStatus::Full, &FULL_PIPELINE_STATUSES)
@@ -884,7 +924,7 @@ fn build_concurrent_feature_fixture(
     let cache_radius = concurrent_feature_cache_radius(&centers);
     let generator_for_factory = Arc::clone(&generator);
     let centers_for_factory = Arc::clone(&centers);
-    let cache = Arc::new(StaticCache2D::create(0, 0, cache_radius, move |x, z| {
+    let cache = Arc::new(ChunkHolderCache::create(0, 0, cache_radius, move |x, z| {
         make_holder_for_feature_centers(
             &centers_for_factory,
             x,
@@ -974,20 +1014,13 @@ fn build_concurrent_full_pipeline_fixture(
         .expect("full-pipeline benchmark world should build");
     let chunk_map = Arc::clone(&world.chunk_map);
 
-    let cache_radius = concurrent_pipeline_cache_radius(&centers, ChunkStatus::Full);
-    let chunk_map_for_factory = Arc::clone(&chunk_map);
-    let cache = Arc::new(StaticCache2D::create(0, 0, cache_radius, move |x, z| {
-        let pos = ChunkPos::new(x, z);
-        let holder = Arc::new(ChunkHolder::new(
-            pos,
-            BENCH_HOLDER_LOAD_LEVEL,
-            None,
-            dim.min_y,
-            dim.height,
-        ));
-        chunk_map_for_factory.insert_benchmark_chunk_holder(pos, Arc::clone(&holder));
-        holder
-    }));
+    let cache = build_pipeline_cache(
+        &chunk_map,
+        dim,
+        &centers,
+        ChunkPos::new(0, 0),
+        ChunkStatus::Full,
+    );
     let stages = full_pipeline_stages(&cache, &centers);
     let targets = centers
         .iter()
@@ -1011,6 +1044,7 @@ fn build_concurrent_light_fixture(
     seed: i64,
     centers: Vec<ChunkPos>,
     thread_count: usize,
+    cache_center: ChunkPos,
 ) -> ConcurrentLightFixture {
     let output = create_benchmark_generator(
         &generator_key,
@@ -1069,20 +1103,7 @@ fn build_concurrent_light_fixture(
         .expect("light benchmark world should build");
     let chunk_map = Arc::clone(&world.chunk_map);
 
-    let cache_radius = concurrent_pipeline_cache_radius(&centers, ChunkStatus::Light);
-    let chunk_map_for_factory = Arc::clone(&chunk_map);
-    let cache = Arc::new(StaticCache2D::create(0, 0, cache_radius, move |x, z| {
-        let pos = ChunkPos::new(x, z);
-        let holder = Arc::new(ChunkHolder::new(
-            pos,
-            BENCH_HOLDER_LOAD_LEVEL,
-            None,
-            dim.min_y,
-            dim.height,
-        ));
-        chunk_map_for_factory.insert_benchmark_chunk_holder(pos, Arc::clone(&holder));
-        holder
-    }));
+    let cache = build_pipeline_cache(&chunk_map, dim, &centers, cache_center, ChunkStatus::Light);
     let setup_stages =
         pipeline_stages_for_statuses(&cache, &centers, ChunkStatus::Light, &LIGHT_SETUP_STATUSES);
     let target_step = GENERATION_PYRAMID.get_step_to(ChunkStatus::Light);
@@ -1098,7 +1119,7 @@ fn build_concurrent_light_fixture(
         .map(|center| Arc::clone(cache.get(center.0.x, center.0.y)))
         .collect();
 
-    let fixture = ConcurrentLightFixture {
+    ConcurrentLightFixture {
         chunk_runtime,
         chunk_map,
         cache,
@@ -1106,11 +1127,9 @@ fn build_concurrent_light_fixture(
         light_stage,
         generation_pool,
         targets,
-        _world: world,
+        world,
         _damage_history: damage_history,
-    };
-    run_concurrent_light_setup(&fixture);
-    fixture
+    }
 }
 
 fn bench_overworld_features_concurrent_overlap(c: &mut Criterion) {
@@ -1224,12 +1243,16 @@ fn bench_overworld_light(c: &mut Criterion) {
     c.bench_function("overworld_light", |b| {
         b.iter_batched(
             || {
-                build_concurrent_light_fixture(
+                let fixture = build_concurrent_light_fixture(
                     Identifier::vanilla_static("overworld"),
                     CONCURRENT_OVERWORLD_SEED,
                     vec![ChunkPos::new(0, 0)],
                     1,
-                )
+                    ChunkPos::new(0, 0),
+                );
+
+                run_concurrent_light_setup(&fixture);
+                fixture
             },
             run_concurrent_light_batch,
             criterion::BatchSize::SmallInput,
@@ -1246,17 +1269,96 @@ fn bench_overworld_light_concurrent(c: &mut Criterion) {
     group.bench_function(format!("x{chunk_count}"), |b| {
         b.iter_batched(
             || {
-                build_concurrent_light_fixture(
+                let fixture = build_concurrent_light_fixture(
                     Identifier::vanilla_static("overworld"),
                     CONCURRENT_OVERWORLD_SEED,
                     concurrent_feature_centers(),
                     LIGHT_THREAD_COUNT,
-                )
+                    ChunkPos::new(0, 0),
+                );
+
+                run_concurrent_light_setup(&fixture);
+                fixture
             },
             run_concurrent_light_batch,
             criterion::BatchSize::SmallInput,
         );
     });
+    group.finish();
+}
+
+fn prepare_spawn_stage(seed: i64, expect_materialized: bool) -> ConcurrentLightFixture {
+    let center = ChunkPos::new(0, 0);
+    let fixture = build_concurrent_light_fixture(
+        Identifier::vanilla_static("overworld"),
+        seed,
+        vec![center],
+        1,
+        center,
+    );
+    prepare_plains_spawn(&fixture.cache, &fixture.world);
+
+    let chunk = fixture.targets[0]
+        .try_chunk(ChunkStatus::Light)
+        .expect("spawn benchmark requires a prepared chunk");
+    run_spawn_stage(&fixture);
+    assert_eq!(
+        !chunk.get_entities().is_empty(),
+        expect_materialized,
+        "unexpected materialization in the plains spawn fixture"
+    );
+
+    chunk.clear_staged_entities_for_benchmark();
+    fixture
+}
+
+fn run_spawn_stage(fixture: &ConcurrentLightFixture) {
+    ChunkStatusTasks::generate_spawn(
+        Arc::clone(&fixture.chunk_map.world_gen_context),
+        GENERATION_PYRAMID.get_step_to(ChunkStatus::Spawn),
+        &fixture.cache,
+        Arc::clone(&fixture.targets[0]),
+    );
+}
+
+fn bench_spawn_case(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    name: &str,
+    seed: i64,
+    expect_materialized: bool,
+) {
+    let prepared = OnceCell::new();
+    group.bench_function(name, |bencher| {
+        let fixture = prepared.get_or_init(|| prepare_spawn_stage(seed, expect_materialized));
+        if !expect_materialized {
+            bencher.iter(|| run_spawn_stage(fixture));
+            return;
+        }
+
+        let chunk = fixture.targets[0]
+            .try_chunk(ChunkStatus::Light)
+            .expect("spawn benchmark requires a prepared chunk");
+
+        bencher.iter_custom(|iterations| {
+            let mut elapsed = Duration::ZERO;
+            for _ in 0..iterations {
+                let start = Instant::now();
+                run_spawn_stage(fixture);
+                elapsed += start.elapsed();
+                chunk.clear_staged_entities_for_benchmark();
+            }
+
+            elapsed
+        });
+    });
+}
+
+fn bench_overworld_spawn(c: &mut Criterion) {
+    init_globals();
+    let mut group = c.benchmark_group("overworld_spawn");
+    group.throughput(Throughput::Elements(1));
+    bench_spawn_case(&mut group, "empty", CONCURRENT_OVERWORLD_SEED, false);
+    bench_spawn_case(&mut group, "materialized", PLAINS_SPAWN_SEED, true);
     group.finish();
 }
 
@@ -1437,7 +1539,7 @@ fn run_light_fixture_stage(fixture: &ConcurrentLightFixture, stage: &FullPipelin
 fn run_pipeline_stage(
     chunk_runtime: &Arc<Runtime>,
     chunk_map: &Arc<ChunkMap>,
-    cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    cache: &Arc<ChunkHolderCache>,
     generation_pool: &Arc<rayon::ThreadPool>,
     stage: &FullPipelineStage,
 ) {
@@ -1452,7 +1554,7 @@ fn run_pipeline_stage(
 
         let results = join_all(futures).await;
         assert!(
-            results.iter().all(Option::is_some),
+            results.iter().all(Result::is_ok),
             "pipeline stage {:?} did not complete",
             stage.step.target_status
         );
@@ -1594,7 +1696,7 @@ fn bench_end_structure_starts(c: &mut Criterion) {
 fn noop_task(
     _ctx: Arc<WorldGenContext>,
     _step: &ChunkStep,
-    _cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    _cache: &Arc<ChunkHolderCache>,
     _holder: Arc<ChunkHolder>,
 ) {
 }
@@ -1635,7 +1737,7 @@ fn build_references_fixture(
     generator: ChunkGeneratorType,
 ) -> (
     Arc<WorldGenContext>,
-    Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    Arc<ChunkHolderCache>,
     Arc<ChunkHolder>,
 ) {
     let generator_arc = Arc::new(generator);
@@ -1648,7 +1750,7 @@ fn build_references_fixture(
     ));
 
     let gen_for_factory = Arc::clone(&generator_arc);
-    let cache = Arc::new(StaticCache2D::create(0, 0, 8, move |x, z| {
+    let cache = Arc::new(ChunkHolderCache::create(0, 0, 8, move |x, z| {
         make_holder_with_starts(x, z, dim, &gen_for_factory)
     }));
     let target = Arc::clone(cache.get(0, 0));
@@ -1686,7 +1788,7 @@ fn bench_references(c: &mut Criterion, name: &str, context_fixture: ReferencesFi
 
 struct ReferencesFixture {
     context: Arc<WorldGenContext>,
-    cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    cache: Arc<ChunkHolderCache>,
     target: Arc<ChunkHolder>,
 }
 
@@ -2063,6 +2165,16 @@ criterion_group! {
         .measurement_time(Duration::from_secs(5));
     targets = bench_noise_kernel
 }
+
+criterion_group! {
+    name = spawn_benches;
+    config = Criterion::default()
+        .sample_size(20)
+        .warm_up_time(Duration::from_secs(1))
+        .measurement_time(Duration::from_secs(5));
+    targets = bench_overworld_spawn
+}
+
 criterion_group! {
     name = section_encoding_benches;
     config = Criterion::default()
@@ -2078,5 +2190,6 @@ criterion_main!(
     full_pipeline_benches,
     full_chunk_benches,
     light_benches,
+    spawn_benches,
     noise_kernel_benches,
 );

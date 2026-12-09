@@ -219,7 +219,7 @@ impl TntMinecartEntity {
         {
             return direct.is_on_fire();
         }
-        source.is(&DamageTypeTag::IS_FIRE) || source.is(&DamageTypeTag::IS_EXPLOSION)
+        source.is(DamageTypeTag::IS_FIRE) || source.is(DamageTypeTag::IS_EXPLOSION)
     }
 
     fn horizontal_velocity_sqr(&self) -> f64 {
@@ -234,11 +234,11 @@ impl TntMinecartEntity {
     /// Primed carts let explosions pass through and spare rails and the block holding them.
     fn protects_rail_at(&self, world: &World, pos: BlockPos, state: BlockStateId) -> bool {
         self.is_primed()
-            && (state.get_block().has_tag(&BlockTag::RAILS)
+            && (state.get_block().has_tag(BlockTag::RAILS)
                 || world
                     .get_block_state(pos.above())
                     .get_block()
-                    .has_tag(&BlockTag::RAILS))
+                    .has_tag(BlockTag::RAILS))
     }
 }
 

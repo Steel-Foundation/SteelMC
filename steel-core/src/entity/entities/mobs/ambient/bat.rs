@@ -15,6 +15,7 @@ use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_entity_data::BatEntityData;
 use steel_registry::{level_events, sound_events, vanilla_attributes};
+use steel_utils::java::signum;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
@@ -92,7 +93,7 @@ impl BatEntity {
         level
             .get_block_state(pos.below())
             .get_block()
-            .has_tag(&BlockTag::BATS_SPAWNABLE_ON)
+            .has_tag(BlockTag::BATS_SPAWNABLE_ON)
             && <Self as Mob>::check_mob_spawn_rules(entity_type, level, spawn_reason, pos)
     }
 
@@ -176,6 +177,17 @@ impl BatEntity {
         }
     }
 
+    /// Steers movement toward the target sign. A zero delta only damps existing speed.
+    fn steer_velocity(movement: DVec3, dx: f64, dy: f64, dz: f64) -> DVec3 {
+        let steer_step = f64::from(STEER_STEP);
+        movement
+            + DVec3::new(
+                (signum(dx) * STEER_TARGET_XZ - movement.x) * steer_step,
+                (signum(dy) * f64::from(STEER_TARGET_Y) - movement.y) * steer_step,
+                (signum(dz) * STEER_TARGET_XZ - movement.z) * steer_step,
+            )
+    }
+
     /// Ticks the AI while the bat is flying.
     fn tick_flying_ai(&self, world: &World, above: BlockPos) {
         let mut target_position = *self.target_position.lock();
@@ -205,13 +217,7 @@ impl BatEntity {
         let dz = f64::from(target.z()) + 0.5 - position.z;
 
         let movement = self.velocity();
-        let steer_step = f64::from(STEER_STEP);
-        let new_movement = movement
-            + DVec3::new(
-                (dx.signum() * STEER_TARGET_XZ - movement.x) * steer_step,
-                (dy.signum() * f64::from(STEER_TARGET_Y) - movement.y) * steer_step,
-                (dz.signum() * STEER_TARGET_XZ - movement.z) * steer_step,
-            );
+        let new_movement = Self::steer_velocity(movement, dx, dy, dz);
         self.set_velocity(new_movement);
 
         let y_rot_d = (trig::atan2(new_movement.z, new_movement.x) * RAD_TO_DEG_F64) as f32 - 90.0;

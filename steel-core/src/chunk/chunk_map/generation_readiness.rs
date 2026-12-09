@@ -1,3 +1,5 @@
+use crate::chunk::{chunk_generation_task::GenerationTaskBatch, chunk_ticket_manager::full_status};
+
 use super::{
     Arc, ChunkGenerationTask, ChunkHolder, ChunkMap, ChunkPos, ChunkStatus, ChunkTicketLevel,
     FullNeighborhoodCounts, FullNeighborhoodError, FullNeighborhoodIndex, FullPublication,
@@ -10,20 +12,21 @@ use super::{
 impl ChunkMap {
     /// Schedules a new generation task.
     #[inline]
-    #[instrument(level = "trace", skip(self), fields(chunk = ?pos, target = ?target_status))]
+    #[instrument(level = "trace", skip(self, holders), fields(chunk = ?pos, target = ?target_status))]
     pub(crate) fn schedule_generation_task_b(
         self: &Arc<Self>,
         target_status: ChunkStatus,
         pos: ChunkPos,
+        holders: &mut GenerationTaskBatch<'_>,
     ) -> Arc<ChunkGenerationTask> {
         let task = Arc::new(ChunkGenerationTask::new(
             pos,
             target_status,
-            Arc::clone(self),
+            holders,
             Arc::clone(&self.generation_pool),
             self.cancel_token.child_token(),
         ));
-        self.pending_generation_tasks.lock().push(Arc::clone(&task));
+        holders.tasks.push(Arc::clone(&task));
         task
     }
 
@@ -191,29 +194,32 @@ impl ChunkMap {
         &self,
         changes: &[LoadLevelChange],
     ) -> Result<bool, FullNeighborhoodError> {
-        if changes.is_empty() {
+        let changes = changes.iter().filter(|change| {
+            // A holder can lose tickability or Full neighborhood membership only if its
+            // previous level allowed Full. Level changes within one Full status are inert.
+            change.old_level.is_some_and(is_full)
+                && full_status(change.old_level) != full_status(change.new_level)
+        });
+        let new_levels = changes
+            .clone()
+            .map(|change| (change.pos, change.new_level))
+            .collect::<FxHashMap<_, _>>();
+        if new_levels.is_empty() {
             return Ok(false);
         }
 
-        let new_levels = changes
-            .iter()
-            .map(|change| (change.pos, change.new_level))
-            .collect::<FxHashMap<_, _>>();
-        let active_changes = changes
-            .iter()
+        let removed_contributors = changes
+            .clone()
+            .filter(|change| !change.new_level.is_some_and(is_full))
             .filter_map(|change| {
                 self.chunks
-                    .read_sync(&change.pos, |_, holder| Arc::clone(holder))
-                    .map(|holder| (change.pos, holder, change.new_level))
+                    .read_sync(&change.pos, |_, holder| (change.pos, Arc::clone(holder)))
             })
             .collect::<Vec<_>>();
-
         let dirty = {
             let mut neighborhood = self.full_neighborhood.lock();
-            for (pos, holder, new_level) in &active_changes {
-                if !new_level.is_some_and(is_full) {
-                    neighborhood.remove_contributor_if_matches(*pos, holder)?;
-                }
+            for (pos, holder) in &removed_contributors {
+                neighborhood.remove_contributor_if_matches(*pos, holder)?;
             }
             for change in changes {
                 neighborhood.mark_dirty(change.pos);

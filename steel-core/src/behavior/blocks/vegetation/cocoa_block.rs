@@ -53,7 +53,7 @@ impl BlockBehavior for CocoaBlock {
     fn can_survive(&self, state: BlockStateId, world: &dyn LevelReader, pos: BlockPos) -> bool {
         let facing: Direction = state.get_value(FACING_PROPERTY);
         let support = world.get_block_state(pos.relative(facing));
-        support.get_block().has_tag(&BlockTag::SUPPORTS_COCOA)
+        support.get_block().has_tag(BlockTag::SUPPORTS_COCOA)
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {

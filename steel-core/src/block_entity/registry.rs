@@ -5,8 +5,8 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use simdnbt::borrow::BaseNbtCompound as BorrowedNbtCompound;
 use simdnbt::owned::NbtCompound;
+use steel_macros::register_block_entities;
 use steel_registry::block_entity_type::BlockEntityTypeRef;
-use steel_registry::vanilla_block_entity_types;
 use steel_registry::{REGISTRY, RegistryEntry, RegistryExt};
 use steel_utils::{BlockPos, BlockStateId};
 
@@ -183,135 +183,36 @@ pub fn init_block_entities() {
     BLOCK_ENTITIES.get_or_init(|| {
         let mut registry = BlockEntityRegistry::new();
 
-        // Register sign block entity factory
-        registry.register(&vanilla_block_entity_types::SIGN, |level, pos, state| {
-            Arc::new(SignBlockEntity::new(level, pos, state))
-        });
-
-        // Register hanging sign block entity factory
-        registry.register(
-            &vanilla_block_entity_types::HANGING_SIGN,
-            |level, pos, state| Arc::new(SignBlockEntity::new_hanging(level, pos, state)),
+        register_block_entities!(
+            registry,
+            SIGN => SignBlockEntity::new,
+            HANGING_SIGN => SignBlockEntity::new_hanging,
+            CHEST => ChestBlockEntity::new,
+            BARREL => BarrelBlockEntity::new,
+            BEACON => BeaconBlockEntity::new,
+            CONDUIT => ConduitBlockEntity::new,
+            FURNACE => FurnaceBlockEntity::new,
+            BLAST_FURNACE => BlastFurnaceBlockEntity::new,
+            SMOKER => SmokerBlockEntity::new,
+            CAMPFIRE => CampfireBlockEntity::new,
+            CHISELED_BOOKSHELF => ChiseledBookShelfBlockEntity::new,
+            JUKEBOX => JukeboxBlockEntity::new,
+            BEEHIVE => BeehiveBlockEntity::new,
+            BELL => BellBlockEntity::new,
+            COMPARATOR => ComparatorBlockEntity::new,
+            DAYLIGHT_DETECTOR => DaylightDetectorBlockEntity::new,
+            PISTON => PistonMovingBlockEntity::new,
+            BRUSHABLE_BLOCK => BrushableBlockEntity::new,
+            END_GATEWAY => EndGatewayBlockEntity::new,
+            END_PORTAL => EndPortalBlockEntity::new,
+            ENDER_CHEST => EnderChestBlockEntity::new,
+            BANNER => BannerBlockEntity::from_state,
+            ENCHANTING_TABLE => EnchantingTableBlockEntity::new,
+            POTENT_SULFUR => PotentSulfurBlockEntity::new,
+            SHULKER_BOX => ShulkerBoxBlockEntity::new,
+            MOB_SPAWNER => SpawnerBlockEntity::new,
+            SKULL => SkullBlockEntity::new,
         );
-
-        registry.register(&vanilla_block_entity_types::CHEST, |level, pos, state| {
-            Arc::new(ChestBlockEntity::new(level, pos, state))
-        });
-
-        // Register barrel block entity factory
-        registry.register(&vanilla_block_entity_types::BARREL, |level, pos, state| {
-            Arc::new(BarrelBlockEntity::new(level, pos, state))
-        });
-
-        registry.register(&vanilla_block_entity_types::BEACON, |level, pos, state| {
-            Arc::new(BeaconBlockEntity::new(level, pos, state))
-        });
-
-        registry.register(&vanilla_block_entity_types::CONDUIT, |level, pos, state| {
-            Arc::new(ConduitBlockEntity::new(level, pos, state))
-        });
-
-        registry.register(&vanilla_block_entity_types::FURNACE, |level, pos, state| {
-            Arc::new(FurnaceBlockEntity::new(level, pos, state))
-        });
-
-        registry.register(
-            &vanilla_block_entity_types::BLAST_FURNACE,
-            |level, pos, state| Arc::new(BlastFurnaceBlockEntity::new(level, pos, state)),
-        );
-
-        registry.register(&vanilla_block_entity_types::SMOKER, |level, pos, state| {
-            Arc::new(SmokerBlockEntity::new(level, pos, state))
-        });
-
-        registry.register(
-            &vanilla_block_entity_types::CAMPFIRE,
-            |level, pos, state| Arc::new(CampfireBlockEntity::new(level, pos, state)),
-        );
-
-        registry.register(
-            &vanilla_block_entity_types::CHISELED_BOOKSHELF,
-            |level, pos, state| Arc::new(ChiseledBookShelfBlockEntity::new(level, pos, state)),
-        );
-
-        // Register jukebox block entity factory
-        registry.register(&vanilla_block_entity_types::JUKEBOX, |level, pos, state| {
-            Arc::new(JukeboxBlockEntity::new(level, pos, state))
-        });
-
-        // Register beehive block entity factory
-        registry.register(&vanilla_block_entity_types::BEEHIVE, |level, pos, state| {
-            Arc::new(BeehiveBlockEntity::new(level, pos, state))
-        });
-
-        registry.register(&vanilla_block_entity_types::BELL, |level, pos, state| {
-            Arc::new(BellBlockEntity::new(level, pos, state))
-        });
-
-        // Register comparator block entity factory
-        registry.register(
-            &vanilla_block_entity_types::COMPARATOR,
-            |level, pos, state| Arc::new(ComparatorBlockEntity::new(level, pos, state)),
-        );
-
-        registry.register(
-            &vanilla_block_entity_types::DAYLIGHT_DETECTOR,
-            |level, pos, state| Arc::new(DaylightDetectorBlockEntity::new(level, pos, state)),
-        );
-
-        registry.register(&vanilla_block_entity_types::PISTON, |level, pos, state| {
-            Arc::new(PistonMovingBlockEntity::new(level, pos, state))
-        });
-
-        registry.register(
-            &vanilla_block_entity_types::BRUSHABLE_BLOCK,
-            |level, pos, state| Arc::new(BrushableBlockEntity::new(level, pos, state)),
-        );
-
-        // Register End gateway block entity factory
-        registry.register(
-            &vanilla_block_entity_types::END_GATEWAY,
-            |level, pos, state| Arc::new(EndGatewayBlockEntity::new(level, pos, state)),
-        );
-
-        // Register End portal block entity factory
-        registry.register(
-            &vanilla_block_entity_types::END_PORTAL,
-            |level, pos, state| Arc::new(EndPortalBlockEntity::new(level, pos, state)),
-        );
-
-        // Register ender chest block entity factory
-        registry.register(
-            &vanilla_block_entity_types::ENDER_CHEST,
-            |level, pos, state| Arc::new(EnderChestBlockEntity::new(level, pos, state)),
-        );
-
-        // Register enchanting table block entity factory
-        registry.register(
-            &vanilla_block_entity_types::ENCHANTING_TABLE,
-            |level, pos, state| Arc::new(EnchantingTableBlockEntity::new(level, pos, state)),
-        );
-
-        // Register potent sulfur block entity factory
-        registry.register(
-            &vanilla_block_entity_types::POTENT_SULFUR,
-            |level, pos, state| Arc::new(PotentSulfurBlockEntity::new(level, pos, state)),
-        );
-
-        registry.register(
-            &vanilla_block_entity_types::SHULKER_BOX,
-            |level, pos, state| Arc::new(ShulkerBoxBlockEntity::new(level, pos, state)),
-        );
-
-        registry.register(
-            &vanilla_block_entity_types::MOB_SPAWNER,
-            |level, pos, state| Arc::new(SpawnerBlockEntity::new(level, pos, state)),
-        );
-
-        // Register skull block entity factory
-        registry.register(&vanilla_block_entity_types::SKULL, |level, pos, state| {
-            Arc::new(SkullBlockEntity::new(level, pos, state))
-        });
 
         registry
     });

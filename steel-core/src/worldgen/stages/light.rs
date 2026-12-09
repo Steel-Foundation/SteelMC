@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::chunk::{
-    chunk_generation_task::StaticCache2D,
+    chunk_generation_task::ChunkHolderCache,
     chunk_holder::ChunkHolder,
     chunk_pyramid::ChunkStep,
     light::{
@@ -20,7 +20,7 @@ use super::leaf_distance::resolve_generated_leaf_distances;
 pub(crate) fn initialize(
     _context: Arc<WorldGenContext>,
     _step: &ChunkStep,
-    _cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    _cache: &Arc<ChunkHolderCache>,
     holder: Arc<ChunkHolder>,
 ) {
     let Some(chunk) = holder.try_chunk(ChunkStatus::Features) else {
@@ -33,7 +33,7 @@ pub(crate) fn initialize(
 pub(crate) fn generate(
     context: Arc<WorldGenContext>,
     _step: &ChunkStep,
-    cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    cache: &Arc<ChunkHolderCache>,
     holder: Arc<ChunkHolder>,
 ) {
     let (sky_updates, block_updates) = run_light_stage(
@@ -48,7 +48,7 @@ pub(crate) fn generate(
 pub(crate) fn load(
     context: Arc<WorldGenContext>,
     _step: &ChunkStep,
-    cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    cache: &Arc<ChunkHolderCache>,
     holder: Arc<ChunkHolder>,
 ) {
     let (sky_updates, block_updates) = run_loaded_light_stage(
@@ -61,7 +61,7 @@ pub(crate) fn load(
 }
 
 fn run_light_stage(
-    cache: &StaticCache2D<Arc<ChunkHolder>>,
+    cache: &ChunkHolderCache,
     holder: &ChunkHolder,
     has_skylight: bool,
 ) -> (Vec<SectionPos>, Vec<SectionPos>) {
@@ -115,7 +115,7 @@ fn run_light_stage(
 }
 
 fn run_loaded_light_stage(
-    cache: &StaticCache2D<Arc<ChunkHolder>>,
+    cache: &ChunkHolderCache,
     holder: &ChunkHolder,
     has_skylight: bool,
 ) -> (Vec<SectionPos>, Vec<SectionPos>) {
@@ -241,9 +241,9 @@ mod tests {
         center_pos: ChunkPos,
         center_holder: &Arc<ChunkHolder>,
         neighbor_status: ChunkStatus,
-    ) -> StaticCache2D<Arc<ChunkHolder>> {
+    ) -> ChunkHolderCache {
         let center_holder = Arc::clone(center_holder);
-        StaticCache2D::create(center_pos.0.x, center_pos.0.y, 2, move |x, z| {
+        ChunkHolderCache::create(center_pos.0.x, center_pos.0.y, 2, move |x, z| {
             let pos = ChunkPos::new(x, z);
             if pos == center_pos {
                 return Arc::clone(&center_holder);
@@ -371,7 +371,7 @@ mod tests {
 
         let cache_center = Arc::clone(&center_holder);
         let cache_east = Arc::clone(&east_holder);
-        let cache = StaticCache2D::create(center_pos.0.x, center_pos.0.y, 2, move |x, z| {
+        let cache = ChunkHolderCache::create(center_pos.0.x, center_pos.0.y, 2, move |x, z| {
             let pos = ChunkPos::new(x, z);
             if pos == center_pos {
                 Arc::clone(&cache_center)

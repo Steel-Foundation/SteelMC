@@ -38,9 +38,7 @@ impl SmallDripleafBlock {
 
     fn may_place_on(&self, state: BlockStateId, world: &dyn LevelReader, pos: BlockPos) -> bool {
         let fluid = get_fluid_state_from_block(world.get_block_state(pos.above()));
-        state
-            .get_block()
-            .has_tag(&BlockTag::SUPPORTS_SMALL_DRIPLEAF)
+        state.get_block().has_tag(BlockTag::SUPPORTS_SMALL_DRIPLEAF)
             || (fluid.is_full()
                 && fluid.is_water()
                 && <Self as Vegetation>::may_place_on(self, state, world, pos))

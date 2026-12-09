@@ -112,8 +112,6 @@ impl FeatureDecorationRunner {
     }
 
     pub(in crate::worldgen::feature) fn feature_can_replace(state: BlockStateId) -> bool {
-        !state
-            .get_block()
-            .has_tag(&BlockTag::FEATURES_CANNOT_REPLACE)
+        !state.get_block().has_tag(BlockTag::FEATURES_CANNOT_REPLACE)
     }
 }

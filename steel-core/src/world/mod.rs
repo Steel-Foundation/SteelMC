@@ -18,7 +18,9 @@ use crate::chunk::light::{
     LightLayer, LightSectionEmptinessChange, MAX_LIGHT_LEVEL, has_different_light_properties,
 };
 use crate::chunk::status::ChunkStatus;
+use crate::entity::ai::path::PathTypeCache;
 use crate::entity::damage::DamageHistory;
+use crate::maps::MapStorage;
 use crate::poi::{OccupationStatus, poi_storage::distance_sq};
 use crate::portal::WorldChangeRequest;
 use crate::world::game_event::{
@@ -273,6 +275,7 @@ pub struct World {
     pub(crate) saved_data: SavedDataManager,
     pub(crate) random_sequences: SyncRwLock<Option<Arc<RandomSequences>>>,
     pub(crate) loot_random: SyncMutex<RandomSource>,
+    pub(crate) maps: SyncRwLock<Arc<MapStorage>>,
     /// Runtime world border state.
     world_border: SyncMutex<WorldBorder>,
     /// Vanilla sleeping player counts for night-skip checks.
@@ -309,6 +312,8 @@ pub struct World {
     entity_tracker: EntityTracker,
     /// Runtime IDs for pathfinder mobs currently visible to the active world.
     navigating_mobs: NavigatingMobTracker,
+    /// Block path types shared by every mob pathfinding in this world.
+    pub(crate) path_type_cache: SyncMutex<PathTypeCache>,
     /// Weather Data needed for animating starting and stopping of rain clientside
     pub weather: SyncMutex<Weather>,
     /// Per-level recent toggle history used by vanilla redstone-torch burnout.
@@ -400,13 +405,6 @@ impl World {
         generation_pool: Arc<rayon::ThreadPool>,
         chunk_encoding_pool: Arc<rayon::ThreadPool>,
     ) -> io::Result<Arc<Self>> {
-        let view_distance = config.view_distance;
-        let simulation_distance = config.simulation_distance;
-        let max_chained_neighbor_updates = config.max_chained_neighbor_updates;
-        let compression = config.compression;
-        let is_flat = config.is_flat;
-        let sea_level = config.sea_level;
-        let default_gamemode = config.default_gamemode;
         // Create storage backend based on config
         let (storage, poi_store) = create_world_storage(&config)?;
 
@@ -451,13 +449,13 @@ impl World {
                 chunk_runtime,
                 Weak::clone(weak_self),
                 dimension_type,
-                sea_level,
+                config.sea_level,
                 storage,
                 config.generator,
                 generation_pool,
                 chunk_encoding_pool,
-                view_distance,
-                simulation_distance,
+                config.view_distance,
+                config.simulation_distance,
                 ticket_storage,
             ));
             chunk_map.start_generation_refill_loop();
@@ -473,27 +471,31 @@ impl World {
                 level_data: SyncRwLock::new(level_data),
                 saved_data,
                 random_sequences: SyncRwLock::new(None),
+                maps: SyncRwLock::new(Arc::new(MapStorage::default())),
                 loot_random: SyncMutex::new(RandomSource::Legacy(LegacyRandom::from_seed(
                     rand::random(),
                 ))),
                 world_border: SyncMutex::new(world_border),
                 sleep_status: SyncMutex::new(sleep_status::SleepStatus::default()),
-                view_distance,
-                simulation_distance,
-                compression,
-                is_flat,
-                sea_level,
-                default_gamemode: AtomicI8::new(default_gamemode.into()),
+                view_distance: config.view_distance,
+                simulation_distance: config.simulation_distance,
+                compression: config.compression,
+                is_flat: config.is_flat,
+                sea_level: config.sea_level,
+                default_gamemode: AtomicI8::new(config.default_gamemode.into()),
                 tick_runs_normally: AtomicBool::new(true),
                 handling_tick: AtomicBool::new(false),
                 block_events: SyncMutex::new(BlockEventQueue::default()),
-                neighbor_updater: CollectingNeighborUpdater::new(max_chained_neighbor_updates),
+                neighbor_updater: CollectingNeighborUpdater::new(
+                    config.max_chained_neighbor_updates,
+                ),
                 entity_manager: WorldEntityManager::new(),
                 domain_entity_directory: SyncRwLock::new(None),
                 block_entity_tickers: block_entity_ticker::WorldBlockEntityTickers::new(),
                 game_event_listener_count: GameEventListenerCount::shared(),
                 entity_tracker: EntityTracker::new(),
                 navigating_mobs: NavigatingMobTracker::new(),
+                path_type_cache: SyncMutex::new(PathTypeCache::new()),
                 weather: SyncMutex::new(weather),
                 redstone_torch_toggles: SyncMutex::new(
                     redstone::RedstoneTorchToggleTracker::default(),

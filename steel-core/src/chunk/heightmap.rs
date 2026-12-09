@@ -109,7 +109,7 @@ impl HeightmapType {
 
     /// Checks if a block is in the leaves tag.
     fn is_leaves(block: BlockRef) -> bool {
-        block.has_tag(&BlockTag::LEAVES)
+        block.has_tag(BlockTag::LEAVES)
     }
 
     const fn mask(self) -> u8 {
