@@ -12,6 +12,7 @@ use super::rail_state::RailState;
 use crate::behavior::blocks::redstone::{MAX_REDSTONE_SIGNAL, MIN_REDSTONE_SIGNAL};
 use crate::behavior::{BlockBehavior, BlockPlaceContext, RailBehavior};
 use crate::entity::{Entity, InsideBlockEffectCollector};
+use crate::loot::OperationResult;
 use crate::world::{LevelReader, ScheduledTickAccess, SignalQueryContext, World};
 
 /// Vanilla detector rail digital behavior.
@@ -224,11 +225,13 @@ impl BlockBehavior for DetectorRailBlock {
         _world: &World,
         _pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
-        // Command success counts and container fullness require concrete
-        // minecart capabilities. No currently implemented Steel minecart
-        // exposes either, for which vanilla's observable result is zero.
-        MIN_REDSTONE_SIGNAL
+    ) -> OperationResult<i32> {
+        Ok(
+            // Command success counts and container fullness require concrete
+            // minecart capabilities. No currently implemented Steel minecart
+            // exposes either, for which vanilla's observable result is zero.
+            MIN_REDSTONE_SIGNAL,
+        )
     }
 
     fn as_rail(&self) -> Option<&dyn RailBehavior> {

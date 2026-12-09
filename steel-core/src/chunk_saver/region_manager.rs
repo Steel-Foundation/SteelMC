@@ -4,12 +4,7 @@
 //! Chunk data is read on-demand from disk and converted directly to runtime
 //! format, avoiding memory duplication.
 
-use std::{
-    fmt,
-    io::{self},
-    path::PathBuf,
-    sync::Weak,
-};
+use std::{io, path::PathBuf, sync::Weak};
 
 use rustc_hash::FxHashMap;
 use tokio::{
@@ -30,13 +25,35 @@ use super::{
 use crate::chunk::status::ChunkStatus;
 use crate::world::World;
 
-#[derive(Debug)]
-struct CorruptChunkData(String);
+mod structure_info;
 
-impl fmt::Display for CorruptChunkData {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
+#[derive(Debug, thiserror::Error)]
+enum RegionReadError {
+    #[error("unsupported region file version {0} (expected {FORMAT_VERSION})")]
+    UnsupportedVersion(u16),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+impl From<RegionReadError> for io::Error {
+    fn from(error: RegionReadError) -> Self {
+        match error {
+            RegionReadError::Io(error) => error,
+            error @ RegionReadError::UnsupportedVersion(_) => {
+                Self::new(io::ErrorKind::InvalidData, error)
+            }
+        }
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum CorruptChunkData {
+    #[error("zstd decode failed: {0}")]
+    Decompression(#[source] io::Error),
+    #[error("chunk decode failed: {0}")]
+    Deserialization(#[source] wincode::ReadError),
+    #[error("chunk materialization failed: {0}")]
+    Materialization(#[source] io::Error),
 }
 
 /// Manages region files with seek-based chunk access.
@@ -104,39 +121,42 @@ impl RegionManager {
             return self.create_region(pos).await;
         }
 
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .read(true)
             .write(true)
             .open(&path)
             .await?;
+        match Self::read_region_file(file).await {
+            Ok(handle) => Ok(handle),
+            Err(RegionReadError::UnsupportedVersion(version)) => {
+                let backup_path = path.with_extension(format!("srg.v{version}.bak"));
+                tracing::warn!(
+                    "Region file {} has version {version} (expected {FORMAT_VERSION}), backing up to {} and recreating",
+                    path.display(),
+                    backup_path.display()
+                );
+                fs::rename(&path, &backup_path).await?;
+                self.create_region(pos).await
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
 
-        // Read and verify magic + version
+    async fn read_region_file(mut file: File) -> Result<RegionHandle, RegionReadError> {
         let mut header_bytes = [0u8; FILE_HEADER_SIZE];
         file.read_exact(&mut header_bytes).await?;
 
-        let magic = &header_bytes[0..4];
-        if magic != REGION_MAGIC {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Invalid region file magic",
-            ));
+        if header_bytes[..4] != REGION_MAGIC {
+            return Err(
+                io::Error::new(io::ErrorKind::InvalidData, "Invalid region file magic").into(),
+            );
         }
 
         let version = u16::from_le_bytes([header_bytes[4], header_bytes[5]]);
         if version != FORMAT_VERSION {
-            // Version mismatch — backup the old file and create a fresh region.
-            drop(file);
-            let backup_path = path.with_extension(format!("srg.v{version}.bak"));
-            tracing::warn!(
-                "Region file {} has version {version} (expected {FORMAT_VERSION}), backing up to {} and recreating",
-                path.display(),
-                backup_path.display()
-            );
-            fs::rename(&path, &backup_path).await?;
-            return self.create_region(pos).await;
+            return Err(RegionReadError::UnsupportedVersion(version));
         }
 
-        // Read chunk table
         let mut table_bytes = vec![0u8; CHUNK_TABLE_SIZE];
         file.read_exact(&mut table_bytes).await?;
         let header = RegionHeader::from_bytes(&table_bytes).map_err(|index| {
@@ -146,9 +166,13 @@ impl RegionManager {
             )
         })?;
 
-        // Calculate file size in sectors
-        let file_size = file.seek(io::SeekFrom::End(0)).await?;
-        let file_sectors = file_size.div_ceil(SECTOR_SIZE as u64) as u32;
+        let file_size = file.metadata().await?.len();
+        let file_sectors = u32::try_from(file_size.div_ceil(SECTOR_SIZE as u64)).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "region file exceeds sector range",
+            )
+        })?;
         Self::validate_region_entries(&header, file_sectors)?;
 
         Ok(RegionHandle {
@@ -202,17 +226,14 @@ impl RegionManager {
         Ok(())
     }
 
-    /// Reads a chunk's compressed data from disk.
-    async fn read_chunk_data(
-        file: &mut File,
-        sector_offset: u32,
-        size: u32,
-    ) -> io::Result<Vec<u8>> {
-        let byte_offset = u64::from(sector_offset) * SECTOR_SIZE as u64;
-        file.seek(io::SeekFrom::Start(byte_offset)).await?;
+    /// Validates the location table entry before reading a chunk's compressed data.
+    async fn read_chunk_data(handle: &mut RegionHandle, entry: ChunkEntry) -> io::Result<Vec<u8>> {
+        Self::validate_chunk_entry(entry, handle.file_sectors)?;
+        let byte_offset = u64::from(entry.sector_offset) * SECTOR_SIZE as u64;
+        handle.file.seek(io::SeekFrom::Start(byte_offset)).await?;
 
-        let mut compressed = vec![0u8; size as usize];
-        file.read_exact(&mut compressed).await?;
+        let mut compressed = vec![0u8; entry.size_bytes as usize];
+        handle.file.read_exact(&mut compressed).await?;
         Ok(compressed)
     }
 
@@ -477,12 +498,7 @@ impl RegionManager {
 
             // Invalid offsets and sizes indicate damage to the region's location
             // table, not a self-contained chunk payload. Do not discard the slot.
-            Self::validate_chunk_entry(entry, handle.file_sectors)?;
-
-            // Read chunk data from disk
-            let compressed =
-                Self::read_chunk_data(&mut handle.file, entry.sector_offset, entry.size_bytes)
-                    .await?;
+            let compressed = Self::read_chunk_data(handle, entry).await?;
             (compressed, entry)
         };
 
@@ -533,13 +549,19 @@ impl RegionManager {
         height: i32,
         level: Weak<World>,
     ) -> Result<LoadedChunk, CorruptChunkData> {
-        let data = zstd::decode_all(&compressed[..])
-            .map_err(|error| CorruptChunkData(format!("zstd decode failed: {error}")))?;
-        let persistent: PersistentChunk<'_> = wincode::deserialize(&data)
-            .map_err(|error| CorruptChunkData(format!("chunk decode failed: {error}")))?;
+        Self::with_persistent_chunk(&compressed, |persistent| {
+            ChunkStorage::try_persistent_to_chunk(persistent, pos, status, min_y, height, level)
+                .map_err(CorruptChunkData::Materialization)
+        })
+    }
 
-        ChunkStorage::try_persistent_to_chunk(&persistent, pos, status, min_y, height, level)
-            .map_err(|error| CorruptChunkData(format!("chunk materialization failed: {error}")))
+    fn with_persistent_chunk<T>(
+        compressed: &[u8],
+        read: impl FnOnce(&PersistentChunk<'_>) -> Result<T, CorruptChunkData>,
+    ) -> Result<T, CorruptChunkData> {
+        let data = zstd::decode_all(compressed).map_err(CorruptChunkData::Decompression)?;
+        let persistent = wincode::deserialize(&data).map_err(CorruptChunkData::Deserialization)?;
+        read(&persistent)
     }
 
     /// Acquires a chunk, incrementing the region's reference count.
@@ -758,6 +780,38 @@ mod tests {
             .await
             .expect("chunk table entry should be readable");
         assert!(ChunkEntry::from_bytes(bytes).is_some_and(|entry| entry.exists()));
+    }
+
+    #[tokio::test]
+    async fn structure_scan_leaves_an_unsupported_region_for_normal_open() {
+        let directory = test_directory("old-version");
+        let manager = RegionManager::new(&directory);
+        let pos = ChunkPos::new(0, 0);
+        let path = manager.region_path(RegionPos::from_chunk(0, 0));
+        let old_version = FORMAT_VERSION - 1;
+        let backup_path = path.with_extension(format!("srg.v{old_version}.bak"));
+
+        fs::create_dir_all(&directory)
+            .await
+            .expect("test directory");
+        let mut old_header = [0; FILE_HEADER_SIZE];
+        old_header[..4].copy_from_slice(&REGION_MAGIC);
+        old_header[4..6].copy_from_slice(&old_version.to_le_bytes());
+        fs::write(&path, old_header).await.expect("old region file");
+
+        let error = manager
+            .read_structure_info(pos, &test_thread_pool())
+            .await
+            .expect_err("structure scan should report the unsupported version");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(fs::read(&path).await.expect("old header"), old_header);
+        assert!(!backup_path.exists());
+
+        assert!(!manager.acquire_chunk(pos).await.expect("fresh region"));
+        manager.release_chunk(pos).await.expect("release region");
+        assert_eq!(fs::read(&backup_path).await.expect("backup"), old_header);
+        assert!(path.exists());
+        fs::remove_dir_all(directory).await.expect("remove fixture");
     }
 
     #[tokio::test]

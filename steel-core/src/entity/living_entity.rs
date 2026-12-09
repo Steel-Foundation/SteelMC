@@ -25,7 +25,7 @@ use crate::entity::blocks_attacks;
 use crate::entity::consume_effect::apply_consume_effect;
 use crate::entity::damage::{FallLocation, RecentDamageSource, death_message};
 use crate::entity::pushing::EntityPush;
-use crate::loot::{LOOT_TABLES, LootResult};
+use crate::loot::{LOOT_TABLES, OperationResult};
 
 const BED_SLEEP_POSITION_OFFSET: f64 = 0.125;
 /// Vanilla `LivingEntity.aiStep` water damage for water-sensitive entities.
@@ -3599,7 +3599,7 @@ fn death_loot_items_with_rng<E: LivingEntity + ?Sized>(
     source: &DamageSource,
     killed_by_player: bool,
     rng: &mut RandomSource,
-) -> LootResult<Vec<ItemStack>> {
+) -> OperationResult<Vec<ItemStack>> {
     let causing_entity = source.causing_entity().map(AsRef::as_ref);
     let direct_entity = source.direct_entity().map(AsRef::as_ref);
     let last_damage_player = if killed_by_player {
@@ -3679,7 +3679,7 @@ pub(crate) fn shearing_loot_items_with_rng<E: LivingEntity + ?Sized>(
     loot_table: LootTableRef,
     tool: &ItemStack,
     rng: &mut RandomSource,
-) -> LootResult<Vec<ItemStack>> {
+) -> OperationResult<Vec<ItemStack>> {
     let position = entity.position();
     let equipment = living_loot_equipment(entity);
     let mut context = LootContext::new(rng)
