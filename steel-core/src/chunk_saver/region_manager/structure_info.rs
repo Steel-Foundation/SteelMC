@@ -1,7 +1,8 @@
 use std::io;
 
-use steel_utils::ChunkPos;
 use tokio::{fs::File, sync::oneshot};
+
+use steel_utils::ChunkPos;
 
 use super::{CorruptChunkData, RegionManager};
 use crate::{
@@ -77,18 +78,21 @@ impl RegionManager {
 
 #[cfg(test)]
 mod tests {
+    use std::{env::temp_dir, sync::Weak};
+
+    use tokio::{
+        fs,
+        io::{AsyncSeekExt, AsyncWriteExt},
+    };
+
+    use steel_registry::init_vanilla_registry;
+
     use super::*;
     use crate::chunk::{
         Chunk,
         section::{ChunkSection, Sections},
     };
     use crate::chunk_saver::{ChunkStorage, format::SECTOR_SIZE};
-    use std::{env::temp_dir, sync::Weak};
-    use steel_registry::init_vanilla_registry;
-    use tokio::{
-        fs,
-        io::{AsyncSeekExt, AsyncWriteExt},
-    };
 
     #[tokio::test]
     async fn a_failed_structure_scan_leaves_corrupt_payloads_for_normal_chunk_recovery() {

@@ -1,10 +1,11 @@
-use futures::executor::block_on;
-use glam::DVec3;
 use std::{
     future::{Future, poll_fn},
     pin::pin,
     task::{Context, Poll, Waker},
 };
+
+use futures::executor::block_on;
+use glam::DVec3;
 
 use steel_registry::{init_vanilla_registry, item_stack::ItemStack, vanilla_items};
 use steel_utils::random::{Random, legacy_random::LegacyRandom};

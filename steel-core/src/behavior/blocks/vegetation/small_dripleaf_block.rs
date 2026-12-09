@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use rand::Rng;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{
@@ -9,6 +10,7 @@ use steel_registry::blocks::properties::{
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
+use super::{BlockRef, DoublePlantBlock};
 use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
 use crate::behavior::blocks::BigDripleafBlock;
 use crate::behavior::blocks::vegetation::Vegetation;
@@ -16,8 +18,6 @@ use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
 use crate::behavior::context::{BlockPlaceContext, PlacementSource};
 use crate::fluid::{FluidStateExt, fluid_state_to_block, get_fluid_state_from_block};
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::{BlockRef, DoublePlantBlock};
 
 /// Vanilla `SmallDripleafBlock` survival.
 #[block_behavior]

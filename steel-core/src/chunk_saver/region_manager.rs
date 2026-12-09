@@ -7,15 +7,13 @@
 use std::{io, path::PathBuf, sync::Weak};
 
 use rustc_hash::FxHashMap;
-use steel_utils::{ChunkPos, locks::AsyncRwLock};
 use tokio::{
     fs::{self, File, OpenOptions},
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
     sync::oneshot,
 };
 
-use crate::chunk::status::ChunkStatus;
-use crate::world::World;
+use steel_utils::{ChunkPos, locks::AsyncRwLock};
 
 use super::{
     ChunkStorage, LoadedChunk, PersistentChunk,
@@ -24,6 +22,8 @@ use super::{
         MAX_CHUNK_SIZE, REGION_MAGIC, RegionHeader, RegionPos, SECTOR_SIZE,
     },
 };
+use crate::chunk::status::ChunkStatus;
+use crate::world::World;
 
 mod structure_info;
 

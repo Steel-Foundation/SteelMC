@@ -1,19 +1,6 @@
+use std::ops::Add;
 use std::sync::Arc;
 
-use crate::entity::PartEntity;
-
-use super::{
-    ATTACK_RANGE_BUFFER, BlockCollisionContext, CSetEntityMotion, ClipBlockShape, ClipFluid, DVec3,
-    DamageSource, DamageType, ENTITY_INTERACTION_RANGE_BUFFER, EnchantmentDamageContext,
-    EnchantmentPostAttackContext, Entity, EntityTypeRef, GameType, ITEM_BEHAVIORS, InteractionHand,
-    InteractionResult, InventoryAccess, ItemStack, LivingEntity, PiercingWeapon, Player, SAttack,
-    SInteract, SharedEntity, SoundEventHolder, SoundEventRef, TextComponent, TranslatedMessage,
-    World, WorldAabb, enchantment_helper, piercing_ray_hit_t, sound_events, vanilla_attributes,
-    vanilla_damage_types, vanilla_entities,
-};
-
-use crate::player::food_data::food_constants;
-use std::ops::Add;
 use steel_math::{round_f32, trig};
 use steel_protocol::packets::game::CAnimate;
 use steel_registry::particle_type::ParticleData;
@@ -24,7 +11,18 @@ use steel_registry::{
     vanilla_particle_types,
 };
 
+use super::{
+    ATTACK_RANGE_BUFFER, BlockCollisionContext, CSetEntityMotion, ClipBlockShape, ClipFluid, DVec3,
+    DamageSource, DamageType, ENTITY_INTERACTION_RANGE_BUFFER, EnchantmentDamageContext,
+    EnchantmentPostAttackContext, Entity, EntityTypeRef, GameType, ITEM_BEHAVIORS, InteractionHand,
+    InteractionResult, InventoryAccess, ItemStack, LivingEntity, PiercingWeapon, Player, SAttack,
+    SInteract, SharedEntity, SoundEventHolder, SoundEventRef, TextComponent, TranslatedMessage,
+    World, WorldAabb, enchantment_helper, piercing_ray_hit_t, sound_events, vanilla_attributes,
+    vanilla_damage_types, vanilla_entities,
+};
+use crate::entity::PartEntity;
 use crate::entity::{EntityReference, ProjectileDeflection};
+use crate::player::food_data::food_constants;
 
 /// An attack only counts as full strength once the attack strength scale exceeds this.
 const FULL_ATTACK_STRENGTH_SCALE_THRESHOLD: f32 = 0.9;

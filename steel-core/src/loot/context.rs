@@ -1,12 +1,14 @@
-use super::visitation::LootVisitation;
-use super::{LootTableBehaviorRegistry, OperationError, OperationResult};
-use crate::{block_entity::BlockEntity, entity::Entity, world::World};
 use glam::DVec3;
+
 use steel_registry::{
     DyeColor, REGISTRY, RegistryExt, entity_variant::MooshroomVariant, equipment::EquipmentSlot,
     item_stack::ItemStack,
 };
 use steel_utils::{BlockStateId, Identifier, random::Random};
+
+use super::visitation::LootVisitation;
+use super::{LootTableBehaviorRegistry, OperationError, OperationResult};
+use crate::{block_entity::BlockEntity, entity::Entity, world::World};
 
 /// Entity target for loot context lookups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -371,8 +373,9 @@ impl LootContext<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_registry::{init_vanilla_registry, vanilla_enchantments, vanilla_items};
+
+    use super::*;
 
     #[test]
     fn equipment_enchantment_level_ignores_empty_stacks() {

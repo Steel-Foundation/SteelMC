@@ -6,6 +6,7 @@ use std::sync::Weak;
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
+
 use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_utils::Identifier;
@@ -150,8 +151,9 @@ impl Entity for ChestMinecartEntity {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_registry::vanilla_entities;
+
+    use super::*;
 
     #[test]
     fn chest_minecart_saves_structure_loot_table_state() {

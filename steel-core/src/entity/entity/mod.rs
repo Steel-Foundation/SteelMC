@@ -1,14 +1,16 @@
 use std::collections::BTreeSet;
 
-use super::*;
-use crate::entity::{
-    entities::objects::vehicles::AbstractMinecart, leash::Leashable, pushing::EntityPush,
-};
 use rand::{RngExt, rng};
+
 use steel_math::trig;
 use steel_math::{DEGREE_90, RAD_TO_DEG_F64};
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::nbt::{NbtNumeric, nbt_collection_values};
+
+use super::*;
+use crate::entity::{
+    entities::objects::vehicles::AbstractMinecart, leash::Leashable, pushing::EntityPush,
+};
 
 /// Vanilla `Entity.refreshDimensions` small-entity limit: only entities at most
 /// this wide and tall (in blocks) get their position fudged after growing.

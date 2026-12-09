@@ -2,14 +2,15 @@
 
 use std::{sync::Arc, time::Instant};
 
-use steel_utils::{BlockPos, Identifier, translations};
 use text_components::{
     Modifier, TextComponent,
     format::Color,
     interactivity::{ClickEvent, HoverEvent},
 };
 
-use super::super::{
+use steel_utils::{BlockPos, Identifier, translations};
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandResultSuspension, CommandResultSuspensionPoll, CommandSource, SteelArgumentType,
@@ -386,13 +387,14 @@ fn locate_coordinates_component(pos: BlockPos) -> TextComponent {
 
 #[cfg(test)]
 mod tests {
-    use super::super::create_dispatcher;
+    use steel_registry::init_vanilla_registry;
+
     use super::*;
+    use crate::command::builtins::create_dispatcher;
     use crate::command::{
         brigadier::{CommandDispatcher, NodeId},
         execution::SteelCommandRuntime,
     };
-    use steel_registry::init_vanilla_registry;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

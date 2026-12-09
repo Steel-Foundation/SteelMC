@@ -1,14 +1,16 @@
-use super::{
-    Compiler, Ident, TokenStream,
-    model::{Condition, ContextIntProvider, Holder},
-    quote,
-};
+use std::fmt;
+
 use enum_dispatch::enum_dispatch;
 use serde::{
     Deserialize, Deserializer,
     de::{self, MapAccess, SeqAccess, Visitor},
 };
-use std::fmt;
+
+use super::{
+    Compiler, Ident, TokenStream,
+    model::{Condition, ContextIntProvider, Holder},
+    quote,
+};
 
 mod bonus;
 mod components;
@@ -17,14 +19,13 @@ mod count;
 mod deferred;
 mod exploration_map;
 mod set_name;
-pub use exploration_map::ExplorationMap;
-pub use set_name::SetName;
-
 pub use bonus::ApplyBonus;
 pub use components::{CopyComponents, SetDamage, SetEnchantments, SetInstrument, SetPotion};
 pub use control::{Discard, ExplosionDecay, Filtered, FurnaceSmelt, Sequence};
 pub use count::{EnchantedCountIncrease, LimitCount, SetCount, SetOminousBottleAmplifier};
 pub use deferred::{CopyState, EnchantRandomly, EnchantWithLevels, SetComponents, SetStewEffect};
+pub use exploration_map::ExplorationMap;
+pub use set_name::SetName;
 
 impl Compiler {
     pub(super) fn modifier(&mut self, modifier: Option<&Modifier>) -> Ident {

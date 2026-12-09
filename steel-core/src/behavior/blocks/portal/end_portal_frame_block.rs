@@ -1,6 +1,5 @@
 //! End portal frame block implementation.
 
-use crate::loot::OperationResult;
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -12,6 +11,7 @@ use steel_utils::{BlockPos, BlockStateId};
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::redstone::{MAX_REDSTONE_SIGNAL, MIN_REDSTONE_SIGNAL};
 use crate::behavior::context::BlockPlaceContext;
+use crate::loot::OperationResult;
 use crate::world::World;
 
 /// Behavior for end portal frame blocks.

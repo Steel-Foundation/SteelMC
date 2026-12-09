@@ -8,18 +8,15 @@ use std::{
     },
     task::{Context, Poll, Waker},
 };
-use tokio::task::JoinSet;
 
-use crate::{
-    inventory::container::Container,
-    player::{ResetReason, connection::NetworkConnection},
-};
+use tokio::task::JoinSet;
+use tokio::{runtime::Builder, sync::oneshot};
+
 use steel_registry::{
     data_components::vanilla_components::SeededContainerLoot, item_stack::ItemStack,
     vanilla_blocks, vanilla_items,
 };
 use steel_utils::{BlockPos, ChunkPos, types::UpdateFlags};
-use tokio::{runtime::Builder, sync::oneshot};
 
 use super::{test_connection, test_player_with_connection, test_server};
 use crate::{
@@ -27,6 +24,10 @@ use crate::{
     loot::*,
     permission::PermissionSubjectIndex,
     test_support::{fresh_test_world, insert_ready_full_chunk},
+};
+use crate::{
+    inventory::container::Container,
+    player::{ResetReason, connection::NetworkConnection},
 };
 
 #[test]
@@ -198,6 +199,12 @@ fn disconnect_saves_player_while_container_loot_is_pending() {
 
 #[test]
 fn pending_loot_menu_stays_closed_after_dimension_round_trip() {
+    use glam::DVec3;
+
+    use steel_protocol::packets::game::RelativeMovement;
+    use steel_registry::vanilla_dimension_types;
+    use steel_utils::{Identifier, types::Difficulty};
+
     use super::{ResolvedDomainConfig, test_player, test_server_with_worlds};
     use crate::{
         entity::Entity,
@@ -205,10 +212,6 @@ fn pending_loot_menu_stays_closed_after_dimension_round_trip() {
         portal::{TeleportPostTransition, TeleportTransition},
         test_support::{create_test_world_with_time_source, fresh_test_world_in_domain, use_block},
     };
-    use glam::DVec3;
-    use steel_protocol::packets::game::RelativeMovement;
-    use steel_registry::vanilla_dimension_types;
-    use steel_utils::{Identifier, types::Difficulty};
 
     init_globals();
     let overworld_fixture = fresh_test_world_in_domain("loot_menu", "overworld");

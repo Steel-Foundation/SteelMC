@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::SoundSource;
+use steel_registry::equipment::EquipmentSlotType;
+use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_block_tags::BlockTag};
 use steel_registry::{
     data_components::vanilla_components::MAP_ID, item_stack::ItemStack, sound_events,
     stat::vanilla_stat_types, vanilla_items,
@@ -17,8 +19,6 @@ use crate::{
     player::player_inventory::Prediction,
     world::World,
 };
-use steel_registry::equipment::EquipmentSlotType;
-use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_block_tags::BlockTag};
 
 /// Creates a new filled map when an empty map is used.
 #[item_behavior]

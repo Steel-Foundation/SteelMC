@@ -1,5 +1,6 @@
-use crate::loot::OperationResult;
 use std::sync::{Arc, Weak};
+
+use text_components::TextComponent;
 
 use steel_macros::block_behavior;
 use steel_registry::{
@@ -15,8 +16,8 @@ use steel_registry::{
     vanilla_block_entity_types, vanilla_custom_stats,
 };
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, Direction, Downcast, translations};
-use text_components::TextComponent;
 
+use crate::loot::OperationResult;
 use crate::{
     behavior::{
         BlockBehavior, BlockCollisionBoxes, BlockCollisionContext, BlockEntityCreation,

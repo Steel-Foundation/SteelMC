@@ -1,16 +1,18 @@
+use std::sync::Arc;
+
 use simdnbt::{
     FromNbtTag as _,
     borrow::{BaseNbtCompound, NbtCompound as BorrowedNbtCompound},
     owned::NbtCompound,
 };
-use std::sync::Arc;
+use text_components::TextComponent;
+
 use steel_registry::{
     data_components::vanilla_components::{CUSTOM_NAME, LOCK},
     equipment::EquipmentSlot,
     item_predicate::LockCode,
 };
 use steel_utils::locks::SyncRwLock;
-use text_components::TextComponent;
 
 use crate::{
     block_entity::ImplicitComponentGetter,

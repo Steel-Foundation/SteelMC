@@ -1,6 +1,8 @@
 //! Synthetic plugin tables used only to exercise the compiled-function contract.
-use super::{Compiler, TokenStream, identifier, model::LootTable, quote};
+
 use serde_json::json;
+
+use super::{Compiler, TokenStream, identifier, model::LootTable, quote};
 
 fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
     [

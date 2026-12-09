@@ -1,7 +1,8 @@
 //! Furnace, blast-furnace, and smoker block behavior.
 
-use crate::loot::OperationResult;
 use std::sync::{Arc, Weak};
+
+use text_components::TextComponent;
 
 use steel_macros::block_behavior;
 use steel_registry::block_entity_type::BlockEntityTypeRef;
@@ -11,7 +12,6 @@ use steel_registry::blocks::properties::{BlockStateProperties, Direction, EnumPr
 use steel_registry::stat::custom::CustomStatRef;
 use steel_registry::{vanilla_block_entity_types, vanilla_custom_stats};
 use steel_utils::{BlockPos, BlockStateId, translations};
-use text_components::TextComponent;
 
 use crate::behavior::block::{BlockBehavior, BlockEntityCreation};
 use crate::behavior::{BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess};
@@ -20,6 +20,7 @@ use crate::block_entity::{BLOCK_ENTITIES, BlockEntityTicker};
 use crate::inventory::container::calculate_redstone_signal_from_containers;
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
 use crate::inventory::menu::kinds::furnace_menu;
+use crate::loot::OperationResult;
 use crate::player::Player;
 use crate::world::{LevelReader, World};
 

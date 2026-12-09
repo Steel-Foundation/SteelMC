@@ -11,26 +11,11 @@ use std::{
     time::Duration,
 };
 
-use crate::chunk::chunk_ticket_storage::ChunkTicketStorage;
-use crate::chunk::full_chunk::{FullChunkBlockSetResult, FullChunkRef};
-use crate::chunk::gameplay_chunk_lookup_cache::GameplayChunkLookupCacheScope;
-use crate::chunk::light::{
-    LightLayer, LightSectionEmptinessChange, MAX_LIGHT_LEVEL, has_different_light_properties,
-};
-use crate::chunk::status::ChunkStatus;
-use crate::entity::ai::path::PathTypeCache;
-use crate::entity::damage::DamageHistory;
-use crate::maps::MapStorage;
-use crate::poi::OccupationStatus;
-use crate::portal::WorldChangeRequest;
-use crate::world::game_event::{
-    GameEventContext, GameEventDispatcher, GameEventListenerCount, GameEventListenerStorage,
-    SharedGameEventListener,
-};
-use crate::{chunk::chunk_map::ChunkMapGameTickTimings, world::weather::Weather};
-use steel_utils::saved_data::{SavedDataManager, names as saved_data_names};
-
 use glam::DVec3;
+use rustc_hash::{FxHashMap, FxHashSet};
+use simdnbt::owned::NbtCompound;
+use tokio::{runtime::Runtime, time::Instant};
+
 use steel_protocol::packets::game::{
     CBlockDestruction, CChangeDifficulty, CGameEvent, CInitializeBorder, CLevelEvent,
     CLevelParticles, CPlayerChat, CSetBorderCenter, CSetBorderLerpSize, CSetBorderSize,
@@ -43,11 +28,6 @@ use steel_protocol::{
     packet_traits::{ClientPacket, CompressionInfo, EncodedPacket},
     packets::game::CSetTime,
 };
-
-use crate::loot::{LootContext, LootLifecycle, RandomStream, random_sequences::RandomSequences};
-use crate::server::jobs::ServerJobQueue;
-use rustc_hash::{FxHashMap, FxHashSet};
-use simdnbt::owned::NbtCompound;
 use steel_registry::biome::{BiomeRef, TemperatureModifier};
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{Axis, BlockStateProperties, Direction};
@@ -73,6 +53,12 @@ use steel_registry::{
 };
 use steel_registry::{vanilla_blocks, vanilla_entities, vanilla_game_events, vanilla_poi_types};
 use steel_utils::block_util::FoundRectangle;
+use steel_utils::saved_data::{SavedDataManager, names as saved_data_names};
+use steel_utils::{
+    BlockLocalAabb, BlockPos, BlockStateId, ChunkPos, Identifier, PackedBlockPos, SectionPos,
+    WorldAabb,
+    types::{Difficulty, GameType, UpdateFlags},
+};
 use steel_utils::{
     Downcast as _,
     locks::{SyncMutex, SyncRwLock},
@@ -80,13 +66,24 @@ use steel_utils::{
 };
 use steel_worldgen::{biomes::obfuscate_biome_seed, noise::PerlinSimplexNoise};
 
-use steel_utils::{
-    BlockLocalAabb, BlockPos, BlockStateId, ChunkPos, Identifier, PackedBlockPos, SectionPos,
-    WorldAabb,
-    types::{Difficulty, GameType, UpdateFlags},
+use crate::chunk::chunk_ticket_storage::ChunkTicketStorage;
+use crate::chunk::full_chunk::{FullChunkBlockSetResult, FullChunkRef};
+use crate::chunk::gameplay_chunk_lookup_cache::GameplayChunkLookupCacheScope;
+use crate::chunk::light::{
+    LightLayer, LightSectionEmptinessChange, MAX_LIGHT_LEVEL, has_different_light_properties,
 };
-use tokio::{runtime::Runtime, time::Instant};
-
+use crate::chunk::status::ChunkStatus;
+use crate::entity::ai::path::PathTypeCache;
+use crate::entity::damage::DamageHistory;
+use crate::loot::{LootContext, LootLifecycle, RandomStream, random_sequences::RandomSequences};
+use crate::maps::MapStorage;
+use crate::poi::OccupationStatus;
+use crate::portal::WorldChangeRequest;
+use crate::server::jobs::ServerJobQueue;
+use crate::world::game_event::{
+    GameEventContext, GameEventDispatcher, GameEventListenerCount, GameEventListenerStorage,
+    SharedGameEventListener,
+};
 use crate::{
     ChunkMap,
     behavior::{BLOCK_BEHAVIORS, BlockCollisionContext, BlockLootContext, FLUID_BEHAVIORS},
@@ -108,6 +105,7 @@ use crate::{
     player::{Player, connection::NetworkConnection},
     poi::PointOfInterestStorage,
 };
+use crate::{chunk::chunk_map::ChunkMapGameTickTimings, world::weather::Weather};
 
 mod block_entity_ticker;
 mod block_event;
@@ -163,21 +161,20 @@ pub use explosion::{
     SimpleExplosionDamageCalculator,
 };
 pub(crate) use explosion::{ExplosionBlockReader, ImmutableExplosionBlockCalculator};
+#[cfg(test)]
+use level_effects::sound_is_within_range;
 pub use level_reader::{LevelAccessor, LevelReader, ScheduledTickAccess};
 pub use player_index::{PlayerAreaMap, PlayerMap};
+#[cfg(test)]
+use portals::{
+    closest_portal_candidate, nether_portal_creation_scan_origin, nether_portal_frame_offset_pos,
+};
 pub use raycast::{ClipBlockShape, ClipFluid, ClipHitResult, RaytraceAction};
 #[cfg(test)]
 pub(crate) use signal_getter::get_best_neighbor_signal;
 pub use signal_getter::{SignalGetter, SignalQueryContext};
 pub(crate) use signal_getter::{get_control_input_signal, get_signal, is_redstone_conductor};
 pub use tick_scheduler::ScheduledTick;
-
-#[cfg(test)]
-use level_effects::sound_is_within_range;
-#[cfg(test)]
-use portals::{
-    closest_portal_candidate, nether_portal_creation_scan_origin, nether_portal_frame_offset_pos,
-};
 
 const fn initialize_border_packet(snapshot: WorldBorderSnapshot) -> CInitializeBorder {
     CInitializeBorder {

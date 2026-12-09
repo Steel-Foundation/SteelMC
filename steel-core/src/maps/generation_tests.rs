@@ -14,6 +14,13 @@ use std::{
 
 use serde::Deserialize;
 use simdnbt::{borrow::read_compound, owned::NbtTag};
+use tokio::{
+    runtime::{Builder, Runtime},
+    time::{sleep, timeout},
+};
+use toml::map::Map;
+use uuid::Uuid;
+
 use steel_registry::{
     data_components::vanilla_components::{MAP_DECORATIONS, MAP_ID},
     item_stack::ItemStack,
@@ -26,12 +33,6 @@ use steel_utils::{
     threading::DEBUG_STACK_SIZE,
     types::{Difficulty, GameType},
 };
-use tokio::{
-    runtime::{Builder, Runtime},
-    time::{sleep, timeout},
-};
-use toml::map::Map;
-use uuid::Uuid;
 
 use super::MapStorage;
 use crate::maps::MapItemSavedData;
@@ -342,11 +343,12 @@ impl MapWorld {
 
 #[test]
 fn biome_preview_keeps_the_hint_in_pixel_order() {
+    use steel_registry::{REGISTRY, TaggedRegistryExt, vanilla_biome_tags::BiomeTag};
+    use steel_worldgen::biomes::{BiomeSourceKind, obfuscate_biome_seed};
+
     use crate::maps::{HALF_MAP_SIZE, MAP_SIZE};
     use crate::world::LevelReader;
     use crate::worldgen::generator::vanilla::fuzzed_biome_quart_position;
-    use steel_registry::{REGISTRY, TaggedRegistryExt, vanilla_biome_tags::BiomeTag};
-    use steel_worldgen::biomes::{BiomeSourceKind, obfuscate_biome_seed};
 
     // This coastline has biome ties at repeated quart positions.
     const CENTER_X: i32 = 896;

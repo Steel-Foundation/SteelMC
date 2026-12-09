@@ -10,7 +10,6 @@ use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::{Registry, RegistryExt};
 use steel_utils::Identifier;
 use steel_utils::value_providers::IntProvider;
-
 use steel_worldgen::structure::{RuinedPortalProperties, TemplateProcessorList};
 
 use super::StructurePiecePlacer;

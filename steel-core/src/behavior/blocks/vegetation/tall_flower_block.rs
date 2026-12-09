@@ -6,12 +6,11 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::{REGISTRY, RegistryExt};
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::{BlockRef, DoublePlantBlock};
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
 use crate::behavior::context::{BlockPlaceContext, PlacementSource};
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::{BlockRef, DoublePlantBlock};
 
 /// Behavior for two-block-tall flowers.
 #[block_behavior]

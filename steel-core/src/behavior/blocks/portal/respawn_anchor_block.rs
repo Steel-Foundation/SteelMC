@@ -1,7 +1,7 @@
-use crate::loot::OperationResult;
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_macros::block_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::properties::IntProperty;
@@ -24,6 +24,7 @@ use steel_utils::{
 use crate::entity::damage::DamageSource;
 use crate::entity::dismount_helper;
 use crate::fluid::get_fluid_state;
+use crate::loot::OperationResult;
 use crate::{
     behavior::blocks::redstone::MAX_REDSTONE_SIGNAL,
     behavior::{BlockBehavior, BlockPlaceContext, InteractionResult, InventoryAccess},
@@ -379,12 +380,13 @@ impl BlockBehavior for RespawnAnchorBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::behavior::init_behaviors;
-    use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};
     use steel_registry::blocks::block_state_ext::BlockStateExt;
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
     use steel_utils::{BlockPos, ChunkPos};
+
+    use super::*;
+    use crate::behavior::init_behaviors;
+    use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};
 
     const ANCHOR_POS: BlockPos = BlockPos::new(8, 64, 8);
     const SET_FLAGS: UpdateFlags = UpdateFlags::UPDATE_NONE

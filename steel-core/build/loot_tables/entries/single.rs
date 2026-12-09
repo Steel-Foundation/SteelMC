@@ -1,10 +1,11 @@
-use super::super::{
+use serde::Deserialize;
+
+use super::EntryExpansion;
+use crate::loot_tables::{
     Compiler, ident, identifier,
     model::{CompileEntry, Condition, Holder, LootTable, Modifier, one},
     quote,
 };
-use super::EntryExpansion;
-use serde::Deserialize;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

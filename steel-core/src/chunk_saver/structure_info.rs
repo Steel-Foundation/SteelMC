@@ -1,6 +1,7 @@
 use std::io;
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::{ChunkPos, Identifier};
 
 use super::{ChunkStorage, PersistentChunk};
@@ -53,6 +54,8 @@ impl ChunkStorage {
 mod tests {
     use std::{env::temp_dir, fs, sync::Weak};
 
+    use steel_registry::{init_vanilla_registry, vanilla_structures};
+
     use super::*;
     use crate::{
         chunk::{
@@ -61,7 +64,6 @@ mod tests {
         },
         chunk_saver::{RamOnlyStorage, RegionManager},
     };
-    use steel_registry::{init_vanilla_registry, vanilla_structures};
 
     #[tokio::test]
     async fn structure_scans_distinguish_unknown_from_completed_absence_in_both_backends() {

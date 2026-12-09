@@ -6,6 +6,7 @@ use std::{
 };
 
 use futures::executor::block_on;
+
 use steel_registry::{
     RegistryEntry, vanilla_biomes,
     vanilla_map_colors::{COLOR_BROWN, brightness},

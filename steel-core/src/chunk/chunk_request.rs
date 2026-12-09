@@ -3,6 +3,7 @@
 use std::{io, sync::Arc};
 
 use rustc_hash::FxHashSet;
+
 use steel_utils::ChunkPos;
 
 use crate::chunk::{
@@ -354,15 +355,6 @@ fn dedupe_positions(positions: Vec<ChunkPos>) -> Box<[ChunkPos]> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{
-        chunk::{
-            Chunk,
-            section::{ChunkSection, Sections},
-        },
-        test_support::fresh_test_world,
-    };
-    use futures::task::{ArcWake, waker_ref};
     use std::{
         future::Future,
         pin::pin,
@@ -371,7 +363,19 @@ mod tests {
         thread,
         time::Duration,
     };
+
+    use futures::task::{ArcWake, waker_ref};
+
     use steel_utils::SectionPos;
+
+    use super::*;
+    use crate::{
+        chunk::{
+            Chunk,
+            section::{ChunkSection, Sections},
+        },
+        test_support::fresh_test_world,
+    };
 
     #[derive(Default)]
     struct WakeCount(AtomicUsize);

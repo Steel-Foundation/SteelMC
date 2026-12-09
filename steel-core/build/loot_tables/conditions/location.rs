@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, de::IgnoredAny};
 
-use super::super::{
+use crate::loot_tables::{
     Compiler, TokenStream, ident, identifier,
     model::{CompileCondition, HolderSet},
     quote,

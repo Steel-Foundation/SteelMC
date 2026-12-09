@@ -8,6 +8,21 @@ pub mod registry;
 mod surface_biomes;
 pub(crate) mod vanilla;
 
+use enum_dispatch::enum_dispatch;
+use glam::IVec3;
+
+use steel_registry::biome::BiomeRef;
+use steel_utils::random::{
+    PositionalRandom as _, Random as _, RandomSource, RandomSplitter, name_hash::NameHash,
+    xoroshiro::Xoroshiro,
+};
+use steel_utils::{BlockPos, ChunkPos};
+use steel_worldgen::noise::Beardifier;
+
+use self::context::{ChunkGeneratorType, EndGenerator, NetherGenerator, OverworldGenerator};
+use crate::chunk::Chunk;
+use crate::worldgen::region::WorldGenRegion;
+use crate::worldgen::structure::StructureGenerator;
 pub use empty::EmptyChunkGenerator;
 pub use flat::FlatChunkGenerator;
 #[cfg(feature = "benchmark-support")]
@@ -16,21 +31,6 @@ pub use generation_chunk::{GenerationChunk, TerrainPhase};
 pub use vanilla::{
     NoiseSpawnTarget, SteelPostNoiseState, VanillaGenerator, VanillaPostNoiseStateType,
 };
-
-use enum_dispatch::enum_dispatch;
-use glam::IVec3;
-use steel_registry::biome::BiomeRef;
-use steel_utils::random::{
-    PositionalRandom as _, Random as _, RandomSource, RandomSplitter, name_hash::NameHash,
-    xoroshiro::Xoroshiro,
-};
-use steel_utils::{BlockPos, ChunkPos};
-
-use self::context::{ChunkGeneratorType, EndGenerator, NetherGenerator, OverworldGenerator};
-use crate::chunk::Chunk;
-use crate::worldgen::region::WorldGenRegion;
-use crate::worldgen::structure::StructureGenerator;
-use steel_worldgen::noise::Beardifier;
 
 /// A trait for generating chunks.
 #[enum_dispatch]

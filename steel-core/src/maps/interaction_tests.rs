@@ -2,6 +2,7 @@ use std::{io::Cursor, sync::Arc};
 
 use glam::DVec3;
 use simdnbt::{borrow::read_compound, owned::NbtCompound};
+
 use steel_registry::{
     data_components::vanilla_components::MAP_ID, init_vanilla_registry, item_stack::ItemStack,
     vanilla_blocks, vanilla_damage_types, vanilla_dimension_types::THE_NETHER, vanilla_entities,

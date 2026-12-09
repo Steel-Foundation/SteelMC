@@ -1,5 +1,6 @@
-use super::*;
 use std::sync::Arc;
+
+use super::*;
 
 #[test]
 fn pig_initializes_vanilla_living_attributes_and_health() {

@@ -125,8 +125,9 @@ impl DataComponentPatch {
     /// Vanilla uses this for untrusted client packets (e.g., creative mode slot)
     /// via `DataComponentPatch.DELIMITED_STREAM_CODEC`.
     pub fn read_delimited(data: &mut Cursor<&[u8]>) -> Result<Self> {
-        use crate::{REGISTRY, RegistryExt};
         use std::io::Read;
+
+        use crate::{REGISTRY, RegistryExt};
 
         let added_count = read_component_count(data, "added")?;
         let removed_count = read_component_count(data, "removed")?;

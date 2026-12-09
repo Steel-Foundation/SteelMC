@@ -2,6 +2,7 @@
 
 use glam::DVec3;
 use rustc_hash::FxHashMap;
+
 use steel_utils::BlockPos;
 
 use crate::entity::ai::path::PathType;

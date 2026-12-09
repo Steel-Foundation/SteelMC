@@ -1,4 +1,3 @@
-use crate::loot::OperationResult;
 use std::sync::Arc;
 
 use steel_macros::block_behavior;
@@ -8,13 +7,13 @@ use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty};
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, Direction, WorldAabb};
 
+use super::base_rail_block::BaseRailBlock;
+use super::rail_state::RailState;
 use crate::behavior::blocks::redstone::{MAX_REDSTONE_SIGNAL, MIN_REDSTONE_SIGNAL};
 use crate::behavior::{BlockBehavior, BlockPlaceContext, RailBehavior};
 use crate::entity::{Entity, InsideBlockEffectCollector};
+use crate::loot::OperationResult;
 use crate::world::{LevelReader, ScheduledTickAccess, SignalQueryContext, World};
-
-use super::base_rail_block::BaseRailBlock;
-use super::rail_state::RailState;
 
 /// Vanilla detector rail digital behavior.
 #[block_behavior]
@@ -245,6 +244,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::init_vanilla_registry;
     use steel_registry::{vanilla_blocks, vanilla_entities};
     use steel_utils::ChunkPos;

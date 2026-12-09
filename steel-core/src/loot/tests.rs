@@ -1,9 +1,8 @@
 // TODO: Add seeded Java/Rust differential coverage for vanilla tables, comparing
 // item components, counts, order, placement, and remaining RNG state.
 
-use super::{vanilla::fixtures, *};
-use crate::inventory::container::{Container, SimpleContainer};
 use glam::DVec3;
+
 use steel_registry::vanilla_enchantments;
 use steel_registry::{
     REGISTRY, TaggedRegistryExt, init_vanilla_registry, item_stack::ItemStack, vanilla_items,
@@ -12,6 +11,9 @@ use steel_utils::{
     Identifier,
     random::{Random, RandomSource, legacy_random::LegacyRandom},
 };
+
+use super::{vanilla::fixtures, *};
+use crate::inventory::container::{Container, SimpleContainer};
 
 fn random(seed: u64) -> RandomSource {
     RandomSource::Legacy(LegacyRandom::from_seed(seed))
@@ -407,11 +409,13 @@ fn sheep_shearing_uses_color_and_sheared_predicates() {
 
 #[test]
 fn looting_uses_attacker_equipment_and_limits_the_final_count() {
+    use std::sync::Weak;
+
+    use steel_registry::{equipment::EquipmentSlot, vanilla_entities};
+
     use crate::entity::{
         LivingEntity, entities::PigEntity, entity_loot_ref, living_loot_equipment,
     };
-    use std::sync::Weak;
-    use steel_registry::{equipment::EquipmentSlot, vanilla_entities};
     let tables = tables();
     let attacker = PigEntity::new(&vanilla_entities::PIG, 1, DVec3::ZERO, Weak::new());
     let mut sword = ItemStack::new(&vanilla_items::DIAMOND_SWORD);

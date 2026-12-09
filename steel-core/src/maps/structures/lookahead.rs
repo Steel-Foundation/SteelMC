@@ -1,6 +1,7 @@
 use std::{io, sync::Arc};
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::ChunkPos;
 
 use crate::{
@@ -104,6 +105,8 @@ mod tests {
         task::{Context, Poll, Waker},
     };
 
+    use futures::FutureExt;
+
     use super::*;
     use crate::{
         bootstrap::init_globals,
@@ -116,7 +119,6 @@ mod tests {
         },
         test_support::fresh_test_world,
     };
-    use futures::FutureExt;
 
     #[test]
     fn lookahead_bounds_distinct_requests_and_releases_unused_tickets() {

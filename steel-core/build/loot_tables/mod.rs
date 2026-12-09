@@ -7,12 +7,12 @@ use std::{
 };
 
 use heck::ToShoutySnakeCase;
-use model::LootTable;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
 use serde::de::DeserializeOwned;
 
 use crate::DATAPACK_ROOT;
+use model::LootTable;
 
 mod conditions;
 mod entries;

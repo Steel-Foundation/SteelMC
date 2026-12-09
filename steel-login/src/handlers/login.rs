@@ -2,6 +2,8 @@
 
 use sha1::Sha1;
 use sha2::Digest;
+use text_components::TextComponent;
+
 use steel_core::{player::GameProfile, server::DuplicatePlayerWaitError};
 use steel_crypto::key_store::{DecryptError, KeyStore};
 use steel_protocol::{
@@ -9,7 +11,6 @@ use steel_protocol::{
     utils::ConnectionProtocol,
 };
 use steel_utils::translations;
-use text_components::TextComponent;
 
 use crate::{
     AuthError, is_valid_player_name, mojang_authenticate, offline_uuid, signed_bytes_be_to_hex,

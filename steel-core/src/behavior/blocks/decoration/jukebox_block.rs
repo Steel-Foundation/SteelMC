@@ -1,6 +1,5 @@
 //! Vanilla jukebox block behavior.
 
-use crate::loot::OperationResult;
 use std::sync::{Arc, Weak};
 
 use steel_macros::block_behavior;
@@ -21,6 +20,7 @@ use crate::behavior::{
 use crate::block_entity::entities::JukeboxBlockEntity;
 use crate::block_entity::{BLOCK_ENTITIES, BlockEntityTicker};
 use crate::entity::Entity;
+use crate::loot::OperationResult;
 use crate::player::Player;
 use crate::world::game_event::GameEventContext;
 use crate::world::{LevelReader, SignalQueryContext, World};

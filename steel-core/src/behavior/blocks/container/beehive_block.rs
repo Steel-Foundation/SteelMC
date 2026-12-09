@@ -1,6 +1,5 @@
 //! Beehive block behavior implementation.
 
-use crate::loot::OperationResult;
 use std::sync::Weak;
 
 use steel_macros::block_behavior;
@@ -15,6 +14,7 @@ use steel_utils::{BlockPos, BlockStateId};
 use crate::behavior::block::{BlockBehavior, BlockEntityCreation};
 use crate::behavior::context::BlockPlaceContext;
 use crate::block_entity::BLOCK_ENTITIES;
+use crate::loot::OperationResult;
 use crate::world::World;
 
 /// Behavior for beehive and bee nest blocks.

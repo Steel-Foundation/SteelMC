@@ -3,7 +3,6 @@
 //! Composting interactions and hopper automation are independent mechanics;
 //! comparators read the block-state fill level directly in vanilla.
 
-use crate::loot::OperationResult;
 use steel_macros::block_behavior;
 use steel_registry::blocks::{
     BlockRef,
@@ -12,6 +11,7 @@ use steel_registry::blocks::{
 };
 use steel_utils::{BlockPos, BlockStateId};
 
+use crate::loot::OperationResult;
 use crate::{
     behavior::{BlockBehavior, BlockPlaceContext},
     entity::ai::path::PathComputationType,

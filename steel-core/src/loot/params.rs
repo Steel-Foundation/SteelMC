@@ -1,14 +1,17 @@
 //! Owned container-event inputs retained during exploration-map chunk requests.
 
+use std::sync::Arc;
+
+use glam::DVec3;
+
+use steel_registry::{DyeColor, entity_variant::MooshroomVariant, equipment::EquipmentSlot};
+use steel_utils::{Identifier, random::Random};
+
 use super::{EntityEquipmentRef, EntityEquipmentSlots, EntityRef, EntityRefFlags, LootContext};
 use crate::{
     entity::{Entity, entity_loot_ref, loot_equipment},
     world::World,
 };
-use glam::DVec3;
-use std::sync::Arc;
-use steel_registry::{DyeColor, entity_variant::MooshroomVariant, equipment::EquipmentSlot};
-use steel_utils::{Identifier, random::Random};
 
 /// Loot-visible entity values captured at the operation's triggering event.
 pub struct LootEntitySnapshot {

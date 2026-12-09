@@ -9,12 +9,13 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
+use tokio::runtime::Builder;
+
 use steel_registry::{
     RegistryExt, blocks::block_state_ext::BlockStateExt,
     data_components::vanilla_components::SeededContainerLoot, vanilla_blocks, vanilla_items,
 };
 use steel_utils::{BlockPos, ChunkPos, Downcast as _, Identifier, WorldAabb, types::UpdateFlags};
-use tokio::runtime::Builder;
 
 use super::{
     CommandSender, CommandSource, run_command, test_connection, test_player_with_connection,

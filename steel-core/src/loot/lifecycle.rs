@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
-use steel_utils::locks::AsyncRwLock;
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard};
+
+use steel_utils::locks::AsyncRwLock;
 
 /// Admission permits serialize saves against complete loot operations. The gate
 /// contains no game data; waiting jobs never lock a world, entity, or inventory.

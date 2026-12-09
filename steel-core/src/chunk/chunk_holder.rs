@@ -1,17 +1,18 @@
 //! `ChunkHolder` manages chunk state and asynchronous generation tasks.
-use futures::Future;
-use rustc_hash::FxHashSet;
 use std::fmt::Debug;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
+#[cfg(feature = "slow_chunk_gen")]
+use std::time::Duration;
 use std::{io, mem};
-use steel_utils::{BlockPos, ChunkPos, PackedSectionBlockPos, SectionPos, locks::SyncMutex};
+
+use futures::Future;
+use rustc_hash::FxHashSet;
 use tokio::sync::{Notify, oneshot};
 #[cfg(feature = "slow_chunk_gen")]
 use tokio::time::sleep;
 
-#[cfg(feature = "slow_chunk_gen")]
-use std::time::Duration;
+use steel_utils::{BlockPos, ChunkPos, PackedSectionBlockPos, SectionPos, locks::SyncMutex};
 
 /// When `true`, each chunk generation stage sleeps 200 ms after completing.
 /// Set by the spawn progress display to make the terminal grid visible.
@@ -1473,16 +1474,18 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::{task::Poll, time::Duration as TestDuration};
+
     use tokio::time::sleep as test_sleep;
 
+    use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
+
+    use super::*;
     use crate::behavior::init_behaviors;
     use crate::chunk::Chunk;
     use crate::chunk::section::{ChunkSection, Sections};
     use crate::test_support::fresh_test_world;
     use crate::world::tick_scheduler::TickPriority;
-    use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
 
     fn init_chunk_test_registry() {
         init_vanilla_registry();

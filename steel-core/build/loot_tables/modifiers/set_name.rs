@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::super::{
+use crate::loot_tables::{
     Compiler, TokenStream,
     model::{CompileModifier, Condition, Holder},
     quote,

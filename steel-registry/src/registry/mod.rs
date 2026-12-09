@@ -5,10 +5,13 @@ pub mod holder_set;
 pub mod reference;
 mod tags;
 
-pub use holder::{RegistryHolder, RegistryHolderEntry};
-pub use holder_set::{RegistryHolderSet, RegistryHolderSetEntry};
-pub use reference::{RegistryReference, RegistryReferenceEntry};
-pub use tags::{RegistryTags, Tag, TagQuery, TagRef};
+use std::{
+    fmt::Debug,
+    ops::Deref,
+    sync::{Once, OnceLock},
+};
+
+use steel_utils::Identifier;
 
 use crate::advancement::registry::AdvancementRegistry;
 use crate::game_events::GameEventRegistry;
@@ -99,12 +102,10 @@ use crate::{
     wolf_variant::WolfVariantRegistry,
     zombie_nautilus_variant::ZombieNautilusVariantRegistry,
 };
-use std::{
-    fmt::Debug,
-    ops::Deref,
-    sync::{Once, OnceLock},
-};
-use steel_utils::Identifier;
+pub use holder::{RegistryHolder, RegistryHolderEntry};
+pub use holder_set::{RegistryHolderSet, RegistryHolderSetEntry};
+pub use reference::{RegistryReference, RegistryReferenceEntry};
+pub use tags::{RegistryTags, Tag, TagQuery, TagRef};
 
 pub struct RegistryLock(OnceLock<Registry>);
 
@@ -800,11 +801,11 @@ mod tests {
     use std::sync::OnceLock;
 
     use rustc_hash::FxHashMap;
+
     use steel_utils::Identifier;
 
-    use crate::biome::{Biome, BiomeEffects, GrassColorModifier, TemperatureModifier};
-
     use super::{Registry, RegistryExt};
+    use crate::biome::{Biome, BiomeEffects, GrassColorModifier, TemperatureModifier};
 
     fn biome_with_refs(carvers: Vec<Identifier>, features: Vec<Vec<Identifier>>) -> &'static Biome {
         Box::leak(Box::new(Biome {

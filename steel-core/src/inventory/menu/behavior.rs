@@ -1,7 +1,5 @@
 //! Slots, client-sync state, and click handling shared by every menu.
 
-use crate::loot::OperationResult;
-use crate::player::player_inventory::Prediction;
 use std::fmt;
 use std::{mem, sync::Arc};
 
@@ -18,6 +16,8 @@ use steel_registry::{
     item_stack::ItemStack, menu_type::MenuTypeRef,
 };
 
+use crate::loot::OperationResult;
+use crate::player::player_inventory::Prediction;
 use crate::{
     inventory::{
         click::{DragKind, MouseButton, QuickCraft, can_item_quick_replace},
@@ -974,6 +974,7 @@ fn hashed_stack_matches(hash: &HashedStack, item: &ItemStack) -> bool {
 /// Validates that the hashed component patch matches the local patch.
 fn validate_component_hashes(hashed: &HashedPatchMap, patch: &DataComponentPatch) -> bool {
     use rustc_hash::FxHashSet;
+
     use steel_registry::data_components::ComponentPatchEntry;
 
     // Removed components must match.

@@ -1,6 +1,7 @@
+use text_components::{TextComponent, resolving::TextResolutor};
+
 use steel_macros::ClientPacket;
 use steel_registry::packets::play::C_TAB_LIST;
-use text_components::{TextComponent, resolving::TextResolutor};
 
 /// Packet to set the tab list header and footer.
 /// This allows servers to display custom text above and below the player list.

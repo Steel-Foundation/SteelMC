@@ -1,6 +1,5 @@
 //! Vanilla copper-bulb edge-triggered behavior.
 
-use crate::loot::OperationResult;
 use std::sync::Arc;
 
 use steel_macros::block_behavior;
@@ -14,6 +13,7 @@ use steel_utils::{BlockPos, BlockStateId};
 use crate::behavior::blocks::redstone::{MAX_REDSTONE_SIGNAL, MIN_REDSTONE_SIGNAL};
 use crate::behavior::blocks::{WeatherState, WeatheringCopper};
 use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::loot::OperationResult;
 use crate::world::{SignalGetter as _, World};
 
 /// Vanilla `CopperBulbBlock`, used directly by waxed bulb variants.

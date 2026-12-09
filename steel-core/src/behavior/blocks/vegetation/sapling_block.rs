@@ -2,11 +2,10 @@ use steel_macros::block_behavior;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::{BlockRef, default_surviving_state, survives_on_tag};
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::LevelReader;
-
-use super::{BlockRef, default_surviving_state, survives_on_tag};
 
 /// Vanilla `SaplingBlock` survival.
 // TODO: Implement random ticking, bonemeal growth, and tree grower behavior.

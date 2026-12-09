@@ -3,9 +3,10 @@
     reason = "monster room placement is kept linear to mirror vanilla"
 )]
 
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
 use steel_registry::vanilla_block_entity_types;
+
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 const SIMPLE_DUNGEON: &str = "minecraft:chests/simple_dungeon";
 const MONSTER_ROOM_MOBS: [&str; 4] = [

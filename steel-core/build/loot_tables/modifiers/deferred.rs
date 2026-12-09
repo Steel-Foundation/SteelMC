@@ -1,9 +1,10 @@
-use super::super::{
+use serde::Deserialize;
+use serde::de::IgnoredAny;
+
+use crate::loot_tables::{
     Compiler, TokenStream,
     model::{CompileModifier, Condition, ContextIntProvider, Holder, HolderSet, StewEffect},
 };
-use serde::Deserialize;
-use serde::de::IgnoredAny;
 
 /// Decodes a modifier whose gameplay is not implemented and compiles it to an
 /// explicit unsupported-operation error.

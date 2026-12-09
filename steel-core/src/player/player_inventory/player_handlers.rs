@@ -1,20 +1,8 @@
 use std::{f32::consts::TAU, mem, sync::Arc};
 
-use crate::{
-    entity::{ContainerUser, Entity, LivingEntity as _, RemovalReason, entities::ItemEntity},
-    inventory::{
-        click::Click,
-        container::{Container, CraftingContainer, clear_or_count_matching_stack},
-        lock::{ContainerId, ContainerLockGuard},
-        menu::{
-            Menu,
-            kinds::{INVENTORY_MENU_CONTAINER_ID, InventoryKind},
-        },
-        slots::CraftingHandler,
-    },
-    player::{Player, connection::NetworkConnection as _},
-};
 use glam::DVec3;
+use text_components::TextComponent;
+
 use steel_math::trig;
 use steel_protocol::packets::game::SSeenAdvancement::Opened;
 use steel_protocol::packets::game::{
@@ -35,13 +23,22 @@ use steel_utils::{
     translations,
     types::{GameType, InteractionHand},
 };
-use text_components::TextComponent;
 
 use super::{
     DeferredMenuAction, MenuItemDisposition, MenuOpenContext, MenuRemovalStatus, OpenMenuDispatch,
     OpenMenuUnavailable, PendingMenuOpen, PlayerInventory, Prediction, PreparedMenu,
     TerminalMenuRemoval,
 };
+use crate::entity::entities::ItemEntity;
+use crate::entity::{ContainerUser, Entity, LivingEntity as _, RemovalReason};
+use crate::inventory::click::Click;
+use crate::inventory::container::{Container, CraftingContainer, clear_or_count_matching_stack};
+use crate::inventory::lock::{ContainerId, ContainerLockGuard};
+use crate::inventory::menu::Menu;
+use crate::inventory::menu::kinds::{INVENTORY_MENU_CONTAINER_ID, InventoryKind};
+use crate::inventory::slots::CraftingHandler;
+use crate::player::Player;
+use crate::player::connection::NetworkConnection as _;
 
 impl Player {
     fn take_open_menu_for_callback(

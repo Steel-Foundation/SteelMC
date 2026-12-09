@@ -1,11 +1,11 @@
 use std::{io, sync::Weak};
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::{ChunkPos, locks::AsyncRwLock};
 
-use crate::world::World;
-
 use super::{ChunkStorage, ChunkStructureInfo, LoadedChunk, PreparedChunkSave};
+use crate::world::World;
 
 /// In-memory chunk storage.
 ///

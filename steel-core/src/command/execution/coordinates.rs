@@ -1,9 +1,10 @@
 //! Vanilla command coordinate expressions.
 
 use glam::DVec3;
+use text_components::{TextComponent, translation::Translation};
+
 use steel_math::{DEG_TO_RAD, DEGREE_90, trig};
 use steel_utils::{BlockPos, translations};
-use text_components::{TextComponent, translation::Translation};
 
 use super::CommandSource;
 use crate::command::brigadier::{

@@ -1,17 +1,16 @@
 //! Vanilla crafting recipe matching implementations.
 
-use crate::data_components::vanilla_components::{
-    BANNER_PATTERNS, DAMAGE, DYE, MAX_DAMAGE, WRITTEN_BOOK_CONTENT,
-};
-use crate::item_stack::ItemStack;
-use crate::item_stack_template::ItemStackTemplate;
-
 use super::{
     BannerDuplicateRecipe, BookCloningRecipe, CraftingInput, CraftingRecipe, DecoratedPotRecipe,
     DyeRecipe, FireworkRocketRecipe, FireworkStarFadeRecipe, FireworkStarRecipe, ImbueRecipe,
     Ingredient, MapExtendingRecipe, RepairItemRecipe, ShapedRecipe, ShapelessRecipe,
     ShieldDecorationRecipe, TransmuteRecipe,
 };
+use crate::data_components::vanilla_components::{
+    BANNER_PATTERNS, DAMAGE, DYE, MAX_DAMAGE, WRITTEN_BOOK_CONTENT,
+};
+use crate::item_stack::ItemStack;
+use crate::item_stack_template::ItemStackTemplate;
 
 const CRAFTING_TABLE_GRID_SIZE: usize = 3;
 const CRAFTING_TABLE_SLOT_COUNT: usize = CRAFTING_TABLE_GRID_SIZE * CRAFTING_TABLE_GRID_SIZE;
@@ -437,11 +436,10 @@ fn shield_decoration(recipe: &ShieldDecorationRecipe, input: &CraftingInput) -> 
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::item_stack_template::ItemStackTemplate;
     use crate::recipe::RecipeProperties;
     use crate::{init_vanilla_registry, vanilla_items};
-
-    use super::*;
 
     fn asymmetric_shaped_recipe(pattern: Vec<Ingredient>) -> ShapedRecipe {
         ShapedRecipe::new(

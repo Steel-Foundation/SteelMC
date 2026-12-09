@@ -2,8 +2,9 @@
 //!
 //! Opens a 27-slot container menu when right-clicked.
 
-use smallvec::smallvec;
 use std::sync::{Arc, Weak};
+
+use smallvec::smallvec;
 
 use steel_macros::block_behavior;
 use steel_protocol::packets::game::SoundSource;

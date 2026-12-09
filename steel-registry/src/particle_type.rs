@@ -3,6 +3,7 @@ use std::io::{Cursor, Error, Result, Write};
 
 use glam::DVec3;
 use rustc_hash::FxHashMap;
+
 use steel_utils::codec::VarInt;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{
@@ -771,16 +772,10 @@ mod tests {
     use std::io::Cursor;
 
     use glam::DVec3;
+
     use steel_utils::codec::VarInt;
     use steel_utils::serial::{ReadFrom, WriteTo};
     use steel_utils::{ArgbColor, BlockPos, BlockStateId, Identifier, RgbColor};
-
-    use crate::item_stack_template::ItemStackTemplate;
-    use crate::position_source::{BlockPositionSource, EntityPositionSource, PositionSource};
-    use crate::{
-        REGISTRY, init_vanilla_registry, vanilla_items, vanilla_particle_types,
-        vanilla_position_source_types,
-    };
 
     use super::{
         BlockParticleOption, ColorParticleOption, DustColorTransitionOptions, DustParticleOptions,
@@ -788,6 +783,12 @@ mod tests {
         ParticleOptions, ParticleType, ParticleTypeRegistry, PowerParticleOption,
         SculkChargeParticleOptions, ShriekParticleOption, SpellParticleOption, TrailParticleOption,
         VibrationParticleOption,
+    };
+    use crate::item_stack_template::ItemStackTemplate;
+    use crate::position_source::{BlockPositionSource, EntityPositionSource, PositionSource};
+    use crate::{
+        REGISTRY, init_vanilla_registry, vanilla_items, vanilla_particle_types,
+        vanilla_position_source_types,
     };
 
     static FORGED_FLAME: ParticleType =

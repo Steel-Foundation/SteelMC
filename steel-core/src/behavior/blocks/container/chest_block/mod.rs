@@ -1,8 +1,9 @@
-use crate::loot::OperationResult;
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
 use smallvec::{SmallVec, smallvec};
+use text_components::TextComponent;
+
 use steel_macros::block_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::{
@@ -15,8 +16,8 @@ use steel_registry::{
     sound_events, vanilla_block_entity_types, vanilla_custom_stats,
 };
 use steel_utils::{BlockPos, BlockStateId, Direction, Downcast as _, translations};
-use text_components::TextComponent;
 
+use crate::loot::OperationResult;
 use crate::{
     behavior::{
         BlockBehavior, BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess,

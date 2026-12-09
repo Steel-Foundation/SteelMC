@@ -1,10 +1,10 @@
-use crate::loot::OperationResult;
 use std::sync::Arc;
 
 use steel_macros::block_behavior;
 use steel_registry::blocks::{BlockRef, properties::Direction, shapes::VoxelShape};
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId};
 
+use crate::loot::OperationResult;
 use crate::{
     behavior::{BlockBehavior, BlockPlaceContext},
     entity::ai::path::PathComputationType,

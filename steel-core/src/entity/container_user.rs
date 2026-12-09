@@ -1,6 +1,5 @@
-use crate::inventory::lock::ContainerId;
-
 use super::LivingEntity;
+use crate::inventory::lock::ContainerId;
 
 /// A living entity that can open containers.
 /// Steel identifies the opener counter's owning inventory by `ContainerId`.

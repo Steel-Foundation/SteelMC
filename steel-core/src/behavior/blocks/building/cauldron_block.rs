@@ -4,7 +4,6 @@
 //! this module implements the complete vanilla analog-output contract shared by
 //! empty, water, and powder-snow cauldrons.
 
-use crate::loot::OperationResult;
 use std::sync::Arc;
 
 use steel_macros::block_behavior;
@@ -18,6 +17,7 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
+use crate::loot::OperationResult;
 use crate::{
     behavior::{BlockBehavior, BlockPlaceContext, blocks::vegetation},
     entity::ai::path::PathComputationType,

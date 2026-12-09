@@ -1,4 +1,6 @@
 use futures::executor::block_on;
+use text_components::{TextComponent, content::Content};
+
 use steel_registry::{
     data_components::vanilla_components::{CUSTOM_NAME, ITEM_NAME},
     init_vanilla_registry,
@@ -9,7 +11,6 @@ use steel_utils::{
     BlockPos,
     random::{Random, legacy_random::LegacyRandom},
 };
-use text_components::{TextComponent, content::Content};
 
 use super::{vanilla::fixtures, *};
 use crate::world::World;

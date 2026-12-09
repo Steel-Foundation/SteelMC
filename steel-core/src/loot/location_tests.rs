@@ -1,5 +1,6 @@
 use futures::executor::block_on;
 use glam::DVec3;
+
 use steel_registry::{
     REGISTRY, RegistryEntry, RegistryExt, biome::BiomeRef, item_stack::ItemStack, vanilla_biomes,
 };
@@ -253,11 +254,12 @@ fn location_offsets_floor_negative_coordinates_and_check_the_target_chunk_and_he
 
 #[test]
 fn location_biome_fuzzing_reads_neighbor_biome_chunks_without_loading_them_to_full() {
+    use steel_worldgen::biomes::obfuscate_biome_seed;
+
     use crate::{
         chunk::chunk_ticket_manager::ticket_level_for_status,
         worldgen::generator::vanilla::fuzzed_biome_quart_position,
     };
-    use steel_worldgen::biomes::obfuscate_biome_seed;
 
     init_globals();
     let fixture = fresh_test_world("location_fuzzed_neighbor");

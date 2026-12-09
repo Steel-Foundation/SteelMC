@@ -1,6 +1,3 @@
-use arc_swap::ArcSwap;
-use rayon::ThreadPool;
-use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use std::{
     io, mem,
     sync::{
@@ -9,6 +6,17 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+use arc_swap::ArcSwap;
+use rayon::ThreadPool;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+use tokio::runtime::Runtime;
+use tokio::sync::Notify;
+use tokio::time::sleep;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+use tracing::instrument;
+
 use steel_protocol::packet_traits::EncodedPacket;
 use steel_protocol::packets::game::{
     BlockChange, CBlockUpdate, CLightUpdate, CSectionBlocksUpdate, CSetChunkCenter,
@@ -20,12 +28,6 @@ use steel_registry::{
     fluid::FluidRef,
 };
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, PackedChunkPos, SectionPos, locks::SyncMutex};
-use tokio::runtime::Runtime;
-use tokio::sync::Notify;
-use tokio::time::sleep;
-use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
-use tracing::instrument;
 
 use crate::behavior::{BLOCK_BEHAVIORS, FLUID_BEHAVIORS};
 use crate::block_entity::{BlockEntityLifecycleExt as _, ClearedBlockEntities, SharedBlockEntity};

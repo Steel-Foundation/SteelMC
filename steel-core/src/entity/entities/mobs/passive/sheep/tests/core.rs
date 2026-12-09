@@ -1,8 +1,10 @@
-use super::*;
-use crate::entity::living_entity::shearing_loot_items_with_rng;
 use std::sync::Arc;
+
 use steel_utils::TICKS_PER_SECOND;
 use steel_utils::random::{RandomSource, legacy_random::LegacyRandom};
+
+use super::*;
+use crate::entity::living_entity::shearing_loot_items_with_rng;
 
 /// Trials for the random breeding-color fallback assertion.
 const COLOR_FALLBACK_TRIALS: u32 = 32;
@@ -258,8 +260,9 @@ fn sheep_breeding_falls_back_to_a_parent_color_without_a_mix_recipe() {
 
 #[test]
 fn sheep_shearing_drop_spawns_one_item_entity_per_count_unit() {
-    use crate::entity::entities::ItemEntity;
     use steel_utils::WorldAabb;
+
+    use crate::entity::entities::ItemEntity;
 
     init_vanilla_registry();
 

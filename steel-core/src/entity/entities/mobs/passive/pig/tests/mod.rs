@@ -3,6 +3,8 @@ use std::string::ToString;
 
 use simdnbt::borrow::read_compound as read_borrowed_compound;
 use simdnbt::owned::NbtTag;
+use uuid::Uuid;
+
 use steel_registry::entity_type::EntityAttachment;
 use steel_registry::init_vanilla_registry;
 use steel_registry::{
@@ -11,8 +13,8 @@ use steel_registry::{
 };
 use steel_utils::UuidExt;
 use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
-use uuid::Uuid;
 
+use super::*;
 use crate::entity::ai::navigation::NavigationTickContext;
 use crate::entity::ai::node::Node;
 use crate::entity::ai::path::{Path, PathType};
@@ -22,8 +24,6 @@ use crate::entity::{Animal, DEATH_DURATION, ItemSteerable, RemovalReason, Shared
 use crate::inventory::equipment::EquipmentSlot;
 use crate::test_support::{TestPlayerBuilder, fresh_test_world, test_world};
 use crate::world::LevelReader;
-
-use super::*;
 
 struct EmptyNavigationLevel {
     air_state: BlockStateId,

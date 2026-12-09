@@ -20,6 +20,10 @@ use tokio::io;
 use uuid::Uuid;
 use wincode::{SchemaRead, SchemaWrite};
 
+use steel_registry::MobEffectInstance as RegistryMobEffectInstance;
+use steel_registry::item_stack::ItemStack;
+use steel_utils::{BlockPos, Identifier};
+
 #[cfg(test)]
 use self::permissions::set_permission_subject;
 use super::PlayerRespawnConfig;
@@ -38,9 +42,6 @@ use crate::player::KnownPlayers;
 use crate::player::Player;
 use crate::player::player_data_storage::file_storage::FilePlayerDataStorage;
 use crate::player::player_data_storage::memory_storage::MemoryPlayerDataStorage;
-use steel_registry::MobEffectInstance as RegistryMobEffectInstance;
-use steel_registry::item_stack::ItemStack;
-use steel_utils::{BlockPos, Identifier};
 
 const PLAYER_MAGIC: [u8; 4] = *b"STLP";
 const GLOBAL_MAGIC: [u8; 4] = *b"STLG";

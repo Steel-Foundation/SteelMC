@@ -4,12 +4,11 @@ use steel_registry::{Registry, vanilla_blocks};
 use steel_utils::random::Random;
 use steel_utils::random::worldgen_random::WorldgenRandom;
 use steel_utils::{BlockStateId, BoundingBox, Direction};
-
-use crate::worldgen::region::WorldGenRegion;
 use steel_worldgen::structure::jungle_temple::JungleTemplePieceData;
 
 use super::StructurePiecePlacer;
 use super::scattered_feature::ScatteredFeaturePlacer;
+use crate::worldgen::region::WorldGenRegion;
 
 const JUNGLE_TEMPLE_LOOT: &str = "minecraft:chests/jungle_temple";
 const JUNGLE_TEMPLE_DISPENSER_LOOT: &str = "minecraft:chests/jungle_temple_dispenser";

@@ -1,5 +1,6 @@
 use steel_utils::Identifier;
 
+use super::{CommandDispatcherBuilder, CommandRegistration, CommandRegistrationError};
 use crate::command::execution::{CommandArgumentSource, CommandPermissionSource};
 use crate::command::{
     brigadier::{
@@ -13,8 +14,6 @@ use crate::command::{
 use crate::permission::{
     PermissionEntry, PermissionExpr, PermissionKey, PermissionSet, PermissionState,
 };
-
-use super::{CommandDispatcherBuilder, CommandRegistration, CommandRegistrationError};
 
 struct TestSource {
     callback: CommandResultCallback,

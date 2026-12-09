@@ -3,10 +3,10 @@
 use std::str::FromStr as _;
 use std::sync::{Arc, Weak};
 
-use crate::loot::{LOOT_TABLES, LootContext, OperationError, OperationResult};
 use glam::DVec3;
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::BlockStateProperties;
 use steel_registry::item_stack::ItemStack;
@@ -23,6 +23,7 @@ use steel_utils::{
 use crate::behavior::BLOCK_BEHAVIORS;
 use crate::block_entity::{BlockEntity, BlockEntityBase};
 use crate::entity::{LivingEntity as _, entity_loot_ref, living_loot_equipment};
+use crate::loot::{LOOT_TABLES, LootContext, OperationError, OperationResult};
 use crate::player::Player;
 use crate::world::World;
 
@@ -365,6 +366,7 @@ mod tests {
     use std::sync::Weak;
 
     use simdnbt::borrow::read_compound as read_borrowed_compound;
+
     use steel_registry::vanilla_items;
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
 
@@ -389,9 +391,10 @@ mod tests {
 
     #[test]
     fn archaeology_uses_named_sequences_and_preserves_explicit_seed_precedence() {
+        use steel_utils::random::{Random, RandomSource, legacy_random::LegacyRandom};
+
         use crate::loot::{random_sequences::RandomSequences, vanilla_loot_tables};
         use crate::test_support::{TestPlayerBuilder, fresh_test_world};
-        use steel_utils::random::{Random, RandomSource, legacy_random::LegacyRandom};
 
         let fixture = fresh_test_world("archaeology_sequences");
         let world = &fixture.world;

@@ -1,3 +1,9 @@
+use std::task::Waker;
+
+use tokio::runtime::Builder;
+
+use steel_utils::Identifier;
+
 use super::*;
 use crate::{
     loot::{
@@ -6,9 +12,6 @@ use crate::{
     },
     test_support::test_domain,
 };
-use std::task::Waker;
-use steel_utils::Identifier;
-use tokio::runtime::Builder;
 
 fn poll(request: &mut LootRandomRequest) -> Poll<OperationResult<OwnedLootRandom>> {
     Pin::new(request).poll(&mut Context::from_waker(Waker::noop()))

@@ -1,19 +1,19 @@
 use std::sync::Arc;
 
 use rand::Rng;
+
 use steel_macros::block_behavior;
 use steel_registry::{vanilla_block_tags::BlockTag, vanilla_blocks};
 use steel_utils::{BlockPos, BlockStateId, Direction, types::UpdateFlags};
 
+use super::{
+    BlockRef, default_surviving_state, survives_on_tag, vegetation_block::survival_update_shape,
+};
 use crate::behavior::{
     block::BlockBehavior, blocks::vegetation::bonemealable::Bonemealable,
     context::BlockPlaceContext,
 };
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::{
-    BlockRef, default_surviving_state, survives_on_tag, vegetation_block::survival_update_shape,
-};
 
 /// Vanilla `ShortDryGrassBlock` survival
 #[block_behavior]

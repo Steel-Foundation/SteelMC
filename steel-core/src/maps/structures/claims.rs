@@ -1,13 +1,14 @@
 use std::{future::Future, io, sync::Arc};
 
-use steel_registry::structure::StructureRef;
-use steel_utils::{BlockPos, ChunkPos, Identifier};
-use steel_worldgen::structure::StructureStart;
 use tokio::{
     runtime::Runtime,
     sync::{mpsc, oneshot},
 };
 use tokio_util::task::AbortOnDropHandle;
+
+use steel_registry::structure::StructureRef;
+use steel_utils::{BlockPos, ChunkPos, Identifier};
+use steel_worldgen::structure::StructureStart;
 
 use crate::{
     chunk::{chunk_holder::ChunkHolder, status::ChunkStatus},

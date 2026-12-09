@@ -1,4 +1,5 @@
 use rand::{Rng, RngExt};
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, Direction};
@@ -7,14 +8,13 @@ use steel_registry::fluid::FluidStateExt;
 use steel_registry::{REGISTRY, vanilla_blocks, vanilla_fluids};
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
+use super::BlockRef;
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::multiface_face_property;
 use crate::behavior::context::BlockPlaceContext;
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::fluid::get_fluid_state_from_block;
 use crate::world::{LevelAccessor, LevelReader, ScheduledTickAccess};
-
-use super::BlockRef;
 
 /// Behavior for vanilla multiface blocks.
 #[block_behavior]

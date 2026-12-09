@@ -1,12 +1,12 @@
 //! Vanilla Cow entity with variant + sound-variant parity.
 
-use crate::player::player_inventory::Prediction;
 use std::str::FromStr;
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::cow_sound_variant::CowSoundVariantRef;
@@ -42,6 +42,7 @@ use crate::entity::{
 };
 use crate::physics::MoveResult;
 use crate::player::Player;
+use crate::player::player_inventory::Prediction;
 use crate::world::{DifficultyInstance, World};
 use crate::worldgen::spawn::finalize::{
     DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, required_variant, variant_initializer,

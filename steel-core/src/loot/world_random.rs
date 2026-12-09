@@ -1,17 +1,14 @@
-use crate::loot::LootTable;
-use steel_utils::random::{RandomSource, legacy_random::LegacyRandom};
-
-use super::{OperationError, OperationResult};
-use crate::world::World;
-
 use std::{
     future::Future,
     pin::Pin,
     task::{Context, Poll},
 };
-use steel_utils::random::{Random, RandomSplitter};
+
+use steel_utils::random::{Random, RandomSource, RandomSplitter, legacy_random::LegacyRandom};
 
 use super::random_stream::{RandomLease, RandomRequest};
+use super::{LootTable, OperationError, OperationResult};
+use crate::world::World;
 
 /// Queued acquisition of the exact stream selected for one loot operation.
 /// Dropping this future cancels its queue position without drawing randomness.

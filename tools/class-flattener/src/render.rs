@@ -1,11 +1,10 @@
 //! Text output: one Java-like listing of everything the flattened class runs.
 
 use std::collections::{BTreeMap, BTreeSet};
-
-use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt::Write as _;
 use std::ptr;
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use tree_sitter::Node;
 
 use crate::calls::{self, CallKind, CallOutcome, CallSite, CtorCall, CtorOutcome, Resolver};

@@ -1,7 +1,7 @@
 use quote::format_ident;
 use serde::Deserialize;
 
-use super::super::{
+use crate::loot_tables::{
     Compiler, TokenStream, ident, identifier,
     model::{CompileModifier, Condition, Holder, HolderSet, yes},
     quote,

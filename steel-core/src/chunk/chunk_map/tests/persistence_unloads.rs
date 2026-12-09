@@ -1,3 +1,9 @@
+use std::{task::Poll, thread};
+
+use tokio::runtime::Builder;
+
+use steel_registry::data_components::vanilla_components::SeededContainerLoot;
+
 use super::*;
 use crate::chunk::chunk_holder::ChunkSavePreparationGuard;
 use crate::chunk::chunk_pyramid::GENERATION_PYRAMID;
@@ -8,9 +14,6 @@ use crate::{
     loot::{OperationError, vanilla_loot_tables},
     server::jobs::ServerJobQueue,
 };
-use std::{task::Poll, thread};
-use steel_registry::data_components::vanilla_components::SeededContainerLoot;
-use tokio::runtime::Builder;
 
 /// Unloads a ready Full holder at `pos` and reserves its save preparation.
 fn unloading_holder_with_save_preparation(

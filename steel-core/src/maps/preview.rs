@@ -1,5 +1,8 @@
 use std::{io, sync::Arc};
 
+use tokio::sync::oneshot;
+use tokio_util::task::AbortOnDropHandle;
+
 use steel_math::trig;
 use steel_registry::{
     REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_biome_tags,
@@ -7,8 +10,6 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, ChunkPos, locks::SyncMutex};
 use steel_worldgen::biomes::obfuscate_biome_seed;
-use tokio::sync::oneshot;
-use tokio_util::task::AbortOnDropHandle;
 
 use super::{HALF_MAP_SIZE, MAP_SIZE, MapItemSavedData, chunk_io::MapChunk};
 use crate::{

@@ -1,6 +1,8 @@
-use super::*;
 use std::task::Wake;
+
 use steel_utils::random::{legacy_random::LegacyRandom, xoroshiro::Xoroshiro};
+
+use super::*;
 
 fn poll(request: &mut RandomRequest) -> Poll<RandomLease> {
     Pin::new(request).poll(&mut Context::from_waker(Waker::noop()))

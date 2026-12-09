@@ -1,3 +1,10 @@
+use steel_registry::RegistryEntry as _;
+use steel_registry::data_components::vanilla_components::{CUSTOM_NAME, MAP_ID, REPAIR_COST};
+use steel_registry::item_stack::ItemStack;
+use steel_registry::vanilla_items;
+use steel_registry::vanilla_mob_effects;
+use steel_utils::{Direction, WorldAabb, types::InteractionHand};
+
 use super::*;
 use crate::behavior::{
     BlockHitResult, ITEM_BEHAVIORS, InteractionResult, UseOnContext, items::MapItem,
@@ -6,12 +13,6 @@ use crate::entity::ActiveMobEffect;
 use crate::entity::entities::PigEntity;
 use crate::entity::{ENTITY_LOAD_MAX_HORIZONTAL_POSITION, ENTITY_LOAD_MAX_VERTICAL_POSITION};
 use crate::test_support::TestPlayerBuilder;
-use steel_registry::RegistryEntry as _;
-use steel_registry::data_components::vanilla_components::{CUSTOM_NAME, MAP_ID, REPAIR_COST};
-use steel_registry::item_stack::ItemStack;
-use steel_registry::vanilla_items;
-use steel_registry::vanilla_mob_effects;
-use steel_utils::{Direction, WorldAabb, types::InteractionHand};
 
 fn test_persistent_end_crystal(pos: DVec3) -> PersistentEntity {
     PersistentEntity {

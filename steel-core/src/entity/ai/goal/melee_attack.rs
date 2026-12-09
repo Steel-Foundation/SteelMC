@@ -1,4 +1,5 @@
 use glam::DVec3;
+
 use steel_utils::types::InteractionHand;
 
 use super::reduced_tick_delay;
@@ -234,6 +235,7 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
