@@ -58,6 +58,9 @@ const DEFAULT_HEALTH: i32 = 5;
 /// Gravity applied per tick (blocks/tick^2).
 const DEFAULT_GRAVITY: f64 = 0.04;
 
+/// Horizontal air drag multiplier per tick.
+const HORIZONTAL_AIR_DRAG: f32 = 0.98;
+
 /// Air/vertical drag multiplier per tick.
 const FLUID_VERTICAL_NUDGE: f64 = 5.0e-4;
 const ITEM_FLUID_HEIGHT_THRESHOLD: f64 = 0.1;
@@ -608,10 +611,11 @@ impl Entity for ItemEntity {
                         && let Some(block_pos) = self.block_pos_below_that_affects_movement()
                     {
                         let block_state = world.get_block_state(block_pos);
-                        f64::from(block_state.get_block().config.friction) * DEFAULT_AIR_DRAG
+                        block_state.get_block().config.friction * HORIZONTAL_AIR_DRAG
                     } else {
-                        DEFAULT_AIR_DRAG
+                        HORIZONTAL_AIR_DRAG
                     };
+                    let friction = f64::from(friction);
 
                     let mut velocity = self.velocity();
                     velocity.x *= friction;
@@ -807,6 +811,7 @@ mod tests {
 
     use glam::DVec3;
 
+    use steel_registry::blocks::block_state_ext::BlockStateExt as _;
     use steel_registry::{
         init_vanilla_registry, item_stack::ItemStack, vanilla_blocks, vanilla_damage_types,
         vanilla_entities, vanilla_items,
@@ -818,7 +823,7 @@ mod tests {
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk, test_world};
     use crate::world::World;
 
-    use super::ItemEntity;
+    use super::{DEFAULT_GRAVITY, ItemEntity};
 
     #[test]
     fn item_entities_do_not_obstruct_block_placement() {
@@ -871,6 +876,78 @@ mod tests {
         assert_eq!(velocity.y.to_bits(), 0.2_f64.to_bits());
         assert!(velocity.z >= -0.1);
         assert!(velocity.z < 0.1);
+    }
+
+    #[test]
+    fn airborne_item_tick_uses_float_horizontal_drag_and_double_vertical_drag() {
+        init_vanilla_registry();
+        init_behaviors();
+        let fixture = fresh_test_world("item_airborne_java_float_drag");
+        let world = &fixture.world;
+        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+        let initial_velocity = DVec3::new(0.2, 0.3, 0.0);
+        let item = Arc::new(ItemEntity::with_item(
+            &vanilla_entities::ITEM,
+            1,
+            DVec3::new(8.5, 80.0, 8.5),
+            ItemStack::new(&vanilla_items::STONE),
+            Arc::downgrade(world),
+        ));
+        item.set_velocity(initial_velocity);
+
+        Arc::clone(&item).tick();
+
+        let velocity = item.velocity();
+        let expected_x = initial_velocity.x * f64::from(0.98_f32);
+        let expected_y = (initial_velocity.y - DEFAULT_GRAVITY) * 0.98_f64;
+        assert_eq!(
+            velocity.x.to_bits(),
+            expected_x.to_bits(),
+            "expected airborne x velocity {expected_x}, got {}",
+            velocity.x
+        );
+        assert_eq!(
+            velocity.y.to_bits(),
+            expected_y.to_bits(),
+            "expected airborne y velocity {expected_y}, got {}",
+            velocity.y
+        );
+    }
+
+    #[test]
+    fn grounded_item_tick_uses_float_stone_friction() {
+        init_vanilla_registry();
+        init_behaviors();
+        let fixture = fresh_test_world("item_ground_java_float_drag");
+        let world = &fixture.world;
+        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+        let ground = BlockPos::new(8, 63, 8);
+        assert!(world.set_block(
+            ground,
+            vanilla_blocks::STONE.default_state(),
+            UpdateFlags::UPDATE_NONE,
+        ));
+        let initial_velocity = DVec3::new(0.2, 0.0, 0.0);
+        let item = Arc::new(ItemEntity::with_item(
+            &vanilla_entities::ITEM,
+            1,
+            DVec3::new(8.5, 64.0, 8.5),
+            ItemStack::new(&vanilla_items::STONE),
+            Arc::downgrade(world),
+        ));
+        item.set_velocity(initial_velocity);
+        item.set_on_ground(true);
+
+        Arc::clone(&item).tick();
+
+        let block_friction = world.get_block_state(ground).get_block().config.friction;
+        let expected_x = initial_velocity.x * f64::from(block_friction * 0.98_f32);
+        let actual_x = item.velocity().x;
+        assert_eq!(
+            actual_x.to_bits(),
+            expected_x.to_bits(),
+            "expected grounded x velocity {expected_x}, got {actual_x}"
+        );
     }
 
     #[test]
