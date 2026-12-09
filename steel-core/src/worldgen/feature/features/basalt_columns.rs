@@ -1,5 +1,5 @@
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 const CLUSTERED_REACH: i32 = 5;
 const CLUSTERED_SIZE: i32 = 50;

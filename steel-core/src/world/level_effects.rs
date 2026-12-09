@@ -1,5 +1,7 @@
-use crate::loot::LOOT_TABLES;
 use std::{borrow::Cow, ptr};
+
+use steel_registry::sound_event::SoundEventHolder;
+use steel_registry::vanilla_particle_types::{BUBBLE, SPLASH};
 use steel_utils::Identifier;
 
 use super::{
@@ -12,8 +14,7 @@ use super::{
 };
 use crate::entity::loot_equipment;
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
-use steel_registry::sound_event::SoundEventHolder;
-use steel_registry::vanilla_particle_types::{BUBBLE, SPLASH};
+use crate::loot::LOOT_TABLES;
 
 pub(super) fn sound_is_within_range(
     sound: &SoundEventHolder,

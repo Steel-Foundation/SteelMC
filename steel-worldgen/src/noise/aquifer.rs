@@ -10,13 +10,14 @@
 use std::simd::i32x4;
 use std::sync::Arc;
 
-use crate::density::{ColumnCache, DimensionNoises, NoiseSettings};
-use crate::noise::PreliminarySurfaceStore;
 use steel_math::{clamp, map, map_clamped};
 use steel_registry::{REGISTRY, vanilla_blocks};
 use steel_utils::BlockStateId;
 use steel_utils::random::name_hash::NameHash;
 use steel_utils::random::{PositionalRandom, Random, RandomSplitter};
+
+use crate::density::{ColumnCache, DimensionNoises, NoiseSettings};
+use crate::noise::PreliminarySurfaceStore;
 
 /// Deferred [`Aquifer`]. Used by `create_structures` so chunks where no structure
 /// queries the aquifer skip its (expensive) `max_preliminary_surface_level` scan.

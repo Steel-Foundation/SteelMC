@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
+use text_components::TextComponent;
+
 use steel_protocol::packets::common::CTransfer;
 use steel_utils::{Identifier, translations};
-use text_components::TextComponent;
 
 use crate::{
     command::{

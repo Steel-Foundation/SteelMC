@@ -1,6 +1,7 @@
 //! Path navigation state shell.
 
 use glam::DVec3;
+
 use steel_math::fast_floor;
 use steel_registry::REGISTRY;
 use steel_registry::vanilla_block_tags::BlockTag;
@@ -724,6 +725,7 @@ impl Default for PathNavigation {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_registry::{REGISTRY, init_vanilla_registry, vanilla_blocks};
     use steel_utils::{BlockPos, BlockStateId, WorldAabb};
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;

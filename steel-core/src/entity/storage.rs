@@ -6,6 +6,7 @@
 use std::{collections::hash_map::Entry, fmt, mem};
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::locks::SyncRwLock;
 
 use super::{RemovalReason, SharedEntity};
@@ -161,6 +162,7 @@ mod tests {
     };
 
     use glam::DVec3;
+
     use steel_registry::vanilla_entities;
 
     use super::*;

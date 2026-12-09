@@ -1,3 +1,12 @@
+use std::sync::{Arc, Weak};
+
+use steel_macros::block_behavior;
+use steel_registry::blocks::BlockRef;
+use steel_registry::blocks::block_state_ext::BlockStateExt;
+use steel_registry::blocks::properties::{BlockStateProperties, EnumProperty};
+use steel_registry::item_stack::ItemStack;
+use steel_utils::{BlockPos, BlockStateId, Direction};
+
 use crate::behavior::blocks::decoration::skull::abstract_skull_block::AbstractSkullBlock;
 use crate::behavior::{
     BlockBehavior, BlockEntityCreation, BlockLootContext, BlockPlaceContext, BlockStateBehaviorExt,
@@ -5,13 +14,6 @@ use crate::behavior::{
 use crate::block_entity::SharedBlockEntity;
 use crate::entity::ai::path::PathComputationType;
 use crate::world::{LevelReader, World};
-use std::sync::{Arc, Weak};
-use steel_macros::block_behavior;
-use steel_registry::blocks::BlockRef;
-use steel_registry::blocks::block_state_ext::BlockStateExt;
-use steel_registry::blocks::properties::{BlockStateProperties, EnumProperty};
-use steel_registry::item_stack::ItemStack;
-use steel_utils::{BlockPos, BlockStateId, Direction};
 
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACING;
 

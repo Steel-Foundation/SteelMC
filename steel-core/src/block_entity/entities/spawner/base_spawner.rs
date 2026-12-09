@@ -7,6 +7,7 @@ use glam::DVec3;
 use rand::{Rng, RngExt, rng};
 use simdnbt::borrow::NbtCompound as NbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtList};
+
 use steel_math::DEGREE_360;
 use steel_registry::data_components::components::EntityData;
 use steel_registry::entity_type::{EntityTypeRef, MobCategory};

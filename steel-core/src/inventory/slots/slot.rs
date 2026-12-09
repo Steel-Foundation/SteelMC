@@ -1,11 +1,11 @@
 //! Slot abstraction for inventory access.
 
-use crate::player::player_inventory::Prediction;
 use steel_registry::item_stack::ItemStack;
 use steel_utils::ErasedType;
 
 use crate::inventory::lock::{ContainerId, ContainerLockGuard, ContainerRef};
 use crate::player::Player;
+use crate::player::player_inventory::Prediction;
 
 /// Physical storage and auxiliary container dependencies used by a [`Slot`].
 ///

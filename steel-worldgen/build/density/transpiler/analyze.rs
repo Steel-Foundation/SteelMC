@@ -6,8 +6,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::density::{CubicSpline, DensityFunction, MarkerType, SplineValue};
-
 use super::TranspilerInput;
 use super::context::TranspileContext;
 use super::fingerprint::collect_inline_flat_noises;
@@ -15,6 +13,7 @@ use super::graph::{
     collect_references, has_blended_noise, has_interpolated_markers, is_flat_cached,
     unwrap_markers, uses_y,
 };
+use crate::density::{CubicSpline, DensityFunction, MarkerType, SplineValue};
 
 impl TranspileContext {
     /// Conservatively retain cache preparation unless all remaining inputs

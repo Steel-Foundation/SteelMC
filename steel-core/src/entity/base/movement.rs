@@ -1,4 +1,5 @@
 use glam::DVec3;
+
 use steel_utils::BlockPos;
 
 /// A vanilla movement segment used by block-contact effects.

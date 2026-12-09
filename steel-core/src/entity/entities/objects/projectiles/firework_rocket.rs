@@ -9,6 +9,7 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -29,7 +30,6 @@ use crate::entity::{
     InsideBlockEffectCollector, LivingEntity, LivingEntityRef, Projectile, ProjectileBase,
     ProjectileHit, RemovalReason, SharedEntity,
 };
-
 use crate::physics::MoverType;
 use crate::world::{ClipBlockShape, ClipFluid, ClipHitResult, World};
 
@@ -495,18 +495,18 @@ mod tests {
 
     use simdnbt::borrow::read_compound as read_borrowed_compound;
     use simdnbt::owned::NbtCompound;
+
     use steel_registry::data_components::components::{FireworkExplosion, Fireworks};
     use steel_registry::data_components::vanilla_components::FIREWORKS;
     use steel_registry::item_stack::ItemStack;
     use steel_registry::{init_vanilla_registry, vanilla_entities, vanilla_items};
     use steel_utils::ChunkPos;
 
+    use super::*;
     use crate::{
         entity::{Entity, Projectile, entities::PigEntity},
         test_support::{fresh_test_world, insert_ready_full_chunk, test_world},
     };
-
-    use super::*;
 
     #[test]
     fn launched_rocket_uses_fireworks_flight_duration_for_lifetime() {

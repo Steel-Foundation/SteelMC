@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
+use steel_worldgen::structure::StructureReferenceMap;
+
 use crate::chunk::{
     chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder, chunk_pyramid::ChunkStep,
     status::ChunkStatus,
 };
 use crate::worldgen::generator::ChunkGenerator;
 use crate::worldgen::generator::context::WorldGenContext;
-use steel_worldgen::structure::StructureReferenceMap;
 
 /// Generates structure starts.
 ///

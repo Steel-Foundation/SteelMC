@@ -5,6 +5,8 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use wincode::{SchemaRead, SchemaWrite};
+
 use steel_registry::{
     DyeColor, data_components::vanilla_components::MapId, vanilla_map_decoration_types,
 };
@@ -13,7 +15,6 @@ use steel_utils::{
     locks::{AsyncMutex, SyncMutex, SyncRwLock},
     saved_data::{SavedDataManager, names},
 };
-use wincode::{SchemaRead, SchemaWrite};
 
 use super::{MAP_SIZE, MapBanner, MapFrame, MapItemSavedData};
 use crate::server::{jobs::ServerJobQueue, worlds::WorldMap};
@@ -331,12 +332,13 @@ impl DomainMaps {
 #[cfg(test)]
 mod tests {
     use std::{env::temp_dir, fs, io::ErrorKind, time::Duration};
+
+    use text_components::TextComponent;
     use tokio::runtime::Builder;
     use tokio::time::timeout;
 
     use steel_registry::init_vanilla_registry;
     use steel_utils::saved_data::SavedDataManager;
-    use text_components::TextComponent;
 
     use super::*;
     use crate::{

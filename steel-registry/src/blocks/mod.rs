@@ -16,13 +16,14 @@ use std::{slice, sync::OnceLock};
 use glam::DVec3;
 use rustc_hash::FxHashMap;
 
+use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
+
 use crate::blocks::behavior::BlockConfig;
 use crate::blocks::properties::Property;
 use crate::blocks::shapes::ShapeChannel;
 use crate::entity_type::EntityTypeRef;
 use crate::fluid::{FluidRef, FluidState};
 use crate::{RegistryExt, RegistryTags, TagQuery, TaggedRegistryExt};
-use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
 
 /// Function type for shape lookups. Takes a state offset and returns the shape.
 pub type ShapeFn = fn(u16) -> shapes::VoxelShape;
@@ -1307,6 +1308,7 @@ macro_rules! offset {
 
 /// Re-export for easier access
 pub use offset;
+
 use steel_utils::Identifier;
 
 #[cfg(test)]
@@ -1703,8 +1705,9 @@ mod tests {
     #[test]
     #[cfg(feature = "minecraft-src")]
     fn test_all_block_state_ids_match_minecraft() {
-        use rustc_hash::FxHashMap as HashMap;
         use std::fs;
+
+        use rustc_hash::FxHashMap as HashMap;
 
         #[derive(serde::Deserialize)]
         struct BlockState {

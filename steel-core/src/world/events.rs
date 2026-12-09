@@ -96,8 +96,9 @@ impl World {
     /// * `pos` - The block position to drop the item at
     /// * `item` - The item stack to drop
     pub fn drop_item_stack(self: &Arc<Self>, pos: BlockPos, mut item: ItemStack) {
-        use crate::entity::next_entity_id;
         use steel_registry::vanilla_entities;
+
+        use crate::entity::next_entity_id;
 
         // Random velocity using triangle distribution (vanilla uses random.triangle)
         // Vanilla constant: 0.05F * Mth.SQRT_OF_TWO (sqrt(2) * 0.05 ≈ 0.1148...)

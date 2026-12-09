@@ -1,11 +1,14 @@
+use std::env::temp_dir;
+
+use tokio::runtime::Builder;
+use uuid::Uuid;
+
+use steel_utils::random::legacy_random::LegacyRandom;
+use steel_utils::{random::Random as _, saved_data::SavedDataManager};
+
 use super::*;
 use crate::loot::vanilla_loot_tables;
 use crate::world::World;
-use std::env::temp_dir;
-use steel_utils::random::legacy_random::LegacyRandom;
-use steel_utils::{random::Random as _, saved_data::SavedDataManager};
-use tokio::runtime::Builder;
-use uuid::Uuid;
 
 fn draw(sequences: &RandomSequences, key: &Identifier) -> i64 {
     sequences
@@ -147,6 +150,11 @@ fn recursive_access_reports_an_error_without_waiting() {
 
 #[test]
 fn zero_seed_barrels_share_the_named_stream_for_generation_and_placement() {
+    use steel_registry::{
+        data_components::vanilla_components::SeededContainerLoot, vanilla_blocks,
+    };
+    use steel_utils::BlockPos;
+
     use crate::{
         block_entity::{BlockEntity as _, RandomizableContainer as _, entities::BarrelBlockEntity},
         inventory::{
@@ -156,10 +164,6 @@ fn zero_seed_barrels_share_the_named_stream_for_generation_and_placement() {
         loot::LootContext,
         test_support::test_domain,
     };
-    use steel_registry::{
-        data_components::vanilla_components::SeededContainerLoot, vanilla_blocks,
-    };
-    use steel_utils::BlockPos;
 
     let worlds = test_domain("barrel_sequences", &["overworld", "nether"]);
     let runtime = Builder::new_current_thread()
@@ -218,13 +222,14 @@ fn zero_seed_barrels_share_the_named_stream_for_generation_and_placement() {
 
 #[test]
 fn advancement_rewards_continue_the_named_loot_stream() {
+    use steel_registry::advancement::AdvancementRewards;
+
     use crate::{
         inventory::container::Container as _,
         loot::LootContext,
         player::{advancement::rewards::grant_reward, player_inventory::PlayerInventory},
         test_support::{TestPlayerBuilder, test_domain},
     };
-    use steel_registry::advancement::AdvancementRewards;
 
     let worlds = test_domain("advancement_sequences", &["overworld"]);
     let runtime = Builder::new_current_thread()

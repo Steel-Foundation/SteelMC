@@ -3,6 +3,7 @@
 use std::sync::{Arc, Weak};
 
 use glam::IVec3;
+
 use steel_macros::block_behavior;
 use steel_registry::{
     REGISTRY, TaggedRegistryExt,

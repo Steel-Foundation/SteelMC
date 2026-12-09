@@ -9,11 +9,10 @@ use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, Int
 use steel_registry::{vanilla_blocks, vanilla_game_rules};
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
+use super::turn_to_dirt;
 use crate::behavior::block::{BlockBehavior, EntityFallDamage, EntityFallOnContext};
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::World;
-
-use super::turn_to_dirt;
 
 /// Maximum moisture level for farmland.
 const MAX_MOISTURE: u8 = 7;
@@ -148,10 +147,9 @@ impl BlockBehavior for FarmlandBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     use steel_registry::{sound_events, vanilla_entities};
 
+    use super::*;
     use crate::behavior::EntityFallOnFacts;
 
     fn fall_context(

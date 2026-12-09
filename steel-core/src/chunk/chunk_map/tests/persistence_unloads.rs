@@ -1,8 +1,9 @@
+use std::thread;
+
 use super::*;
 use crate::chunk::chunk_holder::ChunkSavePreparationGuard;
 use crate::chunk::chunk_pyramid::GENERATION_PYRAMID;
 use crate::chunk::chunk_request::{ChunkRequest, ChunkTicketKind};
-use std::thread;
 
 /// Unloads a ready Full holder at `pos` and reserves its save preparation.
 fn unloading_holder_with_save_preparation(

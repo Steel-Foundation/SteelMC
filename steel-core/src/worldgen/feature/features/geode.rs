@@ -3,10 +3,12 @@
     reason = "geode placement is kept linear to preserve vanilla parity"
 )]
 
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
 use rustc_hash::FxHashMap;
+
 use steel_utils::locks::SyncMutex;
+
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 static GEODE_NOISE_BY_SEED: LazyLock<SyncMutex<FxHashMap<i64, NormalNoise>>> =
     LazyLock::new(|| SyncMutex::new(FxHashMap::default()));

@@ -1,6 +1,7 @@
 //! Potion registry values extracted from Vanilla.
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::Identifier;
 
 use crate::mob_effect::MobEffectRef;

@@ -249,6 +249,7 @@ mod tests {
     use std::sync::Weak;
 
     use glam::DVec3;
+
     use steel_registry::entity_type::EntityTypeRef;
     use steel_registry::init_vanilla_registry;
     use steel_registry::vanilla_entities;

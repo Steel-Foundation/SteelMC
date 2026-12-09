@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use rand::Rng;
+
 use steel_macros::block_behavior;
 use steel_registry::{
     blocks::{BlockRef, block_state_ext::BlockStateExt},
@@ -66,9 +67,8 @@ impl Bonemealable for RootedDirtBlock {
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use crate::test_support::TestLevel;
-
     use super::*;
+    use crate::test_support::TestLevel;
 
     fn rooted_dirt_level(min_y: i32, height: i32, below: BlockStateId) -> TestLevel {
         TestLevel::default()

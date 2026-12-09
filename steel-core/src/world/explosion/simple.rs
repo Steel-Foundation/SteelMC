@@ -6,13 +6,12 @@ use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::fluid::FluidState;
 use steel_utils::{BlockPos, BlockStateId};
 
-use crate::entity::Entity;
-use crate::world::World;
-
 use super::{
     DefaultExplosionDamageCalculator, Explosion, ExplosionBlockReader, ExplosionDamageCalculator,
     ImmutableExplosionBlockCalculator,
 };
+use crate::entity::Entity;
+use crate::world::World;
 
 const IMMUNE_BLOCK_RESISTANCE: f32 = 3_600_000.0;
 

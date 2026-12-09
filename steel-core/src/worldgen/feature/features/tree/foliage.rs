@@ -7,9 +7,9 @@
 
 use steel_registry::vanilla_block_tags::BlockTag;
 
-use super::super::super::prelude::*;
-use super::super::super::runner::FeatureDecorationRunner;
 use super::{FoliageAttachment, TreePlacement, abs_i32};
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(super) fn tree_foliage_height(

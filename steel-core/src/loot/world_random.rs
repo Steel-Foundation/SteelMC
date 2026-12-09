@@ -1,7 +1,7 @@
-use crate::loot::LootTable;
 use steel_utils::random::{RandomSource, legacy_random::LegacyRandom};
 
 use super::{LootError, LootResult};
+use crate::loot::LootTable;
 use crate::world::World;
 
 impl World {

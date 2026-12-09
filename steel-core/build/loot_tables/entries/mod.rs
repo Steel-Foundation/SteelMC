@@ -1,10 +1,11 @@
+use enum_dispatch::enum_dispatch;
+use serde::Deserialize;
+
 use super::{
     Compiler, Ident, TokenStream,
     model::{Condition, Holder, LootPool, Modifier},
     quote,
 };
-use enum_dispatch::enum_dispatch;
-use serde::Deserialize;
 
 mod composite;
 mod single;

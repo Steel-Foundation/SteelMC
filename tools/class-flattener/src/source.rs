@@ -2,12 +2,12 @@
 //! `javac` would for the cases that occur in vanilla: member types, single-type
 //! imports, same-package types, on-demand imports and qualified names.
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use tree_sitter::{Node, Parser};
 
 use crate::model::{FieldDecl, JavaFile, MethodDecl, Modifiers, Param, TypeDecl, TypeKind};

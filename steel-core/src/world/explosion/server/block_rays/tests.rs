@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use glam::DVec3;
 use sha2::{Digest as _, Sha256};
+
 use steel_registry::fluid::FluidState;
 use steel_registry::{init_vanilla_registry, vanilla_blocks};
 use steel_utils::locks::SyncMutex;

@@ -472,10 +472,10 @@ fn insert_active(owner: &CacheOwner, pos: ChunkPos, holder: Option<Arc<ChunkHold
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_registry::{blocks::BlockRef, vanilla_blocks};
     use steel_utils::types::UpdateFlags;
 
+    use super::*;
     use crate::behavior::init_behaviors;
     use crate::chunk::Chunk;
     use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;

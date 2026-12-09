@@ -18,11 +18,56 @@ mod world_tick_workers;
 /// Domain-aware loaded world map.
 pub mod worlds;
 
+use std::sync::atomic::AtomicI32;
+use std::{
+    collections::BTreeSet,
+    io, mem,
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
+
+use crossbeam::queue::SegQueue;
+use glam::DVec3;
+use rayon::{ThreadPool, ThreadPoolBuilder};
+use rustc_hash::FxHashMap;
+use text_components::{Modifier, TextComponent, format::Color};
+use tokio::{
+    runtime::Runtime,
+    sync::Notify,
+    task::{JoinSet, spawn_blocking},
+    time::sleep,
+};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+use steel_crypto::{key_store::KeyStore, signature::ProfileKeyValidator};
+use steel_protocol::packet_traits::{ClientPacket, EncodedPacket};
+use steel_protocol::packets::game::{
+    CCommandSuggestions, CEntityEvent, CLogin, CPlayerInfoUpdate, CRemovePlayerInfo,
+    CSetDefaultSpawnPosition, CSystemChat, CTabList, CTickingState, CTickingStep,
+    CommonPlayerSpawnInfo, PLAYER_INFO_INIT_ACTIONS, PlayerInfoEntry, RelativeMovement,
+};
+use steel_protocol::utils::ConnectionProtocol;
+use steel_registry::vanilla_game_rules::{
+    ALLOW_ENTERING_NETHER_USING_PORTALS, IMMEDIATE_RESPAWN, LIMITED_CRAFTING, REDUCED_DEBUG_INFO,
+};
+use steel_registry::{
+    RegistryEntry, dimension_type::DimensionTypeRef, vanilla_dimension_types, vanilla_entities,
+};
+use steel_utils::{
+    BlockPos, ChunkPos, Identifier,
+    locks::{AsyncMutex, SyncMutex, SyncRwLock},
+    text::DisplayResolutor,
+    threading::{DEBUG_STACK_SIZE, available_worker_threads},
+    translations,
+};
+
 use crate::bootstrap::init_globals;
 use crate::chunk::{
     chunk_request::{ChunkRequest, ChunkRequestHandle, ChunkRequestState, ChunkTicketKind},
     status::ChunkStatus,
 };
+use crate::chunk_saver::{ChunkStorage, PersistentEntity, registry::WorldStorageRegistry};
 use crate::command::brigadier::{StringReader, SuggestionError, Suggestions};
 use crate::command::execution::{
     CommandExecutionContext, CommandResultCallback, CommandSource, ExecutionCommandSource,
@@ -43,11 +88,9 @@ use crate::entity::damage::DamageHistory;
 use crate::entity::{
     Entity, EntityBase, PendingWorldChangeToken, RemovalReason, SharedEntity, change_entity_world,
 };
+use crate::level_data::{GameTimeSource, LevelDataManager, RespawnData, WorldGenerationSettings};
 use crate::loot::random_sequences::DomainRandomSequences;
 use crate::maps::DomainMaps;
-
-use crate::chunk_saver::{ChunkStorage, PersistentEntity, registry::WorldStorageRegistry};
-use crate::level_data::{GameTimeSource, LevelDataManager, RespawnData, WorldGenerationSettings};
 use crate::permission::{
     OP_GROUP, PermissionGroupManager, PermissionGroupManagerError, PermissionGroupUpdateError,
     PermissionGroupsConfig, PermissionMetadataExpression, PermissionRuleExpression, PermissionSet,
@@ -82,49 +125,8 @@ use crate::world::player_spawn_finder::{PlayerSpawnSearch, PlayerSpawnSearchPoll
 use crate::world::{PlayerMap, World, WorldConfig};
 use crate::worldgen::WorldGeneratorRegistry;
 use crate::worldgen::registry::GeneratorOutput;
-use crossbeam::queue::SegQueue;
-use glam::DVec3;
 use perf::PerfRecorder;
-use rayon::{ThreadPool, ThreadPoolBuilder};
-use rustc_hash::FxHashMap;
-use std::sync::atomic::AtomicI32;
-use std::{
-    collections::BTreeSet,
-    io, mem,
-    sync::{Arc, mpsc},
-    time::{Duration, Instant},
-};
-use steel_crypto::{key_store::KeyStore, signature::ProfileKeyValidator};
-use steel_protocol::packet_traits::{ClientPacket, EncodedPacket};
-use steel_protocol::packets::game::{
-    CCommandSuggestions, CEntityEvent, CLogin, CPlayerInfoUpdate, CRemovePlayerInfo,
-    CSetDefaultSpawnPosition, CSystemChat, CTabList, CTickingState, CTickingStep,
-    CommonPlayerSpawnInfo, PLAYER_INFO_INIT_ACTIONS, PlayerInfoEntry, RelativeMovement,
-};
-use steel_protocol::utils::ConnectionProtocol;
-use steel_registry::vanilla_game_rules::{
-    ALLOW_ENTERING_NETHER_USING_PORTALS, IMMEDIATE_RESPAWN, LIMITED_CRAFTING, REDUCED_DEBUG_INFO,
-};
-use steel_registry::{
-    RegistryEntry, dimension_type::DimensionTypeRef, vanilla_dimension_types, vanilla_entities,
-};
-use steel_utils::{
-    BlockPos, ChunkPos, Identifier,
-    locks::{AsyncMutex, SyncMutex, SyncRwLock},
-    text::DisplayResolutor,
-    threading::{DEBUG_STACK_SIZE, available_worker_threads},
-    translations,
-};
-use text_components::{Modifier, TextComponent, format::Color};
 use tick_rate_manager::{SprintReport, TickRateManager};
-use tokio::{
-    runtime::Runtime,
-    sync::Notify,
-    task::{JoinSet, spawn_blocking},
-    time::sleep,
-};
-use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 
 /// Interval in ticks between tab list updates (20 ticks = 1 second).
 const TAB_LIST_UPDATE_INTERVAL: u64 = 20;

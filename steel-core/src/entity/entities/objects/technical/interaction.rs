@@ -1,15 +1,12 @@
-use crate::behavior::InteractionResult;
-use crate::entity::damage::DamageSource;
-use crate::entity::{BorrowedNbtCompoundView, SharedEntity};
-use crate::entity::{Entity, EntityBase, EntityBaseLoad, EntitySyncedData};
-use crate::player::Player;
-use crate::world::World;
+use std::sync::Arc;
+use std::sync::Weak;
+
 use glam::DVec3;
 use parking_lot::MutexGuard;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
-use std::sync::Arc;
-use std::sync::Weak;
+use uuid::Uuid;
+
 use steel_macros::entity_behavior;
 use steel_registry::blocks::behavior::PushReaction;
 use steel_registry::entity_data::EntityPose;
@@ -20,7 +17,13 @@ use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::types::InteractionHand;
 use steel_utils::{DowncastType, DowncastTypeKey, UuidExt, WorldAabb};
-use uuid::Uuid;
+
+use crate::behavior::InteractionResult;
+use crate::entity::damage::DamageSource;
+use crate::entity::{BorrowedNbtCompoundView, SharedEntity};
+use crate::entity::{Entity, EntityBase, EntityBaseLoad, EntitySyncedData};
+use crate::player::Player;
+use crate::world::World;
 
 const DEFAULT_WIDTH: f32 = 1.0;
 const DEFAULT_HEIGHT: f32 = 1.0;
@@ -371,6 +374,16 @@ impl InteractionEntityDataView<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+    use std::sync::Arc;
+
+    use glam::DVec3;
+    use simdnbt::borrow::read_compound;
+    use simdnbt::owned::NbtCompound;
+
+    use steel_registry::vanilla_entities;
+    use steel_utils::types::InteractionHand;
+
     use crate::entity::entities::InteractionEntity;
     use crate::entity::entities::objects::technical::interaction::{
         DEFAULT_HEIGHT, DEFAULT_WIDTH, PlayerAction, TAG_HEIGHT, TAG_WIDTH,
@@ -379,13 +392,6 @@ mod tests {
     use crate::player::Player;
     use crate::test_support::tick_test_world;
     use crate::test_support::{TestPlayerBuilder, fresh_test_world};
-    use glam::DVec3;
-    use simdnbt::borrow::read_compound;
-    use simdnbt::owned::NbtCompound;
-    use std::io::Cursor;
-    use std::sync::Arc;
-    use steel_registry::vanilla_entities;
-    use steel_utils::types::InteractionHand;
 
     const TEST_POSITION: DVec3 = DVec3::new(-8.0, 128.0, 4.0);
 

@@ -2,6 +2,8 @@ use std::sync::{Arc, Weak};
 
 use glam::DVec3;
 use simdnbt::{borrow::BaseNbtCompound, owned::NbtCompound};
+use text_components::TextComponent;
+
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::{
     blocks::{
@@ -12,7 +14,6 @@ use steel_registry::{
     vanilla_block_entity_types, vanilla_game_events,
 };
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, translations};
-use text_components::TextComponent;
 
 use crate::{
     behavior::{BLOCK_BEHAVIORS, blocks::ChestBlock},

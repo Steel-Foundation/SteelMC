@@ -2,6 +2,7 @@ use std::io::Cursor;
 use std::sync::Weak;
 
 use simdnbt::borrow::read_compound;
+
 use steel_registry::blocks::properties::BlockStateProperties;
 use steel_registry::init_vanilla_registry;
 use steel_utils::{ChunkPos, types::UpdateFlags};

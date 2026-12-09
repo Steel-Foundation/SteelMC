@@ -1,5 +1,3 @@
-use glam::DVec3;
-use simdnbt::owned::{NbtCompound, NbtTag};
 use std::ptr;
 use std::thread;
 use std::{
@@ -14,6 +12,19 @@ use std::{
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+use glam::DVec3;
+use simdnbt::owned::{NbtCompound, NbtTag};
+use text_components::TextComponent;
+use tokio::{
+    fs,
+    net::TcpListener,
+    runtime::{Builder, Runtime},
+    task::JoinSet,
+    time::{sleep, timeout},
+};
+use uuid::Uuid;
+
 use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
 use steel_protocol::packets::common::{
     ChatVisibility, HumanoidArm, ParticleStatus, SClientInformation,
@@ -26,22 +37,30 @@ use steel_registry::packets::play::{
     C_ADD_ENTITY, C_CLEAR_TITLES, C_PLAYER_INFO_UPDATE, C_SET_ACTION_BAR_TEXT, C_SET_SUBTITLE_TEXT,
     C_SET_TITLE_TEXT, C_SET_TITLES_ANIMATION, C_SYSTEM_CHAT, C_UPDATE_ADVANCEMENTS,
 };
+use steel_registry::vanilla_damage_types;
 use steel_registry::{
     init_vanilla_registry, stat::vanilla_stat_types, vanilla_blocks, vanilla_custom_stats,
     vanilla_dimension_types, vanilla_entities, vanilla_game_rules::RESPAWN_RADIUS, vanilla_items,
 };
 use steel_utils::{BlockPos, ChunkPos, UuidExt as _, translations, types::UpdateFlags};
 use steel_utils::{codec::VarInt, serial::ReadFrom, text::DisplayResolutor};
-use text_components::TextComponent;
-use tokio::{
-    fs,
-    net::TcpListener,
-    runtime::{Builder, Runtime},
-    task::JoinSet,
-    time::{sleep, timeout},
-};
-use uuid::Uuid;
 
+use super::DEBUG_STACK_SIZE;
+use super::known_players::{
+    KnownPlayerSaveStep, UncachedPlayerTarget, classify_uncached_player_target, direct_uuid_profile,
+};
+use super::player_admission::{PendingPlayerJoin, PlayerAdmissionState};
+use super::service_keys::CONNECT_TIMEOUT as SERVICE_KEY_CONNECT_TIMEOUT;
+use super::{
+    CancellationToken, ChunkSender, CommandRequest, DomainPlayerData, DomainPlayerState,
+    EnderPearlRestoreJob, FxHashMap, KnownPlayerCacheState, KnownPlayers, PersistentEnderPearl,
+    PersistentEntity, PersistentPlayerData, PersistentRootVehicle, PreparedSpawn,
+    RootVehicleRestoreJob, Server, SyncMutex, TabListTickStats, UnpreparedDomainPlayerData,
+    UnpreparedDomainPlayerState, WorldEntry, can_entity_return_from_end_to_overworld,
+    cap_positive_thread_count, is_allowed_to_enter_portal_target, is_end_return_transition,
+    offline_uuid, portal_entity_still_valid, test_server_with_worlds_and_config,
+    validate_player_permission_group_update,
+};
 use crate::behavior::init_behaviors;
 use crate::command::execution::{
     CommandArgumentSource, CommandExecutionContext, CommandPermissionSource, CommandResultCallback,
@@ -49,7 +68,6 @@ use crate::command::execution::{
 };
 use crate::command::sender::{CommandExecutionOwner, CommandSender};
 use crate::config::{ResolvedDomainConfig, RuntimeConfig, WorldsConfig};
-
 use crate::entity::damage::DamageSource;
 use crate::entity::{
     DEFAULT_MAX_AIR_SUPPLY, Entity, EntityBase, LivingEntity as _, Projectile as _, RemovalReason,
@@ -69,24 +87,6 @@ use crate::test_support::{
     insert_ready_full_chunk,
 };
 use crate::world::World;
-use steel_registry::vanilla_damage_types;
-
-use super::DEBUG_STACK_SIZE;
-use super::known_players::{
-    KnownPlayerSaveStep, UncachedPlayerTarget, classify_uncached_player_target, direct_uuid_profile,
-};
-use super::player_admission::{PendingPlayerJoin, PlayerAdmissionState};
-use super::service_keys::CONNECT_TIMEOUT as SERVICE_KEY_CONNECT_TIMEOUT;
-use super::{
-    CancellationToken, ChunkSender, CommandRequest, DomainPlayerData, DomainPlayerState,
-    EnderPearlRestoreJob, FxHashMap, KnownPlayerCacheState, KnownPlayers, PersistentEnderPearl,
-    PersistentEntity, PersistentPlayerData, PersistentRootVehicle, PreparedSpawn,
-    RootVehicleRestoreJob, Server, SyncMutex, TabListTickStats, UnpreparedDomainPlayerData,
-    UnpreparedDomainPlayerState, WorldEntry, can_entity_return_from_end_to_overworld,
-    cap_positive_thread_count, is_allowed_to_enter_portal_target, is_end_return_transition,
-    offline_uuid, portal_entity_still_valid, test_server_with_worlds_and_config,
-    validate_player_permission_group_update,
-};
 
 struct TestConnection {
     sent_packets: Arc<SyncMutex<Vec<EncodedPacket>>>,
@@ -4508,9 +4508,10 @@ fn title_command_delivers_vanilla_packets_to_recorded_connections() {
 
 #[test]
 fn setblock_command_places_blocks_and_keep_mode_skips_occupied_positions() {
-    use crate::block_entity::init_block_entities;
     use steel_registry::blocks::block_state_ext::BlockStateExt as _;
     use steel_registry::init_vanilla_registry;
+
+    use crate::block_entity::init_block_entities;
 
     init_vanilla_registry();
     init_behaviors();

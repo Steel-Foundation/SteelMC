@@ -1,12 +1,8 @@
-use super::{
-    DEFAULT_TICKS_REQUIRED_TO_FREEZE, EntityBase, EntityBaseState, EntityFireFreezeState,
-    EntityFluidContact, EntityMoveError, EntityMovement, EntityMovementEmission,
-    EntityMovementFlags, EntityMovementProgress, EntityPhysicsStateInput, EntityPistonMovement,
-    EntityVerticalMovementStateUpdate, MAX_ENTITY_TAGS,
-};
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
+use uuid::Uuid;
+
 use steel_registry::{
     entity_data::EntityPose, entity_type::EntityDimensions, entity_type::EntityTypeRef,
     init_vanilla_registry,
@@ -14,8 +10,13 @@ use steel_registry::{
 use steel_registry::{vanilla_damage_types, vanilla_entities};
 use steel_utils::locks::SyncMutex;
 use steel_utils::{BlockPos, WorldAabb};
-use uuid::Uuid;
 
+use super::{
+    DEFAULT_TICKS_REQUIRED_TO_FREEZE, EntityBase, EntityBaseState, EntityFireFreezeState,
+    EntityFluidContact, EntityMoveError, EntityMovement, EntityMovementEmission,
+    EntityMovementFlags, EntityMovementProgress, EntityPhysicsStateInput, EntityPistonMovement,
+    EntityVerticalMovementStateUpdate, MAX_ENTITY_TAGS,
+};
 use crate::entity::damage::{DamageHistory, DamageSource};
 use crate::entity::{
     Entity, EntityLevelCallback, InsideBlockEffectType, RemovalReason, SharedEntity,

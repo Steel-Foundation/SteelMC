@@ -1,15 +1,12 @@
 //! Vanilla's block display implementation.
 
-use super::{Display, DisplayView, PrivateDisplayView, modify_display_entity_base};
-use crate::block_entity::block_state_nbt;
-use crate::entity::damage::DamageSource;
-use crate::entity::{Entity, EntityBase, EntityBaseLoad, EntitySyncedData};
-use crate::world::World;
+use std::sync::{Arc, Weak};
+
 use glam::DVec3;
 use parking_lot::MutexGuard;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
-use std::sync::{Arc, Weak};
+
 use steel_macros::entity_behavior;
 use steel_registry::blocks::behavior::PushReaction;
 use steel_registry::entity_type::EntityTypeRef;
@@ -17,6 +14,12 @@ use steel_registry::vanilla_entity_data::{BlockDisplayEntityData, DisplayEntityD
 use steel_registry::{REGISTRY, vanilla_blocks};
 use steel_utils::locks::SyncMutex;
 use steel_utils::{BlockStateId, DowncastType, DowncastTypeKey};
+
+use super::{Display, DisplayView, PrivateDisplayView, modify_display_entity_base};
+use crate::block_entity::block_state_nbt;
+use crate::entity::damage::DamageSource;
+use crate::entity::{Entity, EntityBase, EntityBaseLoad, EntitySyncedData};
+use crate::world::World;
 
 /// A display entity that renders the block model associated with a [`BlockStateId`].
 ///

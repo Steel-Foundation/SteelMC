@@ -172,9 +172,10 @@ pub(crate) enum KnownPlayerNameLookup {
 
 #[cfg(test)]
 mod tests {
-    use super::{KnownPlayer, KnownPlayers};
     use chrono::{Months, Utc};
     use uuid::Uuid;
+
+    use super::{KnownPlayer, KnownPlayers};
 
     #[test]
     fn record_updates_an_existing_uuid_name() {

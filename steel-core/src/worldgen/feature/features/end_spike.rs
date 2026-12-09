@@ -2,12 +2,13 @@ use std::f64::consts::PI;
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_math::DEGREE_360;
 use steel_registry::vanilla_entities;
 
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
 use crate::entity::{Entity, entities::EndCrystalEntity, next_entity_id};
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 const END_SPIKE_COUNT: usize = 10;
 const END_SPIKE_DISTANCE: f64 = 42.0;

@@ -7,9 +7,10 @@ use std::{
 };
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use uuid::Uuid;
+
 use steel_registry::steel_ticket_types::CHUNK_REQUEST;
 use steel_utils::{ChunkPos, locks::SyncMutex};
-use uuid::Uuid;
 
 use crate::chunk::gameplay_chunk_lookup_cache::GameplayChunkLookupCacheStats;
 use crate::chunk::{
@@ -428,9 +429,10 @@ impl ChunkSchedulingCoordinator {
 mod tests {
     use std::iter;
 
+    use uuid::Uuid;
+
     use super::*;
     use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
-    use uuid::Uuid;
 
     const TEST_VIEW_DISTANCE_CHUNKS: u8 = 4;
     const TEST_SIMULATION_DISTANCE_CHUNKS: u8 = 4;

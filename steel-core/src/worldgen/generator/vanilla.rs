@@ -4,6 +4,7 @@ use std::{cell::Cell, iter, marker::PhantomData, sync::Arc};
 use glam::{DVec3, IVec3};
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
+
 use steel_math::lerp2;
 use steel_registry::biome::BiomeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -13,14 +14,23 @@ use steel_utils::random::{
     Random, RandomSource, RandomSplitter, legacy_random::LegacyRandom, xoroshiro::Xoroshiro,
 };
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, DowncastType, DowncastTypeKey, Identifier};
+use steel_worldgen::biomes::obfuscate_biome_seed;
+use steel_worldgen::biomes::{BiomeSourceKind, OverworldClimateSampler};
 use steel_worldgen::density::{ColumnCache, DimensionNoises, NoiseSettings};
 use steel_worldgen::density_functions::{
     end::EndNoises, nether::NetherNoises, overworld::OverworldNoises,
 };
+use steel_worldgen::noise::Beardifier;
+use steel_worldgen::noise::NoiseChunk;
+use steel_worldgen::noise::OreVeinifier;
+use steel_worldgen::noise::{Aquifer, AquiferResult, LazyAquifer, preliminary_surface_level};
+use steel_worldgen::noise::{CornerColumnStore, PreliminarySurfaceStore};
 use steel_worldgen::noise_parameters::get_noise_parameters;
+use steel_worldgen::structure::GenerationContext;
 use steel_worldgen::surface::{
     SurfaceBiomeProvider, SurfaceConditionNoiseCache, SurfaceRuleContext,
 };
+use steel_worldgen::surface_partial::PartialSurfaceOutcome;
 
 use crate::chunk::Chunk;
 use crate::chunk::heightmap::{Heightmap, HeightmapType};
@@ -39,15 +49,6 @@ use crate::worldgen::material_ore_vein_column_range;
 use crate::worldgen::region::WorldGenRegion;
 use crate::worldgen::structure::{StructureGenerator, create_structures};
 use crate::worldgen::surface::SurfaceSystem;
-use steel_worldgen::biomes::obfuscate_biome_seed;
-use steel_worldgen::biomes::{BiomeSourceKind, OverworldClimateSampler};
-use steel_worldgen::noise::Beardifier;
-use steel_worldgen::noise::NoiseChunk;
-use steel_worldgen::noise::OreVeinifier;
-use steel_worldgen::noise::{Aquifer, AquiferResult, LazyAquifer, preliminary_surface_level};
-use steel_worldgen::noise::{CornerColumnStore, PreliminarySurfaceStore};
-use steel_worldgen::structure::GenerationContext;
-use steel_worldgen::surface_partial::PartialSurfaceOutcome;
 
 const CARVER_SOURCE_CHUNK_COUNT: usize = 17 * 17;
 
@@ -1255,6 +1256,7 @@ mod tests {
     use std::sync::Weak;
 
     use glam::IVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_dimension_types};
     use steel_worldgen::biomes::BiomeSourceKind;
 
@@ -1270,8 +1272,9 @@ mod tests {
 
     #[test]
     fn fixed_biome_overworld_keeps_climate_spawn_origin() {
-        use super::{NoiseSpawnTarget as _, OverworldNoises};
         use steel_registry::vanilla_biomes;
+
+        use super::{NoiseSpawnTarget as _, OverworldNoises};
 
         let seed = 12_345;
         assert_eq!(

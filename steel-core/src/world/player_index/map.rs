@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 use scc::HashMap;
-use steel_utils::locks::SyncMutex;
 use uuid::Uuid;
+
+use steel_utils::locks::SyncMutex;
 
 use crate::{entity::Entity, player::Player};
 

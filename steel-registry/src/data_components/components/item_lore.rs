@@ -6,11 +6,12 @@ use std::io::{Cursor, Result as IoResult, Write};
 
 use simdnbt::owned::{NbtList, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+use text_components::TextComponent;
+use text_components::format::{Color, Format};
+
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent};
 use steel_utils::serial::{PrefixedRead, PrefixedWrite, ReadFrom, WriteTo};
-use text_components::TextComponent;
-use text_components::format::{Color, Format};
 
 /// Error returned when lore exceeds vanilla's 256-line limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,9 +148,10 @@ mod tests {
     use simdnbt::borrow::read_tag;
     use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
     use simdnbt::{FromNbtTag, ToNbtTag};
-    use steel_utils::serial::{ReadFrom as _, WriteTo as _};
     use text_components::TextComponent;
     use text_components::format::Color;
+
+    use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 
     use super::ItemLore;
 

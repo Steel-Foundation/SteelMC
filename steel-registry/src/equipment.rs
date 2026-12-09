@@ -1,8 +1,9 @@
 //! Shared equipment slot definitions.
 
-use crate::item_stack::ItemStack;
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::types::InteractionHand;
+
+use crate::item_stack::ItemStack;
 
 /// Equipment slot types for categorization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
