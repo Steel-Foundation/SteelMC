@@ -7,6 +7,7 @@
 mod behavior_registry;
 mod container;
 mod context;
+mod enchanting;
 mod entries;
 mod modifiers;
 mod output;

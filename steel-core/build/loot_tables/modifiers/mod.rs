@@ -17,15 +17,14 @@ mod components;
 mod control;
 mod count;
 mod deferred;
+mod enchanting;
 
 pub use bonus::ApplyBonus;
 pub use components::{CopyComponents, SetDamage, SetEnchantments, SetInstrument, SetPotion};
 pub use control::{Discard, ExplosionDecay, Filtered, FurnaceSmelt, Sequence};
 pub use count::{EnchantedCountIncrease, LimitCount, SetCount, SetOminousBottleAmplifier};
-pub use deferred::{
-    CopyState, EnchantRandomly, EnchantWithLevels, ExplorationMap, SetComponents, SetName,
-    SetStewEffect,
-};
+pub use deferred::{CopyState, ExplorationMap, SetComponents, SetName, SetStewEffect};
+pub use enchanting::{EnchantRandomly, EnchantWithLevels};
 
 impl Compiler {
     pub(super) fn modifier(&mut self, modifier: Option<&Modifier>) -> Ident {
