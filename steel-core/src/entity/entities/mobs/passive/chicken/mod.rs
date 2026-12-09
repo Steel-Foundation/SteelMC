@@ -3,13 +3,11 @@
 
 use std::str::FromStr;
 use std::sync::{Arc, Weak};
-use steel_utils::random::legacy_random::LegacyRandom;
 
-use crate::loot::vanilla_loot_tables;
-use crate::loot::{LootContext, LootTableRef};
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_registry::chicken_sound_variant::{ChickenAge, ChickenSoundVariantRef};
 use steel_registry::chicken_variant::ChickenVariantRef;
@@ -26,6 +24,7 @@ use steel_registry::{
 };
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, Identifier};
 
@@ -43,6 +42,8 @@ use crate::entity::{
     SpawnRule, entity_loot_ref, living_loot_equipment, position_rider_default,
     sync_dirty_mob_effects,
 };
+use crate::loot::vanilla_loot_tables;
+use crate::loot::{LootContext, LootTableRef};
 use crate::physics::MoveResult;
 use crate::player::Player;
 use crate::world::{DifficultyInstance, World};

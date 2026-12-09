@@ -1,6 +1,8 @@
-use super::*;
-use steel_registry::data_components::vanilla_components::CUSTOM_NAME;
 use text_components::content::Content;
+
+use steel_registry::data_components::vanilla_components::CUSTOM_NAME;
+
+use super::*;
 
 #[test]
 fn generic_living_hurt_applies_health_damage() {

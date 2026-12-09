@@ -1,9 +1,8 @@
 mod storage;
-pub(crate) use storage::RandomizableContainerStorage;
-
 use steel_registry::data_components::vanilla_components::SeededContainerLoot;
 
 use crate::{loot::LootResult, player::Player};
+pub(crate) use storage::RandomizableContainerStorage;
 
 // TODO: Integrate other vanilla containers beyond barrels and normal chests,
 // preserving their persistence formats, including decorated pots' single item.

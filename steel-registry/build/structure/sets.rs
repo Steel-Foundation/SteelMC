@@ -5,10 +5,9 @@
 
 use std::fs;
 
-use rustc_hash::FxHashMap as HashMap;
-
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
+use rustc_hash::FxHashMap as HashMap;
 use serde::Deserialize;
 
 #[derive(Deserialize, Debug)]

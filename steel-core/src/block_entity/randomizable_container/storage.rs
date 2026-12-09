@@ -6,6 +6,7 @@ use std::{
 use simdnbt::ToNbtTag;
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
 use steel_registry::data_components::vanilla_components::{
     CONTAINER, CONTAINER_LOOT, SeededContainerLoot,
 };

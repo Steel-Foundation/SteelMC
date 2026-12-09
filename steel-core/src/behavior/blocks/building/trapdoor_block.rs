@@ -2,6 +2,21 @@
 //!
 //! Trapdoors react to neighboring redstone signal sources and conductors.
 
+use std::sync::Arc;
+
+use steel_macros::block_behavior;
+use steel_registry::{
+    blocks::{
+        BlockRef,
+        block_state_ext::BlockStateExt as _,
+        properties::{BlockStateProperties, BoolProperty, Direction, EnumProperty, Half},
+    },
+    item_stack::ItemStack,
+    sound_event::SoundEventRef,
+    vanilla_fluids, vanilla_game_events,
+};
+use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
+
 use crate::{
     behavior::{
         BlockBehavior, BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess,
@@ -15,19 +30,6 @@ use crate::{
         game_event::GameEventContext,
     },
 };
-use std::sync::Arc;
-use steel_macros::block_behavior;
-use steel_registry::{
-    blocks::{
-        BlockRef,
-        block_state_ext::BlockStateExt as _,
-        properties::{BlockStateProperties, BoolProperty, Direction, EnumProperty, Half},
-    },
-    item_stack::ItemStack,
-    sound_event::SoundEventRef,
-    vanilla_fluids, vanilla_game_events,
-};
-use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
 /// Behavior for vanilla trapdoor blocks.
 #[block_behavior]
@@ -350,10 +352,10 @@ impl BlockBehavior for WeatheringCopperTrapDoorBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_registry::{init_vanilla_registry, sound_events, vanilla_blocks};
     use steel_utils::ChunkPos;
 
+    use super::*;
     use crate::{
         behavior::{BLOCK_BEHAVIORS, init_behaviors},
         test_support::{fresh_test_world, insert_ready_full_chunk},

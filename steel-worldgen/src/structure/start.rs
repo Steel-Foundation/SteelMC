@@ -1,9 +1,12 @@
-use crate::structure::StructurePiece;
 use core::slice;
-use rustc_hash::FxHashMap;
 use std::vec;
+
+use rustc_hash::FxHashMap;
+
 use steel_registry::structure::TerrainAdjustment;
 use steel_utils::{BlockPos, BoundingBox, ChunkPos, Identifier};
+
+use crate::structure::StructurePiece;
 
 /// A structure start placed in a chunk. Vanilla's `StructureStart` — invalid (empty)
 /// starts are not stored.

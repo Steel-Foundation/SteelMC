@@ -4,6 +4,7 @@ use core::iter;
 
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtList};
+
 use steel_protocol::packets::game::{AttributeModifierData, AttributeSnapshot};
 pub use steel_registry::attribute::AttributeModifierOperation;
 use steel_registry::attribute::AttributeRef;
@@ -705,6 +706,7 @@ impl AttributeMap {
 #[cfg(test)]
 mod tests {
     use simdnbt::owned::NbtTag;
+
     use steel_registry::{REGISTRY, init_vanilla_registry, vanilla_attributes, vanilla_entities};
 
     use super::*;

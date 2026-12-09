@@ -3,6 +3,7 @@
 use std::{io, sync::Arc};
 
 use rustc_hash::FxHashSet;
+
 use steel_utils::ChunkPos;
 
 use crate::chunk::{
@@ -350,9 +351,10 @@ fn dedupe_positions(positions: Vec<ChunkPos>) -> Box<[ChunkPos]> {
 
 #[cfg(test)]
 mod tests {
+    use std::{thread, time::Duration};
+
     use super::*;
     use crate::test_support::fresh_test_world;
-    use std::{thread, time::Duration};
 
     fn drive_request_until_ready(chunk_map: &Arc<ChunkMap>, request: &ChunkRequestHandle) {
         for _ in 0..10_000 {

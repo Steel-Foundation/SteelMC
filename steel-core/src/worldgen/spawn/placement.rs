@@ -1,4 +1,6 @@
+use SpawnPlacementKind::{InLava, InWater, NoRestrictions, OnGround};
 use glam::DVec3;
+
 use steel_registry::{
     REGISTRY,
     blocks::{
@@ -13,6 +15,7 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, SectionPos, WorldAabb, types::Difficulty};
 
+use super::rules::WorldgenSpawnRule;
 use crate::{
     behavior::{BLOCK_BEHAVIORS, BlockCollisionContext},
     chunk::heightmap::HeightmapType::{self, MotionBlocking, MotionBlockingNoLeaves},
@@ -20,10 +23,6 @@ use crate::{
     world::{LevelReader as _, World, is_redstone_conductor},
     worldgen::region::WorldGenRegion,
 };
-
-use SpawnPlacementKind::{InLava, InWater, NoRestrictions, OnGround};
-
-use super::rules::WorldgenSpawnRule;
 
 pub(super) enum Attempt {
     WalkWithoutCandidate,

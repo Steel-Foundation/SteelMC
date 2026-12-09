@@ -1,5 +1,7 @@
 use std::sync::{Arc, Weak};
 
+use text_components::TextComponent;
+
 use steel_macros::block_behavior;
 use steel_registry::{
     block_entity_type::BlockEntityTypeRef,
@@ -14,7 +16,6 @@ use steel_registry::{
     vanilla_block_entity_types, vanilla_custom_stats,
 };
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, Direction, Downcast, translations};
-use text_components::TextComponent;
 
 use crate::{
     behavior::{

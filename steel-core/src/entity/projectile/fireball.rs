@@ -7,6 +7,7 @@
 use simdnbt::ToNbtTag as _;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_items;
 

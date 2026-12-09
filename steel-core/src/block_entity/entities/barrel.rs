@@ -1,4 +1,20 @@
 //! Barrel block entity.
+use std::sync::{Arc, Weak};
+
+use glam::DVec3;
+use simdnbt::{borrow::BaseNbtCompound, owned::NbtCompound};
+use text_components::TextComponent;
+
+use steel_protocol::packets::game::SoundSource;
+use steel_registry::{
+    blocks::{block_state_ext::BlockStateExt as _, properties::BlockStateProperties},
+    data_components::vanilla_components::SeededContainerLoot,
+    sound_events, vanilla_block_entity_types, vanilla_game_events,
+};
+use steel_utils::{
+    BlockPos, BlockStateId, DowncastType, DowncastTypeKey, translations, types::UpdateFlags,
+};
+
 use crate::{
     block_entity::{
         BlockEntity, BlockEntityBase, BlockEntityLifecycleExt as _, ImplicitComponentGetter,
@@ -13,19 +29,6 @@ use crate::{
     player::Player,
     world::{World, game_event::GameEventContext},
 };
-use glam::DVec3;
-use simdnbt::{borrow::BaseNbtCompound, owned::NbtCompound};
-use std::sync::{Arc, Weak};
-use steel_protocol::packets::game::SoundSource;
-use steel_registry::{
-    blocks::{block_state_ext::BlockStateExt as _, properties::BlockStateProperties},
-    data_components::vanilla_components::SeededContainerLoot,
-    sound_events, vanilla_block_entity_types, vanilla_game_events,
-};
-use steel_utils::{
-    BlockPos, BlockStateId, DowncastType, DowncastTypeKey, translations, types::UpdateFlags,
-};
-use text_components::TextComponent;
 
 /// Number of slots in a barrel.
 pub const BARREL_SLOTS: usize = 27;

@@ -102,6 +102,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::blocks::{
         block_state_ext::BlockStateExt,
         properties::{BlockStateProperties, BoolProperty, IntProperty},

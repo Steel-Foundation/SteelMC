@@ -16,6 +16,8 @@ mod table;
 mod table_registry;
 mod world_random;
 
+use steel_utils::Identifier;
+
 pub use behavior_registry::{LootTableBehaviorRegistry, LootTableFunction};
 pub use container::GeneratedLoot;
 pub use context::*;
@@ -24,8 +26,6 @@ pub use output::{LootModifier, LootOutput, with_modifier};
 pub use table::{LootTable, LootTableRef};
 pub use table_registry::{LOOT_TABLES, LootTableRegistry};
 pub use vanilla::vanilla_loot_tables;
-
-use steel_utils::Identifier;
 
 /// A recoverable failure evaluating a compiled loot operation.
 #[derive(Debug, thiserror::Error)]

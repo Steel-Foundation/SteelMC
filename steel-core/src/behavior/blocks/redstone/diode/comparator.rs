@@ -387,8 +387,8 @@ impl BlockBehavior for ComparatorBlock {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::HangingEntity;
     use glam::DVec3;
+
     use steel_registry::entity_type::EntityTypeRef;
     use steel_registry::init_vanilla_registry;
     use steel_registry::item_stack::ItemStack;
@@ -396,6 +396,7 @@ mod tests {
     use steel_utils::ChunkPos;
 
     use super::*;
+    use crate::entity::HangingEntity;
     use crate::entity::{EntityBase, SharedEntity};
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 

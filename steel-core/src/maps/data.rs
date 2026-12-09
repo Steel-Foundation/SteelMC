@@ -4,6 +4,8 @@ use std::{
     sync::{Arc, Weak},
 };
 
+use text_components::TextComponent;
+
 use steel_math::{DEGREE_180, DEGREE_360};
 use steel_protocol::packets::game::{CMapItemData, MapDecoration, MapPatch};
 use steel_registry::{
@@ -11,7 +13,6 @@ use steel_registry::{
     map_decoration_type::MapDecorationTypeRef, vanilla_map_decoration_types,
 };
 use steel_utils::{BlockPos, Identifier};
-use text_components::TextComponent;
 
 use super::{DECORATION_EDGE, HALF_MAP_SIZE, MAP_SIZE};
 use crate::player::{DomainResidenceToken, Player};

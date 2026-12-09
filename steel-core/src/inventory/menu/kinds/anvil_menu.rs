@@ -4,6 +4,8 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, Ordering},
 };
 
+use text_components::TextComponent;
+
 use steel_registry::{
     REGISTRY, RegistryExt, TaggedRegistryExt,
     blocks::block_state_ext::BlockStateExt,
@@ -21,7 +23,6 @@ use steel_utils::{
     locks::{IntoShared, Shared, SyncMutex},
     text::DisplayResolutor,
 };
-use text_components::TextComponent;
 
 use crate::{
     behavior::ITEM_BEHAVIORS,

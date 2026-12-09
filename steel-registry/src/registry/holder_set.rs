@@ -7,6 +7,7 @@ use std::str::FromStr;
 
 use simdnbt::owned::{NbtList, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::{
     Identifier,
     codec::VarInt,
@@ -289,6 +290,7 @@ mod tests {
     use simdnbt::borrow::{NbtTag as BorrowedNbtTag, read_tag};
     use simdnbt::owned::{NbtList, NbtTag};
     use simdnbt::{FromNbtTag, ToNbtTag};
+
     use steel_utils::Identifier;
     use steel_utils::codec::VarInt;
     use steel_utils::hash::HashComponent as _;

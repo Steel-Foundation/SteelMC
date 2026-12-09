@@ -1,19 +1,19 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use text_components::TextComponent;
+
 use steel_macros::item_behavior;
 use steel_registry::data_components::PotionContents;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
 use steel_registry::vanilla_potions;
-use text_components::TextComponent;
-
-use crate::behavior::item::{ArrowItemBehavior, ItemBehavior};
-use crate::entity::{LivingEntityRef, SharedEntity};
-use crate::world::World;
 
 use super::arrow::create_arrow_entity;
 use super::dynamic_name::potion_name;
+use crate::behavior::item::{ArrowItemBehavior, ItemBehavior};
+use crate::entity::{LivingEntityRef, SharedEntity};
+use crate::world::World;
 
 /// Provides the potion-content-dependent name and the poison default instance.
 #[item_behavior]

@@ -1,9 +1,11 @@
+use glam::DVec3;
+
+use steel_utils::BlockPos;
+
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
 use crate::entity::{PathfinderMob, SharedEntity};
 use crate::world::World;
-use glam::DVec3;
-use steel_utils::BlockPos;
 
 const GIVE_UP_TICKS: i32 = 1200;
 const STAY_TICKS: i32 = 1200;
@@ -246,10 +248,10 @@ const fn next_mirrored_offset(value: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-
     use std::sync::Weak;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;

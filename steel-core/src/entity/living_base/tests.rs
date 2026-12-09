@@ -1,4 +1,5 @@
 use glam::DVec3;
+
 use steel_registry::{
     data_components::vanilla_components::{SwingAnimation, SwingAnimationType},
     init_vanilla_registry,
@@ -9,13 +10,12 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, types::InteractionHand};
 
-use crate::behavior::init_behaviors;
-use crate::inventory::equipment::EquipmentSlot;
-
 use super::{
     ActiveMobEffect, LivingEntityBase, LivingTravelInput, MobEffectAddResult, MobEffectInstance,
     MobEffectSyncChange, POST_IMPULSE_GRACE_TICKS,
 };
+use crate::behavior::init_behaviors;
+use crate::inventory::equipment::EquipmentSlot;
 
 /// An infinite-duration effect never "ends within" anything, and the bound is inclusive.
 #[test]

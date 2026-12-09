@@ -9,6 +9,10 @@
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
+use simdnbt::ToNbtTag;
+use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
+use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_math::lerp;
 use steel_registry::entity_type::EntityTypeRef;
@@ -17,10 +21,6 @@ use steel_registry::vanilla_entity_data::EyeOfEnderEntityData;
 use steel_registry::{level_events, sound_events, vanilla_entities, vanilla_items};
 use steel_utils::locks::SyncMutex;
 use steel_utils::{BlockPos, DowncastType, DowncastTypeKey};
-
-use simdnbt::ToNbtTag;
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::NbtCompound;
 
 use crate::entity::entities::ItemEntity;
 use crate::entity::{

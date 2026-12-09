@@ -4,13 +4,16 @@
 //! deterministic order to prevent deadlocks when performing operations that
 //! span multiple inventories (e.g., transferring items between containers).
 
-use parking_lot::ArcMutexGuard;
-use parking_lot::RawMutex;
-use rustc_hash::FxHashMap;
 use std::borrow::Borrow;
 use std::mem;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
+
+use parking_lot::ArcMutexGuard;
+use parking_lot::RawMutex;
+use rustc_hash::FxHashMap;
+
+use steel_registry::item_stack::ItemStack;
 use steel_utils::locks::Shared;
 use steel_utils::{Downcast as _, DowncastType, locks::SyncMutex};
 
@@ -20,7 +23,6 @@ use crate::{
     loot::LootResult,
     player::{Player, player_inventory::PlayerInventory},
 };
-use steel_registry::item_stack::ItemStack;
 
 type ContainerAccessCallback = Arc<dyn Fn() -> LootResult<()> + Send + Sync>;
 

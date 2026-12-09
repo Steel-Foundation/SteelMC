@@ -3,12 +3,12 @@
     reason = "build script must fail immediately on invalid extracted tag data"
 )]
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use std::{fs, path::Path};
 
 use heck::{ToShoutySnakeCase, ToUpperCamelCase};
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
 
 #[derive(Deserialize, Debug)]

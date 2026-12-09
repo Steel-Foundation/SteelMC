@@ -2,6 +2,7 @@
 //! ladder segments, depth ∈ [4, 11]).
 
 use glam::IVec3;
+
 use steel_registry::structure::{LiquidSettingsData, StructureData};
 use steel_utils::random::Random;
 use steel_utils::random::legacy_random::LegacyRandom;

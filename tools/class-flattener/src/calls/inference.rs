@@ -2,12 +2,11 @@
 
 use tree_sitter::Node;
 
-use crate::model::{JavaFile, MethodDecl, TypeDecl};
-use crate::source::{base_type_text, erase};
-
 use super::Resolver;
 use super::primitives::{promote, unary_numeric_type};
 use super::syntax::{CallKind, argument_nodes, collect_calls, visit_own_code};
+use crate::model::{JavaFile, MethodDecl, TypeDecl};
+use crate::source::{base_type_text, erase};
 
 /// An inferred argument type: erased simple name plus what is needed to
 /// resolve it for subtype checks.

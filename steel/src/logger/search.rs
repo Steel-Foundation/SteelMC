@@ -1,5 +1,6 @@
-use crate::logger::LogState;
 use std::{borrow::Cow, collections::VecDeque, io::Result, ops::Range};
+
+use crate::logger::LogState;
 
 /// An incremental backwards search through the command history, entered with `Ctrl+R`.
 pub struct ReverseSearch {
@@ -152,8 +153,9 @@ fn find(values: &VecDeque<Cow<'static, str>>, query: &str, from: usize) -> Optio
 
 #[cfg(test)]
 mod tests {
-    use super::find;
     use std::{borrow::Cow, collections::VecDeque};
+
+    use super::find;
 
     fn history(values: &[&str]) -> VecDeque<Cow<'static, str>> {
         values

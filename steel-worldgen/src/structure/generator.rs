@@ -3,6 +3,8 @@
 use std::{iter, path::Path};
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use wincode::{SchemaRead, SchemaWrite};
+
 use steel_registry::REGISTRY;
 use steel_registry::structure::StructureRef;
 use steel_registry::template_pool::{TemplateData, TemplatePoolData};
@@ -11,7 +13,6 @@ use steel_utils::random::Random;
 use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::saved_data::{SavedDataManager, names as saved_data_names};
 use steel_utils::{BlockPos, ChunkPos, Identifier, PackedChunkPos};
-use wincode::{SchemaRead, SchemaWrite};
 
 use crate::biomes::BiomeSourceKind;
 use crate::structure::desert_pyramid::DesertPyramidStructure;
@@ -993,13 +994,13 @@ mod tests {
     };
 
     use glam::IVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_biomes};
 
+    use super::*;
     use crate::structure::placement::{
         ExclusionZone, FrequencyReductionMethod, PlacementKind, SpreadType,
     };
-
-    use super::*;
 
     fn random_spread_plan(locate_offset: IVec3) -> StructureLocatePlan {
         StructureLocatePlan {

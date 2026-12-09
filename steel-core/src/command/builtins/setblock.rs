@@ -1,6 +1,13 @@
 //! Vanilla set block command.
 
-use super::super::{
+use text_components::TextComponent;
+
+use steel_registry::blocks::block_state_ext::BlockStateExt;
+use steel_utils::Identifier;
+use steel_utils::translations::{COMMANDS_SETBLOCK_FAILED, COMMANDS_SETBLOCK_SUCCESS};
+
+use super::execute::loaded_block_position;
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -8,11 +15,6 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
-use super::execute::loaded_block_position;
-use steel_registry::blocks::block_state_ext::BlockStateExt;
-use steel_utils::Identifier;
-use steel_utils::translations::{COMMANDS_SETBLOCK_FAILED, COMMANDS_SETBLOCK_SUCCESS};
-use text_components::TextComponent;
 
 /// How the block should be placed
 enum SetBlockMode {

@@ -4,8 +4,9 @@ use std::sync::{Arc, atomic::Ordering};
 
 use futures::future::{BoxFuture, FutureExt, Shared, join_all};
 use rustc_hash::FxHashMap;
-use steel_utils::ChunkPos;
 use thiserror::Error;
+
+use steel_utils::ChunkPos;
 
 use super::ChunkMap;
 use crate::chunk::{

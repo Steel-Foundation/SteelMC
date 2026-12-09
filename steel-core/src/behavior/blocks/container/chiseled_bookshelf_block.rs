@@ -1,9 +1,9 @@
 //! Vanilla chiseled bookshelf placement, interaction, and comparator behavior.
 
-use crate::player::player_inventory::Prediction;
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -26,6 +26,7 @@ use crate::behavior::{
 use crate::block_entity::BLOCK_ENTITIES;
 use crate::block_entity::entities::{CHISELED_BOOKSHELF_SLOTS, ChiseledBookShelfBlockEntity};
 use crate::player::Player;
+use crate::player::player_inventory::Prediction;
 use crate::world::World;
 use crate::world::game_event::GameEventContext;
 
@@ -288,13 +289,14 @@ impl BlockBehavior for ChiseledBookShelfBlock {
 mod tests {
     use std::sync::Arc;
 
+    use uuid::Uuid;
+
     use steel_registry::ItemStackTemplate;
     use steel_registry::blocks::shapes::is_shape_full_block;
     use steel_registry::data_components::components::ItemContainerContents;
     use steel_registry::{vanilla_blocks, vanilla_entities};
     use steel_utils::types::{GameType, UpdateFlags};
     use steel_utils::{ChunkPos, WorldAabb};
-    use uuid::Uuid;
 
     use super::*;
     use crate::behavior::PlacementOrientation;

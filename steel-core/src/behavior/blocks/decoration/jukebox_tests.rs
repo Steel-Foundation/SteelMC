@@ -4,6 +4,8 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::{NbtCompound as NbtCompoundView, read_compound};
 use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
+
 use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::BlockStateProperties;
@@ -22,7 +24,6 @@ use steel_utils::locks::SyncMutex;
 use steel_utils::serial::ReadFrom as _;
 use steel_utils::types::{GameType, InteractionHand, UpdateFlags};
 use steel_utils::{BlockPos, ChunkPos, Direction, Downcast as _, SectionPos, TICKS_PER_SECOND};
-use text_components::TextComponent;
 
 use super::JukeboxBlock;
 use crate::behavior::blocks::{MAX_REDSTONE_SIGNAL, MIN_REDSTONE_SIGNAL};

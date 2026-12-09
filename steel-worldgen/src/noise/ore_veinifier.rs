@@ -234,9 +234,10 @@ impl OreVeinifier {
 
 #[cfg(test)]
 mod tests {
+    use steel_registry::{init_vanilla_registry, vanilla_blocks};
+
     use super::OreVeinifier;
     use crate::random::{Random, xoroshiro::Xoroshiro};
-    use steel_registry::{init_vanilla_registry, vanilla_blocks};
 
     #[test]
     fn rejected_material_rules_do_not_sample_filler_gap() {

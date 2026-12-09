@@ -5,13 +5,15 @@
 
 use std::fs;
 
-use crate::generator_functions::{generate_sound_event_ref, generate_text_component};
-use crate::shared_structs::TextComponentJson;
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 use serde::Deserialize;
+
 use steel_utils::Identifier;
+
+use crate::generator_functions::{generate_sound_event_ref, generate_text_component};
+use crate::shared_structs::TextComponentJson;
 
 #[derive(Deserialize, Debug)]
 pub struct InstrumentJson {

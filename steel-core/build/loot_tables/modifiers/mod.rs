@@ -1,14 +1,16 @@
-use super::{
-    Compiler, Ident, TokenStream,
-    model::{Condition, ContextIntProvider, Holder},
-    quote,
-};
+use std::fmt;
+
 use enum_dispatch::enum_dispatch;
 use serde::{
     Deserialize, Deserializer,
     de::{self, MapAccess, SeqAccess, Visitor},
 };
-use std::fmt;
+
+use super::{
+    Compiler, Ident, TokenStream,
+    model::{Condition, ContextIntProvider, Holder},
+    quote,
+};
 
 mod bonus;
 mod components;

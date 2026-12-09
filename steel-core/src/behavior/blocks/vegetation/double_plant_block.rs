@@ -8,6 +8,7 @@ use steel_registry::blocks::properties::{
 use steel_registry::vanilla_blocks;
 use steel_utils::{BlockPos, BlockStateId, axis::Axis, types::UpdateFlags};
 
+use super::BlockRef;
 use crate::behavior::BlockStateBehaviorExt;
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::vegetation::Vegetation;
@@ -15,8 +16,6 @@ use crate::behavior::blocks::vegetation::vegetation_block::vegetation_can_surviv
 use crate::behavior::context::{BlockPlaceContext, PlacementSource};
 use crate::fluid::{FluidStateExt as _, get_fluid_state};
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::BlockRef;
 
 /// Behavior for vanilla two-block-tall plants.
 #[block_behavior]

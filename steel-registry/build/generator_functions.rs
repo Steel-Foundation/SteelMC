@@ -1,7 +1,6 @@
-use crate::shared_structs::{
-    BiomeCondition, BiomeConditionTarget, ItemStackTemplateJson, SpawnConditionEntry,
-    TextComponentJson,
-};
+use std::fs;
+use std::path::Path;
+
 use heck::ToShoutySnakeCase;
 use proc_macro2::TokenStream;
 use proc_macro2::{Ident, Span};
@@ -9,9 +8,13 @@ use quote::quote;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use std::fs;
-use std::path::Path;
+
 use steel_utils::Identifier;
+
+use crate::shared_structs::{
+    BiomeCondition, BiomeConditionTarget, ItemStackTemplateJson, SpawnConditionEntry,
+    TextComponentJson,
+};
 
 pub fn read_json_asset<T: serde::de::DeserializeOwned>(path: &str) -> T {
     println!("cargo:rerun-if-changed={path}");

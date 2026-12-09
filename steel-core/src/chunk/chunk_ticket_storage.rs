@@ -4,10 +4,11 @@ use std::cmp::Ordering;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
 use steel_registry::{REGISTRY, RegistryExt, ticket_type::TicketTypeRef, vanilla_ticket_types};
 use steel_utils::saved_data::{SavedDataManager, names as saved_data_names};
 use steel_utils::{ChunkPos, Identifier};
-use thiserror::Error;
 
 use super::{chunk_ticket::ChunkTicket, chunk_ticket_manager::ChunkTicketLevel};
 

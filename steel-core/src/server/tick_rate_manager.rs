@@ -1,4 +1,5 @@
 use std::time::Instant;
+
 use steel_utils::TICKS_PER_SECOND;
 
 /// Number of tick samples to keep for averaging (matches vanilla).

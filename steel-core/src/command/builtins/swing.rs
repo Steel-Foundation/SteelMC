@@ -2,11 +2,12 @@
 
 use std::slice;
 
-use steel_registry::data_components::vanilla_components::SwingAnimation;
-use steel_utils::{Identifier, translations, types::InteractionHand};
 use text_components::TextComponent;
 
-use super::super::{
+use steel_registry::data_components::vanilla_components::SwingAnimation;
+use steel_utils::{Identifier, translations, types::InteractionHand};
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,

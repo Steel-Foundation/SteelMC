@@ -1,21 +1,19 @@
 //! Deferred scoreboard command arguments.
 
+use text_components::{TextComponent, translation::Translation};
 use uuid::Uuid;
 
-use super::{CommandArgumentSource, CommandSource};
-use crate::{
-    command::{
-        brigadier::{
-            CommandSyntaxError, CommandSyntaxErrorKind, ReaderCursor, StringReader,
-            SuggestionsBuilder,
-        },
-        execution::selector::{EntitySelector, parse_entity_selector, suggest_entity_selector},
-    },
-    entity::Entity as _,
-    scoreboard::{ScoreHolder, Scoreboard},
-};
 use steel_utils::translations;
-use text_components::{TextComponent, translation::Translation};
+
+use super::{CommandArgumentSource, CommandSource};
+use crate::command::brigadier::{
+    CommandSyntaxError, CommandSyntaxErrorKind, ReaderCursor, StringReader, SuggestionsBuilder,
+};
+use crate::command::execution::selector::{
+    EntitySelector, parse_entity_selector, suggest_entity_selector,
+};
+use crate::entity::Entity as _;
+use crate::scoreboard::{ScoreHolder, Scoreboard};
 
 /// A score holder expression retained until command execution.
 #[derive(Clone, Debug, PartialEq)]

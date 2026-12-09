@@ -16,7 +16,6 @@ use super::{
     RegistryEntry, RegistryExt, TemperatureModifier, World, environment, fuzzed_biome_at_block,
     obfuscate_biome_seed, vanilla_dimension_types,
 };
-
 use crate::chunk::light::MAX_LIGHT_LEVEL;
 
 static BIOME_TEMPERATURE_NOISE: LazyLock<PerlinSimplexNoise> = LazyLock::new(|| {
