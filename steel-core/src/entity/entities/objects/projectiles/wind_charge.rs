@@ -119,7 +119,7 @@ impl Entity for WindChargeEntity {
     fn is_pickable(&self) -> bool {
         REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type, &EntityTypeTag::REDIRECTABLE_PROJECTILE)
+            .is_in_tag(self.entity_type, EntityTypeTag::REDIRECTABLE_PROJECTILE)
     }
 
     fn can_collide_with(&self, other: &dyn Entity) -> bool {

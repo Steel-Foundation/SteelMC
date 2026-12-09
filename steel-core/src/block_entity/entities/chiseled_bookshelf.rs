@@ -147,7 +147,7 @@ impl ChiseledBookShelfBlockEntity {
     pub fn insert_book(&self, slot: usize, item: ItemStack) -> bool {
         if slot >= CHISELED_BOOKSHELF_SLOTS
             || item.is_empty()
-            || !item.item().has_tag(&ItemTag::BOOKSHELF_BOOKS)
+            || !item.item().has_tag(ItemTag::BOOKSHELF_BOOKS)
         {
             return false;
         }
@@ -294,7 +294,7 @@ impl Container for ChiseledBookShelfContainer {
             let _ = self.remove_item(slot, MAX_BOOKS_PER_SLOT);
             return;
         }
-        if !stack.item().has_tag(&ItemTag::BOOKSHELF_BOOKS) {
+        if !stack.item().has_tag(ItemTag::BOOKSHELF_BOOKS) {
             return;
         }
 
@@ -325,7 +325,7 @@ impl Container for ChiseledBookShelfContainer {
         let Some(stored_item) = self.items.get(slot) else {
             return false;
         };
-        stack.item().has_tag(&ItemTag::BOOKSHELF_BOOKS)
+        stack.item().has_tag(ItemTag::BOOKSHELF_BOOKS)
             && (stored_item.is_empty()
                 || stored_item.count() < self.get_max_stack_size_for_item(stack))
     }

@@ -71,8 +71,8 @@ fn is_fluid_excluded_block(block: BlockRef) -> bool {
         || block == &vanilla_blocks::END_PORTAL
         || block == &vanilla_blocks::END_GATEWAY
         || block == &vanilla_blocks::STRUCTURE_VOID
-        || block.has_tag(&BlockTag::SIGNS)
-        || block.has_tag(&BlockTag::DOORS)
+        || block.has_tag(BlockTag::SIGNS)
+        || block.has_tag(BlockTag::DOORS)
 }
 
 /// Vanilla equivalent: `FlowingFluid.canHoldSpecificFluid(BlockGetter, BlockPos, BlockState, Fluid)`.

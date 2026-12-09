@@ -231,7 +231,7 @@ pub trait Animal: AgeableMob {
         level
             .get_block_state(pos.below())
             .get_block()
-            .has_tag(&BlockTag::ANIMALS_SPAWNABLE_ON)
+            .has_tag(BlockTag::ANIMALS_SPAWNABLE_ON)
             && bright_enough
     }
 

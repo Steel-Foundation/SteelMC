@@ -67,7 +67,7 @@ impl EnchantingTableBlock {
             .get_block();
         if !REGISTRY
             .blocks
-            .is_in_tag(provider, &BlockTag::ENCHANTMENT_POWER_PROVIDER)
+            .is_in_tag(provider, BlockTag::ENCHANTMENT_POWER_PROVIDER)
         {
             return false;
         }
@@ -76,7 +76,7 @@ impl EnchantingTableBlock {
             .get_block();
         REGISTRY
             .blocks
-            .is_in_tag(transmitter, &BlockTag::ENCHANTMENT_POWER_TRANSMITTER)
+            .is_in_tag(transmitter, BlockTag::ENCHANTMENT_POWER_TRANSMITTER)
     }
 }
 

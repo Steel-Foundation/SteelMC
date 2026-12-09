@@ -35,7 +35,7 @@ impl ItemBehavior for MinecartItem {
         let state = context.world.get_block_state(pos);
         let block = state.get_block();
 
-        if !block.has_tag(&BlockTag::RAILS) {
+        if !block.has_tag(BlockTag::RAILS) {
             return InteractionResult::Fail;
         }
 

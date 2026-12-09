@@ -101,9 +101,9 @@ Before you start:
 
 1. Check existing issues and pull requests, then discuss substantial changes with
    the community.
-2. Read the [contributor guide](https://steelmc.dev/development/start-contributing/)
-   and [code standards](https://steelmc.dev/development/code-standard/).
-3. Generate the targeted vanilla source with `./update-minecraft-src.sh` and verify
+2. Read the [contributor guide](https://steelmc.dev/for-developers/start-contributing/)
+   and [code standards](https://steelmc.dev/for-developers/code-standard/).
+3. Generate the targeted vanilla source with `./tools/update-minecraft-src.sh` and verify
    behavior against it.
 4. Run the relevant tests and checks before opening a pull request.
 

@@ -58,7 +58,7 @@ pub(super) fn crop_growth_speed(
     for dx in -1..=1 {
         for dz in -1..=1 {
             let state = world.get_block_state(below.offset(dx, 0, dz));
-            if !state.get_block().has_tag(&BlockTag::GROWS_CROPS) {
+            if !state.get_block().has_tag(BlockTag::GROWS_CROPS) {
                 continue;
             }
 
@@ -298,7 +298,7 @@ impl<T: CropLike + Bonemealable + Send + Sync> BlockBehavior for T {
 
 impl<T: CropLike> Vegetation for T {
     fn may_place_on(&self, state: BlockStateId, _world: &dyn LevelReader, _pos: BlockPos) -> bool {
-        state.get_block().has_tag(&BlockTag::SUPPORTS_CROPS)
+        state.get_block().has_tag(BlockTag::SUPPORTS_CROPS)
     }
 }
 

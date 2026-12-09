@@ -79,9 +79,7 @@ impl BlockBehavior for TallSeagrassBlock {
             get_fluid_state_from_block(current)
         };
         world.is_face_sturdy(below, below_pos, Direction::Up)
-            && !below
-                .get_block()
-                .has_tag(&BlockTag::CANNOT_SUPPORT_SEAGRASS)
+            && !below.get_block().has_tag(BlockTag::CANNOT_SUPPORT_SEAGRASS)
             && fluid.is_water()
             && fluid.is_full()
     }

@@ -357,7 +357,7 @@ pub trait Projectile: Entity + ProjectileEventSource {
     fn may_break(&self, world: &World, pos: BlockPos) -> bool {
         REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::IMPACT_PROJECTILES)
+            .is_in_tag(self.entity_type(), EntityTypeTag::IMPACT_PROJECTILES)
             && world.get_game_rule(&PROJECTILES_CAN_BREAK_BLOCKS)
             && self.can_break_block_in_adventure_mode(world, pos)
     }
@@ -720,7 +720,7 @@ pub trait Projectile: Entity + ProjectileEventSource {
             ProjectileHit::Entity(entity_hit) => {
                 if REGISTRY.entity_types.is_in_tag(
                     entity_hit.entity.entity_type(),
-                    &EntityTypeTag::REDIRECTABLE_PROJECTILE,
+                    EntityTypeTag::REDIRECTABLE_PROJECTILE,
                 ) && let Some(projectile) = entity_hit.entity.as_projectile()
                 {
                     let owner_entity = self.get_owner();

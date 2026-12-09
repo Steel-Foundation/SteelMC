@@ -97,7 +97,7 @@ impl ChorusFlowerBlock {
         let mut grow_upwards = false;
         let mut pillar_on_support_block = false;
         let below = world.get_block_state(pos.below());
-        if below.get_block().has_tag(&BlockTag::SUPPORTS_CHORUS_FLOWER) {
+        if below.get_block().has_tag(BlockTag::SUPPORTS_CHORUS_FLOWER) {
             grow_upwards = true;
         } else if below.get_block() == self.plant {
             let mut height = 1;
@@ -106,7 +106,7 @@ impl ChorusFlowerBlock {
                 if test_state.get_block() != self.plant {
                     pillar_on_support_block = test_state
                         .get_block()
-                        .has_tag(&BlockTag::SUPPORTS_CHORUS_FLOWER);
+                        .has_tag(BlockTag::SUPPORTS_CHORUS_FLOWER);
                     break;
                 }
                 height += 1;
@@ -183,7 +183,7 @@ impl BlockBehavior for ChorusFlowerBlock {
         if below_state.get_block() == self.plant
             || below_state
                 .get_block()
-                .has_tag(&BlockTag::SUPPORTS_CHORUS_FLOWER)
+                .has_tag(BlockTag::SUPPORTS_CHORUS_FLOWER)
         {
             return true;
         }

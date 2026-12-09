@@ -55,7 +55,7 @@ impl Bonemealable for NetherrackBlock {
             if world
                 .get_block_state(check_pos)
                 .get_block()
-                .has_tag(&BlockTag::NYLIUM)
+                .has_tag(BlockTag::NYLIUM)
             {
                 return true;
             }

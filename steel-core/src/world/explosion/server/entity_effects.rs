@@ -111,10 +111,10 @@ impl ServerExplosion<'_> {
             let knockback = direction * knockback_power;
             entity.push_impulse(knockback);
 
-            if REGISTRY.entity_types.is_in_tag(
-                entity.entity_type(),
-                &EntityTypeTag::REDIRECTABLE_PROJECTILE,
-            ) {
+            if REGISTRY
+                .entity_types
+                .is_in_tag(entity.entity_type(), EntityTypeTag::REDIRECTABLE_PROJECTILE)
+            {
                 if let Some(projectile) = entity.as_projectile() {
                     projectile.set_owner_entity(self.damage_source.causing_entity());
                 }

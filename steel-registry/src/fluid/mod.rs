@@ -1,7 +1,8 @@
 //! Fluid registry for Minecraft fluids.
 
 use crate::{
-    RegistryExt, RegistryTags, TaggedRegistryExt, vanilla_fluid_tags::FluidTag, vanilla_fluids,
+    RegistryExt, RegistryTags, TagQuery, TaggedRegistryExt, vanilla_fluid_tags::FluidTag,
+    vanilla_fluids,
 };
 use rustc_hash::FxHashMap;
 use steel_utils::Identifier;
@@ -32,7 +33,7 @@ pub struct Fluid {
 impl Fluid {
     /// Returns `true` if this fluid is tagged with the given tag.
     #[must_use]
-    pub fn has_tag(&'static self, tag: &Identifier) -> bool {
+    pub fn has_tag(&'static self, tag: &(impl TagQuery<Self> + ?Sized)) -> bool {
         REGISTRY.fluids.is_in_tag(self, tag)
     }
 
@@ -249,20 +250,20 @@ impl FluidRegistry {
 }
 
 crate::impl_registry!(FluidRegistry, Fluid, fluids_by_id, fluids_by_key, fluids);
-crate::impl_tagged_registry!(FluidRegistry, fluids_by_key, "fluid");
+crate::impl_tagged_registry!(FluidRegistry, "fluid");
 
 use crate::REGISTRY;
 
 /// Returns true if the given `FluidRef` is water (including flowing water).
 #[must_use]
 pub fn is_water_fluid(fluid: FluidRef) -> bool {
-    !fluid.is_empty && fluid.has_tag(&FluidTag::WATER)
+    !fluid.is_empty && fluid.has_tag(FluidTag::WATER)
 }
 
 /// Returns true if the given `FluidRef` is lava (including flowing lava).
 #[must_use]
 pub fn is_lava_fluid(fluid: FluidRef) -> bool {
-    !fluid.is_empty && fluid.has_tag(&FluidTag::LAVA)
+    !fluid.is_empty && fluid.has_tag(FluidTag::LAVA)
 }
 
 /// Extension trait for `FluidState` type-checking methods.

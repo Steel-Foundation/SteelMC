@@ -38,7 +38,7 @@ impl BaseRailBlock {
     #[must_use]
     pub(crate) fn is_rail_state(state: BlockStateId) -> bool {
         let block = state.get_block();
-        block.has_tag(&BlockTag::RAILS) && BLOCK_BEHAVIORS.get_behavior(block).as_rail().is_some()
+        block.has_tag(BlockTag::RAILS) && BLOCK_BEHAVIORS.get_behavior(block).as_rail().is_some()
     }
 
     fn can_support_rigid_block(level: &(impl LevelReader + ?Sized), pos: BlockPos) -> bool {

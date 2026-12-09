@@ -24,6 +24,7 @@ use steel_worldgen::surface::{
 
 use crate::chunk::Chunk;
 use crate::chunk::heightmap::{Heightmap, HeightmapType};
+use crate::chunk::paletted_container::BlockPalette;
 use crate::worldgen::carver::{
     CarveRun, CarverBlockIds, CarvingContext, CarvingMask, PreliminarySurfaceCorners, SourceChunk,
 };
@@ -329,6 +330,29 @@ impl<N: VanillaPostNoiseStateType> VanillaGenerator<N> {
                 chunk_min_z + 16,
             ),
         }
+    }
+    fn stone_depth_below(
+        column: &[BlockStateId],
+        y: i32,
+        min_y: i32,
+        next_ceiling_y: &mut i32,
+        needs_material_lookup: impl Fn(BlockStateId) -> bool,
+    ) -> i32 {
+        if *next_ceiling_y >= y {
+            *next_ceiling_y = min_y;
+
+            for below_y in (min_y..y).rev() {
+                let state = column[(below_y - min_y) as usize];
+                if needs_material_lookup(state)
+                    && (state.is_air() || state.get_block().config.liquid)
+                {
+                    *next_ceiling_y = below_y + 1;
+                    break;
+                }
+            }
+        }
+
+        y - *next_ceiling_y + 1
     }
 }
 
@@ -670,7 +694,10 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
         });
 
         let mut pending_writes: Vec<(usize, BlockStateId)> = Vec::new();
-        let mut column_buf: Vec<BlockStateId> = Vec::new();
+        let max_y = chunk.min_y() + chunk.height() - 1;
+        let section_count = chunk.section_count();
+        let mut column_scratch =
+            vec![BlockStateId::default(); section_count * BlockPalette::SIZE].into_boxed_slice();
         let mut material_ore_vein_results: SmallVec<[Option<BlockStateId>; 2]> = SmallVec::new();
         let condition_noise_values = N::surface_noise_ids()
             .iter()
@@ -718,9 +745,24 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                     );
                 }
 
-                // Snapshot the column once — avoids per-block section locking in the Y scan.
-                // Taken after eroded_badlands_extension which may write blocks above the surface.
-                chunk.read_column_into(local_x, local_z, &mut column_buf);
+                let frozen_ocean_biome = surface_biome_id.filter(|id| {
+                    self.surface_extension_biomes.frozen_ocean
+                        && (*id == frozen_ocean_id || *id == deep_frozen_ocean_id)
+                });
+
+                let scan_top = start_height.min(max_y);
+                let read_sections = if frozen_ocean_biome.is_none() {
+                    ((scan_top - min_y + 1).max(0) as usize).div_ceil(BlockPalette::SIZE)
+                } else {
+                    section_count
+                };
+
+                let column_buf = chunk.read_column_prefix_into(
+                    local_x,
+                    local_z,
+                    read_sections,
+                    &mut column_scratch,
+                );
                 let material_column = material_ore_vein_values
                     .get(material_ore_vein_column_range(
                         local_x,
@@ -779,7 +821,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                 let mut next_ceiling_stone_y: i32 = i32::MAX;
                 pending_writes.clear();
 
-                for y in (min_y..=start_height).rev() {
+                for y in (min_y..=scan_top).rev() {
                     let relative_y = (y - min_y) as usize;
                     let state = column_buf[relative_y];
 
@@ -798,27 +840,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                         }
                     }
 
-                    // Solid block — scan for stone_depth_below (lookahead)
-                    if next_ceiling_stone_y >= y {
-                        next_ceiling_stone_y = i32::MIN;
-                        for la_y in (min_y - 1..y).rev() {
-                            if la_y < min_y {
-                                next_ceiling_stone_y = la_y + 1;
-                                break;
-                            }
-                            let la_rel = (la_y - min_y) as usize;
-                            let la_state = column_buf[la_rel];
-                            if needs_material_lookup(la_state)
-                                && (la_state.is_air() || la_state.get_block().config.liquid)
-                            {
-                                next_ceiling_stone_y = la_y + 1;
-                                break;
-                            }
-                        }
-                    }
-
                     stone_depth_above += 1;
-                    let stone_depth_below = y - next_ceiling_stone_y + 1;
 
                     // Below the preliminary surface the rule is mostly
                     // decided by Y and biome class; run it only when not.
@@ -840,6 +862,14 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                         }
                         PartialSurfaceOutcome::Evaluate => {}
                     }
+
+                    let stone_depth_below = Self::stone_depth_below(
+                        column_buf,
+                        y,
+                        min_y,
+                        &mut next_ceiling_stone_y,
+                        needs_material_lookup,
+                    );
 
                     material_ore_vein_results.clear();
                     material_ore_vein_results.resize(material_ore_vein_count, None);
@@ -909,10 +939,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                 }
 
                 // Frozen ocean iceberg extension: add packed ice and snow
-                if self.surface_extension_biomes.frozen_ocean
-                    && let Some(surface_biome_id) = surface_biome_id
-                        .filter(|id| *id == frozen_ocean_id || *id == deep_frozen_ocean_id)
-                {
+                if let Some(surface_biome_id) = frozen_ocean_biome {
                     pending_writes.clear();
                     self.surface_system.collect_frozen_ocean_extension_writes(
                         surface_biome_id,
@@ -921,7 +948,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                         start_height,
                         min_surface_level,
                         min_y,
-                        &column_buf,
+                        column_buf,
                         &mut pending_writes,
                     );
                     if !pending_writes.is_empty() {

@@ -295,14 +295,14 @@ fn build_leaf_distance_state_info() -> Box<[LeafDistanceStateInfo]> {
     for (block_id, block) in REGISTRY.blocks.iter() {
         let base_state = REGISTRY.blocks.block_to_base_state[block_id];
         let state_count = block.state_count();
-        if block.has_tag(&BlockTag::PREVENTS_NEARBY_LEAF_DECAY) {
+        if block.has_tag(BlockTag::PREVENTS_NEARBY_LEAF_DECAY) {
             for offset in 0..state_count {
                 state_info[usize::from(base_state + offset)] = LeafDistanceStateInfo::Source;
             }
             continue;
         }
 
-        if !block.has_tag(&BlockTag::LEAVES) || !has_leaf_distance_property(block) {
+        if !block.has_tag(BlockTag::LEAVES) || !has_leaf_distance_property(block) {
             continue;
         }
 

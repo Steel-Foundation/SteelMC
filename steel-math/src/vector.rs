@@ -1,6 +1,7 @@
-//! MC `Vec3` operations for `DVec3`.
+//! `DVec3` helpers with vanilla `net.minecraft.world.phys.Vec3` semantics.
 //!
-//! Axis rotations use Steel trig lookup table X and Z rotate in the opposite direction from `glam`'s built-in methods.
+//! The axis rotations use Steel's trig lookup table, with X and Z rotating in
+//! a different direction than `glam`'s builtin methods.
 
 use glam::DVec3;
 
@@ -19,18 +20,6 @@ pub fn lerp_vec3(alpha: f64, start: DVec3, end: DVec3) -> DVec3 {
 
 /// length below which mc normalization returns zero
 pub const NORMALIZE_EPSILON: f64 = 1.0e-5_f32 as f64;
-
-/// normalizes a vec with minecraft cutoff and componentwise division
-#[inline]
-#[must_use]
-pub fn normalize(vector: DVec3) -> DVec3 {
-    let length = vector.length();
-    if length < NORMALIZE_EPSILON {
-        DVec3::ZERO
-    } else {
-        vector / length
-    }
-}
 
 /// Returns the table-backed cosine and sine vanilla's rotations index.
 fn cos_sin(radians: f32) -> (f64, f64) {
@@ -72,6 +61,19 @@ pub fn z_rot(vector: DVec3, radians: f32) -> DVec3 {
         vector.y * cos - vector.x * sin,
         vector.z,
     )
+}
+
+/// Vanilla `Vec3.normalize`: the zero vector below a length of `1.0E-5F`, where
+/// `glam`'s `normalize` would return NaN for zero.
+#[inline]
+#[must_use]
+pub fn normalize(vector: DVec3) -> DVec3 {
+    let length = vector.length();
+    if length < NORMALIZE_EPSILON {
+        DVec3::ZERO
+    } else {
+        vector / length
+    }
 }
 
 #[cfg(test)]

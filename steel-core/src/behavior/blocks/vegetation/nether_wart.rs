@@ -96,6 +96,6 @@ impl BlockBehavior for NetherWartBlock {
 
 impl Vegetation for NetherWartBlock {
     fn may_place_on(&self, state: BlockStateId, _world: &dyn LevelReader, _pos: BlockPos) -> bool {
-        state.get_block().has_tag(&BlockTag::SUPPORTS_NETHER_WART)
+        state.get_block().has_tag(BlockTag::SUPPORTS_NETHER_WART)
     }
 }

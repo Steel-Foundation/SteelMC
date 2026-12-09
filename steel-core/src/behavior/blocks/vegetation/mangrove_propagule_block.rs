@@ -154,13 +154,13 @@ impl BlockBehavior for MangrovePropaguleBlock {
             let above = world.get_block_state(pos.above());
             return above
                 .get_block()
-                .has_tag(&BlockTag::SUPPORTS_HANGING_MANGROVE_PROPAGULE);
+                .has_tag(BlockTag::SUPPORTS_HANGING_MANGROVE_PROPAGULE);
         }
 
         let below = world.get_block_state(pos.below());
         below
             .get_block()
-            .has_tag(&BlockTag::SUPPORTS_MANGROVE_PROPAGULE)
+            .has_tag(BlockTag::SUPPORTS_MANGROVE_PROPAGULE)
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
