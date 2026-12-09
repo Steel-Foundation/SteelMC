@@ -1,8 +1,9 @@
-use crate::player::Player;
+use std::ptr;
+
+use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
 
 use super::*;
-use std::ptr;
-use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
+use crate::player::Player;
 
 fn live_pig(world: &Arc<World>, id: i32) -> Arc<PigEntity> {
     let chunk = steel_utils::ChunkPos::new(0, 0);

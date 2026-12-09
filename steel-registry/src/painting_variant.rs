@@ -1,13 +1,16 @@
-use crate::{REGISTRY, RegistryExt, RegistryHolderEntry, RegistryTags};
+use std::io::{Cursor, Result, Write};
+
 use rustc_hash::FxHashMap;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
-use std::io::{Cursor, Result, Write};
+use text_components::TextComponent;
+
 use steel_utils::Identifier;
 use steel_utils::hash::{ComponentHasher, HashComponent};
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::serial::{ReadFrom, WriteTo};
-use text_components::TextComponent;
+
+use crate::{REGISTRY, RegistryExt, RegistryHolderEntry, RegistryTags};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaintingVariantValue {

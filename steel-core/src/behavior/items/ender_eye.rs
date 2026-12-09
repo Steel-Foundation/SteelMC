@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use crate::entity::Entity;
-use crate::worldgen::generator::ChunkGenerator;
+use glam::DVec3;
+
 use steel_macros::item_behavior;
 use steel_math::lerp;
 use steel_protocol::packets::game::SoundSource;
@@ -22,12 +22,12 @@ use crate::behavior::ItemBehavior;
 use crate::behavior::block::push_entities_up;
 use crate::behavior::context::{InteractionResult, UseOnContext};
 use crate::behavior::item_utils::get_player_pov_hit_result;
+use crate::entity::Entity;
 use crate::entity::entities::EyeOfEnderEntity;
 use crate::entity::{SharedEntity, next_entity_id};
 use crate::world::game_event::GameEventContext;
 use crate::world::{ClipFluid, LevelReader, World};
-
-use glam::DVec3;
+use crate::worldgen::generator::ChunkGenerator;
 
 const END_PORTAL_PATTERN_DISTANCE: i32 = 5;
 const END_PORTAL_PATTERN: [[char; 5]; 5] = [
@@ -306,9 +306,8 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
     use steel_utils::{BlockPos, BlockStateId};
 
-    use crate::test_support::TestLevel;
-
     use super::find_completed_end_portal_origin;
+    use crate::test_support::TestLevel;
 
     fn eye_frame(facing: Direction) -> BlockStateId {
         vanilla_blocks::END_PORTAL_FRAME

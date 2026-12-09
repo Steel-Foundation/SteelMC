@@ -1,8 +1,7 @@
 use std::sync::{Arc, Weak};
 
+use crate::player::{Abilities, Player, experience::Experience};
 use crate::{entity::LivingEntity as _, world::World};
-
-use super::super::{Abilities, Player, experience::Experience};
 
 impl Player {
     /// Constructs the detached player entity used by vanilla respawn replacement.
@@ -137,6 +136,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::{
         init_vanilla_registry, item_stack::ItemStack, vanilla_attributes, vanilla_custom_stats,
         vanilla_items, vanilla_mob_effects,

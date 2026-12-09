@@ -1,12 +1,14 @@
-use super::BlockStateProviderEvaluator;
-use crate::{
-    behavior::BLOCK_BEHAVIORS, fluid::state::get_fluid_state_from_block, world::LevelReader,
-};
 use glam::IVec3;
+
 use steel_registry::{
     Registry, blocks::block_state_ext::BlockStateExt as _, feature::BlockPredicate,
 };
 use steel_utils::BlockPos;
+
+use super::BlockStateProviderEvaluator;
+use crate::{
+    behavior::BLOCK_BEHAVIORS, fluid::state::get_fluid_state_from_block, world::LevelReader,
+};
 
 impl BlockStateProviderEvaluator {
     pub(crate) fn test_block_predicate(

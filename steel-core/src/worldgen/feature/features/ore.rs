@@ -1,12 +1,15 @@
-use super::super::instrumentation::OreFeatureProfile;
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
-use smallvec::SmallVec;
 use std::f32::consts::PI;
 use std::time::Instant;
+
+use smallvec::SmallVec;
+
 use steel_math::{round_f32, trig};
 use steel_utils::PackedSectionBlockPos;
 use steel_worldgen::state_resolver::WorldgenStateResolver;
+
+use crate::worldgen::feature::instrumentation::OreFeatureProfile;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_ore_feature(

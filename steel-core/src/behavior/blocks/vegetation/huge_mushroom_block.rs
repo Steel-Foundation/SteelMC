@@ -3,12 +3,11 @@ use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::Direction;
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::BlockRef;
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::utils::multiface_face_property;
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::{LevelReader, ScheduledTickAccess};
-
-use super::BlockRef;
 
 /// Vanilla huge mushroom cap and stem behavior.
 #[block_behavior]
@@ -57,11 +56,11 @@ impl BlockBehavior for HugeMushroomBlock {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::TestLevel;
     use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty};
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
 
     use super::*;
+    use crate::test_support::TestLevel;
 
     const DOWN: &BoolProperty = &BlockStateProperties::DOWN;
     const EAST: &BoolProperty = &BlockStateProperties::EAST;

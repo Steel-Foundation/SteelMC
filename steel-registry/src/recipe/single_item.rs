@@ -2,10 +2,9 @@
 
 use steel_utils::{DowncastType, DowncastTypeKey};
 
+use super::{Ingredient, RecipeData, RecipeInput, RecipeMatches, RecipeProperties};
 use crate::item_stack::ItemStack;
 use crate::item_stack_template::ItemStackTemplate;
-
-use super::{Ingredient, RecipeData, RecipeInput, RecipeMatches, RecipeProperties};
 
 /// Input shared by cooking and stonecutting recipe types.
 #[derive(Debug, Clone)]

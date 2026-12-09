@@ -1,8 +1,9 @@
 //! Packet to remove players from the player list (tab menu).
 
+use uuid::Uuid;
+
 use steel_macros::{ClientPacket, WriteTo};
 use steel_registry::packets::play::C_PLAYER_INFO_REMOVE;
-use uuid::Uuid;
 
 /// Removes players from the client's player list.
 #[derive(ClientPacket, WriteTo, Clone, Debug)]

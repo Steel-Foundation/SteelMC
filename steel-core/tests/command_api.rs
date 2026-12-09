@@ -1,5 +1,7 @@
 //! Verifies the command extension surface from outside the `steel-core` crate.
 
+use text_components::TextComponent;
+
 use steel_core::command::{
     CommandArgument, CommandArgumentParser, CommandError, CommandParserSource, CommandReader,
     CommandRegistration, CommandRegistry, CommandSuggestionContext, CommandSuggestions,
@@ -9,7 +11,6 @@ use steel_protocol::packets::game::{
     ArgumentType as ProtocolArgumentType, SuggestionType as ProtocolSuggestionType,
 };
 use steel_utils::{DowncastType, DowncastTypeKey, Identifier};
-use text_components::TextComponent;
 
 #[derive(Debug, PartialEq, Eq)]
 struct NegatedBooleanParser;

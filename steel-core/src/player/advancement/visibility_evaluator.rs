@@ -1,5 +1,6 @@
-use crate::player::advancement::PlayerAdvancement;
 use steel_registry::advancement::registry::{AdvancementIdx, AdvancementRef};
+
+use crate::player::advancement::PlayerAdvancement;
 
 static VISIBILITY_DEPTH: usize = 3;
 

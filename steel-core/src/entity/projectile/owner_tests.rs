@@ -4,6 +4,7 @@ use std::sync::Arc;
 use glam::DVec3;
 use simdnbt::borrow::read_compound;
 use simdnbt::owned::{NbtCompound, NbtTag};
+
 use steel_registry::vanilla_entities;
 use steel_utils::{ChunkPos, UuidExt as _};
 

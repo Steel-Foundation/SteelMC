@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_protocol::packets::game::{PlayerAction, SPlayerAction, SSetCarriedItem};
 use steel_registry::blocks::properties::Direction;
 use steel_registry::item_stack::ItemStack;
@@ -16,13 +17,11 @@ use crate::entity::{Entity as _, LivingEntity as _, SharedEntity};
 use crate::inventory::container::Container as _;
 use crate::player::Player;
 
-/// Faces the attacker along +X with a level look, at a pig floating at eye height
-/// just past the spear's 2-block minimum reach.
+/// Attacker faces +X toward a pig just past the spear's minimum reach.
 fn spear_fixture(name: &'static str) -> (MeleeFixture, Arc<PigEntity>) {
     const FACE_POSITIVE_X_YAW: f32 = -90.0;
     let fixture = MeleeFixture::new(name);
     fixture.attacker.set_rotation((FACE_POSITIVE_X_YAW, 0.0));
-    // Piercing rays follow head yaw; charges read last tick's head yaw.
     fixture.attacker.set_y_head_rot(FACE_POSITIVE_X_YAW);
     fixture.attacker.advance_living_rotation_for_base_tick();
     fixture
@@ -49,10 +48,8 @@ fn spear_jab_hits_targets_outside_invulnerability_frames() {
 
 #[test]
 fn spear_charge_damages_by_relative_speed_after_delay_and_respects_contact_cooldown() {
-    // 0.25 blocks/tick is 5 blocks/s: above the netherite spear's 4.6 relative-speed
-    // damage threshold, below its 5.1 knockback threshold.
+    /// Above the damage threshold, below the knockback threshold.
     const APPROACH_BLOCKS_PER_TICK: f64 = 0.25;
-    // Player base attack damage 1 + floor(5 blocks/s * 1.2 damage multiplier).
     const CHARGE_DAMAGE: f32 = 7.0;
     const NETHERITE_SPEAR_DELAY_TICKS: usize = 8;
 
@@ -83,8 +80,7 @@ fn spear_charge_damages_by_relative_speed_after_delay_and_respects_contact_coold
         "the charge should wear the spear"
     );
 
-    // Within the 10-tick contact cooldown the same pig is not stabbed again, even
-    // once its hurt invulnerability is cleared.
+    // Contact cooldown, not hurt invulnerability, blocks the second hit.
     pig.set_invulnerable_time(0);
     attacker.tick_active_item_use(&attacker_entity);
     assert!((pig.get_health() - (start_health - CHARGE_DAMAGE)).abs() < f32::EPSILON);

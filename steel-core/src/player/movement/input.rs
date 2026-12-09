@@ -139,8 +139,9 @@ impl Default for PlayerInput {
 
 #[cfg(test)]
 mod tests {
-    use super::PlayerInput;
     use glam::DVec3;
+
+    use super::PlayerInput;
 
     #[test]
     fn movement_input_matches_vanilla_intent_axes() {

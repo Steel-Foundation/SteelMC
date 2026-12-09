@@ -94,6 +94,20 @@ mod weeping_vines_block;
 mod weeping_vines_plant_block;
 mod wither_rose_block;
 
+use steel_registry::Tag;
+use steel_registry::blocks::properties::Direction;
+use steel_registry::blocks::{Block, BlockRef, block_state_ext::BlockStateExt};
+use steel_registry::fluid::FluidState;
+use steel_registry::vanilla_fluids;
+use steel_registry::{vanilla_blocks, vanilla_game_events};
+use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
+
+use crate::behavior::block::BlockBehavior;
+use crate::behavior::block::push_entities_up;
+use crate::behavior::context::BlockPlaceContext;
+use crate::entity::Entity;
+use crate::world::game_event::GameEventContext;
+use crate::world::{LevelReader, World};
 pub use attached_stem_block::*;
 pub use azalea_block::*;
 pub use bamboo::*;
@@ -180,21 +194,6 @@ pub use vine_block::*;
 pub use weeping_vines_block::*;
 pub use weeping_vines_plant_block::*;
 pub use wither_rose_block::*;
-
-use steel_registry::Tag;
-use steel_registry::blocks::properties::Direction;
-use steel_registry::blocks::{Block, BlockRef, block_state_ext::BlockStateExt};
-use steel_registry::fluid::FluidState;
-use steel_registry::vanilla_fluids;
-use steel_registry::{vanilla_blocks, vanilla_game_events};
-use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
-
-use crate::behavior::block::BlockBehavior;
-use crate::behavior::block::push_entities_up;
-use crate::behavior::context::BlockPlaceContext;
-use crate::entity::Entity;
-use crate::world::game_event::GameEventContext;
-use crate::world::{LevelReader, World};
 
 /// Turns farmland or a dirt path into dirt.
 pub(crate) fn turn_to_dirt(

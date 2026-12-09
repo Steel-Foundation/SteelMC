@@ -6,6 +6,7 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::{NbtCompound as BorrowedNbtCompoundView, read_compound};
 use simdnbt::owned::{NbtCompound, NbtTag};
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::CBlockUpdate;
 use steel_registry::blocks::BlockRef;

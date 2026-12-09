@@ -4,12 +4,11 @@
 //! loaded runtime worlds and reserves "dimension type" for the vanilla registry
 //! entry that defines world rules.
 
-use crate::chunk::chunk_request::ChunkRequestHandle;
-use crate::entity::{Entity, PendingWorldChangeToken};
-use crate::world::World;
+use std::sync::Arc;
+
 use glam::DVec3;
 use smallvec::SmallVec;
-use std::sync::Arc;
+
 use steel_math::{
     DEGREE_90,
     vector::{x_rot, y_rot},
@@ -20,6 +19,10 @@ use steel_registry::vanilla_game_rules::{
     PLAYERS_NETHER_PORTAL_CREATIVE_DELAY, PLAYERS_NETHER_PORTAL_DEFAULT_DELAY,
 };
 use steel_utils::BlockPos;
+
+use crate::chunk::chunk_request::ChunkRequestHandle;
+use crate::entity::{Entity, PendingWorldChangeToken};
+use crate::world::World;
 
 pub(crate) mod end_gateway;
 pub(crate) mod end_portal;
@@ -487,6 +490,7 @@ pub enum WorldChangeRequest {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_protocol::packets::game::RelativeMovement;
     use steel_registry::vanilla_game_rules::{
         PLAYERS_NETHER_PORTAL_CREATIVE_DELAY, PLAYERS_NETHER_PORTAL_DEFAULT_DELAY,

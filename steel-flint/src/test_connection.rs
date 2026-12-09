@@ -2,9 +2,10 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use text_components::TextComponent;
+
 use steel_core::player::connection::NetworkConnection;
 use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
-use text_components::TextComponent;
 
 /// Drops outgoing packets; only tracks whether the connection was closed.
 #[derive(Default)]

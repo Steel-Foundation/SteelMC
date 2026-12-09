@@ -29,36 +29,22 @@ pub mod stats_counter;
 mod tick_state;
 mod title;
 
-use crate::player::player_inventory::Prediction;
-pub use abilities::{Abilities, DEFAULT_FLYING_SPEED};
-use chat::ChatState;
-pub use chat::{LastSeen, LastSeenMessagesValidator, MessageCache};
-use connection::NetworkConnection as _;
-pub use connection::{ClientInformation, PlayerConnection};
-use container_counter::ContainerCounter;
-use food_data::{FoodData, food_constants};
-use game_mode::{BlockBreakingManager, PlayerGameModeState};
-use glam::DVec3;
-use health_sync::HealthSyncState;
-use item_cooldowns::ItemCooldowns;
-use lifecycle::PlayerLifecycleState;
-pub use lifecycle::PlayerRespawnConfig;
-pub(crate) use lifecycle::ResetReason;
-pub use movement::PlayerInput;
-use movement::{MovementState, TeleportState};
-use permissions::PlayerPermissionState;
-pub(crate) use profile::{GAME_PROFILE_CACHE_LIMIT, KnownPlayerNameLookup, lookup_online_profile};
-pub use profile::{
-    GameProfile, KnownPlayer, KnownPlayers, ProfileLookupError, is_valid_player_name, offline_uuid,
-};
-pub use session::PlayerSession;
-pub(crate) use session::PlayerSessionId;
-use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
-use sleep_state::PlayerSleepState;
 use std::ptr;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
+
+use arc_swap::ArcSwap;
+use glam::DVec3;
+use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+use text_components::resolving::TextResolutor;
+use text_components::{
+    Modifier as _, TextComponent,
+    interactivity::{ClickEvent, HoverEvent},
+};
+use text_components::{content::Resolvable, custom::CustomData};
+use uuid::Uuid;
+
 use steel_math::{RAD_TO_DEG_F64, round_f32, round_f64, trig};
 use steel_protocol::packets::game::{
     CEntityEvent, CHurtAnimation, CPlayerCombatEnd, CPlayerCombatEnter, CPlayerCombatKill,
@@ -66,13 +52,22 @@ use steel_protocol::packets::game::{
     CTakeItemEntity, ClientCommandAction, LookAtAnchor, RelativeMovement, SoundSource,
 };
 use steel_protocol::packets::game::{CLevelEvent, CSetEntityData, CSetExperience};
+use steel_protocol::packets::{
+    common::SCustomPayload,
+    game::{CContainerClose, CGameEvent, CSystemChat, GameEventType},
+};
+use steel_registry::RegistryEntry;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::data_components::vanilla_components::{BLOCKS_ATTACKS, KINETIC_WEAPON};
 use steel_registry::entity_data::{EntityPose, HumanoidArm, ParticleList};
 use steel_registry::entity_type::{EntityDimensions, EntityTypeRef};
 use steel_registry::game_rules::GameRuleRef;
+use steel_registry::item_stack::ItemStack;
+use steel_registry::items::ItemRef;
 use steel_registry::sound_event::SoundEventRef;
+use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_block_tags::BlockTag;
+use steel_registry::vanilla_damage_types;
 use steel_registry::vanilla_entity_data::PlayerEntityData;
 use steel_registry::vanilla_game_rules::{
     DROWNING_DAMAGE, FALL_DAMAGE, FIRE_DAMAGE, FREEZE_DAMAGE, IMMEDIATE_RESPAWN, KEEP_INVENTORY,
@@ -82,19 +77,12 @@ use steel_registry::{
     level_events, sound_events, vanilla_attributes, vanilla_custom_stats, vanilla_damage_type_tags,
     vanilla_entities, vanilla_game_events, vanilla_items,
 };
-use steel_utils::{entity_events::EntityStatus, locks::Shared, translations};
-use tick_state::PlayerTickState;
-use uuid::Uuid;
-
-use arc_swap::ArcSwap;
 use steel_utils::locks::SyncMutex;
 use steel_utils::types::{Difficulty, GameType, InteractionHand};
-use text_components::resolving::TextResolutor;
-use text_components::{
-    Modifier as _, TextComponent,
-    interactivity::{ClickEvent, HoverEvent},
+use steel_utils::{
+    BlockPos, BlockStateId, ChunkPos, DowncastType, DowncastTypeKey, Identifier, UuidExt as _,
 };
-use text_components::{content::Resolvable, custom::CustomData};
+use steel_utils::{entity_events::EntityStatus, locks::Shared, translations};
 
 use crate::behavior::{
     BlockStateBehaviorExt as _, ITEM_BEHAVIORS, InteractionResult, InventoryTickContext,
@@ -115,6 +103,7 @@ use crate::entity::{
     start_riding_entities,
 };
 use crate::fluid::get_fluid_state;
+use crate::inventory::container::Container;
 use crate::inventory::equipment::{EntityEquipment, EquipmentSlot};
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
 use crate::inventory::menu::Menu;
@@ -127,6 +116,7 @@ use crate::permission::{
 use crate::physics::MoveResult;
 use crate::player::experience::Experience;
 use crate::player::player_data::{PersistentEnderPearl, PersistentRootVehicle};
+use crate::player::player_inventory::Prediction;
 use crate::player::player_inventory::{
     MenuItemDisposition, MenuRemovalStatus, PlayerInventory, PlayerInventorySyncState,
 };
@@ -137,21 +127,30 @@ use crate::server::{
 use crate::world::player_spawn_finder::{
     POLL_TIME_BUDGET, PlayerSpawnSearch, PlayerSpawnSearchPoll,
 };
-use steel_registry::vanilla_damage_types;
-
-use steel_protocol::packets::{
-    common::SCustomPayload,
-    game::{CContainerClose, CGameEvent, CSystemChat, GameEventType},
+pub use abilities::{Abilities, DEFAULT_FLYING_SPEED};
+use chat::ChatState;
+pub use chat::{LastSeen, LastSeenMessagesValidator, MessageCache};
+use connection::NetworkConnection as _;
+pub use connection::{ClientInformation, PlayerConnection};
+use container_counter::ContainerCounter;
+use food_data::{FoodData, food_constants};
+use game_mode::{BlockBreakingManager, PlayerGameModeState};
+use health_sync::HealthSyncState;
+use item_cooldowns::ItemCooldowns;
+use lifecycle::PlayerLifecycleState;
+pub use lifecycle::PlayerRespawnConfig;
+pub(crate) use lifecycle::ResetReason;
+pub use movement::PlayerInput;
+use movement::{MovementState, TeleportState};
+use permissions::PlayerPermissionState;
+pub(crate) use profile::{GAME_PROFILE_CACHE_LIMIT, KnownPlayerNameLookup, lookup_online_profile};
+pub use profile::{
+    GameProfile, KnownPlayer, KnownPlayers, ProfileLookupError, is_valid_player_name, offline_uuid,
 };
-use steel_registry::RegistryEntry;
-use steel_registry::item_stack::ItemStack;
-use steel_registry::items::ItemRef;
-use steel_registry::stat::vanilla_stat_types;
-use steel_utils::{
-    BlockPos, BlockStateId, ChunkPos, DowncastType, DowncastTypeKey, Identifier, UuidExt as _,
-};
-
-use crate::inventory::container::Container;
+pub use session::PlayerSession;
+pub(crate) use session::PlayerSessionId;
+use sleep_state::PlayerSleepState;
+use tick_state::PlayerTickState;
 
 const HAT_MODEL_PART_MASK: i8 = 0b0100_0000;
 

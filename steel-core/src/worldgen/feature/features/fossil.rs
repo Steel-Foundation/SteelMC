@@ -1,16 +1,17 @@
 use std::sync::Arc;
 
-use crate::worldgen::template::{
-    StructurePlaceSettings, StructureProcessorRandom, StructureTemplate,
-};
 use glam::IVec3;
+
+use steel_registry::structure::LiquidSettingsData;
+use steel_registry::structure_processor::StructureProcessorKind;
 use steel_utils::{BoundingBox, Rotation};
 use steel_worldgen::structure::{StructureBlockIgnore, StructureMirror};
 
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
-use steel_registry::structure::LiquidSettingsData;
-use steel_registry::structure_processor::StructureProcessorKind;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
+use crate::worldgen::template::{
+    StructurePlaceSettings, StructureProcessorRandom, StructureTemplate,
+};
 
 const VANILLA_ROTATIONS: [Rotation; 4] = [
     Rotation::None,

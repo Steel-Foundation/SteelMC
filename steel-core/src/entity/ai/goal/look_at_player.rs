@@ -198,10 +198,12 @@ impl Goal for LookAtPlayerGoal {
 mod tests {
     use std::sync::Weak;
 
+    use glam::DVec3;
+
+    use steel_registry::{init_vanilla_registry, vanilla_entities};
+
     use super::*;
     use crate::entity::entities::PigEntity;
-    use glam::DVec3;
-    use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     #[test]
     fn look_at_player_goal_claims_only_look_control() {

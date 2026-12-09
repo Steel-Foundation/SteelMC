@@ -2,6 +2,7 @@
 //! Wall and standing signs are handled by `StandingAndWallBlockItem`, not here.
 
 use std::sync::Arc;
+
 use steel_macros::item_behavior;
 use steel_registry::REGISTRY;
 use steel_registry::blocks::BlockRef;

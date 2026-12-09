@@ -1,9 +1,11 @@
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
+
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::Item;
+use steel_registry::vanilla_dimension_types;
 use steel_registry::vanilla_entities;
 use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::vanilla_items;
@@ -12,6 +14,7 @@ use steel_registry::{
     vanilla_damage_types, vanilla_world_clocks,
 };
 use steel_utils::locks::SyncMutex;
+use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, Downcast as _, Identifier};
 use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
@@ -40,8 +43,6 @@ use crate::test_support::{
     insert_ready_full_chunk, test_world,
 };
 use crate::world::{LevelReader, World};
-use steel_registry::vanilla_dimension_types;
-use steel_utils::types::UpdateFlags;
 
 const INITIAL_TEST_HEALTH: f32 = 10.0;
 

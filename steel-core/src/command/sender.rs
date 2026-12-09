@@ -1,8 +1,10 @@
 //! Module defining the sender of a command.
 use std::{fmt, sync::Arc};
-use steel_registry::vanilla_game_rules::SEND_COMMAND_FEEDBACK;
+
 use text_components::TextComponent;
 use uuid::Uuid;
+
+use steel_registry::vanilla_game_rules::SEND_COMMAND_FEEDBACK;
 
 use crate::{
     player::{DomainResidenceToken, Player},

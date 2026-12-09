@@ -64,6 +64,28 @@ pub mod weathering;
 #[path = "generated/skull_types.rs"]
 pub mod skull_types;
 
+use std::ops::Deref;
+use std::sync::OnceLock;
+
+use steel_registry::blocks::BlockRef;
+use steel_registry::blocks::block_state_ext::BlockStateExt;
+use steel_registry::consume_effect::vanilla_consume_effect_types;
+use steel_registry::fluid::FluidRef;
+use steel_registry::vanilla_fluids;
+use steel_registry::vanilla_mob_effects;
+use steel_utils::BlockStateId;
+
+use crate::entity::ai::path::PathComputationType;
+use crate::entity::consume_effect::{
+    ApplyEffectsBehavior, ClearAllEffectsBehavior, ConsumeEffectBehavior, PlaySoundBehavior,
+    RemoveEffectsBehavior, TeleportRandomlyBehavior,
+};
+use crate::entity::mob_effect::{
+    AbsorptionBehavior, BadOmenBehavior, HealOrHarmBehavior, HungerBehavior, InfestedBehavior,
+    MobEffectBehavior, OozingBehavior, PoisonBehavior, RaidOmenBehavior, RegenerationBehavior,
+    SaturationBehavior, WeavingBehavior, WindChargedBehavior, WitherBehavior,
+};
+use crate::fluid::{FluidBehavior, LavaFluid, WaterFluid};
 pub use block::{
     BlockBehavior, BlockBehaviorRegistry, BlockCollisionBoxes, BlockCollisionContext,
     BlockEntityCreation, BlockLootContext, BrushableData, DefaultBlockBehavior, EntityFallDamage,
@@ -85,27 +107,6 @@ pub use items::{
     ScaffoldingBlockItem, ShieldItem, SolidBucketItem, StandingAndWallBlockItem,
 };
 pub use mob_effect::{MOB_EFFECT_BEHAVIORS, MobEffectBehaviorRegistry};
-use std::ops::Deref;
-use std::sync::OnceLock;
-use steel_registry::blocks::BlockRef;
-use steel_registry::blocks::block_state_ext::BlockStateExt;
-use steel_registry::consume_effect::vanilla_consume_effect_types;
-use steel_registry::fluid::FluidRef;
-use steel_registry::vanilla_fluids;
-use steel_registry::vanilla_mob_effects;
-use steel_utils::BlockStateId;
-
-use crate::entity::ai::path::PathComputationType;
-use crate::entity::consume_effect::{
-    ApplyEffectsBehavior, ClearAllEffectsBehavior, ConsumeEffectBehavior, PlaySoundBehavior,
-    RemoveEffectsBehavior, TeleportRandomlyBehavior,
-};
-use crate::entity::mob_effect::{
-    AbsorptionBehavior, BadOmenBehavior, HealOrHarmBehavior, HungerBehavior, InfestedBehavior,
-    MobEffectBehavior, OozingBehavior, PoisonBehavior, RaidOmenBehavior, RegenerationBehavior,
-    SaturationBehavior, WeavingBehavior, WindChargedBehavior, WitherBehavior,
-};
-use crate::fluid::{FluidBehavior, LavaFluid, WaterFluid};
 
 /// Wrapper for the global block behavior registry that implements `Deref`.
 pub struct BlockBehaviorLock(OnceLock<BlockBehaviorRegistry>);

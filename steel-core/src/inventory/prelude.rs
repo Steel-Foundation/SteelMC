@@ -1,4 +1,7 @@
 //! The most common imports needed when working with inventories and menus
+pub use steel_registry::item_stack::ItemStack;
+pub use steel_utils::locks::{IntoShared, Shared};
+
 pub use crate::inventory::{
     click::{Click, ClickOutcome, DragKind, MouseButton, QuickCraft, SwapTarget},
     container::{Container, SimpleContainer},
@@ -11,7 +14,4 @@ pub use crate::inventory::{
     },
     slots::{NormalSlot, RestrictedSlot, ResultHandler, Slot},
 };
-
 pub use crate::player::Player;
-pub use steel_registry::item_stack::ItemStack;
-pub use steel_utils::locks::{IntoShared, Shared};

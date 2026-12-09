@@ -1,3 +1,10 @@
+use glam::DVec3;
+
+use steel_math::round_f64;
+use steel_utils::Identifier;
+use steel_utils::random::Random;
+use steel_utils::types::GameType;
+
 use crate::TagRef;
 use crate::attribute::{AttributeModifierOperation, AttributeRef};
 use crate::damage_type::{DamageType, DamageTypeRef};
@@ -5,11 +12,6 @@ use crate::entity_type::EntityType;
 use crate::items::{Item, ItemRef};
 use crate::mob_effect::MobEffectRef;
 use crate::sound_event::SoundEventRef;
-use glam::DVec3;
-use steel_math::round_f64;
-use steel_utils::Identifier;
-use steel_utils::random::Random;
-use steel_utils::types::GameType;
 
 /// Vanilla enchantment effect component keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

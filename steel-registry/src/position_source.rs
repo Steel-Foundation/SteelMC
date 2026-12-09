@@ -2,6 +2,7 @@ use std::fmt::{self, Debug, Formatter};
 use std::io::{Cursor, Error, Result, Write};
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::codec::VarInt;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{BlockPos, Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier};
@@ -297,11 +298,10 @@ mod tests {
     use steel_utils::Identifier;
     use steel_utils::serial::WriteTo;
 
-    use crate::{init_vanilla_registry, vanilla_position_source_types};
-
     use super::{
         EntityPositionSource, PositionSource, PositionSourceType, PositionSourceTypeRegistry,
     };
+    use crate::{init_vanilla_registry, vanilla_position_source_types};
 
     static FORGED_BLOCK_SOURCE: PositionSourceType =
         PositionSourceType::of::<EntityPositionSource>(Identifier::vanilla_static("block"));

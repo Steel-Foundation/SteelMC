@@ -5,17 +5,19 @@
 //! Runtime data stores typed registry refs where the referenced vanilla entry is
 //! known at build time.
 
-use super::{ConfiguredFeatureEntryRef, PlacedFeatureEntryRef};
-use crate::TagRef;
-use crate::blocks::{Block, BlockRef};
-use crate::fluid::FluidRef;
 use glam::IVec3;
+
 use steel_utils::{
     Direction, Identifier, Rotation,
     value_providers::{
         FloatProvider, HeightProvider, IntProvider, UniformIntProvider, VerticalAnchor,
     },
 };
+
+use super::{ConfiguredFeatureEntryRef, PlacedFeatureEntryRef};
+use crate::TagRef;
+use crate::blocks::{Block, BlockRef};
+use crate::fluid::FluidRef;
 
 /// A configured feature reference, either a registry entry or an inline configured feature.
 #[derive(Debug, Clone)]

@@ -344,12 +344,13 @@ fn strip_formatting_codes(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use steel_registry::vanilla_items;
+    use steel_utils::ChunkPos;
+
     use super::*;
     use crate::behavior::init_behaviors;
     use crate::player::connection::NetworkConnection as _;
     use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
-    use steel_registry::vanilla_items;
-    use steel_utils::ChunkPos;
 
     #[test]
     fn use_item_on_rejects_non_finite_hit_locations() {

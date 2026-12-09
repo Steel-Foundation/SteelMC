@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_registry::data_components::components::{KineticWeapon, KineticWeaponCondition};
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_attributes;

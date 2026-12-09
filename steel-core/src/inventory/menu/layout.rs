@@ -1,20 +1,13 @@
-use crate::player::player_inventory::Prediction;
 use std::sync::Arc;
-
 use std::{mem, range::Range};
 
 use steel_registry::item_stack::ItemStack;
 
-use crate::{
-    inventory::{
-        lock::{ContainerLockGuard, ContainerRef},
-        menu::{
-            behavior::MenuBehavior,
-            builder::{FakeResultRemainderPolicy, Route},
-        },
-    },
-    player::Player,
-};
+use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
+use crate::inventory::menu::behavior::MenuBehavior;
+use crate::inventory::menu::builder::{FakeResultRemainderPolicy, Route};
+use crate::player::Player;
+use crate::player::player_inventory::Prediction;
 
 /// Static layout of a built menu: section ranges and the shift-click route table.
 pub(crate) struct MenuLayout {

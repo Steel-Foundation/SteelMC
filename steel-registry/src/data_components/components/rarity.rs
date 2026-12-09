@@ -4,10 +4,11 @@ use std::io::{Cursor, Result, Write};
 
 use simdnbt::owned::NbtTag;
 use simdnbt::{FromNbtTag, ToNbtTag};
+use text_components::format::Color;
+
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent};
 use steel_utils::serial::{ReadFrom, WriteTo};
-use text_components::format::Color;
 
 /// Vanilla item rarity, including its serialized and network IDs.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

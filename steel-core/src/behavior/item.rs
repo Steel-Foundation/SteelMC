@@ -1,15 +1,16 @@
 //! Item behavior trait and registry.
 
-use crate::player::player_inventory::Prediction;
+use std::borrow::Cow;
 use std::sync::Arc;
 
-use std::borrow::Cow;
+use text_components::{Modifier as _, TextComponent};
+
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::data_components::Consumable;
+pub use steel_registry::data_components::vanilla_components::ItemUseAnimation;
 use steel_registry::data_components::vanilla_components::{
     BLOCKS_ATTACKS, CONSUMABLE, CUSTOM_NAME, FOOD, KINETIC_WEAPON, RARITY, USE_REMAINDER,
 };
-
 use steel_registry::data_components::vanilla_components::{INTANGIBLE_PROJECTILE, ITEM_NAME};
 use steel_registry::equipment::EquipmentSlot;
 use steel_registry::item_stack::ItemStack;
@@ -22,7 +23,6 @@ use steel_registry::{
 };
 use steel_utils::translations::CHAT_SQUARE_BRACKETS;
 use steel_utils::types::{InteractionHand, SignTextSlot};
-use text_components::{Modifier as _, TextComponent};
 
 use crate::behavior::items::{DefaultItemBehavior, SpawnEggItem, block_transformer};
 use crate::behavior::{
@@ -35,10 +35,9 @@ use crate::entity::damage::DamageSource;
 use crate::entity::projectile::{Projectile, spawn_projectile};
 use crate::entity::{Entity, LivingEntity, LivingEntityRef, SharedEntity};
 use crate::inventory::container::Container as _;
+use crate::player::player_inventory::Prediction;
 use crate::player::{Player, player_inventory::EquipmentSwapResult};
 use crate::world::World;
-
-pub use steel_registry::data_components::vanilla_components::ItemUseAnimation;
 
 /// Attributes weapon durability loss to the hand that fired the projectile.
 const fn equipment_slot(hand: InteractionHand) -> EquipmentSlot {
@@ -773,16 +772,17 @@ impl Default for ItemBehaviorRegistry {
 mod tests {
     use std::sync::Arc;
 
+    use text_components::TextComponent;
+    use text_components::content::Content;
+    use text_components::format::Color;
+    use text_components::interactivity::HoverEvent;
+
     use steel_registry::data_components::{Consumable, vanilla_components};
     use steel_registry::item_stack::ItemStack;
     use steel_registry::stat::vanilla_stat_types;
     use steel_registry::{init_vanilla_registry, vanilla_entities, vanilla_items, vanilla_potions};
     use steel_utils::types::InteractionHand;
     use steel_utils::{ChunkPos, Downcast as _, WorldAabb};
-    use text_components::TextComponent;
-    use text_components::content::Content;
-    use text_components::format::Color;
-    use text_components::interactivity::HoverEvent;
 
     use super::finish_consuming_stack;
     use crate::behavior::{ITEM_BEHAVIORS, InteractionResult, UseItemContext, init_behaviors};

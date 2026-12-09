@@ -3,12 +3,14 @@
     reason = "sculk spreading helpers mirror vanilla cursor state"
 )]
 
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
-use crate::behavior::blocks::multiface_face_property;
 use core::mem;
+
 use steel_registry::vanilla_block_entity_types;
 use steel_registry::vanilla_block_tags::BlockTag;
+
+use crate::behavior::blocks::multiface_face_property;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 const SCULK_DEFAULT_SPREAD_TYPES: [SculkSpreadType; 3] = [
     SculkSpreadType::SamePosition,

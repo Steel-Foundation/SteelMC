@@ -8,6 +8,7 @@
 use std::sync::LazyLock;
 
 use smallvec::SmallVec;
+
 use steel_registry::{
     REGISTRY,
     blocks::{BlockRef, block_state_ext::BlockStateExt},
@@ -650,10 +651,9 @@ mod tests {
     };
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
+    use super::*;
     use crate::behavior::init_behaviors;
     use crate::chunk::section::{ChunkSection, Sections};
-
-    use super::*;
 
     static INIT_BEHAVIORS: Once = Once::new();
 

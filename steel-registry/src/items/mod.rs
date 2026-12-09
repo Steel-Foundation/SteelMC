@@ -1,9 +1,9 @@
 use std::sync::OnceLock;
 
 use rustc_hash::FxHashMap;
+use text_components::TextComponent;
 
 use steel_utils::{DowncastType, DowncastTypeKey, Identifier};
-use text_components::TextComponent;
 
 pub mod item;
 
@@ -196,8 +196,9 @@ impl ItemRegistry {
 
 #[cfg(test)]
 mod tests {
-    use steel_utils::Identifier;
     use text_components::TextComponent;
+
+    use steel_utils::Identifier;
 
     use super::Item;
     use crate::{

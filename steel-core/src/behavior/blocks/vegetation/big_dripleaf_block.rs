@@ -1,5 +1,7 @@
-use rand::{Rng, RngExt};
 use std::sync::Arc;
+
+use rand::{Rng, RngExt};
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, EnumProperty, Tilt};
@@ -353,6 +355,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_entities};
     use steel_utils::{ChunkPos, types::UpdateFlags};
 

@@ -7,7 +7,6 @@ use super::{
     SharedGameEventListener, SyncMutex, World, WorldAabb, WorldChangeRequest, block_entity_ticker,
     mem, vanilla_entities,
 };
-
 use crate::entity::{EntityCollisionCandidates, selector::EntitySelector};
 
 pub(super) struct NavigatingMobTracker {
