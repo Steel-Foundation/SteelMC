@@ -724,6 +724,7 @@ impl Player {
     ) -> MenuRemovalStatus {
         let menu = {
             let mut open_menu = self.open_menu.lock();
+            open_menu.pending_open = None;
             if let Some(terminal_removal) = open_menu.terminal_removal.as_mut() {
                 terminal_removal.disposition = terminal_removal.disposition.combine(disposition);
                 return MenuRemovalStatus::Pending;

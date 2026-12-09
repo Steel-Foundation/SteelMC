@@ -196,6 +196,100 @@ fn disconnect_saves_player_while_container_loot_is_pending() {
 }
 
 #[test]
+fn pending_loot_menu_stays_closed_after_dimension_round_trip() {
+    use super::{ResolvedDomainConfig, test_player, test_server_with_worlds};
+    use crate::{
+        entity::Entity,
+        level_data::GameTimeSource,
+        portal::{TeleportPostTransition, TeleportTransition},
+        test_support::{create_test_world_with_time_source, fresh_test_world_in_domain, use_block},
+    };
+    use glam::DVec3;
+    use steel_protocol::packets::game::RelativeMovement;
+    use steel_registry::vanilla_dimension_types;
+    use steel_utils::{Identifier, types::Difficulty};
+
+    init_globals();
+    let overworld_fixture = fresh_test_world_in_domain("loot_menu", "overworld");
+    let overworld = &overworld_fixture.world;
+    let nether_fixture = create_test_world_with_time_source(
+        Identifier::new_static("loot_menu", "the_nether"),
+        Difficulty::Normal,
+        &vanilla_dimension_types::THE_NETHER,
+        GameTimeSource::Derived(Arc::clone(&overworld.game_time)),
+    );
+    let nether = &nether_fixture.world;
+    let runtime = Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let domain = ResolvedDomainConfig {
+            name: overworld.domain().to_owned(),
+            default_world: overworld.key.clone(),
+            worlds: vec![overworld.key.clone(), nether.key.clone()],
+        };
+        let server = test_server_with_worlds(
+            domain.name.clone(),
+            std::slice::from_ref(&domain),
+            &[Arc::clone(overworld), Arc::clone(nether)],
+            PermissionSubjectIndex::new(),
+        )
+        .await
+        .expect("server");
+        let pos = BlockPos::new(8, 64, 8);
+        let position = pos.above().get_bottom_center();
+        let player = test_player(&server, Arc::clone(overworld));
+        player.base().set_position_local(position);
+        insert_ready_full_chunk(overworld, ChunkPos::from_block_pos(pos));
+        assert!(overworld.add_player(Arc::clone(&player), ResetReason::InitialJoin));
+        player.set_client_loaded(true);
+        assert!(overworld.set_block(
+            pos,
+            vanilla_blocks::CHEST.default_state(),
+            UpdateFlags::UPDATE_NONE,
+        ));
+        let owner = overworld.get_block_entity(pos).expect("chest");
+        let loot = owner.as_randomizable_container().expect("loot capability");
+        let table = &vanilla_loot_tables::CHESTS_SPAWN_BONUS_CHEST;
+        let reservation = overworld
+            .request_loot_random(Some(table), 0)
+            .await
+            .expect("reserve loot stream");
+        loot.set_loot_table(Some(SeededContainerLoot::new(table.key.clone(), 0)));
+        use_block(overworld, pos, &player);
+        let Err(OperationError::Pending(completion)) = loot.unpack_loot_table(Some(&player)) else {
+            panic!("chest loot should wait for the stream");
+        };
+        assert!(!player.has_container_open());
+
+        for target in [nether, overworld] {
+            assert!(player.change_world_within_domain(&TeleportTransition {
+                target_world: Arc::clone(target),
+                position,
+                rotation: (0.0, 0.0),
+                velocity: DVec3::ZERO,
+                relatives: RelativeMovement::NONE,
+                portal_cooldown: 0,
+                as_passenger: false,
+                post_transition: TeleportPostTransition::do_nothing(),
+            }));
+        }
+        player.set_client_loaded(true);
+        drop(reservation);
+        server.tick_jobs(1, false);
+
+        assert!(matches!(completion.poll_result(), Poll::Ready(Ok(()))));
+        assert!(
+            !player.has_container_open(),
+            "the old chest request reopened"
+        );
+        use_block(overworld, pos, &player);
+        assert!(player.has_container_open());
+    });
+}
+
+#[test]
 fn shutdown_finishes_required_loot_before_saving_player_inventory() {
     let fixture = fresh_test_world("loot_shutdown_snapshot");
     let runtime = Builder::new_current_thread()
