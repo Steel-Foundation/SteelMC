@@ -1,9 +1,10 @@
+use steel_protocol::packets::game::ChatTypeBound;
+
 use super::{
     CPlayerChat, CSystemChat, ChunkPos, ClientPacket, ConnectionProtocol, EncodedPacket, Entity,
     EntityMovementSyncPacket, NetworkConnection, Player, PlayerChunkView, World,
 };
 use crate::player::chat::OutgoingChatMessage;
-use steel_protocol::packets::game::ChatTypeBound;
 
 impl World {
     /// Broadcasts a chat message (signed or not) to all players

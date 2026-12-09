@@ -2,7 +2,6 @@ use std::io::{Cursor, Read};
 
 use steel_macros::{ReadFrom, ServerPacket};
 use steel_utils::Identifier;
-
 use steel_utils::serial::ReadFrom;
 
 #[derive(ReadFrom, ServerPacket, Clone, Debug)]

@@ -5,8 +5,8 @@
 
 use steel_registry::vanilla_block_tags::BlockTag;
 
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 #[derive(Clone, Copy)]
 enum HugeMushroomKind {
@@ -117,7 +117,7 @@ impl FeatureDecorationRunner {
             for dx in -radius..=radius {
                 for dz in -radius..=radius {
                     let state = level.get_block_state(origin.offset(dx, dy, dz));
-                    if !state.is_air() && !state.get_block().has_tag(&BlockTag::LEAVES) {
+                    if !state.is_air() && !state.get_block().has_tag(BlockTag::LEAVES) {
                         return false;
                     }
                 }
@@ -253,7 +253,7 @@ impl FeatureDecorationRunner {
         if current_state.is_air()
             || current_state
                 .get_block()
-                .has_tag(&BlockTag::REPLACEABLE_BY_MUSHROOMS)
+                .has_tag(BlockTag::REPLACEABLE_BY_MUSHROOMS)
         {
             let _ = level.set_block_state(pos, state, UpdateFlags::UPDATE_ALL);
         }

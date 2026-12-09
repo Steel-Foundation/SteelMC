@@ -2,13 +2,14 @@ use std::sync::Arc;
 
 use glam::IVec3;
 use rustc_hash::FxHashMap;
+
 use steel_registry::structure::TerrainAdjustment;
 use steel_utils::{ChunkPos, Identifier};
 use steel_worldgen::noise::Beardifier;
 use steel_worldgen::structure::StructureStart;
 
 use crate::chunk::{
-    chunk_generation_task::StaticCache2D, chunk_holder::ChunkHolder, chunk_pyramid::ChunkStep,
+    chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder, chunk_pyramid::ChunkStep,
     status::ChunkStatus,
 };
 use crate::worldgen::generator::context::WorldGenContext;
@@ -19,7 +20,7 @@ type StructureReferencesForTerrain = Vec<(Identifier, Vec<ChunkPos>)>;
 pub(crate) fn generate(
     context: Arc<WorldGenContext>,
     _step: &ChunkStep,
-    cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    cache: &Arc<ChunkHolderCache>,
     holder: Arc<ChunkHolder>,
 ) {
     let (chunk_x, chunk_z, references) = collect_structure_references(holder.as_ref());
@@ -73,7 +74,7 @@ fn collect_structure_references(holder: &ChunkHolder) -> (i32, i32, StructureRef
 }
 
 fn build_beardifier(
-    cache: &StaticCache2D<Arc<ChunkHolder>>,
+    cache: &ChunkHolderCache,
     references: &[(Identifier, Vec<ChunkPos>)],
     chunk_x: i32,
     chunk_z: i32,

@@ -1,8 +1,9 @@
 //! 3D affine transforms
 
-use glam::{Mat3, Mat4, Quat, Vec3, Vec4Swizzles};
 use std::f32::consts;
 use std::mem;
+
+use glam::{Mat3, Mat4, Quat, Vec3, Vec4Swizzles};
 
 const DECOMPOSITION_EPSILON: f32 = 1.0e-6;
 const DECOMPOSITION_EPSILON_F64: f64 = 1.0e-6;
@@ -296,8 +297,9 @@ impl From<Transformation> for Mat4 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use glam::Vec4;
+
+    use super::*;
 
     fn check_transformation(transformation: Transformation, given_mat: Mat4) {
         let new = Transformation::decompose(transformation.compose());

@@ -7,15 +7,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
-
 use proc_macro2::{Ident, Literal, TokenStream};
 use quote::{format_ident, quote};
-
-use crate::density::{
-    Axis, CubicSpline, DensityFunction, DistanceMetric, MappedType, MarkerType, RarityValueMapper,
-    SplineValue, TwoArgType,
-};
+use rustc_hash::FxHashMap;
 
 use super::TranspilerInput;
 use super::bounds::compute_bounds;
@@ -23,6 +17,10 @@ use super::context::TranspileContext;
 use super::fingerprint::{collect_expensive_subexprs, fingerprint, is_cse_candidate};
 use super::graph::collect_interpolated_inners;
 use super::naming::{named_fn_field_ident, named_fn_ident, named_fn_ident_simd, noise_field_ident};
+use crate::density::{
+    Axis, CubicSpline, DensityFunction, DistanceMetric, MappedType, MarkerType, RarityValueMapper,
+    SplineValue, TwoArgType,
+};
 
 impl TranspileContext {
     #[expect(
@@ -402,7 +400,9 @@ impl TranspileContext {
             DensityFunction::BlendOffset(_) => quote! { 0.0 },
             // EndIslands ignores y internally, so we can pass 0 in flat contexts
             DensityFunction::EndIslands => {
-                if is_flat {
+                if self.end_grid_batch_mode {
+                    quote! { end_islands_grid_value as f32 }
+                } else if is_flat {
                     quote! { noises.end_islands.sample(x, 0.0, z) as f32 }
                 } else {
                     quote! { noises.end_islands.sample(x, y, z) as f32 }
@@ -411,7 +411,9 @@ impl TranspileContext {
             DensityFunction::BlendDensity(bd) => self.gen_expr(&bd.input, input, is_flat),
             DensityFunction::Marker(m) => {
                 if self.interpolated_param_mode && m.kind == MarkerType::Interpolated {
-                    let idx = Literal::usize_unsuffixed(self.interpolated_param_counter);
+                    let idx = Literal::usize_unsuffixed(
+                        self.interpolated_param_channels[self.interpolated_param_counter],
+                    );
                     self.interpolated_param_counter += 1;
                     quote! { interpolated[#idx] }
                 } else {

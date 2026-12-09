@@ -4,6 +4,8 @@
 
 use std::sync::{Arc, Weak};
 
+use smallvec::smallvec;
+
 use steel_macros::block_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::BlockRef;
@@ -15,11 +17,15 @@ use steel_utils::{BlockPos, BlockStateId, Downcast as _, translations};
 use crate::behavior::InventoryAccess;
 use crate::behavior::block::{BlockBehavior, BlockEntityCreation};
 use crate::behavior::context::{BlockHitResult, BlockPlaceContext, InteractionResult};
-use crate::block_entity::{BLOCK_ENTITIES, entities::BarrelBlockEntity};
+use crate::block_entity::{
+    BLOCK_ENTITIES,
+    entities::{BARREL_SLOTS, BarrelBlockEntity},
+};
 use crate::entity::Entity as _;
 use crate::inventory::container::calculate_redstone_signal_from_containers;
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
-use crate::inventory::menu::kinds::generic_9x_menu;
+use crate::inventory::menu::kinds::block_chest;
+use crate::loot::OperationResult;
 use crate::nameable::Nameable as _;
 use crate::player::Player;
 use crate::world::{LevelReader, World};
@@ -88,25 +94,30 @@ impl BlockBehavior for BarrelBlock {
             }
             return InteractionResult::Success;
         }
-        if let Some(randomizable) = block_entity.as_randomizable_container()
-            && let Err(error) = randomizable.unpack_loot_table(Some(player))
-        {
-            log::error!("Could not unpack barrel loot at {pos:?}: {error}");
-            return InteractionResult::Success;
-        }
         let Some(container_ref) = block_entity.container_ref() else {
             return InteractionResult::Pass;
         };
 
         let inventory = Arc::clone(&player.inventory);
-        player.open_menu(title, move |context| {
-            generic_9x_menu(inventory, context.container_id, container_ref, 3)
+        player.open_loot_container_menu(vec![Arc::clone(&block_entity)], move |player| {
+            if !block_entity
+                .downcast_ref::<BarrelBlockEntity>()
+                .is_some_and(|barrel| barrel.can_open(player))
+            {
+                return;
+            }
+            player.open_menu(title, move |context| {
+                block_chest(
+                    inventory,
+                    context.container_id,
+                    smallvec![block_entity],
+                    smallvec![container_ref],
+                    BARREL_SLOTS,
+                )
+            });
         });
 
         // TODO: Anger nearby piglins (PiglinAi.angerNearbyPiglins)
-        // TODO: Implement ContainerOpenersCounter to track open state, play sounds,
-        //       and update OPEN block property. Requires scheduled block ticks (scheduleTick)
-        //       for recheck functionality. See vanilla BarrelBlockEntity and ContainerOpenersCounter.
 
         InteractionResult::Success
     }
@@ -135,20 +146,25 @@ impl BlockBehavior for BarrelBlock {
         world: &World,
         pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
+    ) -> OperationResult<i32> {
         // Get the block entity and calculate signal from container contents
         let Some(container_ref) = world
             .get_block_entity(pos)
             .and_then(ContainerRef::from_block_entity)
         else {
-            return 0;
+            return Ok(0);
         };
-        let Ok(guard) = ContainerLockGuard::lock_all(&[&container_ref]) else {
-            // TODO: Preserve vanilla access ordering so loot-generation contention
-            // cannot become a false zero comparator signal. Returning zero here
-            // also hides generation failures; distinguish them from empty contents.
-            return 0;
-        };
-        calculate_redstone_signal_from_containers(guard.get(container_ref.container_id()))
+        let guard = ContainerLockGuard::lock_all(&[&container_ref])?;
+        Ok(calculate_redstone_signal_from_containers(
+            guard.get(container_ref.container_id()),
+        ))
+    }
+
+    fn tick(&self, _state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
+        if let Some(entity) = world.get_block_entity(pos)
+            && let Some(barrel) = entity.downcast_ref::<BarrelBlockEntity>()
+        {
+            barrel.recheck_open();
+        }
     }
 }

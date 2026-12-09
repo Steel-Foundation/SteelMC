@@ -5,6 +5,7 @@
 use std::io::{self, Cursor};
 
 use glam::IVec3;
+
 use steel_math::{DEGREE_90, DEGREE_180, DEGREE_270, trig};
 
 use crate::{axis::Axis, codec::VarInt, serial::ReadFrom, types::BlockPos};
@@ -39,6 +40,18 @@ impl ReadFrom for Direction {
 }
 
 impl Direction {
+    /// Horizontal data index; vertical directions use vanilla's sentinel `-1`.
+    #[must_use]
+    pub const fn get_2d_data_value(self) -> i32 {
+        match self {
+            Self::Down | Self::Up => -1,
+            Self::North => 2,
+            Self::South => 0,
+            Self::West => 1,
+            Self::East => 3,
+        }
+    }
+
     /// Vanilla `Direction.get3DDataValue()` like Down=0,…,East=5.
     #[must_use]
     pub const fn get_3d_data_value(self) -> i32 {
@@ -369,9 +382,8 @@ impl Direction {
 
 #[cfg(test)]
 mod tests {
-    use crate::axis::Axis;
-
     use super::Direction;
+    use crate::axis::Axis;
 
     #[test]
     fn horizontal_dirs_matches_vanilla_plane_horizontal_order() {

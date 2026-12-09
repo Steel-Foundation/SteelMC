@@ -8,16 +8,17 @@
 
 use std::sync::Arc;
 
-use crate::inventory::container::{CraftingContainer, ResultContainer};
-use crate::inventory::prelude::*;
-use crate::inventory::slots::CraftingHandler;
-use crate::player::player_inventory::PlayerInventory;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_blocks;
 use steel_registry::vanilla_menu_types;
 use steel_utils::BlockPos;
 use steel_utils::locks::IntoShared;
 use steel_utils::locks::Shared;
+
+use crate::inventory::container::{CraftingContainer, ResultContainer};
+use crate::inventory::prelude::*;
+use crate::inventory::slots::CraftingHandler;
+use crate::player::player_inventory::PlayerInventory;
 
 /// Builds the crafting table menu with a 3x3 grid.
 #[must_use]

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_protocol::packets::game::RelativeMovement;
 use steel_registry::vanilla_entities;
 use steel_utils::{BlockPos, ChunkPos, Downcast as _, SectionPos};
@@ -289,12 +290,14 @@ fn xz_direction(pos: BlockPos) -> DVec3 {
 
 #[cfg(test)]
 mod tests {
+    use glam::DVec3;
+
+    use steel_utils::{BlockPos, ChunkPos};
+
     use super::{
         EXIT_PORTAL_SEARCH_LIMIT, chunks_for_block_square, exit_search_candidate_chunks,
         xz_direction,
     };
-    use glam::DVec3;
-    use steel_utils::{BlockPos, ChunkPos};
 
     #[test]
     fn zero_gateway_position_has_zero_search_direction() {

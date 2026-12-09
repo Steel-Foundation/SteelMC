@@ -1,13 +1,14 @@
-use crate::enchantment::Enchantment;
 use rustc_hash::FxHashMap;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::Identifier;
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::serial::{ReadFrom, WriteTo};
 
+use crate::enchantment::Enchantment;
 use crate::{REGISTRY, RegistryExt};
 
 /// Enchantments stored on an item. Maps enchantment key to level.
@@ -125,7 +126,7 @@ impl ReadFrom for ItemEnchantments {
             let id = usize::try_from(id)
                 .map_err(|_| std::io::Error::other(format!("Negative enchantment id: {id}")))?;
             let level = VarInt::read(data)?.0;
-            if !(0..=Enchantment::MAX_LEVEL as i32).contains(&level) {
+            if !(1..=Enchantment::MAX_LEVEL as i32).contains(&level) {
                 return Err(std::io::Error::other(format!(
                     "Enchantment level out of range: {level}"
                 )));

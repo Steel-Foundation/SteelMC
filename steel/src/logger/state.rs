@@ -1,3 +1,17 @@
+use std::{
+    borrow::Cow,
+    fmt::Write as _,
+    fs::create_dir_all,
+    io::{Result, Write},
+    path::PathBuf,
+};
+
+use crossterm::{
+    style::{Attribute, Color, ResetColor, SetAttribute, SetForegroundColor},
+    terminal::{Clear, ClearType},
+};
+use tokio_util::sync::CancellationToken;
+
 use crate::config::RotationTimeFormat;
 use crate::logger::file::LogFile;
 use crate::logger::history::History;
@@ -6,18 +20,6 @@ use crate::logger::search::ReverseSearch;
 use crate::logger::selection::Selection;
 use crate::logger::suggestions::Completer;
 use crate::{config::LogConfig, logger::Move};
-use crossterm::{
-    style::{Attribute, Color, ResetColor, SetAttribute, SetForegroundColor},
-    terminal::{Clear, ClearType},
-};
-use std::{
-    borrow::Cow,
-    fmt::Write as _,
-    fs::create_dir_all,
-    io::{Result, Write},
-    path::PathBuf,
-};
-use tokio_util::sync::CancellationToken;
 
 pub struct LogState {
     pub out: Output,

@@ -6,12 +6,11 @@ use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, Dir
 use steel_registry::vanilla_blocks;
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
+use super::BlockRef;
 use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
 use crate::behavior::blocks::CoralBlock;
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::BlockRef;
 
 /// Vanilla `CoralPlantBlock` survival (live coral plants such as `tube_coral`).
 ///
@@ -95,10 +94,9 @@ impl BlockBehavior for CoralPlantBlock {
 mod tests {
     use steel_registry::init_vanilla_registry;
 
+    use super::*;
     use crate::behavior::init_behaviors;
     use crate::test_support::TestLevel;
-
-    use super::*;
 
     fn supported_level() -> TestLevel {
         TestLevel::default().with_block(

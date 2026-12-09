@@ -1,27 +1,29 @@
 //! Runtime registry for world generator factories.
 
-use rustc_hash::{FxHashMap, FxHashSet};
-use serde::Deserialize;
 use std::iter::repeat_n;
 use std::path::Path;
 use std::sync::Arc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use serde::Deserialize;
+use toml::map::Map;
+
 use steel_registry::biome::BiomeRef;
 use steel_registry::dimension_type::DimensionTypeRef;
 use steel_registry::vanilla_biomes;
 use steel_registry::vanilla_dimension_types::{OVERWORLD, THE_END, THE_NETHER};
 use steel_registry::{REGISTRY, RegistryExt};
 use steel_utils::Identifier;
-use toml::map::Map;
-
-use crate::worldgen::structure::StructureGenerator;
-use crate::worldgen::{
-    ChunkGeneratorType, EmptyChunkGenerator, FlatChunkGenerator, VanillaGenerator,
-};
 use steel_worldgen::biomes::BiomeSourceKind;
 use steel_worldgen::density_functions::{
     end::EndNoiseSettings, nether::NetherNoiseSettings, overworld::OverworldNoiseSettings,
 };
 use steel_worldgen::structure::placement::load_vanilla_structure_sets;
+
+use crate::worldgen::structure::StructureGenerator;
+use crate::worldgen::{
+    ChunkGeneratorType, EmptyChunkGenerator, FlatChunkGenerator, VanillaGenerator,
+};
 
 /// Fully constructed generator metadata for a world.
 pub struct GeneratorOutput {
@@ -590,8 +592,9 @@ fn sea_level_for_dimension_type(dimension_type: DimensionTypeRef) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_registry::init_vanilla_registry;
+
+    use super::*;
 
     #[test]
     fn default_flat_config_matches_vanilla_superflat() {

@@ -8,6 +8,7 @@ use std::{
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::entity_type::EntityTypeRef;
@@ -363,7 +364,7 @@ impl Entity for PrimedTntEntity {
                 .unwrap_or(Self::DEFAULT_FUSE_TIME as i16),
         ));
         self.set_block_state(
-            nbt.compound("block_state")
+            nbt.get("block_state")
                 .and_then(block_state_nbt::load)
                 .unwrap_or_else(|| vanilla_blocks::TNT.default_state()),
         );

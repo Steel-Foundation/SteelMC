@@ -4,11 +4,12 @@ use std::io::{Cursor, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+use uuid::Uuid;
+
 use steel_utils::Identifier;
 use steel_utils::UuidExt as _;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry};
 use steel_utils::serial::{ReadFrom, WriteTo};
-use uuid::Uuid;
 
 use crate::game_profile::{
     GameProfile, MAX_PLAYER_NAME, ProfileProperties, ProfileProperty, hash_entries,
@@ -511,10 +512,11 @@ mod tests {
     use std::io::Cursor;
 
     use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+    use uuid::Uuid;
+
     use steel_utils::Identifier;
     use steel_utils::hash::HashComponent as _;
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
-    use uuid::Uuid;
 
     use super::{
         GameProfile, PlayerModelType, PlayerSkinPatch, ProfileProperty, ResolvableProfile,

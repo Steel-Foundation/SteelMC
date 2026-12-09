@@ -9,6 +9,7 @@
 use std::sync::{Arc, OnceLock, Weak};
 
 use glam::DVec3;
+
 use steel_registry::entity_type::EntityDimensions;
 
 use super::{Entity, SharedEntity, WeakEntity};

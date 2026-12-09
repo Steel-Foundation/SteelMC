@@ -3,8 +3,11 @@ use std::{collections::BTreeSet, io::Cursor, sync::Arc};
 use glam::DVec3;
 use simdnbt::borrow::{BaseNbtCompound, NbtCompound as BorrowedNbtCompoundView, read_compound};
 use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
+use uuid::Uuid;
+
 use steel_math::{DEGREE_360, wrap_degrees};
-use steel_registry::data_components::vanilla_components::{CUSTOM_DATA, CUSTOM_NAME, ENTITY_DATA};
+use steel_registry::data_components::vanilla_components::ENTITY_DATA;
 use steel_registry::entity_data::EntityPose;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
@@ -12,8 +15,6 @@ use steel_registry::{REGISTRY, RegistryExt};
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::nbt::{NbtNumeric, merge_nbt_compounds, nbt_collection_values};
 use steel_utils::{BlockPos, Identifier, UuidExt, WorldAabb, axis::Axis, types::Difficulty};
-use text_components::TextComponent;
-use uuid::Uuid;
 
 use super::{AddEntityError, ENTITIES, SharedEntity};
 use crate::entity::entity::{read_nbt_dvec3, read_nbt_rotation, sanitize_nbt_motion};
@@ -323,24 +324,15 @@ fn load_entity_save_data(nbt: &BorrowedNbtCompoundView<'_, '_>) -> EntityBaseSav
 
 /// Applies the implicit entity data carried by an item stack.
 pub(crate) fn apply_implicit_item_stack_components(entity: &SharedEntity, item_stack: &ItemStack) {
-    entity.apply_implicit_item_components(item_stack);
-
-    if let Some(custom_name) = item_stack.get(CUSTOM_NAME) {
-        entity.set_custom_name(Some(custom_name.clone()));
-    }
-
-    if let Some(custom_data) = item_stack.get(CUSTOM_DATA) {
-        entity.set_custom_data(custom_data.copy_tag());
-    }
+    entity.apply_components_from_item_stack(item_stack);
 }
-
 /// Applies all entity data carried by an item stack during a normal item spawn.
 pub(crate) fn apply_item_stack_components(
     entity: &SharedEntity,
     item_stack: &ItemStack,
     user_is_operator: bool,
 ) -> Result<(), EntitySpawnError> {
-    apply_implicit_item_stack_components(entity, item_stack);
+    entity.apply_components_from_item_stack(item_stack);
 
     let Some(entity_data) = item_stack.get(ENTITY_DATA) else {
         return Ok(());
@@ -526,6 +518,8 @@ mod tests {
 
     use glam::DVec3;
     use simdnbt::owned::{NbtCompound, NbtList};
+    use text_components::TextComponent;
+
     use steel_registry::data_components::CustomData;
     use steel_registry::data_components::components::EntityData;
     use steel_registry::data_components::vanilla_components::{
@@ -540,16 +534,14 @@ mod tests {
         vanilla_pig_variants,
     };
     use steel_utils::types::Difficulty;
-    use text_components::TextComponent;
 
+    use super::{AgeableMobGroupData, apply_item_stack_components};
     use crate::entity::entities::{ChickenEntity, CowEntity, PigEntity, SheepEntity};
     use crate::entity::{
         AgeableMob, Entity, EntitySpawnReason, SharedEntity, init_entities,
         load_entity_recursive_owned,
     };
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
-
-    use super::{AgeableMobGroupData, apply_item_stack_components};
 
     fn entity_nbt(id: &str) -> NbtCompound {
         let mut entity = NbtCompound::new();

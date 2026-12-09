@@ -1,12 +1,14 @@
 //! Float-based blended terrain noise from vanilla 26.3.
 
-use crate::noise::ImprovedNoise;
-use crate::random::RandomSource;
 use std::array;
 use std::simd::cmp::SimdPartialEq;
 use std::simd::num::SimdFloat;
 use std::simd::{Select, Simd};
+
 use steel_math::clamped_lerp;
+
+use crate::noise::ImprovedNoise;
+use crate::random::RandomSource;
 
 const BASE_SCALE: f64 = 684.412;
 

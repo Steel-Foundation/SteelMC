@@ -3,19 +3,12 @@
 mod pathfinder;
 mod spawn_armor;
 
-use crate::entity::leash::{LeashData, Leashable};
-pub use pathfinder::PathfinderMob;
-use pathfinder::tick_path_navigation_target;
-#[cfg(test)]
-use pathfinder::{find_ground_path_target_surface, path_end_node_can_reach_target};
-use spawn_armor::VANILLA_SPAWN_ARMOR_TIERS;
-
 use std::sync::Arc;
 
-use crate::loot::{LOOT_TABLES, LootTableRef};
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
+
 use steel_math::trig;
 use steel_math::{DEG_TO_RAD, DEGREE_90, DEGREE_360, RAD_TO_DEG, fast_floor, wrap_degrees};
 use steel_protocol::packets::game::CTakeItemEntity;
@@ -26,17 +19,18 @@ use steel_registry::data_components::vanilla_components::CUSTOM_NAME;
 use steel_registry::enchantment_effect::EnchantmentEffectComponent;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
-use steel_registry::items::ItemRef;
+use steel_registry::items::{Item, ItemRef};
 use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::{
-    REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_attributes, vanilla_damage_types,
+    REGISTRY, RegistryExt, TagRef, TaggedRegistryExt, vanilla_attributes, vanilla_damage_types,
     vanilla_entities, vanilla_entity_type_tags::EntityTypeTag, vanilla_game_events,
     vanilla_game_rules, vanilla_items,
 };
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::random::Random;
 use steel_utils::types::{Difficulty, InteractionHand};
 use steel_utils::{
     BlockPos, ChunkPos, Downcast as _, Identifier, TICKS_PER_SECOND, WorldAabb, axis::Axis,
@@ -57,15 +51,22 @@ use crate::entity::attribute::{AttributeModifier, AttributeModifierOperation};
 use crate::entity::conversion::{AfterConversion, convert_to as convert_mob};
 use crate::entity::damage::DamageSource;
 use crate::entity::entities::objects::items::ItemEntity;
+use crate::entity::leash::{LeashData, Leashable};
 use crate::entity::{
     ConversionParams, Entity, EntitySpawnReason, LivingEntity, LivingTravelInput, RemovalReason,
-    SharedEntity, SpawnGroupData, WeakEntity, aabb_contains_any_liquid,
+    SharedEntity, SpawnGroupData, WeakEntity,
 };
 use crate::inventory::equipment::EquipmentSlot;
+use crate::loot::{LOOT_TABLES, LootTableRef};
 use crate::physics::MoveResult;
 use crate::player::Player;
 use crate::world::game_event::GameEventContext;
 use crate::world::{DifficultyInstance, LevelReader, World};
+pub use pathfinder::PathfinderMob;
+use pathfinder::tick_path_navigation_target;
+#[cfg(test)]
+use pathfinder::{find_ground_path_target_surface, path_end_node_can_reach_target};
+use spawn_armor::VANILLA_SPAWN_ARMOR_TIERS;
 
 const MOB_FLAG_NO_AI: i8 = 1;
 const MOB_FLAG_LEFT_HANDED: i8 = 2;
@@ -103,6 +104,37 @@ const SUN_BURN_RANDOM_SCALE: f32 = 30.0;
 const SUN_BURN_LIGHT_OFFSET: f32 = 0.4;
 const SUN_BURN_LIGHT_GAIN: f32 = 2.0;
 const SUN_BURN_DURABILITY_ROLL_BOUND: i32 = 2;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MobSpawnState {
+    follow_range_bonus: Option<f64>,
+    left_handed: bool,
+}
+
+impl MobSpawnState {
+    pub(crate) fn sample(random: &mut impl Random) -> Self {
+        Self {
+            follow_range_bonus: Some(random.triangle(0.0, RANDOM_SPAWN_BONUS_SCALE)),
+            left_handed: random.next_f32() < LEFT_HANDED_SPAWN_CHANCE,
+        }
+    }
+
+    pub(crate) fn apply(self, mob: &(impl Mob + ?Sized)) {
+        if let Some(amount) = self.follow_range_bonus {
+            mob.attributes().lock().add_modifier(
+                vanilla_attributes::FOLLOW_RANGE,
+                AttributeModifier {
+                    id: RANDOM_SPAWN_BONUS_ID,
+                    amount,
+                    operation: AttributeModifierOperation::AddMultipliedBase,
+                },
+                true,
+            );
+        }
+
+        mob.set_left_handed(self.left_handed);
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct DropChances {
@@ -534,22 +566,14 @@ pub trait Mob: LivingEntity + Leashable {
             .attributes()
             .lock()
             .has_modifier(vanilla_attributes::FOLLOW_RANGE, &RANDOM_SPAWN_BONUS_ID);
-        let random_spawn_bonus = needs_random_spawn_bonus
-            .then(|| RANDOM_SPAWN_BONUS_SCALE * (rand::random::<f64>() - rand::random::<f64>()));
-        let left_handed = rand::random::<f32>() < LEFT_HANDED_SPAWN_CHANCE;
-
-        if let Some(amount) = random_spawn_bonus {
-            self.attributes().lock().add_modifier(
-                vanilla_attributes::FOLLOW_RANGE,
-                AttributeModifier {
-                    id: RANDOM_SPAWN_BONUS_ID,
-                    amount,
-                    operation: AttributeModifierOperation::AddMultipliedBase,
-                },
-                true,
-            );
+        MobSpawnState {
+            follow_range_bonus: needs_random_spawn_bonus.then(|| {
+                RANDOM_SPAWN_BONUS_SCALE * (rand::random::<f64>() - rand::random::<f64>())
+            }),
+            left_handed: rand::random::<f32>() < LEFT_HANDED_SPAWN_CHANCE,
         }
-        self.set_left_handed(left_handed);
+        .apply(self);
+
         group_data
     }
 
@@ -599,7 +623,7 @@ pub trait Mob: LivingEntity + Leashable {
 
     fn check_spawn_obstruction(&self, world: &Arc<World>) -> bool {
         let aabb = self.bounding_box();
-        if aabb_contains_any_liquid(world, aabb) {
+        if world.contains_any_liquid(aabb) {
             return false;
         }
 
@@ -939,7 +963,7 @@ pub trait Mob: LivingEntity + Leashable {
     /// Vanilla `Mob.getPreferredWeaponType`: the item tag a mob favors for its
     /// main hand regardless of raw damage (a skeleton keeps its bow over a
     /// stronger sword). The base mob has no preference; specific mobs override it.
-    fn get_preferred_weapon_type(&self) -> Option<Identifier> {
+    fn get_preferred_weapon_type(&self) -> Option<TagRef<Item>> {
         None
     }
 
@@ -959,10 +983,10 @@ pub trait Mob: LivingEntity + Leashable {
         if let Some(preferred_weapon_type) = self.get_preferred_weapon_type() {
             let current_is_preferred = REGISTRY
                 .items
-                .is_in_tag(current_item_stack.item(), &preferred_weapon_type);
+                .is_in_tag(current_item_stack.item(), preferred_weapon_type);
             let new_is_preferred = REGISTRY
                 .items
-                .is_in_tag(new_item_stack.item(), &preferred_weapon_type);
+                .is_in_tag(new_item_stack.item(), preferred_weapon_type);
             if current_is_preferred && !new_is_preferred {
                 return false;
             }
@@ -1625,7 +1649,7 @@ pub trait Mob: LivingEntity + Leashable {
         let result = self.default_ai_step(entity);
         if REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::BURN_IN_DAYLIGHT)
+            .is_in_tag(self.entity_type(), EntityTypeTag::BURN_IN_DAYLIGHT)
         {
             self.tick_daylight_burning();
         }
@@ -1838,7 +1862,7 @@ pub trait Mob: LivingEntity + Leashable {
     fn tick_body_rotation_control(&self) {
         let moving = {
             let delta = self.position() - self.old_position();
-            delta.x.mul_add(delta.x, delta.z * delta.z) > BODY_ROTATION_MOVING_DISTANCE_SQR
+            delta.x * delta.x + delta.z * delta.z > BODY_ROTATION_MOVING_DISTANCE_SQR
         };
         let carrying_mob_passenger = self
             .first_passenger()
@@ -2050,8 +2074,8 @@ fn should_jump_to_wanted_position<M: Mob + ?Sized>(mob: &M, xd: f64, yd: f64, zd
     let block = block_state.get_block();
     !shape.is_empty()
         && mob.position().y < shape_top
-        && !block.has_tag(&BlockTag::DOORS)
-        && !block.has_tag(&BlockTag::FENCES)
+        && !block.has_tag(BlockTag::DOORS)
+        && !block.has_tag(BlockTag::FENCES)
 }
 
 fn position_shape_top(pos: BlockPos, local_y: f64) -> f64 {
@@ -2062,7 +2086,7 @@ pub fn block_pos_distance_sqr(a: BlockPos, b: BlockPos) -> f64 {
     let dx = f64::from(a.x() - b.x());
     let dy = f64::from(a.y() - b.y());
     let dz = f64::from(a.z() - b.z());
-    dx.mul_add(dx, dy.mul_add(dy, dz * dz))
+    dx * dx + dy * dy + dz * dz
 }
 
 pub fn block_center_distance_sqr(pos: BlockPos, target: DVec3) -> f64 {

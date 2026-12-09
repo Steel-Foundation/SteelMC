@@ -3,10 +3,11 @@ use std::{sync::Arc, time::Duration};
 use arc_swap::ArcSwapOption;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use serde::Deserialize;
-use steel_crypto::{CryptError, public_key_from_bytes, signature::ProfileKeyValidator};
 use thiserror::Error;
 use tokio::{sync::oneshot, time::sleep};
 use tokio_util::sync::CancellationToken;
+
+use steel_crypto::{CryptError, public_key_from_bytes, signature::ProfileKeyValidator};
 
 const DEFAULT_SERVICES_SERVER: &str = "https://api.minecraftservices.com/publickeys";
 pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -150,9 +151,7 @@ fn profile_key_validator(
     Ok(ProfileKeyValidator::new(keys))
 }
 
-fn parse_keys(
-    keys: Option<Vec<ServiceKeyData>>,
-) -> Result<Vec<rsa::RsaPublicKey>, ServiceKeyError> {
+fn parse_keys(keys: Option<Vec<ServiceKeyData>>) -> Result<Vec<rsa::PublicKey>, ServiceKeyError> {
     keys.unwrap_or_default()
         .into_iter()
         .map(|key| {
@@ -170,6 +169,7 @@ fn failure_delay(failure_count: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use base64::{Engine as _, prelude::BASE64_STANDARD};
+
     use steel_crypto::{generate_key_pair, public_key_to_bytes};
 
     use super::{

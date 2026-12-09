@@ -1,11 +1,10 @@
 //! Vanilla Sheep entity with wool color, shearing, and breeding parity.
 use std::sync::{Arc, Weak};
-use steel_utils::random::legacy_random::LegacyRandom;
 
-use crate::loot::vanilla_loot_tables;
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::data_components::vanilla_components::SHEEP_COLOR;
@@ -21,6 +20,7 @@ use steel_registry::{DyeColor, REGISTRY, TaggedRegistryExt, sound_events, vanill
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, BlockStateId, Downcast as _, DowncastType, DowncastTypeKey};
 
@@ -37,10 +37,14 @@ use crate::entity::{
     LivingEntityBase, Mob, MobBase, PathfinderMob, SharedEntity, SpawnGroupData, SpawnRule,
     sync_dirty_mob_effects,
 };
+use crate::loot::vanilla_loot_tables;
 use crate::physics::MoveResult;
 use crate::player::Player;
 use crate::world::{DifficultyInstance, World};
-
+use crate::worldgen::spawn::finalize::{
+    DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, typed_initializer, with_ageable_group,
+};
+use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 use color_spawn_rules::TEMPERATE_SPAWN_CONFIGURATION;
 mod color_spawn_rules;
 
@@ -83,6 +87,20 @@ impl SheepEntity {
         <Self as Animal>::check_animal_spawn_rules(entity_type, level, spawn_reason, pos, random)
     };
 
+    pub(crate) const WORLDGEN_SPAWN_RULE: WorldgenSpawnRule =
+        WorldgenSpawnRule::new(|level, spawn_reason, pos| {
+            <Self as Animal>::check_animal_spawn_placement(level, spawn_reason, pos)
+        });
+
+    pub(crate) const WORLDGEN_SPAWN_GROUP: SpawnGroupFactory = |run| {
+        with_ageable_group(run, DEFAULT_AGEABLE_GROUP_DATA, (), |(), _, context| {
+            let color = Self::random_sheep_color(context.biome, context.random);
+            Sample::typed(typed_initializer(move |sheep: &Self| {
+                sheep.set_color(color);
+            }))
+        });
+    };
+
     /// Creates a new sheep entity.
     #[must_use]
     pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
@@ -123,7 +141,7 @@ impl SheepEntity {
                     |item_stack| {
                         REGISTRY
                             .items
-                            .is_in_tag(item_stack.item(), &ItemTag::SHEEP_FOOD)
+                            .is_in_tag(item_stack.item(), ItemTag::SHEEP_FOOD)
                     },
                     false,
                 ),
@@ -151,7 +169,7 @@ impl SheepEntity {
     pub fn is_food(item_stack: &ItemStack) -> bool {
         REGISTRY
             .items
-            .is_in_tag(item_stack.item(), &ItemTag::SHEEP_FOOD)
+            .is_in_tag(item_stack.item(), ItemTag::SHEEP_FOOD)
     }
 
     /// Returns the current wool color (vanilla `Sheep.getColor`).

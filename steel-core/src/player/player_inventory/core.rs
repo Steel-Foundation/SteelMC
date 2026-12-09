@@ -1,15 +1,15 @@
 use std::{array, ops::Range};
 
 use simdnbt::owned::{NbtList, NbtTag};
+
 use steel_registry::{enchantment_effect::EnchantmentEffectComponent, item_stack::ItemStack};
 use steel_utils::{DowncastType, DowncastTypeKey, types::InteractionHand};
 
+use super::container::InvalidHotbarSlot;
 use crate::inventory::{
     container::Container,
     equipment::{EntityEquipment, EquipmentSlot},
 };
-
-use super::container::InvalidHotbarSlot;
 
 /// Player inventory container managing the main inventory and equipment.
 ///
@@ -147,12 +147,13 @@ impl PlayerInventory {
 
     /// Sets the selected hotbar slot from the signed protocol field.
     ///
-    /// Returns an error when the packet value is outside the vanilla hotbar
-    /// range instead of wrapping or panicking.
+    /// Returns whether the selected slot changed. Returns an error when the
+    /// packet value is outside the vanilla hotbar range instead of wrapping or
+    /// panicking.
     pub fn try_set_selected_slot_from_packet(
         &mut self,
         slot: i16,
-    ) -> Result<(), InvalidHotbarSlot> {
+    ) -> Result<bool, InvalidHotbarSlot> {
         let Ok(slot) = u8::try_from(slot) else {
             return Err(InvalidHotbarSlot);
         };
@@ -160,8 +161,9 @@ impl PlayerInventory {
             return Err(InvalidHotbarSlot);
         }
 
+        let changed = self.selected != slot;
         self.set_selected_slot(slot);
-        Ok(())
+        Ok(changed)
     }
 
     /// Executes a function with a reference to the currently selected item.

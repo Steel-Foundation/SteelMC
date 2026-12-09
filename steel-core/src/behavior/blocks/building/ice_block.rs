@@ -60,7 +60,7 @@ impl IceBlock {
             REGISTRY.enchantments.by_key(key).is_some_and(|ench| {
                 REGISTRY
                     .enchantments
-                    .is_in_tag(ench, &EnchantmentTag::PREVENTS_ICE_MELTING)
+                    .is_in_tag(ench, EnchantmentTag::PREVENTS_ICE_MELTING)
             })
         })
     }
@@ -110,10 +110,11 @@ impl BlockBehavior for IceBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::IceBlock;
     use steel_registry::init_vanilla_registry;
     use steel_registry::item_stack::ItemStack;
     use steel_registry::{vanilla_blocks, vanilla_enchantments, vanilla_items};
+
+    use super::IceBlock;
 
     #[test]
     fn melts_into_water_by_default() {

@@ -7,6 +7,9 @@ use std::mem::swap;
 use std::sync::Arc;
 
 use glam::DVec3;
+use text_components::TextComponent;
+use text_components::translation::TranslatedMessage;
+
 use steel_math::wrap_degrees;
 use steel_protocol::packets::game::{
     CBlockChangedAck, CBlockUpdate, CChangeDifficulty, CGameEvent, COpenSignEditor,
@@ -25,10 +28,9 @@ use steel_registry::sound_event::{SoundEventHolder, SoundEventRef};
 use steel_registry::{
     REGISTRY, sound_events, vanilla_attributes, vanilla_damage_types, vanilla_entities,
 };
+use steel_utils::axis::Axis;
 use steel_utils::types::{Difficulty, GameType, InteractionHand, SignTextSlot};
 use steel_utils::{BlockPos, Downcast as _, Identifier, WorldAabb};
-use text_components::TextComponent;
-use text_components::translation::TranslatedMessage;
 
 use crate::behavior::{
     BLOCK_BEHAVIORS, BlockCollisionContext, BlockHitResult, ITEM_BEHAVIORS, InteractionResult,
@@ -46,9 +48,8 @@ use crate::physics::shapes;
 use crate::player::Player;
 use crate::player::player_inventory::PlayerInventory;
 use crate::world::{ClipBlockShape, ClipFluid, World};
-use steel_utils::axis::Axis;
 
-mod adventure_mode;
+pub(crate) mod adventure_mode;
 pub mod block_breaking;
 mod block_interaction;
 mod entity_interaction;

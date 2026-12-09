@@ -54,6 +54,14 @@ hooks = [
         priority = 30
     },
     {
+        id = "import-policy",
+        name = "Rust import policy",
+        language = "system",
+        entry = "cargo run --locked --quiet --manifest-path tools/import-policy/Cargo.toml --",
+        types = ["rust"],
+        priority = 35
+    },
+    {
         id = "cargo-clippy",
         name = "cargo clippy",
         language = "system",

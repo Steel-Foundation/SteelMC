@@ -7,6 +7,11 @@ use std::{
     task::Poll,
 };
 
+use text_components::TextComponent;
+use tokio::{io::BufReader, runtime::Builder, sync::mpsc};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
 use steel_protocol::{
     packet_reader::TCPNetworkDecoder,
     packet_traits::{CompressionInfo, EncodedPacket},
@@ -18,11 +23,8 @@ use steel_utils::{
     serial::WriteTo,
     translations,
 };
-use text_components::TextComponent;
-use tokio::{io::BufReader, runtime::Builder, sync::mpsc};
-use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 
+use super::{PlayerAdmissionState, Server, fresh_test_world, test_server};
 use crate::{
     player::connection::{
         JavaConnection, JavaNetworkWriter, JavaTransportRead, NetworkConnection, OutboundPacket,
@@ -31,8 +33,6 @@ use crate::{
     server::DuplicatePlayerWaitError,
     world::World,
 };
-
-use super::{PlayerAdmissionState, Server, fresh_test_world, test_server};
 
 fn java_test_player(
     server: &Arc<Server>,

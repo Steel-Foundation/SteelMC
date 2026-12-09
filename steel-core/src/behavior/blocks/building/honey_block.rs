@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::{BlockRef, block_state_ext::BlockStateExt as _, shapes::VoxelShape};
 use steel_registry::{sound_events, vanilla_damage_types, vanilla_entities};
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId};
 
-use crate::entity::DEFAULT_AIR_DRAG;
 use crate::{
     behavior::{
         BlockBehavior, BlockCollisionContext, BlockPlaceContext, EntityFallDamage,
@@ -23,6 +23,8 @@ const THROTTLE_SLIDE_SPEED_TO: f64 = 0.05;
 const HONEY_BLOCK_TOP: f64 = 0.9375;
 const HONEY_EDGE_OVERLAP_BASE: f64 = 0.4375;
 const SLIDE_EPSILON: f64 = 1.0e-7;
+// Vanilla sliding uses 0.98F, widened from f32 instead of the entity default's f64 literal.
+const HONEY_DRAG: f64 = 0.98_f32 as f64;
 const SHAPE_BOXES: &[BlockLocalAabb] = &[BlockLocalAabb::new(
     0.0625, 0.0, 0.0625, 0.9375, 0.9375, 0.9375,
 )];
@@ -43,12 +45,12 @@ impl HoneyBlock {
 
     #[must_use]
     fn old_delta_y(delta_y: f64) -> f64 {
-        delta_y / DEFAULT_AIR_DRAG + 0.08
+        delta_y / HONEY_DRAG + 0.08
     }
 
     #[must_use]
     fn new_delta_y(delta_y: f64) -> f64 {
-        (delta_y - 0.08) * DEFAULT_AIR_DRAG
+        (delta_y - 0.08) * HONEY_DRAG
     }
 
     #[must_use]

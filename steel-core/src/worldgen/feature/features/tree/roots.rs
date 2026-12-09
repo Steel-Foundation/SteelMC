@@ -3,9 +3,9 @@
     reason = "mangrove root simulation mirrors vanilla recursion state"
 )]
 
-use super::super::super::prelude::*;
-use super::super::super::runner::FeatureDecorationRunner;
 use super::TreePlacement;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(super) fn tree_root_origin(
@@ -172,7 +172,7 @@ impl FeatureDecorationRunner {
         pos: BlockPos,
         placement: &MangroveRootPlacement,
     ) -> bool {
-        Self::tree_valid_pos_or_tag(region, pos, &placement.can_grow_through)
+        Self::tree_valid_pos_or_tag(region, pos, placement.can_grow_through)
     }
 
     fn place_mangrove_tree_root(

@@ -13,6 +13,7 @@ use std::{
 
 use glam::IVec3;
 use smallvec::SmallVec;
+
 use steel_math::lerp2;
 use steel_math::trig;
 use steel_registry::REGISTRY;
@@ -21,13 +22,14 @@ use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_utils::ChunkPos;
 use steel_utils::{BlockPos, BlockStateId, Identifier};
 use steel_worldgen::density::DimensionNoises;
+use steel_worldgen::noise::OreVeinifier;
+use steel_worldgen::noise::{Aquifer, AquiferResult};
 use steel_worldgen::surface::{SurfaceConditionNoiseCache, SurfaceRuleContext};
 
 use crate::chunk::heightmap::Heightmap;
 use crate::worldgen::generator::{GenerationChunk, TerrainPhase};
+use crate::worldgen::material_ore_vein_column_range;
 use crate::worldgen::surface::SurfaceSystem;
-use steel_worldgen::noise::OreVeinifier;
-use steel_worldgen::noise::{Aquifer, AquiferResult};
 
 pub mod canyon;
 pub mod cave;
@@ -88,7 +90,7 @@ pub struct CarvingContext<'a, N: DimensionNoises> {
     pub chunk_min_x: i32,
     /// Chunk NW block Z — anchors `psl_corners`.
     pub chunk_min_z: i32,
-    /// Density/richness values prefilled for material ore rules during noise fill.
+    /// Prefilled material ore values, ordered by local X, local Z, relative Y, then rule value.
     pub material_ore_vein_values: Arc<[f32]>,
     /// Positional random source and block states for material ore rules.
     pub ore_veinifier: Option<&'a OreVeinifier>,
@@ -141,11 +143,18 @@ impl<N: DimensionNoises> CarvingContext<'_, N> {
         let value_count = N::material_ore_vein_value_count();
         let mut ore_vein_results = SmallVec::<[Option<BlockStateId>; 2]>::new();
         ore_vein_results.resize(value_count / 2, None);
-        if let Some(ore_veinifier) = self.ore_veinifier {
-            let local_x = (block_x - self.chunk_min_x) as usize;
-            let local_z = (block_z - self.chunk_min_z) as usize;
-            let relative_y = (block_y - self.min_y) as usize;
-            let offset = (relative_y * 16 * 16 + local_z * 16 + local_x) * value_count;
+        let local_x = (block_x - self.chunk_min_x) as usize;
+        let local_z = (block_z - self.chunk_min_z) as usize;
+        let relative_y = (block_y - self.min_y) as usize;
+        let value_height = N::material_ore_vein_value_height();
+        if let Some(ore_veinifier) = self.ore_veinifier
+            && local_x < 16
+            && local_z < 16
+            && relative_y < value_height
+        {
+            let column =
+                material_ore_vein_column_range(local_x, local_z, value_height * value_count);
+            let offset = column.start + relative_y * value_count;
             if let Some(values) = self
                 .material_ore_vein_values
                 .get(offset..offset + value_count)
@@ -539,10 +548,10 @@ pub fn can_reach(
 
 #[cfg(test)]
 mod tests {
-    use crate::chunk::heightmap::{Heightmap, HeightmapType};
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
     use super::steep_material_condition;
+    use crate::chunk::heightmap::{Heightmap, HeightmapType};
 
     fn flat_world_surface(highest_taken: i32) -> Heightmap {
         let mut heightmap = Heightmap::new(
