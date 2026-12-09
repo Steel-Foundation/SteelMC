@@ -52,7 +52,7 @@ impl Player {
         let residence = self.domain_residence_token();
         pending.on_complete(move |result| {
             if result.is_err()
-                || player.is_alive()
+                || !player.is_alive()
                 || player.connection.closed()
                 || !player.is_domain_residence_current(residence)
                 || !Arc::ptr_eq(&world, &player.get_world())
