@@ -38,7 +38,9 @@ pub use beehive::{
     BEEHIVE_MAX_OCCUPANTS, BEEHIVE_MIN_OCCUPATION_TICKS_NECTARLESS, BeehiveBlockEntity,
 };
 pub use bell::BellBlockEntity;
-pub(crate) use brewing_stand::{BREWING_DATA_SLOTS, BrewingStandContainer};
+pub(crate) use brewing_stand::{
+    BREWING_DATA_SLOTS, BrewingStandContainer, POTION_SLOTS, SLOT_FUEL, SLOT_INGREDIENT,
+};
 pub use brewing_stand::{BREWING_STAND_SLOTS, BrewingStandBlockEntity};
 pub use brushable::BrushableBlockEntity;
 pub use campfire::{CAMPFIRE_SLOTS, CampfireBlockEntity};

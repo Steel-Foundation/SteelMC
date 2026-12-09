@@ -1,6 +1,6 @@
 //! Brewing stand block entity and inventory.
 
-use std::array::from_fn;
+use std::array;
 use std::mem;
 use std::sync::{Arc, Weak};
 
@@ -53,7 +53,7 @@ pub const DATA_BREW_TIME: usize = 0;
 pub const DATA_FUEL_USES: usize = 1;
 pub const DATA_TOTAL_BREW_TIME: usize = 2;
 pub const DATA_TOTAL_FUEL_USES: usize = 3;
-pub const BREWING_DATA_SLOTS: usize = 4;
+pub const BREWING_DATA_SLOTS: usize = DATA_TOTAL_FUEL_USES + 1;
 
 const BREWING_TIME_SECONDS: i32 = 20;
 const BREW_TICKS: f32 = (BREWING_TIME_SECONDS * TICKS_PER_SECOND) as f32;
@@ -99,7 +99,7 @@ unsafe impl DowncastType for BrewingStandContainer {
 impl BrewingStandContainer {
     fn new() -> Self {
         Self {
-            items: from_fn(|_| ItemStack::empty()),
+            items: array::from_fn(|_| ItemStack::empty()),
             brew_time: 0,
             total_brew_time: 0,
             fuel: 0,
@@ -111,15 +111,12 @@ impl BrewingStandContainer {
         }
     }
 
-    /// Returns the four menu data values in data-slot order.
-    #[must_use]
-    pub(crate) const fn data(&self) -> [i16; BREWING_DATA_SLOTS] {
-        let mut data = [0; BREWING_DATA_SLOTS];
+    /// Writes the four menu data values into `data` in data-slot order.
+    pub(crate) const fn write_data(&self, data: &mut [i16; BREWING_DATA_SLOTS]) {
         data[DATA_BREW_TIME] = self.brew_time as i16;
         data[DATA_FUEL_USES] = self.fuel as i16;
         data[DATA_TOTAL_BREW_TIME] = self.total_brew_time as i16;
         data[DATA_TOTAL_FUEL_USES] = self.total_fuel as i16;
-        data
     }
 
     fn is_brewable(&mut self) -> bool {
@@ -169,12 +166,6 @@ impl BrewingStandContainer {
     }
 
     fn consume_fuel(&mut self, brewing_fuel: &BrewingFuel, dropped: &mut SmallVec<[ItemStack; 1]>) {
-        // Steel has no runtime context-provider registry, so the build script
-        // folds literal providers and only preserves non-literal ones as
-        // references. A reference falls back to the defaults below; every
-        // built-in brewing fuel provider is literal, so this only affects
-        // plugin fuel data. The fallbacks match vanilla's `getUses` (0) and
-        // `getSpeedMultiplier` (1.0) defaults.
         self.fuel = brewing_fuel.uses.constant_value().unwrap_or(0);
         self.total_fuel = self.fuel;
         self.speed_multiplier = brewing_fuel
@@ -194,7 +185,7 @@ impl BrewingStandContainer {
     }
 
     fn potion_bits(&self) -> [bool; 3] {
-        from_fn(|slot| !self.items[slot].is_empty())
+        array::from_fn(|slot| !self.items[slot].is_empty())
     }
 
     fn tick(&mut self) -> BrewingStandTick {
@@ -364,7 +355,7 @@ impl BlockEntity for BrewingStandBlockEntity {
     fn pre_remove_side_effects(&self, pos: BlockPos, _state: BlockStateId) {
         let items = {
             let mut container = self.container.lock();
-            mem::replace(&mut container.items, from_fn(|_| ItemStack::empty()))
+            mem::replace(&mut container.items, array::from_fn(|_| ItemStack::empty()))
         };
         if let Some(world) = self.get_level() {
             for item in items {
@@ -393,7 +384,6 @@ impl BlockEntity for BrewingStandBlockEntity {
         container.speed_multiplier = nbt
             .float_value("speed_multiplier")
             .unwrap_or(DEFAULT_SPEED_MULTIPLIER);
-        // The previous potion-bits snapshot is not persisted.
         container.last_potion_count = None;
     }
 

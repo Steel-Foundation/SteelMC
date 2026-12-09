@@ -1,15 +1,13 @@
 //! Heterogeneous recipe storage with typed per-type views.
 
-use std::sync::OnceLock;
-
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use steel_utils::{Downcast as _, DowncastType, Identifier};
 
 use super::{
     BrewingRecipe, ErasedRecipe, Ingredient, Recipe, RecipeData, RecipeInput, RecipeMatches,
     RecipeType, RecipeTypeEntryRef, RecipeTypeRegistry, vanilla_recipe_types,
 };
-use crate::{RegistryEntry, items::ItemRef};
+use crate::items::ItemRef;
 
 /// Type-erased recipe reference returned by all-recipe and key lookup APIs.
 #[derive(Clone, Copy)]
@@ -181,10 +179,6 @@ pub struct RecipeRegistry {
     recipes: Vec<UntypedRecipeRef>,
     by_key: FxHashMap<Identifier, usize>,
     by_type: FxHashMap<Identifier, Vec<usize>>,
-    /// Item ids accepted by brewing potion slots, derived from recipe inputs.
-    brewing_inputs: OnceLock<FxHashSet<usize>>,
-    /// Item ids accepted by brewing reagent slots, derived from recipe reagents.
-    brewing_reagents: OnceLock<FxHashSet<usize>>,
     allows_registering: bool,
 }
 
@@ -195,8 +189,6 @@ impl RecipeRegistry {
             recipes: Vec::new(),
             by_key: FxHashMap::default(),
             by_type: FxHashMap::default(),
-            brewing_inputs: OnceLock::new(),
-            brewing_reagents: OnceLock::new(),
             allows_registering: true,
         }
     }
@@ -285,15 +277,6 @@ impl RecipeRegistry {
                 .push(index);
         }
         self.allows_registering = false;
-
-        // Rebuild the derived brewing sets from the frozen recipe order so a
-        // lazy lookup made before freeze cannot keep a partial set.
-        self.brewing_inputs = OnceLock::new();
-        self.brewing_reagents = OnceLock::new();
-        let inputs = self.brewing_property_set(|recipe| &recipe.input.ingredient);
-        let reagents = self.brewing_property_set(|recipe| &recipe.reagent.ingredient);
-        let _ = self.brewing_inputs.set(inputs);
-        let _ = self.brewing_reagents.set(reagents);
     }
 
     #[must_use]
@@ -328,9 +311,7 @@ impl RecipeRegistry {
     /// Derived from the input ingredient of every registered brewing recipe.
     #[must_use]
     pub fn is_brewing_input(&self, item: ItemRef) -> bool {
-        self.brewing_inputs
-            .get_or_init(|| self.brewing_property_set(|recipe| &recipe.input.ingredient))
-            .contains(&item.id())
+        self.brewing_ingredient_matches(|recipe| &recipe.input.ingredient, item)
     }
 
     /// Returns whether `item` can be placed in a brewing-stand ingredient slot.
@@ -338,20 +319,17 @@ impl RecipeRegistry {
     /// Derived from the reagent ingredient of every registered brewing recipe.
     #[must_use]
     pub fn is_brewing_reagent(&self, item: ItemRef) -> bool {
-        self.brewing_reagents
-            .get_or_init(|| self.brewing_property_set(|recipe| &recipe.reagent.ingredient))
-            .contains(&item.id())
+        self.brewing_ingredient_matches(|recipe| &recipe.reagent.ingredient, item)
     }
 
-    fn brewing_property_set(
+    fn brewing_ingredient_matches(
         &self,
         ingredient: impl Fn(&BrewingRecipe) -> &Ingredient,
-    ) -> FxHashSet<usize> {
+        item: ItemRef,
+    ) -> bool {
         self.by_type(&vanilla_recipe_types::BREWING)
             .iter()
-            .flat_map(|recipe| ingredient(recipe.data()).get_items())
-            .map(RegistryEntry::id)
-            .collect()
+            .any(|recipe| ingredient(recipe.data()).test_item(item))
     }
 
     /// Iterates every matching recipe in deterministic key order.

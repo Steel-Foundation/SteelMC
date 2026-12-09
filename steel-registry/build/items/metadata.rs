@@ -182,8 +182,7 @@ fn context_provider(kind: &str, key: &str, field: &str) -> Option<Value> {
     if namespace != "minecraft" {
         return None;
     }
-    let path =
-        format!("../steel-utils/build_assets/builtin_datapacks/minecraft/{kind}/{path}.json");
+    let path = format!("{}/{kind}/{path}.json", crate::DATAPACK_ROOT);
     let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
         panic!("{field} references {kind} {key:?}, which could not be read from {path}: {error}")
     });

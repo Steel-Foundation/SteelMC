@@ -1,12 +1,14 @@
 //! Brewing-stand menu.
 
-use std::array::from_fn;
+use std::array;
 
 use steel_registry::recipe::PotionIngredient;
 use steel_registry::vanilla_menu_types;
 use steel_utils::{DowncastType, DowncastTypeKey, locks::Shared};
 
-use crate::block_entity::entities::{BREWING_DATA_SLOTS, BrewingStandContainer};
+use crate::block_entity::entities::{
+    BREWING_DATA_SLOTS, BrewingStandContainer, POTION_SLOTS, SLOT_FUEL, SLOT_INGREDIENT,
+};
 use crate::inventory::menu::builder::SectionKind;
 use crate::inventory::prelude::*;
 use crate::inventory::slots::{FuelSlot, IngredientsSlot, PotionSlot};
@@ -23,23 +25,23 @@ pub fn brewing_stand_menu(
 
     let potions = builder.section_at(
         container.clone(),
-        [0, 1, 2],
+        POTION_SLOTS,
         SectionKind::custom(|container, index| Box::new(PotionSlot::new(container.clone(), index))),
     );
     let ingredient = builder.section_at(
         container.clone(),
-        [3],
+        [SLOT_INGREDIENT],
         SectionKind::custom(|container, index| {
             Box::new(IngredientsSlot::new(container.clone(), index))
         }),
     );
     let fuel = builder.section_at(
         container.clone(),
-        [4],
+        [SLOT_FUEL],
         SectionKind::custom(|container, index| Box::new(FuelSlot::new(container.clone(), index))),
     );
     let player = builder.player_inventory(&inventory);
-    let data = from_fn(|_| builder.data_slot(0));
+    let data = array::from_fn(|_| builder.data_slot(0));
 
     builder.build(BrewingStandMenuKind {
         container,
@@ -73,7 +75,9 @@ impl BrewingStandMenuKind {
         else {
             return;
         };
-        for (slot, value) in self.data.into_iter().zip(container.data()) {
+        let mut values = [0; BREWING_DATA_SLOTS];
+        container.write_data(&mut values);
+        for (slot, value) in self.data.iter().zip(values) {
             slot.set(behavior, value);
         }
     }
