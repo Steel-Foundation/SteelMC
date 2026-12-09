@@ -46,6 +46,11 @@ use crate::entity::{
 use crate::physics::MoveResult;
 use crate::player::Player;
 use crate::world::{DifficultyInstance, World};
+use crate::worldgen::spawn::finalize::{
+    DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, required_variant, variant_initializer,
+    with_ageable_group,
+};
+use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 
 const CHICKEN_BABY_PASSENGER_ATTACHMENTS: [EntityAttachmentPoint; 1] =
     [EntityAttachmentPoint::new(0.0, 0.375, 0.0)];
@@ -145,6 +150,27 @@ impl ChickenEntity {
         <Self as Animal>::check_animal_spawn_rules(entity_type, level, spawn_reason, pos, random)
     };
 
+    pub(crate) const WORLDGEN_SPAWN_RULE: WorldgenSpawnRule =
+        WorldgenSpawnRule::new(|level, spawn_reason, pos| {
+            <Self as Animal>::check_animal_spawn_placement(level, spawn_reason, pos)
+        });
+
+    pub(crate) const WORLDGEN_SPAWN_GROUP: SpawnGroupFactory = |run| {
+        with_ageable_group(run, DEFAULT_AGEABLE_GROUP_DATA, (), |(), _, context| {
+            let variant = REGISTRY
+                .chicken_variants
+                .select_spawn_variant(context.biome, context.random);
+            let sound =
+                required_variant(REGISTRY.chicken_sound_variants.pick_random(context.random));
+            Sample::typed(variant_initializer(
+                variant,
+                sound,
+                Self::set_variant,
+                Self::set_sound_variant,
+            ))
+        });
+    };
+
     /// Creates a new chicken at runtime.
     #[must_use]
     pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
@@ -192,7 +218,7 @@ impl ChickenEntity {
                     |item_stack| {
                         REGISTRY
                             .items
-                            .is_in_tag(item_stack.item(), &ItemTag::CHICKEN_FOOD)
+                            .is_in_tag(item_stack.item(), ItemTag::CHICKEN_FOOD)
                     },
                     false,
                 ),
@@ -272,7 +298,7 @@ impl ChickenEntity {
     pub fn is_food(item_stack: &ItemStack) -> bool {
         REGISTRY
             .items
-            .is_in_tag(item_stack.item(), &ItemTag::CHICKEN_FOOD)
+            .is_in_tag(item_stack.item(), ItemTag::CHICKEN_FOOD)
     }
 
     /// Returns whether this chicken is currently ridden by a chicken jockey mob.

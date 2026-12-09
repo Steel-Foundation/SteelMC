@@ -211,10 +211,6 @@ impl MenuKind for FurnaceMenuKind {
         }
         Some(clicked)
     }
-
-    fn can_take_item_for_pick_all(&self, _carried: &ItemStack, slot_index: usize) -> bool {
-        !self.result.contains(slot_index)
-    }
 }
 
 #[cfg(test)]

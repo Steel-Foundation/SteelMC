@@ -75,7 +75,7 @@ impl PotionIngredient {
         REGISTRY.recipes.is_brewing_input(stack.item())
             || REGISTRY.items.is_in_tag(
                 stack.item(),
-                &vanilla_item_tags::ItemTag::BREWING_POTION_INPUTS,
+                vanilla_item_tags::ItemTag::BREWING_POTION_INPUTS,
             )
     }
 }

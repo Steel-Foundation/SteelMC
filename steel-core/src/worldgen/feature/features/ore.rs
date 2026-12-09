@@ -224,6 +224,8 @@ impl FeatureDecorationRunner {
         pending_no_air_sections: &mut SmallVec<[PendingOreSection; 8]>,
     ) -> u64 {
         let mut placed = 0_u64;
+        let mut y_distances_squared = SmallVec::<[f64; 16]>::new();
+        let mut z_distances_squared = SmallVec::<[f64; 16]>::new();
 
         for node in vein_nodes {
             let radius = node[3];
@@ -243,6 +245,19 @@ impl FeatureDecorationRunner {
                 continue;
             }
 
+            // Each axis distance is independent of the other coordinates.
+            // Keep the division and the X/Y/Z addition order for boundary points.
+            y_distances_squared.clear();
+            y_distances_squared.extend((y_min..=y_max).map(|y| {
+                let distance = (f64::from(y) + 0.5 - node[1]) / radius;
+                distance * distance
+            }));
+            z_distances_squared.clear();
+            z_distances_squared.extend((z_min..=z_max).map(|z| {
+                let distance = (f64::from(z) + 0.5 - node[2]) / radius;
+                distance * distance
+            }));
+
             for x in x_min..=x_max {
                 let x_offset = i64::from(x) - i64::from(x_start);
                 let x_distance = (f64::from(x) + 0.5 - node[0]) / radius;
@@ -251,21 +266,19 @@ impl FeatureDecorationRunner {
                     continue;
                 }
 
-                for y in y_min..=y_max {
+                for (y, &y_distance_squared) in (y_min..=y_max).zip(&y_distances_squared) {
                     let y_offset = i64::from(y) - i64::from(y_start);
-                    let y_distance = (f64::from(y) + 0.5 - node[1]) / radius;
-                    let x_y_distance_squared = x_distance_squared + y_distance * y_distance;
+                    let x_y_distance_squared = x_distance_squared + y_distance_squared;
                     if x_y_distance_squared >= 1.0 {
                         continue;
                     }
 
-                    for z in z_min..=z_max {
-                        let z_offset = i64::from(z) - i64::from(z_start);
-                        let z_distance = (f64::from(z) + 0.5 - node[2]) / radius;
-                        if x_y_distance_squared + z_distance * z_distance >= 1.0 {
+                    for (z, &z_distance_squared) in (z_min..=z_max).zip(&z_distances_squared) {
+                        if x_y_distance_squared + z_distance_squared >= 1.0 {
                             continue;
                         }
 
+                        let z_offset = i64::from(z) - i64::from(z_start);
                         if PROFILE {
                             sections.record_ore_candidate_position();
                         }

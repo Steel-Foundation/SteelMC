@@ -12,7 +12,7 @@ impl FeatureDecorationRunner {
         origin: BlockPos,
     ) -> bool {
         let below_state = region.block_state(origin.below());
-        if !below_state.get_block().has_tag(&BlockTag::NYLIUM) {
+        if !below_state.get_block().has_tag(BlockTag::NYLIUM) {
             return false;
         }
 

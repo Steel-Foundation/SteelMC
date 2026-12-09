@@ -160,7 +160,7 @@ impl FeatureDecorationRunner {
             if state_to_place.get_block() != current_state.get_block() {
                 if !registry
                     .blocks
-                    .is_in_tag(current_state.get_block(), &config.replaceable)
+                    .is_in_tag(current_state.get_block(), config.replaceable)
                 {
                     return i != 0;
                 }

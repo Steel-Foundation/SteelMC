@@ -300,7 +300,7 @@ impl FeatureDecorationRunner {
             return false;
         }
 
-        if existing_state.get_block().has_tag(&BlockTag::FIRE) {
+        if existing_state.get_block().has_tag(BlockTag::FIRE) {
             return false;
         }
 

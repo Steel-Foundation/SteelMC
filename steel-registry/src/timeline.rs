@@ -196,7 +196,7 @@ crate::impl_registry!(
     timelines_by_key,
     timelines
 );
-crate::impl_tagged_registry!(TimelineRegistry, timelines_by_key, "timeline");
+crate::impl_tagged_registry!(TimelineRegistry, "timeline");
 
 #[cfg(test)]
 mod tests {

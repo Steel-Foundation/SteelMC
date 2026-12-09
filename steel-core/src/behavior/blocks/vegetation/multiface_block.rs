@@ -4,10 +4,10 @@ use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, Direction};
 use steel_registry::blocks::shapes::{self, SupportType, is_block_local_face_sturdy};
 use steel_registry::fluid::FluidStateExt;
-use steel_registry::{REGISTRY, vanilla_blocks};
+use steel_registry::{REGISTRY, vanilla_blocks, vanilla_fluids};
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
-use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
+use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::multiface_face_property;
 use crate::behavior::context::BlockPlaceContext;
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
@@ -20,6 +20,31 @@ use super::BlockRef;
 #[block_behavior]
 pub struct MultifaceBlock {
     block: BlockRef,
+    base_state: BlockStateId,
+    states: Box<[MultifaceState]>,
+}
+
+#[derive(Clone, Copy)]
+struct MultifaceState {
+    faces: u8,
+    waterlogged: bool,
+}
+
+impl MultifaceState {
+    const fn face_bit(direction: Direction) -> u8 {
+        1 << direction.get_3d_data_value()
+    }
+
+    fn from_state(state: BlockStateId) -> Self {
+        let faces = Direction::ALL
+            .into_iter()
+            .filter(|&direction| MultifaceBlock::has_face(state, direction))
+            .fold(0, |faces, direction| faces | Self::face_bit(direction));
+        Self {
+            faces,
+            waterlogged: state.try_get_value(WATERLOGGED) == Some(true),
+        }
+    }
 }
 
 pub(super) struct MultifaceSpreader {
@@ -64,10 +89,27 @@ pub(crate) fn multiface_spread_pos(
 const WATERLOGGED: &BoolProperty = &BlockStateProperties::WATERLOGGED;
 
 impl MultifaceBlock {
-    /// Creates a new multiface block behavior.
+    /// Creates a multiface behavior from the block's registered states.
     #[must_use]
-    pub const fn new(block: BlockRef) -> Self {
-        Self { block }
+    pub fn new(block: BlockRef) -> Self {
+        let base_state = REGISTRY.blocks.get_base_state_id(block);
+        let states = (0..block.state_count())
+            .map(|offset| MultifaceState::from_state(BlockStateId(base_state.0 + offset)))
+            .collect();
+        Self {
+            block,
+            base_state,
+            states,
+        }
+    }
+
+    fn state_data(&self, state: BlockStateId) -> MultifaceState {
+        state
+            .0
+            .checked_sub(self.base_state.0)
+            .and_then(|offset| self.states.get(usize::from(offset)))
+            .copied()
+            .unwrap_or_else(|| MultifaceState::from_state(state))
     }
 
     /// Returns whether a face of the multiface block at `pos` can attach to the
@@ -183,24 +225,10 @@ impl MultifaceBlock {
             .unwrap_or(false)
     }
 
-    fn has_any_face(state: BlockStateId) -> bool {
-        Direction::ALL
-            .iter()
-            .any(|direction| Self::has_face(state, *direction))
-    }
-
     fn has_any_vacant_face(state: BlockStateId) -> bool {
         Direction::ALL
             .iter()
             .any(|direction| !Self::has_face(state, *direction))
-    }
-
-    fn remove_face(state: BlockStateId, property: &BoolProperty) -> BlockStateId {
-        let new_state = state.set_value(property, false);
-        if Self::has_any_face(new_state) {
-            return new_state;
-        }
-        vanilla_blocks::AIR.default_state()
     }
 }
 
@@ -385,18 +413,26 @@ impl BlockBehavior for MultifaceBlock {
         neighbor_pos: BlockPos,
         neighbor_state: BlockStateId,
     ) -> BlockStateId {
-        schedule_water_tick_if_waterlogged(state, world, pos);
+        let data = self.state_data(state);
+        if data.waterlogged {
+            let delay = world.fluid_tick_delay(&vanilla_fluids::WATER);
+            world.schedule_fluid_tick_default(pos, &vanilla_fluids::WATER, delay);
+        }
 
-        if !MultifaceBlock::has_any_face(state) {
+        if data.faces == 0 {
             return vanilla_blocks::AIR.default_state();
         }
 
-        if Self::has_face(state, direction)
-            && !Self::can_attach_to_state(world, direction, neighbor_pos, neighbor_state)
+        let face = MultifaceState::face_bit(direction);
+        if data.faces & face == 0
+            || Self::can_attach_to_state(world, direction, neighbor_pos, neighbor_state)
         {
-            return Self::remove_face(state, multiface_face_property(direction));
+            return state;
         }
-        state
+        if data.faces == face {
+            return vanilla_blocks::AIR.default_state();
+        }
+        state.set_value(multiface_face_property(direction), false)
     }
 
     fn can_be_replaced(&self, state: BlockStateId, context: &BlockPlaceContext<'_>) -> bool {

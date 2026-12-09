@@ -402,8 +402,12 @@ impl Player {
             self.position().y,
             self.is_descending(),
         );
-        let new_collision =
-            is_colliding_with_new_shapes(&collision_world, old_aabb, new_aabb, self.is_crouching());
+        let new_collision = is_colliding_with_new_shapes(
+            &collision_world,
+            old_aabb,
+            new_aabb,
+            self.is_descending(),
+        );
 
         if (MovementCollisionValidation {
             no_physics: self.no_physics(),
@@ -960,7 +964,11 @@ impl Player {
 
         self.reset_last_action_time();
 
-        self.set_crouching(input.shift());
+        if input.shift() && self.game_mode() == GameType::Spectator {
+            self.set_camera(self.id());
+        } else {
+            self.set_crouching(input.shift());
+        }
     }
 
     /// Handles a player command packet (sprinting, elytra, leaving bed, etc).

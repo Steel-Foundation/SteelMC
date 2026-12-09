@@ -40,6 +40,10 @@ use crate::entity::{
 use crate::physics::MoveResult;
 use crate::player::Player;
 use crate::world::{DifficultyInstance, World};
+use crate::worldgen::spawn::finalize::{
+    DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, typed_initializer, with_ageable_group,
+};
+use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 
 use color_spawn_rules::TEMPERATE_SPAWN_CONFIGURATION;
 mod color_spawn_rules;
@@ -83,6 +87,20 @@ impl SheepEntity {
         <Self as Animal>::check_animal_spawn_rules(entity_type, level, spawn_reason, pos, random)
     };
 
+    pub(crate) const WORLDGEN_SPAWN_RULE: WorldgenSpawnRule =
+        WorldgenSpawnRule::new(|level, spawn_reason, pos| {
+            <Self as Animal>::check_animal_spawn_placement(level, spawn_reason, pos)
+        });
+
+    pub(crate) const WORLDGEN_SPAWN_GROUP: SpawnGroupFactory = |run| {
+        with_ageable_group(run, DEFAULT_AGEABLE_GROUP_DATA, (), |(), _, context| {
+            let color = Self::random_sheep_color(context.biome, context.random);
+            Sample::typed(typed_initializer(move |sheep: &Self| {
+                sheep.set_color(color);
+            }))
+        });
+    };
+
     /// Creates a new sheep entity.
     #[must_use]
     pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
@@ -123,7 +141,7 @@ impl SheepEntity {
                     |item_stack| {
                         REGISTRY
                             .items
-                            .is_in_tag(item_stack.item(), &ItemTag::SHEEP_FOOD)
+                            .is_in_tag(item_stack.item(), ItemTag::SHEEP_FOOD)
                     },
                     false,
                 ),
@@ -151,7 +169,7 @@ impl SheepEntity {
     pub fn is_food(item_stack: &ItemStack) -> bool {
         REGISTRY
             .items
-            .is_in_tag(item_stack.item(), &ItemTag::SHEEP_FOOD)
+            .is_in_tag(item_stack.item(), ItemTag::SHEEP_FOOD)
     }
 
     /// Returns the current wool color (vanilla `Sheep.getColor`).

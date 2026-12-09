@@ -156,8 +156,8 @@ impl BlockBehavior for ChiseledBookShelfBlock {
         hit_result: &BlockHitResult,
         inv: &mut InventoryAccess,
     ) -> InteractionResult {
-        let is_bookshelf_book = inv
-            .with_item(|item| !item.is_empty() && item.item().has_tag(&ItemTag::BOOKSHELF_BOOKS));
+        let is_bookshelf_book =
+            inv.with_item(|item| !item.is_empty() && item.item().has_tag(ItemTag::BOOKSHELF_BOOKS));
         if !is_bookshelf_book {
             return InteractionResult::TryEmptyHandInteraction;
         }

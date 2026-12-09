@@ -332,6 +332,8 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         // Reuse Z partials across X without changing vanilla's Z/X/Y arithmetic.
         let mut z_partials =
             vec![[f32x4::splat(0.0); 2]; cell_width as usize * corners_y * channel_batches];
+        let mut values_by_y = [[0.0_f32; MAX_INTERP]; MAX_CELL_HEIGHT];
+        let mut beard_column = beardifier.map(|_| vec![0.0_f32; cell_count_y * y_count]);
 
         for cell_x_idx in 0..cell_count_xz {
             let s0: &[f32] = &self.slices[cell_x_idx][..];
@@ -408,13 +410,19 @@ impl<N: DimensionNoises> NoiseChunk<N> {
 
                     for z_in_cell in 0..cell_width {
                         let local_z = (cell_z_idx as i32 * cell_width + z_in_cell) as usize;
+                        if let Some((beard, samples)) = beardifier.zip(beard_column.as_mut()) {
+                            beard.fill_column(
+                                cell_min_x + x_in_cell,
+                                cell_min_z + z_in_cell,
+                                self.cell_min_y * cell_height,
+                                samples,
+                            );
+                        }
 
                         for cell_y_idx in (0..cell_count_y).rev() {
                             let cell_world_y = (self.cell_min_y + cell_y_idx as i32) * cell_height;
                             let row =
                                 (z_in_cell as usize * corners_y + cell_y_idx) * channel_batches;
-                            let mut values_by_y = [[0.0_f32; MAX_INTERP]; MAX_CELL_HEIGHT];
-
                             if N::interpolated_count() <= INTERPOLATION_LANES {
                                 for (batch, channel) in
                                     (0..interp_count).step_by(INTERPOLATION_LANES).enumerate()
@@ -516,14 +524,8 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                                 // would put it inside the squeeze and trilerp it linearly across
                                 // the cell, both of which diverge from vanilla for large beardifier
                                 // values inside a structure's pieces.
-                                let world_x = cell_x_idx as i32 * cell_width
-                                    + x_in_cell
-                                    + self.first_cell_x * cell_width;
-                                let world_z = cell_z_idx as i32 * cell_width
-                                    + z_in_cell
-                                    + self.first_cell_z * cell_width;
-                                if let Some(beard) = beardifier {
-                                    density += beard.compute(world_x, world_y, world_z) as f32;
+                                if let Some(samples) = &beard_column {
+                                    density += samples[cell_y_idx * y_count + y_in_cell as usize];
                                 }
 
                                 place_block(

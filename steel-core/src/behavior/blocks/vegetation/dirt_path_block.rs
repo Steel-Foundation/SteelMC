@@ -46,7 +46,7 @@ impl BlockBehavior for PathBlock {
 
     fn can_survive(&self, _state: BlockStateId, world: &dyn LevelReader, pos: BlockPos) -> bool {
         let above = world.get_block_state(pos.above());
-        !above.is_solid() || above.get_block().has_tag(&BlockTag::FENCE_GATES)
+        !above.is_solid() || above.get_block().has_tag(BlockTag::FENCE_GATES)
     }
 
     fn update_shape(

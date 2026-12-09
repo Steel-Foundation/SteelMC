@@ -88,7 +88,7 @@ pub trait FlowingFluid: FluidBehavior {
         // Vanilla: canMaybePassThrough (source check + canHoldAnyFluid + wall check)
         //          + canBeReplacedWith + canHoldSpecificFluid
         let can_spread_down = world.is_in_valid_bounds(below)
-            && !(self.is_same(below_fluid.fluid_id) && below_fluid.is_source())
+            && !(below_fluid.is_source() && self.is_same(below_fluid.fluid_id))
             && can_hold_any_fluid_state(below_state)
             && can_pass_through_wall(world, pos, block_state, below, below_state, Direction::Down);
 
@@ -179,7 +179,7 @@ pub trait FlowingFluid: FluidBehavior {
         for dir in Direction::HORIZONTAL {
             let neighbor = dir.relative(pos);
             let f = world.get_block_state(neighbor).get_fluid_state();
-            if self.is_same(f.fluid_id) && f.is_source() {
+            if f.is_source() && self.is_same(f.fluid_id) {
                 count += 1;
             }
         }

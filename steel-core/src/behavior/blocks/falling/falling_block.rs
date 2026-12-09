@@ -70,7 +70,7 @@ impl FallingBlock {
     pub fn is_free(state: BlockStateId) -> bool {
         let block = state.get_block();
         state.is_air()
-            || block.has_tag(&BlockTag::FIRE)
+            || block.has_tag(BlockTag::FIRE)
             || block.config.liquid
             || state.is_replaceable()
     }

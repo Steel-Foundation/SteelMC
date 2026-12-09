@@ -76,7 +76,7 @@ pub fn beacon(
         SectionKind::restricted(|_, stack| {
             REGISTRY.items.is_in_tag(
                 stack.item(),
-                &vanilla_item_tags::ItemTag::BEACON_PAYMENT_ITEMS,
+                vanilla_item_tags::ItemTag::BEACON_PAYMENT_ITEMS,
             )
         }),
     );

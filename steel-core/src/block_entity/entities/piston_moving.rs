@@ -145,7 +145,7 @@ impl PistonMovingBlockEntity {
     pub fn progress(&self, partial_tick: f32) -> f32 {
         let partial_tick = partial_tick.min(1.0);
         let moving = self.moving.lock();
-        (moving.progress - moving.progress_o).mul_add(partial_tick, moving.progress_o)
+        moving.progress_o + partial_tick * (moving.progress - moving.progress_o)
     }
 
     /// Returns the movement direction, which reverses while retracting.
@@ -609,7 +609,7 @@ impl BlockEntity for PistonMovingBlockEntity {
         let view = NbtCompoundView::from(nbt);
         let mut moving = self.moving.lock();
         moving.moved_state = view
-            .compound("blockState")
+            .get("blockState")
             .and_then(block_state_nbt::load)
             .unwrap_or_else(|| vanilla_blocks::AIR.default_state());
         moving.direction = PistonMovingState::direction_from_legacy_id(

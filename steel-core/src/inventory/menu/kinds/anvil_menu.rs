@@ -370,7 +370,7 @@ impl MenuKind for AnvilKind {
         let state = self.world.get_block_state(self.block_pos);
         REGISTRY
             .blocks
-            .is_in_tag(state.get_block(), &BlockTag::ANVIL)
+            .is_in_tag(state.get_block(), BlockTag::ANVIL)
             && player.is_within_block_interaction_range_with_buffer(
                 self.block_pos,
                 f64::from(DEFAULT_DISTANCE_BUFFER),

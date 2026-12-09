@@ -133,7 +133,7 @@ impl Entity for EndCrystalEntity {
         self.set_removed(RemovalReason::Killed);
 
         // A crystal destroyed by another explosion does not chain-detonate.
-        if !source.is(&DamageTypeTag::IS_EXPLOSION) {
+        if !source.is(DamageTypeTag::IS_EXPLOSION) {
             let mut options = ExplosionOptions::new(
                 self.position(),
                 EXPLOSION_RADIUS,
