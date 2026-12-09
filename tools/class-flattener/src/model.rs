@@ -148,13 +148,13 @@ impl MethodDecl {
         let params: Vec<String> = self
             .params
             .iter()
-            .map(|p| {
-                let ty = if p.ty == "*" {
-                    p.raw_ty.as_str()
+            .map(|param| {
+                let ty = if param.ty == "*" {
+                    param.raw_ty.as_str()
                 } else {
-                    p.ty.as_str()
+                    param.ty.as_str()
                 };
-                if p.varargs {
+                if param.varargs {
                     format!("{}...", ty.trim_end_matches("[]"))
                 } else {
                     ty.to_owned()
@@ -182,7 +182,7 @@ impl MethodDecl {
         self.body.is_some_and(|body| {
             let mut cursor = body.walk();
             body.named_children(&mut cursor)
-                .all(|c| matches!(c.kind(), "line_comment" | "block_comment"))
+                .all(|child| matches!(child.kind(), "line_comment" | "block_comment"))
         })
     }
 
@@ -204,6 +204,6 @@ impl MethodDecl {
                 .params
                 .iter()
                 .zip(&other.params)
-                .all(|(a, b)| a.ty == b.ty || a.ty == "*" || b.ty == "*")
+                .all(|(left, right)| left.ty == right.ty || left.ty == "*" || right.ty == "*")
     }
 }

@@ -282,10 +282,14 @@ pub fn apply_inside_block_effect<E: Entity + ?Sized>(
     } else {
         0
     };
+    let ignite_ticks = effect_type
+        .ignite_ticks()
+        .map_or(0, |ticks| entity.scaled_ignite_ticks(ticks));
     entity.base().apply_inside_block_effect(
         effect_type,
         entity.can_freeze(),
         entity.fire_immune(),
+        ignite_ticks,
         fire_ignite_extra_ticks,
         entity.ticks_required_to_freeze(),
         entity.remaining_fire_ticks_cap(),

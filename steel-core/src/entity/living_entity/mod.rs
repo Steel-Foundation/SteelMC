@@ -49,6 +49,7 @@ pub use dismount::dismount_poses;
 pub use effects::can_be_affected;
 pub use environment::{
     can_freeze, can_stand_on_fluid, is_affected_by_fluids, is_on_non_air_block_for_frost,
+    scaled_ignite_ticks,
 };
 pub use equipment::{
     does_emit_equip_event, equip_sound, handle_extra_items_created_on_use, has_infinite_materials,
@@ -488,6 +489,7 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E, LivingLayer> {
         check_fall_damage: check_fall_damage::<E>,
         cause_fall_damage: cause_fall_damage::<E>,
         can_freeze: can_freeze::<E>,
+        scaled_ignite_ticks: scaled_ignite_ticks::<E>,
         block_speed_factor: block_speed_factor::<E>,
         on_below_world: on_below_world::<E>,
         is_alive: is_alive::<E>,

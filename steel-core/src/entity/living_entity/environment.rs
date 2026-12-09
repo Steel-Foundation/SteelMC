@@ -238,6 +238,20 @@ pub fn can_freeze<E: Parts>(entity: &E) -> bool {
     entity::can_freeze(entity)
 }
 
+/// `LivingEntity`'s [`EntityProps::scaled_ignite_ticks`].
+///
+/// Scales an ignite duration by `BURNING_TIME`, matching vanilla's
+/// `LivingEntity.igniteForTicks` override.
+#[must_use]
+pub fn scaled_ignite_ticks<E: Parts>(entity: &E, number_of_ticks: i32) -> i32 {
+    let burning_time = entity
+        .living()
+        .attributes()
+        .lock()
+        .required_value(vanilla_attributes::BURNING_TIME);
+    (f64::from(number_of_ticks) * burning_time).ceil() as i32
+}
+
 /// `LivingEntity`'s [`LivingProps::is_affected_by_fluids`].
 ///
 /// Returns whether this entity is affected by fluid physics; true by default.

@@ -50,7 +50,7 @@ pub use combat::{
 };
 pub use fire::{
     can_freeze, fire_ignite_extra_ticks, fire_immune, fire_immune_ticks, remaining_fire_ticks_cap,
-    should_play_lava_hurt_sound,
+    scaled_ignite_ticks, should_play_lava_hurt_sound,
 };
 pub use fluids::{
     do_water_splash_effect, is_pushed_by_fluid, is_swimming, on_above_bubble_column,

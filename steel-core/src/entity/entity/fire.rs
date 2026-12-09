@@ -124,8 +124,10 @@ pub trait EntityFireAndFreeze: Entity {
 
     /// Ignites this entity for a vanilla tick duration.
     fn ignite_for_ticks(&self, number_of_ticks: i32) {
-        self.base()
-            .ignite_for_ticks(number_of_ticks, self.remaining_fire_ticks_cap());
+        self.base().ignite_for_ticks(
+            self.scaled_ignite_ticks(number_of_ticks),
+            self.remaining_fire_ticks_cap(),
+        );
         self.sync_base_fire_freeze_entity_data();
     }
 
@@ -165,6 +167,11 @@ pub const fn remaining_fire_ticks_cap<E: Entity + ?Sized>(_entity: &E) -> Option
 /// `Entity`'s [`EntityProps::fire_ignite_extra_ticks`].
 pub const fn fire_ignite_extra_ticks<E: Entity + ?Sized>(_entity: &E) -> i32 {
     0
+}
+
+/// `Entity`'s [`EntityProps::scaled_ignite_ticks`].
+pub const fn scaled_ignite_ticks<E: Entity + ?Sized>(_entity: &E, number_of_ticks: i32) -> i32 {
+    number_of_ticks
 }
 
 /// `Entity`'s [`EntityProps::can_freeze`].

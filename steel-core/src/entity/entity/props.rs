@@ -326,6 +326,8 @@ entity_props! {
     fn remaining_fire_ticks_cap() -> Option<i32>;
     /// Returns extra ticks added by fire-block ignition before 8-second ignition.
     fn fire_ignite_extra_ticks() -> i32;
+    /// Scales an ignite duration for `LivingEntity`'s `BURNING_TIME` attribute.
+    fn scaled_ignite_ticks(number_of_ticks: i32) -> i32;
     /// Moves this entity to `pos`, keeping its current rotation.
     fn teleport_to(pos: DVec3) -> Result<(), EntityMoveError>;
     /// Returns the block position used for movement-affecting block properties.

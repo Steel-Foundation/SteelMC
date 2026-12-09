@@ -367,10 +367,6 @@ impl World {
         .await
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "wires world subsystems in one constructor"
-    )]
     pub(crate) async fn new_with_config_and_encoding_pool(
         chunk_runtime: Arc<Runtime>,
         key: Identifier,
@@ -380,13 +376,6 @@ impl World {
         generation_pool: Arc<rayon::ThreadPool>,
         chunk_encoding_pool: Arc<rayon::ThreadPool>,
     ) -> io::Result<Arc<Self>> {
-        let view_distance = config.view_distance;
-        let simulation_distance = config.simulation_distance;
-        let max_chained_neighbor_updates = config.max_chained_neighbor_updates;
-        let compression = config.compression;
-        let is_flat = config.is_flat;
-        let sea_level = config.sea_level;
-        let default_gamemode = config.default_gamemode;
         // Create storage backend based on config
         let storage: Arc<ChunkStorage> = match &config.storage {
             WorldStorageConfig::Disk { path } => {
@@ -438,13 +427,13 @@ impl World {
                 chunk_runtime,
                 Weak::clone(weak_self),
                 dimension_type,
-                sea_level,
+                config.sea_level,
                 storage,
                 config.generator,
                 generation_pool,
                 chunk_encoding_pool,
-                view_distance,
-                simulation_distance,
+                config.view_distance,
+                config.simulation_distance,
                 ticket_storage,
             ));
             chunk_map.start_generation_refill_loop();
@@ -466,16 +455,18 @@ impl World {
                 ))),
                 world_border: SyncMutex::new(world_border),
                 sleep_status: SyncMutex::new(sleep_status::SleepStatus::default()),
-                view_distance,
-                simulation_distance,
-                compression,
-                is_flat,
-                sea_level,
-                default_gamemode: AtomicI8::new(default_gamemode.into()),
+                view_distance: config.view_distance,
+                simulation_distance: config.simulation_distance,
+                compression: config.compression,
+                is_flat: config.is_flat,
+                sea_level: config.sea_level,
+                default_gamemode: AtomicI8::new(config.default_gamemode.into()),
                 tick_runs_normally: AtomicBool::new(true),
                 handling_tick: AtomicBool::new(false),
                 block_events: SyncMutex::new(BlockEventQueue::default()),
-                neighbor_updater: CollectingNeighborUpdater::new(max_chained_neighbor_updates),
+                neighbor_updater: CollectingNeighborUpdater::new(
+                    config.max_chained_neighbor_updates,
+                ),
                 entity_manager: WorldEntityManager::new(),
                 domain_entity_directory: SyncRwLock::new(None),
                 block_entity_tickers: block_entity_ticker::WorldBlockEntityTickers::new(),
