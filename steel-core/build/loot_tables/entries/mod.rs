@@ -109,10 +109,13 @@ impl Compiler {
         expansion
     }
 
-    fn weighted_candidate(weight: i32, quality: i32, create: TokenStream) -> EntryExpansion {
-        EntryExpansion::Statements(quote! {
-            candidates.push(LootCandidate::new(#weight, #quality, ctx.luck, #create));
-        })
+    fn push_candidate(&self, weight: i32, quality: i32, create: TokenStream) -> TokenStream {
+        let create = if self.resumable {
+            quote! { Box::new(#create) }
+        } else {
+            create
+        };
+        quote! { candidates.push(LootCandidate::new(#weight, #quality, ctx.luck, #create)); }
     }
 }
 

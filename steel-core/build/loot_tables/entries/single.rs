@@ -29,7 +29,11 @@ impl CompileEntry for ItemEntry {
         let item = ident(name);
         let emit = compiler.emit(quote! { ItemStack::new(&vanilla_items::#item) });
         let create = compiler.continuation(emit);
-        Compiler::weighted_candidate(*weight, *quality, quote! { |ctx, output| #create })
+        EntryExpansion::Statements(compiler.push_candidate(
+            *weight,
+            *quality,
+            quote! { |ctx, output| #create },
+        ))
     }
 }
 
@@ -59,7 +63,11 @@ impl CompileEntry for DynamicEntry {
         // TODO: Emit context-provided named dynamic drops when selected, including
         // decorated-pot sherds, instead of rejecting every dynamic entry.
         let create = compiler.continuation(quote! { ctx.unsupported(#operation) });
-        Compiler::weighted_candidate(*weight, *quality, quote! { |ctx, _| #create })
+        EntryExpansion::Statements(compiler.push_candidate(
+            *weight,
+            *quality,
+            quote! { |ctx, _| #create },
+        ))
     }
 }
 
@@ -98,7 +106,11 @@ impl CompileEntry for LootTableEntry {
             }
         };
         let create = compiler.continuation(create);
-        Compiler::weighted_candidate(*weight, *quality, quote! { |ctx, output| #create })
+        EntryExpansion::Statements(compiler.push_candidate(
+            *weight,
+            *quality,
+            quote! { |ctx, output| #create },
+        ))
     }
 }
 
@@ -116,7 +128,11 @@ pub struct EmptyEntry {
 impl CompileEntry for EmptyEntry {
     fn compile_expansion(&self, compiler: &mut Compiler) -> EntryExpansion {
         let create = compiler.continuation(quote! { Ok(()) });
-        Compiler::weighted_candidate(self.weight, self.quality, quote! { |_, _| #create })
+        EntryExpansion::Statements(compiler.push_candidate(
+            self.weight,
+            self.quality,
+            quote! { |_, _| #create },
+        ))
     }
 }
 
@@ -154,9 +170,11 @@ impl CompileEntry for TagEntry {
         let emit = compiler.emit(quote! { ItemStack::new(item) });
         if *expand {
             let create = compiler.continuation(emit);
+            let push =
+                compiler.push_candidate(*weight, *quality, quote! { move |ctx, output| #create });
             EntryExpansion::Statements(quote! {{
                 let Some(items) = REGISTRY.items.get_tag(&#tag) else { return ctx.unsupported(#missing_tag); };
-                for item in items { candidates.push(LootCandidate::new(#weight, #quality, ctx.luck, move |ctx, output| #create)); }
+                for item in items { #push }
             }})
         } else {
             let create = compiler.continuation(quote! {
@@ -164,7 +182,11 @@ impl CompileEntry for TagEntry {
                 for item in items { #emit?; }
                 Ok(())
             });
-            Compiler::weighted_candidate(*weight, *quality, quote! { |ctx, output| #create })
+            EntryExpansion::Statements(compiler.push_candidate(
+                *weight,
+                *quality,
+                quote! { |ctx, output| #create },
+            ))
         }
     }
 }

@@ -16,18 +16,10 @@ pub struct AsyncLootCandidate {
 
 impl AsyncLootCandidate {
     /// Creates a candidate using vanilla's luck-adjusted weight.
-    pub fn new(
-        weight: i32,
-        quality: i32,
-        luck: f32,
-        create: impl for<'a> Fn(&'a mut LootContext<'_>, &'a mut dyn LootAsyncOutput) -> LootFuture<'a>
-        + Send
-        + Sync
-        + 'static,
-    ) -> Self {
+    pub fn new(weight: i32, quality: i32, luck: f32, create: Box<CreateItems>) -> Self {
         Self {
             weight: (weight as f32 + quality as f32 * luck).floor().max(0.0) as i32,
-            create: Box::new(create),
+            create,
             modifiers: Vec::new(),
         }
     }
