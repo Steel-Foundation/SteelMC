@@ -1,6 +1,7 @@
 use std::{
     future::{Future, pending, poll_fn},
     pin::pin,
+    slice,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -231,7 +232,7 @@ fn pending_loot_menu_stays_closed_after_dimension_round_trip() {
         };
         let server = test_server_with_worlds(
             domain.name.clone(),
-            std::slice::from_ref(&domain),
+            slice::from_ref(&domain),
             &[Arc::clone(overworld), Arc::clone(nether)],
             PermissionSubjectIndex::new(),
         )
