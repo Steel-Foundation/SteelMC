@@ -25,7 +25,7 @@ use crate::{
     world::{ConditionalBlockSetResult, LevelReader, World},
 };
 
-const IN_BLOCK_SPEED_MULTIPLIER: DVec3 = DVec3::new(0.9, 1.5, 0.9);
+const IN_BLOCK_SPEED_MULTIPLIER: DVec3 = DVec3::new(0.9_f32 as f64, 1.5, 0.9_f32 as f64);
 const NUM_BLOCKS_TO_FALL_INTO_BLOCK: f64 = 2.5;
 const MIN_FALL_DISTANCE_FOR_SOUND: f64 = 4.0;
 const MIN_FALL_DISTANCE_FOR_BIG_SOUND: f64 = 7.0;
@@ -53,7 +53,7 @@ impl PowderSnowBlock {
     pub(crate) fn can_entity_walk_on_powder_snow<E: Entity + ?Sized>(entity: &E) -> bool {
         if REGISTRY.entity_types.is_in_tag(
             entity.entity_type(),
-            &EntityTypeTag::POWDER_SNOW_WALKABLE_MOBS,
+            EntityTypeTag::POWDER_SNOW_WALKABLE_MOBS,
         ) {
             return true;
         }

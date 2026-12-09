@@ -256,7 +256,7 @@ crate::impl_registry!(
     instruments
 );
 
-crate::impl_tagged_registry!(InstrumentRegistry, instruments_by_key, "instrument");
+crate::impl_tagged_registry!(InstrumentRegistry, "instrument");
 
 impl RegistryHolderEntry for Instrument {
     type Value = InstrumentValue;

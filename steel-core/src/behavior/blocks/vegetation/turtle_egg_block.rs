@@ -79,7 +79,7 @@ impl TurtleEggBlock {
         world
             .get_block_state(pos.below())
             .get_block()
-            .has_tag(&BlockTag::SAND)
+            .has_tag(BlockTag::SAND)
     }
 
     /// Rolls whether an egg should advance its cracking stage this random tick.

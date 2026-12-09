@@ -3,8 +3,8 @@ use std::sync::Arc;
 use crate::entity::PartEntity;
 
 use super::{
-    ATTACK_RANGE_BUFFER, CSetEntityMotion, ClipBlockShape, ClipFluid, DVec3, DamageSource,
-    DamageType, ENTITY_INTERACTION_RANGE_BUFFER, EnchantmentDamageContext,
+    ATTACK_RANGE_BUFFER, BlockCollisionContext, CSetEntityMotion, ClipBlockShape, ClipFluid, DVec3,
+    DamageSource, DamageType, ENTITY_INTERACTION_RANGE_BUFFER, EnchantmentDamageContext,
     EnchantmentPostAttackContext, Entity, EntityTypeRef, GameType, ITEM_BEHAVIORS, InteractionHand,
     InteractionResult, InventoryAccess, ItemStack, LivingEntity, PiercingWeapon, Player, SAttack,
     SInteract, SharedEntity, SoundEventHolder, SoundEventRef, TextComponent, TranslatedMessage,
@@ -299,7 +299,13 @@ impl Player {
         let movement_extension = self.known_movement().dot(look).max(0.0);
         let mut to = eye_position + look * (max_reach + movement_extension);
 
-        let block_hit = world.clip(eye_position, to, ClipBlockShape::Collider, ClipFluid::None);
+        let block_hit = world.clip(
+            eye_position,
+            to,
+            ClipBlockShape::Collider,
+            ClipFluid::None,
+            BlockCollisionContext::entity(self.position().y, self.is_descending()),
+        );
         if !block_hit.is_miss() {
             to = block_hit.location;
             if eye_position.distance_squared(to) < eye_position.distance_squared(from) {
@@ -317,8 +323,15 @@ impl Player {
             })
             .into_iter()
             .filter_map(|entity| {
-                piercing_ray_hit_t(world, entity.bounding_box(), from, to, hitbox_margin)
-                    .map(|hit_t| (hit_t, entity))
+                piercing_ray_hit_t(
+                    world,
+                    entity.bounding_box(),
+                    from,
+                    to,
+                    hitbox_margin,
+                    BlockCollisionContext::entity(self.position().y, self.is_descending()),
+                )
+                .map(|hit_t| (hit_t, entity))
             })
             .collect::<Vec<_>>();
         hits.sort_by(|(left, _), (right, _)| left.total_cmp(right));
@@ -450,10 +463,10 @@ impl Player {
     /// Redirects a redirectable projectile along this player's look direction
     /// instead of attacking it.
     fn deflect_projectile(self: &Arc<Self>, entity: &dyn Entity) -> bool {
-        if !REGISTRY.entity_types.is_in_tag(
-            entity.entity_type(),
-            &EntityTypeTag::REDIRECTABLE_PROJECTILE,
-        ) {
+        if !REGISTRY
+            .entity_types
+            .is_in_tag(entity.entity_type(), EntityTypeTag::REDIRECTABLE_PROJECTILE)
+        {
             return false;
         }
         let Some(projectile) = entity.as_projectile() else {
@@ -465,6 +478,7 @@ impl Player {
             Some(self.as_ref()),
             Some(EntityReference::from_entity(&owner)),
             true,
+            DVec3::ONE,
         ) {
             return false;
         }
@@ -616,7 +630,7 @@ impl Player {
         approximate_speed_sq < max_speed_for_sweep_attack * max_speed_for_sweep_attack
             && REGISTRY
                 .items
-                .is_in_tag(main_hand_item.item(), &ItemTag::SWORDS)
+                .is_in_tag(main_hand_item.item(), ItemTag::SWORDS)
     }
 
     fn do_sweep_attack(
@@ -678,7 +692,7 @@ impl Player {
             enchantment_helper::do_post_attack_effects_with_item_source(
                 &world,
                 nearby.as_ref(),
-                weapon,
+                Some(weapon),
                 &post_attack_context,
             );
         }
@@ -753,7 +767,7 @@ impl Player {
             enchantment_helper::do_post_attack_effects_with_item_source(
                 &world,
                 entity,
-                attacking_item,
+                Some(attacking_item),
                 &post_attack_context,
             );
         }

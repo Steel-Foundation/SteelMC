@@ -221,7 +221,7 @@ impl<'a> BlockLootContext<'a> {
     }
 }
 
-const COLLISION_CONTEXT_ABOVE_EPSILON: f64 = 1.0e-5;
+const COLLISION_CONTEXT_ABOVE_EPSILON: f64 = 1.0e-5_f32 as f64;
 
 /// Entity facts used by vanilla `CollisionContext` for block collision shapes.
 #[derive(Debug, Clone, Copy, PartialEq)]

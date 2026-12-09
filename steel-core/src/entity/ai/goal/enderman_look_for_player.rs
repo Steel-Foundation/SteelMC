@@ -12,8 +12,8 @@ use crate::entity::{Entity, LivingEntity, NeutralMob, PathfinderMob, SharedEntit
 use crate::world::World;
 
 const AGGRO_DELAY: i32 = 5;
-const NEAR_TELEPORT_DISTANCE_SQR: f64 = 16.0;
-const FAR_TELEPORT_DISTANCE_SQR: f64 = 256.0;
+const NEAR_TELEPORT_DISTANCE_SQR: f64 = 4.0 * 4.0;
+const FAR_TELEPORT_DISTANCE_SQR: f64 = 16.0 * 16.0;
 const TELEPORT_DELAY: i32 = 30;
 const LOOK_AT_Y_SPEED: f32 = 10.0;
 const LOOK_AT_X_ANGLE: f32 = 10.0;

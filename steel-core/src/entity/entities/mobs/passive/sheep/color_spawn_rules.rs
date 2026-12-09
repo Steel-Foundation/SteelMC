@@ -73,9 +73,9 @@ impl SheepEntity {
     /// picks a spawn color using the biome nested weighted configuration
     #[must_use]
     pub fn random_sheep_color(biome: BiomeRef, random: &mut impl Random) -> DyeColor {
-        let configuration = if biome.has_tag(&BiomeTag::SPAWNS_WARM_VARIANT_FARM_ANIMALS) {
+        let configuration = if biome.has_tag(BiomeTag::SPAWNS_WARM_VARIANT_FARM_ANIMALS) {
             &WARM_SPAWN_CONFIGURATION
-        } else if biome.has_tag(&BiomeTag::SPAWNS_COLD_VARIANT_FARM_ANIMALS) {
+        } else if biome.has_tag(BiomeTag::SPAWNS_COLD_VARIANT_FARM_ANIMALS) {
             &COLD_SPAWN_CONFIGURATION
         } else {
             &TEMPERATE_SPAWN_CONFIGURATION

@@ -59,7 +59,7 @@ impl ChorusPlantBlock {
             DOWN,
             down.get_block() == block
                 || down.get_block() == &vanilla_blocks::CHORUS_FLOWER
-                || down.get_block().has_tag(&BlockTag::SUPPORTS_CHORUS_PLANT),
+                || down.get_block().has_tag(BlockTag::SUPPORTS_CHORUS_PLANT),
         );
         state = state.set_value(
             UP,
@@ -111,7 +111,7 @@ impl BlockBehavior for ChorusPlantBlock {
 
                 let below = world.get_block_state(neighbor_pos.below());
                 if below.get_block() == self.block
-                    || below.get_block().has_tag(&BlockTag::SUPPORTS_CHORUS_PLANT)
+                    || below.get_block().has_tag(BlockTag::SUPPORTS_CHORUS_PLANT)
                 {
                     return true;
                 }
@@ -121,7 +121,7 @@ impl BlockBehavior for ChorusPlantBlock {
         below_state.get_block() == self.block
             || below_state
                 .get_block()
-                .has_tag(&BlockTag::SUPPORTS_CHORUS_PLANT)
+                .has_tag(BlockTag::SUPPORTS_CHORUS_PLANT)
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
@@ -151,7 +151,7 @@ impl BlockBehavior for ChorusPlantBlock {
             || direction == Direction::Down
                 && neighbor_state
                     .get_block()
-                    .has_tag(&BlockTag::SUPPORTS_CHORUS_PLANT);
+                    .has_tag(BlockTag::SUPPORTS_CHORUS_PLANT);
         state.set_value(Self::property_for_direction(direction), connects)
     }
 

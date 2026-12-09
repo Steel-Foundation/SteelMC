@@ -10,7 +10,7 @@ use crate::entity::{InsideBlockEffectCollector, RemovalReason};
 const DEFAULT_GRAVITY: f64 = 0.03;
 
 /// Vanilla drag multiplier while submerged (`ThrowableProjectile.applyInertia`).
-const WATER_INERTIA: f64 = 0.8;
+const WATER_INERTIA: f64 = 0.8_f32 as f64;
 
 /// Vanilla-shaped behavior shared by entities that extend `ThrowableProjectile`.
 pub trait ThrowableProjectile: Projectile {

@@ -277,7 +277,7 @@ impl StructurePiecePlacer {
                 let mut state = region.block_state(pos);
                 while (state.is_air()
                     || Self::is_water_state(state)
-                    || state.get_block().has_tag(&BlockTag::ICE))
+                    || state.get_block().has_tag(BlockTag::ICE))
                     && floor_y > region.min_y() + 1
                 {
                     floor_y -= 1;

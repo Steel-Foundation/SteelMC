@@ -9,7 +9,7 @@ use thiserror::Error;
 
 use super::ChunkMap;
 use crate::chunk::{
-    chunk_generation_task::StaticCache2D,
+    chunk_generation_task::ChunkHolderCache,
     chunk_holder::ChunkHolder,
     chunk_pyramid::{ChunkStep, GENERATION_PYRAMID},
     chunk_ticket_manager::ticket_level_for_status,
@@ -35,7 +35,7 @@ pub enum RegionGenerationError {
         /// Requested maximum corner.
         max: ChunkPos,
     },
-    /// A step was disallowed, cancelled or panicked.
+    /// A step failed to complete.
     #[error("{status:?} generation failed at {pos:?}")]
     StepFailed {
         /// Status the failed step targeted.
@@ -174,7 +174,7 @@ impl ChunkMap {
         cache_radius: i32,
     ) -> Result<(), RegionGenerationError> {
         let chunk_map = Arc::clone(&self);
-        let cache = Arc::new(StaticCache2D::create(
+        let cache = Arc::new(ChunkHolderCache::create(
             pos.0.x,
             pos.0.y,
             cache_radius,
@@ -187,7 +187,7 @@ impl ChunkMap {
             pos,
         };
         match ready {
-            Some(ready) => ready.await.ok_or(failed),
+            Some(ready) => ready.await.map_err(|_| failed),
             None => Err(failed),
         }
     }

@@ -214,12 +214,24 @@ pub trait Animal: AgeableMob {
     where
         Self: Sized,
     {
+        Self::check_animal_spawn_placement(level, spawn_reason, pos)
+    }
+
+    /// Checks the animal's supporting block and light for either spawn path.
+    fn check_animal_spawn_placement(
+        level: &(impl LevelReader + ?Sized),
+        spawn_reason: EntitySpawnReason,
+        pos: BlockPos,
+    ) -> bool
+    where
+        Self: Sized,
+    {
         let bright_enough = spawn_reason.ignores_light_requirements()
             || Self::is_bright_enough_to_spawn(level, pos);
         level
             .get_block_state(pos.below())
             .get_block()
-            .has_tag(&BlockTag::ANIMALS_SPAWNABLE_ON)
+            .has_tag(BlockTag::ANIMALS_SPAWNABLE_ON)
             && bright_enough
     }
 

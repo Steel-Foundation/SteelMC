@@ -4,14 +4,15 @@
 
 use std::sync::Arc;
 
+use crate::behavior::BLOCK_BEHAVIORS;
 use crate::behavior::BlockStateBehaviorExt;
-use crate::behavior::{BLOCK_BEHAVIORS, FLUID_BEHAVIORS};
+use crate::fluid::FluidBehavior;
 use crate::physics::shapes::merged_offset_face_occludes;
 use crate::world::World;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::Direction;
-use steel_registry::fluid::FluidRef;
+use steel_registry::fluid::{FluidRef, FluidState};
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_blocks;
 use steel_utils::{BlockPos, BlockStateId};
@@ -70,8 +71,8 @@ fn is_fluid_excluded_block(block: BlockRef) -> bool {
         || block == &vanilla_blocks::END_PORTAL
         || block == &vanilla_blocks::END_GATEWAY
         || block == &vanilla_blocks::STRUCTURE_VOID
-        || block.has_tag(&BlockTag::SIGNS)
-        || block.has_tag(&BlockTag::DOORS)
+        || block.has_tag(BlockTag::SIGNS)
+        || block.has_tag(BlockTag::DOORS)
 }
 
 /// Vanilla equivalent: `FlowingFluid.canHoldSpecificFluid(BlockGetter, BlockPos, BlockState, Fluid)`.
@@ -100,14 +101,12 @@ pub fn can_hold_fluid(state: BlockStateId, fluid: FluidRef) -> bool {
 ///
 /// Vanilla equivalent: `!isSourceBlockOfThisType(testFluidState) && canHoldAnyFluid(testState)`.
 #[must_use]
-pub fn can_pass_horizontally_internal(state: BlockStateId, target_fluid_id: FluidRef) -> bool {
-    // Vanilla: !isSourceBlockOfThisType — reject same-type source blocks
-    let fluid_state = state.get_fluid_state();
-    if FLUID_BEHAVIORS
-        .get_behavior(target_fluid_id)
-        .is_same(fluid_state.fluid_id)
-        && fluid_state.is_source()
-    {
+pub(super) fn can_pass_horizontally_internal(
+    state: BlockStateId,
+    fluid_state: FluidState,
+    behavior: &dyn FluidBehavior,
+) -> bool {
+    if fluid_state.is_source() && behavior.is_same(fluid_state.fluid_id) {
         return false;
     }
 
@@ -117,7 +116,7 @@ pub fn can_pass_horizontally_internal(state: BlockStateId, target_fluid_id: Flui
 
 #[cfg(test)]
 mod tests {
-    use crate::behavior::init_behaviors;
+    use crate::behavior::{FLUID_BEHAVIORS, init_behaviors};
     use steel_registry::blocks::properties::{BlockStateProperties, SlabType};
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
 
@@ -134,11 +133,13 @@ mod tests {
 
         assert!(!can_pass_horizontally_internal(
             waterlogged,
-            &vanilla_fluids::FLOWING_WATER
+            waterlogged.get_fluid_state(),
+            FLUID_BEHAVIORS.get_behavior(&vanilla_fluids::FLOWING_WATER),
         ));
         assert!(!can_pass_horizontally_internal(
             waterlogged,
-            &vanilla_fluids::WATER
+            waterlogged.get_fluid_state(),
+            FLUID_BEHAVIORS.get_behavior(&vanilla_fluids::WATER),
         ));
     }
 

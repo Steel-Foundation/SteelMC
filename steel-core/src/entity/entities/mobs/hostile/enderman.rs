@@ -5,7 +5,7 @@ use std::sync::Weak;
 
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::{NbtCompound, NbtTag};
+use simdnbt::owned::NbtCompound;
 use steel_macros::entity_behavior;
 use steel_math::vector::normalize;
 use steel_protocol::packets::game::SoundSource;
@@ -74,7 +74,7 @@ const DAYLIGHT_BRIGHTNESS_SCALE: f32 = 2.0;
 const DAYLIGHT_ROLL_SCALE: f32 = 30.0;
 /// Gaze tolerance used to detect a staring player.
 const GAZE_CONE_SIZE: f64 = 0.025;
-const FREEZE_MAX_DISTANCE_SQR: f64 = 256.0;
+const FREEZE_MAX_DISTANCE_SQR: f64 = 16.0 * 16.0;
 const LEAVE_BLOCK_DELAY: i32 = 2000;
 const TAKE_BLOCK_DELAY: i32 = 20;
 const XP_REWARD: i32 = 5;
@@ -230,7 +230,7 @@ impl EndermanEntity {
         let invalid_position = |state: BlockStateId| {
             state
                 .get_block()
-                .has_tag(&BlockTag::ENDERMAN_DOES_NOT_TELEPORT_TO)
+                .has_tag(BlockTag::ENDERMAN_DOES_NOT_TELEPORT_TO)
         };
         if !self.random_teleport_with_predicate(&world, x, y, z, true, &invalid_position) {
             return false;
@@ -326,7 +326,7 @@ impl EndermanEntity {
         damage: f32,
     ) -> bool {
         let contents = potion_item.get_or_default(POTION_CONTENTS, PotionContents::empty());
-        contents.is_in_tag(&PotionTag::HURTS_WATER_SENSITIVE_ENTITIES)
+        contents.is_in_tag(PotionTag::HURTS_WATER_SENSITIVE_ENTITIES)
             && LivingEntity::default_hurt_server(self, world, source, damage)
     }
 }
@@ -393,10 +393,7 @@ impl Entity for EndermanEntity {
     fn save_additional(&self, nbt: &mut NbtCompound) {
         self.save_mob(nbt);
         if let Some(state) = self.carried_block_state() {
-            nbt.insert(
-                CARRIED_BLOCK_STATE_KEY,
-                NbtTag::Compound(block_state_nbt::save(state)),
-            );
+            nbt.insert(CARRIED_BLOCK_STATE_KEY, block_state_nbt::save(state));
         }
         self.add_persistent_anger_save_data(nbt);
     }
@@ -404,7 +401,7 @@ impl Entity for EndermanEntity {
     fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
         self.load_mob(nbt);
         self.set_carried_block(
-            nbt.compound(CARRIED_BLOCK_STATE_KEY)
+            nbt.get(CARRIED_BLOCK_STATE_KEY)
                 .and_then(block_state_nbt::load)
                 .filter(|state| !state.is_air()),
         );
@@ -442,7 +439,7 @@ impl LivingEntity for EndermanEntity {
         let below = BlockPos::containing(x, y, z).below();
         !get_fluid_state(&world, below)
             .fluid_id
-            .has_tag(&FluidTag::WATER)
+            .has_tag(FluidTag::WATER)
     }
 
     fn hurt_sound(&self, _source: &DamageSource) -> Option<SoundEventRef> {
@@ -504,7 +501,7 @@ impl LivingEntity for EndermanEntity {
             .and_then(|entity| entity.as_thrown_potion_item())
             .map(ThrownPotionItem::thrown_potion_item);
 
-        if source.is(&DamageTypeTag::IS_PROJECTILE) && !self.is_passenger() {
+        if source.is(DamageTypeTag::IS_PROJECTILE) && !self.is_passenger() {
             self.repeatedly_try_to_teleport();
             return false;
         }
@@ -646,12 +643,12 @@ fn clamped_pack_difference_in_position(
     y_radius: i32,
     z_radius: i32,
 ) -> i32 {
-    let x_diff = (test_pos.x() - pos.x()).clamp(-127, 127);
-    let y_diff = (test_pos.y() - pos.y()).clamp(-127, 127);
-    let z_diff = (test_pos.z() - pos.z()).clamp(-127, 127);
-    ((x_radius.clamp(0, 127) + x_diff) & 0xFF) << 16
-        | ((y_radius.clamp(0, 127) + y_diff) & 0xFF) << 8
-        | ((z_radius.clamp(0, 127) + z_diff) & 0xFF)
+    let x_diff = (test_pos.x() - pos.x()).clamp(-POSITION_PACK_RADIUS, POSITION_PACK_RADIUS);
+    let y_diff = (test_pos.y() - pos.y()).clamp(-POSITION_PACK_RADIUS, POSITION_PACK_RADIUS);
+    let z_diff = (test_pos.z() - pos.z()).clamp(-POSITION_PACK_RADIUS, POSITION_PACK_RADIUS);
+    ((x_radius.clamp(0, POSITION_PACK_RADIUS) + x_diff) & 0xFF) << 16
+        | ((y_radius.clamp(0, POSITION_PACK_RADIUS) + y_diff) & 0xFF) << 8
+        | ((z_radius.clamp(0, POSITION_PACK_RADIUS) + z_diff) & 0xFF)
 }
 
 struct EndermanFreezeWhenLookedAt;
@@ -780,9 +777,9 @@ impl Goal for EndermanLeaveBlockGoal {
             return;
         };
         let position = mob.position();
-        let x = (position.x - 1.0 + rand::random::<f64>() * 2.0).floor() as i32;
-        let y = (position.y + rand::random::<f64>() * 2.0).floor() as i32;
-        let z = (position.z - 1.0 + rand::random::<f64>() * 2.0).floor() as i32;
+        let x = (position.x + rand::random_range(-1.0..1.0)).floor() as i32;
+        let y = (position.y + rand::random_range(0.0..2.0)).floor() as i32;
+        let z = (position.z + rand::random_range(-1.0..1.0)).floor() as i32;
         let pos = BlockPos::new(x, y, z);
         let target_state = world.get_block_state(pos);
         let below = pos.below();
@@ -848,24 +845,26 @@ impl Goal for EndermanTakeBlockGoal {
             return;
         };
         let position = mob.position();
-        let x = (position.x - 2.0 + rand::random::<f64>() * 4.0).floor() as i32;
-        let y = (position.y + rand::random::<f64>() * 3.0).floor() as i32;
-        let z = (position.z - 2.0 + rand::random::<f64>() * 4.0).floor() as i32;
+        let x = (position.x + rand::random_range(-2.0..2.0)).floor() as i32;
+        let y = (position.y + rand::random_range(0.0..3.0)).floor() as i32;
+        let z = (position.z + rand::random_range(-2.0..2.0)).floor() as i32;
         let pos = BlockPos::new(x, y, z);
         let state = world.get_block_state(pos);
         let block_pos = mob.block_position();
-        let from = DVec3::new(
-            f64::from(block_pos.x()) + 0.5,
-            f64::from(y) + 0.5,
-            f64::from(block_pos.z()) + 0.5,
-        );
-        let to = DVec3::new(f64::from(x) + 0.5, f64::from(y) + 0.5, f64::from(z) + 0.5);
+        let from = block_pos.get_center().with_y(f64::from(y) + 0.5);
+        let to = pos.get_center();
         let reached = world
-            .clip(from, to, ClipBlockShape::Outline, ClipFluid::None)
+            .clip(
+                from,
+                to,
+                ClipBlockShape::Outline,
+                ClipFluid::None,
+                BlockCollisionContext::entity(mob.position().y, mob.is_descending()),
+            )
             .block_pos
             == pos;
 
-        if state.get_block().has_tag(&BlockTag::ENDERMAN_HOLDABLE) && reached {
+        if state.get_block().has_tag(BlockTag::ENDERMAN_HOLDABLE) && reached {
             world.remove_block(pos, false);
             world.game_event(
                 &vanilla_game_events::BLOCK_DESTROY,
