@@ -217,7 +217,7 @@ pub trait AbstractMinecart: VehicleEntity + AbstractMinecartEventSource {
         if world
             .get_block_state(below)
             .get_block()
-            .has_tag(&BlockTag::RAILS)
+            .has_tag(BlockTag::RAILS)
         {
             below
         } else {
@@ -232,7 +232,7 @@ pub trait AbstractMinecart: VehicleEntity + AbstractMinecartEventSource {
         };
 
         let state = world.get_block_state(self.block_position());
-        if state.get_block().has_tag(&BlockTag::RAILS) {
+        if state.get_block().has_tag(BlockTag::RAILS) {
             1.0
         } else {
             self.default_block_speed_factor()

@@ -149,7 +149,7 @@ impl PigEntity {
                     |item_stack| {
                         REGISTRY
                             .items
-                            .is_in_tag(item_stack.item(), &ItemTag::PIG_FOOD)
+                            .is_in_tag(item_stack.item(), ItemTag::PIG_FOOD)
                     },
                     false,
                 ),
@@ -236,7 +236,7 @@ impl PigEntity {
     pub fn is_food(item_stack: &ItemStack) -> bool {
         REGISTRY
             .items
-            .is_in_tag(item_stack.item(), &ItemTag::PIG_FOOD)
+            .is_in_tag(item_stack.item(), ItemTag::PIG_FOOD)
     }
 }
 

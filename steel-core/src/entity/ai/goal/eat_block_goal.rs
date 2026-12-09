@@ -71,7 +71,7 @@ impl Goal for EatBlockGoal {
         let state_at_feet = world.get_block_state(pos);
         state_at_feet
             .get_block()
-            .has_tag(&BlockTag::EDIBLE_FOR_SHEEP)
+            .has_tag(BlockTag::EDIBLE_FOR_SHEEP)
             || world.get_block_state(pos.below()).get_block() == &vanilla_blocks::GRASS_BLOCK
     }
 
@@ -101,7 +101,7 @@ impl Goal for EatBlockGoal {
         let pos = mob.block_position();
         let below = pos.below();
         let at_feet = world.get_block_state(pos);
-        if at_feet.get_block().has_tag(&BlockTag::EDIBLE_FOR_SHEEP) {
+        if at_feet.get_block().has_tag(BlockTag::EDIBLE_FOR_SHEEP) {
             if world.get_game_rule(&MOB_GRIEFING) {
                 world.destroy_block(pos, false);
             }

@@ -100,8 +100,8 @@ pub trait AbstractThrownPotion: ThrowableItemProjectile {
     where
         Self: Sized + 'static,
     {
-        let hurts_water_sensitive = contents.is_in_tag(&PotionTag::HURTS_WATER_SENSITIVE_ENTITIES);
-        let extinguishes = contents.is_in_tag(&PotionTag::EXTINGUISHES_ENTITIES);
+        let hurts_water_sensitive = contents.is_in_tag(PotionTag::HURTS_WATER_SENSITIVE_ENTITIES);
+        let extinguishes = contents.is_in_tag(PotionTag::EXTINGUISHES_ENTITIES);
         // TODO: rehydrate nearby Axolotl entities for `REHYDRATES_AXOLOTLS` once
         // Axolotl is implemented.
         if !hurts_water_sensitive && !extinguishes {
@@ -152,7 +152,7 @@ pub trait AbstractThrownPotion: ThrowableItemProjectile {
         let contents = self
             .get_item()
             .get_or_default(vanilla_components::POTION_CONTENTS, PotionContents::empty());
-        if !contents.is_in_tag(&PotionTag::DOUSES_FIRE) {
+        if !contents.is_in_tag(PotionTag::DOUSES_FIRE) {
             return;
         }
 
@@ -167,7 +167,7 @@ pub trait AbstractThrownPotion: ThrowableItemProjectile {
     /// Puts out fire, lit campfires and lit candles at `pos`.
     fn douse_fire(&self, world: &Arc<World>, pos: BlockPos) {
         let state = world.get_block_state(pos);
-        if state.get_block().has_tag(&BlockTag::FIRE) {
+        if state.get_block().has_tag(BlockTag::FIRE) {
             world.destroy_block_by_entity(pos, false, self.as_entity_event_source());
         } else if CandleBlock::is_lit(state) {
             CandleBlock::extinguish(None, state, world, pos);

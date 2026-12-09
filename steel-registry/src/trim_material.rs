@@ -169,7 +169,7 @@ crate::impl_registry!(
     trim_materials_by_key,
     trim_materials
 );
-crate::impl_tagged_registry!(TrimMaterialRegistry, trim_materials_by_key, "trim material");
+crate::impl_tagged_registry!(TrimMaterialRegistry, "trim material");
 
 impl RegistryHolderEntry for TrimMaterial {
     type Value = TrimMaterialValue;

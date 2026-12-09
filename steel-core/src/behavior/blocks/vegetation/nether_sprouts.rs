@@ -62,8 +62,6 @@ impl BlockBehavior for NetherSproutsBlock {
 
 impl Vegetation for NetherSproutsBlock {
     fn may_place_on(&self, state: BlockStateId, _world: &dyn LevelReader, _pos: BlockPos) -> bool {
-        state
-            .get_block()
-            .has_tag(&BlockTag::SUPPORTS_NETHER_SPROUTS)
+        state.get_block().has_tag(BlockTag::SUPPORTS_NETHER_SPROUTS)
     }
 }

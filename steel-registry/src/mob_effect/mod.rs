@@ -196,4 +196,4 @@ mod tests {
     }
 }
 
-crate::impl_tagged_registry!(MobEffectRegistry, effects_by_key, "mob effect");
+crate::impl_tagged_registry!(MobEffectRegistry, "mob effect");

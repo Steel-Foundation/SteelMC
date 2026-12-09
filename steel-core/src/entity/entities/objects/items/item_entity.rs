@@ -342,7 +342,7 @@ impl ItemEntity {
             original_count,
         );
 
-        if item.item.has_tag(&ItemTag::FISHES) {
+        if item.item.has_tag(ItemTag::FISHES) {
             player.award_custom_stat(&vanilla_custom_stats::FISH_CAUGHT);
         }
 

@@ -859,7 +859,7 @@ impl FeatureDecorationRunner {
                 region
                     .get_block_state(pos.relative(*direction))
                     .get_block()
-                    .has_tag(&BlockTag::LOGS)
+                    .has_tag(BlockTag::LOGS)
             })
         }) else {
             return;

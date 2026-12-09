@@ -134,7 +134,7 @@ impl BlockBehavior for CakeBlock {
             let has_infinite_materials = player.has_infinite_materials();
             let candle_cake = inv.with_item(|item_stack| {
                 let item = item_stack.item();
-                if !item.has_tag(&ItemTag::CANDLES) {
+                if !item.has_tag(ItemTag::CANDLES) {
                     return None;
                 }
                 let candle_cake = candle_cakes::candle_to_candle_cake(item)?;

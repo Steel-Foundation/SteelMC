@@ -56,7 +56,7 @@ fn can_attach_to(
     let attach_block = REGISTRY.blocks.by_state_id(attach_state);
 
     if let Some(block) = attach_block
-        && block.has_tag(&BlockTag::WALL_HANGING_SIGNS)
+        && block.has_tag(BlockTag::WALL_HANGING_SIGNS)
         && let Some(neighbor_facing) =
             attach_state.try_get_value(&BlockStateProperties::HORIZONTAL_FACING)
     {
@@ -100,7 +100,7 @@ fn can_place_hanging_sign(world: &Arc<World>, state: BlockStateId, pos: BlockPos
     let is_wall_hanging_sign = REGISTRY
         .blocks
         .by_state_id(state)
-        .is_some_and(|block| block.has_tag(&BlockTag::WALL_HANGING_SIGNS));
+        .is_some_and(|block| block.has_tag(BlockTag::WALL_HANGING_SIGNS));
 
     !is_wall_hanging_sign || can_wall_hanging_sign_place(world, state, pos)
 }

@@ -391,7 +391,7 @@ impl SpeleothemBlockBehavior {
     }
 
     fn is_speleothem_with_direction(state: BlockStateId, tip_direction: Direction) -> bool {
-        state.get_block().has_tag(&BlockTag::SPELEOTHEMS)
+        state.get_block().has_tag(BlockTag::SPELEOTHEMS)
             && state.get_value(VERTICAL_DIRECTION) == tip_direction
     }
 
@@ -519,7 +519,7 @@ impl SpeleothemBlockBehavior {
     }
 
     fn is_tip(state: BlockStateId, include_merged_tip: bool) -> bool {
-        if !state.get_block().has_tag(&BlockTag::SPELEOTHEMS) {
+        if !state.get_block().has_tag(BlockTag::SPELEOTHEMS) {
             return false;
         }
 

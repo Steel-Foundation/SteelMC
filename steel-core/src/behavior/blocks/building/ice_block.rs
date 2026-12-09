@@ -60,7 +60,7 @@ impl IceBlock {
             REGISTRY.enchantments.by_key(key).is_some_and(|ench| {
                 REGISTRY
                     .enchantments
-                    .is_in_tag(ench, &EnchantmentTag::PREVENTS_ICE_MELTING)
+                    .is_in_tag(ench, EnchantmentTag::PREVENTS_ICE_MELTING)
             })
         })
     }

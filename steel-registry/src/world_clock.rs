@@ -54,4 +54,4 @@ crate::impl_registry!(
     world_clocks
 );
 
-crate::impl_tagged_registry!(WorldClockRegistry, world_clocks_by_key, "World Clock");
+crate::impl_tagged_registry!(WorldClockRegistry, "World Clock");

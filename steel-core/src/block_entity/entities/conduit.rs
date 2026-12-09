@@ -132,7 +132,7 @@ impl ConduitBlockEntity {
                 let state = world.get_block_state(pos.offset(ox, oy, oz));
                 REGISTRY.blocks.is_in_tag(
                     state.get_block(),
-                    &vanilla_block_tags::BlockTag::CONDUIT_EFFECT_BLOCK,
+                    vanilla_block_tags::BlockTag::CONDUIT_EFFECT_BLOCK,
                 )
             })
             .count()

@@ -289,7 +289,7 @@ fn instrument_selection_and_signed_book_enchantment_modifiers() {
     assert!(
         REGISTRY
             .instruments
-            .is_in_tag(selected, &InstrumentTag::REGULAR_GOAT_HORNS)
+            .is_in_tag(selected, InstrumentTag::REGULAR_GOAT_HORNS)
     );
     let items = generate(&fixtures::BOOK_ENCHANTMENT, 12345);
     assert!(items[0].is(&vanilla_items::ENCHANTED_BOOK));

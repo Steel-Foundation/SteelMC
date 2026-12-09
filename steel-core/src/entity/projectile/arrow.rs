@@ -986,7 +986,7 @@ pub(crate) trait AbstractArrow: Projectile + Sized {
     fn arrow_is_attackable(&self) -> bool {
         REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::REDIRECTABLE_PROJECTILE)
+            .is_in_tag(self.entity_type(), EntityTypeTag::REDIRECTABLE_PROJECTILE)
     }
 
     /// Flags live in the synced `ID_FLAGS` byte.

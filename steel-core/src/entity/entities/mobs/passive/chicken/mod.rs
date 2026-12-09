@@ -218,7 +218,7 @@ impl ChickenEntity {
                     |item_stack| {
                         REGISTRY
                             .items
-                            .is_in_tag(item_stack.item(), &ItemTag::CHICKEN_FOOD)
+                            .is_in_tag(item_stack.item(), ItemTag::CHICKEN_FOOD)
                     },
                     false,
                 ),
@@ -298,7 +298,7 @@ impl ChickenEntity {
     pub fn is_food(item_stack: &ItemStack) -> bool {
         REGISTRY
             .items
-            .is_in_tag(item_stack.item(), &ItemTag::CHICKEN_FOOD)
+            .is_in_tag(item_stack.item(), ItemTag::CHICKEN_FOOD)
     }
 
     /// Returns whether this chicken is currently ridden by a chicken jockey mob.
