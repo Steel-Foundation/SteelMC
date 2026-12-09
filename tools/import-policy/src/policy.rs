@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use proc_macro2::Span;
@@ -41,6 +42,7 @@ pub fn check(source: &str) -> Vec<(usize, String)> {
         }
     };
     let mut policy = Policy {
+        source: source_without_preamble(source, &file),
         lines: source.lines().collect(),
         errors: Vec::new(),
     };
@@ -50,6 +52,7 @@ pub fn check(source: &str) -> Vec<(usize, String)> {
 }
 
 struct Policy<'src> {
+    source: &'src str,
     lines: Vec<&'src str>,
     errors: Vec<(usize, String)>,
 }
@@ -77,22 +80,16 @@ impl Policy<'_> {
             let (Some(&first), Some(&last)) = (groups.first(), groups.last()) else {
                 continue;
             };
-            if let Some((previous_group, previous_end)) = previous {
-                if previous_group > first {
-                    self.errors.push((
-                        line,
-                        "order consecutive imports as standard library, third-party, Steel, then local"
-                            .into(),
-                    ));
-                } else if previous_group < first {
-                    let start = import.span().start().line;
-                    if !has_blank_line(&self.lines, previous_end, start) {
-                        self.errors
-                            .push((line, "add a blank line between import groups".into()));
-                    }
-                }
+            if let Some((previous_group, previous_end)) = previous
+                && let Some(message) = group_separator_error(
+                    previous_group,
+                    first,
+                    &self.source[previous_end..import.span().byte_range().start],
+                )
+            {
+                self.errors.push((line, message.into()));
             }
-            previous = Some((last, import.semi_token.span.end().line));
+            previous = Some((last, import.semi_token.span.byte_range().end));
         }
     }
 
@@ -153,10 +150,66 @@ pub(crate) fn local_modules<'ast>(
         .collect()
 }
 
-pub(crate) fn has_blank_line(lines: &[&str], previous_end: usize, start: usize) -> bool {
-    lines
-        .get(previous_end..start - 1)
-        .is_some_and(|lines| lines.iter().any(|line| line.trim().is_empty()))
+pub(crate) fn group_separator_error(
+    previous_group: Group,
+    group: Group,
+    gap: &str,
+) -> Option<&'static str> {
+    match (previous_group.cmp(&group), blank_lines(gap)) {
+        (Ordering::Greater, _) => {
+            Some("order consecutive imports as standard library, third-party, Steel, then local")
+        }
+        (Ordering::Equal, 0) | (Ordering::Less, 1) => None,
+        (Ordering::Equal, _) => Some("remove blank lines within an import group"),
+        (Ordering::Less, 0) => Some("add a blank line between import groups"),
+        (Ordering::Less, _) => Some("use exactly one blank line between import groups"),
+    }
+}
+
+fn blank_lines(mut gap: &str) -> usize {
+    let mut blank = false;
+    let mut count = 0;
+    while let Some(character) = gap.chars().next() {
+        if gap.starts_with("//") {
+            gap = gap.find('\n').map_or("", |newline| &gap[newline..]);
+            blank = false;
+        } else if let Some(remainder) = after_block_comment(gap) {
+            gap = remainder;
+            blank = false;
+        } else {
+            count += usize::from(character == '\n' && blank);
+            blank = character == '\n' || (blank && character.is_whitespace());
+            gap = &gap[character.len_utf8()..];
+        }
+    }
+    count
+}
+
+pub(crate) fn after_block_comment(source: &str) -> Option<&str> {
+    let mut remainder = source.strip_prefix("/*")?;
+    let mut depth = 1;
+    while depth != 0 {
+        let delimiter = remainder.find(['/', '*'])?;
+        remainder = &remainder[delimiter..];
+        if let Some(after) = remainder.strip_prefix("/*") {
+            depth += 1;
+            remainder = after;
+        } else if let Some(after) = remainder.strip_prefix("*/") {
+            depth -= 1;
+            remainder = after;
+        } else {
+            remainder = &remainder[1..];
+        }
+    }
+    Some(remainder)
+}
+
+pub(crate) fn source_without_preamble<'src>(source: &'src str, file: &File) -> &'src str {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    file.shebang
+        .as_deref()
+        .and_then(|line| source.strip_prefix(line))
+        .unwrap_or(source)
 }
 
 pub(crate) fn overindented_lines<'src>(
@@ -267,6 +320,24 @@ use crate::World;
             check(source),
             [(4, "add a blank line between import groups".into())]
         );
+    }
+
+    #[test]
+    fn rejects_extra_import_separators() {
+        let source = "use std::io;\n\nuse std::mem;\n\n\nuse steel_utils::BlockPos;\n";
+        assert_eq!(
+            check(source),
+            [
+                (3, "remove blank lines within an import group".into()),
+                (6, "use exactly one blank line between import groups".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn ignores_blank_lines_inside_block_comments() {
+        let source = "use std::io; /* A comment.\n\n/* A nested comment. */ */\nuse std::mem;\n";
+        assert!(check(source).is_empty());
     }
 
     #[test]

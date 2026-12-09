@@ -9,8 +9,8 @@ use syn::{Block, File, Item, ItemMod, ItemUse, Stmt};
 
 use crate::modules::ModulePath;
 use crate::policy::{
-    INDENT_WIDTH, has_blank_line, import_groups, indentation, local_modules, overindented_lines,
-    repeated_super,
+    INDENT_WIDTH, after_block_comment, group_separator_error, import_groups, indentation,
+    local_modules, overindented_lines, repeated_super, source_without_preamble,
 };
 use crate::rewrite_import::rewrite_import;
 
@@ -20,12 +20,7 @@ pub(crate) fn fix(
 ) -> Result<String, (usize, String)> {
     let file =
         syn::parse_file(source).map_err(|error| (error.span().start().line, error.to_string()))?;
-    let syntax_source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let syntax_source = file
-        .shebang
-        .as_deref()
-        .and_then(|line| syntax_source.strip_prefix(line))
-        .unwrap_or(syntax_source);
+    let syntax_source = source_without_preamble(source, &file);
     let mut fixer = Fixer {
         source: syntax_source,
         lines: syntax_source.lines().collect(),
@@ -97,13 +92,16 @@ impl Fixer<'_> {
             let needs_path = repeated_super(&import.tree).is_some();
             if let Some(group) = group {
                 if let Some((previous_group, previous_end)) = previous
-                    && (previous_group > group
-                        || previous_group < group
-                            && !has_blank_line(&self.lines, previous_end, line))
+                    && group_separator_error(
+                        previous_group,
+                        group,
+                        &self.source[previous_end..range.start],
+                    )
+                    .is_some()
                 {
                     changed = true;
                 }
-                previous = Some((group, import.semi_token.span.end().line));
+                previous = Some((group, import.semi_token.span.byte_range().end));
             }
             let next = imports
                 .get(index + 1)
@@ -221,27 +219,10 @@ impl Fixer<'_> {
             if rest.starts_with("//") {
                 return end + tail.len() - rest.len() + rest.lines().next().map_or(0, str::len);
             }
-            let Some(comment) = rest.strip_prefix("/*") else {
+            let Some(remainder) = after_block_comment(rest) else {
                 return end + attached;
             };
-            let mut depth = 1;
-            let mut rest_of_comment = comment;
-            while depth != 0 {
-                let Some(index) = rest_of_comment.find(['/', '*']) else {
-                    return end + attached;
-                };
-                rest_of_comment = &rest_of_comment[index..];
-                if rest_of_comment.starts_with("/*") {
-                    depth += 1;
-                    rest_of_comment = &rest_of_comment[2..];
-                } else if rest_of_comment.starts_with("*/") {
-                    depth -= 1;
-                    rest_of_comment = &rest_of_comment[2..];
-                } else {
-                    rest_of_comment = &rest_of_comment[1..];
-                }
-            }
-            attached = tail.len() - rest_of_comment.len();
+            attached = tail.len() - remainder.len();
         }
     }
 }
@@ -333,9 +314,20 @@ pub(crate) fn rustfmt(source: &str, config: Option<&str>) -> Result<String, Stri
 mod tests {
     use std::collections::BTreeSet;
 
+    use super::fix;
     use crate::policy::check;
 
-    use super::fix;
+    #[test]
+    fn fixes_extra_separators_and_sorts_the_combined_group() -> Result<(), (usize, String)> {
+        let source = "use std::mem;\n\nuse std::io;\n\n\nuse steel_utils::BlockPos;\n";
+        let fixed = fix(source, None)?;
+        assert_eq!(
+            fixed,
+            "use std::io;\nuse std::mem;\n\nuse steel_utils::BlockPos;\n"
+        );
+        assert!(check(&fixed).is_empty());
+        Ok(())
+    }
 
     #[test]
     fn fixes_grouping_indentation_and_parent_paths_together() -> Result<(), (usize, String)> {

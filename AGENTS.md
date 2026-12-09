@@ -40,7 +40,7 @@ Template: *"This requires [Hack] which risks [Consequence]. Proceed or solve roo
  - Avoid raw `BlockStateId` in generated registry data. Use `BlockRef` plus explicit properties/default-state resolution so registry ordering can still evolve for plugin support.
 
 **Code standard**
- - Order consecutive Rust imports as standard library (`std`, `core`, `alloc`), third-party crates, Steel crates (`steel`, `steel_*`), then local imports (`crate`, `self`, `super`, and unqualified local modules). Separate these groups with a blank line.
+ - Order consecutive Rust imports as standard library (`std`, `core`, `alloc`), third-party crates, Steel crates (`steel`, `steel_*`), then local imports (`crate`, `self`, `super`, and unqualified local modules). Keep each group contiguous and put exactly one blank line between groups.
  - Indent continued import lines at most two levels from the `use` line. Use a `crate::` path when an import would otherwise traverse more than one `super`.
  - Apply import fixes with `cargo run --locked --quiet --manifest-path tools/import-policy/Cargo.toml -- --fix`, optionally followed by Rust file paths.
  - No magic numbers. Name unexplained literals with a constant or typed value stating meaning and unit; reuse vanilla/extracted constants when they exist. Obvious literals (`0`/`1`, index math) need no constant unless the unit is unclear.
