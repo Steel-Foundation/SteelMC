@@ -376,7 +376,7 @@ fn biome_preview_keeps_the_hint_in_pixel_order() {
         let biome = sampler.sample(quart.x, quart.y, quart.z);
         *is_watery = REGISTRY
             .biomes
-            .is_in_tag(biome, &BiomeTag::WATER_ON_MAP_OUTLINES);
+            .is_in_tag(biome, BiomeTag::WATER_ON_MAP_OUTLINES);
     }
     let mut expected = [0; MAP_SIZE * MAP_SIZE];
     for (x, z, color) in MapItemSavedData::draw_biome_preview(&watery) {

@@ -126,7 +126,7 @@ impl MapItemSavedData {
                 };
                 watery[pixel] = REGISTRY
                     .biomes
-                    .is_in_tag(biome, &vanilla_biome_tags::BiomeTag::WATER_ON_MAP_OUTLINES);
+                    .is_in_tag(biome, vanilla_biome_tags::BiomeTag::WATER_ON_MAP_OUTLINES);
             }
         }
         drop(cached);
@@ -140,7 +140,7 @@ impl MapItemSavedData {
             for (pixel, biome) in generated_pixels.into_iter().zip(generated) {
                 watery[pixel] = REGISTRY
                     .biomes
-                    .is_in_tag(biome, &vanilla_biome_tags::BiomeTag::WATER_ON_MAP_OUTLINES);
+                    .is_in_tag(biome, vanilla_biome_tags::BiomeTag::WATER_ON_MAP_OUTLINES);
             }
             if ready.send(Self::draw_biome_preview(&watery)).is_err() {
                 tracing::trace!("Discarding cancelled map biome preview");
