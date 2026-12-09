@@ -464,7 +464,7 @@ impl FeatureDecorationRunner {
         pos: BlockPos,
     ) -> bool {
         let state = region.block_state(pos);
-        state.get_block().has_tag(&BlockTag::BASE_STONE_OVERWORLD)
+        state.get_block().has_tag(BlockTag::BASE_STONE_OVERWORLD)
             || get_fluid_state_from_block(state).is_water()
     }
 

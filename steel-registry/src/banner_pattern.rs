@@ -191,11 +191,7 @@ crate::impl_registry!(
     banner_patterns
 );
 
-crate::impl_tagged_registry!(
-    BannerPatternRegistry,
-    banner_patterns_by_key,
-    "banner pattern"
-);
+crate::impl_tagged_registry!(BannerPatternRegistry, "banner pattern");
 
 impl RegistryHolderEntry for BannerPattern {
     type Value = BannerPatternValue;

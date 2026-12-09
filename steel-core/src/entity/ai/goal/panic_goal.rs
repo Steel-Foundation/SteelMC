@@ -34,7 +34,7 @@ impl PanicGoal {
 
     fn should_panic(mob: &dyn PathfinderMob) -> bool {
         mob.last_damage_source()
-            .is_some_and(|source| source.is(&vanilla_damage_type_tags::DamageTypeTag::PANIC_CAUSES))
+            .is_some_and(|source| source.is(vanilla_damage_type_tags::DamageTypeTag::PANIC_CAUSES))
     }
 
     fn find_random_position(&mut self, mob: &dyn PathfinderMob) -> bool {

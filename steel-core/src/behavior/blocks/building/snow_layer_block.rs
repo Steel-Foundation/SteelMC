@@ -43,11 +43,11 @@ impl BlockBehavior for SnowLayerBlock {
         let below = world.get_block_state(pos.below());
         let below_block = below.get_block();
 
-        if below_block.has_tag(&BlockTag::CANNOT_SUPPORT_SNOW_LAYER) {
+        if below_block.has_tag(BlockTag::CANNOT_SUPPORT_SNOW_LAYER) {
             return false;
         }
 
-        if below_block.has_tag(&BlockTag::SUPPORT_OVERRIDE_SNOW_LAYER) {
+        if below_block.has_tag(BlockTag::SUPPORT_OVERRIDE_SNOW_LAYER) {
             return true;
         }
 

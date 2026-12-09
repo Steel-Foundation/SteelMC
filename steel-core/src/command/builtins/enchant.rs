@@ -175,7 +175,7 @@ fn incompatible_error(item_name: Box<str>) -> CommandSyntaxError {
 fn enchantment_display_name(enchantment: EnchantmentRef, level: u32) -> TextComponent {
     let color = if REGISTRY
         .enchantments
-        .is_in_tag(enchantment, &EnchantmentTag::CURSE)
+        .is_in_tag(enchantment, EnchantmentTag::CURSE)
     {
         Color::Red
     } else {

@@ -40,7 +40,7 @@ impl SpreadingGrassBlock {
                 .get_block_state(pos.above())
                 .get_fluid_state()
                 .fluid_id
-                .has_tag(&FluidTag::WATER)
+                .has_tag(FluidTag::WATER)
     }
 
     /// Implements random tick for grass block and its variants (like mycelium)

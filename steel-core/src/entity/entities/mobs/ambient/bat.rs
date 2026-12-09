@@ -93,7 +93,7 @@ impl BatEntity {
         level
             .get_block_state(pos.below())
             .get_block()
-            .has_tag(&BlockTag::BATS_SPAWNABLE_ON)
+            .has_tag(BlockTag::BATS_SPAWNABLE_ON)
             && <Self as Mob>::check_mob_spawn_rules(entity_type, level, spawn_reason, pos)
     }
 

@@ -73,7 +73,7 @@ impl FenceGateBlock {
     }
 
     fn is_wall(state: BlockStateId) -> bool {
-        state.get_block().has_tag(&BlockTag::WALLS)
+        state.get_block().has_tag(BlockTag::WALLS)
     }
 }
 

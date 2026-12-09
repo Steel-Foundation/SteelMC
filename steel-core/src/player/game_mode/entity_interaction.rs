@@ -492,10 +492,10 @@ impl Player {
     /// Redirects a redirectable projectile along this player's look direction
     /// instead of attacking it.
     fn deflect_projectile(self: &Arc<Self>, entity: &dyn Entity) -> bool {
-        if !REGISTRY.entity_types.is_in_tag(
-            entity.entity_type(),
-            &EntityTypeTag::REDIRECTABLE_PROJECTILE,
-        ) {
+        if !REGISTRY
+            .entity_types
+            .is_in_tag(entity.entity_type(), EntityTypeTag::REDIRECTABLE_PROJECTILE)
+        {
             return false;
         }
         let Some(projectile) = entity.as_projectile() else {
@@ -665,7 +665,7 @@ impl Player {
         approximate_speed_sq < max_speed_for_sweep_attack * max_speed_for_sweep_attack
             && REGISTRY
                 .items
-                .is_in_tag(main_hand_item.item(), &ItemTag::SWORDS)
+                .is_in_tag(main_hand_item.item(), ItemTag::SWORDS)
     }
 
     fn do_sweep_attack(

@@ -96,7 +96,7 @@ crate::impl_registry_ext!(
     structures_by_id,
     structures_by_key
 );
-crate::impl_tagged_registry!(StructureRegistry, structures_by_key, "structure");
+crate::impl_tagged_registry!(StructureRegistry, "structure");
 
 crate::impl_registry_entry_eq!(StructureData);
 

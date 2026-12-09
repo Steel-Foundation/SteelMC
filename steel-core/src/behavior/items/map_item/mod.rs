@@ -111,7 +111,7 @@ impl ItemBehavior for MapItem {
             .world
             .get_block_state(pos)
             .get_block()
-            .has_tag(&BlockTag::BANNERS)
+            .has_tag(BlockTag::BANNERS)
         {
             return super::block_transformer::use_on(context);
         }

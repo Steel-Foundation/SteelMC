@@ -912,13 +912,13 @@ impl Player {
     }
 
     fn disabled_damage_game_rule(source: &DamageSource) -> Option<GameRuleRef<bool>> {
-        if source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_DROWNING) {
+        if source.is(vanilla_damage_type_tags::DamageTypeTag::IS_DROWNING) {
             Some(&DROWNING_DAMAGE)
-        } else if source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FALL) {
+        } else if source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FALL) {
             Some(&FALL_DAMAGE)
-        } else if source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FIRE) {
+        } else if source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FIRE) {
             Some(&FIRE_DAMAGE)
-        } else if source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FREEZING) {
+        } else if source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FREEZING) {
             Some(&FREEZE_DAMAGE)
         } else {
             None
@@ -1352,8 +1352,8 @@ impl Player {
         let above_state = self.get_world().get_block_state(above_pos);
         let above_block = above_state.get_block();
 
-        if above_block.has_tag(&BlockTag::INSIDE_STEP_SOUND_BLOCKS)
-            || above_block.has_tag(&BlockTag::COMBINATION_STEP_SOUND_BLOCKS)
+        if above_block.has_tag(BlockTag::INSIDE_STEP_SOUND_BLOCKS)
+            || above_block.has_tag(BlockTag::COMBINATION_STEP_SOUND_BLOCKS)
         {
             above_pos
         } else {
@@ -1771,7 +1771,7 @@ impl Entity for Player {
             let primary_state = self.get_world().get_block_state(primary_step_sound_pos);
             if primary_state
                 .get_block()
-                .has_tag(&BlockTag::COMBINATION_STEP_SOUND_BLOCKS)
+                .has_tag(BlockTag::COMBINATION_STEP_SOUND_BLOCKS)
             {
                 self.play_combination_step_sounds(primary_state, on_state);
             } else {

@@ -131,7 +131,7 @@ impl BlockBehavior for SugarCaneBlock {
             return true;
         }
 
-        let is_valid_ground = below_block.has_tag(&BlockTag::SUPPORTS_SUGAR_CANE);
+        let is_valid_ground = below_block.has_tag(BlockTag::SUPPORTS_SUGAR_CANE);
 
         if !is_valid_ground {
             return false;
@@ -148,11 +148,11 @@ impl BlockBehavior for SugarCaneBlock {
 
             if neighbor_state
                 .get_block()
-                .has_tag(&BlockTag::SUPPORTS_SUGAR_CANE_ADJACENTLY)
+                .has_tag(BlockTag::SUPPORTS_SUGAR_CANE_ADJACENTLY)
                 || neighbor_state
                     .get_fluid_state()
                     .fluid_id
-                    .has_tag(&FluidTag::SUPPORTS_SUGAR_CANE_ADJACENTLY)
+                    .has_tag(FluidTag::SUPPORTS_SUGAR_CANE_ADJACENTLY)
             {
                 return true;
             }

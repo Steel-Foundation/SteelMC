@@ -162,15 +162,15 @@ fn can_light(state: BlockStateId) -> bool {
     }
 
     let block = state.get_block();
-    if block.has_tag(&BlockTag::CAMPFIRES) {
+    if block.has_tag(BlockTag::CAMPFIRES) {
         return state.try_get_value(&BlockStateProperties::WATERLOGGED) == Some(false);
     }
 
-    if block.has_tag(&BlockTag::CANDLES) {
+    if block.has_tag(BlockTag::CANDLES) {
         return state.try_get_value(&BlockStateProperties::WATERLOGGED) == Some(false);
     }
 
-    block.has_tag(&BlockTag::CANDLE_CAKES)
+    block.has_tag(BlockTag::CANDLE_CAKES)
 }
 
 fn flint_and_steel_pitch() -> f32 {

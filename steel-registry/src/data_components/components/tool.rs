@@ -354,10 +354,10 @@ fn push_hash_list_entry(entries: &mut Vec<HashEntry>, key: &str, values: &[ToolR
 mod tests {
     use std::io::Cursor;
 
+    use crate::vanilla_block_tags::BlockTag;
     use simdnbt::borrow::{NbtTag as BorrowedNbtTag, read_tag};
     use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
     use simdnbt::{FromNbtTag, ToNbtTag};
-    use steel_utils::Identifier;
     use steel_utils::hash::HashComponent;
     use steel_utils::serial::{ReadFrom, WriteTo};
 
@@ -381,7 +381,7 @@ mod tests {
         Tool {
             rules: vec![
                 ToolRule {
-                    blocks: ToolRuleBlocks::Tag(Identifier::vanilla_static("mineable/pickaxe")),
+                    blocks: ToolRuleBlocks::from_tag(BlockTag::MINEABLE_PICKAXE),
                     speed: Some(4.0),
                     correct_for_drops: Some(true),
                 },
