@@ -1,11 +1,12 @@
-use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
-use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::string::String;
 use std::sync::Arc;
 use std::{fs, path::PathBuf};
+
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use serde::Deserialize;
 
 use super::surface_rules::{SurfaceRuleJson, collect_ore_veins, generate_surface_rule_function};
 use super::transpiler::material_ore;
@@ -283,6 +284,7 @@ struct NoiseSettingsJson {
     aquifers: Option<AquifersJson>,
     #[serde(default)]
     legacy_random_source: bool,
+    disable_mob_generation: bool,
     default_block: String,
     default_fluid: String,
     noise: NoiseConfigJson,
@@ -1112,8 +1114,10 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
     let aquifers_enabled = settings.aquifers.is_some();
     let ore_veins_enabled = false;
     let material_ore_veins_enabled = !material_ore_veins.is_empty();
-    let material_ore_vein_value_count = material_ore_veins.len() * 2;
+    let material_ore_vein_count = material_ore_veins.len();
+    let material_ore_vein_value_count = material_ore_vein_count * 2;
     let legacy_random_source = settings.legacy_random_source;
+    let disable_mob_generation = settings.disable_mob_generation;
 
     let registry: BTreeMap<String, DensityFunction> = read_density_function_registry()
         .iter()
@@ -1202,21 +1206,28 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
             let value_index = index * 2;
             let raw_ore_chance = rule.raw_ore_chance;
             quote! {
-                if let Some(state) = ore_veinifier.try_apply_material_rule(
-                    x,
-                    y,
-                    z,
-                    values[#value_index],
-                    values[#value_index + 1],
-                    || {
-                        cache.ensure(x, z, self);
-                        #filler_gap(self, cache, x as f64, y as f64, z as f64) as f32
-                    },
-                    ore_vein_states[#index][0],
-                    ore_vein_states[#index][1],
-                    ore_vein_states[#index][2],
-                    #raw_ore_chance,
-                ) {
+                let density = values[#value_index];
+                let state = if density <= 0.0 {
+                    None
+                } else {
+                    let [ore, raw_ore, filler] = ore_vein_states()[#index];
+                    ore_veinifier.try_apply_material_rule(
+                        x,
+                        y,
+                        z,
+                        density,
+                        values[#value_index + 1],
+                        || {
+                            cache.ensure(x, z, self);
+                            #filler_gap(self, cache, x as f64, y as f64, z as f64) as f32
+                        },
+                        ore,
+                        raw_ore,
+                        filler,
+                        #raw_ore_chance,
+                    )
+                };
+                if let Some(state) = state {
                     out[#index] = Some(state);
                 }
             }
@@ -1306,6 +1317,7 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
             const ORE_VEINS_ENABLED: bool = #ore_veins_enabled;
             const MATERIAL_ORE_VEINS_ENABLED: bool = #material_ore_veins_enabled;
             const LEGACY_RANDOM_SOURCE: bool = #legacy_random_source;
+            const DISABLE_MOB_GENERATION: bool = #disable_mob_generation;
 
             #[inline]
             fn default_block_id() -> steel_utils::BlockStateId {
@@ -1512,12 +1524,13 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
                 z: i32,
                 out: &mut [Option<steel_utils::BlockStateId>],
             ) {
-                let ore_vein_states: &[[steel_utils::BlockStateId; 3]] = {
-                    static ORE_VEIN_STATES: std::sync::OnceLock<Box<[[steel_utils::BlockStateId; 3]]>> =
-                        std::sync::OnceLock::new();
-                    ORE_VEIN_STATES.get_or_init(|| Box::from([
+                let ore_vein_states = || {
+                    static ORE_VEIN_STATES: std::sync::OnceLock<
+                        [[steel_utils::BlockStateId; 3]; #material_ore_vein_count],
+                    > = std::sync::OnceLock::new();
+                    ORE_VEIN_STATES.get_or_init(|| [
                         #(#material_ore_vein_states),*
-                    ]))
+                    ])
                 };
                 #material_ore_vein_apply_body
             }

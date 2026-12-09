@@ -1,13 +1,4 @@
 //! Bucket item behavior implementation.
-use crate::behavior::context::InteractionResult;
-use crate::behavior::item_utils::create_filled_result;
-use crate::behavior::{
-    BLOCK_BEHAVIORS, BlockStateBehaviorExt, FLUID_BEHAVIORS, ItemBehavior, UseItemContext,
-    pickup_waterlogged_block,
-};
-use crate::entity::Entity;
-use crate::fluid::{fluid_state_to_block, is_lava_fluid, is_water_fluid};
-use crate::world::RaytraceAction;
 use steel_macros::item_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::Direction;
@@ -23,6 +14,15 @@ use steel_registry::vanilla_items;
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
 
+use crate::behavior::context::InteractionResult;
+use crate::behavior::item_utils::create_filled_result;
+use crate::behavior::{
+    BLOCK_BEHAVIORS, BlockStateBehaviorExt, FLUID_BEHAVIORS, ItemBehavior, UseItemContext,
+    pickup_waterlogged_block,
+};
+use crate::entity::Entity;
+use crate::fluid::{fluid_state_to_block, is_lava_fluid, is_water_fluid};
+use crate::world::RaytraceAction;
 use crate::world::game_event::GameEventContext;
 
 /// A bucket holding `content`, or the empty bucket when `content` is the empty fluid.
@@ -192,6 +192,13 @@ fn use_filled_bucket(fluid: FluidRef, context: &mut UseItemContext) -> Interacti
             context
                 .world
                 .level_event(level_events::PARTICLES_WATER_EVAPORATING, pos, 0, None);
+            context.world.play_block_sound(
+                &sound_events::BLOCK_FIRE_EXTINGUISH,
+                pos,
+                0.5,
+                2.6 + (rand::random::<f32>() - rand::random::<f32>()) * 0.8,
+                Some(context.player.id()),
+            );
             return true;
         }
 
@@ -297,13 +304,10 @@ fn filled_bucket_primary_pos(
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        behavior::init_behaviors,
-        player::game_mode::use_item,
-        test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk},
-    };
-    use glam::DVec3;
     use std::sync::Arc;
+
+    use glam::DVec3;
+
     use steel_registry::{
         RegistryHolderSet,
         data_component_predicate::DataComponentMatchers,
@@ -320,6 +324,11 @@ mod tests {
     };
 
     use super::*;
+    use crate::{
+        behavior::init_behaviors,
+        player::game_mode::use_item,
+        test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk},
+    };
 
     #[test]
     fn filled_water_bucket_targets_non_waterlogged_liquid_container_in_place() {

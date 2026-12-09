@@ -6,6 +6,7 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::{NbtCompound as BorrowedNbtCompoundView, read_compound};
 use simdnbt::owned::{NbtCompound, NbtTag};
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::CBlockUpdate;
 use steel_registry::blocks::BlockRef;
@@ -25,7 +26,7 @@ use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, types::UpdateFlags};
 
 use crate::behavior::blocks::{AnvilBlock, FallingBlock};
-use crate::behavior::{BLOCK_BEHAVIORS, BlockPlaceContext, Fallable};
+use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext, BlockPlaceContext, Fallable};
 use crate::block_entity::block_state_nbt;
 use crate::entity::DEFAULT_AIR_DRAG;
 use crate::entity::damage::DamageSource;
@@ -218,6 +219,8 @@ impl FallingBlockEntity {
             self.position(),
             ClipBlockShape::Collider,
             ClipFluid::SourceOnly,
+            BlockCollisionContext::entity(self.position().y, self.is_descending())
+                .with_falling_block(true),
         );
         if hit.is_miss()
             || !world
@@ -506,7 +509,7 @@ impl Entity for FallingBlockEntity {
         }
 
         let block_state = self.block_state();
-        if block_state.get_block().has_tag(&BlockTag::ANVIL)
+        if block_state.get_block().has_tag(BlockTag::ANVIL)
             && damage > 0.0
             && rand::random::<f32>() < 0.05 + fall_distance as f32 * 0.05
         {
@@ -522,10 +525,7 @@ impl Entity for FallingBlockEntity {
 
     fn save_additional(&self, nbt: &mut NbtCompound) {
         let state = self.state.lock();
-        nbt.insert(
-            "BlockState",
-            NbtTag::Compound(block_state_nbt::save(state.block_state)),
-        );
+        nbt.insert("BlockState", block_state_nbt::save(state.block_state));
         nbt.insert("Time", state.time);
         nbt.insert("DropItem", i8::from(state.drop_item));
         nbt.insert("HurtEntities", i8::from(state.hurt_entities));
@@ -539,14 +539,14 @@ impl Entity for FallingBlockEntity {
 
     fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
         let block_state = nbt
-            .compound("BlockState")
+            .get("BlockState")
             .and_then(block_state_nbt::load)
             .unwrap_or_else(|| vanilla_blocks::SAND.default_state());
         let mut state = self.state.lock();
         state.block_state = block_state;
         state.time = nbt.int_value("Time").unwrap_or(0);
         state.hurt_entities = nbt.byte_value("HurtEntities").map_or_else(
-            || block_state.get_block().has_tag(&BlockTag::ANVIL),
+            || block_state.get_block().has_tag(BlockTag::ANVIL),
             |value| value != 0,
         );
         state.fall_damage_per_distance = nbt

@@ -7,18 +7,27 @@
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
+use simdnbt::ToNbtTag;
+use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
+use simdnbt::owned::{NbtCompound, NbtTag};
+use uuid::Uuid;
+
 use steel_macros::entity_behavior;
 use steel_math::DEGREE_360;
+use steel_protocol::packets::game::CTakeItemEntity;
+use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_entity_data::ItemEntityData;
 use steel_registry::vanilla_game_rules::MOB_GRIEFING;
+use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::{vanilla_custom_stats, vanilla_damage_types};
+use steel_utils::BlockPos;
 use steel_utils::UuidExt;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::{Downcast as _, DowncastType, DowncastTypeKey};
-use uuid::Uuid;
 
 use crate::entity::damage::DamageSource;
 use crate::entity::{
@@ -29,15 +38,6 @@ use crate::inventory::container::Container;
 use crate::physics::MoverType;
 use crate::player::Player;
 use crate::world::{Explosion, World};
-
-use simdnbt::ToNbtTag;
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::{NbtCompound, NbtTag};
-use steel_protocol::packets::game::CTakeItemEntity;
-use steel_registry::blocks::block_state_ext::BlockStateExt;
-use steel_registry::stat::vanilla_stat_types;
-use steel_registry::vanilla_item_tags::ItemTag;
-use steel_utils::BlockPos;
 
 /// Maximum age in ticks before despawn (5 minutes = 6000 ticks).
 const LIFETIME: i32 = 6000;
@@ -342,7 +342,7 @@ impl ItemEntity {
             original_count,
         );
 
-        if item.item.has_tag(&ItemTag::FISHES) {
+        if item.item.has_tag(ItemTag::FISHES) {
             player.award_custom_stat(&vanilla_custom_stats::FISH_CAUGHT);
         }
 
@@ -813,12 +813,11 @@ mod tests {
     };
     use steel_utils::{BlockPos, ChunkPos, types::UpdateFlags};
 
+    use super::ItemEntity;
     use crate::behavior::init_behaviors;
     use crate::entity::{Entity, damage::DamageSource};
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk, test_world};
     use crate::world::World;
-
-    use super::ItemEntity;
 
     #[test]
     fn item_entities_do_not_obstruct_block_placement() {

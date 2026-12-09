@@ -16,6 +16,7 @@ use steel_utils::{
     types::{InteractionHand, UpdateFlags},
 };
 
+use crate::loot::OperationResult;
 use crate::{
     behavior::{
         BlockBehavior, BlockPlaceContext, InteractionResult, InventoryAccess, candle_cakes,
@@ -133,7 +134,7 @@ impl BlockBehavior for CakeBlock {
             let has_infinite_materials = player.has_infinite_materials();
             let candle_cake = inv.with_item(|item_stack| {
                 let item = item_stack.item();
-                if !item.has_tag(&ItemTag::CANDLES) {
+                if !item.has_tag(ItemTag::CANDLES) {
                     return None;
                 }
                 let candle_cake = candle_cakes::candle_to_candle_cake(item)?;
@@ -162,8 +163,10 @@ impl BlockBehavior for CakeBlock {
         _world: &World,
         _pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
-        Self::analog_output_signal(i32::from(state.get_value(BITES)))
+    ) -> OperationResult<i32> {
+        Ok(Self::analog_output_signal(i32::from(
+            state.get_value(BITES),
+        )))
     }
 
     fn has_analog_output_signal(&self, _state: BlockStateId) -> bool {

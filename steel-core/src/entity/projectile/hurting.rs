@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
-use steel_math::{DEGREE_90, DEGREE_180, DEGREE_360, RAD_TO_DEG_F64, trig, vector};
+
+use steel_math::{DEGREE_90, DEGREE_180, DEGREE_360, RAD_TO_DEG_F32_PI, trig, vector};
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
 
@@ -157,8 +158,8 @@ pub trait AbstractHurtingProjectile: Projectile {
             return;
         }
         let horizontal = (movement.x * movement.x + movement.z * movement.z).sqrt();
-        let yaw = (trig::atan2(movement.z, movement.x) * RAD_TO_DEG_F64) as f32 + DEGREE_90;
-        let pitch = (trig::atan2(horizontal, movement.y) * RAD_TO_DEG_F64) as f32 - DEGREE_90;
+        let yaw = (trig::atan2(movement.z, movement.x) * RAD_TO_DEG_F32_PI) as f32 + DEGREE_90;
+        let pitch = (trig::atan2(horizontal, movement.y) * RAD_TO_DEG_F32_PI) as f32 - DEGREE_90;
 
         let (mut yaw_old, mut pitch_old) = self.base().old_rotation();
         while pitch - pitch_old < -DEGREE_180 {

@@ -1,14 +1,16 @@
 use std::collections::BTreeSet;
 
-use super::*;
-use crate::entity::{
-    entities::objects::vehicles::AbstractMinecart, leash::Leashable, pushing::EntityPush,
-};
 use rand::{RngExt, rng};
+
 use steel_math::trig;
 use steel_math::{DEGREE_90, RAD_TO_DEG_F64};
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::nbt::{NbtNumeric, nbt_collection_values};
+
+use super::*;
+use crate::entity::{
+    entities::objects::vehicles::AbstractMinecart, leash::Leashable, pushing::EntityPush,
+};
 
 /// Vanilla `Entity.refreshDimensions` small-entity limit: only entities at most
 /// this wide and tall (in blocks) get their position fudged after growing.
@@ -406,7 +408,7 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
             return false;
         }
 
-        !aabb_contains_any_liquid(&world, target_box)
+        !world.contains_any_liquid(target_box)
     }
 
     /// Returns whether this entity obstructs block placement.
@@ -657,14 +659,20 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
 
     /// Returns whether projectile collision may interact with this entity.
     fn can_be_hit_by_projectile(&self) -> bool {
-        !self.is_removed() && self.is_pickable()
+        self.is_alive() && self.is_pickable()
+    }
+
+    /// Returns whether a projectile that hit this entity still applies its side
+    /// effects (hit sound, deflection) when the hit did not hurt.
+    fn projectile_receives_side_effects_on_hit(&self, _was_hurt: bool) -> bool {
+        true
     }
 
     /// Returns this entity's Vanilla projectile deflection behavior.
     fn deflection(&self, _projectile: &dyn Projectile) -> ProjectileDeflection {
         if REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::DEFLECTS_PROJECTILES)
+            .is_in_tag(self.entity_type(), EntityTypeTag::DEFLECTS_PROJECTILES)
         {
             ProjectileDeflection::Reverse
         } else {
@@ -770,7 +778,7 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     fn can_control_vehicle(&self) -> bool {
         !REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::NON_CONTROLLING_RIDER)
+            .is_in_tag(self.entity_type(), EntityTypeTag::NON_CONTROLLING_RIDER)
     }
 
     /// Returns whether this entity currently has a controlling passenger.
@@ -788,7 +796,7 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     fn dismounts_underwater(&self) -> bool {
         REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::DISMOUNTS_UNDERWATER)
+            .is_in_tag(self.entity_type(), EntityTypeTag::DISMOUNTS_UNDERWATER)
     }
 
     /// Returns whether `passenger` is a direct passenger of this entity.
@@ -922,6 +930,11 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
             return;
         }
 
+        self.default_push_impulse(impulse);
+    }
+
+    /// Base `push` body for overrides that need the default impulse.
+    fn default_push_impulse(&self, impulse: DVec3) {
         if !impulse.is_finite() {
             return;
         }
@@ -1146,10 +1159,14 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
         } else {
             0
         };
+        let ignite_ticks = effect_type
+            .ignite_ticks()
+            .map_or(0, |ticks| self.scaled_ignite_ticks(ticks));
         self.base().apply_inside_block_effect(
             effect_type,
             self.can_freeze(),
             self.fire_immune(),
+            ignite_ticks,
             fire_ignite_extra_ticks,
             self.ticks_required_to_freeze(),
             self.remaining_fire_ticks_cap(),
@@ -1652,6 +1669,11 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
                 .as_part_entity()
                 .and_then(PartEntity::parent)
                 .is_some_and(|parent| parent.id() == other.id())
+    }
+
+    /// Returns the attachment-geometry capability used by frames and paintings.
+    fn as_hanging_entity(&self) -> Option<&dyn super::HangingEntity> {
+        try_as_dyn::<Self, dyn super::HangingEntity>(self)
     }
 
     /// Returns this entity as a player when it is the concrete server player.
@@ -2269,7 +2291,7 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     fn default_can_freeze(&self) -> bool {
         !REGISTRY.entity_types.is_in_tag(
             self.entity_type(),
-            &EntityTypeTag::FREEZE_IMMUNE_ENTITY_TYPES,
+            EntityTypeTag::FREEZE_IMMUNE_ENTITY_TYPES,
         )
     }
 
@@ -2319,10 +2341,24 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
         self.clear_fire();
     }
 
+    /// Scales an ignite duration by `BURNING_TIME` for living entities, matching
+    /// vanilla's `LivingEntity.igniteForTicks` override.
+    fn scaled_ignite_ticks(&self, number_of_ticks: i32) -> i32 {
+        self.as_living_entity().map_or(number_of_ticks, |living| {
+            let burning_time = living
+                .attributes()
+                .lock()
+                .required_value(vanilla_attributes::BURNING_TIME);
+            (f64::from(number_of_ticks) * burning_time).ceil() as i32
+        })
+    }
+
     /// Ignites this entity for a vanilla tick duration.
     fn ignite_for_ticks(&self, number_of_ticks: i32) {
-        self.base()
-            .ignite_for_ticks(number_of_ticks, self.remaining_fire_ticks_cap());
+        self.base().ignite_for_ticks(
+            self.scaled_ignite_ticks(number_of_ticks),
+            self.remaining_fire_ticks_cap(),
+        );
         self.sync_base_fire_freeze_entity_data();
     }
 
@@ -2501,7 +2537,7 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     fn is_fall_damage_immune(&self) -> bool {
         REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::FALL_DAMAGE_IMMUNE)
+            .is_in_tag(self.entity_type(), EntityTypeTag::FALL_DAMAGE_IMMUNE)
     }
 
     /// Propagates vanilla fall-damage handling to passengers.
@@ -2806,9 +2842,9 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
 
             let below_state = world.get_block_state(supporting_block);
             let below_block = below_state.get_block();
-            if (offset <= 0.5 && below_block.has_tag(&BlockTag::FENCES))
-                || below_block.has_tag(&BlockTag::WALLS)
-                || below_block.has_tag(&BlockTag::FENCE_GATES)
+            if (offset <= 0.5 && below_block.has_tag(BlockTag::FENCES))
+                || below_block.has_tag(BlockTag::WALLS)
+                || below_block.has_tag(BlockTag::FENCE_GATES)
             {
                 return Some(supporting_block);
             }
@@ -3061,7 +3097,7 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     /// Returns whether a block state is climbable for base movement effects.
     fn is_state_climbable(&self, state: BlockStateId) -> bool {
         let block = state.get_block();
-        block.has_tag(&BlockTag::CLIMBABLE) || block == &vanilla_blocks::POWDER_SNOW
+        block.has_tag(BlockTag::CLIMBABLE) || block == &vanilla_blocks::POWDER_SNOW
     }
 
     /// Returns vanilla movement side effects emitted by this entity.
@@ -3342,7 +3378,7 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
         self.play_step_sound(pos, block_state);
         if block_state
             .get_block()
-            .has_tag(&BlockTag::CRYSTAL_SOUND_BLOCKS)
+            .has_tag(BlockTag::CRYSTAL_SOUND_BLOCKS)
         {
             self.play_amethyst_step_sound();
         }
@@ -3836,6 +3872,7 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
                 entity_is_player: self.entity_type() == &vanilla_entities::PLAYER,
             },
             ClipFluid::Water,
+            BlockCollisionContext::entity(self.position().y, self.is_descending()),
         );
         if !hit.is_miss() {
             self.reset_fall_distance();
@@ -4075,7 +4112,35 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     /// Applies entity-specific implicit components carried by an item stack.
     ///
     /// Mirrors the overridable part of vanilla's `Entity.applyImplicitComponents`.
-    fn apply_implicit_item_components(&self, _item_stack: &ItemStack) {}
+    fn apply_implicit_item_components(&self, item_stack: &ItemStack) {
+        if let Some(projectile) = self.as_projectile() {
+            projectile.projectile_apply_implicit_item_components(item_stack);
+        }
+    }
+
+    /// Applies implicit entity components, then the stack's custom name and
+    /// custom data.
+    fn apply_components_from_item_stack(&self, item_stack: &ItemStack) {
+        self.apply_implicit_item_components(item_stack);
+
+        if let Some(custom_name) = item_stack.get(CUSTOM_NAME) {
+            self.set_custom_name(Some(custom_name.clone()));
+        }
+
+        if let Some(custom_data) = item_stack.get(CUSTOM_DATA) {
+            self.set_custom_data(custom_data.copy_tag());
+        }
+    }
+
+    /// Returns whether `take` sends the take-item animation packet for this
+    /// entity type (`ItemEntity`, `AbstractArrow`, `ExperienceOrb`).
+    fn is_takeable(&self) -> bool {
+        self.is_abstract_arrow()
+            || self.downcast_ref::<entities::ItemEntity>().is_some()
+            || self
+                .downcast_ref::<entities::ExperienceOrbEntity>()
+                .is_some()
+    }
 
     /// Spawn-item data is merged into the entity's current save state before it
     /// is loaded. Keeping that merge at the entity boundary preserves defaults
@@ -4173,8 +4238,8 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
             || self.is_invulnerable()
                 && !source.bypasses_invulnerability()
                 && !source.is_creative_player()
-            || source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FIRE) && self.fire_immune()
-            || source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FALL)
+            || source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FIRE) && self.fire_immune()
+            || source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FALL)
                 && self.is_fall_damage_immune()
     }
 

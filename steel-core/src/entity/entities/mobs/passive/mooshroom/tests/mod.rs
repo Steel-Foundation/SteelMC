@@ -1,10 +1,10 @@
-use crate::entity::living_entity::shearing_loot_items_with_rng;
 use std::io::Cursor;
 use std::sync::Weak;
-use steel_utils::random::{RandomSource, legacy_random::LegacyRandom};
 
 use glam::DVec3;
 use simdnbt::borrow::read_compound as read_borrowed_compound;
+use uuid::Uuid;
+
 use steel_registry::data_components::components::{SuspiciousStewEffect, SuspiciousStewEffects};
 use steel_registry::data_components::vanilla_components::SUSPICIOUS_STEW_EFFECTS;
 use steel_registry::entity_variant::MooshroomVariant;
@@ -13,16 +13,16 @@ use steel_registry::{
 };
 use steel_utils::ChunkPos;
 use steel_utils::Identifier;
-use steel_utils::types::InteractionHand;
-use uuid::Uuid;
-
-use crate::behavior::init_behaviors;
-use crate::entity::living_base::MobEffectInstance;
-use crate::entity::{Entity, LivingEntity, Mob, next_entity_id};
-use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 use steel_utils::WorldAabb;
+use steel_utils::random::{RandomSource, legacy_random::LegacyRandom};
+use steel_utils::types::InteractionHand;
 
 use super::*;
+use crate::behavior::init_behaviors;
+use crate::entity::living_base::MobEffectInstance;
+use crate::entity::living_entity::shearing_loot_items_with_rng;
+use crate::entity::{Entity, LivingEntity, Mob, next_entity_id};
+use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 
 #[test]
 fn mooshroom_initializes_vanilla_living_attributes_and_health() {

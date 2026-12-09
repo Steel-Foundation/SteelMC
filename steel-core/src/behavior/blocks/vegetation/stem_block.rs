@@ -1,31 +1,28 @@
 use std::sync::Arc;
 
 use rand::{Rng, RngExt};
+
 use steel_macros::block_behavior;
 use steel_registry::{
+    TagRef,
     blocks::{
-        BlockRef,
+        Block, BlockRef,
         block_state_ext::BlockStateExt,
         properties::{BlockStateProperties, EnumProperty, IntProperty},
     },
     item_stack::ItemStack,
     items::ItemRef,
 };
-use steel_utils::{BlockPos, BlockStateId, Direction, Identifier, types::UpdateFlags};
+use steel_utils::{BlockPos, BlockStateId, Direction, types::UpdateFlags};
 
-use crate::{
-    behavior::{
-        BlockBehavior, BlockPlaceContext,
-        blocks::vegetation::{
-            Vegetation,
-            crop_block::{CROP_GROWTH_CHANCE_BASE, crop_growth_speed},
-            default_surviving_state,
-            vegetation_block::{survival_update_shape, vegetation_can_survive},
-        },
-    },
-    block_entity::SharedBlockEntity,
-    world::{LevelAccessor, LevelReader, ScheduledTickAccess, World},
+use crate::behavior::blocks::vegetation::crop_block::{CROP_GROWTH_CHANCE_BASE, crop_growth_speed};
+use crate::behavior::blocks::vegetation::vegetation_block::{
+    survival_update_shape, vegetation_can_survive,
 };
+use crate::behavior::blocks::vegetation::{Vegetation, default_surviving_state};
+use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::block_entity::SharedBlockEntity;
+use crate::world::{LevelAccessor, LevelReader, ScheduledTickAccess, World};
 
 const AGE: &IntProperty = &BlockStateProperties::AGE_7;
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACING;
@@ -42,9 +39,9 @@ pub struct StemBlock {
     #[json_arg(vanilla_items)]
     seed: ItemRef,
     #[json_arg(vanilla_block_tags)]
-    stem_support_blocks: Identifier,
+    stem_support_blocks: TagRef<Block>,
     #[json_arg(vanilla_block_tags)]
-    fruit_support_blocks: Identifier,
+    fruit_support_blocks: TagRef<Block>,
 }
 
 impl StemBlock {
@@ -55,8 +52,8 @@ impl StemBlock {
         fruit: BlockRef,
         attached_stem: BlockRef,
         seed: ItemRef,
-        stem_support_blocks: Identifier,
-        fruit_support_blocks: Identifier,
+        stem_support_blocks: TagRef<Block>,
+        fruit_support_blocks: TagRef<Block>,
     ) -> Self {
         Self {
             block,
@@ -105,7 +102,7 @@ impl StemBlock {
             || !world
                 .get_block_state(fruit_pos.below())
                 .get_block()
-                .has_tag(&self.fruit_support_blocks)
+                .has_tag(self.fruit_support_blocks)
         {
             return;
         }
@@ -184,7 +181,7 @@ impl BlockBehavior for StemBlock {
 
 impl Vegetation for StemBlock {
     fn may_place_on(&self, state: BlockStateId, _world: &dyn LevelReader, _pos: BlockPos) -> bool {
-        state.get_block().has_tag(&self.stem_support_blocks)
+        state.get_block().has_tag(self.stem_support_blocks)
     }
 }
 
@@ -218,14 +215,14 @@ mod tests {
     use std::convert::Infallible;
 
     use rand::TryRng;
+
     use steel_registry::{
         init_vanilla_registry, vanilla_block_tags::BlockTag, vanilla_blocks, vanilla_items,
     };
 
-    use crate::{chunk::light::MAX_LIGHT_LEVEL, test_support::TestLevel};
-
-    use super::super::bonemealable::Bonemealable;
     use super::*;
+    use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
+    use crate::{chunk::light::MAX_LIGHT_LEVEL, test_support::TestLevel};
 
     #[derive(Default)]
     struct ZeroRng;

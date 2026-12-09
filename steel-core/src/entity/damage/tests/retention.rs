@@ -1,8 +1,9 @@
-use crate::player::Player;
+use std::ptr;
+
+use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
 
 use super::*;
-use std::ptr;
-use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
+use crate::player::Player;
 
 fn live_pig(world: &Arc<World>, id: i32) -> Arc<PigEntity> {
     let chunk = steel_utils::ChunkPos::new(0, 0);
@@ -52,7 +53,7 @@ fn removed_history_resolves_shooter_after_projectile_is_released_without_rebindi
         history.expire();
         let recent = victim.last_damage_source().expect("unexpired history");
         assert_eq!(recent.damage_type, &vanilla_damage_types::THROWN);
-        assert!(recent.is(&DamageTypeTag::IS_PROJECTILE));
+        assert!(recent.is(DamageTypeTag::IS_PROJECTILE));
         assert_eq!(
             recent.causing_entity_generation(),
             Some(shooter.generation())

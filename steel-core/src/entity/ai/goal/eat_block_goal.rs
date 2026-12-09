@@ -71,7 +71,7 @@ impl Goal for EatBlockGoal {
         let state_at_feet = world.get_block_state(pos);
         state_at_feet
             .get_block()
-            .has_tag(&BlockTag::EDIBLE_FOR_SHEEP)
+            .has_tag(BlockTag::EDIBLE_FOR_SHEEP)
             || world.get_block_state(pos.below()).get_block() == &vanilla_blocks::GRASS_BLOCK
     }
 
@@ -101,7 +101,7 @@ impl Goal for EatBlockGoal {
         let pos = mob.block_position();
         let below = pos.below();
         let at_feet = world.get_block_state(pos);
-        if at_feet.get_block().has_tag(&BlockTag::EDIBLE_FOR_SHEEP) {
+        if at_feet.get_block().has_tag(BlockTag::EDIBLE_FOR_SHEEP) {
             if world.get_game_rule(&MOB_GRIEFING) {
                 world.destroy_block(pos, false);
             }
@@ -132,7 +132,9 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::init_vanilla_registry;
+    use steel_utils::Downcast as _;
     use steel_utils::types::UpdateFlags;
 
     use super::*;
@@ -140,7 +142,6 @@ mod tests {
     use crate::entity::SharedEntity;
     use crate::entity::entities::{PigEntity, SheepEntity};
     use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};
-    use steel_utils::Downcast as _;
 
     #[test]
     fn eat_block_goal_mirrors_fixed_animation_duration() {

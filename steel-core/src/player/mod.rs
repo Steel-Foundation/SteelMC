@@ -29,50 +29,45 @@ pub mod stats_counter;
 mod tick_state;
 mod title;
 
-use crate::player::player_inventory::Prediction;
-pub use abilities::{Abilities, DEFAULT_FLYING_SPEED};
-use chat::ChatState;
-pub use chat::{LastSeen, LastSeenMessagesValidator, MessageCache};
-use connection::NetworkConnection as _;
-pub use connection::{ClientInformation, PlayerConnection};
-use container_counter::ContainerCounter;
-use food_data::{FoodData, food_constants};
-use game_mode::{BlockBreakingManager, PlayerGameModeState};
-use glam::DVec3;
-use health_sync::HealthSyncState;
-use item_cooldowns::ItemCooldowns;
-use lifecycle::PlayerLifecycleState;
-pub use lifecycle::PlayerRespawnConfig;
-pub(crate) use lifecycle::ResetReason;
-pub use movement::PlayerInput;
-use movement::{MovementState, TeleportState};
-use permissions::PlayerPermissionState;
-pub(crate) use profile::{GAME_PROFILE_CACHE_LIMIT, KnownPlayerNameLookup, lookup_online_profile};
-pub use profile::{
-    GameProfile, KnownPlayer, KnownPlayers, ProfileLookupError, is_valid_player_name, offline_uuid,
-};
-pub use session::PlayerSession;
-pub(crate) use session::PlayerSessionId;
-use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
-use sleep_state::PlayerSleepState;
 use std::ptr;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
+
+use arc_swap::ArcSwap;
+use glam::DVec3;
+use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+use text_components::resolving::TextResolutor;
+use text_components::{
+    Modifier as _, TextComponent,
+    interactivity::{ClickEvent, HoverEvent},
+};
+use text_components::{content::Resolvable, custom::CustomData};
+use uuid::Uuid;
+
 use steel_math::{RAD_TO_DEG_F64, round_f32, round_f64, trig};
 use steel_protocol::packets::game::{
     CEntityEvent, CHurtAnimation, CPlayerCombatEnd, CPlayerCombatEnter, CPlayerCombatKill,
     CPlayerLookAt, CRespawn, CSetDefaultSpawnPosition, CSetHealth, CSetHeldSlot, CSetPassengers,
-    ClientCommandAction, LookAtAnchor, RelativeMovement, SoundSource,
+    CTakeItemEntity, ClientCommandAction, LookAtAnchor, RelativeMovement, SoundSource,
 };
 use steel_protocol::packets::game::{CLevelEvent, CSetEntityData, CSetExperience};
+use steel_protocol::packets::{
+    common::SCustomPayload,
+    game::{CContainerClose, CGameEvent, CSystemChat, GameEventType},
+};
+use steel_registry::RegistryEntry;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::data_components::vanilla_components::BLOCKS_ATTACKS;
 use steel_registry::entity_data::{EntityPose, HumanoidArm, ParticleList};
 use steel_registry::entity_type::{EntityDimensions, EntityTypeRef};
 use steel_registry::game_rules::GameRuleRef;
+use steel_registry::item_stack::ItemStack;
+use steel_registry::items::ItemRef;
 use steel_registry::sound_event::SoundEventRef;
+use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_block_tags::BlockTag;
+use steel_registry::vanilla_damage_types;
 use steel_registry::vanilla_entity_data::PlayerEntityData;
 use steel_registry::vanilla_game_rules::{
     DROWNING_DAMAGE, FALL_DAMAGE, FIRE_DAMAGE, FREEZE_DAMAGE, IMMEDIATE_RESPAWN, KEEP_INVENTORY,
@@ -80,21 +75,14 @@ use steel_registry::vanilla_game_rules::{
 };
 use steel_registry::{
     level_events, sound_events, vanilla_attributes, vanilla_custom_stats, vanilla_damage_type_tags,
-    vanilla_entities, vanilla_game_events,
+    vanilla_entities, vanilla_game_events, vanilla_items,
 };
-use steel_utils::{entity_events::EntityStatus, locks::Shared, translations};
-use tick_state::PlayerTickState;
-use uuid::Uuid;
-
-use arc_swap::ArcSwap;
 use steel_utils::locks::SyncMutex;
 use steel_utils::types::{Difficulty, GameType, InteractionHand};
-use text_components::resolving::TextResolutor;
-use text_components::{
-    Modifier as _, TextComponent,
-    interactivity::{ClickEvent, HoverEvent},
+use steel_utils::{
+    BlockPos, BlockStateId, ChunkPos, DowncastType, DowncastTypeKey, Identifier, UuidExt as _,
 };
-use text_components::{content::Resolvable, custom::CustomData};
+use steel_utils::{entity_events::EntityStatus, locks::Shared, translations};
 
 use crate::behavior::{
     BlockStateBehaviorExt as _, ITEM_BEHAVIORS, InteractionResult, InventoryTickContext,
@@ -110,10 +98,12 @@ use crate::entity::entities::ExperienceOrbEntity;
 use crate::entity::{
     ActiveItemUseState, DEATH_DURATION, Entity, EntityAnchor, EntityBase, EntityEventSource,
     EntityMoveError, EntityMovementEmission, EntitySyncedData, LivingEntity, LivingEntityBase,
-    LivingEntitySyncedData, MobEffectSyncChange, MobEffectSyncPacket, RemovalReason, RiderMove,
-    SharedEntity, apply_entity_look_at, get_kill_credit, start_riding_entities,
+    LivingEntitySyncedData, MobEffectInstance, MobEffectSyncChange, MobEffectSyncPacket,
+    RemovalReason, RiderMove, SharedEntity, apply_entity_look_at, get_kill_credit,
+    start_riding_entities,
 };
 use crate::fluid::get_fluid_state;
+use crate::inventory::container::Container;
 use crate::inventory::equipment::{EntityEquipment, EquipmentSlot};
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
 use crate::inventory::menu::Menu;
@@ -126,6 +116,7 @@ use crate::permission::{
 use crate::physics::MoveResult;
 use crate::player::experience::Experience;
 use crate::player::player_data::{PersistentEnderPearl, PersistentRootVehicle};
+use crate::player::player_inventory::Prediction;
 use crate::player::player_inventory::{
     MenuItemDisposition, MenuRemovalStatus, PlayerInventory, PlayerInventorySyncState,
 };
@@ -136,21 +127,30 @@ use crate::server::{
 use crate::world::player_spawn_finder::{
     POLL_TIME_BUDGET, PlayerSpawnSearch, PlayerSpawnSearchPoll,
 };
-use steel_registry::vanilla_damage_types;
-
-use steel_protocol::packets::{
-    common::SCustomPayload,
-    game::{CContainerClose, CGameEvent, CSystemChat, GameEventType},
+pub use abilities::{Abilities, DEFAULT_FLYING_SPEED};
+use chat::ChatState;
+pub use chat::{LastSeen, LastSeenMessagesValidator, MessageCache};
+use connection::NetworkConnection as _;
+pub use connection::{ClientInformation, PlayerConnection};
+use container_counter::ContainerCounter;
+use food_data::{FoodData, food_constants};
+use game_mode::{BlockBreakingManager, PlayerGameModeState};
+use health_sync::HealthSyncState;
+use item_cooldowns::ItemCooldowns;
+use lifecycle::PlayerLifecycleState;
+pub use lifecycle::PlayerRespawnConfig;
+pub(crate) use lifecycle::ResetReason;
+pub use movement::PlayerInput;
+use movement::{MovementState, TeleportState};
+use permissions::PlayerPermissionState;
+pub(crate) use profile::{GAME_PROFILE_CACHE_LIMIT, KnownPlayerNameLookup, lookup_online_profile};
+pub use profile::{
+    GameProfile, KnownPlayer, KnownPlayers, ProfileLookupError, is_valid_player_name, offline_uuid,
 };
-use steel_registry::RegistryEntry;
-use steel_registry::item_stack::ItemStack;
-use steel_registry::items::ItemRef;
-use steel_registry::stat::vanilla_stat_types;
-use steel_utils::{
-    BlockPos, BlockStateId, ChunkPos, DowncastType, DowncastTypeKey, Identifier, UuidExt as _,
-};
-
-use crate::inventory::container::Container;
+pub use session::PlayerSession;
+pub(crate) use session::PlayerSessionId;
+use sleep_state::PlayerSleepState;
+use tick_state::PlayerTickState;
 
 const HAT_MODEL_PART_MASK: i8 = 0b0100_0000;
 
@@ -406,12 +406,16 @@ impl Player {
         };
         let stack_before_using = item.clone();
         let world = self.get_world();
+        let Some(user) = LivingEntityRef::new(entity) else {
+            self.stop_using_item();
+            return;
+        };
         let apply_side_effects =
-            behavior.release_using(&mut item, &world, self, active.remaining_ticks());
+            behavior.release_using(&mut item, &world, user, active.remaining_ticks());
         let use_on_release = behavior.use_on_release(&item);
         let result = if apply_side_effects {
             self.apply_item_use_cooldown(&stack_before_using);
-            apply_use_remainder(&stack_before_using, item.clone(), self)
+            apply_use_remainder(&stack_before_using, item.clone(), user.living())
         } else {
             item.clone()
         };
@@ -421,6 +425,49 @@ impl Player {
             self.tick_active_item_use_with_behavior(entity, behavior, active);
         }
         self.stop_using_item();
+    }
+
+    /// Resolves the ammo stack for `held_weapon`, plus the inventory slot it came
+    /// from (or `None` for the creative-mode arrow).
+    ///
+    /// Returns `None` when `held_weapon` is not a projectile weapon.
+    pub fn get_ammo(&self, held_weapon: &ItemStack) -> Option<(ItemStack, Option<usize>)> {
+        let weapon = ITEM_BEHAVIORS
+            .get_behavior(held_weapon.item())
+            .as_projectile_weapon()?;
+
+        let inventory = self.inventory.lock();
+        let selected_slot = usize::from(inventory.get_selected_slot());
+        for slot in [PlayerInventory::SLOT_OFFHAND, selected_slot] {
+            let stack = inventory.get_item(slot);
+            if weapon.is_supported_held_ammo(stack) {
+                return Some((stack.clone(), Some(slot)));
+            }
+        }
+
+        for slot in 0..inventory.get_container_size() {
+            let stack = inventory.get_item(slot);
+            if weapon.is_supported_ammo(stack) {
+                return Some((stack.clone(), Some(slot)));
+            }
+        }
+        drop(inventory);
+
+        self.has_infinite_materials()
+            .then(|| (ItemStack::new(&vanilla_items::ARROW), None))
+    }
+
+    /// Broadcasts the take-item animation for pickable entities and refreshes the
+    /// inventory menu.
+    pub fn take(&self, entity: &dyn Entity, org_count: i32) {
+        if !entity.is_removed() && entity.is_takeable() {
+            self.get_world().broadcast_to_entity_trackers(
+                entity.id(),
+                CTakeItemEntity::new(entity.id(), self.id(), org_count),
+                None,
+            );
+        }
+        self.broadcast_inventory_changes();
     }
 
     /// Vanilla `isSameItem(getItemInHand(hand), useItem)` followed by `useItem = getItemInHand(hand)`.
@@ -754,6 +801,12 @@ impl Player {
         }
     }
 
+    /// Restores saved effects and the remaining absorption hearts before spawn.
+    fn restore_effect_state(&self, effects: &[MobEffectInstance], absorption: f32) {
+        self.entity_data.lock().player_absorption.set(absorption);
+        self.living_base.restore_player_mob_effects(effects);
+    }
+
     /// Immediately flushes dirty player entity data to tracking players and self.
     fn sync_entity_data(&self) {
         let dirty_values = self.entity_data.lock().pack_dirty();
@@ -837,13 +890,13 @@ impl Player {
     }
 
     fn disabled_damage_game_rule(source: &DamageSource) -> Option<GameRuleRef<bool>> {
-        if source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_DROWNING) {
+        if source.is(vanilla_damage_type_tags::DamageTypeTag::IS_DROWNING) {
             Some(&DROWNING_DAMAGE)
-        } else if source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FALL) {
+        } else if source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FALL) {
             Some(&FALL_DAMAGE)
-        } else if source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FIRE) {
+        } else if source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FIRE) {
             Some(&FIRE_DAMAGE)
-        } else if source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FREEZING) {
+        } else if source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FREEZING) {
             Some(&FREEZE_DAMAGE)
         } else {
             None
@@ -1277,8 +1330,8 @@ impl Player {
         let above_state = self.get_world().get_block_state(above_pos);
         let above_block = above_state.get_block();
 
-        if above_block.has_tag(&BlockTag::INSIDE_STEP_SOUND_BLOCKS)
-            || above_block.has_tag(&BlockTag::COMBINATION_STEP_SOUND_BLOCKS)
+        if above_block.has_tag(BlockTag::INSIDE_STEP_SOUND_BLOCKS)
+            || above_block.has_tag(BlockTag::COMBINATION_STEP_SOUND_BLOCKS)
         {
             above_pos
         } else {
@@ -1696,7 +1749,7 @@ impl Entity for Player {
             let primary_state = self.get_world().get_block_state(primary_step_sound_pos);
             if primary_state
                 .get_block()
-                .has_tag(&BlockTag::COMBINATION_STEP_SOUND_BLOCKS)
+                .has_tag(BlockTag::COMBINATION_STEP_SOUND_BLOCKS)
             {
                 self.play_combination_step_sounds(primary_state, on_state);
             } else {
@@ -1819,6 +1872,7 @@ impl LivingEntity for Player {
         self.reset_vehicle_movement_for_tick();
 
         self.default_tick();
+        self.tick_stuck_arrow_count();
         self.detect_equipment_updates();
         if !self.is_removed() {
             self.ai_step(entity);
@@ -1842,6 +1896,7 @@ impl LivingEntity for Player {
 
         if self.get_health() <= 0.0 {
             self.tick_death();
+            self.tick_food_data();
         } else {
             let world = self.get_world();
             self.block_breaking.lock().tick(self, &world);
@@ -1850,10 +1905,6 @@ impl LivingEntity for Player {
             self.advancements.lock().flush_dirty(self, true);
             self.living_base.refresh_speed_from_attributes();
             self.tick_food_data();
-
-            if self.is_sprinting() && !self.food_data.lock().has_enough_food() {
-                self.set_sprinting(false);
-            }
         }
 
         if self.disconnect_if_floating_too_long() {
@@ -1866,6 +1917,7 @@ impl LivingEntity for Player {
         self.tick_living_state();
 
         self.tick_open_menu();
+        self.synchronize_special_item_updates();
         self.flush_inventory_resync();
         self.broadcast_inventory_changes();
         self.update_pose();
@@ -1991,6 +2043,10 @@ impl LivingEntity for Player {
                 EquipmentSlot::Head,
             ],
         );
+    }
+
+    fn hurt_helmet(&self, source: &DamageSource, damage: f32) {
+        self.do_hurt_equipment(source, damage, &[EquipmentSlot::Head]);
     }
 
     fn actually_hurt(&self, world: &World, source: &DamageSource, amount: f32) {
@@ -2247,7 +2303,7 @@ impl LivingEntity for Player {
 
     fn on_equipped_item_broken(&self, item: ItemRef, slot: EquipmentSlot) {
         self.broadcast_entity_event(slot.into());
-        self.refresh_equipment_attribute_modifiers(slot);
+        self.living_base.remove_equipment_attribute_modifiers(slot);
         self.award_stat(&vanilla_stat_types::ITEM_BROKEN, item);
     }
 }

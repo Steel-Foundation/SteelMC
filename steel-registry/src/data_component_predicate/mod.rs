@@ -6,12 +6,13 @@ use std::io::{Cursor, Error, Result, Write};
 use rustc_hash::{FxHashMap, FxHashSet};
 use simdnbt::ToNbtTag as _;
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+use text_components::TextComponent;
+
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry};
 use steel_utils::nbt::NbtNumeric;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier};
-use text_components::TextComponent;
 
 use crate::attribute::{Attribute, AttributeModifierOperation};
 use crate::data_components::{
@@ -51,11 +52,12 @@ mod fireworks;
 mod registry_predicates;
 mod vanilla;
 
+pub use core::*;
+
 pub use attributes::*;
 pub use basic::*;
 pub use books::*;
 pub use collections::*;
-pub use core::*;
 pub use fireworks::*;
 pub use registry_predicates::*;
 pub use vanilla::*;

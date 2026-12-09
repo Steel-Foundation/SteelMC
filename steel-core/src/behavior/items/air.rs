@@ -1,8 +1,9 @@
 use std::borrow::Cow;
 
+use text_components::TextComponent;
+
 use steel_macros::item_behavior;
 use steel_registry::{data_components::vanilla_components::ITEM_NAME, item_stack::ItemStack};
-use text_components::TextComponent;
 
 use crate::behavior::ItemBehavior;
 

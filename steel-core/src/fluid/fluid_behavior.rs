@@ -4,13 +4,14 @@ use std::sync::Arc;
 
 use glam::DVec3;
 
-use crate::entity::{Entity, InsideBlockEffectCollector};
-use crate::world::World;
 use steel_registry::blocks::properties::Direction;
 use steel_registry::fluid::{FluidRef, FluidState};
 use steel_registry::items::ItemRef;
 use steel_registry::sound_event::SoundEventRef;
 use steel_utils::{BlockPos, BlockStateId};
+
+use crate::entity::{Entity, InsideBlockEffectCollector};
+use crate::world::World;
 
 /// Trait for fluid behavior implementations.
 /// Conceptual equivalent of Minecraft's `Fluid` class.

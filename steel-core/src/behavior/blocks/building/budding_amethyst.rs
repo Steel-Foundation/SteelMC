@@ -1,10 +1,5 @@
-use crate::{
-    behavior::{BlockBehavior, BlockPlaceContext, blocks::AmethystBlock},
-    entity::projectile::Projectile,
-    fluid::FluidStateExt as _,
-    world::{ClipHitResult, World},
-};
 use std::sync::Arc;
+
 use steel_macros::block_behavior;
 use steel_registry::{
     REGISTRY, RegistryEntry,
@@ -16,6 +11,13 @@ use steel_registry::{
     vanilla_blocks,
 };
 use steel_utils::{BlockPos, BlockStateId, Direction, types::UpdateFlags};
+
+use crate::{
+    behavior::{BlockBehavior, BlockPlaceContext, blocks::AmethystBlock},
+    entity::projectile::Projectile,
+    fluid::FluidStateExt as _,
+    world::{ClipHitResult, World},
+};
 
 /// Behavior for vanilla budding amethyst blocks.
 #[block_behavior]
@@ -121,12 +123,13 @@ impl BlockBehavior for BuddingAmethystBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::behavior::init_behaviors;
     use steel_registry::{
         blocks::properties::{BlockStateProperties, IntProperty},
         init_vanilla_registry,
     };
+
+    use super::*;
+    use crate::behavior::init_behaviors;
 
     const LEVEL: &IntProperty = &BlockStateProperties::LEVEL;
     const WATERLOGGED: &BoolProperty = &BlockStateProperties::WATERLOGGED;

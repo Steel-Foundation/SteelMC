@@ -9,11 +9,12 @@
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
+
 use steel_registry::fluid::FluidRef;
 use steel_utils::BlockPos;
 use steel_utils::BlockStateId;
 
-use crate::fluid::is_hole;
+use crate::fluid::{FluidBehavior, is_hole};
 use crate::world::World;
 /// Context for fluid spread calculations with local caching.
 ///
@@ -29,6 +30,8 @@ pub(super) struct SpreadContext<'a> {
     world: &'a Arc<World>,
     /// The block from which spreading originates — used to compute relative cache keys.
     origin: BlockPos,
+    pub(super) fluid_id: FluidRef,
+    pub(super) behavior: &'a dyn FluidBehavior,
 }
 
 impl<'a> SpreadContext<'a> {
@@ -37,12 +40,19 @@ impl<'a> SpreadContext<'a> {
     /// `origin` must be the block that triggered the spread (the block passed to
     /// `get_spread()`), matching vanilla's `new FlowingFluid.SpreadContext(level, blockPos)`.
     #[must_use]
-    pub(super) fn new(world: &'a Arc<World>, origin: BlockPos) -> Self {
+    pub(super) fn new(
+        world: &'a Arc<World>,
+        origin: BlockPos,
+        fluid_id: FluidRef,
+        behavior: &'a dyn FluidBehavior,
+    ) -> Self {
         Self {
             state_cache: FxHashMap::default(),
             hole_cache: FxHashMap::default(),
             world,
             origin,
+            fluid_id,
+            behavior,
         }
     }
 
@@ -73,7 +83,7 @@ impl<'a> SpreadContext<'a> {
 
     /// Checks if the position is a hole (can fluid flow down into it?), with caching.
     #[must_use]
-    pub fn is_hole(&mut self, pos: BlockPos, fluid_id: FluidRef) -> bool {
+    pub fn is_hole(&mut self, pos: BlockPos) -> bool {
         let key = self.encode_key(pos);
         if let Some(is_hole) = self.hole_cache.get(&key) {
             return *is_hole;
@@ -82,7 +92,7 @@ impl<'a> SpreadContext<'a> {
         let state = self.get_block_state(pos);
         let below = pos.below();
         let below_state = self.world.get_block_state(below);
-        let result = is_hole(self.world, pos, state, below, below_state, fluid_id);
+        let result = is_hole(self.world, pos, state, below, below_state, self.fluid_id);
         self.hole_cache.insert(key, result);
         result
     }

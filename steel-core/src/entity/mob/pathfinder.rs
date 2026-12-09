@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_math::fast_floor;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::vanilla_attributes;
@@ -81,7 +82,7 @@ fn ground_navigation_surface_y<M: Mob + ?Sized>(mob: &M, world: &World, can_floa
 
     for _ in 0..=MAX_FLOATABLE_SURFACE_SCAN_BLOCKS {
         let fluid = world.get_block_state(surface).get_fluid_state();
-        if !fluid.fluid_id.has_tag(&FluidTag::ENTITY_FLOATABLE) {
+        if !fluid.fluid_id.has_tag(FluidTag::ENTITY_FLOATABLE) {
             return surface.y();
         }
 
@@ -378,6 +379,7 @@ pub trait PathfinderMob: Mob {
         self.mob_base().navigation().lock().create_path(
             &mut evaluator,
             world.as_ref(),
+            &mut world.path_type_cache.lock(),
             &mut collision,
             NavigationPathRequest {
                 mob_position,

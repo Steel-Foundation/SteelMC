@@ -1,16 +1,18 @@
 #![expect(missing_docs, reason = "benchmarks")]
 
-use aes::cipher::KeyIvInit;
-use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use std::cell::RefCell;
 use std::hint::black_box;
+
+use aes::cipher::KeyIvInit;
+use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufWriter};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::runtime::Builder;
+
 use steel_protocol::packet_traits::EncodedPacket;
 use steel_protocol::packet_writer::TCPNetworkEncoder;
 use steel_protocol::packets::common::CKeepAlive;
 use steel_protocol::utils::{Aes128Cfb8Enc, ConnectionProtocol, StreamEncryptor};
-use tokio::io::{AsyncReadExt, AsyncWriteExt, BufWriter};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::runtime::Builder;
 
 fn bench_stream_encryptor_write_all(c: &mut Criterion) {
     let mut group = c.benchmark_group("stream_encryptor_write_all");

@@ -1,0 +1,60 @@
+name: Discord release announcement
+
+on:
+  repository_dispatch:
+    types:
+      - steel-released
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to announce (e.g. v0.17.2)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post release notes to Discord
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+          RELEASE_TAG: ${{ github.event.client_payload.tag || inputs.tag }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" | jq -c '
+          # Discord caps an embed description at 4096 chars; keep a margin below it.
+          4000 as $per_embed
+          | .html_url as $url
+          | .published_at as $published
+          | "Steel \(.name // .tag_name) released" as $title
+          | (.body // ""
+            # GitHub prefixes generated notes with an HTML comment that Discord shows as text.
+            | gsub("<!--[\\s\\S]*?-->\\s*"; "")
+            | gsub("https://github\\.com/[^/\\s]+/[^/\\s]+/pull/(?<n>\\d+)"; "#\(.n)")
+            | sub("\\*\\*Full Changelog\\*\\*: \\S+"; "**Full Changelog**: " + $url)
+            | reduce split("\n")[] as $line ([];
+                if length > 0 and (.[length - 1] | length) + 1 + ($line | length) <= $per_embed
+                then .[length - 1] += "\n" + $line
+                else . + [$line] end)
+            ) as $parts
+          | ($parts | length) as $count
+          | range($count) as $i
+          | {
+              username: "Steel Releases",
+              allowed_mentions: { parse: [] },
+              embeds: [
+                { color: 5793266, description: $parts[$i] }
+                + (if $i == 0 then { title: $title, url: $url } else {} end)
+                + (if $i == $count - 1 then { timestamp: $published } else {} end)
+              ]
+            }
+          ' > payloads.jsonl
+
+          # Stay under Discord's webhook rate limit (about 5 requests per 2 seconds).
+          while IFS= read -r payload; do
+            curl --fail-with-body -sS -H "Content-Type: application/json" \
+              -d "${payload}" "${DISCORD_WEBHOOK_URL}"
+            sleep 1
+          done < payloads.jsonl

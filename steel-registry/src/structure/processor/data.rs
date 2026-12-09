@@ -1,6 +1,9 @@
 //! Typed structure processor-list codec data.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Deserializer, de::Error as _};
+
 use steel_utils::{Identifier, value_providers::IntProvider};
 
 use crate::shared_structs::{
@@ -32,8 +35,8 @@ pub enum StructureProcessorKind {
     #[serde(rename = "minecraft:protected_blocks")]
     ProtectedBlocks {
         /// Vanilla field name is `value`; it stores the cannot-replace tag.
-        #[serde(rename = "value", deserialize_with = "deserialize_tag_identifier")]
-        cannot_replace: Identifier,
+        #[serde(rename = "value", deserialize_with = "deserialize_protected_block_tag")]
+        cannot_replace: Cow<'static, Identifier>,
     },
     /// Applies the first matching rule.
     #[serde(rename = "minecraft:rule")]
@@ -53,6 +56,12 @@ pub enum StructureProcessorKind {
         delegate: Box<StructureProcessorKind>,
         limit: IntProvider,
     },
+}
+
+fn deserialize_protected_block_tag<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Cow<'static, Identifier>, D::Error> {
+    deserialize_tag_identifier(deserializer).map(Cow::Owned)
 }
 
 /// One rule inside vanilla's `RuleProcessor`.

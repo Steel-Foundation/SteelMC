@@ -1,11 +1,12 @@
 use bitflags::bitflags;
+use text_components::TextComponent;
+
 use steel_registry::{
     entity_data::{DataValue, EntityPose},
     vanilla_entity_data::{VanillaEntityData, VanillaLivingEntityData},
 };
 use steel_utils::BlockPos;
 use steel_utils::locks::SyncMutex;
-use text_components::TextComponent;
 
 bitflags! {
     /// Vanilla base entity shared-flags metadata byte.
@@ -103,6 +104,12 @@ pub trait LivingEntitySyncedData: EntitySyncedData {
 
     /// Clears synchronized vanilla sleeping position.
     fn clear_sleeping_pos(&self);
+
+    /// Returns the synchronized arrow count.
+    fn arrow_count(&self) -> i32;
+
+    /// Sets the synchronized arrow count.
+    fn set_arrow_count(&self, arrow_count: i32);
 }
 
 impl<T> LivingEntitySyncedData for SyncMutex<T>
@@ -118,6 +125,14 @@ where
 
     fn clear_sleeping_pos(&self) {
         self.lock().living_entity_mut().sleeping_pos.set(None);
+    }
+
+    fn arrow_count(&self) -> i32 {
+        *self.lock().living_entity().arrow_count.get()
+    }
+
+    fn set_arrow_count(&self, arrow_count: i32) {
+        self.lock().living_entity_mut().arrow_count.set(arrow_count);
     }
 }
 
@@ -248,11 +263,12 @@ where
 
 #[cfg(test)]
 mod tests {
+    use text_components::TextComponent;
+
     use steel_registry::{
         entity_data::EntityData,
         vanilla_entity_data::{ItemEntityData, PlayerEntityData},
     };
-    use text_components::TextComponent;
 
     use super::*;
 

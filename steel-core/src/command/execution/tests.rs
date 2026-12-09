@@ -3,15 +3,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use steel_utils::locks::SyncMutex;
 use text_components::TextComponent;
 
-use crate::command::PendingCommandExecutionQueue;
-use crate::command::brigadier::{
-    ArgumentType, CommandDispatcher, CommandNodeBuilder, CommandSyntaxError, NodeId,
-};
-use crate::command::sender::{CommandExecutionOwner, CommandSender, CommandSenderKey};
-use crate::permission::{PermissionExpr, PermissionState};
+use steel_utils::locks::SyncMutex;
 
 use super::{
     ChainModifiers, CommandArgumentSource, CommandExecutionContext, CommandPermissionSource,
@@ -20,6 +14,12 @@ use super::{
     EntryAction, ExecutionCommandSource, ExecutionControl, ExecutionStop, Frame,
     SteelCommandRuntime, SteelContextChain, argument, literal,
 };
+use crate::command::PendingCommandExecutionQueue;
+use crate::command::brigadier::{
+    ArgumentType, CommandDispatcher, CommandNodeBuilder, CommandSyntaxError, NodeId,
+};
+use crate::command::sender::{CommandExecutionOwner, CommandSender, CommandSenderKey};
+use crate::permission::{PermissionExpr, PermissionState};
 
 #[derive(Default)]
 struct Observed {

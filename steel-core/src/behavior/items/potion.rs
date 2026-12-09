@@ -1,12 +1,9 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use crate::behavior::item::finish_consuming_stack;
-use crate::behavior::{InteractionResult, ItemBehavior, UseOnContext};
-use crate::entity::{LivingEntityRef, apply_potion_contents};
-use crate::world::World;
-use crate::world::game_event::GameEventContext;
 use glam::DVec3;
+use text_components::TextComponent;
+
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -21,9 +18,13 @@ use steel_registry::{
 };
 use steel_utils::Direction;
 use steel_utils::types::UpdateFlags;
-use text_components::TextComponent;
 
 use super::dynamic_name::potion_name;
+use crate::behavior::item::finish_consuming_stack;
+use crate::behavior::{InteractionResult, ItemBehavior, UseOnContext};
+use crate::entity::{LivingEntityRef, apply_potion_contents};
+use crate::world::World;
+use crate::world::game_event::GameEventContext;
 
 /// Splash particles spawned when a water bottle turns a block into mud.
 const MUD_SPLASH_PARTICLE_COUNT: usize = 5;
@@ -75,7 +76,7 @@ pub(super) fn potion_use_on(context: &mut UseOnContext) -> InteractionResult {
     let block_state = context.world.get_block_state(pos);
     if !block_state
         .get_block()
-        .has_tag(&BlockTag::CONVERTIBLE_TO_MUD)
+        .has_tag(BlockTag::CONVERTIBLE_TO_MUD)
     {
         return InteractionResult::Pass;
     }

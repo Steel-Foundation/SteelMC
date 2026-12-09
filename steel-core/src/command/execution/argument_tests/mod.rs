@@ -1,20 +1,9 @@
-use crate::chunk::heightmap::HeightmapType;
-use crate::command::{
-    brigadier::{
-        CommandDispatcher, CommandSyntaxError, CommandSyntaxErrorKind, StringReader, Suggestion,
-    },
-    execution::{
-        BiomeOrTag, BlockPredicate, CommandArgumentSource, CommandPermissionSource,
-        CommandResultCallback, Coordinates, ExecutionCommandSource, GameProfileArgument,
-        ScoreHolderArgument, SteelArgumentType, SteelCommandRuntime, StructureOrTagKey,
-        WorldArgument, argument,
-        coordinates::{LocalCoordinates, WorldCoordinate, WorldCoordinates},
-        literal,
-    },
-};
+use std::io::Cursor;
+
 use glam::DVec3;
 use simdnbt::owned::NbtCompound;
-use std::io::Cursor;
+use text_components::{TextComponent, content::Content};
+
 use steel_protocol::packets::game::{
     ArgumentType as ProtocolArgumentType, SuggestionType as ProtocolSuggestionType,
 };
@@ -32,13 +21,25 @@ use steel_registry::{
 use steel_utils::codec::VarInt;
 use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 use steel_utils::{DowncastType, DowncastTypeKey, Identifier, types::GameType};
-use text_components::{TextComponent, content::Content};
-
-use crate::bootstrap::init_globals;
-use crate::entity::EntityAnchor;
-use crate::permission::{PermissionExpr, PermissionState};
 
 use super::argument::SteelArgumentParser;
+use crate::bootstrap::init_globals;
+use crate::chunk::heightmap::HeightmapType;
+use crate::command::{
+    brigadier::{
+        CommandDispatcher, CommandSyntaxError, CommandSyntaxErrorKind, StringReader, Suggestion,
+    },
+    execution::{
+        BiomeOrTag, BlockPredicate, CommandArgumentSource, CommandPermissionSource,
+        CommandResultCallback, Coordinates, ExecutionCommandSource, GameProfileArgument,
+        ScoreHolderArgument, SteelArgumentType, SteelCommandRuntime, StructureOrTagKey,
+        WorldArgument, argument,
+        coordinates::{LocalCoordinates, WorldCoordinate, WorldCoordinates},
+        literal,
+    },
+};
+use crate::entity::EntityAnchor;
+use crate::permission::{PermissionExpr, PermissionState};
 
 struct TestSource {
     callback: CommandResultCallback,

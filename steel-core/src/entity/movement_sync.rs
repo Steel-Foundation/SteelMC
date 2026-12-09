@@ -3,6 +3,7 @@
 use std::mem;
 
 use glam::DVec3;
+
 use steel_protocol::packets::game::{
     CEntityPositionSync, CMoveEntityPos, CMoveEntityPosRot, CMoveEntityRot, CProjectilePower,
     CRotateHead, CSetEntityMotion, DeltaStep, PackedEntityDelta, PositionPath, PositionStep,
@@ -713,6 +714,11 @@ impl ServerEntityMovementSyncState {
         }
     }
 
+    /// Number of completed movement synchronization passes.
+    pub(crate) const fn tick_count(&self) -> i32 {
+        self.tick_count
+    }
+
     /// Selects packets for a vanilla `ServerEntity.sendChanges` movement pass.
     #[must_use]
     pub fn record_send_changes(
@@ -1044,6 +1050,7 @@ impl EntityMovementSyncState {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_protocol::packets::game::{
         DeltaStep, PackedEntityDelta, PositionStep, VecDelta, calc_delta, to_angle_byte,
     };

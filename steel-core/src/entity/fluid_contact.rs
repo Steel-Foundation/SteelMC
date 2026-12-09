@@ -3,10 +3,11 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
+use steel_math::vector;
 use steel_registry::fluid::{FluidState, FluidStateExt as _};
 use steel_utils::{BlockPos, ChunkPos, Direction, SectionPos, WorldAabb, axis::Axis};
 
-use crate::fluid::state::normalize_current;
 use crate::fluid::{get_flow, get_fluid_state, get_height};
 use crate::world::{LevelReader, World};
 
@@ -38,7 +39,7 @@ impl EntityFluidCurrent {
         let mut impulse = if is_player {
             self.accumulated * f64::from(self.count).recip()
         } else {
-            normalize_current(self.accumulated)
+            vector::normalize(self.accumulated)
         };
 
         impulse *= scale;
@@ -47,7 +48,7 @@ impl EntityFluidCurrent {
             && old_velocity.z.abs() < STILL_CURRENT_VELOCITY_THRESHOLD
             && impulse.length() < MIN_STILL_CURRENT_IMPULSE
         {
-            impulse = normalize_current(impulse) * MIN_STILL_CURRENT_IMPULSE;
+            impulse = vector::normalize(impulse) * MIN_STILL_CURRENT_IMPULSE;
         }
 
         impulse

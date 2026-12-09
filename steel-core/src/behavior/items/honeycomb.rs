@@ -7,6 +7,7 @@ use steel_registry::{
 };
 use steel_utils::types::{SignTextSlot, UpdateFlags};
 
+use super::copper_chest_events::emit_connected_chest_block_change;
 use crate::{
     behavior::{
         InteractionResult, ItemBehavior, SignApplicator, UseOnContext,
@@ -20,8 +21,6 @@ use crate::{
     player::Player,
     world::{World, game_event::GameEventContext},
 };
-
-use super::copper_chest_events::emit_connected_chest_block_change;
 
 /// Behavior for the honeycomb item. Waxes copper blocks and signs.
 #[item_behavior]
@@ -51,6 +50,14 @@ impl ItemBehavior for HoneycombItem {
                 level_events::PARTICLES_WAX_ON,
                 pos,
                 0,
+                Some(context.player.id()),
+            );
+            context.world.play_sound(
+                &ITEM_HONEYCOMB_WAX_ON,
+                SoundSource::Blocks,
+                pos,
+                1.0,
+                1.0,
                 Some(context.player.id()),
             );
             emit_connected_chest_block_change(

@@ -77,6 +77,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::blocks::block_state_ext::BlockStateExt;
     use steel_registry::data_components::vanilla_components::POTION_CONTENTS;
     use steel_registry::item_stack::ItemStack;
@@ -84,14 +85,13 @@ mod tests {
     use steel_utils::types::{InteractionHand, UpdateFlags};
     use steel_utils::{BlockPos, BlockStateId, ChunkPos};
 
+    use super::BottleItem;
     use crate::behavior::item::ItemBehavior;
     use crate::behavior::{InteractionResult, UseItemContext, init_behaviors};
     use crate::entity::Entity;
     use crate::player::Player;
     use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
     use crate::world::World;
-
-    use super::BottleItem;
 
     fn looking_down_at(
         world: &Arc<World>,

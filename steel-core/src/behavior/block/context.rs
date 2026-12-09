@@ -1,4 +1,3 @@
-use crate::block_entity::BlockEntity;
 use steel_math::lerp;
 
 use super::{
@@ -6,7 +5,7 @@ use super::{
     ItemStack, SharedBlockEntity, SmallVec, SoundEventRef, VoxelShape, World, vanilla_damage_types,
     vanilla_entities,
 };
-
+use crate::block_entity::BlockEntity;
 use crate::entity::entities::FallingBlockEntity;
 
 pub struct PickupResult {
@@ -205,7 +204,7 @@ impl<'a> BlockLootContext<'a> {
     }
 }
 
-const COLLISION_CONTEXT_ABOVE_EPSILON: f64 = 1.0e-5;
+const COLLISION_CONTEXT_ABOVE_EPSILON: f64 = 1.0e-5_f32 as f64;
 
 /// Entity facts used by vanilla `CollisionContext` for block collision shapes.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -1,6 +1,7 @@
 use rustc_hash::FxHashMap;
 use simdnbt::ToNbtTag;
 use simdnbt::owned::{NbtCompound, NbtTag};
+
 use steel_utils::Identifier;
 
 use crate::RegistryTags;
@@ -54,4 +55,4 @@ crate::impl_registry!(
     world_clocks
 );
 
-crate::impl_tagged_registry!(WorldClockRegistry, world_clocks_by_key, "World Clock");
+crate::impl_tagged_registry!(WorldClockRegistry, "World Clock");

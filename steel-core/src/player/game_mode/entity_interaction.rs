@@ -1,19 +1,6 @@
+use std::ops::Add;
 use std::sync::Arc;
 
-use crate::entity::PartEntity;
-
-use super::{
-    ATTACK_RANGE_BUFFER, CSetEntityMotion, ClipBlockShape, ClipFluid, DVec3, DamageSource,
-    DamageType, ENTITY_INTERACTION_RANGE_BUFFER, EnchantmentDamageContext,
-    EnchantmentPostAttackContext, Entity, EntityTypeRef, GameType, ITEM_BEHAVIORS, InteractionHand,
-    InteractionResult, InventoryAccess, ItemStack, LivingEntity, PiercingWeapon, Player, SAttack,
-    SInteract, SharedEntity, SoundEventHolder, SoundEventRef, TextComponent, TranslatedMessage,
-    World, WorldAabb, enchantment_helper, piercing_ray_hit_t, sound_events, vanilla_attributes,
-    vanilla_damage_types, vanilla_entities,
-};
-
-use crate::player::food_data::food_constants;
-use std::ops::Add;
 use steel_math::{round_f32, trig};
 use steel_protocol::packets::game::CAnimate;
 use steel_registry::particle_type::ParticleData;
@@ -24,7 +11,18 @@ use steel_registry::{
     vanilla_particle_types,
 };
 
+use super::{
+    ATTACK_RANGE_BUFFER, BlockCollisionContext, CSetEntityMotion, ClipBlockShape, ClipFluid, DVec3,
+    DamageSource, DamageType, ENTITY_INTERACTION_RANGE_BUFFER, EnchantmentDamageContext,
+    EnchantmentPostAttackContext, Entity, EntityTypeRef, GameType, ITEM_BEHAVIORS, InteractionHand,
+    InteractionResult, InventoryAccess, ItemStack, LivingEntity, PiercingWeapon, Player, SAttack,
+    SInteract, SharedEntity, SoundEventHolder, SoundEventRef, TextComponent, TranslatedMessage,
+    World, WorldAabb, enchantment_helper, piercing_ray_hit_t, sound_events, vanilla_attributes,
+    vanilla_damage_types, vanilla_entities,
+};
+use crate::entity::PartEntity;
 use crate::entity::{EntityReference, ProjectileDeflection};
+use crate::player::food_data::food_constants;
 
 /// An attack only counts as full strength once the attack strength scale exceeds this.
 const FULL_ATTACK_STRENGTH_SCALE_THRESHOLD: f32 = 0.9;
@@ -36,6 +34,7 @@ const SWEEP_AREA_INFLATE_Y: f64 = 0.25;
 const SWEEP_MAX_DISTANCE_SQ: f64 = 9.0;
 /// Vanilla passes `0.4F` to a `double` parameter, widening the `f32` approximation.
 const SWEEP_KNOCKBACK: f64 = 0.4_f32 as f64;
+const STAB_KNOCKBACK: f64 = 0.4_f32 as f64;
 
 /// The kind of melee hit, which selects its attack sound.
 ///
@@ -298,7 +297,13 @@ impl Player {
         let movement_extension = self.known_movement().dot(look).max(0.0);
         let mut to = eye_position + look * (max_reach + movement_extension);
 
-        let block_hit = world.clip(eye_position, to, ClipBlockShape::Collider, ClipFluid::None);
+        let block_hit = world.clip(
+            eye_position,
+            to,
+            ClipBlockShape::Collider,
+            ClipFluid::None,
+            BlockCollisionContext::entity(self.position().y, self.is_descending()),
+        );
         if !block_hit.is_miss() {
             to = block_hit.location;
             if eye_position.distance_squared(to) < eye_position.distance_squared(from) {
@@ -316,8 +321,15 @@ impl Player {
             })
             .into_iter()
             .filter_map(|entity| {
-                piercing_ray_hit_t(world, entity.bounding_box(), from, to, hitbox_margin)
-                    .map(|hit_t| (hit_t, entity))
+                piercing_ray_hit_t(
+                    world,
+                    entity.bounding_box(),
+                    from,
+                    to,
+                    hitbox_margin,
+                    BlockCollisionContext::entity(self.position().y, self.is_descending()),
+                )
+                .map(|hit_t| (hit_t, entity))
             })
             .collect::<Vec<_>>();
         hits.sort_by(|(left, _), (right, _)| left.total_cmp(right));
@@ -410,9 +422,10 @@ impl Player {
                 .is_some_and(|world| entity.hurt(&world, &damage_source, damage));
         affected |= damage_dealt;
         if deals_knockback {
+            self.cause_extra_knockback(entity, STAB_KNOCKBACK, old_movement);
             self.cause_extra_knockback(
                 entity,
-                0.4 + Self::get_knockback(0.0, &attacking_item, &enchantment_context),
+                Self::get_knockback(0.0, &attacking_item, &enchantment_context),
                 old_movement,
             );
         }
@@ -448,10 +461,10 @@ impl Player {
     /// Redirects a redirectable projectile along this player's look direction
     /// instead of attacking it.
     fn deflect_projectile(self: &Arc<Self>, entity: &dyn Entity) -> bool {
-        if !REGISTRY.entity_types.is_in_tag(
-            entity.entity_type(),
-            &EntityTypeTag::REDIRECTABLE_PROJECTILE,
-        ) {
+        if !REGISTRY
+            .entity_types
+            .is_in_tag(entity.entity_type(), EntityTypeTag::REDIRECTABLE_PROJECTILE)
+        {
             return false;
         }
         let Some(projectile) = entity.as_projectile() else {
@@ -463,6 +476,7 @@ impl Player {
             Some(self.as_ref()),
             Some(EntityReference::from_entity(&owner)),
             true,
+            DVec3::ONE,
         ) {
             return false;
         }
@@ -614,7 +628,7 @@ impl Player {
         approximate_speed_sq < max_speed_for_sweep_attack * max_speed_for_sweep_attack
             && REGISTRY
                 .items
-                .is_in_tag(main_hand_item.item(), &ItemTag::SWORDS)
+                .is_in_tag(main_hand_item.item(), ItemTag::SWORDS)
     }
 
     fn do_sweep_attack(
@@ -676,7 +690,7 @@ impl Player {
             enchantment_helper::do_post_attack_effects_with_item_source(
                 &world,
                 nearby.as_ref(),
-                weapon,
+                Some(weapon),
                 &post_attack_context,
             );
         }
@@ -751,7 +765,7 @@ impl Player {
             enchantment_helper::do_post_attack_effects_with_item_source(
                 &world,
                 entity,
-                attacking_item,
+                Some(attacking_item),
                 &post_attack_context,
             );
         }

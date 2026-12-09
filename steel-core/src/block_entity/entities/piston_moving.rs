@@ -6,6 +6,7 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::blocks::behavior::PushReaction;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{BlockStateProperties, Direction, PistonType};
@@ -145,7 +146,7 @@ impl PistonMovingBlockEntity {
     pub fn progress(&self, partial_tick: f32) -> f32 {
         let partial_tick = partial_tick.min(1.0);
         let moving = self.moving.lock();
-        (moving.progress - moving.progress_o).mul_add(partial_tick, moving.progress_o)
+        moving.progress_o + partial_tick * (moving.progress - moving.progress_o)
     }
 
     /// Returns the movement direction, which reverses while retracting.
@@ -609,7 +610,7 @@ impl BlockEntity for PistonMovingBlockEntity {
         let view = NbtCompoundView::from(nbt);
         let mut moving = self.moving.lock();
         moving.moved_state = view
-            .compound("blockState")
+            .get("blockState")
             .and_then(block_state_nbt::load)
             .unwrap_or_else(|| vanilla_blocks::AIR.default_state());
         moving.direction = PistonMovingState::direction_from_legacy_id(
@@ -668,6 +669,13 @@ impl BlockEntity for PistonMovingBlockEntity {
 mod tests {
     use std::io::Cursor;
 
+    use glam::DVec3;
+    use simdnbt::borrow::read_compound as read_borrowed_compound;
+    use simdnbt::owned::NbtTag;
+
+    use steel_registry::{init_vanilla_registry, vanilla_entities};
+    use steel_utils::{ChunkPos, types::GameType};
+
     use super::*;
     use crate::behavior::init_behaviors;
     use crate::block_entity::SharedBlockEntity;
@@ -676,11 +684,6 @@ mod tests {
     use crate::test_support::{
         TestEntity, TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk,
     };
-    use glam::DVec3;
-    use simdnbt::borrow::read_compound as read_borrowed_compound;
-    use simdnbt::owned::NbtTag;
-    use steel_registry::{init_vanilla_registry, vanilla_entities};
-    use steel_utils::{ChunkPos, types::GameType};
 
     fn test_player(world: Arc<World>) -> Arc<Player> {
         TestPlayerBuilder::new(world, "PistonTestPlayer", 1).build()

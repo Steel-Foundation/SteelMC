@@ -14,8 +14,26 @@ use std::io::{BufReader, Cursor, Read as IoRead};
 use std::mem;
 use std::sync::{Arc, Weak};
 
+use flate2::read::GzDecoder;
+use glam::IVec3;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+use serde::Deserialize;
+use tokio::runtime::Runtime;
+use toml::map::Map;
+
+use steel_registry::blocks::block_state_ext::BlockStateExt;
+use steel_registry::structure::TerrainAdjustment;
+use steel_registry::{dimension_type::DimensionTypeRef, vanilla_dimension_types};
+use steel_utils::types::{Difficulty, GameType};
+use steel_utils::{ChunkPos, Identifier};
+use steel_worldgen::density_functions::{
+    end::EndNoiseSettings, nether::NetherNoiseSettings, overworld::OverworldNoiseSettings,
+};
+use steel_worldgen::noise::Beardifier;
+use steel_worldgen::structure::StructureStart;
+
 use crate::chunk::Chunk;
-use crate::chunk::chunk_generation_task::StaticCache2D;
+use crate::chunk::chunk_generation_task::ChunkHolderCache;
 use crate::chunk::chunk_holder::ChunkHolder;
 use crate::chunk::chunk_pyramid::{ChunkStep, GENERATION_PYRAMID};
 use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
@@ -31,22 +49,6 @@ use crate::level_data::{GameTimeSource, WorldGenerationSettings};
 use crate::world::{World, WorldConfig, WorldStorageConfig};
 use crate::worldgen::generator::{GenerationChunk, TerrainPhase};
 use crate::worldgen::{ChunkGenerator, ChunkGeneratorType, WorldGenContext};
-use flate2::read::GzDecoder;
-use glam::IVec3;
-use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
-use serde::Deserialize;
-use steel_registry::blocks::block_state_ext::BlockStateExt;
-use steel_registry::structure::TerrainAdjustment;
-use steel_registry::{dimension_type::DimensionTypeRef, vanilla_dimension_types};
-use steel_utils::types::{Difficulty, GameType};
-use steel_utils::{ChunkPos, Identifier};
-use steel_worldgen::density_functions::{
-    end::EndNoiseSettings, nether::NetherNoiseSettings, overworld::OverworldNoiseSettings,
-};
-use steel_worldgen::noise::Beardifier;
-use steel_worldgen::structure::StructureStart;
-use tokio::runtime::Runtime;
-use toml::map::Map;
 
 type FeatureHolderMap = Arc<FxHashMap<(i32, i32), Arc<ChunkHolder>>>;
 
@@ -222,7 +224,7 @@ fn chunk_or_panic(chunks: &FxHashMap<(i32, i32), Chunk>, pos: (i32, i32)) -> &Ch
     }
 }
 
-fn create_test_world(
+pub(super) fn create_test_world(
     dim_key: &str,
     dim_type: DimensionTypeRef,
     seed: u64,
@@ -981,7 +983,7 @@ fn generate_features_for_positions(
             chunk.prime_final_heightmaps();
         }
         let cache_holders = Arc::clone(inputs.holders);
-        let cache = Arc::new(StaticCache2D::create(
+        let cache = Arc::new(ChunkHolderCache::create(
             chunk_x,
             chunk_z,
             inputs.feature_cache_radius,
@@ -1070,9 +1072,10 @@ fn propagate_light_for_positions(
     reason = "large test with many hash assertions"
 )]
 fn chunk_stage_hashes_inner() {
+    use steel_worldgen::biomes::BiomeSourceKind;
+
     use crate::bootstrap::init_globals;
     use crate::worldgen::{EndGenerator, NetherGenerator, OverworldGenerator};
-    use steel_worldgen::biomes::BiomeSourceKind;
 
     init_globals();
 

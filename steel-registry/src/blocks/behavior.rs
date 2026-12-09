@@ -3,10 +3,11 @@
 //! This module contains constant/static data about blocks. Dynamic behavior
 //! has been moved to `steel-core::behavior`.
 
-pub use crate::blocks::properties::NoteBlockInstrument;
 use glam::DVec3;
+
 use steel_utils::{BlockPos, Identifier, random::get_seed};
 
+pub use crate::blocks::properties::NoteBlockInstrument;
 use crate::sound_types::SoundType;
 
 /// How a block reacts when pushed by a piston.

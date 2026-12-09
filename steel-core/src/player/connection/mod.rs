@@ -5,15 +5,13 @@
 
 mod java;
 
-pub use java::{
-    BundleBuilder, JavaConnection, JavaNetworkReader, JavaNetworkWriter, JavaTransportRead,
-    JavaTransportWrite, OutboundPacket,
-};
-pub(crate) use java::{ScheduledPacketExecution, ScheduledPlayPacket};
-
 use std::time::Duration;
 
 use enum_dispatch::enum_dispatch;
+use text_components::TextComponent;
+use tokio::io::AsyncWrite;
+use tokio::time::timeout;
+
 use steel_protocol::packet_traits::{ClientPacket, CompressionInfo, EncodedPacket};
 use steel_protocol::packet_writer::TCPNetworkEncoder;
 use steel_protocol::packets::common::{
@@ -22,11 +20,13 @@ use steel_protocol::packets::common::{
 use steel_protocol::packets::game::CPlayerInfoUpdate;
 use steel_protocol::utils::{ConnectionProtocol, PacketError};
 use steel_utils::locks::AsyncMutex;
-use text_components::TextComponent;
-use tokio::io::AsyncWrite;
-use tokio::time::timeout;
 
 use crate::player::Player;
+pub use java::{
+    BundleBuilder, JavaConnection, JavaNetworkReader, JavaNetworkWriter, JavaTransportRead,
+    JavaTransportWrite, OutboundPacket,
+};
+pub(crate) use java::{ScheduledPacketExecution, ScheduledPlayPacket};
 
 /// Maximum number of outbound packets drained from the channel per write batch.
 pub const OUTBOUND_BATCH_SIZE: usize = 128;
@@ -351,8 +351,9 @@ mod tests {
     use std::pin::Pin;
     use std::task::{Context, Poll};
 
-    use steel_protocol::packets::common::CKeepAlive;
     use tokio::io::AsyncWrite;
+
+    use steel_protocol::packets::common::CKeepAlive;
 
     use super::*;
 

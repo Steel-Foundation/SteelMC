@@ -1,5 +1,13 @@
 use std::ptr;
 
+use steel_math::trig;
+use steel_math::{DEGREE_90, RAD_TO_DEG_F64, wrap_degrees};
+use steel_protocol::packets::game::{CGameRuleValues, CSound, SoundSource};
+use steel_registry::blocks::{
+    block_state_ext::BlockStateExt as _, properties::BlockStateProperties,
+};
+use steel_registry::{REGISTRY, sound_events, vanilla_blocks};
+
 use super::*;
 use crate::entity::PendingWorldChangeToken;
 use crate::player::connection::NetworkConnection as _;
@@ -15,13 +23,6 @@ use crate::{
     permission::{PermissionExpr, PermissionKey},
     player::Player,
 };
-use steel_math::trig;
-use steel_math::{DEGREE_90, RAD_TO_DEG_F64, wrap_degrees};
-use steel_protocol::packets::game::{CGameRuleValues, CSound, SoundSource};
-use steel_registry::blocks::{
-    block_state_ext::BlockStateExt as _, properties::BlockStateProperties,
-};
-use steel_registry::{REGISTRY, sound_events, vanilla_blocks};
 
 // Bed candidates reach two blocks out and collision checks read one block farther.
 const PERSONAL_RESPAWN_SEARCH_BLOCK_RADIUS: i32 = 3;

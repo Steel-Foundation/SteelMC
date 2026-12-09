@@ -1,4 +1,5 @@
 use glam::DVec3;
+
 use steel_macros::{ClientPacket, WriteTo};
 use steel_registry::packets::play::C_PLAYER_LOOK_AT;
 
@@ -59,6 +60,7 @@ impl CPlayerLookAt {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_utils::serial::WriteTo as _;
 
     use super::{CPlayerLookAt, LookAtAnchor};

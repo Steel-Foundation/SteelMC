@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use text_components::TextComponent;
+
 use steel_macros::block_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::BlockRef;
@@ -14,7 +16,6 @@ use steel_registry::{
 };
 use steel_utils::types::{GameType, InteractionHand, UpdateFlags};
 use steel_utils::{BlockPos, BlockStateId, translations};
-use text_components::TextComponent;
 
 use crate::behavior::{
     BlockBehavior, BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess,
@@ -236,9 +237,9 @@ impl BlockBehavior for TntBlock {
 
         let owner = projectile.get_owner();
         let living_owner = owner.as_deref().filter(|owner| owner.is_living_entity());
-        // TODO: Check an arrow's pickup stack once arrows exist. Other projectiles use an empty
-        // stack, which never permits Adventure-mode breaking.
-        if Self::prime_with_source(world, hit.block_pos, living_owner, || false) {
+        if Self::prime_with_source(world, hit.block_pos, living_owner, || {
+            projectile.can_break_block(world, hit.block_pos)
+        }) {
             world.remove_block(hit.block_pos, false);
         }
     }

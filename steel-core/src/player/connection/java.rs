@@ -2,6 +2,17 @@
 use std::io::Cursor;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use text_components::TextComponent;
+use text_components::content::Resolvable;
+use text_components::custom::CustomData;
+use text_components::resolving::TextResolutor;
+use tokio::io::{AsyncRead, AsyncWrite, BufReader, BufWriter};
+use tokio::select;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, error::TryRecvError};
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
+
 use steel_protocol::packet_reader::TCPNetworkDecoder;
 use steel_protocol::packet_traits::{ClientPacket, CompressionInfo, EncodedPacket, ServerPacket};
 use steel_protocol::packet_writer::TCPNetworkEncoder;
@@ -20,24 +31,15 @@ use steel_protocol::packets::game::{
     SSeenAdvancement, SSetBeacon, SSetCarriedItem, SSetCreativeModeSlot, SSignUpdate,
     SSpectatorAction, SUseItem, SUseItemOn,
 };
+use steel_protocol::utils::{ConnectionProtocol, PacketError, RawPacket};
+use steel_registry::packets::play;
+use steel_utils::locks::{AsyncMutex, SyncMutex};
+use steel_utils::translations;
 
 use crate::command::handle_client_request;
 use crate::player::connection::{NetworkConnection, OUTBOUND_BATCH_SIZE, write_outbound_batch};
 use crate::player::{Player, PlayerSession};
 use crate::server::Server;
-use steel_protocol::utils::{ConnectionProtocol, PacketError, RawPacket};
-use steel_registry::packets::play;
-use steel_utils::locks::{AsyncMutex, SyncMutex};
-use steel_utils::translations;
-use text_components::TextComponent;
-use text_components::content::Resolvable;
-use text_components::custom::CustomData;
-use text_components::resolving::TextResolutor;
-use tokio::io::{AsyncRead, AsyncWrite, BufReader, BufWriter};
-use tokio::select;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, error::TryRecvError};
-use tokio::time::timeout;
-use tokio_util::sync::CancellationToken;
 
 /// Boxed read half of a Java client transport (a TCP socket or an in-memory pipe).
 pub type JavaTransportRead = Box<dyn AsyncRead + Send + Unpin>;
@@ -173,7 +175,6 @@ impl ScheduledPlayPacket {
             | ScheduledPlayPacketKind::ChatCommand(_)
             | ScheduledPlayPacketKind::ChatCommandSigned(_)
             | ScheduledPlayPacketKind::CommandSuggestion(_)
-            | ScheduledPlayPacketKind::ContainerClose(_)
             | ScheduledPlayPacketKind::SetCreativeModeSlot(_)
             | ScheduledPlayPacketKind::PlayerInput(_)
             | ScheduledPlayPacketKind::PlayerAbilities(_)
@@ -215,6 +216,7 @@ impl ScheduledPlayPacket {
             | ScheduledPlayPacketKind::MovePlayer(_)
             | ScheduledPlayPacketKind::MoveVehicle(_)
             | ScheduledPlayPacketKind::ContainerClick(_)
+            | ScheduledPlayPacketKind::ContainerClose(_)
             | ScheduledPlayPacketKind::RenameItem(_)
             | ScheduledPlayPacketKind::UseItemOn(_)
             | ScheduledPlayPacketKind::UseItem(_)
@@ -1002,21 +1004,11 @@ impl NetworkConnection for JavaConnection {
 
 #[cfg(test)]
 mod tests {
+    use std::array;
     use std::task::Poll;
 
-    use std::array;
-
-    use crate::{
-        entity::{Entity as _, LivingEntity as _},
-        test_support::{TestPlayerBuilder, fresh_test_world},
-    };
     use rustc_hash::FxHashMap;
-    use steel_protocol::packets::common::{ChatVisibility, HumanoidArm, ParticleStatus};
-    use steel_protocol::packets::game::{
-        ClickType, ClientCommandAction, HashedStack, LastSeenMessagesUpdate,
-    };
-    use steel_registry::{blocks::properties::Direction, item_stack::ItemStack};
-    use steel_utils::{BlockPos, codec::VarInt, types::SignTextSlot};
+    use tokio::sync::mpsc::unbounded_channel;
     use tokio::{
         io::{AsyncReadExt as _, duplex},
         sync::mpsc,
@@ -1024,9 +1016,18 @@ mod tests {
     };
     use uuid::Uuid;
 
-    use super::*;
+    use steel_protocol::packets::common::{ChatVisibility, HumanoidArm, ParticleStatus};
+    use steel_protocol::packets::game::{
+        ClickType, ClientCommandAction, HashedStack, LastSeenMessagesUpdate,
+    };
+    use steel_registry::{blocks::properties::Direction, item_stack::ItemStack};
+    use steel_utils::{BlockPos, codec::VarInt, types::SignTextSlot};
 
-    use tokio::sync::mpsc::unbounded_channel;
+    use super::*;
+    use crate::{
+        entity::{Entity as _, LivingEntity as _},
+        test_support::{TestPlayerBuilder, fresh_test_world},
+    };
 
     fn decode(packet: RawPacket) -> DecodedPlayPacket {
         let Ok(decoded) = JavaConnection::decode_play_packet(packet) else {
@@ -1229,7 +1230,7 @@ mod tests {
             execution(ScheduledPlayPacketKind::ContainerClose(SContainerClose {
                 container_id: 0,
             })),
-            ScheduledPacketExecution::PlayerLocal
+            ScheduledPacketExecution::Serialized
         );
         assert_eq!(
             execution(ScheduledPlayPacketKind::SetCreativeModeSlot(

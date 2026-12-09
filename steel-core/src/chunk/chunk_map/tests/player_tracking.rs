@@ -1,7 +1,8 @@
+use uuid::Uuid;
+
 use super::*;
 use crate::chunk::chunk_scheduler::PlayerTicketOperation;
 use crate::test_support::tick_test_world;
-use uuid::Uuid;
 
 #[test]
 fn players_at_same_position_share_loading_and_simulation_sources() {
