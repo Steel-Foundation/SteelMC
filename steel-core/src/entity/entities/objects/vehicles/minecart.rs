@@ -192,7 +192,7 @@ impl Entity for MinecartEntity {
             return InteractionResult::Pass;
         };
 
-        if player.start_riding(&minecart) {
+        if player.start_riding(&minecart, false) {
             InteractionResult::SuccessServer
         } else {
             InteractionResult::Consume

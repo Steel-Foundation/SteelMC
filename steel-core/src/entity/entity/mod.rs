@@ -717,14 +717,18 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     }
 
     /// Starts riding `entity_to_ride` if vanilla boarding rules allow it.
-    fn start_riding(&self, entity_to_ride: &SharedEntity) -> bool {
+    ///
+    /// When `force` is `true`, bypasses [`Self::can_ride`] and [`Entity::can_add_passenger`]
+    /// (used by `/ride` and entity conversions), while still enforcing structural invariants
+    /// such as cycle prevention and [`Entity::could_accept_passenger`].
+    fn start_riding(&self, entity_to_ride: &SharedEntity, force: bool) -> bool {
         let Some(world) = self.level() else {
             return false;
         };
         let Some(passenger) = world.get_entity_by_id(self.id()) else {
             return false;
         };
-        start_riding_entities(&passenger, entity_to_ride)
+        start_riding_entities(&passenger, entity_to_ride, force)
     }
 
     /// Gets this entity's direct passengers.

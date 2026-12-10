@@ -29,6 +29,7 @@ mod playsound;
 mod position;
 mod reload;
 mod return_command;
+mod ride;
 mod say;
 mod seed;
 mod setblock;
@@ -106,6 +107,7 @@ pub(crate) fn create_registered_dispatcher(
     builder.register(playsound::registration())?;
     builder.register(reload::registration())?;
     builder.register(return_command::registration())?;
+    builder.register(ride::registration())?;
     builder.register(say::registration())?;
     builder.register(seed::registration())?;
     builder.register(setblock::registration())?;
@@ -202,6 +204,7 @@ mod tests {
                 "playsound",
                 "reload",
                 "return",
+                "ride",
                 "say",
                 "seed",
                 "setblock",

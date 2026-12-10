@@ -380,7 +380,7 @@ impl MinecartBehavior {
                     && !minecart.is_vehicle()
                     && !entity.is_passenger()
                 {
-                    entity.start_riding(&minecart_shared);
+                    entity.start_riding(&minecart_shared, false);
                 } else {
                     entity.push_entity(minecart.as_entity_event_source());
                 }
