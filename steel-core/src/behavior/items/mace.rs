@@ -11,6 +11,7 @@ use steel_registry::{level_events, sound_events, vanilla_damage_types};
 use crate::behavior::ItemBehavior;
 use crate::enchantment_helper::{self, EnchantmentDamageContext};
 use crate::entity::damage::DamageSource;
+use crate::entity::entity::ON_POS_OFFSET;
 use crate::entity::{Entity, Living, SharedEntity};
 use crate::inventory::equipment::EquipmentSlot;
 
@@ -90,7 +91,7 @@ impl MaceItem {
         };
 
         let event_pos = target
-            .on_pos(1.0e-5)
+            .on_pos(ON_POS_OFFSET)
             .unwrap_or_else(|| target.block_position());
         world.level_event(
             level_events::PARTICLES_SMASH_ATTACK,

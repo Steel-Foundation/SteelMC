@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// Default `Entity.getOnPos` offset; offsets at or below it resolve straight to
+/// the supporting block.
+pub const ON_POS_OFFSET: f32 = 1.0e-5;
+
+/// Depth below the bounding box probed for a supporting block.
+const SUPPORTING_BLOCK_PROBE_DEPTH: f64 = 1.0e-6;
+
 /// The blocks an entity stands on and moves through, and their effects.
 ///
 /// Implemented for every [`Entity`]; entity types change behavior through
@@ -42,7 +49,7 @@ pub trait EntityBlockContact: Entity {
         let world = self.level()?;
 
         if let Some(supporting_block) = self.base().supporting_block() {
-            if offset <= 1.0e-5 {
+            if offset <= ON_POS_OFFSET {
                 return Some(supporting_block);
             }
 
@@ -123,7 +130,7 @@ pub trait EntityBlockContact: Entity {
         let Some(world) = self.level() else {
             return;
         };
-        let Some(supporting_pos) = self.on_pos(1.0e-5) else {
+        let Some(supporting_pos) = self.on_pos(ON_POS_OFFSET) else {
             return;
         };
 
@@ -238,7 +245,7 @@ pub trait EntityBlockContact: Entity {
         let bounding_box = self.bounding_box();
         let test_area = WorldAabb::new(
             bounding_box.min_x(),
-            bounding_box.min_y() - 1.0e-6,
+            bounding_box.min_y() - SUPPORTING_BLOCK_PROBE_DEPTH,
             bounding_box.min_z(),
             bounding_box.max_x(),
             bounding_box.min_y(),

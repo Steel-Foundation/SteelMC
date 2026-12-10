@@ -34,7 +34,7 @@ pub use {
 };
 
 pub use block_contact::{
-    apply_inside_block_effect, block_pos_below_that_affects_movement, block_speed_factor,
+    ON_POS_OFFSET, apply_inside_block_effect, block_pos_below_that_affects_movement, block_speed_factor,
     is_ignoring_block_triggers, is_on_rails, is_stepping_carefully, make_stuck_in_block,
     movement_emission, on_climbable,
 };
