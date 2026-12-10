@@ -33,6 +33,8 @@ use crate::{
     player::Player,
     scoreboard::ScoreHolder,
 };
+use simdnbt::owned::NbtCompound;
+use std::sync::Arc;
 use steel_registry::damage_type::DamageTypeRef;
 use steel_registry::data_components::vanilla_components::SwingAnimationType;
 use steel_registry::mob_effect::MobEffectRef;
