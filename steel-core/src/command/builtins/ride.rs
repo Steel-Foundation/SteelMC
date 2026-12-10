@@ -1,12 +1,10 @@
 //! Vanilla ride command.
 
-use super::super::{
-    brigadier::CommandNodeBuilder,
-    execution::{CommandSource, SteelArgumentType, SteelCommandRuntime, argument, literal},
-    registration::CommandRegistration,
+use crate::command::brigadier::{CommandNodeBuilder, CommandSyntaxError};
+use crate::command::execution::{
+    CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument, literal,
 };
-use crate::command::brigadier::CommandSyntaxError;
-use crate::command::execution::SteelCommandContext;
+use crate::command::registration::CommandRegistration;
 use steel_utils::Identifier;
 use steel_utils::translations::{
     COMMANDS_RIDE_ALREADY_RIDING, COMMANDS_RIDE_DISMOUNT_SUCCESS,
