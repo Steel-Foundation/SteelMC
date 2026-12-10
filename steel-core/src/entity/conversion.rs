@@ -135,12 +135,12 @@ fn convert_single(from: &dyn Mob, to: &dyn Mob, to_arc: &SharedEntity, params: C
             passenger.set_removed(RemovalReason::Discarded);
         }
 
-        start_riding_entities(&root_passenger, to_arc, true);
+        start_riding_entities(&root_passenger, to_arc, false);
     }
 
     if let Some(vehicle) = from.vehicle() {
         from.stop_riding();
-        start_riding_entities(to_arc, &vehicle, true);
+        start_riding_entities(to_arc, &vehicle, false);
     }
 
     if params.keep_equipment {
