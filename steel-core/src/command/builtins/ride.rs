@@ -1,10 +1,5 @@
 //! Vanilla ride command.
 
-use crate::command::brigadier::{CommandNodeBuilder, CommandSyntaxError};
-use crate::command::execution::{
-    CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument, literal,
-};
-use crate::command::registration::CommandRegistration;
 use steel_utils::Identifier;
 use steel_utils::translations::{
     COMMANDS_RIDE_ALREADY_RIDING, COMMANDS_RIDE_DISMOUNT_SUCCESS,
@@ -12,6 +7,12 @@ use steel_utils::translations::{
     COMMANDS_RIDE_MOUNT_FAILURE_LOOP, COMMANDS_RIDE_MOUNT_FAILURE_WRONG_DIMENSION,
     COMMANDS_RIDE_MOUNT_SUCCESS, COMMANDS_RIDE_NOT_RIDING,
 };
+
+use crate::command::brigadier::{CommandNodeBuilder, CommandSyntaxError};
+use crate::command::execution::{
+    CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument, literal,
+};
+use crate::command::registration::CommandRegistration;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("ride"), |_| command())
