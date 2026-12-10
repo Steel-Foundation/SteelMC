@@ -11,7 +11,6 @@ use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier};
 
 use crate::{REGISTRY, RegistryExt};
-
 pub use options::{
     BlockParticleOption, ColorParticleOption, DustColorTransitionOptions, DustParticleOptions,
     GeyserBaseParticleOptions, GeyserParticleOptions, ItemParticleOption, PowerParticleOption,
@@ -237,6 +236,7 @@ mod tests {
     use std::io::Cursor;
 
     use glam::DVec3;
+
     use steel_utils::codec::VarInt;
     use steel_utils::serial::{ReadFrom, WriteTo};
     use steel_utils::{ArgbColor, BlockPos, BlockStateId, Identifier, RgbColor};
