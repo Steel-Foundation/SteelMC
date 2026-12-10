@@ -10,6 +10,7 @@ use std::io::{Cursor, Result, Write};
 
 use simdnbt::owned::NbtTag;
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::Identifier;
 use steel_utils::hash::{ComponentHasher, HashComponent};
 use steel_utils::nbt::NbtNumeric as _;

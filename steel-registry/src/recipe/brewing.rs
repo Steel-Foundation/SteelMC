@@ -2,12 +2,11 @@
 
 use steel_utils::{DowncastType, DowncastTypeKey};
 
+use super::{Ingredient, RecipeData, RecipeInput, RecipeMatches, RecipeProperties};
 use crate::data_component_predicate::{DataComponentPredicate, PotionsPredicate};
 use crate::item_stack::ItemStack;
 use crate::item_stack_template::ItemStackTemplate;
 use crate::{REGISTRY, TaggedRegistryExt as _, vanilla_item_tags};
-
-use super::{Ingredient, RecipeData, RecipeInput, RecipeMatches, RecipeProperties};
 
 /// Brewing stand input snapshot: the potion slot stack and the reagent stack.
 ///
@@ -108,12 +107,11 @@ impl RecipeMatches<BrewingInput> for BrewingRecipe {
 
 #[cfg(test)]
 mod tests {
+    use super::{BrewingInput, PotionIngredient};
     use crate::data_components::vanilla_components::PotionContents;
     use crate::item_stack::ItemStack;
     use crate::recipe::RecipeMatches as _;
     use crate::{REGISTRY, init_vanilla_registry, vanilla_items, vanilla_potions, vanilla_recipes};
-
-    use super::{BrewingInput, PotionIngredient};
 
     #[test]
     fn brewing_property_sets_follow_the_registered_recipe_ingredients() {

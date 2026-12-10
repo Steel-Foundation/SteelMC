@@ -22,7 +22,7 @@ use crate::{
     inventory::{
         click::{DragKind, MouseButton, QuickCraft, can_item_quick_replace},
         lock::{ContainerId, ContainerLockGuard, ContainerRef},
-        menu::builder::{FillDirection, MenuInstanceId},
+        menu::builder::{DataSlot, FillDirection, MenuInstanceId},
         slots::Slot,
     },
     player::{Player, PlayerConnection, connection::NetworkConnection},
@@ -193,6 +193,17 @@ impl MenuBehavior {
     pub(crate) fn set_data(&mut self, index: usize, value: i16) {
         if let Some(slot) = self.data_slots.get_mut(index) {
             *slot = value;
+        }
+    }
+
+    /// Writes `values` to `slots` in order.
+    pub(crate) fn set_data_slots(
+        &mut self,
+        slots: &[DataSlot],
+        values: impl IntoIterator<Item = i16>,
+    ) {
+        for (slot, value) in slots.iter().zip(values) {
+            slot.set(self, value);
         }
     }
 

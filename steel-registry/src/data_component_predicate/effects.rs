@@ -1,10 +1,11 @@
 use rustc_hash::FxHashMap;
 
+use steel_utils::nbt::NbtNumeric;
+
 use super::{Debug, IntBounds, NbtCompound, NbtTag, decode_optional};
 use crate::mob_effect::MobEffectRef;
 use crate::mob_effect::instance::MobEffectInstance;
 use crate::{REGISTRY, RegistryExt};
-use steel_utils::nbt::NbtNumeric;
 
 /// Accepted status effects and per-effect instance constraints.
 #[derive(Debug, Clone, PartialEq, Eq)]

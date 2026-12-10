@@ -8,6 +8,8 @@ use simdnbt::ToNbtTag as _;
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use smallvec::SmallVec;
+use text_components::TextComponent;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, Direction};
 use steel_registry::data_components::vanilla_components::{BREWING_FUEL, BrewingFuel, CONTAINER};
@@ -25,7 +27,6 @@ use steel_utils::types::UpdateFlags;
 use steel_utils::{
     BlockPos, BlockStateId, DowncastType, DowncastTypeKey, TICKS_PER_SECOND, locks::SyncMutex,
 };
-use text_components::TextComponent;
 
 use crate::block_entity::container_properties::ContainerProperties;
 use crate::block_entity::{BlockEntity, BlockEntityBase, ImplicitComponentGetter};
@@ -49,11 +50,11 @@ const SLOTS_FOR_UP: &[usize] = &[SLOT_INGREDIENT];
 const SLOTS_FOR_DOWN: &[usize] = &[SLOT_POTION_0, SLOT_POTION_1, SLOT_POTION_2, SLOT_INGREDIENT];
 const SLOTS_FOR_SIDES: &[usize] = &[SLOT_POTION_0, SLOT_POTION_1, SLOT_POTION_2, SLOT_FUEL];
 
-pub const DATA_BREW_TIME: usize = 0;
-pub const DATA_FUEL_USES: usize = 1;
-pub const DATA_TOTAL_BREW_TIME: usize = 2;
-pub const DATA_TOTAL_FUEL_USES: usize = 3;
-pub const BREWING_DATA_SLOTS: usize = DATA_TOTAL_FUEL_USES + 1;
+pub const BREW_TIME_INDEX: usize = 0;
+pub const FUEL_USES_INDEX: usize = 1;
+pub const TOTAL_BREW_TIME_INDEX: usize = 2;
+pub const TOTAL_FUEL_USES_INDEX: usize = 3;
+pub const BREWING_DATA_SLOTS: usize = TOTAL_FUEL_USES_INDEX + 1;
 
 const BREWING_TIME_SECONDS: i32 = 20;
 const BREW_TICKS: f32 = (BREWING_TIME_SECONDS * TICKS_PER_SECOND) as f32;
@@ -111,12 +112,12 @@ impl BrewingStandContainer {
         }
     }
 
-    /// Writes the four menu data values into `data` in data-slot order.
+    /// Writes the four menu data values into `data` in data slot order.
     pub(crate) const fn write_data(&self, data: &mut [i16; BREWING_DATA_SLOTS]) {
-        data[DATA_BREW_TIME] = self.brew_time as i16;
-        data[DATA_FUEL_USES] = self.fuel as i16;
-        data[DATA_TOTAL_BREW_TIME] = self.total_brew_time as i16;
-        data[DATA_TOTAL_FUEL_USES] = self.total_fuel as i16;
+        data[BREW_TIME_INDEX] = self.brew_time as i16;
+        data[FUEL_USES_INDEX] = self.fuel as i16;
+        data[TOTAL_BREW_TIME_INDEX] = self.total_brew_time as i16;
+        data[TOTAL_FUEL_USES_INDEX] = self.total_fuel as i16;
     }
 
     fn is_brewable(&mut self) -> bool {
@@ -455,11 +456,12 @@ impl Nameable for BrewingStandBlockEntity {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::test_support::{TestPlayerBuilder, fresh_test_world};
     use steel_registry::data_components::vanilla_components::{POTION_CONTENTS, PotionContents};
     use steel_registry::potion::PotionRef;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_potions};
+
+    use super::*;
+    use crate::test_support::{TestPlayerBuilder, fresh_test_world};
 
     fn potion(item: ItemRef, potion: PotionRef) -> ItemStack {
         PotionContents::create_item_stack(item, potion)
