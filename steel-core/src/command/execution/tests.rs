@@ -19,7 +19,7 @@ use crate::command::brigadier::{
     ArgumentType, CommandDispatcher, CommandNodeBuilder, CommandSyntaxError, NodeId,
 };
 use crate::command::sender::{CommandExecutionOwner, CommandSender, CommandSenderKey};
-use crate::permission::{PermissionExpr, PermissionState};
+use crate::permission::{PermissionExpr, PermissionKey, PermissionState};
 
 #[derive(Default)]
 struct Observed {

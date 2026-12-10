@@ -471,7 +471,7 @@ mod tests {
         assert!(!edit_collection_members(
             &mut members,
             &member("steel:mine"),
-            ConfigOperation::Add
+            ConfigOperation::Remove
         ));
         assert!(edit_collection_members(
             &mut members,
