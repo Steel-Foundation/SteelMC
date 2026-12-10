@@ -1,11 +1,13 @@
 #![expect(missing_docs, reason = "benchmarks")]
 
-use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use std::hint::black_box;
+
+use criterion::{Criterion, Throughput, criterion_group, criterion_main};
+use tokio::runtime::Builder;
+
 use steel_protocol::packet_reader::TCPNetworkDecoder;
 use steel_utils::codec::VarInt;
 use steel_utils::serial::WriteTo;
-use tokio::runtime::Builder;
 
 /// Decodes 256 framed packets from a pre-built wire buffer, exercising the length
 /// framing path.
