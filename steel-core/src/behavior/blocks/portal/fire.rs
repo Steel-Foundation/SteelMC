@@ -4,6 +4,7 @@
 //! (spreading, aging). This combines the portal-relevant parts from `BaseFireBlock`.
 
 use std::sync::Arc;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -231,7 +232,7 @@ impl SoulFireBlock {
 
     fn can_survive_at(world: &dyn LevelReader, pos: BlockPos) -> bool {
         let block_below = world.get_block_state(pos.below()).get_block();
-        block_below.has_tag(&BlockTag::SOUL_FIRE_BASE_BLOCKS)
+        block_below.has_tag(BlockTag::SOUL_FIRE_BASE_BLOCKS)
     }
 }
 
@@ -292,10 +293,9 @@ mod tests {
     };
     use steel_utils::{BlockPos, BlockStateId, Direction};
 
+    use super::{FireBlock, SoulFireBlock};
     use crate::behavior::block::BlockBehavior;
     use crate::test_support::TestLevel;
-
-    use super::{FireBlock, SoulFireBlock};
 
     const POS: BlockPos = BlockPos::new(0, 64, 0);
 

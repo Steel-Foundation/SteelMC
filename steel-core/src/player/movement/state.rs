@@ -211,9 +211,8 @@ impl MovementState {
 mod tests {
     use glam::DVec3;
 
-    use crate::player::PlayerInput;
-
     use super::MovementState;
+    use crate::player::PlayerInput;
 
     #[test]
     fn movement_state_starts_with_zero_known_client_movement() {

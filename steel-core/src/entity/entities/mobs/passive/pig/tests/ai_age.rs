@@ -1,8 +1,10 @@
+use std::sync::Arc;
+
+use steel_utils::{ChunkPos, types::UpdateFlags};
+
 use super::*;
 use crate::behavior::init_behaviors;
 use crate::test_support::insert_ready_full_chunk;
-use std::sync::Arc;
-use steel_utils::{ChunkPos, types::UpdateFlags};
 
 #[test]
 fn pig_breeding_offspring_inherits_parent_variant() {

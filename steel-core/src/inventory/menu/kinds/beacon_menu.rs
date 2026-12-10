@@ -4,7 +4,6 @@
 //! beacon's pyramid level and configured effects, matching vanilla's
 //! `DATA_LEVELS`, `DATA_PRIMARY`, and `DATA_SECONDARY`.
 
-use crate::player::player_inventory::Prediction;
 use std::slice;
 use std::sync::Arc;
 
@@ -19,6 +18,7 @@ use crate::block_entity::entities::{BeaconBlockEntity, BeaconState};
 use crate::inventory::container::Container;
 use crate::inventory::prelude::*;
 use crate::player::player_inventory::PlayerInventory;
+use crate::player::player_inventory::Prediction;
 use crate::world::World;
 
 /// Payment slot container; capped at 1 item like vanilla's `PaymentSlot`.
@@ -76,7 +76,7 @@ pub fn beacon(
         SectionKind::restricted(|_, stack| {
             REGISTRY.items.is_in_tag(
                 stack.item(),
-                &vanilla_item_tags::ItemTag::BEACON_PAYMENT_ITEMS,
+                vanilla_item_tags::ItemTag::BEACON_PAYMENT_ITEMS,
             )
         }),
     );
@@ -307,6 +307,7 @@ mod tests {
     use steel_utils::types::UpdateFlags;
     use steel_utils::{BlockPos, ChunkPos, Downcast as _};
 
+    use super::{BeaconKind, beacon};
     use crate::behavior::init_behaviors;
     use crate::block_entity::entities::{BeaconBlockEntity, BeaconState};
     use crate::block_entity::init_block_entities;
@@ -317,8 +318,6 @@ mod tests {
     use crate::player::Player;
     use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
     use crate::world::World;
-
-    use super::{BeaconKind, beacon};
 
     /// Places a beacon and opens its menu, returning the menu and the entity's shared state.
     fn open_test_beacon(

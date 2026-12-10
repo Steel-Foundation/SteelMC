@@ -4,8 +4,10 @@
 //! Registration order determines the serializer ID used in the network protocol,
 //! matching vanilla's `EntityDataSerializers.java`.
 
-use rustc_hash::FxHashMap;
 use std::io;
+
+use rustc_hash::FxHashMap;
+
 use steel_utils::Identifier;
 
 use super::EntityData;

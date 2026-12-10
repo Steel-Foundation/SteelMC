@@ -51,8 +51,6 @@ mod version;
 mod weather;
 mod worldborder;
 
-pub(crate) use difficulty::player_can_change_difficulty;
-
 use super::{
     CommandRegistry,
     execution::CommandSource,
@@ -64,6 +62,7 @@ use super::{
 };
 #[cfg(test)]
 use super::{brigadier::CommandDispatcher, execution::SteelCommandRuntime};
+pub(crate) use difficulty::player_can_change_difficulty;
 
 #[cfg(test)]
 pub(crate) fn create_dispatcher()
@@ -136,6 +135,9 @@ pub(crate) fn create_registered_dispatcher(
 
 #[cfg(test)]
 mod tests {
+    use steel_registry::init_vanilla_registry;
+    use steel_utils::Identifier;
+
     use super::{create_dispatcher, create_registered_dispatcher};
     use crate::command::brigadier::ArgumentType;
     use crate::command::execution::SteelArgumentType;
@@ -144,8 +146,6 @@ mod tests {
         literal as extension_literal,
     };
     use crate::permission::PermissionKey;
-    use steel_registry::init_vanilla_registry;
-    use steel_utils::Identifier;
 
     #[expect(
         clippy::too_many_lines,

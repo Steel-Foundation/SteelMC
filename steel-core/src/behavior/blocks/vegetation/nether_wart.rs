@@ -13,17 +13,13 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
-use crate::{
-    behavior::{
-        BlockBehavior, BlockPlaceContext,
-        blocks::vegetation::{
-            Vegetation,
-            vegetation_block::{survival_update_shape, vegetation_can_survive},
-        },
-    },
-    block_entity::SharedBlockEntity,
-    world::{LevelReader, ScheduledTickAccess, World},
+use crate::behavior::blocks::vegetation::Vegetation;
+use crate::behavior::blocks::vegetation::vegetation_block::{
+    survival_update_shape, vegetation_can_survive,
 };
+use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::block_entity::SharedBlockEntity;
+use crate::world::{LevelReader, ScheduledTickAccess, World};
 
 const AGE: &IntProperty = &BlockStateProperties::AGE_3;
 
@@ -96,6 +92,6 @@ impl BlockBehavior for NetherWartBlock {
 
 impl Vegetation for NetherWartBlock {
     fn may_place_on(&self, state: BlockStateId, _world: &dyn LevelReader, _pos: BlockPos) -> bool {
-        state.get_block().has_tag(&BlockTag::SUPPORTS_NETHER_WART)
+        state.get_block().has_tag(BlockTag::SUPPORTS_NETHER_WART)
     }
 }

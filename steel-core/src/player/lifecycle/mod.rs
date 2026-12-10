@@ -3,10 +3,9 @@ mod respawn_restore;
 mod spawn_sync;
 mod world_transition;
 
-pub use respawn::PlayerRespawnConfig;
-
 use super::*;
 use crate::entity::PendingWorldChangeToken;
+pub use respawn::PlayerRespawnConfig;
 
 /// Client lifecycle flags that gate gameplay packet handling.
 #[derive(Debug, Clone, Copy)]

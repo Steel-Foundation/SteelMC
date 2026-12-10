@@ -1,4 +1,5 @@
 use glam::DVec3;
+
 use steel_utils::BlockPos;
 
 use super::selector::{Goal, GoalControls};
@@ -111,6 +112,7 @@ mod tests {
     use std::sync::Weak;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;

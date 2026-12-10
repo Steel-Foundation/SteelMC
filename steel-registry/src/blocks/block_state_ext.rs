@@ -1,3 +1,8 @@
+use glam::DVec3;
+
+use steel_utils::BlockPos;
+use steel_utils::BlockStateId;
+
 use crate::vanilla_blocks;
 use crate::{
     REGISTRY,
@@ -8,9 +13,6 @@ use crate::{
     },
     fluid::FluidState,
 };
-use glam::DVec3;
-use steel_utils::BlockPos;
-use steel_utils::BlockStateId;
 
 pub trait BlockStateExt {
     fn get_block(&self) -> BlockRef;
@@ -280,12 +282,13 @@ impl BlockStateExt for BlockStateId {
 
 #[cfg(test)]
 mod tests {
+    use steel_utils::Direction;
+
     use super::*;
     use crate::blocks::behavior::OffsetType;
     use crate::blocks::properties::BlockStateProperties;
     use crate::blocks::shapes::{ShapeChannel, SupportType};
     use crate::{init_vanilla_registry, vanilla_fluids};
-    use steel_utils::Direction;
 
     #[test]
     fn solid_render_uses_occlusion_shape_not_collision_shape() {

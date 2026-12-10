@@ -8,9 +8,9 @@ use std::f64::consts::PI;
 
 use steel_math::trig;
 
-use super::super::super::prelude::*;
-use super::super::super::runner::FeatureDecorationRunner;
 use super::{FoliageAttachment, TreePlacement, abs_i32};
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 const FANCY_TRUNK_HEIGHT_SCALE: f64 = 0.618;
 const FANCY_CLUSTER_DENSITY_MAGIC: f64 = 1.382;
@@ -516,7 +516,7 @@ impl FeatureDecorationRunner {
                 registry,
                 random,
                 log_pos,
-                &placer.can_grow_through,
+                placer.can_grow_through,
                 config,
                 placement,
             ) && height_pos < tree_height - 1
@@ -589,7 +589,7 @@ impl FeatureDecorationRunner {
                     registry,
                     random,
                     branch_log_pos,
-                    &placer.can_grow_through,
+                    placer.can_grow_through,
                     config,
                     placement,
                 ) {
@@ -1255,7 +1255,7 @@ impl FeatureDecorationRunner {
         registry: &Registry,
         random: &mut WorldgenRandom,
         pos: BlockPos,
-        can_grow_through: &Identifier,
+        can_grow_through: &Tag<Block>,
         config: &TreeConfiguration,
         placement: &mut TreePlacement,
     ) -> bool {

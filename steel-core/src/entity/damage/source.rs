@@ -2,12 +2,13 @@ use std::fmt;
 use std::sync::Arc;
 
 use glam::DVec3;
+use text_components::{TextComponent, translation::TranslatedMessage};
+
 use steel_registry::{
-    REGISTRY, TaggedRegistryExt, damage_type::DamageScaling, damage_type::DamageType,
+    REGISTRY, TagQuery, TaggedRegistryExt, damage_type::DamageScaling, damage_type::DamageType,
     data_components::vanilla_components::CUSTOM_NAME, vanilla_damage_type_tags,
     vanilla_damage_types,
 };
-use text_components::{TextComponent, translation::TranslatedMessage};
 
 use crate::behavior::ITEM_BEHAVIORS;
 use crate::entity::{LivingEntity, SharedEntity, get_kill_credit};
@@ -128,12 +129,12 @@ impl DamageSource {
     /// Whether this damage bypasses creative/spectator invulnerability.
     #[must_use]
     pub fn bypasses_invulnerability(&self) -> bool {
-        self.is(&vanilla_damage_type_tags::DamageTypeTag::BYPASSES_INVULNERABILITY)
+        self.is(vanilla_damage_type_tags::DamageTypeTag::BYPASSES_INVULNERABILITY)
     }
 
     /// Returns whether this damage type is in the given vanilla damage-type tag.
     #[must_use]
-    pub fn is(&self, tag: &steel_utils::Identifier) -> bool {
+    pub fn is(&self, tag: &(impl TagQuery<DamageType> + ?Sized)) -> bool {
         REGISTRY.damage_types.is_in_tag(self.damage_type, tag)
     }
 

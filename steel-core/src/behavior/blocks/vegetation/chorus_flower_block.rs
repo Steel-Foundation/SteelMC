@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use rand::{Rng, RngExt};
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, IntProperty};
@@ -8,12 +9,11 @@ use steel_registry::level_events;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::{BlockPos, BlockStateId, Direction, types::UpdateFlags};
 
+use super::{BlockRef, ChorusPlantBlock, default_surviving_state};
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::context::BlockPlaceContext;
 use crate::entity::projectile::Projectile;
 use crate::world::{ClipHitResult, LevelReader, ScheduledTickAccess, World};
-
-use super::{BlockRef, ChorusPlantBlock, default_surviving_state};
 
 const HORIZONTAL_DIRECTIONS: [Direction; 4] = [
     Direction::North,
@@ -97,7 +97,7 @@ impl ChorusFlowerBlock {
         let mut grow_upwards = false;
         let mut pillar_on_support_block = false;
         let below = world.get_block_state(pos.below());
-        if below.get_block().has_tag(&BlockTag::SUPPORTS_CHORUS_FLOWER) {
+        if below.get_block().has_tag(BlockTag::SUPPORTS_CHORUS_FLOWER) {
             grow_upwards = true;
         } else if below.get_block() == self.plant {
             let mut height = 1;
@@ -106,7 +106,7 @@ impl ChorusFlowerBlock {
                 if test_state.get_block() != self.plant {
                     pillar_on_support_block = test_state
                         .get_block()
-                        .has_tag(&BlockTag::SUPPORTS_CHORUS_FLOWER);
+                        .has_tag(BlockTag::SUPPORTS_CHORUS_FLOWER);
                     break;
                 }
                 height += 1;
@@ -183,7 +183,7 @@ impl BlockBehavior for ChorusFlowerBlock {
         if below_state.get_block() == self.plant
             || below_state
                 .get_block()
-                .has_tag(&BlockTag::SUPPORTS_CHORUS_FLOWER)
+                .has_tag(BlockTag::SUPPORTS_CHORUS_FLOWER)
         {
             return true;
         }
@@ -256,15 +256,15 @@ mod tests {
 
     use rand::TryRng;
     use rand::{SeedableRng, rngs::StdRng};
+
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
     use steel_utils::ChunkPos;
 
+    use super::*;
     use crate::{
         behavior::init_behaviors,
         test_support::{TestLevel, fresh_test_world, insert_ready_full_chunk},
     };
-
-    use super::*;
 
     fn behavior() -> ChorusFlowerBlock {
         ChorusFlowerBlock::new(

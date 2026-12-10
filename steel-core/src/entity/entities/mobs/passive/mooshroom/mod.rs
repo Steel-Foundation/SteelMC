@@ -6,6 +6,8 @@ use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+use uuid::Uuid;
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -31,7 +33,6 @@ use steel_registry::{
 use steel_utils::locks::SyncMutex;
 use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, BlockStateId, Downcast as _, DowncastType, DowncastTypeKey};
-use uuid::Uuid;
 
 use crate::behavior::InteractionResult;
 use crate::entity::ai::goal::{
@@ -123,7 +124,7 @@ impl MushroomCowEntity {
         level
             .get_block_state(pos.below())
             .get_block()
-            .has_tag(&BlockTag::MOOSHROOMS_SPAWNABLE_ON)
+            .has_tag(BlockTag::MOOSHROOMS_SPAWNABLE_ON)
             && <Self as Animal>::is_bright_enough_to_spawn(level, pos)
     }
 
@@ -166,7 +167,7 @@ impl MushroomCowEntity {
                     |item_stack| {
                         REGISTRY
                             .items
-                            .is_in_tag(item_stack.item(), &ItemTag::COW_FOOD)
+                            .is_in_tag(item_stack.item(), ItemTag::COW_FOOD)
                     },
                     false,
                 ),

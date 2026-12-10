@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_math::fast_floor;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::vanilla_blocks;
@@ -137,6 +138,7 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;

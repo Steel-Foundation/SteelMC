@@ -79,7 +79,7 @@ impl BlockBehavior for CactusBlock {
             }
 
             let fluid = neighbor.get_fluid_state();
-            if fluid.fluid_id.has_tag(&FluidTag::LAVA) {
+            if fluid.fluid_id.has_tag(FluidTag::LAVA) {
                 return false;
             }
         }
@@ -90,7 +90,7 @@ impl BlockBehavior for CactusBlock {
         let below_block = below.get_block();
 
         let valid_below = below_block == &vanilla_blocks::CACTUS
-            || below_block.has_tag(&BlockTag::SUPPORTS_CACTUS);
+            || below_block.has_tag(BlockTag::SUPPORTS_CACTUS);
 
         if !valid_below {
             return false;

@@ -11,6 +11,7 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::data_components::vanilla_components::CHICKEN_VARIANT;
@@ -272,6 +273,7 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::{
         RegistryReference, init_vanilla_registry, vanilla_blocks, vanilla_chicken_variants,
         vanilla_damage_types, vanilla_entities, vanilla_items,
@@ -279,13 +281,12 @@ mod tests {
     use steel_utils::types::UpdateFlags;
     use steel_utils::{BlockPos, ChunkPos, Downcast};
 
+    use super::*;
     use crate::behavior::init_behaviors;
     use crate::entity::damage::DamageSource;
     use crate::entity::entities::ChickenEntity;
     use crate::entity::{AgeableMob, Entity, ThrowableItemProjectile, WorldAabb};
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk, test_world};
-
-    use super::*;
 
     #[test]
     fn hurt_marks_egg_unless_base_invulnerable_and_always_returns_false() {

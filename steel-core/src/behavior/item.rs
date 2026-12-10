@@ -1,15 +1,16 @@
 //! Item behavior trait and registry.
 
-use crate::player::player_inventory::Prediction;
+use std::borrow::Cow;
 use std::sync::Arc;
 
-use std::borrow::Cow;
+use text_components::{Modifier as _, TextComponent};
+
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::data_components::Consumable;
+pub use steel_registry::data_components::vanilla_components::ItemUseAnimation;
 use steel_registry::data_components::vanilla_components::{
     BLOCKS_ATTACKS, CONSUMABLE, CUSTOM_NAME, FOOD, KINETIC_WEAPON, RARITY, USE_REMAINDER,
 };
-
 use steel_registry::data_components::vanilla_components::{INTANGIBLE_PROJECTILE, ITEM_NAME};
 use steel_registry::equipment::EquipmentSlot;
 use steel_registry::item_stack::ItemStack;
@@ -22,7 +23,6 @@ use steel_registry::{
 };
 use steel_utils::translations::CHAT_SQUARE_BRACKETS;
 use steel_utils::types::{InteractionHand, SignTextSlot};
-use text_components::{Modifier as _, TextComponent};
 
 use crate::behavior::items::{DefaultItemBehavior, SpawnEggItem, block_transformer};
 use crate::behavior::{
@@ -35,10 +35,9 @@ use crate::entity::damage::DamageSource;
 use crate::entity::projectile::{Projectile, spawn_projectile};
 use crate::entity::{Entity, LivingEntity, LivingEntityRef, SharedEntity};
 use crate::inventory::container::Container as _;
+use crate::player::player_inventory::Prediction;
 use crate::player::{Player, player_inventory::EquipmentSwapResult};
 use crate::world::World;
-
-pub use steel_registry::data_components::vanilla_components::ItemUseAnimation;
 
 /// Attributes weapon durability loss to the hand that fired the projectile.
 const fn equipment_slot(hand: InteractionHand) -> EquipmentSlot {
@@ -70,7 +69,7 @@ pub trait ProjectileWeaponItem: Send + Sync {
     }
 
     fn is_supported_ammo(&self, stack: &ItemStack) -> bool {
-        stack.item().has_tag(&ItemTag::ARROWS)
+        stack.item().has_tag(ItemTag::ARROWS)
     }
 
     fn get_default_projectile_range(&self) -> i32;
@@ -313,8 +312,6 @@ pub trait ItemBehavior: Send + Sync {
 
     /// Called when this item is used (e.g. right click in air).
     fn use_item(&self, context: &mut UseItemContext) -> InteractionResult {
-        // TODO: Mirror Item.use for KINETIC_WEAPON so specialized behaviors
-        // inherit the complete Vanilla base path.
         let (consume_ticks, can_eat) = context.inv.with_item(|item| {
             let can_eat = item
                 .get(FOOD)
@@ -340,17 +337,34 @@ pub trait ItemBehavior: Send + Sync {
             return InteractionResult::Consume;
         }
 
-        let (equippable, blocks_attacks) = context.inv.with_item(|item| {
+        let (equippable, blocks_attacks, kinetic_sound) = context.inv.with_item(|item| {
             (
                 item.get_equippable()
                     .filter(|equippable| equippable.swappable)
                     .cloned(),
                 item.has(BLOCKS_ATTACKS),
+                item.get(KINETIC_WEAPON)
+                    .map(|kinetic| kinetic.sound().cloned()),
             )
         });
         let Some(equippable) = equippable else {
             if blocks_attacks {
                 context.player.start_using_item(context.hand);
+                return InteractionResult::Consume;
+            }
+            if let Some(start_sound) = kinetic_sound {
+                context.player.start_using_item(context.hand);
+                if let Some(sound) = start_sound {
+                    let player = context.player.as_ref();
+                    context.world.play_sound_holder_at(
+                        &sound,
+                        player.sound_source(),
+                        player.position(),
+                        1.0,
+                        1.0,
+                        Some(player.id()),
+                    );
+                }
                 return InteractionResult::Consume;
             }
             return InteractionResult::Pass;
@@ -413,18 +427,15 @@ pub trait ItemBehavior: Send + Sync {
     }
 
     /// Called every tick while a living entity is actively using this item.
+    ///
+    /// Consumable sounds and kinetic-weapon charges are stack-level and run separately.
     fn on_use_tick(
         &self,
         _world: &Arc<World>,
-        user: LivingEntityRef<'_>,
-        stack: &mut ItemStack,
-        ticks_remaining: i32,
+        _user: LivingEntityRef<'_>,
+        _stack: &mut ItemStack,
+        _ticks_remaining: i32,
     ) {
-        if let Some(consumable) = stack.get(CONSUMABLE)
-            && should_emit_consume_particles_and_sounds(consumable, ticks_remaining)
-        {
-            emit_consume_particles_and_sounds(consumable, user.living());
-        }
     }
 
     /// Called when active use is released before completion.
@@ -539,6 +550,19 @@ pub trait ItemBehavior: Send + Sync {
     /// Returns the ammo capability used by projectile weapons.
     fn as_arrow_item(&self) -> Option<&dyn ArrowItemBehavior> {
         None
+    }
+}
+
+/// Emits the timed eating/drinking sounds of a stack's `CONSUMABLE` component during active use.
+pub(crate) fn tick_consumable_use(
+    stack: &ItemStack,
+    user: &dyn LivingEntity,
+    ticks_remaining: i32,
+) {
+    if let Some(consumable) = stack.get(CONSUMABLE)
+        && should_emit_consume_particles_and_sounds(consumable, ticks_remaining)
+    {
+        emit_consume_particles_and_sounds(consumable, user);
     }
 }
 
@@ -748,16 +772,17 @@ impl Default for ItemBehaviorRegistry {
 mod tests {
     use std::sync::Arc;
 
+    use text_components::TextComponent;
+    use text_components::content::Content;
+    use text_components::format::Color;
+    use text_components::interactivity::HoverEvent;
+
     use steel_registry::data_components::{Consumable, vanilla_components};
     use steel_registry::item_stack::ItemStack;
     use steel_registry::stat::vanilla_stat_types;
     use steel_registry::{init_vanilla_registry, vanilla_entities, vanilla_items, vanilla_potions};
     use steel_utils::types::InteractionHand;
     use steel_utils::{ChunkPos, Downcast as _, WorldAabb};
-    use text_components::TextComponent;
-    use text_components::content::Content;
-    use text_components::format::Color;
-    use text_components::interactivity::HoverEvent;
 
     use super::finish_consuming_stack;
     use crate::behavior::{ITEM_BEHAVIORS, InteractionResult, UseItemContext, init_behaviors};

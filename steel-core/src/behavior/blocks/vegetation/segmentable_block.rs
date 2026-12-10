@@ -54,6 +54,7 @@ fn segmentable_placement_state(
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_registry::item_stack::ItemStack;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_items};
     use steel_utils::{BlockPos, types::InteractionHand};

@@ -1,8 +1,7 @@
-use crate::player::Player;
-
-use super::*;
 use std::sync::Arc;
 
+use super::*;
+use crate::player::Player;
 use crate::server::world_tick_workers::WorldTickWorkers;
 
 #[test]

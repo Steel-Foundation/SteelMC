@@ -5,6 +5,7 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::BaseNbtCompound as BorrowedNbtCompound;
 use simdnbt::owned::NbtCompound;
+
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::Direction;
@@ -128,7 +129,7 @@ impl BellBlockEntity {
         }
         if !REGISTRY
             .entity_types
-            .is_in_tag(entity.entity_type(), &EntityTypeTag::RAIDERS)
+            .is_in_tag(entity.entity_type(), EntityTypeTag::RAIDERS)
         {
             return false;
         }

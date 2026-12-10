@@ -6,11 +6,10 @@ use steel_registry::blocks::properties::{
 use steel_registry::vanilla_blocks;
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::BlockRef;
 use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::{LevelReader, ScheduledTickAccess};
-
-use super::BlockRef;
 
 /// Vanilla `BaseCoralWallFanBlock` survival (dead coral wall fans).
 #[block_behavior]

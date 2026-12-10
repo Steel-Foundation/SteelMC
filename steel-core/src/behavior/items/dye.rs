@@ -96,9 +96,10 @@ impl SignApplicator for DyeItem {
 mod tests {
     use std::sync::Arc;
 
+    use text_components::TextComponent;
+
     use steel_registry::{DyeColor, init_vanilla_registry, vanilla_blocks, vanilla_items};
     use steel_utils::BlockPos;
-    use text_components::TextComponent;
 
     use super::*;
     use crate::block_entity::entities::SignText;

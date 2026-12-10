@@ -14,9 +14,10 @@
 
 use std::cmp::Ordering;
 
+use rayon::iter::{IntoParallelIterator, ParallelIterator};
+
 use super::PARAMETER_COUNT;
 use super::types::{Parameter, ParameterPoint, TargetPoint};
-use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
 /// Maximum children per tree node.
 const CHILDREN_PER_NODE: usize = 19;

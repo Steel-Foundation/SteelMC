@@ -1,5 +1,14 @@
 use std::sync::Arc;
 
+use glam::DVec3;
+
+use steel_registry::{
+    init_vanilla_registry, item_stack::ItemStack, items::Item, stat::vanilla_stat_types,
+    vanilla_blocks, vanilla_entities, vanilla_items,
+};
+use steel_utils::types::UpdateFlags;
+use steel_utils::{BlockPos, ChunkPos, Downcast as _, WorldAabb};
+
 use super::{CraftingKind, crafting};
 use crate::{
     behavior::init_behaviors,
@@ -12,13 +21,6 @@ use crate::{
     player::Player,
     test_support::{TestPlayerBuilder, TestWorld, fresh_test_world, insert_ready_full_chunk},
 };
-use glam::DVec3;
-use steel_registry::{
-    init_vanilla_registry, item_stack::ItemStack, items::Item, stat::vanilla_stat_types,
-    vanilla_blocks, vanilla_entities, vanilla_items,
-};
-use steel_utils::types::UpdateFlags;
-use steel_utils::{BlockPos, ChunkPos, Downcast as _, WorldAabb};
 
 #[test]
 fn partial_result_overflow_uses_the_default_drop_policy() {

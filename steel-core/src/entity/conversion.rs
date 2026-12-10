@@ -254,6 +254,8 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+    use text_components::TextComponent;
+
     use steel_registry::item_stack::ItemStack;
     use steel_registry::{
         init_vanilla_registry, vanilla_attributes, vanilla_entities, vanilla_items,
@@ -262,7 +264,6 @@ mod tests {
     use steel_utils::Downcast as _;
     use steel_utils::types::Difficulty;
     use steel_utils::{ChunkPos, Identifier};
-    use text_components::TextComponent;
 
     use super::{ConversionParams, ConversionType};
     use crate::behavior::init_behaviors;

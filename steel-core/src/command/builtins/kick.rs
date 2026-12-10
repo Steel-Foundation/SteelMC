@@ -1,6 +1,11 @@
 //! Vanilla kick command.
 
-use super::super::{
+use text_components::TextComponent;
+use text_components::content::Content;
+
+use steel_utils::{Identifier, translations};
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -9,9 +14,6 @@ use super::super::{
     registration::CommandRegistration,
 };
 use crate::entity::Entity as _;
-use steel_utils::{Identifier, translations};
-use text_components::TextComponent;
-use text_components::content::Content;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("kick"), |_| command())
@@ -62,9 +64,9 @@ fn kick_players(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, Command
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
     use crate::command::brigadier::{CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

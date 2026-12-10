@@ -1,9 +1,8 @@
-use crate::behavior::{InteractionResult, ItemBehavior, UseItemContext};
-use crate::entity::entities::objects::projectiles::FishingHookEntity;
-use crate::entity::{Entity, RemovalReason, SharedEntity, next_entity_id};
+use std::sync::Arc;
+
 use glam::DVec3;
 use rand::{RngExt, rng};
-use std::sync::Arc;
+
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::data_components::vanilla_components::USE_EFFECTS;
@@ -13,6 +12,10 @@ use steel_registry::sound_events::{ENTITY_FISHING_BOBBER_RETRIEVE, ENTITY_FISHIN
 use steel_registry::stat::vanilla_stat_types;
 use steel_registry::{vanilla_entities, vanilla_game_events, vanilla_items};
 use steel_utils::TICKS_PER_SECOND;
+
+use crate::behavior::{InteractionResult, ItemBehavior, UseItemContext};
+use crate::entity::entities::objects::projectiles::FishingHookEntity;
+use crate::entity::{Entity, RemovalReason, SharedEntity, next_entity_id};
 
 /// Behavior for the fishing rod item.
 #[item_behavior]
@@ -117,11 +120,12 @@ impl ItemBehavior for FishingRodItem {
 
 #[cfg(test)]
 mod tests {
+    use uuid::Uuid;
+
     use steel_registry::{item_stack::ItemStack, vanilla_items};
     use steel_utils::locks::SyncMutex;
     use steel_utils::types::InteractionHand;
     use steel_utils::{BlockPos, ChunkPos, SectionPos};
-    use uuid::Uuid;
 
     use super::*;
     use crate::behavior::UseItemContext;

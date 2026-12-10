@@ -1,14 +1,17 @@
-use crate::entity::damage::DamageSource;
-use crate::entity::{Entity, EntityBase, EntityBaseLoad};
-use crate::world::World;
-use glam::DVec3;
 use std::sync::Arc;
 use std::sync::Weak;
+
+use glam::DVec3;
+use uuid::Uuid;
+
 use steel_macros::entity_behavior;
 use steel_registry::blocks::behavior::PushReaction;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_utils::{DowncastType, DowncastTypeKey};
-use uuid::Uuid;
+
+use crate::entity::damage::DamageSource;
+use crate::entity::{Entity, EntityBase, EntityBaseLoad};
+use crate::world::World;
 
 /// An entity that is minimal. It cannot move, take damage, make sounds, and it doesn't
 /// have any gameplay functions. Markers are not sent to the client, and are primarily intended for use
@@ -97,13 +100,16 @@ impl Entity for MarkerEntity {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use glam::DVec3;
+
+    use steel_registry::{vanilla_damage_types, vanilla_entities};
+
     use crate::entity::damage::DamageSource;
     use crate::entity::entities::{MarkerEntity, PigEntity};
     use crate::entity::{Entity, SharedEntity, start_riding_entities};
     use crate::test_support::test_world;
-    use glam::DVec3;
-    use std::sync::Arc;
-    use steel_registry::{vanilla_damage_types, vanilla_entities};
 
     const TEST_POSITION: DVec3 = DVec3::new(-8.0, 128.0, 4.0);
 

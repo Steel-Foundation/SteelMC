@@ -4,20 +4,22 @@
 //! defines `RuntimeConfig` (the subset kept after startup) and the world/domain
 //! configuration types that both crates share.
 
-use rustc_hash::{FxHashMap, FxHashSet};
-use serde::{Deserialize, Deserializer, de::Error as DeError};
 use std::{
     collections::BTreeMap,
     path::{Component, Path, PathBuf},
 };
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use serde::{Deserialize, Deserializer, de::Error as DeError};
+use text_components::TextComponent;
+use toml::map::Map;
+
 pub use steel_protocol::packet_traits::CompressionInfo;
 use steel_protocol::packets::config::{CServerLinks, Link, ServerLinksType};
 use steel_registry::vanilla_dimension_types;
 use steel_utils::Identifier;
 use steel_utils::codec::Or;
 use steel_utils::types::{Difficulty, GameType};
-use text_components::TextComponent;
-use toml::map::Map;
 
 use crate::chunk_saver::registry::WorldStorageRegistry;
 use crate::worldgen::registry::{ValidatedWorldGeneratorConfig, WorldGeneratorRegistry};
@@ -845,9 +847,11 @@ fn parse_difficulty(value: &str) -> Result<Difficulty, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::env::temp_dir;
+
     use steel_registry::init_vanilla_registry;
+
+    use super::*;
 
     #[test]
     fn online_mode_requires_the_authenticated_encryption_flow() {

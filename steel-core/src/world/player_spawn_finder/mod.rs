@@ -2,17 +2,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use glam::DVec3;
+use tokio::time::sleep;
+
 use steel_registry::vanilla_entities;
 use steel_registry::vanilla_game_rules::RESPAWN_RADIUS;
 use steel_utils::{BlockPos, ChunkPos, WorldAabb, types::GameType};
-use tokio::time::sleep;
 
 use crate::behavior::BlockCollisionContext;
 use crate::chunk::chunk_request::{ChunkRequestHandle, ChunkRequestState, ChunkTicketKind};
 use crate::chunk::status::ChunkStatus;
 use crate::physics::{CollisionWorld as _, WorldCollisionProvider};
 use crate::world::{LevelReader as _, World};
-
 use candidates::CandidateSequence;
 use chunk_load::{ChunkLoad, ChunkLoadState, PollBudget};
 use fallback::{FallbackPass, FallbackPoll};

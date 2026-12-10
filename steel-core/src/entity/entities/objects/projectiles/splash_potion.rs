@@ -5,6 +5,7 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::data_components::{PotionContents, vanilla_components};
@@ -262,15 +263,15 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
     use steel_utils::{BlockPos, Direction};
 
+    use super::SplashPotionEntity;
     use crate::behavior::init_behaviors;
     use crate::entity::{Entity, Projectile, ProjectileHit};
     use crate::test_support::test_world;
     use crate::world::ClipHitResult;
-
-    use super::SplashPotionEntity;
 
     #[test]
     fn on_hit_discards_the_splash_potion() {

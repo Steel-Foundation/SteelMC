@@ -1,11 +1,13 @@
-use crate::generator_functions::{
-    generate_identifier, read_json_asset, sort_contiguous_registry_entries,
-};
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 use serde::Deserialize;
+
 use steel_utils::Identifier;
+
+use crate::generator_functions::{
+    generate_identifier, read_json_asset, sort_contiguous_registry_entries,
+};
 
 #[derive(Deserialize)]
 struct PositionSourceTypeEntry {
