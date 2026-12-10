@@ -75,7 +75,7 @@ impl ParticleOptions for VibrationParticleOption {
             })?;
 
         // SAFE_POSITION_SOURCE_CODEC rejects entity position sources
-        if std::ptr::eq(source_type, &vanilla_position_source_types::ENTITY) {
+        if source_type.key == vanilla_position_source_types::ENTITY.key {
             return Err("Entity position sources are not allowed".to_owned());
         }
 

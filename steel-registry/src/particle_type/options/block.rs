@@ -1,5 +1,6 @@
-use crate::REGISTRY;
 use crate::particle_type::ParticleOptions;
+use crate::particle_type::options::{get_tag, parse_identifier};
+use crate::{REGISTRY, RegistryExt};
 use simdnbt::owned::NbtCompound;
 use std::io::{Cursor, Error};
 use steel_utils::codec::VarInt;
@@ -51,6 +52,58 @@ impl ParticleOptions for BlockParticleOption {
     }
 
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
-        todo!()
+        let tag = get_tag(nbt, "block_state")?;
+
+        // Just id
+        if let Some(name) = tag.string() {
+            let id = parse_identifier(&name.to_str())?;
+            let block = REGISTRY.blocks.by_key(&id).ok_or_else(|| {
+                format!(
+                    "Unknown registry key in ResourceKey[minecraft:root / minecraft:block]: {id}"
+                )
+            })?;
+            return Ok(Self::new(block.default_state()));
+        }
+
+        // Map{id: string, properties:{...}}
+        let compound = tag.compound().ok_or_else(|| {
+            "Failed to parse either. First: Not a string. Second: Not a map".to_owned()
+        })?;
+
+        let id_str = get_tag(compound, "id")?
+            .string()
+            .ok_or_else(|| "Not a string".to_owned())?
+            .to_str();
+        let id = parse_identifier(&id_str)?;
+        let block = REGISTRY.blocks.by_key(&id).ok_or_else(|| {
+            format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:block]: {id}")
+        })?;
+
+        let mut state = block.default_state();
+        if let Some(props_tag) = compound
+            .get("Properties")
+            .or_else(|| compound.get("properties"))
+        {
+            let props = props_tag.compound().ok_or_else(|| "Not a map".to_owned())?;
+            for (prop_name, prop_val) in props.iter() {
+                let prop_name = prop_name.to_str();
+                let val_str = prop_val
+                    .string()
+                    .ok_or_else(|| "Not a string".to_owned())?
+                    .to_str();
+                state = REGISTRY
+                    .blocks
+                    .try_set_property_by_name(state, &prop_name, &val_str)
+                    .ok_or_else(|| {
+                        if block.properties.iter().any(|p| p.get_name() == prop_name.as_ref()) {
+                            format!("Invalid value '{val_str}' for property '{prop_name}' on block '{id}'")
+                        } else {
+                            format!("Unknown property '{prop_name}' for block '{id}'")
+                        }
+                    })?;
+            }
+        }
+
+        Ok(Self::new(state))
     }
 }
