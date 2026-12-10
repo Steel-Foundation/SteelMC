@@ -94,12 +94,10 @@ impl ParticleOptions for BlockParticleOption {
                 let val_str = prop_val
                     .string()
                     .ok_or_else(|| {
-                        format!(
-                            "value '{:?}' for property '{}' is not a string",
-                            prop_val, prop_name
-                        )
+                        format!("value '{prop_val:?}' for property '{prop_name}' is not a string")
                     })?
                     .to_str();
+
                 state = REGISTRY
                     .blocks
                     .try_set_property_by_name(state, &prop_name, &val_str)
