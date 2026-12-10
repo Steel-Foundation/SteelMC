@@ -14,6 +14,7 @@ use text_components::TextComponent;
 use steel_registry::damage_type::DamageTypeRef;
 use steel_registry::data_components::vanilla_components::SwingAnimationType;
 use steel_registry::mob_effect::MobEffectRef;
+use steel_registry::particle_type::ParticleData;
 use steel_registry::{
     enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
     timeline::TimelineRef, world_clock::WorldClockRef,
@@ -38,7 +39,7 @@ use crate::command::brigadier::{
     ArgumentSuggestionContext, CommandContext, CommandNodeBuilder, CommandRedirectTarget,
     CommandRuntime, CommandSyntaxError, ContextChain,
 };
-use crate::command::execution::argument::{CompoundTagValue, MobEffectValue};
+use crate::command::execution::argument::{CompoundTagValue, MobEffectValue, ParticleDataValue};
 use crate::command::incorrectly_typed_argument;
 use crate::{
     chunk::heightmap::HeightmapType,
@@ -47,7 +48,6 @@ use crate::{
     player::Player,
     scoreboard::ScoreHolder,
 };
-
 /// Runtime model interpreted by Steel's tick-owned command scheduler.
 pub(crate) struct SteelCommandRuntime;
 
@@ -339,6 +339,11 @@ where
     pub(crate) fn damage_type(&self, name: &str) -> Result<DamageTypeRef, CommandSyntaxError> {
         self.typed_argument::<DamageTypeValue>(name)
             .map(|value| value.0)
+    }
+
+    pub(crate) fn particle_data(&self, name: &str) -> Result<&ParticleData, CommandSyntaxError> {
+        self.typed_argument::<ParticleDataValue>(name)
+            .map(|value| &value.0)
     }
 
     pub(crate) fn mob_effect(&self, name: &str) -> Result<MobEffectRef, CommandSyntaxError> {

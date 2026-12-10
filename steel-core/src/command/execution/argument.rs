@@ -12,6 +12,7 @@ use steel_protocol::packets::game::{
 use steel_registry::advancement::Advancement;
 use steel_registry::damage_type::DamageTypeRef;
 use steel_registry::mob_effect::MobEffectRef;
+use steel_registry::particle_type::ParticleData;
 use steel_registry::{
     DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY, ENTITY_TYPE_REGISTRY, MOB_EFFECT_REGISTRY,
     REGISTRY, RegistryExt as _, TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY,
@@ -54,6 +55,7 @@ use crate::command::brigadier::{
     SuggestionsBuilder,
 };
 use crate::command::execution::compound_tag::parse_compound_tag;
+use crate::command::execution::particle_type::parse_particle;
 use crate::command::incorrectly_typed_argument;
 use crate::command::protocol::protocol_argument_type;
 use crate::entity::{ENTITIES, EntityAnchor};
@@ -356,6 +358,10 @@ impl SteelArgumentType {
         Self::new(MobEffectParser)
     }
 
+    pub(crate) fn particle_data() -> Self {
+        Self::new(ParticleDataParser)
+    }
+
     pub(crate) fn item_stack() -> Self {
         Self::new(ItemStackParser)
     }
@@ -574,6 +580,10 @@ argument_value_wrapper!(
 argument_value_wrapper!(
     EnchantmentValue(EnchantmentRef),
     "steel:command/value/enchantment"
+);
+argument_value_wrapper!(
+    ParticleDataValue(ParticleData),
+    "steel:command/value/particle_data"
 );
 argument_value_wrapper!(
     AdvancementValue(Identifier),
@@ -1226,6 +1236,24 @@ unit_argument_parser!(
         },
         None,
     )
+);
+unit_argument_parser!(
+    ParticleDataParser,
+    "steel:command/parser/particle_data",
+    ParticleDataValue,
+    parse | reader,
+    _source | { parse_particle(reader).map(ParticleDataValue) },
+    suggest | _context,
+    builder | {
+        suggest_resources(
+            REGISTRY
+                .particle_types
+                .iter()
+                .map(|(_, particle_type)| &particle_type.key),
+            builder,
+        );
+    },
+    protocol(ProtocolArgumentType::Particle, None,)
 );
 unit_argument_parser!(
     AdvancementParser,
