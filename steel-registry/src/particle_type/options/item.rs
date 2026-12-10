@@ -92,7 +92,7 @@ impl ParticleOptions for ItemParticleOption {
                     .map_err(|e| format!("Failed to transform owned tag into borrowed: {e:?}"))?;
 
                 DataComponentPatch::from_nbt_tag(borrowed_tag.as_tag())
-                    .ok_or_else(|| "Invalid data component patch")?
+                    .ok_or("Invalid data component patch")?
             }
             None => DataComponentPatch::new(),
         };

@@ -70,6 +70,10 @@ impl ParticleType {
     }
 
     /// Returns `true` when this particle expects structured options rather than [`SimpleParticleOptions`].
+    #[expect(
+        clippy::missing_const_for_fn,
+        reason = "DowncastTypeKey does not implement const PartialEq"
+    )]
     #[must_use]
     pub fn expects_options(&self) -> bool {
         self.expected_type_key != SimpleParticleOptions::TYPE_KEY
