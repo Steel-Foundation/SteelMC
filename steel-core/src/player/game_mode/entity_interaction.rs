@@ -528,10 +528,6 @@ impl Player {
     ///
     /// Returns `true` if the target accepted damage.
     #[must_use]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "it mirrors vanilla Player.attack step by step, and splitting it would hurt readability"
-    )]
     pub fn attack(self: &Arc<Self>, target: &SharedEntity) -> bool {
         let entity = target.as_ref();
         if self.cannot_attack(entity) {
@@ -630,13 +626,7 @@ impl Player {
                 AttackVisualKind::melee(critical_attack, sweep_attack, full_strength_attack);
             self.attack_visual_effects(entity, visual_kind, magic_boost);
             self.set_last_hurt_mob(Some(target));
-            self.item_attack_interaction(
-                attack_hand,
-                target,
-                attacking_item,
-                &damage_source,
-                true,
-            );
+            self.item_attack_interaction(attack_hand, target, attacking_item, &damage_source, true);
             self.damage_stats_and_hearts(entity, old_entity_living_health);
             self.cause_food_exhaustion(food_constants::EXHAUSTION_ATTACK);
         } else {
