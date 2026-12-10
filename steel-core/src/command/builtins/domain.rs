@@ -19,6 +19,7 @@ use crate::command::{
     },
     registration::CommandRegistration,
 };
+use crate::permission::GAMEMASTERS_COLLECTION;
 use crate::{
     entity::Entity as _,
     inventory::prelude::*,
@@ -29,6 +30,7 @@ use crate::{
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::from_steel("domain"), |_| command())
+        .permission_collection(GAMEMASTERS_COLLECTION)
 }
 
 fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {

@@ -8,10 +8,12 @@ use crate::command::{
     execution::{CommandSource, SteelArgumentType, SteelCommandRuntime, argument, literal},
     registration::CommandRegistration,
 };
+use crate::permission::ALL_COLLECTION;
 use crate::player::chat::OutgoingChatMessage;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
-    CommandRegistration::new(Identifier::vanilla_static("me"), |_| command()).default_access()
+    CommandRegistration::new(Identifier::vanilla_static("me"), |_| command())
+        .permission_collection(ALL_COLLECTION)
 }
 
 fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
