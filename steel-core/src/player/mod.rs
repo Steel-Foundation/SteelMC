@@ -1738,6 +1738,18 @@ impl Entity for Player {
         SoundSource::Players
     }
 
+    /// Vanilla `Player.getWeaponItem` returns the spin-attack stack while a
+    /// riptide spin attack is active.
+    fn with_weapon_item(&self, visitor: &mut dyn FnMut(Option<&ItemStack>)) {
+        if self.is_auto_spin_attack()
+            && let Some(stack) = self.living_base.auto_spin_attack_item_stack()
+        {
+            visitor(Some(&stack));
+            return;
+        }
+        self.default_with_weapon_item(visitor);
+    }
+
     /// Matches vanilla `Player.playSound`, which excludes the source player.
     fn play_sound(&self, sound: SoundEventRef, volume: f32, pitch: f32) {
         if let Some(world) = self.level() {
@@ -2269,6 +2281,13 @@ impl LivingEntity for Player {
             self.touch_nearby_items();
         }
         result
+    }
+
+    fn do_auto_attack_on_touch(&self, target: &SharedEntity) {
+        let Some(player) = self.get_world().players.get_by_entity_id(self.id()) else {
+            return;
+        };
+        let _ = player.attack(target);
     }
 
     fn travel(&self, entity: &SharedEntity, input: DVec3) -> Option<MoveResult> {

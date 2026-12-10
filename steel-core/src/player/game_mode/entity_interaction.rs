@@ -85,9 +85,15 @@ impl Player {
         DVec3::new(position.x, self.get_eye_y(), position.z)
     }
 
-    /// Returns a copy of the current main-hand item.
+    /// Returns a copy of the current weapon item.
     fn weapon_item(&self) -> ItemStack {
-        self.item_in_hand(InteractionHand::MainHand)
+        let mut weapon = ItemStack::empty();
+        self.with_weapon_item(&mut |item| {
+            if let Some(item) = item {
+                weapon = item.copy_with_count(item.count());
+            }
+        });
+        weapon
     }
 
     /// Returns a copy of the item currently held in `hand`.
@@ -522,20 +528,37 @@ impl Player {
     ///
     /// Returns `true` if the target accepted damage.
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "it mirrors vanilla Player.attack step by step, and splitting it would hurt readability"
+    )]
     pub fn attack(self: &Arc<Self>, target: &SharedEntity) -> bool {
         let entity = target.as_ref();
         if self.cannot_attack(entity) {
             return false;
         }
 
+        let auto_spin_attack = self.is_auto_spin_attack();
         let attacking_item = self.weapon_item();
-        let (attack_damage, attack_speed, attack_knockback) = {
+        let attack_hand = if auto_spin_attack {
+            self.living_base
+                .auto_spin_attack_hand()
+                .unwrap_or(InteractionHand::MainHand)
+        } else {
+            InteractionHand::MainHand
+        };
+        let (attribute_damage, attack_speed, attack_knockback) = {
             let attributes = self.attributes().lock();
             (
                 attributes.required_value(vanilla_attributes::ATTACK_DAMAGE) as f32,
                 attributes.required_value(vanilla_attributes::ATTACK_SPEED),
                 attributes.required_value(vanilla_attributes::ATTACK_KNOCKBACK),
             )
+        };
+        let attack_damage = if auto_spin_attack {
+            self.living_base.auto_spin_attack_dmg()
+        } else {
+            attribute_damage
         };
         let attack_strength_delay = Self::attack_strength_delay_from_speed(attack_speed);
         let attack_strength_scale =
@@ -608,7 +631,7 @@ impl Player {
             self.attack_visual_effects(entity, visual_kind, magic_boost);
             self.set_last_hurt_mob(Some(target));
             self.item_attack_interaction(
-                InteractionHand::MainHand,
+                attack_hand,
                 target,
                 attacking_item,
                 &damage_source,
@@ -782,17 +805,17 @@ impl Player {
         let parent = entity.as_part_entity().and_then(PartEntity::parent);
         let hurt_target = parent.as_deref().unwrap_or(entity);
         let post_attack_context = EnchantmentPostAttackContext::new(target, damage_source);
-        let item_hurt_enemy = {
+        let (source_item, item_hurt_enemy) = {
             let mut inventory = self.inventory.lock();
             inventory.mutate_item_in_hand(hand, |stack| {
-                if stack.is_empty() {
-                    return false;
+                if stack.is_empty() || stack.item() != attacking_item.item() {
+                    return (attacking_item.clone(), false);
                 }
                 let behavior = ITEM_BEHAVIORS.get_behavior(stack.item());
                 if let Some(living_target) = hurt_target.as_living_entity() {
                     behavior.hurt_enemy(stack, living_target, self);
                 }
-                stack.get_weapon().is_some()
+                (stack.clone(), stack.get_weapon().is_some())
             })
         };
 
@@ -801,7 +824,7 @@ impl Player {
             enchantment_helper::do_post_attack_effects_with_item_source(
                 &world,
                 entity,
-                Some(attacking_item),
+                Some(source_item),
                 &post_attack_context,
             );
         }
@@ -816,7 +839,7 @@ impl Player {
         let has_infinite_materials = self.has_infinite_materials();
         let mut inventory = self.inventory.lock();
         inventory.mutate_item_in_hand(hand, |stack| {
-            if stack.is_empty() {
+            if stack.is_empty() || stack.item() != attacking_item.item() {
                 return;
             }
             let behavior = ITEM_BEHAVIORS.get_behavior(stack.item());

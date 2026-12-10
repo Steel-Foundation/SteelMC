@@ -15,6 +15,7 @@ use simdnbt::{FromNbtTag as _, ToNbtTag as _};
 
 use steel_protocol::packets::game::{CGameEvent, GameEventType};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
+use steel_registry::damage_type::DamageType;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::sound_event::{SoundEventHolder, SoundEventRef};
 use steel_registry::vanilla_entity_data::AbstractArrowEntityData;
@@ -602,6 +603,18 @@ pub(crate) trait AbstractArrow: Projectile + Sized {
         self.arrow_base().clear_ignored();
     }
 
+    /// Builds the vanilla damage source for this projectile: the projectile is
+    /// the direct entity and its owner, when present, is the causing entity.
+    fn arrow_damage_source(self: &Arc<Self>, damage_type: &'static DamageType) -> DamageSource {
+        let direct_entity: SharedEntity = Arc::<Self>::clone(self);
+        let causing_entity = self
+            .get_owner()
+            .unwrap_or_else(|| Arc::clone(&direct_entity));
+        DamageSource::environment(damage_type)
+            .with_direct_entity(direct_entity)
+            .with_causing_entity(causing_entity)
+    }
+
     fn arrow_on_hit_entity(self: Arc<Self>, entity: &SharedEntity, _location: DVec3) {
         let Some(world) = entity.level() else {
             return;
@@ -610,11 +623,7 @@ pub(crate) trait AbstractArrow: Projectile + Sized {
         let power = self.velocity().length() as f32;
         let mut arrow_damage = self.arrow_base().base_damage();
         let owner = self.get_owner();
-        let direct_entity: SharedEntity = Arc::<Self>::clone(&self);
-        let causing_entity = owner.clone().unwrap_or_else(|| Arc::clone(&direct_entity));
-        let damage_source = DamageSource::environment(&vanilla_damage_types::ARROW)
-            .with_direct_entity(direct_entity)
-            .with_causing_entity(causing_entity);
+        let damage_source = self.arrow_damage_source(&vanilla_damage_types::ARROW);
 
         let weapon_item = self.get_weapon_item();
         if let Some(weapon_item) = weapon_item.as_ref() {
@@ -794,6 +803,22 @@ pub(crate) trait AbstractArrow: Projectile + Sized {
         self.arrow_base().weapon()
     }
 
+    fn find_hit_entity(&self, from: DVec3, to: DVec3) -> Option<EntityHitResult> {
+        self.arrow_find_hit_entity(from, to)
+    }
+
+    fn arrow_find_hit_entity(&self, from: DVec3, to: DVec3) -> Option<EntityHitResult> {
+        self.arrow_find_hit_entities(from, to)
+            .into_iter()
+            .min_by(|a, b| {
+                let a_distance = from.distance_squared(a.location);
+                let b_distance = from.distance_squared(b.location);
+                a_distance
+                    .partial_cmp(&b_distance)
+                    .unwrap_or(Ordering::Equal)
+            })
+    }
+
     fn find_hit_entities(&self, from: DVec3, to: DVec3) -> Vec<EntityHitResult> {
         self.arrow_find_hit_entities(from, to)
     }
@@ -905,8 +930,7 @@ pub(crate) trait AbstractArrow: Projectile + Sized {
             ArrowPickup::Disallowed => false,
             ArrowPickup::Allowed => {
                 let mut item = self.arrow_pickup_item();
-                !item.is_empty()
-                    && (player.inventory.lock().add(&mut item) || player.has_infinite_materials())
+                !item.is_empty() && player.inventory.lock().add(&mut item)
             }
             ArrowPickup::CreativeOnly => player.has_infinite_materials(),
         }
