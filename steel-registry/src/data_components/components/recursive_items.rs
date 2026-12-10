@@ -382,6 +382,24 @@ impl ItemContainerContents {
         Ok(Self { items })
     }
 
+    /// Copies the inventory through its last occupied slot, retaining gaps between items.
+    pub fn from_items(items: &[ItemStack]) -> Result<Self> {
+        let Some(last) = items.iter().rposition(|item| !item.is_empty()) else {
+            return Ok(Self::empty());
+        };
+        let items = items[..=last]
+            .iter()
+            .map(|item| {
+                if item.is_empty() {
+                    Ok(None)
+                } else {
+                    ItemStackTemplate::from_stack(item).map(Some)
+                }
+            })
+            .collect::<Result<_>>()?;
+        Self::new(items)
+    }
+
     #[must_use]
     pub fn items(&self) -> &[Option<ItemStackTemplate>] {
         &self.items

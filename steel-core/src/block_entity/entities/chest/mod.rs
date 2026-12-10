@@ -10,7 +10,7 @@ use steel_registry::{
         block_state_ext::BlockStateExt as _,
         properties::{BlockStateProperties, ChestType},
     },
-    data_components::vanilla_components::SeededContainerLoot,
+    data_components::{DataComponentMap, vanilla_components::SeededContainerLoot},
     vanilla_block_entity_types, vanilla_game_events,
 };
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, translations};
@@ -165,6 +165,10 @@ impl BlockEntity for ChestBlockEntity {
     fn apply_implicit_components(&self, components: &mut ImplicitComponentGetter<'_>) {
         self.properties.apply_components(components);
         self.storage.apply_implicit_components(components);
+    }
+    fn collect_implicit_components(&self, components: &mut DataComponentMap) {
+        self.properties.collect_components(components);
+        self.storage.collect_implicit_components(components);
     }
     fn pre_remove_side_effects(&self, pos: BlockPos, _state: BlockStateId) {
         self.storage.pre_remove_side_effects(pos);

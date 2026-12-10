@@ -15,9 +15,11 @@ use steel_registry::{
     items::item::BlockHitResult,
     vanilla_block_entity_types, vanilla_custom_stats,
 };
-use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, Direction, Downcast, translations};
+use steel_utils::{
+    BlockLocalAabb, BlockPos, BlockStateId, Direction, Downcast, Identifier, translations,
+};
 
-use crate::loot::OperationResult;
+use crate::loot::{DynamicDrops, OperationResult};
 use crate::{
     behavior::{
         BlockBehavior, BlockCollisionBoxes, BlockCollisionContext, BlockEntityCreation,
@@ -35,6 +37,8 @@ use crate::{
     player::Player,
     world::{LevelReader, World},
 };
+
+const CONTENTS: Identifier = Identifier::vanilla_static("contents");
 
 /// Behavior for shulker box blocks.
 #[block_behavior]
@@ -144,16 +148,19 @@ impl BlockBehavior for ShulkerBoxBlock {
         state
     }
 
-    fn get_drops(
+    fn get_drops<'a>(
         &self,
-        state: BlockStateId,
-        context: &BlockLootContext<'_>,
+        _state: BlockStateId,
+        context: &BlockLootContext<'a>,
+        dynamic_drops: &mut DynamicDrops<'a>,
     ) -> Option<Vec<ItemStack>> {
-        let block_entity = context.block_entity()?;
-        let shulker_box_block_entity = block_entity.downcast_ref::<ShulkerBoxBlockEntity>()?;
-
-        let item = shulker_box_block_entity.shulker_box_as_item(state);
-        Some(vec![item])
+        if let Some(shulker) = context
+            .block_entity()
+            .and_then(|entity| entity.downcast_ref::<ShulkerBoxBlockEntity>())
+        {
+            dynamic_drops.register(CONTENTS, move || shulker.loot_items());
+        }
+        None
     }
 
     fn new_block_entity(

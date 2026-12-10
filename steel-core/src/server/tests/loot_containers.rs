@@ -156,6 +156,54 @@ fn container_loot_retries_when_scheduling_fails_or_the_job_is_cancelled() {
 }
 
 #[test]
+fn setblock_destroy_preserves_chest_name_and_drops_contents_separately() {
+    use text_components::TextComponent;
+
+    use steel_registry::data_components::vanilla_components::{CONTAINER, CUSTOM_NAME};
+
+    init_globals();
+    let fixture = fresh_test_world("setblock_destroy_named_chest");
+    Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(async {
+            let world = &fixture.world;
+            let server = test_server(Arc::clone(world), PermissionSubjectIndex::new())
+                .await
+                .expect("server");
+            insert_ready_full_chunk(world, ChunkPos::from_block_pos(POS));
+            let source = CommandSource::new(CommandSender::Console, Arc::clone(&server));
+            run_command(
+                &server,
+                source.clone(),
+                r#"setblock 8 64 8 minecraft:chest{CustomName:"Treasure",Items:[{Slot:0b,id:"minecraft:diamond",count:2}]}"#,
+            );
+            run_command(&server, source, "setblock 8 64 8 minecraft:stone destroy");
+            assert_eq!(world.get_block_state(POS).get_block(), &vanilla_blocks::STONE);
+            assert!(world.get_block_entity(POS).is_none());
+
+            let bounds = WorldAabb::new(0.0, 60.0, 0.0, 16.0, 70.0, 16.0);
+            let drops = world.get_entities_in_aabb_matching(&bounds, |entity| {
+                entity.downcast_ref::<ItemEntity>().is_some()
+            });
+            let mut chests = 0;
+            let mut diamonds = 0;
+            for drop in drops {
+                let item = drop.downcast_ref::<ItemEntity>().expect("item drop").get_item();
+                if item.is(&vanilla_items::CHEST) {
+                    assert_eq!(item.get(CUSTOM_NAME), Some(&TextComponent::plain("Treasure")));
+                    assert!(item.get(CONTAINER).is_none_or(|contents| contents.items().is_empty()));
+                    chests += item.count();
+                } else if item.is(&vanilla_items::DIAMOND) {
+                    diamonds += item.count();
+                }
+            }
+            assert_eq!((chests, diamonds), (1, 2));
+        });
+}
+
+#[test]
 fn setblock_destroy_delivers_pending_contents_before_a_save_can_snapshot_entities() {
     init_globals();
     let fixture = fresh_test_world("loot_container_removal");
