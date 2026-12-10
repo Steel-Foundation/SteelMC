@@ -34,9 +34,9 @@ pub use {
 };
 
 pub use block_contact::{
-    ON_POS_OFFSET, apply_inside_block_effect, block_pos_below_that_affects_movement, block_speed_factor,
-    is_ignoring_block_triggers, is_on_rails, is_stepping_carefully, make_stuck_in_block,
-    movement_emission, on_climbable,
+    ON_POS_OFFSET, apply_inside_block_effect, block_pos_below_that_affects_movement,
+    block_speed_factor, is_ignoring_block_triggers, is_on_rails, is_stepping_carefully,
+    make_stuck_in_block, movement_emission, on_climbable,
 };
 pub use body::{
     dimensions_for_pose, is_crouching, is_in_wall, look_at, look_at_entity, make_bounding_box_at,
