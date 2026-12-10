@@ -56,6 +56,8 @@ use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 /// `MushroomCow.MUTATE_CHANCE`: one in this many same-variant calves flips variant.
 const MUTATE_CHANCE: u32 = 1024;
 const MYCELIUM_WALK_TARGET_VALUE: f32 = 10.0;
+/// Upward particle motion when feeding a flower.
+const FEED_PARTICLE_MOTION: DVec3 = DVec3::new(0.0, 0.2, 0.0);
 
 /// Vanilla mooshroom entity.
 // TODO: `MushroomCow.thunderHit` swaps the variant once lightning bolts are ported.
@@ -245,7 +247,7 @@ impl MushroomCowEntity {
                     center,
                     2,
                     DVec3::new(0.5, 0.0, 0.5),
-                    DVec3::new(0.0, 0.2, 0.0),
+                    FEED_PARTICLE_MOTION,
                     RandomizationType::AlternativeWithSpeed,
                 );
             }
@@ -264,7 +266,7 @@ impl MushroomCowEntity {
                     center,
                     4,
                     DVec3::new(0.5, 0.0, 0.5),
-                    DVec3::new(0.0, 0.2, 0.0),
+                    FEED_PARTICLE_MOTION,
                     RandomizationType::AlternativeWithSpeed,
                 );
             }

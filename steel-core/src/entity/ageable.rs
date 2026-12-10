@@ -44,6 +44,11 @@ use crate::world::{DifficultyInstance, World};
 pub const BABY_START_AGE: i32 = -24_000;
 const AGE_LOCK_COOLDOWN_TICKS: i32 = 40;
 const FORCED_AGE_PARTICLE_TICKS: i32 = 40;
+/// Forced-growth particles spawn every this many ticks while the timer runs.
+const FORCED_AGE_PARTICLE_INTERVAL: i32 = 4;
+const AGE_LOCK_DOWNWARDS_MOVING_PARTICLE_Y_OFFSET: f32 = 0.2;
+/// Vertical spread of `getRandomY` for the age-lock particles.
+const AGE_LOCK_PARTICLE_Y_SPREAD: f64 = 0.2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct AgeState {
@@ -316,7 +321,8 @@ impl<'a> Ageable<'a> {
         let world = self.entity().level();
         let forced_age_particle = {
             let mut state = self.age.state.lock();
-            let send = state.forced_age_timer > 0 && state.forced_age_timer % 4 == 0;
+            let send = state.forced_age_timer > 0
+                && state.forced_age_timer % FORCED_AGE_PARTICLE_INTERVAL == 0;
             if state.forced_age_timer > 0 {
                 state.forced_age_timer -= 1;
             }
@@ -366,7 +372,7 @@ impl<'a> Ageable<'a> {
         let (particle, y_offset) = if age_locked {
             (
                 &vanilla_particle_types::PAUSE_MOB_GROWTH,
-                f64::from(0.2_f32),
+                f64::from(AGE_LOCK_DOWNWARDS_MOVING_PARTICLE_Y_OFFSET),
             )
         } else {
             (&vanilla_particle_types::RESET_MOB_GROWTH, 0.0)
@@ -376,7 +382,7 @@ impl<'a> Ageable<'a> {
             ParticleData::simple(particle),
             DVec3::new(
                 entity.random_x(1.0),
-                entity.random_y_spread(0.2) + height + y_offset,
+                entity.random_y_spread(AGE_LOCK_PARTICLE_Y_SPREAD) + height + y_offset,
                 entity.random_z(1.0),
             ),
             1,

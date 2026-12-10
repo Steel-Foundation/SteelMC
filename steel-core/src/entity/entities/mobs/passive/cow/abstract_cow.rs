@@ -34,6 +34,7 @@ pub fn construct(mob_base: &MobBase) {
 
 /// `AbstractCow.getSoundSet`: the classic cow sounds, unless a type picks others.
 const CLASSIC_SOUNDS: &CowSoundVariant = &vanilla_cow_sound_variants::CLASSIC;
+const STEP_SOUND_VOLUME: f32 = 0.15;
 
 /// `AbstractCow`'s [`LivingProps::sound_volume`].
 pub const fn sound_volume<E: Parts>(_: &E) -> f32 {
@@ -102,7 +103,7 @@ pub const fn mob_props<E: Parts>() -> MobProps<E, AbstractCowLayer> {
 
 /// `AbstractCow`'s [`EntityProps::play_step_sound`].
 pub fn play_step_sound<E: Parts>(cow: &E, _: BlockPos, _: BlockStateId) {
-    cow.play_sound(CLASSIC_SOUNDS.step_sound, 0.15, 1.0);
+    cow.play_sound(CLASSIC_SOUNDS.step_sound, STEP_SOUND_VOLUME, 1.0);
 }
 
 /// `AbstractCow`'s changes to the mob entity properties.

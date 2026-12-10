@@ -67,6 +67,14 @@ mod fishing {
     pub const HOOKED_MAX_TICKS: i32 = 80;
     pub const LURE_MIN_TICKS: i32 = 100;
     pub const LURE_MAX_TICKS: i32 = 600;
+    /// Lure ticks left below which tease particles get the strongest boost.
+    pub const TEASE_NEAR_TICKS: i32 = 20;
+    pub const TEASE_MID_TICKS: i32 = 40;
+    pub const TEASE_FAR_TICKS: i32 = 60;
+    /// Nudge away from zero for a near-still bobbing force.
+    pub const BOBBING_FORCE_NUDGE: f64 = 0.1;
+    /// Downward pull applied to the hook when a fish starts biting.
+    pub const BITE_PULL_DOWN: f32 = -0.4;
 }
 
 /// A fishing hook.
@@ -254,7 +262,11 @@ impl FishingHookEntity {
             // `Mth.nextFloat` on the synchronized random, between 0.6 and 1.0.
             let roll = self.synchronized_random.lock().next_f32() * (1.0 - 0.6) + 0.6;
             let velocity = self.velocity();
-            self.set_velocity(DVec3::new(velocity.x, f64::from(-0.4 * roll), velocity.z));
+            self.set_velocity(DVec3::new(
+                velocity.x,
+                f64::from(fishing::BITE_PULL_DOWN * roll),
+                velocity.z,
+            ));
         }
     }
 
@@ -393,12 +405,12 @@ impl FishingHookEntity {
             state.time_until_lured -= fishing_speed;
             let mut tease_chance: f32 = 0.15;
 
-            if state.time_until_lured < 20 {
-                tease_chance += (20 - state.time_until_lured) as f32 * 0.05;
-            } else if state.time_until_lured < 40 {
-                tease_chance += (40 - state.time_until_lured) as f32 * 0.02;
-            } else if state.time_until_lured < 60 {
-                tease_chance += (60 - state.time_until_lured) as f32 * 0.01;
+            if state.time_until_lured < fishing::TEASE_NEAR_TICKS {
+                tease_chance += (fishing::TEASE_NEAR_TICKS - state.time_until_lured) as f32 * 0.05;
+            } else if state.time_until_lured < fishing::TEASE_MID_TICKS {
+                tease_chance += (fishing::TEASE_MID_TICKS - state.time_until_lured) as f32 * 0.02;
+            } else if state.time_until_lured < fishing::TEASE_FAR_TICKS {
+                tease_chance += (fishing::TEASE_FAR_TICKS - state.time_until_lured) as f32 * 0.01;
             }
 
             if rng().random::<f32>() < tease_chance {
@@ -683,7 +695,7 @@ impl FishingHookEntity {
                     self.position().y + velocity.y - f64::from(pos.y()) - f64::from(liquid_height);
                 // `Math.signum(0)` is 0, unlike Rust's.
                 if force.abs() < 0.01 && force != 0.0 {
-                    force += force.signum() * 0.1;
+                    force += force.signum() * fishing::BOBBING_FORCE_NUDGE;
                 }
                 self.set_velocity(DVec3::new(
                     velocity.x * 0.9,

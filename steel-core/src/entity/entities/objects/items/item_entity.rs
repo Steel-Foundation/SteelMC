@@ -57,6 +57,8 @@ const INFINITE_LIFETIME: i32 = -32768;
 
 /// Default health (damage resistance).
 const DEFAULT_HEALTH: i32 = 5;
+/// Stack size cap `ItemEntity.merge` applies regardless of the item's own max.
+const MERGE_MAX_STACK_SIZE: i32 = 64;
 
 mod fluid {
     pub const FLOAT_HEIGHT: f32 = 0.1;
@@ -424,8 +426,9 @@ impl ItemEntity {
     ) {
         // Vanilla `ItemEntity.merge`: negative when `to_stack` is already above 64,
         // which moves items back to `from_stack`.
-        let transfer_count =
-            (to_stack.max_stack_size().min(64) - to_stack.count()).min(from_stack.count());
+        let transfer_count = (to_stack.max_stack_size().min(MERGE_MAX_STACK_SIZE)
+            - to_stack.count())
+        .min(from_stack.count());
 
         // Create new stacks
         let new_to_stack = to_stack.copy_with_count(to_stack.count() + transfer_count);

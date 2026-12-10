@@ -50,6 +50,8 @@ mod ink {
     pub const PARTICLE_COUNT: u32 = 30;
     pub const ADULT_POSITION_SCALE: f32 = 0.3;
     pub const BABY_POSITION_SCALE: f32 = 0.1;
+    /// Width of the random horizontal spread of each ink particle's direction.
+    pub const DIRECTION_SPREAD: f64 = 0.6;
 }
 
 /// The squid's swimming state.
@@ -223,9 +225,11 @@ impl SquidEntity {
         };
         for _ in 0..ink::PARTICLE_COUNT {
             let direction = self.rotate_vector(DVec3::new(
-                f64::from(rand::random::<f32>()) * 0.6 - 0.3,
+                f64::from(rand::random::<f32>()) * ink::DIRECTION_SPREAD
+                    - ink::DIRECTION_SPREAD / 2.0,
                 -1.0,
-                f64::from(rand::random::<f32>()) * 0.6 - 0.3,
+                f64::from(rand::random::<f32>()) * ink::DIRECTION_SPREAD
+                    - ink::DIRECTION_SPREAD / 2.0,
             ));
 
             let speed = direction * f64::from(position_scale + rand::random::<f32>() * 2.0);
