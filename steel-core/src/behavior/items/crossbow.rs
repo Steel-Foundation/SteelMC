@@ -26,7 +26,7 @@ use crate::behavior::item::{DEFAULT_USE_DURATION, ItemBehavior, ProjectileWeapon
 use crate::behavior::{InteractionResult, ItemUseAnimation, UseItemContext};
 use crate::enchantment_helper;
 use crate::entity::entities::{ArrowEntity, FireworkRocketEntity, SpectralArrowEntity};
-use crate::entity::projectile::{AbstractArrow as _, Projectile};
+use crate::entity::projectile::{AbstractArrow, Projectile};
 use crate::entity::{Entity as _, LivingEntity, LivingEntityRef, SharedEntity, next_entity_id};
 use crate::player::Player;
 use crate::world::World;
@@ -378,16 +378,10 @@ impl ProjectileWeaponItem for CrossbowItem {
         }
 
         let entity = self.create_arrow_projectile(world, shooter, weapon, projectile, is_crit)?;
-        let arrow = entity
-            .downcast_ref::<ArrowEntity>()
-            .map(|arrow| arrow.arrow_base())
-            .or_else(|| {
-                entity
-                    .downcast_ref::<SpectralArrowEntity>()
-                    .map(|arrow| arrow.arrow_base())
-            });
-        if let Some(arrow) = arrow {
-            arrow.set_sound_event(&sound_events::ITEM_CROSSBOW_HIT);
+        if let Some(arrow) = entity.downcast_ref::<ArrowEntity>() {
+            set_crossbow_hit_sound(arrow);
+        } else if let Some(arrow) = entity.downcast_ref::<SpectralArrowEntity>() {
+            set_crossbow_hit_sound(arrow);
         }
         Some(entity)
     }
@@ -438,6 +432,13 @@ fn play_charging_sound(
     if let Some(sound) = sound {
         world.play_sound_at(sound, source, entity.position(), volume, pitch, None);
     }
+}
+
+/// Sets the crossbow hit sound on an arrow-like projectile.
+fn set_crossbow_hit_sound(arrow: &impl AbstractArrow) {
+    arrow
+        .arrow_base()
+        .set_sound_event(&sound_events::ITEM_CROSSBOW_HIT);
 }
 
 /// Plays a crossbow loading sound the first time its threshold is reached.
