@@ -269,8 +269,15 @@ impl Player {
     }
 
     fn entity_teleport_to(&self, pos: DVec3) -> Result<(), EntityMoveError> {
-        let (yaw, pitch) = self.rotation();
-        self.teleport(pos, yaw, pitch)
+        self.teleport_with_velocity_packet(
+            pos,
+            self.velocity(),
+            self.rotation(),
+            pos,
+            DVec3::ZERO,
+            (0.0, 0.0),
+            RelativeMovement::DELTA.union(RelativeMovement::ROTATION),
+        )
     }
 
     fn entity_start_riding(&self, entity_to_ride: &SharedEntity) -> bool {
