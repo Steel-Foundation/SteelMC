@@ -109,7 +109,7 @@ fn dismount(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, CommandSynt
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::*;
+    use super::{CommandSource, SteelArgumentType, SteelCommandRuntime};
     use crate::command::brigadier::{CommandDispatcher, NodeId};
     use crate::command::builtins::create_dispatcher;
 
