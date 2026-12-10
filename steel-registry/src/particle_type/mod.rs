@@ -11,6 +11,7 @@ use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier};
 
 use crate::{REGISTRY, RegistryExt};
+
 pub use options::{
     BlockParticleOption, ColorParticleOption, DustColorTransitionOptions, DustParticleOptions,
     GeyserBaseParticleOptions, GeyserParticleOptions, ItemParticleOption, PowerParticleOption,

@@ -1,6 +1,6 @@
-use simdnbt::owned::NbtCompound;
-
 use std::io::Cursor;
+
+use simdnbt::owned::NbtCompound;
 
 use steel_utils::{DowncastType, DowncastTypeKey};
 
