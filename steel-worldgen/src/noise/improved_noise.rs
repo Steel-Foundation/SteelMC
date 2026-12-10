@@ -2,17 +2,19 @@
 //!
 //! This is the base noise generator used by `PerlinNoise` for octave-based noise.
 
-use crate::random::Random;
 use std::ops::{Add, Mul, Neg, Sub};
 use std::simd::Simd;
 use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
 use std::simd::num::{SimdFloat, SimdInt, SimdUint};
 use std::simd::ptr::SimdConstPtr;
 use std::simd::{Mask, Select, StdFloat};
+
 use steel_math::{
     GRADIENT_F32, fast_floor, fast_floor_simd, grad_dot, grad_dot_simd, lerp, lerp_simd, lerp2,
     lerp2_simd, lerp3, lerp3_simd, smoothstep, smoothstep_derivative, smoothstep_simd,
 };
+
+use crate::random::Random;
 
 /// Improved Perlin noise generator.
 ///
@@ -909,9 +911,10 @@ const fn gradient_hash(p: &[u8; 256], px: i32, py: i32, pz: i32) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use std::simd::{f64x4, f64x8};
+
     use super::*;
     use crate::random::xoroshiro::Xoroshiro;
-    use std::simd::{f64x4, f64x8};
 
     #[test]
     fn corner_gradient_batches_match_independent_lookups_at_permutation_boundaries() {

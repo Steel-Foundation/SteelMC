@@ -7,6 +7,7 @@ use std::sync::{
 
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
 use rustc_hash::FxHashMap;
+
 use steel_registry::{
     REGISTRY,
     blocks::{BlockRef, block_state_ext::BlockStateExt},
@@ -18,6 +19,7 @@ use steel_utils::{
     locks::{SyncMutex, SyncRwLock},
     types::UpdateFlags,
 };
+use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockEntityCreation};
 use crate::block_entity::{BlockEntityLookup, BlockEntityStorage, SharedBlockEntity};
@@ -36,7 +38,6 @@ use crate::world::World;
 use crate::world::tick_scheduler::{
     BlockTickList, ChunkTickContainer, ChunkTickLists, FluidTickList, TickPriority,
 };
-use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
 pub(crate) fn empty_postprocessing(height: i32) -> Box<[Vec<u16>]> {
     let section_count = (height / 16) as usize;
@@ -1161,6 +1162,9 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
+    use steel_registry::{init_vanilla_registry, vanilla_block_entity_types, vanilla_blocks};
+    use steel_utils::{BlockPos, ChunkPos, DowncastType, DowncastTypeKey, types::UpdateFlags};
+
     use super::{Chunk, PendingPromotionCommit};
     use crate::behavior::{BlockEntityCreation, init_behaviors};
     use crate::block_entity::{
@@ -1173,8 +1177,6 @@ mod tests {
         status::ChunkStatus,
     };
     use crate::world::tick_scheduler::TickPriority;
-    use steel_registry::{init_vanilla_registry, vanilla_block_entity_types, vanilla_blocks};
-    use steel_utils::{BlockPos, ChunkPos, DowncastType, DowncastTypeKey, types::UpdateFlags};
 
     struct DropSentinel(Arc<AtomicUsize>);
 

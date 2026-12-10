@@ -2,10 +2,11 @@
 
 use std::sync::Arc;
 
-use steel_utils::{Identifier, translations};
 use text_components::TextComponent;
 
-use super::super::{
+use steel_utils::{Identifier, translations};
+
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -257,8 +258,8 @@ enum Mutation {
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
+    use crate::command::builtins::create_dispatcher;
     use crate::command::{
         brigadier::{CommandDispatcher, NodeId},
         execution::SteelArgumentType,

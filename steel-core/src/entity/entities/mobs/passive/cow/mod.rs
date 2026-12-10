@@ -1,12 +1,12 @@
 //! Vanilla Cow entity with variant + sound-variant parity.
 
-use crate::player::player_inventory::Prediction;
 use std::str::FromStr;
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::cow_sound_variant::CowSoundVariantRef;
@@ -42,6 +42,7 @@ use crate::entity::{
 };
 use crate::physics::MoveResult;
 use crate::player::Player;
+use crate::player::player_inventory::Prediction;
 use crate::world::{DifficultyInstance, World};
 use crate::worldgen::spawn::finalize::{
     DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, required_variant, variant_initializer,
@@ -146,7 +147,7 @@ impl CowEntity {
                     |item_stack| {
                         REGISTRY
                             .items
-                            .is_in_tag(item_stack.item(), &ItemTag::COW_FOOD)
+                            .is_in_tag(item_stack.item(), ItemTag::COW_FOOD)
                     },
                     false,
                 ),
@@ -215,7 +216,7 @@ impl CowEntity {
     pub fn is_food(item_stack: &ItemStack) -> bool {
         REGISTRY
             .items
-            .is_in_tag(item_stack.item(), &ItemTag::COW_FOOD)
+            .is_in_tag(item_stack.item(), ItemTag::COW_FOOD)
     }
 
     fn try_milk(&self, player: &Player, hand: InteractionHand) -> bool {

@@ -5,10 +5,13 @@ pub mod holder_set;
 pub mod reference;
 mod tags;
 
-pub use holder::{RegistryHolder, RegistryHolderEntry};
-pub use holder_set::{RegistryHolderSet, RegistryHolderSetEntry};
-pub use reference::{RegistryReference, RegistryReferenceEntry};
-pub use tags::RegistryTags;
+use std::{
+    fmt::Debug,
+    ops::Deref,
+    sync::{Once, OnceLock},
+};
+
+use steel_utils::Identifier;
 
 use crate::advancement::registry::AdvancementRegistry;
 use crate::game_events::GameEventRegistry;
@@ -99,12 +102,10 @@ use crate::{
     wolf_variant::WolfVariantRegistry,
     zombie_nautilus_variant::ZombieNautilusVariantRegistry,
 };
-use std::{
-    fmt::Debug,
-    ops::Deref,
-    sync::{Once, OnceLock},
-};
-use steel_utils::Identifier;
+pub use holder::{RegistryHolder, RegistryHolderEntry};
+pub use holder_set::{RegistryHolderSet, RegistryHolderSetEntry};
+pub use reference::{RegistryReference, RegistryReferenceEntry};
+pub use tags::{RegistryTags, Tag, TagQuery, TagRef};
 
 pub struct RegistryLock(OnceLock<Registry>);
 
@@ -167,11 +168,21 @@ pub trait RegistryExt {
 
 /// Trait for registries that support tagging entries.
 pub trait TaggedRegistryExt: RegistryExt {
-    fn register_tag(&mut self, tag: Identifier, keys: &[&'static str]);
+    fn register_tag(&mut self, tag: TagRef<Self::Entry>, keys: &[&'static str]);
     fn modify_tag(&mut self, tag: &Identifier, f: impl FnOnce(Vec<Identifier>) -> Vec<Identifier>);
-    fn is_in_tag(&self, entry: &'static Self::Entry, tag: &Identifier) -> bool;
-    fn get_tag(&self, tag: &Identifier) -> Option<Vec<&'static Self::Entry>>;
-    fn iter_tag(&self, tag: &Identifier) -> impl Iterator<Item = &'static Self::Entry> + '_;
+    fn is_in_tag(
+        &self,
+        entry: &'static Self::Entry,
+        tag: &(impl TagQuery<Self::Entry> + ?Sized),
+    ) -> bool;
+    fn get_tag(
+        &self,
+        tag: &(impl TagQuery<Self::Entry> + ?Sized),
+    ) -> Option<Vec<&'static Self::Entry>>;
+    fn iter_tag(
+        &self,
+        tag: &(impl TagQuery<Self::Entry> + ?Sized),
+    ) -> impl Iterator<Item = &'static Self::Entry> + '_;
     fn tag_keys(&self) -> impl Iterator<Item = &Identifier> + '_;
 }
 
@@ -790,11 +801,11 @@ mod tests {
     use std::sync::OnceLock;
 
     use rustc_hash::FxHashMap;
+
     use steel_utils::Identifier;
 
-    use crate::biome::{Biome, BiomeEffects, GrassColorModifier, TemperatureModifier};
-
     use super::{Registry, RegistryExt};
+    use crate::biome::{Biome, BiomeEffects, GrassColorModifier, TemperatureModifier};
 
     fn biome_with_refs(carvers: Vec<Identifier>, features: Vec<Vec<Identifier>>) -> &'static Biome {
         Box::leak(Box::new(Biome {

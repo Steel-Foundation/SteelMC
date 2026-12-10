@@ -1,4 +1,5 @@
 use glam::DVec3;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::vanilla_damage_type_tags;
 use steel_utils::BlockPos;
@@ -34,7 +35,7 @@ impl PanicGoal {
 
     fn should_panic(mob: &dyn PathfinderMob) -> bool {
         mob.last_damage_source()
-            .is_some_and(|source| source.is(&vanilla_damage_type_tags::DamageTypeTag::PANIC_CAUSES))
+            .is_some_and(|source| source.is(vanilla_damage_type_tags::DamageTypeTag::PANIC_CAUSES))
     }
 
     fn find_random_position(&mut self, mob: &dyn PathfinderMob) -> bool {

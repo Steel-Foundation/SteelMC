@@ -1,15 +1,15 @@
 use std::{array, ops::Range};
 
 use simdnbt::owned::{NbtList, NbtTag};
+
 use steel_registry::{enchantment_effect::EnchantmentEffectComponent, item_stack::ItemStack};
 use steel_utils::{DowncastType, DowncastTypeKey, types::InteractionHand};
 
+use super::container::InvalidHotbarSlot;
 use crate::inventory::{
     container::Container,
     equipment::{EntityEquipment, EquipmentSlot},
 };
-
-use super::container::InvalidHotbarSlot;
 
 /// Player inventory container managing the main inventory and equipment.
 ///

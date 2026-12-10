@@ -6,6 +6,7 @@ use std::io::{Cursor, Error, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag, read_tag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::BlockStateId;
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
@@ -1020,6 +1021,7 @@ pub(crate) fn hash_entries(hasher: &mut ComponentHasher, entries: &mut [HashEntr
 #[cfg(test)]
 mod tests {
     use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
     use steel_utils::Direction;
 
     use super::{

@@ -6,10 +6,11 @@ use std::ops::Deref;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+use uuid::Uuid;
+
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::serial::{PrefixedRead as _, PrefixedWrite as _, ReadFrom, WriteTo};
-use uuid::Uuid;
 
 const MAX_PROPERTIES: usize = 16;
 const MAX_PROPERTY_NAME: usize = 64;

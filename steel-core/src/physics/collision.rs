@@ -4,6 +4,7 @@ use std::{ops::ControlFlow, sync::Arc};
 
 use glam::DVec3;
 use smallvec::SmallVec;
+
 use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_blocks, vanilla_entities};
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, WorldAabb};
 
@@ -931,13 +932,13 @@ impl CollisionWorld for WorldCollisionProvider<'_> {
 mod tests {
     use std::iter;
 
-    use super::*;
     use steel_registry::{
         blocks::{Block, behavior::BlockConfig},
         init_vanilla_registry,
     };
     use steel_utils::{ChunkPos, Identifier, types::UpdateFlags};
 
+    use super::*;
     use crate::physics::block_may_expand_collision_cursor;
     use crate::{
         behavior::init_behaviors,

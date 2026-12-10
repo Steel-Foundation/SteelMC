@@ -1,16 +1,20 @@
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
+
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::items::Item;
+use steel_registry::vanilla_dimension_types;
 use steel_registry::vanilla_entities;
 use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::vanilla_items;
 use steel_registry::{
-    REGISTRY, init_vanilla_registry, vanilla_attributes, vanilla_blocks, vanilla_damage_types,
-    vanilla_world_clocks,
+    REGISTRY, TagRef, init_vanilla_registry, vanilla_attributes, vanilla_blocks,
+    vanilla_damage_types, vanilla_world_clocks,
 };
 use steel_utils::locks::SyncMutex;
+use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, Downcast as _, Identifier};
 use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
@@ -39,8 +43,6 @@ use crate::test_support::{
     insert_ready_full_chunk, test_world,
 };
 use crate::world::{LevelReader, World};
-use steel_registry::vanilla_dimension_types;
-use steel_utils::types::UpdateFlags;
 
 const INITIAL_TEST_HEALTH: f32 = 10.0;
 
@@ -173,7 +175,7 @@ struct DespawnTestMob {
     nearest_player_distance_sqr: Option<f64>,
     remove_when_far_away: bool,
     controlling_passenger: SyncMutex<Option<SharedEntity>>,
-    preferred_weapon_type: SyncMutex<Option<Identifier>>,
+    preferred_weapon_type: SyncMutex<Option<TagRef<Item>>>,
     can_be_leashed: SyncMutex<bool>,
 }
 
@@ -249,7 +251,7 @@ impl DespawnTestMob {
         }
     }
 
-    fn set_preferred_weapon_type(&self, tag: Identifier) {
+    fn set_preferred_weapon_type(&self, tag: TagRef<Item>) {
         *self.preferred_weapon_type.lock() = Some(tag);
     }
 
@@ -364,8 +366,8 @@ impl Mob for DespawnTestMob {
         self.nearest_player_distance_sqr
     }
 
-    fn get_preferred_weapon_type(&self) -> Option<Identifier> {
-        self.preferred_weapon_type.lock().clone()
+    fn get_preferred_weapon_type(&self) -> Option<TagRef<Item>> {
+        *self.preferred_weapon_type.lock()
     }
 
     fn mob_can_be_leashed(&self) -> bool {

@@ -1,5 +1,3 @@
-use crate::data_components::DataComponentGetterExt as _;
-
 use super::{
     CollectionPredicate, ComponentHasher, DataComponentGetter, DataComponentPredicate,
     DataComponentPredicateCodec, Debug, DowncastType, DowncastTypeKey, HashComponent, IntBounds,
@@ -7,6 +5,7 @@ use super::{
     hash_entries, hash_optional_collection_field, owned_string, push_hash_entry,
     vanilla_components,
 };
+use crate::data_components::DataComponentGetterExt as _;
 
 /// Predicate for one writable-book page.
 #[derive(Debug, Clone, PartialEq, Eq)]

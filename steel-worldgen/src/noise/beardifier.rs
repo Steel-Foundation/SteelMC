@@ -8,6 +8,7 @@
 use std::{ops::RangeInclusive, sync::LazyLock};
 
 use glam::IVec3;
+
 use steel_math::map_clamped;
 use steel_registry::structure::TerrainAdjustment;
 use steel_registry::template_pool::Projection;

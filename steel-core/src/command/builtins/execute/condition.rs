@@ -3,22 +3,23 @@
 use std::sync::Arc;
 
 use simdnbt::owned::NbtTag;
+use text_components::TextComponent;
+
 use steel_registry::{blocks::block_state_ext::BlockStateExt as _, vanilla_blocks};
 use steel_utils::{
     BlockPos, BoundingBox, ChunkPos, SectionPos,
     nbt::{NbtPath, compare_nbt_compounds},
     translations,
 };
-use text_components::TextComponent;
 
-use super::super::super::{
+use super::{objective, source_command_storage, source_scoreboard};
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandRedirectTarget, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
         literal,
     },
 };
-use super::{objective, source_command_storage, source_scoreboard};
 use crate::{block_entity::SharedBlockEntity, command::missing_argument, world::World};
 
 type Builder = CommandNodeBuilder<CommandSource, SteelCommandRuntime>;
@@ -625,6 +626,7 @@ mod tests {
     use std::sync::Weak;
 
     use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
     use steel_registry::{init_vanilla_registry, vanilla_block_entity_types, vanilla_blocks};
     use steel_utils::nbt::parse_nbt_path;
 

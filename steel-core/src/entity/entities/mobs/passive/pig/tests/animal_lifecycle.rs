@@ -1,10 +1,11 @@
+use std::sync::Arc;
+
 use steel_utils::{ChunkPos, Downcast as _, WorldAabb};
 
 use super::*;
 use crate::entity::entities::ExperienceOrbEntity;
 use crate::entity::next_entity_id;
 use crate::test_support::insert_ready_full_chunk;
-use std::sync::Arc;
 
 #[test]
 fn pig_uses_vanilla_animal_fire_path_malus() {

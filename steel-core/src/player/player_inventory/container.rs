@@ -3,12 +3,11 @@ use std::sync::LazyLock;
 use steel_registry::item_stack::ItemStack;
 use steel_utils::types::InteractionHand;
 
+use super::core::PlayerInventory;
 use crate::inventory::{
     container::Container,
     equipment::{EntityEquipment, EquipmentSlot},
 };
-
-use super::core::PlayerInventory;
 
 /// Maps vanilla player-container indices 36-42 to equipment slots.
 const fn slot_to_equipment(slot: usize) -> Option<EquipmentSlot> {

@@ -1,14 +1,14 @@
-use steel_registry::vanilla_block_tags::BlockTag;
-
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
-use crate::java_block_pos_set::JavaBlockPosSet;
-
-use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 
+use rustc_hash::FxHashMap;
+
+use steel_registry::vanilla_block_tags::BlockTag;
+
 use crate::block_entity::SharedBlockEntity;
+use crate::java_block_pos_set::JavaBlockPosSet;
 use crate::world::ScheduledTickAccess;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 mod decorators;
 mod fallen;
@@ -207,7 +207,7 @@ impl FeatureDecorationRunner {
 
     fn tree_valid_pos(region: &impl LevelReader, pos: BlockPos) -> bool {
         let state = region.get_block_state(pos);
-        state.is_air() || state.get_block().has_tag(&BlockTag::REPLACEABLE_BY_TREES)
+        state.is_air() || state.get_block().has_tag(BlockTag::REPLACEABLE_BY_TREES)
     }
 
     fn tree_trunk_placer_is_free(
@@ -217,7 +217,7 @@ impl FeatureDecorationRunner {
     ) -> bool {
         let state = region.get_block_state(pos);
         Self::tree_valid_pos_for_trunk_placer(region, pos, trunk_placer)
-            || state.get_block().has_tag(&BlockTag::LOGS)
+            || state.get_block().has_tag(BlockTag::LOGS)
     }
 
     fn tree_valid_pos_for_trunk_placer(
@@ -227,7 +227,7 @@ impl FeatureDecorationRunner {
     ) -> bool {
         match trunk_placer {
             TrunkPlacer::UpwardsBranching(placer) => {
-                Self::tree_valid_pos_or_tag(region, pos, &placer.can_grow_through)
+                Self::tree_valid_pos_or_tag(region, pos, placer.can_grow_through)
             }
             TrunkPlacer::Straight(_)
             | TrunkPlacer::Forking(_)
@@ -241,15 +241,15 @@ impl FeatureDecorationRunner {
         }
     }
 
-    fn tree_valid_pos_or_tag(region: &impl LevelReader, pos: BlockPos, tag: &Identifier) -> bool {
+    fn tree_valid_pos_or_tag(region: &impl LevelReader, pos: BlockPos, tag: &Tag<Block>) -> bool {
         let state = region.get_block_state(pos);
         let block = state.get_block();
-        state.is_air() || block.has_tag(&BlockTag::REPLACEABLE_BY_TREES) || block.has_tag(tag)
+        state.is_air() || block.has_tag(BlockTag::REPLACEABLE_BY_TREES) || block.has_tag(tag)
     }
 
     fn tree_is_air_or_leaves(region: &impl LevelReader, pos: BlockPos) -> bool {
         let state = region.get_block_state(pos);
-        state.is_air() || state.get_block().has_tag(&BlockTag::LEAVES)
+        state.is_air() || state.get_block().has_tag(BlockTag::LEAVES)
     }
 
     fn tree_is_vine(region: &impl LevelReader, pos: BlockPos) -> bool {
@@ -487,9 +487,10 @@ const fn abs_i32(value: i32) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
+
+    use super::*;
 
     struct WriteTestLevel {
         can_write: bool,

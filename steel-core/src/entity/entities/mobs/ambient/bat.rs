@@ -6,6 +6,7 @@ use glam::DVec3;
 use rand::{Rng, RngExt as _};
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_math::trig;
 use steel_math::{RAD_TO_DEG_F64, wrap_degrees};
@@ -93,7 +94,7 @@ impl BatEntity {
         level
             .get_block_state(pos.below())
             .get_block()
-            .has_tag(&BlockTag::BATS_SPAWNABLE_ON)
+            .has_tag(BlockTag::BATS_SPAWNABLE_ON)
             && <Self as Mob>::check_mob_spawn_rules(entity_type, level, spawn_reason, pos)
     }
 
@@ -471,14 +472,17 @@ impl Mob for BatEntity {
 
 #[cfg(test)]
 mod tests {
-    use super::BatEntity;
-    use crate::entity::{Entity, leash::Leashable};
+    use std::io::Cursor;
+    use std::sync::Weak;
+
     use glam::DVec3;
     use simdnbt::borrow::read_compound;
     use simdnbt::owned::NbtCompound;
-    use std::io::Cursor;
-    use std::sync::Weak;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
+
+    use super::BatEntity;
+    use crate::entity::{Entity, leash::Leashable};
 
     #[test]
     fn bat_starts_resting_and_round_trips_flags() {

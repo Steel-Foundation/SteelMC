@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+
 use steel_utils::BlockPos;
 
 use super::{EMPTY, EqualHashOrder, JavaBlockPosSet, UNTREEIFY_THRESHOLD, spread};

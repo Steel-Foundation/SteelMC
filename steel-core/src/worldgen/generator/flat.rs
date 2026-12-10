@@ -1,11 +1,14 @@
 use glam::IVec3;
 use rustc_hash::FxHashMap;
+
 use steel_registry::biome::BiomeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::template_pool::{TemplateData, TemplatePoolData};
 use steel_registry::{REGISTRY, RegistryExt, vanilla_biomes};
 use steel_utils::random::RandomSource;
 use steel_utils::{BlockStateId, ChunkPos, Identifier};
+use steel_worldgen::noise::Beardifier;
+use steel_worldgen::structure::{ColumnBlock, StructureGenerationContext};
 
 use crate::chunk::Chunk;
 use crate::worldgen::generator::{
@@ -13,8 +16,6 @@ use crate::worldgen::generator::{
 };
 use crate::worldgen::region::WorldGenRegion;
 use crate::worldgen::structure::{StructureGenerator, create_structures};
-use steel_worldgen::noise::Beardifier;
-use steel_worldgen::structure::{ColumnBlock, StructureGenerationContext};
 
 /// A chunk generator that generates a flat world.
 ///

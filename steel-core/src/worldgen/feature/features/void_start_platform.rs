@@ -1,5 +1,5 @@
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 const PLATFORM_OFFSET_X: i32 = 8;
 const PLATFORM_OFFSET_Y: i32 = 3;

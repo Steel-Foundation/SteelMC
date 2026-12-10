@@ -3,18 +3,20 @@
     reason = "build script must fail immediately on invalid extracted biome data"
 )]
 
-use rustc_hash::FxHashMap;
 use std::fs;
+
+use heck::ToShoutySnakeCase;
+use proc_macro2::{Ident, Span, TokenStream};
+use quote::quote;
+use rustc_hash::FxHashMap;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use steel_utils::Identifier;
 
 use crate::generator_functions::{
     generate_identifier, generate_option, generate_sound_event_ref, generate_vec,
 };
-use heck::ToShoutySnakeCase;
-use proc_macro2::{Ident, Span, TokenStream};
-use quote::quote;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use steel_utils::Identifier;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(untagged)]

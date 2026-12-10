@@ -4,11 +4,11 @@
 //! entity tracking range as client chunks, multiplies it by 16, caps it by the
 //! player's view distance, and then checks horizontal squared distance.
 
-use crate::maps::MapItemSavedData;
 use std::{mem, sync::Arc};
 
 use glam::DVec3;
 use rustc_hash::FxHashSet;
+
 use steel_protocol::packets::game::{
     AttributeSnapshot, CAddEntity, CRemoveEntities, CSetEntityData, CSetEntityLink,
     CSetEntityMotion, CSetEquipment, CSetPassengers, CUpdateAttributes, EquipmentSlotItem,
@@ -25,6 +25,7 @@ use crate::entity::{
     AbstractHurtingProjectile, Entity, EntityMovementSyncPacket, ItemFrame, MobEffectSyncPacket,
     ServerEntityMovementSyncState, ServerEntityMovementSyncUpdate, SharedEntity, WeakEntity,
 };
+use crate::maps::MapItemSavedData;
 use crate::player::Player;
 
 const BLOCKS_PER_CHUNK: f64 = 16.0;

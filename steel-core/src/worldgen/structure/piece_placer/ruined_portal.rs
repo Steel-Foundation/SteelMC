@@ -8,12 +8,11 @@ use steel_registry::vanilla_blocks;
 use steel_utils::random::Random;
 use steel_utils::random::worldgen_random::WorldgenRandom;
 use steel_utils::{BlockPos, BoundingBox, Direction, types::UpdateFlags};
-
-use crate::chunk::heightmap::HeightmapType;
-use crate::worldgen::region::WorldGenRegion;
 use steel_worldgen::structure::RuinedPortalProperties;
 
 use super::StructurePiecePlacer;
+use crate::chunk::heightmap::HeightmapType;
+use crate::worldgen::region::WorldGenRegion;
 
 const NETHERRACK_PROBABILITY_BY_DISTANCE: [f32; 14] = [
     1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.9, 0.9, 0.8, 0.7, 0.6, 0.4, 0.2,
@@ -224,7 +223,7 @@ impl StructurePiecePlacer {
     ) -> bool {
         block != &vanilla_blocks::AIR
             && block != &vanilla_blocks::OBSIDIAN
-            && !block.has_tag(&BlockTag::FEATURES_CANNOT_REPLACE)
+            && !block.has_tag(BlockTag::FEATURES_CANNOT_REPLACE)
             && (vertical_placement == RuinedPortalPlacementData::InNether
                 || block != &vanilla_blocks::LAVA)
     }

@@ -1,5 +1,12 @@
 use std::sync::Arc;
 
+use glam::DVec3;
+
+use steel_registry::{
+    init_vanilla_registry, item_stack::ItemStack, vanilla_entities, vanilla_items,
+};
+use steel_utils::{ChunkPos, Downcast as _, WorldAabb};
+
 use super::{InventoryKind, inventory_menu};
 use crate::{
     behavior::init_behaviors,
@@ -10,11 +17,6 @@ use crate::{
     },
     test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk},
 };
-use glam::DVec3;
-use steel_registry::{
-    init_vanilla_registry, item_stack::ItemStack, vanilla_entities, vanilla_items,
-};
-use steel_utils::{ChunkPos, Downcast as _, WorldAabb};
 
 #[test]
 fn partial_result_overflow_has_no_thrower() {

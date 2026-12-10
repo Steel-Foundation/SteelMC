@@ -12,6 +12,7 @@ use parking_lot::MappedMutexGuard;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+
 use steel_protocol::packets::game::{CGameEvent, GameEventType};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::item_stack::ItemStack;
@@ -24,6 +25,10 @@ use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::{BlockPos, BlockStateId, WorldAabb};
 
+use super::{
+    Projectile, ProjectileDeflection, ProjectileHit, compute_margin, get_many_entity_hits,
+    lerp_rotation,
+};
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::block_entity::block_state_nbt;
 use crate::enchantment_helper::{self, EnchantmentDamageContext, EnchantmentPostAttackContext};
@@ -35,11 +40,6 @@ use crate::physics::{MoveResult, MoverType, WorldCollisionProvider};
 use crate::player::Player;
 use crate::portal::PortalProcessor;
 use crate::world::{ClipBlockShape, ClipFluid, ClipHitResult, World};
-
-use super::{
-    Projectile, ProjectileDeflection, ProjectileHit, compute_margin, get_many_entity_hits,
-    lerp_rotation,
-};
 
 pub(crate) const ARROW_AIR_DRAG: f64 = 0.99;
 
@@ -986,7 +986,7 @@ pub(crate) trait AbstractArrow: Projectile + Sized {
     fn arrow_is_attackable(&self) -> bool {
         REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::REDIRECTABLE_PROJECTILE)
+            .is_in_tag(self.entity_type(), EntityTypeTag::REDIRECTABLE_PROJECTILE)
     }
 
     /// Flags live in the synced `ID_FLAGS` byte.

@@ -1,4 +1,6 @@
+use SpawnPlacementKind::{InLava, InWater, NoRestrictions, OnGround};
 use glam::DVec3;
+
 use steel_registry::{
     REGISTRY,
     blocks::{
@@ -13,6 +15,7 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, SectionPos, WorldAabb, types::Difficulty};
 
+use super::rules::WorldgenSpawnRule;
 use crate::{
     behavior::{BLOCK_BEHAVIORS, BlockCollisionContext},
     chunk::heightmap::HeightmapType::{self, MotionBlocking, MotionBlockingNoLeaves},
@@ -20,10 +23,6 @@ use crate::{
     world::{LevelReader as _, World, is_redstone_conductor},
     worldgen::region::WorldGenRegion,
 };
-
-use SpawnPlacementKind::{InLava, InWater, NoRestrictions, OnGround};
-
-use super::rules::WorldgenSpawnRule;
 
 pub(super) enum Attempt {
     WalkWithoutCandidate,
@@ -176,7 +175,7 @@ impl Placement {
         let block = state.get_block();
         if block.spawn_signal_source
             || state.has_fluid()
-            || block.has_tag(&tags::PREVENT_MOB_SPAWNING_INSIDE)
+            || block.has_tag(tags::PREVENT_MOB_SPAWNING_INSIDE)
         {
             return false;
         }
@@ -202,11 +201,11 @@ impl Placement {
         }
 
         let hazardous_fire = !self.entity_type.fire_immune
-            && (block.has_tag(&tags::FIRE)
+            && (block.has_tag(tags::FIRE)
                 || block == &vanilla_blocks::LAVA
                 || block == &vanilla_blocks::MAGMA_BLOCK
                 || block == &vanilla_blocks::LAVA_CAULDRON
-                || (block.has_tag(&tags::CAMPFIRES)
+                || (block.has_tag(tags::CAMPFIRES)
                     && state.try_get_value(&BlockStateProperties::LIT) == Some(true)));
 
         !hazardous_fire

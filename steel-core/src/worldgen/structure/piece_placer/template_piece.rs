@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::BlockStateProperties;
 use steel_registry::entity_type::EntityTypeRef;
@@ -14,7 +15,12 @@ use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::random::worldgen_random::WorldgenRandom;
 use steel_utils::random::{PositionalRandom, Random};
 use steel_utils::{BlockPos, BlockStateId, BoundingBox, Direction, Rotation, types::UpdateFlags};
+use steel_worldgen::structure::{
+    StructureMirror, TemplateMarkerHandling, TemplatePieceData, TemplatePlacementAdjustment,
+    TemplatePlacementClip, TemplatePostProcess, TemplateProcessorList,
+};
 
+use super::StructurePiecePlacer;
 use crate::chunk::heightmap::HeightmapType;
 use crate::entity::{entities::ItemFrameEntity, next_entity_id};
 use crate::fluid::FluidStateExt as _;
@@ -23,12 +29,6 @@ use crate::worldgen::region::WorldGenRegion;
 use crate::worldgen::template::{
     StructureDataMarker, StructurePlaceSettings, StructureProcessorRandom, StructureTemplate,
 };
-use steel_worldgen::structure::{
-    StructureMirror, TemplateMarkerHandling, TemplatePieceData, TemplatePlacementAdjustment,
-    TemplatePlacementClip, TemplatePostProcess, TemplateProcessorList,
-};
-
-use super::StructurePiecePlacer;
 
 impl StructurePiecePlacer {
     pub(super) fn place_template_piece(
@@ -277,7 +277,7 @@ impl StructurePiecePlacer {
                 let mut state = region.block_state(pos);
                 while (state.is_air()
                     || Self::is_water_state(state)
-                    || state.get_block().has_tag(&BlockTag::ICE))
+                    || state.get_block().has_tag(BlockTag::ICE))
                     && floor_y > region.min_y() + 1
                 {
                     floor_y -= 1;
@@ -761,9 +761,10 @@ impl StructurePiecePlacer {
 
 #[cfg(test)]
 mod tests {
+    use steel_registry::init_vanilla_registry;
+
     use super::*;
     use crate::behavior::init_behaviors;
-    use steel_registry::init_vanilla_registry;
 
     #[test]
     fn center_gated_expanded_clip_requires_template_center_inside_center_chunk() {

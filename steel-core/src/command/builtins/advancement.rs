@@ -1,3 +1,11 @@
+use std::sync::Arc;
+
+use text_components::TextComponent;
+
+use steel_registry::REGISTRY;
+use steel_registry::advancement::registry::{AdvancementNode, FrozenAdvancementRegistry};
+use steel_utils::{Identifier, translations};
+
 use crate::command::brigadier::{
     ArgumentType, CommandNodeBuilder, CommandSyntaxError, SuggestionsBuilder,
 };
@@ -9,11 +17,6 @@ use crate::command::registration::CommandRegistration;
 use crate::entity::Entity;
 use crate::player::Player;
 use crate::player::advancement::PlayerAdvancement;
-use std::sync::Arc;
-use steel_registry::REGISTRY;
-use steel_registry::advancement::registry::{AdvancementNode, FrozenAdvancementRegistry};
-use steel_utils::{Identifier, translations};
-use text_components::TextComponent;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("advancement"), |_| command())

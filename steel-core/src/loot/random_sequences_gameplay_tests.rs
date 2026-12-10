@@ -2,6 +2,11 @@ use super::*;
 
 #[test]
 fn mob_death_loot_continues_across_worlds_and_explicit_seeds_bypass_the_sequence() {
+    use glam::DVec3;
+
+    use steel_registry::{vanilla_damage_types, vanilla_entities};
+    use steel_utils::ChunkPos;
+
     use crate::{
         behavior::init_behaviors,
         entity::{
@@ -11,9 +16,6 @@ fn mob_death_loot_continues_across_worlds_and_explicit_seeds_bypass_the_sequence
         loot::{DamageSourceInfo, LootContext},
         test_support::{dropped_items, insert_ready_full_chunk, test_domain},
     };
-    use glam::DVec3;
-    use steel_registry::{vanilla_damage_types, vanilla_entities};
-    use steel_utils::ChunkPos;
 
     steel_registry::init_vanilla_registry();
     init_behaviors();
@@ -83,15 +85,17 @@ fn mob_death_loot_continues_across_worlds_and_explicit_seeds_bypass_the_sequence
 
 #[test]
 fn repeated_shearing_uses_the_outer_table_sequence_for_nested_color_tables() {
+    use glam::DVec3;
+
+    use steel_registry::{DyeColor, item_stack::ItemStack, vanilla_entities, vanilla_items};
+    use steel_utils::ChunkPos;
+
     use crate::{
         behavior::init_behaviors,
         entity::{entities::SheepEntity, entity_loot_ref, living_loot_equipment, next_entity_id},
         loot::LootContext,
         test_support::{dropped_items, fresh_test_world, insert_ready_full_chunk},
     };
-    use glam::DVec3;
-    use steel_registry::{DyeColor, item_stack::ItemStack, vanilla_entities, vanilla_items};
-    use steel_utils::ChunkPos;
 
     steel_registry::init_vanilla_registry();
     init_behaviors();
@@ -140,7 +144,11 @@ fn repeated_shearing_uses_the_outer_table_sequence_for_nested_color_tables() {
 fn constant_mooshroom_and_egg_loot_still_register_their_named_streams() {
     use std::io::Cursor;
 
+    use glam::DVec3;
     use simdnbt::{borrow::read_compound, owned::NbtCompound};
+
+    use steel_registry::{item_stack::ItemStack, vanilla_entities, vanilla_items};
+    use steel_utils::ChunkPos;
 
     use crate::{
         behavior::init_behaviors,
@@ -151,9 +159,6 @@ fn constant_mooshroom_and_egg_loot_still_register_their_named_streams() {
         },
         test_support::{dropped_items, fresh_test_world, insert_ready_full_chunk},
     };
-    use glam::DVec3;
-    use steel_registry::{item_stack::ItemStack, vanilla_entities, vanilla_items};
-    use steel_utils::ChunkPos;
 
     steel_registry::init_vanilla_registry();
     init_behaviors();

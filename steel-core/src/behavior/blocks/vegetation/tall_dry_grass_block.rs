@@ -1,10 +1,14 @@
 use std::sync::Arc;
 
 use rand::Rng;
+
 use steel_macros::block_behavior;
 use steel_registry::{vanilla_block_tags::BlockTag, vanilla_blocks};
 use steel_utils::{BlockPos, BlockStateId, Direction, types::UpdateFlags};
 
+use super::{
+    BlockRef, default_surviving_state, survives_on_tag, vegetation_block::survival_update_shape,
+};
 use crate::behavior::{
     block::BlockBehavior,
     blocks::vegetation::bonemealable::{
@@ -13,10 +17,6 @@ use crate::behavior::{
     context::BlockPlaceContext,
 };
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::{
-    BlockRef, default_surviving_state, survives_on_tag, vegetation_block::survival_update_shape,
-};
 
 /// Vanilla `TallDryGrassBlock` survival
 #[block_behavior]
@@ -46,7 +46,7 @@ impl BlockBehavior for TallDryGrassBlock {
     }
 
     fn can_survive(&self, _state: BlockStateId, world: &dyn LevelReader, pos: BlockPos) -> bool {
-        survives_on_tag(world, pos, &BlockTag::SUPPORTS_DRY_VEGETATION)
+        survives_on_tag(world, pos, BlockTag::SUPPORTS_DRY_VEGETATION)
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {

@@ -3,7 +3,7 @@ use steel_utils::{
     translations::{COMMANDS_LIST_NAME_AND_ID, COMMANDS_LIST_PLAYERS},
 };
 
-use super::super::{
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{CommandSource, SteelCommandContext, SteelCommandRuntime, literal},
     registration::CommandRegistration,

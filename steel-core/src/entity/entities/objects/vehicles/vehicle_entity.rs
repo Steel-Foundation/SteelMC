@@ -1,12 +1,13 @@
 //! Shared vanilla `VehicleEntity` damage handling.
 
-use crate::entity::{DamageSource, Entity, RemovalReason};
-use crate::world::{Explosion, World};
 use steel_registry::data_components::vanilla_components::CUSTOM_NAME;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
 use steel_registry::vanilla_game_events;
 use steel_registry::vanilla_game_rules::{ENTITY_DROPS, MOB_GRIEFING};
+
+use crate::entity::{DamageSource, Entity, RemovalReason};
+use crate::world::{Explosion, World};
 
 const VEHICLE_DAMAGE_MULTIPLIER: f32 = 10.0;
 const VEHICLE_DESTROY_DAMAGE_THRESHOLD: f32 = 40.0;

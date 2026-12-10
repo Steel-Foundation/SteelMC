@@ -1,11 +1,10 @@
 use steel_utils::{BlockPos, SectionPos};
 
-use crate::chunk::section::Sections;
-
 use super::{
     DATA_LAYER_EDGE, DATA_LAYER_SIZE, LightLayer, LightSectionRange, LightSectionRangeError,
     MAX_LIGHT_LEVEL,
 };
+use crate::chunk::section::Sections;
 
 /// Error returned when a chunk light emptiness map has the wrong length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

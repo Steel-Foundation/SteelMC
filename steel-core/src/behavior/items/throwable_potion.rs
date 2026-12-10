@@ -3,12 +3,13 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use text_components::TextComponent;
+
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
 use steel_registry::{sound_events, vanilla_entities};
-use text_components::TextComponent;
 
 use super::dynamic_name::potion_name;
 use super::potion::{potion_default_instance, potion_use_on};

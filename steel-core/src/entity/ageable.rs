@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::vanilla_entity_type_tags::EntityTypeTag;
 use steel_registry::{REGISTRY, TaggedRegistryExt, sound_events, vanilla_items};
@@ -268,7 +269,7 @@ pub trait AgeableMob: Mob {
             || self.age_lock_particle_timer() != 0
             || REGISTRY
                 .entity_types
-                .is_in_tag(self.entity_type(), &EntityTypeTag::CANNOT_BE_AGE_LOCKED)
+                .is_in_tag(self.entity_type(), EntityTypeTag::CANNOT_BE_AGE_LOCKED)
         {
             return InteractionResult::Pass;
         }
@@ -377,6 +378,7 @@ mod tests {
     use std::sync::Weak;
 
     use glam::DVec3;
+
     use steel_registry::entity_type::EntityTypeRef;
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 

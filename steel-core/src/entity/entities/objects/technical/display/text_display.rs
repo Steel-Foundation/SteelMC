@@ -1,16 +1,15 @@
 //! Vanilla's text display implementation.
 
-use super::{Display, DisplayView, PrivateDisplayView, modify_display_entity_base};
-use crate::entity::damage::DamageSource;
-use crate::entity::{Entity, EntityBase, EntityBaseLoad, EntitySyncedData};
-use crate::world::World;
+use std::sync::{Arc, Weak};
+
 use bitflags::bitflags;
 use glam::DVec3;
 use parking_lot::MutexGuard;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
-use std::sync::{Arc, Weak};
+use text_components::TextComponent;
+
 use steel_macros::entity_behavior;
 use steel_registry::blocks::behavior::PushReaction;
 use steel_registry::entity_type::EntityTypeRef;
@@ -18,7 +17,11 @@ use steel_registry::vanilla_entity_data::{DisplayEntityData, TextDisplayEntityDa
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::{DowncastType, DowncastTypeKey};
-use text_components::TextComponent;
+
+use super::{Display, DisplayView, PrivateDisplayView, modify_display_entity_base};
+use crate::entity::damage::DamageSource;
+use crate::entity::{Entity, EntityBase, EntityBaseLoad, EntitySyncedData};
+use crate::world::World;
 
 /// The default line width of text shown by a text display.
 pub const DEFAULT_LINE_WIDTH: i32 = 200;
