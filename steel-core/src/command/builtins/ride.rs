@@ -1,4 +1,4 @@
-//! Vanilla emote command.
+//! Vanilla ride command.
 
 use super::super::{
     brigadier::CommandNodeBuilder,
