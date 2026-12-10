@@ -19,6 +19,7 @@ use crate::entity::ai::path::PathComputationType;
 use crate::inventory::container::calculate_redstone_signal_from_containers;
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
 use crate::inventory::menu::kinds::brewing_stand_menu;
+use crate::loot::OperationResult;
 use crate::nameable::Nameable as _;
 use crate::player::Player;
 use crate::world::{LevelReader, World};
@@ -150,8 +151,8 @@ impl BlockBehavior for BrewingStandBlock {
         world: &World,
         pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
-        analog_output(world, pos)
+    ) -> OperationResult<i32> {
+        Ok(analog_output(world, pos))
     }
 
     fn is_pathfindable(

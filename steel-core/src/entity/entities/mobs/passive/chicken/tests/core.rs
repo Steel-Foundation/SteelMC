@@ -1,5 +1,6 @@
-use super::*;
 use steel_registry::init_vanilla_registry;
+
+use super::*;
 
 #[test]
 fn chicken_initializes_vanilla_living_attributes_and_health() {

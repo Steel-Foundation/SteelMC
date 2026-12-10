@@ -1,7 +1,8 @@
-use super::*;
 use std::sync::Arc;
+
 use steel_registry::init_vanilla_registry;
 
+use super::*;
 use crate::behavior::init_behaviors;
 
 #[test]

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use rand::{Rng, RngExt};
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{
@@ -11,6 +12,7 @@ use steel_registry::{REGISTRY, vanilla_blocks};
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::BlockRef;
 use crate::behavior::block::{
     BlockBehavior, default_can_be_replaced, schedule_water_tick_if_waterlogged,
 };
@@ -19,8 +21,6 @@ use crate::behavior::context::BlockPlaceContext;
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::entity::ai::path::PathComputationType;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::BlockRef;
 
 /// Vanilla `SeaPickleBlock` survival.
 #[block_behavior]

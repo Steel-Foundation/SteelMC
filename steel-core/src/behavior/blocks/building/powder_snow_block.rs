@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::{BlockRef, block_state_ext::BlockStateExt as _, shapes::VoxelShape};
 use steel_registry::item_stack::ItemStack;
@@ -220,10 +221,9 @@ impl BlockBehavior for PowderSnowBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     use steel_registry::{init_vanilla_registry, sound_events, vanilla_blocks, vanilla_entities};
 
+    use super::*;
     use crate::behavior::EntityFallOnFacts;
     use crate::test_support::TestLevel;
 

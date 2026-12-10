@@ -4,11 +4,10 @@ use std::ptr;
 
 use tree_sitter::Node;
 
-use crate::model::{MethodDecl, Param, TypeDecl};
-
 use super::Resolver;
 use super::inference::ArgType;
 use super::primitives::{boxed, is_primitive, unboxed, widens};
+use crate::model::{MethodDecl, Param, TypeDecl};
 
 #[derive(PartialEq, Eq)]
 enum Compat {

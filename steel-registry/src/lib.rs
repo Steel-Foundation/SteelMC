@@ -100,6 +100,8 @@ pub mod wolf_variant;
 pub mod world_clock;
 pub mod zombie_nautilus_variant;
 
+pub use mob_effect_instance::{MobEffectInstance, MobEffectInstanceDetails};
+
 pub use consume_effect::{ConsumeEffectData, ConsumeEffectType, ConsumeEffectTypeRef};
 pub use dye_color::DyeColor;
 pub use entity_variant::{
@@ -108,7 +110,6 @@ pub use entity_variant::{
 };
 pub use game_profile::{GameProfile, ProfileProperty};
 pub use item_stack_template::ItemStackTemplate;
-pub use mob_effect_instance::{MobEffectInstance, MobEffectInstanceDetails};
 pub use potion::{Potion, PotionEffect, PotionRef};
 pub use resolvable_number::{ResolvableFloat, ResolvableInt};
 pub use resolvable_profile::{

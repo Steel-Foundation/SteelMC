@@ -9,11 +9,10 @@ use steel_registry::blocks::shapes::SupportType;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::rail_state::RailState;
 use crate::behavior::block::schedule_water_tick_if_waterlogged;
 use crate::behavior::{BLOCK_BEHAVIORS, BlockPlaceContext};
 use crate::world::{LevelReader, ScheduledTickAccess, SignalGetter as _, World};
-
-use super::rail_state::RailState;
 
 /// Shared server behavior inherited from vanilla's `BaseRailBlock`.
 pub(crate) struct BaseRailBlock {

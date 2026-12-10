@@ -4,6 +4,7 @@ use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 use serde_json::{Map, Value};
+
 use steel_utils::Identifier;
 
 pub(super) fn book_properties(category: TokenStream, value: &Value) -> TokenStream {

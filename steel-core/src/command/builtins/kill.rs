@@ -2,10 +2,11 @@
 
 use std::slice;
 
-use steel_utils::{Identifier, translations};
 use text_components::TextComponent;
 
-use super::super::{
+use steel_utils::{Identifier, translations};
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -69,7 +70,7 @@ fn kill_entities(
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
+    use crate::command::builtins::create_dispatcher;
     use crate::command::execution::SteelArgumentType;
 
     #[test]

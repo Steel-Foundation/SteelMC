@@ -3,6 +3,7 @@
 use std::mem;
 
 use glam::DVec3;
+
 use steel_protocol::packets::game::{
     CEntityPositionSync, CMoveEntityPos, CMoveEntityPosRot, CMoveEntityRot, CProjectilePower,
     CRotateHead, CSetEntityMotion, DeltaStep, PackedEntityDelta, PositionPath, PositionStep,
@@ -1049,6 +1050,7 @@ impl EntityMovementSyncState {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_protocol::packets::game::{
         DeltaStep, PackedEntityDelta, PositionStep, VecDelta, calc_delta, to_angle_byte,
     };

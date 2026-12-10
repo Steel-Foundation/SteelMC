@@ -4,11 +4,6 @@
 
 use std::sync::Arc;
 
-use crate::behavior::BLOCK_BEHAVIORS;
-use crate::behavior::BlockStateBehaviorExt;
-use crate::fluid::FluidBehavior;
-use crate::physics::shapes::merged_offset_face_occludes;
-use crate::world::World;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::Direction;
@@ -16,6 +11,12 @@ use steel_registry::fluid::{FluidRef, FluidState};
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_blocks;
 use steel_utils::{BlockPos, BlockStateId};
+
+use crate::behavior::BLOCK_BEHAVIORS;
+use crate::behavior::BlockStateBehaviorExt;
+use crate::fluid::FluidBehavior;
+use crate::physics::shapes::merged_offset_face_occludes;
+use crate::world::World;
 
 // TODO: Add occlusion cache for performance (vanilla uses 200-entry ThreadLocal LRU)
 
@@ -116,11 +117,11 @@ pub(super) fn can_pass_horizontally_internal(
 
 #[cfg(test)]
 mod tests {
-    use crate::behavior::{FLUID_BEHAVIORS, init_behaviors};
     use steel_registry::blocks::properties::{BlockStateProperties, SlabType};
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
 
     use super::*;
+    use crate::behavior::{FLUID_BEHAVIORS, init_behaviors};
 
     #[test]
     fn waterlogged_source_blocks_block_same_fluid_flowing_variant_spread() {

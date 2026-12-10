@@ -8,11 +8,12 @@ use std::{
     sync::{Arc, Weak},
 };
 
+use steel_utils::locks::SyncMutex;
+
 use crate::{
     chunk::chunk_request::{ChunkRequestHandle, ChunkRequestState, ReadyChunks},
     server::Server,
 };
-use steel_utils::locks::SyncMutex;
 
 /// Result of polling a server job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

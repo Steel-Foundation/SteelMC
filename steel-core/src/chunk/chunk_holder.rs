@@ -1,17 +1,18 @@
 //! `ChunkHolder` manages chunk state and asynchronous generation tasks.
-use futures::Future;
-use rustc_hash::FxHashSet;
 use std::fmt::Debug;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
+#[cfg(feature = "slow_chunk_gen")]
+use std::time::Duration;
 use std::{io, mem};
-use steel_utils::{BlockPos, ChunkPos, PackedSectionBlockPos, SectionPos, locks::SyncMutex};
+
+use futures::Future;
+use rustc_hash::FxHashSet;
 use tokio::sync::{Notify, oneshot};
 #[cfg(feature = "slow_chunk_gen")]
 use tokio::time::sleep;
 
-#[cfg(feature = "slow_chunk_gen")]
-use std::time::Duration;
+use steel_utils::{BlockPos, ChunkPos, PackedSectionBlockPos, SectionPos, locks::SyncMutex};
 
 /// When `true`, each chunk generation stage sleeps 200 ms after completing.
 /// Set by the spawn progress display to make the terminal grid visible.
@@ -392,8 +393,12 @@ impl ChunkHolder {
     pub fn update_highest_allowed_status(&self, ticket_level: Option<ChunkTicketLevel>) {
         let new_status =
             generation_status(ticket_level).map_or(STATUS_NONE, |s| s.get_index() as u8);
-        self.highest_allowed_status
-            .store(new_status, Ordering::Release);
+        let previous = self
+            .highest_allowed_status
+            .swap(new_status, Ordering::Release);
+        if previous != new_status {
+            self.status_changed.notify_waiters();
+        }
     }
 
     /// Records a block change at the given position.
@@ -660,6 +665,26 @@ impl ChunkHolder {
             }
 
             notified.await;
+        }
+    }
+
+    /// Waits for publication, a load failure, or loss of the requested status.
+    pub(crate) async fn await_chunk_or_load_error(
+        &self,
+        status: ChunkStatus,
+    ) -> io::Result<Option<&Chunk>> {
+        loop {
+            let changed = self.status_changed.notified();
+            if let Some(chunk) = self.try_chunk(status) {
+                return Ok(Some(chunk));
+            }
+            if self.is_status_disallowed(status) {
+                return Ok(None);
+            }
+            if let Some(error) = self.generation_load_error() {
+                return Err(io::Error::new(error.kind(), error));
+            }
+            changed.await;
         }
     }
 
@@ -1408,6 +1433,7 @@ impl ChunkHolder {
             .is_some_and(|current| Arc::ptr_eq(current, task))
         {
             state.load_error = Some(error);
+            self.status_changed.notify_waiters();
         }
     }
 
@@ -1448,16 +1474,18 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::{task::Poll, time::Duration as TestDuration};
+
     use tokio::time::sleep as test_sleep;
 
+    use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
+
+    use super::*;
     use crate::behavior::init_behaviors;
     use crate::chunk::Chunk;
     use crate::chunk::section::{ChunkSection, Sections};
     use crate::test_support::fresh_test_world;
     use crate::world::tick_scheduler::TickPriority;
-    use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
 
     fn init_chunk_test_registry() {
         init_vanilla_registry();

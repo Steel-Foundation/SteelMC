@@ -18,6 +18,7 @@
 //! alongside the column cache. The only cost is one cold start per chunk (1/1536 lookups).
 
 use rustc_hash::FxHashSet;
+
 use steel_registry::biome::BiomeRef;
 use steel_registry::vanilla_biomes;
 use steel_utils::Identifier;
@@ -29,9 +30,9 @@ use steel_worldgen::multi_noise::{
     NETHER_BIOME_PARAMETERS, OVERWORLD_BIOME_PARAMETERS, get_nether_biome_cached,
     get_overworld_biome_cached,
 };
+use steel_worldgen::noise::EndIslands;
 
 use super::{NetherClimateSampler, OverworldClimateSampler};
-use steel_worldgen::noise::EndIslands;
 
 /// A generator's biome source.
 ///

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_math::vector;
 use steel_registry::{level_events, vanilla_attributes, vanilla_entities};
 use steel_utils::Downcast as _;
@@ -215,6 +216,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
     use steel_utils::ChunkPos;
 

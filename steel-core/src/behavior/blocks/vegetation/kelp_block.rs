@@ -1,16 +1,7 @@
 use std::sync::Arc;
 
-use crate::behavior::block::BlockBehavior;
-use crate::behavior::blocks::vegetation::bonemealable::{BonemealAction, Bonemealable};
-use crate::behavior::blocks::vegetation::growing_plant_block;
-use crate::behavior::blocks::vegetation::growing_plant_head_block::{
-    GrowingPlantHeadBehavior, GrowingPlantHeadBlock,
-};
-use crate::behavior::context::BlockPlaceContext;
-use crate::block_entity::SharedBlockEntity;
-use crate::world::{LevelReader, ScheduledTickAccess, World};
-
 use rand::Rng;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::Direction;
@@ -21,6 +12,15 @@ use steel_registry::{vanilla_blocks, vanilla_items};
 use steel_utils::{BlockPos, BlockStateId};
 
 use super::BlockRef;
+use crate::behavior::block::BlockBehavior;
+use crate::behavior::blocks::vegetation::bonemealable::{BonemealAction, Bonemealable};
+use crate::behavior::blocks::vegetation::growing_plant_block;
+use crate::behavior::blocks::vegetation::growing_plant_head_block::{
+    GrowingPlantHeadBehavior, GrowingPlantHeadBlock,
+};
+use crate::behavior::context::BlockPlaceContext;
+use crate::block_entity::SharedBlockEntity;
+use crate::world::{LevelReader, ScheduledTickAccess, World};
 
 /// Vanilla `KelpBlock` survival and fluid state.
 #[block_behavior]
@@ -164,9 +164,10 @@ impl Bonemealable for KelpBlock {
 
 #[cfg(test)]
 mod tests {
+    use steel_registry::init_vanilla_registry;
+
     use super::*;
     use crate::test_support::TestLevel;
-    use steel_registry::init_vanilla_registry;
 
     #[test]
     fn kelp_update_shape_schedules_water_tick() {

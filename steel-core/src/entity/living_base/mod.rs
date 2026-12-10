@@ -11,6 +11,8 @@ use glam::DVec3;
 use rustc_hash::FxHashMap;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+use uuid::Uuid;
+
 use steel_protocol::packets::game::{CRemoveMobEffect, CUpdateMobEffect, MobEffectPacketFlags};
 use steel_registry::RegistryEntry;
 use steel_registry::attribute::AttributeRef;
@@ -30,9 +32,9 @@ use steel_utils::locks::{IntoShared, Shared, SyncMutex};
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, Identifier, UuidExt as _};
-use uuid::Uuid;
 
 use crate::behavior::MOB_EFFECT_BEHAVIORS;
+use crate::enchantment_helper;
 use crate::entity::attribute::{AttributeMap, AttributeModifier, AttributeModifierOperation};
 use crate::entity::damage::{CombatEntry, CombatTracker, DamageSource, FallLocation};
 use crate::entity::synced_data::EntitySyncedData;
@@ -1171,7 +1173,7 @@ impl LivingEntityBase {
         }
     }
 
-    /// Refreshes transient item attribute modifiers for an equipment slot.
+    /// Refreshes transient item and enchantment attribute modifiers for an equipment slot.
     pub fn refresh_equipment_attribute_modifiers(
         &self,
         slot: EquipmentSlot,
@@ -1187,34 +1189,35 @@ impl LivingEntityBase {
         let mut attributes = self.attributes.lock();
         let mut installed_modifiers = self.equipment_attribute_modifiers.lock();
 
-        let Some(modifiers) = item_stack.get_attribute_modifiers() else {
-            return;
-        };
-
-        for entry in modifiers.for_slot(slot) {
+        let mut install = |attribute: AttributeRef, modifier: AttributeModifier| {
             for (index, keys) in installed_modifiers.iter_mut().enumerate() {
                 if index == slot_index {
                     continue;
                 }
-                keys.retain(|key| key.attribute.key != entry.attribute.key || key.id != entry.id);
+                keys.retain(|key| key.attribute.key != attribute.key || key.id != modifier.id);
             }
 
-            attributes.remove_modifier(entry.attribute, &entry.id);
-            if attributes.add_modifier(
-                entry.attribute,
-                AttributeModifier {
-                    id: entry.id.clone(),
-                    amount: entry.amount,
-                    operation: entry.operation,
-                },
-                false,
-            ) {
-                installed_modifiers[slot_index].push(EquipmentAttributeModifierKey {
-                    attribute: entry.attribute,
-                    id: entry.id.clone(),
-                });
+            attributes.remove_modifier(attribute, &modifier.id);
+            let id = modifier.id.clone();
+            if attributes.add_modifier(attribute, modifier, false) {
+                installed_modifiers[slot_index]
+                    .push(EquipmentAttributeModifierKey { attribute, id });
+            }
+        };
+
+        if let Some(modifiers) = item_stack.get_attribute_modifiers() {
+            for entry in modifiers.for_slot(slot) {
+                install(
+                    entry.attribute,
+                    AttributeModifier {
+                        id: entry.id.clone(),
+                        amount: entry.amount,
+                        operation: entry.operation,
+                    },
+                );
             }
         }
+        enchantment_helper::for_each_modifier(item_stack, slot, &mut install);
     }
 
     /// Returns whether this living entity has an active vanilla mob effect.

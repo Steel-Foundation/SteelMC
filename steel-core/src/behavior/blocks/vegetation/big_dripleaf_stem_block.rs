@@ -1,4 +1,7 @@
+use std::sync::Arc;
+
 use rand::Rng;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, EnumProperty};
@@ -8,15 +11,13 @@ use steel_registry::{vanilla_blocks, vanilla_fluids};
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::BlockRef;
 use crate::behavior::blocks::BigDripleafBlock;
 use crate::behavior::blocks::vegetation::bonemealable::BonemealAction;
 use crate::behavior::blocks::vegetation::get_top_connected_block;
 use crate::behavior::context::BlockPlaceContext;
 use crate::behavior::{block::BlockBehavior, blocks::vegetation::bonemealable::Bonemealable};
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-use std::sync::Arc;
-
-use super::BlockRef;
 
 const WATERLOGGED: &BoolProperty = &BlockStateProperties::WATERLOGGED;
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::FACING;

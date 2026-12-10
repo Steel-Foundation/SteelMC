@@ -1,6 +1,7 @@
 //! Passive recipe metadata and recipe-book categories.
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::Identifier;
 
 use super::Ingredient;
@@ -174,8 +175,9 @@ crate::impl_registry!(
 
 /// Vanilla protocol recipe-book categories.
 pub mod vanilla_recipe_book_categories {
-    use super::{RecipeBookCategory, RecipeBookCategoryRegistry};
     use steel_utils::Identifier;
+
+    use super::{RecipeBookCategory, RecipeBookCategoryRegistry};
 
     macro_rules! category {
         ($name:ident, $key:literal) => {

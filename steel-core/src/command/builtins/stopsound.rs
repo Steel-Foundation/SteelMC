@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
-use steel_protocol::packets::game::{CStopSound, SoundSource};
-use steel_utils::{Identifier, translations};
 use text_components::TextComponent;
 
-use super::super::{
+use steel_protocol::packets::game::{CStopSound, SoundSource};
+use steel_utils::{Identifier, translations};
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -12,7 +13,6 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
-
 use crate::player::Player;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {

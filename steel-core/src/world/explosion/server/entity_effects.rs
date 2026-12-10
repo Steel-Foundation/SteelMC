@@ -1,19 +1,19 @@
 //! Entity damage, knockback, and post-explosion callbacks.
 
 use glam::DVec3;
+
 use steel_registry::vanilla_entity_type_tags::EntityTypeTag;
 use steel_registry::{REGISTRY, TaggedRegistryExt as _, vanilla_attributes};
 use steel_utils::types::GameType;
 use steel_utils::{BlockPos, WorldAabb};
 
+use super::ServerExplosion;
+use super::exposure::EntityExplosionExposure;
 use crate::behavior::BlockCollisionContext;
 use crate::entity::Entity;
 use crate::entity::entities::PrimedTntEntity;
 use crate::world::explosion::ExplosionDamageCalculator as _;
 use crate::world::raycast::ExplosionExposureRaycast;
-
-use super::ServerExplosion;
-use super::exposure::EntityExplosionExposure;
 
 const MIN_DAMAGE_RADIUS: f32 = 1.0e-5;
 const DAMAGE_RADIUS_SCALE: f32 = 2.0;

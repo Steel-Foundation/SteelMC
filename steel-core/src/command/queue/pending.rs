@@ -4,7 +4,7 @@ use std::{collections::VecDeque, mem};
 
 use rustc_hash::FxHashMap;
 
-use super::super::{
+use crate::command::{
     execution::{
         CommandExecutionContext, CommandSuspensionOrder, ExecutionCommandSource, ExecutionStop,
     },

@@ -266,9 +266,8 @@ fn quote_and_escape(value: &str) -> (char, String) {
 mod tests {
     use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 
-    use crate::text::DisplayResolutor;
-
     use super::command_nbt_component;
+    use crate::text::DisplayResolutor;
 
     fn plain(tag: &NbtTag) -> String {
         command_nbt_component(tag, true).to_plain(&DisplayResolutor)

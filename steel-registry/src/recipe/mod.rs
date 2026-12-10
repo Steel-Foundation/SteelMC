@@ -29,9 +29,8 @@ pub use single_item::{CookingRecipe, SingleItemRecipeInput, StonecuttingRecipe};
 pub use smithing::{
     SmithingRecipe, SmithingRecipeInput, SmithingTransformRecipe, SmithingTrimRecipe,
 };
+pub(crate) use types::ErasedRecipe;
 pub use types::{
     Recipe, RecipeData, RecipeInput, RecipeMatches, RecipeType, RecipeTypeEntry,
     RecipeTypeEntryRef, RecipeTypeRegistry, vanilla_recipe_types,
 };
-
-pub(crate) use types::ErasedRecipe;

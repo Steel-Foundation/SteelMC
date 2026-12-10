@@ -1,5 +1,9 @@
 use std::io::Cursor;
 
+use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
+use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry};
+
 use super::core::write_registry_id;
 use super::*;
 use crate::data_components::components::OminousBottleAmplifier;
@@ -12,8 +16,6 @@ use crate::init_vanilla_registry;
 use crate::item_predicate::{AdventureModePredicate, BlockPredicate, LockCode};
 use crate::item_stack::ItemStack;
 use crate::{RegistryHolderSet, vanilla_blocks, vanilla_items, vanilla_potions};
-use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
-use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry};
 
 #[test]
 fn vanilla_predicate_types_follow_registry_order() {

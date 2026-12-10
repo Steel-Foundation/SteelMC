@@ -1,10 +1,11 @@
 //! Vanilla `/reload` backed by Steel's plugin resource reloaders.
 
-use steel_utils::{Identifier, translations};
 use text_components::TextComponent;
 use tokio::{sync::oneshot, task::JoinHandle};
 
-use super::super::{
+use steel_utils::{Identifier, translations};
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandResultSuspension, CommandResultSuspensionPoll, CommandSource,

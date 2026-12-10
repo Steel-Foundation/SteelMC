@@ -1,5 +1,19 @@
 use std::{collections::BTreeSet, ptr, sync::Arc};
 
+use glam::DVec3;
+use text_components::{Modifier, TextComponent, format::Color};
+
+use steel_math::{DEGREE_90, RAD_TO_DEG_F64, trig, wrap_degrees};
+use steel_protocol::packets::game::ChatTypeBound;
+use steel_registry::{
+    vanilla_game_rules::{
+        LOG_ADMIN_COMMANDS, MAX_COMMAND_FORKS, MAX_COMMAND_SEQUENCE_LENGTH, SEND_COMMAND_FEEDBACK,
+    },
+    world_clock::WorldClockRef,
+};
+use steel_utils::translations;
+
+use super::{CommandExecutionContext, GameProfileArgument, selector::EntitySelector};
 use crate::{
     command::{
         brigadier::CommandSyntaxError,
@@ -17,19 +31,6 @@ use crate::{
     server::Server,
     world::World,
 };
-use glam::DVec3;
-use steel_math::{DEGREE_90, RAD_TO_DEG_F64, trig, wrap_degrees};
-use steel_protocol::packets::game::ChatTypeBound;
-use steel_registry::{
-    vanilla_game_rules::{
-        LOG_ADMIN_COMMANDS, MAX_COMMAND_FORKS, MAX_COMMAND_SEQUENCE_LENGTH, SEND_COMMAND_FEEDBACK,
-    },
-    world_clock::WorldClockRef,
-};
-use steel_utils::translations;
-use text_components::{Modifier, TextComponent, format::Color};
-
-use super::{CommandExecutionContext, GameProfileArgument, selector::EntitySelector};
 
 type CommandResultCallbackFn = dyn Fn(bool, i32) + Send + Sync;
 
@@ -907,18 +908,18 @@ mod tests {
     use std::sync::Weak;
 
     use glam::DVec3;
-    use steel_registry::{entity_type::EntityTypeRef, vanilla_entities};
-    use steel_utils::Identifier;
     use text_components::TextComponent;
 
+    use steel_registry::{entity_type::EntityTypeRef, vanilla_entities};
+    use steel_utils::Identifier;
+
+    use super::{CommandAuthorizationContext, admin_broadcast_source_name, normalize_rotation};
     use crate::command::sender::CommandSender;
     use crate::entity::{Entity, EntityBase};
     use crate::permission::{
         PermissionContext, PermissionEntry, PermissionExpr, PermissionKey, PermissionSet,
         PermissionState,
     };
-
-    use super::{CommandAuthorizationContext, admin_broadcast_source_name, normalize_rotation};
 
     struct NamedTestEntity {
         base: EntityBase,

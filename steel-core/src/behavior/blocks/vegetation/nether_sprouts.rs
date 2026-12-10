@@ -5,16 +5,12 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, BlockStateId};
 
-use crate::{
-    behavior::{
-        BlockBehavior, BlockPlaceContext,
-        blocks::vegetation::{
-            Vegetation,
-            vegetation_block::{survival_update_shape, vegetation_can_survive},
-        },
-    },
-    world::{LevelReader, ScheduledTickAccess},
+use crate::behavior::blocks::vegetation::Vegetation;
+use crate::behavior::blocks::vegetation::vegetation_block::{
+    survival_update_shape, vegetation_can_survive,
 };
+use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::world::{LevelReader, ScheduledTickAccess};
 
 /// Behavior for Nether Sprouts
 #[block_behavior]

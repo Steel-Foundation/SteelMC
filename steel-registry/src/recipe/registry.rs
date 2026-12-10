@@ -1,6 +1,7 @@
 //! Heterogeneous recipe storage with typed per-type views.
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::{Downcast as _, DowncastType, Identifier};
 
 use super::{

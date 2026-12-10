@@ -1,15 +1,16 @@
 use glam::IVec3;
 use smallvec::SmallVec;
+
 use steel_registry::biome::BiomeRef;
 use steel_registry::structure::StructureRef;
 use steel_utils::{BoundingBox, ChunkPos};
+#[cfg(test)]
+use steel_worldgen::structure::StructureReferenceMap;
+use steel_worldgen::structure::StructureStart;
 
 use super::prelude::*;
 use super::sorter::{FeatureSorter, FeatureStepData};
 use crate::worldgen::structure::piece_placer::StructurePiecePlacer;
-#[cfg(test)]
-use steel_worldgen::structure::StructureReferenceMap;
-use steel_worldgen::structure::StructureStart;
 
 /// Runs the structure-piece and placed-feature decoration pass for a generator.
 #[derive(Debug)]

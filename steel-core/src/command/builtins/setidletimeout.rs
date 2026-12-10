@@ -1,16 +1,19 @@
 //! The vanilla `/setidletimeout` command.
 
+use std::sync::atomic::Ordering;
+
+use text_components::TextComponent;
+
+use steel_utils::Identifier;
+use steel_utils::translations::{
+    COMMANDS_SETIDLETIMEOUT_SUCCESS, COMMANDS_SETIDLETIMEOUT_SUCCESS_DISABLED,
+};
+
 use crate::command::brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError};
 use crate::command::execution::{
     CommandSource, SteelCommandContext, SteelCommandRuntime, argument, literal,
 };
 use crate::command::registration::CommandRegistration;
-use std::sync::atomic::Ordering;
-use steel_utils::Identifier;
-use steel_utils::translations::{
-    COMMANDS_SETIDLETIMEOUT_SUCCESS, COMMANDS_SETIDLETIMEOUT_SUCCESS_DISABLED,
-};
-use text_components::TextComponent;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("setidletimeout"), |_| command())

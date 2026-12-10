@@ -1,6 +1,8 @@
 #![expect(missing_docs, reason = "benchmarks")]
-use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
+
+use criterion::{Criterion, criterion_group, criterion_main};
+
 use steel_utils::random::{
     PositionalRandom, Random, legacy_random::LegacyRandom, name_hash::NameHash,
 };

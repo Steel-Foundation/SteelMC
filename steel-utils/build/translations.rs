@@ -1,9 +1,10 @@
+use std::str::FromStr;
+use std::{collections::BTreeMap, fs, path::Path};
+
 use proc_macro2::TokenStream;
 use quote::quote;
 use serde::Deserialize;
 use serde_json::Value;
-use std::str::FromStr;
-use std::{collections::BTreeMap, fs, path::Path};
 
 #[derive(Deserialize)]
 struct DeprecatedTranslations {
