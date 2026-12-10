@@ -1,13 +1,16 @@
-use crate::particle_type::ParticleOptions;
-use crate::particle_type::options::{get_tag, parse_identifier};
-use crate::position_source::{BlockPositionSource, PositionSource};
-use crate::{REGISTRY, RegistryExt, vanilla_position_source_types};
-use simdnbt::owned::NbtCompound;
 use std::io::Cursor;
+
+use simdnbt::owned::NbtCompound;
+
 use steel_utils::codec::VarInt;
 use steel_utils::nbt::{NbtNumeric, nbt_collection_values};
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{BlockPos, DowncastType, DowncastTypeKey};
+
+use crate::particle_type::ParticleOptions;
+use crate::particle_type::options::{get_tag, parse_identifier};
+use crate::position_source::{BlockPositionSource, PositionSource};
+use crate::{REGISTRY, RegistryExt, vanilla_position_source_types};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct VibrationParticleOption {

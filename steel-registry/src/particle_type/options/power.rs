@@ -1,9 +1,12 @@
-use crate::particle_type::ParticleOptions;
-use simdnbt::owned::NbtCompound;
 use std::io::Cursor;
+
+use simdnbt::owned::NbtCompound;
+
 use steel_utils::nbt::NbtNumeric;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, DowncastTypeKey};
+
+use crate::particle_type::ParticleOptions;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PowerParticleOption {

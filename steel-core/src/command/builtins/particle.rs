@@ -1,16 +1,16 @@
 //! Vanilla particle command.
 
-use super::super::{
-    brigadier::CommandNodeBuilder,
-    execution::{CommandSource, SteelCommandRuntime, literal},
-    registration::CommandRegistration,
-};
-use crate::command::brigadier::{ArgumentType, CommandSyntaxError};
-use crate::command::execution::{SteelArgumentType, SteelCommandContext, argument};
 use glam::DVec3;
+use text_components::TextComponent;
+
 use steel_utils::translations::{COMMANDS_PARTICLE_FAILED, COMMANDS_PARTICLE_SUCCESS};
 use steel_utils::{Identifier, translations};
-use text_components::TextComponent;
+
+use crate::command::brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError};
+use crate::command::execution::{
+    CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument, literal,
+};
+use crate::command::registration::CommandRegistration;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("particle"), |_| command())
@@ -118,7 +118,6 @@ fn send_particle(
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
     use crate::command::brigadier::{CommandDispatcher, NodeId};
 

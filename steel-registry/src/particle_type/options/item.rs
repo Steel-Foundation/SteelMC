@@ -1,13 +1,16 @@
+use std::io::Cursor;
+
+use simdnbt::FromNbtTag;
+use simdnbt::owned::NbtCompound;
+
+use steel_utils::nbt::NbtNumeric;
+use steel_utils::serial::{ReadFrom, WriteTo};
+use steel_utils::{DowncastType, DowncastTypeKey};
+
 use crate::data_components::DataComponentPatch;
 use crate::particle_type::ParticleOptions;
 use crate::particle_type::options::{get_tag, parse_identifier};
 use crate::{ItemStackTemplate, REGISTRY, RegistryExt, vanilla_items};
-use simdnbt::FromNbtTag;
-use simdnbt::owned::NbtCompound;
-use std::io::Cursor;
-use steel_utils::nbt::NbtNumeric;
-use steel_utils::serial::{ReadFrom, WriteTo};
-use steel_utils::{DowncastType, DowncastTypeKey};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemParticleOption {

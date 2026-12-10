@@ -1,10 +1,13 @@
-use crate::particle_type::ParticleOptions;
-use crate::particle_type::options::parse_rgb_color;
-use simdnbt::owned::NbtCompound;
 use std::io::Cursor;
+
+use simdnbt::owned::NbtCompound;
+
 use steel_utils::nbt::NbtNumeric;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, DowncastTypeKey, RgbColor};
+
+use crate::particle_type::ParticleOptions;
+use crate::particle_type::options::parse_rgb_color;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpellParticleOption {

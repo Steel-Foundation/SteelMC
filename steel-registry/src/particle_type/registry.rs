@@ -1,6 +1,8 @@
-use crate::particle_type::{ParticleType, ParticleTypeRef};
 use rustc_hash::FxHashMap;
+
 use steel_utils::Identifier;
+
+use crate::particle_type::{ParticleType, ParticleTypeRef};
 
 pub struct ParticleTypeRegistry {
     particle_types_by_id: Vec<ParticleTypeRef>,

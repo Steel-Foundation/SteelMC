@@ -4,12 +4,13 @@ mod registry;
 use std::fmt::{self, Debug, Formatter};
 use std::io::{Cursor, Error, Result, Write};
 
-use crate::{REGISTRY, RegistryExt};
 use simdnbt::owned::NbtCompound;
+
 use steel_utils::codec::VarInt;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier};
 
+use crate::{REGISTRY, RegistryExt};
 pub use options::{
     BlockParticleOption, ColorParticleOption, DustColorTransitionOptions, DustParticleOptions,
     GeyserBaseParticleOptions, GeyserParticleOptions, ItemParticleOption, PowerParticleOption,

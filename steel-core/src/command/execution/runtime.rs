@@ -6,6 +6,21 @@
     )
 )]
 
+use std::sync::Arc;
+
+use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
+
+use steel_registry::damage_type::DamageTypeRef;
+use steel_registry::data_components::vanilla_components::SwingAnimationType;
+use steel_registry::mob_effect::MobEffectRef;
+use steel_registry::particle_type::ParticleData;
+use steel_registry::{
+    enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
+    timeline::TimelineRef, world_clock::WorldClockRef,
+};
+use steel_utils::{DowncastType, Identifier, nbt::NbtPath, translations, types::GameType};
+
 use super::{
     BiomeOrTag, BlockInput, BlockPredicate, ChainModifiers, CommandResultSuspension, CommandSource,
     Coordinates, ExecutionCommandSource, ExecutionControl, GameProfileArgument, IntRange,
@@ -33,19 +48,6 @@ use crate::{
     player::Player,
     scoreboard::ScoreHolder,
 };
-use simdnbt::owned::NbtCompound;
-use std::sync::Arc;
-use steel_registry::damage_type::DamageTypeRef;
-use steel_registry::data_components::vanilla_components::SwingAnimationType;
-use steel_registry::mob_effect::MobEffectRef;
-use steel_registry::particle_type::ParticleData;
-use steel_registry::{
-    enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
-    timeline::TimelineRef, world_clock::WorldClockRef,
-};
-use steel_utils::{DowncastType, Identifier, nbt::NbtPath, translations, types::GameType};
-use text_components::TextComponent;
-
 /// Runtime model interpreted by Steel's tick-owned command scheduler.
 pub(crate) struct SteelCommandRuntime;
 

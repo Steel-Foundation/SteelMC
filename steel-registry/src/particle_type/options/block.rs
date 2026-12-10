@@ -1,11 +1,14 @@
-use crate::particle_type::ParticleOptions;
-use crate::particle_type::options::{get_tag, parse_identifier};
-use crate::{REGISTRY, RegistryExt};
-use simdnbt::owned::NbtCompound;
 use std::io::{Cursor, Error};
+
+use simdnbt::owned::NbtCompound;
+
 use steel_utils::codec::VarInt;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{BlockStateId, DowncastType, DowncastTypeKey};
+
+use crate::particle_type::ParticleOptions;
+use crate::particle_type::options::{get_tag, parse_identifier};
+use crate::{REGISTRY, RegistryExt};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlockParticleOption {

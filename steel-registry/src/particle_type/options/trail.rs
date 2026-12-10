@@ -1,12 +1,15 @@
-use crate::particle_type::ParticleOptions;
-use crate::particle_type::options::{get_tag, parse_dvec3, parse_rgb_color};
+use std::io::Cursor;
+
 use glam::DVec3;
 use simdnbt::owned::NbtCompound;
-use std::io::Cursor;
+
 use steel_utils::codec::VarInt;
 use steel_utils::nbt::NbtNumeric;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, DowncastTypeKey, RgbColor};
+
+use crate::particle_type::ParticleOptions;
+use crate::particle_type::options::{get_tag, parse_dvec3, parse_rgb_color};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrailParticleOption {

@@ -1,7 +1,10 @@
-use crate::particle_type::ParticleOptions;
 use simdnbt::owned::NbtCompound;
+
 use std::io::Cursor;
+
 use steel_utils::{DowncastType, DowncastTypeKey};
+
+use crate::particle_type::ParticleOptions;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SimpleParticleOptions;

@@ -1,9 +1,12 @@
-use crate::particle_type::ParticleOptions;
-use crate::particle_type::options::{get_tag, parse_argb_color};
-use simdnbt::owned::NbtCompound;
 use std::io::Cursor;
+
+use simdnbt::owned::NbtCompound;
+
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{ArgbColor, DowncastType, DowncastTypeKey};
+
+use crate::particle_type::ParticleOptions;
+use crate::particle_type::options::{get_tag, parse_argb_color};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ColorParticleOption {
