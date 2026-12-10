@@ -4,12 +4,14 @@
     reason = "build script lacks project type aliases"
 )]
 
+use std::{env, fs, path::Path, process::Command};
+
 use heck::ToShoutySnakeCase;
 use proc_macro2::Span;
 use serde::Deserialize;
-use std::{env, fs, path::Path, process::Command};
-use steel_utils as _;
 use syn::Ident;
+
+use steel_utils as _;
 
 mod blocks;
 mod candle_cakes;

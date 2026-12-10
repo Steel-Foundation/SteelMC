@@ -1,9 +1,10 @@
 //! Default world spawn command.
 
-use steel_utils::{BlockPos, Identifier, java::float_to_string, translations};
 use text_components::TextComponent;
 
-use super::super::{
+use steel_utils::{BlockPos, Identifier, java::float_to_string, translations};
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -85,12 +86,13 @@ fn set_spawn(
 
 #[cfg(test)]
 mod tests {
-    use super::super::create_dispatcher;
+    use steel_registry::init_vanilla_registry;
+
+    use crate::command::builtins::create_dispatcher;
     use crate::command::{
         brigadier::{CommandDispatcher, NodeId},
         execution::{CommandSource, SteelArgumentType, SteelCommandRuntime},
     };
-    use steel_registry::init_vanilla_registry;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

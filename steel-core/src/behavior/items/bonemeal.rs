@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use rand::RngExt;
+
 use steel_macros::item_behavior;
 use steel_registry::{
     REGISTRY, TaggedRegistryExt as _,

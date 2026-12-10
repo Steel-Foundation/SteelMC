@@ -1,7 +1,8 @@
 use glam::DVec3;
 
-use super::{landing_particle_count, landing_particle_position, look_at_rotation};
 use steel_utils::BlockPos;
+
+use super::{landing_particle_count, landing_particle_position, look_at_rotation};
 
 #[test]
 fn look_at_rotation_matches_vanilla_axes() {

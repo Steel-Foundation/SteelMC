@@ -7,6 +7,7 @@ use glam::DVec3;
 use rand::{Rng, RngExt, rng};
 use simdnbt::borrow::NbtCompound as NbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtList};
+
 use steel_math::DEGREE_360;
 use steel_registry::data_components::components::EntityData;
 use steel_registry::entity_type::{EntityTypeRef, MobCategory};
@@ -27,7 +28,7 @@ use crate::entity::{
     load_entity_recursive_owned, nbt_dvec3,
 };
 use crate::inventory::equipment::EquipmentSlot;
-use crate::loot::{LOOT_TABLES, LootContext, LootResult};
+use crate::loot::{LOOT_TABLES, LootContext, OperationResult};
 use crate::physics::{WorldCollisionProvider, has_collision};
 use crate::world::World;
 
@@ -625,7 +626,11 @@ fn random_spawn_position<R: Rng + ?Sized>(
     )
 }
 
-fn equip_from_table(world: &World, mob: &dyn Mob, equipment: &EquipmentTable) -> LootResult<()> {
+fn equip_from_table(
+    world: &World,
+    mob: &dyn Mob,
+    equipment: &EquipmentTable,
+) -> OperationResult<()> {
     let Some(table) = LOOT_TABLES.by_key(&equipment.loot_table) else {
         return Ok(());
     };

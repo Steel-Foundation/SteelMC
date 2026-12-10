@@ -1,5 +1,8 @@
 //! Exact `CombatTracker` port used for death messages and combat status.
 
+use text_components::interactivity::{ClickEvent, HoverEvent};
+use text_components::{Modifier as _, TextComponent};
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::damage_type::DeathMessageType;
 use steel_registry::data_components::vanilla_components::CUSTOM_NAME;
@@ -8,8 +11,6 @@ use steel_registry::vanilla_blocks;
 use steel_registry::vanilla_damage_type_tags;
 use steel_utils::BlockStateId;
 use steel_utils::translations::CHAT_SQUARE_BRACKETS;
-use text_components::interactivity::{ClickEvent, HoverEvent};
-use text_components::{Modifier as _, TextComponent};
 
 use super::DamageSource;
 use super::source::translated_message;
@@ -364,9 +365,10 @@ fn assisted_fall_message<E: LivingEntity + ?Sized>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_registry::damage_type::DamageType;
     use steel_registry::{init_vanilla_registry, vanilla_damage_types};
+
+    use super::*;
 
     fn entry(
         damage_type: &'static DamageType,

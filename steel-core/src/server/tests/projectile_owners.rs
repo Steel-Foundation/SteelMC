@@ -1,12 +1,12 @@
-use super::*;
+use steel_registry::packets::play::C_PLAYER_POSITION;
+use steel_registry::vanilla_game_rules;
+use steel_utils::{Identifier, types::Difficulty};
 
+use super::*;
 use crate::chunk::chunk_holder::TickingReadiness;
 use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
 use crate::level_data::GameTimeSource;
 use crate::test_support::create_test_world_with_time_source;
-use steel_registry::packets::play::C_PLAYER_POSITION;
-use steel_registry::vanilla_game_rules;
-use steel_utils::{Identifier, types::Difficulty};
 
 #[test]
 fn uuid_pearl_impact_overworld_to_nether() {

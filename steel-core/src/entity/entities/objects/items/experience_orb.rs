@@ -5,6 +5,7 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_math::DEGREE_360;
 use steel_protocol::packets::game::{CTakeItemEntity, SoundSource};
@@ -552,11 +553,11 @@ mod tests {
     use std::io::Cursor;
 
     use simdnbt::borrow::read_compound as read_borrowed_compound;
+
     use steel_registry::{init_vanilla_registry, vanilla_damage_types};
 
-    use crate::test_support::test_world;
-
     use super::*;
+    use crate::test_support::test_world;
 
     #[test]
     fn experience_value_buckets_match_vanilla() {

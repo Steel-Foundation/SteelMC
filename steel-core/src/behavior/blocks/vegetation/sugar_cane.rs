@@ -166,9 +166,8 @@ impl BlockBehavior for SugarCaneBlock {
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use crate::test_support::TestLevel;
-
     use super::*;
+    use crate::test_support::TestLevel;
 
     #[test]
     fn sugar_cane_update_shape_schedules_break_tick_when_unsupported() {

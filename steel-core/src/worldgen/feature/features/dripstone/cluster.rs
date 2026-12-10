@@ -5,8 +5,8 @@
 
 use steel_registry::vanilla_block_tags::BlockTag;
 
-use super::super::super::prelude::*;
-use super::super::super::runner::FeatureDecorationRunner;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 #[derive(Clone, Copy)]
 pub(in crate::worldgen::feature) struct DripstoneColumn {

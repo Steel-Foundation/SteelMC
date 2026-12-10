@@ -1,8 +1,10 @@
+use std::io::{Cursor, Error, Result, Write};
+use std::str::FromStr;
+
 use rustc_hash::FxHashMap;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
-use std::io::{Cursor, Error, Result, Write};
-use std::str::FromStr;
+
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::serial::{ReadFrom, WriteTo};
@@ -274,6 +276,7 @@ mod tests {
     use simdnbt::FromNbtTag;
     use simdnbt::borrow::{NbtTag as BorrowedNbtTag, read_tag};
     use simdnbt::owned::{NbtCompound, NbtTag};
+
     use steel_utils::Identifier;
 
     use super::SoundEventHolder;

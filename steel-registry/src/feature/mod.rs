@@ -6,6 +6,7 @@
 use std::sync::OnceLock;
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::Identifier;
 
 pub mod data;

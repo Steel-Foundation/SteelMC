@@ -1,8 +1,6 @@
 //! This module contains entity-related traits and types.
 
 mod container_user;
-pub use container_user::ContainerUser;
-
 use std::sync::Weak;
 use std::{
     any::try_as_dyn,
@@ -10,15 +8,15 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use crate::loot::LootTableRef;
-use crate::loot::{
-    DamageSourceInfo, EntityEquipmentRef, EntityEquipmentSlots, EntityRef, EntityRefFlags,
-    LootContext,
-};
 use glam::DVec3;
 use rustc_hash::FxHashSet;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+use text_components::{
+    Modifier as _, TextComponent, interactivity::HoverEvent, translation::TranslatedMessage,
+};
+use uuid::Uuid;
+
 use steel_math::{trig, wrap_degrees};
 use steel_protocol::packets::game::{
     AttributeSnapshot, CDamageEvent, CEntityEvent, CSwingAnimation, CTeleportEntity,
@@ -62,10 +60,6 @@ use steel_utils::{
     BlockPos, BlockStateId, ChunkPos, Direction, Downcast as _, ErasedType, Identifier,
     UuidExt as _, WorldAabb, axis::Axis, block_util::FoundRectangle, text::DisplayResolutor,
 };
-use text_components::{
-    Modifier as _, TextComponent, interactivity::HoverEvent, translation::TranslatedMessage,
-};
-use uuid::Uuid;
 
 use crate::behavior::{
     BLOCK_BEHAVIORS, BlockCollisionContext, BlockStateBehaviorExt as _, EntityFallOnContext,
@@ -76,6 +70,11 @@ use crate::chunk_saver::ChunkStorage;
 use crate::entity::attribute::{AttributeMap, AttributeModifier, AttributeModifierOperation};
 use crate::fluid::{LavaFluid, get_fluid_state, get_height};
 use crate::inventory::equipment::EquipmentSlot;
+use crate::loot::LootTableRef;
+use crate::loot::{
+    DamageSourceInfo, EntityEquipmentRef, EntityEquipmentSlots, EntityRef, EntityRefFlags,
+    LootContext,
+};
 use crate::physics::{
     COLLISION_EPSILON, CollisionWorld, EntityPhysicsState, MoveResult, MoverType,
     WorldCollisionProvider, move_entity as resolve_entity_movement,
@@ -83,7 +82,7 @@ use crate::physics::{
 use crate::world::game_event::GameEventContext;
 use crate::world::{ClipBlockShape, ClipFluid, Explosion, LevelReader, World};
 use crate::{enchantment_helper, entity::damage::DamageSource, player::Player};
-
+pub use container_user::ContainerUser;
 use entities::ExperienceOrbEntity;
 pub(crate) use living_base::MAX_EFFECT_AMPLIFIER;
 pub(crate) use living_base::MIN_EFFECT_AMPLIFIER;
@@ -851,6 +850,8 @@ mod synced_data;
 mod ticking;
 mod tracker;
 
+pub use steel_registry::entity_variant::{HorseMarkings, PandaGene};
+
 use crate::portal::{
     PortalKind, PortalProcessResult, PortalProcessor, PortalTicketTarget, TeleportPostAction,
     TeleportTransition, WorldChangeRequest, portal_shape::PortalShape,
@@ -927,7 +928,6 @@ pub(crate) use spawn::{
     apply_item_stack_components, create_entity_instance, load_entity_recursive_owned, spawn_entity,
 };
 pub(crate) use spawn_placements::SpawnPlacements;
-pub use steel_registry::entity_variant::{HorseMarkings, PandaGene};
 pub(crate) use storage::{EntityStorage, EntityStorageAddResult};
 pub use synced_data::{EntitySyncedData, LivingEntitySyncedData};
 pub(crate) use ticking::{snapshot_old_pos_and_rot_for_tick, tick_vehicle_passengers_if};

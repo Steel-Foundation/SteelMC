@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use text_components::TextComponent;
+
 use steel_macros::item_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::data_components::components::EntityData;
@@ -12,7 +14,6 @@ use steel_registry::stat::vanilla_stat_types;
 use steel_registry::{vanilla_game_events, vanilla_game_rules};
 use steel_utils::types::Difficulty;
 use steel_utils::{BlockPos, translations};
-use text_components::TextComponent;
 
 use crate::behavior::item_utils::get_player_pov_hit_result;
 use crate::behavior::{

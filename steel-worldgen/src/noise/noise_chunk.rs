@@ -13,6 +13,7 @@ use std::marker::PhantomData;
 use std::simd::f32x4;
 
 use glam::IVec3;
+
 use steel_utils::SIMD_BATCH;
 use steel_worldgen::density::{ColumnCache, DimensionNoises, NoiseSettings};
 

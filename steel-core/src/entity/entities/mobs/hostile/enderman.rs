@@ -6,6 +6,7 @@ use std::sync::Weak;
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_math::vector::normalize;
 use steel_protocol::packets::game::SoundSource;
@@ -478,10 +479,10 @@ impl LivingEntity for EndermanEntity {
         };
 
         let mut tool = ItemStack::new(&vanilla_items::DIAMOND_AXE);
-        {
-            let mut random = world.loot_random.lock();
-            ENDERMAN_LOOT_DROP.enchant(&mut tool, &mut random);
-        }
+        let _ = world.with_loot_random(None, 0, |random| {
+            ENDERMAN_LOOT_DROP.enchant(&mut tool, random);
+            Ok(())
+        });
         let context = BlockLootContext::new(&world, self.block_position())
             .with_tool(&tool)
             .with_entity(Some(self.as_entity_event_source()))
@@ -884,6 +885,7 @@ mod tests {
     use glam::DVec3;
     use simdnbt::borrow::read_compound;
     use simdnbt::owned::NbtCompound;
+
     use steel_registry::{
         init_vanilla_registry, vanilla_attributes, vanilla_blocks, vanilla_entities,
     };

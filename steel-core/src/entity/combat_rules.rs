@@ -1,7 +1,6 @@
+use super::damage::DamageSource;
 use crate::enchantment_helper::{self, EnchantmentDamageContext};
 use crate::entity::LivingEntity;
-
-use super::damage::DamageSource;
 
 const MAX_ARMOR: f32 = 20.0;
 const ARMOR_PROTECTION_DIVIDER: f32 = 25.0;

@@ -2,6 +2,7 @@
 
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::vanilla_game_rules::{FORGIVE_DEAD_PLAYERS, UNIVERSAL_ANGER};
 use steel_utils::TICKS_PER_SECOND;
 use steel_utils::locks::SyncMutex;

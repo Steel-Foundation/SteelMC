@@ -1,14 +1,16 @@
 use std::collections::BTreeSet;
 
-use super::*;
-use crate::entity::{
-    entities::objects::vehicles::AbstractMinecart, leash::Leashable, pushing::EntityPush,
-};
 use rand::{RngExt, rng};
+
 use steel_math::trig;
 use steel_math::{DEGREE_90, RAD_TO_DEG_F64};
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::nbt::{NbtNumeric, nbt_collection_values};
+
+use super::*;
+use crate::entity::{
+    entities::objects::vehicles::AbstractMinecart, leash::Leashable, pushing::EntityPush,
+};
 
 /// Vanilla `Entity.refreshDimensions` small-entity limit: only entities at most
 /// this wide and tall (in blocks) get their position fudged after growing.
@@ -2069,6 +2071,11 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     fn look_angle(&self) -> DVec3 {
         let (yaw, pitch) = self.rotation();
         self.calculate_view_vector(pitch, yaw)
+    }
+
+    /// Returns the unit look-direction vector from this entity's pitch and head yaw.
+    fn head_look_angle(&self) -> DVec3 {
+        self.calculate_view_vector(self.rotation().1, self.head_yaw())
     }
 
     /// Returns the vanilla offset for the hand holding `item`.

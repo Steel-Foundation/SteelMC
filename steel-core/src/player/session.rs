@@ -148,13 +148,12 @@ impl PlayerSession {
 mod tests {
     use std::sync::{Arc, Weak};
 
+    use super::PlayerSession;
     use crate::{
         entity::Entity as _,
         player::{ClientInformation, Player},
         test_support::{TestPlayerBuilder, fresh_test_world},
     };
-
-    use super::PlayerSession;
 
     fn replacement_for(player: &Arc<Player>, session: Arc<PlayerSession>) -> Arc<Player> {
         Arc::new(Player::new(

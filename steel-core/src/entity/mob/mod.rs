@@ -3,19 +3,12 @@
 mod pathfinder;
 mod spawn_armor;
 
-use crate::entity::leash::{LeashData, Leashable};
-pub use pathfinder::PathfinderMob;
-use pathfinder::tick_path_navigation_target;
-#[cfg(test)]
-use pathfinder::{find_ground_path_target_surface, path_end_node_can_reach_target};
-use spawn_armor::VANILLA_SPAWN_ARMOR_TIERS;
-
 use std::sync::Arc;
 
-use crate::loot::{LOOT_TABLES, LootTableRef};
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
+
 use steel_math::trig;
 use steel_math::{DEG_TO_RAD, DEGREE_90, DEGREE_360, RAD_TO_DEG, fast_floor, wrap_degrees};
 use steel_protocol::packets::game::CTakeItemEntity;
@@ -58,15 +51,22 @@ use crate::entity::attribute::{AttributeModifier, AttributeModifierOperation};
 use crate::entity::conversion::{AfterConversion, convert_to as convert_mob};
 use crate::entity::damage::DamageSource;
 use crate::entity::entities::objects::items::ItemEntity;
+use crate::entity::leash::{LeashData, Leashable};
 use crate::entity::{
     ConversionParams, Entity, EntitySpawnReason, LivingEntity, LivingTravelInput, RemovalReason,
     SharedEntity, SpawnGroupData, WeakEntity,
 };
 use crate::inventory::equipment::EquipmentSlot;
+use crate::loot::{LOOT_TABLES, LootTableRef};
 use crate::physics::MoveResult;
 use crate::player::Player;
 use crate::world::game_event::GameEventContext;
 use crate::world::{DifficultyInstance, LevelReader, World};
+pub use pathfinder::PathfinderMob;
+use pathfinder::tick_path_navigation_target;
+#[cfg(test)]
+use pathfinder::{find_ground_path_target_surface, path_end_node_can_reach_target};
+use spawn_armor::VANILLA_SPAWN_ARMOR_TIERS;
 
 const MOB_FLAG_NO_AI: i8 = 1;
 const MOB_FLAG_LEFT_HANDED: i8 = 2;

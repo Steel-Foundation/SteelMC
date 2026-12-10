@@ -1,5 +1,5 @@
 //! Grindstone menu.
-use crate::player::player_inventory::Prediction;
+use std::cmp::max;
 use std::sync::Arc;
 
 use steel_registry::data_components::vanilla_components::MAX_DAMAGE;
@@ -19,6 +19,7 @@ use steel_utils::{
     locks::{IntoShared, Shared},
 };
 
+use crate::player::player_inventory::Prediction;
 use crate::{
     inventory::{
         container::{ResultContainer, SimpleContainer},
@@ -29,8 +30,6 @@ use crate::{
     player::player_inventory::PlayerInventory,
     world::World,
 };
-
-use std::cmp::max;
 
 /// Builds the grindstone menu.
 #[must_use]

@@ -2,6 +2,7 @@ use std::iter::once;
 use std::sync::{Arc, atomic::Ordering};
 
 use glam::DVec3;
+
 use steel_registry::vanilla_game_rules::MAX_ENTITY_CRAMMING;
 use steel_utils::ChunkPos;
 

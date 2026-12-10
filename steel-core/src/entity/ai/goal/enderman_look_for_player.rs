@@ -1,6 +1,7 @@
 //! Finds players that stare at or anger an enderman.
 
 use glam::DVec3;
+
 use steel_utils::Downcast as _;
 
 use super::reduced_tick_delay;

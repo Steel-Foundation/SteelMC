@@ -4,13 +4,9 @@ mod suggestions;
 
 use std::sync::Arc;
 
-pub(super) use self::suggestions::{suggest_block_inputs, suggest_blocks};
-use super::argument::parse_identifier;
-use crate::{
-    command::brigadier::{CommandSyntaxError, CommandSyntaxErrorKind, StringReader},
-    world::World,
-};
 use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
+
 use steel_registry::{
     REGISTRY, RegistryExt as _, TaggedRegistryExt as _,
     blocks::{BlockRef, block_state_ext::BlockStateExt},
@@ -21,7 +17,13 @@ use steel_utils::{
     translations,
     types::UpdateFlags,
 };
-use text_components::TextComponent;
+
+pub(super) use self::suggestions::{suggest_block_inputs, suggest_blocks};
+use super::argument::parse_identifier;
+use crate::{
+    command::brigadier::{CommandSyntaxError, CommandSyntaxErrorKind, StringReader},
+    world::World,
+};
 
 type BlockProperties = Vec<(Box<str>, Box<str>)>;
 

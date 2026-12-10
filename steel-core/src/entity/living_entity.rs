@@ -1,6 +1,7 @@
 use std::f32::consts::PI;
 
-use crate::loot::{LOOT_TABLES, LootResult};
+use text_components::TextComponent;
+
 use steel_math::vector::{NORMALIZE_EPSILON as VEC3_NORMALIZE_EPSILON, normalize};
 use steel_math::{DEGREE_90, RAD_TO_DEG_F64, round_f32, trig};
 use steel_registry::data_components::vanilla_components::{
@@ -13,7 +14,6 @@ use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
 use steel_registry::{DyeColor, Tag, vanilla_custom_stats};
 use steel_utils::TICKS_PER_SECOND;
 use steel_utils::nbt::NbtValueInput as _;
-use text_components::TextComponent;
 
 use super::entity::compute_modified_friction;
 use super::*;
@@ -25,6 +25,7 @@ use crate::entity::blocks_attacks;
 use crate::entity::consume_effect::apply_consume_effect;
 use crate::entity::damage::{FallLocation, RecentDamageSource, death_message};
 use crate::entity::pushing::EntityPush;
+use crate::loot::{LOOT_TABLES, OperationResult};
 
 const BED_SLEEP_POSITION_OFFSET: f64 = 0.125;
 /// Vanilla `LivingEntity.aiStep` water damage for water-sensitive entities.
@@ -3707,7 +3708,7 @@ fn death_loot_items_with_rng<E: LivingEntity + ?Sized>(
     source: &DamageSource,
     killed_by_player: bool,
     rng: &mut RandomSource,
-) -> LootResult<Vec<ItemStack>> {
+) -> OperationResult<Vec<ItemStack>> {
     let causing_entity = source.causing_entity().map(AsRef::as_ref);
     let direct_entity = source.direct_entity().map(AsRef::as_ref);
     let last_damage_player = if killed_by_player {
@@ -3787,7 +3788,7 @@ pub(crate) fn shearing_loot_items_with_rng<E: LivingEntity + ?Sized>(
     loot_table: LootTableRef,
     tool: &ItemStack,
     rng: &mut RandomSource,
-) -> LootResult<Vec<ItemStack>> {
+) -> OperationResult<Vec<ItemStack>> {
     let position = entity.position();
     let equipment = living_loot_equipment(entity);
     let mut context = LootContext::new(rng)

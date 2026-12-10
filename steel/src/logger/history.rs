@@ -1,6 +1,8 @@
-use crate::logger::{LogState, Move};
 use std::{borrow::Cow, collections::VecDeque, io::Result, path::PathBuf};
+
 use tokio::{fs, io::AsyncWriteExt};
+
+use crate::logger::{LogState, Move};
 
 pub struct History {
     pub path: PathBuf,

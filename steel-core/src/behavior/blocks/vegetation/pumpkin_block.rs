@@ -1,15 +1,8 @@
-use crate::behavior::block::drop_from_block_interact_loot_table;
-use crate::behavior::{
-    BlockBehavior, BlockPlaceContext, BlockRef, InteractionResult, InventoryAccess,
-};
-use crate::entity::Entity;
-use crate::loot::vanilla_loot_tables;
-use crate::player::Player;
-use crate::world::World;
-use crate::world::game_event::GameEventContext;
+use std::sync::Arc;
+
 use glam::DVec3;
 use rand::RngExt;
-use std::sync::Arc;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, Direction, EnumProperty};
@@ -19,6 +12,16 @@ use steel_registry::{sound_events, vanilla_blocks, vanilla_game_events, vanilla_
 use steel_utils::axis::Axis;
 use steel_utils::types::{InteractionHand, UpdateFlags};
 use steel_utils::{BlockPos, BlockStateId};
+
+use crate::behavior::block::drop_from_block_interact_loot_table;
+use crate::behavior::{
+    BlockBehavior, BlockPlaceContext, BlockRef, InteractionResult, InventoryAccess,
+};
+use crate::entity::Entity;
+use crate::loot::vanilla_loot_tables;
+use crate::player::Player;
+use crate::world::World;
+use crate::world::game_event::GameEventContext;
 
 /// Behavior for pumpkins.
 #[block_behavior]

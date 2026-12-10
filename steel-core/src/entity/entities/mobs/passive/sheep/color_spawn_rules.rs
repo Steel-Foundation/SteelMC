@@ -1,9 +1,10 @@
+use SheepColorProvider::{Single, Weighted};
+
 use steel_registry::biome::BiomeRef;
 use steel_registry::{DyeColor, vanilla_biome_tags::BiomeTag};
 use steel_utils::random::Random;
 
 use super::SheepEntity;
-use SheepColorProvider::{Single, Weighted};
 
 pub(super) const TEMPERATE_SPAWN_CONFIGURATION: SheepColorProvider = Weighted(&[
     (Single(DyeColor::Black), 5),

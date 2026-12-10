@@ -1,3 +1,6 @@
+use steel_protocol::packets::game::SPunch;
+use steel_utils::types::InteractionHand;
+
 use super::{
     AttributeModifier, AttributeModifierOperation, Axis, BlockCollisionContext, BlockPos,
     CBlockChangedAck, CChangeDifficulty, CGameEvent, CPlayerInfoUpdate,
@@ -7,8 +10,6 @@ use super::{
     player_can_change_difficulty, shapes, vanilla_attributes,
 };
 use crate::behavior::blocks::PowderSnowBlock;
-use steel_protocol::packets::game::SPunch;
-use steel_utils::types::InteractionHand;
 
 impl Player {
     /// Default reach distance for block interactions, in blocks.

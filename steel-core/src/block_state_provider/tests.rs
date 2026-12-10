@@ -13,9 +13,8 @@ use steel_utils::random::{
 };
 use steel_utils::{BlockPos, Direction};
 
-use crate::test_support::TestLevel;
-
 use super::BlockStateProviderEvaluator;
+use crate::test_support::TestLevel;
 
 #[test]
 fn empty_random_block_providers_preserve_the_block_without_consuming_randomness() {

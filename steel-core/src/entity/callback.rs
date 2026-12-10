@@ -3,6 +3,7 @@
 use std::sync::Weak;
 
 use glam::DVec3;
+
 use steel_utils::{ChunkPos, WorldAabb};
 
 use super::EntityMoveError;

@@ -1,11 +1,12 @@
-use crate::behavior::{BlockBehavior, BlockPlaceContext};
-use crate::world::{LevelReader, ScheduledTickAccess};
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, EnumProperty};
 use steel_registry::{vanilla_blocks, vanilla_fluids};
 use steel_utils::{BlockPos, BlockStateId, Direction};
+
+use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::world::{LevelReader, ScheduledTickAccess};
 
 /// Whether the ladder is waterlogged or not.
 const WATERLOGGED: &BoolProperty = &BlockStateProperties::WATERLOGGED;
@@ -94,10 +95,11 @@ fn can_attach_to(world: &dyn LevelReader, pos: BlockPos, direction: Direction) -
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_registry::fluid::FluidRef;
     use steel_registry::init_vanilla_registry;
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
+
+    use super::*;
 
     struct EmptyLevel;
 

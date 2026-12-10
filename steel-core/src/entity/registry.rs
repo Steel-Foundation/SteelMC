@@ -7,13 +7,14 @@ use glam::DVec3;
 use simdnbt::borrow::{
     BaseNbtCompound as BorrowedNbtCompound, NbtCompound as BorrowedNbtCompoundView,
 };
+use uuid::Uuid;
+
 use steel_registry::RegistryExt;
 use steel_registry::biome::BiomeRef;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::{REGISTRY, RegistryEntry};
 use steel_utils::BlockPos;
 use steel_utils::random::RandomSource;
-use uuid::Uuid;
 
 use super::generated_entities::{
     register_entity_factories, register_spawn_rules, register_worldgen_creature_spawns,
@@ -365,12 +366,12 @@ mod tests {
 
     use simdnbt::borrow::read_compound as read_borrowed_compound;
     use simdnbt::owned::NbtCompound;
+
     use steel_registry::init_vanilla_registry;
     use steel_registry::vanilla_entities;
 
-    use crate::entity::entities::PigEntity;
-
     use super::*;
+    use crate::entity::entities::PigEntity;
     use crate::test_support::TestEntity;
 
     #[test]

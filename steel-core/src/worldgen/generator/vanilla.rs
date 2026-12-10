@@ -4,6 +4,7 @@ use std::{cell::Cell, iter, marker::PhantomData, sync::Arc};
 use glam::{DVec3, IVec3};
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
+
 use steel_math::lerp2;
 use steel_registry::biome::BiomeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -13,14 +14,23 @@ use steel_utils::random::{
     Random, RandomSource, RandomSplitter, legacy_random::LegacyRandom, xoroshiro::Xoroshiro,
 };
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, DowncastType, DowncastTypeKey, Identifier};
+use steel_worldgen::biomes::obfuscate_biome_seed;
+use steel_worldgen::biomes::{BiomeSourceKind, OverworldClimateSampler};
 use steel_worldgen::density::{ColumnCache, DimensionNoises, NoiseSettings};
 use steel_worldgen::density_functions::{
     end::EndNoises, nether::NetherNoises, overworld::OverworldNoises,
 };
+use steel_worldgen::noise::Beardifier;
+use steel_worldgen::noise::NoiseChunk;
+use steel_worldgen::noise::OreVeinifier;
+use steel_worldgen::noise::{Aquifer, AquiferResult, LazyAquifer, preliminary_surface_level};
+use steel_worldgen::noise::{CornerColumnStore, PreliminarySurfaceStore};
 use steel_worldgen::noise_parameters::get_noise_parameters;
+use steel_worldgen::structure::GenerationContext;
 use steel_worldgen::surface::{
     SurfaceBiomeProvider, SurfaceConditionNoiseCache, SurfaceRuleContext,
 };
+use steel_worldgen::surface_partial::PartialSurfaceOutcome;
 
 use crate::chunk::Chunk;
 use crate::chunk::heightmap::{Heightmap, HeightmapType};
@@ -39,15 +49,6 @@ use crate::worldgen::material_ore_vein_column_range;
 use crate::worldgen::region::WorldGenRegion;
 use crate::worldgen::structure::{StructureGenerator, create_structures};
 use crate::worldgen::surface::SurfaceSystem;
-use steel_worldgen::biomes::obfuscate_biome_seed;
-use steel_worldgen::biomes::{BiomeSourceKind, OverworldClimateSampler};
-use steel_worldgen::noise::Beardifier;
-use steel_worldgen::noise::NoiseChunk;
-use steel_worldgen::noise::OreVeinifier;
-use steel_worldgen::noise::{Aquifer, AquiferResult, LazyAquifer, preliminary_surface_level};
-use steel_worldgen::noise::{CornerColumnStore, PreliminarySurfaceStore};
-use steel_worldgen::structure::GenerationContext;
-use steel_worldgen::surface_partial::PartialSurfaceOutcome;
 
 const CARVER_SOURCE_CHUNK_COUNT: usize = 17 * 17;
 
@@ -369,6 +370,14 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
         self.biome_source
             .chunk_sampler()
             .sample(quart_x, quart_y, quart_z)
+    }
+
+    fn noise_biomes(&self, positions: &[IVec3]) -> Vec<BiomeRef> {
+        let mut sampler = self.biome_source.chunk_sampler();
+        positions
+            .iter()
+            .map(|pos| sampler.sample(pos.x, pos.y, pos.z))
+            .collect()
     }
 
     fn initial_spawn_search_origin(&self) -> BlockPos {
@@ -1184,6 +1193,12 @@ pub(crate) fn fuzzed_biome_at_block<F: FnMut(IVec3) -> u16>(
     pos: BlockPos,
     mut quart_biome: F,
 ) -> u16 {
+    quart_biome(fuzzed_biome_quart_position(biome_zoom_seed, pos))
+}
+
+/// Selects the quart cell before its biome is read, allowing callers to request
+/// the cell's chunk without substituting generator output for persisted biomes.
+pub(crate) fn fuzzed_biome_quart_position(biome_zoom_seed: i64, pos: BlockPos) -> IVec3 {
     let abs = pos.0 - IVec3::splat(2);
     let parent = IVec3::new(abs.x >> 2, abs.y >> 2, abs.z >> 2);
     let fract = DVec3::new(
@@ -1230,7 +1245,7 @@ pub(crate) fn fuzzed_biome_at_block<F: FnMut(IVec3) -> u16>(
         }
     }
 
-    let b = IVec3::new(
+    IVec3::new(
         if (min_i & 4) == 0 {
             parent.x
         } else {
@@ -1246,8 +1261,7 @@ pub(crate) fn fuzzed_biome_at_block<F: FnMut(IVec3) -> u16>(
         } else {
             parent.z + 1
         },
-    );
-    quart_biome(b)
+    )
 }
 
 #[cfg(test)]
@@ -1255,6 +1269,7 @@ mod tests {
     use std::sync::Weak;
 
     use glam::IVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_dimension_types};
     use steel_worldgen::biomes::BiomeSourceKind;
 
@@ -1270,8 +1285,9 @@ mod tests {
 
     #[test]
     fn fixed_biome_overworld_keeps_climate_spawn_origin() {
-        use super::{NoiseSpawnTarget as _, OverworldNoises};
         use steel_registry::vanilla_biomes;
+
+        use super::{NoiseSpawnTarget as _, OverworldNoises};
 
         let seed = 12_345;
         assert_eq!(

@@ -10,6 +10,7 @@ use simdnbt::borrow::{
     read_compound as read_borrowed_compound,
 };
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::BlockStateProperties;
 use steel_registry::data_components::vanilla_components::JUKEBOX_PLAYABLE;
@@ -377,6 +378,8 @@ impl BlockEntity for JukeboxBlockEntity {
 #[cfg(test)]
 mod tests {
     use simdnbt::borrow::read_compound;
+    use text_components::TextComponent;
+
     use steel_registry::data_components::components::JukeboxPlayable;
     use steel_registry::jukebox_song::JukeboxSongValue;
     use steel_registry::sound_event::SoundEventHolder;
@@ -384,7 +387,6 @@ mod tests {
         init_vanilla_registry, vanilla_blocks, vanilla_items, vanilla_jukebox_songs,
     };
     use steel_utils::Identifier;
-    use text_components::TextComponent;
 
     use super::*;
 

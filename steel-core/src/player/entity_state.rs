@@ -220,9 +220,8 @@ impl Player {
 mod tests {
     use steel_registry::entity_type::EntityAttachment;
 
-    use crate::entity::{SwimmingEnvironment, select_swimming_state};
-
     use super::*;
+    use crate::entity::{SwimmingEnvironment, select_swimming_state};
 
     fn assert_vec3_close(left: glam::DVec3, right: glam::DVec3) {
         let diff = left - right;

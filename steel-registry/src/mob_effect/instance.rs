@@ -6,6 +6,7 @@ use std::str::FromStr;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::Identifier;
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
@@ -458,6 +459,7 @@ mod tests {
     use std::io::Cursor;
 
     use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 
     use super::{MobEffectInstance, MobEffectInstanceDetails};

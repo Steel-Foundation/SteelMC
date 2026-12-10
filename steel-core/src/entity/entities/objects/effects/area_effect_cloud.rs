@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+
 use steel_macros::entity_behavior;
 use steel_registry::MobEffectInstance as RegistryMobEffectInstance;
 use steel_registry::blocks::behavior::PushReaction;

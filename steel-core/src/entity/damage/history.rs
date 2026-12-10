@@ -2,12 +2,12 @@ use std::mem;
 use std::sync::{Arc, Weak};
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::locks::SyncMutex;
 
+use super::DamageSource;
 use crate::entity::{EntityBase, EntityGeneration};
 use crate::level_data::GameTime;
-
-use super::DamageSource;
 
 mod binding;
 mod source;
