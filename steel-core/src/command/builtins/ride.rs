@@ -109,9 +109,9 @@ fn dismount(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, CommandSynt
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
     use crate::command::brigadier::{CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 
@@ -153,7 +153,7 @@ mod tests {
         let vehicle = child(&dispatcher, mount, "vehicle");
         assert_eq!(
             dispatcher
-                .node(target)
+                .node(vehicle)
                 .and_then(|node| node.argument_type()),
             Some(&SteelArgumentType::entity())
         );
