@@ -2,9 +2,10 @@
 
 use std::sync::Arc;
 
-use crate::entity::Entity;
-use crate::worldgen::generator::ChunkGenerator;
+use glam::DVec3;
+
 use steel_macros::item_behavior;
+use steel_math::lerp;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, Direction};
@@ -21,12 +22,12 @@ use crate::behavior::ItemBehavior;
 use crate::behavior::block::push_entities_up;
 use crate::behavior::context::{InteractionResult, UseOnContext};
 use crate::behavior::item_utils::get_player_pov_hit_result;
+use crate::entity::Entity;
 use crate::entity::entities::EyeOfEnderEntity;
 use crate::entity::{SharedEntity, next_entity_id};
 use crate::world::game_event::GameEventContext;
 use crate::world::{ClipFluid, LevelReader, World};
-
-use glam::DVec3;
+use crate::worldgen::generator::ChunkGenerator;
 
 const END_PORTAL_PATTERN_DISTANCE: i32 = 5;
 const END_PORTAL_PATTERN: [[char; 5]; 5] = [
@@ -122,7 +123,7 @@ impl ItemBehavior for EnderEyeItem {
 
         let Some(structures) = REGISTRY
             .structures
-            .get_tag(&vanilla_structure_tags::StructureTag::EYE_OF_ENDER_LOCATED)
+            .get_tag(vanilla_structure_tags::StructureTag::EYE_OF_ENDER_LOCATED)
         else {
             log::debug!("Can't find `EYE_OF_ENDER_LOCATED` tag");
             return InteractionResult::Consume;
@@ -167,7 +168,7 @@ impl ItemBehavior for EnderEyeItem {
             &GameEventContext::new(Some(context.player.as_ref()), None),
         );
 
-        let pitch = 0.4 / rand::random_range(0.8..1.2);
+        let pitch = lerp(rand::random::<f32>(), 0.33, 0.5);
         world.play_sound_at(
             &sound_events::ENTITY_ENDER_EYE_LAUNCH,
             SoundSource::Neutral,
@@ -305,9 +306,8 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
     use steel_utils::{BlockPos, BlockStateId};
 
-    use crate::test_support::TestLevel;
-
     use super::find_completed_end_portal_origin;
+    use crate::test_support::TestLevel;
 
     fn eye_frame(facing: Direction) -> BlockStateId {
         vanilla_blocks::END_PORTAL_FRAME

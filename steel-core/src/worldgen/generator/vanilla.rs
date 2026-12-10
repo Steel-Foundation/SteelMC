@@ -4,6 +4,7 @@ use std::{cell::Cell, iter, marker::PhantomData, sync::Arc};
 use glam::{DVec3, IVec3};
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
+
 use steel_math::lerp2;
 use steel_registry::biome::BiomeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -13,17 +14,27 @@ use steel_utils::random::{
     Random, RandomSource, RandomSplitter, legacy_random::LegacyRandom, xoroshiro::Xoroshiro,
 };
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, DowncastType, DowncastTypeKey, Identifier};
+use steel_worldgen::biomes::obfuscate_biome_seed;
+use steel_worldgen::biomes::{BiomeSourceKind, OverworldClimateSampler};
 use steel_worldgen::density::{ColumnCache, DimensionNoises, NoiseSettings};
 use steel_worldgen::density_functions::{
     end::EndNoises, nether::NetherNoises, overworld::OverworldNoises,
 };
+use steel_worldgen::noise::Beardifier;
+use steel_worldgen::noise::NoiseChunk;
+use steel_worldgen::noise::OreVeinifier;
+use steel_worldgen::noise::{Aquifer, AquiferResult, LazyAquifer, preliminary_surface_level};
+use steel_worldgen::noise::{CornerColumnStore, PreliminarySurfaceStore};
 use steel_worldgen::noise_parameters::get_noise_parameters;
+use steel_worldgen::structure::GenerationContext;
 use steel_worldgen::surface::{
     SurfaceBiomeProvider, SurfaceConditionNoiseCache, SurfaceRuleContext,
 };
+use steel_worldgen::surface_partial::PartialSurfaceOutcome;
 
 use crate::chunk::Chunk;
 use crate::chunk::heightmap::{Heightmap, HeightmapType};
+use crate::chunk::paletted_container::BlockPalette;
 use crate::worldgen::carver::{
     CarveRun, CarverBlockIds, CarvingContext, CarvingMask, PreliminarySurfaceCorners, SourceChunk,
 };
@@ -34,18 +45,10 @@ use crate::worldgen::generator::surface_biomes::{
 use crate::worldgen::generator::{
     ChunkGenerator, GenerationChunk, TerrainPhase, worldgen_region_random_from_splitter,
 };
+use crate::worldgen::material_ore_vein_column_range;
 use crate::worldgen::region::WorldGenRegion;
 use crate::worldgen::structure::{StructureGenerator, create_structures};
 use crate::worldgen::surface::SurfaceSystem;
-use steel_worldgen::biomes::obfuscate_biome_seed;
-use steel_worldgen::biomes::{BiomeSourceKind, OverworldClimateSampler};
-use steel_worldgen::noise::Beardifier;
-use steel_worldgen::noise::NoiseChunk;
-use steel_worldgen::noise::OreVeinifier;
-use steel_worldgen::noise::{Aquifer, AquiferResult, LazyAquifer, preliminary_surface_level};
-use steel_worldgen::noise::{CornerColumnStore, PreliminarySurfaceStore};
-use steel_worldgen::structure::GenerationContext;
-use steel_worldgen::surface_partial::PartialSurfaceOutcome;
 
 const CARVER_SOURCE_CHUNK_COUNT: usize = 17 * 17;
 
@@ -66,7 +69,7 @@ pub trait VanillaPostNoiseStateType: DimensionNoises + 'static {
     /// Recovers the concrete Aquifer at a later generation stage.
     fn post_noise_aquifer(state: &mut Self::State) -> &mut Aquifer<Self>;
 
-    /// dense ore values from `Settings::MIN_Y`, up to `material_ore_vein_value_height`
+    /// Material ore values ordered by local X, local Z, relative Y, then rule value.
     fn material_ore_vein_values(state: &mut Self::State) -> Arc<[f32]>;
 }
 
@@ -329,6 +332,29 @@ impl<N: VanillaPostNoiseStateType> VanillaGenerator<N> {
             ),
         }
     }
+    fn stone_depth_below(
+        column: &[BlockStateId],
+        y: i32,
+        min_y: i32,
+        next_ceiling_y: &mut i32,
+        needs_material_lookup: impl Fn(BlockStateId) -> bool,
+    ) -> i32 {
+        if *next_ceiling_y >= y {
+            *next_ceiling_y = min_y;
+
+            for below_y in (min_y..y).rev() {
+                let state = column[(below_y - min_y) as usize];
+                if needs_material_lookup(state)
+                    && (state.is_air() || state.get_block().config.liquid)
+                {
+                    *next_ceiling_y = below_y + 1;
+                    break;
+                }
+            }
+        }
+
+        y - *next_ceiling_y + 1
+    }
 }
 
 impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for VanillaGenerator<N> {
@@ -344,6 +370,14 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
         self.biome_source
             .chunk_sampler()
             .sample(quart_x, quart_y, quart_z)
+    }
+
+    fn noise_biomes(&self, positions: &[IVec3]) -> Vec<BiomeRef> {
+        let mut sampler = self.biome_source.chunk_sampler();
+        positions
+            .iter()
+            .map(|pos| sampler.sample(pos.x, pos.y, pos.z))
+            .collect()
     }
 
     fn initial_spawn_search_origin(&self) -> BlockPos {
@@ -505,20 +539,19 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
         } else {
             N::material_ore_vein_value_height()
         };
+        let material_column_size = material_value_height * material_value_count;
 
         let unsampled_air_min_y = aquifer
             .unsampled_air_min_y()
             .max(min_y + material_value_height as i32);
 
         // An exact-length iterator allocates the retained Arc slice directly.
-        let mut material_ore_vein_values: Arc<[f32]> = iter::repeat_n(
-            0.0_f32,
-            16 * 16 * material_value_height * material_value_count,
-        )
-        .collect();
+        let mut material_ore_vein_values: Arc<[f32]> =
+            iter::repeat_n(0.0_f32, 16 * 16 * material_column_size).collect();
 
         let material_values = Arc::make_mut(&mut material_ore_vein_values);
         let mut material_cache = N::ColumnCache::default();
+        let mut material_column_start = 0;
         noise_chunk.fill(
             noises,
             &mut column_cache,
@@ -534,6 +567,9 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                     }
                     prev_x = local_x;
                     prev_z = local_z;
+                    material_column_start =
+                        material_ore_vein_column_range(local_x, local_z, material_column_size)
+                            .start;
                     ocean_floor_complete = false;
                     world_surface_complete = false;
                 }
@@ -543,8 +579,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                 let world_z = chunk_min_z + local_z as i32;
 
                 if material_value_count != 0 && relative_y < material_value_height {
-                    let offset =
-                        (relative_y * 16 * 16 + local_z * 16 + local_x) * material_value_count;
+                    let offset = material_column_start + relative_y * material_value_count;
                     noises.fill_material_ore_vein_values(
                         &mut material_cache,
                         interpolated,
@@ -628,7 +663,12 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
             .unwrap_or_else(|| Arc::from([]));
         let material_ore_vein_value_count = N::material_ore_vein_value_count();
         let material_ore_vein_count = material_ore_vein_value_count / 2;
+        let material_column_size =
+            N::material_ore_vein_value_height() * material_ore_vein_value_count;
         let mut material_cache = N::ColumnCache::default();
+        let default_block = self.default_block_id;
+        let default_is_stone = !default_block.is_air() && !default_block.get_block().config.liquid;
+        let needs_material_lookup = |state| !default_is_stone || state != default_block;
         let lazy_surface_rule_biome =
             surface_rule_uses_biome && surface_rule_uses_preliminary_surface;
         let surface_needs_min_surface_level =
@@ -653,6 +693,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
         let mut quart_biomes = biome_data.as_deref().map(|biome_data| {
             SurfaceQuartBiomes::new(
                 biome_data,
+                self.surface_biome_classes.as_ref(),
                 chunk.section_count(),
                 min_y,
                 chunk_quart_x,
@@ -662,7 +703,10 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
         });
 
         let mut pending_writes: Vec<(usize, BlockStateId)> = Vec::new();
-        let mut column_buf: Vec<BlockStateId> = Vec::new();
+        let max_y = chunk.min_y() + chunk.height() - 1;
+        let section_count = chunk.section_count();
+        let mut column_scratch =
+            vec![BlockStateId::default(); section_count * BlockPalette::SIZE].into_boxed_slice();
         let mut material_ore_vein_results: SmallVec<[Option<BlockStateId>; 2]> = SmallVec::new();
         let condition_noise_values = N::surface_noise_ids()
             .iter()
@@ -685,13 +729,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
 
                 // Column-local Voronoi cache for fuzzed biome lookups.
                 let mut biome_col = quart_biomes.as_mut().map(|quart_biomes| {
-                    FuzzedBiomeColumn::new(
-                        quart_biomes,
-                        self.surface_biome_classes.as_ref(),
-                        self.biome_zoom_seed,
-                        block_x,
-                        block_z,
-                    )
+                    FuzzedBiomeColumn::new(quart_biomes, self.biome_zoom_seed, block_x, block_z)
                 });
 
                 // Eroded badlands extension: add terracotta pillars above surface
@@ -716,9 +754,31 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                     );
                 }
 
-                // Snapshot the column once — avoids per-block section locking in the Y scan.
-                // Taken after eroded_badlands_extension which may write blocks above the surface.
-                chunk.read_column_into(local_x, local_z, &mut column_buf);
+                let frozen_ocean_biome = surface_biome_id.filter(|id| {
+                    self.surface_extension_biomes.frozen_ocean
+                        && (*id == frozen_ocean_id || *id == deep_frozen_ocean_id)
+                });
+
+                let scan_top = start_height.min(max_y);
+                let read_sections = if frozen_ocean_biome.is_none() {
+                    ((scan_top - min_y + 1).max(0) as usize).div_ceil(BlockPalette::SIZE)
+                } else {
+                    section_count
+                };
+
+                let column_buf = chunk.read_column_prefix_into(
+                    local_x,
+                    local_z,
+                    read_sections,
+                    &mut column_scratch,
+                );
+                let material_column = material_ore_vein_values
+                    .get(material_ore_vein_column_range(
+                        local_x,
+                        local_z,
+                        material_column_size,
+                    ))
+                    .unwrap_or_default();
 
                 // Surface depth for this column
                 let surface_depth = self.surface_system.get_surface_depth(block_x, block_z);
@@ -770,43 +830,26 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                 let mut next_ceiling_stone_y: i32 = i32::MAX;
                 pending_writes.clear();
 
-                for y in (min_y..=start_height).rev() {
+                for y in (min_y..=scan_top).rev() {
                     let relative_y = (y - min_y) as usize;
                     let state = column_buf[relative_y];
 
-                    if state.is_air() {
-                        stone_depth_above = 0;
-                        water_height = i32::MIN;
-                        continue;
-                    }
-
-                    if state.get_block().config.liquid {
-                        if water_height == i32::MIN {
-                            water_height = y + 1;
+                    if needs_material_lookup(state) {
+                        if state.is_air() {
+                            stone_depth_above = 0;
+                            water_height = i32::MIN;
+                            continue;
                         }
-                        continue;
-                    }
 
-                    // Solid block — scan for stone_depth_below (lookahead)
-                    if next_ceiling_stone_y >= y {
-                        next_ceiling_stone_y = i32::MIN;
-                        for la_y in (min_y - 1..y).rev() {
-                            if la_y < min_y {
-                                next_ceiling_stone_y = la_y + 1;
-                                break;
+                        if state.get_block().config.liquid {
+                            if water_height == i32::MIN {
+                                water_height = y + 1;
                             }
-                            let la_rel = (la_y - min_y) as usize;
-                            let la_state = column_buf[la_rel];
-                            // isStone = !isAir && !isLiquid
-                            if la_state.is_air() || la_state.get_block().config.liquid {
-                                next_ceiling_stone_y = la_y + 1;
-                                break;
-                            }
+                            continue;
                         }
                     }
 
                     stone_depth_above += 1;
-                    let stone_depth_below = y - next_ceiling_stone_y + 1;
 
                     // Below the preliminary surface the rule is mostly
                     // decided by Y and biome class; run it only when not.
@@ -829,13 +872,20 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                         PartialSurfaceOutcome::Evaluate => {}
                     }
 
+                    let stone_depth_below = Self::stone_depth_below(
+                        column_buf,
+                        y,
+                        min_y,
+                        &mut next_ceiling_stone_y,
+                        needs_material_lookup,
+                    );
+
                     material_ore_vein_results.clear();
                     material_ore_vein_results.resize(material_ore_vein_count, None);
                     if let Some(ore_veinifier) = &self.ore_veinifier {
-                        let offset = (relative_y * 16 * 16 + local_z * 16 + local_x)
-                            * material_ore_vein_value_count;
-                        if let Some(values) = material_ore_vein_values
-                            .get(offset..offset + material_ore_vein_value_count)
+                        let offset = relative_y * material_ore_vein_value_count;
+                        if let Some(values) =
+                            material_column.get(offset..offset + material_ore_vein_value_count)
                         {
                             N::fill_prefilled_material_ore_vein_results(
                                 &self.noises,
@@ -898,10 +948,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                 }
 
                 // Frozen ocean iceberg extension: add packed ice and snow
-                if self.surface_extension_biomes.frozen_ocean
-                    && let Some(surface_biome_id) = surface_biome_id
-                        .filter(|id| *id == frozen_ocean_id || *id == deep_frozen_ocean_id)
-                {
+                if let Some(surface_biome_id) = frozen_ocean_biome {
                     pending_writes.clear();
                     self.surface_system.collect_frozen_ocean_extension_writes(
                         surface_biome_id,
@@ -910,7 +957,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                         start_height,
                         min_surface_level,
                         min_y,
-                        &column_buf,
+                        column_buf,
                         &mut pending_writes,
                     );
                     if !pending_writes.is_empty() {
@@ -1059,6 +1106,10 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
         worldgen_region_random_from_splitter(&self.splitter, center)
     }
 
+    fn original_mob_spawn_biome_seed(&self) -> Option<i64> {
+        (!N::Settings::DISABLE_MOB_GENERATION).then_some(self.biome_zoom_seed)
+    }
+
     fn apply_biome_decorations(&self, region: &mut WorldGenRegion<'_>) {
         self.feature_runner
             .decorate(region, &REGISTRY, self.seed, self.biome_zoom_seed);
@@ -1142,6 +1193,12 @@ pub(crate) fn fuzzed_biome_at_block<F: FnMut(IVec3) -> u16>(
     pos: BlockPos,
     mut quart_biome: F,
 ) -> u16 {
+    quart_biome(fuzzed_biome_quart_position(biome_zoom_seed, pos))
+}
+
+/// Selects the quart cell before its biome is read, allowing callers to request
+/// the cell's chunk without substituting generator output for persisted biomes.
+pub(crate) fn fuzzed_biome_quart_position(biome_zoom_seed: i64, pos: BlockPos) -> IVec3 {
     let abs = pos.0 - IVec3::splat(2);
     let parent = IVec3::new(abs.x >> 2, abs.y >> 2, abs.z >> 2);
     let fract = DVec3::new(
@@ -1188,7 +1245,7 @@ pub(crate) fn fuzzed_biome_at_block<F: FnMut(IVec3) -> u16>(
         }
     }
 
-    let b = IVec3::new(
+    IVec3::new(
         if (min_i & 4) == 0 {
             parent.x
         } else {
@@ -1204,8 +1261,7 @@ pub(crate) fn fuzzed_biome_at_block<F: FnMut(IVec3) -> u16>(
         } else {
             parent.z + 1
         },
-    );
-    quart_biome(b)
+    )
 }
 
 #[cfg(test)]
@@ -1213,6 +1269,7 @@ mod tests {
     use std::sync::Weak;
 
     use glam::IVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_dimension_types};
     use steel_worldgen::biomes::BiomeSourceKind;
 
@@ -1228,8 +1285,9 @@ mod tests {
 
     #[test]
     fn fixed_biome_overworld_keeps_climate_spawn_origin() {
-        use super::{NoiseSpawnTarget as _, OverworldNoises};
         use steel_registry::vanilla_biomes;
+
+        use super::{NoiseSpawnTarget as _, OverworldNoises};
 
         let seed = 12_345;
         assert_eq!(

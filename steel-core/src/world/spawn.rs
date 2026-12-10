@@ -222,8 +222,9 @@ impl World {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::fresh_test_world;
     use tokio::runtime::Builder;
+
+    use crate::test_support::fresh_test_world;
 
     #[test]
     fn spawn_rejects_unbound_random_sequences_before_requesting_chunks() {

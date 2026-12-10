@@ -7,12 +7,10 @@ mod input;
 mod state;
 mod teleport;
 
-pub use input::PlayerInput;
-pub(super) use state::MovementState;
-pub(super) use teleport::TeleportState;
+use std::sync::Arc;
 
 use glam::{DVec3, Vec3Swizzles};
-use std::sync::Arc;
+
 use steel_math::{round_f32, round_f64, wrap_degrees};
 use steel_protocol::packets::game::{
     CMoveVehicle, CPlayerPosition, PlayerCommandAction, RelativeMovement, SAcceptTeleportation,
@@ -35,6 +33,9 @@ use crate::physics::{
 };
 use crate::player::Player;
 use crate::world::World;
+pub use input::PlayerInput;
+pub(super) use state::MovementState;
+pub(super) use teleport::TeleportState;
 
 /// Default gravity for players (blocks/tick²). Vanilla uses 0.08.
 pub const DEFAULT_GRAVITY: f64 = 0.08;
@@ -402,8 +403,12 @@ impl Player {
             self.position().y,
             self.is_descending(),
         );
-        let new_collision =
-            is_colliding_with_new_shapes(&collision_world, old_aabb, new_aabb, self.is_crouching());
+        let new_collision = is_colliding_with_new_shapes(
+            &collision_world,
+            old_aabb,
+            new_aabb,
+            self.is_descending(),
+        );
 
         if (MovementCollisionValidation {
             no_physics: self.no_physics(),
@@ -960,7 +965,11 @@ impl Player {
 
         self.reset_last_action_time();
 
-        self.set_crouching(input.shift());
+        if input.shift() && self.game_mode() == GameType::Spectator {
+            self.set_camera(self.id());
+        } else {
+            self.set_crouching(input.shift());
+        }
     }
 
     /// Handles a player command packet (sprinting, elytra, leaving bed, etc).

@@ -1,12 +1,12 @@
-use crate::config::ResolvedDomainConfig;
-use crate::entity::damage::DamageHistory;
-use crate::server::worlds::WorldMap;
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::slice;
 use std::sync::{Arc, OnceLock, Weak};
 
 use glam::DVec3;
+use tokio::runtime::{Builder, Runtime};
+use toml::map::Map;
+
 use steel_registry::blocks::{BlockRef, block_state_ext::BlockStateExt};
 use steel_registry::data_components::vanilla_components::ENCHANTMENTS;
 use steel_registry::dimension_type::DimensionTypeRef;
@@ -20,28 +20,29 @@ use steel_registry::{
     init_vanilla_registry, vanilla_blocks, vanilla_dimension_types, vanilla_entities,
     vanilla_fluids,
 };
+use steel_utils::ChunkPos;
 use steel_utils::types::{Difficulty, GameType, UpdateFlags};
 use steel_utils::{BlockPos, BlockStateId, Identifier, WorldAabb};
 use steel_worldgen::density_functions::{
     end::EndNoiseSettings, nether::NetherNoiseSettings, overworld::OverworldNoiseSettings,
 };
-use tokio::runtime::{Builder, Runtime};
-use toml::map::Map;
 
 use crate::chunk::Chunk;
 use crate::chunk::chunk_holder::{ChunkHolder, TickingReadiness};
 use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
 use crate::chunk::section::{ChunkSection, Sections};
 use crate::chunk::status::ChunkStatus;
+use crate::config::ResolvedDomainConfig;
+use crate::entity::damage::DamageHistory;
 use crate::entity::{Entity, EntityBase, SharedEntity};
 use crate::level_data::{GameTimeSource, WorldGenerationSettings};
 use crate::player::Player;
+use crate::server::worlds::WorldMap;
 use crate::world::game_event::GameEventContext;
 use crate::world::{
     LevelAccessor, LevelReader, ScheduledTickAccess, World, WorldConfig, WorldStorageConfig,
 };
 use crate::worldgen::{ChunkGeneratorType, EmptyChunkGenerator};
-use steel_utils::ChunkPos;
 
 mod connection;
 mod player;
@@ -127,6 +128,17 @@ pub(crate) fn dropped_items(world: &World, center: DVec3) -> Vec<SharedEntity> {
 
 pub(crate) fn fresh_test_world(key: &'static str) -> TestWorld {
     create_test_world(key)
+}
+
+pub(crate) fn fresh_disk_test_world(key: &'static str, path: String) -> Arc<World> {
+    create_test_world_with_storage(
+        Identifier::vanilla_static(key),
+        Difficulty::Normal,
+        &vanilla_dimension_types::OVERWORLD,
+        GameTimeSource::Primary,
+        &test_world_resources().damage_history,
+        WorldStorageConfig::Disk { path },
+    )
 }
 
 pub(crate) fn fresh_test_world_in_domain(domain: &'static str, key: &'static str) -> TestWorld {
@@ -329,6 +341,24 @@ pub(crate) fn create_test_world_with_damage_history(
     game_time_source: GameTimeSource,
     history: &Arc<DamageHistory>,
 ) -> Arc<World> {
+    create_test_world_with_storage(
+        key,
+        difficulty,
+        dimension_type,
+        game_time_source,
+        history,
+        WorldStorageConfig::RamOnly,
+    )
+}
+
+fn create_test_world_with_storage(
+    key: Identifier,
+    difficulty: Difficulty,
+    dimension_type: DimensionTypeRef,
+    game_time_source: GameTimeSource,
+    history: &Arc<DamageHistory>,
+    storage: WorldStorageConfig,
+) -> Arc<World> {
     use crate::loot::random_sequences::RandomSequences;
 
     init_vanilla_registry();
@@ -360,7 +390,7 @@ pub(crate) fn create_test_world_with_damage_history(
             WorldConfig {
                 damage_history: Arc::clone(history),
                 game_time_source,
-                storage: WorldStorageConfig::RamOnly,
+                storage,
                 level_data_path: None,
                 generator,
                 generation_settings,
@@ -687,8 +717,9 @@ pub(crate) fn fresh_test_derived_world(primary: &Arc<World>, name: &'static str)
 
 /// Uses the block at `pos` with an empty main hand, clicking its top face center.
 pub(crate) fn use_block(world: &Arc<World>, pos: BlockPos, player: &Player) {
-    use crate::behavior::{BLOCK_BEHAVIORS, BlockHitResult, InventoryAccess};
     use steel_utils::{Direction, types::InteractionHand};
+
+    use crate::behavior::{BLOCK_BEHAVIORS, BlockHitResult, InventoryAccess};
     let state = world.get_block_state(pos);
     let hit = BlockHitResult {
         location: pos.get_center(),

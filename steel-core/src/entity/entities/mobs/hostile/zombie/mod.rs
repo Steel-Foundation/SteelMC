@@ -1,15 +1,10 @@
-//! Vanilla `Zombie` family behavior shared by zombies, husks, and drowned.
+//! Zombie family behavior shared by zombies and husks.
 //!
-//! Vanilla models the family with inheritance: `Zombie` holds the baby state,
-//! door breaking, drowning conversion, spawn bonuses, and equipment rolls, while
-//! `Husk` and `Drowned` only tweak sounds, dimensions, and goals. Rust has no
-//! class inheritance, so [`Zombie`] is a capability trait with the shared
+//! Vanilla uses inheritance, so [`Zombie`] is a capability trait with the shared
 //! defaults and each variant is a thin concrete struct.
 //!
-//! TODO(drowned): `Drowned` is not implemented yet. That variant still needs
-//! `RangedAttackMob` and its ranged goal, trident item use, amphibious
-//! navigation, drowned spawn rules and the `MORE_FREQUENT_DROWNED_SPAWNS` biome
-//! tag, the ZombifiedPiglin alert for `HurtByTargetGoal`, and the
+//! TODO(drowned): `Drowned` still needs its ranged goal, trident use,
+//! amphibious navigation, spawn rules, the ZombifiedPiglin alert, and the
 //! ZombieNautilus jockey.
 
 use std::iter::empty;
@@ -18,6 +13,7 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::entity_type::{
     EntityAttachmentPoint, EntityAttachments, EntityDimensions, EntityTypeRef,
@@ -106,7 +102,6 @@ pub struct DoorBreakingState {
     goal_id: Option<GoalId>,
 }
 
-/// Vanilla `Zombie.getSpawnAsBabyOdds`.
 pub(crate) fn spawn_as_baby_odds() -> bool {
     rand::random::<f32>() < BABY_SPAWN_CHANCE
 }
@@ -139,74 +134,67 @@ pub(crate) fn register_zombie_goals(mob_base: &MobBase) {
     // entities to exist first.
 }
 
-/// Vanilla `Zombie`, shared by every concrete variant.
+/// Shared behavior of every zombie variant.
 ///
-/// Object safe: [`crate::entity::Entity::as_zombie`] exposes the converted mob
-/// during drowning conversion. Methods that need `Self: Sized` are limited to
-/// [`Zombie::tick_drowning_conversion`].
+/// Object safe so [`crate::entity::Entity::as_zombie`] can expose a converted mob.
+/// Only [`Zombie::tick_drowning_conversion`] needs `Self: Sized`.
 pub trait Zombie: Monster {
-    /// Locks and narrows this variant's entity data to the `Zombie` layer.
+    /// Narrows this variant's entity data to the `Zombie` layer.
     fn zombie_data(&self) -> MappedMutexGuard<'_, ZombieEntityData>;
 
-    /// Returns this variant's root synchronized entity data.
+    /// Root synchronized entity data.
     fn zombie_synced_data(&self) -> &dyn EntitySyncedData;
 
-    /// Returns the door-breaking state shared with the `BreakDoorGoal`.
+    /// State shared with the door-breaking goal.
     fn door_breaking(&self) -> &SyncMutex<DoorBreakingState>;
 
-    /// Returns the drowning conversion timers.
+    /// Drowning conversion timers.
     fn conversion_tracker(&self) -> &SyncMutex<ConversionTracker>;
 
-    /// Vanilla `BABY_DIMENSIONS`, which each variant declares separately because
-    /// only the eye height differs.
+    /// Baby dimensions. Variants differ only in eye height.
     fn baby_dimensions(&self) -> EntityDimensions;
 
-    /// Idle sound for this variant.
+    /// Ambient sound.
     fn ambient_sound_zombie(&self) -> SoundEventRef {
         &sound_events::ENTITY_ZOMBIE_AMBIENT
     }
 
-    /// Hurt sound for this variant.
+    /// Hurt sound.
     fn hurt_sound_zombie(&self, _source: &DamageSource) -> SoundEventRef {
         &sound_events::ENTITY_ZOMBIE_HURT
     }
 
-    /// Death sound for this variant.
+    /// Death sound.
     fn death_sound_zombie(&self) -> SoundEventRef {
         &sound_events::ENTITY_ZOMBIE_DEATH
     }
 
-    /// Footstep sound for this variant.
+    /// Step sound.
     fn step_sound_zombie(&self) -> SoundEventRef {
         &sound_events::ENTITY_ZOMBIE_STEP
     }
 
-    /// Swimming sound for this variant.
-    fn swim_sound_zombie(&self) -> SoundEventRef {
-        Monster::swim_sound_monster(self)
-    }
-
-    /// Whether this variant starts drowning conversion while its eyes are in water.
+    /// Whether eye contact with water starts conversion.
     fn converts_in_water(&self) -> bool {
         true
     }
 
-    /// Entity type this variant turns into after drowning.
+    /// Entity type produced by drowning.
     fn converts_to_when_drowning(&self) -> EntityTypeRef {
         &vanilla_entities::DROWNED
     }
 
-    /// Level event played when the drowning conversion finishes.
+    /// Level event for a finished conversion.
     fn conversion_level_event(&self) -> i32 {
         level_events::SOUND_ZOMBIE_TO_DROWNED
     }
 
-    /// Returns the synced baby flag.
+    /// Synced baby flag.
     fn is_baby_zombie(&self) -> bool {
         *self.zombie_data().baby.get()
     }
 
-    /// Sets the baby flag, refreshing dimensions and the baby speed modifier.
+    /// Sets the baby flag, refreshing dimensions and speed.
     fn set_baby_zombie(&self, baby: bool) {
         self.zombie_data().baby.set(baby);
 
@@ -229,15 +217,15 @@ pub trait Zombie: Monster {
         self.refresh_dimensions();
     }
 
-    /// Returns whether this zombie may break wooden doors.
+    /// Whether wooden doors can be broken.
     fn can_break_doors(&self) -> bool {
         self.door_breaking().lock().can_break_doors
     }
 
-    /// Sets door breaking and keeps the navigation and goal selector in sync.
+    /// Sets door breaking and syncs navigation and goals.
     fn set_can_break_doors(&self, can_break_doors: bool) {
         // TODO(navigation): vanilla skips this when the navigation cannot
-        // navigate ground; `PathNavigation` has no `canNavigateGround` yet.
+        // navigate ground, which `PathNavigation` does not expose yet.
         let removed_goal = {
             let mut state = self.door_breaking().lock();
             if state.can_break_doors == can_break_doors {
@@ -271,7 +259,7 @@ pub trait Zombie: Monster {
         }
     }
 
-    /// Vanilla `Zombie.handleAttributes`.
+    /// Applies spawn bonuses and leader modifiers.
     fn handle_attributes(&self, difficulty_modifier: f32, spawn_reason: EntitySpawnReason) {
         let mut attributes = self.attributes().lock();
         attributes.set_base_value(
@@ -339,7 +327,7 @@ pub trait Zombie: Monster {
         self.set_can_break_doors(true);
     }
 
-    /// Mirrors the dirty mob-effect display state into synced entity data.
+    /// Copies dirty mob-effect display state into synced data.
     fn update_dirty_mob_effect_entity_data(&self) {
         if !self.living_base().take_effects_dirty() {
             return;
@@ -357,8 +345,7 @@ pub trait Zombie: Monster {
             .set_base_invisible_flag(display.invisible);
     }
 
-    /// Vanilla `Zombie.tick` runs the shared mob tick first and then the
-    /// drowning tracker, which may replace this mob before the tick ends.
+    /// Ticks drowning conversion, which may replace this mob.
     fn tick_drowning_conversion(&self)
     where
         Self: Sized,
@@ -418,7 +405,7 @@ pub trait Zombie: Monster {
         );
     }
 
-    /// Vanilla `Zombie.doHurtTarget` fire ignition, shared with `Husk`.
+    /// Melee hit plus fire ignition.
     fn do_hurt_target_zombie(
         &self,
         entity: &SharedEntity,
@@ -428,7 +415,7 @@ pub trait Zombie: Monster {
         self.do_hurt_target_zombie_default(entity, world, target)
     }
 
-    /// Shared `Zombie.doHurtTarget` body before variant additions.
+    /// Shared melee body before variant additions.
     fn do_hurt_target_zombie_default(
         &self,
         entity: &SharedEntity,
@@ -456,20 +443,15 @@ pub trait Zombie: Monster {
     fn can_hold_item_zombie(&self, item_stack: &ItemStack) -> bool {
         !(self.is_baby_zombie()
             && self.is_passenger()
-            && REGISTRY.items.is_in_tag(item_stack.item(), &ItemTag::EGGS))
+            && REGISTRY.items.is_in_tag(item_stack.item(), ItemTag::EGGS))
     }
 
-    /// Vanilla `Drowned.okTarget`, which every other zombie accepts unconditionally.
-    fn ok_target(&self, _target: Option<&dyn LivingEntity>) -> bool {
-        true
-    }
-
-    /// Whether this zombie wants to pick up the item.
+    /// Whether the item should be picked up. Glow ink sacs are always rejected.
     fn wants_to_pick_up_zombie(&self, item_stack: &ItemStack) -> bool {
         !item_stack.is(&vanilla_items::GLOW_INK_SAC) && self.can_hold_item_zombie(item_stack)
     }
 
-    /// Vanilla `Zombie.populateDefaultEquipmentSlots`.
+    /// Adds the iron weapon roll on top of the default equipment.
     fn populate_default_equipment_slots_zombie(&self, difficulty: DifficultyInstance) {
         populate_default_equipment_slots_default(self, difficulty);
 
@@ -493,7 +475,7 @@ pub trait Zombie: Monster {
             .set(EquipmentSlot::MainHand, ItemStack::new(item));
     }
 
-    /// Vanilla `Zombie.finalizeSpawn`, shared up to the variant-specific tail.
+    /// Variant hook around the shared finalize body.
     fn finalize_spawn_zombie(
         &self,
         world: &Arc<World>,
@@ -504,7 +486,7 @@ pub trait Zombie: Monster {
         self.finalize_spawn_zombie_default(world, difficulty, spawn_reason, group_data)
     }
 
-    /// Shared `Zombie.finalizeSpawn` body before variant additions.
+    /// Shared finalize body before variant additions.
     fn finalize_spawn_zombie_default(
         &self,
         world: &Arc<World>,
@@ -525,7 +507,6 @@ pub trait Zombie: Monster {
             Some(SpawnGroupData::Zombie(group_data)) => Some(SpawnGroupData::Zombie(group_data)),
             None => Some(SpawnGroupData::Zombie(ZombieGroupData::new(
                 spawn_as_baby_odds(),
-                true,
             ))),
             group_data => group_data,
         };
@@ -533,8 +514,7 @@ pub trait Zombie: Monster {
         if let Some(SpawnGroupData::Zombie(group_data)) = group_data {
             if group_data.is_baby() {
                 self.set_baby_zombie(true);
-                // TODO(jockey): mount a nearby or newly created chicken once
-                // spawn finalization can add entities before the zombie is added.
+                // TODO(jockey): mount a chicken once spawn finalization can add entities.
             }
 
             self.set_can_break_doors(
@@ -543,8 +523,7 @@ pub trait Zombie: Monster {
 
             if spawn_reason != EntitySpawnReason::Conversion {
                 self.populate_default_equipment_slots_zombie(difficulty);
-                // TODO(enchantments): populate mob spawn equipment enchantments
-                // once enchanting from a provider is available.
+                // TODO(enchantments): enchant spawn equipment once a provider exists.
             }
         }
 
@@ -569,7 +548,7 @@ pub trait Zombie: Monster {
         group_data
     }
 
-    /// Applies the vanilla pickup-loot roll to an egg-spawned offspring.
+    /// Rolls pickup loot for an egg-spawned offspring.
     fn on_offspring_spawned_from_egg_zombie(&self, _spawner: &Player, offspring: &SharedEntity) {
         let Some(world) = self.level() else {
             return;
@@ -584,7 +563,7 @@ pub trait Zombie: Monster {
         }
     }
 
-    /// Vanilla `Zombie.getDefaultDimensions`, including the baby dimensions.
+    /// Dimensions for the pose, including baby size.
     fn zombie_dimensions_for_pose(&self, _pose: EntityPose) -> EntityDimensions {
         let scale = LivingEntity::get_scale(self);
         if self.is_baby_zombie() {
@@ -596,7 +575,7 @@ pub trait Zombie: Monster {
         }
     }
 
-    /// Vanilla `Zombie.getBaseExperienceReward`, which multiplies baby rewards.
+    /// Baby rewards are scaled before equipment bonuses.
     fn base_experience_reward_zombie(&self) -> i32 {
         let reward = if self.is_baby_zombie() {
             (f64::from(self.xp_reward()) * BABY_XP_MULTIPLIER) as i32
@@ -605,6 +584,63 @@ pub trait Zombie: Monster {
         };
         Mob::base_experience_reward_mob_with(self, reward)
     }
+}
+
+/// Generates the shared constructor and downcast key for a variant.
+macro_rules! impl_zombie_constructor {
+    ($ty:ty, $data:ty, $key:expr) => {
+        // SAFETY: The owner-scoped type key uniquely identifies the variant.
+        unsafe impl steel_utils::DowncastType for $ty {
+            const TYPE_KEY: steel_utils::DowncastTypeKey = steel_utils::DowncastTypeKey::new($key);
+        }
+
+        impl $ty {
+            /// Creates a new entity instance.
+            #[must_use]
+            pub fn new(
+                entity_type: EntityTypeRef,
+                id: i32,
+                position: DVec3,
+                world: Weak<World>,
+            ) -> Self {
+                Self::new_with_base(
+                    EntityBase::new(id, position, entity_type.dimensions, world),
+                    entity_type,
+                )
+            }
+
+            /// Loads a saved entity.
+            #[must_use]
+            pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
+                Self::new_with_base(
+                    EntityBase::from_load(load, entity_type.dimensions),
+                    entity_type,
+                )
+            }
+
+            fn new_with_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+                let living_base = LivingEntityBase::new(entity_type);
+                let mob_base = MobBase::new();
+                mob_base.set_xp_reward(XP_REWARD);
+                let mut entity_data = <$data>::new();
+                living_base.initialize_synced_data(&mut entity_data);
+                register_zombie_goals(&mob_base);
+
+                Self {
+                    base,
+                    entity_type,
+                    living_base,
+                    mob_base,
+                    entity_data: SyncMutex::new(entity_data),
+                    door_breaking: SyncMutex::new(DoorBreakingState::default()),
+                    conversion_tracker: SyncMutex::new(ConversionTracker::new(
+                        IN_WATER_TIME,
+                        DROWNED_CONVERSION_TIME,
+                    )),
+                }
+            }
+        }
+    };
 }
 
 /// Generates the [`Zombie`] implementation for a variant.
@@ -692,7 +728,7 @@ macro_rules! impl_zombie_entity {
             }
 
             fn swim_sound(&self) -> SoundEventRef {
-                self.swim_sound_zombie()
+                Monster::swim_sound_monster(self)
             }
 
             fn play_step_sound(&self, _pos: BlockPos, _block_state: BlockStateId) {
@@ -717,11 +753,7 @@ macro_rules! impl_zombie_entity {
                 self.set_can_break_doors(nbt.byte("CanBreakDoors").is_some_and(|value| value != 0));
                 let converting = {
                     let mut tracker = self.conversion_tracker().lock();
-                    tracker.load(
-                        &nbt,
-                        "InWaterTime",
-                        "DrownedConversionTime",
-                    );
+                    tracker.load(&nbt, "InWaterTime", "DrownedConversionTime");
                     tracker.is_converting()
                 };
                 self.zombie_data().drowned_conversion.set(converting);

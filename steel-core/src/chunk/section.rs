@@ -11,6 +11,7 @@ use std::{
 
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
 use smallvec::SmallVec;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::{REGISTRY, RegistryEntry};
 use steel_registry::{vanilla_biomes, vanilla_blocks};
@@ -326,7 +327,7 @@ impl StableAirOccupancy {
         let mut rows = Box::new([0; STABLE_AIR_OCCUPANCY_ROW_COUNT]);
         // Palette cubes iterate in Y, Z, X order, so each run of 16 values is one row.
         for (index, state) in data.iter_values().enumerate() {
-            if !air_states.contains(state) {
+            if !air_states.contains(&state) {
                 rows[index / BlockPalette::SIZE] |= 1_u16 << (index % BlockPalette::SIZE);
             }
         }
@@ -510,13 +511,27 @@ impl Sections {
         if buf.len() != total {
             buf.resize(total, BlockStateId::default());
         }
-        for (i, holder) in self.sections.iter().enumerate() {
-            let guard = holder.read();
-            let base = i * 16;
-            guard
-                .states
-                .copy_column_into(x, z, &mut buf[base..base + 16]);
+        self.read_column_prefix_into(x, z, self.sections.len(), buf);
+    }
+
+    /// Copies the first `section_count` sections of the column into reusable scratch
+    pub(crate) fn read_column_prefix_into<'a>(
+        &self,
+        x: usize,
+        z: usize,
+        section_count: usize,
+        scratch: &'a mut [BlockStateId],
+    ) -> &'a mut [BlockStateId] {
+        const DIM: usize = BlockPalette::SIZE;
+        let sections = &self.sections[..section_count];
+        let output = &mut scratch[..section_count * DIM];
+
+        let (columns, _) = output.as_chunks_mut::<DIM>();
+        for (holder, column) in sections.iter().zip(columns) {
+            holder.read().states.copy_column_into(x, z, column);
         }
+
+        output
     }
 
     /// Reads all biome palette values into a flat array.
@@ -1126,9 +1141,8 @@ mod tests {
     use steel_registry::init_vanilla_registry;
     use steel_registry::vanilla_blocks;
 
-    use crate::behavior::init_behaviors;
-
     use super::*;
+    use crate::behavior::init_behaviors;
 
     const SECTION_MAX_LOCAL_COORDINATE: usize = BlockPalette::SIZE - 1;
 

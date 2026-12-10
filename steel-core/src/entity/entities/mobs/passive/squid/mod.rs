@@ -5,6 +5,7 @@ use std::{
 
 use glam::DVec3;
 use simdnbt::{borrow, owned};
+
 use steel_macros::entity_behavior;
 use steel_math::trig;
 use steel_math::{RAD_TO_DEG_F64, angle::DEGREE_90, vector};

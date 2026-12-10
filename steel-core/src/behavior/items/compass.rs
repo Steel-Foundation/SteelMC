@@ -1,5 +1,6 @@
-use crate::player::player_inventory::Prediction;
 use std::borrow::Cow;
+
+use text_components::TextComponent;
 
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::SoundSource;
@@ -13,12 +14,11 @@ use steel_registry::{
     item_stack::ItemStack,
     sound_events, vanilla_blocks, vanilla_poi_types,
 };
-use text_components::TextComponent;
-
-use crate::behavior::{InteractionResult, InventoryTickContext, ItemBehavior, UseOnContext};
-use crate::inventory::container::Container;
 
 use super::dynamic_name::{default_name, translated};
+use crate::behavior::{InteractionResult, InventoryTickContext, ItemBehavior, UseOnContext};
+use crate::inventory::container::Container;
+use crate::player::player_inventory::Prediction;
 
 /// Compass item behavior.
 #[item_behavior]
@@ -121,18 +121,20 @@ impl ItemBehavior for CompassItem {
 mod tests {
     use std::sync::Arc;
 
-    use super::*;
-    use crate::behavior::init_behaviors;
-    use crate::entity::{Entity, LivingEntity};
-    use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
     use glam::DVec3;
+    use uuid::Uuid;
+
     use steel_registry::blocks::properties::Direction;
     use steel_registry::items::item::BlockHitResult;
     use steel_registry::{init_vanilla_registry, vanilla_items};
     use steel_utils::types::InteractionHand;
     use steel_utils::types::UpdateFlags;
     use steel_utils::{BlockPos, ChunkPos};
-    use uuid::Uuid;
+
+    use super::*;
+    use crate::behavior::init_behaviors;
+    use crate::entity::{Entity, LivingEntity};
+    use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 
     #[test]
     fn compass_binds_to_lodestone_and_invalidates_when_removed() {

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::chunk::{
-    chunk_generation_task::StaticCache2D, chunk_holder::ChunkHolder,
+    chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder,
     chunk_status_tasks::ChunkStatusTasks, status::ChunkStatus,
 };
 use crate::worldgen::context::WorldGenContext;
@@ -206,7 +206,7 @@ const fn const_max_status(a: Option<ChunkStatus>, b: Option<ChunkStatus>) -> Opt
 
 /// A task that generates a chunk.
 pub type ChunkStatusTask =
-    fn(Arc<WorldGenContext>, &ChunkStep, &Arc<StaticCache2D<Arc<ChunkHolder>>>, Arc<ChunkHolder>);
+    fn(Arc<WorldGenContext>, &ChunkStep, &Arc<ChunkHolderCache>, Arc<ChunkHolder>);
 
 /// A chunk step (const-compatible).
 #[derive(Clone, Copy)]
@@ -247,7 +247,7 @@ impl ChunkStep {
 fn noop_task(
     _context: Arc<WorldGenContext>,
     _step: &ChunkStep,
-    _cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    _cache: &Arc<ChunkHolderCache>,
     _holder: Arc<ChunkHolder>,
 ) {
 }

@@ -18,11 +18,56 @@ mod world_tick_workers;
 /// Domain-aware loaded world map.
 pub mod worlds;
 
+use std::sync::atomic::AtomicI32;
+use std::{
+    collections::BTreeSet,
+    io, mem,
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
+
+use crossbeam::queue::SegQueue;
+use glam::DVec3;
+use rayon::{ThreadPool, ThreadPoolBuilder};
+use rustc_hash::FxHashMap;
+use text_components::{Modifier, TextComponent, format::Color};
+use tokio::{
+    runtime::Runtime,
+    sync::Notify,
+    task::{JoinSet, spawn_blocking},
+    time::sleep,
+};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+use steel_crypto::{key_store::KeyStore, signature::ProfileKeyValidator};
+use steel_protocol::packet_traits::{ClientPacket, EncodedPacket};
+use steel_protocol::packets::game::{
+    CCommandSuggestions, CEntityEvent, CLogin, CPlayerInfoUpdate, CRemovePlayerInfo,
+    CSetDefaultSpawnPosition, CSystemChat, CTabList, CTickingState, CTickingStep,
+    CommonPlayerSpawnInfo, PLAYER_INFO_INIT_ACTIONS, PlayerInfoEntry, RelativeMovement,
+};
+use steel_protocol::utils::ConnectionProtocol;
+use steel_registry::vanilla_game_rules::{
+    ALLOW_ENTERING_NETHER_USING_PORTALS, IMMEDIATE_RESPAWN, LIMITED_CRAFTING, REDUCED_DEBUG_INFO,
+};
+use steel_registry::{
+    RegistryEntry, dimension_type::DimensionTypeRef, vanilla_dimension_types, vanilla_entities,
+};
+use steel_utils::{
+    BlockPos, ChunkPos, Identifier,
+    locks::{AsyncMutex, SyncMutex, SyncRwLock},
+    text::DisplayResolutor,
+    threading::{DEBUG_STACK_SIZE, available_worker_threads},
+    translations,
+};
+
 use crate::bootstrap::init_globals;
 use crate::chunk::{
     chunk_request::{ChunkRequest, ChunkRequestHandle, ChunkRequestState, ChunkTicketKind},
     status::ChunkStatus,
 };
+use crate::chunk_saver::{ChunkStorage, PersistentEntity, registry::WorldStorageRegistry};
 use crate::command::brigadier::{StringReader, SuggestionError, Suggestions};
 use crate::command::execution::{
     CommandExecutionContext, CommandResultCallback, CommandSource, ExecutionCommandSource,
@@ -43,10 +88,9 @@ use crate::entity::damage::DamageHistory;
 use crate::entity::{
     Entity, EntityBase, PendingWorldChangeToken, RemovalReason, SharedEntity, change_entity_world,
 };
-use crate::loot::random_sequences::DomainRandomSequences;
-
-use crate::chunk_saver::{ChunkStorage, PersistentEntity, registry::WorldStorageRegistry};
 use crate::level_data::{GameTimeSource, LevelDataManager, RespawnData, WorldGenerationSettings};
+use crate::loot::random_sequences::DomainRandomSequences;
+use crate::maps::DomainMaps;
 use crate::permission::{
     OP_GROUP, PermissionGroupManager, PermissionGroupManagerError, PermissionGroupUpdateError,
     PermissionGroupsConfig, PermissionMetadataExpression, PermissionRuleExpression, PermissionSet,
@@ -81,49 +125,8 @@ use crate::world::player_spawn_finder::{PlayerSpawnSearch, PlayerSpawnSearchPoll
 use crate::world::{PlayerMap, World, WorldConfig};
 use crate::worldgen::WorldGeneratorRegistry;
 use crate::worldgen::registry::GeneratorOutput;
-use crossbeam::queue::SegQueue;
-use glam::DVec3;
 use perf::PerfRecorder;
-use rayon::{ThreadPool, ThreadPoolBuilder};
-use rustc_hash::FxHashMap;
-use std::sync::atomic::AtomicI32;
-use std::{
-    collections::BTreeSet,
-    io, mem,
-    sync::{Arc, mpsc},
-    time::{Duration, Instant},
-};
-use steel_crypto::{key_store::KeyStore, signature::ProfileKeyValidator};
-use steel_protocol::packet_traits::{ClientPacket, EncodedPacket};
-use steel_protocol::packets::game::{
-    CCommandSuggestions, CEntityEvent, CLogin, CPlayerInfoUpdate, CRemovePlayerInfo,
-    CSetDefaultSpawnPosition, CSystemChat, CTabList, CTickingState, CTickingStep,
-    CommonPlayerSpawnInfo, PLAYER_INFO_INIT_ACTIONS, PlayerInfoEntry, RelativeMovement,
-};
-use steel_protocol::utils::ConnectionProtocol;
-use steel_registry::vanilla_game_rules::{
-    ALLOW_ENTERING_NETHER_USING_PORTALS, IMMEDIATE_RESPAWN, LIMITED_CRAFTING, REDUCED_DEBUG_INFO,
-};
-use steel_registry::{
-    RegistryEntry, dimension_type::DimensionTypeRef, vanilla_dimension_types, vanilla_entities,
-};
-use steel_utils::{
-    BlockPos, ChunkPos, Identifier,
-    locks::{AsyncMutex, SyncMutex, SyncRwLock},
-    text::DisplayResolutor,
-    threading::{DEBUG_STACK_SIZE, available_worker_threads},
-    translations,
-};
-use text_components::{Modifier, TextComponent, format::Color};
 use tick_rate_manager::{SprintReport, TickRateManager};
-use tokio::{
-    runtime::Runtime,
-    sync::Notify,
-    task::{JoinSet, spawn_blocking},
-    time::sleep,
-};
-use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 
 /// Interval in ticks between tab list updates (20 ticks = 1 second).
 const TAB_LIST_UPDATE_INTERVAL: u64 = 20;
@@ -160,6 +163,8 @@ pub struct CommandDataSaveResults {
     pub storage: io::Result<usize>,
     /// Number of dirty domain random-sequence collections written, or the save error.
     pub random_sequences: io::Result<usize>,
+    /// Number of dirty map images written, or the save error.
+    pub maps: io::Result<usize>,
 }
 
 mod known_players;
@@ -216,6 +221,9 @@ pub async fn test_server_with_worlds_and_config(
     let random_sequences = DomainRandomSequences::load(&worlds)
         .await
         .map_err(|error| format!("test random sequences should load: {error}"))?;
+    let maps = DomainMaps::load(&worlds)
+        .await
+        .map_err(|error| format!("test map data should load: {error}"))?;
     let player_data_storage = PlayerDataStorage::in_memory();
     let registered_commands = create_registered_dispatcher(CommandRegistry::new())
         .map_err(|error| format!("test commands should register: {error}"))?;
@@ -247,6 +255,11 @@ pub async fn test_server_with_worlds_and_config(
         return Err("test worlds must share the server's history owner".to_owned());
     }
 
+    let jobs = Arc::new(ServerJobQueue::new());
+    maps.bind_jobs(&jobs);
+    for world in worlds.values() {
+        *world.loot_jobs.write() = Arc::downgrade(&jobs);
+    }
     Ok(Arc::new(Server {
         damage_history,
         config,
@@ -264,12 +277,13 @@ pub async fn test_server_with_worlds_and_config(
         scoreboards,
         command_storage,
         random_sequences,
+        maps,
         command_dispatcher: SyncRwLock::new(registered_commands.dispatcher),
         command_permission_keys,
         command_requests: CommandRequestQueue::new(),
         packet_processor: PacketProcessor::new(),
         chunk_encoding_pool: Arc::new(chunk_encoding_pool),
-        jobs: ServerJobQueue::new(),
+        jobs,
         player_data_storage,
         player_permission_states: SyncRwLock::new(player_permission_states),
         player_permission_updates: AsyncMutex::new(()),
@@ -509,6 +523,7 @@ pub struct Server {
     /// Command NBT storage isolated by Steel domain.
     pub(crate) command_storage: DomainCommandStorage,
     random_sequences: DomainRandomSequences,
+    maps: DomainMaps,
     /// Saves and dispatches commands to appropriate handlers.
     command_dispatcher: SyncRwLock<CommandDispatcher>,
     /// Steel-owned permission keys exposed for command autocomplete.
@@ -520,7 +535,7 @@ pub struct Server {
     /// Dedicated worker pool for CPU-heavy chunk persistence and packet encoding.
     chunk_encoding_pool: Arc<ThreadPool>,
     /// Jobs resumed from a known point in the server game tick.
-    pub jobs: ServerJobQueue,
+    pub jobs: Arc<ServerJobQueue>,
     /// Player data storage for saving/loading player state.
     pub player_data_storage: PlayerDataStorage,
     /// Persisted permission state indexed by player UUID.
@@ -838,6 +853,15 @@ impl Server {
             .map(|permission| permission.as_str().to_owned())
             .collect();
 
+        let maps = DomainMaps::load(&worlds)
+            .await
+            .map_err(|error| format!("Failed to load map data: {error}"))?;
+        let jobs = Arc::new(ServerJobQueue::new());
+        maps.bind_jobs(&jobs);
+        for world in worlds.values() {
+            *world.loot_jobs.write() = Arc::downgrade(&jobs);
+        }
+
         // Steel finishes the initial attempt before opening its listener, except offline,
         // where `enforces_secure_chat` needs online mode so nothing acts on the result.
         if config.online_mode && service_keys_ready.await.is_err() {
@@ -862,12 +886,13 @@ impl Server {
             scoreboards,
             command_storage,
             random_sequences,
+            maps,
             command_dispatcher: SyncRwLock::new(registered_commands.dispatcher),
             command_permission_keys,
             command_requests: CommandRequestQueue::new(),
             packet_processor: PacketProcessor::new(),
             chunk_encoding_pool,
-            jobs: ServerJobQueue::new(),
+            jobs,
             player_data_storage,
             player_permission_states: SyncRwLock::new(player_permission_states),
             player_permission_updates: AsyncMutex::new(()),
@@ -906,6 +931,7 @@ impl Server {
             scoreboards: self.scoreboards.save(&self.worlds).await,
             storage: self.save_command_storage().await,
             random_sequences: self.random_sequences.save(&self.worlds).await,
+            maps: self.maps.save(&self.worlds).await,
         }
     }
 

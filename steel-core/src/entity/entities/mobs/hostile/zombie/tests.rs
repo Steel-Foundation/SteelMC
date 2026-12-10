@@ -4,10 +4,12 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::read_compound;
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::entity_data::EntityPose;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_attributes;
 use steel_registry::{init_vanilla_registry, vanilla_entities, vanilla_items, vanilla_mob_effects};
+use steel_utils::ChunkPos;
 use steel_utils::types::Difficulty;
 
 use super::{
@@ -23,7 +25,6 @@ use crate::inventory::equipment::EquipmentSlot;
 use crate::special_dates;
 use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 use crate::world::{DifficultyInstance, World};
-use steel_utils::ChunkPos;
 
 fn make_zombie(id: i32) -> ZombieEntity {
     ZombieEntity::new(&vanilla_entities::ZOMBIE, id, DVec3::ZERO, Weak::new())
@@ -230,12 +231,12 @@ fn zombie_group_data_finalize_sets_baby() {
         world,
         peaceful_difficulty(),
         EntitySpawnReason::Natural,
-        Some(SpawnGroupData::Zombie(ZombieGroupData::new(false, false))),
+        Some(SpawnGroupData::Zombie(ZombieGroupData::new(false))),
     );
     assert!(!adult.is_baby());
     assert_eq!(
         result,
-        Some(SpawnGroupData::Zombie(ZombieGroupData::new(false, false)))
+        Some(SpawnGroupData::Zombie(ZombieGroupData::new(false)))
     );
 
     let baby = make_zombie(2);
@@ -243,7 +244,7 @@ fn zombie_group_data_finalize_sets_baby() {
         world,
         peaceful_difficulty(),
         EntitySpawnReason::Natural,
-        Some(SpawnGroupData::Zombie(ZombieGroupData::new(true, false))),
+        Some(SpawnGroupData::Zombie(ZombieGroupData::new(true))),
     );
     assert!(baby.is_baby());
 }

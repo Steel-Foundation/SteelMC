@@ -1,7 +1,7 @@
 use steel_registry::vanilla_block_tags::BlockTag;
 
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_speleothem_feature(
@@ -464,7 +464,7 @@ impl FeatureDecorationRunner {
         pos: BlockPos,
     ) -> bool {
         let state = region.block_state(pos);
-        state.get_block().has_tag(&BlockTag::BASE_STONE_OVERWORLD)
+        state.get_block().has_tag(BlockTag::BASE_STONE_OVERWORLD)
             || get_fluid_state_from_block(state).is_water()
     }
 

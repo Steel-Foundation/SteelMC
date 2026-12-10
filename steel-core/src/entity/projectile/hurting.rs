@@ -3,11 +3,10 @@
 
 use std::sync::Arc;
 
-use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
-use steel_math::trig;
-use steel_math::{DEGREE_90, DEGREE_180, DEGREE_360, RAD_TO_DEG_F64};
+
+use steel_math::{DEGREE_90, DEGREE_180, DEGREE_360, RAD_TO_DEG_F32_PI, trig, vector};
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
 
@@ -22,8 +21,6 @@ const DEFAULT_INERTIA: f32 = 0.95;
 const DEFAULT_LIQUID_INERTIA: f32 = 0.8;
 const ROTATION_SPEED: f32 = 0.2;
 const BURN_TICKS: i32 = 20;
-/// Movement shorter than this normalizes to zero.
-const NORMALIZE_EPSILON: f64 = 1.0e-5_f32 as f64;
 
 /// Runtime fields shared by hurting projectiles.
 pub struct HurtingProjectileBase {
@@ -149,12 +146,8 @@ pub trait AbstractHurtingProjectile: Projectile {
         } else {
             self.get_inertia()
         };
-        let length = movement.length();
-        let heading = if length < NORMALIZE_EPSILON {
-            DVec3::ZERO
-        } else {
-            movement / length
-        };
+
+        let heading = vector::normalize(movement);
         self.set_velocity((movement + heading * self.acceleration_power()) * f64::from(inertia));
     }
 
@@ -165,8 +158,8 @@ pub trait AbstractHurtingProjectile: Projectile {
             return;
         }
         let horizontal = (movement.x * movement.x + movement.z * movement.z).sqrt();
-        let yaw = (trig::atan2(movement.z, movement.x) * RAD_TO_DEG_F64) as f32 + DEGREE_90;
-        let pitch = (trig::atan2(horizontal, movement.y) * RAD_TO_DEG_F64) as f32 - DEGREE_90;
+        let yaw = (trig::atan2(movement.z, movement.x) * RAD_TO_DEG_F32_PI) as f32 + DEGREE_90;
+        let pitch = (trig::atan2(horizontal, movement.y) * RAD_TO_DEG_F32_PI) as f32 - DEGREE_90;
 
         let (mut yaw_old, mut pitch_old) = self.base().old_rotation();
         while pitch - pitch_old < -DEGREE_180 {

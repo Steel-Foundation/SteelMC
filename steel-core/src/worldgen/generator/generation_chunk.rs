@@ -204,6 +204,18 @@ impl GenerationChunk<'_, TerrainPhase> {
             .read_column_into(local_x, local_z, output);
     }
 
+    pub(super) fn read_column_prefix_into(
+        self,
+        local_x: usize,
+        local_z: usize,
+        section_count: usize,
+        output: &mut [BlockStateId],
+    ) -> &mut [BlockStateId] {
+        self.chunk
+            .sections()
+            .read_column_prefix_into(local_x, local_z, section_count, output)
+    }
+
     /// Reads the world-surface worldgen height, lazily priming it if needed.
     #[must_use]
     #[inline]
@@ -322,6 +334,7 @@ mod tests {
 /// Direct generator calls used by Criterion benchmarks.
 pub mod benchmark_support {
     use glam::IVec3;
+
     use steel_worldgen::noise::Beardifier;
 
     use super::{GenerationChunk, TerrainPhase};

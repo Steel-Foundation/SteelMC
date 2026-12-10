@@ -6,30 +6,16 @@ use std::{
     path::Path,
     sync::{
         Arc, LazyLock, Weak,
-        atomic::{AtomicBool, AtomicI8, Ordering},
+        atomic::{AtomicBool, AtomicI8, AtomicU64, Ordering},
     },
     time::Duration,
 };
 
-use crate::chunk::chunk_ticket_storage::ChunkTicketStorage;
-use crate::chunk::full_chunk::{FullChunkBlockSetResult, FullChunkRef};
-use crate::chunk::gameplay_chunk_lookup_cache::GameplayChunkLookupCacheScope;
-use crate::chunk::light::{
-    LightLayer, LightSectionEmptinessChange, MAX_LIGHT_LEVEL, has_different_light_properties,
-};
-use crate::chunk::status::ChunkStatus;
-use crate::entity::damage::DamageHistory;
-use crate::poi::OccupationStatus;
-use crate::portal::WorldChangeRequest;
-use crate::world::game_event::{
-    GameEventContext, GameEventDispatcher, GameEventListenerCount, GameEventListenerStorage,
-    SharedGameEventListener,
-};
-use crate::{chunk::chunk_map::ChunkMapGameTickTimings, world::weather::Weather};
-use steel_utils::saved_data::{SavedDataManager, names as saved_data_names};
-
 use glam::DVec3;
-use sha2::{Digest, Sha256};
+use rustc_hash::{FxHashMap, FxHashSet};
+use simdnbt::owned::NbtCompound;
+use tokio::{runtime::Runtime, time::Instant};
+
 use steel_protocol::packets::game::{
     CBlockDestruction, CChangeDifficulty, CGameEvent, CInitializeBorder, CLevelEvent,
     CLevelParticles, CPlayerChat, CSetBorderCenter, CSetBorderLerpSize, CSetBorderSize,
@@ -42,10 +28,6 @@ use steel_protocol::{
     packet_traits::{ClientPacket, CompressionInfo, EncodedPacket},
     packets::game::CSetTime,
 };
-
-use crate::loot::{LootContext, random_sequences::RandomSequences};
-use rustc_hash::{FxHashMap, FxHashSet};
-use simdnbt::owned::NbtCompound;
 use steel_registry::biome::{BiomeRef, TemperatureModifier};
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{Axis, BlockStateProperties, Direction};
@@ -71,6 +53,12 @@ use steel_registry::{
 };
 use steel_registry::{vanilla_blocks, vanilla_entities, vanilla_game_events, vanilla_poi_types};
 use steel_utils::block_util::FoundRectangle;
+use steel_utils::saved_data::{SavedDataManager, names as saved_data_names};
+use steel_utils::{
+    BlockLocalAabb, BlockPos, BlockStateId, ChunkPos, Identifier, PackedBlockPos, SectionPos,
+    WorldAabb,
+    types::{Difficulty, GameType, UpdateFlags},
+};
 use steel_utils::{
     Downcast as _,
     locks::{SyncMutex, SyncRwLock},
@@ -78,13 +66,24 @@ use steel_utils::{
 };
 use steel_worldgen::{biomes::obfuscate_biome_seed, noise::PerlinSimplexNoise};
 
-use steel_utils::{
-    BlockLocalAabb, BlockPos, BlockStateId, ChunkPos, Identifier, PackedBlockPos, SectionPos,
-    WorldAabb,
-    types::{Difficulty, GameType, UpdateFlags},
+use crate::chunk::chunk_ticket_storage::ChunkTicketStorage;
+use crate::chunk::full_chunk::{FullChunkBlockSetResult, FullChunkRef};
+use crate::chunk::gameplay_chunk_lookup_cache::GameplayChunkLookupCacheScope;
+use crate::chunk::light::{
+    LightLayer, LightSectionEmptinessChange, MAX_LIGHT_LEVEL, has_different_light_properties,
 };
-use tokio::{runtime::Runtime, time::Instant};
-
+use crate::chunk::status::ChunkStatus;
+use crate::entity::ai::path::PathTypeCache;
+use crate::entity::damage::DamageHistory;
+use crate::loot::{LootContext, LootLifecycle, RandomStream, random_sequences::RandomSequences};
+use crate::maps::MapStorage;
+use crate::poi::OccupationStatus;
+use crate::portal::WorldChangeRequest;
+use crate::server::jobs::ServerJobQueue;
+use crate::world::game_event::{
+    GameEventContext, GameEventDispatcher, GameEventListenerCount, GameEventListenerStorage,
+    SharedGameEventListener,
+};
 use crate::{
     ChunkMap,
     behavior::{BLOCK_BEHAVIORS, BlockCollisionContext, BlockLootContext, FLUID_BEHAVIORS},
@@ -106,6 +105,7 @@ use crate::{
     player::{Player, connection::NetworkConnection},
     poi::PointOfInterestStorage,
 };
+use crate::{chunk::chunk_map::ChunkMapGameTickTimings, world::weather::Weather};
 
 mod block_entity_ticker;
 mod block_event;
@@ -161,21 +161,20 @@ pub use explosion::{
     SimpleExplosionDamageCalculator,
 };
 pub(crate) use explosion::{ExplosionBlockReader, ImmutableExplosionBlockCalculator};
+#[cfg(test)]
+use level_effects::sound_is_within_range;
 pub use level_reader::{LevelAccessor, LevelReader, ScheduledTickAccess};
 pub use player_index::{PlayerAreaMap, PlayerMap};
+#[cfg(test)]
+use portals::{
+    closest_portal_candidate, nether_portal_creation_scan_origin, nether_portal_frame_offset_pos,
+};
 pub use raycast::{ClipBlockShape, ClipFluid, ClipHitResult, RaytraceAction};
 #[cfg(test)]
 pub(crate) use signal_getter::get_best_neighbor_signal;
 pub use signal_getter::{SignalGetter, SignalQueryContext};
 pub(crate) use signal_getter::{get_control_input_signal, get_signal, is_redstone_conductor};
 pub use tick_scheduler::ScheduledTick;
-
-#[cfg(test)]
-use level_effects::sound_is_within_range;
-#[cfg(test)]
-use portals::{
-    closest_portal_candidate, nether_portal_creation_scan_origin, nether_portal_frame_offset_pos,
-};
 
 const fn initialize_border_packet(snapshot: WorldBorderSnapshot) -> CInitializeBorder {
     CInitializeBorder {
@@ -271,7 +270,10 @@ pub struct World {
     /// Per-world saved data storage.
     pub(crate) saved_data: SavedDataManager,
     pub(crate) random_sequences: SyncRwLock<Option<Arc<RandomSequences>>>,
-    pub(crate) loot_random: SyncMutex<RandomSource>,
+    pub(crate) loot_random: Arc<RandomStream>,
+    pub(crate) loot_lifecycle: SyncRwLock<Arc<LootLifecycle>>,
+    pub(crate) maps: SyncRwLock<Arc<MapStorage>>,
+    pub(crate) loot_jobs: SyncRwLock<Weak<ServerJobQueue>>,
     /// Runtime world border state.
     world_border: SyncMutex<WorldBorder>,
     /// Vanilla sleeping player counts for night-skip checks.
@@ -308,6 +310,8 @@ pub struct World {
     entity_tracker: EntityTracker,
     /// Runtime IDs for pathfinder mobs currently visible to the active world.
     navigating_mobs: NavigatingMobTracker,
+    /// Block path types shared by every mob pathfinding in this world.
+    pub(crate) path_type_cache: SyncMutex<PathTypeCache>,
     /// Weather Data needed for animating starting and stopping of rain clientside
     pub weather: SyncMutex<Weather>,
     /// Per-level recent toggle history used by vanilla redstone-torch burnout.
@@ -371,13 +375,6 @@ impl World {
         generation_pool: Arc<rayon::ThreadPool>,
         chunk_encoding_pool: Arc<rayon::ThreadPool>,
     ) -> io::Result<Arc<Self>> {
-        let view_distance = config.view_distance;
-        let simulation_distance = config.simulation_distance;
-        let max_chained_neighbor_updates = config.max_chained_neighbor_updates;
-        let compression = config.compression;
-        let is_flat = config.is_flat;
-        let sea_level = config.sea_level;
-        let default_gamemode = config.default_gamemode;
         // Create storage backend based on config
         let storage: Arc<ChunkStorage> = match &config.storage {
             WorldStorageConfig::Disk { path } => {
@@ -429,13 +426,13 @@ impl World {
                 chunk_runtime,
                 Weak::clone(weak_self),
                 dimension_type,
-                sea_level,
+                config.sea_level,
                 storage,
                 config.generator,
                 generation_pool,
                 chunk_encoding_pool,
-                view_distance,
-                simulation_distance,
+                config.view_distance,
+                config.simulation_distance,
                 ticket_storage,
             ));
             chunk_map.start_generation_refill_loop();
@@ -451,27 +448,34 @@ impl World {
                 level_data: SyncRwLock::new(level_data),
                 saved_data,
                 random_sequences: SyncRwLock::new(None),
-                loot_random: SyncMutex::new(RandomSource::Legacy(LegacyRandom::from_seed(
-                    rand::random(),
-                ))),
+                loot_random: Arc::new(RandomStream::new(
+                    RandomSource::Legacy(LegacyRandom::from_seed(rand::random())),
+                    Arc::new(AtomicU64::new(0)),
+                )),
+                loot_lifecycle: SyncRwLock::new(Arc::new(LootLifecycle::default())),
+                maps: SyncRwLock::new(Arc::new(MapStorage::default())),
+                loot_jobs: SyncRwLock::new(Weak::new()),
                 world_border: SyncMutex::new(world_border),
                 sleep_status: SyncMutex::new(sleep_status::SleepStatus::default()),
-                view_distance,
-                simulation_distance,
-                compression,
-                is_flat,
-                sea_level,
-                default_gamemode: AtomicI8::new(default_gamemode.into()),
+                view_distance: config.view_distance,
+                simulation_distance: config.simulation_distance,
+                compression: config.compression,
+                is_flat: config.is_flat,
+                sea_level: config.sea_level,
+                default_gamemode: AtomicI8::new(config.default_gamemode.into()),
                 tick_runs_normally: AtomicBool::new(true),
                 handling_tick: AtomicBool::new(false),
                 block_events: SyncMutex::new(BlockEventQueue::default()),
-                neighbor_updater: CollectingNeighborUpdater::new(max_chained_neighbor_updates),
+                neighbor_updater: CollectingNeighborUpdater::new(
+                    config.max_chained_neighbor_updates,
+                ),
                 entity_manager: WorldEntityManager::new(),
                 domain_entity_directory: SyncRwLock::new(None),
                 block_entity_tickers: block_entity_ticker::WorldBlockEntityTickers::new(),
                 game_event_listener_count: GameEventListenerCount::shared(),
                 entity_tracker: EntityTracker::new(),
                 navigating_mobs: NavigatingMobTracker::new(),
+                path_type_cache: SyncMutex::new(PathTypeCache::new()),
                 weather: SyncMutex::new(weather),
                 redstone_torch_toggles: SyncMutex::new(
                     redstone::RedstoneTorchToggleTracker::default(),

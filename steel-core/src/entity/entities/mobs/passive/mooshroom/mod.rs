@@ -3,10 +3,11 @@
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
-use rand::Rng;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+use uuid::Uuid;
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -32,7 +33,6 @@ use steel_registry::{
 use steel_utils::locks::SyncMutex;
 use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, BlockStateId, Downcast as _, DowncastType, DowncastTypeKey};
-use uuid::Uuid;
 
 use crate::behavior::InteractionResult;
 use crate::entity::ai::goal::{
@@ -46,7 +46,7 @@ use crate::entity::{
     AgeableMob, AgeableMobBase, Animal, AnimalBase, DefaultEntityPush, Entity, EntityBase,
     EntityBaseLoad, EntityPose, EntitySpawnReason, EntitySyncedData, LivingEntity,
     LivingEntityBase, Mob, MobBase, PathfinderMob, RemovalReason, SharedEntity, SpawnGroupData,
-    SpawnRule, next_entity_id,
+    SpawnRule, next_entity_id, sync_dirty_mob_effects,
 };
 use crate::loot::vanilla_loot_tables;
 use crate::physics::MoveResult;
@@ -54,6 +54,10 @@ use crate::player::Player;
 use crate::player::player_inventory::Prediction;
 use crate::world::game_event::GameEventContext;
 use crate::world::{DifficultyInstance, LevelReader, World};
+use crate::worldgen::spawn::finalize::{
+    DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, SpawnOverrides, with_ageable_group,
+};
+use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 
 const MOOSHROOM_BABY_PASSENGER_Y_OFFSET: f64 = 0.75;
 const MOOSHROOM_BABY_PASSENGER_ATTACHMENTS: [EntityAttachmentPoint; 1] =
@@ -96,20 +100,31 @@ unsafe impl DowncastType for MushroomCowEntity {
 }
 
 impl MushroomCowEntity {
-    pub(crate) const SPAWN_RULE: SpawnRule = Self::check_mushroom_spawn_rules;
+    pub(crate) const SPAWN_RULE: SpawnRule =
+        |_, level, spawn_reason, pos, _| Self::check_mushroom_spawn_rules(level, spawn_reason, pos);
+
+    pub(crate) const WORLDGEN_SPAWN_RULE: WorldgenSpawnRule = {
+        let mut rule = WorldgenSpawnRule::new(Self::check_mushroom_spawn_rules);
+        rule.preferred_ground = Some(&vanilla_blocks::MYCELIUM);
+        rule
+    };
+
+    pub(crate) const WORLDGEN_SPAWN_GROUP: SpawnGroupFactory = |run| {
+        with_ageable_group(run, DEFAULT_AGEABLE_GROUP_DATA, (), |(), _, _| {
+            Sample::common(SpawnOverrides::default())
+        });
+    };
 
     /// Unlike `check_animal_spawn_rules`, light is required for every spawn reason.
-    pub(crate) fn check_mushroom_spawn_rules(
-        _entity_type: EntityTypeRef,
+    fn check_mushroom_spawn_rules(
         level: &dyn LevelReader,
         _spawn_reason: EntitySpawnReason,
         pos: BlockPos,
-        _random: &mut dyn Rng,
     ) -> bool {
         level
             .get_block_state(pos.below())
             .get_block()
-            .has_tag(&BlockTag::MOOSHROOMS_SPAWNABLE_ON)
+            .has_tag(BlockTag::MOOSHROOMS_SPAWNABLE_ON)
             && <Self as Animal>::is_bright_enough_to_spawn(level, pos)
     }
 
@@ -152,7 +167,7 @@ impl MushroomCowEntity {
                     |item_stack| {
                         REGISTRY
                             .items
-                            .is_in_tag(item_stack.item(), &ItemTag::COW_FOOD)
+                            .is_in_tag(item_stack.item(), ItemTag::COW_FOOD)
                     },
                     false,
                 ),
@@ -403,25 +418,6 @@ impl MushroomCowEntity {
 
         true
     }
-
-    fn update_dirty_mob_effect_entity_data(&self) {
-        if !self.living_base.take_effects_dirty() {
-            return;
-        }
-
-        let display = self.living_base.mob_effect_display_state();
-
-        {
-            let mut entity_data = self.entity_data.lock();
-            let living = entity_data.living_entity_mut();
-            living.effect_particles.set(display.particles);
-            living.effect_ambience.set(display.ambient);
-        }
-
-        self.entity_data.set_base_invisible_flag(display.invisible);
-        self.entity_data
-            .set_base_glowing_flag(self.has_glowing_tag() || display.glowing);
-    }
 }
 
 impl DefaultEntityPush for MushroomCowEntity {}
@@ -469,7 +465,10 @@ impl Entity for MushroomCowEntity {
     }
 
     fn update_data_before_sync(&self) {
-        self.update_dirty_mob_effect_entity_data();
+        if let Some(display) = sync_dirty_mob_effects(&self.living_base, &self.entity_data) {
+            self.entity_data
+                .set_base_glowing_flag(self.has_glowing_tag() || display.glowing);
+        }
     }
 
     fn max_up_step(&self) -> f32 {

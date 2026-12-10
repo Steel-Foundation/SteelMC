@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+use text_components::TextComponent;
+use uuid::Uuid;
+
 use steel_registry::block_transformer::BlockTransformerComponent;
 use steel_registry::data_components::UseRemainder;
 use steel_registry::data_components::vanilla_components::{
@@ -12,9 +15,8 @@ use steel_registry::stat::vanilla_stat_types;
 use steel_registry::{ItemStackTemplate, init_vanilla_registry, vanilla_blocks, vanilla_items};
 use steel_utils::types::{GameType, InteractionHand, SignTextSlot, UpdateFlags};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, Direction, Downcast as _};
-use text_components::TextComponent;
-use uuid::Uuid;
 
+use super::use_item_on;
 use crate::behavior::{
     BlockHitResult, InteractionResult, blocks::facing_text_slot, init_behaviors,
 };
@@ -26,8 +28,6 @@ use crate::player::Player;
 use crate::test_support::{
     TestPlayerBuilder, TestWorld, fresh_test_world, insert_ready_full_chunk,
 };
-
-use super::use_item_on;
 
 struct Interaction {
     world_fixture: TestWorld,

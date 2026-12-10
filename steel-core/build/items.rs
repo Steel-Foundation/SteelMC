@@ -3,12 +3,14 @@
 //! Scans `src/behavior/items/**/*.rs` for structs annotated with `#[item_behavior]`,
 //! cross-references with `classes.json`, and generates `register_item_behaviors()`.
 
-use crate::common::{self, GeneratedImports, scan_object_behaviors};
+use std::collections::BTreeSet;
+
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span};
 use quote::quote;
 use serde::Deserialize;
-use std::collections::BTreeSet;
+
+use crate::common::{self, GeneratedImports, scan_object_behaviors};
 
 #[derive(Debug, Deserialize)]
 pub struct ItemClass {

@@ -64,29 +64,9 @@ pub mod weathering;
 #[path = "generated/skull_types.rs"]
 pub mod skull_types;
 
-pub use block::{
-    BlockBehavior, BlockBehaviorRegistry, BlockCollisionBoxes, BlockCollisionContext,
-    BlockEntityCreation, BlockLootContext, BrushableData, DefaultBlockBehavior, EntityFallDamage,
-    EntityFallOnContext, EntityFallOnFacts, EntityLandingContext, Fallable, RailBehavior,
-};
-pub(crate) use block::{pickup_waterlogged_block, try_drop_experience};
-use block_behaviors::register_block_behaviors;
-pub use consume_effect::{CONSUME_EFFECT_BEHAVIORS, ConsumeEffectBehaviorRegistry};
-pub use context::{
-    BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess, InventoryTickContext,
-    PlacementOrientation, PlacementSource, UseItemContext, UseOnContext,
-};
-pub use fluid::{FLUID_BEHAVIORS, FluidBehaviorRegistry};
-pub(crate) use item::apply_use_remainder;
-pub use item::{ItemBehavior, ItemBehaviorRegistry, ItemUseAnimation, SignApplicator};
-use item_behaviors::register_item_behaviors;
-pub use items::{
-    BlockItem, BucketItem, DefaultItemBehavior, DoubleHighBlockItem, EnderEyeItem, HangingSignItem,
-    ScaffoldingBlockItem, ShieldItem, SolidBucketItem, StandingAndWallBlockItem,
-};
-pub use mob_effect::{MOB_EFFECT_BEHAVIORS, MobEffectBehaviorRegistry};
 use std::ops::Deref;
 use std::sync::OnceLock;
+
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::consume_effect::vanilla_consume_effect_types;
@@ -106,6 +86,27 @@ use crate::entity::mob_effect::{
     SaturationBehavior, WeavingBehavior, WindChargedBehavior, WitherBehavior,
 };
 use crate::fluid::{FluidBehavior, LavaFluid, WaterFluid};
+pub use block::{
+    BlockBehavior, BlockBehaviorRegistry, BlockCollisionBoxes, BlockCollisionContext,
+    BlockEntityCreation, BlockLootContext, BrushableData, DefaultBlockBehavior, EntityFallDamage,
+    EntityFallOnContext, EntityFallOnFacts, EntityLandingContext, Fallable, RailBehavior,
+};
+pub(crate) use block::{pickup_waterlogged_block, try_drop_experience};
+use block_behaviors::register_block_behaviors;
+pub use consume_effect::{CONSUME_EFFECT_BEHAVIORS, ConsumeEffectBehaviorRegistry};
+pub use context::{
+    BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess, InventoryTickContext,
+    PlacementOrientation, PlacementSource, UseItemContext, UseOnContext,
+};
+pub use fluid::{FLUID_BEHAVIORS, FluidBehaviorRegistry};
+pub use item::{ItemBehavior, ItemBehaviorRegistry, ItemUseAnimation, SignApplicator};
+pub(crate) use item::{apply_use_remainder, tick_consumable_use};
+use item_behaviors::register_item_behaviors;
+pub use items::{
+    BlockItem, BucketItem, DefaultItemBehavior, DoubleHighBlockItem, EnderEyeItem, HangingSignItem,
+    ScaffoldingBlockItem, ShieldItem, SolidBucketItem, StandingAndWallBlockItem,
+};
+pub use mob_effect::{MOB_EFFECT_BEHAVIORS, MobEffectBehaviorRegistry};
 
 /// Wrapper for the global block behavior registry that implements `Deref`.
 pub struct BlockBehaviorLock(OnceLock<BlockBehaviorRegistry>);

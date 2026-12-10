@@ -3,6 +3,7 @@
 //! This module defines the data format for saving and loading player state.
 
 use rustc_hash::FxHashSet;
+
 use steel_registry::item_stack::ItemStack;
 use steel_registry::stat::Stat;
 use steel_utils::Identifier;
@@ -17,7 +18,7 @@ use super::{
 use crate::player::stats_counter::StatState;
 use crate::{
     chunk_saver::{ChunkStorage, PersistentEntity},
-    entity::{Entity, EntityFireFreezeState, LivingEntity},
+    entity::{Entity, EntityFireFreezeState, LivingEntity, MobEffectInstance},
     inventory::{
         container::Container,
         ender_chest::{ENDER_CHEST_SLOTS, PlayerEnderChestContainer},
@@ -66,6 +67,12 @@ pub struct PersistentPlayerData {
 
     /// Current health points.
     pub health: f32,
+
+    /// Current absorption amount in health points.
+    pub absorption_amount: f32,
+
+    /// Active mob effects, including suppressed instances and remaining durations.
+    pub active_effects: Vec<MobEffectInstance>,
 
     /// Current game mode (0=survival, 1=creative, 2=adventure, 3=spectator).
     pub game_mode: i32,
@@ -262,6 +269,8 @@ impl PersistentPlayerData {
             was_in_powder_snow: fire_freeze.was_in_powder_snow(),
             has_visual_fire: fire_freeze.has_visual_fire(),
             health: player.get_health(),
+            absorption_amount: player.get_absorption_amount(),
+            active_effects: player.active_mob_effects(),
             game_mode: player.game_mode() as i32,
             prev_game_mode: player
                 .previous_game_mode()
@@ -356,6 +365,7 @@ impl Player {
         self.base()
             .set_fire_freeze_state(EntityFireFreezeState::new());
         self.sync_base_fire_freeze_entity_data();
+        self.restore_effect_state(&[], 0.0);
         self.set_health(self.get_max_health());
         *self.abilities.lock() = Abilities::default();
         *self.inventory.lock() = PlayerInventory::new();
@@ -462,6 +472,9 @@ impl PersistentPlayerData {
             ));
         player.sync_base_fire_freeze_entity_data();
         player.set_respawn_position(self.respawn_config.clone(), false);
+
+        // Effects
+        player.restore_effect_state(&self.active_effects, self.absorption_amount);
 
         // Health
         player.set_health(self.health);

@@ -6,6 +6,7 @@ use glam::DVec3;
 use rand::{Rng, RngExt as _};
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_math::trig;
 use steel_math::{RAD_TO_DEG_F64, wrap_degrees};
@@ -15,6 +16,7 @@ use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_entity_data::BatEntityData;
 use steel_registry::{level_events, sound_events, vanilla_attributes};
+use steel_utils::java::signum;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
@@ -25,7 +27,7 @@ use crate::entity::damage::DamageSource;
 use crate::entity::{
     DefaultEntityPush, Entity, EntityBase, EntityBaseLoad, EntityMovementEmission, EntityPose,
     EntitySpawnReason, EntitySyncedData, LivingEntity, LivingEntityBase, LivingTravelInput, Mob,
-    MobBase, SharedEntity, SpawnRule,
+    MobBase, SharedEntity, SpawnRule, sync_dirty_mob_effects,
 };
 use crate::physics::MoveResult;
 use crate::world::{LevelReader, World, is_redstone_conductor};
@@ -92,7 +94,7 @@ impl BatEntity {
         level
             .get_block_state(pos.below())
             .get_block()
-            .has_tag(&BlockTag::BATS_SPAWNABLE_ON)
+            .has_tag(BlockTag::BATS_SPAWNABLE_ON)
             && <Self as Mob>::check_mob_spawn_rules(entity_type, level, spawn_reason, pos)
     }
 
@@ -149,23 +151,6 @@ impl BatEntity {
         data.id_flags.set(updated);
     }
 
-    fn update_dirty_mob_effect_entity_data(&self) {
-        if !self.living_base.take_effects_dirty() {
-            return;
-        }
-
-        let display = self.living_base.mob_effect_display_state();
-
-        {
-            let mut entity_data = self.entity_data.lock();
-            let living = entity_data.living_entity_mut();
-            living.effect_particles.set(display.particles);
-            living.effect_ambience.set(display.ambient);
-        }
-
-        self.entity_data.set_base_invisible_flag(display.invisible);
-    }
-
     /// Ticks the AI while the bat is resting.
     fn tick_resting_ai(&self, world: &World, pos: BlockPos, above: BlockPos) {
         let silent = self.is_silent();
@@ -191,6 +176,17 @@ impl BatEntity {
         if !silent {
             world.level_event(level_events::SOUND_BAT_LIFTOFF, pos, 0, None);
         }
+    }
+
+    /// Steers movement toward the target sign. A zero delta only damps existing speed.
+    fn steer_velocity(movement: DVec3, dx: f64, dy: f64, dz: f64) -> DVec3 {
+        let steer_step = f64::from(STEER_STEP);
+        movement
+            + DVec3::new(
+                (signum(dx) * STEER_TARGET_XZ - movement.x) * steer_step,
+                (signum(dy) * f64::from(STEER_TARGET_Y) - movement.y) * steer_step,
+                (signum(dz) * STEER_TARGET_XZ - movement.z) * steer_step,
+            )
     }
 
     /// Ticks the AI while the bat is flying.
@@ -222,13 +218,7 @@ impl BatEntity {
         let dz = f64::from(target.z()) + 0.5 - position.z;
 
         let movement = self.velocity();
-        let steer_step = f64::from(STEER_STEP);
-        let new_movement = movement
-            + DVec3::new(
-                (dx.signum() * STEER_TARGET_XZ - movement.x) * steer_step,
-                (dy.signum() * f64::from(STEER_TARGET_Y) - movement.y) * steer_step,
-                (dz.signum() * STEER_TARGET_XZ - movement.z) * steer_step,
-            );
+        let new_movement = Self::steer_velocity(movement, dx, dy, dz);
         self.set_velocity(new_movement);
 
         let y_rot_d = (trig::atan2(new_movement.z, new_movement.x) * RAD_TO_DEG_F64) as f32 - 90.0;
@@ -338,7 +328,7 @@ impl Entity for BatEntity {
     }
 
     fn update_data_before_sync(&self) {
-        self.update_dirty_mob_effect_entity_data();
+        sync_dirty_mob_effects(&self.living_base, &self.entity_data);
     }
 
     fn max_up_step(&self) -> f32 {
@@ -482,14 +472,17 @@ impl Mob for BatEntity {
 
 #[cfg(test)]
 mod tests {
-    use super::BatEntity;
-    use crate::entity::{Entity, leash::Leashable};
+    use std::io::Cursor;
+    use std::sync::Weak;
+
     use glam::DVec3;
     use simdnbt::borrow::read_compound;
     use simdnbt::owned::NbtCompound;
-    use std::io::Cursor;
-    use std::sync::Weak;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
+
+    use super::BatEntity;
+    use crate::entity::{Entity, leash::Leashable};
 
     #[test]
     fn bat_starts_resting_and_round_trips_flags() {

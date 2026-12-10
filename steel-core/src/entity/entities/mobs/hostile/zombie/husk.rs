@@ -1,4 +1,4 @@
-//! Vanilla `Husk`.
+//! Husk, the desert zombie variant.
 
 use steel_registry::vanilla_mob_effects;
 
@@ -18,7 +18,7 @@ const BABY_EYE_HEIGHT: f32 = 0.825;
 const BABY_DIMENSIONS: EntityDimensions = baby_dimensions(BABY_EYE_HEIGHT);
 const HUNGER_DURATION_PER_DIFFICULTY: i32 = 140;
 
-/// Vanilla Husk.
+/// Husk, the desert zombie variant.
 #[steel_macros::entity_behavior(class = "Husk")]
 pub struct HuskEntity {
     base: EntityBase,
@@ -30,54 +30,7 @@ pub struct HuskEntity {
     conversion_tracker: SyncMutex<ConversionTracker>,
 }
 
-// SAFETY: The owner-scoped type key uniquely identifies HuskEntity.
-unsafe impl steel_utils::DowncastType for HuskEntity {
-    const TYPE_KEY: steel_utils::DowncastTypeKey =
-        steel_utils::DowncastTypeKey::new("steel:entity/husk");
-}
-
-impl HuskEntity {
-    /// Creates a new husk entity instance.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
-        Self::new_with_base(
-            EntityBase::new(id, position, entity_type.dimensions, world),
-            entity_type,
-        )
-    }
-
-    /// Loads a saved husk entity.
-    #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
-        Self::new_with_base(
-            EntityBase::from_load(load, entity_type.dimensions),
-            entity_type,
-        )
-    }
-
-    fn new_with_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        let living_base = LivingEntityBase::new(entity_type);
-        let mob_base = MobBase::new();
-        mob_base.set_xp_reward(XP_REWARD);
-        let mut entity_data = HuskEntityData::new();
-        living_base.initialize_synced_data(&mut entity_data);
-
-        register_zombie_goals(&mob_base);
-
-        Self {
-            base,
-            entity_type,
-            living_base,
-            mob_base,
-            entity_data: SyncMutex::new(entity_data),
-            door_breaking: SyncMutex::new(DoorBreakingState::default()),
-            conversion_tracker: SyncMutex::new(ConversionTracker::new(
-                IN_WATER_TIME,
-                DROWNED_CONVERSION_TIME,
-            )),
-        }
-    }
-}
+impl_zombie_constructor!(HuskEntity, HuskEntityData, "steel:entity/husk");
 
 impl_zombie_state!(HuskEntity, BABY_DIMENSIONS, {
     fn ambient_sound_zombie(&self) -> SoundEventRef {
@@ -140,17 +93,15 @@ impl_zombie_state!(HuskEntity, BABY_DIMENSIONS, {
             self.finalize_spawn_zombie_default(world, difficulty, spawn_reason, group_data);
         let difficulty_modifier = difficulty.special_multiplier();
 
-        // Vanilla rolls the pickup chance twice for husks: once in
-        // `Zombie.finalizeSpawn` and again here.
+        // Husks roll pickup chance twice, once in the shared finalize and again here.
         if spawn_reason != EntitySpawnReason::Conversion {
             self.set_can_pick_up_loot(
                 rand::random::<f32>() < PICKUP_LOOT_CHANCE * difficulty_modifier,
             );
         }
 
-        // TODO(camel_husk): vanilla wraps the group data in `HuskGroupData` and,
-        // for natural spawns only, may mount a fresh CamelHusk with a Parched
-        // rider. Both entities and natural spawning are out of scope for now.
+        // TODO(camel_husk): vanilla wraps group data in `HuskGroupData` and may
+        // mount a CamelHusk for natural spawns. Both are out of scope for now.
         group_data
     }
 });

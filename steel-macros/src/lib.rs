@@ -3,6 +3,7 @@
 //! Macros for the Steel Minecraft server.
 
 mod behavior;
+mod block_entity;
 mod packet;
 mod read_from;
 mod strategy;
@@ -39,6 +40,7 @@ pub fn item_behavior(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// The build script scans source files for this attribute and generates
 /// `register_entity_factories()` from `classes.json`.
 ///
+/// Repeat the attribute to register one implementation for multiple classes.
 /// Use `#[json_arg(...)]` on fields to describe extra constructor arguments.
 /// These attributes are stripped before compilation.
 ///
@@ -48,6 +50,16 @@ pub fn item_behavior(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn entity_behavior(attr: TokenStream, item: TokenStream) -> TokenStream {
     behavior::entity_behavior(attr.into(), item.into()).into()
+}
+
+/// Registers block-entity constructors on a `BlockEntityRegistry`.
+///
+/// Each entry maps a constant from `steel_registry::vanilla_block_entity_types` to a
+/// constructor accepting the world, position, and block state. Entries use the syntax
+/// `TYPE => Type::constructor` and are separated by commas.
+#[proc_macro]
+pub fn register_block_entities(input: TokenStream) -> TokenStream {
+    block_entity::register_block_entities(input.into()).into()
 }
 
 /// Derives the `ReadFrom` trait for a struct.

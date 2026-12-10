@@ -4,17 +4,18 @@
 
 use std::sync::Arc;
 
-use crate::behavior::FLUID_BEHAVIORS;
-use crate::fluid::can_pass_through_wall;
-use crate::fluid::collision::{
-    can_hold_fluid, can_hold_specific_fluid, can_pass_horizontally_internal,
-};
-use crate::fluid::spread_context::SpreadContext;
-use crate::world::World;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, Direction};
 use steel_registry::fluid::{FluidRef, FluidState};
 use steel_utils::{BlockPos, BlockStateId};
+
+use crate::behavior::FLUID_BEHAVIORS;
+use crate::fluid::collision::{
+    can_hold_fluid, can_hold_specific_fluid, can_pass_horizontally_internal,
+};
+use crate::fluid::spread_context::SpreadContext;
+use crate::fluid::{FluidBehavior, can_pass_through_wall};
+use crate::world::World;
 
 /// Calculates the new fluid state at a position based on neighbors.
 #[must_use]
@@ -25,7 +26,24 @@ pub fn get_new_liquid(
     fluid_id: FluidRef,
     drop_off: u8,
 ) -> FluidState {
-    let behavior = FLUID_BEHAVIORS.get_behavior(fluid_id);
+    get_new_liquid_with_behavior(
+        world,
+        pos,
+        state,
+        fluid_id,
+        drop_off,
+        FLUID_BEHAVIORS.get_behavior(fluid_id),
+    )
+}
+
+fn get_new_liquid_with_behavior(
+    world: &Arc<World>,
+    pos: BlockPos,
+    state: BlockStateId,
+    fluid_id: FluidRef,
+    drop_off: u8,
+    behavior: &dyn FluidBehavior,
+) -> FluidState {
     let mut max_incoming_amount = 0u8;
     let mut source_count = 0u8;
 
@@ -63,7 +81,7 @@ pub fn get_new_liquid(
         let below_state = world.get_block_state(below_pos);
         let below_fluid = below_state.get_fluid_state();
         if below_state.is_solid()
-            || (behavior.is_same(below_fluid.fluid_id) && below_fluid.is_source())
+            || (below_fluid.is_source() && behavior.is_same(below_fluid.fluid_id))
         {
             return FluidState::source(fluid_id.source_variant());
         }
@@ -145,8 +163,7 @@ fn get_slope_distance(
     pos: BlockPos,
     state: BlockStateId,
     depth: u8,
-    from_direction: Option<Direction>,
-    fluid_id: FluidRef,
+    from_direction: Direction,
     max_depth: u8,
 ) -> u16 {
     let mut min_distance: u16 = 1000;
@@ -159,9 +176,7 @@ fn get_slope_distance(
         Direction::West,
     ] {
         // Skip the direction we came from
-        if let Some(from) = from_direction
-            && direction == from.opposite()
-        {
+        if direction == from_direction.opposite() {
             continue;
         }
 
@@ -169,7 +184,11 @@ fn get_slope_distance(
         let neighbor_state = ctx.get_block_state(neighbor);
 
         // Vanilla: canPassThrough = canMaybePassThrough + canHoldSpecificFluid
-        if !can_pass_horizontally_internal(neighbor_state, fluid_id) {
+        if !can_pass_horizontally_internal(
+            neighbor_state,
+            neighbor_state.get_fluid_state(),
+            ctx.behavior,
+        ) {
             continue;
         }
 
@@ -179,11 +198,11 @@ fn get_slope_distance(
 
         // canHoldSpecificFluid check (part of vanilla's canPassThrough).
         // getSlopeDistance passes getFlowing() to canPassThrough.
-        if !can_hold_specific_fluid(neighbor_state, fluid_id.flowing_variant()) {
+        if !can_hold_specific_fluid(neighbor_state, ctx.fluid_id.flowing_variant()) {
             continue;
         }
 
-        if ctx.is_hole(neighbor, fluid_id) {
+        if ctx.is_hole(neighbor) {
             return u16::from(depth); // Found a hole at this depth
         }
 
@@ -194,8 +213,7 @@ fn get_slope_distance(
                 neighbor,
                 neighbor_state,
                 depth + 1,
-                Some(direction),
-                fluid_id,
+                direction,
                 max_depth,
             );
             if distance < min_distance {
@@ -224,6 +242,7 @@ pub fn get_spread(
     drop_off: u8,
     slope_find_distance: u8,
 ) -> Vec<(Direction, FluidState)> {
+    let behavior = FLUID_BEHAVIORS.get_behavior(fluid_id);
     let mut candidates: Vec<(Direction, FluidState, FluidState, u16)> = Vec::new();
     // Lazily initialized on first use, matching vanilla's SpreadContext init.
     // Shared across all directions so cached block states and hole checks are
@@ -244,7 +263,7 @@ pub fn get_spread(
         let neighbor_fluid = neighbor_state.get_fluid_state();
 
         // Vanilla: canMaybePassThrough (source check + canHoldAnyFluid + wall check)
-        if !can_pass_horizontally_internal(neighbor_state, fluid_id) {
+        if !can_pass_horizontally_internal(neighbor_state, neighbor_fluid, behavior) {
             continue;
         }
         if !can_pass_through_wall(world, pos, state, neighbor, neighbor_state, direction) {
@@ -252,7 +271,14 @@ pub fn get_spread(
         }
 
         // Calculate what fluid should exist at the neighbor position.
-        let new_fluid = get_new_liquid(world, neighbor, neighbor_state, fluid_id, drop_off);
+        let new_fluid = get_new_liquid_with_behavior(
+            world,
+            neighbor,
+            neighbor_state,
+            fluid_id,
+            drop_off,
+            behavior,
+        );
 
         // Vanilla: canHoldSpecificFluid check after getNewLiquid.
         if !can_hold_specific_fluid(neighbor_state, new_fluid.fluid_id) {
@@ -276,9 +302,9 @@ pub fn get_spread(
         }
 
         // Calculate slope distance.
-        let ctx = ctx.get_or_insert_with(|| SpreadContext::new(world, pos));
+        let ctx = ctx.get_or_insert_with(|| SpreadContext::new(world, pos, fluid_id, behavior));
         ctx.cache_block_state(neighbor, neighbor_state);
-        let distance = if ctx.is_hole(neighbor, fluid_id) {
+        let distance = if ctx.is_hole(neighbor) {
             0
         } else if slope_find_distance > 0 {
             get_slope_distance(
@@ -286,8 +312,7 @@ pub fn get_spread(
                 neighbor,
                 neighbor_state,
                 1,
-                Some(direction),
-                fluid_id,
+                direction,
                 slope_find_distance,
             )
         } else {
@@ -334,14 +359,14 @@ pub fn get_spread(
 
 #[cfg(test)]
 mod tests {
-    use crate::behavior::init_behaviors;
-    use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
     use steel_registry::blocks::properties::BlockStateProperties;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
     use steel_utils::ChunkPos;
     use steel_utils::types::UpdateFlags;
 
     use super::*;
+    use crate::behavior::init_behaviors;
+    use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 
     #[test]
     fn hole_check_rejects_dry_waterloggable_for_flowing_water_fallback() {

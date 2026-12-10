@@ -4,6 +4,7 @@
 use std::sync::LazyLock;
 
 use glam::IVec3;
+
 use steel_registry::biome::{BiomeRef, TemperatureModifier};
 use steel_registry::structure::{
     LiquidSettingsData, RuinedPortalPlacementData, RuinedPortalSetupData, StructureConfigData,

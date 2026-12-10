@@ -21,10 +21,12 @@ mod c_entity_event;
 mod c_entity_position_sync;
 mod c_explode;
 mod c_game_event;
+mod c_game_rule_values;
 mod c_hurt_animation;
 mod c_level_event;
 mod c_level_particles;
 mod c_login;
+mod c_map_item_data;
 mod c_move_entity;
 mod c_move_vehicle;
 mod c_open_screen;
@@ -135,11 +137,13 @@ pub use c_explode::{
 };
 pub use c_game_event::CGameEvent;
 pub use c_game_event::GameEventType;
+pub use c_game_rule_values::CGameRuleValues;
 pub use c_hurt_animation::CHurtAnimation;
 pub use c_level_event::CLevelEvent;
 pub use c_level_particles::{CLevelParticles, RandomizationType};
 pub use c_login::CLogin;
 pub use c_login::CommonPlayerSpawnInfo;
+pub use c_map_item_data::{CMapItemData, MapDecoration, MapPatch};
 pub use c_move_entity::{
     CMoveEntityPos, CMoveEntityPosRot, CMoveEntityRot, DeltaStep, PackedEntityDelta, VecDelta,
     calc_delta, to_angle_byte,

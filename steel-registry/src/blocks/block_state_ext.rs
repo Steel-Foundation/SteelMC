@@ -1,3 +1,8 @@
+use glam::DVec3;
+
+use steel_utils::BlockPos;
+use steel_utils::BlockStateId;
+
 use crate::vanilla_blocks;
 use crate::{
     REGISTRY,
@@ -8,12 +13,11 @@ use crate::{
     },
     fluid::FluidState,
 };
-use glam::DVec3;
-use steel_utils::BlockPos;
-use steel_utils::BlockStateId;
 
 pub trait BlockStateExt {
     fn get_block(&self) -> BlockRef;
+    /// Returns the state's cached terrain-map color.
+    fn get_map_color(&self) -> crate::map_color::MapColor;
     fn is_air(&self) -> bool;
     /// Returns Vanilla's immutable cached fluid/random-tick metadata for this state.
     fn get_ticking_metadata(&self) -> BlockStateTickingMetadata;
@@ -88,6 +92,10 @@ pub trait BlockStateExt {
 }
 
 impl BlockStateExt for BlockStateId {
+    fn get_map_color(&self) -> crate::map_color::MapColor {
+        REGISTRY.blocks.get_map_color(*self)
+    }
+
     fn get_block(&self) -> BlockRef {
         REGISTRY
             .blocks
@@ -274,12 +282,13 @@ impl BlockStateExt for BlockStateId {
 
 #[cfg(test)]
 mod tests {
+    use steel_utils::Direction;
+
     use super::*;
     use crate::blocks::behavior::OffsetType;
     use crate::blocks::properties::BlockStateProperties;
     use crate::blocks::shapes::{ShapeChannel, SupportType};
     use crate::{init_vanilla_registry, vanilla_fluids};
-    use steel_utils::Direction;
 
     #[test]
     fn solid_render_uses_occlusion_shape_not_collision_shape() {

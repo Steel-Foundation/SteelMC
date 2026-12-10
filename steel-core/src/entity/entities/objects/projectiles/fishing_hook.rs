@@ -1,22 +1,11 @@
-use crate::entity::entities::{ExperienceOrbEntity, ItemEntity};
-use crate::entity::projectile::triangle_random;
-use crate::entity::{
-    Entity, EntityBase, EntityBaseLoad, EntityMovementEmission, EntitySyncedData, LivingEntity,
-    Projectile, ProjectileBase, RemovalReason, SharedEntity, ThrowableProjectile, entity_loot_ref,
-    next_entity_id,
-};
-use crate::fluid::get_height;
-use crate::loot::LootContext;
-use crate::loot::vanilla_loot_tables;
-use crate::physics::MoverType;
-use crate::player::Player;
-use crate::world::{LevelReader, World};
-use glam::DVec3;
-use rand::{RngExt, rng};
 use std::cmp::PartialEq;
 use std::f32::consts::PI;
 use std::ops::Add;
 use std::sync::{Arc, Weak};
+
+use glam::DVec3;
+use rand::{RngExt, rng};
+
 use steel_macros::entity_behavior;
 use steel_math::trig;
 use steel_math::{DEG_TO_RAD, DEGREE_360, RAD_TO_DEG_F64};
@@ -32,11 +21,26 @@ use steel_registry::{
     sound_events, vanilla_blocks, vanilla_custom_stats, vanilla_entities, vanilla_items,
 };
 use steel_utils::entity_events::EntityStatus;
+use steel_utils::java::signum;
 use steel_utils::locks::SyncMutex;
 use steel_utils::random::Random;
 use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, Downcast, DowncastType, DowncastTypeKey};
+
+use crate::entity::entities::{ExperienceOrbEntity, ItemEntity};
+use crate::entity::projectile::triangle_random;
+use crate::entity::{
+    Entity, EntityBase, EntityBaseLoad, EntityMovementEmission, EntitySyncedData, LivingEntity,
+    Projectile, ProjectileBase, RemovalReason, SharedEntity, ThrowableProjectile, entity_loot_ref,
+    next_entity_id,
+};
+use crate::fluid::get_height;
+use crate::loot::LootContext;
+use crate::loot::vanilla_loot_tables;
+use crate::physics::MoverType;
+use crate::player::Player;
+use crate::world::{LevelReader, World};
 
 pub const MAX_OUT_OF_WATER_TIME: i32 = 10;
 const MAX_DISTANCE_SQR: f64 = 32.0 * 32.0;
@@ -53,6 +57,9 @@ const FOUR_SECONDS: i32 = 80;
 const FIVE_SECONDS: i32 = 100;
 const THIRTY_SECONDS: i32 = 600;
 const ONE_MINUTE: i32 = 1200;
+
+/// Vertical force nudge applied while the bobber's force is nearly zero.
+const BOBBING_FORCE_NUDGE: f64 = 0.1;
 
 /// A fishing hook.
 #[entity_behavior(class = "FishingHook")]
@@ -650,7 +657,7 @@ impl FishingHookEntity {
 
                 World::spawn_item_with_velocity(world, self.position(), item_stack.clone(), vel);
 
-                if item_stack.item().has_tag(&ItemTag::FISHES) {
+                if item_stack.item().has_tag(ItemTag::FISHES) {
                     player.award_custom_stat(&vanilla_custom_stats::FISH_CAUGHT);
                 }
             } else {
@@ -756,7 +763,7 @@ impl FishingHookEntity {
                     self.position().y + velocity.y - f64::from(pos.y()) - f64::from(liquid_height);
 
                 if force.abs() < 0.01 {
-                    force += force.signum() * 0.1;
+                    force += signum(force) * BOBBING_FORCE_NUDGE;
                 }
 
                 self.base.set_velocity(DVec3::new(
@@ -975,9 +982,10 @@ enum OpenWaterType {
 
 #[cfg(test)]
 mod tests {
+    use uuid::Uuid;
+
     use steel_registry::item_stack::ItemStack;
     use steel_registry::vanilla_entities;
-    use uuid::Uuid;
 
     use super::*;
     use crate::behavior::init_behaviors;
@@ -994,9 +1002,10 @@ mod tests {
 
     #[test]
     fn catches_continue_the_named_fishing_sequence() {
+        use steel_utils::ChunkPos;
+
         use crate::loot::random_sequences::RandomSequences;
         use crate::test_support::{dropped_items, insert_ready_full_chunk};
-        use steel_utils::ChunkPos;
 
         steel_registry::init_vanilla_registry();
         init_behaviors();
@@ -1206,9 +1215,10 @@ mod tests {
 
     #[test]
     fn submerged_hook_in_water_experiences_upward_buoyancy() {
-        use crate::test_support::insert_ready_full_chunk;
         use steel_utils::ChunkPos;
         use steel_utils::types::UpdateFlags;
+
+        use crate::test_support::insert_ready_full_chunk;
 
         steel_registry::init_vanilla_registry();
         init_behaviors();
@@ -1254,9 +1264,10 @@ mod tests {
 
     #[test]
     fn open_water_calculation_identifies_open_lake_and_shallow_puddle() {
-        use crate::test_support::insert_ready_full_chunk;
         use steel_utils::ChunkPos;
         use steel_utils::types::UpdateFlags;
+
+        use crate::test_support::insert_ready_full_chunk;
 
         steel_registry::init_vanilla_registry();
         init_behaviors();

@@ -2,23 +2,25 @@ mod item_in_use;
 
 use std::sync::Arc;
 
-use item_in_use::EnchantedItemInUse;
 use steel_math::round_f32;
-use steel_utils::TICKS_PER_SECOND;
-
+use steel_registry::attribute::AttributeRef;
 use steel_registry::enchantment_effect::{
-    DamageSourcePredicate, EnchantmentEffectComponent, EnchantmentEffectRequirements,
-    EnchantmentEntityEffect, EnchantmentEntityTarget, EnchantmentTarget, EntityPredicate,
-    EntityTypePredicate, EntityTypeSpecificPredicate, EntityVehiclePredicate, MobEffectSelection,
+    DamageSourcePredicate, EnchantmentAttributeEffect, EnchantmentEffectComponent,
+    EnchantmentEffectRequirements, EnchantmentEntityEffect, EnchantmentEntityTarget,
+    EnchantmentTarget, EntityPredicate, EntityTypePredicate, EntityTypeSpecificPredicate,
+    EntityVehiclePredicate, MobEffectSelection,
 };
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::{REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_entities, vanilla_items};
+use steel_utils::{Identifier, TICKS_PER_SECOND};
 
+use crate::entity::attribute::AttributeModifier;
 use crate::entity::damage::DamageSource;
 use crate::entity::{Entity, LivingEntity, MobEffectInstance, SharedEntity};
 use crate::inventory::equipment::EquipmentSlot;
 use crate::world::World;
+use item_in_use::EnchantedItemInUse;
 
 mod selection;
 
@@ -231,32 +233,13 @@ pub(crate) fn do_post_attack_effects(
             weapon = item.map(|stack| stack.copy_with_count(stack.count()));
         });
     }
-    match weapon {
-        Some(weapon) => do_post_attack_effects_with_item_source(world, victim, weapon, context),
-        None => do_post_attack_victim_effects(world, victim, context),
-    }
+    do_post_attack_effects_with_item_source(world, victim, weapon, context);
 }
 
 pub(crate) fn do_post_attack_effects_with_item_source(
     world: &World,
     victim: &(impl Entity + ?Sized),
-    mut source: ItemStack,
-    context: &EnchantmentPostAttackContext<'_>,
-) {
-    do_post_attack_victim_effects(world, victim, context);
-
-    let _ = apply_post_attack_effects(
-        world,
-        &mut EnchantedItemInUse::Stack(&mut source),
-        Some(EquipmentSlot::MainHand),
-        EnchantmentTarget::Attacker,
-        context,
-    );
-}
-
-fn do_post_attack_victim_effects(
-    world: &World,
-    victim: &(impl Entity + ?Sized),
+    source: Option<ItemStack>,
     context: &EnchantmentPostAttackContext<'_>,
 ) {
     if let Some(living_victim) = victim.as_living_entity() {
@@ -277,6 +260,158 @@ fn do_post_attack_victim_effects(
             if item_broke {
                 living_victim.on_equipped_item_broken(item_ref, slot);
             }
+        }
+    }
+    let Some(mut source) = source else {
+        return;
+    };
+    let Some(attacker) = context
+        .attacker
+        .and_then(|entity| entity.as_living_entity())
+    else {
+        return;
+    };
+
+    let source_item = source.item;
+    let source_broke = apply_post_attack_effects(
+        world,
+        &mut EnchantedItemInUse::Stack(&mut source),
+        Some(EquipmentSlot::MainHand),
+        EnchantmentTarget::Attacker,
+        context,
+    );
+    if source_broke {
+        attacker.on_equipped_item_broken(source_item, EquipmentSlot::MainHand);
+    }
+}
+
+pub(crate) fn process_ammo_use(weapon: &ItemStack, ammo: &ItemStack, amount: i32) -> i32 {
+    process_value_effects(
+        weapon,
+        EnchantmentEffectComponent::AmmoUse,
+        amount as f32,
+        |requirements, _| requirements.matches_item_context(ammo.item) == Some(true),
+    ) as i32
+}
+
+pub(crate) fn process_projectile_count(
+    weapon: &ItemStack,
+    shooter: &dyn Entity,
+    count: i32,
+) -> i32 {
+    let value = process_value_effects(
+        weapon,
+        EnchantmentEffectComponent::ProjectileCount,
+        count as f32,
+        |requirements, level| entity_requirements_match(Some(requirements), shooter, level),
+    );
+    (value as i32).max(0)
+}
+
+pub(crate) fn process_projectile_spread(
+    weapon: &ItemStack,
+    shooter: &dyn Entity,
+    angle: f32,
+) -> f32 {
+    process_value_effects(
+        weapon,
+        EnchantmentEffectComponent::ProjectileSpread,
+        angle,
+        |requirements, level| entity_requirements_match(Some(requirements), shooter, level),
+    )
+    .max(0.0)
+}
+
+pub(crate) fn get_piercing_count(weapon: &ItemStack, ammo: &ItemStack) -> i32 {
+    let value = process_value_effects(
+        weapon,
+        EnchantmentEffectComponent::ProjectilePiercing,
+        0.0,
+        |requirements, _| requirements.matches_item_context(ammo.item) == Some(true),
+    );
+    (value as i32).max(0)
+}
+
+/// Applies a weapon's value effects for `component` in enchantment iteration
+/// order.
+///
+/// `remove_binomial` effects are skipped because Steel's value-effect pipeline
+/// has no per-entity random source; no projectile enchantment uses them.
+fn process_value_effects(
+    item: &ItemStack,
+    component: EnchantmentEffectComponent,
+    input: f32,
+    mut requirements_match: impl FnMut(&'static EnchantmentEffectRequirements, i32) -> bool,
+) -> f32 {
+    let Some(enchantments) = item.get_enchantments() else {
+        return input;
+    };
+
+    let mut value = input;
+    for (key, level) in enchantments.iter() {
+        if *level == 0 {
+            continue;
+        }
+        let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
+            continue;
+        };
+        let level = *level as i32;
+
+        for effect in enchantment.effects.value_effects(component) {
+            if let Some(requirements) = effect.requirements
+                && !requirements_match(requirements, level)
+            {
+                continue;
+            }
+            if let Some(updated) = effect.effect.process_without_random(level, value) {
+                value = updated;
+            }
+        }
+    }
+
+    value
+}
+
+/// Visits the `minecraft:attributes` modifiers an item's enchantments grant in `slot`.
+pub(crate) fn for_each_modifier(
+    item: &ItemStack,
+    slot: EquipmentSlot,
+    consumer: &mut dyn FnMut(AttributeRef, AttributeModifier),
+) {
+    let Some(enchantments) = item.get_enchantments() else {
+        return;
+    };
+
+    for (key, level) in enchantments.iter() {
+        let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
+            continue;
+        };
+        if !enchantment.matching_slot(slot) {
+            continue;
+        }
+        for effect in enchantment.effects.attributes {
+            consumer(effect.attribute, effect.get_modifier(*level as i32, slot));
+        }
+    }
+}
+
+/// Steel-core methods for registry attribute effects; `AttributeModifier` lives
+/// in `steel-core`, so `getModifier` cannot be an inherent registry method.
+trait EnchantmentAttributeEffectExt {
+    /// Suffixes the id with the slot name so the same enchantment on several
+    /// equipment pieces stacks.
+    fn get_modifier(&self, level: i32, slot: EquipmentSlot) -> AttributeModifier;
+}
+
+impl EnchantmentAttributeEffectExt for EnchantmentAttributeEffect {
+    fn get_modifier(&self, level: i32, slot: EquipmentSlot) -> AttributeModifier {
+        AttributeModifier {
+            id: Identifier::new(
+                self.id.namespace.clone(),
+                format!("{}/{}", self.id.path, slot.name()),
+            ),
+            amount: f64::from(self.amount.calculate(level)),
+            operation: self.operation,
         }
     }
 }
@@ -306,9 +441,6 @@ fn apply_value_effects_for_slot(
 
     let mut value = input;
     for (key, level) in enchantments.iter() {
-        if *level == 0 {
-            continue;
-        }
         let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
             continue;
         };
@@ -349,10 +481,7 @@ fn item_damage_immunity_matches(
         return false;
     };
 
-    for (key, level) in enchantments.iter() {
-        if *level == 0 {
-            continue;
-        }
+    for key in enchantments.levels.keys() {
         let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
             continue;
         };
@@ -392,9 +521,6 @@ fn apply_post_attack_effects(
     let mut enchanted_item_broke = false;
 
     for (key, level) in enchantments.iter() {
-        if *level == 0 {
-            continue;
-        }
         let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
             continue;
         };
@@ -432,23 +558,20 @@ fn apply_post_attack_effects(
     enchanted_item_broke
 }
 
-/// Mirrors vanilla `EnchantmentHelper.onProjectileSpawned` after the projectile
-/// has been handed to the world.
+/// Applies projectile-spawned effects after the projectile has been handed to the
+/// world. Returns whether an effect broke the item.
 pub(crate) fn on_projectile_spawned(
     world: &World,
     weapon: &mut ItemStack,
     projectile: &dyn Entity,
     owner: Option<&SharedEntity>,
-) {
+) -> bool {
     let Some(enchantments) = weapon.get_enchantments() else {
-        return;
+        return false;
     };
     let enchantments = enchantments
         .iter()
         .filter_map(|(key, level)| {
-            if *level == 0 {
-                return None;
-            }
             REGISTRY
                 .enchantments
                 .by_key(key)
@@ -456,11 +579,12 @@ pub(crate) fn on_projectile_spawned(
         })
         .collect::<Vec<_>>();
 
+    let mut broke = false;
     for (enchantment, level) in enchantments {
         let level = level as i32;
         for effect in enchantment.effects.projectile_spawned {
             if entity_requirements_match(effect.requirements, projectile, level) {
-                let _ = apply_entity_effect(
+                broke |= apply_entity_effect(
                     world,
                     &effect.effect,
                     level,
@@ -471,6 +595,8 @@ pub(crate) fn on_projectile_spawned(
             }
         }
     }
+
+    broke
 }
 
 pub(crate) fn do_post_piercing_attack_effects(world: &World, user: &dyn LivingEntity) {
@@ -485,9 +611,6 @@ pub(crate) fn do_post_piercing_attack_effects(world: &World, user: &dyn LivingEn
 
     let item_ref = item_stack.item;
     for (key, level) in enchantments.iter() {
-        if *level == 0 {
-            continue;
-        }
         let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
             continue;
         };
@@ -1016,7 +1139,7 @@ fn entity_type_predicate_matches(
     match predicate {
         EntityTypePredicate::Any => Some(true),
         EntityTypePredicate::Type(expected) => Some(entity_type.key == *expected),
-        EntityTypePredicate::Tag(tag) => Some(REGISTRY.entity_types.is_in_tag(entity_type, tag)),
+        EntityTypePredicate::Tag(tag) => Some(REGISTRY.entity_types.is_in_tag(entity_type, *tag)),
         EntityTypePredicate::Unsupported => None,
     }
 }
@@ -1034,7 +1157,7 @@ fn damage_source_predicate_matches(
     predicate
         .tags
         .iter()
-        .all(|tag| damage_source.is(&tag.tag) == tag.expected)
+        .all(|tag| damage_source.is(tag.tag) == tag.expected)
 }
 
 #[cfg(test)]
@@ -1042,6 +1165,7 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::entity_type::EntityTypeRef;
     use steel_registry::items::ItemRef;
     use steel_registry::{
@@ -1471,7 +1595,12 @@ mod tests {
         let context = EnchantmentPostAttackContext::new(&victim_entity, &damage_source);
         let source = ItemStack::empty();
 
-        do_post_attack_effects_with_item_source(test_world(), victim.as_ref(), source, &context);
+        do_post_attack_effects_with_item_source(
+            test_world(),
+            victim.as_ref(),
+            Some(source),
+            &context,
+        );
 
         let mut chestplate_broke = false;
         victim.with_equipment_slot(EquipmentSlot::Chest, &mut |stack| {

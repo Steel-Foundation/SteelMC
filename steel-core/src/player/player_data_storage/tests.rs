@@ -1,4 +1,20 @@
-use crate::entity::DEFAULT_MAX_AIR_SUPPLY;
+use std::collections::BTreeMap;
+use std::{
+    env,
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use tokio::fs;
+
+use steel_registry::stat::vanilla_stat_types;
+use steel_registry::vanilla_mob_effects::{ABSORPTION, HEALTH_BOOST, SPEED};
+use steel_registry::{
+    REGISTRY, init_vanilla_registry, vanilla_blocks, vanilla_custom_stats, vanilla_items,
+};
+
+use crate::bootstrap::init_globals;
+use crate::entity::{DEFAULT_MAX_AIR_SUPPLY, LivingEntity};
 use crate::permission::PermissionSet;
 use crate::player::KnownPlayer;
 use crate::player::advancement::progress::AdvancementProgress;
@@ -12,16 +28,7 @@ use crate::player::player_data_storage::permissions::{
 };
 use crate::player::player_data_storage::stats::PlayerStatsFile;
 use crate::player::player_data_storage::*;
-use std::collections::BTreeMap;
-use std::{
-    env,
-    time::{SystemTime, UNIX_EPOCH},
-};
-use steel_registry::stat::vanilla_stat_types;
-use steel_registry::{
-    REGISTRY, init_vanilla_registry, vanilla_blocks, vanilla_custom_stats, vanilla_items,
-};
-use tokio::fs;
+use crate::test_support::{TestPlayerBuilder, fresh_test_world};
 
 fn temp_storage_root(name: &str) -> PathBuf {
     let suffix = SystemTime::now()
@@ -45,6 +52,8 @@ fn sample_player_file(data_version: i32) -> PlayerDataFile {
         was_in_powder_snow: false,
         has_visual_fire: false,
         health: 20.0,
+        absorption_amount: 0.0,
+        active_effects: Vec::new(),
         game_mode: 2,
         prev_game_mode: Some(0),
         abilities: AbilitiesFile {
@@ -457,6 +466,46 @@ fn player_file_roundtrip_preserves_domain_world_data() {
     assert_eq!(decoded.enchantment_seed, 1234);
     assert_eq!(decoded.score, 9);
     assert!(decoded.seen_credits);
+}
+
+#[test]
+fn player_effects_survive_snapshot_disk_restore_and_domain_reset() {
+    init_globals();
+    let world = fresh_test_world("player_effects_disk_round_trip");
+    let player = TestPlayerBuilder::new(Arc::clone(&world.world), "Effects", 1).build();
+    assert!(player.add_mob_effect(MobEffectInstance::with_duration(SPEED, 300, 0)));
+    assert!(player.add_mob_effect(MobEffectInstance::with_duration(SPEED, 80, 1)));
+    assert!(player.add_mob_effect(MobEffectInstance::with_duration(HEALTH_BOOST, 100, 0)));
+    assert!(player.add_mob_effect(MobEffectInstance::with_duration(ABSORPTION, 100, 0)));
+    player.set_health(23.0);
+    player.set_absorption_amount(1.0);
+
+    let saved = PersistentPlayerData::from_player(&player);
+    let file = PlayerDataFile::from_persistent(&saved).expect("snapshot should encode");
+    let bytes = encode_player_file(&file).expect("player file should encode");
+    let restored = decode_player_file(&bytes)
+        .expect("player file should decode")
+        .into_persistent()
+        .expect("effects should decode");
+    player.reset_domain_data_for_first_visit();
+    assert!(player.living_base().active_mob_effects().is_empty());
+    restored.apply_to_player_without_location(&player);
+
+    let effect = player
+        .mob_effect(SPEED)
+        .expect("saved speed should restore");
+    assert_eq!(effect.duration(), 80);
+    assert_eq!(effect.amplifier(), 1);
+    for _ in 0..effect.duration() {
+        player.tick_mob_effects();
+    }
+    let fallback = player
+        .mob_effect(SPEED)
+        .expect("weaker speed should resume");
+    assert_eq!(fallback.amplifier(), 0);
+    assert_eq!(fallback.duration(), 220);
+    assert_eq!(player.get_health(), 23.0);
+    assert_eq!(player.get_absorption_amount(), 1.0);
 }
 
 #[test]

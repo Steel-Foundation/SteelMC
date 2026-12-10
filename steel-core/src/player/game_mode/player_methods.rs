@@ -1,3 +1,6 @@
+use steel_protocol::packets::game::SPunch;
+use steel_utils::types::InteractionHand;
+
 use super::{
     AttributeModifier, AttributeModifierOperation, Axis, BlockCollisionContext, BlockPos,
     CBlockChangedAck, CChangeDifficulty, CGameEvent, CPlayerInfoUpdate,
@@ -7,8 +10,6 @@ use super::{
     player_can_change_difficulty, shapes, vanilla_attributes,
 };
 use crate::behavior::blocks::PowderSnowBlock;
-use steel_protocol::packets::game::SPunch;
-use steel_utils::types::InteractionHand;
 
 impl Player {
     /// Default reach distance for block interactions, in blocks.
@@ -61,9 +62,7 @@ impl Player {
             self.stop_using_item();
             // TODO: Stop location-based enchantment effects once those effects are implemented.
         } else if was_spectator {
-            self.send_packet(CSetCamera {
-                camera_id: self.id(),
-            });
+            self.set_camera(self.id());
             // TODO: Restart location-based enchantment effects once those effects are implemented.
         }
 
@@ -76,7 +75,7 @@ impl Player {
 
     fn update_game_mode_invisibility(&self) {
         self.living_base.mark_effects_dirty();
-        self.update_dirty_mob_effect_entity_data();
+        self.update_data_before_sync();
         self.sync_entity_data();
     }
 
@@ -306,9 +305,7 @@ impl Player {
         if self.is_within_entity_interaction_range(target.bounding_box(), 3.0)
             && target.is_pickable()
         {
-            self.send_packet(CSetCamera {
-                camera_id: target.id(),
-            });
+            self.set_camera(target.id());
         }
     }
 
@@ -328,5 +325,10 @@ impl Player {
             false,
         );
         self.reset_attack_strength_ticker();
+    }
+
+    /// Set the player camera to the given entity id.
+    pub fn set_camera(&self, camera_id: i32) {
+        self.send_packet(CSetCamera { camera_id });
     }
 }

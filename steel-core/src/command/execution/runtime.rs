@@ -8,6 +8,18 @@
 
 use std::sync::Arc;
 
+use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
+
+use steel_registry::damage_type::DamageTypeRef;
+use steel_registry::data_components::vanilla_components::SwingAnimationType;
+use steel_registry::mob_effect::MobEffectRef;
+use steel_registry::{
+    enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
+    timeline::TimelineRef, world_clock::WorldClockRef,
+};
+use steel_utils::{DowncastType, Identifier, nbt::NbtPath, translations, types::GameType};
+
 use super::{
     BiomeOrTag, BlockInput, BlockPredicate, ChainModifiers, CommandResultSuspension, CommandSource,
     Coordinates, ExecutionCommandSource, ExecutionControl, GameProfileArgument, IntRange,
@@ -22,11 +34,11 @@ use super::{
     message::Message,
     selector::EntitySelector,
 };
-
 use crate::command::brigadier::{
     ArgumentSuggestionContext, CommandContext, CommandNodeBuilder, CommandRedirectTarget,
     CommandRuntime, CommandSyntaxError, ContextChain,
 };
+use crate::command::execution::argument::{CompoundTagValue, MobEffectValue};
 use crate::command::incorrectly_typed_argument;
 use crate::{
     chunk::heightmap::HeightmapType,
@@ -35,14 +47,6 @@ use crate::{
     player::Player,
     scoreboard::ScoreHolder,
 };
-use steel_registry::damage_type::DamageTypeRef;
-use steel_registry::data_components::vanilla_components::SwingAnimationType;
-use steel_registry::{
-    enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
-    timeline::TimelineRef, world_clock::WorldClockRef,
-};
-use steel_utils::{DowncastType, Identifier, nbt::NbtPath, translations, types::GameType};
-use text_components::TextComponent;
 
 /// Runtime model interpreted by Steel's tick-owned command scheduler.
 pub(crate) struct SteelCommandRuntime;
@@ -337,6 +341,11 @@ where
             .map(|value| value.0)
     }
 
+    pub(crate) fn mob_effect(&self, name: &str) -> Result<MobEffectRef, CommandSyntaxError> {
+        self.typed_argument::<MobEffectValue>(name)
+            .map(|value| value.0)
+    }
+
     pub(crate) fn item_stack(&self, name: &str) -> Result<&ItemStack, CommandSyntaxError> {
         self.typed_argument::<ItemStackValue>(name)
             .map(|value| &value.0)
@@ -348,6 +357,11 @@ where
 
     pub(crate) fn text_component(&self, name: &str) -> Result<&TextComponent, CommandSyntaxError> {
         self.typed_argument::<ComponentValue>(name)
+            .map(|value| &value.0)
+    }
+
+    pub(crate) fn compound_tag(&self, name: &str) -> Result<&NbtCompound, CommandSyntaxError> {
+        self.typed_argument::<CompoundTagValue>(name)
             .map(|value| &value.0)
     }
 

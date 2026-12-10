@@ -1,11 +1,9 @@
-//! Vanilla `ZombieAttackGoal`: raises the arms while winding up an attack.
+//! Raises the arms while winding up an attack.
 
+use super::ZOMBIE_RAISE_ARM_TICKS_BEFORE_ATTACK;
 use crate::entity::ai::goal::{Goal, GoalControls, MeleeAttackGoal};
 use crate::entity::{PathfinderMob, SharedEntity};
 
-use super::ZOMBIE_RAISE_ARM_TICKS_BEFORE_ATTACK;
-
-/// Vanilla `Zombie.ZombieAttackGoal`.
 pub(crate) struct ZombieAttackGoal {
     melee: MeleeAttackGoal,
     raise_arm_ticks: i32,

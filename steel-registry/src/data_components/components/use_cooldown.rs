@@ -5,6 +5,7 @@ use std::str::FromStr;
 
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{Identifier, nbt::NbtNumeric as _};
@@ -108,6 +109,7 @@ mod tests {
     use simdnbt::FromNbtTag;
     use simdnbt::borrow::{NbtTag as BorrowedNbtTag, read_tag};
     use simdnbt::owned::{NbtCompound, NbtTag};
+
     use steel_utils::Identifier;
 
     use super::UseCooldown;

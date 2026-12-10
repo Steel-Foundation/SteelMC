@@ -1,6 +1,8 @@
-use simdnbt::ToNbtTag;
 use std::sync::Arc;
 
+use simdnbt::ToNbtTag;
+
+use steel_protocol::packet_traits::CompressionInfo;
 use steel_protocol::packet_traits::{ClientPacket, EncodedPacket};
 use steel_protocol::packets::common::TagCollection;
 use steel_protocol::{
@@ -10,7 +12,6 @@ use steel_protocol::{
     },
     utils::ConnectionProtocol,
 };
-
 use steel_registry::{
     BANNER_PATTERN_REGISTRY, BIOMES_REGISTRY, BLOCK_STATE_PROVIDER_REGISTRY,
     BLOCK_TRANSFORMER_REGISTRY, BLOCKS_REGISTRY, CAT_SOUND_VARIANT_REGISTRY, CAT_VARIANT_REGISTRY,
@@ -25,8 +26,6 @@ use steel_registry::{
 };
 use steel_utils::Identifier;
 use steel_utils::codec::VarInt;
-
-use steel_protocol::packet_traits::CompressionInfo;
 
 /// Caches compressed registry packets to avoid re-compressing them for every player.
 pub struct RegistryCache {

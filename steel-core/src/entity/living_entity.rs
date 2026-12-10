@@ -1,27 +1,35 @@
 use std::f32::consts::PI;
 
-use crate::loot::{LOOT_TABLES, LootResult};
+use text_components::TextComponent;
+
+use steel_math::vector::NORMALIZE_EPSILON as VEC3_NORMALIZE_EPSILON;
 use steel_math::{DEGREE_90, RAD_TO_DEG_F64, round_f32, trig};
 use steel_registry::data_components::vanilla_components::{
     BLOCKS_ATTACKS, DEATH_PROTECTION, USE_EFFECTS,
 };
 use steel_registry::entity_variant::MooshroomVariant;
+use steel_registry::fluid::Fluid;
 use steel_registry::stat::vanilla_stat_types;
-use steel_registry::{DyeColor, vanilla_custom_stats};
+use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
+use steel_registry::{DyeColor, Tag, vanilla_custom_stats};
 use steel_utils::TICKS_PER_SECOND;
-use text_components::TextComponent;
+use steel_utils::nbt::NbtValueInput as _;
 
 use super::entity::compute_modified_friction;
 use super::*;
 use crate::behavior::{
-    BLOCK_BEHAVIORS, ITEM_BEHAVIORS, InventoryTickContext, MOB_EFFECT_BEHAVIORS,
+    BLOCK_BEHAVIORS, BlockCollisionContext, ITEM_BEHAVIORS, InventoryTickContext,
+    MOB_EFFECT_BEHAVIORS,
 };
 use crate::entity::blocks_attacks;
 use crate::entity::consume_effect::apply_consume_effect;
 use crate::entity::damage::{FallLocation, RecentDamageSource, death_message};
 use crate::entity::pushing::EntityPush;
+use crate::loot::{LOOT_TABLES, OperationResult};
 
 const BED_SLEEP_POSITION_OFFSET: f64 = 0.125;
+/// Vanilla `LivingEntity.aiStep` water damage for water-sensitive entities.
+const WATER_SENSITIVE_DAMAGE: f32 = 1.0;
 
 /// A trait for living entities that can take damage, heal, and die.
 ///
@@ -78,7 +86,7 @@ pub trait LivingEntity: Entity {
         self.living_base().decrement_hurt_time();
         self.living_base().tick_last_hurt_by_player_memory();
         self.living_base()
-            .tick_living_combat_memory(self.tick_count());
+            .tick_living_combat_memory(self.level().as_deref(), self.tick_count());
     }
 
     /// Returns vanilla arm-swing animation state.
@@ -231,30 +239,30 @@ pub trait LivingEntity: Entity {
         }
     }
 
-    /// Appends vanilla-shaped living state used by command NBT predicates.
-    fn save_command_nbt(&self, nbt: &mut NbtCompound) {
+    /// appends persisted health damage state attributes and effects
+    fn save_persistent_living_data(&self, nbt: &mut NbtCompound) {
+        self.save_living_state(nbt);
+        nbt.insert("attributes", self.attributes().lock().to_persistent_nbt());
+    }
+
+    /// appends the living fields shared by disk saves and command snapshots
+    fn save_living_state(&self, nbt: &mut NbtCompound) {
         nbt.insert("Health", self.get_health());
-        nbt.insert(
-            "HurtTime",
-            NbtTag::Short(self.living_base().hurt_time() as i16),
-        );
-        nbt.insert(
-            "DeathTime",
-            NbtTag::Short(self.living_base().death_time() as i16),
-        );
         nbt.insert("AbsorptionAmount", self.get_absorption_amount());
-        nbt.insert(
-            "current_impulse_context_reset_grace_time",
-            self.living_base()
-                .current_impulse_context_reset_grace_time(),
-        );
-        if let Some(impact) = self.living_base().current_impulse_impact_pos() {
+        self.living_base().save_damage_state(nbt, self.tick_count());
+        self.living_base().save_impulse_state(nbt);
+
+        nbt.insert("FallFlying", nbt_bool(self.is_fall_flying()));
+        if let Some(pos) = self.sleeping_pos() {
             nbt.insert(
-                "current_explosion_impact_pos",
-                NbtList::Double(vec![impact.x, impact.y, impact.z]),
+                "sleeping_pos",
+                NbtTag::IntArray(vec![pos.x(), pos.y(), pos.z()]),
             );
         }
-        nbt.insert("attributes", self.attributes().lock().to_vanilla_nbt());
+
+        if self.as_mob().is_none() {
+            self.save_equipment(nbt);
+        }
 
         let mut effects = self.living_base().active_mob_effects();
         effects.sort_by_key(|effect| effect.effect().try_id().unwrap_or(usize::MAX));
@@ -269,39 +277,35 @@ pub trait LivingEntity: Entity {
                 ),
             );
         }
+    }
 
-        nbt.insert("FallFlying", nbt_bool(self.is_fall_flying()));
-        if let Some(pos) = self.sleeping_pos() {
-            nbt.insert(
-                "sleeping_pos",
-                NbtTag::IntArray(vec![pos.x(), pos.y(), pos.z()]),
-            );
+    /// loads persisted living state written by [`Self::save_persistent_living_data`]
+    fn load_persistent_living_data(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        self.living_base().load_damage_state(nbt, self.tick_count());
+        self.attributes().lock().load_vanilla_nbt(nbt);
+        self.living_base().load_mob_effects(nbt);
+        self.set_health(
+            nbt.float_value("Health")
+                .unwrap_or_else(|| self.get_max_health()),
+        );
+        self.living_base().load_impulse_state(nbt);
+        self.set_fall_flying(nbt.byte_value("FallFlying").is_some_and(|value| value != 0));
+        match nbt.int_array("sleeping_pos").filter(|pos| pos.len() == 3) {
+            Some(pos) => {
+                self.set_sleeping_pos(BlockPos::new(pos[0], pos[1], pos[2]));
+                self.set_pose(EntityPose::Sleeping);
+            }
+            None => self.clear_sleeping_pos(),
         }
-        if let Some(uuid) = self.last_hurt_by_player_uuid() {
-            nbt.insert(
-                "last_hurt_by_player",
-                NbtTag::IntArray(uuid.to_int_array().to_vec()),
-            );
-            nbt.insert(
-                "last_hurt_by_player_memory_time",
-                self.last_hurt_by_player_memory_time(),
-            );
-        }
-        if let Some(entity) = self.last_hurt_by_mob() {
-            nbt.insert(
-                "last_hurt_by_mob",
-                NbtTag::IntArray(entity.uuid().to_int_array().to_vec()),
-            );
-            nbt.insert(
-                "ticks_since_last_hurt_by_mob",
-                self.tick_count()
-                    .wrapping_sub(self.last_hurt_by_mob_timestamp()),
-            );
-        }
-
         if self.as_mob().is_none() {
-            self.save_equipment(nbt);
+            self.load_equipment(nbt);
         }
+    }
+
+    /// appends mc shaped living state used by command NBT predicates
+    fn save_command_nbt(&self, nbt: &mut NbtCompound) {
+        self.save_living_state(nbt);
+        nbt.insert("attributes", self.attributes().lock().to_vanilla_nbt());
     }
 
     /// Gets the current health of the entity.
@@ -574,7 +578,7 @@ pub trait LivingEntity: Entity {
 
     /// Returns the mob that last hurt this entity, if still resolvable.
     fn last_hurt_by_mob(&self) -> Option<SharedEntity> {
-        self.living_base().last_hurt_by_mob()
+        self.living_base().last_hurt_by_mob(self.level().as_deref())
     }
 
     /// Returns the tick timestamp this entity was last hurt by a mob.
@@ -608,14 +612,13 @@ pub trait LivingEntity: Entity {
     /// damage types that shouldn't provoke anger (e.g. `no_anger`, or wind
     /// charges when this mob is immune to their anger).
     fn resolve_mob_responsible_for_damage(&self, source: &DamageSource) {
-        if source.is(&vanilla_damage_type_tags::DamageTypeTag::NO_ANGER) {
+        if source.is(vanilla_damage_type_tags::DamageTypeTag::NO_ANGER) {
             return;
         }
         if source.damage_type == &vanilla_damage_types::WIND_CHARGE
-            && REGISTRY.entity_types.is_in_tag(
-                self.entity_type(),
-                &EntityTypeTag::NO_ANGER_FROM_WIND_CHARGE,
-            )
+            && REGISTRY
+                .entity_types
+                .is_in_tag(self.entity_type(), EntityTypeTag::NO_ANGER_FROM_WIND_CHARGE)
         {
             return;
         }
@@ -676,7 +679,15 @@ pub trait LivingEntity: Entity {
             return false;
         }
 
-        world.clip(start, end, block_shape, fluid).is_miss()
+        world
+            .clip(
+                start,
+                end,
+                block_shape,
+                fluid,
+                BlockCollisionContext::entity(self.position().y, self.is_descending()),
+            )
+            .is_miss()
     }
 
     /// Returns vanilla base living-entity invulnerability.
@@ -703,6 +714,10 @@ pub trait LivingEntity: Entity {
     /// Overrides of [`Self::hurt_server`] call this where vanilla calls
     /// `super.hurtServer`; the Ender Dragon routes its per-part damage scaling
     /// through here.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "parity only; splitting would hurt readability"
+    )]
     fn default_hurt_server(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
         if self.is_invulnerable_to(world, source) {
             return false;
@@ -710,7 +725,7 @@ pub trait LivingEntity: Entity {
         if self.is_dead_or_dying() {
             return false;
         }
-        if source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FIRE)
+        if source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FIRE)
             && self.has_mob_effect(vanilla_mob_effects::FIRE_RESISTANCE)
         {
             return false;
@@ -733,14 +748,17 @@ pub trait LivingEntity: Entity {
         let damage_blocked = self.apply_item_blocking(world, source, damage);
         damage -= damage_blocked;
         let blocked = damage_blocked > 0.0;
-        if source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FREEZING)
+        if source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FREEZING)
             && REGISTRY
                 .entity_types
-                .is_in_tag(self.entity_type(), &EntityTypeTag::FREEZE_HURTS_EXTRA_TYPES)
+                .is_in_tag(self.entity_type(), EntityTypeTag::FREEZE_HURTS_EXTRA_TYPES)
         {
             damage *= 5.0;
         }
-        // TODO: apply helmet damage once those equipment hooks exist.
+        if source.is(DamageTypeTag::DAMAGES_HELMET) && self.has_item_in_slot(EquipmentSlot::Head) {
+            self.hurt_helmet(source, damage);
+            damage *= 0.75;
+        }
         if !damage.is_finite() {
             damage = f32::MAX;
         }
@@ -776,7 +794,7 @@ pub trait LivingEntity: Entity {
                 self.broadcast_damage_event(world, source);
             }
 
-            if !source.is(&vanilla_damage_type_tags::DamageTypeTag::NO_IMPACT)
+            if !source.is(vanilla_damage_type_tags::DamageTypeTag::NO_IMPACT)
                 && (!blocked || damage > 0.0)
             {
                 self.mark_hurt();
@@ -864,7 +882,7 @@ pub trait LivingEntity: Entity {
             damage_blocked,
         );
         if damage_blocked > 0.0
-            && !source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_PROJECTILE)
+            && !source.is(vanilla_damage_type_tags::DamageTypeTag::IS_PROJECTILE)
             && let Some(attacker) = source
                 .direct_entity()
                 .and_then(|entity| entity.as_living_entity())
@@ -946,6 +964,9 @@ pub trait LivingEntity: Entity {
     /// Damages equipment that participates in vanilla armor absorption.
     fn hurt_armor(&self, _source: &DamageSource, _damage: f32) {}
 
+    /// Damages the helmet for sources tagged to break helmets.
+    fn hurt_helmet(&self, _source: &DamageSource, _damage: f32) {}
+
     /// Damages equipped items in the given slots that are eligible to absorb this damage source.
     fn do_hurt_equipment(&self, source: &DamageSource, damage: f32, slots: &[EquipmentSlot]) {
         if damage <= 0.0 {
@@ -977,7 +998,7 @@ pub trait LivingEntity: Entity {
 
     /// Reduces damage by the entity's armor value and toughness, unless the source bypasses armor.
     fn get_damage_after_armor_absorb(&self, source: &DamageSource, mut damage: f32) -> f32 {
-        if !source.is(&vanilla_damage_type_tags::DamageTypeTag::BYPASSES_ARMOR) {
+        if !source.is(vanilla_damage_type_tags::DamageTypeTag::BYPASSES_ARMOR) {
             self.hurt_armor(source, damage);
             let armor_toughness =
                 self.attributes()
@@ -996,11 +1017,11 @@ pub trait LivingEntity: Entity {
 
     /// Reduces damage based on the resistance effect, unless the source bypasses it or effects entirely.
     fn get_damage_after_magic_absorb(&self, source: &DamageSource, mut damage: f32) -> f32 {
-        if source.is(&vanilla_damage_type_tags::DamageTypeTag::BYPASSES_EFFECTS) {
+        if source.is(vanilla_damage_type_tags::DamageTypeTag::BYPASSES_EFFECTS) {
             return damage;
         }
 
-        if !source.is(&vanilla_damage_type_tags::DamageTypeTag::BYPASSES_RESISTANCE)
+        if !source.is(vanilla_damage_type_tags::DamageTypeTag::BYPASSES_RESISTANCE)
             && let Some(resistance) = self.mob_effect(vanilla_mob_effects::RESISTANCE)
         {
             let absorb_value = (resistance.amplifier() + 1) * 5;
@@ -1029,7 +1050,7 @@ pub trait LivingEntity: Entity {
         if damage <= 0.0 {
             return 0.0;
         }
-        if source.is(&vanilla_damage_type_tags::DamageTypeTag::BYPASSES_ENCHANTMENTS) {
+        if source.is(vanilla_damage_type_tags::DamageTypeTag::BYPASSES_ENCHANTMENTS) {
             return damage;
         }
 
@@ -1143,7 +1164,7 @@ pub trait LivingEntity: Entity {
     ///
     /// Partially blocked hits still knock back but skip the hurt indicator.
     fn apply_damage_knockback(&self, source: &DamageSource, blocked: bool) {
-        if source.is(&vanilla_damage_type_tags::DamageTypeTag::NO_KNOCKBACK) {
+        if source.is(vanilla_damage_type_tags::DamageTypeTag::NO_KNOCKBACK) {
             return;
         }
 
@@ -1597,29 +1618,28 @@ pub trait LivingEntity: Entity {
 
     /// Returns whether healing and harm effects are inverted for this entity (e.g. undead mobs).
     fn is_inverted_heal_and_harm(&self) -> bool {
-        REGISTRY.entity_types.is_in_tag(
-            self.entity_type(),
-            &EntityTypeTag::INVERTED_HEALING_AND_HARM,
-        )
+        REGISTRY
+            .entity_types
+            .is_in_tag(self.entity_type(), EntityTypeTag::INVERTED_HEALING_AND_HARM)
     }
 
     /// Returns vanilla base `LivingEntity.canBeAffected` eligibility.
     fn default_can_be_affected(&self, effect: &MobEffectInstance) -> bool {
         if REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::IMMUNE_TO_INFESTED)
+            .is_in_tag(self.entity_type(), EntityTypeTag::IMMUNE_TO_INFESTED)
         {
             return effect.effect() != vanilla_mob_effects::INFESTED;
         }
         if REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::IMMUNE_TO_OOZING)
+            .is_in_tag(self.entity_type(), EntityTypeTag::IMMUNE_TO_OOZING)
         {
             return effect.effect() != vanilla_mob_effects::OOZING;
         }
         if REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::IGNORES_POISON_AND_REGEN)
+            .is_in_tag(self.entity_type(), EntityTypeTag::IGNORES_POISON_AND_REGEN)
         {
             return effect.effect() != vanilla_mob_effects::REGENERATION
                 && effect.effect() != vanilla_mob_effects::POISON;
@@ -1699,6 +1719,21 @@ pub trait LivingEntity: Entity {
     /// Removes active vanilla mob-effect state.
     fn remove_mob_effect(&self, effect: MobEffectRef) -> bool {
         self.living_base().remove_mob_effect(effect)
+    }
+
+    /// Removes all active vanilla mob-effect.
+    fn remove_all_mob_effect(&self) -> bool {
+        let active_effect = self.active_mob_effects();
+
+        if active_effect.is_empty() {
+            return false;
+        }
+
+        for effect in active_effect {
+            self.living_base().remove_mob_effect(effect.effect());
+        }
+
+        true
     }
 
     /// Ticks vanilla server-side mob-effect behavior and durations.
@@ -1882,6 +1917,11 @@ pub trait LivingEntity: Entity {
         }
 
         self.tick_living_air_supply();
+    }
+
+    /// Returns whether water or rain damages this entity each AI tick.
+    fn is_sensitive_to_water(&self) -> bool {
+        self.entity_type().flags.is_sensitive_to_water
     }
 
     /// Returns whether this entity is affected by fluid physics; true by default.
@@ -2122,7 +2162,7 @@ pub trait LivingEntity: Entity {
         InteractionResult::Success
     }
 
-    /// Refreshes transient item attribute modifiers for one equipment slot.
+    /// Refreshes transient item and enchantment attribute modifiers for one equipment slot.
     fn refresh_equipment_attribute_modifiers(&self, slot: EquipmentSlot) {
         self.with_equipment_slot(slot, &mut |item_stack| {
             self.living_base()
@@ -2198,9 +2238,13 @@ pub trait LivingEntity: Entity {
     fn handle_extra_items_created_on_use(&self, _extra: ItemStack) {}
 
     /// Called after an equipped item breaks.
+    ///
+    /// The broken stack may already have been replaced in the slot, so remove
+    /// the slot's installed modifiers instead of re-reading the hand item.
     fn on_equipped_item_broken(&self, _item: ItemRef, slot: EquipmentSlot) {
         self.broadcast_entity_event(slot.into());
-        self.refresh_equipment_attribute_modifiers(slot);
+        self.living_base()
+            .remove_equipment_attribute_modifiers(slot);
     }
 
     /// Returns vanilla `LivingEntity.canFreeze()` after concrete entity exemptions.
@@ -2217,7 +2261,7 @@ pub trait LivingEntity: Entity {
             self.with_equipment_slot(slot, &mut |item_stack| {
                 is_freeze_immune = REGISTRY
                     .items
-                    .is_in_tag(item_stack.item(), &ItemTag::FREEZE_IMMUNE_WEARABLES);
+                    .is_in_tag(item_stack.item(), ItemTag::FREEZE_IMMUNE_WEARABLES);
             });
 
             if is_freeze_immune {
@@ -2294,6 +2338,7 @@ pub trait LivingEntity: Entity {
     /// The default `Entity::tick` dispatches living entities here.
     fn tick_living_entity(&self, entity: &SharedEntity) {
         self.default_tick();
+        self.tick_stuck_arrow_count();
         self.living_base().decrement_invulnerable_time();
 
         if self.is_dead_or_dying() {
@@ -2321,7 +2366,7 @@ pub trait LivingEntity: Entity {
         self.living_base().tick_post_impulse_grace_time();
         self.living_base().tick_last_hurt_by_player_memory();
         self.living_base()
-            .tick_living_combat_memory(self.tick_count());
+            .tick_living_combat_memory(self.level().as_deref(), self.tick_count());
         if self.tick_count() % TICKS_PER_SECOND == 0 {
             self.recheck_combat_status();
         }
@@ -2430,12 +2475,12 @@ pub trait LivingEntity: Entity {
         let state = world.get_block_state(pos);
         let block = state.get_block();
 
-        if self.is_fall_flying() && block.has_tag(&BlockTag::CAN_GLIDE_THROUGH) {
+        if self.is_fall_flying() && block.has_tag(BlockTag::CAN_GLIDE_THROUGH) {
             return false;
         }
 
-        let climbable = block.has_tag(&BlockTag::CLIMBABLE)
-            || block.has_tag(&BlockTag::TRAPDOORS)
+        let climbable = block.has_tag(BlockTag::CLIMBABLE)
+            || block.has_tag(BlockTag::TRAPDOORS)
                 && trapdoor_usable_as_ladder_state(state, world.get_block_state(pos.below()));
 
         if climbable {
@@ -2520,7 +2565,7 @@ pub trait LivingEntity: Entity {
         let mut dz = movement.z;
 
         if self.entity_type() == &vanilla_entities::PLAYER {
-            if movement.x.mul_add(movement.x, movement.z * movement.z) < 9.0E-6 {
+            if movement.x * movement.x + movement.z * movement.z < 9.0E-6 {
                 dx = 0.0;
                 dz = 0.0;
             }
@@ -2604,7 +2649,7 @@ pub trait LivingEntity: Entity {
     }
 
     /// Applies upward velocity to jump out of the given liquid.
-    fn jump_in_liquid(&self, _fluid_tag: &Identifier) {
+    fn jump_in_liquid(&self, _fluid_tag: &Tag<Fluid>) {
         self.set_velocity(self.velocity() + DVec3::new(0.0, f64::from(0.04_f32), 0.0));
     }
 
@@ -2635,10 +2680,10 @@ pub trait LivingEntity: Entity {
                     self.set_no_jump_delay(10);
                 }
             } else {
-                self.jump_in_liquid(&vanilla_fluid_tags::FluidTag::LAVA);
+                self.jump_in_liquid(vanilla_fluid_tags::FluidTag::LAVA);
             }
         } else {
-            self.jump_in_liquid(&vanilla_fluid_tags::FluidTag::WATER);
+            self.jump_in_liquid(vanilla_fluid_tags::FluidTag::WATER);
         }
     }
 
@@ -2726,6 +2771,16 @@ pub trait LivingEntity: Entity {
         self.apply_effects_from_blocks();
         self.tick_freezing();
         self.push_entities();
+        if self.is_sensitive_to_water()
+            && self.is_in_water_or_rain()
+            && let Some(world) = self.level()
+        {
+            self.hurt(
+                &world,
+                &DamageSource::environment(&vanilla_damage_types::DROWN),
+                WATER_SENSITIVE_DAMAGE,
+            );
+        }
         result
     }
 
@@ -2987,7 +3042,7 @@ pub trait LivingEntity: Entity {
     fn float_in_water_while_ridden(&self) {
         if !REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type(), &EntityTypeTag::CAN_FLOAT_WHILE_RIDDEN)
+            .is_in_tag(self.entity_type(), EntityTypeTag::CAN_FLOAT_WHILE_RIDDEN)
         {
             return;
         }
@@ -3261,6 +3316,29 @@ pub trait LivingEntity: Entity {
         None
     }
 
+    /// Returns the number of arrows stuck in this entity.
+    fn arrow_count(&self) -> i32 {
+        self.living_synced_data()
+            .map_or(0, LivingEntitySyncedData::arrow_count)
+    }
+
+    /// Sets the number of arrows stuck in this entity.
+    fn set_arrow_count(&self, arrow_count: i32) {
+        if let Some(data) = self.living_synced_data() {
+            data.set_arrow_count(arrow_count);
+        }
+    }
+
+    /// Detaches one stuck arrow when vanilla's decay timer elapses.
+    fn tick_stuck_arrow_count(&self) {
+        if let Some(arrow_count) = self
+            .living_base()
+            .tick_stuck_arrow_count(self.arrow_count())
+        {
+            self.set_arrow_count(arrow_count);
+        }
+    }
+
     /// Starts sleeping at the given bed position.
     fn start_sleeping(&self, bed_position: BlockPos) -> Result<(), EntityMoveError> {
         let Some(world) = self.level() else {
@@ -3477,7 +3555,7 @@ pub trait LivingEntity: Entity {
         let collision = WorldCollisionProvider::for_entity(world, self.as_entity_event_source());
         if collision.has_entity_collision(&aabb)
             || collision.has_block_collision_with_context(&aabb, BlockCollisionContext::empty())
-            || aabb_contains_any_liquid(world, aabb)
+            || world.contains_any_liquid(aabb)
         {
             return false;
         }
@@ -3521,7 +3599,7 @@ fn death_loot_items_with_rng<E: LivingEntity + ?Sized>(
     source: &DamageSource,
     killed_by_player: bool,
     rng: &mut RandomSource,
-) -> LootResult<Vec<ItemStack>> {
+) -> OperationResult<Vec<ItemStack>> {
     let causing_entity = source.causing_entity().map(AsRef::as_ref);
     let direct_entity = source.direct_entity().map(AsRef::as_ref);
     let last_damage_player = if killed_by_player {
@@ -3558,7 +3636,7 @@ fn death_loot_items_with_rng<E: LivingEntity + ?Sized>(
         .with_luck(luck)
         .with_origin(position)
         .with_game_time(world.game_time())
-        .with_killed_by_player(killed_by_player)
+        .with_killed_by_player(last_damage_player.is_some())
         .with_this_entity(this_entity)
         .with_damage_source(damage_source);
     if let Some(entity) = causing_entity {
@@ -3601,7 +3679,7 @@ pub(crate) fn shearing_loot_items_with_rng<E: LivingEntity + ?Sized>(
     loot_table: LootTableRef,
     tool: &ItemStack,
     rng: &mut RandomSource,
-) -> LootResult<Vec<ItemStack>> {
+) -> OperationResult<Vec<ItemStack>> {
     let position = entity.position();
     let equipment = living_loot_equipment(entity);
     let mut context = LootContext::new(rng)

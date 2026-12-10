@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::entity_type::EntityTypeRef;
 use steel_utils::types::Difficulty;
 
@@ -80,11 +81,9 @@ pub enum ConversionStatus {
     Converted,
 }
 
-/// Vanilla `ConversionTracker`: affliction and conversion timers for a mob that turns into
-/// another type after spending time in a fluid.
+/// Affliction and conversion timers for a mob that changes type after time in a fluid.
 ///
-/// The "converting" flag is owned here and must be mirrored into the mob's synced entity data
-/// by the caller, matching vanilla where the flag is the synced value.
+/// The caller mirrors the converting flag into synced entity data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConversionTracker {
     total_affliction_time: i32,
@@ -111,28 +110,9 @@ impl ConversionTracker {
         self.converting
     }
 
-    #[must_use]
-    pub const fn affliction_time(&self) -> i32 {
-        self.affliction_time
-    }
-
-    #[must_use]
-    pub const fn conversion_time(&self) -> i32 {
-        self.conversion_time
-    }
-
-    pub const fn set_affliction_time(&mut self, affliction_time: i32) {
-        self.affliction_time = affliction_time;
-    }
-
-    pub const fn set_conversion_time(&mut self, conversion_time: i32) {
-        self.conversion_time = conversion_time;
-    }
-
     /// Advances the timers by one tick.
     ///
-    /// Vanilla also requires the mob to be alive, not no-AI, and on the server; those checks
-    /// belong to the caller because the tracker has no entity reference.
+    /// Liveness, no-AI, and server checks stay with the caller.
     pub const fn tick(&mut self, afflicted: bool) -> ConversionStatus {
         if !afflicted {
             self.affliction_time = -1;
@@ -389,6 +369,8 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+    use text_components::TextComponent;
+
     use steel_registry::item_stack::ItemStack;
     use steel_registry::{
         init_vanilla_registry, vanilla_attributes, vanilla_entities, vanilla_items,
@@ -397,7 +379,6 @@ mod tests {
     use steel_utils::Downcast as _;
     use steel_utils::types::Difficulty;
     use steel_utils::{ChunkPos, Identifier};
-    use text_components::TextComponent;
 
     use super::{ConversionParams, ConversionType};
     use crate::behavior::init_behaviors;

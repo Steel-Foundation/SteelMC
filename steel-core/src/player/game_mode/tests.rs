@@ -1,7 +1,7 @@
 use steel_registry::vanilla_entities;
+use steel_utils::types::GameType;
 
 use super::{Player, PlayerGameModeState};
-use steel_utils::types::GameType;
 
 #[test]
 fn invalid_attack_targets_include_xp_orbs() {

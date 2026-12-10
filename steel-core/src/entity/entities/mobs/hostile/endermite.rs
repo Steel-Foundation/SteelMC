@@ -5,6 +5,7 @@ use glam::DVec3;
 use rand::Rng;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::entity_type::{EntityDimensions, EntityTypeRef};
@@ -97,7 +98,9 @@ impl EndermiteEntity {
             goal_selector.add_goal(3, WaterAvoidingRandomStrollGoal::new(1.0));
             goal_selector.add_goal(7, LookAtPlayerGoal::new(8.0));
             goal_selector.add_goal(8, RandomLookAroundGoal::new());
+        }
 
+        {
             let mut target_selector = mob_base.target_selector().lock();
             target_selector.add_goal(1, HurtByTargetGoal::new().set_alert_others(empty()));
             target_selector.add_goal(
@@ -135,10 +138,6 @@ impl EndermiteEntity {
     /// Sets the endermite's lifetime in ticks.
     pub fn set_lifetime(&self, lifetime: i32) {
         *self.lifetime.lock() = lifetime;
-    }
-
-    fn update_dirty_mob_effect_entity_data(&self) {
-        sync_dirty_mob_effects(&self.living_base, &self.entity_data);
     }
 }
 
@@ -183,7 +182,7 @@ impl Entity for EndermiteEntity {
     }
 
     fn update_data_before_sync(&self) {
-        self.update_dirty_mob_effect_entity_data();
+        sync_dirty_mob_effects(&self.living_base, &self.entity_data);
     }
 
     fn max_up_step(&self) -> f32 {
@@ -326,6 +325,7 @@ mod tests {
     use glam::DVec3;
     use simdnbt::borrow::read_compound;
     use simdnbt::owned::NbtCompound;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
     use steel_utils::{ChunkPos, Downcast as _};
 

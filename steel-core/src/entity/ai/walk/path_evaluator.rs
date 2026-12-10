@@ -76,7 +76,7 @@ impl WalkPathEvaluator {
             return PathType::Open;
         }
 
-        if block.has_tag(&BlockTag::TRAPDOORS)
+        if block.has_tag(BlockTag::TRAPDOORS)
             || block == &vanilla_blocks::LILY_PAD
             || block == &vanilla_blocks::BIG_DRIPLEAF
         {
@@ -99,7 +99,7 @@ impl WalkPathEvaluator {
             return PathType::Cocoa;
         }
 
-        if block == &vanilla_blocks::WITHER_ROSE || block.has_tag(&BlockTag::SPELEOTHEMS) {
+        if block == &vanilla_blocks::WITHER_ROSE || block.has_tag(BlockTag::SPELEOTHEMS) {
             return PathType::DamageCautious;
         }
 
@@ -112,30 +112,30 @@ impl WalkPathEvaluator {
             return PathType::Fire;
         }
 
-        if block.has_tag(&BlockTag::DOORS) {
+        if block.has_tag(BlockTag::DOORS) {
             return if block_state
                 .try_get_value(&BlockStateProperties::OPEN)
                 .unwrap_or(false)
             {
                 PathType::DoorOpen
-            } else if block.has_tag(&BlockTag::MOB_INTERACTABLE_DOORS) {
+            } else if block.has_tag(BlockTag::MOB_INTERACTABLE_DOORS) {
                 PathType::DoorWoodClosed
             } else {
                 PathType::DoorIronClosed
             };
         }
 
-        if block.has_tag(&BlockTag::RAILS) {
+        if block.has_tag(BlockTag::RAILS) {
             return PathType::Rail;
         }
 
-        if block.has_tag(&BlockTag::LEAVES) {
+        if block.has_tag(BlockTag::LEAVES) {
             return PathType::Leaves;
         }
 
-        if block.has_tag(&BlockTag::FENCES)
-            || block.has_tag(&BlockTag::WALLS)
-            || block.has_tag(&BlockTag::FENCE_GATES)
+        if block.has_tag(BlockTag::FENCES)
+            || block.has_tag(BlockTag::WALLS)
+            || block.has_tag(BlockTag::FENCE_GATES)
                 && !block_state
                     .try_get_value(&BlockStateProperties::OPEN)
                     .unwrap_or(false)
@@ -157,11 +157,11 @@ impl WalkPathEvaluator {
     #[must_use]
     pub fn is_burning_block(block_state: steel_utils::BlockStateId) -> bool {
         let block = block_state.get_block();
-        block.has_tag(&BlockTag::FIRE)
+        block.has_tag(BlockTag::FIRE)
             || block == &vanilla_blocks::LAVA
             || block == &vanilla_blocks::MAGMA_BLOCK
             || block == &vanilla_blocks::LAVA_CAULDRON
-            || block.has_tag(&BlockTag::CAMPFIRES)
+            || block.has_tag(BlockTag::CAMPFIRES)
                 && block_state
                     .try_get_value(&BlockStateProperties::LIT)
                     .unwrap_or(false)

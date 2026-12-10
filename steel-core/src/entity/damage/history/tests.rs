@@ -4,6 +4,7 @@ use std::sync::{
 };
 
 use glam::DVec3;
+
 use steel_registry::{entity_type::EntityTypeRef, vanilla_damage_types, vanilla_entities};
 
 use super::{DamageHistory, DamageSource};

@@ -3,15 +3,15 @@
 //! This module defines all vanilla Minecraft data components and provides
 //! the registration function to add them to the registry.
 use simdnbt::FromNbtTag as _;
-use steel_utils::{Identifier, nbt::NbtNumeric as _};
 use text_components::TextComponent;
+
+use steel_utils::{Identifier, nbt::NbtNumeric as _};
 
 use super::component_data::ComponentData;
 use super::registry::DataComponentRegistry;
 pub use super::registry::DataComponentType;
 pub use crate::attribute::AttributeModifierOperation;
 pub use crate::equipment::{EquipmentSlot, EquipmentSlotGroup};
-
 // Re-export component types for convenience
 pub use super::components::{
     ArmorTrim, AttackRange, BannerPatternLayer, BannerPatternLayers, BeehiveOccupant, Bees,

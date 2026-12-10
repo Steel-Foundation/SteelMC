@@ -2,7 +2,7 @@
 use std::{
     cmp::max,
     future::{Future, poll_fn},
-    mem,
+    io, mem,
     pin::Pin,
     sync::{
         Arc,
@@ -12,8 +12,10 @@ use std::{
 };
 
 use rayon::ThreadPool;
-use steel_utils::{ChunkPos, locks::SyncMutex};
+use rustc_hash::FxHashMap;
 use tokio_util::sync::CancellationToken;
+
+use steel_utils::{ChunkPos, locks::SyncMutex};
 
 use crate::chunk::{
     chunk_holder::{ChunkHolder, ChunkSaveDependency},
@@ -22,94 +24,159 @@ use crate::chunk::{
     status::ChunkStatus,
 };
 
-/// A pre-filled 2D cache of elements, efficient for async creation.
-pub struct StaticCache2D<T> {
-    min_x: i32,
-    min_z: i32,
-    size: i32,
-    /// Cache stored in row-major order (Z-then-X).
-    cache: Vec<T>,
-    /// Pins generation holders until the last user of this cache finishes.
-    save_dependencies: Option<Box<[ChunkSaveDependency]>>,
+/// A pre-filled, row-major cache of neighboring chunk holders.
+pub struct ChunkHolderCache {
+    bounds: CacheBounds,
+    entries: ChunkHolderCacheEntries,
 }
 
-impl<T> StaticCache2D<T> {
-    /// Creates a `StaticCache2D` by populating it via a factory.
-    pub fn create<F>(center_x: i32, center_z: i32, radius: i32, factory: F) -> Self
-    where
-        F: Fn(i32, i32) -> T + Send + Sync + 'static,
-        T: Send + 'static,
-    {
-        let size = radius * 2 + 1;
-        let min_x = center_x - radius;
-        let min_z = center_z - radius;
-        let cap = (size * size) as usize;
-        let size_usize = size as usize;
+enum ChunkHolderCacheEntries {
+    Scoped(Vec<Arc<ChunkHolder>>),
+    // Each guard owns the holder reference and keeps it pinned until the last cache user finishes.
+    Pinned(Vec<ChunkSaveDependency>),
+}
 
-        let cache: Vec<T> = (0..cap)
-            .map(|index| {
-                let x_offset = (index % size_usize) as i32;
-                let z_offset = (index / size_usize) as i32;
-                factory(min_x + x_offset, min_z + z_offset)
-            })
-            .collect();
-
+impl ChunkHolderCache {
+    /// Creates a cache for work whose callers already own the holder lifecycle.
+    #[must_use]
+    pub fn create(
+        center_x: i32,
+        center_z: i32,
+        radius: i32,
+        mut factory: impl FnMut(i32, i32) -> Arc<ChunkHolder>,
+    ) -> Self {
+        let bounds = CacheBounds::new(center_x, center_z, radius);
+        let entries = bounds.positions().map(|(x, z)| factory(x, z)).collect();
         Self {
-            min_x,
-            min_z,
-            size,
-            cache,
-            save_dependencies: None,
+            bounds,
+            entries: ChunkHolderCacheEntries::Scoped(entries),
         }
     }
 
-    /// Gets a reference to an element by world coordinates.
+    fn pinned(pos: ChunkPos, radius: i32, holders: &mut GenerationTaskBatch<'_>) -> Self {
+        let bounds = CacheBounds::new(pos.0.x, pos.0.y, radius);
+        let entries = bounds
+            .positions()
+            .map(|(x, z)| holders.acquire(ChunkPos::new(x, z)))
+            .collect();
+        Self {
+            bounds,
+            entries: ChunkHolderCacheEntries::Pinned(entries),
+        }
+    }
+
+    /// Gets a reference to a holder by chunk coordinates.
     ///
     /// # Panics
     /// Panics if coordinates are out of bounds.
     #[must_use]
-    pub fn get(&self, x: i32, z: i32) -> &T {
-        let Some(value) = self.try_get(x, z) else {
+    pub fn get(&self, x: i32, z: i32) -> &Arc<ChunkHolder> {
+        let Some(holder) = self.try_get(x, z) else {
             panic!(
                 "Out of bounds: ({x}, {z}) vs [({}, {}) to ({}, {})]",
-                self.min_x,
-                self.min_z,
-                self.min_x + self.size - 1,
-                self.min_z + self.size - 1
+                self.bounds.min_x,
+                self.bounds.min_z,
+                self.bounds.min_x + self.bounds.size - 1,
+                self.bounds.min_z + self.bounds.size - 1
             );
         };
-        value
+        holder
     }
 
-    /// Gets a reference to an element by world coordinates.
+    /// Gets a reference to a holder by chunk coordinates, if present.
     #[must_use]
-    pub fn try_get(&self, x: i32, z: i32) -> Option<&T> {
-        let rel_x = x - self.min_x;
-        let rel_z = z - self.min_z;
+    pub fn try_get(&self, x: i32, z: i32) -> Option<&Arc<ChunkHolder>> {
+        let rel_x = x - self.bounds.min_x;
+        let rel_z = z - self.bounds.min_z;
+        if rel_x < 0 || rel_x >= self.bounds.size || rel_z < 0 || rel_z >= self.bounds.size {
+            return None;
+        }
 
-        if rel_x >= 0 && rel_x < self.size && rel_z >= 0 && rel_z < self.size {
-            let index = (rel_z * self.size + rel_x) as usize;
-            self.cache.get(index)
-        } else {
-            None
+        let index = (rel_z * self.bounds.size + rel_x) as usize;
+        match &self.entries {
+            ChunkHolderCacheEntries::Scoped(holders) => holders.get(index),
+            ChunkHolderCacheEntries::Pinned(dependencies) => {
+                dependencies.get(index).map(ChunkSaveDependency::holder)
+            }
         }
     }
 }
 
-impl StaticCache2D<Arc<ChunkHolder>> {
-    fn pin_holders_for_generation(&mut self) {
-        self.save_dependencies = Some(
-            self.cache
-                .iter()
-                .map(ChunkHolder::add_save_dependency)
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
-        );
+struct CacheBounds {
+    min_x: i32,
+    min_z: i32,
+    size: i32,
+}
+
+impl CacheBounds {
+    const fn new(center_x: i32, center_z: i32, radius: i32) -> Self {
+        Self {
+            min_x: center_x - radius,
+            min_z: center_z - radius,
+            size: radius * 2 + 1,
+        }
+    }
+
+    fn positions(&self) -> impl ExactSizeIterator<Item = (i32, i32)> + '_ {
+        (0..self.size * self.size).map(|index| {
+            (
+                self.min_x + index % self.size,
+                self.min_z + index / self.size,
+            )
+        })
     }
 }
 
+/// Assembles generation tasks against a single committed holder map before publishing them.
+pub(crate) struct GenerationTaskBatch<'a> {
+    pub(super) chunk_map: &'a Arc<ChunkMap>,
+    pub(super) tasks: Vec<Arc<ChunkGenerationTask>>,
+    holders: FxHashMap<ChunkPos, Arc<ChunkHolder>>,
+}
+
+impl<'a> GenerationTaskBatch<'a> {
+    pub(crate) fn new(chunk_map: &'a Arc<ChunkMap>) -> Self {
+        Self {
+            chunk_map,
+            tasks: Vec::new(),
+            holders: FxHashMap::default(),
+        }
+    }
+
+    pub(crate) fn enqueue(self) {
+        // Refill must see the whole batch after the holders install their new tasks.
+        if !self.tasks.is_empty() {
+            self.chunk_map
+                .pending_generation_tasks
+                .lock()
+                .extend(self.tasks);
+        }
+    }
+
+    fn acquire(&mut self, pos: ChunkPos) -> ChunkSaveDependency {
+        let holder = self.holders.entry(pos).or_insert_with(|| {
+            let Some(holder) = self.chunk_map.chunks.read_sync(&pos, |_, holder| Arc::clone(holder)) else {
+                panic!("generation dependency {pos:?} has no holder after the loading levels were committed");
+            };
+            holder
+        });
+        holder.add_save_dependency()
+    }
+}
+
+/// Why a scheduled chunk step did not complete.
+#[derive(Debug, thiserror::Error)]
+pub enum ChunkStepError {
+    /// The step was cancelled or its status could not be reached.
+    #[error("chunk step unavailable")]
+    Unavailable,
+    /// Loading the chunk from storage failed.
+    #[error(transparent)]
+    Load(Arc<io::Error>),
+}
+
 /// A pinned future representing a neighbor's readiness.
-pub type NeighborReady = Pin<Box<dyn Future<Output = Option<()>> + Send + Sync>>;
+pub type NeighborReady = Pin<Box<dyn Future<Output = Result<(), ChunkStepError>> + Send + Sync>>;
 
 /// A task responsible for driving a chunk to a target status.
 ///
@@ -135,7 +202,7 @@ pub struct ChunkGenerationTask {
     /// Futures for neighbors. Protected by a mutex.
     pub neighbor_ready: SyncMutex<Vec<NeighborReady>>,
     /// Cache of required chunks.
-    pub cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    pub cache: Arc<ChunkHolderCache>,
     /// Holder for the chunk this task is targeting.
     pub center_holder: Arc<ChunkHolder>,
     /// Whether generation is required for this task.
@@ -146,16 +213,11 @@ pub struct ChunkGenerationTask {
 
 impl ChunkGenerationTask {
     /// Creates a new generation task.
-    #[must_use]
     #[inline]
-    #[expect(
-        clippy::missing_panics_doc,
-        reason = "panic is unreachable: ThreadPoolBuilder::build only fails on OS thread errors"
-    )]
-    pub fn new(
+    pub(crate) fn new(
         pos: ChunkPos,
         target_status: ChunkStatus,
-        chunk_map: Arc<ChunkMap>,
+        holders: &mut GenerationTaskBatch<'_>,
         thread_pool: Arc<ThreadPool>,
         cancel_token: CancellationToken,
     ) -> Self {
@@ -164,23 +226,11 @@ impl ChunkGenerationTask {
             .accumulated_dependencies
             .get_radius_of(ChunkStatus::Empty) as i32;
 
-        let chunk_map_clone = Arc::clone(&chunk_map);
-        let mut cache = StaticCache2D::create(pos.0.x, pos.0.y, worst_case_radius, move |x, y| {
-            chunk_map_clone
-                .chunks
-                .read_sync(&ChunkPos::new(x, y), |_, chunk_holder| {
-                    Arc::clone(chunk_holder)
-                })
-                .expect(
-                    "update_chunk_level installs a holder for every position granted a \
-                     loading level before its neighbors can be scheduled",
-                )
-        });
-        cache.pin_holders_for_generation();
+        let cache = ChunkHolderCache::pinned(pos, worst_case_radius, holders);
         let center_holder = Arc::clone(cache.get(pos.0.x, pos.0.y));
 
         Self {
-            chunk_map,
+            chunk_map: Arc::clone(holders.chunk_map),
             pos,
             target_status,
             scheduled_status: SyncMutex::new(None),
@@ -350,9 +400,14 @@ impl ChunkGenerationTask {
     /// Runs the generation task loop.
     pub async fn run(self: Arc<Self>) {
         loop {
-            tokio::select! {
+            let result = tokio::select! {
                 () = self.cancel_token.cancelled() => break,
-                () = self.wait_for_scheduled_layers() => {}
+                result = self.wait_for_scheduled_layers() => result,
+            };
+            if let Err(error) = result {
+                self.center_holder
+                    .record_generation_load_error(&self, error);
+                break;
             }
 
             if *self.scheduled_status.lock() == Some(self.target_status) {
@@ -363,8 +418,8 @@ impl ChunkGenerationTask {
         }
     }
 
-    /// Waits for all scheduled neighbor tasks to complete.
-    pub async fn wait_for_scheduled_layers(&self) {
+    /// Waits for scheduled neighbor tasks, returning a storage error as soon as one fails.
+    pub async fn wait_for_scheduled_layers(&self) -> Result<(), Arc<io::Error>> {
         // Collect all futures first to avoid locking the mutex during await
         let mut futures: Vec<_> = {
             let mut lock = self.neighbor_ready.lock();
@@ -372,7 +427,7 @@ impl ChunkGenerationTask {
         };
 
         if futures.is_empty() {
-            return;
+            return Ok(());
         }
 
         let mut failed = false;
@@ -380,8 +435,11 @@ impl ChunkGenerationTask {
             let mut index = 0;
             while index < futures.len() {
                 match futures[index].as_mut().poll(cx) {
+                    Poll::Ready(Err(ChunkStepError::Load(error))) => {
+                        return Poll::Ready(Err(error));
+                    }
                     Poll::Ready(result) => {
-                        failed |= result.is_none();
+                        failed |= result.is_err();
                         drop(futures.swap_remove(index));
                     }
                     Poll::Pending => index += 1,
@@ -389,15 +447,16 @@ impl ChunkGenerationTask {
             }
 
             if futures.is_empty() {
-                Poll::Ready(())
+                Poll::Ready(Ok(()))
             } else {
                 Poll::Pending
             }
         })
-        .await;
+        .await?;
 
         if failed {
             self.cancel();
         }
+        Ok(())
     }
 }

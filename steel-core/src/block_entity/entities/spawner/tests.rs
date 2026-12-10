@@ -9,17 +9,17 @@ use simdnbt::{
     borrow::read_compound,
     owned::{NbtList, NbtTag},
 };
+
 use steel_registry::data_components::components::{CustomData, EntityData};
 use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_entities};
 use steel_utils::WorldAabb;
 use steel_utils::nbt::{compare_nbt_compounds, parse_snbt_compound};
 
+use super::base_spawner::choose_weighted;
+use super::*;
 use crate::entity::init_entities;
 use crate::player::ResetReason;
 use crate::test_support::{TestPlayerBuilder, fresh_test_world};
-
-use super::base_spawner::choose_weighted;
-use super::*;
 
 #[derive(Debug)]
 struct FixedRng(u64);
@@ -143,7 +143,7 @@ fn unsupported_spawn_data_delays_and_reselects_without_inserting() {
     root.insert("MaxSpawnDelay", 10_i32);
     root.insert("SpawnCount", 1_i32);
 
-    root.insert("SpawnData", spawn_data("minecraft:blaze").to_nbt());
+    root.insert("SpawnData", spawn_data("minecraft:zombie").to_nbt());
 
     let mut potential = NbtCompound::new();
     potential.insert("data", spawn_data("minecraft:pig").to_nbt());

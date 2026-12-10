@@ -9,30 +9,36 @@ use std::{array, mem, sync::Arc};
 
 use glam::DVec3;
 use rustc_hash::FxHashMap;
-use simdnbt::owned::{NbtCompound, NbtTag};
+use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
+use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+use uuid::Uuid;
+
 use steel_protocol::packets::game::{CRemoveMobEffect, CUpdateMobEffect, MobEffectPacketFlags};
 use steel_registry::RegistryEntry;
 use steel_registry::attribute::AttributeRef;
-use steel_registry::data_components::vanilla_components::SwingAnimation;
+use steel_registry::data_components::vanilla_components::{KINETIC_WEAPON, SwingAnimation};
 use steel_registry::entity_data::ParticleList;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
 use steel_registry::mob_effect::MobEffectRef;
-use steel_registry::mob_effect_instance::INFINITE_EFFECT_DURATION;
+use steel_registry::mob_effect_instance::{
+    INFINITE_EFFECT_DURATION, MobEffectInstance as SavedMobEffect, MobEffectInstanceDetails,
+};
 use steel_registry::vanilla_attributes;
 use steel_registry::vanilla_entity_data::VanillaLivingEntityData;
 use steel_registry::vanilla_mob_effects;
 use steel_utils::locks::{IntoShared, Shared, SyncMutex};
+use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::types::InteractionHand;
-use steel_utils::{BlockPos, Identifier};
-use uuid::Uuid;
+use steel_utils::{BlockPos, Identifier, UuidExt as _};
 
 use crate::behavior::MOB_EFFECT_BEHAVIORS;
+use crate::enchantment_helper;
 use crate::entity::attribute::{AttributeMap, AttributeModifier, AttributeModifierOperation};
 use crate::entity::damage::{CombatEntry, CombatTracker, DamageSource, FallLocation};
 use crate::entity::synced_data::EntitySyncedData;
-use crate::entity::{LivingEntity, SharedEntity, WeakEntity};
+use crate::entity::{EntityReference, LivingEntity, SharedEntity, WeakEntity};
 use crate::inventory::equipment::{EntityEquipment, EquipmentSlot, OwnedEntityEquipment};
 use crate::world::World;
 
@@ -42,8 +48,10 @@ pub const DEATH_DURATION: i32 = 20;
 pub const HURT_DURATION_TICKS: i32 = 10;
 /// Vanilla default `SwingAnimation` duration in ticks.
 pub const DEFAULT_SWING_DURATION: i32 = 6;
-const MIN_EFFECT_AMPLIFIER: i32 = 0;
-const MAX_EFFECT_AMPLIFIER: i32 = 255;
+/// Vanilla Minimum effect amplifier.
+pub const MIN_EFFECT_AMPLIFIER: i32 = 0;
+/// Vanilla Maximum effect amplifier.
+pub const MAX_EFFECT_AMPLIFIER: i32 = 255;
 const SPRINT_SPEED_MODIFIER_AMOUNT: f64 = 0.3;
 const POST_IMPULSE_GRACE_TICKS: i32 = 40;
 
@@ -66,6 +74,34 @@ pub struct MobEffectInstance {
 pub type ActiveMobEffect = MobEffectInstance;
 
 impl MobEffectInstance {
+    pub(crate) fn from_saved(effect: &SavedMobEffect) -> Self {
+        Self {
+            effect: effect.effect(),
+            duration: effect.duration(),
+            amplifier: effect.amplifier(),
+            ambient: effect.ambient(),
+            visible: effect.show_particles(),
+            show_icon: effect.show_icon(),
+            hidden_effect: effect
+                .hidden_effect()
+                .map(|hidden| Box::new(Self::from_saved_details(effect.effect(), hidden))),
+        }
+    }
+
+    fn from_saved_details(effect: MobEffectRef, details: &MobEffectInstanceDetails) -> Self {
+        Self {
+            effect,
+            duration: details.duration(),
+            amplifier: details.amplifier(),
+            ambient: details.ambient(),
+            visible: details.show_particles(),
+            show_icon: details.show_icon(),
+            hidden_effect: details
+                .hidden_effect()
+                .map(|hidden| Box::new(Self::from_saved_details(effect, hidden))),
+        }
+    }
+
     /// Creates infinite active mob-effect state for internal physics tests and hooks.
     #[must_use]
     pub const fn new(effect: MobEffectRef, amplifier: i32) -> Self {
@@ -276,17 +312,15 @@ impl MobEffectInstance {
 
     fn tick_duration(&mut self) -> MobEffectTickResult {
         if !self.has_remaining_duration() {
-            return MobEffectTickResult::Expired;
+            return MobEffectTickResult::Expired { downgraded: false };
         }
 
         self.tick_down_duration();
-        if self.downgrade_to_hidden_effect() {
-            return MobEffectTickResult::Active { downgraded: true };
-        }
+        let downgraded = self.downgrade_to_hidden_effect();
         if self.has_remaining_duration() {
-            MobEffectTickResult::Active { downgraded: false }
+            MobEffectTickResult::Active { downgraded }
         } else {
-            MobEffectTickResult::Expired
+            MobEffectTickResult::Expired { downgraded }
         }
     }
 
@@ -337,7 +371,7 @@ const fn clamp_effect_amplifier(amplifier: i32) -> i32 {
 
 enum MobEffectTickResult {
     Active { downgraded: bool },
-    Expired,
+    Expired { downgraded: bool },
 }
 
 /// How [`LivingEntityBase::add_mob_effect`] changed the active-effect map.
@@ -657,11 +691,12 @@ struct LivingEntityState {
     invulnerable_time: i32,
     hurt_time: i32,
     hurt_duration: i32,
+    remove_arrow_time: i32,
     last_hurt: f32,
     last_hurt_by_player: Option<Uuid>,
     last_hurt_by_player_entity: Option<WeakEntity>,
     last_hurt_by_player_memory_time: i32,
-    last_hurt_by_mob: Option<WeakEntity>,
+    last_hurt_by_mob: Option<EntityReference>,
     last_hurt_by_mob_timestamp: i32,
     last_hurt_mob: Option<WeakEntity>,
     last_hurt_mob_timestamp: i32,
@@ -682,6 +717,7 @@ struct LivingEntityState {
     rotation: LivingRotationState,
     swing: LivingSwingState,
     active_item_use: Option<ActiveItemUseState>,
+    recent_kinetic_enemies: Option<FxHashMap<i32, i64>>,
     no_jump_delay: i32,
     no_action_time: i32,
     combat_tracker: CombatTracker,
@@ -695,6 +731,7 @@ impl LivingEntityState {
             invulnerable_time: 0,
             hurt_time: 0,
             hurt_duration: 0,
+            remove_arrow_time: 0,
             last_hurt: 0.0,
             last_hurt_by_player: None,
             last_hurt_by_player_entity: None,
@@ -720,6 +757,7 @@ impl LivingEntityState {
             rotation: LivingRotationState::new(),
             swing: LivingSwingState::new(),
             active_item_use: None,
+            recent_kinetic_enemies: None,
             no_jump_delay: 0,
             no_action_time: 0,
             combat_tracker: CombatTracker::new(),
@@ -899,12 +937,36 @@ impl LivingEntityBase {
             return false;
         }
         state.active_item_use = Some(ActiveItemUseState::new(hand, item.item(), duration));
+        if item.has(KINETIC_WEAPON) {
+            state.recent_kinetic_enemies = Some(FxHashMap::default());
+        }
         true
     }
 
     /// Stops vanilla active item use without calling item hooks.
     pub fn stop_using_item(&self) -> Option<ActiveItemUseState> {
-        self.state.lock().active_item_use.take()
+        let mut state = self.state.lock();
+        state.recent_kinetic_enemies = None;
+        state.active_item_use.take()
+    }
+
+    /// Returns whether the active kinetic-weapon use stabbed `target_id` less than
+    /// `allowed_ticks` before `game_time`.
+    #[must_use]
+    pub fn was_recently_stabbed(&self, target_id: i32, allowed_ticks: i32, game_time: i64) -> bool {
+        self.state
+            .lock()
+            .recent_kinetic_enemies
+            .as_ref()
+            .and_then(|enemies| enemies.get(&target_id))
+            .is_some_and(|&stabbed_at| game_time - stabbed_at < i64::from(allowed_ticks))
+    }
+
+    /// Records that the active kinetic-weapon use stabbed `target_id` at `game_time`.
+    pub fn remember_stabbed_entity(&self, target_id: i32, game_time: i64) {
+        if let Some(enemies) = self.state.lock().recent_kinetic_enemies.as_mut() {
+            enemies.insert(target_id, game_time);
+        }
     }
 
     /// Decrements active-use remaining ticks and returns the updated state.
@@ -1009,6 +1071,92 @@ impl LivingEntityBase {
         self.state.lock().absorption_amount = amount.clamp(0.0, max_absorption);
     }
 
+    pub(crate) fn save_damage_state(&self, nbt: &mut NbtCompound, tick_count: i32) {
+        let (hurt_time, death_time, player, mob) = {
+            let state = self.state.lock();
+            (
+                state.hurt_time,
+                state.death_time,
+                state
+                    .last_hurt_by_player
+                    .map(|player| (player, state.last_hurt_by_player_memory_time)),
+                state.last_hurt_by_mob.as_ref().map(|mob| {
+                    (
+                        mob.uuid(),
+                        tick_count.wrapping_sub(state.last_hurt_by_mob_timestamp),
+                    )
+                }),
+            )
+        };
+
+        nbt.insert("HurtTime", hurt_time as i16);
+        nbt.insert("DeathTime", death_time as i16);
+
+        if let Some((player, memory_time)) = player {
+            nbt.insert(
+                "last_hurt_by_player",
+                NbtTag::IntArray(player.to_int_array().to_vec()),
+            );
+            nbt.insert("last_hurt_by_player_memory_time", memory_time);
+        }
+
+        if let Some((mob, ticks_since_hit)) = mob {
+            nbt.insert(
+                "last_hurt_by_mob",
+                NbtTag::IntArray(mob.to_int_array().to_vec()),
+            );
+            nbt.insert("ticks_since_last_hurt_by_mob", ticks_since_hit);
+        }
+    }
+
+    pub(crate) fn load_damage_state(&self, nbt: BorrowedNbtCompoundView<'_, '_>, tick_count: i32) {
+        let player = nbt
+            .int_array("last_hurt_by_player")
+            .and_then(|uuid| Uuid::from_int_array(&uuid));
+        let mob = EntityReference::read(&nbt, "last_hurt_by_mob");
+        let mut state = self.state.lock();
+
+        state.absorption_amount = nbt.float_value("AbsorptionAmount").unwrap_or(0.0);
+        state.hurt_time = i32::from(nbt.short_value("HurtTime").unwrap_or(0));
+        state.death_time = i32::from(nbt.short_value("DeathTime").unwrap_or(0));
+        state.last_hurt_by_player = player;
+        state.last_hurt_by_player_entity = None;
+        state.last_hurt_by_player_memory_time = nbt
+            .int_value("last_hurt_by_player_memory_time")
+            .unwrap_or(0);
+        state.last_hurt_by_mob = mob;
+        state.last_hurt_by_mob_timestamp =
+            tick_count.wrapping_sub(nbt.int_value("ticks_since_last_hurt_by_mob").unwrap_or(0));
+    }
+
+    pub(crate) fn save_impulse_state(&self, nbt: &mut NbtCompound) {
+        let state = self.state.lock();
+        nbt.insert(
+            "current_impulse_context_reset_grace_time",
+            state.current_impulse_context_reset_grace_time,
+        );
+        if let Some(impact) = state.current_impulse_impact_pos {
+            nbt.insert(
+                "current_explosion_impact_pos",
+                NbtList::Double(vec![impact.x, impact.y, impact.z]),
+            );
+        }
+    }
+
+    pub(crate) fn load_impulse_state(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        let impact = nbt
+            .list("current_explosion_impact_pos")
+            .and_then(|list| list.doubles())
+            .filter(|doubles| doubles.len() >= 3)
+            .map(|doubles| DVec3::new(doubles[0], doubles[1], doubles[2]));
+        let mut state = self.state.lock();
+
+        state.current_impulse_context_reset_grace_time = nbt
+            .int_value("current_impulse_context_reset_grace_time")
+            .unwrap_or(0);
+        state.current_impulse_impact_pos = impact;
+    }
+
     /// Marks this entity to skip dropping experience on death.
     pub fn skip_drop_experience(&self) {
         self.state.lock().skip_drop_experience = true;
@@ -1036,12 +1184,8 @@ impl LivingEntityBase {
         self.state.lock().no_action_time += 1;
     }
 
-    /// Refreshes transient item attribute modifiers for an equipment slot.
-    pub fn refresh_equipment_attribute_modifiers(
-        &self,
-        slot: EquipmentSlot,
-        item_stack: &ItemStack,
-    ) {
+    /// Removes transient attribute modifiers installed by the item in `slot`.
+    pub fn remove_equipment_attribute_modifiers(&self, slot: EquipmentSlot) {
         let slot_index = slot.index();
         let mut attributes = self.attributes.lock();
         let mut installed_modifiers = self.equipment_attribute_modifiers.lock();
@@ -1053,39 +1197,53 @@ impl LivingEntityBase {
         for key in installed_modifiers[slot_index].drain(..) {
             attributes.remove_modifier(key.attribute, &key.id);
         }
+    }
+
+    /// Refreshes transient item and enchantment attribute modifiers for an equipment slot.
+    pub fn refresh_equipment_attribute_modifiers(
+        &self,
+        slot: EquipmentSlot,
+        item_stack: &ItemStack,
+    ) {
+        self.remove_equipment_attribute_modifiers(slot);
 
         if item_stack.is_empty() || item_stack.is_broken() {
             return;
         }
 
-        let Some(modifiers) = item_stack.get_attribute_modifiers() else {
-            return;
-        };
+        let slot_index = slot.index();
+        let mut attributes = self.attributes.lock();
+        let mut installed_modifiers = self.equipment_attribute_modifiers.lock();
 
-        for entry in modifiers.for_slot(slot) {
+        let mut install = |attribute: AttributeRef, modifier: AttributeModifier| {
             for (index, keys) in installed_modifiers.iter_mut().enumerate() {
                 if index == slot_index {
                     continue;
                 }
-                keys.retain(|key| key.attribute.key != entry.attribute.key || key.id != entry.id);
+                keys.retain(|key| key.attribute.key != attribute.key || key.id != modifier.id);
             }
 
-            attributes.remove_modifier(entry.attribute, &entry.id);
-            if attributes.add_modifier(
-                entry.attribute,
-                AttributeModifier {
-                    id: entry.id.clone(),
-                    amount: entry.amount,
-                    operation: entry.operation,
-                },
-                false,
-            ) {
-                installed_modifiers[slot_index].push(EquipmentAttributeModifierKey {
-                    attribute: entry.attribute,
-                    id: entry.id.clone(),
-                });
+            attributes.remove_modifier(attribute, &modifier.id);
+            let id = modifier.id.clone();
+            if attributes.add_modifier(attribute, modifier, false) {
+                installed_modifiers[slot_index]
+                    .push(EquipmentAttributeModifierKey { attribute, id });
+            }
+        };
+
+        if let Some(modifiers) = item_stack.get_attribute_modifiers() {
+            for entry in modifiers.for_slot(slot) {
+                install(
+                    entry.attribute,
+                    AttributeModifier {
+                        id: entry.id.clone(),
+                        amount: entry.amount,
+                        operation: entry.operation,
+                    },
+                );
             }
         }
+        enchantment_helper::for_each_modifier(item_stack, slot, &mut install);
     }
 
     /// Returns whether this living entity has an active vanilla mob effect.
@@ -1104,6 +1262,39 @@ impl LivingEntityBase {
     #[must_use]
     pub fn active_mob_effects(&self) -> Vec<ActiveMobEffect> {
         self.active_mob_effects.lock().values().cloned().collect()
+    }
+
+    pub(crate) fn load_mob_effects(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        let effects = nbt
+            .list("active_effects")
+            .and_then(|list| list.compounds())
+            .into_iter()
+            .flatten()
+            .filter_map(|tag| SavedMobEffect::from_borrowed_compound(&tag))
+            .map(|effect| (effect.effect(), MobEffectInstance::from_saved(&effect)))
+            .collect();
+
+        *self.active_mob_effects.lock() = effects;
+        self.mark_effects_dirty();
+    }
+
+    /// Restores an existing player's effects when entering a saved domain.
+    /// Player files carry the effect instances and their modifiers are rebuilt here.
+    pub(crate) fn restore_player_mob_effects(&self, saved: &[MobEffectInstance]) {
+        let restored = saved
+            .iter()
+            .map(|effect| (effect.effect(), effect.clone()))
+            .collect();
+        let previous = mem::replace(&mut *self.active_mob_effects.lock(), restored);
+        for effect in previous.into_keys() {
+            self.remove_effect_attribute_modifiers(effect);
+        }
+        for effect in saved {
+            self.add_effect_attribute_modifiers(effect);
+        }
+
+        self.dirty_mob_effects.lock().clear();
+        self.mark_effects_dirty();
     }
 
     /// Adds or updates active vanilla mob-effect state.
@@ -1175,7 +1366,7 @@ impl LivingEntityBase {
 
     /// Ticks one active mob-effect duration after its server behavior has run.
     pub(super) fn tick_mob_effect_duration(&self, effect_key: MobEffectRef) {
-        let (updated, removed) = {
+        let (updated, expired) = {
             let mut effects = self.active_mob_effects.lock();
             let Some(effect) = effects.get_mut(&effect_key) else {
                 return;
@@ -1184,9 +1375,12 @@ impl LivingEntityBase {
                 MobEffectTickResult::Active { downgraded } => {
                     let updated =
                         (downgraded || effect.duration() % 600 == 0).then(|| effect.clone());
-                    (updated, None)
+                    (updated, false)
                 }
-                MobEffectTickResult::Expired => (None, effects.remove(&effect_key)),
+                MobEffectTickResult::Expired { downgraded } => {
+                    let updated = effects.remove(&effect_key).filter(|_| downgraded);
+                    (updated, true)
+                }
             }
         };
 
@@ -1199,12 +1393,10 @@ impl LivingEntityBase {
             });
         }
 
-        if let Some(effect) = removed {
-            self.remove_effect_attribute_modifiers(effect.effect);
+        if expired {
+            self.remove_effect_attribute_modifiers(effect_key);
             self.mark_effects_dirty();
-            self.queue_mob_effect_sync(MobEffectSyncChange::Remove {
-                effect: effect.effect,
-            });
+            self.queue_mob_effect_sync(MobEffectSyncChange::Remove { effect: effect_key });
         }
     }
 
@@ -1260,7 +1452,7 @@ impl LivingEntityBase {
                     amount: modifier.amount * f64::from(effect.amplifier + 1),
                     operation: modifier.operation,
                 },
-                false,
+                true,
             );
         }
     }
@@ -1561,6 +1753,23 @@ impl LivingEntityBase {
         }
     }
 
+    /// Advances vanilla's stuck-arrow decay timer.
+    ///
+    /// Returns the new arrow count when a stuck arrow detaches this tick.
+    pub fn tick_stuck_arrow_count(&self, arrow_count: i32) -> Option<i32> {
+        if arrow_count <= 0 {
+            return None;
+        }
+
+        let mut state = self.state.lock();
+        if state.remove_arrow_time <= 0 {
+            state.remove_arrow_time = 20 * (30 - arrow_count);
+        }
+
+        state.remove_arrow_time -= 1;
+        (state.remove_arrow_time <= 0).then_some(arrow_count - 1)
+    }
+
     /// Starts the vanilla hurt animation.
     pub fn begin_hurt_animation(&self) {
         let mut state = self.state.lock();
@@ -1659,8 +1868,8 @@ impl LivingEntityBase {
             return Some(player);
         }
         world
-            .get_entity_by_uuid(&uuid)
-            .filter(|entity| entity.as_player().is_some())
+            .get_entity_in_domain_by_uuid(&uuid)
+            .filter(|entity| !entity.is_removed() && entity.as_player().is_some())
     }
 
     /// Returns ticks remaining that this entity will remember the player who last hurt it.
@@ -1677,9 +1886,11 @@ impl LivingEntityBase {
 
     /// Returns vanilla `LivingEntity.lastHurtByMob`, if still resolvable.
     #[must_use]
-    pub fn last_hurt_by_mob(&self) -> Option<SharedEntity> {
-        let mut state = self.state.lock();
-        living_entity_from_weak(&mut state.last_hurt_by_mob)
+    pub fn last_hurt_by_mob(&self, world: Option<&World>) -> Option<SharedEntity> {
+        let reference = self.state.lock().last_hurt_by_mob.clone()?;
+        let entity = reference.resolve(world)?;
+
+        entity.is_living_entity().then_some(entity)
     }
 
     /// Returns the tick timestamp this entity was last hurt by a mob.
@@ -1691,7 +1902,9 @@ impl LivingEntityBase {
     /// Records the mob that last hurt this entity and the tick it happened.
     pub fn set_last_hurt_by_mob(&self, target: Option<&SharedEntity>, tick_count: i32) {
         let mut state = self.state.lock();
-        state.last_hurt_by_mob = weak_living_entity(target);
+        state.last_hurt_by_mob = target
+            .filter(|entity| entity.is_living_entity())
+            .map(EntityReference::from_entity);
         state.last_hurt_by_mob_timestamp = tick_count;
     }
 
@@ -1727,7 +1940,7 @@ impl LivingEntityBase {
     }
 
     /// Ticks vanilla living combat-memory cleanup.
-    pub fn tick_living_combat_memory(&self, tick_count: i32) {
+    pub fn tick_living_combat_memory(&self, world: Option<&World>, tick_count: i32) {
         if self
             .last_hurt_mob()
             .is_some_and(|target| living_is_dead(&target))
@@ -1735,10 +1948,13 @@ impl LivingEntityBase {
             self.set_last_hurt_mob(None, tick_count);
         }
 
-        let Some(hurt_by) = self.last_hurt_by_mob() else {
+        let Some(hurt_by) = self.last_hurt_by_mob(world) else {
             return;
         };
-        if living_is_dead(&hurt_by) || tick_count - self.last_hurt_by_mob_timestamp() > 100 {
+
+        if living_is_dead(&hurt_by)
+            || tick_count.wrapping_sub(self.last_hurt_by_mob_timestamp()) > 100
+        {
             self.set_last_hurt_by_mob(None, tick_count);
         }
     }

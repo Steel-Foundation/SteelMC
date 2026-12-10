@@ -31,7 +31,7 @@ impl ItemBehavior for DyeItem {
     fn interact_living_entity(
         &self,
         stack: &mut ItemStack,
-        _player: &Player,
+        player: &Player,
         target: &dyn LivingEntity,
         _hand: InteractionHand,
     ) -> InteractionResult {
@@ -46,7 +46,16 @@ impl ItemBehavior for DyeItem {
             return InteractionResult::Pass;
         }
 
-        sheep.play_sound(&ITEM_DYE_USE, 1.0, 1.0);
+        if let Some(world) = sheep.level() {
+            world.play_sound_at(
+                &ITEM_DYE_USE,
+                SoundSource::Players,
+                sheep.position(),
+                1.0,
+                1.0,
+                Some(player.id()),
+            );
+        }
         sheep.set_color(dye_color);
         stack.shrink_one();
 
@@ -87,9 +96,10 @@ impl SignApplicator for DyeItem {
 mod tests {
     use std::sync::Arc;
 
+    use text_components::TextComponent;
+
     use steel_registry::{DyeColor, init_vanilla_registry, vanilla_blocks, vanilla_items};
     use steel_utils::BlockPos;
-    use text_components::TextComponent;
 
     use super::*;
     use crate::block_entity::entities::SignText;

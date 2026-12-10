@@ -2,6 +2,7 @@ use std::{
     fmt::{self, Debug, Display, Formatter, Write},
     sync::{Arc, OnceLock},
 };
+
 use tracing::field::{Field, Visit};
 
 /// A reference to the Steel Logger\

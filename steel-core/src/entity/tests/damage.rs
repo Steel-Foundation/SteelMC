@@ -1,6 +1,8 @@
-use super::*;
-use steel_registry::data_components::vanilla_components::CUSTOM_NAME;
 use text_components::content::Content;
+
+use steel_registry::data_components::vanilla_components::CUSTOM_NAME;
+
+use super::*;
 
 #[test]
 fn generic_living_hurt_applies_health_damage() {
@@ -191,6 +193,57 @@ fn head_yaw_uses_living_head_rotation_only() {
     let non_living = PushableTestEntity::shared(2, DVec3::ZERO);
     non_living.set_rotation((35.0, 0.0));
     assert_f32_close(non_living.head_yaw(), 0.0);
+}
+
+#[test]
+fn enchantment_attribute_modifiers_stack_per_matching_slot() {
+    init_vanilla_registry();
+    let entity = LivingFluidTestEntity::new(0.0, 0.0, true);
+    let resistance = |entity: &LivingFluidTestEntity| {
+        entity
+            .attributes()
+            .lock()
+            .required_value(vanilla_attributes::EXPLOSION_KNOCKBACK_RESISTANCE)
+    };
+    let base = resistance(&entity);
+    let blast_protection = |item, level| {
+        let mut stack = ItemStack::new(item);
+        stack.set_enchantments(
+            &[(Identifier::vanilla_static("blast_protection"), level)],
+            false,
+        );
+        stack
+    };
+
+    entity.equip(
+        EquipmentSlot::Head,
+        blast_protection(&vanilla_items::DIAMOND_HELMET, 2),
+    );
+    entity.equip(
+        EquipmentSlot::Chest,
+        blast_protection(&vanilla_items::DIAMOND_CHESTPLATE, 1),
+    );
+    // Blast Protection only applies in armor slots.
+    entity.equip(
+        EquipmentSlot::MainHand,
+        blast_protection(&vanilla_items::DIAMOND_SWORD, 4),
+    );
+    for slot in [
+        EquipmentSlot::Head,
+        EquipmentSlot::Chest,
+        EquipmentSlot::MainHand,
+    ] {
+        LivingEntity::refresh_equipment_attribute_modifiers(&entity, slot);
+    }
+
+    let level_one = f64::from(0.15_f32);
+    let level_two = f64::from(0.3_f32);
+    assert!((resistance(&entity) - (base + level_two + level_one)).abs() < 1.0e-9);
+
+    entity.equip(EquipmentSlot::Head, ItemStack::empty());
+    LivingEntity::refresh_equipment_attribute_modifiers(&entity, EquipmentSlot::Head);
+
+    assert!((resistance(&entity) - (base + level_one)).abs() < 1.0e-9);
 }
 
 #[test]
