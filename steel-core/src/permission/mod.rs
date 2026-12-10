@@ -21,18 +21,17 @@ pub use collection::{
     PermissionCollection, PermissionCollectionError, PermissionCollectionMember,
     PermissionCollections, PermissionCollectionsConfig,
 };
-pub use generated_collections::{
-    ADMINS_COLLECTION, ADMINS_GROUP, ALL_COLLECTION, ALL_GROUP, COMMAND_BLOCK_GROUPS,
-    DEFAULT_GROUP, GAMEMASTERS_COLLECTION, GAMEMASTERS_GROUP, GROUPS, MODERATORS_COLLECTION,
-    MODERATORS_GROUP, OP_GROUP, OWNERS_COLLECTION, OWNERS_GROUP,
-};
-
 pub use context::{
     PermissionContext, PermissionContextKey, PermissionContextKeyError, PermissionContextValue,
     PermissionDomain, PermissionRuleContext, PermissionRuleContextError, PermissionRuleContexts,
 };
 pub use declaration::{PermissionDeclaration, PermissionDeclarationError};
 pub use expression::PermissionExpr;
+pub use generated_collections::{
+    ADMINS_COLLECTION, ADMINS_GROUP, ALL_COLLECTION, ALL_GROUP, COMMAND_BLOCK_GROUPS,
+    DEFAULT_GROUP, GAMEMASTERS_COLLECTION, GAMEMASTERS_GROUP, GROUPS, MODERATORS_COLLECTION,
+    MODERATORS_GROUP, OP_GROUP, OWNERS_COLLECTION, OWNERS_GROUP,
+};
 pub use groups::{
     PermissionConfigError, PermissionGroup, PermissionGroupConfig, PermissionGroupRule,
     PermissionGroupRuleError, PermissionGroups, PermissionGroupsConfig,

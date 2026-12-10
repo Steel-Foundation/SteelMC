@@ -1,6 +1,7 @@
 //! Permission group config editing helpers.
 
 use std::cmp::PartialEq;
+
 use steel_utils::Identifier;
 
 use crate::permission::{

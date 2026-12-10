@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+
 use steel_utils::Identifier;
 
 use super::{PermissionGroupRule, PermissionGroupRuleError, PermissionRuleExpression};

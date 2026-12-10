@@ -3,6 +3,7 @@
 mod config;
 
 use std::{convert::Infallible, fmt};
+
 use text_components::format::Color;
 use text_components::{Modifier, TextComponent};
 use tokio::{sync::oneshot, task::JoinHandle};
@@ -1910,7 +1911,10 @@ impl CommandResultSuspension for PermsCommandSuspension {
 
 #[cfg(test)]
 mod tests {
+    use text_components::format::Color;
+
     use steel_registry::init_vanilla_registry;
+    use steel_utils::Identifier;
 
     use super::{
         GROUP_ALL_PERMISSION, MANAGE_ALL_PERMISSION, METADATA_PERMISSION, PERMS_COLLECTION,
@@ -1930,8 +1934,6 @@ mod tests {
         PermissionCollection, PermissionCollectionsConfig, PermissionExpr, PermissionGroupRule,
         PermissionKey, PermissionSet, PermissionState,
     };
-    use steel_utils::Identifier;
-    use text_components::format::Color;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

@@ -1,9 +1,10 @@
+use std::{collections::BTreeMap, fs, iter};
+
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::BTreeMap, fs, iter};
 
 #[derive(Deserialize, Default)]
 struct Group {
