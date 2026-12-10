@@ -88,7 +88,7 @@ impl ParticleOptions for ItemParticleOption {
 
         let components = match compound.get("components") {
             Some(c) => {
-                // Transform owned nbt into borrowed to use thr trait FromNbtTag
+                // Transform owned nbt into borrowed to use the trait FromNbtTag
                 let mut buf = Vec::new();
                 c.write(&mut buf);
 
