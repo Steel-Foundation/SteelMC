@@ -1,6 +1,7 @@
+use steel_utils::types::UpdateFlags;
+
 use super::*;
 use crate::physics::MoverType;
-use steel_utils::types::UpdateFlags;
 
 #[test]
 fn resolved_movement_application_matches_vanilla_threshold() {

@@ -2,8 +2,6 @@
 
 use std::{io, sync::Arc, time::Instant};
 
-use steel_registry::poi::PoiTypeRef;
-use steel_utils::{BlockPos, Identifier, translations};
 use text_components::{
     Modifier, TextComponent,
     format::Color,
@@ -12,7 +10,10 @@ use text_components::{
 };
 use tokio::{sync::oneshot, task::JoinHandle};
 
-use super::super::{
+use steel_registry::poi::PoiTypeRef;
+use steel_utils::{BlockPos, Identifier, translations};
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         BiomeOrTag, CommandResultSuspension, CommandResultSuspensionPoll, CommandSource, PoiOrTag,
@@ -581,13 +582,14 @@ fn locate_coordinates_component(pos: BlockPos, include_y: bool) -> TextComponent
 
 #[cfg(test)]
 mod tests {
-    use super::super::create_dispatcher;
+    use steel_registry::init_vanilla_registry;
+
     use super::*;
+    use crate::command::builtins::create_dispatcher;
     use crate::command::{
         brigadier::{CommandDispatcher, NodeId},
         execution::SteelCommandRuntime,
     };
-    use steel_registry::init_vanilla_registry;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

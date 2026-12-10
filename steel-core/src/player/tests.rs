@@ -3,6 +3,35 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use glam::DVec3;
+use text_components::TextComponent;
+use uuid::Uuid;
+
+use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
+use steel_protocol::packets::common::{
+    ChatVisibility, HumanoidArm, ParticleStatus, SClientInformation,
+};
+use steel_protocol::packets::game::{EquipmentSlotItem, SPlayerInput, SSetCreativeModeSlot};
+use steel_registry::blocks::block_state_ext::BlockStateExt as _;
+use steel_registry::blocks::properties::{BlockStateProperties, Direction};
+use steel_registry::data_component_predicate::DataComponentMatchers;
+use steel_registry::data_components::vanilla_components::{CAN_BREAK, EQUIPPABLE};
+use steel_registry::data_components::{AdventureModePredicate, BlockPredicate};
+use steel_registry::packets::play::{C_ANIMATE, C_REMOVE_ENTITIES, C_SOUND};
+use steel_registry::sound_event::SoundEvent;
+use steel_registry::stat::vanilla_stat_types;
+use steel_registry::{
+    RegistryHolderSet, entity_data::EntityData, init_vanilla_registry, item_stack::ItemStack,
+    sound_events, vanilla_attributes, vanilla_blocks, vanilla_custom_stats, vanilla_damage_types,
+    vanilla_enchantments, vanilla_entities, vanilla_game_rules, vanilla_items, vanilla_menu_types,
+    vanilla_world_clocks,
+};
+use steel_utils::codec::VarInt;
+use steel_utils::locks::{IntoShared as _, SyncMutex};
+use steel_utils::serial::ReadFrom;
+use steel_utils::types::{Difficulty, GameType, InteractionHand, UpdateFlags};
+use steel_utils::{BlockPos, ChunkPos, Downcast as _, DowncastType, DowncastTypeKey, WorldAabb};
+
 use super::{
     ClientInformation, DEATH_DURATION, DROP_SPAM_THROTTLER_INCREMENT_STEP,
     DROP_SPAM_THROTTLER_THRESHOLD, MenuRemovalStatus, Player, PlayerConnection,
@@ -36,33 +65,6 @@ use crate::test_support::{
     hard_damage_test_world, insert_ready_full_chunk, test_world,
 };
 use crate::world::World;
-use glam::DVec3;
-use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
-use steel_protocol::packets::common::{
-    ChatVisibility, HumanoidArm, ParticleStatus, SClientInformation,
-};
-use steel_protocol::packets::game::{EquipmentSlotItem, SPlayerInput, SSetCreativeModeSlot};
-use steel_registry::blocks::block_state_ext::BlockStateExt as _;
-use steel_registry::blocks::properties::{BlockStateProperties, Direction};
-use steel_registry::data_component_predicate::DataComponentMatchers;
-use steel_registry::data_components::vanilla_components::{CAN_BREAK, EQUIPPABLE};
-use steel_registry::data_components::{AdventureModePredicate, BlockPredicate};
-use steel_registry::packets::play::{C_ANIMATE, C_REMOVE_ENTITIES, C_SOUND};
-use steel_registry::sound_event::SoundEvent;
-use steel_registry::stat::vanilla_stat_types;
-use steel_registry::{
-    RegistryHolderSet, entity_data::EntityData, init_vanilla_registry, item_stack::ItemStack,
-    sound_events, vanilla_attributes, vanilla_blocks, vanilla_custom_stats, vanilla_damage_types,
-    vanilla_enchantments, vanilla_entities, vanilla_game_rules, vanilla_items, vanilla_menu_types,
-    vanilla_world_clocks,
-};
-use steel_utils::codec::VarInt;
-use steel_utils::locks::{IntoShared as _, SyncMutex};
-use steel_utils::serial::ReadFrom;
-use steel_utils::types::{Difficulty, GameType, InteractionHand, UpdateFlags};
-use steel_utils::{BlockPos, ChunkPos, Downcast as _, DowncastType, DowncastTypeKey, WorldAabb};
-use text_components::TextComponent;
-use uuid::Uuid;
 
 const PLAYER_MAIN_HAND_METADATA_INDEX: u8 = 15;
 const PLAYER_MODEL_CUSTOMIZATION_METADATA_INDEX: u8 = 16;

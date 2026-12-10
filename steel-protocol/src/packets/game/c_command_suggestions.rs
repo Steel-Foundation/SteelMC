@@ -1,6 +1,7 @@
+use text_components::TextComponent;
+
 use steel_macros::{ClientPacket, WriteTo};
 use steel_registry::packets::play::C_COMMAND_SUGGESTIONS;
-use text_components::TextComponent;
 
 /// Sent by the server in response to a command suggestion request.
 #[derive(ClientPacket, WriteTo, Clone, Debug)]

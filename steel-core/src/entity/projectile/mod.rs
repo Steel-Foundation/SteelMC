@@ -21,6 +21,8 @@ use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+use uuid::Uuid;
+
 use steel_math::trig;
 use steel_math::{DEG_TO_RAD, DEGREE_180, DEGREE_360, RAD_TO_DEG_F32_PI};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -35,8 +37,11 @@ use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::types::GameType;
 use steel_utils::{BlockPos, WorldAabb};
-use uuid::Uuid;
 
+use super::{
+    BUBBLE_COLUMN_ABOVE_UP_ACCELERATION, BUBBLE_COLUMN_DOWN_ACCELERATION,
+    BUBBLE_COLUMN_INSIDE_UP_ACCELERATION,
+};
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::enchantment_helper;
 use crate::entity::damage::DamageSource;
@@ -45,12 +50,6 @@ use crate::player::Player;
 use crate::player::game_mode::predicate_matches;
 use crate::world::game_event::GameEventContext;
 use crate::world::{ClipBlockShape, ClipFluid, ClipHitResult, World};
-
-use super::{
-    BUBBLE_COLUMN_ABOVE_UP_ACCELERATION, BUBBLE_COLUMN_DOWN_ACCELERATION,
-    BUBBLE_COLUMN_INSIDE_UP_ACCELERATION,
-};
-
 pub(crate) use arrow::{ARROW_GRAVITY, AbstractArrow, ArrowBase, ArrowPickup};
 pub use fireball::Fireball;
 pub use hurting::{AbstractHurtingProjectile, HurtingProjectileBase, INITIAL_ACCELERATION_POWER};
@@ -1314,11 +1313,11 @@ pub(crate) fn lerp_rotation(mut rot_old: f32, rot: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::io::Cursor;
 
     use simdnbt::borrow::read_compound;
     use simdnbt::owned::NbtCompound;
+
     use steel_registry::{
         RegistryHolderSet,
         blocks::BlockRef,
@@ -1334,6 +1333,7 @@ mod tests {
         types::{Difficulty, GameType, UpdateFlags},
     };
 
+    use super::*;
     use crate::{
         behavior::init_behaviors,
         block_entity::init_block_entities,

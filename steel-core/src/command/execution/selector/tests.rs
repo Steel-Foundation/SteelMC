@@ -2,19 +2,11 @@ use std::{ptr, sync::Weak};
 
 use glam::DVec3;
 use simdnbt::owned::{NbtCompound, NbtTag};
+use text_components::{TextComponent, content::Content};
+
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::{init_vanilla_registry, vanilla_entities};
 use steel_utils::types::GameType;
-use text_components::{TextComponent, content::Content};
-
-use crate::{
-    command::{
-        brigadier::{CommandSyntaxError, StringReader, Suggestion, SuggestionsBuilder},
-        execution::{CommandArgumentSource, CommandResultCallback, ExecutionCommandSource},
-    },
-    entity::{Entity, EntityBase},
-    scoreboard::{ScoreHolder, Scoreboard},
-};
 
 use super::model::{
     entity_name_filter_matches, entity_nbt_filter_matches, game_mode_filter_matches,
@@ -24,6 +16,14 @@ use super::parser::{parse_selector_plan, read_selector_argument};
 use super::{
     EntitySelector, IntRange, SelectorFilter, SelectorKind, SelectorParseErrorKind, SelectorType,
     parse_entity_selector, suggest_entity_selector,
+};
+use crate::{
+    command::{
+        brigadier::{CommandSyntaxError, StringReader, Suggestion, SuggestionsBuilder},
+        execution::{CommandArgumentSource, CommandResultCallback, ExecutionCommandSource},
+    },
+    entity::{Entity, EntityBase},
+    scoreboard::{ScoreHolder, Scoreboard},
 };
 
 struct SelectorTestEntity {

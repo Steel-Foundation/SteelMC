@@ -8,9 +8,10 @@ use std::simd::cmp::{SimdPartialEq, SimdPartialOrd};
 use std::simd::num::SimdFloat;
 use std::simd::{Mask, Simd, StdFloat, f32x4, f64x4};
 
+use steel_math::{wrap, wrap_simd};
+
 use crate::noise::ImprovedNoise;
 use crate::random::{PositionalRandom, Random, RandomSource, RandomSplitter, name_hash::NameHash};
-use steel_math::{wrap, wrap_simd};
 
 /// Octave-based Perlin noise generator.
 ///
@@ -450,9 +451,10 @@ impl PerlinNoise {
 
 #[cfg(test)]
 mod tests {
+    use std::simd::f32x4;
+
     use super::*;
     use crate::random::{Random, xoroshiro::Xoroshiro};
-    use std::simd::f32x4;
 
     #[test]
     fn test_perlin_noise_deterministic() {

@@ -8,9 +8,9 @@ use std::f64::consts::PI;
 
 use steel_math::trig;
 
-use super::super::super::prelude::*;
-use super::super::super::runner::FeatureDecorationRunner;
 use super::{FoliageAttachment, TreePlacement, abs_i32};
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 const FANCY_TRUNK_HEIGHT_SCALE: f64 = 0.618;
 const FANCY_CLUSTER_DENSITY_MAGIC: f64 = 1.382;

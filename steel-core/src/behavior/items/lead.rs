@@ -1,15 +1,17 @@
+use std::sync::Arc;
+
+use steel_macros::item_behavior;
+use steel_registry::blocks::block_state_ext::BlockStateExt;
+use steel_registry::vanilla_block_tags::BlockTag;
+use steel_registry::{sound_events, vanilla_game_events};
+use steel_utils::BlockPos;
+
 use crate::behavior::{InteractionResult, ItemBehavior, UseOnContext};
 use crate::entity::entities::LeashFenceKnotEntity;
 use crate::entity::{RemovalReason, leashables_leashed_to_holder_in_area_near_position};
 use crate::player::Player;
 use crate::world::World;
 use crate::world::game_event::GameEventContext;
-use std::sync::Arc;
-use steel_macros::item_behavior;
-use steel_registry::blocks::block_state_ext::BlockStateExt;
-use steel_registry::vanilla_block_tags::BlockTag;
-use steel_registry::{sound_events, vanilla_game_events};
-use steel_utils::BlockPos;
 
 /// Vanilla lead item behavior.
 ///

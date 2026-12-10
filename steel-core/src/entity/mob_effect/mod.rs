@@ -15,6 +15,11 @@ mod weaving;
 mod wind_charged;
 mod wither;
 
+use steel_registry::mob_effect::MobEffectRef;
+
+use crate::entity::LivingEntity;
+use crate::entity::SharedEntity;
+use crate::world::World;
 #[cfg(test)]
 pub(crate) use absorption::ABSORPTION_PER_LEVEL;
 pub use absorption::AbsorptionBehavior;
@@ -30,12 +35,6 @@ pub use saturation::SaturationBehavior;
 pub use weaving::WeavingBehavior;
 pub use wind_charged::WindChargedBehavior;
 pub use wither::WitherBehavior;
-
-use steel_registry::mob_effect::MobEffectRef;
-
-use crate::entity::LivingEntity;
-use crate::entity::SharedEntity;
-use crate::world::World;
 
 /// One vanilla `MobEffect` subtype's runtime behavior. Default methods match
 /// vanilla's own `MobEffect` base-class defaults, so an effect with no

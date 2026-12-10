@@ -1,14 +1,17 @@
+use glam::IVec3;
+
+use steel_registry::{biome::BiomeRef, vanilla_biomes};
+use steel_utils::BlockPos;
+use steel_utils::ChunkPos;
+use steel_utils::random::RandomSource;
+use steel_worldgen::biomes::BiomeSourceKind;
+use steel_worldgen::noise::Beardifier;
+
 use crate::chunk::Chunk;
 use crate::worldgen::generator::{
     ChunkGenerator, GenerationChunk, TerrainPhase, xoroshiro_worldgen_region_random,
 };
 use crate::worldgen::region::WorldGenRegion;
-use glam::IVec3;
-use steel_registry::{biome::BiomeRef, vanilla_biomes};
-use steel_utils::random::RandomSource;
-use steel_utils::{BlockPos, ChunkPos};
-use steel_worldgen::biomes::BiomeSourceKind;
-use steel_worldgen::noise::Beardifier;
 
 /// A chunk generator that generates an empty world.
 #[derive(Default)]

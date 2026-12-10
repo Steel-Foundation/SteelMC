@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_protocol::packets::game::RelativeMovement;
 use steel_utils::{BlockPos, ChunkPos, Direction, SectionPos};
 
@@ -130,12 +131,14 @@ fn portal_sound_then_destination_ticket() -> TeleportPostTransition {
 
 #[cfg(test)]
 mod tests {
+    use glam::DVec3;
+
+    use steel_utils::{BlockPos, ChunkPos};
+
     use super::{
         END_SPAWN_POINT, end_entry_position, end_platform_origin, end_platform_prewarm_center,
         end_platform_prewarm_chunk_radius,
     };
-    use glam::DVec3;
-    use steel_utils::{BlockPos, ChunkPos};
 
     #[test]
     fn end_platform_origin_is_below_vanilla_end_spawn() {

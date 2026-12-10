@@ -4,6 +4,7 @@
 //! (spreading, aging). This combines the portal-relevant parts from `BaseFireBlock`.
 
 use std::sync::Arc;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -292,10 +293,9 @@ mod tests {
     };
     use steel_utils::{BlockPos, BlockStateId, Direction};
 
+    use super::{FireBlock, SoulFireBlock};
     use crate::behavior::block::BlockBehavior;
     use crate::test_support::TestLevel;
-
-    use super::{FireBlock, SoulFireBlock};
 
     const POS: BlockPos = BlockPos::new(0, 64, 0);
 

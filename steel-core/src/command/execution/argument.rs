@@ -1,5 +1,30 @@
 use std::{fmt, sync::Arc};
 
+use glam::DVec3;
+use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
+
+use steel_math::round_f32;
+use steel_protocol::packets::game::{
+    ArgumentStringTypeBehavior, ArgumentType as ProtocolArgumentType,
+    SuggestionType as ProtocolSuggestionType,
+};
+use steel_registry::advancement::Advancement;
+use steel_registry::damage_type::DamageTypeRef;
+use steel_registry::mob_effect::MobEffectRef;
+use steel_registry::{
+    DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY, ENTITY_TYPE_REGISTRY, MOB_EFFECT_REGISTRY,
+    REGISTRY, RegistryExt as _, TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY,
+    enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
+    timeline::TimelineRef, world_clock::WorldClockRef,
+};
+use steel_utils::{
+    Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier,
+    nbt::{NbtPath, parse_snbt_argument},
+    translations,
+    types::GameType,
+};
+
 use super::{
     BiomeOrTag, BlockInput, BlockPredicate, CommandArgumentSource, Coordinates, IntRange,
     ItemPredicate, PoiOrTag, ScoreHolderArgument, StructureOrTagKey, WorldArgument,
@@ -33,29 +58,6 @@ use crate::command::execution::compound_tag::parse_compound_tag;
 use crate::command::incorrectly_typed_argument;
 use crate::command::protocol::protocol_argument_type;
 use crate::entity::{ENTITIES, EntityAnchor};
-use glam::DVec3;
-use simdnbt::owned::NbtCompound;
-use steel_math::round_f32;
-use steel_protocol::packets::game::{
-    ArgumentStringTypeBehavior, ArgumentType as ProtocolArgumentType,
-    SuggestionType as ProtocolSuggestionType,
-};
-use steel_registry::advancement::Advancement;
-use steel_registry::damage_type::DamageTypeRef;
-use steel_registry::mob_effect::MobEffectRef;
-use steel_registry::{
-    DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY, ENTITY_TYPE_REGISTRY, MOB_EFFECT_REGISTRY,
-    REGISTRY, RegistryExt as _, TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY,
-    enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
-    timeline::TimelineRef, world_clock::WorldClockRef,
-};
-use steel_utils::{
-    Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier,
-    nbt::{NbtPath, parse_snbt_argument},
-    translations,
-    types::GameType,
-};
-use text_components::TextComponent;
 
 /// Axes selected by vanilla's coordinate swizzle argument.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

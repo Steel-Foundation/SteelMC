@@ -6,14 +6,13 @@ use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_fluid_tags::FluidTag;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::BlockRef;
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::vegetation::vegetation_block::survival_update_shape;
 use crate::behavior::context::BlockPlaceContext;
 use crate::entity::{Entity, InsideBlockEffectCollector};
 use crate::fluid::get_fluid_state_from_block;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::BlockRef;
 
 /// Vanilla `LilyPadBlock` survival.
 #[block_behavior]

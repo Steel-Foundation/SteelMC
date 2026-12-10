@@ -3,7 +3,7 @@
 use steel_protocol::packets::game::CSystemChat;
 use steel_utils::Identifier;
 
-use super::super::{
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, CommandTextResolver, SteelArgumentType, SteelCommandContext,
@@ -47,7 +47,7 @@ fn send_message(context: &SteelCommandContext<CommandSource>) -> Result<i32, Com
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
+    use crate::command::builtins::create_dispatcher;
     use crate::command::execution::SteelArgumentType;
 
     #[test]

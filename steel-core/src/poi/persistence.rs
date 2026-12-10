@@ -5,12 +5,13 @@
 use std::{io, path::PathBuf};
 
 use rustc_hash::FxHashMap;
-use steel_utils::{ChunkPos, Identifier, locks::AsyncRwLock};
 use tokio::{
     fs::{self, File, OpenOptions},
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
 };
 use wincode::{SchemaRead, SchemaWrite};
+
+use steel_utils::{ChunkPos, Identifier, locks::AsyncRwLock};
 
 use crate::chunk_saver::{
     CHUNKS_PER_REGION, FILE_HEADER_SIZE, FIRST_DATA_SECTOR, MAX_CHUNK_SIZE, REGION_SIZE, RegionPos,
@@ -544,12 +545,14 @@ mod tests {
         sync::atomic::{AtomicU64, Ordering},
     };
 
+    use tokio::fs;
+
+    use steel_utils::{ChunkPos, Identifier};
+
     use super::{
         PersistentPoiColumn, PersistentPoiRecord, PoiRegionEntry, PoiRegionHeader, PoiRegionManager,
     };
     use crate::chunk_saver::{FIRST_DATA_SECTOR, SECTOR_SIZE};
-    use steel_utils::{ChunkPos, Identifier};
-    use tokio::fs;
 
     static NEXT_TEST_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 

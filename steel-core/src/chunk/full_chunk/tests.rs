@@ -4,11 +4,13 @@ use std::{
 };
 
 use simdnbt::{borrow::BaseNbtCompound as BorrowedNbtCompound, owned::NbtCompound};
+
 use steel_registry::{
     blocks::properties::BlockStateProperties, init_vanilla_registry, vanilla_block_entity_types,
     vanilla_blocks, vanilla_fluids,
 };
 use steel_utils::{ChunkPos, Downcast as _, DowncastType, DowncastTypeKey, locks::SyncMutex};
+use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
 use super::*;
 use crate::behavior::init_behaviors;
@@ -23,7 +25,6 @@ use crate::chunk::{
     status::ChunkStatus,
 };
 use crate::world::tick_scheduler::{BlockTickList, FluidTickList};
-use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
 fn test_chunk() -> Arc<Chunk> {
     let chunk = Arc::new(Chunk::new(

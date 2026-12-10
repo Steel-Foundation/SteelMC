@@ -4,8 +4,6 @@ use std::fmt::{self, Debug, Formatter};
 
 use steel_utils::{Downcast as _, DowncastType, DowncastTypeKey, ErasedType};
 
-use crate::block_transformer::BlockTransformerComponent;
-
 use super::components::{
     ArmorTrim, AttackRange, BannerPatternLayers, Bees, BlockEntityData, BlockItemStateProperties,
     BlocksAttacks, BrewingFuel, BundleContents, ChargedProjectiles, Compostable, Consumable,
@@ -20,6 +18,7 @@ use super::components::{
     SwingAnimation, Tool, TooltipDisplay, UseCooldown, UseEffects, UseRemainder, VillagerFood,
     Weapon, WritableBookContent, WrittenBookContent,
 };
+use crate::block_transformer::BlockTransformerComponent;
 use crate::cat_sound_variant::CatSoundVariant;
 use crate::cat_variant::CatVariant;
 use crate::chicken_sound_variant::ChickenSoundVariant;

@@ -1,6 +1,7 @@
 use std::io::{Cursor, Error, ErrorKind, Result};
 
 use rustc_hash::FxHashMap;
+
 use steel_macros::ServerPacket;
 use steel_utils::{codec::VarInt, serial::ReadFrom};
 

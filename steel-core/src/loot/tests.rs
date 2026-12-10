@@ -1,9 +1,8 @@
 // TODO: Add seeded Java/Rust differential coverage for vanilla tables, comparing
 // item components, counts, order, placement, and remaining RNG state.
 
-use super::{vanilla::fixtures, *};
-use crate::inventory::container::{Container, SimpleContainer};
 use glam::DVec3;
+
 use steel_registry::vanilla_enchantments;
 use steel_registry::{
     REGISTRY, TaggedRegistryExt, init_vanilla_registry, item_stack::ItemStack, vanilla_items,
@@ -12,6 +11,9 @@ use steel_utils::{
     Identifier,
     random::{Random, RandomSource, legacy_random::LegacyRandom},
 };
+
+use super::{vanilla::fixtures, *};
+use crate::inventory::container::{Container, SimpleContainer};
 
 fn random(seed: u64) -> RandomSource {
     RandomSource::Legacy(LegacyRandom::from_seed(seed))
@@ -112,6 +114,7 @@ fn partial_composites_keep_modifier_scopes_and_continue_with_siblings() {
 
 #[test]
 fn expanded_tag_items_each_receive_their_own_weight() {
+    init_vanilla_registry();
     let members = REGISTRY
         .items
         .get_tag(&Identifier::vanilla_static("creeper_drop_music_discs"))
@@ -152,9 +155,9 @@ fn unsupported_operations_are_errors_only_when_executed() {
         .get_random_items(&mut ctx)
         .expect_err("unsupported function");
     assert!(
-        matches!(error,LootError::Unsupported{table:Some(key),operation:"minecraft:enchant_randomly"} if key == fixtures::UNSUPPORTED_AFTER_OUTPUT.key)
+        matches!(error,OperationError::Unsupported{table:Some(key),operation:"minecraft:enchant_randomly"} if key == fixtures::UNSUPPORTED_AFTER_OUTPUT.key)
     );
-    assert_eq!(ctx.visited, []);
+    assert!(ctx.visited.current().is_none());
     assert_eq!(generate(&fixtures::CONDITIONAL_UNSUPPORTED, 12345).len(), 1);
 }
 
@@ -196,7 +199,7 @@ fn recursion_skips_the_active_table_and_restores_visitation() {
         param_set: Identifier::vanilla_static("generic"),
         random_sequence: None,
     };
-    fn recursive(ctx: &mut LootContext<'_>, output: &mut LootOutput<'_>) -> LootResult<()> {
+    fn recursive(ctx: &mut LootContext<'_>, output: &mut LootOutput<'_>) -> OperationResult<()> {
         RECURSIVE.emit_raw(ctx, output)?;
         output(ctx, ItemStack::new(&vanilla_items::DIAMOND))
     }
@@ -213,7 +216,7 @@ fn recursion_skips_the_active_table_and_restores_visitation() {
                 .len(),
             1
         );
-        assert_eq!(ctx.visited, []);
+        assert!(ctx.visited.current().is_none());
     }
 }
 
@@ -406,11 +409,13 @@ fn sheep_shearing_uses_color_and_sheared_predicates() {
 
 #[test]
 fn looting_uses_attacker_equipment_and_limits_the_final_count() {
+    use std::sync::Weak;
+
+    use steel_registry::{equipment::EquipmentSlot, vanilla_entities};
+
     use crate::entity::{
         LivingEntity, entities::PigEntity, entity_loot_ref, living_loot_equipment,
     };
-    use std::sync::Weak;
-    use steel_registry::{equipment::EquipmentSlot, vanilla_entities};
     let tables = tables();
     let attacker = PigEntity::new(&vanilla_entities::PIG, 1, DVec3::ZERO, Weak::new());
     let mut sword = ItemStack::new(&vanilla_items::DIAMOND_SWORD);
@@ -469,7 +474,7 @@ fn missing_enchantment_component_skips_provider_and_component_creation() {
     fn without_enchantments(
         ctx: &mut LootContext<'_>,
         output: &mut LootOutput<'_>,
-    ) -> LootResult<()> {
+    ) -> OperationResult<()> {
         let mut item = ItemStack::new(&vanilla_items::DIAMOND);
         item.remove(ENCHANTMENTS);
         output(ctx, item)

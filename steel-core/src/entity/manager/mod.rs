@@ -10,10 +10,11 @@ use std::{collections::BTreeMap, error::Error, fmt, iter::FusedIterator, mem, sl
 use glam::DVec3;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
+use uuid::Uuid;
+
 use steel_registry::vanilla_entities;
 use steel_utils::locks::SyncRwLock;
 use steel_utils::{BlockPos, ChunkPos, PackedSectionPos, SectionPos, WorldAabb};
-use uuid::Uuid;
 
 use self::entries::{EntityEntries, EntitySlot};
 use self::spatial_query::EntityQueryEntries;

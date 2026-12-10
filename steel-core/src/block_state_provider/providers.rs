@@ -1,7 +1,5 @@
-use super::BlockStateProviderEvaluator;
-use super::noise_cache::NoiseCache;
-use crate::world::LevelReader;
 use smallvec::SmallVec;
+
 use steel_math::map_clamped;
 use steel_registry::blocks::{
     BlockRef, block_state_ext::BlockStateExt as _, properties::BlockStateProperties,
@@ -14,6 +12,10 @@ use steel_registry::{Registry, TaggedRegistryExt as _};
 use steel_utils::random::{Random, RandomSource, legacy_random::LegacyRandom};
 use steel_utils::{BlockPos, BlockStateId, Direction};
 use steel_worldgen::noise::NormalNoise;
+
+use super::BlockStateProviderEvaluator;
+use super::noise_cache::NoiseCache;
+use crate::world::LevelReader;
 
 pub(crate) trait NoiseScale: Copy {
     fn scale_coord(self, coord: i32) -> f64;

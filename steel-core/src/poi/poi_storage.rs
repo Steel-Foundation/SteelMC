@@ -3,6 +3,7 @@
 use std::mem;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+
 use steel_registry::{REGISTRY, RegistryExt, poi::PoiTypeRef};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, PackedSectionBlockPos, SectionPos};
 
@@ -540,9 +541,10 @@ impl PointOfInterestStorage {
 
 #[cfg(test)]
 mod tests {
-    use super::{OccupationStatus, PointOfInterestStorage};
     use steel_registry::{init_vanilla_registry, poi::PoiTypeRef, vanilla_poi_types};
     use steel_utils::{BlockPos, ChunkPos};
+
+    use super::{OccupationStatus, PointOfInterestStorage};
 
     fn sorted_positions(mut positions: Vec<(BlockPos, PoiTypeRef)>) -> Vec<BlockPos> {
         positions.sort_by_key(|(pos, _)| (pos.x(), pos.y(), pos.z()));

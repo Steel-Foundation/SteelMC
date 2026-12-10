@@ -14,6 +14,7 @@
 use std::hash::{Hash, Hasher};
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::{BlockStateId, Identifier};
 
 use crate::RegistryTags;

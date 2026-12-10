@@ -1,6 +1,7 @@
 //! Shared codec helpers for Vanilla RGB color components.
 
 use simdnbt::owned::NbtTag;
+
 use steel_utils::nbt::{NbtNumeric as _, nbt_collection_values};
 
 pub(super) fn decode_rgb_color(tag: &NbtTag) -> Option<i32> {

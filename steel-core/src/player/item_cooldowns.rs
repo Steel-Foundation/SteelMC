@@ -1,4 +1,5 @@
 use rustc_hash::FxHashMap;
+
 use steel_protocol::packets::game::CCooldown;
 use steel_registry::data_components::vanilla_components::USE_COOLDOWN;
 use steel_registry::item_stack::ItemStack;

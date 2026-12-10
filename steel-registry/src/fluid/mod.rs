@@ -1,11 +1,13 @@
 //! Fluid registry for Minecraft fluids.
 
+use rustc_hash::FxHashMap;
+
+use steel_utils::Identifier;
+
 use crate::{
     RegistryExt, RegistryTags, TagQuery, TaggedRegistryExt, vanilla_fluid_tags::FluidTag,
     vanilla_fluids,
 };
-use rustc_hash::FxHashMap;
-use steel_utils::Identifier;
 
 /// A fluid type definition (e.g., water, lava, empty).
 #[derive(Debug)]
@@ -285,9 +287,8 @@ impl FluidStateExt for FluidState {
 
 #[cfg(test)]
 mod tests {
-    use crate::{init_vanilla_registry, vanilla_fluids};
-
     use super::*;
+    use crate::{init_vanilla_registry, vanilla_fluids};
 
     #[test]
     fn from_block_level_uses_source_variant_for_level_zero() {

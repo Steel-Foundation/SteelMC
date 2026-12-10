@@ -5,9 +5,10 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use steel_crypto::{CryptError, SignatureUpdater, signature::SignatureOutput};
 use thiserror::Error;
 use uuid::Uuid;
+
+use steel_crypto::{CryptError, SignatureUpdater, signature::SignatureOutput};
 
 /// A link in the signed message chain.
 ///

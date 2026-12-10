@@ -1,4 +1,5 @@
 use rustc_hash::FxHashMap;
+
 use steel_utils::Identifier;
 
 /// Represents a menu type (container/GUI type) in Minecraft.

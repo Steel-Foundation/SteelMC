@@ -166,14 +166,15 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
+    use steel_utils::ChunkPos;
 
     use super::*;
     use crate::behavior::init_behaviors;
     use crate::entity::entities::{CowEntity, PigEntity};
     use crate::entity::{Entity, LivingEntity, Mob};
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
-    use steel_utils::ChunkPos;
 
     #[test]
     fn targets_attacker_and_alerts_unassigned_same_type_mobs() {

@@ -1,10 +1,12 @@
-use crate::generator_functions::{generate_identifier, generate_text_component, read_json_asset};
-use crate::shared_structs::TextComponentJson;
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 use serde::Deserialize;
+
 use steel_utils::Identifier;
+
+use crate::generator_functions::{generate_identifier, generate_text_component, read_json_asset};
+use crate::shared_structs::TextComponentJson;
 
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]

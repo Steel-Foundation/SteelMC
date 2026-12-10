@@ -1,8 +1,9 @@
-use super::*;
 use std::{
     sync::{Arc, Weak},
     thread,
 };
+
+use uuid::Uuid;
 
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::sound_event::SoundEventHolder;
@@ -10,8 +11,8 @@ use steel_registry::{
     init_vanilla_registry, sound_events, stat::vanilla_stat_types, vanilla_custom_stats,
     vanilla_damage_types, vanilla_entities, vanilla_fluids, vanilla_game_rules, vanilla_items,
 };
-use uuid::Uuid;
 
+use super::*;
 use crate::behavior::init_behaviors;
 use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
 use crate::entity::{

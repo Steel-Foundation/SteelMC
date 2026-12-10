@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 
-use crate::generator_functions::{generate_sound_event_ref, read_json_asset};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use serde::Deserialize;
+
 use steel_utils::Identifier;
+
+use crate::generator_functions::{generate_sound_event_ref, read_json_asset};
 
 #[derive(Deserialize)]
 struct SoundTypeData {

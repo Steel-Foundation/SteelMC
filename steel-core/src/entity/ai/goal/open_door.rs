@@ -57,10 +57,10 @@ impl Goal for OpenDoorGoal {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-
     use std::sync::Weak;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;

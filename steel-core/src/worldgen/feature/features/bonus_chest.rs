@@ -1,6 +1,7 @@
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
 use steel_registry::vanilla_block_entity_types;
+
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 const SPAWN_BONUS_CHEST: &str = "minecraft:chests/spawn_bonus_chest";
 
