@@ -39,6 +39,9 @@ use crate::player::player_inventory::Prediction;
 use crate::player::{Player, player_inventory::EquipmentSwapResult};
 use crate::world::World;
 
+/// Default active-use duration in ticks (one hour of game time).
+pub const DEFAULT_USE_DURATION: i32 = 72_000;
+
 /// Attributes weapon durability loss to the hand that fired the projectile.
 const fn equipment_slot(hand: InteractionHand) -> EquipmentSlot {
     match hand {
@@ -170,15 +173,22 @@ pub trait ProjectileWeaponItem: Send + Sync {
             direction = -direction;
 
             let mut projectile = projectile.clone();
-            if let Some(entity) =
+            let Some(entity) =
                 self.create_projectile(world, shooter_ref, weapon, &mut projectile, is_crit)
+            else {
+                continue;
+            };
+            // Vanilla's creation and spawn never fail, so it always damages the
+            // weapon afterwards; Steel skips the durability cost when nothing
+            // was actually fired.
+            if spawn_projectile(world, entity, &mut projectile, |entity| {
+                self.shoot_projectile(shooter, entity, index, power, uncertainty, angle);
+            })
+            .is_none()
             {
-                let _ = spawn_projectile(world, entity, &mut projectile, |entity| {
-                    self.shoot_projectile(shooter, entity, index, power, uncertainty, angle);
-                });
+                continue;
             }
 
-            // Damage the weapon even when the projectile could not be spawned.
             let durability = self.get_durability_use(&projectile);
             let weapon_item = weapon.item();
             if weapon.hurt_and_break(durability, shooter.has_infinite_materials()) {
@@ -420,7 +430,7 @@ pub trait ItemBehavior: Send + Sync {
         if let Some(consumable) = stack.get(CONSUMABLE) {
             consumable.consume_ticks()
         } else if stack.has(BLOCKS_ATTACKS) || stack.has(KINETIC_WEAPON) {
-            72000
+            DEFAULT_USE_DURATION
         } else {
             0
         }

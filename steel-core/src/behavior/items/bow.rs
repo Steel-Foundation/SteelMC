@@ -7,7 +7,7 @@ use steel_registry::sound_events;
 use steel_registry::stat::vanilla_stat_types;
 use steel_utils::types::InteractionHand;
 
-use crate::behavior::item::{ItemBehavior, ProjectileWeaponItem};
+use crate::behavior::item::{DEFAULT_USE_DURATION, ItemBehavior, ProjectileWeaponItem};
 use crate::behavior::{InteractionResult, ItemUseAnimation, UseItemContext};
 use crate::entity::projectile::Projectile;
 use crate::entity::{Entity as _, LivingEntity, LivingEntityRef};
@@ -19,8 +19,6 @@ const MAX_DRAW_DURATION: i32 = 20;
 
 /// Maximum projectile range.
 const DEFAULT_RANGE: i32 = 15;
-
-const MAX_USE_DURATION: i32 = 72_000;
 
 /// Shots below this draw power are rejected.
 const MIN_POWER: f32 = 0.1;
@@ -58,7 +56,7 @@ impl ItemBehavior for BowItem {
     }
 
     fn get_use_duration(&self, _stack: &ItemStack, _user: &dyn LivingEntity) -> i32 {
-        MAX_USE_DURATION
+        DEFAULT_USE_DURATION
     }
 
     fn release_using(
