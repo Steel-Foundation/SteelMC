@@ -1,5 +1,6 @@
 //! Vanilla `ThrowableProjectile` — the gravity/drag movement loop.
 use std::sync::Arc;
+
 use steel_registry::{blocks::block_state_ext::BlockStateExt as _, vanilla_blocks};
 use steel_utils::{BlockPos, axis::Axis};
 
@@ -119,8 +120,9 @@ pub trait ThrowableProjectile: Projectile {
 
 #[cfg(test)]
 mod tests {
-    use glam::DVec3;
     use std::sync::Arc;
+
+    use glam::DVec3;
 
     use steel_registry::blocks::{
         block_state_ext::BlockStateExt as _, properties::BlockStateProperties,
@@ -129,12 +131,11 @@ mod tests {
     use steel_utils::types::UpdateFlags;
     use steel_utils::{BlockPos, ChunkPos};
 
+    use super::ThrowableProjectile as _;
     use crate::behavior::init_behaviors;
     use crate::entity::entities::SnowballEntity;
     use crate::entity::{Entity, SharedEntity};
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
-
-    use super::ThrowableProjectile as _;
 
     #[test]
     fn bubble_column_affects_throwable_projectile_before_its_first_movement() {

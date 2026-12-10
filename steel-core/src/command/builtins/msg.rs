@@ -1,18 +1,20 @@
 //! Vanilla msg | tell | w command.
 
-use super::super::{
+use text_components::Modifier;
+use text_components::format::Color;
+
+use steel_registry::{RegistryEntry, vanilla_chat_types};
+use steel_utils::{Identifier, translations};
+
+use crate::command::brigadier::CommandSyntaxError;
+use crate::command::execution::SteelCommandContext;
+use crate::command::{
     brigadier::CommandNodeBuilder,
     execution::{CommandSource, SteelArgumentType, SteelCommandRuntime, argument, literal},
     registration::CommandRegistration,
 };
-use crate::command::brigadier::CommandSyntaxError;
-use crate::command::execution::SteelCommandContext;
 use crate::entity::Entity;
 use crate::player::chat::OutgoingChatMessage;
-use steel_registry::{RegistryEntry, vanilla_chat_types};
-use steel_utils::{Identifier, translations};
-use text_components::Modifier;
-use text_components::format::Color;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("msg"), |_| command())
@@ -65,9 +67,9 @@ fn send_message(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, Command
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
     use crate::command::brigadier::{CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

@@ -4,6 +4,7 @@
 use std::mem;
 
 use glam::IVec3;
+
 use steel_utils::BoundingBox;
 
 const SUBDIVIDE_THRESHOLD: usize = 10;

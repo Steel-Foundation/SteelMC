@@ -1,19 +1,21 @@
 //! Vanilla's abstract `Display` implementation.
 //!
 
+use glam::Mat4;
+use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
+use simdnbt::owned::{NbtCompound, NbtTag};
+use simdnbt::{FromNbtTag, ToNbtTag};
+
+use steel_registry::blocks::behavior::PushReaction;
+use steel_registry::vanilla_entity_data::DisplayEntityData;
+use steel_utils::nbt::{NbtNumeric as _, NbtValueInput as _};
+
 pub use self::transformation::Transformation;
 use self::transformation::TransformationNbt;
 use crate::chunk::light::MAX_LIGHT_LEVEL;
 use crate::entity::damage::DamageSource;
 use crate::entity::{Entity, EntityBase};
 use crate::world::World;
-use glam::Mat4;
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::{NbtCompound, NbtTag};
-use simdnbt::{FromNbtTag, ToNbtTag};
-use steel_registry::blocks::behavior::PushReaction;
-use steel_registry::vanilla_entity_data::DisplayEntityData;
-use steel_utils::nbt::{NbtNumeric as _, NbtValueInput as _};
 
 /// The default interpolation duration of a display entity.
 pub const DEFAULT_TRANSFORMATION_INTERPOLATION_DURATION: i32 = 0;

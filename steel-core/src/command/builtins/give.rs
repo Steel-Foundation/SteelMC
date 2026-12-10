@@ -1,13 +1,14 @@
 //! Vanilla item-giving command.
 
+use text_components::TextComponent;
+
 use steel_registry::{
     data_components::vanilla_components::{CUSTOM_NAME, ITEM_NAME},
     item_stack::ItemStack,
 };
 use steel_utils::{Identifier, translations};
-use text_components::TextComponent;
 
-use super::super::{
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -127,9 +128,9 @@ fn item_display_name(stack: &ItemStack) -> TextComponent {
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
     use crate::command::brigadier::{CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

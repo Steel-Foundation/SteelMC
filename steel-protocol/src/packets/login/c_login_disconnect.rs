@@ -1,6 +1,7 @@
+use text_components::{TextComponent, resolving::TextResolutor};
+
 use steel_macros::{ClientPacket, WriteTo};
 use steel_registry::packets::login::C_LOGIN_DISCONNECT;
-use text_components::{TextComponent, resolving::TextResolutor};
 
 #[derive(ClientPacket, WriteTo, Clone, Debug)]
 #[packet_id(Login = C_LOGIN_DISCONNECT)]

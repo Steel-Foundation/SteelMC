@@ -4,11 +4,12 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use steel_registry::vanilla_menu_types;
-use steel_utils::Identifier;
 use text_components::TextComponent;
 
-use super::super::{
+use steel_registry::vanilla_menu_types;
+use steel_utils::Identifier;
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandPermissionSource, CommandSource, SteelArgumentType, SteelCommandRuntime, argument,

@@ -6,6 +6,7 @@ use std::sync::Weak;
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
+
 use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
@@ -133,7 +134,7 @@ impl Entity for EndCrystalEntity {
         self.set_removed(RemovalReason::Killed);
 
         // A crystal destroyed by another explosion does not chain-detonate.
-        if !source.is(&DamageTypeTag::IS_EXPLOSION) {
+        if !source.is(DamageTypeTag::IS_EXPLOSION) {
             let mut options = ExplosionOptions::new(
                 self.position(),
                 EXPLOSION_RADIUS,
@@ -191,13 +192,12 @@ impl Entity for EndCrystalEntity {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     use steel_registry::blocks::block_state_ext::BlockStateExt as _;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_damage_types};
     use steel_utils::ChunkPos;
     use steel_utils::types::UpdateFlags;
 
+    use super::*;
     use crate::behavior::init_behaviors;
     use crate::entity::next_entity_id;
     use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};

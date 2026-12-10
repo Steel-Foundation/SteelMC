@@ -4,6 +4,7 @@ use std::sync::Arc;
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_math::trig;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{Direction, RailShape};
@@ -217,7 +218,7 @@ pub trait AbstractMinecart: VehicleEntity + AbstractMinecartEventSource {
         if world
             .get_block_state(below)
             .get_block()
-            .has_tag(&BlockTag::RAILS)
+            .has_tag(BlockTag::RAILS)
         {
             below
         } else {
@@ -232,7 +233,7 @@ pub trait AbstractMinecart: VehicleEntity + AbstractMinecartEventSource {
         };
 
         let state = world.get_block_state(self.block_position());
-        if state.get_block().has_tag(&BlockTag::RAILS) {
+        if state.get_block().has_tag(BlockTag::RAILS) {
             1.0
         } else {
             self.default_block_speed_factor()

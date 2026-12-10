@@ -1,7 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
 use text_components::TextComponent;
+
+use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
 
 use crate::player::connection::NetworkConnection;
 

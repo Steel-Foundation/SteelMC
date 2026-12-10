@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use steel_utils::Identifier;
 
-use super::super::{
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, NodeId},
     execution::{
         ChainModifiers, CommandSource, CustomCommandExecutor, CustomModifierExecutor,
@@ -96,7 +96,7 @@ impl CustomModifierExecutor<CommandSource> for ReturnRun {
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
+    use crate::command::builtins::create_dispatcher;
     use crate::command::{brigadier::ArgumentType, execution::SteelArgumentType};
 
     #[test]

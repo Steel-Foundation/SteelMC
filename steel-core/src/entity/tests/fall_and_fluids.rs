@@ -1,6 +1,8 @@
-use super::*;
 use std::sync::Arc;
+
 use steel_utils::types::UpdateFlags;
+
+use super::*;
 
 #[test]
 fn fall_damage_sound_selects_vanilla_small_and_big_sounds() {

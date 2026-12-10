@@ -1,16 +1,16 @@
 use std::path::Path;
 use std::sync::Arc;
+
+use steel_registry::vanilla_fluids;
+use steel_registry::{packets::play::C_SET_TIME, vanilla_world_clocks};
 use steel_utils::Identifier;
 
 use super::*;
 use crate::config::{DomainConfig, StorageSelection, WorldEntryConfig};
-
 use crate::level_data::LevelData;
 use crate::server::world_tick_workers::WorldTickWorkers;
 use crate::test_support::{TestEntity, test_domain};
 use crate::world::tick_scheduler::TickPriority;
-use steel_registry::vanilla_fluids;
-use steel_registry::{packets::play::C_SET_TIME, vanilla_world_clocks};
 
 #[test]
 #[expect(

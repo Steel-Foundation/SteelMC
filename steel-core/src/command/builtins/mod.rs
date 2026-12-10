@@ -6,6 +6,7 @@ mod damage;
 mod defaultgamemode;
 mod difficulty;
 mod domain;
+mod effect;
 mod emote;
 mod enchant;
 mod execute;
@@ -49,8 +50,6 @@ mod version;
 mod weather;
 mod worldborder;
 
-pub(crate) use difficulty::player_can_change_difficulty;
-
 use super::{
     CommandRegistry,
     execution::CommandSource,
@@ -65,6 +64,7 @@ use super::{brigadier::CommandDispatcher, execution::SteelCommandRuntime};
 #[cfg(test)]
 use crate::permission::{PermissionCollectionsConfig, PermissionGroupsConfig};
 use crate::permission::{PermissionKey, PermissionManager};
+pub(crate) use difficulty::player_can_change_difficulty;
 
 #[cfg(test)]
 pub(crate) fn create_dispatcher()
@@ -98,6 +98,7 @@ pub(crate) fn create_registered_dispatcher(
     builder.register(defaultgamemode::registration())?;
     builder.register(difficulty::registration())?;
     builder.register(domain::registration())?;
+    builder.register(effect::registration())?;
     builder.register(emote::registration())?;
     builder.register(enchant::registration())?;
     builder.register(execute::registration())?;
@@ -169,6 +170,9 @@ fn declare_builtin_permission(
 
 #[cfg(test)]
 mod tests {
+    use steel_registry::init_vanilla_registry;
+    use steel_utils::Identifier;
+
     use super::{create_dispatcher, create_registered_dispatcher, test_permission_manager};
     use crate::command::brigadier::ArgumentType;
     use crate::command::execution::SteelArgumentType;
@@ -179,8 +183,6 @@ mod tests {
     use crate::permission::{
         OWNERS_COLLECTION, PermissionCollections, PermissionGroupRule, PermissionKey,
     };
-    use steel_registry::init_vanilla_registry;
-    use steel_utils::Identifier;
 
     #[expect(
         clippy::too_many_lines,
@@ -215,6 +217,7 @@ mod tests {
                 "defaultgamemode",
                 "difficulty",
                 "domain",
+                "effect",
                 "me",
                 "enchant",
                 "execute",

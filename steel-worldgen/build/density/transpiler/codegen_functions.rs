@@ -10,8 +10,6 @@ use std::mem;
 use proc_macro2::{Literal, TokenStream};
 use quote::{format_ident, quote};
 
-use crate::density::DensityFunction;
-
 use super::TranspilerInput;
 use super::context::TranspileContext;
 use super::graph::{
@@ -22,6 +20,7 @@ use super::naming::{
     sanitize_name,
 };
 use super::nonpositive::final_density_nonpositive_channels;
+use crate::density::DensityFunction;
 
 const AQUIFER_ROUTERS: [&str; 4] = [
     "barrier",

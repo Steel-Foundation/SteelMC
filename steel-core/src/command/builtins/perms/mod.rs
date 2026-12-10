@@ -3,27 +3,29 @@
 mod config;
 
 use std::{convert::Infallible, fmt};
+use text_components::format::Color;
+use text_components::{Modifier, TextComponent};
+use tokio::{sync::oneshot, task::JoinHandle};
 
-use super::super::{
+use steel_utils::Identifier;
+
+use crate::command::builtins::perms::config::ConfigOperation;
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandPermissionSource, CommandResultSuspension, CommandResultSuspensionPoll,
         CommandSource, CommandSuspensionOrder, GameProfileArgument, SteelArgumentType,
         SteelCommandContext, SteelCommandRuntime, argument, literal,
     },
+    missing_argument,
     registration::CommandRegistration,
 };
-use crate::command::builtins::perms::config::ConfigOperation;
-use crate::command::missing_argument;
 use crate::permission::{
     MODERATORS_COLLECTION, PermissionCollectionMember, PermissionCollectionsConfig,
     PermissionContext, PermissionEntry, PermissionGroupRule, PermissionKey,
     PermissionMetadataEntry, PermissionMetadataExpression, PermissionMetadataValue,
     PermissionResolutionSource, PermissionRuleExpression, PermissionState, PermissionSubjectState,
 };
-use steel_utils::Identifier;
-use text_components::{Modifier, TextComponent, format::Color};
-use tokio::{sync::oneshot, task::JoinHandle};
 
 #[cfg(test)]
 pub(super) const MANAGE_ALL_PERMISSION: &str = "steel:permission.manage.*";

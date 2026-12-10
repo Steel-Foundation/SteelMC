@@ -11,6 +11,7 @@ use std::sync::Weak;
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::entity_type::EntityTypeRef;
@@ -196,15 +197,15 @@ mod tests {
     use std::sync::Weak;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_damage_types, vanilla_entities};
     use steel_utils::{BlockPos, Direction};
 
+    use super::*;
     use crate::entity::damage::DamageSource;
     use crate::entity::{Entity, Projectile, ProjectileHit};
     use crate::test_support::test_world;
     use crate::world::{ClipHitResult, World};
-
-    use super::*;
 
     #[test]
     fn hurt_marks_snowball_unless_base_invulnerable_and_always_returns_false() {

@@ -6,11 +6,10 @@ use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, Dir
 use steel_registry::fluid::FluidStateExt;
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
+use super::BlockRef;
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::BlockRef;
 
 /// Vanilla `CoralBlock` survival.
 #[block_behavior]

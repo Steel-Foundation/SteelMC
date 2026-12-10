@@ -1,5 +1,7 @@
-use rand::{Rng, RngExt, rng};
 use std::sync::Arc;
+
+use rand::{Rng, RngExt, rng};
+
 use steel_registry::{
     blocks::{
         BlockRef,
@@ -10,16 +12,10 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, BlockStateId, Direction, types::UpdateFlags};
 
-use crate::{
-    behavior::{
-        BlockBehavior, BlockPlaceContext,
-        blocks::vegetation::{
-            bonemealable::{BonemealAction, Bonemealable},
-            growing_plant_block,
-        },
-    },
-    world::{LevelAccessor, LevelReader, ScheduledTickAccess, World},
-};
+use crate::behavior::blocks::vegetation::bonemealable::{BonemealAction, Bonemealable};
+use crate::behavior::blocks::vegetation::growing_plant_block;
+use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::world::{LevelAccessor, LevelReader, ScheduledTickAccess, World};
 
 /// Shared behavior for growing plant head blocks.
 pub(crate) struct GrowingPlantHeadBlock {
@@ -286,6 +282,7 @@ impl Bonemealable for GrowingPlantHeadBlock {
 #[cfg(test)]
 mod tests {
     use rand::{SeedableRng as _, rngs::StdRng};
+
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
 
     use super::*;

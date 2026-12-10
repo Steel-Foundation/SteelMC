@@ -16,6 +16,7 @@ use steel_utils::{
     types::{InteractionHand, UpdateFlags},
 };
 
+use crate::loot::OperationResult;
 use crate::{
     behavior::{
         BlockBehavior, BlockPlaceContext, InteractionResult, InventoryAccess,
@@ -163,8 +164,8 @@ impl BlockBehavior for CandleCakeBlock {
         _world: &World,
         _pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
-        CakeBlock::analog_output_signal(0)
+    ) -> OperationResult<i32> {
+        Ok(CakeBlock::analog_output_signal(0))
     }
 
     fn has_analog_output_signal(&self, _state: BlockStateId) -> bool {

@@ -4,6 +4,7 @@ use std::io::{Cursor, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::hash::{ComponentHasher, HashComponent};
 use steel_utils::serial::{ReadFrom, WriteTo};
 
@@ -71,7 +72,10 @@ impl FromNbtTag for DamageResistant {
 
 impl HashComponent for DamageResistant {
     fn hash_component(&self, hasher: &mut ComponentHasher) {
-        self.clone().to_nbt_tag().hash_component(hasher);
+        hasher.start_map();
+        hasher.put_component_hash("types");
+        hasher.put_component_hash(&self.types);
+        hasher.end_map();
     }
 }
 
@@ -130,7 +134,10 @@ impl FromNbtTag for Repairable {
 
 impl HashComponent for Repairable {
     fn hash_component(&self, hasher: &mut ComponentHasher) {
-        self.clone().to_nbt_tag().hash_component(hasher);
+        hasher.start_map();
+        hasher.put_component_hash("items");
+        hasher.put_component_hash(&self.items);
+        hasher.end_map();
     }
 }
 
@@ -140,6 +147,7 @@ mod tests {
 
     use simdnbt::borrow::read_tag;
     use simdnbt::{FromNbtTag, ToNbtTag as _};
+
     use steel_utils::hash::HashComponent as _;
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 
@@ -169,7 +177,7 @@ mod tests {
     fn damage_resistant_uses_the_vanilla_record_and_holder_set_codecs() {
         init_vanilla_registry();
 
-        let component = DamageResistant::new(RegistryHolderSet::Tag(DamageTypeTag::IS_FIRE));
+        let component = DamageResistant::new(RegistryHolderSet::from_tag(DamageTypeTag::IS_FIRE));
         assert!(component.is_resistant_to(&vanilla_damage_types::IN_FIRE));
         assert!(!component.is_resistant_to(&vanilla_damage_types::GENERIC));
         assert_eq!(
@@ -194,7 +202,7 @@ mod tests {
     fn repairable_accepts_tagged_and_direct_repair_items() {
         init_vanilla_registry();
 
-        let wooden = Repairable::new(RegistryHolderSet::Tag(ItemTag::WOODEN_TOOL_MATERIALS));
+        let wooden = Repairable::new(RegistryHolderSet::from_tag(ItemTag::WOODEN_TOOL_MATERIALS));
         assert!(wooden.is_valid_repair_item(&ItemStack::new(&vanilla_items::OAK_PLANKS)));
         assert!(!wooden.is_valid_repair_item(&ItemStack::new(&vanilla_items::DIAMOND)));
 
@@ -207,6 +215,12 @@ mod tests {
             parse::<Repairable>(direct.clone().to_nbt_tag()),
             Some(direct.clone())
         );
+        for component in [&wooden, &direct] {
+            assert_eq!(
+                component.compute_hash(),
+                component.clone().to_nbt_tag().compute_hash()
+            );
+        }
 
         let mut bytes = Vec::new();
         direct.write(&mut bytes).expect("component should write");
@@ -220,7 +234,7 @@ mod tests {
     fn provides_banner_patterns_uses_fixed_registry_holder_sets() {
         init_vanilla_registry();
 
-        let component = ProvidesBannerPatterns::Tag(BannerPatternTag::PATTERN_ITEM_FLOWER);
+        let component = ProvidesBannerPatterns::from_tag(BannerPatternTag::PATTERN_ITEM_FLOWER);
         assert!(component.contains(&vanilla_banner_patterns::FLOWER));
         assert_eq!(
             component.clone().to_nbt_tag(),

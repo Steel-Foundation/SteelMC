@@ -1,6 +1,7 @@
-use super::*;
 use steel_math::{DEGREE_90, DEGREE_180, DEGREE_270, wrap_degrees};
 use steel_utils::nbt::NbtNumeric;
+
+use super::*;
 
 impl StructureTemplate {
     pub(crate) fn bounding_box(&self, pos: BlockPos, rotation: Rotation) -> BoundingBox {

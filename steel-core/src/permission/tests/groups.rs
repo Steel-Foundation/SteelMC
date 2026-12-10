@@ -1,12 +1,11 @@
 use steel_utils::Identifier;
 
-use super::super::{
-    MODERATORS_COLLECTION, PermissionCollections, PermissionCollectionsConfig,
-    PermissionConfigError, PermissionEntry, PermissionGroupConfig, PermissionGroupRule,
-    PermissionGroups, PermissionGroupsConfig, PermissionKey, PermissionMetadataEntry,
-    PermissionMetadataRuleConfig, PermissionMetadataSet, PermissionMetadataValue,
-    PermissionRuleContext, PermissionRuleExpression, PermissionRuleExpressionError, PermissionSet,
-    PermissionState, parse_permission_metadata_key,
+use crate::permission::{
+    PermissionConfigError, PermissionEntry, PermissionGroupConfig, PermissionGroups,
+    PermissionGroupsConfig, PermissionKey, PermissionMetadataEntry, PermissionMetadataRuleConfig,
+    PermissionMetadataSet, PermissionMetadataValue, PermissionRuleContext,
+    PermissionRuleExpression, PermissionRuleExpressionError, PermissionSet, PermissionState,
+    parse_permission_metadata_key,
 };
 
 fn key(value: &str) -> PermissionKey {

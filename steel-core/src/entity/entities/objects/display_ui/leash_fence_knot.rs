@@ -2,17 +2,8 @@
 
 use std::sync::{Arc, Weak};
 
-use crate::behavior::InteractionResult;
-use crate::entity::block_attached_entity::{BlockAttachedEntity, BlockAttachedEntityBase};
-use crate::entity::damage::DamageSource;
-use crate::entity::{
-    Entity, EntityBase, EntityBaseLoad, EntityBaseState, EntityMoveError, RemovalReason,
-    SharedEntity, next_entity_id,
-};
-use crate::physics::{MoveResult, MoverType};
-use crate::player::Player;
-use crate::world::{Explosion, World};
 use glam::DVec3;
+
 use steel_macros::entity_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::entity_type::EntityTypeRef;
@@ -24,6 +15,17 @@ use steel_registry::vanilla_game_events::BLOCK_ATTACH;
 use steel_registry::{sound_events, vanilla_items};
 use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, Downcast as _, DowncastType, DowncastTypeKey, WorldAabb};
+
+use crate::behavior::InteractionResult;
+use crate::entity::block_attached_entity::{BlockAttachedEntity, BlockAttachedEntityBase};
+use crate::entity::damage::DamageSource;
+use crate::entity::{
+    Entity, EntityBase, EntityBaseLoad, EntityBaseState, EntityMoveError, RemovalReason,
+    SharedEntity, next_entity_id,
+};
+use crate::physics::{MoveResult, MoverType};
+use crate::player::Player;
+use crate::world::{Explosion, World};
 
 /// Vanilla leash knot attached to a fence block.
 #[entity_behavior(class = "LeashFenceKnotEntity")]
@@ -299,7 +301,7 @@ impl BlockAttachedEntity for LeashFenceKnotEntity {
         world
             .get_block_state(self.block_pos())
             .get_block()
-            .has_tag(&BlockTag::FENCES)
+            .has_tag(BlockTag::FENCES)
     }
 
     fn drop_item(&self, _caused_by: Option<&dyn Entity>) {
@@ -325,8 +327,9 @@ impl BlockAttachedEntity for LeashFenceKnotEntity {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use simdnbt::owned::NbtCompound;
+
+    use super::*;
 
     #[test]
     fn leash_knot_uses_vanilla_position_and_bounding_box() {

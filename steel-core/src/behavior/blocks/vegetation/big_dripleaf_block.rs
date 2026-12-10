@@ -1,5 +1,7 @@
-use rand::{Rng, RngExt};
 use std::sync::Arc;
+
+use rand::{Rng, RngExt};
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, EnumProperty, Tilt};
@@ -173,7 +175,7 @@ impl BlockBehavior for BigDripleafBlock {
         let below_block = below.get_block();
         below_block == self.block
             || below_block == &vanilla_blocks::BIG_DRIPLEAF_STEM
-            || below_block.has_tag(&BlockTag::SUPPORTS_BIG_DRIPLEAF)
+            || below_block.has_tag(BlockTag::SUPPORTS_BIG_DRIPLEAF)
     }
 
     fn update_shape(
@@ -353,6 +355,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_entities};
     use steel_utils::{ChunkPos, types::UpdateFlags};
 

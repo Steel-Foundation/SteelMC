@@ -1,14 +1,15 @@
 //! Vanilla emote command.
 
-use super::super::{
+use steel_registry::{RegistryEntry, vanilla_chat_types};
+use steel_utils::Identifier;
+
+use crate::command::{
     brigadier::CommandNodeBuilder,
     execution::{CommandSource, SteelArgumentType, SteelCommandRuntime, argument, literal},
     registration::CommandRegistration,
 };
 use crate::permission::ALL_COLLECTION;
 use crate::player::chat::OutgoingChatMessage;
-use steel_registry::{RegistryEntry, vanilla_chat_types};
-use steel_utils::Identifier;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("me"), |_| command())
@@ -33,9 +34,9 @@ fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
     use crate::command::brigadier::{CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

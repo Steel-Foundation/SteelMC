@@ -76,7 +76,7 @@ impl SpongeBlock {
     fn remove_water_at(world: &Arc<World>, pos: BlockPos) -> bool {
         let state = world.get_block_state(pos);
         let fluid_state = state.get_fluid_state();
-        if !fluid_state.fluid_id.has_tag(&FluidTag::WATER) {
+        if !fluid_state.fluid_id.has_tag(FluidTag::WATER) {
             return false;
         }
 

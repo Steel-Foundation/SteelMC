@@ -2,14 +2,16 @@
 
 use std::sync::Arc;
 
+use text_components::TextComponent;
+
 use steel_registry::{
     data_components::vanilla_components::{CUSTOM_NAME, ENCHANTMENT_GLINT_OVERRIDE},
     vanilla_dimension_types, vanilla_items, vanilla_menu_types,
 };
 use steel_utils::Identifier;
-use text_components::TextComponent;
 
-use super::super::{
+use super::position::{ensure_spawnable_position, finite_rotation, wrap_rotation};
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -17,11 +19,10 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
-use super::position::{ensure_spawnable_position, finite_rotation, wrap_rotation};
+use crate::permission::GAMEMASTERS_COLLECTION;
 use crate::{
     entity::Entity as _,
     inventory::prelude::*,
-    permission::GAMEMASTERS_COLLECTION,
     portal::{PreparedSpawn, WorldEntry},
     server::Server,
     world::World,
@@ -301,12 +302,13 @@ impl MenuKind for DomainMenuKind {
 
 #[cfg(test)]
 mod tests {
-    use super::super::create_dispatcher;
+    use steel_registry::init_vanilla_registry;
+
+    use crate::command::builtins::create_dispatcher;
     use crate::command::{
         brigadier::{CommandDispatcher, NodeId},
         execution::{CommandSource, SteelArgumentType, SteelCommandRuntime},
     };
-    use steel_registry::init_vanilla_registry;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

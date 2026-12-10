@@ -1,20 +1,21 @@
 use std::sync::{Arc, LazyLock};
 
 use rand::{Rng, RngExt};
+
 use steel_macros::block_behavior;
-use steel_registry::REGISTRY;
+use steel_registry::blocks::Block;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::feature::{ConfiguredFeature, ConfiguredFeatureKind};
+use steel_registry::{REGISTRY, TagRef};
 use steel_utils::random::worldgen_random::WorldgenRandom;
-use steel_utils::{BlockPos, BlockStateId, Identifier};
+use steel_utils::{BlockPos, BlockStateId};
 
+use super::{BlockRef, default_surviving_state, survives_on_tag};
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::{LevelReader, World};
 use crate::worldgen::feature::FeatureDecorationRunner;
-
-use super::{BlockRef, default_surviving_state, survives_on_tag};
 
 const BONEMEAL_SUCCESS_CHANCE: f32 = 0.4;
 
@@ -27,7 +28,7 @@ pub struct NetherFungusBlock {
     #[json_arg(vanilla_configured_features, json = "feature")]
     feature: &'static LazyLock<ConfiguredFeature>,
     #[json_arg(vanilla_block_tags)]
-    support_blocks: Identifier,
+    support_blocks: TagRef<Block>,
 }
 
 impl NetherFungusBlock {
@@ -37,7 +38,7 @@ impl NetherFungusBlock {
         block: BlockRef,
         required_block: BlockRef,
         feature: &'static LazyLock<ConfiguredFeature>,
-        support_blocks: Identifier,
+        support_blocks: TagRef<Block>,
     ) -> Self {
         Self {
             block,
@@ -50,7 +51,7 @@ impl NetherFungusBlock {
 
 impl BlockBehavior for NetherFungusBlock {
     fn can_survive(&self, _state: BlockStateId, world: &dyn LevelReader, pos: BlockPos) -> bool {
-        survives_on_tag(world, pos, &self.support_blocks)
+        survives_on_tag(world, pos, self.support_blocks)
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
@@ -109,18 +110,18 @@ mod tests {
     use std::convert::Infallible;
 
     use rand::{SeedableRng, TryRng, rngs::StdRng};
+
     use steel_registry::{
         init_vanilla_registry, vanilla_block_tags::BlockTag, vanilla_blocks,
         vanilla_configured_features,
     };
     use steel_utils::{ChunkPos, types::UpdateFlags};
 
+    use super::*;
     use crate::{
         behavior::init_behaviors,
         test_support::{TestLevel, fresh_test_world, insert_ready_full_chunk},
     };
-
-    use super::*;
 
     struct FixedRng(u64);
 

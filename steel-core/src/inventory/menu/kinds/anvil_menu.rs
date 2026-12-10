@@ -4,6 +4,8 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, Ordering},
 };
 
+use text_components::TextComponent;
+
 use steel_registry::{
     REGISTRY, RegistryExt, TaggedRegistryExt,
     blocks::block_state_ext::BlockStateExt,
@@ -21,7 +23,6 @@ use steel_utils::{
     locks::{IntoShared, Shared, SyncMutex},
     text::DisplayResolutor,
 };
-use text_components::TextComponent;
 
 use crate::{
     behavior::ITEM_BEHAVIORS,
@@ -370,7 +371,7 @@ impl MenuKind for AnvilKind {
         let state = self.world.get_block_state(self.block_pos);
         REGISTRY
             .blocks
-            .is_in_tag(state.get_block(), &BlockTag::ANVIL)
+            .is_in_tag(state.get_block(), BlockTag::ANVIL)
             && player.is_within_block_interaction_range_with_buffer(
                 self.block_pos,
                 f64::from(DEFAULT_DISTANCE_BUFFER),

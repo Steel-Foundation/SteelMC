@@ -8,6 +8,7 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_registry::data_components::vanilla_components::{PIG_SOUND_VARIANT, PIG_VARIANT};
 use steel_registry::entity_type::{
@@ -149,7 +150,7 @@ impl PigEntity {
                     |item_stack| {
                         REGISTRY
                             .items
-                            .is_in_tag(item_stack.item(), &ItemTag::PIG_FOOD)
+                            .is_in_tag(item_stack.item(), ItemTag::PIG_FOOD)
                     },
                     false,
                 ),
@@ -236,7 +237,7 @@ impl PigEntity {
     pub fn is_food(item_stack: &ItemStack) -> bool {
         REGISTRY
             .items
-            .is_in_tag(item_stack.item(), &ItemTag::PIG_FOOD)
+            .is_in_tag(item_stack.item(), ItemTag::PIG_FOOD)
     }
 }
 

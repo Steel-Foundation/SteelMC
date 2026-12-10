@@ -11,6 +11,7 @@ use std::{
 
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
 use smallvec::SmallVec;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::{REGISTRY, RegistryEntry};
 use steel_registry::{vanilla_biomes, vanilla_blocks};
@@ -1140,9 +1141,8 @@ mod tests {
     use steel_registry::init_vanilla_registry;
     use steel_registry::vanilla_blocks;
 
-    use crate::behavior::init_behaviors;
-
     use super::*;
+    use crate::behavior::init_behaviors;
 
     const SECTION_MAX_LOCAL_COORDINATE: usize = BlockPalette::SIZE - 1;
 

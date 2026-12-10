@@ -69,10 +69,11 @@ impl BlockBehavior for BarrierBlock {
 
 #[cfg(test)]
 mod tests {
+    use steel_registry::{init_vanilla_registry, vanilla_blocks};
+
     use super::*;
     use crate::behavior::{BLOCK_BEHAVIORS, init_behaviors};
     use crate::test_support::TestLevel;
-    use steel_registry::{init_vanilla_registry, vanilla_blocks};
 
     #[test]
     fn registered_barrier_rejects_no_user_liquid_placement() {

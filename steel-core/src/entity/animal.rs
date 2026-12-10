@@ -6,6 +6,8 @@ use std::sync::Arc;
 use rand::Rng;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
+use uuid::Uuid;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
@@ -17,7 +19,6 @@ use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, UuidExt};
-use uuid::Uuid;
 
 use crate::behavior::InteractionResult;
 use crate::entity::ai::path::PathType;
@@ -231,7 +232,7 @@ pub trait Animal: AgeableMob {
         level
             .get_block_state(pos.below())
             .get_block()
-            .has_tag(&BlockTag::ANIMALS_SPAWNABLE_ON)
+            .has_tag(BlockTag::ANIMALS_SPAWNABLE_ON)
             && bright_enough
     }
 

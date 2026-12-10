@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use rand::RngExt;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -55,7 +56,7 @@ impl Bonemealable for NetherrackBlock {
             if world
                 .get_block_state(check_pos)
                 .get_block()
-                .has_tag(&BlockTag::NYLIUM)
+                .has_tag(BlockTag::NYLIUM)
             {
                 return true;
             }

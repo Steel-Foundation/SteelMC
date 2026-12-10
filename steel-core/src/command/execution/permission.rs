@@ -8,6 +8,11 @@ use steel_protocol::packets::game::{
 };
 use steel_utils::{DowncastType, DowncastTypeKey, Identifier};
 
+use super::{
+    CommandArgumentSource,
+    argument::{SteelArgumentParser, SteelArgumentSuggestionContext},
+};
+use crate::command::execution::argument::parse_identifier;
 use crate::{
     command::brigadier::{
         CommandSyntaxError, CommandSyntaxErrorKind, StringReader, SuggestionsBuilder,
@@ -16,11 +21,6 @@ use crate::{
         PermissionCollectionMember, PermissionGroupRule, PermissionMetadataExpression,
         PermissionRuleContext, PermissionRuleExpression, PermissionSegment,
     },
-};
-
-use super::{
-    CommandArgumentSource,
-    argument::{SteelArgumentParser, SteelArgumentSuggestionContext, parse_identifier},
 };
 
 // SAFETY: This Steel-owned key uniquely identifies the concrete parsed value.

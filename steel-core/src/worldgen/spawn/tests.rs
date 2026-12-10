@@ -8,6 +8,8 @@ use std::{borrow::Cow, collections::BTreeSet, panic, sync::Arc, thread};
 use glam::DVec3;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
+use tokio::runtime::Runtime;
+
 use steel_registry::{
     DyeColor, dimension_type::DimensionTypeRef, vanilla_biomes, vanilla_dimension_types,
     vanilla_entities, vanilla_game_rules::SPAWN_MOBS, vanilla_world_clocks,
@@ -17,8 +19,14 @@ use steel_utils::{
     random::{Random, RandomSource, legacy_random::LegacyRandom},
 };
 use steel_worldgen::biomes::BiomeSourceKind;
-use tokio::runtime::Runtime;
 
+use super::{
+    SpawnSite,
+    finalize::{
+        SpawnContext, SpawnData, SpawnGroupFactory, SpawnInitError, SpawnInitializer,
+        SpawnOverrides, SpawnState, WorldgenSpawnGroup, typed_initializer,
+    },
+};
 use crate::{
     bootstrap::init_globals,
     chunk::{
@@ -35,14 +43,6 @@ use crate::{
     worldgen::{
         ChunkGeneratorType, NetherGenerator, OverworldGenerator,
         chunk_stage_hashes::create_test_world,
-    },
-};
-
-use super::{
-    SpawnSite,
-    finalize::{
-        SpawnContext, SpawnData, SpawnGroupFactory, SpawnInitError, SpawnInitializer,
-        SpawnOverrides, SpawnState, WorldgenSpawnGroup, typed_initializer,
     },
 };
 

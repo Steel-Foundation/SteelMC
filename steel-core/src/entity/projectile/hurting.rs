@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_math::{DEGREE_90, DEGREE_180, DEGREE_360, RAD_TO_DEG_F32_PI, trig, vector};
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;

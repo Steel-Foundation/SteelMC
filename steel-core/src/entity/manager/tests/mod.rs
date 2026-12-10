@@ -3,14 +3,14 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+use uuid::Uuid;
+
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::vanilla_entities;
 use steel_utils::locks::SyncMutex;
-use uuid::Uuid;
-
-use crate::entity::{Entity, EntityBase, EntityLevelCallback, InactiveEntityCallback};
 
 use super::*;
+use crate::entity::{Entity, EntityBase, EntityLevelCallback, InactiveEntityCallback};
 
 struct ManagerTestEntity {
     base: EntityBase,

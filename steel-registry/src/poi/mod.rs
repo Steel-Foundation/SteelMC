@@ -12,6 +12,7 @@
 )]
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::{BlockStateId, Identifier};
 
 use crate::RegistryTags;
@@ -130,7 +131,7 @@ crate::impl_registry!(
     types_by_key,
     poi_types
 );
-crate::impl_tagged_registry!(PoiTypeRegistry, types_by_key, "POI type");
+crate::impl_tagged_registry!(PoiTypeRegistry, "POI type");
 
 #[cfg(test)]
 mod tests {

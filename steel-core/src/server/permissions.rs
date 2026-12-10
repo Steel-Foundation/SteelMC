@@ -7,7 +7,6 @@ use super::{
     PermissionGroupsConfig, PermissionManager, PermissionSet, PermissionSubjectState, Player,
     PlayerPermissionUpdateError, Server, ServerJobContext, Uuid,
 };
-
 const BYPASSES_PLAYER_LIMIT: Identifier =
     Identifier::new_static(Identifier::STEEL_NAMESPACE, "bypasses_player_limit");
 

@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
-use steel_utils::{ChunkPos, locks::SyncMutex};
 use tokio::sync::Notify;
+
+use steel_utils::{ChunkPos, locks::SyncMutex};
 
 use super::LIGHT_CACHE_RADIUS;
 

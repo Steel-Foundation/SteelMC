@@ -2,11 +2,13 @@
 
 use std::{slice, sync::Arc};
 
-use steel_registry::vanilla_game_rules::SEND_COMMAND_FEEDBACK;
-use steel_utils::{Identifier, translations, types::GameType};
 use text_components::{TextComponent, translation::Translation};
 
-use super::super::{
+use steel_registry::vanilla_game_rules::SEND_COMMAND_FEEDBACK;
+use steel_utils::{Identifier, translations, types::GameType};
+
+use crate::command::sender::CommandSender;
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandPermissionSource, CommandSource, SteelArgumentType, SteelCommandContext,
@@ -14,7 +16,6 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
-use crate::command::sender::CommandSender;
 use crate::entity::Entity;
 use crate::permission::{PermissionContext, PermissionExpr};
 use crate::player::Player;
@@ -197,8 +198,8 @@ pub(super) const fn game_mode_translation(game_mode: GameType) -> &'static Trans
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
+    use crate::command::builtins::create_dispatcher;
     use crate::permission::{PermissionEntry, PermissionKey, PermissionSet};
 
     fn permission_key(value: &str) -> PermissionKey {

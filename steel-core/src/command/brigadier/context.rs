@@ -1,11 +1,12 @@
 //! Branch-local command parse state.
 
+use std::sync::Arc;
+
 use super::{
     BrigadierRuntime, CommandRuntime, CommandSyntaxError, ContainsPrimitiveArgumentValue, NodeId,
     PrimitiveArgumentValue, StringRange, StringReader, node::CommandRedirect,
 };
 use crate::command::{incorrectly_typed_argument, missing_argument};
-use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 struct ParsedArgument<V> {

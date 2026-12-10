@@ -4,9 +4,8 @@ use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BoundingBox};
 use steel_worldgen::structure::{StructurePiece, StructureStart};
 
-use crate::worldgen::region::WorldGenRegion;
-
 use super::StructurePiecePlacer;
+use crate::worldgen::region::WorldGenRegion;
 
 impl StructurePiecePlacer {
     /// Fills cobblestone from the mansion's lowest layer down to terrain.
