@@ -88,13 +88,13 @@ pub(super) fn parse_dvec3(tag: &NbtTag) -> Result<DVec3, String> {
 
     let x = values[0]
         .codec_f64()
-        .ok_or_else(|| "Not a number".to_owned())?;
+        .ok_or_else(|| "The first element of the list is not a number".to_owned())?;
     let y = values[1]
         .codec_f64()
-        .ok_or_else(|| "Not a number".to_owned())?;
+        .ok_or_else(|| "The second element of the list is not a number".to_owned())?;
     let z = values[2]
         .codec_f64()
-        .ok_or_else(|| "Not a number".to_owned())?;
+        .ok_or_else(|| "The third element of the list is not a number".to_owned())?;
 
     Ok(DVec3::new(x, y, z))
 }

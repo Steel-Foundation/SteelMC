@@ -52,34 +52,38 @@ impl ParticleOptions for ItemParticleOption {
                 )
             })?;
             if item.eq(&vanilla_items::AIR) {
-                return Err("Item must not be empty".to_owned());
+                return Err("minecraft:air cannot be used here".to_owned());
             }
             return Ok(Self::new(ItemStackTemplate::new(item)));
         }
 
         // Map{id: string, properties:{...}}
         let compound = tag.compound().ok_or_else(|| {
-            "Failed to parse either. First: Not a string. Second: Not a map".to_owned()
+            "Failed to parse 'properties'. It need to be a a String or a Map".to_owned()
         })?;
 
         let id_str = get_tag(compound, "id")?
             .string()
-            .ok_or_else(|| "Not a string".to_owned())?
+            .ok_or_else(|| "'id' value is not a string".to_owned())?
             .to_str();
         let id = parse_identifier(&id_str)?;
         let item = REGISTRY.items.by_key(&id).ok_or_else(|| {
-            format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: {id}")
+            format!(
+                "'id': Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: {id}"
+            )
         })?;
         if item.eq(&vanilla_items::AIR) {
-            return Err("Item must not be empty".to_owned());
+            return Err("minecraft:air cannot be used here".to_owned());
         }
 
         let count = match compound.get("count") {
-            Some(c) => c.codec_i32().ok_or_else(|| "Not a number".to_owned())?,
+            Some(c) => c
+                .codec_i32()
+                .ok_or_else(|| "'count' value is not a number".to_owned())?,
             None => 1,
         };
         if count < 1 {
-            return Err(format!("Value must be positive: {count}"));
+            return Err(format!("'count' value must be positive: {count}"));
         }
 
         let components = match compound.get("components") {
@@ -92,7 +96,7 @@ impl ParticleOptions for ItemParticleOption {
                     .map_err(|e| format!("Failed to transform owned tag into borrowed: {e:?}"))?;
 
                 DataComponentPatch::from_nbt_tag(borrowed_tag.as_tag())
-                    .ok_or("Invalid data component patch")?
+                    .ok_or_else(|| "Invalid data component patch".to_owned())?
             }
             None => DataComponentPatch::new(),
         };

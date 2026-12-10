@@ -40,7 +40,9 @@ impl ParticleOptions for ShriekParticleOption {
 
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
         let tag = get_tag(nbt, "delay")?;
-        let delay = tag.codec_i32().ok_or_else(|| "Not a number".to_owned())?;
+        let delay = tag
+            .codec_i32()
+            .ok_or_else(|| "'delay' value is not a number".to_owned())?;
         Ok(Self::new(delay))
     }
 }

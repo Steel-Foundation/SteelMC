@@ -66,9 +66,11 @@ impl ParticleOptions for DustColorTransitionOptions {
         let scale_tag = get_tag(nbt, "scale")?;
         let scale = scale_tag
             .codec_f32()
-            .ok_or_else(|| "Not a number".to_owned())?;
+            .ok_or_else(|| "'scale' value is not a number".to_owned())?;
         if !scale.is_finite() || !(0.01..=4.0).contains(&scale) {
-            return Err(format!("Value must be within range [0.01:4.0]: {scale}"));
+            return Err(format!(
+                "'scale' value must be within range [0.01:4.0]: {scale}"
+            ));
         }
         Ok(Self::new(
             RgbColor::new(from_color),

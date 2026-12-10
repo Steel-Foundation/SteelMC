@@ -38,7 +38,9 @@ impl ParticleOptions for PowerParticleOption {
 
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
         let power = match nbt.get("power") {
-            Some(tag) => tag.codec_f32().ok_or_else(|| "Not a number".to_owned())?,
+            Some(tag) => tag
+                .codec_f32()
+                .ok_or_else(|| "'power' value is not a number".to_owned())?,
             None => 1.0,
         };
         Ok(Self::new(power))

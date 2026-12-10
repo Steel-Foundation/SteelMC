@@ -66,9 +66,9 @@ impl ParticleOptions for TrailParticleOption {
         let color = parse_rgb_color(get_tag(nbt, "color")?)?;
         let duration = get_tag(nbt, "duration")?
             .codec_i32()
-            .ok_or_else(|| "Not a number".to_owned())?;
+            .ok_or_else(|| "'duration' value is not a number".to_owned())?;
         if duration < 1 {
-            return Err(format!("Value must be positive: {duration}"));
+            return Err(format!("duration' value must be positive: {duration}"));
         }
 
         Ok(Self::new(target, RgbColor::new(color), duration))

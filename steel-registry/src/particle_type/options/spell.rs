@@ -47,7 +47,8 @@ impl ParticleOptions for SpellParticleOption {
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
         let color = nbt.get("color").map_or(Ok(-1), parse_rgb_color)?;
         let power = nbt.get("power").map_or(Ok(1.0), |tag| {
-            tag.codec_f32().ok_or_else(|| "Not a number".to_owned())
+            tag.codec_f32()
+                .ok_or_else(|| "'power' value is not a number".to_owned())
         })?;
 
         Ok(Self::new(RgbColor::new(color), power))

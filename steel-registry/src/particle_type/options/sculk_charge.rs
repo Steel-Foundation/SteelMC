@@ -39,7 +39,9 @@ impl ParticleOptions for SculkChargeParticleOptions {
 
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
         let tag = get_tag(nbt, "roll")?;
-        let roll = tag.codec_f32().ok_or_else(|| "Not a number".to_owned())?;
+        let roll = tag
+            .codec_f32()
+            .ok_or_else(|| "'roll' value is not a number".to_owned())?;
         Ok(Self::new(roll))
     }
 }

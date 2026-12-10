@@ -59,7 +59,7 @@ impl ParticleOptions for BlockParticleOption {
             let id = parse_identifier(&name.to_str())?;
             let block = REGISTRY.blocks.by_key(&id).ok_or_else(|| {
                 format!(
-                    "Unknown registry key in ResourceKey[minecraft:root / minecraft:block]: {id}"
+                    "'id': Unknown registry key in ResourceKey[minecraft:root / minecraft:block]: {id}"
                 )
             })?;
             return Ok(Self::new(block.default_state()));
@@ -67,16 +67,18 @@ impl ParticleOptions for BlockParticleOption {
 
         // Map{id: string, properties:{...}}
         let compound = tag.compound().ok_or_else(|| {
-            "Failed to parse either. First: Not a string. Second: Not a map".to_owned()
+            "Failed to parse 'block_state'. It need to be a a String or a Map".to_owned()
         })?;
 
         let id_str = get_tag(compound, "id")?
             .string()
-            .ok_or_else(|| "Not a string".to_owned())?
+            .ok_or_else(|| "'id' value is not a string".to_owned())?
             .to_str();
         let id = parse_identifier(&id_str)?;
         let block = REGISTRY.blocks.by_key(&id).ok_or_else(|| {
-            format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:block]: {id}")
+            format!(
+                "'id': Unknown registry key in ResourceKey[minecraft:root / minecraft:block]: {id}"
+            )
         })?;
 
         let mut state = block.default_state();
@@ -84,12 +86,19 @@ impl ParticleOptions for BlockParticleOption {
             .get("Properties")
             .or_else(|| compound.get("properties"))
         {
-            let props = props_tag.compound().ok_or_else(|| "Not a map".to_owned())?;
+            let props = props_tag
+                .compound()
+                .ok_or_else(|| "'properties' is not a map".to_owned())?;
             for (prop_name, prop_val) in props.iter() {
                 let prop_name = prop_name.to_str();
                 let val_str = prop_val
                     .string()
-                    .ok_or_else(|| "Not a string".to_owned())?
+                    .ok_or_else(|| {
+                        format!(
+                            "value '{:?}' for property '{}' is not a string",
+                            prop_val, prop_name
+                        )
+                    })?
                     .to_str();
                 state = REGISTRY
                     .blocks

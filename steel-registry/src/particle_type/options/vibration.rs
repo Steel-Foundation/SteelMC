@@ -56,11 +56,11 @@ impl ParticleOptions for VibrationParticleOption {
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
         let dest = get_tag(nbt, "destination")?
             .compound()
-            .ok_or_else(|| "Not a map".to_owned())?;
+            .ok_or_else(|| "'destination' is not a map".to_owned())?;
 
         let type_str = get_tag(dest, "type")?
             .string()
-            .ok_or_else(|| "Not a string".to_owned())?
+            .ok_or("'type' is not a string".to_owned())?
             .to_string();
 
         let id = parse_identifier(&type_str)?;
@@ -80,20 +80,21 @@ impl ParticleOptions for VibrationParticleOption {
         }
 
         let pos_tag = get_tag(dest, "pos")?;
-        let values = nbt_collection_values(pos_tag).ok_or_else(|| "Not a list".to_owned())?;
+        let values =
+            nbt_collection_values(pos_tag).ok_or_else(|| "'pos' is not a list".to_owned())?;
         if values.len() != 3 {
-            return Err(format!("List must have 3 elements, got {}", values.len()));
+            return Err(format!("'pos' must have 3 elements, got {}", values.len()));
         }
 
         let x = values[0]
             .codec_i32()
-            .ok_or_else(|| "Not a number".to_owned())?;
+            .ok_or_else(|| "Index 0 of 'pos' is not a number".to_owned())?;
         let y = values[1]
             .codec_i32()
-            .ok_or_else(|| "Not a number".to_owned())?;
+            .ok_or_else(|| "Index 0 of 'pos' is not a number".to_owned())?;
         let z = values[2]
             .codec_i32()
-            .ok_or_else(|| "Not a number".to_owned())?;
+            .ok_or_else(|| "Index 0 of 'pos' is not a number".to_owned())?;
 
         let destination = PositionSource::new(
             &vanilla_position_source_types::BLOCK,
@@ -102,7 +103,7 @@ impl ParticleOptions for VibrationParticleOption {
 
         let arrival_in_ticks = get_tag(nbt, "arrival_in_ticks")?
             .codec_i32()
-            .ok_or_else(|| "Not a number".to_owned())?;
+            .ok_or_else(|| "'arrival_in_ticks' value is not a number".to_owned())?;
 
         Ok(Self::new(destination, arrival_in_ticks))
     }
