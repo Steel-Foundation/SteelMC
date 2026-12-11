@@ -124,6 +124,11 @@ impl ChargedProjectiles {
     pub fn items(&self) -> &[ItemStackTemplate] {
         &self.items
     }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
 }
 
 impl WriteTo for ChargedProjectiles {
