@@ -5,9 +5,10 @@ use rustc_hash::FxHashMap;
 use steel_utils::{Downcast as _, DowncastType, Identifier};
 
 use super::{
-    ErasedRecipe, Recipe, RecipeData, RecipeInput, RecipeMatches, RecipeType, RecipeTypeEntryRef,
-    RecipeTypeRegistry,
+    BrewingRecipe, ErasedRecipe, Ingredient, Recipe, RecipeData, RecipeInput, RecipeMatches,
+    RecipeType, RecipeTypeEntryRef, RecipeTypeRegistry, vanilla_recipe_types,
 };
+use crate::items::ItemRef;
 
 /// Type-erased recipe reference returned by all-recipe and key lookup APIs.
 #[derive(Clone, Copy)]
@@ -306,6 +307,32 @@ impl RecipeRegistry {
         }
     }
 
+    /// Returns whether `item` can be placed in a brewing-stand potion slot.
+    ///
+    /// Derived from the input ingredient of every registered brewing recipe.
+    #[must_use]
+    pub fn is_brewing_input(&self, item: ItemRef) -> bool {
+        self.brewing_ingredient_matches(|recipe| &recipe.input.ingredient, item)
+    }
+
+    /// Returns whether `item` can be placed in a brewing-stand ingredient slot.
+    ///
+    /// Derived from the reagent ingredient of every registered brewing recipe.
+    #[must_use]
+    pub fn is_brewing_reagent(&self, item: ItemRef) -> bool {
+        self.brewing_ingredient_matches(|recipe| &recipe.reagent.ingredient, item)
+    }
+
+    fn brewing_ingredient_matches(
+        &self,
+        ingredient: impl Fn(&BrewingRecipe) -> &Ingredient,
+        item: ItemRef,
+    ) -> bool {
+        self.by_type(&vanilla_recipe_types::BREWING)
+            .iter()
+            .any(|recipe| ingredient(recipe.data()).test_item(item))
+    }
+
     /// Iterates every matching recipe in deterministic key order.
     pub fn matching<'registry, D: RecipeMatches<I> + DowncastType, I: RecipeInput>(
         &'registry self,
@@ -438,8 +465,8 @@ mod tests {
     fn every_extracted_recipe_is_present_in_its_operational_type_bucket() {
         init_vanilla_registry();
 
-        assert_eq!(REGISTRY.recipe_types.len(), 7);
-        assert_eq!(REGISTRY.recipes.len(), 1_763);
+        assert_eq!(REGISTRY.recipe_types.len(), 8);
+        assert_eq!(REGISTRY.recipes.len(), 2_042);
         assert_eq!(
             REGISTRY
                 .recipes
@@ -488,6 +515,13 @@ mod tests {
                 .by_type(&vanilla_recipe_types::SMITHING)
                 .len(),
             30
+        );
+        assert_eq!(
+            REGISTRY
+                .recipes
+                .by_type(&vanilla_recipe_types::BREWING)
+                .len(),
+            279
         );
     }
 
