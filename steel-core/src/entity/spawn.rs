@@ -450,6 +450,26 @@ fn entity_y_offset(
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SpawnGroupData {
     AgeableMob(AgeableMobGroupData),
+    Zombie(ZombieGroupData),
+}
+
+/// Spawn group state shared by later zombies in the group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ZombieGroupData {
+    is_baby: bool,
+}
+
+impl ZombieGroupData {
+    #[must_use]
+    pub const fn new(is_baby: bool) -> Self {
+        Self { is_baby }
+    }
+
+    /// Whether later zombies in this group spawn as babies.
+    #[must_use]
+    pub const fn is_baby(self) -> bool {
+        self.is_baby
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -568,7 +588,7 @@ mod tests {
                 .is_none()
         );
 
-        let unimplemented = entity_nbt("minecraft:zombie");
+        let unimplemented = entity_nbt("minecraft:giant");
         assert!(
             load_entity_recursive_owned(world, &unimplemented, EntitySpawnReason::Spawner, |_| {},)
                 .is_none()
@@ -587,7 +607,7 @@ mod tests {
             "Passengers",
             NbtList::Compound(vec![
                 entity_nbt("minecraft:not_an_entity"),
-                entity_nbt("minecraft:zombie"),
+                entity_nbt("minecraft:giant"),
                 entity_nbt("minecraft:chicken"),
                 entity_nbt("minecraft:pig"),
             ]),

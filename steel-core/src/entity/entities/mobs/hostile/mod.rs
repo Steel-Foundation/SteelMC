@@ -8,3 +8,7 @@ pub mod blaze;
 pub mod endermite;
 pub use blaze::BlazeEntity;
 pub use endermite::EndermiteEntity;
+
+/// Hostile zombie family entity module.
+pub mod zombie;
+pub use zombie::{HuskEntity, ZombieEntity};
