@@ -6,7 +6,7 @@ use std::{
 };
 
 use glam::{DVec3, IVec3};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use simdnbt::borrow::read_compound as read_borrowed_compound;
 use simdnbt::owned::NbtCompound;
 use text_components::TextComponent;
@@ -382,62 +382,59 @@ use super::{
 /// Builder for creating a persistent chunk with its own palettes.
 struct ChunkBuilder<'a> {
     block_states: Vec<PersistentBlockState<'static>>,
+    block_state_indices: FxHashMap<BlockStateId, u16>,
     biomes: Vec<Identifier>,
+    biome_indices: FxHashMap<u16, u16>,
     registry: &'a Registry,
 }
 
 impl<'a> ChunkBuilder<'a> {
-    const fn new(registry: &'a Registry) -> Self {
+    fn new(registry: &'a Registry) -> Self {
         Self {
             block_states: Vec::new(),
+            block_state_indices: FxHashMap::default(),
             biomes: Vec::new(),
+            biome_indices: FxHashMap::default(),
             registry,
         }
     }
 
     /// Ensures a block state exists in the chunk's palette, returning its index.
     fn ensure_block_state(&mut self, block_id: BlockStateId) -> u16 {
-        // Get block and properties from registry
+        if let Some(&idx) = self.block_state_indices.get(&block_id) {
+            return idx;
+        }
+
         let block = self
             .registry
             .blocks
             .by_state_id(block_id)
             .expect("Invalid block state ID");
         let properties = self.registry.blocks.properties(block_id).collect();
-
-        let persistent = PersistentBlockState {
+        let idx = self.block_states.len() as u16;
+        self.block_states.push(PersistentBlockState {
             name: block.key.clone(),
             properties,
-        };
-
-        // Check if already exists
-        if let Some(idx) = self.block_states.iter().position(|s| s == &persistent) {
-            return idx as u16;
-        }
-
-        // Add new entry
-        let idx = self.block_states.len();
-        self.block_states.push(persistent);
-        idx as u16
+        });
+        self.block_state_indices.insert(block_id, idx);
+        idx
     }
 
     /// Ensures a biome exists in the chunk's palette, returning its index.
     fn ensure_biome(&mut self, biome_id: u16) -> u16 {
-        // Get biome identifier from registry
+        if let Some(&idx) = self.biome_indices.get(&biome_id) {
+            return idx;
+        }
+
         let biome = self
             .registry
             .biomes
             .by_id(biome_id as usize)
             .expect("Invalid biome ID");
-        let identifier = biome.key.clone();
-
-        if let Some(idx) = self.biomes.iter().position(|b| b == &identifier) {
-            return idx as u16;
-        }
-
-        let idx = self.biomes.len();
-        self.biomes.push(identifier);
-        idx as u16
+        let idx = self.biomes.len() as u16;
+        self.biomes.push(biome.key.clone());
+        self.biome_indices.insert(biome_id, idx);
+        idx
     }
 }
 
@@ -464,6 +461,20 @@ pub struct LoadedChunk {
 }
 
 impl ChunkStorage {
+    /// Loads a chunk synchronously on the caller's thread.
+    pub fn load_chunk_sync(
+        &self,
+        pos: ChunkPos,
+        min_y: i32,
+        height: i32,
+        level: Weak<World>,
+    ) -> io::Result<Option<LoadedChunk>> {
+        match self {
+            Self::Disk(rm) => rm.load_chunk_sync(pos, min_y, height, level),
+            Self::RamOnly(ram) => ram.load_chunk_sync(pos, min_y, height, level),
+        }
+    }
+
     /// Loads a chunk from storage.
     ///
     /// Returns `Ok(None)` if the chunk doesn't exist in storage.
@@ -483,6 +494,14 @@ impl ChunkStorage {
         }
     }
 
+    /// Saves prepared chunk data synchronously on the caller's thread.
+    pub fn save_chunk_data_sync(&self, prepared: PreparedChunkSave) -> io::Result<bool> {
+        match self {
+            Self::Disk(rm) => rm.save_chunk_data_sync(prepared),
+            Self::RamOnly(ram) => Ok(ram.save_chunk_data_sync(prepared)),
+        }
+    }
+
     /// Saves prepared chunk data to storage.
     ///
     /// Returns `Ok(true)` if the chunk was saved, `Ok(false)` if it was a no-op.
@@ -497,11 +516,27 @@ impl ChunkStorage {
         }
     }
 
+    /// Checks synchronously if a chunk exists in storage.
+    pub fn chunk_exists_sync(&self, pos: ChunkPos) -> io::Result<bool> {
+        match self {
+            Self::Disk(rm) => rm.chunk_exists_sync(pos),
+            Self::RamOnly(ram) => Ok(ram.chunk_exists_sync(pos)),
+        }
+    }
+
     /// Checks if a chunk exists in storage.
     pub async fn chunk_exists(&self, pos: ChunkPos) -> io::Result<bool> {
         match self {
             Self::Disk(rm) => rm.chunk_exists(pos).await,
             Self::RamOnly(ram) => ram.chunk_exists(pos).await,
+        }
+    }
+
+    /// Acquires a chunk synchronously for loading.
+    pub fn acquire_chunk_sync(&self, pos: ChunkPos) -> io::Result<bool> {
+        match self {
+            Self::Disk(rm) => rm.acquire_chunk_sync(pos),
+            Self::RamOnly(ram) => Ok(ram.chunk_exists_sync(pos)),
         }
     }
 
@@ -513,6 +548,14 @@ impl ChunkStorage {
         match self {
             Self::Disk(rm) => rm.acquire_chunk(pos).await,
             Self::RamOnly(ram) => ram.chunk_exists(pos).await,
+        }
+    }
+
+    /// Releases a loaded chunk synchronously.
+    pub fn release_chunk_sync(&self, pos: ChunkPos) -> io::Result<()> {
+        match self {
+            Self::Disk(rm) => rm.release_chunk_sync(pos),
+            Self::RamOnly(_) => Ok(()),
         }
     }
 

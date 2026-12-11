@@ -1,109 +1,16 @@
 use super::{
-    Arc, ChunkGenerationTask, ChunkHolder, ChunkMap, ChunkPos, ChunkStatus, ChunkTicketLevel,
-    FullNeighborhoodCounts, FullNeighborhoodError, FullNeighborhoodIndex, FullPublication,
-    FxHashMap, GENERATION_THREAD_MULTIPLE, GenerationTaskPriority, Instant, LoadLevelChange,
-    Ordering, PackedChunkPos, PostProcessGenerationError, ReadinessReconcileResult,
-    RunningGenerationTaskPermit, TickableChunk, TickingChunkSnapshot, TickingReadiness,
-    TickingReadinessCandidate, instrument, is_block_ticking, is_entity_ticking, is_full,
+    Arc, ChunkHolder, ChunkMap, ChunkPos, ChunkStatus, ChunkTicketLevel, FullNeighborhoodCounts,
+    FullNeighborhoodError, FullNeighborhoodIndex, FullPublication, FxHashMap, Instant,
+    LoadLevelChange, PackedChunkPos, PostProcessGenerationError, ReadinessReconcileResult,
+    TickableChunk, TickingChunkSnapshot, TickingReadiness, TickingReadinessCandidate,
+    generation_status, is_block_ticking, is_entity_ticking, is_full,
 };
-use crate::chunk::{chunk_generation_task::GenerationTaskBatch, chunk_ticket_manager::full_status};
+use crate::chunk::chunk_ticket_manager::full_status;
 
 impl ChunkMap {
-    /// Schedules a new generation task.
-    #[inline]
-    #[instrument(level = "trace", skip(self, holders), fields(chunk = ?pos, target = ?target_status))]
-    pub(crate) fn schedule_generation_task_b(
-        self: &Arc<Self>,
-        target_status: ChunkStatus,
-        pos: ChunkPos,
-        holders: &mut GenerationTaskBatch<'_>,
-    ) -> Arc<ChunkGenerationTask> {
-        let task = Arc::new(ChunkGenerationTask::new(
-            pos,
-            target_status,
-            holders,
-            Arc::clone(&self.generation_pool),
-            self.cancel_token.child_token(),
-        ));
-        holders.tasks.push(Arc::clone(&task));
-        task
-    }
-
-    /// Runs queued generation tasks.
-    #[instrument(level = "trace", skip(self))]
-    pub fn run_generation_tasks_b(&self) {
-        if self.generation_refill_stopped.load(Ordering::Acquire) {
-            return;
-        }
-
-        let mut pending = self.pending_generation_tasks.lock();
-        if pending.is_empty() {
-            return;
-        }
-
-        pending.retain(|task| !task.is_cancelled());
-        if pending.is_empty() {
-            return;
-        }
-
-        let running_tasks = self.running_generation_tasks.load(Ordering::Acquire);
-        let max_running_tasks = self.max_running_generation_tasks();
-        let available_slots = max_running_tasks.saturating_sub(running_tasks);
-        if available_slots == 0 {
-            tracing::trace!(
-                pending = pending.len(),
-                running_tasks,
-                max_running_tasks,
-                "Generation task cap reached"
-            );
-            return;
-        }
-
-        let task_count = pending.len().min(available_slots);
-        if task_count < pending.len() {
-            pending.sort_by_cached_key(|task| Self::generation_task_priority(task));
-        }
-
-        tracing::trace!(
-            task_count,
-            pending = pending.len(),
-            running_tasks,
-            max_running_tasks,
-            "Running generation tasks"
-        );
-        let tasks = pending.drain(..task_count).collect::<Vec<_>>();
-        self.running_generation_tasks
-            .fetch_add(tasks.len(), Ordering::AcqRel);
-        drop(pending); // Release lock before spawning
-
-        for task in tasks {
-            let permit = RunningGenerationTaskPermit {
-                chunk_map: Arc::clone(&task.chunk_map),
-                task: Arc::clone(&task),
-            };
-            self.task_tracker.spawn_on(
-                async move {
-                    let _permit = permit;
-                    task.run().await;
-                },
-                self.chunk_runtime.handle(),
-            );
-        }
-    }
-
-    pub(crate) fn max_running_generation_tasks(&self) -> usize {
-        self.generation_pool.current_num_threads().max(1) * GENERATION_THREAD_MULTIPLE
-    }
-
-    pub(super) fn generation_task_priority(task: &ChunkGenerationTask) -> GenerationTaskPriority {
-        let holder = task.center_holder();
-        GenerationTaskPriority::for_levels(holder.load_level(), holder.simulation_level())
-    }
-
     /// Updates scheduling for a chunk based on its new level.
     ///
-    /// Returns the holder for every loaded level and `None` only when unloading, so every
-    /// position granted a level owns a live holder before `ChunkGenerationTask::new` reads it.
+    /// Returns the holder for every loaded level and `None` only when unloading.
     #[inline]
     pub(super) fn update_chunk_level(
         self: &Arc<Self>,
@@ -161,18 +68,23 @@ impl ChunkMap {
         {
             self.full_publications.publish(&chunk_holder);
         }
+        if let Some(status) = generation_status(Some(level)) {
+            self.generation_scheduler
+                .register_or_update_chunk(pos, &chunk_holder, status);
+        }
         Some(chunk_holder)
     }
 
     /// Tears an active holder down and moves it to `unloading_chunks` for deferred unload.
     fn begin_chunk_unload(&self, pos: ChunkPos, chunk_holder: &Arc<ChunkHolder>) {
         chunk_holder.begin_unloading();
-        chunk_holder.cancel_generation_task();
+        self.generation_scheduler.unregister_chunk(pos);
+        chunk_holder.clear_generation_load_error();
         chunk_holder.clear_load_level();
         chunk_holder.set_simulation_level(None);
         chunk_holder.update_highest_allowed_status(None);
-        // Wake any await_chunk futures so generation tasks holding refs to
-        // this chunk can detect the status is disallowed and exit.
+        // Wake any await_chunk futures so waiters holding refs to this chunk
+        // can detect the status is disallowed and exit.
         chunk_holder.wake_all_watchers();
 
         // Clean up POI data for this chunk column

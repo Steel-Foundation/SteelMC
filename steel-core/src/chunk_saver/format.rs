@@ -268,7 +268,7 @@ impl RegionHeader {
             .filter(|e| e.exists())
             .map(|e| (e.sector_offset, e.sector_offset + e.sector_count()))
             .collect();
-        used_ranges.sort_by_key(|r| r.0);
+        used_ranges.sort_unstable_by_key(|r| r.0);
 
         // Try to find a gap between used ranges
         let mut current_sector = FIRST_DATA_SECTOR;

@@ -1,10 +1,10 @@
-use std::io;
+use std::{fs::File as StdFile, io, sync::Arc};
 
-use tokio::{fs::File, sync::oneshot};
+use tokio::sync::oneshot;
 
 use steel_utils::ChunkPos;
 
-use super::{CorruptChunkData, RegionManager};
+use super::{CorruptChunkData, RegionManager, RegionManagerInner, run_blocking_io};
 use crate::{
     chunk::status::ChunkStatus,
     chunk_saver::{
@@ -12,6 +12,59 @@ use crate::{
         format::{RegionHeader, RegionPos},
     },
 };
+
+impl RegionManagerInner {
+    fn structure_payload_sync(&self, pos: ChunkPos) -> io::Result<Option<(Vec<u8>, ChunkStatus)>> {
+        let region = RegionPos::from_chunk(pos.0.x, pos.0.y);
+        let (x, z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
+        let index = RegionHeader::chunk_index(x, z);
+        // Serializes the read with writes to this region even when the file is not cached.
+        let slot = self.get_or_insert_region_slot(region);
+        let mut should_prune = false;
+        let result = {
+            let mut guard = slot.lock();
+            let mut uncached_handle;
+            let handle = if let Some(handle) = guard.as_mut() {
+                handle
+            } else {
+                should_prune = true;
+                let file = match StdFile::open(self.region_path(region)) {
+                    Ok(file) => file,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        drop(guard);
+                        self.try_prune_empty_slot(region, &slot);
+                        return Ok(None);
+                    }
+                    Err(error) => {
+                        drop(guard);
+                        self.try_prune_empty_slot(region, &slot);
+                        return Err(error);
+                    }
+                };
+                uncached_handle = match Self::read_region_file_sync(file) {
+                    Ok(handle) => handle,
+                    Err(error) => {
+                        drop(guard);
+                        self.try_prune_empty_slot(region, &slot);
+                        return Err(error.into());
+                    }
+                };
+                &mut uncached_handle
+            };
+            let entry = handle.header.entries[index];
+            if !entry.exists() || entry.status < ChunkStatus::StructureStarts {
+                Ok(None)
+            } else {
+                let bytes = Self::read_chunk_data_sync(handle, entry)?;
+                Ok(Some((bytes, entry.status)))
+            }
+        };
+        if should_prune {
+            self.try_prune_empty_slot(region, &slot);
+        }
+        result
+    }
+}
 
 impl RegionManager {
     /// Scans structure metadata using an owned payload, with no region lease or
@@ -21,7 +74,10 @@ impl RegionManager {
         pos: ChunkPos,
         thread_pool: &rayon::ThreadPool,
     ) -> io::Result<Option<ChunkStructureInfo>> {
-        let Some((compressed, status)) = self.structure_payload(pos).await? else {
+        let inner = Arc::clone(&self.inner);
+        let Some((compressed, status)) =
+            run_blocking_io(move || inner.structure_payload_sync(pos)).await?
+        else {
             return Ok(None);
         };
         let (sender, receiver) = oneshot::channel();
@@ -34,32 +90,6 @@ impl RegionManager {
         receiver
             .await
             .map_err(|_| io::Error::other("structure metadata decoder ended without a result"))?
-    }
-
-    async fn structure_payload(&self, pos: ChunkPos) -> io::Result<Option<(Vec<u8>, ChunkStatus)>> {
-        let region = RegionPos::from_chunk(pos.0.x, pos.0.y);
-        let (x, z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
-        let index = RegionHeader::chunk_index(x, z);
-        // Serializes the read with region writes even when the file is not cached.
-        let mut regions = self.regions.write().await;
-        let mut uncached_handle;
-        let handle = if let Some(handle) = regions.get_mut(&region) {
-            handle
-        } else {
-            let file = match File::open(self.region_path(region)).await {
-                Ok(file) => file,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Err(error) => return Err(error),
-            };
-            uncached_handle = Self::read_region_file(file).await?;
-            &mut uncached_handle
-        };
-        let entry = handle.header.entries[index];
-        if !entry.exists() || entry.status < ChunkStatus::StructureStarts {
-            return Ok(None);
-        }
-        let bytes = Self::read_chunk_data(handle, entry).await?;
-        Ok(Some((bytes, entry.status)))
     }
 
     fn decode_structure_info(
@@ -78,12 +108,13 @@ impl RegionManager {
 
 #[cfg(test)]
 mod tests {
-    use std::{env::temp_dir, sync::Weak};
-
-    use tokio::{
-        fs,
-        io::{AsyncSeekExt, AsyncWriteExt},
+    use std::{
+        env::temp_dir,
+        io::{Seek, Write},
+        sync::Weak,
     };
+
+    use tokio::fs;
 
     use steel_registry::init_vanilla_registry;
 
@@ -123,24 +154,24 @@ mod tests {
             .await
             .expect("save");
         {
-            let mut regions = manager.regions.write().await;
-            let handle = regions
-                .get_mut(&RegionPos::from_chunk(0, 0))
+            let slot = manager
+                .inner
+                .regions
+                .read_sync(&RegionPos::from_chunk(0, 0), |_, slot| Arc::clone(slot))
                 .expect("cached region");
+            let mut guard = slot.lock();
+            let handle = guard.as_mut().expect("open region handle");
             let entry = handle.header.entries[0];
             handle
                 .file
                 .seek(io::SeekFrom::Start(
                     u64::from(entry.sector_offset) * SECTOR_SIZE as u64,
                 ))
-                .await
                 .expect("seek");
             handle
                 .file
                 .write_all(&[0; 4])
-                .await
                 .expect("corrupt compressed magic");
-            handle.file.flush().await.expect("flush");
         }
         assert!(manager.read_structure_info(pos, &pool).await.is_err());
         assert!(manager.chunk_exists(pos).await.expect("slot is retained"));

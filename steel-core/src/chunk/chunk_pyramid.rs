@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::chunk::{
-    chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder,
+    chunk_holder::ChunkHolder, chunk_holder_cache::ChunkHolderCache,
     chunk_status_tasks::ChunkStatusTasks, status::ChunkStatus,
 };
 use crate::worldgen::context::WorldGenContext;

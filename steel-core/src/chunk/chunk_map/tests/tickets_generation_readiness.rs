@@ -1,5 +1,5 @@
 use super::*;
-use crate::chunk::chunk_pyramid::GENERATION_PYRAMID;
+use crate::chunk::chunk_generation_scheduler::ReadyStep;
 use crate::test_support::advance_test_game_time_to;
 
 #[test]
@@ -64,9 +64,16 @@ fn ticket_changes_move_the_same_holder_only_at_boundary_commit() {
 
 #[test]
 fn generation_priority_prefers_simulation_tickets() {
-    let normal_strong =
-        GenerationTaskPriority::for_levels(Some(ChunkTicketLevel::for_full_chunk_radius(8)), None);
-    let simulated_weak = GenerationTaskPriority::for_levels(
+    let pos = ChunkPos::new(0, 0);
+    let normal_strong = ReadyStep::new(
+        pos,
+        ChunkStatus::Full,
+        Some(ChunkTicketLevel::for_full_chunk_radius(8)),
+        None,
+    );
+    let simulated_weak = ReadyStep::new(
+        pos,
+        ChunkStatus::Empty,
         Some(ChunkTicketLevel::for_full_chunk_radius(1)),
         Some(ChunkTicketLevel::for_full_chunk_radius(1)),
     );
@@ -76,11 +83,16 @@ fn generation_priority_prefers_simulation_tickets() {
 
 #[test]
 fn generation_priority_orders_simulation_by_simulation_level() {
-    let weaker_simulation = GenerationTaskPriority::for_levels(
+    let pos = ChunkPos::new(0, 0);
+    let weaker_simulation = ReadyStep::new(
+        pos,
+        ChunkStatus::Full,
         Some(ChunkTicketLevel::for_full_chunk_radius(8)),
         Some(ChunkTicketLevel::for_full_chunk_radius(1)),
     );
-    let stronger_simulation = GenerationTaskPriority::for_levels(
+    let stronger_simulation = ReadyStep::new(
+        pos,
+        ChunkStatus::Empty,
         Some(ChunkTicketLevel::for_full_chunk_radius(1)),
         Some(ChunkTicketLevel::for_full_chunk_radius(4)),
     );
@@ -90,28 +102,36 @@ fn generation_priority_orders_simulation_by_simulation_level() {
 
 #[test]
 fn generation_priority_orders_normal_by_load_level() {
-    let weaker_load =
-        GenerationTaskPriority::for_levels(Some(ChunkTicketLevel::for_full_chunk_radius(1)), None);
-    let stronger_load =
-        GenerationTaskPriority::for_levels(Some(ChunkTicketLevel::for_full_chunk_radius(4)), None);
+    let pos = ChunkPos::new(0, 0);
+    let weaker_load = ReadyStep::new(
+        pos,
+        ChunkStatus::Terrain,
+        Some(ChunkTicketLevel::for_full_chunk_radius(1)),
+        None,
+    );
+    let stronger_load = ReadyStep::new(
+        pos,
+        ChunkStatus::Terrain,
+        Some(ChunkTicketLevel::for_full_chunk_radius(4)),
+        None,
+    );
 
     assert!(stronger_load < weaker_load);
 }
 
 #[test]
-fn cancelled_generation_task_keeps_cached_holders_pinned_for_in_flight_steps() {
+fn stopping_scheduler_keeps_cached_holders_pinned_for_in_flight_steps() {
     init_vanilla_registry();
     let world_fixture = fresh_test_world("pending_generation_save_dependency");
     let world = &world_fixture.world;
-    world.chunk_map.stop_generation_refill_loop();
+    let map = &world.chunk_map;
+    map.stop_generation_refill_loop();
 
     let center_pos = ChunkPos::new(0, 0);
-    let target_status = ChunkStatus::Biomes;
-    let cache_radius = GENERATION_PYRAMID
-        .get_step_to(target_status)
-        .accumulated_dependencies
-        .get_radius_of(ChunkStatus::Empty) as i32;
+    let cache_radius = 8;
     let timed_ticket_pos = ChunkPos::new(cache_radius, 0);
+    let min_y = map.world_gen_context.min_y();
+    let height = map.world_gen_context.height();
     let mut cached_holders = Vec::new();
 
     for z in -cache_radius..=cache_radius {
@@ -121,73 +141,60 @@ fn cancelled_generation_task_keeps_cached_holders_pinned_for_in_flight_steps() {
                 pos,
                 ChunkTicketLevel::STRONGEST,
                 None,
-                world.chunk_map.world_gen_context.min_y(),
-                world.chunk_map.world_gen_context.height(),
+                min_y,
+                height,
             ));
-            let _ = world.chunk_map.chunks.insert_sync(pos, Arc::clone(&holder));
+            let sections = (0..height / 16)
+                .map(|_| ChunkSection::new_empty())
+                .collect();
+            holder.insert_chunk(
+                Chunk::new(
+                    Sections::from_owned(sections),
+                    pos,
+                    min_y,
+                    height,
+                    Arc::downgrade(world),
+                ),
+                ChunkStatus::StructureStarts,
+            );
+            let _ = map.chunks.insert_sync(pos, Arc::clone(&holder));
+            let target = if pos == center_pos {
+                ChunkStatus::Biomes
+            } else {
+                ChunkStatus::StructureStarts
+            };
+            map.generation_scheduler
+                .register_or_update_chunk(pos, &holder, target);
             cached_holders.push(holder);
         }
     }
 
-    let center = world
-        .chunk_map
-        .chunks
-        .read_sync(&center_pos, |_, holder| Arc::clone(holder))
-        .expect("the center holder should be cached");
-    let mut generation_batch = GenerationTaskBatch::new(&world.chunk_map);
-    assert!(center.schedule_chunk_generation_task_b(target_status, &mut generation_batch));
-    assert!(world.chunk_map.pending_generation_tasks.lock().is_empty());
-    generation_batch.enqueue();
-    let in_flight_cache = {
-        let pending = world.chunk_map.pending_generation_tasks.lock();
-        assert_eq!(pending.len(), 1);
-        Arc::clone(&pending[0].cache)
-    };
-    assert!(
-        cached_holders
-            .iter()
-            .all(|holder| !holder.is_ready_for_saving())
-    );
+    let in_flight_job = map
+        .generation_scheduler
+        .pop_next_job_for_test(&map.light_work_window_gate())
+        .expect(
+            "center StructureReferences job should be runnable once 17x17 StructureStarts exist",
+        );
+    assert_eq!(in_flight_job.pos, center_pos);
+    assert_eq!(in_flight_job.status, ChunkStatus::StructureReferences);
+    assert!(cached_holders.iter().all(|h| !h.is_ready_for_saving()));
 
-    world.chunk_map.place_ender_pearl_ticket(timed_ticket_pos);
-    assert_eq!(
-        world.chunk_map.scheduling.timed_ticket_expirations().len(),
-        1
-    );
-    assert!(
-        world
-            .chunk_map
-            .eligible_timed_ticket_expirations()
-            .is_empty(),
-        "a holder cached by a pending generation task must not age timed tickets"
-    );
+    map.place_ender_pearl_ticket(timed_ticket_pos);
+    assert_eq!(map.scheduling.timed_ticket_expirations().len(), 1);
+    assert!(map.eligible_timed_ticket_expirations().is_empty());
 
-    world.chunk_map.stop_generation_refill_loop();
-    assert!(world.chunk_map.pending_generation_tasks.lock().is_empty());
-    assert!(
-        cached_holders
-            .iter()
-            .all(|holder| !holder.is_ready_for_saving())
-    );
-    assert!(
-        world
-            .chunk_map
-            .eligible_timed_ticket_expirations()
-            .is_empty(),
-        "cancellation must not release holders still used by a spawned generation step"
-    );
+    map.stop_generation_refill_loop();
+    assert!(cached_holders.iter().all(|h| !h.is_ready_for_saving()));
+    assert!(map.eligible_timed_ticket_expirations().is_empty());
 
-    drop(in_flight_cache);
-    assert!(
-        cached_holders
-            .iter()
-            .all(|holder| holder.is_ready_for_saving())
-    );
-    assert_eq!(
-        world.chunk_map.eligible_timed_ticket_expirations().len(),
-        1,
-        "dropping the cancelled task must release every cached save dependency"
-    );
+    drop(in_flight_job);
+    assert!(cached_holders.iter().all(|h| h.is_ready_for_saving()));
+    assert_eq!(map.eligible_timed_ticket_expirations().len(), 1);
+
+    for holder in &cached_holders {
+        map.generation_scheduler.unregister_chunk(holder.get_pos());
+    }
+    assert_eq!(map.generation_scheduler.tile_count_for_test(), 0);
 
     stop_chunk_tasks(world);
 }

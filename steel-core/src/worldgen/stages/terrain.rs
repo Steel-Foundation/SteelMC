@@ -9,7 +9,7 @@ use steel_worldgen::noise::Beardifier;
 use steel_worldgen::structure::StructureStart;
 
 use crate::chunk::{
-    chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder, chunk_pyramid::ChunkStep,
+    chunk_holder::ChunkHolder, chunk_holder_cache::ChunkHolderCache, chunk_pyramid::ChunkStep,
     status::ChunkStatus,
 };
 use crate::worldgen::generator::context::WorldGenContext;

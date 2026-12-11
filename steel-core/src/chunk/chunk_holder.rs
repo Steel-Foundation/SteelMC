@@ -2,9 +2,9 @@
 use std::fmt::Debug;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
-#[cfg(feature = "slow_chunk_gen")]
-use std::time::Duration;
 use std::{io, mem};
+#[cfg(feature = "slow_chunk_gen")]
+use std::{thread::sleep as thread_sleep, time::Duration};
 
 use futures::Future;
 use rustc_hash::FxHashSet;
@@ -19,9 +19,8 @@ use steel_utils::{BlockPos, ChunkPos, PackedSectionBlockPos, SectionPos, locks::
 #[cfg(feature = "slow_chunk_gen")]
 pub static SLOW_CHUNK_GEN: AtomicBool = AtomicBool::new(false);
 
-use crate::chunk::chunk_generation_task::{
-    ChunkHolderCache, ChunkStepError, GenerationTaskBatch, NeighborReady,
-};
+use crate::chunk::chunk_holder_cache::{ChunkHolderCache, ChunkStepError, NeighborReady};
+use crate::chunk::chunk_pyramid::GENERATION_PYRAMID;
 use crate::chunk::chunk_ticket_manager::{
     ChunkTicketLevel, generation_status, is_entity_ticking, is_full,
 };
@@ -36,7 +35,6 @@ use crate::{
     ChunkMap,
     chunk::{
         Chunk,
-        chunk_generation_task::ChunkGenerationTask,
         chunk_pyramid::ChunkStep,
         full_chunk::{FullChunkPromotion, FullChunkRef},
         status::ChunkStatus,
@@ -155,8 +153,8 @@ pub struct ChunkHolder {
     data: OnceLock<Chunk>,
     published_status: AtomicU8,
     status_changed: Notify,
-    generation_task: SyncMutex<GenerationTaskState>,
-    generation_task_target: AtomicU8,
+    /// Load failure on this chunk or one of its dependencies, retained for request waiters.
+    generation_load_error: SyncMutex<Option<Arc<io::Error>>>,
     /// The last storage failure on this holder, shared by tasks waiting for the Empty step.
     storage_load_error: SyncMutex<Option<Arc<io::Error>>>,
     pos: ChunkPos,
@@ -193,13 +191,6 @@ pub struct ChunkHolder {
     changed_blocks_per_section: Box<[SyncMutex<FxHashSet<PackedSectionBlockPos>>]>,
     /// Changed light sections grouped by light layer.
     changed_light_sections: SyncMutex<ChangedLightSectionSets>,
-}
-
-#[derive(Default)]
-struct GenerationTaskState {
-    current: Option<Arc<ChunkGenerationTask>>,
-    /// A failure on this chunk or a dependency, retained for requests polling after the task exits.
-    load_error: Option<Arc<io::Error>>,
 }
 
 struct StatusWorkClaim {
@@ -322,8 +313,7 @@ impl ChunkHolder {
             data: OnceLock::new(),
             published_status: AtomicU8::new(UNPUBLISHED_STATUS),
             status_changed: Notify::new(),
-            generation_task: SyncMutex::new(GenerationTaskState::default()),
-            generation_task_target: AtomicU8::new(STATUS_NONE),
+            generation_load_error: SyncMutex::new(None),
             storage_load_error: SyncMutex::new(None),
             pos,
             load_level: AtomicU8::new(load_level.raw()),
@@ -573,64 +563,6 @@ impl ChunkHolder {
             return true;
         }
         status.get_index() > allowed as usize
-    }
-
-    /// Schedules a generation task for this chunk if needed.
-    ///
-    /// Returns `true` if a new task was actually scheduled, `false` if the chunk
-    /// already has a suitable task or is already at the target status.
-    #[inline]
-    pub(crate) fn schedule_chunk_generation_task_b(
-        &self,
-        status: ChunkStatus,
-        holders: &mut GenerationTaskBatch<'_>,
-    ) -> bool {
-        if self.is_status_disallowed(status) {
-            return false;
-        }
-
-        if self.try_chunk(status).is_some() {
-            return false;
-        }
-
-        let status_index = status.get_index() as u8;
-        let current_target = self.generation_task_target.load(Ordering::Acquire);
-        if current_target != STATUS_NONE && status_index <= current_target {
-            return false;
-        }
-
-        let task = self.generation_task.lock();
-
-        if task
-            .current
-            .as_ref()
-            .is_some_and(|task| status <= task.target_status)
-        {
-            return false;
-        }
-
-        drop(task);
-        self.reschedule_chunk_task_b(status, holders);
-        true
-    }
-
-    /// Reschedules the chunk task to the given status.
-    #[inline]
-    fn reschedule_chunk_task_b(&self, status: ChunkStatus, holders: &mut GenerationTaskBatch<'_>) {
-        let mut state = self.generation_task.lock();
-        let new_task = holders
-            .chunk_map
-            .schedule_generation_task_b(status, self.pos, holders);
-
-        let old_task = state.current.replace(new_task);
-        state.load_error = None;
-        self.generation_task_target
-            .store(status.get_index() as u8, Ordering::Release);
-        drop(state);
-
-        if let Some(old_task) = old_task {
-            old_task.cancel();
-        }
     }
 
     /// Gets access to the chunk if it has reached the given status.
@@ -1047,10 +979,196 @@ impl ChunkHolder {
         Ok(())
     }
 
-    fn record_storage_load_error(&self, error: io::Error) -> ChunkStepError {
+    /// Executes the `Empty` load-or-generate step synchronously on a generation worker thread.
+    ///
+    /// Returns `Ok(published_status)` on success, `Err(Some(io_error))` on a storage I/O
+    /// failure, or `Err(None)` if the chunk became disallowed before publication.
+    pub(crate) fn execute_empty_step_sync(
+        self: &Arc<Self>,
+        chunk_map: &Arc<ChunkMap>,
+    ) -> Result<ChunkStatus, Option<Arc<io::Error>>> {
+        let target_status = ChunkStatus::Empty;
+        if self.is_status_disallowed(target_status) {
+            return Err(None);
+        }
+
+        let Some(_status_claim) = self.claim_status_work(target_status) else {
+            return self.published_status().ok_or(None);
+        };
+
+        let storage = &chunk_map.storage;
+        let context = &chunk_map.world_gen_context;
+
+        let chunk_exists = match storage.acquire_chunk_sync(self.pos) {
+            Ok(exists) => exists,
+            Err(error) => {
+                tracing::error!(
+                    chunk = ?self.pos,
+                    "Failed to acquire chunk storage before load/generation: {error}",
+                );
+                let error = self.record_storage_load_error_arc(error);
+                return Err(Some(error));
+            }
+        };
+
+        if self.is_status_disallowed(target_status) {
+            if let Err(error) = storage.release_chunk_sync(self.pos) {
+                tracing::error!(
+                    chunk = ?self.pos,
+                    "Failed to release canceled chunk storage task: {error}",
+                );
+            }
+            return Err(None);
+        }
+
+        if chunk_exists
+            && let Some(loaded_status) = self.execute_existing_empty_step_sync(context, storage)?
+        {
+            return Ok(loaded_status);
+        }
+
+        if self.is_status_disallowed(target_status) {
+            if let Err(error) = storage.release_chunk_sync(self.pos) {
+                tracing::error!(
+                    chunk = ?self.pos,
+                    "Failed to release canceled chunk storage task: {error}",
+                );
+            }
+            return Err(None);
+        }
+
+        let step = GENERATION_PYRAMID.get_step_to(ChunkStatus::Empty);
+        let empty_cache = ChunkHolderCache::empty();
+        let world = context.world();
+        (step.task)(Arc::clone(context), step, &empty_cache, Arc::clone(self));
+        self.finish_generation_status(target_status);
+        world.on_entity_chunk_loaded(self.pos);
+
+        #[cfg(feature = "slow_chunk_gen")]
+        if SLOW_CHUNK_GEN.load(Ordering::Relaxed) {
+            thread_sleep(Duration::from_millis(200));
+        }
+
+        Ok(target_status)
+    }
+
+    fn execute_existing_empty_step_sync(
+        self: &Arc<Self>,
+        context: &Arc<WorldGenContext>,
+        storage: &ChunkStorage,
+    ) -> Result<Option<ChunkStatus>, Option<Arc<io::Error>>> {
+        let loaded = match storage.load_chunk_sync(
+            self.pos,
+            self.min_y(),
+            self.height(),
+            context.weak_world(),
+        ) {
+            Ok(Some(loaded)) => loaded,
+            Ok(None) => {
+                tracing::warn!(
+                    chunk = ?self.pos,
+                    "Chunk storage entry disappeared or was discarded as corrupt; regenerating it",
+                );
+                return Ok(None);
+            }
+            Err(error) => {
+                tracing::error!(
+                    chunk = ?self.pos,
+                    "Failed to load existing chunk; aborting generation to avoid overwriting saved data: {error}",
+                );
+                if let Err(release_error) = storage.release_chunk_sync(self.pos) {
+                    tracing::error!(
+                        chunk = ?self.pos,
+                        "Failed to release chunk storage after load failure: {release_error}",
+                    );
+                }
+                let error = self.record_storage_load_error_arc(error);
+                return Err(Some(error));
+            }
+        };
+
+        let loaded_status = loaded.status;
+        if self.is_status_disallowed(ChunkStatus::Empty) {
+            if let Err(error) = storage.release_chunk_sync(self.pos) {
+                tracing::error!(
+                    chunk = ?self.pos,
+                    "Failed to release canceled chunk storage load: {error}",
+                );
+            }
+            return Err(None);
+        }
+
+        self.store_and_publish_chunk_status(loaded.chunk, loaded_status);
+        let world = context.world();
+        world.on_entity_chunk_loaded(self.pos);
+        world.update_entity_chunk_visibility(self.pos, self.entity_visibility());
+        if !loaded.pending_entities.is_empty() {
+            world.register_loaded_chunk_entities(self.pos, loaded_status, loaded.pending_entities);
+        }
+        if loaded_status == ChunkStatus::Full {
+            self.publish_full();
+        }
+
+        #[cfg(feature = "slow_chunk_gen")]
+        if SLOW_CHUNK_GEN.load(Ordering::Relaxed) {
+            thread_sleep(Duration::from_millis(200));
+        }
+
+        Ok(Some(loaded_status))
+    }
+
+    /// Executes a non-`Empty` generation step synchronously on a generation worker thread.
+    ///
+    /// Returns `true` if `step.target_status` is now published, `false` if disallowed.
+    pub(crate) fn execute_generated_step_sync(
+        self: &Arc<Self>,
+        step: &'static ChunkStep,
+        chunk_map: &Arc<ChunkMap>,
+        cache: &Arc<ChunkHolderCache>,
+    ) -> bool {
+        let target_status = step.target_status;
+        if self.is_status_disallowed(target_status) {
+            return false;
+        }
+
+        let Some(_status_claim) = self.claim_status_work(target_status) else {
+            return self
+                .published_status()
+                .is_some_and(|published| published >= target_status);
+        };
+
+        let Some(parent_status) = target_status.parent() else {
+            panic!("Target status must have parent if not Empty");
+        };
+        let has_parent = self
+            .published_status()
+            .is_some_and(|status| parent_status <= status);
+        assert!(has_parent, "Parent chunk missing");
+
+        (step.task)(
+            Arc::clone(&chunk_map.world_gen_context),
+            step,
+            cache,
+            Arc::clone(self),
+        );
+        self.finish_generation_status(target_status);
+
+        #[cfg(feature = "slow_chunk_gen")]
+        if SLOW_CHUNK_GEN.load(Ordering::Relaxed) {
+            thread_sleep(Duration::from_millis(200));
+        }
+
+        true
+    }
+
+    fn record_storage_load_error_arc(&self, error: io::Error) -> Arc<io::Error> {
         let error = Arc::new(error);
         *self.storage_load_error.lock() = Some(Arc::clone(&error));
-        ChunkStepError::Load(error)
+        error
+    }
+
+    fn record_storage_load_error(&self, error: io::Error) -> ChunkStepError {
+        ChunkStepError::Load(self.record_storage_load_error_arc(error))
     }
 
     async fn apply_existing_empty_step(
@@ -1410,53 +1528,19 @@ impl ChunkHolder {
         self.status_changed.notify_waiters();
     }
 
-    /// Cancels the current generation task.
-    pub fn cancel_generation_task(&self) {
-        let mut state = self.generation_task.lock();
-        self.generation_task_target
-            .store(STATUS_NONE, Ordering::Release);
-        if let Some(task) = state.current.take() {
-            task.cancel();
-        }
-        state.load_error = None;
+    /// Records a load error on this holder or one of its dependencies and wakes waiters.
+    pub(crate) fn record_generation_load_error(&self, error: Arc<io::Error>) {
+        *self.generation_load_error.lock() = Some(error);
+        self.status_changed.notify_waiters();
     }
 
-    pub(crate) fn record_generation_load_error(
-        &self,
-        task: &Arc<ChunkGenerationTask>,
-        error: Arc<io::Error>,
-    ) {
-        let mut state = self.generation_task.lock();
-        if state
-            .current
-            .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, task))
-        {
-            state.load_error = Some(error);
-            self.status_changed.notify_waiters();
-        }
+    /// Clears any recorded generation load error on this holder.
+    pub(crate) fn clear_generation_load_error(&self) {
+        *self.generation_load_error.lock() = None;
     }
 
     pub(crate) fn generation_load_error(&self) -> Option<Arc<io::Error>> {
-        self.generation_task
-            .lock()
-            .load_error
-            .as_ref()
-            .map(Arc::clone)
-    }
-
-    /// Clears the current generation task if it is still the supplied task.
-    pub(crate) fn clear_generation_task_if_current(&self, task: &Arc<ChunkGenerationTask>) {
-        let mut state = self.generation_task.lock();
-        if state
-            .current
-            .as_ref()
-            .is_some_and(|current_task| Arc::ptr_eq(current_task, task))
-        {
-            state.current.take();
-            self.generation_task_target
-                .store(STATUS_NONE, Ordering::Release);
-        }
+        self.generation_load_error.lock().as_ref().map(Arc::clone)
     }
 }
 

@@ -33,8 +33,8 @@ use steel_worldgen::noise::Beardifier;
 use steel_worldgen::structure::StructureStart;
 
 use crate::chunk::Chunk;
-use crate::chunk::chunk_generation_task::ChunkHolderCache;
 use crate::chunk::chunk_holder::ChunkHolder;
+use crate::chunk::chunk_holder_cache::ChunkHolderCache;
 use crate::chunk::chunk_pyramid::{ChunkStep, GENERATION_PYRAMID};
 use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
 use crate::chunk::light::{

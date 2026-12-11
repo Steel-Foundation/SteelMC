@@ -2,7 +2,7 @@
 use std::fmt::{self, Formatter};
 use std::sync::{
     Arc, OnceLock, Weak,
-    atomic::{AtomicBool, AtomicI64, Ordering},
+    atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering},
 };
 
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
@@ -97,8 +97,12 @@ pub struct Chunk {
     pub(crate) entities: EntityStorage,
     /// Structure starts originating in this chunk.
     pub structure_starts: SyncRwLock<StructureStartMap>,
+    /// Lock-free hint that `structure_starts` may be non-empty.
+    has_structure_starts: AtomicBool,
     /// References to structures from nearby origin chunks.
     pub structure_references: SyncRwLock<StructureReferenceMap>,
+    /// Maximum Chebyshev chunk radius among entries in `structure_references`.
+    max_structure_reference_radius: AtomicU8,
     /// Section-indexed packed offsets that need vanilla postprocessing after promotion.
     pub postprocessing: SyncMutex<Box<[Vec<u16>]>>,
     /// Stable block and fluid scheduled-tick storage retained through Full promotion.
@@ -140,7 +144,9 @@ impl Chunk {
             block_entities: BlockEntityStorage::new(),
             entities: EntityStorage::new(),
             structure_starts: SyncRwLock::new(FxHashMap::default()),
+            has_structure_starts: AtomicBool::new(false),
             structure_references: SyncRwLock::new(FxHashMap::default()),
+            max_structure_reference_radius: AtomicU8::new(0),
             postprocessing: SyncMutex::new(empty_postprocessing(height)),
             scheduled_ticks: Arc::new(ChunkTickContainer::new_proto(ChunkTickLists::new(
                 BlockTickList::new_pending(),
@@ -185,6 +191,10 @@ impl Chunk {
             .refresh_emptiness_maps_from_sections(&sections)
             .expect("invalid loaded proto chunk light emptiness map length");
 
+        let has_structure_starts = !structure_starts.is_empty();
+        let max_structure_reference_radius =
+            Self::compute_max_structure_reference_radius(pos, &structure_references);
+
         let chunk = Self {
             sections,
             pos,
@@ -201,7 +211,9 @@ impl Chunk {
                 EntityStorage::new()
             },
             structure_starts: SyncRwLock::new(structure_starts),
+            has_structure_starts: AtomicBool::new(has_structure_starts),
             structure_references: SyncRwLock::new(structure_references),
+            max_structure_reference_radius: AtomicU8::new(max_structure_reference_radius),
             postprocessing: SyncMutex::new(postprocessing_from_disk(height, postprocessing)),
             scheduled_ticks: Arc::new(if status == ChunkStatus::Full {
                 ChunkTickContainer::new(ChunkTickLists::new(block_ticks, fluid_ticks))
@@ -440,6 +452,45 @@ impl Chunk {
         self.light.write()
     }
 
+    /// Returns whether this chunk may contain any structure starts.
+    #[inline]
+    #[must_use]
+    pub fn has_structure_starts(&self) -> bool {
+        self.has_structure_starts.load(Ordering::Acquire)
+    }
+
+    /// Returns the maximum Chebyshev chunk distance to any referenced structure start.
+    #[inline]
+    #[must_use]
+    pub fn max_structure_reference_radius(&self) -> u8 {
+        self.max_structure_reference_radius.load(Ordering::Acquire)
+    }
+
+    /// Updates the lock-free maximum structure-reference radius after adding references.
+    #[inline]
+    pub fn record_structure_reference_radius(&self, radius: u8) {
+        self.max_structure_reference_radius
+            .fetch_max(radius, Ordering::Release);
+    }
+
+    fn compute_max_structure_reference_radius(
+        pos: ChunkPos,
+        references: &StructureReferenceMap,
+    ) -> u8 {
+        let mut max_radius = 0_u8;
+        for source_chunks in references.values() {
+            for source_pos in source_chunks {
+                let dist = source_pos
+                    .0
+                    .x
+                    .abs_diff(pos.0.x)
+                    .max(source_pos.0.y.abs_diff(pos.0.y));
+                max_radius = max_radius.max(u8::try_from(dist).unwrap_or(u8::MAX));
+            }
+        }
+        max_radius
+    }
+
     /// Returns structure starts originating in this chunk.
     pub fn structure_starts(&self) -> RwLockReadGuard<'_, StructureStartMap> {
         self.structure_starts.read()
@@ -447,6 +498,7 @@ impl Chunk {
 
     /// Returns mutable structure starts originating in this chunk.
     pub fn structure_starts_mut(&self) -> RwLockWriteGuard<'_, StructureStartMap> {
+        self.has_structure_starts.store(true, Ordering::Release);
         self.structure_starts.write()
     }
 
@@ -595,9 +647,11 @@ impl Chunk {
     }
 
     /// Gets the section index for a given Y coordinate.
+    #[inline]
     #[must_use]
     const fn get_section_index(&self, y: i32) -> usize {
-        ((y - self.min_y) / 16) as usize
+        debug_assert!(y >= self.min_y);
+        ((y - self.min_y) as usize) >> 4
     }
 
     /// Marks the chunk as unsaved.
@@ -1106,18 +1160,25 @@ impl Chunk {
         let mut heightmaps = self.heightmaps.write();
         heightmaps.prime_from_sections(heightmap_types, min_y, height, &sections.sections);
 
-        for &(relative_y, state) in relative_writes {
-            let y = min_y + relative_y as i32;
-            for &hm_type in heightmap_types {
-                let Some(heightmap) = heightmaps.get_mut(hm_type) else {
-                    panic!("heightmap {hm_type:?} missing after priming");
-                };
-                heightmap.update(local_x, y, local_z, state, get_block);
+        for &hm_type in heightmap_types {
+            let Some(heightmap) = heightmaps.get_mut(hm_type) else {
+                panic!("heightmap {hm_type:?} missing after priming");
+            };
+            let mut first_available = heightmap.get_first_available(local_x, local_z);
+            for &(relative_y, state) in relative_writes {
+                let y = min_y + relative_y as i32;
+                if y <= first_available - 2 {
+                    continue;
+                }
+                if heightmap.update(local_x, y, local_z, state, get_block) {
+                    first_available = heightmap.get_first_available(local_x, local_z);
+                }
             }
         }
     }
 
     /// Gets a block state at the given position.
+    #[inline]
     #[must_use]
     pub fn get_block_state(&self, pos: BlockPos) -> BlockStateId {
         let y = pos.0.y;

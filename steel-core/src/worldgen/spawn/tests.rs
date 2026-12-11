@@ -30,7 +30,7 @@ use super::{
 use crate::{
     bootstrap::init_globals,
     chunk::{
-        chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder,
+        chunk_holder::ChunkHolder, chunk_holder_cache::ChunkHolderCache,
         chunk_pyramid::GENERATION_PYRAMID, chunk_ticket_manager::ChunkTicketLevel,
         status::ChunkStatus,
     },

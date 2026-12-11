@@ -23,8 +23,8 @@ use toml::map::Map;
 
 use steel_core::bootstrap::init_globals;
 use steel_core::chunk::Chunk;
-use steel_core::chunk::chunk_generation_task::ChunkHolderCache;
 use steel_core::chunk::chunk_holder::ChunkHolder;
+use steel_core::chunk::chunk_holder_cache::ChunkHolderCache;
 use steel_core::chunk::chunk_map::ChunkMap;
 use steel_core::chunk::chunk_pyramid::{ChunkDependencies, ChunkStep, GENERATION_PYRAMID};
 use steel_core::chunk::chunk_status_tasks::ChunkStatusTasks;

@@ -2,7 +2,7 @@ use std::{
     io, mem,
     sync::{
         Arc, Weak,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -66,7 +66,7 @@ use crate::chunk::player_chunk_view::PlayerChunkView;
 use crate::chunk::simulation_ticket_manager::SimulationLevelChange;
 use crate::chunk::{
     Chunk,
-    chunk_generation_task::{ChunkGenerationTask, GenerationTaskBatch},
+    chunk_generation_scheduler::ChunkGenerationScheduler,
     full_chunk::{BlockRandomPositionGenerator, FullChunkRef},
     section::RandomTickSectionBits,
     status::ChunkStatus,
@@ -93,7 +93,7 @@ use light_update_state::{InFlightLightUpdates, LightUpdateState, PendingChunkLig
 #[cfg(feature = "region-generation")]
 pub use region_generation::RegionGenerationError;
 
-const GENERATION_THREAD_MULTIPLE: usize = 2;
+const GENERATION_LOOKAHEAD_MULTIPLE: usize = 2;
 // Vanilla applies this limit independently to block ticks and fluid ticks.
 const MAX_SCHEDULED_TICKS_PER_TICK: usize = 65_536;
 /// Squared block distance from a chunk center within which a non-spectator
@@ -232,8 +232,8 @@ pub struct ChunkMap {
     pub(crate) chunks: scc::HashMap<ChunkPos, Arc<ChunkHolder>, FxBuildHasher>,
     /// Map of chunks currently being unloaded.
     pub(crate) unloading_chunks: scc::HashMap<ChunkPos, Arc<ChunkHolder>, FxBuildHasher>,
-    /// Queue of pending generation tasks.
-    pub pending_generation_tasks: SyncMutex<Vec<Arc<ChunkGenerationTask>>>,
+    /// Reactive 4-ring DAG generation scheduler.
+    pub(crate) generation_scheduler: ChunkGenerationScheduler,
     /// Tracker for generation, save, and unload tasks.
     pub task_tracker: TaskTracker,
     /// Authoritative ticket storage and loading/simulation propagation.
@@ -268,63 +268,10 @@ pub struct ChunkMap {
     light_updates_progress_notify: Notify,
     /// Radius-2 work-window gate for light-engine worksets.
     light_work_window_gate: Arc<LightWorkWindowGate>,
-    /// Number of top-level generation tasks currently running.
-    running_generation_tasks: AtomicUsize,
-    /// Wakes the generation refill loop when pending/running task state changes.
-    generation_refill_notify: Notify,
-    /// Cancels the generation refill loop without cancelling active generation tasks.
-    generation_refill_cancel_token: CancellationToken,
-    /// Fast shutdown flag for the generation refill loop.
+    /// Fast shutdown flag mirroring `generation_scheduler.is_stopped()`.
     generation_refill_stopped: AtomicBool,
-    /// Whether the notify-driven refill loop has been started for this map.
-    generation_refill_started: AtomicBool,
-    /// Parent cancellation token for all generation tasks.
-    /// Child tokens are created per-task; cancelling this cancels everything.
+    /// Parent cancellation token for all generation work.
     pub cancel_token: CancellationToken,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct GenerationTaskPriority {
-    simulation_bucket: u8,
-    simulation_level: ChunkTicketLevel,
-    load_level: ChunkTicketLevel,
-}
-
-impl GenerationTaskPriority {
-    const fn for_levels(
-        load_level: Option<ChunkTicketLevel>,
-        simulation_level: Option<ChunkTicketLevel>,
-    ) -> Self {
-        let simulation_bucket = if simulation_level.is_some() { 0 } else { 1 };
-        Self {
-            simulation_bucket,
-            simulation_level: match simulation_level {
-                Some(level) => level,
-                None => ChunkTicketLevel::MAX,
-            },
-            load_level: match load_level {
-                Some(level) => level,
-                None => ChunkTicketLevel::MAX,
-            },
-        }
-    }
-}
-
-struct RunningGenerationTaskPermit {
-    chunk_map: Arc<ChunkMap>,
-    task: Arc<ChunkGenerationTask>,
-}
-
-impl Drop for RunningGenerationTaskPermit {
-    fn drop(&mut self) {
-        self.task
-            .center_holder()
-            .clear_generation_task_if_current(&self.task);
-        self.chunk_map
-            .running_generation_tasks
-            .fetch_sub(1, Ordering::AcqRel);
-        self.chunk_map.notify_generation_refill();
-    }
 }
 
 impl ChunkMap {
@@ -386,7 +333,7 @@ impl ChunkMap {
         Self {
             chunks: scc::HashMap::default(),
             unloading_chunks: scc::HashMap::default(),
-            pending_generation_tasks: SyncMutex::new(Vec::new()),
+            generation_scheduler: ChunkGenerationScheduler::new(),
             task_tracker: TaskTracker::new(),
             scheduling: ChunkSchedulingCoordinator::new(
                 ticket_storage,
@@ -413,11 +360,7 @@ impl ChunkMap {
             light_updates: SyncMutex::new(LightUpdateState::default()),
             light_updates_progress_notify: Notify::new(),
             light_work_window_gate: Arc::new(LightWorkWindowGate::new()),
-            running_generation_tasks: AtomicUsize::new(0),
-            generation_refill_notify: Notify::new(),
-            generation_refill_cancel_token: CancellationToken::new(),
             generation_refill_stopped: AtomicBool::new(false),
-            generation_refill_started: AtomicBool::new(false),
             cancel_token: CancellationToken::new(),
         }
     }
@@ -426,53 +369,36 @@ impl ChunkMap {
         Arc::clone(&self.light_work_window_gate)
     }
 
-    /// Starts the notify-driven generation refill loop for this chunk map.
-    pub fn start_generation_refill_loop(self: &Arc<Self>) {
-        if self.generation_refill_started.swap(true, Ordering::AcqRel) {
-            return;
-        }
-
-        let chunk_map = Arc::clone(self);
-        self.task_tracker.spawn_on(
-            async move {
-                loop {
-                    tokio::select! {
-                        () = chunk_map.generation_refill_cancel_token.cancelled() => break,
-                        () = chunk_map.generation_refill_notify.notified() => {
-                            chunk_map.run_generation_tasks_b();
-                        }
-                    }
-                }
-            },
-            self.chunk_runtime.handle(),
-        );
+    pub(crate) fn max_running_generation_tasks(&self) -> usize {
+        self.generation_pool.current_num_threads().max(1) * GENERATION_LOOKAHEAD_MULTIPLE
     }
 
-    /// Stops the generation refill loop and cancels work that has not started.
-    /// Active generation tasks are left alone for the task tracker to drain.
+    fn install_light_gate_wake_callback(self: &Arc<Self>) {
+        let weak_map = Arc::downgrade(self);
+        self.light_work_window_gate
+            .set_on_release(Arc::new(move || {
+                if let Some(map) = weak_map.upgrade()
+                    && map.generation_scheduler.has_ready_light()
+                {
+                    map.generation_scheduler.wake_workers(&map);
+                }
+            }));
+    }
+
+    /// Starts (or resumes) background chunk generation worker dispatch.
+    pub fn start_generation_refill_loop(self: &Arc<Self>) {
+        self.generation_refill_stopped
+            .store(false, Ordering::Release);
+        self.install_light_gate_wake_callback();
+        self.generation_scheduler.start(self);
+    }
+
+    /// Stops new chunk generation work from starting.
+    /// In-flight generation steps finish and release their `task_tracker` tokens.
     pub fn stop_generation_refill_loop(&self) {
         self.generation_refill_stopped
             .store(true, Ordering::Release);
-        self.generation_refill_cancel_token.cancel();
-        self.generation_refill_notify.notify_waiters();
-
-        let pending = mem::take(&mut *self.pending_generation_tasks.lock());
-        for task in pending {
-            task.cancel();
-            task.center_holder().clear_generation_task_if_current(&task);
-        }
-    }
-
-    pub(crate) fn notify_generation_refill(&self) {
-        self.generation_refill_notify.notify_one();
-    }
-
-    fn run_or_notify_generation_refill(&self) {
-        if self.generation_refill_started.load(Ordering::Acquire) {
-            self.notify_generation_refill();
-        } else {
-            self.run_generation_tasks_b();
-        }
+        self.generation_scheduler.stop();
     }
 
     /// Whether an active holder permits Full status, including pending generation.
@@ -637,11 +563,13 @@ impl ChunkMap {
         if !active || holder.is_status_disallowed(status) {
             return false;
         }
-        let mut generation_batch = GenerationTaskBatch::new(self);
-        if holder.schedule_chunk_generation_task_b(status, &mut generation_batch) {
-            generation_batch.enqueue();
-            self.notify_generation_refill();
-        }
+        let target = generation_status(holder.load_level())
+            .unwrap_or(status)
+            .max(status);
+        self.generation_scheduler
+            .register_or_update_chunk(holder.get_pos(), holder, target);
+        self.install_light_gate_wake_callback();
+        self.generation_scheduler.wake_workers(self);
         true
     }
 
@@ -1153,6 +1081,7 @@ impl ChunkMap {
             let readiness = holder.ticking_readiness_snapshot().readiness();
             let previous_visibility = holder.entity_visibility();
             holder.set_simulation_level(change.new_level);
+            self.generation_scheduler.refresh_priority(change.pos);
             let previous_membership = Self::ticking_snapshot_membership(readiness, previous_level);
             let current_membership = Self::ticking_snapshot_membership(readiness, change.new_level);
             snapshot_changed |= previous_membership != current_membership;
@@ -1290,27 +1219,21 @@ impl ChunkMap {
         {
             let _span = tracing::trace_span!("schedule_generation").entered();
             let start = Instant::now();
-            timings.scheduled_count = {
-                let mut generation_batch = GenerationTaskBatch::new(self);
-                let requested = holders_to_schedule
-                    .iter()
-                    .filter(|(holder, level)| {
-                        let Some(status) = generation_status(Some(*level)) else {
-                            return false;
-                        };
-                        holder.schedule_chunk_generation_task_b(status, &mut generation_batch)
-                    })
-                    .count();
-                generation_batch.enqueue();
-                requested
-            };
+            timings.scheduled_count = holders_to_schedule
+                .iter()
+                .filter(|(holder, level)| {
+                    generation_status(Some(*level))
+                        .is_some_and(|status| holder.try_chunk(status).is_none())
+                })
+                .count();
             timings.schedule_generation = start.elapsed();
         }
 
         {
             let _span = tracing::trace_span!("run_generation").entered();
             let start = Instant::now();
-            self.run_or_notify_generation_refill();
+            self.install_light_gate_wake_callback();
+            self.generation_scheduler.wake_workers(self);
             timings.run_generation = start.elapsed();
         }
 

@@ -10,8 +10,8 @@ use steel_utils::ChunkPos;
 
 use super::ChunkMap;
 use crate::chunk::{
-    chunk_generation_task::ChunkHolderCache,
     chunk_holder::ChunkHolder,
+    chunk_holder_cache::ChunkHolderCache,
     chunk_pyramid::{ChunkStep, GENERATION_PYRAMID},
     chunk_ticket_manager::ticket_level_for_status,
     light::LIGHT_CACHE_RADIUS,

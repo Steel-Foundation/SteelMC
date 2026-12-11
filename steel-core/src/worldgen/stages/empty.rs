@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use crate::chunk::{
     Chunk,
-    chunk_generation_task::ChunkHolderCache,
     chunk_holder::ChunkHolder,
+    chunk_holder_cache::ChunkHolderCache,
     chunk_pyramid::ChunkStep,
     section::{ChunkSection, Sections},
 };

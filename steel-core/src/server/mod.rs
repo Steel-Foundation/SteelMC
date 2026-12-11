@@ -177,12 +177,25 @@ const CHUNK_SENDING_TPS: u64 = 20;
 /// Work duration at which background chunk work is considered slow.
 const SLOW_CHUNK_TICK_THRESHOLD: Duration = Duration::from_millis(50);
 
+const AUTO_CHUNK_ENCODING_DIVISOR: usize = 4;
+const MIN_AUTO_CHUNK_ENCODING_THREADS: usize = 2;
+const MAX_AUTO_CHUNK_ENCODING_THREADS: usize = 8;
+
 fn configured_chunk_generation_threads(configured_threads: Option<usize>) -> Option<usize> {
     cap_positive_thread_count(configured_threads, available_worker_threads())
 }
 
-fn configured_chunk_encoding_threads(configured_threads: Option<usize>) -> Option<usize> {
-    cap_positive_thread_count(configured_threads, available_worker_threads())
+fn configured_chunk_encoding_threads(configured_threads: Option<usize>) -> usize {
+    let available = available_worker_threads().max(1);
+    if let Some(capped) = cap_positive_thread_count(configured_threads, available) {
+        return capped;
+    }
+    (available / AUTO_CHUNK_ENCODING_DIVISOR)
+        .clamp(
+            MIN_AUTO_CHUNK_ENCODING_THREADS,
+            MAX_AUTO_CHUNK_ENCODING_THREADS,
+        )
+        .min(available)
 }
 
 fn cap_positive_thread_count(
@@ -710,14 +723,11 @@ impl Server {
                 .map_err(|e| format!("failed to create generation thread pool: {e}"))?
         });
         let chunk_encoding_pool = Arc::new({
-            let mut builder =
-                ThreadPoolBuilder::new().thread_name(|i| format!("rayon-chunk-encode-{i}"));
-            if let Some(chunk_encoding_threads) =
-                configured_chunk_encoding_threads(config.chunk_encoding_threads)
-            {
-                builder = builder.num_threads(chunk_encoding_threads);
-            }
-            builder
+            let chunk_encoding_threads =
+                configured_chunk_encoding_threads(config.chunk_encoding_threads);
+            ThreadPoolBuilder::new()
+                .thread_name(|i| format!("rayon-chunk-encode-{i}"))
+                .num_threads(chunk_encoding_threads)
                 .build()
                 .map_err(|e| format!("failed to create chunk encoding thread pool: {e}"))?
         });

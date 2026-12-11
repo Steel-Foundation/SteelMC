@@ -134,7 +134,8 @@ impl ChunkRequestInner {
 /// game-tick boundary.
 pub struct ChunkRequestHandle {
     inner: Option<ChunkRequestInner>,
-    pending_positions: Option<Vec<ChunkPos>>,
+    /// Cached holders for unresolved positions, populated once after the request's tickets commit.
+    pending_holders: Option<Vec<Arc<ChunkHolder>>>,
 }
 
 impl ChunkRequestHandle {
@@ -149,7 +150,7 @@ impl ChunkRequestHandle {
                 status: request.status,
                 ticket_kind: request.ticket_kind,
             }),
-            pending_positions: None,
+            pending_holders: None,
         }
     }
 
@@ -209,24 +210,47 @@ impl ChunkRequestHandle {
         }
     }
 
-    /// Rechecks only unresolved positions once the request's tickets keep ready chunks loaded.
+    /// Rechecks only unresolved holders once the request's tickets keep ready chunks loaded.
+    ///
+    /// Resolves `Arc<ChunkHolder>` once after commit so subsequent polls avoid map lookups
+    /// and drop each holder reference as soon as it reaches the requested status.
     pub(crate) fn poll_incrementally(&mut self) -> ChunkRequestState {
         let Some(inner) = &self.inner else {
             return ChunkRequestState::Cancelled;
         };
+        if inner.lease.positions.is_empty() {
+            return ChunkRequestState::Ready;
+        }
         if !inner.tickets_committed() {
             return self.poll();
         }
 
-        let pending = self
-            .pending_positions
-            .get_or_insert_with(|| inner.lease.positions.to_vec());
-        pending.retain(|&pos| !inner.position_is_ready(pos));
+        let status = inner.status;
+        let total = inner.lease.positions.len();
+        let pending = if let Some(pending) = self.pending_holders.as_mut() {
+            pending.retain(|holder| holder.try_chunk(status).is_none());
+            pending
+        } else {
+            let mut unresolved = Vec::with_capacity(total);
+            for &pos in &inner.lease.positions {
+                let Some(holder) = inner
+                    .lease
+                    .chunk_map
+                    .chunks
+                    .read_sync(&pos, |_, holder| Arc::clone(holder))
+                else {
+                    return self.poll();
+                };
+                if holder.try_chunk(status).is_none() {
+                    unresolved.push(holder);
+                }
+            }
+            self.pending_holders.insert(unresolved)
+        };
 
         if pending.is_empty() {
             ChunkRequestState::Ready
         } else {
-            let total = inner.lease.positions.len();
             ChunkRequestState::Pending {
                 ready: total - pending.len(),
                 total,
@@ -284,7 +308,7 @@ impl ChunkRequestHandle {
 
     /// Cancels the request and releases its tickets.
     pub fn cancel(&mut self) {
-        self.pending_positions = None;
+        self.pending_holders = None;
         drop(self.inner.take());
     }
 }
@@ -428,7 +452,7 @@ mod tests {
             ChunkRequestState::Pending { ready: 1, total: 1 }
         );
         assert_eq!(second.poll_incrementally(), second.poll());
-        assert!(second.pending_positions.is_none());
+        assert!(second.pending_holders.is_none());
         assert!(second.ready_chunks().is_none());
         assert!(!second.tickets_committed());
 
@@ -436,7 +460,12 @@ mod tests {
         assert!(second.ready_chunks().is_some());
         assert!(second.tickets_committed());
         assert_eq!(second.poll_incrementally(), ChunkRequestState::Ready);
-        assert_eq!(second.pending_positions.as_deref(), Some([].as_slice()));
+        assert!(
+            second
+                .pending_holders
+                .as_deref()
+                .is_some_and(<[_]>::is_empty)
+        );
     }
 
     #[test]

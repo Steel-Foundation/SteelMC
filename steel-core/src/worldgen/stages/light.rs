@@ -4,8 +4,8 @@ use steel_utils::SectionPos;
 
 use super::leaf_distance::resolve_generated_leaf_distances;
 use crate::chunk::{
-    chunk_generation_task::ChunkHolderCache,
     chunk_holder::ChunkHolder,
+    chunk_holder_cache::ChunkHolderCache,
     chunk_pyramid::ChunkStep,
     light::{
         BlockLightChunkEdgeChecks, LightCacheLayout, LightCacheSetupRadius, LightLayer,

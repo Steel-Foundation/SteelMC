@@ -3,7 +3,7 @@ use std::sync::Arc;
 use steel_worldgen::structure::StructureReferenceMap;
 
 use crate::chunk::{
-    chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder, chunk_pyramid::ChunkStep,
+    chunk_holder::ChunkHolder, chunk_holder_cache::ChunkHolderCache, chunk_pyramid::ChunkStep,
     status::ChunkStatus,
 };
 use crate::worldgen::generator::ChunkGenerator;
@@ -53,6 +53,9 @@ pub(crate) fn generate_references(
             let Some(source_chunk) = source_holder.try_chunk(ChunkStatus::StructureStarts) else {
                 continue;
             };
+            if !source_chunk.has_structure_starts() {
+                continue;
+            }
 
             for (structure_id, start) in source_chunk.structure_starts().iter() {
                 // Empty-pieces starts have no BB and are not valid. `start.bounding_box`
@@ -79,13 +82,24 @@ pub(crate) fn generate_references(
         let target_chunk = holder
             .try_chunk(ChunkStatus::StructureStarts)
             .expect("Chunk not found");
+        let mut max_radius = 0_u8;
         let mut target_references = target_chunk.structure_references_mut();
         for (structure_id, source_chunks) in references {
+            for source_pos in &source_chunks {
+                let dist = source_pos
+                    .0
+                    .x
+                    .abs_diff(target_x)
+                    .max(source_pos.0.y.abs_diff(target_z));
+                max_radius = max_radius.max(u8::try_from(dist).unwrap_or(u8::MAX));
+            }
             target_references
                 .entry(structure_id)
                 .or_default()
                 .extend(source_chunks);
         }
+        drop(target_references);
+        target_chunk.record_structure_reference_radius(max_radius);
         target_chunk.mark_dirty();
     }
 }
