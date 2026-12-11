@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["SavedStructureInfo"],"mod":["claims","lookahead"],"struct":["MapStructureSearch"]};

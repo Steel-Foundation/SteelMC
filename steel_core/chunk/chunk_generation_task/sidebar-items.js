@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["ChunkHolderCacheEntries","ChunkStepError"],"struct":["CacheBounds","ChunkGenerationTask","ChunkHolderCache","GenerationTaskBatch"],"type":["NeighborReady"]};

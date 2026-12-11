@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"struct":["CompletionState","LootCompletion","LootOperation","PreparedLoot"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["APPLY_ORDER","EFFECT_TYPE_COUNT","FIRE_IGNITE_TICKS","LAVA_IGNITE_TICKS","NO_STEP"],"enum":["InsideBlockEffectType"],"struct":["InsideBlockEffectCollector"],"type":["InsideBlockEffectCallback"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_DURATION","SPAWN_EYE_OFFSET"],"struct":["SpectralArrowEntity"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BYTES_PER_WORD","MAX_PACKED_BYTES"],"fn":["copy_words","invalid_data","invalid_entry","pack_index_bytes","pack_local","pack_longs_iter","pack_remapped","pack_u32_iter","packed_bytes","translate_words","widen_to_nibbles"]};

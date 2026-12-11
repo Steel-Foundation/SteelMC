@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["CorruptChunkData","RegionReadError"],"mod":["structure_info"],"struct":["PreparedChunkSave","RegionHandle","RegionManager"]};

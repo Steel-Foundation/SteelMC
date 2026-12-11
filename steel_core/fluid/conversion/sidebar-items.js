@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["can_flow_down_into","get_new_liquid","get_new_liquid_with_behavior","get_slope_distance","get_spread","is_hole"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["register"],"mod":["direct","resumable","vanilla_loot_tables"]};

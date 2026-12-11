@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["with_modifier"],"struct":["ModifiedAsyncLootOutput","StackSplitter"],"trait":["LootAsyncOutput"],"type":["LootAsyncModifier","LootFuture","LootModifier","LootOutput"]};
