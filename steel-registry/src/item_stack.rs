@@ -20,10 +20,10 @@ use crate::damage_type::DamageTypeRef;
 use crate::data_components::vanilla_components::{
     ATTACK_RANGE, ATTRIBUTE_MODIFIERS, AttackRange, BUNDLE_CONTENTS, CHARGED_PROJECTILES,
     CONTAINER, CUSTOM_DATA, CUSTOM_NAME, DAMAGE, DAMAGE_RESISTANT, DAMAGE_TYPE, ENCHANTABLE,
-    ENCHANTMENTS, EQUIPPABLE, Equippable, ITEM_NAME, ItemAttributeModifiers, ItemEnchantments,
-    MAX_DAMAGE, MAX_STACK_SIZE, MINIMUM_ATTACK_CHARGE, OMINOUS_BOTTLE_AMPLIFIER,
-    OminousBottleAmplifier, PIERCING_WEAPON, PiercingWeapon, REPAIRABLE, STORED_ENCHANTMENTS, TOOL,
-    Tool, UNBREAKABLE, WEAPON, WRITTEN_BOOK_CONTENT, Weapon,
+    ENCHANTMENT_GLINT_OVERRIDE, ENCHANTMENTS, EQUIPPABLE, Equippable, ITEM_NAME,
+    ItemAttributeModifiers, ItemEnchantments, MAX_DAMAGE, MAX_STACK_SIZE, MINIMUM_ATTACK_CHARGE,
+    OMINOUS_BOTTLE_AMPLIFIER, OminousBottleAmplifier, PIERCING_WEAPON, PiercingWeapon, REPAIRABLE,
+    STORED_ENCHANTMENTS, TOOL, Tool, UNBREAKABLE, WEAPON, WRITTEN_BOOK_CONTENT, Weapon,
 };
 use crate::data_components::{
     Component, ComponentData, ComponentPatchEntry, CustomData, DataComponentMap,
@@ -265,24 +265,10 @@ impl ItemStack {
         has_infinite_materials: bool,
         random: &mut impl Random,
     ) -> bool {
-        if !self.is_damageable_item() {
+        let Some(new_damage) = self.durability_after_hurt(amount, has_infinite_materials, random)
+        else {
             return false;
-        }
-
-        if has_infinite_materials {
-            return false;
-        }
-
-        let effective_amount = self.process_durability_change(amount, random);
-
-        if effective_amount == 0 {
-            return false;
-        }
-
-        let new_damage = self.get_damage_value() + effective_amount;
-
-        // TODO: Trigger ITEM_DURABILITY_CHANGED advancement criteria
-
+        };
         self.set_damage_value(new_damage);
 
         if self.is_broken() {
@@ -294,6 +280,41 @@ impl ItemStack {
         }
 
         false
+    }
+
+    /// Damages the item without ever breaking it.
+    ///
+    /// Vanilla `ItemStack.hurtWithoutBreaking` clamps the resulting damage to
+    /// `max_damage - 1`, leaving the stack at one durability point.
+    pub fn hurt_without_breaking(&mut self, amount: i32, has_infinite_materials: bool) {
+        let mut random = Xoroshiro::from_seed_unmixed(rand::rng().random());
+        let Some(new_damage) =
+            self.durability_after_hurt(amount, has_infinite_materials, &mut random)
+        else {
+            return;
+        };
+        self.set_damage_value(new_damage.min(self.get_max_damage() - 1));
+    }
+
+    /// Applies the shared damageable/infinite-material checks and returns the
+    /// resulting damage value, or `None` when nothing changed.
+    fn durability_after_hurt(
+        &self,
+        amount: i32,
+        has_infinite_materials: bool,
+        random: &mut impl Random,
+    ) -> Option<i32> {
+        if !self.is_damageable_item() || has_infinite_materials {
+            return None;
+        }
+
+        let effective_amount = self.process_durability_change(amount, random);
+        if effective_amount == 0 {
+            return None;
+        }
+
+        // TODO: Trigger ITEM_DURABILITY_CHANGED advancement criteria
+        Some(self.get_damage_value() + effective_amount)
     }
 
     fn process_durability_change(&self, amount: i32, random: &mut impl Random) -> i32 {
@@ -595,6 +616,15 @@ impl ItemStack {
     #[must_use]
     pub fn get_enchantments(&self) -> Option<&ItemEnchantments> {
         self.get(ENCHANTMENTS)
+    }
+
+    /// Steel does not model per-item `Item.isFoil` overrides, so every item falls
+    /// back to the base enchantment check.
+    #[must_use]
+    pub fn has_foil(&self) -> bool {
+        self.get(ENCHANTMENT_GLINT_OVERRIDE)
+            .copied()
+            .unwrap_or_else(|| self.is_enchanted())
     }
 
     /// Vanilla `EnchantmentHelper.getEnchantmentsForCrafting`: enchanted books

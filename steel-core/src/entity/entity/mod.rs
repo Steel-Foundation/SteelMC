@@ -1683,6 +1683,11 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
 
     /// Visits vanilla `Entity.getWeaponItem` without copying inventory state.
     fn with_weapon_item(&self, visitor: &mut dyn FnMut(Option<&ItemStack>)) {
+        self.default_with_weapon_item(visitor);
+    }
+
+    /// Base `getWeaponItem` body for overrides that need the main-hand item.
+    fn default_with_weapon_item(&self, visitor: &mut dyn FnMut(Option<&ItemStack>)) {
         let Some(living) = self.as_living_entity() else {
             visitor(None);
             return;
