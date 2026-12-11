@@ -12,7 +12,7 @@ const BASE_TRADE_COST_RANDOM_BOUND: i32 = 5;
 const TRADE_COST_RANDOM_BOUND_PER_LEVEL: i32 = 10;
 
 pub(super) fn enchant_randomly(
-    random: &mut impl Random,
+    random: &mut dyn Random,
     item: &mut ItemStack,
     options: impl Iterator<Item = EnchantmentRef>,
     only_compatible: bool,
@@ -54,7 +54,7 @@ pub(super) fn enchant_randomly(
 }
 
 pub(super) fn enchant_with_levels(
-    random: &mut impl Random,
+    random: &mut dyn Random,
     item: &mut ItemStack,
     levels: i32,
     options: impl Iterator<Item = EnchantmentRef>,

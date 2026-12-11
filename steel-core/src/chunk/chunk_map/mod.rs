@@ -475,6 +475,12 @@ impl ChunkMap {
         }
     }
 
+    /// Whether an active holder permits Full status, including pending generation.
+    pub(crate) fn has_chunk(&self, pos: ChunkPos) -> bool {
+        self.lookup_active_holder(pos)
+            .is_some_and(|holder| !holder.is_status_disallowed(ChunkStatus::Full))
+    }
+
     /// Executes a function with access to a fully loaded chunk.
     /// Returns `None` if the chunk is not loaded or not at Full status.
     pub fn with_full_chunk<F, R>(&self, pos: ChunkPos, f: F) -> Option<R>
@@ -614,6 +620,59 @@ impl ChunkMap {
 
     pub(crate) fn is_ticket_receipt_committed(&self, receipt: ChunkTicketReceipt) -> bool {
         self.scheduling.is_receipt_committed(receipt)
+    }
+
+    /// Schedules work for a worker's existing holder while its generation
+    /// dependencies are protected against chunk-source lifecycle changes.
+    pub(crate) fn schedule_existing_chunk_generation(
+        self: &Arc<Self>,
+        holder: &Arc<ChunkHolder>,
+        status: ChunkStatus,
+    ) -> bool {
+        let _source_phase_guard = self.source_phase_guard.lock();
+        let active = self
+            .chunks
+            .read_sync(&holder.get_pos(), |_, active| Arc::ptr_eq(holder, active))
+            .unwrap_or(false);
+        if !active || holder.is_status_disallowed(status) {
+            return false;
+        }
+        let mut generation_batch = GenerationTaskBatch::new(self);
+        if holder.schedule_chunk_generation_task_b(status, &mut generation_batch) {
+            generation_batch.enqueue();
+            self.notify_generation_refill();
+        }
+        true
+    }
+
+    /// Waits for the chunk-source phase to install a request's ticket, then for
+    /// the holder to publish the requested status.
+    pub(crate) async fn wait_for_requested_chunk(
+        &self,
+        receipt: ChunkTicketReceipt,
+        pos: ChunkPos,
+        status: ChunkStatus,
+    ) -> io::Result<Arc<ChunkHolder>> {
+        let ready = async {
+            self.scheduling.wait_for_receipt(receipt).await;
+            let holder = self
+                .chunks
+                .read_sync(&pos, |_, holder| Arc::clone(holder))
+                .ok_or_else(|| io::Error::other(format!("committed request lost chunk {pos:?}")))?;
+            if holder.await_chunk_or_load_error(status).await?.is_none() {
+                return Err(io::Error::other(format!(
+                    "chunk {pos:?} cannot reach requested status {status:?}"
+                )));
+            }
+            Ok(holder)
+        };
+        tokio::select! {
+            result = ready => result,
+            () = self.cancel_token.cancelled() => Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "chunk generation was cancelled",
+            )),
+        }
     }
 
     /// Drives startup scheduling until a full square is ready, runs `f`, then

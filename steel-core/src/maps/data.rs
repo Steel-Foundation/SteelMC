@@ -9,8 +9,13 @@ use text_components::TextComponent;
 use steel_math::{DEGREE_180, DEGREE_360};
 use steel_protocol::packets::game::{CMapItemData, MapDecoration, MapPatch};
 use steel_registry::{
-    DyeColor, RegistryReference, data_components::vanilla_components::MapId,
-    map_decoration_type::MapDecorationTypeRef, vanilla_map_decoration_types,
+    DyeColor, RegistryReference,
+    data_components::vanilla_components::{
+        MAP_DECORATIONS, MapDecorationEntry, MapDecorations, MapId,
+    },
+    item_stack::ItemStack,
+    map_decoration_type::MapDecorationTypeRef,
+    vanilla_map_decoration_types,
 };
 use steel_utils::{BlockPos, Identifier};
 
@@ -133,6 +138,27 @@ impl MapItemSavedData {
     pub const fn is_tracked_count_over_limit(&self, limit: usize) -> bool {
         self.tracked_decoration_count > limit
     }
+    /// Stores an exploration target on the stack, ready to become a live marker
+    /// when the map is carried or displayed in a frame.
+    pub fn add_target_decoration(
+        stack: &mut ItemStack,
+        pos: BlockPos,
+        key: String,
+        decoration_type: MapDecorationTypeRef,
+    ) {
+        let entry = MapDecorationEntry::new(
+            RegistryReference::new(decoration_type),
+            f64::from(pos.0.x),
+            f64::from(pos.0.z),
+            DEGREE_180,
+        );
+        let decorations = stack
+            .get(MAP_DECORATIONS)
+            .unwrap_or(&MapDecorations::EMPTY)
+            .with_decoration(key, entry);
+        stack.set(MAP_DECORATIONS, decorations);
+    }
+
     pub(super) fn register_holder(&mut self, player: &Arc<Player>) -> usize {
         if let Some(index) = self
             .carried_by

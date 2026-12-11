@@ -20,6 +20,7 @@ use crate::block_entity::{BLOCK_ENTITIES, BlockEntityTicker};
 use crate::inventory::container::calculate_redstone_signal_from_containers;
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
 use crate::inventory::menu::kinds::furnace_menu;
+use crate::loot::OperationResult;
 use crate::player::Player;
 use crate::world::{LevelReader, World};
 
@@ -175,8 +176,8 @@ macro_rules! impl_furnace_block {
                 world: &World,
                 pos: BlockPos,
                 _direction: Direction,
-            ) -> i32 {
-                analog_output(world, pos)
+            ) -> OperationResult<i32> {
+                Ok(analog_output(world, pos))
             }
         }
     };

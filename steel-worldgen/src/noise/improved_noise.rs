@@ -37,6 +37,21 @@ pub struct ImprovedNoise {
     zo_fraction: f64,
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct PreparedSmearedNoiseY<const N: usize> {
+    floor: Simd<i32, N>,
+    relative: Simd<f32, N>,
+    alpha: Simd<f32, N>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct PreparedSmearedNoiseXz {
+    x: i32,
+    z: i32,
+    relative_x: f32,
+    relative_z: f32,
+}
+
 impl ImprovedNoise {
     /// Creates a new `ImprovedNoise` from a random source.
     ///
@@ -160,7 +175,7 @@ impl ImprovedNoise {
             (x - f64::from(floor_x)) as f32,
             relative_ys,
             (z - f64::from(floor_z)) as f32,
-            relative_ys,
+            smoothstep_simd(relative_ys),
         )
     }
 
@@ -226,12 +241,19 @@ impl ImprovedNoise {
         original_z: f64,
         fudge_y_scale: f64,
     ) -> Simd<f32, N> {
-        let x = steel_math::wrap(original_x) + self.xo;
+        let y = self.prepare_smeared_noise_y(original_ys, fudge_y_scale);
+        let xz = self.prepare_smeared_noise_xz(original_x, original_z);
+        self.sample_prepared_smeared_noise(&xz, &y)
+    }
+
+    #[inline]
+    pub(super) fn prepare_smeared_noise_y<const N: usize>(
+        &self,
+        original_ys: Simd<f64, N>,
+        fudge_y_scale: f64,
+    ) -> PreparedSmearedNoiseY<N> {
         let ys = steel_math::wrap_simd(original_ys) + Simd::splat(self.yo);
-        let z = steel_math::wrap(original_z) + self.zo;
-        let floor_x = fast_floor(x);
         let floor_ys = fast_floor_simd::<f64, i32, N>(ys);
-        let floor_z = fast_floor(z);
         let relative_ys = ys - floor_ys.cast();
         let zero = Simd::splat(0.0);
         let fudge_limits = (original_ys.simd_ge(zero) & original_ys.simd_lt(relative_ys))
@@ -241,14 +263,46 @@ impl ImprovedNoise {
         .floor()
             * Simd::splat(fudge_y_scale);
 
+        PreparedSmearedNoiseY {
+            floor: floor_ys,
+            relative: (relative_ys - fudge).cast(),
+            alpha: smoothstep_simd(relative_ys.cast()),
+        }
+    }
+
+    #[inline]
+    pub(super) fn prepare_smeared_noise_xz(
+        &self,
+        original_x: f64,
+        original_z: f64,
+    ) -> PreparedSmearedNoiseXz {
+        let x = steel_math::wrap(original_x) + self.xo;
+        let z = steel_math::wrap(original_z) + self.zo;
+        let floor_x = fast_floor(x);
+        let floor_z = fast_floor(z);
+
+        PreparedSmearedNoiseXz {
+            x: floor_x,
+            z: floor_z,
+            relative_x: (x - f64::from(floor_x)) as f32,
+            relative_z: (z - f64::from(floor_z)) as f32,
+        }
+    }
+
+    #[inline]
+    pub(super) fn sample_prepared_smeared_noise<const N: usize>(
+        &self,
+        xz: &PreparedSmearedNoiseXz,
+        y: &PreparedSmearedNoiseY<N>,
+    ) -> Simd<f32, N> {
         self.sample_and_lerp_y_simd(
-            floor_x,
-            floor_ys,
-            floor_z,
-            (x - f64::from(floor_x)) as f32,
-            (relative_ys - fudge).cast(),
-            (z - f64::from(floor_z)) as f32,
-            relative_ys.cast(),
+            xz.x,
+            y.floor,
+            xz.z,
+            xz.relative_x,
+            y.relative,
+            xz.relative_z,
+            y.alpha,
         )
     }
 
@@ -385,7 +439,7 @@ impl ImprovedNoise {
         relative_x: f32,
         relative_ys: Simd<f32, N>,
         relative_z: f32,
-        original_relative_ys: Simd<f32, N>,
+        y_alpha: Simd<f32, N>,
     ) -> Simd<f32, N> {
         let wrapped_ys = ys.cast::<u8>();
         // Specialize shared Y indices so hashes and gradient components can be broadcast.
@@ -397,7 +451,7 @@ impl ImprovedNoise {
                 relative_x,
                 relative_ys,
                 relative_z,
-                original_relative_ys,
+                y_alpha,
             )
         } else {
             self.sample_and_lerp_y_simd_kernel::<N, false>(
@@ -407,7 +461,7 @@ impl ImprovedNoise {
                 relative_x,
                 relative_ys,
                 relative_z,
-                original_relative_ys,
+                y_alpha,
             )
         }
     }
@@ -429,7 +483,7 @@ impl ImprovedNoise {
         relative_x: f32,
         relative_ys: Simd<f32, N>,
         relative_z: f32,
-        original_relative_ys: Simd<f32, N>,
+        y_alpha: Simd<f32, N>,
     ) -> Simd<f32, N> {
         let x = x as u8;
         let z = z as u8;
@@ -476,7 +530,6 @@ impl ImprovedNoise {
         let d111 = grad_dot_simd(h111, relative_x1, relative_y1, relative_z1);
 
         let x_alpha = smoothstep_simd(relative_xs);
-        let y_alpha = smoothstep_simd(original_relative_ys);
         let z_alpha = smoothstep_simd(relative_zs);
         let xz0 = lerp2_simd(x_alpha, y_alpha, d000, d100, d010, d110);
         let xz1 = lerp2_simd(x_alpha, y_alpha, d001, d101, d011, d111);
@@ -730,7 +783,7 @@ impl ImprovedNoise {
             xr as f32,
             yrs_adjusted.cast(),
             zr as f32,
-            yrs.cast(),
+            smoothstep_simd(yrs.cast()),
         )
     }
 

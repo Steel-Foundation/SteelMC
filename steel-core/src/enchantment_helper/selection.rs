@@ -49,7 +49,7 @@ pub(crate) fn get_enchantment_cost<R: Random>(
 }
 
 /// Selects enchantments for an enchanting table offer or a level-based loot roll.
-pub(crate) fn select_enchantment<R: Random>(
+pub(crate) fn select_enchantment<R: Random + ?Sized>(
     random: &mut R,
     stack: &ItemStack,
     enchantment_cost: i32,

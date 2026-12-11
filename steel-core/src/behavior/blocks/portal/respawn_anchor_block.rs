@@ -24,6 +24,7 @@ use steel_utils::{
 use crate::entity::damage::DamageSource;
 use crate::entity::dismount_helper;
 use crate::fluid::get_fluid_state;
+use crate::loot::OperationResult;
 use crate::{
     behavior::blocks::redstone::MAX_REDSTONE_SIGNAL,
     behavior::{BlockBehavior, BlockPlaceContext, InteractionResult, InventoryAccess},
@@ -372,8 +373,8 @@ impl BlockBehavior for RespawnAnchorBlock {
         _world: &World,
         _pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
-        Self::analog_output_signal(state.get_value(CHARGES))
+    ) -> OperationResult<i32> {
+        Ok(Self::analog_output_signal(state.get_value(CHARGES)))
     }
 }
 

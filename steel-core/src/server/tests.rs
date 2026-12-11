@@ -233,6 +233,8 @@ async fn test_server_with_worlds(
 }
 
 mod connection_lifecycle;
+mod loot_containers;
+mod loot_saves;
 mod perf;
 mod player_limit;
 

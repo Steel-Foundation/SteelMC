@@ -23,7 +23,7 @@ use crate::inventory::click::{Click, ClickOutcome, SwapTarget, can_item_quick_re
 use crate::inventory::container::Container as _;
 use crate::inventory::container::CraftingContainer;
 use crate::inventory::menu::kinds::InventoryKind;
-use crate::loot::LootResult;
+use crate::loot::OperationResult;
 use crate::player::player_inventory::Prediction;
 use crate::{
     entity::LivingEntity,
@@ -390,7 +390,7 @@ impl Menu {
         self.notify_armor_equipment_changes(player, armor_before);
     }
 
-    fn armor_items(&self) -> LootResult<Vec<(EquipmentSlot, ItemStack)>> {
+    fn armor_items(&self) -> OperationResult<Vec<(EquipmentSlot, ItemStack)>> {
         let guard = self.behavior().lock_all_containers()?;
         Ok(self
             .behavior()

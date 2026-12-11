@@ -23,7 +23,7 @@ use steel_utils::{
 use crate::behavior::BLOCK_BEHAVIORS;
 use crate::block_entity::{BlockEntity, BlockEntityBase};
 use crate::entity::{LivingEntity as _, entity_loot_ref, living_loot_equipment};
-use crate::loot::{LOOT_TABLES, LootContext, LootError, LootResult};
+use crate::loot::{LOOT_TABLES, LootContext, OperationError, OperationResult};
 use crate::player::Player;
 use crate::world::World;
 
@@ -211,13 +211,13 @@ impl BrushableBlockEntity {
         world: &World,
         player: &Player,
         brush: &ItemStack,
-    ) -> LootResult<()> {
+    ) -> OperationResult<()> {
         let Some(key) = state.loot_table.as_ref() else {
             return Ok(());
         };
         let table = LOOT_TABLES
             .by_key(key)
-            .ok_or_else(|| LootError::MissingTable(key.clone()))?;
+            .ok_or_else(|| OperationError::MissingTable(key.clone()))?;
         let equipment = living_loot_equipment(player);
         let items = world.with_loot_random(Some(table), state.loot_table_seed, |rng| {
             let mut ctx = LootContext::new(rng)

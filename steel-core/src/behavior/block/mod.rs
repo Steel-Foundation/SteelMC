@@ -41,6 +41,7 @@ use crate::entity::{
     Entity, InsideBlockEffectCollector, damage::DamageSource, entity_loot_ref, loot_equipment,
 };
 use crate::fluid::is_water_fluid;
+use crate::loot::OperationResult;
 use crate::loot::{LootContext, LootTableRef};
 use crate::physics::collide;
 use crate::player::Player;
@@ -1312,8 +1313,8 @@ pub trait BlockBehavior: Send + Sync {
         world: &World,
         pos: BlockPos,
         direction: Direction,
-    ) -> i32 {
-        0
+    ) -> OperationResult<i32> {
+        Ok(0)
     }
 
     /// Vanilla parity: whether this block implements `LiquidBlockContainer`.

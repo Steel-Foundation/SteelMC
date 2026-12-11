@@ -7,7 +7,7 @@ use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::{random::Random as _, saved_data::SavedDataManager};
 
 use super::*;
-use crate::loot::vanilla_loot_tables;
+use crate::loot::{OperationError, vanilla_loot_tables};
 use crate::world::World;
 
 fn draw(sequences: &RandomSequences, key: &Identifier) -> i64 {
@@ -140,7 +140,7 @@ fn recursive_access_reports_an_error_without_waiting() {
         .with_random(&key, |_| {
             assert!(matches!(
                 sequences.with_random(&key, |_| Ok(())),
-                Err(LootError::RandomUnavailable(_))
+                Err(OperationError::RandomUnavailable(_))
             ));
             Ok(())
         })

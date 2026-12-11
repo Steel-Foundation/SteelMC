@@ -291,28 +291,38 @@ mod tests {
         assert_eq!(secret, SECRET);
     }
 
-    /// A bad padding and a wrong challenge must be indistinguishable to the caller,
-    /// otherwise `handle_key` can report them differently and reopen the padding oracle.
+    // Implicit rejection can return synthetic plaintext for invalid padding.
+    // Use invalid ciphertext lengths to exercise the RSA error path.
     #[test]
     fn decrypt_shared_secret_rejects_all_failures_alike() {
         let key_store = KeyStore::create();
         let cases = [
-            (vec![0; 128], encrypt(&key_store, &CHALLENGE)),
-            (encrypt(&key_store, &SECRET), vec![0; 128]),
             (
+                "invalid secret ciphertext length",
+                Vec::new(),
+                encrypt(&key_store, &CHALLENGE),
+            ),
+            (
+                "invalid challenge ciphertext length",
+                encrypt(&key_store, &SECRET),
+                Vec::new(),
+            ),
+            (
+                "wrong challenge",
                 encrypt(&key_store, &SECRET),
                 encrypt(&key_store, &[9, 9, 9, 9]),
             ),
             (
+                "wrong secret length",
                 encrypt(&key_store, &[7; 8]),
                 encrypt(&key_store, &CHALLENGE),
             ),
         ];
 
-        for (key, challenge) in cases {
+        for (case, key, challenge) in cases {
             let packet = SKey { key, challenge };
             let result = JavaTcpClient::decrypt_shared_secret(&key_store, &packet, CHALLENGE);
-            assert!(matches!(result, Err(DecryptError)));
+            assert!(matches!(result, Err(DecryptError)), "{case}");
         }
     }
 }
