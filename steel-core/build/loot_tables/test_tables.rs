@@ -32,11 +32,11 @@ fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
         ),
         (
             "UNSUPPORTED_AFTER_OUTPUT",
-            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond"}]},{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:iron_ingot","modifier":{"type":"minecraft:enchant_randomly"}}]}]}),
+            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond"}]},{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:iron_ingot","modifier":{"type":"minecraft:set_components","components":{}}}]}]}),
         ),
         (
             "CONDITIONAL_UNSUPPORTED",
-            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond","modifier":{"type":"minecraft:enchant_randomly","condition":{"type":"minecraft:random_chance","chance":0.0}}}]}]}),
+            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond","modifier":{"type":"minecraft:set_components","components":{},"condition":{"type":"minecraft:random_chance","chance":0.0}}}]}]}),
         ),
         (
             "OVERSIZED",
@@ -104,6 +104,27 @@ fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
     ]
 }
 
+fn enchanting_inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
+    [
+        (
+            "ENCHANT_RANDOMLY",
+            json!({"pools":[
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:book","modifier":[{"type":"minecraft:set_count","count":3},{"type":"minecraft:enchant_randomly","options":"minecraft:mending","include_additional_cost_component":true}]}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond_axe","modifier":{"type":"minecraft:enchant_randomly","options":["minecraft:looting","minecraft:sharpness"]}}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond_sword","modifier":{"type":"minecraft:enchant_randomly","options":"minecraft:aqua_affinity","only_compatible":false}}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:book","modifier":{"type":"minecraft:enchant_randomly","options":[]}}]}
+            ]}),
+        ),
+        (
+            "ENCHANT_WITH_LEVELS",
+            json!({"pools":[
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:book","modifier":{"type":"minecraft:enchant_with_levels","levels":{"type":"minecraft:uniform","min":25,"max":40},"options":"#minecraft:on_random_loot","include_additional_cost_component":true}}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:book","modifier":[{"type":"minecraft:set_count","count":3},{"type":"minecraft:enchant_with_levels","levels":1,"options":[]}]}]}
+            ]}),
+        ),
+    ]
+}
+
 fn exploration_inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
     [
         (
@@ -132,6 +153,7 @@ pub(super) fn build(vanilla_tables: &[(String, LootTable)]) -> TokenStream {
     let mut async_registrations = Vec::new();
     for (name, table) in inputs()
         .into_iter()
+        .chain(enchanting_inputs())
         .chain(exploration_inputs())
         .chain(super::location_test_tables::inputs())
         .chain(super::name_test_tables::inputs())

@@ -15,6 +15,8 @@ use steel_utils::{
 use super::{vanilla::fixtures, *};
 use crate::inventory::container::{Container, SimpleContainer};
 
+mod enchanting;
+
 fn random(seed: u64) -> RandomSource {
     RandomSource::Legacy(LegacyRandom::from_seed(seed))
 }
@@ -155,7 +157,7 @@ fn unsupported_operations_are_errors_only_when_executed() {
         .get_random_items(&mut ctx)
         .expect_err("unsupported function");
     assert!(
-        matches!(error,OperationError::Unsupported{table:Some(key),operation:"minecraft:enchant_randomly"} if key == fixtures::UNSUPPORTED_AFTER_OUTPUT.key)
+        matches!(error, OperationError::Unsupported { table: Some(key), operation: "minecraft:set_components" } if key == fixtures::UNSUPPORTED_AFTER_OUTPUT.key)
     );
     assert!(ctx.visited.current().is_none());
     assert_eq!(generate(&fixtures::CONDITIONAL_UNSUPPORTED, 12345).len(), 1);

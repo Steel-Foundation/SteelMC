@@ -3,7 +3,7 @@ use serde::de::IgnoredAny;
 
 use crate::loot_tables::{
     Compiler, TokenStream,
-    model::{CompileModifier, Condition, ContextIntProvider, Holder, HolderSet, StewEffect},
+    model::{CompileModifier, Condition, Holder, StewEffect},
 };
 
 /// Decodes a modifier whose gameplay is not implemented and compiles it to an
@@ -25,17 +25,6 @@ macro_rules! deferred {
         }
     };
 }
-
-// TODO: Decode compatibility/additional-cost options and implement seeded
-// enchantment selection, level rolls, and book conversion.
-deferred!(EnchantRandomly, "minecraft:enchant_randomly" { options: Option<HolderSet> });
-
-// TODO: Evaluate the level provider and implement vanilla enchanting with
-// configured options, book conversion, and additional-cost handling.
-deferred!(EnchantWithLevels, "minecraft:enchant_with_levels" {
-    levels: Option<ContextIntProvider>,
-    options: Option<HolderSet>,
-});
 
 // TODO: Copy the selected context block-state properties into the item's
 // block_state component using the configured block's property definitions.
