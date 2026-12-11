@@ -101,9 +101,8 @@ fn pig_breeding_offspring_inherits_parent_variant() {
     partner.set_variant(&vanilla_pig_variants::COLD);
 
     let offspring = pig
-        .animal()
         .ageable()
-        .breed_offspring(&world_fixture.world, &partner.animal().ageable())
+        .breed_offspring(&world_fixture.world, &partner.ageable())
         .expect("pigs breed pigs");
     let offspring = offspring
         .downcast_ref::<PigEntity>()

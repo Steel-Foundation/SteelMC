@@ -121,9 +121,8 @@ fn cow_breeding_offspring_inherits_parent_variant() {
     partner.set_variant(&vanilla_cow_variants::COLD);
 
     let offspring = cow
-        .animal()
         .ageable()
-        .breed_offspring(world, &partner.animal().ageable())
+        .breed_offspring(world, &partner.ageable())
         .expect("cows breed cows");
     let offspring = offspring
         .downcast_ref::<CowEntity>()

@@ -22,23 +22,18 @@ use std::sync::{Arc, Weak};
 
 use glam::DVec3;
 use parking_lot::MutexGuard;
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::NbtCompound;
-use simdnbt::{FromNbtTag as _, ToNbtTag as _};
 use uuid::Uuid;
 
 use steel_math::{DEG_TO_RAD, DEGREE_180, DEGREE_360};
 use steel_math::{trig, vector};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
-use steel_registry::data_components::{AdventureModePredicate, vanilla_components::CAN_BREAK};
+use steel_registry::data_components::vanilla_components::CAN_BREAK;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_entity_type_tags::EntityTypeTag;
 use steel_registry::vanilla_game_rules::{MOB_GRIEFING, PROJECTILES_CAN_BREAK_BLOCKS};
 use steel_registry::{REGISTRY, TaggedRegistryExt as _, vanilla_damage_types, vanilla_game_events};
-use steel_utils::locks::SyncMutex;
-use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::types::GameType;
-use steel_utils::{BlockPos, DowncastType, DowncastTypeKey, WorldAabb};
+use steel_utils::{BlockPos, WorldAabb};
 
 use super::{
     BUBBLE_COLUMN_ABOVE_UP_ACCELERATION, BUBBLE_COLUMN_DOWN_ACCELERATION,
@@ -46,8 +41,10 @@ use super::{
 };
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::enchantment_helper;
+pub use crate::entity::component::ProjectileBase;
+use crate::entity::component::projectile::ProjectileState;
 use crate::entity::component::props::layer_props;
-use crate::entity::component::{Component, Components as _, Has};
+use crate::entity::component::{Components as _, Has};
 use crate::entity::damage::DamageSource;
 use crate::entity::entity;
 use crate::entity::prelude::*;
@@ -61,7 +58,6 @@ pub use hurting::{HurtingProjectileBase, INITIAL_ACCELERATION_POWER};
 pub use thrown_potion::{SPLASH_HORIZONTAL_REACH, SPLASH_RANGE_SQ, SPLASH_VERTICAL_REACH};
 pub use wind_charge::AbstractWindCharge;
 
-const CAN_BREAK_TAG: &str = "can_break";
 const WORLD_BORDER_REVERSE_POWER: DVec3 = DVec3::splat(0.2);
 /// Per-axis spread scale in `Projectile.shoot` (`0.0172275 * uncertainty`).
 const SHOOT_INACCURACY_SCALE: f64 = 0.0172_275;
@@ -173,78 +169,6 @@ impl ProjectileDeflection {
                 projectile.mark_velocity_sync();
             }
         }
-    }
-}
-
-struct ProjectileState {
-    owner: Option<EntityReference>,
-    left_owner: bool,
-    left_owner_checked: bool,
-    has_been_shot: bool,
-    last_deflected_by: Option<Weak<dyn Entity>>,
-    /// Blocks an adventure-restricted projectile may still break.
-    can_break: Option<AdventureModePredicate>,
-}
-
-/// State of a vanilla `Projectile`: its owner and whether it has been shot
-/// and has left its owner.
-pub struct ProjectileBase {
-    state: SyncMutex<ProjectileState>,
-}
-
-impl ProjectileBase {
-    /// A projectile with no owner that has not been shot.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            state: SyncMutex::new(ProjectileState {
-                owner: None,
-                left_owner: false,
-                left_owner_checked: false,
-                has_been_shot: false,
-                last_deflected_by: None,
-                can_break: None,
-            }),
-        }
-    }
-}
-
-impl Default for ProjectileBase {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-// SAFETY: This key is owned by Steel and uniquely identifies `ProjectileBase`.
-unsafe impl DowncastType for ProjectileBase {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity_component/projectile");
-}
-
-impl Component for ProjectileBase {
-    fn save(&self, _owner: &dyn Entity, nbt: &mut NbtCompound) {
-        let state = self.state.lock();
-        if let Some(owner) = &state.owner {
-            owner.store(nbt, "Owner");
-        }
-        if state.left_owner {
-            nbt.insert("LeftOwner", 1i8);
-        }
-        nbt.insert("HasBeenShot", i8::from(state.has_been_shot));
-        if let Some(can_break) = &state.can_break {
-            nbt.insert(CAN_BREAK_TAG, can_break.clone().to_nbt_tag());
-        }
-    }
-
-    fn load(&self, _owner: &dyn Entity, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        let mut state = self.state.lock();
-        state.owner = EntityReference::read(&nbt, "Owner");
-        state.left_owner = nbt.byte_value("LeftOwner").is_some_and(|value| value != 0);
-        state.has_been_shot = nbt
-            .byte_value("HasBeenShot")
-            .is_some_and(|value| value != 0);
-        state.can_break = nbt
-            .get(CAN_BREAK_TAG)
-            .and_then(AdventureModePredicate::from_nbt_tag);
     }
 }
 

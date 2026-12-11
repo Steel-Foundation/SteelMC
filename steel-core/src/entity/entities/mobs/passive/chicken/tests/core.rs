@@ -117,9 +117,8 @@ fn chicken_breeding_offspring_inherits_parent_variant() {
     partner.set_variant(&vanilla_chicken_variants::COLD);
 
     let offspring = chicken
-        .animal()
         .ageable()
-        .breed_offspring(world, &partner.animal().ageable())
+        .breed_offspring(world, &partner.ageable())
         .expect("chickens breed chickens");
     let offspring = offspring
         .downcast_ref::<ChickenEntity>()

@@ -1,72 +1,18 @@
 //! Gravity-free projectiles that accelerate along their heading.
 
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::NbtCompound;
-
 use steel_math::{DEGREE_90, DEGREE_180, DEGREE_360};
 use steel_math::{trig, vector};
-use steel_utils::locks::SyncMutex;
-use steel_utils::nbt::NbtValueInput as _;
-use steel_utils::{DowncastType, DowncastTypeKey, TICKS_PER_SECOND};
+use steel_utils::TICKS_PER_SECOND;
 
-use crate::entity::component::{Component, Components as _, Has};
+use crate::entity::component::{Components as _, Has};
+pub use crate::entity::component::{HurtingProjectileBase, INITIAL_ACCELERATION_POWER};
 use crate::entity::prelude::*;
 use crate::entity::projectile::{self, Projectile, ProjectileProps};
 use crate::entity::{EntityProps, EntityTable, RemovalReason};
 
-/// Acceleration restored when an attack deflects the projectile.
-pub const INITIAL_ACCELERATION_POWER: f64 = 0.1;
-
-const ACCELERATION_POWER_TAG: &str = "acceleration_power";
-const DEFLECTION_SCALE: f64 = 0.5;
 const DEFAULT_INERTIA: f32 = 0.95;
 const DEFAULT_LIQUID_INERTIA: f32 = 0.8;
 const ROTATION_SPEED: f32 = 0.2;
-
-/// Runtime state of an accelerating projectile.
-pub struct HurtingProjectileBase {
-    acceleration_power: SyncMutex<f64>,
-}
-
-impl HurtingProjectileBase {
-    /// Creates hurting-projectile state with the given acceleration power.
-    #[must_use]
-    pub const fn new(acceleration_power: f64) -> Self {
-        Self {
-            acceleration_power: SyncMutex::new(acceleration_power),
-        }
-    }
-
-    /// Returns acceleration along the heading per tick.
-    #[must_use]
-    pub fn acceleration_power(&self) -> f64 {
-        *self.acceleration_power.lock()
-    }
-}
-
-impl Default for HurtingProjectileBase {
-    fn default() -> Self {
-        Self::new(INITIAL_ACCELERATION_POWER)
-    }
-}
-
-// SAFETY: This key identifies Steel's hurting-projectile component.
-unsafe impl DowncastType for HurtingProjectileBase {
-    const TYPE_KEY: DowncastTypeKey =
-        DowncastTypeKey::new("steel:entity_component/hurting_projectile");
-}
-
-impl Component for HurtingProjectileBase {
-    fn save(&self, _: &dyn Entity, nbt: &mut NbtCompound) {
-        nbt.insert(ACCELERATION_POWER_TAG, self.acceleration_power());
-    }
-
-    fn load(&self, _: &dyn Entity, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        *self.acceleration_power.lock() = nbt
-            .double_value(ACCELERATION_POWER_TAG)
-            .unwrap_or(INITIAL_ACCELERATION_POWER);
-    }
-}
 
 /// A concrete type in the `AbstractHurtingProjectile` hierarchy.
 pub trait HurtingProjectile:
@@ -158,15 +104,9 @@ pub fn can_hit_entity<E: HurtingProjectile>(entity: &E, target: &dyn Entity) -> 
 
 fn on_deflection<E: HurtingProjectile>(entity: &E, by_attack: bool) {
     projectile::on_deflection(entity, by_attack);
-    let mut power = entity
+    entity
         .get::<HurtingProjectileBase>()
-        .acceleration_power
-        .lock();
-    if by_attack {
-        *power = INITIAL_ACCELERATION_POWER;
-    } else {
-        *power *= DEFLECTION_SCALE;
-    }
+        .on_deflection(by_attack);
 }
 
 fn rotate_towards_movement(projectile: &Projectile<'_>) {

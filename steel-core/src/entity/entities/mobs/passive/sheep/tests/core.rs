@@ -82,9 +82,8 @@ fn lambs_get_the_mixed_parent_color() {
     partner.set_color(DyeColor::White);
 
     let lamb = sheep
-        .animal()
         .ageable()
-        .breed_offspring(&world_fixture.world, &partner.animal().ageable())
+        .breed_offspring(&world_fixture.world, &partner.ageable())
         .expect("sheep breed sheep");
     let lamb = lamb.downcast_ref::<SheepEntity>().expect("lambs are sheep");
     assert_eq!(lamb.color(), DyeColor::Pink);

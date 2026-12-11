@@ -10,8 +10,6 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use glam::DVec3;
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::NbtCompound;
 
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::particle_type::ParticleData;
@@ -20,17 +18,15 @@ use steel_registry::vanilla_entity_type_tags::EntityTypeTag;
 use steel_registry::{
     REGISTRY, TaggedRegistryExt, sound_events, vanilla_items, vanilla_particle_types,
 };
-use steel_utils::locks::SyncMutex;
-use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::types::InteractionHand;
-use steel_utils::{DowncastType, DowncastTypeKey};
 
 use crate::behavior::InteractionResult;
 use crate::entity::EntitySpawnReason;
 use crate::entity::LivingProps;
 use crate::entity::MobProps;
+pub(crate) use crate::entity::component::Age;
 use crate::entity::component::props::layer_props;
-use crate::entity::component::{Component, Components as _, Has};
+use crate::entity::component::{Components as _, Has};
 use crate::entity::prelude::*;
 use crate::entity::{
     AgeableMobGroupData, ENTITIES, Entity, EntityProps, EntityTable, Mob, SharedEntity,
@@ -49,14 +45,6 @@ const FORCED_AGE_PARTICLE_INTERVAL: i32 = 4;
 const AGE_LOCK_DOWNWARDS_MOVING_PARTICLE_Y_OFFSET: f32 = 0.2;
 /// Vertical spread of `getRandomY` for the age-lock particles.
 const AGE_LOCK_PARTICLE_Y_SPREAD: f64 = 0.2;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct AgeState {
-    age: i32,
-    forced_age: i32,
-    forced_age_timer: i32,
-    age_lock_particle_timer: i32,
-}
 
 layer_props! {
     /// Per-type properties of a vanilla `AgeableMob`.
@@ -96,60 +84,6 @@ pub trait Parts: AgeableTable {
 impl<E: AgeableTable> Parts for E {
     fn ageable(&self) -> Ageable<'_> {
         Ageable::new(self)
-    }
-}
-
-/// Age state of a vanilla `AgeableMob`. The baby and age-locked flags are
-/// synchronized data and live in the entity's generated synced data.
-pub struct Age {
-    state: SyncMutex<AgeState>,
-}
-
-impl Age {
-    /// An adult with no forced growth.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            state: SyncMutex::new(AgeState {
-                age: 0,
-                forced_age: 0,
-                forced_age_timer: 0,
-                age_lock_particle_timer: 0,
-            }),
-        }
-    }
-}
-
-// SAFETY: This key is owned by Steel and uniquely identifies `Age`.
-unsafe impl DowncastType for Age {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity_component/age");
-}
-
-impl Component for Age {
-    fn save(&self, owner: &dyn Entity, nbt: &mut NbtCompound) {
-        let Some(ageable) = Ageable::of(owner) else {
-            debug_assert!(
-                false,
-                "entity with Age component must implement AgeableTable"
-            );
-            return;
-        };
-        nbt.insert("Age", ageable.age());
-        nbt.insert("ForcedAge", ageable.forced_age());
-        nbt.insert("AgeLocked", i8::from(ageable.is_age_locked()));
-    }
-
-    fn load(&self, owner: &dyn Entity, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        let Some(ageable) = Ageable::of(owner) else {
-            debug_assert!(
-                false,
-                "entity with Age component must implement AgeableTable"
-            );
-            return;
-        };
-        ageable.set_age(nbt.int_value("Age").unwrap_or(0));
-        self.state.lock().forced_age = nbt.int_value("ForcedAge").unwrap_or(0);
-        ageable.set_age_locked(nbt.byte_value("AgeLocked").is_some_and(|value| value != 0));
     }
 }
 

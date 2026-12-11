@@ -3,45 +3,17 @@
 //! The item lives in the entity's generated synced data, which starts as a
 //! fire charge; the [`FireballItem`] component saves it.
 
-use simdnbt::ToNbtTag as _;
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::NbtCompound;
-
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_entity_data::FireballEntityData;
 use steel_registry::vanilla_items;
-use steel_utils::{DowncastType, DowncastTypeKey};
 
-use crate::entity::component::{Component, Components as _, Has};
+pub use crate::entity::component::FireballItem;
+use crate::entity::component::{Components as _, Has};
 use crate::entity::layer::FireballLayer;
 use crate::entity::projectile::hurting;
 use crate::entity::{Entity, EntityProps, ProjectileProps};
 
-const ITEM_TAG: &str = "Item";
-
-/// Marks a vanilla `Fireball` type and saves the item it is shown as.
-pub struct FireballItem;
-
-// SAFETY: This key is owned by Steel and uniquely identifies `FireballItem`.
-unsafe impl DowncastType for FireballItem {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity_component/fireball_item");
-}
-
-impl Component for FireballItem {
-    fn save(&self, owner: &dyn Entity, nbt: &mut NbtCompound) {
-        nbt.insert(ITEM_TAG, Fireball { entity: owner }.item().to_nbt_tag());
-    }
-
-    fn load(&self, owner: &dyn Entity, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        let item = nbt
-            .compound(ITEM_TAG)
-            .and_then(|tag| ItemStack::from_borrowed_compound(&tag))
-            .unwrap_or_else(default_stack);
-        Fireball { entity: owner }.set_item(&item);
-    }
-}
-
-fn default_stack() -> ItemStack {
+pub(in crate::entity) fn default_stack() -> ItemStack {
     ItemStack::new(&vanilla_items::FIRE_CHARGE)
 }
 
@@ -52,10 +24,14 @@ pub struct Fireball<'a> {
 }
 
 impl<'a> Fireball<'a> {
+    pub(in crate::entity) const fn new(entity: &'a dyn Entity) -> Self {
+        Self { entity }
+    }
+
     /// Returns `entity` as a fireball, if it is one.
     #[must_use]
     pub fn of(entity: &'a dyn Entity) -> Option<Self> {
-        entity.query::<FireballItem>().map(|_| Self { entity })
+        entity.query::<FireballItem>().map(|_| Self::new(entity))
     }
 
     fn with_synced<R>(&self, f: impl FnOnce(&mut FireballEntityData) -> R) -> Option<R> {
@@ -91,7 +67,7 @@ pub trait Parts: hurting::HurtingProjectile + Has<FireballItem> {
 
 impl<E: hurting::HurtingProjectile + Has<FireballItem>> Parts for E {
     fn fireball(&self) -> Fireball<'_> {
-        Fireball { entity: self }
+        Fireball::new(self)
     }
 }
 

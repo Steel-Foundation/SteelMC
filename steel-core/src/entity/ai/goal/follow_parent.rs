@@ -33,7 +33,7 @@ impl Goal for FollowParentGoal {
         let Some(animal) = Animal::of(mob.as_entity()) else {
             return false;
         };
-        if animal.ageable().age() >= 0 {
+        if animal.age() >= 0 {
             return false;
         }
 
@@ -48,7 +48,7 @@ impl Goal for FollowParentGoal {
         let parent = world.nearest_entity_in_aabb_matching(&search_box, mob.position(), |entity| {
             entity.uuid() != mob.uuid()
                 && entity.entity_type() == mob.entity_type()
-                && Animal::of(entity).is_some_and(|candidate| candidate.ageable().age() >= 0)
+                && Animal::of(entity).is_some_and(|candidate| candidate.age() >= 0)
         });
         let Some(parent) = parent else {
             return false;
@@ -65,7 +65,7 @@ impl Goal for FollowParentGoal {
         let Some(animal) = Animal::of(mob.as_entity()) else {
             return false;
         };
-        if animal.ageable().age() >= 0 {
+        if animal.age() >= 0 {
             return false;
         }
 

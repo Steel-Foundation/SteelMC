@@ -53,12 +53,11 @@ impl Goal for EatBlockGoal {
     }
 
     fn can_use(&mut self, mob: &Mob<'_>) -> bool {
-        let interval =
-            if Animal::of(mob.as_entity()).is_some_and(|animal| animal.ageable().is_baby()) {
-                BABY_EAT_CHECK_TICKS
-            } else {
-                ADULT_EAT_CHECK_TICKS
-            };
+        let interval = if Animal::of(mob.as_entity()).is_some_and(|animal| animal.is_baby()) {
+            BABY_EAT_CHECK_TICKS
+        } else {
+            ADULT_EAT_CHECK_TICKS
+        };
         let adjusted = reduced_tick_delay(interval);
         if rand::random_range(0..adjusted) != 0 {
             return false;

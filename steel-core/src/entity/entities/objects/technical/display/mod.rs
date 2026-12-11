@@ -17,12 +17,12 @@ use simdnbt::{FromNbtTag, ToNbtTag};
 use steel_registry::blocks::behavior::PushReaction;
 use steel_registry::vanilla_entity_data::DisplayEntityData;
 use steel_utils::nbt::{NbtNumeric as _, NbtValueInput as _};
-use steel_utils::{DowncastType, DowncastTypeKey};
 
 pub use self::transformation::Transformation;
 use self::transformation::TransformationNbt;
 use crate::chunk::light::MAX_LIGHT_LEVEL;
-use crate::entity::component::{Component, Components as _, Has};
+pub use crate::entity::component::DisplayBase;
+use crate::entity::component::{Components as _, Has};
 use crate::entity::prelude::*;
 use crate::entity::{Entity, EntityProps, EntityTable};
 
@@ -60,24 +60,6 @@ pub const DEFAULT_GLOW_COLOR_OVERRIDE: i32 = -1;
 /// The synced packed brightness of a display entity without an override.
 const NO_BRIGHTNESS_OVERRIDE: i32 = -1;
 
-/// Marks a vanilla `Display` type and saves the state its types share.
-pub struct DisplayBase;
-
-// SAFETY: This key is owned by Steel and uniquely identifies `DisplayBase`.
-unsafe impl DowncastType for DisplayBase {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity_component/display");
-}
-
-impl Component for DisplayBase {
-    fn save(&self, owner: &dyn Entity, nbt: &mut NbtCompound) {
-        Display::new(owner).save(nbt);
-    }
-
-    fn load(&self, owner: &dyn Entity, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        Display::new(owner).load(nbt);
-    }
-}
-
 /// A concrete display type.
 pub trait Parts: EntityTable + Has<DisplayBase> {
     /// Returns this entity as a display.
@@ -110,7 +92,7 @@ pub struct Display<'a> {
 
 impl<'a> Display<'a> {
     /// Views `entity`, which holds a [`DisplayBase`], as a display.
-    const fn new(entity: &'a dyn Entity) -> Self {
+    pub(in crate::entity) const fn new(entity: &'a dyn Entity) -> Self {
         Self { entity }
     }
 
@@ -332,7 +314,7 @@ impl<'a> Display<'a> {
         self.with_synced(|data| data.glow_color_override.set(value));
     }
 
-    fn save(&self, nbt: &mut NbtCompound) {
+    pub(in crate::entity) fn save(&self, nbt: &mut NbtCompound) {
         nbt.insert("transformation", TransformationNbt(self.transformation()));
 
         nbt.insert("billboard", self.billboard_constraints());
@@ -352,7 +334,7 @@ impl<'a> Display<'a> {
         }
     }
 
-    fn load(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+    pub(in crate::entity) fn load(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
         self.set_transformation(
             nbt.get("transformation")
                 .and_then(TransformationNbt::from_nbt_tag)

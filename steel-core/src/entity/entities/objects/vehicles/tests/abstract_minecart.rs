@@ -1,5 +1,7 @@
 use std::sync::Weak;
 
+use simdnbt::owned::NbtCompound;
+
 use steel_registry::blocks::properties::BlockStateProperties;
 use steel_registry::init_vanilla_registry;
 use steel_utils::{ChunkPos, types::UpdateFlags};

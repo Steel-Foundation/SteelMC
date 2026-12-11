@@ -213,7 +213,7 @@ impl SheepEntity {
     fn mob_ate(&self) {
         mob::ate(self);
         self.set_sheared(false);
-        let ageable = self.animal().ageable();
+        let ageable = self.ageable();
         if ageable.can_age_up() {
             ageable.age_up(ATE_AGE_UP_SECONDS, false);
         }

@@ -1,9 +1,8 @@
 //! Shared fields for all living entities.
 //!
 //! Mirrors the runtime fields that vanilla defines on `LivingEntity` (and
-//! `Entity` for `invulnerableTime`). Entities that implement `LivingEntity`
-//! embed this struct and expose it via `LivingEntity::living_base()`, just like
-//! `EntityBase` is used for core `Entity` fields.
+//! `Entity` for `invulnerableTime`). The [`Living`] view uses this component
+//! for shared state such as health, equipment and active effects.
 
 use std::{
     array, mem,
@@ -1447,7 +1446,7 @@ impl LivingEntityBase {
     }
 
     /// Ticks one active mob-effect duration after its server behavior has run.
-    pub(super) fn tick_mob_effect_duration(&self, effect_key: MobEffectRef) {
+    pub(in crate::entity) fn tick_mob_effect_duration(&self, effect_key: MobEffectRef) {
         let (updated, expired) = {
             let mut effects = self.effects.lock();
             let effects = &mut effects.active;

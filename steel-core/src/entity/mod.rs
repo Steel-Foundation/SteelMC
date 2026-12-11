@@ -81,10 +81,10 @@ use crate::physics::{
 use crate::world::game_event::GameEventContext;
 use crate::world::{ClipBlockShape, ClipFluid, Explosion, LevelReader, World};
 use crate::{enchantment_helper, entity::damage::DamageSource, player::Player};
+pub(crate) use component::living_base::MAX_EFFECT_AMPLIFIER;
+pub(crate) use component::living_base::MIN_EFFECT_AMPLIFIER;
 pub use container_user::ContainerUser;
 use entities::ExperienceOrbEntity;
-pub(crate) use living_base::MAX_EFFECT_AMPLIFIER;
-pub(crate) use living_base::MIN_EFFECT_AMPLIFIER;
 
 pub(crate) const ENTITY_LOAD_MAX_HORIZONTAL_POSITION: f64 = 3.000_051_2E7;
 pub(crate) const ENTITY_LOAD_MAX_VERTICAL_POSITION: f64 = 2.0E7;
@@ -738,7 +738,6 @@ mod item_based_steering;
 mod item_frame;
 pub mod layer;
 mod leash;
-mod living_base;
 pub(crate) mod living_entity;
 mod living_reference;
 mod manager;
@@ -814,6 +813,12 @@ pub mod prelude {
 pub use steel_macros::Entity;
 pub use steel_registry::entity_variant::{HorseMarkings, PandaGene};
 
+pub use component::living_base::{
+    ActiveItemUseState, ActiveMobEffect, DEATH_DURATION, DEFAULT_SWING_DURATION,
+    HURT_DURATION_TICKS, LivingEntityBase, LivingRotationState, LivingSwingState,
+    LivingTravelInput, MobEffectAddResult, MobEffectInstance, MobEffectSyncChange,
+    MobEffectSyncPacket,
+};
 pub(crate) use entities::objects::vehicles::abstract_minecart::AbstractMinecartMethods;
 pub use fluid_contact::EntityFluidContact;
 pub use hanging_entity::HangingEntity;
@@ -824,12 +829,6 @@ pub use inside_block_effects::{
 pub(crate) use item_based_steering::ItemSteerable;
 pub use item_frame::ItemFrame;
 pub use leash::Leashable;
-pub use living_base::{
-    ActiveItemUseState, ActiveMobEffect, DEATH_DURATION, DEFAULT_SWING_DURATION,
-    HURT_DURATION_TICKS, LivingEntityBase, LivingRotationState, LivingSwingState,
-    LivingTravelInput, MobEffectAddResult, MobEffectInstance, MobEffectSyncChange,
-    MobEffectSyncPacket,
-};
 pub use living_entity::{Living, LivingMethods, LivingProps, LivingTable};
 pub(crate) use manager::EntityCollisionCandidates;
 #[cfg(feature = "benchmark-support")]

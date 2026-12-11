@@ -11,8 +11,6 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use rand::Rng;
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::{NbtCompound, NbtTag};
 use uuid::Uuid;
 
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -21,26 +19,25 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_game_rules::MOB_DROPS;
 use steel_registry::{vanilla_blocks, vanilla_entities};
+use steel_utils::BlockPos;
 use steel_utils::axis::Axis;
 use steel_utils::entity_events::EntityStatus;
-use steel_utils::locks::SyncMutex;
-use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::types::InteractionHand;
-use steel_utils::{BlockPos, DowncastType, DowncastTypeKey, UuidExt};
 
 use crate::behavior::InteractionResult;
 use crate::entity::ageable::AgeableProps;
 use crate::entity::ageable::{self, Ageable};
 use crate::entity::ai::path::PathType;
+pub(crate) use crate::entity::component::Breeding;
 use crate::entity::component::props::layer_props;
-use crate::entity::component::{Component, Components as _, Has};
+use crate::entity::component::{Components as _, Has};
 use crate::entity::dismount_helper;
 use crate::entity::entities::ExperienceOrbEntity;
 use crate::entity::entity;
 use crate::entity::prelude::*;
 use crate::entity::{
-    Entity, EntityProps, EntitySpawnReason, EntityTable, Living, LivingProps, Mob, MobBase,
-    MobProps, SharedEntity, mob, next_entity_id,
+    Entity, EntityProps, EntitySpawnReason, EntityTable, Living, LivingProps, MobBase, MobProps,
+    SharedEntity, mob, next_entity_id,
 };
 use crate::physics::MoveResult;
 use crate::player::Player;
@@ -48,7 +45,9 @@ use crate::world::{LevelReader, World};
 
 const PARENT_AGE_AFTER_BREEDING: i32 = 6000;
 const IN_LOVE_TIME: i32 = 600;
+const MAX_BASE_EXPERIENCE_REWARD: i32 = 3;
 const BREEDING_XP: RangeInclusive<i32> = 1..=7;
+const AMBIENT_SOUND_INTERVAL_TICKS: i32 = 120;
 /// `Animal`'s [`LivingProps::ai_step`].
 pub fn ai_step<E: Parts>(animal: &E) -> Option<MoveResult> {
     let movement = ageable::ai_step(animal);
@@ -56,11 +55,9 @@ pub fn ai_step<E: Parts>(animal: &E) -> Option<MoveResult> {
     movement
 }
 
-/// `Animal`'s [`LivingProps::base_experience_reward`].
-///
-/// `Animal.getBaseExperienceReward` replaces `Mob`'s.
+/// Returns the animal's base experience reward.
 pub fn base_experience_reward<E: Parts>(_: &E) -> i32 {
-    Animal::base_experience_reward()
+    1 + rand::random_range(0..MAX_BASE_EXPERIENCE_REWARD)
 }
 
 /// `Animal`'s changes to the living defaults.
@@ -112,22 +109,12 @@ pub fn dismount_location_for_passenger<E: Parts>(animal: &E, passenger: &Living<
     entity::dismount_location_for_passenger(animal, passenger)
 }
 
-/// `Animal`'s [`MobProps::ambient_sound_interval`].
-pub const fn ambient_sound_interval<E: Parts>(_: &E) -> i32 {
-    120
-}
-
-/// `Animal`'s [`MobProps::remove_when_far_away`].
-pub const fn remove_when_far_away<E: Parts>(_: &E, _: f64) -> bool {
-    false
-}
-
 /// `Animal`'s [`MobProps::custom_server_ai_step`].
 ///
 /// `Animal.customServerAiStep` ends love mode for non-adults.
 pub fn custom_server_ai_step<E: Parts>(entity: &E) {
     let animal = entity.animal();
-    if animal.ageable.age() != 0 {
+    if animal.age() != 0 {
         animal.reset_love();
     }
     mob::custom_server_ai_step(entity);
@@ -141,7 +128,7 @@ pub fn mob_interact<E: Parts>(
     player: &Player,
     hand: InteractionHand,
 ) -> InteractionResult {
-    if let Some(result) = entity.animal().feed(&entity.mob(), player, hand) {
+    if let Some(result) = entity.animal().feed(player, hand) {
         return result;
     }
     ageable::mob_interact(entity, player, hand)
@@ -151,8 +138,8 @@ pub fn mob_interact<E: Parts>(
 #[must_use]
 pub const fn mob_props<E: Parts>() -> MobProps<E, AnimalLayer> {
     MobProps {
-        ambient_sound_interval: ambient_sound_interval::<E>,
-        remove_when_far_away: remove_when_far_away::<E>,
+        ambient_sound_interval: |_| AMBIENT_SOUND_INTERVAL_TICKS,
+        remove_when_far_away: |_, _| false,
         walk_target_value: walk_target_value::<E>,
         custom_server_ai_step: custom_server_ai_step::<E>,
         mob_interact: mob_interact::<E>,
@@ -169,7 +156,9 @@ pub const fn ageable_props<E: Parts>() -> AgeableProps<E, AnimalLayer> {
 /// `Animal`'s constructor: the danger pathfinding malus every animal starts
 /// with. A type's constructor chain runs it after `Mob.registerGoals`.
 pub fn construct(mob_base: &MobBase) {
-    Breeding::initialize_pathfinding_malus(mob_base);
+    let mut malus = mob_base.pathfinding_malus().lock();
+    malus.set(PathType::FireInNeighbor, 16.0);
+    malus.set(PathType::Fire, -1.0);
 }
 
 layer_props! {
@@ -194,65 +183,6 @@ pub const fn is_food<E: Parts>(_entity: &E, _item_stack: &ItemStack) -> bool {
 
 /// `Animal`'s [`AnimalProps::play_eating_sound`]: plays nothing.
 pub const fn play_eating_sound<E: Parts>(_entity: &E) {}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct LoveState {
-    in_love: i32,
-    love_cause: Option<Uuid>,
-}
-
-/// Love state of a vanilla `Animal`.
-pub struct Breeding {
-    state: SyncMutex<LoveState>,
-}
-
-impl Breeding {
-    /// Not in love.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            state: SyncMutex::new(LoveState {
-                in_love: 0,
-                love_cause: None,
-            }),
-        }
-    }
-
-    /// The pathfinding malus every animal starts with (`Animal` constructor).
-    pub fn initialize_pathfinding_malus(mob_base: &MobBase) {
-        let mut malus = mob_base.pathfinding_malus().lock();
-        malus.set(PathType::FireInNeighbor, 16.0);
-        malus.set(PathType::Fire, -1.0);
-    }
-}
-
-// SAFETY: This key is owned by Steel and uniquely identifies `Breeding`.
-unsafe impl DowncastType for Breeding {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity_component/breeding");
-}
-
-impl Component for Breeding {
-    fn save(&self, _owner: &dyn Entity, nbt: &mut NbtCompound) {
-        let state = *self.state.lock();
-        nbt.insert("InLove", state.in_love);
-        if let Some(love_cause) = state.love_cause {
-            nbt.insert(
-                "LoveCause",
-                NbtTag::IntArray(love_cause.to_int_array().to_vec()),
-            );
-        }
-    }
-
-    fn load(&self, _owner: &dyn Entity, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        let mut state = self.state.lock();
-        state.in_love = nbt.int_value("InLove").unwrap_or(0);
-        if let Some(love_cause) = nbt.int_array("LoveCause")
-            && let Some(uuid) = Uuid::from_int_array(&love_cause)
-        {
-            state.love_cause = Some(uuid);
-        }
-    }
-}
 
 /// An entity seen as a vanilla `Animal`. Derefs to [`Ageable`].
 #[derive(Clone, Copy)]
@@ -290,18 +220,6 @@ impl<'a> Animal<'a> {
             breeding: methods.layer_component(),
             methods,
         })
-    }
-
-    /// Returns this animal's age view.
-    #[must_use]
-    pub const fn ageable(&self) -> Ageable<'a> {
-        self.ageable
-    }
-
-    /// Returns the entity this view belongs to.
-    #[must_use]
-    pub const fn entity(&self) -> &'a dyn Entity {
-        self.ageable.entity()
     }
 
     /// Ticks remaining in love mode.
@@ -356,16 +274,10 @@ impl<'a> Animal<'a> {
             && partner.is_in_love()
     }
 
-    /// Random breeding experience: 1 to 3 (`Animal.getBaseExperienceReward`).
-    #[must_use]
-    pub fn base_experience_reward() -> i32 {
-        1 + rand::random_range(0..3)
-    }
-
     /// Creates offspring with `partner` and adds it to `world`
     /// (`Animal.spawnChildFromBreeding`).
     pub fn spawn_child_from_breeding(&self, world: &Arc<World>, partner: &Animal<'_>) {
-        let Some(offspring) = self.ageable.breed_offspring(world, &partner.ageable) else {
+        let Some(offspring) = self.breed_offspring(world, partner) else {
             return;
         };
 
@@ -404,8 +316,8 @@ impl<'a> Animal<'a> {
             // TODO: Award the animals-bred stat and advancement once those foundations exist.
         }
 
-        self.ageable.set_age(PARENT_AGE_AFTER_BREEDING);
-        partner.ageable.set_age(PARENT_AGE_AFTER_BREEDING);
+        self.set_age(PARENT_AGE_AFTER_BREEDING);
+        partner.set_age(PARENT_AGE_AFTER_BREEDING);
         self.reset_love();
         partner.reset_love();
         self.entity()
@@ -428,7 +340,7 @@ impl<'a> Animal<'a> {
     /// `Animal.aiStep` after `super`: love mode only lasts for adults and
     /// counts down. Vanilla's periodic heart particles are client-local.
     fn tick_love(&self) {
-        if self.ageable.age() != 0 {
+        if self.age() != 0 {
             self.reset_love();
             return;
         }
@@ -440,12 +352,7 @@ impl<'a> Animal<'a> {
 
     /// `Animal.mobInteract`: feeding food starts love mode for adults and
     /// speeds up growth for babies.
-    fn feed(
-        &self,
-        mob: &Mob<'_>,
-        player: &Player,
-        hand: InteractionHand,
-    ) -> Option<InteractionResult> {
+    fn feed(&self, player: &Player, hand: InteractionHand) -> Option<InteractionResult> {
         let is_food = {
             let inventory = player.inventory.lock();
             self.is_food(inventory.get_item_in_hand(hand))
@@ -454,18 +361,17 @@ impl<'a> Animal<'a> {
             return None;
         }
 
-        let age = self.ageable.age();
+        let age = self.age();
         if age == 0 && self.can_fall_in_love() {
-            mob.use_player_item(player, hand);
+            self.use_player_item(player, hand);
             self.set_in_love(Some(player));
             self.play_eating_sound();
             return Some(InteractionResult::SuccessServer);
         }
 
-        if self.ageable.can_age_up() {
-            mob.use_player_item(player, hand);
-            self.ageable
-                .age_up(Ageable::speed_up_seconds_when_feeding(-age), true);
+        if self.can_age_up() {
+            self.use_player_item(player, hand);
+            self.age_up(Ageable::speed_up_seconds_when_feeding(-age), true);
             self.play_eating_sound();
             return Some(InteractionResult::Success);
         }

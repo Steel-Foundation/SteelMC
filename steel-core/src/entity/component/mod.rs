@@ -29,6 +29,14 @@
 //! Layer modules expose borrowed views (for example `Ageable`) that pair an
 //! entity with its components and carry the layer's behavior.
 
+mod abstract_minecart;
+mod age;
+mod block_attachment;
+mod breeding;
+mod display;
+pub(super) mod living_base;
+pub(super) mod mob;
+pub(super) mod projectile;
 pub(crate) mod props;
 
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
@@ -37,6 +45,17 @@ use simdnbt::owned::NbtCompound;
 use steel_utils::{Downcast as _, DowncastType, ErasedType};
 
 use crate::entity::Entity;
+pub use abstract_minecart::AbstractMinecartBase;
+pub(crate) use age::Age;
+pub(crate) use block_attachment::BlockAttachment;
+pub(crate) use breeding::Breeding;
+pub use display::DisplayBase;
+pub use living_base::LivingEntityBase;
+pub(crate) use mob::MobBase;
+pub use projectile::{
+    ArrowBase, FireballItem, HurtingProjectileBase, INITIAL_ACCELERATION_POWER, ProjectileBase,
+    ThrownItem,
+};
 
 /// State for one concern of an entity, found by its downcast key.
 ///

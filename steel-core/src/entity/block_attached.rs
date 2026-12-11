@@ -7,16 +7,14 @@
 use std::sync::Arc;
 
 use glam::DVec3;
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::{NbtCompound, NbtTag};
 
 use steel_registry::vanilla_damage_types;
 use steel_registry::vanilla_game_events;
 use steel_registry::vanilla_game_rules::MOB_GRIEFING;
-use steel_utils::locks::SyncMutex;
-use steel_utils::{BlockPos, DowncastType, DowncastTypeKey};
+use steel_utils::BlockPos;
 
-use crate::entity::component::{Component, Has};
+pub(crate) use crate::entity::component::BlockAttachment;
+use crate::entity::component::Has;
 use crate::entity::damage::DamageSource;
 use crate::entity::prelude::*;
 use crate::entity::{
@@ -26,90 +24,11 @@ use crate::physics::MoveResult;
 use crate::physics::MoverType;
 use crate::world::{Explosion, World};
 
-/// Ticks between two survival checks.
-const CHECK_INTERVAL: u32 = 100;
-/// A saved `block_pos` further than this from the entity is rejected.
-const VALID_READ_DISTANCE: f64 = 16.0;
-
-struct AttachmentState {
-    ticks_since_last_check: u32,
-    pos: BlockPos,
-}
-
-/// The block a vanilla `BlockAttachedEntity` hangs on.
-pub struct BlockAttachment {
-    state: SyncMutex<AttachmentState>,
-}
-
-impl BlockAttachment {
-    /// Attached to `pos`.
-    #[must_use]
-    pub const fn new(pos: BlockPos) -> Self {
-        Self {
-            state: SyncMutex::new(AttachmentState {
-                ticks_since_last_check: 0,
-                pos,
-            }),
-        }
-    }
-
-    /// The block this entity is attached to (vanilla `getPos`).
-    #[must_use]
-    pub fn pos(&self) -> BlockPos {
-        self.state.lock().pos
-    }
-
-    fn set_pos(&self, pos: BlockPos) {
-        self.state.lock().pos = pos;
-    }
-
-    /// Advances the check timer, returning whether this tick checks survival.
-    fn advance_check_timer(&self) -> bool {
-        let mut state = self.state.lock();
-        let due = state.ticks_since_last_check >= CHECK_INTERVAL;
-        state.ticks_since_last_check = if due {
-            0
-        } else {
-            state.ticks_since_last_check + 1
-        };
-        due
-    }
-}
-
-// SAFETY: This key is owned by Steel and uniquely identifies `BlockAttachment`.
-unsafe impl DowncastType for BlockAttachment {
-    const TYPE_KEY: DowncastTypeKey =
-        DowncastTypeKey::new("steel:entity_component/block_attachment");
-}
-
-impl Component for BlockAttachment {
-    fn save(&self, _owner: &dyn Entity, nbt: &mut NbtCompound) {
-        let pos = self.pos();
-        nbt.insert(
-            "block_pos",
-            NbtTag::IntArray(vec![pos.x(), pos.y(), pos.z()]),
-        );
-    }
-
-    fn load(&self, owner: &dyn Entity, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        let stored = nbt
-            .int_array("block_pos")
-            .filter(|pos| pos.len() == 3)
-            .map(|pos| BlockPos::new(pos[0], pos[1], pos[2]));
-        match stored {
-            Some(pos) if pos.closer_than(owner.block_position(), VALID_READ_DISTANCE) => {
-                self.set_pos(pos);
-            }
-            _ => log::error!("Block-attached entity at invalid position: {stored:?}"),
-        }
-    }
-}
-
 /// What a block-attached entity type defines on top of the shared layer.
 pub trait BlockAttached:
     EntityTable<Layer: IsA<BlockAttachedLayer>> + Has<BlockAttachment>
 {
-    /// Whether the entity can stay attached; checked every `CHECK_INTERVAL` ticks.
+    /// Whether the entity can stay attached; checked on the attachment's survival timer.
     fn survives(&self) -> bool;
 
     /// Drops what the entity leaves behind when it pops off.
@@ -264,21 +183,4 @@ pub fn try_set_position<E: BlockAttached>(entity: &E, pos: DVec3) -> Result<(), 
     entity.recalculate_bounding_box()?;
     entity.base().mark_velocity_sync();
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use steel_utils::BlockPos;
-
-    use super::BlockAttachment;
-
-    #[test]
-    fn survival_is_checked_on_the_tick_after_the_interval() {
-        let attachment = BlockAttachment::new(BlockPos::new(0, 0, 0));
-        for _ in 0..100 {
-            assert!(!attachment.advance_check_timer());
-        }
-        assert!(attachment.advance_check_timer());
-        assert!(!attachment.advance_check_timer());
-    }
 }
