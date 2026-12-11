@@ -5,8 +5,8 @@ use super::{
     CachedLightBlock, LIGHT_BLOCKED, LightAxisDirection, LightCacheLayout, LightDirectionSet,
     LightLayer, LightLayerEdit, LightQueueFlags, LightSectionEmptinessChange,
     LightSectionReadCache, LightWorkset, MAX_LIGHT_LEVEL, PackedLightPropagationQueues,
-    PackedLightQueueEntry, PooledPackedLightQueues, get_light_block_into, get_light_opacity,
-    light_occlusion_shape,
+    PackedLightQueueEntry, PooledPackedLightQueues, compute_propagated_light, get_light_block_into,
+    get_light_opacity, light_occlusion_shape,
 };
 
 /// Error returned when a sky-light propagation context is built from mismatched caches.

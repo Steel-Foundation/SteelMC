@@ -1,6 +1,10 @@
 //! Light storage primitives used by chunk and world lighting.
 
-use steel_registry::blocks::{block_state_ext::BlockStateExt, shapes::VoxelShape};
+use steel_registry::{
+    REGISTRY,
+    blocks::{block_state_ext::BlockStateExt, shapes::VoxelShape},
+    vanilla_blocks,
+};
 use steel_utils::{BlockStateId, Direction, SectionPos};
 
 use crate::physics::shapes::{face_shape_occludes, merged_face_occludes};
@@ -56,15 +60,17 @@ pub fn has_different_light_properties(old_state: BlockStateId, new_state: BlockS
 ///
 /// Vanilla clamps block light dampening to at least one while propagating
 /// through neighbors.
+#[inline]
 #[must_use]
 pub fn get_light_opacity(state: BlockStateId) -> u8 {
     state.get_light_dampening().max(MIN_LIGHT_OPACITY)
 }
 
 /// Returns the occlusion shape vanilla lighting uses for a block state.
+#[inline]
 #[must_use]
 pub fn light_occlusion_shape(state: BlockStateId) -> VoxelShape {
-    if !state.get_block().config.can_occlude || !state.use_shape_for_light_occlusion() {
+    if !state.use_shape_for_light_occlusion() || !state.get_block().config.can_occlude {
         return VoxelShape::EMPTY;
     }
 
@@ -72,6 +78,7 @@ pub fn light_occlusion_shape(state: BlockStateId) -> VoxelShape {
 }
 
 /// Returns vanilla's `LightEngine.getLightDampeningInto` result.
+#[inline]
 #[must_use]
 pub fn get_light_block_into(
     from_state: BlockStateId,
@@ -79,6 +86,10 @@ pub fn get_light_block_into(
     direction: Direction,
     simple_opacity: u8,
 ) -> u8 {
+    if !from_state.use_shape_for_light_occlusion() && !to_state.use_shape_for_light_occlusion() {
+        return simple_opacity;
+    }
+
     let from_shape = light_occlusion_shape(from_state);
     let to_shape = light_occlusion_shape(to_state);
     if from_shape.is_empty() && to_shape.is_empty() {
@@ -90,6 +101,55 @@ pub fn get_light_block_into(
     } else {
         simple_opacity
     }
+}
+
+/// Computes the propagated light level and queue flags for entering `target_state`.
+///
+/// Performs a single light-property table lookup in the common non-shape-occluding
+/// path, bypassing `Block` config and `VoxelShape` checks completely.
+#[inline]
+pub(crate) fn compute_propagated_light(
+    propagated_level: u8,
+    source_state: Option<BlockStateId>,
+    target_state: BlockStateId,
+    direction: Direction,
+    saturating: bool,
+) -> Option<(u8, LightQueueFlags)> {
+    let target_props = REGISTRY.blocks.get_light_properties(target_state);
+    let simple_opacity = target_props.light_dampening.max(MIN_LIGHT_OPACITY);
+    if !saturating && simple_opacity >= propagated_level {
+        return None;
+    }
+
+    let source_uses_shape = source_state.is_some_and(|s| s.use_shape_for_light_occlusion());
+    let opacity = if target_props.use_shape_for_light_occlusion || source_uses_shape {
+        let from_state =
+            source_state.unwrap_or_else(|| REGISTRY.blocks.get_base_state_id(&vanilla_blocks::AIR));
+        get_light_block_into(from_state, target_state, direction, simple_opacity)
+    } else {
+        simple_opacity
+    };
+    if opacity == LIGHT_BLOCKED {
+        return None;
+    }
+
+    let target_level = if saturating {
+        propagated_level.saturating_sub(opacity)
+    } else if opacity >= propagated_level {
+        return None;
+    } else {
+        propagated_level - opacity
+    };
+
+    let flags = if target_props.use_shape_for_light_occlusion
+        && !light_occlusion_shape(target_state).is_empty()
+    {
+        LightQueueFlags::EMPTY.with(LightQueueFlags::HAS_SIDED_TRANSPARENT_BLOCKS)
+    } else {
+        LightQueueFlags::EMPTY
+    };
+
+    Some((target_level, flags))
 }
 
 /// Returns whether the selected state faces fully occlude light.

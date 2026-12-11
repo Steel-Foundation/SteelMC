@@ -293,6 +293,7 @@ impl LightSectionReadCache<'_> {
     }
 
     /// Returns the block state for a cached light block, or air for missing sections.
+    #[inline]
     #[must_use]
     pub fn get_block_state(&self, cached_block: CachedLightBlock) -> BlockStateId {
         let Some(section) = self.sections.get_slot(cached_block.section_slot) else {
@@ -303,8 +304,7 @@ impl LightSectionReadCache<'_> {
             return Self::air();
         }
 
-        let (local_x, local_y, local_z) = local_block_coords(cached_block.local_index);
-        section.states().get(local_x, local_y, local_z)
+        section.states().get_at_index(cached_block.local_index)
     }
 
     /// Returns whether a cached section exists and is non-empty.

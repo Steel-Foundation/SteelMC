@@ -307,34 +307,123 @@ impl StableAirOccupancy {
             BlockPalette::Heterogeneous(data) => data,
             BlockPalette::Building(_) => return Self::Unknown,
         };
-        // Classify each palette entry once instead of every block position.
-        let mut air_states = SmallVec::<[BlockStateId; 3]>::new();
+        // Classify each palette entry once by palette index so row building never touches
+        // the palette array again.
+        let mut air_indices = SmallVec::<[u16; 3]>::new();
         let mut occupied_count = 0_u16;
-        for &(state, count) in data.palette() {
+        for (idx, &(state, count)) in data.palette().iter().enumerate() {
             if is_stable_vanilla_air(state) {
-                air_states.push(state);
+                air_indices.push(idx as u16);
             } else {
                 occupied_count += count;
             }
         }
-        if air_states.is_empty() {
+        if air_indices.is_empty() {
             return Self::Full;
         }
         if occupied_count == 0 {
             return Self::Empty;
         }
 
-        let mut rows = Box::new([0; STABLE_AIR_OCCUPANCY_ROW_COUNT]);
-        // Palette cubes iterate in Y, Z, X order, so each run of 16 values is one row.
-        for (index, state) in data.iter_values().enumerate() {
-            if !air_states.contains(&state) {
-                rows[index / BlockPalette::SIZE] |= 1_u16 << (index % BlockPalette::SIZE);
+        let mut rows = Box::new([0_u16; STABLE_AIR_OCCUPANCY_ROW_COUNT]);
+        let words = data.packed_indices();
+        let air_slice = air_indices.as_slice();
+        match data.bits() {
+            1 => {
+                // Only one of the 2 palette entries can be air when occupied_count > 0.
+                let invert = air_slice[0] == 1;
+                for (word_idx, &word) in words.iter().enumerate() {
+                    let occupied = if invert { !word } else { word };
+                    let base_row = word_idx * 4;
+                    rows[base_row] = occupied as u16;
+                    rows[base_row + 1] = (occupied >> 16) as u16;
+                    rows[base_row + 2] = (occupied >> 32) as u16;
+                    rows[base_row + 3] = (occupied >> 48) as u16;
+                }
+            }
+            2 => {
+                Self::fill_rows_from_packed_words::<2>(words, air_slice, &mut rows);
+            }
+            4 => {
+                Self::fill_rows_from_packed_words::<4>(words, air_slice, &mut rows);
+            }
+            8 => {
+                Self::fill_rows_from_packed_words::<8>(words, air_slice, &mut rows);
+            }
+            16 => {
+                Self::fill_rows_from_packed_words::<16>(words, air_slice, &mut rows);
+            }
+            _ => {
+                for (index, palette_idx) in data.indices_iter().enumerate() {
+                    if !air_slice.contains(&(palette_idx as u16)) {
+                        rows[index / BlockPalette::SIZE] |= 1_u16 << (index % BlockPalette::SIZE);
+                    }
+                }
             }
         }
         debug_assert!(occupied_count < BLOCKS_PER_SECTION);
         Self::Mixed {
             rows,
             occupied_count,
+        }
+    }
+
+    fn fill_rows_from_packed_words<const BITS: usize>(
+        words: &[u64],
+        air_indices: &[u16],
+        rows: &mut [u16; STABLE_AIR_OCCUPANCY_ROW_COUNT],
+    ) {
+        match air_indices {
+            &[a] => Self::fill_rows_with_predicate::<BITS>(words, rows, |idx| idx != a),
+            &[a, b] => {
+                Self::fill_rows_with_predicate::<BITS>(words, rows, |idx| idx != a && idx != b);
+            }
+            _ => Self::fill_rows_with_predicate::<BITS>(words, rows, |idx| {
+                !air_indices.contains(&idx)
+            }),
+        }
+    }
+
+    #[inline]
+    fn fill_rows_with_predicate<const BITS: usize>(
+        words: &[u64],
+        rows: &mut [u16; STABLE_AIR_OCCUPANCY_ROW_COUNT],
+        mut is_occupied: impl FnMut(u16) -> bool,
+    ) {
+        let mask = (1_u64 << BITS) - 1;
+        let per_word = (u64::BITS as usize) / BITS;
+
+        if per_word >= BlockPalette::SIZE {
+            let rows_per_word = per_word / BlockPalette::SIZE;
+            for (word_idx, &word) in words.iter().enumerate() {
+                let mut shifted = word;
+                let base_row = word_idx * rows_per_word;
+                for row_offset in 0..rows_per_word {
+                    let mut row = 0_u16;
+                    for x in 0..BlockPalette::SIZE {
+                        let idx = (shifted & mask) as u16;
+                        shifted >>= BITS;
+                        row |= u16::from(is_occupied(idx)) << x;
+                    }
+                    rows[base_row + row_offset] = row;
+                }
+            }
+        } else {
+            let words_per_row = BlockPalette::SIZE / per_word;
+            for (row_idx, row_slot) in rows.iter_mut().enumerate() {
+                let mut row = 0_u16;
+                let base_word = row_idx * words_per_row;
+                for word_offset in 0..words_per_row {
+                    let mut shifted = words[base_word + word_offset];
+                    let base_x = word_offset * per_word;
+                    for lane in 0..per_word {
+                        let idx = (shifted & mask) as u16;
+                        shifted >>= BITS;
+                        row |= u16::from(is_occupied(idx)) << (base_x + lane);
+                    }
+                }
+                *row_slot = row;
+            }
         }
     }
 
@@ -1410,5 +1499,75 @@ mod tests {
 
         assert_eq!(old_state, air);
         assert_eq!(section.non_empty_block_count(), 1);
+    }
+
+    #[test]
+    fn stable_air_occupancy_from_palette_matches_across_bit_widths() {
+        init_test_behaviors();
+
+        let air = vanilla_blocks::AIR.default_state();
+        let cave_air = vanilla_blocks::CAVE_AIR.default_state();
+        let void_air = vanilla_blocks::VOID_AIR.default_state();
+        let solids = [
+            vanilla_blocks::STONE.default_state(),
+            vanilla_blocks::GRANITE.default_state(),
+            vanilla_blocks::DIORITE.default_state(),
+            vanilla_blocks::ANDESITE.default_state(),
+            vanilla_blocks::DIRT.default_state(),
+            vanilla_blocks::COBBLESTONE.default_state(),
+            vanilla_blocks::OAK_PLANKS.default_state(),
+            vanilla_blocks::SPRUCE_PLANKS.default_state(),
+            vanilla_blocks::BIRCH_PLANKS.default_state(),
+            vanilla_blocks::JUNGLE_PLANKS.default_state(),
+            vanilla_blocks::ACACIA_PLANKS.default_state(),
+            vanilla_blocks::DARK_OAK_PLANKS.default_state(),
+            vanilla_blocks::SAND.default_state(),
+            vanilla_blocks::GRAVEL.default_state(),
+            vanilla_blocks::GOLD_ORE.default_state(),
+            vanilla_blocks::IRON_ORE.default_state(),
+            vanilla_blocks::COAL_ORE.default_state(),
+            vanilla_blocks::OAK_LOG.default_state(),
+        ];
+
+        // Cover bits = 1 (2 states, both air-first and solid-first), 2 (4 states), 4 (8 states),
+        // and 8 (20 states, multiple air variants).
+        let cases: &[(&[BlockStateId], &[BlockStateId])] = &[
+            (&[air], &solids[..1]),
+            (&[solids[0]], &[air]),
+            (&[air, cave_air], &solids[..2]),
+            (&[air, cave_air, void_air], &solids[..5]),
+            (&[air, cave_air, void_air], &solids[..17]),
+        ];
+
+        for &(first_group, second_group) in cases {
+            let mut cube = Box::new([[[first_group[0]; 16]; 16]; 16]);
+            let all: Vec<BlockStateId> = first_group
+                .iter()
+                .chain(second_group.iter())
+                .copied()
+                .collect();
+            for (y, plane) in cube.iter_mut().enumerate() {
+                for (z, row) in plane.iter_mut().enumerate() {
+                    for (x, cell) in row.iter_mut().enumerate() {
+                        *cell = all[(y * 257 + z * 17 + x * 3) % all.len()];
+                    }
+                }
+            }
+
+            let palette = BlockPalette::from_cube(cube);
+            let mut section = ChunkSection::new_with_biomes(palette, plains_biomes());
+            section.recalculate_counts();
+
+            for y in 0..16 {
+                for z in 0..16 {
+                    for x in 0..16 {
+                        let expected_state = all[(y * 257 + z * 17 + x * 3) % all.len()];
+                        let expected_air = is_stable_vanilla_air(expected_state);
+                        assert_eq!(section.states().get(x, y, z), expected_state);
+                        assert_eq!(section.random_tick_sample(x, y, z).is_none(), expected_air);
+                    }
+                }
+            }
+        }
     }
 }

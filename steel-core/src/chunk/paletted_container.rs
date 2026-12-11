@@ -3,13 +3,13 @@ use std::{
     fmt::Debug,
     hash::Hash,
     io::{Result, Write},
-    iter::from_fn,
     marker::PhantomData,
     mem,
     sync::OnceLock,
 };
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
+use smallvec::SmallVec;
 
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::{REGISTRY, RegistryExt as _};
@@ -39,6 +39,9 @@ impl ToGlobalId for u16 {
 type Cube<T, const DIM: usize> = [[[T; DIM]; DIM]; DIM];
 
 const BITS_PER_WORD: usize = u64::BITS as usize;
+/// Palette sizes at or below this threshold are scanned linearly in `from_cube`
+/// instead of hashing every run into `FxHashMap`.
+const FROM_CUBE_LINEAR_PALETTE_LIMIT: usize = 16;
 
 /// initial index width using the same widths as the chunk save format
 const fn storage_bits(palette_len: usize) -> u8 {
@@ -69,6 +72,18 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> HeterogeneousPalette<V, DI
     /// The distinct values, each with the number of cells holding it.
     pub(crate) fn palette(&self) -> &[(V, u16)] {
         &self.palette
+    }
+
+    /// Packed index words in y, z, x order.
+    #[inline]
+    pub(crate) const fn packed_indices(&self) -> &[u64] {
+        &self.indices
+    }
+
+    /// Bit width of each packed index (`1`, `2`, `4`, `8`, or `16`).
+    #[inline]
+    pub(crate) const fn bits(&self) -> u8 {
+        self.bits
     }
 
     /// All values in y, z, x order.
@@ -264,87 +279,122 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
     ///
     /// Will automatically determine if the result should be homogeneous or heterogeneous.
     ///
-    /// Walks the cube as a flat slice (it's `[[[V; DIM]; DIM]; DIM]` so memory
-    /// is contiguous) and counts identical cells in runs. The inner "find run
-    /// end" loop is a vectorizable equality scan, so long stone columns collapse
-    /// to a single palette increment.
+    /// Walks the contiguous flat slice once to identify identical-value runs and build
+    /// the palette, then packs indices directly from the recorded runs without re-scanning
+    /// the cube or hashing a second time.
     #[must_use]
     #[expect(clippy::boxed_local, reason = "callers pass boxed cubes from worldgen")]
     pub fn from_cube(cube: Box<Cube<V, DIM>>) -> Self {
-        let mut palette: Vec<(V, u16)> = Vec::new();
-        let mut index_by_value: FxHashMap<V, usize> = FxHashMap::default();
         let total = Self::VOLUME;
+        debug_assert!(total <= usize::from(u16::MAX));
         let flat = cube.as_flattened().as_flattened();
 
-        for (start, end, v) in Self::runs(flat) {
-            let run_len = (end - start) as u16;
-            if let Some(&pos) = index_by_value.get(&v) {
-                palette[pos].1 += run_len;
-            } else {
-                index_by_value.insert(v, palette.len());
-                palette.push((v, run_len));
-            }
+        // Fast path for homogeneous sections: zero heap allocations.
+        let first = flat[0];
+        let mut first_end = 1;
+        while first_end < total && flat[first_end] == first {
+            first_end += 1;
+        }
+        if first_end == total {
+            return Self::Homogeneous(first);
         }
 
-        if palette.len() == 1 {
-            Self::Homogeneous(palette[0].0)
-        } else {
-            let bits = storage_bits(palette.len());
-            let bits_per_index = usize::from(bits);
-            let per_word = BITS_PER_WORD / bits_per_index;
-            let mut indices = vec![0u64; total.div_ceil(per_word)];
-            let repeating_index = u64::MAX / ((1u64 << bits) - 1);
+        let mut palette: Vec<(V, u16)> = Vec::with_capacity(8);
+        let mut index_by_value: FxHashMap<V, usize> = FxHashMap::default();
+        let mut runs: SmallVec<[(u16, u16, u16); 128]> = SmallVec::new();
 
-            for (start, end, value) in Self::runs(flat) {
-                let index = index_by_value[&value] as u64;
-                let offset = start * bits_per_index;
-                if end - start == 1 {
-                    indices[offset / BITS_PER_WORD] |= index << (offset % BITS_PER_WORD);
-                    continue;
-                }
+        palette.push((first, first_end as u16));
+        runs.push((0, first_end as u16, 0));
 
-                let pattern = index * repeating_index;
-                let end_offset = end * bits_per_index;
-                let first = offset / BITS_PER_WORD;
-                let last = (end_offset - 1) / BITS_PER_WORD;
-                let first_mask = u64::MAX << (offset % BITS_PER_WORD);
-                let last_mask =
-                    u64::MAX >> ((BITS_PER_WORD - end_offset % BITS_PER_WORD) % BITS_PER_WORD);
-                if first == last {
-                    indices[first] |= pattern & first_mask & last_mask;
-                } else {
-                    indices[first] |= pattern & first_mask;
-                    indices[first + 1..last].fill(pattern);
-                    indices[last] |= pattern & last_mask;
-                }
-            }
-            Self::Heterogeneous(HeterogeneousPalette {
-                palette,
-                index_by_value,
-                indices: indices.into_boxed_slice(),
-                bits,
-                _dim: PhantomData,
-            })
-        }
-    }
-
-    fn runs(flat: &[V]) -> impl Iterator<Item = (usize, usize, V)> + '_ {
-        let mut start = 0;
-        from_fn(move || {
-            let value = *flat.get(start)?;
+        let mut start = first_end;
+        while start < total {
+            let value = flat[start];
             let mut end = start + 1;
-            while end < flat.len() && flat[end] == value {
+            while end < total && flat[end] == value {
                 end += 1;
             }
+            let run_len = (end - start) as u16;
 
-            let run = (start, end, value);
+            let palette_idx = if index_by_value.is_empty() {
+                if let Some(pos) = palette.iter().position(|(existing, _)| *existing == value) {
+                    palette[pos].1 += run_len;
+                    pos
+                } else {
+                    let pos = palette.len();
+                    palette.push((value, run_len));
+                    if palette.len() > FROM_CUBE_LINEAR_PALETTE_LIMIT {
+                        index_by_value =
+                            FxHashMap::with_capacity_and_hasher(palette.len() * 2, FxBuildHasher);
+                        for (idx, &(entry, _)) in palette.iter().enumerate() {
+                            index_by_value.insert(entry, idx);
+                        }
+                    }
+                    pos
+                }
+            } else if let Some(&pos) = index_by_value.get(&value) {
+                palette[pos].1 += run_len;
+                pos
+            } else {
+                let pos = palette.len();
+                index_by_value.insert(value, pos);
+                palette.push((value, run_len));
+                pos
+            };
+
+            runs.push((start as u16, end as u16, palette_idx as u16));
             start = end;
+        }
 
-            Some(run)
+        if index_by_value.is_empty() {
+            index_by_value = FxHashMap::with_capacity_and_hasher(palette.len(), FxBuildHasher);
+            for (idx, &(entry, _)) in palette.iter().enumerate() {
+                index_by_value.insert(entry, idx);
+            }
+        }
+
+        let bits = storage_bits(palette.len());
+        let bits_per_index = usize::from(bits);
+        let per_word = BITS_PER_WORD / bits_per_index;
+        let mut indices = vec![0u64; total.div_ceil(per_word)];
+        let repeating_index = u64::MAX / ((1u64 << bits) - 1);
+
+        for &(run_start, run_end, run_index) in runs.as_slice() {
+            let start = usize::from(run_start);
+            let end = usize::from(run_end);
+            let index = u64::from(run_index);
+            let offset = start * bits_per_index;
+            if end - start == 1 {
+                indices[offset / BITS_PER_WORD] |= index << (offset % BITS_PER_WORD);
+                continue;
+            }
+
+            let pattern = index * repeating_index;
+            let end_offset = end * bits_per_index;
+            let first_word = offset / BITS_PER_WORD;
+            let last_word = (end_offset - 1) / BITS_PER_WORD;
+            let first_mask = u64::MAX << (offset % BITS_PER_WORD);
+            let last_mask =
+                u64::MAX >> ((BITS_PER_WORD - end_offset % BITS_PER_WORD) % BITS_PER_WORD);
+            if first_word == last_word {
+                indices[first_word] |= pattern & first_mask & last_mask;
+            } else {
+                indices[first_word] |= pattern & first_mask;
+                indices[first_word + 1..last_word].fill(pattern);
+                indices[last_word] |= pattern & last_mask;
+            }
+        }
+
+        Self::Heterogeneous(HeterogeneousPalette {
+            palette,
+            index_by_value,
+            indices: indices.into_boxed_slice(),
+            bits,
+            _dim: PhantomData,
         })
     }
 
     /// Gets the value at the given coordinates.
+    #[inline]
     pub fn get(&self, x: usize, y: usize, z: usize) -> V {
         match self {
             Self::Homogeneous(value) => *value,
@@ -362,6 +412,7 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
     ///
     /// The index layout is `x + z * DIM + y * DIM * DIM`, matching the flat
     /// order used when serializing palette data and by `ScalableLux` light propagation.
+    #[inline]
     pub fn get_at_index(&self, index: usize) -> V {
         debug_assert!(index < Self::VOLUME);
 

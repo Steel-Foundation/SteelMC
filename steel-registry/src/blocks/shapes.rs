@@ -469,9 +469,21 @@ pub fn bounding_box(shape: VoxelShape) -> BlockLocalAabb {
 ///
 /// This matches vanilla's `Block.isShapeFullBlock()` used by `isSolidRender()`.
 ///
+#[inline]
 #[must_use]
 pub fn is_shape_full_block(shape: VoxelShape) -> bool {
-    !join_is_not_empty(VoxelShape::FULL_BLOCK, shape, BooleanOp::NotSame)
+    match shape.boxes() {
+        [] => false,
+        [aabb] => {
+            aabb.min_x().abs() <= VOXEL_EPSILON
+                && aabb.min_y().abs() <= VOXEL_EPSILON
+                && aabb.min_z().abs() <= VOXEL_EPSILON
+                && (aabb.max_x() - 1.0).abs() <= VOXEL_EPSILON
+                && (aabb.max_y() - 1.0).abs() <= VOXEL_EPSILON
+                && (aabb.max_z() - 1.0).abs() <= VOXEL_EPSILON
+        }
+        _ => !join_is_not_empty(VoxelShape::FULL_BLOCK, shape, BooleanOp::NotSame),
+    }
 }
 
 #[must_use]

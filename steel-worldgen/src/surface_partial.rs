@@ -43,7 +43,7 @@ pub enum PartialSurfaceOutcome {
     /// The rule places nothing.
     Keep,
     /// The rule places the block state at this index.
-    Place(usize),
+    Place(u16),
     /// The full rule must run for this block.
     Evaluate,
 }
@@ -54,7 +54,9 @@ impl PartialSurfaceRule {
     #[must_use]
     pub fn resolve(&self, block_y: i32, biome_set_mask: u64) -> PartialSurfaceOutcome {
         match self {
-            Self::Block(index) => PartialSurfaceOutcome::Place(*index),
+            Self::Block(index) => PartialSurfaceOutcome::Place(
+                u16::try_from(*index).expect("surface rule block state index fits in u16"),
+            ),
             Self::Sequence(rules) => rules
                 .iter()
                 .map(|rule| rule.resolve(block_y, biome_set_mask))

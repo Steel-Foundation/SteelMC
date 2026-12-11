@@ -521,7 +521,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
 
         // Collect writes per (x,z) column and flush in batch to avoid per-block
         // write lock acquisition on sections.
-        let mut pending_writes: Vec<(usize, BlockStateId)> = Vec::new();
+        let mut pending_writes: Vec<(usize, BlockStateId)> = Vec::with_capacity(height as usize);
         let mut prev_x: usize = usize::MAX;
         let mut prev_z: usize = usize::MAX;
 
@@ -702,12 +702,15 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
             )
         });
 
-        let mut pending_writes: Vec<(usize, BlockStateId)> = Vec::new();
-        let max_y = chunk.min_y() + chunk.height() - 1;
         let section_count = chunk.section_count();
+        let mut pending_writes: Vec<(usize, BlockStateId)> =
+            Vec::with_capacity(section_count * BlockPalette::SIZE);
+        let max_y = chunk.min_y() + chunk.height() - 1;
         let mut column_scratch =
             vec![BlockStateId::default(); section_count * BlockPalette::SIZE].into_boxed_slice();
-        let mut material_ore_vein_results: SmallVec<[Option<BlockStateId>; 2]> = SmallVec::new();
+        let mut material_ore_vein_storage =
+            SmallVec::<[Option<BlockStateId>; 2]>::from_elem(None, material_ore_vein_count);
+        let material_ore_vein_results = material_ore_vein_storage.as_mut_slice();
         let condition_noise_values = N::surface_noise_ids()
             .iter()
             .map(|_| Cell::new(0.0))
@@ -866,7 +869,8 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                     match outcome {
                         PartialSurfaceOutcome::Keep => continue,
                         PartialSurfaceOutcome::Place(index) => {
-                            pending_writes.push((relative_y, surface_rule_block_states[index]));
+                            pending_writes
+                                .push((relative_y, surface_rule_block_states[usize::from(index)]));
                             continue;
                         }
                         PartialSurfaceOutcome::Evaluate => {}
@@ -880,25 +884,30 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                         needs_material_lookup,
                     );
 
-                    material_ore_vein_results.clear();
-                    material_ore_vein_results.resize(material_ore_vein_count, None);
-                    if let Some(ore_veinifier) = &self.ore_veinifier {
-                        let offset = relative_y * material_ore_vein_value_count;
-                        if let Some(values) =
-                            material_column.get(offset..offset + material_ore_vein_value_count)
-                        {
-                            N::fill_prefilled_material_ore_vein_results(
-                                &self.noises,
-                                &mut material_cache,
-                                ore_veinifier,
-                                values,
-                                block_x,
-                                y,
-                                block_z,
-                                &mut material_ore_vein_results,
-                            );
-                        }
-                    }
+                    let ore_vein_slice: &[Option<BlockStateId>] =
+                        if let Some(ore_veinifier) = &self.ore_veinifier {
+                            let offset = relative_y * material_ore_vein_value_count;
+                            if let Some(values) =
+                                material_column.get(offset..offset + material_ore_vein_value_count)
+                            {
+                                material_ore_vein_results.fill(None);
+                                N::fill_prefilled_material_ore_vein_results(
+                                    &self.noises,
+                                    &mut material_cache,
+                                    ore_veinifier,
+                                    values,
+                                    block_x,
+                                    y,
+                                    block_z,
+                                    material_ore_vein_results,
+                                );
+                                material_ore_vein_results
+                            } else {
+                                &[]
+                            }
+                        } else {
+                            &[]
+                        };
 
                     let eager_biome_id = if surface_rule_uses_biome && !lazy_surface_rule_biome {
                         biome_col
@@ -932,7 +941,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                         &condition_noise_cache,
                         surface_rule_block_states,
                     )
-                    .with_ore_vein_results(&material_ore_vein_results);
+                    .with_ore_vein_results(ore_vein_slice);
 
                     if let Some(new_block) = N::try_apply_surface_rule(&mut ctx) {
                         pending_writes.push((relative_y, new_block));

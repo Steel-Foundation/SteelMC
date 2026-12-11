@@ -95,25 +95,31 @@ impl FeatureDecorationRunner {
             ];
         }
 
+        let vein_nodes_slice = vein_nodes.as_mut_slice();
         for i1 in 0..size.saturating_sub(1) {
-            if vein_nodes[i1][3] <= 0.0 {
+            if vein_nodes_slice[i1][3] <= 0.0 {
                 continue;
             }
 
-            for i2 in i1 + 1..size {
-                if vein_nodes[i2][3] <= 0.0 {
+            let n1_x = vein_nodes_slice[i1][0];
+            let n1_y = vein_nodes_slice[i1][1];
+            let n1_z = vein_nodes_slice[i1][2];
+            let n1_r = vein_nodes_slice[i1][3];
+            for node2 in &mut vein_nodes_slice[i1 + 1..] {
+                if node2[3] <= 0.0 {
                     continue;
                 }
 
-                let dx = vein_nodes[i1][0] - vein_nodes[i2][0];
-                let dy = vein_nodes[i1][1] - vein_nodes[i2][1];
-                let dz = vein_nodes[i1][2] - vein_nodes[i2][2];
-                let dr = vein_nodes[i1][3] - vein_nodes[i2][3];
+                let dx = n1_x - node2[0];
+                let dy = n1_y - node2[1];
+                let dz = n1_z - node2[2];
+                let dr = n1_r - node2[3];
                 if dr * dr > dx * dx + dy * dy + dz * dz {
                     if dr > 0.0 {
-                        vein_nodes[i2][3] = -1.0;
+                        node2[3] = -1.0;
                     } else {
-                        vein_nodes[i1][3] = -1.0;
+                        vein_nodes_slice[i1][3] = -1.0;
+                        break;
                     }
                 }
             }
@@ -182,13 +188,28 @@ impl FeatureDecorationRunner {
 
             if batch_no_air_exposure {
                 let batch_apply_started_at = profile.stats().map(|_| Instant::now());
+                let height_dependent = targets.is_height_dependent();
+                let mut last_lookup: Option<(BlockStateId, Option<BlockStateId>)> = None;
                 for pending_section in &pending_no_air_sections {
                     placed += sections.replace_ore_target_block_states_in_section(
                         pending_section.key.chunk_x,
                         pending_section.key.chunk_z,
                         pending_section.key.section_index,
                         &pending_section.positions,
-                        |block_state, y| targets.matching_replacement(registry, block_state, y),
+                        |block_state, y| {
+                            if !height_dependent
+                                && let Some((cached_state, cached_replacement)) = last_lookup
+                                && cached_state == block_state
+                            {
+                                return cached_replacement;
+                            }
+                            let replacement =
+                                targets.matching_replacement(registry, block_state, y);
+                            if !height_dependent {
+                                last_lookup = Some((block_state, replacement));
+                            }
+                            replacement
+                        },
                     );
                 }
                 if let Some(started_at) = batch_apply_started_at
@@ -261,6 +282,18 @@ impl FeatureDecorationRunner {
                 distance * distance
             }));
 
+            let y_dists = y_distances_squared.as_slice();
+            let z_dists = z_distances_squared.as_slice();
+            let z_offset_start = i64::from(z_min) - i64::from(z_start);
+            let max_tested_index = search_volume.index_from_offsets(
+                i64::from(x_max) - i64::from(x_start),
+                i64::from(y_max) - i64::from(y_start),
+                i64::from(z_max) - i64::from(z_start),
+            );
+            if let Some(max_index) = max_tested_index {
+                tested.ensure_index_capacity(max_index);
+            }
+
             for x in x_min..=x_max {
                 let x_offset = i64::from(x) - i64::from(x_start);
                 let x_distance = (f64::from(x) + 0.5 - node[0]) / radius;
@@ -268,61 +301,74 @@ impl FeatureDecorationRunner {
                 if x_distance_squared >= 1.0 {
                     continue;
                 }
+                let chunk_x = SectionPos::block_to_section_coord(x);
+                let local_x = (x & 15) as u8;
 
-                for (y, &y_distance_squared) in (y_min..=y_max).zip(&y_distances_squared) {
-                    let y_offset = i64::from(y) - i64::from(y_start);
+                for (y, &y_distance_squared) in (y_min..=y_max).zip(y_dists) {
                     let x_y_distance_squared = x_distance_squared + y_distance_squared;
                     if x_y_distance_squared >= 1.0 {
                         continue;
                     }
+                    let y_offset = i64::from(y) - i64::from(y_start);
+                    let xy_index = x_offset + y_offset * search_volume.size_xz;
+                    let section_index = ((y - min_y) as usize) >> 4;
+                    let local_y = (y & 15) as u8;
 
-                    for (z, &z_distance_squared) in (z_min..=z_max).zip(&z_distances_squared) {
-                        if x_y_distance_squared + z_distance_squared >= 1.0 {
-                            continue;
-                        }
-
-                        let z_offset = i64::from(z) - i64::from(z_start);
-                        if PROFILE {
-                            sections.record_ore_candidate_position();
-                        }
-                        let Some(tested_index) =
-                            search_volume.index_from_offsets(x_offset, y_offset, z_offset)
-                        else {
-                            continue;
-                        };
-                        if tested.insert(tested_index) {
+                    let mut z_offset = z_offset_start;
+                    for (z, &z_distance_squared) in (z_min..=z_max).zip(z_dists) {
+                        if x_y_distance_squared + z_distance_squared < 1.0 {
                             if PROFILE {
-                                sections.record_ore_unique_position();
+                                sections.record_ore_candidate_position();
                             }
-                            if batch_no_air_exposure {
-                                let section_key =
-                                    PendingOreSectionKey::from_in_height_coords(min_y, x, y, z);
-                                let Some(pos) = PackedSectionBlockPos::from_local_xyz(
-                                    (x & 15) as u8,
-                                    (y & 15) as u8,
-                                    (z & 15) as u8,
-                                ) else {
-                                    panic!("masked ore section-local position escaped section");
-                                };
-                                push_pending_ore_position(
-                                    pending_no_air_sections,
-                                    section_key,
-                                    pos,
-                                );
+                            let tested_index = if max_tested_index.is_some() {
+                                (xy_index + z_offset * search_volume.size_xz_y) as usize
                             } else {
-                                let pos = BlockPos::new(x, y, z);
-                                if sections.can_write_to_pos(pos) {
-                                    if PROFILE {
-                                        sections.record_ore_write_allowed_position();
-                                    }
-                                    if Self::try_place_ore_block_in_bulk(
-                                        sections, registry, random, config, targets, pos,
-                                    ) {
-                                        placed += 1;
+                                let Some(index) =
+                                    search_volume.index_from_offsets(x_offset, y_offset, z_offset)
+                                else {
+                                    z_offset += 1;
+                                    continue;
+                                };
+                                index
+                            };
+                            if tested.insert(tested_index) {
+                                if PROFILE {
+                                    sections.record_ore_unique_position();
+                                }
+                                if batch_no_air_exposure {
+                                    let section_key = PendingOreSectionKey {
+                                        chunk_x,
+                                        chunk_z: SectionPos::block_to_section_coord(z),
+                                        section_index,
+                                    };
+                                    let Some(pos) = PackedSectionBlockPos::from_local_xyz(
+                                        local_x,
+                                        local_y,
+                                        (z & 15) as u8,
+                                    ) else {
+                                        panic!("masked ore section-local position escaped section");
+                                    };
+                                    push_pending_ore_position(
+                                        pending_no_air_sections,
+                                        section_key,
+                                        pos,
+                                    );
+                                } else {
+                                    let pos = BlockPos::new(x, y, z);
+                                    if sections.can_write_to_pos(pos) {
+                                        if PROFILE {
+                                            sections.record_ore_write_allowed_position();
+                                        }
+                                        if Self::try_place_ore_block_in_bulk(
+                                            sections, registry, random, config, targets, pos,
+                                        ) {
+                                            placed += 1;
+                                        }
                                     }
                                 }
                             }
                         }
+                        z_offset += 1;
                     }
                 }
             }
@@ -632,6 +678,13 @@ impl ResolvedOreTargets {
         self.targets.iter()
     }
 
+    fn is_height_dependent(&self) -> bool {
+        self.targets
+            .iter()
+            .any(|target| ResolvedOreTarget::rule_is_height_dependent(&target.matcher))
+    }
+
+    #[inline]
     fn matching_replacement(
         &self,
         registry: &Registry,
@@ -644,6 +697,7 @@ impl ResolvedOreTargets {
             .find_map(|target| target.matches(block_id, y).then_some(target.state))
     }
 
+    #[inline]
     fn block_id_for_state(registry: &Registry, state: BlockStateId) -> usize {
         let Some(&block_id) = registry.blocks.state_to_block_id.get(state.0 as usize) else {
             panic!("ore feature received invalid block state id {}", state.0);
@@ -653,10 +707,25 @@ impl ResolvedOreTargets {
 }
 
 impl ResolvedOreTarget {
+    fn rule_is_height_dependent(rule: &ResolvedOreRuleTest) -> bool {
+        match rule {
+            ResolvedOreRuleTest::AlwaysTrue
+            | ResolvedOreRuleTest::Block(_)
+            | ResolvedOreRuleTest::Tag(_) => false,
+            ResolvedOreRuleTest::HeightRange(_, _) => true,
+            ResolvedOreRuleTest::Not(rule) => Self::rule_is_height_dependent(rule),
+            ResolvedOreRuleTest::AllOf(rules) | ResolvedOreRuleTest::AnyOf(rules) => {
+                rules.iter().any(Self::rule_is_height_dependent)
+            }
+        }
+    }
+
+    #[inline]
     fn matches(&self, block_id: usize, y: i32) -> bool {
         Self::matches_rule(&self.matcher, block_id, y)
     }
 
+    #[inline]
     fn matches_rule(rule: &ResolvedOreRuleTest, block_id: usize, y: i32) -> bool {
         match rule {
             ResolvedOreRuleTest::AlwaysTrue => true,
@@ -676,16 +745,7 @@ impl ResolvedOreTarget {
     }
 }
 
-impl PendingOreSectionKey {
-    const fn from_in_height_coords(min_y: i32, x: i32, y: i32, z: i32) -> Self {
-        Self {
-            chunk_x: SectionPos::block_to_section_coord(x),
-            chunk_z: SectionPos::block_to_section_coord(z),
-            section_index: ((y - min_y) / 16) as usize,
-        }
-    }
-}
-
+#[inline]
 fn push_pending_ore_position(
     sections: &mut SmallVec<[PendingOreSection; 8]>,
     key: PendingOreSectionKey,
@@ -716,10 +776,18 @@ impl OreTestedPositions {
         }
     }
 
+    fn ensure_index_capacity(&mut self, max_index: usize) {
+        let required_words = max_index / u64::BITS as usize + 1;
+        if required_words > self.words.len() {
+            self.words.resize(required_words, 0);
+        }
+    }
+
+    #[inline]
     fn insert(&mut self, index: usize) -> bool {
         let word_index = index / u64::BITS as usize;
         if word_index >= self.words.len() {
-            self.words.resize(word_index + 1, 0);
+            self.grow_for_word(word_index);
         }
 
         let mask = 1_u64 << (index % u64::BITS as usize);
@@ -730,6 +798,11 @@ impl OreTestedPositions {
 
         *word |= mask;
         true
+    }
+
+    #[cold]
+    fn grow_for_word(&mut self, word_index: usize) {
+        self.words.resize(word_index + 1, 0);
     }
 }
 

@@ -1,12 +1,12 @@
-use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_blocks};
+use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, Direction, SectionPos};
 
 use super::{
     CachedLightBlock, LIGHT_BLOCKED, LightAxisDirection, LightCacheLayout, LightDirectionSet,
     LightLayer, LightLayerEdit, LightQueueFlags, LightSectionEmptinessChange,
     LightSectionReadCache, LightWorkset, MAX_LIGHT_LEVEL, PackedLightPropagationQueues,
-    PackedLightQueueEntry, PooledPackedLightQueues, get_light_block_into, get_light_opacity,
-    light_occlusion_shape,
+    PackedLightQueueEntry, PooledPackedLightQueues, compute_propagated_light, get_light_block_into,
+    get_light_opacity, light_occlusion_shape,
 };
 
 /// Error returned when a block-light propagation context is built from mismatched caches.
@@ -567,7 +567,7 @@ impl<'a, 'sections, 'light> BlockLightPropagationContext<'a, 'sections, 'light> 
                 continue;
             };
             let neighbor_level = self.light.get(neighbor_block);
-            if neighbor_level.saturating_sub(1) <= level {
+            if neighbor_level.saturating_sub(opacity) <= level {
                 continue;
             }
 
@@ -993,6 +993,7 @@ impl<'a, 'sections, 'light> BlockLightPropagationContext<'a, 'sections, 'light> 
             ));
     }
 
+    #[inline]
     fn target_level(
         propagated_level: u8,
         source_state: Option<BlockStateId>,
@@ -1000,29 +1001,13 @@ impl<'a, 'sections, 'light> BlockLightPropagationContext<'a, 'sections, 'light> 
         direction: Direction,
         saturating: bool,
     ) -> Option<(u8, LightQueueFlags)> {
-        let source_state = match source_state {
-            Some(source_state) => source_state,
-            None => Self::air(),
-        };
-        let opacity = get_light_block_into(
+        compute_propagated_light(
+            propagated_level,
             source_state,
             target_state,
             direction,
-            get_light_opacity(target_state),
-        );
-        if opacity == LIGHT_BLOCKED {
-            return None;
-        }
-
-        let target_level = if saturating {
-            propagated_level.saturating_sub(opacity)
-        } else if opacity >= propagated_level {
-            return None;
-        } else {
-            propagated_level - opacity
-        };
-
-        Some((target_level, Self::shape_flags(target_state)))
+            saturating,
+        )
     }
 
     fn shape_flags(block_state: BlockStateId) -> LightQueueFlags {
@@ -1036,10 +1021,6 @@ impl<'a, 'sections, 'light> BlockLightPropagationContext<'a, 'sections, 'light> 
     const fn offset(block_pos: BlockPos, direction: LightAxisDirection) -> BlockPos {
         let (dx, dy, dz) = direction.offset();
         block_pos.offset(dx, dy, dz)
-    }
-
-    fn air() -> BlockStateId {
-        vanilla_blocks::AIR.default_state()
     }
 }
 

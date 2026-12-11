@@ -1,8 +1,7 @@
 use super::{
-    BlockPos, BlockStateId, CachedLightBlock, ChunkPos, Direction, LIGHT_BLOCKED,
-    LightAxisDirection, LightDirectionSet, LightQueueFlags, MAX_LIGHT_LEVEL, PackedLightQueueEntry,
-    SectionPos, SkyLightPropagationContext, get_light_block_into, get_light_opacity,
-    light_occlusion_shape, vanilla_blocks,
+    BlockPos, BlockStateId, CachedLightBlock, ChunkPos, Direction, LightAxisDirection,
+    LightDirectionSet, LightQueueFlags, MAX_LIGHT_LEVEL, PackedLightQueueEntry, SectionPos,
+    SkyLightPropagationContext, compute_propagated_light, light_occlusion_shape, vanilla_blocks,
 };
 
 impl SkyLightPropagationContext<'_, '_, '_> {
@@ -359,53 +358,36 @@ impl SkyLightPropagationContext<'_, '_, '_> {
         self.perform_light_increase();
     }
 
+    #[inline]
     fn target_level(
         propagated_level: u8,
         source_state: Option<BlockStateId>,
         target_state: BlockStateId,
         direction: Direction,
     ) -> Option<(u8, LightQueueFlags)> {
-        let source_state = match source_state {
-            Some(source_state) => source_state,
-            None => Self::air(),
-        };
-        let opacity = get_light_block_into(
+        compute_propagated_light(
+            propagated_level,
             source_state,
             target_state,
             direction,
-            get_light_opacity(target_state),
-        );
-        if opacity == LIGHT_BLOCKED || opacity >= propagated_level {
-            return None;
-        }
-
-        Some((propagated_level - opacity, Self::shape_flags(target_state)))
+            false,
+        )
     }
 
+    #[inline]
     fn target_level_saturating(
         propagated_level: u8,
         source_state: Option<BlockStateId>,
         target_state: BlockStateId,
         direction: Direction,
     ) -> Option<(u8, LightQueueFlags)> {
-        let source_state = match source_state {
-            Some(source_state) => source_state,
-            None => Self::air(),
-        };
-        let opacity = get_light_block_into(
+        compute_propagated_light(
+            propagated_level,
             source_state,
             target_state,
             direction,
-            get_light_opacity(target_state),
-        );
-        if opacity == LIGHT_BLOCKED {
-            return None;
-        }
-
-        Some((
-            propagated_level.saturating_sub(opacity),
-            Self::shape_flags(target_state),
-        ))
+            true,
+        )
     }
 
     fn cached_block_from_entry(&self, entry: PackedLightQueueEntry) -> Option<CachedLightBlock> {
