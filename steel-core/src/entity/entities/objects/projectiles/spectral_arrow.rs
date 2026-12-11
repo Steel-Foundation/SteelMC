@@ -7,6 +7,7 @@ use glam::DVec3;
 use parking_lot::{MappedMutexGuard, MutexGuard};
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_registry::data_components::vanilla_components::INTANGIBLE_PROJECTILE;
 use steel_registry::entity_type::EntityTypeRef;

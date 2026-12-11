@@ -1,9 +1,11 @@
+use glam::DVec3;
+
+use steel_utils::BlockPos;
+
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
 use crate::entity::Mob;
 use crate::world::World;
-use glam::DVec3;
-use steel_utils::BlockPos;
 
 const DEFAULT_RECALCULATE_PATH_INTERVAL: i32 = 40;
 const DEFAULT_ACCEPTED_DISTANCE: f64 = 1.0;
@@ -244,6 +246,7 @@ mod tests {
     use std::sync::Weak;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;

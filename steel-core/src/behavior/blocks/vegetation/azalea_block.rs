@@ -5,16 +5,12 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
-use crate::{
-    behavior::{
-        BlockBehavior, BlockPlaceContext,
-        blocks::vegetation::{
-            Vegetation, default_surviving_state,
-            vegetation_block::{survival_update_shape, vegetation_can_survive},
-        },
-    },
-    world::{LevelReader, ScheduledTickAccess},
+use crate::behavior::blocks::vegetation::vegetation_block::{
+    survival_update_shape, vegetation_can_survive,
 };
+use crate::behavior::blocks::vegetation::{Vegetation, default_surviving_state};
+use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::world::{LevelReader, ScheduledTickAccess};
 
 /// Behavior for azalea blocks.
 #[block_behavior]

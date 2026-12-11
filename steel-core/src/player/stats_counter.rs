@@ -1,12 +1,14 @@
 //! This module provides the [`StatsCounter`], which keeps track of stats with their counters, and
 //! implements some stat-related functions for the player.
 
-use crate::player::Player;
 use rustc_hash::FxHashMap;
+
 use steel_protocol::packets::game::CAwardStats;
 use steel_registry::RegistryExt;
 use steel_registry::stat::custom::CustomStatRef;
 use steel_registry::stat::{Stat, StatTypeRef, vanilla_stat_types};
+
+use crate::player::Player;
 
 /// This enum is used to decide if a stat is dirty or not, and whether it should be serialized or not.
 ///
@@ -216,9 +218,10 @@ impl Player {
 
 #[cfg(test)]
 mod tests {
-    use crate::player::stats_counter::StatsCounter;
     use steel_registry::stat::{Stat, vanilla_stat_types};
     use steel_registry::{init_vanilla_registry, vanilla_custom_stats};
+
+    use crate::player::stats_counter::StatsCounter;
 
     fn deterministic_dirty_and_clear(counter: &mut StatsCounter) -> Vec<(Stat, i32)> {
         let mut dirty = counter.get_dirty_and_clear();

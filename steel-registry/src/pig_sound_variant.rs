@@ -1,6 +1,7 @@
 use rustc_hash::FxHashMap;
 use simdnbt::ToNbtTag;
 use simdnbt::owned::{NbtCompound, NbtTag};
+
 use steel_utils::Identifier;
 
 use crate::sound_event::SoundEventRef;

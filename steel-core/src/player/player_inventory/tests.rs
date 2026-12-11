@@ -1,5 +1,3 @@
-use crate::entity::prelude::*;
-use crate::test_support::fresh_loaded_test_world;
 use std::{
     ptr,
     sync::{
@@ -9,21 +7,10 @@ use std::{
     thread,
 };
 
-use crate::{
-    entity::{Entity, RemovalReason, entities::ItemEntity, next_entity_id},
-    inventory::{
-        click::{Click, ClickOutcome, DragKind, MouseButton, QuickCraft},
-        container::{Container, SimpleContainer},
-        equipment::{EntityEquipment, EquipmentSlot},
-        lock::ContainerLockGuard,
-        menu::{Menu, MenuBehavior, MenuBuilder, MenuKind, kinds::BasicKind},
-    },
-    player::{Player, PlayerConnection, ResetReason, connection::NetworkConnection},
-    test_support::{TestPlayerBuilder, test_world},
-    world::World,
-};
 use rustc_hash::FxHashMap;
 use simdnbt::owned::{NbtList, NbtTag};
+use text_components::TextComponent;
+
 use steel_protocol::{
     packet_traits::{CompressionInfo, EncodedPacket},
     packets::game::{
@@ -41,10 +28,24 @@ use steel_utils::{
     locks::{IntoShared as _, Shared, SyncMutex},
     types::{GameType, InteractionHand},
 };
-use text_components::TextComponent;
 
 use super::{
     EquipmentSwapResult, InvalidHotbarSlot, MenuItemDisposition, MenuRemovalStatus, PlayerInventory,
+};
+use crate::entity::prelude::*;
+use crate::test_support::fresh_loaded_test_world;
+use crate::{
+    entity::{Entity, RemovalReason, entities::ItemEntity, next_entity_id},
+    inventory::{
+        click::{Click, ClickOutcome, DragKind, MouseButton, QuickCraft},
+        container::{Container, SimpleContainer},
+        equipment::{EntityEquipment, EquipmentSlot},
+        lock::ContainerLockGuard,
+        menu::{Menu, MenuBehavior, MenuBuilder, MenuKind, kinds::BasicKind},
+    },
+    player::{Player, PlayerConnection, ResetReason, connection::NetworkConnection},
+    test_support::{TestPlayerBuilder, test_world},
+    world::World,
 };
 
 #[test]

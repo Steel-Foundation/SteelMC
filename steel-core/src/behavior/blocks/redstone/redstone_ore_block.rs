@@ -117,12 +117,10 @@ impl BlockBehavior for RedStoneOreBlock {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::EntityTable;
-    use crate::entity::WeakSelf;
-    use crate::entity::layer::EntityLayer;
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::entity_type::EntityTypeRef;
     use steel_registry::init_vanilla_registry;
     use steel_registry::{vanilla_blocks, vanilla_entities};
@@ -132,6 +130,9 @@ mod tests {
     use crate::behavior::{BLOCK_BEHAVIORS, init_behaviors};
     use crate::entity::EntityBase;
     use crate::entity::EntityProps;
+    use crate::entity::EntityTable;
+    use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 
     struct StepEntity {

@@ -1,8 +1,8 @@
-use crate::entity::EntityTable;
-use crate::entity::WeakSelf;
 use std::{sync::atomic::AtomicUsize, thread};
 
 use super::*;
+use crate::entity::EntityTable;
+use crate::entity::WeakSelf;
 use crate::entity::{EntityMethods, EntityProps};
 
 // Models Vanilla targets such as Happy Ghasts whose collision eligibility depends on the source.

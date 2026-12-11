@@ -1,7 +1,8 @@
+use std::sync::Arc;
+
 use super::*;
 use crate::entity::leash::{DELAYED_LEASH_DROP_TICKS, LeashAttachment};
 use crate::entity::next_entity_id;
-use std::sync::Arc;
 
 #[test]
 fn living_ride_tick_resets_fall_distance() {

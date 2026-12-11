@@ -66,7 +66,6 @@ pub(crate) const fn to_runtime_instance_icon_from_visibility(
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::prelude::*;
     use std::sync::Arc;
 
     use steel_registry::data_components::PotionContents;
@@ -77,6 +76,7 @@ mod tests {
     use super::apply_potion_contents;
     use super::{to_runtime_instance, to_runtime_instance_icon_from_visibility};
     use crate::behavior::init_behaviors;
+    use crate::entity::prelude::*;
     use crate::entity::{LivingEntityRef, SharedEntity};
     use crate::player::Player;
     use crate::test_support::{TestPlayerBuilder, fresh_loaded_test_world};

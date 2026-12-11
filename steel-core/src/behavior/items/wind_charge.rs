@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::{sound_events, vanilla_entities};

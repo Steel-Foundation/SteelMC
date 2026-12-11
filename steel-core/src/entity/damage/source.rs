@@ -2,12 +2,13 @@ use std::fmt;
 use std::sync::Arc;
 
 use glam::DVec3;
+use text_components::{TextComponent, translation::TranslatedMessage};
+
 use steel_registry::{
     REGISTRY, TagQuery, TaggedRegistryExt, damage_type::DamageScaling, damage_type::DamageType,
     data_components::vanilla_components::CUSTOM_NAME, vanilla_damage_type_tags,
     vanilla_damage_types,
 };
-use text_components::{TextComponent, translation::TranslatedMessage};
 
 use crate::behavior::ITEM_BEHAVIORS;
 use crate::entity::{Living, SharedEntity, get_kill_credit};

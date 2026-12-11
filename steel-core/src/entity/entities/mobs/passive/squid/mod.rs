@@ -7,7 +7,7 @@ use std::f64::consts::TAU as TAU_F64;
 use std::sync::Arc;
 
 use glam::DVec3;
-use goals::{SquidFleeGoal, SquidRandomMovementGoal};
+
 use steel_macros::entity_behavior;
 use steel_math::{DEGREE_90, RAD_TO_DEG, trig, vector};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -38,6 +38,7 @@ use crate::entity::{
 use crate::physics::MoveResult;
 use crate::physics::MoverType;
 use crate::world::World;
+use goals::{SquidFleeGoal, SquidRandomMovementGoal};
 
 const MOVEMENT_THRESHOLD_SQR: f64 = 1.0e-5_f32 as f64;
 const MAX_AIR_SUPPLY: i32 = 300;

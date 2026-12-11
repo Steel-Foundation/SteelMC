@@ -1,12 +1,13 @@
-use crate::entity::prelude::*;
+use text_components::{TextComponent, translation::TranslatedMessage};
+
 use steel_protocol::packets::game::CSystemChat;
 use steel_registry::vanilla_game_rules::{
     ADVANCE_TIME, ADVANCE_WEATHER, PLAYERS_SLEEPING_PERCENTAGE,
 };
 use steel_utils::Identifier;
-use text_components::{TextComponent, translation::TranslatedMessage};
 
 use super::{World, sleep_status::SleepStatus};
+use crate::entity::prelude::*;
 
 const WAKE_UP_FROM_SLEEP_TIME_MARKER: Identifier = Identifier::vanilla_static("wake_up_from_sleep");
 

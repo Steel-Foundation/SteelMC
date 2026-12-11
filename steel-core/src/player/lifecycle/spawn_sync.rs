@@ -1,4 +1,3 @@
-use crate::entity::prelude::*;
 use steel_protocol::packets::game::CommonPlayerSpawnInfo;
 
 use super::{
@@ -7,6 +6,7 @@ use super::{
     MobEffectSyncChange, MobEffectSyncPacket, Player, RegistryEntry, RelativeMovement, ResetReason,
     World,
 };
+use crate::entity::prelude::*;
 
 impl Player {
     /// Resets the transient state of a player about to join its world for the

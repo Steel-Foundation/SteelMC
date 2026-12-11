@@ -1,7 +1,7 @@
-use crate::entity::prelude::*;
 use std::sync::Arc;
 
 use rand::RngExt;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{
@@ -14,6 +14,7 @@ use steel_registry::{
 };
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, Direction, types::UpdateFlags};
 
+use super::BlockRef;
 use crate::behavior::BLOCK_BEHAVIORS;
 use crate::behavior::block::{
     BlockBehavior, BlockCollisionContext, EntityFallDamage, EntityFallOnContext, push_entities_up,
@@ -22,13 +23,12 @@ use crate::behavior::block::{
 use crate::behavior::context::BlockPlaceContext;
 use crate::entity::damage::DamageSource;
 use crate::entity::entities::FallingBlockEntity;
+use crate::entity::prelude::*;
 use crate::entity::projectile::Projectile;
 use crate::fluid::FluidStateExt as _;
 use crate::world::game_event::GameEventContext;
 use crate::world::{ClipHitResult, World};
 use crate::world::{LevelReader, ScheduledTickAccess};
-
-use super::BlockRef;
 
 /// Vanilla `PointedDripstoneBlock` survival and thickness updates.
 ///
@@ -908,20 +908,20 @@ pub fn get_cauldron_fill_fluid_type(
 #[cfg(test)]
 mod tests {
 
-    use crate::entity::WeakSelf;
-    use crate::entity::projectile::{self, ProjectileTable};
-    use crate::entity::{EntityProps, EntityTable};
-    use crate::test_support::advance_test_game_time_to;
     use std::sync::Weak;
 
-    use super::*;
     use glam::DVec3;
-    use steel_utils::ChunkPos;
 
     use steel_registry::{
         entity_type::EntityTypeRef, init_vanilla_registry, vanilla_blocks, vanilla_damage_types,
     };
+    use steel_utils::ChunkPos;
 
+    use super::*;
+    use crate::entity::WeakSelf;
+    use crate::entity::projectile::{self, ProjectileTable};
+    use crate::entity::{EntityProps, EntityTable};
+    use crate::test_support::advance_test_game_time_to;
     use crate::{
         behavior::init_behaviors,
         entity::component::Has,

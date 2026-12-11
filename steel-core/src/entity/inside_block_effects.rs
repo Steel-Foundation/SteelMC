@@ -157,20 +157,20 @@ impl Default for InsideBlockEffectCollector {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::EntityTable;
-    use crate::entity::WeakSelf;
-    use crate::entity::layer::EntityLayer;
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::entity_type::EntityTypeRef;
     use steel_registry::vanilla_entities;
     use steel_utils::locks::SyncMutex;
 
-    use crate::entity::{Entity, EntityBase};
-
     use super::{InsideBlockEffectCollector, InsideBlockEffectType};
     use crate::entity::EntityProps;
+    use crate::entity::EntityTable;
+    use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
+    use crate::entity::{Entity, EntityBase};
 
     struct EffectTestEntity {
         base: EntityBase,

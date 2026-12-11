@@ -246,12 +246,10 @@ impl BlockBehavior for BubbleColumnBlock {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::EntityTable;
-    use crate::entity::WeakSelf;
-    use crate::entity::layer::EntityLayer;
     use std::sync::Weak;
 
     use glam::DVec3;
+
     use steel_registry::entity_type::EntityTypeRef;
     use steel_registry::init_vanilla_registry;
     use steel_registry::vanilla_entities;
@@ -261,6 +259,9 @@ mod tests {
     use crate::behavior::init_behaviors;
     use crate::entity::EntityBase;
     use crate::entity::EntityProps;
+    use crate::entity::EntityTable;
+    use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
     use crate::test_support::{TestLevel, fresh_test_world, insert_ready_full_chunk};
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

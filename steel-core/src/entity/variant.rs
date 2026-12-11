@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::{RegistryEntry, RegistryExt, SoundVariantRegistry, SpawnVariantRegistry};
 use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::{Downcast as _, DowncastType, Identifier};

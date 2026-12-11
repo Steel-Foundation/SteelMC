@@ -2,10 +2,10 @@
 //!
 //! Implements `FluidBehavior` and `FlowingFluid` for sharing base spread logic.
 
-use crate::entity::EntityFireAndFreeze;
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_registry::REGISTRY;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::Direction;
@@ -20,6 +20,7 @@ use steel_utils::BlockPos;
 use steel_utils::BlockStateId;
 use steel_utils::types::UpdateFlags;
 
+use crate::entity::EntityFireAndFreeze;
 use crate::entity::{Entity, InsideBlockEffectCollector, InsideBlockEffectType};
 use crate::fluid::{FlowingFluid, FluidBehavior, get_flow as flowing_fluid_flow};
 use crate::fluid::{

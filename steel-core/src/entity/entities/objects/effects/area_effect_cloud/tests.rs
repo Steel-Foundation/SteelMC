@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::data_components::PotionContents;
 use steel_registry::{
     init_vanilla_registry, vanilla_entities, vanilla_mob_effects, vanilla_potions,

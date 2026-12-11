@@ -1,5 +1,4 @@
 use std::sync::Arc;
-
 use std::sync::Weak;
 
 use steel_registry::init_vanilla_registry;

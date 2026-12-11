@@ -3,12 +3,12 @@
     reason = "build script must fail immediately on invalid extracted packet data"
 )]
 
-use rustc_hash::FxHashMap;
 use std::{collections::BTreeMap, fs};
 
 use heck::ToSnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
+use rustc_hash::FxHashMap;
 use serde::Deserialize;
 
 #[derive(Deserialize)]

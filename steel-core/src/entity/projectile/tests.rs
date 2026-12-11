@@ -1,18 +1,17 @@
-use super::*;
-use crate::entity::EntityTable;
-use crate::entity::WeakSelf;
-use crate::entity::projectile;
-use steel_registry::{entity_type::EntityTypeRef, init_vanilla_registry, vanilla_entities};
-
 use steel_registry::blocks::properties::{BlockStateProperties, Tilt};
 use steel_registry::vanilla_blocks;
+use steel_registry::{entity_type::EntityTypeRef, init_vanilla_registry, vanilla_entities};
 use steel_utils::types::UpdateFlags;
 use steel_utils::{ChunkPos, Direction};
 
+use super::*;
 use crate::behavior::init_behaviors;
 use crate::block_entity::init_block_entities;
 use crate::entity::EntityProps;
+use crate::entity::EntityTable;
+use crate::entity::WeakSelf;
 use crate::entity::entities::{ArrowEntity, FireworkRocketEntity};
+use crate::entity::projectile;
 use crate::test_support::{
     TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk,
     world_border_projectile_test_world,

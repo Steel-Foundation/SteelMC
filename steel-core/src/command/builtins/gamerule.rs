@@ -1,11 +1,12 @@
+use text_components::TextComponent;
+
 use steel_registry::{
     REGISTRY,
     game_rules::{ErasedGameRuleRef, GameRuleType, GameRuleValue},
 };
 use steel_utils::{Identifier, translations};
-use text_components::TextComponent;
 
-use super::super::{
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{CommandSource, SteelCommandContext, SteelCommandRuntime, argument, literal},
     registration::CommandRegistration,
@@ -120,12 +121,13 @@ fn rule_display_name(rule: ErasedGameRuleRef) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::create_dispatcher;
+    use steel_registry::init_vanilla_registry;
+
+    use crate::command::builtins::create_dispatcher;
     use crate::command::{
         brigadier::{ArgumentType, CommandDispatcher, NodeId},
         execution::{CommandSource, SteelArgumentType, SteelCommandRuntime},
     };
-    use steel_registry::init_vanilla_registry;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

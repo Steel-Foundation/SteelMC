@@ -2,6 +2,7 @@ use std::io::Cursor;
 
 use glam::DVec3;
 use simdnbt::borrow::read_compound;
+
 use steel_registry::vanilla_game_rules::ENTITY_DROPS;
 use steel_registry::{vanilla_damage_types, vanilla_entities};
 use steel_utils::types::UpdateFlags;

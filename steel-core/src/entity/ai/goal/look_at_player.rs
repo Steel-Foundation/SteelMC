@@ -1,10 +1,10 @@
-use crate::entity::prelude::*;
 use glam::DVec3;
 
 use super::reduced_tick_delay;
 use crate::entity::ai::control::{DEFAULT_LOOK_X_MAX_ROT_ANGLE, DEFAULT_LOOK_Y_MAX_ROT_SPEED};
 use crate::entity::ai::goal::selector::{Goal, GoalControls};
 use crate::entity::ai::targeting::{TargetingConditions, UNBOUNDED_PLAYER_SEARCH_DISTANCE};
+use crate::entity::prelude::*;
 use crate::entity::{Living, Mob, SharedEntity};
 use crate::world::World;
 
@@ -206,11 +206,12 @@ impl Goal for LookAtPlayerGoal {
 mod tests {
     use std::sync::Weak;
 
-    use super::*;
-
-    use crate::entity::entities::ChickenEntity;
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
+
+    use super::*;
+    use crate::entity::entities::ChickenEntity;
 
     #[test]
     fn look_at_player_goal_claims_only_look_control() {

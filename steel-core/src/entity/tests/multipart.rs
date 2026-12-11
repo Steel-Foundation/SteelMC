@@ -1,8 +1,7 @@
-use super::*;
-use crate::entity::layer::EntityLayer;
-
 use steel_registry::entity_type::EntityDimensions;
 
+use super::*;
+use crate::entity::layer::EntityLayer;
 use crate::entity::{
     EntityProps, EntityTable, EntityVisibility, PartEntity, PartEntityBase, reserve_entity_ids,
 };

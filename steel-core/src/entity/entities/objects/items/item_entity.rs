@@ -10,6 +10,9 @@ use glam::DVec3;
 use simdnbt::ToNbtTag;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
+use text_components::TextComponent;
+use uuid::Uuid;
+
 use steel_macros::entity_behavior;
 use steel_math::DEGREE_360;
 use steel_protocol::packets::game::CTakeItemEntity;
@@ -24,8 +27,6 @@ use steel_utils::Downcast as _;
 use steel_utils::UuidExt;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
-use text_components::TextComponent;
-use uuid::Uuid;
 
 use crate::behavior::ITEM_BEHAVIORS;
 use crate::entity::EntityProps;
@@ -795,6 +796,7 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::data_components::vanilla_components::ITEM_NAME;
     use steel_registry::{
         init_vanilla_registry, item_stack::ItemStack, vanilla_blocks, vanilla_damage_types,

@@ -1,11 +1,12 @@
 //! use to manage rewards
 
+use steel_registry::RegistryExt;
+use steel_registry::advancement::AdvancementRewards;
+
 use crate::entity::prelude::*;
 use crate::entity::{Entity, entity_loot_ref, living_loot_equipment};
 use crate::loot::{LOOT_TABLES, LootContext};
 use crate::player::Player;
-use steel_registry::RegistryExt;
-use steel_registry::advancement::AdvancementRewards;
 
 /// Grants experience and loot rewards but recipes and functions are not handled yet
 pub fn grant_reward(player: &Player, reward: &AdvancementRewards) {

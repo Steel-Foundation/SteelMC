@@ -11,6 +11,7 @@ use parking_lot::MappedMutexGuard;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+
 use steel_math::vector;
 use steel_protocol::packets::game::{CGameEvent, GameEventType, SoundSource};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -24,6 +25,10 @@ use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, WorldAabb};
 
+use super::{
+    self as projectile, ProjectileDeflection, ProjectileHit, ProjectileProps, compute_margin,
+    get_many_entity_hits, lerp_rotation,
+};
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::block_entity::block_state_nbt;
 use crate::enchantment_helper::{self, EnchantmentDamageContext, EnchantmentPostAttackContext};
@@ -40,11 +45,6 @@ use crate::physics::{MoveResult, MoverType, WorldCollisionProvider};
 use crate::player::Player;
 use crate::portal::PortalProcessor;
 use crate::world::{ClipBlockShape, ClipFluid, ClipHitResult, World};
-
-use super::{
-    self as projectile, ProjectileDeflection, ProjectileHit, ProjectileProps, compute_margin,
-    get_many_entity_hits, lerp_rotation,
-};
 
 pub(crate) const ARROW_AIR_DRAG: f64 = 0.99;
 

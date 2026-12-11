@@ -3,12 +3,12 @@
 //! Vanilla's client-only `effectBlocks` list, `tickCount` and `activeRotation` are not kept;
 //! the server only needs the frame size from each scan.
 
-use crate::entity::prelude::*;
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::NbtCompound;
+
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::{
@@ -22,6 +22,7 @@ use steel_utils::{
 
 use crate::block_entity::{BlockEntity, BlockEntityBase};
 use crate::entity::damage::DamageSource;
+use crate::entity::prelude::*;
 use crate::entity::{Entity as _, EntityReference, MobEffectInstance, SharedEntity};
 use crate::fluid::{FluidStateExt as _, get_fluid_state};
 use crate::player::Player;

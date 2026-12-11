@@ -4,13 +4,12 @@
 //! State lives in the [`BlockAttachment`] component; entity types implement
 //! [`BlockAttached`] and start their properties from [`entity_props`].
 
-use crate::physics::MoveResult;
-use crate::physics::MoverType;
 use std::sync::Arc;
 
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
+
 use steel_registry::vanilla_damage_types;
 use steel_registry::vanilla_game_events;
 use steel_registry::vanilla_game_rules::MOB_GRIEFING;
@@ -23,6 +22,8 @@ use crate::entity::prelude::*;
 use crate::entity::{
     Entity, EntityMoveError, EntityProps, EntityTable, RemovalReason, SharedEntity,
 };
+use crate::physics::MoveResult;
+use crate::physics::MoverType;
 use crate::world::{Explosion, World};
 
 /// Ticks between two survival checks.

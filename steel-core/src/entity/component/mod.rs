@@ -33,6 +33,7 @@ pub(crate) mod props;
 
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_utils::{Downcast as _, DowncastType, ErasedType};
 
 use crate::entity::Entity;

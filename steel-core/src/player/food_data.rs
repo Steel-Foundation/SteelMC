@@ -3,12 +3,12 @@
 //! Manages food level, saturation, and exhaustion — the three values that
 //! control natural health regeneration and starvation damage.
 
-use crate::entity::prelude::*;
 use steel_registry::vanilla_damage_types;
 use steel_registry::vanilla_game_rules::NATURAL_HEALTH_REGENERATION;
 use steel_utils::types::Difficulty;
 
 use crate::entity::damage::DamageSource;
+use crate::entity::prelude::*;
 use crate::player::Player;
 
 /// All food-system constants bundled in one place.

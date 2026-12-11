@@ -1,6 +1,3 @@
-use crate::entity::EntityTable;
-use crate::entity::WeakSelf;
-use crate::entity::prelude::*;
 use std::iter::once;
 use std::sync::{
     Arc, Weak,
@@ -8,16 +5,20 @@ use std::sync::{
 };
 
 use glam::DVec3;
+
 use steel_registry::{
     entity_type::EntityTypeRef, item_stack::ItemStack, vanilla_entities, vanilla_items,
 };
 use steel_utils::{BlockPos, ChunkPos};
 
 use crate::bootstrap::init_globals;
+use crate::entity::EntityTable;
+use crate::entity::WeakSelf;
 use crate::entity::entities::{
     BatEntity, ChickenEntity, CowEntity, EndermiteEntity, ExperienceOrbEntity, ItemEntity,
     MushroomCowEntity, PigEntity, SheepEntity,
 };
+use crate::entity::prelude::*;
 use crate::entity::{Entity, EntityBase, SharedEntity, next_entity_id};
 use crate::entity::{EntityMethods, EntityProps};
 use crate::test_support::{

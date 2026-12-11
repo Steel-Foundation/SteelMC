@@ -1,13 +1,14 @@
-use crate::entity::prelude::*;
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_attributes;
 
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
 use crate::entity::ai::targeting::{TargetingConditions, UNBOUNDED_PLAYER_SEARCH_DISTANCE};
+use crate::entity::prelude::*;
 use crate::entity::{Entity, Living, Mob};
 use crate::player::Player;
 
@@ -184,7 +185,6 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_entities, vanilla_items};
 
     use super::*;
-
     use crate::entity::entities::ChickenEntity;
     use crate::inventory::equipment::EquipmentSlot;
 

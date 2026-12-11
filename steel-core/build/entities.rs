@@ -4,13 +4,14 @@
 //! cross-references with `classes.json`, and generates `register_entity_factories()`
 //! plus `register_spawn_rules()` from the `SPAWN_RULE` of structs that set `spawn_rule`.
 
-use crate::common::{self, GeneratedImports, scan_object_behaviors_with_pattern};
-use proc_macro2::{Ident, Span};
-use quote::{format_ident, quote};
-use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 
+use proc_macro2::{Ident, Span};
+use quote::{format_ident, quote};
+use serde::Deserialize;
+
+use crate::common::{self, GeneratedImports, scan_object_behaviors_with_pattern};
 use crate::{to_block_ident, worldgen_spawns};
 
 #[derive(Debug, Deserialize)]

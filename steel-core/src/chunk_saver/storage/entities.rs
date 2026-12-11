@@ -1,10 +1,12 @@
-use crate::entity::prelude::*;
-use simdnbt::borrow::BaseNbtCompound as BorrowedNbtCompound;
 use std::sync::Arc;
+
+use simdnbt::borrow::BaseNbtCompound as BorrowedNbtCompound;
+
 use steel_registry::entity_type::EntityTypeRef;
 
 use super::*;
 use crate::entity::clamp_loaded_entity_position;
+use crate::entity::prelude::*;
 
 impl ChunkStorage {
     pub(super) fn entities_to_persistent(entities: &[SharedEntity]) -> Vec<PersistentEntity> {

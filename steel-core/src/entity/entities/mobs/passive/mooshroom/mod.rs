@@ -8,6 +8,7 @@ use rand::RngExt as _;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::{RandomizationType, SoundSource};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;

@@ -1,10 +1,10 @@
-use crate::entity::prelude::*;
 use glam::DVec3;
 
 use super::random_pos::default_random_pos;
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
 use crate::entity::Mob;
+use crate::entity::prelude::*;
 
 const RANDOM_STROLL_DEFAULT_INTERVAL: i32 = 120;
 

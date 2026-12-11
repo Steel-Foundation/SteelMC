@@ -1,11 +1,13 @@
+use text_components::TextComponent;
+
+use steel_registry::init_vanilla_registry;
+use steel_utils::locks::SyncMutex;
+
 use super::benchmark_support::prepared_full_chunk;
 use super::*;
 use crate::behavior::init_behaviors;
 use crate::chunk::chunk_holder::TickingReadiness;
 use crate::test_support::{fresh_test_world, insert_ready_full_chunk, test_world};
-use steel_registry::init_vanilla_registry;
-use steel_utils::locks::SyncMutex;
-use text_components::TextComponent;
 
 // CChunkBatchStart and CChunkBatchFinished wrap every nonempty batch.
 const BATCH_BOUNDARY_PACKETS: usize = 2;

@@ -8,6 +8,14 @@ use std::{
     sync::Arc,
 };
 
+use parking_lot::Condvar;
+use rustc_hash::{FxHashMap, FxHashSet};
+use tokio::sync::Notify;
+use tokio::task::yield_now;
+
+use steel_utils::{locks::SyncMutex, translations};
+
+use super::Server;
 use crate::{
     entity::Entity,
     player::{
@@ -16,13 +24,6 @@ use crate::{
         connection::{ScheduledPacketExecution, ScheduledPlayPacket},
     },
 };
-use parking_lot::Condvar;
-use rustc_hash::{FxHashMap, FxHashSet};
-use steel_utils::{locks::SyncMutex, translations};
-use tokio::sync::Notify;
-use tokio::task::yield_now;
-
-use super::Server;
 
 // Per-session count limits bound tick-drain work; byte limits bound retained decoded payloads.
 // Vanilla's optional connection rate limit is disabled by default. This higher safety ceiling is
@@ -1048,24 +1049,24 @@ where
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::prelude::*;
     use std::{
         sync::{Arc, Weak, mpsc},
         thread,
         time::Duration,
     };
 
-    use steel_utils::TICKS_PER_SECOND;
     use tokio::time::timeout;
 
-    use crate::{
-        player::{Player, connection::ScheduledPlayPacket},
-        test_support::{TestPlayerBuilder, fresh_test_world},
-    };
+    use steel_utils::TICKS_PER_SECOND;
 
     use super::{
         PACKET_ADMISSION_OVERHEAD, PacketAdmissionError, PacketAdmissionLimits, PacketProcessor,
         PacketQueue, PendingPlayPacket, ScheduledPacketExecution,
+    };
+    use crate::entity::prelude::*;
+    use crate::{
+        player::{Player, connection::ScheduledPlayPacket},
+        test_support::{TestPlayerBuilder, fresh_test_world},
     };
 
     const fn limits(per_player_packets: usize, per_player_bytes: usize) -> PacketAdmissionLimits {

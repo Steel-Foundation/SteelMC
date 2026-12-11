@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_registry::{
     init_vanilla_registry, vanilla_blocks, vanilla_dimension_types, vanilla_entities,
 };

@@ -2,6 +2,7 @@ use std::sync::{Arc, Weak};
 
 use glam::DVec3;
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::RegistryExt as _;
 use steel_registry::{
     sound_events, vanilla_attributes, vanilla_cow_sound_variants, vanilla_cow_variants,

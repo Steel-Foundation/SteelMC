@@ -1,10 +1,10 @@
-use crate::entity::prelude::*;
 use glam::DVec3;
 
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
 use super::target_goal::{TargetGoalBase, follow_distance};
 use crate::entity::ai::targeting::{TargetingConditions, UNBOUNDED_PLAYER_SEARCH_DISTANCE};
+use crate::entity::prelude::*;
 use crate::entity::{Living, Mob, SharedEntity};
 use crate::world::World;
 
@@ -156,11 +156,11 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
     use steel_utils::ChunkPos;
 
     use super::*;
-
     use crate::behavior::init_behaviors;
     use crate::entity::entities::{CowEntity, PigEntity};
     use crate::entity::{Animal, Entity};

@@ -1,5 +1,3 @@
-use serde::{Deserialize, Serialize, de::Error as _};
-use simdnbt::owned::NbtTag;
 use std::cmp::Ordering;
 use std::{
     borrow::Cow,
@@ -7,6 +5,9 @@ use std::{
     mem::MaybeUninit,
     str::FromStr,
 };
+
+use serde::{Deserialize, Serialize, de::Error as _};
+use simdnbt::owned::NbtTag;
 use wincode::{SchemaRead, SchemaWrite, config::Config, io::Reader, io::Writer};
 
 use crate::hash::{ComponentHasher, HashComponent};

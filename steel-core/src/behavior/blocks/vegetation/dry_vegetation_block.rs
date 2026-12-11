@@ -2,13 +2,12 @@ use steel_macros::block_behavior;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
-use crate::behavior::block::BlockBehavior;
-use crate::behavior::context::BlockPlaceContext;
-use crate::world::{LevelReader, ScheduledTickAccess};
-
 use super::{
     BlockRef, default_surviving_state, survives_on_tag, vegetation_block::survival_update_shape,
 };
+use crate::behavior::block::BlockBehavior;
+use crate::behavior::context::BlockPlaceContext;
+use crate::world::{LevelReader, ScheduledTickAccess};
 
 /// Dry vegetation block behavior.
 #[block_behavior]

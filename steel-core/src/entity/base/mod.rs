@@ -8,15 +8,6 @@ mod movement;
 mod persistence;
 mod relationships;
 
-pub use fire_freeze::EntityFireFreezeState;
-pub use movement::{
-    EntityGroundContact, EntityMovement, EntityMovementEmission, EntityMovementFlags,
-    EntityMovementProgress, EntityTrackerSnapshot, EntityVerticalMovementStateUpdate,
-};
-pub use persistence::{EntityBaseLoad, EntityBaseSaveData};
-pub use relationships::PendingWorldChangeToken;
-use relationships::{EntityLifecycleState, EntityRelationshipState};
-
 use std::mem;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Weak};
@@ -25,14 +16,15 @@ use arc_swap::ArcSwap;
 use glam::DVec3;
 use simdnbt::owned::NbtCompound;
 use smallvec::SmallVec;
+use text_components::TextComponent;
+use uuid::Uuid;
+
 use steel_math::{DEGREE_90, DEGREE_360};
 use steel_registry::entity_data::EntityPose;
 use steel_registry::entity_type::EntityDimensions;
 use steel_registry::vanilla_entities;
 use steel_utils::locks::SyncMutex;
 use steel_utils::{BlockPos, BlockStateId, WorldAabb};
-use text_components::TextComponent;
-use uuid::Uuid;
 
 use crate::entity::damage::DamageHistoryBinding;
 use crate::entity::fluid_contact::EntityFluidContact;
@@ -43,6 +35,14 @@ use crate::entity::{
 use crate::physics::EntityPhysicsState;
 use crate::portal::{PortalKind, PortalProcessResult, PortalProcessor};
 use crate::world::World;
+pub use fire_freeze::EntityFireFreezeState;
+pub use movement::{
+    EntityGroundContact, EntityMovement, EntityMovementEmission, EntityMovementFlags,
+    EntityMovementProgress, EntityTrackerSnapshot, EntityVerticalMovementStateUpdate,
+};
+pub use persistence::{EntityBaseLoad, EntityBaseSaveData};
+pub use relationships::PendingWorldChangeToken;
+use relationships::{EntityLifecycleState, EntityRelationshipState};
 
 const BOARDING_COOLDOWN: i32 = 60;
 const STUCK_SPEED_MULTIPLIER_EPSILON: f64 = 1.0e-7;

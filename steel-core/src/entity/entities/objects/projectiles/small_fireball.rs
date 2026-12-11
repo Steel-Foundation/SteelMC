@@ -4,6 +4,7 @@
 //! (respecting `mobGriefing`), then discards itself.
 
 use glam::DVec3;
+
 use steel_macros::entity_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::entity_type::EntityTypeRef;
@@ -138,6 +139,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
     use steel_utils::ChunkPos;
 

@@ -1,9 +1,9 @@
 //! Server-side explosion calculation and application.
 
-use crate::entity::prelude::*;
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_protocol::packet_traits::EncodedPacket;
 use steel_protocol::packets::game::{CExplode, ExplosionParticleInfo, ExplosionParticlePalette};
 use steel_protocol::utils::ConnectionProtocol;
@@ -20,10 +20,10 @@ use steel_utils::{BlockPos, BlockStateId};
 
 use crate::behavior::FLUID_BEHAVIORS;
 use crate::entity::damage::DamageSource;
+use crate::entity::prelude::*;
 use crate::entity::{Entity, SharedEntity};
 use crate::player::connection::NetworkConnection as _;
 use crate::world::World;
-
 use server::ServerExplosion;
 pub use simple::SimpleExplosionDamageCalculator;
 

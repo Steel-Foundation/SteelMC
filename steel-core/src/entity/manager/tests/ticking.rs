@@ -1,9 +1,9 @@
-use crate::entity::EntityTable;
-use crate::entity::WeakSelf;
 use std::mem;
 
 use super::*;
 use crate::entity::EntityProps;
+use crate::entity::EntityTable;
+use crate::entity::WeakSelf;
 
 #[derive(Default)]
 enum RelationshipTickAction {

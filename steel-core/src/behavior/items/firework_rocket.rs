@@ -3,11 +3,10 @@
 //! Rockets can be placed against a block face or used while fall flying to
 //! attach a boosting rocket to the player.
 
-use crate::player::Player;
-
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::stat::vanilla_stat_types;
@@ -20,6 +19,7 @@ use crate::enchantment_helper;
 use crate::entity::entities::FireworkRocketEntity;
 use crate::entity::prelude::*;
 use crate::entity::{SharedEntity, next_entity_id};
+use crate::player::Player;
 use crate::world::World;
 
 const ROCKET_PLACEMENT_OFFSET: f64 = 0.15;

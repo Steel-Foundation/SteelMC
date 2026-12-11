@@ -10,6 +10,7 @@ pub(crate) mod rules;
 mod tests;
 
 use glam::{DVec3, IVec3};
+
 use steel_math::DEGREE_360;
 use steel_registry::biome::BiomeRef;
 use steel_registry::entity_type::EntityTypeRef;
@@ -17,16 +18,15 @@ use steel_registry::{REGISTRY, RegistryExt};
 use steel_utils::random::{Random, legacy_random::LegacyRandom};
 use steel_utils::{BlockPos, SectionPos};
 
+pub(crate) use self::creature::{SpawnCount, WorldgenCreature, WorldgenCreatureSpawn};
+use self::finalize::{SpawnContext, SpawnData, SpawnState};
+use self::placement::Attempt;
+pub(crate) use self::placement::Placement;
 use crate::entity::prelude::*;
 use crate::entity::{ENTITIES, Entity, EntityBase, SharedEntity};
 use crate::world::World;
 use crate::worldgen::generator::vanilla::fuzzed_biome_at_block;
 use crate::worldgen::region::WorldGenRegion;
-
-pub(crate) use self::creature::{SpawnCount, WorldgenCreature, WorldgenCreatureSpawn};
-use self::finalize::{SpawnContext, SpawnData, SpawnState};
-use self::placement::Attempt;
-pub(crate) use self::placement::Placement;
 
 const DEFAULT_CREATURE_WORLD_GEN_SPAWN_PROBABILITY: f32 = 0.1;
 const CREATURE_WORLD_GEN_PROBABILITY_MAX: f32 = 0.999_999_9;

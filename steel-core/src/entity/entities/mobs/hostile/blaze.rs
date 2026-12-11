@@ -1,6 +1,7 @@
 //! Vanilla `Blaze`.
 
 use glam::DVec3;
+
 use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::sound_events;
@@ -229,6 +230,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_entities};
     use steel_utils::types::UpdateFlags;
     use steel_utils::{BlockPos, ChunkPos};

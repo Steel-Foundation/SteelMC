@@ -5,6 +5,8 @@ use simdnbt::{
     borrow::{BaseNbtCompound, NbtCompound as NbtView},
     owned::NbtCompound,
 };
+use text_components::{TextComponent, translation::TranslatedMessage};
+
 use steel_registry::{
     DyeColor,
     data_components::{
@@ -14,7 +16,6 @@ use steel_registry::{
     vanilla_block_entity_types,
 };
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, locks::SyncMutex};
-use text_components::{TextComponent, translation::TranslatedMessage};
 
 use crate::{
     block_entity::{BlockEntity, BlockEntityBase, ImplicitComponentGetter},
@@ -41,8 +42,9 @@ unsafe impl DowncastType for BannerBlockEntity {
 
 impl BannerBlockEntity {
     pub(crate) fn from_state(level: Weak<World>, pos: BlockPos, state: BlockStateId) -> Self {
-        use crate::behavior::BLOCK_BEHAVIORS;
         use steel_registry::blocks::block_state_ext::BlockStateExt;
+
+        use crate::behavior::BLOCK_BEHAVIORS;
         let Some(color) = BLOCK_BEHAVIORS
             .get_behavior(state.get_block())
             .banner_color()

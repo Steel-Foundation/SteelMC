@@ -6,6 +6,7 @@ use std::sync::Arc;
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_registry::chicken_sound_variant::{
     ChickenAge, ChickenSoundVariantRef, ChickenSoundVariantRegistry,

@@ -12,13 +12,7 @@ use std::sync::{
 };
 use std::thread;
 use std::time::{Duration, Instant};
-use steel_core::entity::prelude::*;
 
-use crate::convert::{
-    flint_block_to_state_id, flint_gamerule_value, flint_pos_to_steel, state_id_to_block,
-};
-use crate::player::SteelTestPlayer;
-use crate::runtime;
 use flint_core::Block;
 use flint_core::test_spec::{EntityNbt, GameruleValue};
 use flint_core::traits::EntityState;
@@ -27,10 +21,15 @@ use glam::DVec3;
 use rustc_hash::FxHashMap;
 use simdnbt::borrow::read_compound;
 use simdnbt::owned::{NbtCompound, NbtTag};
+use toml::Value;
+use toml::value::Table;
+use uuid::Uuid;
+
 use steel_core::chunk::chunk_request::{ChunkRequestHandle, ChunkRequestState, ChunkTicketKind};
 use steel_core::chunk::status::ChunkStatus;
 use steel_core::config::{ResolvedDomainConfig, RuntimeConfig};
 use steel_core::entity::damage::DamageHistory;
+use steel_core::entity::prelude::*;
 use steel_core::entity::{ENTITIES, Entity, SharedEntity};
 use steel_core::level_data::{GameTimeSource, WorldGenerationSettings};
 use steel_core::permission::PermissionSubjectIndex;
@@ -45,9 +44,12 @@ use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::{parse_nbt_path, parse_snbt_compound, to_canonical_snbt};
 use steel_utils::types::{Difficulty, GameType};
 use steel_utils::{BlockPos, ChunkPos, WorldAabb, types::UpdateFlags};
-use toml::Value;
-use toml::value::Table;
-use uuid::Uuid;
+
+use crate::convert::{
+    flint_block_to_state_id, flint_gamerule_value, flint_pos_to_steel, state_id_to_block,
+};
+use crate::player::SteelTestPlayer;
+use crate::runtime;
 
 /// Test world implementation using the real steel-core World.
 ///

@@ -17,17 +17,16 @@ pub mod throwable_item;
 pub mod thrown_potion;
 pub mod wind_charge;
 
-use crate::entity::entity;
-use crate::entity::prelude::*;
 use std::ops::Deref;
 use std::sync::{Arc, Weak};
-use steel_utils::nbt::NbtValueInput as _;
 
 use glam::DVec3;
 use parking_lot::MutexGuard;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+use uuid::Uuid;
+
 use steel_math::{DEG_TO_RAD, DEGREE_180, DEGREE_360};
 use steel_math::{trig, vector};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -37,26 +36,26 @@ use steel_registry::vanilla_entity_type_tags::EntityTypeTag;
 use steel_registry::vanilla_game_rules::{MOB_GRIEFING, PROJECTILES_CAN_BREAK_BLOCKS};
 use steel_registry::{REGISTRY, TaggedRegistryExt as _, vanilla_damage_types, vanilla_game_events};
 use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::types::GameType;
 use steel_utils::{BlockPos, DowncastType, DowncastTypeKey, WorldAabb};
-use uuid::Uuid;
-
-use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
-use crate::enchantment_helper;
-use crate::entity::component::props::layer_props;
-use crate::entity::component::{Component, Components as _, Has};
-use crate::entity::damage::DamageSource;
-use crate::entity::{Entity, EntityProps, EntityReference, EntityTable, Living, SharedEntity};
-use crate::player::Player;
-use crate::player::game_mode::predicate_matches;
-use crate::world::game_event::GameEventContext;
-use crate::world::{ClipBlockShape, ClipFluid, ClipHitResult, World};
 
 use super::{
     BUBBLE_COLUMN_ABOVE_UP_ACCELERATION, BUBBLE_COLUMN_DOWN_ACCELERATION,
     BUBBLE_COLUMN_INSIDE_UP_ACCELERATION,
 };
-
+use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
+use crate::enchantment_helper;
+use crate::entity::component::props::layer_props;
+use crate::entity::component::{Component, Components as _, Has};
+use crate::entity::damage::DamageSource;
+use crate::entity::entity;
+use crate::entity::prelude::*;
+use crate::entity::{Entity, EntityProps, EntityReference, EntityTable, Living, SharedEntity};
+use crate::player::Player;
+use crate::player::game_mode::predicate_matches;
+use crate::world::game_event::GameEventContext;
+use crate::world::{ClipBlockShape, ClipFluid, ClipHitResult, World};
 pub(crate) use arrow::{ArrowBase, ArrowPickup};
 pub use hurting::{HurtingProjectileBase, INITIAL_ACCELERATION_POWER};
 pub use thrown_potion::{SPLASH_HORIZONTAL_REACH, SPLASH_RANGE_SQ, SPLASH_VERTICAL_REACH};

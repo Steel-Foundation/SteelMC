@@ -7,15 +7,15 @@ use steel_utils::axis::Axis;
 use steel_utils::random::Random;
 use steel_utils::random::worldgen_random::WorldgenRandom;
 use steel_utils::{BlockPos, BlockStateId, BoundingBox, Direction, Identifier, types::UpdateFlags};
+use steel_worldgen::structure::mineshaft::{
+    MineshaftPieceKind, MineshaftPiecePayload, MineshaftType,
+};
 
 use super::StructurePiecePlacer;
 use crate::chunk::heightmap::HeightmapType;
 use crate::entity::{entities::ChestMinecartEntity, next_entity_id};
 use crate::worldgen::generator::vanilla::fuzzed_biome_at_block;
 use crate::worldgen::region::WorldGenRegion;
-use steel_worldgen::structure::mineshaft::{
-    MineshaftPieceKind, MineshaftPiecePayload, MineshaftType,
-};
 
 const ABANDONED_MINESHAFT_LOOT: Identifier =
     Identifier::new_static("minecraft", "chests/abandoned_mineshaft");

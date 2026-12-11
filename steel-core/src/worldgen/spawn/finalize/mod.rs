@@ -7,11 +7,10 @@ use steel_registry::{items::ItemRef, vanilla_items};
 use steel_utils::random::{Random, RandomSource};
 use steel_utils::{Downcast as _, DowncastType};
 
+use super::SpawnSite;
 use crate::entity::ageable::BABY_START_AGE;
 use crate::entity::{Ageable, AgeableMobGroupData, Entity, MobSpawnState};
 use crate::inventory::equipment::EquipmentSlot;
-
-use super::SpawnSite;
 
 pub(crate) const DEFAULT_AGEABLE_GROUP_DATA: AgeableMobGroupData =
     AgeableMobGroupData::with_should_spawn_baby(true);

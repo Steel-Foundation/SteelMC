@@ -1,10 +1,10 @@
 //! Vanilla `PathfinderMob`: path navigation targets, leash following and the
 //! mob properties every pathfinder mob shares.
 
-use crate::entity::prelude::*;
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_math::{fast_floor, vector};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::vanilla_attributes;
@@ -19,6 +19,7 @@ use crate::entity::ai::navigation::{
 };
 use crate::entity::ai::path::Path;
 use crate::entity::ai::walk::{MobPathSettings, WalkNodeEvaluator};
+use crate::entity::prelude::*;
 use crate::entity::{Entity, EntityProps, Living, LivingProps, SharedEntity};
 use crate::physics::WorldCollisionProvider;
 use crate::world::{LevelReader, World};

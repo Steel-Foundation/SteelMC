@@ -4,6 +4,7 @@ use core::iter;
 
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtList};
+
 use steel_protocol::packets::game::{AttributeModifierData, AttributeSnapshot};
 pub use steel_registry::attribute::AttributeModifierOperation;
 use steel_registry::attribute::AttributeRef;
@@ -351,6 +352,20 @@ impl AttributeMap {
     #[must_use]
     pub fn required_value(&self, attribute: AttributeRef) -> f64 {
         let Some(value) = self.get_value(attribute) else {
+            panic!("required attribute {} is missing", attribute.key);
+        };
+        value
+    }
+
+    /// Gets the base value of an attribute that must exist on this entity.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the entity type was not constructed with the requested
+    /// attribute, matching [`Self::required_value`].
+    #[must_use]
+    pub fn required_base_value(&self, attribute: AttributeRef) -> f64 {
+        let Some(value) = self.get_base_value(attribute) else {
             panic!("required attribute {} is missing", attribute.key);
         };
         value
@@ -730,6 +745,7 @@ impl AttributeMap {
 #[cfg(test)]
 mod tests {
     use simdnbt::owned::NbtTag;
+
     use steel_registry::{REGISTRY, init_vanilla_registry, vanilla_attributes, vanilla_entities};
 
     use super::*;

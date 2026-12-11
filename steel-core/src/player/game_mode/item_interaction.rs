@@ -1,11 +1,12 @@
+use steel_registry::data_components::vanilla_components::USE_REMAINDER;
+use steel_registry::stat::vanilla_stat_types;
+
 use super::{
     Arc, BLOCK_BEHAVIORS, BlockHitResult, Entity, GameType, ITEM_BEHAVIORS, InteractionHand,
     InteractionResult, InventoryAccess, Player, REGISTRY, SUseItem, UseOnContext, World,
     adventure_mode, wrap_degrees,
 };
 use crate::entity::prelude::*;
-use steel_registry::data_components::vanilla_components::USE_REMAINDER;
-use steel_registry::stat::vanilla_stat_types;
 
 /// Handles using an item on a block.
 ///
@@ -253,12 +254,8 @@ impl Player {
 mod tests {
     use std::sync::Arc;
 
-    use super::use_item;
-    use crate::behavior::{InteractionResult, init_behaviors};
-    use crate::entity::Entity as _;
-    use crate::player::connection::NetworkConnection as _;
-    use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
     use glam::DVec3;
+
     use steel_protocol::packets::game::SUseItem;
     use steel_registry::{
         RegistryHolderSet,
@@ -276,7 +273,12 @@ mod tests {
         types::{GameType, InteractionHand, UpdateFlags},
     };
 
+    use super::use_item;
     use super::use_item_on;
+    use crate::behavior::{InteractionResult, init_behaviors};
+    use crate::entity::Entity as _;
+    use crate::player::connection::NetworkConnection as _;
+    use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 
     #[test]
     fn use_item_discards_non_finite_rotation_components() {

@@ -2,8 +2,8 @@
 //!
 //! This module defines the data format for saving and loading player state.
 
-use crate::entity::prelude::*;
 use rustc_hash::FxHashSet;
+
 use steel_registry::item_stack::ItemStack;
 use steel_registry::stat::Stat;
 use steel_utils::Identifier;
@@ -15,6 +15,7 @@ use super::{
     Player, PlayerRespawnConfig, abilities::Abilities, experience::Experience, food_data::FoodData,
     player_inventory::PlayerInventory,
 };
+use crate::entity::prelude::*;
 use crate::player::stats_counter::StatState;
 use crate::{
     chunk_saver::{ChunkStorage, PersistentEntity},

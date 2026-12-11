@@ -1,6 +1,7 @@
 //! Vanilla `Snowball`.
 
 use glam::DVec3;
+
 use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::vanilla_entity_data::SnowballEntityData;
@@ -90,6 +91,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_damage_types};
     use steel_utils::{BlockPos, Direction};
 

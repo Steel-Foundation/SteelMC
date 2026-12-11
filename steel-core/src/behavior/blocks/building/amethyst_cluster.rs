@@ -1,12 +1,5 @@
-use crate::{
-    behavior::{
-        BlockBehavior, BlockPlaceContext, block::schedule_water_tick_if_waterlogged,
-        blocks::AmethystBlock,
-    },
-    entity::projectile::Projectile,
-    world::{ClipHitResult, LevelReader, ScheduledTickAccess, World},
-};
 use std::sync::Arc;
+
 use steel_macros::block_behavior;
 use steel_registry::{
     blocks::{
@@ -17,6 +10,15 @@ use steel_registry::{
     vanilla_blocks,
 };
 use steel_utils::{BlockPos, BlockStateId, Direction};
+
+use crate::{
+    behavior::{
+        BlockBehavior, BlockPlaceContext, block::schedule_water_tick_if_waterlogged,
+        blocks::AmethystBlock,
+    },
+    entity::projectile::Projectile,
+    world::{ClipHitResult, LevelReader, ScheduledTickAccess, World},
+};
 
 /// Behavior for vanilla amethyst clusters blocks.
 #[block_behavior]

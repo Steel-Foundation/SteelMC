@@ -2,6 +2,8 @@
 
 use std::borrow::Cow;
 
+use text_components::{Modifier, TextComponent, format::Color, translation::TranslatedMessage};
+
 use steel_registry::{
     REGISTRY, TaggedRegistryExt as _,
     enchantment::{Enchantment, EnchantmentRef},
@@ -9,9 +11,8 @@ use steel_registry::{
     vanilla_enchantment_tags::EnchantmentTag,
 };
 use steel_utils::{Identifier, translations};
-use text_components::{Modifier, TextComponent, format::Color, translation::TranslatedMessage};
 
-use super::super::{
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -206,6 +207,19 @@ fn enchantment_display_name(enchantment: EnchantmentRef, level: u32) -> TextComp
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Weak;
+
+    use glam::DVec3;
+
+    use steel_registry::vanilla_entity_data::LivingEntityData;
+    use steel_registry::{
+        entity_type::EntityTypeRef, equipment::EquipmentSlot, init_vanilla_registry,
+        item_stack::ItemStack, vanilla_enchantments, vanilla_entities, vanilla_items,
+    };
+    use steel_utils::locks::SyncMutex;
+
+    use super::{EnchantTargetResult, enchant_main_hand};
+    use crate::command::builtins::create_dispatcher;
     use crate::entity::EntitySyncedData;
     use crate::entity::EntityTable;
     use crate::entity::LivingProps;
@@ -214,20 +228,8 @@ mod tests {
     use crate::entity::component::Component;
     use crate::entity::component::Has;
     use crate::entity::prelude::*;
-    use crate::test_support::synced_with_health;
-    use std::sync::Weak;
-    use steel_registry::vanilla_entity_data::LivingEntityData;
-
-    use glam::DVec3;
-    use steel_registry::{
-        entity_type::EntityTypeRef, equipment::EquipmentSlot, init_vanilla_registry,
-        item_stack::ItemStack, vanilla_enchantments, vanilla_entities, vanilla_items,
-    };
-    use steel_utils::locks::SyncMutex;
-
-    use super::super::create_dispatcher;
-    use super::{EnchantTargetResult, enchant_main_hand};
     use crate::entity::{EntityProps, living_entity};
+    use crate::test_support::synced_with_health;
     use crate::{
         command::{
             brigadier::{ArgumentType, CommandDispatcher, NodeId},

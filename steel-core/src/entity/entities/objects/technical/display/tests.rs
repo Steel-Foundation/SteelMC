@@ -2,6 +2,7 @@ use std::sync::{Arc, Weak};
 
 use glam::{DVec3, Quat, Vec3};
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::{init_vanilla_registry, vanilla_entities};
 
 use super::block_display::BlockDisplayEntity;

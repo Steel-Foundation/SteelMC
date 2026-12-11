@@ -1,5 +1,6 @@
-use super::*;
 use std::sync::Arc;
+
+use super::*;
 
 #[test]
 fn jump_from_ground_uses_jump_strength_and_marks_velocity_sync() {

@@ -3,16 +3,17 @@
 //! The item lives in the entity's generated synced data, which starts as a
 //! fire charge; the [`FireballItem`] component saves it.
 
-use crate::entity::layer::FireballLayer;
 use simdnbt::ToNbtTag as _;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_entity_data::FireballEntityData;
 use steel_registry::vanilla_items;
 use steel_utils::{DowncastType, DowncastTypeKey};
 
 use crate::entity::component::{Component, Components as _, Has};
+use crate::entity::layer::FireballLayer;
 use crate::entity::projectile::hurting;
 use crate::entity::{Entity, EntityProps, ProjectileProps};
 

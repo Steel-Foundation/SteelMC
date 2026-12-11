@@ -1,3 +1,18 @@
+use std::{
+    mem,
+    sync::{Arc, Weak},
+};
+
+use steel_protocol::packets::game::{AttributeSnapshot, EquipmentSlotItem};
+use steel_registry::item_stack::ItemStack;
+use steel_registry::vanilla_entity_data::LivingEntityData;
+use steel_registry::{
+    entity_type::EntityTypeRef, init_vanilla_registry, vanilla_entities, vanilla_items,
+};
+use steel_utils::BlockPos;
+use steel_utils::locks::SyncMutex;
+
+use super::*;
 use crate::entity::EntitySyncedData;
 use crate::entity::EntityTable;
 use crate::entity::LivingProps;
@@ -5,21 +20,6 @@ use crate::entity::LivingTable;
 use crate::entity::WeakSelf;
 use crate::entity::component::Component;
 use crate::entity::component::Has;
-use std::{
-    mem,
-    sync::{Arc, Weak},
-};
-use steel_registry::vanilla_entity_data::LivingEntityData;
-use steel_utils::locks::SyncMutex;
-
-use steel_protocol::packets::game::{AttributeSnapshot, EquipmentSlotItem};
-use steel_registry::item_stack::ItemStack;
-use steel_registry::{
-    entity_type::EntityTypeRef, init_vanilla_registry, vanilla_entities, vanilla_items,
-};
-use steel_utils::BlockPos;
-
-use super::*;
 use crate::entity::{
     EntityBase, LivingEntityBase,
     entities::{ChickenEntity, LeashFenceKnotEntity},

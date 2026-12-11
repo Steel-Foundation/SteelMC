@@ -27,21 +27,18 @@
 mod serializer;
 mod vanilla_serializers;
 
-pub use serializer::{
-    EntityDataSerializerEntry, EntityDataSerializerEntryRef, EntityDataSerializerRegistry,
-    EntityDataWriter,
-};
-pub use vanilla_serializers::register_vanilla_entity_data_serializers;
+use std::{io, str::FromStr};
 
 use glam::{Quat, Vec3};
-use std::{io, str::FromStr};
+use text_components::TextComponent;
+use uuid::Uuid;
+
+pub use steel_utils::BlockPos;
 use steel_utils::{
     BlockStateId, Identifier,
     codec::VarInt,
     serial::{ReadFrom, WriteTo},
 };
-use text_components::TextComponent;
-use uuid::Uuid;
 
 use crate::RegistryReference;
 use crate::cat_sound_variant::CatSoundVariant;
@@ -60,10 +57,13 @@ use crate::pig_variant::PigVariant;
 use crate::wolf_sound_variant::WolfSoundVariant;
 use crate::wolf_variant::WolfVariant;
 use crate::zombie_nautilus_variant::ZombieNautilusVariant;
-
+pub use serializer::{
+    EntityDataSerializerEntry, EntityDataSerializerEntryRef, EntityDataSerializerRegistry,
+    EntityDataWriter,
+};
+pub use vanilla_serializers::register_vanilla_entity_data_serializers;
 // Re-export types used in generated code
 pub use crate::blocks::properties::Direction;
-pub use steel_utils::BlockPos;
 
 /// Wrapper that tracks modifications per-field.
 ///
@@ -444,13 +444,12 @@ mod tests {
         serial::WriteTo,
     };
 
-    use crate::vanilla_entity_data::{EggEntityData, ItemEntityData, ZombieVillagerEntityData};
-    use crate::{REGISTRY, RegistryExt, init_vanilla_registry};
-
     use super::{
         ColorParticleOption, EntityData, EntityDataSerializerRegistry, ParticleData,
         random_villager_profession_id, register_vanilla_entity_data_serializers,
     };
+    use crate::vanilla_entity_data::{EggEntityData, ItemEntityData, ZombieVillagerEntityData};
+    use crate::{REGISTRY, RegistryExt, init_vanilla_registry};
 
     #[test]
     fn zombie_villager_default_selects_profession_from_registry() {

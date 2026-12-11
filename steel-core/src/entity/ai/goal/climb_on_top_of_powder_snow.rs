@@ -1,10 +1,10 @@
-use crate::entity::prelude::*;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::{TaggedRegistryExt as _, vanilla_blocks, vanilla_entity_type_tags};
 
 use super::selector::{Goal, GoalControls};
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::entity::Mob;
+use crate::entity::prelude::*;
 
 pub struct ClimbOnTopOfPowderSnowGoal;
 
@@ -66,14 +66,13 @@ impl Goal for ClimbOnTopOfPowderSnowGoal {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-
     use std::sync::Weak;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
-
     use crate::entity::InsideBlockEffectType;
     use crate::entity::entities::ChickenEntity;
 

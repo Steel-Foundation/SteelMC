@@ -3,27 +3,13 @@
 pub mod pathfinder;
 mod spawn_armor;
 
-use crate::entity::component::props::layer_props;
-use crate::entity::component::{Component, Components as _, Has};
-use crate::entity::entity;
-use crate::entity::leash::{LeashData, LeashSlot, Leashable};
-use crate::entity::prelude::*;
-use crate::entity::{Ageable, EntityProps, EntityTable};
-use crate::physics::MoveResult;
-use pathfinder::tick_path_navigation_target;
-#[cfg(test)]
-use pathfinder::{find_ground_path_target_surface, path_end_node_can_reach_target};
-pub use spawn_armor::populate_default_equipment_slots;
-use steel_utils::nbt::NbtNumeric as _;
-use steel_utils::nbt::NbtValueInput as _;
-
 use std::ops::Deref;
 use std::sync::Arc;
 
-use crate::loot::{LOOT_TABLES, LootTableRef};
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
+
 use steel_math::trig;
 use steel_math::{DEG_TO_RAD, DEGREE_90, DEGREE_360, fast_floor, wrap_degrees};
 use steel_protocol::packets::game::CTakeItemEntity;
@@ -44,6 +30,8 @@ use steel_registry::{
     vanilla_game_rules, vanilla_items,
 };
 use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtNumeric as _;
+use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::random::Random;
 use steel_utils::types::{Difficulty, InteractionHand};
 use steel_utils::{
@@ -63,18 +51,30 @@ use crate::entity::ai::path::{PathType, PathfindingContext, PathfindingMalus};
 use crate::entity::ai::sensing::Sensing;
 use crate::entity::ai::walk::WalkPathEvaluator;
 use crate::entity::attribute::{AttributeModifier, AttributeModifierOperation};
+use crate::entity::component::props::layer_props;
+use crate::entity::component::{Component, Components as _, Has};
 use crate::entity::conversion::{AfterConversion, convert_to as convert_mob};
 use crate::entity::damage::DamageSource;
 use crate::entity::entities::objects::items::ItemEntity;
+use crate::entity::entity;
+use crate::entity::leash::{LeashData, LeashSlot, Leashable};
 use crate::entity::living_entity;
+use crate::entity::prelude::*;
+use crate::entity::{Ageable, EntityProps, EntityTable};
 use crate::entity::{
     ConversionParams, Entity, EntitySpawnReason, Living, LivingProps, LivingTravelInput,
     RemovalReason, SharedEntity, SpawnGroupData, WeakEntity,
 };
 use crate::inventory::equipment::EquipmentSlot;
+use crate::loot::{LOOT_TABLES, LootTableRef};
+use crate::physics::MoveResult;
 use crate::player::Player;
 use crate::world::game_event::GameEventContext;
 use crate::world::{DifficultyInstance, LevelReader, World};
+use pathfinder::tick_path_navigation_target;
+#[cfg(test)]
+use pathfinder::{find_ground_path_target_surface, path_end_node_can_reach_target};
+pub use spawn_armor::populate_default_equipment_slots;
 
 const MOB_FLAG_NO_AI: i8 = 1;
 const MOB_FLAG_LEFT_HANDED: i8 = 2;

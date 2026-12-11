@@ -8,16 +8,12 @@ pub mod rewards;
 mod saving;
 mod visibility_evaluator;
 
-pub(crate) use saving::{PersistedAdvancements, PersistedAdvancementsRef};
-
-use crate::entity::Entity;
-use crate::player::Player;
-use crate::player::advancement::rewards::grant_reward;
-use progress::{AdvancementProgress, AdvancementProgressMap};
-use rustc_hash::{FxHashMap, FxHashSet};
 use std::mem::take;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
 use steel_protocol::packets::game::CSelectAdvancementsTab;
 use steel_protocol::packets::game::CUpdateAdvancements;
 use steel_registry::REGISTRY;
@@ -27,6 +23,12 @@ use steel_registry::advancement::registry::{
 use steel_registry::advancement::{AdvancementProgressData, Criteria};
 use steel_registry::vanilla_game_rules::SHOW_ADVANCEMENT_MESSAGES;
 use steel_utils::Identifier;
+
+use crate::entity::Entity;
+use crate::player::Player;
+use crate::player::advancement::rewards::grant_reward;
+use progress::{AdvancementProgress, AdvancementProgressMap};
+pub(crate) use saving::{PersistedAdvancements, PersistedAdvancementsRef};
 
 /// Manages a player's collection of advancements.
 ///
@@ -309,9 +311,11 @@ impl PlayerAdvancement {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::borrow::Cow;
+
     use steel_registry::init_vanilla_registry;
+
+    use super::*;
 
     fn advancement_with_criteria() -> (Identifier, Cow<'static, str>) {
         let registry = REGISTRY.advancements.snapshot();

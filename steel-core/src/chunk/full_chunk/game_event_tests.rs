@@ -8,6 +8,7 @@ use std::{
 
 use glam::DVec3;
 use simdnbt::{borrow::BaseNbtCompound as BorrowedNbtCompound, owned::NbtCompound};
+
 use steel_registry::{
     game_events::GameEventRef, init_vanilla_registry, vanilla_block_entity_types, vanilla_blocks,
     vanilla_game_events,

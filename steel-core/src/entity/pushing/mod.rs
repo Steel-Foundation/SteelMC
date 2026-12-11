@@ -7,7 +7,6 @@ use steel_registry::vanilla_game_rules::MAX_ENTITY_CRAMMING;
 use super::selector::EntitySelector;
 use super::{Entity, Living, SharedEntity};
 use crate::world::World;
-
 pub use snapshot::EntityPushSnapshot;
 
 mod impulse;

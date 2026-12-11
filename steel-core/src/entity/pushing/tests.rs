@@ -1,8 +1,8 @@
-use crate::entity::prelude::*;
 use std::iter::once;
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_registry::vanilla_game_rules::MAX_ENTITY_CRAMMING;
 use steel_utils::ChunkPos;
 
@@ -10,6 +10,7 @@ use super::EntityPush;
 use super::test_fixtures::{DEFAULT_ENTITIES, Factory, Fixture, LIVING_FIXTURES, player};
 use crate::bootstrap::init_globals;
 use crate::entity::next_entity_id;
+use crate::entity::prelude::*;
 use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 
 #[test]

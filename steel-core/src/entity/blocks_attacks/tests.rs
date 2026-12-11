@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_registry::item_stack::ItemStack;
 use steel_registry::{init_vanilla_registry, vanilla_damage_types, vanilla_items};
+use steel_utils::ChunkPos;
 use steel_utils::types::InteractionHand;
 
 use crate::behavior::init_behaviors;
@@ -12,7 +14,6 @@ use crate::entity::prelude::*;
 use crate::player::Player;
 use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 use crate::world::World;
-use steel_utils::ChunkPos;
 
 /// Shield block delay is 0.25 seconds.
 const SHIELD_BLOCK_DELAY_TICKS: usize = 5;

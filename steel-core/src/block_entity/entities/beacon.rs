@@ -5,7 +5,6 @@
 //! supporting pyramid is re-checked and the configured status effects are applied to nearby
 //! players while the beam is unobstructed.
 
-use crate::entity::prelude::*;
 use std::{
     mem,
     str::FromStr as _,
@@ -15,6 +14,7 @@ use std::{
 use glam::DVec3;
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::mob_effect::MobEffectRef;
 use steel_registry::sound_event::SoundEventRef;
@@ -33,6 +33,7 @@ use crate::block_entity::{BlockEntity, BlockEntityBase};
 use crate::chunk::heightmap::HeightmapType;
 use crate::chunk::light::MAX_LIGHT_LEVEL;
 use crate::entity::MobEffectInstance;
+use crate::entity::prelude::*;
 use crate::player::Player;
 use crate::world::World;
 

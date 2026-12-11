@@ -1,21 +1,22 @@
 //! Nether portal block behavior.
 
-use crate::entity::prelude::*;
 use std::sync::Arc;
 
-use crate::behavior::block::BlockBehavior;
-use crate::behavior::context::BlockPlaceContext;
-use crate::entity::{Entity, InsideBlockEffectCollector};
-use crate::portal::PortalKind;
-use crate::portal::portal_shape::{PortalShape, nether_portal_config};
-use crate::world::ScheduledTickAccess;
-use crate::world::World;
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{Axis, BlockStateProperties, EnumProperty};
 use steel_registry::vanilla_blocks::AIR;
 use steel_utils::{BlockPos, BlockStateId, Direction};
+
+use crate::behavior::block::BlockBehavior;
+use crate::behavior::context::BlockPlaceContext;
+use crate::entity::prelude::*;
+use crate::entity::{Entity, InsideBlockEffectCollector};
+use crate::portal::PortalKind;
+use crate::portal::portal_shape::{PortalShape, nether_portal_config};
+use crate::world::ScheduledTickAccess;
+use crate::world::World;
 
 /// Behavior for the nether portal block.
 #[block_behavior]
@@ -82,16 +83,17 @@ impl BlockBehavior for NetherPortalBlock {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::WeakSelf;
-    use crate::entity::{EntityProps, EntityTable};
     use std::sync::Weak;
 
     use glam::DVec3;
+
     use steel_registry::entity_type::EntityTypeRef;
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
     use crate::entity::EntityBase;
+    use crate::entity::WeakSelf;
+    use crate::entity::{EntityProps, EntityTable};
 
     struct TestEntity {
         base: EntityBase,

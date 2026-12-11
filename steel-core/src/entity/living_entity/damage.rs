@@ -1,13 +1,14 @@
 //! Living damage, death and loot.
 
+use text_components::TextComponent;
+
 use steel_math::round_f32;
 use steel_registry::data_components::vanilla_components::BLOCKS_ATTACKS;
-use text_components::TextComponent;
 
 use super::*;
 use crate::entity::blocks_attacks;
 use crate::entity::damage::{FallLocation, death_message};
-use crate::loot::{LOOT_TABLES, LootContext, LootResult, LootTableRef};
+use crate::loot::{LOOT_TABLES, LootContext, LootTableRef, OperationResult};
 
 impl Living<'_> {
     /// Returns whether this entity may attack `target`: never a player on
@@ -986,7 +987,7 @@ fn death_loot_items_with_rng(
     source: &DamageSource,
     killed_by_player: bool,
     rng: &mut RandomSource,
-) -> LootResult<Vec<ItemStack>> {
+) -> OperationResult<Vec<ItemStack>> {
     let causing_entity = source.causing_entity().map(AsRef::as_ref);
     let direct_entity = source.direct_entity().map(AsRef::as_ref);
     let last_damage_player = if killed_by_player {
@@ -1045,7 +1046,7 @@ pub(crate) fn shearing_loot_items_with_rng(
     loot_table: LootTableRef,
     tool: &ItemStack,
     rng: &mut RandomSource,
-) -> LootResult<Vec<ItemStack>> {
+) -> OperationResult<Vec<ItemStack>> {
     let equipment = living_loot_equipment(entity);
     let mut context = LootContext::new(rng)
         .with_origin(entity.position())

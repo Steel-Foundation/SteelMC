@@ -1,10 +1,10 @@
-use crate::entity::prelude::*;
 use glam::DVec3;
 
 use super::random_pos::{default_random_pos, land_random_pos};
 use super::random_stroll::RandomStrollGoal;
 use super::selector::{Goal, GoalControls};
 use crate::entity::Mob;
+use crate::entity::prelude::*;
 
 const WATER_AVOIDING_RANDOM_STROLL_PROBABILITY: f32 = 0.001;
 

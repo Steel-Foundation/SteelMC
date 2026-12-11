@@ -1,12 +1,11 @@
 //! `PotentSulfurBlockEntity` for geyser eruption
 
-use crate::entity::prelude::*;
-use crate::player::Player;
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{BlockStateProperties, PotentSulfurState};
 use steel_registry::vanilla_block_entity_types;
@@ -26,7 +25,9 @@ use steel_utils::{
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::block_entity::{BlockEntity, BlockEntityBase, BlockEntityLifecycleExt as _};
 use crate::entity::MobEffectInstance;
+use crate::entity::prelude::*;
 use crate::fluid::FluidStateExt as _;
+use crate::player::Player;
 use crate::world::{LevelReader, World};
 
 const GEYSER_SALT: i64 = -904_011_478;

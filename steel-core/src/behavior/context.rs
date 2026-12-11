@@ -1,11 +1,14 @@
 //! Context types and results for block and item interactions.
 
-use glam::DVec3;
 use std::sync::Arc;
+
+use glam::DVec3;
+
 use steel_math::{DEGREE_90, DEGREE_180, DEGREE_270};
 use steel_registry::blocks::properties::Direction;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
+pub use steel_registry::items::item::BlockHitResult;
 use steel_utils::BlockPos;
 use steel_utils::locks::Shared;
 use steel_utils::types::InteractionHand;
@@ -18,7 +21,6 @@ use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
 use crate::player::Player;
 use crate::player::player_inventory::PlayerInventory;
 use crate::world::World;
-pub use steel_registry::items::item::BlockHitResult;
 
 /// Result of an interaction (item use, block use, etc.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

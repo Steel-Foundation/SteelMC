@@ -1,44 +1,13 @@
-use crate::entity::prelude::*;
 use std::f64::consts::FRAC_1_SQRT_2;
 use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use super::{
-    ClientInformation, DEATH_DURATION, DROP_SPAM_THROTTLER_INCREMENT_STEP,
-    DROP_SPAM_THROTTLER_THRESHOLD, MenuRemovalStatus, Player, PlayerConnection, ResetReason,
-    connection::NetworkConnection,
-    experience::Experience,
-    experience::first_point_level_up_sound,
-    game_mode::block_breaking::BlockBreakAction,
-    permissions::PlayerPermissionState,
-    player_data::{PersistentEnderPearl, PersistentPlayerData, PersistentRootVehicle},
-    player_inventory::MenuItemDisposition,
-    sleep::BedSleepingProblem,
-};
-use crate::behavior::{InteractionResult, init_behaviors};
-use crate::chunk_saver::PersistentEntity;
-use crate::entity::{
-    ActiveMobEffect, DEFAULT_MAX_AIR_SUPPLY, Entity, EntitySyncedData, SharedEntity,
-    damage::DamageSource,
-    entities::{EndermiteEntity, ItemEntity, PigEntity},
-    next_entity_id,
-};
-use crate::inventory::{
-    click::{Click, DragKind, QuickCraft},
-    container::{Container as _, SimpleContainer},
-    equipment::{EntityEquipment, EquipmentSlot},
-    menu::{Menu, MenuBehavior, MenuBuilder, MenuKind, kinds::BasicKind},
-};
-use crate::permission::{PermissionEntry, PermissionKey, PermissionMetadataSet, PermissionSet};
-use crate::player::game_mode::PlayerGameModeState;
-use crate::test_support::{
-    TestPlayerBuilder, TestWorld, fresh_loaded_test_world, fresh_test_world,
-    fresh_test_world_in_domain, hard_damage_test_world, insert_ready_full_chunk, test_world,
-};
-use crate::world::World;
 use glam::DVec3;
 use simdnbt::owned::NbtTag;
+use text_components::TextComponent;
+use uuid::Uuid;
+
 use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
 use steel_protocol::packets::common::{
     ChatVisibility, HumanoidArm, ParticleStatus, SClientInformation,
@@ -63,8 +32,41 @@ use steel_utils::locks::{IntoShared as _, SyncMutex};
 use steel_utils::serial::ReadFrom;
 use steel_utils::types::{Difficulty, GameType, InteractionHand, UpdateFlags};
 use steel_utils::{BlockPos, ChunkPos, Downcast as _, DowncastType, DowncastTypeKey, WorldAabb};
-use text_components::TextComponent;
-use uuid::Uuid;
+
+use super::{
+    ClientInformation, DEATH_DURATION, DROP_SPAM_THROTTLER_INCREMENT_STEP,
+    DROP_SPAM_THROTTLER_THRESHOLD, MenuRemovalStatus, Player, PlayerConnection, ResetReason,
+    connection::NetworkConnection,
+    experience::Experience,
+    experience::first_point_level_up_sound,
+    game_mode::block_breaking::BlockBreakAction,
+    permissions::PlayerPermissionState,
+    player_data::{PersistentEnderPearl, PersistentPlayerData, PersistentRootVehicle},
+    player_inventory::MenuItemDisposition,
+    sleep::BedSleepingProblem,
+};
+use crate::behavior::{InteractionResult, init_behaviors};
+use crate::chunk_saver::PersistentEntity;
+use crate::entity::prelude::*;
+use crate::entity::{
+    ActiveMobEffect, DEFAULT_MAX_AIR_SUPPLY, Entity, EntitySyncedData, SharedEntity,
+    damage::DamageSource,
+    entities::{EndermiteEntity, ItemEntity, PigEntity},
+    next_entity_id,
+};
+use crate::inventory::{
+    click::{Click, DragKind, QuickCraft},
+    container::{Container as _, SimpleContainer},
+    equipment::{EntityEquipment, EquipmentSlot},
+    menu::{Menu, MenuBehavior, MenuBuilder, MenuKind, kinds::BasicKind},
+};
+use crate::permission::{PermissionEntry, PermissionKey, PermissionMetadataSet, PermissionSet};
+use crate::player::game_mode::PlayerGameModeState;
+use crate::test_support::{
+    TestPlayerBuilder, TestWorld, fresh_loaded_test_world, fresh_test_world,
+    fresh_test_world_in_domain, hard_damage_test_world, insert_ready_full_chunk, test_world,
+};
+use crate::world::World;
 
 const PLAYER_MAIN_HAND_METADATA_INDEX: u8 = 15;
 const PLAYER_MODEL_CUSTOMIZATION_METADATA_INDEX: u8 = 16;
@@ -2322,3 +2324,5 @@ fn grounded_sword_attack_sweeps_nearby_entities_within_three_blocks() {
         vec![sound_events::ENTITY_PLAYER_ATTACK_STRONG.packet_holder_id()]
     );
 }
+
+mod spear;

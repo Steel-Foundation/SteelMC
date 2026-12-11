@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use glam::IVec3;
 use rustc_hash::FxHashMap;
+
 use steel_registry::structure::TerrainAdjustment;
 use steel_utils::{ChunkPos, Identifier};
 use steel_worldgen::noise::Beardifier;

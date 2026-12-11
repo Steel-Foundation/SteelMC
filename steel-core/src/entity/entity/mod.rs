@@ -1,18 +1,20 @@
 //! Vanilla `Entity`: the trait every entity implements, and one function per
 //! method subclasses override holding `Entity`'s own body (`entity::tick`).
 
-use crate::entity::component::{Component, Components as _};
 use std::collections::BTreeSet;
 
-use super::*;
-use crate::entity::shearable::Shearable;
-use crate::entity::{leash::Leashable, pushing::EntityPush};
 use rand::{RngExt, rng};
+
 use steel_math::DEGREE_90;
 use steel_math::fast_floor;
 use steel_math::trig;
 use steel_utils::DowncastTypeKey;
 use steel_utils::nbt::{NbtNumeric, nbt_collection_values};
+
+use super::*;
+use crate::entity::component::{Component, Components as _};
+use crate::entity::shearable::Shearable;
+use crate::entity::{leash::Leashable, pushing::EntityPush};
 
 mod block_contact;
 mod body;
@@ -26,13 +28,6 @@ mod portals;
 mod props;
 mod riding;
 mod sounds;
-pub use {
-    block_contact::EntityBlockContact, body::EntityBody, combat::EntityCombat,
-    fire::EntityFireAndFreeze, fluids::EntityFluids, interaction::EntityInteraction,
-    motion::EntityMotion, persistence::EntityPersistence, portals::EntityPortals,
-    riding::EntityRiding, sounds::EntitySounds,
-};
-
 pub use block_contact::{
     ON_POS_OFFSET, apply_inside_block_effect, block_pos_below_that_affects_movement,
     block_speed_factor, is_ignoring_block_triggers, is_on_rails, is_stepping_carefully,
@@ -78,6 +73,12 @@ pub use riding::{
 pub use sounds::{
     fall_sounds, is_flapping, on_flap, play_sound, play_step_sound, sound_source,
     swim_high_speed_splash_sound, swim_sound, swim_splash_sound,
+};
+pub use {
+    block_contact::EntityBlockContact, body::EntityBody, combat::EntityCombat,
+    fire::EntityFireAndFreeze, fluids::EntityFluids, interaction::EntityInteraction,
+    motion::EntityMotion, persistence::EntityPersistence, portals::EntityPortals,
+    riding::EntityRiding, sounds::EntitySounds,
 };
 
 /// Vanilla `Entity.refreshDimensions` small-entity limit: only entities at most

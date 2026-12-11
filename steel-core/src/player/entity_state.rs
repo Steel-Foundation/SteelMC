@@ -2,13 +2,13 @@
 //!
 //! Groups player pose and shared-flag helpers.
 
-use crate::entity::prelude::*;
 use steel_registry::entity_data::EntityPose;
 use steel_registry::entity_type::{EntityAttachmentPoint, EntityAttachments, EntityDimensions};
 use steel_utils::WorldAabb;
 use steel_utils::types::GameType;
 
 use crate::behavior::{BlockCollisionContext, blocks::PowderSnowBlock};
+use crate::entity::prelude::*;
 use crate::entity::{Entity, EntitySyncedData};
 use crate::physics::{CollisionWorld, WorldCollisionProvider};
 use crate::player::Player;
@@ -213,9 +213,8 @@ impl Player {
 mod tests {
     use steel_registry::entity_type::EntityAttachment;
 
-    use crate::entity::{SwimmingEnvironment, select_swimming_state};
-
     use super::*;
+    use crate::entity::{SwimmingEnvironment, select_swimming_state};
 
     fn assert_vec3_close(left: glam::DVec3, right: glam::DVec3) {
         let diff = left - right;

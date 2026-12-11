@@ -1,7 +1,6 @@
+use super::reduced_tick_delay;
 use crate::entity::ai::goal::selector::{Goal, GoalControls};
 use crate::entity::{Animal, Mob, SharedEntity};
-
-use super::reduced_tick_delay;
 
 const HORIZONTAL_SCAN_RANGE: f64 = 8.0;
 const VERTICAL_SCAN_RANGE: f64 = 4.0;

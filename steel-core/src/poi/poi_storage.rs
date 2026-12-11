@@ -6,6 +6,7 @@
 //! load/unload and spatial queries.
 
 use rustc_hash::FxHashMap;
+
 use steel_registry::{REGISTRY, RegistryExt};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, PackedSectionBlockPos, SectionPos};
 
@@ -468,9 +469,10 @@ impl PointOfInterestStorage {
 
 #[cfg(test)]
 mod tests {
-    use super::{OccupationStatus, PointOfInterestStorage};
     use steel_registry::init_vanilla_registry;
     use steel_utils::BlockPos;
+
+    use super::{OccupationStatus, PointOfInterestStorage};
 
     fn sorted_positions(mut positions: Vec<(BlockPos, usize)>) -> Vec<BlockPos> {
         positions.sort_by_key(|(pos, _)| (pos.x(), pos.y(), pos.z()));

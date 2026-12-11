@@ -1,21 +1,10 @@
 //! Barrel block entity.
-use crate::{
-    block_entity::{
-        BlockEntity, BlockEntityBase, BlockEntityLifecycleExt as _, ImplicitComponentGetter,
-        RandomizableContainer, container_openers_counter::ContainerOpenersCounter,
-        container_properties::ContainerProperties,
-        randomizable_container::RandomizableContainerStorage,
-    },
-    entity::{ContainerUser, Entity, EntityMethods as _},
-    inventory::lock::ContainerRef,
-    loot::LootResult,
-    nameable::Nameable,
-    player::Player,
-    world::{World, game_event::GameEventContext},
-};
+use std::sync::{Arc, Weak};
+
 use glam::DVec3;
 use simdnbt::{borrow::BaseNbtCompound, owned::NbtCompound};
-use std::sync::{Arc, Weak};
+use text_components::TextComponent;
+
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::{
     blocks::{block_state_ext::BlockStateExt as _, properties::BlockStateProperties},
@@ -25,7 +14,21 @@ use steel_registry::{
 use steel_utils::{
     BlockPos, BlockStateId, DowncastType, DowncastTypeKey, translations, types::UpdateFlags,
 };
-use text_components::TextComponent;
+
+use crate::{
+    block_entity::{
+        BlockEntity, BlockEntityBase, BlockEntityLifecycleExt as _, ImplicitComponentGetter,
+        RandomizableContainer, container_openers_counter::ContainerOpenersCounter,
+        container_properties::ContainerProperties,
+        randomizable_container::RandomizableContainerStorage,
+    },
+    entity::{ContainerUser, Entity, EntityMethods as _},
+    inventory::lock::ContainerRef,
+    loot::OperationResult,
+    nameable::Nameable,
+    player::Player,
+    world::{World, game_event::GameEventContext},
+};
 
 /// Number of slots in a barrel.
 pub const BARREL_SLOTS: usize = 27;
@@ -209,7 +212,7 @@ impl RandomizableContainer for BarrelBlockEntity {
         self.storage.set_loot_table(loot);
     }
 
-    fn unpack_loot_table(&self, player: Option<&Player>) -> LootResult<()> {
+    fn unpack_loot_table(&self, player: Option<&Player>) -> OperationResult<()> {
         self.storage.unpack_loot_table(player)
     }
 }

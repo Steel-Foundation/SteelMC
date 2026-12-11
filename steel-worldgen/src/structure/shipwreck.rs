@@ -2,6 +2,7 @@
 //! places at `(chunkMinX, 90, chunkMinZ)` with random rotation and pivot `(4, 15)`.
 
 use glam::IVec3;
+
 use steel_registry::structure::{LiquidSettingsData, StructureConfigData, StructureData};
 use steel_utils::random::Random;
 use steel_utils::random::legacy_random::LegacyRandom;

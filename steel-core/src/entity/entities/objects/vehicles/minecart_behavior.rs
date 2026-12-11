@@ -1,8 +1,10 @@
 //! Vanilla `OldMinecartBehavior`: minecart movement along rails.
 
+use std::f64::consts::PI;
+
 use glam::DVec3;
 use glam::Vec3Swizzles;
-use std::f64::consts::PI;
+
 use steel_math::trig;
 use steel_math::{DEGREE_180, DEGREE_360, wrap_degrees};
 use steel_registry::blocks::block_state_ext::BlockStateExt;

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_macros::entity_behavior;
 use steel_registry::data_components::vanilla_components::CHICKEN_VARIANT;
 use steel_registry::entity_type::{EntityDimensions, EntityTypeRef};
@@ -137,6 +138,7 @@ impl ProjectileTable for ThrownEggEntity {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_registry::item_stack::ItemStack;
     use steel_registry::{
         RegistryReference, init_vanilla_registry, vanilla_blocks, vanilla_chicken_variants,

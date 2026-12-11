@@ -129,23 +129,21 @@ impl Goal for EatBlockGoal {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::sync::Weak;
 
     use glam::DVec3;
+
     use steel_registry::init_vanilla_registry;
-
-    use super::*;
-    use crate::entity::prelude::*;
-
-    use std::sync::Arc;
-
     use steel_registry::vanilla_game_rules::MOB_GRIEFING;
     use steel_utils::Downcast as _;
     use steel_utils::types::UpdateFlags;
 
+    use super::*;
     use crate::behavior::init_behaviors;
     use crate::entity::SharedEntity;
     use crate::entity::entities::{ChickenEntity, SheepEntity};
+    use crate::entity::prelude::*;
     use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};
 
     #[test]

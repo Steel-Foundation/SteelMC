@@ -11,15 +11,14 @@ use std::sync::Arc;
 
 use steel_registry::consume_effect::ConsumeEffectData;
 
+use crate::behavior::CONSUME_EFFECT_BEHAVIORS;
+use crate::entity::Living;
+use crate::world::World;
 pub use apply_effects::ApplyEffectsBehavior;
 pub use clear_all_effects::ClearAllEffectsBehavior;
 pub use play_sound::PlaySoundBehavior;
 pub use remove_effects::RemoveEffectsBehavior;
 pub use teleport_randomly::TeleportRandomlyBehavior;
-
-use crate::behavior::CONSUME_EFFECT_BEHAVIORS;
-use crate::entity::Living;
-use crate::world::World;
 
 /// Behavior for one kind of item consume effect, such as applying, clearing,
 /// or removing status effects, playing a sound, or randomly teleporting the consumer.

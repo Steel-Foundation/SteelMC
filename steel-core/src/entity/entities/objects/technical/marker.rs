@@ -41,6 +41,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_damage_types, vanilla_entities};
 
     use crate::entity::damage::DamageSource;

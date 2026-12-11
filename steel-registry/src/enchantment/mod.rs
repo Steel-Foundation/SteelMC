@@ -1,14 +1,16 @@
 pub mod effect;
 
+use rustc_hash::FxHashMap;
+use simdnbt::ToNbtTag;
+use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
+use steel_utils::Identifier;
+
 use crate::equipment::EquipmentSlot;
 pub use crate::equipment::EquipmentSlotGroup;
 use crate::items::{Item, ItemRef};
 use crate::{REGISTRY, RegistryEntry, RegistryExt, RegistryTags, TagRef, TaggedRegistryExt};
 use effect::EnchantmentEffects;
-use rustc_hash::FxHashMap;
-use simdnbt::ToNbtTag;
-use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
-use steel_utils::Identifier;
 
 /// Enchanting cost formula: `base + per_level_above_first * (level - 1)`.
 #[derive(Debug, Clone, Copy)]
@@ -226,6 +228,9 @@ crate::impl_tagged_registry!(EnchantmentRegistry, "enchantment");
 
 #[cfg(test)]
 mod tests {
+    use simdnbt::ToNbtTag;
+    use simdnbt::owned::{NbtList, NbtTag};
+
     use super::Enchantment;
     use crate::enchantment_effect::{
         DamageSourcePredicate, EnchantmentEffectComponent, EnchantmentEffectRequirements,
@@ -235,8 +240,6 @@ mod tests {
     use crate::item_stack::ItemStack;
     use crate::vanilla_damage_type_tags::DamageTypeTag;
     use crate::{init_vanilla_registry, vanilla_enchantments, vanilla_items};
-    use simdnbt::ToNbtTag;
-    use simdnbt::owned::{NbtList, NbtTag};
 
     #[test]
     fn sharpness_is_primary_for_swords_but_only_supported_for_axes() {

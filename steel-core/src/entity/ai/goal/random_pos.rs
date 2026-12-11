@@ -1,6 +1,7 @@
 use std::f64::consts::{FRAC_PI_2, SQRT_2};
 
 use glam::DVec3;
+
 use steel_math::trig;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_utils::BlockPos;

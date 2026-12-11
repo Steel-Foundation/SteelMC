@@ -1,9 +1,3 @@
-use crate::entity::component::Component;
-use crate::entity::component::Has;
-use crate::entity::layer::EntityLayer;
-use crate::entity::layer::LivingLayer;
-use crate::loot::vanilla_loot_tables;
-use crate::test_support::synced_with_health;
 use std::{
     io::Cursor,
     sync::{Arc, Weak},
@@ -12,6 +6,9 @@ use std::{
 use glam::DVec3;
 use simdnbt::borrow::read_compound;
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+use text_components::{TextComponent, format::Color, interactivity::ClickEvent};
+use uuid::Uuid;
+
 use steel_protocol::packets::game::RelativeMovement;
 use steel_registry::blocks::properties::{BlockStateProperties, Direction as BlockDirection};
 use steel_registry::entity_data::EntityPose;
@@ -32,16 +29,23 @@ use steel_utils::{
     block_util::FoundRectangle,
 };
 use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
-use text_components::{TextComponent, format::Color, interactivity::ClickEvent};
-use uuid::Uuid;
 
+use super::prelude::*;
+use super::*;
 use crate::behavior::{BlockBehavior, blocks::WitherRoseBlock, init_behaviors};
 use crate::chunk_saver::ChunkStorage;
 use crate::entity::ExperienceOrbEntity;
+use crate::entity::component::Component;
+use crate::entity::component::Has;
 use crate::entity::damage::DamageSource;
 use crate::entity::entities::ChickenEntity;
+use crate::entity::layer::EntityLayer;
+use crate::entity::layer::LivingLayer;
+use crate::entity::{EntityMethods, EntityProps, living_entity};
 use crate::inventory::equipment::EquipmentSlot;
+use crate::loot::vanilla_loot_tables;
 use crate::portal::PortalKind;
+use crate::test_support::synced_with_health;
 use crate::test_support::{
     TestEntity, cross_world_damage_test_world, fresh_loaded_test_world, fresh_test_world,
     insert_ready_full_chunk, test_world,
@@ -49,10 +53,6 @@ use crate::test_support::{
 use crate::world::game_event::GameEventContext;
 use crate::world::game_event::{GameEventListener, SharedGameEventListener};
 use crate::world::{LevelReader, World};
-
-use super::prelude::*;
-use super::*;
-use crate::entity::{EntityMethods, EntityProps, living_entity};
 
 struct PushableTestEntity {
     base: EntityBase,

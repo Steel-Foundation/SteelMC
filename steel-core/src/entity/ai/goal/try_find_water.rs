@@ -1,11 +1,12 @@
-use crate::entity::prelude::*;
 use glam::DVec3;
+
 use steel_math::fast_floor;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_utils::BlockPos;
 
 use super::selector::{Goal, GoalControls};
 use crate::entity::Mob;
+use crate::entity::prelude::*;
 use crate::fluid::FluidStateExt as _;
 
 const WATER_SEARCH_VERTICAL_BELOW: f64 = 2.0;
@@ -106,10 +107,10 @@ mod tests {
     use std::sync::Weak;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
-
     use crate::entity::entities::ChickenEntity;
 
     #[test]

@@ -344,11 +344,12 @@ fn strip_formatting_codes(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use steel_registry::vanilla_items;
+
     use super::*;
     use crate::behavior::init_behaviors;
     use crate::player::connection::NetworkConnection as _;
     use crate::test_support::{TestPlayerBuilder, fresh_loaded_test_world};
-    use steel_registry::vanilla_items;
 
     #[test]
     fn use_item_on_rejects_non_finite_hit_locations() {

@@ -1,4 +1,3 @@
-use crate::entity::prelude::*;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::BlockStateProperties;
 use steel_utils::BlockPos;
@@ -7,6 +6,7 @@ use super::selector::{Goal, GoalControls};
 use crate::behavior::BLOCK_BEHAVIORS;
 use crate::entity::Mob;
 use crate::entity::ai::path::Path;
+use crate::entity::prelude::*;
 
 const DOOR_REACH_DISTANCE_SQR: f64 = 2.25;
 const PATH_NODE_SCAN_AHEAD: usize = 2;
@@ -186,6 +186,7 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;

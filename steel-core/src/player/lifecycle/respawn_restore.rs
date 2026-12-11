@@ -1,9 +1,8 @@
-use crate::entity::prelude::*;
 use std::sync::{Arc, Weak};
 
+use crate::entity::prelude::*;
+use crate::player::{Abilities, Player, experience::Experience};
 use crate::world::World;
-
-use super::super::{Abilities, Player, experience::Experience};
 
 impl Player {
     /// Constructs the detached player entity used by vanilla respawn replacement.
@@ -126,16 +125,17 @@ impl Player {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::prelude::*;
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::{
         init_vanilla_registry, item_stack::ItemStack, vanilla_attributes, vanilla_items,
         vanilla_mob_effects,
     };
     use steel_utils::{BlockPos, Identifier, types::GameType};
 
+    use crate::entity::prelude::*;
     use crate::{
         behavior::init_behaviors,
         entity::{

@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
+use steel_utils::types::UpdateFlags;
+
 use super::*;
 use crate::entity::entities::PigEntity;
-use std::sync::Arc;
-use steel_utils::types::UpdateFlags;
 
 #[test]
 fn fall_damage_sound_selects_vanilla_small_and_big_sounds() {

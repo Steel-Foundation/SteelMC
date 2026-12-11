@@ -501,31 +501,30 @@ impl fmt::Debug for GoalSelector {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::Weak;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use glam::DVec3;
+
+    use steel_registry::entity_type::EntityTypeRef;
+    use steel_registry::vanilla_entity_data::MobEntityData;
+    use steel_registry::{init_vanilla_registry, vanilla_entities};
+    use steel_utils::locks::SyncMutex;
+
+    use super::*;
+    use crate::entity::EntityProps;
     use crate::entity::EntityTable;
     use crate::entity::LivingProps;
     use crate::entity::LivingTable;
     use crate::entity::MobTable;
     use crate::entity::WeakSelf;
-    use crate::test_support::synced_with_health;
-    use std::sync::Arc;
-
-    use std::sync::Weak;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use glam::DVec3;
-    use steel_registry::entity_type::EntityTypeRef;
-    use steel_registry::{init_vanilla_registry, vanilla_entities};
-    use steel_utils::locks::SyncMutex;
-
-    use super::*;
-
-    use crate::entity::EntityProps;
     use crate::entity::component::Component;
     use crate::entity::component::Has;
     use crate::entity::prelude::*;
     use crate::entity::{Entity, EntityBase, LivingEntityBase, Mob, MobBase};
     use crate::entity::{EntitySyncedData, MobProps, mob};
-    use steel_registry::vanilla_entity_data::MobEntityData;
+    use crate::test_support::synced_with_health;
 
     struct TestPathfinderMob {
         base: EntityBase,

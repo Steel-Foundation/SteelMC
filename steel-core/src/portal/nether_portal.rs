@@ -1,9 +1,9 @@
 //! Nether portal destination calculation.
 
-use crate::entity::prelude::*;
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_math::DEGREE_90;
 use steel_protocol::packets::game::RelativeMovement;
 use steel_registry::{
@@ -16,6 +16,7 @@ use steel_utils::{
     block_util::{FoundRectangle, get_largest_rectangle_around},
 };
 
+use crate::entity::prelude::*;
 use crate::{
     entity::Entity,
     portal::{

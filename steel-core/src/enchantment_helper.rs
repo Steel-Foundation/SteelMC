@@ -1,12 +1,8 @@
 mod item_in_use;
 
-use crate::entity::prelude::*;
 use std::sync::Arc;
 
-use item_in_use::EnchantedItemInUse;
 use steel_math::round_f32;
-use steel_utils::{Identifier, TICKS_PER_SECOND};
-
 use steel_registry::attribute::AttributeRef;
 use steel_registry::enchantment_effect::{
     DamageSourcePredicate, EnchantmentAttributeEffect, EnchantmentEffectComponent,
@@ -17,12 +13,15 @@ use steel_registry::enchantment_effect::{
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::{REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_entities, vanilla_items};
+use steel_utils::{Identifier, TICKS_PER_SECOND};
 
 use crate::entity::attribute::AttributeModifier;
 use crate::entity::damage::DamageSource;
+use crate::entity::prelude::*;
 use crate::entity::{Entity, Living, MobEffectInstance, SharedEntity};
 use crate::inventory::equipment::EquipmentSlot;
 use crate::world::World;
+use item_in_use::EnchantedItemInUse;
 
 mod selection;
 
@@ -1159,21 +1158,13 @@ fn damage_source_predicate_matches(
 #[cfg(test)]
 mod tests {
 
-    use crate::entity::EntitySyncedData;
-    use crate::entity::EntityTable;
-    use crate::entity::LivingProps;
-    use crate::entity::LivingTable;
-    use crate::entity::WeakSelf;
-    use crate::entity::component::Component;
-    use crate::entity::component::Has;
-    use crate::entity::entities::FireworkRocketEntity;
-    use crate::test_support::synced_with_health;
     use std::sync::{Arc, Weak};
-    use steel_registry::vanilla_entity_data::LivingEntityData;
 
     use glam::DVec3;
+
     use steel_registry::entity_type::EntityTypeRef;
     use steel_registry::items::ItemRef;
+    use steel_registry::vanilla_entity_data::LivingEntityData;
     use steel_registry::{
         init_vanilla_registry, vanilla_damage_types, vanilla_enchantments, vanilla_entities,
         vanilla_items, vanilla_mob_effects,
@@ -1182,10 +1173,18 @@ mod tests {
     use steel_utils::locks::SyncMutex;
 
     use super::*;
-
     use crate::behavior::init_behaviors;
+    use crate::entity::EntitySyncedData;
+    use crate::entity::EntityTable;
+    use crate::entity::LivingProps;
+    use crate::entity::LivingTable;
+    use crate::entity::WeakSelf;
+    use crate::entity::component::Component;
+    use crate::entity::component::Has;
+    use crate::entity::entities::FireworkRocketEntity;
     use crate::entity::{EntityBase, LivingEntityBase};
     use crate::entity::{EntityProps, living_entity};
+    use crate::test_support::synced_with_health;
     use crate::test_support::{enchanted_item, test_world};
 
     struct TestLivingEntity {

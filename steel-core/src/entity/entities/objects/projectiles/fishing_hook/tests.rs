@@ -1,6 +1,7 @@
+use uuid::Uuid;
+
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_entities;
-use uuid::Uuid;
 
 use super::*;
 use crate::behavior::init_behaviors;

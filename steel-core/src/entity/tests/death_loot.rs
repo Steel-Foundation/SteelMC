@@ -1,3 +1,4 @@
+use super::*;
 use crate::entity::entities::ItemEntity;
 use crate::entity::entities::PigEntity;
 use crate::entity::next_entity_id;
@@ -5,8 +6,6 @@ use crate::player::{Player, ResetReason};
 use crate::test_support::{
     TestEntity, TestPlayerBuilder, TestWorld, dropped_items, enchanted_item, with_enchantment,
 };
-
-use super::*;
 
 const PIG_POSITION: DVec3 = DVec3::new(8.5, 64.0, 8.5);
 

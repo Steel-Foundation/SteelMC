@@ -1,10 +1,10 @@
 //! Vanilla `ThrowableProjectile`: projectiles moved by gravity and drag.
 
-use crate::entity::prelude::*;
 use steel_registry::{blocks::block_state_ext::BlockStateExt as _, vanilla_blocks};
 use steel_utils::{BlockPos, axis::Axis};
 
 use crate::behavior::BLOCK_BEHAVIORS;
+use crate::entity::prelude::*;
 use crate::entity::projectile::{self, Parts, Projectile};
 use crate::entity::{EntityProps, InsideBlockEffectCollector, ProjectileProps, RemovalReason};
 
@@ -129,8 +129,9 @@ fn handle_first_tick_bubble_column(projectile: &Projectile<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use glam::DVec3;
     use std::sync::Arc;
+
+    use glam::DVec3;
 
     use steel_registry::blocks::{
         block_state_ext::BlockStateExt as _, properties::BlockStateProperties,

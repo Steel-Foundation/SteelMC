@@ -1,6 +1,5 @@
 //! Spyglass item behavior.
 
-use crate::entity::EntityMethods;
 use std::sync::Arc;
 
 use steel_macros::item_behavior;
@@ -9,6 +8,7 @@ use steel_registry::sound_events;
 use steel_registry::stat::vanilla_stat_types;
 
 use crate::behavior::{InteractionResult, ItemBehavior, ItemUseAnimation, UseItemContext};
+use crate::entity::EntityMethods;
 use crate::entity::{Living, LivingEntityRef};
 use crate::world::World;
 

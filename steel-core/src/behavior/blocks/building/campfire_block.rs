@@ -292,11 +292,12 @@ impl BlockBehavior for CampfireBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::test_support::TestLevel;
     use steel_registry::{
         blocks::block_state_ext::BlockStateExt, init_vanilla_registry, vanilla_blocks,
     };
+
+    use super::*;
+    use crate::test_support::TestLevel;
 
     #[test]
     fn lit_campfire_damages_living_entities() {

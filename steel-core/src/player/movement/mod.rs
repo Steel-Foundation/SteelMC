@@ -7,13 +7,10 @@ mod input;
 mod state;
 mod teleport;
 
-use crate::entity::prelude::*;
-pub use input::PlayerInput;
-pub(super) use state::MovementState;
-pub(super) use teleport::TeleportState;
+use std::sync::Arc;
 
 use glam::{DVec3, Vec3Swizzles};
-use std::sync::Arc;
+
 use steel_math::{round_f32, round_f64, wrap_degrees};
 use steel_protocol::packets::game::{
     CMoveVehicle, CPlayerPosition, PlayerCommandAction, RelativeMovement, SAcceptTeleportation,
@@ -26,6 +23,7 @@ use steel_registry::{vanilla_custom_stats, vanilla_entities, vanilla_mob_effects
 use steel_utils::types::GameType;
 use steel_utils::{TICKS_PER_SECOND, translations};
 
+use crate::entity::prelude::*;
 use crate::entity::{
     AcceptedClientMovement, AcceptedClientMovementOutcome, Entity, EntityMoveError,
     apply_teleport_motion, get_input_vector,
@@ -36,6 +34,9 @@ use crate::physics::{
 };
 use crate::player::Player;
 use crate::world::World;
+pub use input::PlayerInput;
+pub(super) use state::MovementState;
+pub(super) use teleport::TeleportState;
 
 /// Default gravity for players (blocks/tick²). Vanilla uses 0.08.
 pub const DEFAULT_GRAVITY: f64 = 0.08;

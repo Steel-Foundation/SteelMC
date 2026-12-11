@@ -1,12 +1,12 @@
 //! Vanilla moving-piston block entity.
 
-use crate::entity::prelude::*;
 use std::cell::Cell;
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::blocks::behavior::PushReaction;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{BlockStateProperties, Direction, PistonType};
@@ -23,6 +23,7 @@ use steel_utils::{
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionBoxes, BlockCollisionContext};
 use crate::block_entity::block_state_nbt;
 use crate::block_entity::{BlockEntity, BlockEntityBase, BlockEntityLifecycleExt as _};
+use crate::entity::prelude::*;
 use crate::entity::{Entity, SharedEntity};
 use crate::physics::MoverType;
 use crate::world::{LevelReader, World};
@@ -669,6 +670,13 @@ impl BlockEntity for PistonMovingBlockEntity {
 mod tests {
     use std::io::Cursor;
 
+    use glam::DVec3;
+    use simdnbt::borrow::read_compound as read_borrowed_compound;
+    use simdnbt::owned::NbtTag;
+
+    use steel_registry::{init_vanilla_registry, vanilla_entities};
+    use steel_utils::{ChunkPos, types::GameType};
+
     use super::*;
     use crate::behavior::init_behaviors;
     use crate::block_entity::SharedBlockEntity;
@@ -677,11 +685,6 @@ mod tests {
     use crate::test_support::{
         TestEntity, TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk,
     };
-    use glam::DVec3;
-    use simdnbt::borrow::read_compound as read_borrowed_compound;
-    use simdnbt::owned::NbtTag;
-    use steel_registry::{init_vanilla_registry, vanilla_entities};
-    use steel_utils::{ChunkPos, types::GameType};
 
     fn test_player(world: Arc<World>) -> Arc<Player> {
         TestPlayerBuilder::new(world, "PistonTestPlayer", 1).build()

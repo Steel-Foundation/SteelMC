@@ -5,6 +5,7 @@ use std::sync::{Arc, Weak};
 
 use glam::DVec3;
 use parking_lot::{MappedMutexGuard, MutexGuard};
+
 use steel_macros::entity_behavior;
 use steel_registry::data_components::PotionContents;
 use steel_registry::data_components::vanilla_components::{

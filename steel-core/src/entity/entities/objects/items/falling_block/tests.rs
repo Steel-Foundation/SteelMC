@@ -1,6 +1,7 @@
+use uuid::Uuid;
+
 use steel_registry::init_vanilla_registry;
 use steel_utils::ChunkPos;
-use uuid::Uuid;
 
 use super::*;
 use crate::behavior::init_behaviors;

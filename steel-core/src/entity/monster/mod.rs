@@ -3,11 +3,6 @@
 //! Monsters have no state of their own; the layer is presets over the mob
 //! layer. Monster types also implement [`Enemy`].
 
-use crate::entity::DamageSource;
-use crate::entity::layer::MonsterLayer;
-use crate::physics::MoveResult;
-use crate::player::Player;
-use crate::world::World;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::sound_event::SoundEventRef;
@@ -15,9 +10,14 @@ use steel_registry::sound_events;
 use steel_registry::vanilla_game_rules::MOB_DROPS;
 use steel_utils::BlockPos;
 
+use crate::entity::DamageSource;
+use crate::entity::layer::MonsterLayer;
 use crate::entity::mob::{self, LIGHT_MAGIC_VALUE_BRIGHTNESS_GATE, Parts};
 use crate::entity::{Entity, EntityProps, EntitySpawnReason, LivingProps, Mob, MobBase, MobProps};
+use crate::physics::MoveResult;
+use crate::player::Player;
 use crate::world::LevelReader;
+use crate::world::World;
 
 const DEFAULT_XP_REWARD: i32 = 5;
 const BRIGHT_LIGHT_NO_ACTION_TIME_INCREMENT: i32 = 2;

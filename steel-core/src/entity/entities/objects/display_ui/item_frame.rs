@@ -3,6 +3,7 @@
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
+
 use steel_macros::entity_behavior;
 use steel_math::DEGREE_90;
 use steel_registry::blocks::block_state_ext::BlockStateExt;

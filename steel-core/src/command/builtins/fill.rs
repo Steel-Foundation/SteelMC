@@ -2,14 +2,16 @@
 
 use std::sync::Arc;
 
+use text_components::TextComponent;
+
 use steel_registry::{
     blocks::block_state_ext::BlockStateExt as _, vanilla_blocks,
     vanilla_game_rules::MAX_BLOCK_MODIFICATIONS,
 };
 use steel_utils::{BlockPos, BoundingBox, Identifier, translations};
-use text_components::TextComponent;
 
-use super::super::{
+use super::execute::{ensure_region_chunks_block_ticking, loaded_block_position};
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         BlockInput, BlockPredicate, CommandSource, SteelArgumentType, SteelCommandContext,
@@ -17,7 +19,6 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
-use super::execute::{ensure_region_chunks_block_ticking, loaded_block_position};
 use crate::world::World;
 
 type Builder = CommandNodeBuilder<CommandSource, SteelCommandRuntime>;
@@ -247,8 +248,8 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_game_rules};
     use steel_utils::{ChunkPos, Downcast as _, WorldAabb, types::UpdateFlags};
 
-    use super::super::create_dispatcher;
     use super::*;
+    use crate::command::builtins::create_dispatcher;
     use crate::test_support::fresh_loaded_test_world;
     use crate::{
         behavior::init_behaviors,

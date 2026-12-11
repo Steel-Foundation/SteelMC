@@ -1,12 +1,7 @@
 use std::sync::Arc;
 
-use crate::behavior::block::BlockBehavior;
-use crate::behavior::blocks::MultifaceBlock;
-use crate::behavior::blocks::vegetation::bonemealable::{BonemealAction, Bonemealable};
-use crate::behavior::context::BlockPlaceContext;
-use crate::world::LevelReader;
-use crate::world::{ScheduledTickAccess, World};
 use rand::Rng;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty};
@@ -14,6 +9,12 @@ use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
 use super::{BlockRef, default_surviving_state};
+use crate::behavior::block::BlockBehavior;
+use crate::behavior::blocks::MultifaceBlock;
+use crate::behavior::blocks::vegetation::bonemealable::{BonemealAction, Bonemealable};
+use crate::behavior::context::BlockPlaceContext;
+use crate::world::LevelReader;
+use crate::world::{ScheduledTickAccess, World};
 
 const TIP: &BoolProperty = &BlockStateProperties::TIP;
 

@@ -11,13 +11,12 @@ use steel_registry::vanilla_items;
 use steel_utils::axis::Axis;
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::{BlockRef, water_source_fluid_state};
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::context::BlockPlaceContext;
 use crate::block_entity::SharedBlockEntity;
 use crate::fluid::get_fluid_state_from_block;
 use crate::world::{LevelAccessor, LevelReader, ScheduledTickAccess};
-
-use super::{BlockRef, water_source_fluid_state};
 
 /// Behavior for tall seagrass blocks.
 #[block_behavior]
@@ -137,12 +136,11 @@ impl BlockBehavior for TallSeagrassBlock {
 
 #[cfg(test)]
 mod tests {
-    use crate::behavior::init_behaviors;
     use steel_registry::{blocks::properties::IntProperty, init_vanilla_registry, vanilla_blocks};
 
-    use crate::test_support::TestLevel;
-
     use super::*;
+    use crate::behavior::init_behaviors;
+    use crate::test_support::TestLevel;
 
     const LEVEL: &IntProperty = &BlockStateProperties::LEVEL;
 

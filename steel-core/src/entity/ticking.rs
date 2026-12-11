@@ -1,10 +1,9 @@
 //! Shared vanilla entity tick helpers.
 
-use crate::entity::prelude::*;
-
 use smallvec::SmallVec;
 
 use super::{Entity, SharedEntity};
+use crate::entity::prelude::*;
 
 /// Cycle-detection stack sized for the shallow passenger chains vanilla produces.
 pub(crate) type VehicleChain = SmallVec<[i32; 8]>;

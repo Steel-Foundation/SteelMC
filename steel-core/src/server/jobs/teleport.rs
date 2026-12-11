@@ -1,4 +1,7 @@
-use super::super::{
+use super::{JobPoll, ServerJob, ServerJobContext};
+use crate::entity::RiderMove;
+use crate::entity::prelude::*;
+use crate::server::{
     Arc, BlockPos, ChunkPos, ChunkRequest, ChunkRequestHandle, ChunkRequestState, ChunkStatus,
     ChunkStorage, ChunkTicketKind, DVec3, DomainResidenceToken, EntityBase, NetworkConnection,
     PendingWorldChangeToken, PersistentEntity, PersistentRootVehicle, Player, PlayerSpawnSearch,
@@ -7,9 +10,6 @@ use super::super::{
     change_entity_world, end_gateway, end_portal, is_allowed_to_enter_portal, nether_portal,
     vanilla_entities,
 };
-use super::{JobPoll, ServerJob, ServerJobContext};
-use crate::entity::RiderMove;
-use crate::entity::prelude::*;
 use crate::world::player_spawn_finder::POLL_TIME_BUDGET;
 
 pub(in crate::server) struct RootVehicleRestoreJob {

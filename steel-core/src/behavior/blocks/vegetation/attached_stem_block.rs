@@ -11,17 +11,13 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
-use crate::{
-    behavior::{
-        BlockBehavior, BlockPlaceContext,
-        blocks::vegetation::{
-            Vegetation, default_surviving_state,
-            vegetation_block::{survival_update_shape, vegetation_can_survive},
-        },
-    },
-    block_entity::SharedBlockEntity,
-    world::{LevelReader, ScheduledTickAccess},
+use crate::behavior::blocks::vegetation::vegetation_block::{
+    survival_update_shape, vegetation_can_survive,
 };
+use crate::behavior::blocks::vegetation::{Vegetation, default_surviving_state};
+use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::block_entity::SharedBlockEntity;
+use crate::world::{LevelReader, ScheduledTickAccess};
 
 const AGE: &IntProperty = &BlockStateProperties::AGE_7;
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACING;
@@ -109,12 +105,11 @@ mod tests {
         init_vanilla_registry, vanilla_block_tags::BlockTag, vanilla_blocks, vanilla_items,
     };
 
+    use super::*;
     use crate::{
         behavior::{BLOCK_BEHAVIORS, init_behaviors},
         test_support::TestLevel,
     };
-
-    use super::*;
 
     fn pumpkin_attached() -> AttachedStemBlock {
         AttachedStemBlock::new(

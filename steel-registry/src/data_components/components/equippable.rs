@@ -3,19 +3,20 @@
 use std::io::{Cursor, Result, Write};
 use std::str::FromStr;
 
-use crate::{
-    RegistryHolderSet,
-    entity_type::{EntityType, EntityTypeRef},
-    equipment::EquipmentSlot,
-    sound_event::SoundEventHolder,
-    sound_events,
-};
 use steel_utils::{
     Identifier,
     codec::VarInt,
     hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries},
     nbt::NbtNumeric as _,
     serial::{ReadFrom, WriteTo},
+};
+
+use crate::{
+    RegistryHolderSet,
+    entity_type::{EntityType, EntityTypeRef},
+    equipment::EquipmentSlot,
+    sound_event::SoundEventHolder,
+    sound_events,
 };
 
 /// Entity types allowed to equip an item.
@@ -238,6 +239,13 @@ fn optional_bool(tag: Option<simdnbt::borrow::NbtTag<'_, '_>>, default: bool) ->
 mod tests {
     use std::io::Cursor;
 
+    use simdnbt::FromNbtTag;
+    use simdnbt::borrow::{NbtTag as BorrowedNbtTag, read_tag};
+    use simdnbt::owned::{NbtCompound, NbtTag};
+
+    use steel_utils::Identifier;
+    use steel_utils::serial::{ReadFrom, WriteTo};
+
     use super::{Equippable, EquippableAllowedEntities};
     use crate::data_components::{ComponentData, vanilla_components::EQUIPPABLE};
     use crate::init_vanilla_registry;
@@ -248,11 +256,6 @@ mod tests {
     use crate::vanilla_entity_type_tags::EntityTypeTag;
     use crate::vanilla_items;
     use crate::{REGISTRY, RegistryExt};
-    use simdnbt::FromNbtTag;
-    use simdnbt::borrow::{NbtTag as BorrowedNbtTag, read_tag};
-    use simdnbt::owned::{NbtCompound, NbtTag};
-    use steel_utils::Identifier;
-    use steel_utils::serial::{ReadFrom, WriteTo};
 
     fn with_borrowed_tag<R>(tag: NbtTag, visitor: impl FnOnce(BorrowedNbtTag<'_, '_>) -> R) -> R {
         let mut bytes = Vec::new();

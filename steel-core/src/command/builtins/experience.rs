@@ -1,12 +1,12 @@
 //! Vanilla experience command plus Steel's existing clear extension.
 
-use crate::entity::EntityMethods;
 use std::sync::Arc;
 
-use steel_utils::{Identifier, translations};
 use text_components::TextComponent;
 
-use super::super::{
+use steel_utils::{Identifier, translations};
+
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -14,6 +14,7 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
+use crate::entity::EntityMethods;
 use crate::player::Player;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
@@ -257,8 +258,8 @@ enum Mutation {
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
+    use crate::command::builtins::create_dispatcher;
     use crate::command::{
         brigadier::{CommandDispatcher, NodeId},
         execution::SteelArgumentType,

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_registry::consume_effect::{ConsumeEffectData, PlaySoundConsumeEffect};
 
 use super::ConsumeEffectBehavior;

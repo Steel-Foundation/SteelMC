@@ -4,6 +4,7 @@ use glam::DVec3;
 use rand::RngExt as _;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_math::trig;
 use steel_math::{DEGREE_90, wrap_degrees};

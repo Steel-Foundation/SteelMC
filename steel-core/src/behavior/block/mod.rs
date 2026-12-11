@@ -1,11 +1,10 @@
 //! Block behavior trait and registry.
 
 use std::sync::{Arc, Weak};
-use steel_utils::random::legacy_random::LegacyRandom;
 
-use crate::loot::{LootContext, LootTableRef};
 use glam::DVec3;
 use smallvec::SmallVec;
+
 use steel_registry::DyeColor;
 use steel_registry::block_entity_type::BlockEntityTypeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -22,8 +21,10 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_entities;
+use steel_registry::vanilla_fluids;
 use steel_registry::{REGISTRY, RegistryEntry, RegistryExt, sound_events, vanilla_blocks};
 use steel_registry::{vanilla_damage_types, vanilla_items};
+use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::types::{GameType, InteractionHand, UpdateFlags};
 use steel_utils::value_providers::IntProvider;
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, Identifier, WorldAabb, axis::Axis};
@@ -40,6 +41,8 @@ use crate::entity::{
     Entity, InsideBlockEffectCollector, damage::DamageSource, entity_loot_ref, loot_equipment,
 };
 use crate::fluid::is_water_fluid;
+use crate::loot::OperationResult;
+use crate::loot::{LootContext, LootTableRef};
 use crate::physics::collide;
 use crate::player::Player;
 use crate::world::game_event::SharedGameEventListener;
@@ -47,7 +50,6 @@ use crate::world::{
     BlockInteraction, ClipHitResult, ConditionalBlockSetResult, Explosion, LevelAccessor,
     LevelReader, ScheduledTickAccess, SignalQueryContext, World,
 };
-use steel_registry::vanilla_fluids;
 
 /// Exclusive block-emission limit for the default mob spawn predicate.
 pub(crate) const MAX_MOB_SPAWN_LIGHT_EMISSION: u8 = 14;
@@ -1310,8 +1312,8 @@ pub trait BlockBehavior: Send + Sync {
         world: &World,
         pos: BlockPos,
         direction: Direction,
-    ) -> i32 {
-        0
+    ) -> OperationResult<i32> {
+        Ok(0)
     }
 
     /// Vanilla parity: whether this block implements `LiquidBlockContainer`.

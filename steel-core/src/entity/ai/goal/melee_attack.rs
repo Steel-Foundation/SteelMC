@@ -1,10 +1,11 @@
-use crate::entity::prelude::*;
 use glam::DVec3;
+
 use steel_utils::types::InteractionHand;
 
 use super::selector::{Goal, GoalControls};
 use crate::entity::ai::path::Path;
 use crate::entity::entity_selector;
+use crate::entity::prelude::*;
 use crate::entity::{Living, Mob, SharedEntity};
 
 const ATTACK_INTERVAL_TICKS: i32 = 20;
@@ -231,10 +232,10 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
-
     use crate::entity::ai::goal::selector::Goal;
     use crate::entity::entities::ChickenEntity;
 

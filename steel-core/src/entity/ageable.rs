@@ -6,21 +6,13 @@
 //! [`entity_props`], [`living_props`] and [`mob_props`] are the presets an
 //! ageable mob type builds its other tables on.
 
-use crate::entity::EntitySpawnReason;
-use crate::entity::LivingProps;
-use crate::entity::MobProps;
-use crate::entity::prelude::*;
-use crate::physics::MoveResult;
-use crate::player::Player;
 use std::ops::Deref;
 use std::sync::Arc;
-use steel_utils::nbt::NbtValueInput as _;
-use steel_utils::types::InteractionHand;
 
 use glam::DVec3;
-
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::particle_type::ParticleData;
 use steel_registry::vanilla_entity_data::AgeableMobEntityData;
@@ -29,15 +21,23 @@ use steel_registry::{
     REGISTRY, TaggedRegistryExt, sound_events, vanilla_items, vanilla_particle_types,
 };
 use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::types::InteractionHand;
 use steel_utils::{DowncastType, DowncastTypeKey};
 
 use crate::behavior::InteractionResult;
+use crate::entity::EntitySpawnReason;
+use crate::entity::LivingProps;
+use crate::entity::MobProps;
 use crate::entity::component::props::layer_props;
 use crate::entity::component::{Component, Components as _, Has};
+use crate::entity::prelude::*;
 use crate::entity::{
     AgeableMobGroupData, ENTITIES, Entity, EntityProps, EntityTable, Mob, SharedEntity,
     SpawnGroupData, mob,
 };
+use crate::physics::MoveResult;
+use crate::player::Player;
 use crate::world::{DifficultyInstance, World};
 
 /// Age assigned to a newly spawned or bred baby (`AgeableMob.BABY_START_AGE`).
@@ -519,6 +519,7 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::Ageable;

@@ -2,9 +2,8 @@
 
 use std::mem;
 
-use steel_registry::item_stack::ItemStack;
-
 pub use steel_registry::equipment::{EquipmentSlot, EquipmentSlotType};
+use steel_registry::item_stack::ItemStack;
 
 /// Equipment access shared by player inventories and owned entity storage.
 pub trait EntityEquipment: Send {

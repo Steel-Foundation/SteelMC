@@ -16,11 +16,10 @@ mod pre_play_state;
 mod tcp_client;
 
 // Authentication
-pub use authentication::{AuthError, TextureError, mojang_authenticate, signed_bytes_be_to_hex};
-
 // Type re-exports from steel-core
 pub use steel_core::player::{ClientInformation, GameProfile, is_valid_player_name, offline_uuid};
 
+pub use authentication::{AuthError, TextureError, mojang_authenticate, signed_bytes_be_to_hex};
 // Connection types
 pub use connection::JavaConnection;
 pub use tcp_client::{ConnectionUpdate, JavaTcpClient, ServerConnectionSession};

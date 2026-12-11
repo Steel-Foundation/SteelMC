@@ -1,7 +1,8 @@
-use super::*;
-use steel_registry::data_components::vanilla_components::CUSTOM_NAME;
 use text_components::content::Content;
 
+use steel_registry::data_components::vanilla_components::CUSTOM_NAME;
+
+use super::*;
 use crate::test_support::TestPlayerBuilder;
 
 #[test]

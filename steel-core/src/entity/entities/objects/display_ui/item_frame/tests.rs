@@ -1,10 +1,12 @@
-use simdnbt::owned::NbtCompound;
-
-use super::*;
-use simdnbt::borrow::read_compound;
 use std::io::Cursor;
 use std::string::ToString;
+
+use simdnbt::borrow::read_compound;
+use simdnbt::owned::NbtCompound;
+
 use steel_registry::{vanilla_entities, vanilla_items};
+
+use super::*;
 
 fn frame_loaded_from(nbt: &NbtCompound) -> Arc<ItemFrameEntity> {
     let frame = ItemFrameEntity::new_attached(

@@ -1,6 +1,5 @@
 //! Entity registry for creating entity instances.
 
-use crate::entity::prelude::*;
 use std::ops::Deref;
 use std::sync::{OnceLock, Weak};
 
@@ -9,12 +8,13 @@ use rand::Rng;
 use simdnbt::borrow::{
     BaseNbtCompound as BorrowedNbtCompound, NbtCompound as BorrowedNbtCompoundView,
 };
+use uuid::Uuid;
+
 use steel_registry::RegistryExt;
 use steel_registry::biome::BiomeRef;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::{REGISTRY, RegistryEntry};
 use steel_utils::BlockPos;
-use uuid::Uuid;
 
 use super::generated_entities::{
     register_entity_factories, register_spawn_rules, register_worldgen_creature_spawns,
@@ -23,6 +23,7 @@ use super::{
     EntityBaseLoad, EntityBaseSaveData, EntityFireFreezeState, EntityIdBlock, EntitySpawnReason,
     SharedEntity, reserve_entity_ids,
 };
+use crate::entity::prelude::*;
 use crate::world::{LevelReader, World};
 use crate::worldgen::spawn::WorldgenCreatureSpawn;
 
@@ -360,12 +361,12 @@ mod tests {
 
     use simdnbt::borrow::read_compound as read_borrowed_compound;
     use simdnbt::owned::NbtCompound;
+
     use steel_registry::init_vanilla_registry;
     use steel_registry::vanilla_entities;
 
-    use crate::entity::entities::ChickenEntity;
-
     use super::*;
+    use crate::entity::entities::ChickenEntity;
     use crate::test_support::TestEntity;
 
     #[test]

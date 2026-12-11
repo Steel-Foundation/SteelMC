@@ -169,15 +169,14 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
-
-    use crate::entity::prelude::*;
-
     use crate::behavior::init_behaviors;
     use crate::entity::Entity;
     use crate::entity::entities::ChickenEntity;
+    use crate::entity::prelude::*;
     use crate::test_support::fresh_loaded_test_world;
 
     #[test]

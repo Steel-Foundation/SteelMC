@@ -1,9 +1,9 @@
-use crate::entity::prelude::*;
 use glam::DVec3;
 
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
 use crate::entity::ai::targeting::TargetingConditions;
+use crate::entity::prelude::*;
 use crate::entity::{Animal, Mob, SharedEntity};
 
 const BREED_DISTANCE_SQR: f64 = 9.0;
@@ -133,6 +133,7 @@ mod tests {
     use std::sync::Weak;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;

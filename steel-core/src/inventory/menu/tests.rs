@@ -1,5 +1,15 @@
 use std::sync::Arc;
 
+use glam::DVec3;
+
+use steel_registry::{
+    init_vanilla_registry, item_stack::ItemStack, vanilla_blocks, vanilla_entities, vanilla_items,
+    vanilla_menu_types,
+};
+use steel_utils::locks::{IntoShared as _, Shared};
+use steel_utils::types::{GameType, UpdateFlags};
+use steel_utils::{ChunkPos, Downcast as _, DowncastType, DowncastTypeKey, WorldAabb};
+
 use super::{MenuBuilder, kinds::BasicKind};
 use crate::{
     behavior::init_behaviors,
@@ -15,14 +25,6 @@ use crate::{
     player::Player,
     test_support::{TestPlayerBuilder, TestWorld, fresh_test_world, insert_ready_full_chunk},
 };
-use glam::DVec3;
-use steel_registry::{
-    init_vanilla_registry, item_stack::ItemStack, vanilla_blocks, vanilla_entities, vanilla_items,
-    vanilla_menu_types,
-};
-use steel_utils::locks::{IntoShared as _, Shared};
-use steel_utils::types::{GameType, UpdateFlags};
-use steel_utils::{ChunkPos, Downcast as _, DowncastType, DowncastTypeKey, WorldAabb};
 
 struct SingleItemSlot {
     base: NormalSlot,

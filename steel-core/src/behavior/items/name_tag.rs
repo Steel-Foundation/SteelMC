@@ -1,10 +1,11 @@
-use crate::behavior::{InteractionResult, ItemBehavior};
-use crate::entity::Living;
-use crate::player::Player;
 use steel_macros::item_behavior;
 use steel_registry::data_components::vanilla_components::CUSTOM_NAME;
 use steel_registry::item_stack::ItemStack;
 use steel_utils::types::InteractionHand;
+
+use crate::behavior::{InteractionResult, ItemBehavior};
+use crate::entity::Living;
+use crate::player::Player;
 
 /// Vanilla name tag behavior.
 #[item_behavior]

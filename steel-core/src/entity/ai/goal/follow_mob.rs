@@ -1,9 +1,9 @@
-use crate::entity::prelude::*;
 use glam::DVec3;
 
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
 use crate::entity::ai::path::PathType;
+use crate::entity::prelude::*;
 use crate::entity::{Mob, SharedEntity};
 
 type FollowMobPredicate = Box<dyn Fn(&Mob<'_>, &Mob<'_>) -> bool + Send + Sync>;
@@ -164,10 +164,10 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
-
     use crate::entity::entities::ChickenEntity;
 
     #[test]

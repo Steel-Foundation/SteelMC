@@ -4,6 +4,11 @@
 
 use std::sync::Arc;
 
+use steel_registry::blocks::block_state_ext::BlockStateExt;
+use steel_registry::blocks::properties::{BlockStateProperties, Direction};
+use steel_registry::fluid::{FluidRef, FluidState};
+use steel_utils::{BlockPos, BlockStateId};
+
 use crate::behavior::FLUID_BEHAVIORS;
 use crate::fluid::collision::{
     can_hold_fluid, can_hold_specific_fluid, can_pass_horizontally_internal,
@@ -11,10 +16,6 @@ use crate::fluid::collision::{
 use crate::fluid::spread_context::SpreadContext;
 use crate::fluid::{FluidBehavior, can_pass_through_wall};
 use crate::world::World;
-use steel_registry::blocks::block_state_ext::BlockStateExt;
-use steel_registry::blocks::properties::{BlockStateProperties, Direction};
-use steel_registry::fluid::{FluidRef, FluidState};
-use steel_utils::{BlockPos, BlockStateId};
 
 /// Calculates the new fluid state at a position based on neighbors.
 #[must_use]
@@ -358,14 +359,13 @@ pub fn get_spread(
 
 #[cfg(test)]
 mod tests {
-    use crate::behavior::init_behaviors;
-    use crate::test_support::fresh_loaded_test_world;
     use steel_registry::blocks::properties::BlockStateProperties;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
-
     use steel_utils::types::UpdateFlags;
 
     use super::*;
+    use crate::behavior::init_behaviors;
+    use crate::test_support::fresh_loaded_test_world;
 
     #[test]
     fn hole_check_rejects_dry_waterloggable_for_flowing_water_fallback() {

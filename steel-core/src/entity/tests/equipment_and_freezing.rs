@@ -1,6 +1,7 @@
+use std::sync::Arc;
+
 use super::*;
 use crate::behavior::blocks::PowderSnowBlock;
-use std::sync::Arc;
 
 #[test]
 fn can_glide_using_matches_vanilla_component_gate() {

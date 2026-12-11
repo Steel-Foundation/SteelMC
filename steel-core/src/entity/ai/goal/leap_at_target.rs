@@ -1,8 +1,8 @@
-use crate::entity::prelude::*;
 use glam::DVec3;
 
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
+use crate::entity::prelude::*;
 use crate::entity::{Mob, SharedEntity};
 
 const MIN_LEAP_DISTANCE_SQR: f64 = 4.0;
@@ -85,10 +85,10 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
-
     use crate::entity::{Entity, entities::ChickenEntity};
 
     fn pig(id: i32, position: DVec3) -> Arc<ChickenEntity> {

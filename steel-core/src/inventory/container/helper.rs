@@ -1,6 +1,7 @@
 //! NBT loading shared by containers.
 
 use simdnbt::borrow::NbtCompound as NbtCompoundView;
+
 use steel_registry::item_stack::ItemStack;
 use steel_utils::nbt::NbtNumeric as _;
 
@@ -36,6 +37,7 @@ mod tests {
 
     use simdnbt::borrow::read_compound;
     use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
     use steel_registry::{init_vanilla_registry, vanilla_items};
 
     use super::*;

@@ -1,15 +1,15 @@
-use crate::entity::EntityMethods;
 use std::{
     array,
     ops::Range,
     sync::{Arc, Weak},
 };
 
-use steel_registry::vanilla_menu_types;
-use steel_utils::Identifier;
 use text_components::TextComponent;
 
-use super::super::{
+use steel_registry::vanilla_menu_types;
+use steel_utils::Identifier;
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandPermissionSource, CommandSource, SteelArgumentType, SteelCommandRuntime, argument,
@@ -17,6 +17,7 @@ use super::super::{
     },
     registration::{CommandRegistration, CommandRegistrationError},
 };
+use crate::entity::EntityMethods;
 use crate::inventory::menu::Menu;
 use crate::inventory::prelude::*;
 use crate::inventory::slots::CraftingHandler;

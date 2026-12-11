@@ -1,8 +1,8 @@
-use crate::loot::vanilla_loot_tables;
 use std::sync::Arc;
 
 use glam::DVec3;
 use rand::RngExt;
+
 use steel_macros::block_behavior;
 use steel_registry::{
     blocks::{
@@ -19,21 +19,19 @@ use steel_utils::{
     types::{InteractionHand, UpdateFlags},
 };
 
+use crate::behavior::blocks::vegetation::Vegetation;
+use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
+use crate::behavior::blocks::vegetation::vegetation_block::{
+    survival_update_shape, vegetation_can_survive,
+};
+use crate::behavior::{BlockBehavior, BlockPlaceContext, InteractionResult, InventoryAccess};
+use crate::entity::damage::DamageSource;
+use crate::entity::{Entity, InsideBlockEffectCollector};
+use crate::loot::vanilla_loot_tables;
+use crate::player::Player;
+use crate::world::{LevelReader, ScheduledTickAccess, World};
 use crate::{
     behavior::block::drop_from_block_interact_loot_table, block_entity::SharedBlockEntity,
-};
-use crate::{
-    behavior::{
-        BlockBehavior, BlockPlaceContext, InteractionResult, InventoryAccess,
-        blocks::vegetation::{
-            Vegetation,
-            bonemealable::Bonemealable,
-            vegetation_block::{survival_update_shape, vegetation_can_survive},
-        },
-    },
-    entity::{Entity, InsideBlockEffectCollector, damage::DamageSource},
-    player::Player,
-    world::{LevelReader, ScheduledTickAccess, World},
 };
 
 const DAMAGE_MOVEMENT_THRESHOLD: f64 = 0.003;
@@ -252,9 +250,6 @@ impl Vegetation for SweetBerryBushBlock {}
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::EntityTable;
-    use crate::entity::WeakSelf;
-    use crate::entity::layer::EntityLayer;
     use std::sync::Weak;
 
     use steel_registry::{entity_type::EntityTypeRef, init_vanilla_registry, vanilla_blocks};
@@ -262,7 +257,10 @@ mod tests {
 
     use super::*;
     use crate::entity::EntityProps;
+    use crate::entity::EntityTable;
+    use crate::entity::WeakSelf;
     use crate::entity::component::Component;
+    use crate::entity::layer::EntityLayer;
     use crate::entity::{EntityBase, LivingEntityBase};
     use crate::test_support::test_world;
 

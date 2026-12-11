@@ -1,13 +1,14 @@
+use rustc_hash::FxHashMap;
+use simdnbt::ToNbtTag;
+use simdnbt::owned::NbtTag;
+
+use steel_utils::Identifier;
 use steel_utils::random::Random;
 
 use crate::biome::BiomeRef;
 use crate::shared_structs::{
     SpawnConditionEntry, insert_spawn_conditions, pick_spawn_conditioned_entry,
 };
-use rustc_hash::FxHashMap;
-use simdnbt::ToNbtTag;
-use simdnbt::owned::NbtTag;
-use steel_utils::Identifier;
 
 /// Represents a full pig variant definition from a data pack JSON file.
 #[derive(Debug)]

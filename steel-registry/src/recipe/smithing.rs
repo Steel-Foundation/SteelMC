@@ -2,11 +2,10 @@
 
 use steel_utils::{DowncastType, DowncastTypeKey};
 
+use super::{Ingredient, RecipeData, RecipeInput, RecipeMatches, RecipeProperties};
 use crate::item_stack::ItemStack;
 use crate::item_stack_template::ItemStackTemplate;
 use crate::trim_pattern::TrimPatternRef;
-
-use super::{Ingredient, RecipeData, RecipeInput, RecipeMatches, RecipeProperties};
 
 #[derive(Debug)]
 pub struct SmithingTransformRecipe {

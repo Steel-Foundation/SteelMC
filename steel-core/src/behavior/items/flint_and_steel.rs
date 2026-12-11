@@ -1,9 +1,5 @@
 //! Flint and steel item behavior with portal ignition.
 
-use crate::behavior::blocks::FireBlock;
-use crate::behavior::context::{InteractionResult, UseOnContext};
-use crate::behavior::item::ItemBehavior;
-use crate::entity::prelude::*;
 use steel_macros::item_behavior;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::sound_event::SoundEventRef;
@@ -15,7 +11,11 @@ use steel_registry::{
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
 
+use crate::behavior::blocks::FireBlock;
+use crate::behavior::context::{InteractionResult, UseOnContext};
+use crate::behavior::item::ItemBehavior;
 use crate::entity::Entity;
+use crate::entity::prelude::*;
 use crate::world::game_event::GameEventContext;
 
 /// Behavior for flint and steel items.

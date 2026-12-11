@@ -1,6 +1,7 @@
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
+
 use steel_registry::{init_vanilla_registry, vanilla_entities};
 use steel_utils::random::{RandomSource, legacy_random::LegacyRandom};
 use steel_utils::types::InteractionHand;

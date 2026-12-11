@@ -6,19 +6,15 @@
 //! animal type builds its other tables on, and [`construct`] is `Animal`'s part
 //! of the constructor.
 
-use crate::entity::ageable::AgeableProps;
-use crate::entity::entity;
-use crate::entity::prelude::*;
-use crate::physics::MoveResult;
 use std::ops::{Deref, RangeInclusive};
 use std::sync::Arc;
-use steel_utils::nbt::NbtValueInput as _;
-use steel_utils::types::InteractionHand;
 
 use glam::DVec3;
 use rand::Rng;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
+use uuid::Uuid;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
@@ -28,20 +24,25 @@ use steel_registry::{vanilla_blocks, vanilla_entities};
 use steel_utils::axis::Axis;
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, DowncastType, DowncastTypeKey, UuidExt};
-use uuid::Uuid;
 
 use crate::behavior::InteractionResult;
+use crate::entity::ageable::AgeableProps;
 use crate::entity::ageable::{self, Ageable};
 use crate::entity::ai::path::PathType;
 use crate::entity::component::props::layer_props;
 use crate::entity::component::{Component, Components as _, Has};
 use crate::entity::dismount_helper;
 use crate::entity::entities::ExperienceOrbEntity;
+use crate::entity::entity;
+use crate::entity::prelude::*;
 use crate::entity::{
     Entity, EntityProps, EntitySpawnReason, EntityTable, Living, LivingProps, Mob, MobBase,
     MobProps, SharedEntity, mob, next_entity_id,
 };
+use crate::physics::MoveResult;
 use crate::player::Player;
 use crate::world::{LevelReader, World};
 

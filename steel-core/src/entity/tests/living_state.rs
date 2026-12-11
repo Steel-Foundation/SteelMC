@@ -1,13 +1,16 @@
+use std::io::Cursor;
+use std::sync::{Arc, Weak};
+
+use simdnbt::borrow::read_compound;
+
+use steel_registry::data_components::vanilla_components::SwingAnimation;
+
 use super::*;
 use crate::entity::component::Component;
 use crate::entity::get_kill_credit;
 use crate::entity::prelude::*;
 use crate::player::{Player, ResetReason};
 use crate::test_support::{TestPlayerBuilder, test_domain};
-use simdnbt::borrow::read_compound;
-use std::io::Cursor;
-use std::sync::{Arc, Weak};
-use steel_registry::data_components::vanilla_components::SwingAnimation;
 
 #[test]
 fn default_entity_tick_dispatches_living_tick() {

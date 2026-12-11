@@ -1,7 +1,7 @@
-use crate::entity::prelude::*;
 use std::sync::Weak;
 
 use glam::DVec3;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{BlockStateProperties, SlabType};
 use steel_registry::{REGISTRY, init_vanilla_registry, vanilla_blocks, vanilla_entities};
@@ -17,6 +17,7 @@ use crate::entity::ai::path::{
     PathComputationType, PathType, PathfindingContext, PathfindingMalus,
 };
 use crate::entity::entities::ChickenEntity;
+use crate::entity::prelude::*;
 use crate::world::LevelReader;
 
 struct GridLevel {

@@ -1,7 +1,8 @@
+use steel_registry::vanilla_attributes;
+
 use super::reduced_tick_delay;
 use crate::entity::ai::targeting::TargetingConditions;
 use crate::entity::{Living, Mob, SharedEntity};
-use steel_registry::vanilla_attributes;
 
 const DEFAULT_UNSEEN_MEMORY_TICKS: i32 = 60;
 
@@ -150,10 +151,10 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
-
     use crate::entity::ai::targeting::TargetingConditions;
     use crate::entity::entities::ChickenEntity;
     use crate::entity::prelude::*;

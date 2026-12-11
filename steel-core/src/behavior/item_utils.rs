@@ -1,6 +1,5 @@
 //! Helpers shared by item behavior implementations.
 
-use crate::player::player_inventory::Prediction;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::item::BlockHitResult;
 
@@ -9,6 +8,7 @@ use crate::entity::prelude::*;
 use crate::inventory::lock::ContainerId;
 use crate::player::Player;
 use crate::player::player_inventory::PlayerInventory;
+use crate::player::player_inventory::Prediction;
 use crate::world::{ClipBlockShape, ClipFluid, World};
 
 #[must_use]

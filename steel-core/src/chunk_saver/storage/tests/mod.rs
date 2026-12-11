@@ -1,10 +1,7 @@
-use super::*;
-
-use crate::bootstrap::init_globals;
-use crate::entity::DEFAULT_MAX_AIR_SUPPLY;
-use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 use glam::DVec3;
 use rustc_hash::FxHashMap;
+use text_components::TextComponent;
+
 use steel_registry::init_vanilla_registry;
 use steel_registry::vanilla_block_entity_types;
 use steel_registry::vanilla_blocks;
@@ -13,7 +10,11 @@ use steel_registry::vanilla_fluids;
 use steel_utils::BoundingBox;
 use steel_utils::types::UpdateFlags;
 use steel_worldgen::structure::StructureReferenceSet;
-use text_components::TextComponent;
+
+use super::*;
+use crate::bootstrap::init_globals;
+use crate::entity::DEFAULT_MAX_AIR_SUPPLY;
+use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 
 fn test_structure_piece() -> StructurePiece {
     StructurePiece {

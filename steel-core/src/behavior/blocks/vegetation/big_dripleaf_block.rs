@@ -1,6 +1,7 @@
-use crate::entity::prelude::*;
-use rand::{Rng, RngExt};
 use std::sync::Arc;
+
+use rand::{Rng, RngExt};
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, EnumProperty, Tilt};
@@ -18,6 +19,7 @@ use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::BigDripleafStemBlock;
 use crate::behavior::blocks::vegetation::bonemealable::{BonemealAction, Bonemealable};
 use crate::behavior::context::BlockPlaceContext;
+use crate::entity::prelude::*;
 use crate::entity::{Entity, InsideBlockEffectCollector, projectile::Projectile};
 use crate::world::game_event::GameEventContext;
 use crate::world::tick_scheduler::TickPriority;
@@ -355,6 +357,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_entities};
     use steel_utils::{ChunkPos, types::UpdateFlags};
 

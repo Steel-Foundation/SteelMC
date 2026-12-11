@@ -1,8 +1,5 @@
 //! Vanilla `AbstractThrownPotion`: what splash and lingering potions share.
 
-use crate::entity::Living;
-use crate::entity::prelude::*;
-use crate::entity::projectile;
 use std::sync::Arc;
 
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -17,7 +14,10 @@ use steel_utils::{BlockPos, BlockStateId, Direction, types::UpdateFlags};
 
 use crate::behavior::MOB_EFFECT_BEHAVIORS;
 use crate::behavior::blocks::{CampfireBlock, CandleBlock};
+use crate::entity::Living;
 use crate::entity::damage::DamageSource;
+use crate::entity::prelude::*;
+use crate::entity::projectile;
 use crate::entity::projectile::throwable_item;
 use crate::entity::projectile::{Projectile, ProjectileProps, throwable};
 use crate::entity::{EntityProps, EntityTable, ProjectileHit, RemovalReason, SharedEntity};

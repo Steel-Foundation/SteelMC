@@ -1,18 +1,18 @@
 //! Fixtures for benchmarking the world entity manager without a live world.
 
-use crate::entity::layer::EntityLayer;
-use crate::entity::{EntityProps, EntityTable};
 use std::sync::Weak;
 
 use glam::DVec3;
+use uuid::Uuid;
+
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::vanilla_entities;
 use steel_utils::ChunkPos;
-use uuid::Uuid;
-
-use crate::entity::{Entity, EntityBase, SharedEntity, WeakSelf};
 
 use super::{EntityOwnership, EntityVisibility, WorldEntityManager};
+use crate::entity::layer::EntityLayer;
+use crate::entity::{Entity, EntityBase, SharedEntity, WeakSelf};
+use crate::entity::{EntityProps, EntityTable};
 
 const CHUNK_WIDTH: i32 = 16;
 const ENTITY_Y: f64 = 64.0;

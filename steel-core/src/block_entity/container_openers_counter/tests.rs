@@ -1,3 +1,11 @@
+use std::sync::Arc;
+
+use glam::DVec3;
+
+use steel_registry::{init_vanilla_registry, vanilla_attributes, vanilla_blocks};
+use steel_utils::types::GameType;
+use steel_utils::{BlockPos, ChunkPos, types::UpdateFlags};
+
 use super::ContainerOpenersCounter;
 use crate::{
     behavior::init_behaviors,
@@ -7,11 +15,6 @@ use crate::{
     player::ResetReason,
     test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk, use_block},
 };
-use glam::DVec3;
-use std::sync::Arc;
-use steel_registry::{init_vanilla_registry, vanilla_attributes, vanilla_blocks};
-use steel_utils::types::GameType;
-use steel_utils::{BlockPos, ChunkPos, types::UpdateFlags};
 
 #[test]
 fn recheck_tracks_live_menus_ranges_and_spectators() {

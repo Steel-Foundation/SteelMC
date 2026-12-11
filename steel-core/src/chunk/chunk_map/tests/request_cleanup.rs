@@ -1,9 +1,10 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+
+use futures::FutureExt;
 
 use super::*;
 use crate::chunk::chunk_request::{ChunkRequestLease, ChunkTicketKind};
-use futures::FutureExt;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[test]
 fn dropping_pending_radius_request_preserves_pearl_simulation() {

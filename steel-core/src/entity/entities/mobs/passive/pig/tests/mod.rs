@@ -2,6 +2,7 @@ use std::sync::{Arc, Weak};
 
 use glam::DVec3;
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::init_vanilla_registry;
 use steel_registry::{
     vanilla_entities, vanilla_items, vanilla_pig_sound_variants, vanilla_pig_variants,

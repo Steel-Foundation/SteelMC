@@ -1,18 +1,15 @@
-use crate::entity::layer::IsA;
-use crate::entity::layer::LivingLayer;
+use std::ops::Deref;
+
 use steel_math::{DEGREE_90, trig};
 use steel_registry::data_components::vanilla_components::{DEATH_PROTECTION, USE_EFFECTS};
 use steel_registry::entity_data::ParticleList;
 use steel_registry::entity_variant::MooshroomVariant;
 use steel_registry::stat::vanilla_stat_types;
+use steel_registry::vanilla_entity_data::LivingEntityData;
 use steel_registry::{DyeColor, vanilla_custom_stats};
 use steel_utils::TICKS_PER_SECOND;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
-
-use std::ops::Deref;
-
-use steel_registry::vanilla_entity_data::LivingEntityData;
 
 use super::*;
 use crate::behavior::{BLOCK_BEHAVIORS, InventoryTickContext, MOB_EFFECT_BEHAVIORS};
@@ -24,6 +21,8 @@ use crate::entity::damage::RecentDamageSource;
 use crate::entity::entity::{
     compute_modified_friction, landing_particle_count, landing_particle_position,
 };
+use crate::entity::layer::IsA;
+use crate::entity::layer::LivingLayer;
 use crate::entity::pushing::EntityPush;
 
 mod blocking;

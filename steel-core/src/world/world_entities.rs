@@ -1,11 +1,11 @@
 //! This module contains the implementation of the world's entity-related methods.
-use crate::entity::prelude::*;
 use std::{ptr, sync::Arc};
 
 use steel_protocol::packets::game::{CGameEvent, GameEventType};
 use steel_registry::{vanilla_custom_stats, vanilla_entities};
 use steel_utils::ChunkPos;
 
+use crate::entity::prelude::*;
 use crate::{
     entity::{
         AddEntityError, Entity, EntityOwnership, NullEntityCallback, PlayerEntityCallback,

@@ -1,7 +1,7 @@
-use crate::entity::prelude::*;
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::CSetEntityMotion;
 use steel_registry::item_stack::ItemStack;
@@ -12,6 +12,7 @@ use crate::behavior::ItemBehavior;
 use crate::enchantment_helper::{self, EnchantmentDamageContext};
 use crate::entity::damage::DamageSource;
 use crate::entity::entity::ON_POS_OFFSET;
+use crate::entity::prelude::*;
 use crate::entity::{Entity, Living, SharedEntity};
 use crate::inventory::equipment::EquipmentSlot;
 

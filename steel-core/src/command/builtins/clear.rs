@@ -1,13 +1,13 @@
 //! Vanilla player inventory clearing command.
 
-use crate::entity::EntityMethods;
 use std::{slice, sync::Arc};
+
+use text_components::TextComponent;
 
 use steel_registry::item_stack::ItemStack;
 use steel_utils::{Identifier, translations};
-use text_components::TextComponent;
 
-use super::super::{
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -15,6 +15,7 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
+use crate::entity::EntityMethods;
 use crate::player::Player;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
@@ -144,9 +145,9 @@ const fn matches_any_item(_stack: &ItemStack) -> bool {
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
     use crate::command::brigadier::{CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

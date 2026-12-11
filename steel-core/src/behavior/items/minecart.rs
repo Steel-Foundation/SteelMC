@@ -1,4 +1,5 @@
 use glam::DVec3;
+
 use steel_macros::item_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{BlockStateProperties, RailShape};
@@ -99,10 +100,11 @@ impl ItemBehavior for MinecartItem {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::EntityMethods;
     use std::sync::Arc;
 
     use glam::DVec3;
+    use text_components::TextComponent;
+
     use steel_registry::blocks::{
         BlockRef,
         block_state_ext::BlockStateExt as _,
@@ -114,10 +116,10 @@ mod tests {
     use steel_registry::{vanilla_blocks, vanilla_entities, vanilla_items};
     use steel_utils::types::{GameType, InteractionHand, UpdateFlags};
     use steel_utils::{BlockPos, ChunkPos, Direction, WorldAabb};
-    use text_components::TextComponent;
 
     use crate::behavior::{BlockHitResult, InteractionResult};
     use crate::bootstrap::init_globals;
+    use crate::entity::EntityMethods;
     use crate::entity::{Entity, SharedEntity, next_entity_id};
     use crate::player::{Player, game_mode::use_item_on};
     use crate::test_support::{

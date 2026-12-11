@@ -1,6 +1,7 @@
 //! Player-thrown wind charge.
 
 use glam::DVec3;
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::ExplosionParticlePalette;
 use steel_registry::entity_type::EntityTypeRef;
@@ -144,6 +145,7 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::blocks::block_state_ext::BlockStateExt as _;
     use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty};
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_entities};

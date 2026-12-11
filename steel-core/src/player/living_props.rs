@@ -1,10 +1,11 @@
 //! `ServerPlayer`'s overrides of the living properties.
 
+use steel_utils::TICKS_PER_SECOND;
+
 use super::*;
 use crate::entity::LivingTable;
 use crate::entity::prelude::*;
 use crate::physics::MoveResult;
-use steel_utils::TICKS_PER_SECOND;
 
 const STEEP_DIVE_LOOK_Y: f64 = -0.2;
 const DIVE_VERTICAL_ACCELERATION: f64 = 0.085;

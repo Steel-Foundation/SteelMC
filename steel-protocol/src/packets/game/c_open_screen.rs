@@ -1,9 +1,10 @@
 use std::io::{Result, Write};
 
+use text_components::{TextComponent, resolving::TextResolutor};
+
 use steel_macros::ClientPacket;
 use steel_registry::{RegistryEntry, menu_type::MenuTypeRef, packets::play::C_OPEN_SCREEN};
 use steel_utils::{codec::VarInt, serial::WriteTo};
-use text_components::{TextComponent, resolving::TextResolutor};
 
 #[derive(ClientPacket, Clone, Debug)]
 #[packet_id(Play = C_OPEN_SCREEN)]

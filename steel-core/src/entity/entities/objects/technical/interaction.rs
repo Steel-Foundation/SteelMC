@@ -7,6 +7,8 @@ use parking_lot::MutexGuard;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+use uuid::Uuid;
+
 use steel_macros::entity_behavior;
 use steel_registry::blocks::behavior::PushReaction;
 use steel_registry::entity_type::{EntityDimensions, EntityTypeRef};
@@ -15,7 +17,6 @@ use steel_utils::UuidExt;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::nbt::NbtValueInput as _;
-use uuid::Uuid;
 
 use crate::behavior::InteractionResult;
 use crate::entity::EntityPose;

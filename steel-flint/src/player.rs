@@ -5,13 +5,14 @@
 
 use std::any::Any;
 use std::sync::Arc;
-use steel_core::entity::prelude::*;
 
 use flint_core::test_spec::{GameMode, PlayerSlot};
 use flint_core::{FlintPlayer, Item};
 use glam::DVec3;
 use rustc_hash::FxHashMap;
+
 use steel_core::behavior::BlockCollisionContext;
+use steel_core::entity::prelude::*;
 use steel_core::inventory::container::Container;
 use steel_core::player::game_mode;
 use steel_core::player::player_inventory::PlayerInventory;

@@ -5,6 +5,7 @@ use steel_protocol::packets::game::SoundSource;
 use steel_registry::data_components::vanilla_components::DYE;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::sound_events::ITEM_DYE_USE;
+use steel_utils::Downcast as _;
 use steel_utils::types::{InteractionHand, SignTextSlot};
 
 use crate::behavior::{InteractionResult, ItemBehavior, SignApplicator};
@@ -14,7 +15,6 @@ use crate::entity::entities::SheepEntity;
 use crate::entity::prelude::*;
 use crate::player::Player;
 use crate::world::World;
-use steel_utils::Downcast as _;
 
 /// Behavior for the sixteen dye items (`DyeItem`).
 ///
@@ -95,9 +95,10 @@ impl SignApplicator for DyeItem {
 mod tests {
     use std::sync::Arc;
 
+    use text_components::TextComponent;
+
     use steel_registry::{DyeColor, init_vanilla_registry, vanilla_blocks, vanilla_items};
     use steel_utils::BlockPos;
-    use text_components::TextComponent;
 
     use super::*;
     use crate::block_entity::entities::SignText;

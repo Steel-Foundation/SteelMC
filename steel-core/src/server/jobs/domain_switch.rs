@@ -1,4 +1,3 @@
-use crate::entity::prelude::*;
 use std::{
     mem,
     sync::{Arc, Weak, mpsc},
@@ -7,6 +6,8 @@ use std::{
 use glam::DVec3;
 use tokio::task::JoinHandle;
 
+use super::{JobPoll, ServerJob, ServerJobContext};
+use crate::entity::prelude::*;
 use crate::{
     chunk::chunk_request::ChunkRequestState,
     entity::{Entity, PendingWorldChangeToken},
@@ -23,8 +24,6 @@ use crate::{
         player_spawn_finder::{POLL_TIME_BUDGET, PlayerSpawnSearch, PlayerSpawnSearchPoll},
     },
 };
-
-use super::{JobPoll, ServerJob, ServerJobContext};
 
 pub(in crate::server) struct DomainSwitchJob {
     server: Weak<Server>,

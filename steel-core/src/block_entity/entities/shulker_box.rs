@@ -9,6 +9,7 @@ use simdnbt::{
     borrow::{BaseNbtCompound, NbtCompound as NbtCompoundView},
     owned::{NbtCompound, NbtList, NbtTag},
 };
+
 use steel_registry::{
     ItemStackTemplate, REGISTRY,
     blocks::{

@@ -9,6 +9,7 @@ use glam::DVec3;
 use simdnbt::ToNbtTag;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_math::lerp;
 use steel_registry::entity_type::EntityTypeRef;

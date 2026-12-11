@@ -1,16 +1,17 @@
 //! World collision queries for physics simulation.
 
-use crate::entity::prelude::*;
 use std::{ops::ControlFlow, sync::Arc};
 
 use glam::DVec3;
 use smallvec::SmallVec;
+
 use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_blocks, vanilla_entities};
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, WorldAabb};
 
 use crate::behavior::{
     BLOCK_BEHAVIORS, BlockCollisionBoxes, BlockCollisionContext, blocks::PowderSnowBlock,
 };
+use crate::entity::prelude::*;
 use crate::entity::{Entity, EntityCollisionCandidates};
 use crate::physics::shapes::join_is_not_empty;
 use crate::physics::{COLLISION_EPSILON, block_state_may_expand_collision_cursor};
@@ -942,16 +943,15 @@ impl CollisionWorld for WorldCollisionProvider<'_> {
 mod tests {
     use std::iter;
 
-    use super::*;
-
-    use crate::test_support::fresh_loaded_test_world;
     use steel_registry::{
         blocks::{Block, behavior::BlockConfig},
         init_vanilla_registry,
     };
     use steel_utils::{ChunkPos, Identifier, types::UpdateFlags};
 
+    use super::*;
     use crate::physics::block_may_expand_collision_cursor;
+    use crate::test_support::fresh_loaded_test_world;
     use crate::{behavior::init_behaviors, test_support::insert_ready_full_chunk};
 
     struct TestCollisionWorld {

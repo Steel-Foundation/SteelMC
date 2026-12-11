@@ -1,7 +1,7 @@
 //! Vanilla entity exposure sampling and Steel's collision-ray reuse.
 
-use crate::entity::prelude::*;
 use glam::DVec3;
+
 use steel_registry::vanilla_entities;
 use steel_utils::{BlockPos, WorldAabb};
 
@@ -9,6 +9,7 @@ use crate::behavior::BlockCollisionContext;
 use crate::behavior::blocks::PowderSnowBlock;
 use crate::chunk::paletted_container::BlockPalette;
 use crate::entity::Entity;
+use crate::entity::prelude::*;
 use crate::world::raycast::{ExplosionExposureRaycast, collision_path_axis_block_bounds};
 use crate::world::{BlockRegionBounds, MAX_BLOCK_REGION_WORKSET_SLOTS};
 

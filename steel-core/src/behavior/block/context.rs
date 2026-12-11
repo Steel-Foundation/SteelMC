@@ -1,4 +1,3 @@
-use crate::block_entity::BlockEntity;
 use steel_math::lerp;
 
 use super::{
@@ -6,7 +5,7 @@ use super::{
     ItemStack, SharedBlockEntity, SmallVec, SoundEventRef, VoxelShape, World, vanilla_damage_types,
     vanilla_entities,
 };
-
+use crate::block_entity::BlockEntity;
 use crate::entity::SharedEntity;
 use crate::entity::entities::FallingBlockEntity;
 

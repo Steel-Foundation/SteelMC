@@ -143,6 +143,7 @@ impl BlockBehavior for TargetBlock {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_registry::blocks::properties::Direction;
     use steel_registry::init_vanilla_registry;
 

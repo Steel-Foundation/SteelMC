@@ -7,11 +7,30 @@ mod kind;
 pub mod kinds;
 mod layout;
 
-use crate::entity::prelude::*;
-use crate::player::player_inventory::Prediction;
+use std::fmt;
+use std::mem;
 use std::sync::Arc;
 
+use steel_registry::{
+    equipment::EquipmentSlot, item_stack::ItemStack, menu_type::MenuTypeRef,
+    mob_effect::MobEffectRef,
+};
+#[cfg(test)]
+use steel_utils::locks::Shared;
+use steel_utils::{Downcast as _, types::GameType};
+
+use crate::entity::prelude::*;
+use crate::inventory::click::{Click, ClickOutcome, SwapTarget, can_item_quick_replace};
 use crate::inventory::container::Container as _;
+use crate::inventory::container::CraftingContainer;
+use crate::inventory::menu::kinds::InventoryKind;
+use crate::loot::OperationResult;
+use crate::player::player_inventory::Prediction;
+use crate::{
+    inventory::lock::{ContainerId, ContainerLockGuard, ContainerRef},
+    inventory::slots::{ArmorSlot, Slot},
+    player::{Player, PlayerConnection},
+};
 pub use behavior::MenuBehavior;
 pub use builder::{
     ContainerSlots, DataSlot, FakeResultRemainderPolicy, FillDirection, IntoSections, MenuBuilder,
@@ -21,28 +40,6 @@ pub(crate) use grid::GRID_WIDTH;
 pub use grid::{ColSpan, GridPlacer, PlacementBuilder, Rect, Region, RowSpan, SpanBounds};
 pub use kind::{MenuKind, still_valid_block};
 pub(crate) use layout::MenuLayout;
-#[cfg(test)]
-use steel_utils::locks::Shared;
-
-use std::fmt;
-use std::mem;
-
-use steel_registry::{
-    equipment::EquipmentSlot, item_stack::ItemStack, menu_type::MenuTypeRef,
-    mob_effect::MobEffectRef,
-};
-use steel_utils::{Downcast as _, types::GameType};
-
-use crate::inventory::container::CraftingContainer;
-use crate::inventory::menu::kinds::InventoryKind;
-use crate::loot::LootResult;
-use crate::{
-    inventory::lock::{ContainerId, ContainerLockGuard, ContainerRef},
-    inventory::slots::{ArmorSlot, Slot},
-    player::{Player, PlayerConnection},
-};
-
-use crate::inventory::click::{Click, ClickOutcome, SwapTarget, can_item_quick_replace};
 
 /// A menu opened by a player: the shared click machinery plus one
 /// [`MenuKind`].
@@ -393,7 +390,7 @@ impl Menu {
         self.notify_armor_equipment_changes(player, armor_before);
     }
 
-    fn armor_items(&self) -> LootResult<Vec<(EquipmentSlot, ItemStack)>> {
+    fn armor_items(&self) -> OperationResult<Vec<(EquipmentSlot, ItemStack)>> {
         let guard = self.behavior().lock_all_containers()?;
         Ok(self
             .behavior()

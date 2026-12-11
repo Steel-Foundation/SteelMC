@@ -1,6 +1,5 @@
 //! `TeleportRandomlyConsumeEffect` behavior (chorus fruit).
 
-use crate::entity::prelude::*;
 use std::sync::Arc;
 
 use steel_protocol::packets::game::SoundSource;
@@ -9,6 +8,7 @@ use steel_registry::{sound_events, vanilla_game_events};
 
 use super::ConsumeEffectBehavior;
 use crate::entity::Living;
+use crate::entity::prelude::*;
 use crate::world::World;
 use crate::world::game_event::GameEventContext;
 
@@ -79,7 +79,6 @@ fn teleport_randomly(effect: TeleportRandomlyConsumeEffect, world: &Arc<World>, 
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::prelude::*;
     use std::sync::Arc;
 
     use steel_registry::consume_effect::TeleportRandomlyConsumeEffect;
@@ -90,6 +89,7 @@ mod tests {
     use super::teleport_randomly;
     use crate::behavior::init_behaviors;
     use crate::entity::Entity;
+    use crate::entity::prelude::*;
     use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 
     /// With no solid ground anywhere in range, every landing attempt must

@@ -84,6 +84,11 @@ pub trait EntityBody: Entity {
         self.calculate_view_vector(pitch, yaw)
     }
 
+    /// Returns the unit look vector using the entity's head yaw.
+    fn head_look_angle(&self) -> DVec3 {
+        self.calculate_view_vector(self.rotation().1, self.y_head_rot())
+    }
+
     /// Returns the vanilla offset for the hand holding `item`.
     ///
     /// Only players have a hand offset. If both hands contain the item, vanilla

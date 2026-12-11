@@ -7,10 +7,9 @@
 //!
 //! Result range: `[-0.84375, 0.5625]`.
 
+use super::SimplexNoise;
 use crate::random::Random;
 use crate::random::legacy_random::LegacyRandom;
-
-use super::SimplexNoise;
 
 /// Threshold for simplex noise below which an island is spawned.
 ///

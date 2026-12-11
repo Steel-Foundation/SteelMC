@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use rand::RngExt;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -306,9 +307,8 @@ impl<T: CropLike> Vegetation for T {
 mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
 
-    use crate::test_support::TestLevel;
-
     use super::*;
+    use crate::test_support::TestLevel;
 
     fn crop_survival_level(support: BlockStateId, raw_brightness: u8) -> TestLevel {
         TestLevel::default()

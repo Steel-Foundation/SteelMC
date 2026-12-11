@@ -1,9 +1,9 @@
-use crate::entity::prelude::*;
 use std::sync::Arc;
 
 use steel_registry::entity_type::EntityTypeRef;
 use steel_utils::types::Difficulty;
 
+use crate::entity::prelude::*;
 use crate::entity::registry::ENTITIES;
 use crate::entity::{Ageable, Entity, Mob, RemovalReason, SharedEntity, start_riding_entities};
 use crate::inventory::equipment::EquipmentSlot;
@@ -251,27 +251,27 @@ fn copy_position(from: &dyn Entity, to: &dyn Entity) {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::prelude::*;
     use std::cell::Cell;
     use std::sync::Arc;
 
     use glam::DVec3;
+    use text_components::TextComponent;
+
     use steel_registry::item_stack::ItemStack;
     use steel_registry::{
         init_vanilla_registry, vanilla_attributes, vanilla_entities, vanilla_items,
         vanilla_mob_effects,
     };
     use steel_utils::Downcast as _;
-
     use steel_utils::Identifier;
     use steel_utils::types::Difficulty;
-    use text_components::TextComponent;
 
     use super::{ConversionParams, ConversionType};
     use crate::behavior::init_behaviors;
     use crate::entity::attribute::{AttributeModifier, AttributeModifierOperation};
     use crate::entity::entities::PigEntity;
     use crate::entity::mob_effect::ABSORPTION_PER_LEVEL;
+    use crate::entity::prelude::*;
     use crate::entity::{
         Ageable, Mob, MobEffectInstance, SharedEntity, init_entities, next_entity_id,
     };

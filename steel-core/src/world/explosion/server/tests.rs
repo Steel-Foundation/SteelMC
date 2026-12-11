@@ -1,12 +1,10 @@
-use crate::entity::EntityTable;
-use crate::entity::WeakSelf;
-use crate::entity::prelude::*;
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicUsize, Ordering},
 };
 
 use glam::DVec3;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{AttachFace, BlockStateProperties, PistonType};
 use steel_registry::item_stack::ItemStack;
@@ -27,10 +25,13 @@ use crate::behavior::{BlockCollisionContext, init_behaviors};
 use crate::block_entity::{
     SharedBlockEntity, entities::PistonMovingBlockEntity, init_block_entities,
 };
+use crate::entity::EntityTable;
+use crate::entity::WeakSelf;
 use crate::entity::entities::{
     ChestMinecartEntity, ItemEntity, ItemFrameEntity, LeashFenceKnotEntity, PigEntity,
     PrimedTntEntity,
 };
+use crate::entity::prelude::*;
 use crate::entity::{EntityBase, EntityFluidContact, next_entity_id};
 use crate::entity::{EntityMethods, EntityProps};
 use crate::player::ResetReason;

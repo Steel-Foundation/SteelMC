@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use rand::{RngExt, rng};
+
 use steel_macros::entity_behavior;
 use steel_math::{DEG_TO_RAD, DEGREE_360, trig, vector};
 use steel_registry::blocks::block_state_ext::BlockStateExt;

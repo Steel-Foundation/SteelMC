@@ -1,23 +1,26 @@
 //! Vanilla command to give an effect to an entity.
 
-use super::super::{
+use std::borrow::Cow;
+use std::slice;
+
+use text_components::TextComponent;
+use text_components::translation::TranslatedMessage;
+
+use steel_registry::mob_effect::MobEffectRef;
+use steel_registry::mob_effect_instance::INFINITE_EFFECT_DURATION;
+use steel_utils::{Identifier, TICKS_PER_SECOND, translations};
+
+use crate::behavior::MOB_EFFECT_BEHAVIORS;
+use crate::command::brigadier::CommandSyntaxError;
+use crate::command::execution::{SteelCommandContext, argument};
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder},
     execution::{CommandSource, SteelArgumentType, SteelCommandRuntime, literal},
     registration::CommandRegistration,
 };
-use crate::behavior::MOB_EFFECT_BEHAVIORS;
-use crate::command::brigadier::CommandSyntaxError;
-use crate::command::execution::{SteelCommandContext, argument};
 use crate::entity::{
     Living, MAX_EFFECT_AMPLIFIER, MIN_EFFECT_AMPLIFIER, MobEffectInstance, SharedEntity,
 };
-use std::borrow::Cow;
-use std::slice;
-use steel_registry::mob_effect::MobEffectRef;
-use steel_registry::mob_effect_instance::INFINITE_EFFECT_DURATION;
-use steel_utils::{Identifier, TICKS_PER_SECOND, translations};
-use text_components::TextComponent;
-use text_components::translation::TranslatedMessage;
 
 const BASE_DURATION: i32 = 600;
 const BASE_AMPLIFIER: i32 = 0;
@@ -302,9 +305,9 @@ fn create_effect_component(effect: MobEffectRef) -> TextComponent {
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
     use crate::command::brigadier::{CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

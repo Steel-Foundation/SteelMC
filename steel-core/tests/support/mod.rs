@@ -1,9 +1,3 @@
-use crate::config::ResolvedDomainConfig;
-use crate::entity::WeakSelf;
-use crate::entity::damage::DamageHistory;
-use crate::entity::layer::EntityLayer;
-use crate::entity::{EntityProps, EntityTable};
-use crate::server::worlds::WorldMap;
 use std::cell::{Cell, RefCell};
 use std::io::Cursor;
 use std::ops::Deref;
@@ -13,6 +7,9 @@ use std::sync::{Arc, OnceLock, Weak};
 use glam::DVec3;
 use simdnbt::borrow::read_compound;
 use simdnbt::owned::NbtCompound;
+use tokio::runtime::{Builder, Runtime};
+use toml::map::Map;
+
 use steel_registry::blocks::{BlockRef, block_state_ext::BlockStateExt};
 use steel_registry::data_components::vanilla_components::ENCHANTMENTS;
 use steel_registry::dimension_type::DimensionTypeRef;
@@ -27,28 +24,32 @@ use steel_registry::{
     init_vanilla_registry, vanilla_blocks, vanilla_dimension_types, vanilla_entities,
     vanilla_fluids,
 };
+use steel_utils::ChunkPos;
 use steel_utils::types::{Difficulty, GameType, UpdateFlags};
 use steel_utils::{BlockPos, BlockStateId, Identifier, WorldAabb};
 use steel_worldgen::density_functions::{
     end::EndNoiseSettings, nether::NetherNoiseSettings, overworld::OverworldNoiseSettings,
 };
-use tokio::runtime::{Builder, Runtime};
-use toml::map::Map;
 
 use crate::chunk::Chunk;
 use crate::chunk::chunk_holder::{ChunkHolder, TickingReadiness};
 use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
 use crate::chunk::section::{ChunkSection, Sections};
 use crate::chunk::status::ChunkStatus;
+use crate::config::ResolvedDomainConfig;
+use crate::entity::WeakSelf;
+use crate::entity::damage::DamageHistory;
+use crate::entity::layer::EntityLayer;
 use crate::entity::{Entity, EntityBase, SharedEntity};
+use crate::entity::{EntityProps, EntityTable};
 use crate::level_data::{GameTimeSource, WorldGenerationSettings};
 use crate::player::Player;
+use crate::server::worlds::WorldMap;
 use crate::world::game_event::GameEventContext;
 use crate::world::{
     LevelAccessor, LevelReader, ScheduledTickAccess, World, WorldConfig, WorldStorageConfig,
 };
 use crate::worldgen::{ChunkGeneratorType, EmptyChunkGenerator};
-use steel_utils::ChunkPos;
 
 mod connection;
 mod player;
@@ -761,8 +762,9 @@ pub(crate) fn synced_with_health<D: VanillaEntityData>(mut data: D, health: f32)
 
 /// Uses the block at `pos` with an empty main hand, clicking its top face center.
 pub(crate) fn use_block(world: &Arc<World>, pos: BlockPos, player: &Player) {
-    use crate::behavior::{BLOCK_BEHAVIORS, BlockHitResult, InventoryAccess};
     use steel_utils::{Direction, types::InteractionHand};
+
+    use crate::behavior::{BLOCK_BEHAVIORS, BlockHitResult, InventoryAccess};
     let state = world.get_block_state(pos);
     let hit = BlockHitResult {
         location: pos.get_center(),

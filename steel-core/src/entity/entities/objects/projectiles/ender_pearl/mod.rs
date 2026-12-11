@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::{RelativeMovement, SoundSource};
 use steel_registry::entity_type::EntityTypeRef;

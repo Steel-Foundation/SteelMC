@@ -8,16 +8,16 @@ use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, Direction, IntProperty};
 use steel_registry::fluid::FluidRef;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::level_events;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_blocks;
 use steel_registry::vanilla_fluid_tags::FluidTag;
+use steel_registry::vanilla_items;
 use steel_utils::BlockPos;
 use steel_utils::BlockStateId;
 use steel_utils::types::UpdateFlags;
 
-use steel_registry::level_events;
-use steel_registry::vanilla_items;
-
+use super::BubbleColumnBlock;
 use crate::behavior::FLUID_BEHAVIORS;
 use crate::behavior::block::{BlockBehavior, PickupResult};
 use crate::behavior::context::BlockPlaceContext;
@@ -25,8 +25,6 @@ use crate::entity::ai::path::PathComputationType;
 use crate::fluid::{FluidStateExt, is_lava_fluid};
 use crate::player::Player;
 use crate::world::{ConditionalBlockSetResult, ScheduledTickAccess, World};
-
-use super::BubbleColumnBlock;
 
 /// Behavior for liquid blocks (water and lava).
 ///
@@ -258,12 +256,11 @@ impl BlockBehavior for LiquidBlock {
 
 #[cfg(test)]
 mod tests {
-    use crate::behavior::init_behaviors;
     use steel_registry::{init_vanilla_registry, sound_events, vanilla_fluids};
 
-    use crate::test_support::{TestLevel, fresh_loaded_test_world};
-
     use super::*;
+    use crate::behavior::init_behaviors;
+    use crate::test_support::{TestLevel, fresh_loaded_test_world};
 
     #[test]
     fn update_shape_schedules_actual_flowing_fluid_variant() {

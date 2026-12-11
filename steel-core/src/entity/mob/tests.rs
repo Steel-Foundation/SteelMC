@@ -1,18 +1,14 @@
-use crate::entity::EntityTable;
-use crate::entity::LivingProps;
-use crate::entity::LivingTable;
-use crate::entity::MobTable;
-use crate::entity::WeakSelf;
-use crate::entity::prelude::*;
-use crate::test_support::synced_with_health;
 use std::sync::{Arc, Weak};
-use steel_registry::vanilla_entity_data::LivingEntityData;
 
 use glam::DVec3;
+
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::Item;
+use steel_registry::vanilla_dimension_types;
 use steel_registry::vanilla_entities;
+use steel_registry::vanilla_entity_data::LivingEntityData;
+use steel_registry::vanilla_entity_data::MobEntityData;
 use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::vanilla_items;
 use steel_registry::{
@@ -20,6 +16,7 @@ use steel_registry::{
     vanilla_damage_types, vanilla_world_clocks,
 };
 use steel_utils::locks::SyncMutex;
+use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, Downcast as _, Identifier};
 use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
@@ -28,6 +25,11 @@ use super::{
     can_attempt_equipment_drop, find_ground_path_target_surface, path_end_node_can_reach_target,
 };
 use crate::behavior::init_behaviors;
+use crate::entity::EntityTable;
+use crate::entity::LivingProps;
+use crate::entity::LivingTable;
+use crate::entity::MobTable;
+use crate::entity::WeakSelf;
 use crate::entity::ai::control::{DEFAULT_LOOK_X_MAX_ROT_ANGLE, DEFAULT_LOOK_Y_MAX_ROT_SPEED};
 use crate::entity::ai::goal::{Goal, GoalControl, GoalControls};
 use crate::entity::ai::node::Node;
@@ -40,19 +42,18 @@ use crate::entity::entities::objects::items::ItemEntity;
 use crate::entity::leash::{LEASH_ELASTIC_DISTANCE, LEASH_SNAP_DISTANCE, Leashable};
 use crate::entity::mob::pathfinder::LEASH_CLOSE_RANGE_WANTED_DISTANCE;
 use crate::entity::mob::{Mob, MobBase};
+use crate::entity::prelude::*;
 use crate::entity::{Entity, EntityBase, LivingEntityBase, SharedEntity, next_entity_id};
 use crate::entity::{EntityMethods, EntityProps, living_entity};
 use crate::entity::{EntitySyncedData, MobProps, mob};
 use crate::inventory::equipment::EquipmentSlot;
 use crate::player::ResetReason;
+use crate::test_support::synced_with_health;
 use crate::test_support::{
     TestPlayerBuilder, TestWorld, fresh_loaded_test_world, fresh_test_world,
     fresh_test_world_with_dimension_type, insert_ready_full_chunk, test_world,
 };
 use crate::world::{LevelReader, World};
-use steel_registry::vanilla_dimension_types;
-use steel_registry::vanilla_entity_data::MobEntityData;
-use steel_utils::types::UpdateFlags;
 
 const INITIAL_TEST_HEALTH: f32 = 10.0;
 

@@ -5,9 +5,11 @@ mod registration;
 mod runtime_model;
 mod suggestion;
 
-use super::{CommandSyntaxError, CommandSyntaxErrorKind, StringRange, StringReader};
-use steel_utils::translations;
 use text_components::{content::Content, format::Color, interactivity::ClickEvent};
+
+use steel_utils::translations;
+
+use super::{CommandSyntaxError, CommandSyntaxErrorKind, StringRange, StringReader};
 
 fn assert_error(
     result: Result<impl Sized, CommandSyntaxError>,

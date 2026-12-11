@@ -1,8 +1,6 @@
 //! Resolution of command-context text components.
 
-use crate::entity::prelude::*;
 use simdnbt::owned::NbtTag;
-use steel_utils::{Identifier, nbt::parse_nbt_path, text::command_nbt_component, translations};
 use text_components::{
     TextComponent,
     content::{Content, NbtSource, Object, Resolvable},
@@ -11,7 +9,10 @@ use text_components::{
     resolving::TryTextResolutor,
 };
 
+use steel_utils::{Identifier, nbt::parse_nbt_path, text::command_nbt_component, translations};
+
 use super::{CommandSource, coordinates::parse_block_pos, selector::parse_entity_selector_text};
+use crate::entity::prelude::*;
 use crate::{
     command::brigadier::{CommandSyntaxError, StringReader},
     entity::Entity,

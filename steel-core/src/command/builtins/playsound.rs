@@ -1,13 +1,14 @@
 //! Vanilla sound playback command.
 
-use crate::entity::EntityMethods;
 use std::sync::Arc;
+
+use text_components::TextComponent;
+
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::sound_event::SoundEventHolder;
 use steel_utils::{Identifier, translations};
-use text_components::TextComponent;
 
-use super::super::{
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -15,7 +16,7 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
-
+use crate::entity::EntityMethods;
 use crate::player::Player;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
@@ -126,8 +127,8 @@ mod tests {
     use steel_protocol::packets::game::{ArgumentType as ProtocolArgumentType, SuggestionType};
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use crate::command::brigadier::{ArgumentType, CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
     use crate::command::execution::CommandSource;
     use crate::command::execution::{SteelArgumentType, SteelCommandRuntime};
 

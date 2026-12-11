@@ -1,7 +1,8 @@
 //! Saving to NBT, spawn data and dropping items.
 
-use super::*;
 use steel_utils::nbt::NbtValueInput as _;
+
+use super::*;
 
 /// Saving to NBT, spawn data and dropping items.
 ///

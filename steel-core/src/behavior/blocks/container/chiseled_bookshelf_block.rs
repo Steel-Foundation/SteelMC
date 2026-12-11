@@ -1,9 +1,9 @@
 //! Vanilla chiseled bookshelf placement, interaction, and comparator behavior.
 
-use crate::player::player_inventory::Prediction;
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -25,7 +25,9 @@ use crate::behavior::{
 };
 use crate::block_entity::BLOCK_ENTITIES;
 use crate::block_entity::entities::{CHISELED_BOOKSHELF_SLOTS, ChiseledBookShelfBlockEntity};
+use crate::loot::OperationResult;
 use crate::player::Player;
+use crate::player::player_inventory::Prediction;
 use crate::world::World;
 use crate::world::game_event::GameEventContext;
 
@@ -270,8 +272,8 @@ impl BlockBehavior for ChiseledBookShelfBlock {
         world: &World,
         pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
-        world
+    ) -> OperationResult<i32> {
+        Ok(world
             .get_block_entity(pos)
             .and_then(|block_entity| {
                 block_entity
@@ -280,7 +282,7 @@ impl BlockBehavior for ChiseledBookShelfBlock {
             })
             .map_or(Self::NO_COMPARATOR_OUTPUT, |slot| {
                 slot + Self::COMPARATOR_SLOT_INDEX_OFFSET
-            })
+            }))
     }
 }
 
@@ -288,13 +290,14 @@ impl BlockBehavior for ChiseledBookShelfBlock {
 mod tests {
     use std::sync::Arc;
 
+    use uuid::Uuid;
+
     use steel_registry::ItemStackTemplate;
     use steel_registry::blocks::shapes::is_shape_full_block;
     use steel_registry::data_components::components::ItemContainerContents;
     use steel_registry::{vanilla_blocks, vanilla_entities};
     use steel_utils::types::{GameType, UpdateFlags};
     use steel_utils::{ChunkPos, WorldAabb};
-    use uuid::Uuid;
 
     use super::*;
     use crate::behavior::PlacementOrientation;
@@ -549,12 +552,14 @@ mod tests {
                 .get_value(&BlockStateProperties::SLOT_0_OCCUPIED)
         );
         assert_eq!(
-            behavior.get_analog_output_signal(
-                world.get_block_state(TEST_POS),
-                world,
-                TEST_POS,
-                ARBITRARY_COMPARATOR_QUERY_DIRECTION,
-            ),
+            behavior
+                .get_analog_output_signal(
+                    world.get_block_state(TEST_POS),
+                    world,
+                    TEST_POS,
+                    ARBITRARY_COMPARATOR_QUERY_DIRECTION,
+                )
+                .expect("analog output"),
             expected_comparator_output(TOP_LEFT_SLOT),
         );
         assert!(
@@ -568,6 +573,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one interaction sequence checks the slots, block state, and comparator notifications together"
+    )]
     fn interactions_update_inventory_occupied_state_and_comparator() {
         init_globals();
         let world_fixture = fresh_test_world("chiseled_bookshelf_interactions");
@@ -613,12 +622,14 @@ mod tests {
         );
         assert!(holder.packet_content_revision() > revision);
         assert_eq!(
-            behavior.get_analog_output_signal(
-                world.get_block_state(TEST_POS),
-                world.as_ref(),
-                TEST_POS,
-                ARBITRARY_COMPARATOR_QUERY_DIRECTION,
-            ),
+            behavior
+                .get_analog_output_signal(
+                    world.get_block_state(TEST_POS),
+                    world.as_ref(),
+                    TEST_POS,
+                    ARBITRARY_COMPARATOR_QUERY_DIRECTION,
+                )
+                .expect("analog output"),
             expected_comparator_output(TOP_LEFT_SLOT),
         );
 
@@ -663,12 +674,14 @@ mod tests {
             assert!(bookshelf.insert_book(slot, ItemStack::new(&vanilla_items::BOOK)));
             assert!(world.get_block_state(TEST_POS).get_value(*property));
             assert_eq!(
-                behavior.get_analog_output_signal(
-                    world.get_block_state(TEST_POS),
-                    world.as_ref(),
-                    TEST_POS,
-                    ARBITRARY_COMPARATOR_QUERY_DIRECTION,
-                ),
+                behavior
+                    .get_analog_output_signal(
+                        world.get_block_state(TEST_POS),
+                        world.as_ref(),
+                        TEST_POS,
+                        ARBITRARY_COMPARATOR_QUERY_DIRECTION,
+                    )
+                    .expect("analog output"),
                 expected_comparator_output(slot),
             );
         }

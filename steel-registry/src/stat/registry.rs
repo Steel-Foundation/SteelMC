@@ -1,10 +1,13 @@
-use crate::stat::Stat;
-use crate::{RegistryEntry, RegistryExt};
-use rustc_hash::FxHashMap;
 use std::fmt::{Debug, Formatter};
 use std::marker::PhantomData;
 use std::sync::{LazyLock, OnceLock};
+
+use rustc_hash::FxHashMap;
+
 use steel_utils::{Downcast, DowncastType, DowncastTypeKey, ErasedType, Identifier};
+
+use crate::stat::Stat;
+use crate::{RegistryEntry, RegistryExt};
 
 /// Behavior required for a registry so that the values stored in that registry
 /// can be used for identifying a particular stat.

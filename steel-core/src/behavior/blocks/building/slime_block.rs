@@ -1,11 +1,12 @@
-use crate::entity::prelude::*;
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_macros::block_behavior;
 use steel_registry::{blocks::BlockRef, vanilla_damage_types};
 use steel_utils::{BlockPos, BlockStateId};
 
+use crate::entity::prelude::*;
 use crate::{
     behavior::{BlockBehavior, BlockPlaceContext, EntityFallDamage, EntityFallOnContext},
     entity::{Entity, damage::DamageSource},

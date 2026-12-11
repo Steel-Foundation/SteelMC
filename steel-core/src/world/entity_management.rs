@@ -8,7 +8,6 @@ use super::{
     mem, vanilla_entities,
 };
 use crate::entity::prelude::*;
-
 use crate::entity::{EntityCollisionCandidates, selector::EntitySelector};
 
 pub(super) struct NavigatingMobTracker {

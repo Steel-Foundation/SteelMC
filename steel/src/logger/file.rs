@@ -139,13 +139,15 @@ impl Write for LogFile {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use chrono::TimeZone;
     use std::{
         env, process,
         result::Result as StdResult,
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    use chrono::TimeZone;
+
+    use super::*;
 
     fn test_log_dir(name: &str) -> PathBuf {
         let nanos = SystemTime::now()

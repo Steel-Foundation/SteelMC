@@ -1,4 +1,3 @@
-use crate::entity::prelude::*;
 use std::sync::{Arc, Weak};
 
 use steel_macros::block_behavior;
@@ -15,6 +14,7 @@ use crate::block_entity::{
     BlockEntityTicker,
     entities::{EndGatewayBlockEntity, EndPortalBlockEntity},
 };
+use crate::entity::prelude::*;
 use crate::entity::{Entity, InsideBlockEffectCollector};
 use crate::portal::PortalKind;
 use crate::world::LevelReader;
@@ -205,6 +205,20 @@ impl BlockBehavior for EndGatewayBlock {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Weak;
+
+    use glam::DVec3;
+
+    use steel_registry::blocks::block_state_ext::BlockStateExt as _;
+    use steel_registry::entity_type::EntityTypeRef;
+    use steel_registry::vanilla_entities;
+    use steel_registry::vanilla_fluids;
+    use steel_registry::{
+        init_vanilla_registry, vanilla_block_entity_types, vanilla_blocks, vanilla_dimension_types,
+    };
+    use steel_utils::{BlockPos, Downcast as _};
+
+    use super::{EndGatewayBlock, EndPortalBlock};
     use crate::behavior::block::BlockBehavior;
     use crate::behavior::{BlockStateBehaviorExt, init_behaviors};
     use crate::block_entity::entities::{EndGatewayBlockEntity, EndPortalBlockEntity};
@@ -214,19 +228,6 @@ mod tests {
     use crate::entity::{EntityProps, EntityTable};
     use crate::portal::PortalKind;
     use crate::test_support::{TestLevel, fresh_test_world};
-    use glam::DVec3;
-    use std::sync::Weak;
-    use steel_registry::blocks::block_state_ext::BlockStateExt as _;
-    use steel_registry::entity_type::EntityTypeRef;
-    use steel_registry::vanilla_fluids;
-    use steel_registry::{
-        init_vanilla_registry, vanilla_block_entity_types, vanilla_blocks, vanilla_dimension_types,
-    };
-
-    use super::{EndGatewayBlock, EndPortalBlock};
-
-    use steel_registry::vanilla_entities;
-    use steel_utils::{BlockPos, Downcast as _};
 
     #[test]
     fn registered_end_portal_blocks_reject_fluid_replacement() {
