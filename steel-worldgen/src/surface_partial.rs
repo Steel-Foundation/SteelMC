@@ -49,8 +49,12 @@ pub enum PartialSurfaceOutcome {
 }
 
 impl PartialSurfaceRule {
-    /// resolve below the preliminary surface using y and biome memberships
-    /// first placing child wins; unknown conditions matter only if their body can place
+    /// Resolves below the preliminary surface using Y and biome memberships.
+    ///
+    /// First placing child wins; unknown conditions matter only if their body can place.
+    ///
+    /// # Panics
+    /// Panics if a rule block-state index exceeds `u16::MAX`.
     #[must_use]
     pub fn resolve(&self, block_y: i32, biome_set_mask: u64) -> PartialSurfaceOutcome {
         match self {

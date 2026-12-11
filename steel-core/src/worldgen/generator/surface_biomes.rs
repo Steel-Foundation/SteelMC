@@ -1,5 +1,7 @@
 //! fuzzed biome lookup for the surface stage
 
+use std::simd::{f64x4, i64x4};
+
 use glam::IVec3;
 use rustc_hash::FxHashMap;
 
@@ -9,7 +11,7 @@ use steel_worldgen::density::{DimensionNoises, NoiseSettings};
 use steel_worldgen::surface::SurfaceBiomeProvider;
 use steel_worldgen::surface_partial::PartialSurfaceOutcome;
 
-use super::vanilla::{get_fiddle, lcg_next};
+use super::vanilla::{get_fiddle_x4, lcg_next, lcg_next_x4};
 
 /// partition of biome ids into classes
 pub(super) struct SurfaceBiomeClasses {
@@ -292,41 +294,68 @@ impl<'a, 'b> FuzzedBiomeColumn<'a, 'b> {
 
     /// fill the low or high y slots for this candidate group
     #[inline]
+    #[expect(
+        clippy::similar_names,
+        reason = "SIMD quart coordinate and offset vectors mirror the x/y/z axes"
+    )]
     fn compute_cy_group(&mut self, cy: i32, high: bool) {
         let base_idx = if high { 2 } else { 0 };
-        for cx_idx in 0..2usize {
-            let cx = self.parent_x + cx_idx as i32;
-            let dx = if cx_idx == 0 {
-                self.fract_x
-            } else {
-                self.fract_x - 1.0
+        let cy_v = i64x4::splat(i64::from(cy));
+        let seed_v = i64x4::splat(self.biome_zoom_seed);
+        let cx_v = i64x4::from_array([
+            i64::from(self.parent_x),
+            i64::from(self.parent_x),
+            i64::from(self.parent_x + 1),
+            i64::from(self.parent_x + 1),
+        ]);
+        let cz_v = i64x4::from_array([
+            i64::from(self.parent_z),
+            i64::from(self.parent_z + 1),
+            i64::from(self.parent_z),
+            i64::from(self.parent_z + 1),
+        ]);
+        let rval_cx = i64x4::from_array([
+            self.rval_after_cx[0],
+            self.rval_after_cx[0],
+            self.rval_after_cx[1],
+            self.rval_after_cx[1],
+        ]);
+        let dx_v = f64x4::from_array([
+            self.fract_x,
+            self.fract_x,
+            self.fract_x - 1.0,
+            self.fract_x - 1.0,
+        ]);
+        let dz_v = f64x4::from_array([
+            self.fract_z,
+            self.fract_z - 1.0,
+            self.fract_z,
+            self.fract_z - 1.0,
+        ]);
+
+        let mut rval = lcg_next_x4(rval_cx, cy_v);
+        rval = lcg_next_x4(rval, cz_v);
+        rval = lcg_next_x4(rval, cx_v);
+        rval = lcg_next_x4(rval, cy_v);
+        rval = lcg_next_x4(rval, cz_v);
+        let fx = get_fiddle_x4(rval);
+        rval = lcg_next_x4(rval, seed_v);
+        let fy = get_fiddle_x4(rval).to_array();
+        rval = lcg_next_x4(rval, seed_v);
+        let fz = get_fiddle_x4(rval);
+
+        let dx = dx_v + fx;
+        let dz = dz_v + fz;
+        let x_sq = (dx * dx).to_array();
+        let z_sq = (dz * dz).to_array();
+
+        let slots = [base_idx, base_idx + 1, 4 + base_idx, 4 + base_idx + 1];
+        for (lane, slot) in slots.into_iter().enumerate() {
+            self.candidates[slot] = BiomeCandidate {
+                y_fiddle: fy[lane],
+                x_distance_sq: x_sq[lane],
+                z_distance_sq: z_sq[lane],
             };
-
-            let rval_cy = lcg_next(self.rval_after_cx[cx_idx], i64::from(cy));
-            for cz_off in 0..2usize {
-                let cz = self.parent_z + cz_off as i32;
-                let dz = if cz_off == 0 {
-                    self.fract_z
-                } else {
-                    self.fract_z - 1.0
-                };
-
-                let mut rval = lcg_next(rval_cy, i64::from(cz));
-                rval = lcg_next(rval, i64::from(cx));
-                rval = lcg_next(rval, i64::from(cy));
-                rval = lcg_next(rval, i64::from(cz));
-                let fx = get_fiddle(rval);
-                rval = lcg_next(rval, self.biome_zoom_seed);
-                let fy = get_fiddle(rval);
-                rval = lcg_next(rval, self.biome_zoom_seed);
-                let fz = get_fiddle(rval);
-
-                self.candidates[cx_idx * 4 + base_idx + cz_off] = BiomeCandidate {
-                    y_fiddle: fy,
-                    x_distance_sq: (dx + fx) * (dx + fx),
-                    z_distance_sq: (dz + fz) * (dz + fz),
-                };
-            }
         }
     }
 

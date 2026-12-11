@@ -13,6 +13,7 @@
 )]
 
 use std::cmp::Ordering;
+use std::mem::size_of;
 
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
@@ -366,7 +367,7 @@ struct CompactFlatNode {
     children_count: u8,
 }
 
-const _: () = assert!(std::mem::size_of::<CompactFlatNode>() == 64);
+const _: () = assert!(size_of::<CompactFlatNode>() == 64);
 
 impl CompactFlatNode {
     #[inline]

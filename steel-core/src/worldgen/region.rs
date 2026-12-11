@@ -4,7 +4,7 @@
 //! stay inside the stage's block-state write radius. `WorldGenRegion` centralizes that
 //! contract so feature, structure, and vegetation code cannot bypass the chunk pyramid.
 
-use std::{cell::RefCell, sync::Weak, time::Instant};
+use std::{cell::RefCell, ops::RangeInclusive, sync::Weak, time::Instant};
 
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
 use simdnbt::owned::NbtCompound;
@@ -32,6 +32,7 @@ use crate::chunk::{
     full_chunk::FullChunkRef,
     heightmap::{Heightmap, HeightmapType},
     light::{ChunkLightData, LightLayer, MAX_LIGHT_LEVEL},
+    paletted_container::BiomePalette,
     section::{SectionHolder, SectionWriteGuard, Sections},
     status::ChunkStatus,
 };
@@ -40,6 +41,7 @@ use crate::world::tick_scheduler::TickPriority;
 use crate::world::{LevelAccessor, LevelReader, ScheduledTickAccess, World};
 use crate::worldgen::feature::instrumentation::OreFeatureStats;
 use crate::worldgen::generator::context::WorldGenContext;
+use crate::worldgen::generator::vanilla::fuzzed_biome_at_block;
 
 /// Chunk-cache backed worldgen view for the current generation step.
 ///
@@ -514,6 +516,48 @@ impl<'a> WorldGenRegion<'a> {
         })
     }
 
+    /// Gets the vanilla-fuzzed biome id at a block position, short-circuiting Voronoi
+    /// fuzzing when all 8 candidate quart corners lie inside homogeneous sections of
+    /// the same biome within the containing chunk.
+    #[must_use]
+    pub(crate) fn fuzzed_biome_id(&self, biome_zoom_seed: i64, pos: BlockPos) -> u16 {
+        let local_x = pos.x() & 15;
+        let local_z = pos.z() & 15;
+        if (2..=13).contains(&local_x) && (2..=13).contains(&local_z) {
+            let chunk_x = SectionPos::block_to_section_coord(pos.x());
+            let chunk_z = SectionPos::block_to_section_coord(pos.z());
+            let uniform_biome =
+                self.with_cached_chunk(chunk_x, chunk_z, ChunkStatus::Biomes, |chunk| {
+                    let sections = chunk.chunk.sections();
+                    let section_count = sections.sections.len();
+                    let parent_y = (pos.y() - 2) >> 2;
+                    let (sec0, _) =
+                        Self::biome_quart_y_indices(self.min_y(), section_count, parent_y);
+                    let (sec1, _) =
+                        Self::biome_quart_y_indices(self.min_y(), section_count, parent_y + 1);
+                    if let BiomePalette::Homogeneous(id0) = sections.sections[sec0].read().biomes {
+                        if sec0 == sec1 {
+                            return Some(id0);
+                        }
+                        if let BiomePalette::Homogeneous(id1) =
+                            sections.sections[sec1].read().biomes
+                            && id0 == id1
+                        {
+                            return Some(id0);
+                        }
+                    }
+                    None
+                });
+            if let Some(id) = uniform_biome {
+                return id;
+            }
+        }
+
+        fuzzed_biome_at_block(biome_zoom_seed, pos, |quart| {
+            self.noise_biome_id(quart.x, quart.y, quart.z)
+        })
+    }
+
     /// Sets a block state if the position is inside the step's write radius.
     ///
     /// Returns whether the write was accepted by the region. Positions outside the write
@@ -818,8 +862,8 @@ impl<'a> WorldGenRegion<'a> {
         heightmap_type: HeightmapType,
         chunk_x: i32,
         chunk_z: i32,
-        local_x_range: std::ops::RangeInclusive<usize>,
-        local_z_range: std::ops::RangeInclusive<usize>,
+        x_bounds: RangeInclusive<usize>,
+        z_bounds: RangeInclusive<usize>,
         min_height: i32,
     ) -> Option<bool> {
         let cache_index = self.chunk_cache_index(chunk_x, chunk_z)?;
@@ -835,9 +879,9 @@ impl<'a> WorldGenRegion<'a> {
 
         let heightmaps = self.worldgen_heightmaps.borrow();
         let columns = heightmaps.get(cache_index)?.get(heightmap_type)?;
-        for local_z in local_z_range {
+        for local_z in z_bounds {
             let row = &columns[local_z * 16..(local_z + 1) * 16];
-            if row[*local_x_range.start()..=*local_x_range.end()]
+            if row[*x_bounds.start()..=*x_bounds.end()]
                 .iter()
                 .any(|&height| height >= min_height)
             {

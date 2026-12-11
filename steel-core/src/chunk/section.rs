@@ -373,9 +373,9 @@ impl StableAirOccupancy {
         air_indices: &[u16],
         rows: &mut [u16; STABLE_AIR_OCCUPANCY_ROW_COUNT],
     ) {
-        match air_indices {
-            &[a] => Self::fill_rows_with_predicate::<BITS>(words, rows, |idx| idx != a),
-            &[a, b] => {
+        match *air_indices {
+            [a] => Self::fill_rows_with_predicate::<BITS>(words, rows, |idx| idx != a),
+            [a, b] => {
                 Self::fill_rows_with_predicate::<BITS>(words, rows, |idx| idx != a && idx != b);
             }
             _ => Self::fill_rows_with_predicate::<BITS>(words, rows, |idx| {

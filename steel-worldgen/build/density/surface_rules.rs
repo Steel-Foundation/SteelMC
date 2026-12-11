@@ -399,7 +399,7 @@ impl SurfaceRuleTranspiler {
                     };
                 let true_y = self.resolve_anchor(true_at_and_below);
                 let false_y = self.resolve_anchor(false_at_and_above);
-                quote! { ctx.system.vertical_gradient(#gradient_index, ctx.block_x, ctx.block_y, ctx.block_z, #true_y, #false_y) }
+                quote! { ctx.vertical_gradient(#gradient_index, #true_y, #false_y) }
             }
             SurfaceConditionJson::YAbove {
                 anchor,

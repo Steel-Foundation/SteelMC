@@ -1193,8 +1193,13 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
             let combined_richness = format_ident!("combine_material_ore_vein_{index}_richness");
             let value_index = index * 2;
             quote! {
-                out[#value_index] = #combined_density(self, cache, interpolated, x, y, z) as f32;
-                out[#value_index + 1] = #combined_richness(self, cache, interpolated, x, y, z) as f32;
+                let density = #combined_density(self, cache, interpolated, x, y, z) as f32;
+                out[#value_index] = density;
+                out[#value_index + 1] = if density > 0.0 {
+                    #combined_richness(self, cache, interpolated, x, y, z) as f32
+                } else {
+                    0.0
+                };
             }
         })
         .collect();

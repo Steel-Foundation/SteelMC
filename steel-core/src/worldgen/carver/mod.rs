@@ -27,6 +27,7 @@ use steel_worldgen::noise::{Aquifer, AquiferResult};
 use steel_worldgen::surface::{SurfaceConditionNoiseCache, SurfaceRuleContext};
 
 use crate::chunk::heightmap::Heightmap;
+use crate::worldgen::generator::vanilla::has_active_ore_vein;
 use crate::worldgen::generator::{GenerationChunk, TerrainPhase};
 use crate::worldgen::material_ore_vein_column_range;
 use crate::worldgen::surface::SurfaceSystem;
@@ -158,6 +159,7 @@ impl<N: DimensionNoises> CarvingContext<'_, N> {
             if let Some(values) = self
                 .material_ore_vein_values
                 .get(offset..offset + value_count)
+                && has_active_ore_vein(values)
             {
                 N::fill_prefilled_material_ore_vein_results(
                     self.noises,

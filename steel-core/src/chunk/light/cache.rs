@@ -2,7 +2,7 @@ use std::iter::FusedIterator;
 
 use steel_utils::{BlockPos, ChunkPos, Direction, SectionPos};
 
-use super::LightSectionRange;
+use super::{LightAxisDirection, LightSectionRange};
 
 /// Horizontal cache radius used by `ScalableLux` light propagation.
 pub const LIGHT_CACHE_RADIUS: i32 = 2;
@@ -712,12 +712,14 @@ impl LightCacheLayout {
     }
 
     /// Returns cache slot data for a block position.
+    #[inline]
     #[must_use]
     pub fn cached_block(self, block_pos: BlockPos) -> Option<CachedLightBlock> {
         self.cached_block_by_coords(block_pos.x(), block_pos.y(), block_pos.z())
     }
 
     /// Returns cache slot data for block coordinates.
+    #[inline]
     #[must_use]
     pub fn cached_block_by_coords(
         self,
@@ -739,6 +741,7 @@ impl LightCacheLayout {
     }
 
     /// Returns cache slot data for a cached block's neighboring block.
+    #[inline]
     #[must_use]
     pub fn cached_neighbor(
         self,
@@ -753,7 +756,48 @@ impl LightCacheLayout {
         )
     }
 
+    /// Returns cache slot data for an axis-direction neighbor, reusing `section_slot`
+    /// directly when the step stays inside the same 16x16x16 section.
+    #[inline]
+    #[must_use]
+    pub fn cached_neighbor_axis(
+        self,
+        cached_block: CachedLightBlock,
+        direction: LightAxisDirection,
+    ) -> Option<CachedLightBlock> {
+        let local = cached_block.local_index;
+        let pos = cached_block.block_pos;
+        let intra_section = match direction {
+            LightAxisDirection::PositiveX if (local & 15) != 15 => Some((1, 0, 0, local + 1)),
+            LightAxisDirection::NegativeX if (local & 15) != 0 => Some((-1, 0, 0, local - 1)),
+            LightAxisDirection::PositiveZ if ((local >> 4) & 15) != 15 => {
+                Some((0, 0, 1, local + 16))
+            }
+            LightAxisDirection::NegativeZ if ((local >> 4) & 15) != 0 => {
+                Some((0, 0, -1, local - 16))
+            }
+            LightAxisDirection::PositiveY if local < 3840 => Some((0, 1, 0, local + 256)),
+            LightAxisDirection::NegativeY if local >= 256 => Some((0, -1, 0, local - 256)),
+            _ => None,
+        };
+        if let Some((dx, dy, dz, local_index)) = intra_section {
+            return Some(CachedLightBlock {
+                block_pos: pos.offset(dx, dy, dz),
+                section_slot: cached_block.section_slot,
+                local_index,
+            });
+        }
+
+        let (dx, dy, dz) = direction.offset();
+        self.cached_block_by_coords(
+            pos.x().checked_add(dx)?,
+            pos.y().checked_add(dy)?,
+            pos.z().checked_add(dz)?,
+        )
+    }
+
     /// Decodes a packed queue position and returns its cache slot data.
+    #[inline]
     #[must_use]
     pub fn cached_block_from_packed(self, packed: PackedLightBlockPos) -> Option<CachedLightBlock> {
         self.cached_block(self.decode_block_pos(packed)?)

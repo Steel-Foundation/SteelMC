@@ -153,8 +153,10 @@ impl SkyLightPropagationContext<'_, '_, '_> {
         let mut level = 0;
 
         for axis_direction in LightAxisDirection::ALL {
-            let neighbor_pos = Self::offset(block_pos, axis_direction);
-            let Some(neighbor_block) = self.layout.cached_block(neighbor_pos) else {
+            let Some(neighbor_block) = self
+                .layout
+                .cached_neighbor_axis(cached_block, axis_direction)
+            else {
                 continue;
             };
             let neighbor_level = self.light.get(neighbor_block);

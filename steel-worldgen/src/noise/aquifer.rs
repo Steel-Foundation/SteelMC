@@ -7,6 +7,7 @@
 //! Barrier pressure between neighboring aquifer cells creates solid rock
 //! walls between fluid pockets.
 
+use std::mem::swap;
 use std::simd::i32x4;
 use std::sync::Arc;
 
@@ -598,6 +599,7 @@ impl<N: DimensionNoises> Aquifer<N> {
         self.compute_substance_in_cavity(noises, world_x, world_y, world_z, density)
     }
 
+    #[inline(never)]
     fn compute_substance_in_cavity(
         &mut self,
         noises: &N,
@@ -703,39 +705,37 @@ impl<N: DimensionNoises> Aquifer<N> {
             dists[base..base + 4].copy_from_slice(&dist_v.to_array());
         }
 
-        let mut dist_sq = [i32::MAX; 4];
-        let mut closest_idx = [0usize; 4];
-
+        // Pack `(dist_sq << 4) | (15 - i)` so `<` preserves vanilla's `dist_sq[k] >= new_dist`
+        // tie-breaking (later cell index wins equal distance) using branchless cmov swaps.
+        let mut top = [u64::MAX; 4];
         for (i, &new_dist) in dists.iter().enumerate() {
-            let index = self.col_cache.cell_idx[i] as usize;
-
-            // Insert into sorted top-4
-            if dist_sq[0] >= new_dist {
-                dist_sq[3] = dist_sq[2];
-                closest_idx[3] = closest_idx[2];
-                dist_sq[2] = dist_sq[1];
-                closest_idx[2] = closest_idx[1];
-                dist_sq[1] = dist_sq[0];
-                closest_idx[1] = closest_idx[0];
-                dist_sq[0] = new_dist;
-                closest_idx[0] = index;
-            } else if dist_sq[1] >= new_dist {
-                dist_sq[3] = dist_sq[2];
-                closest_idx[3] = closest_idx[2];
-                dist_sq[2] = dist_sq[1];
-                closest_idx[2] = closest_idx[1];
-                dist_sq[1] = new_dist;
-                closest_idx[1] = index;
-            } else if dist_sq[2] >= new_dist {
-                dist_sq[3] = dist_sq[2];
-                closest_idx[3] = closest_idx[2];
-                dist_sq[2] = new_dist;
-                closest_idx[2] = index;
-            } else if dist_sq[3] >= new_dist {
-                dist_sq[3] = new_dist;
-                closest_idx[3] = index;
+            let mut candidate = (u64::from(new_dist as u32) << 4) | ((15 - i) as u64);
+            if candidate < top[0] {
+                swap(&mut candidate, &mut top[0]);
+            }
+            if candidate < top[1] {
+                swap(&mut candidate, &mut top[1]);
+            }
+            if candidate < top[2] {
+                swap(&mut candidate, &mut top[2]);
+            }
+            if candidate < top[3] {
+                top[3] = candidate;
             }
         }
+
+        let dist_sq = [
+            (top[0] >> 4) as i32,
+            (top[1] >> 4) as i32,
+            (top[2] >> 4) as i32,
+            (top[3] >> 4) as i32,
+        ];
+        let closest_idx = [
+            self.col_cache.cell_idx[15 - (top[0] & 0xF) as usize] as usize,
+            self.col_cache.cell_idx[15 - (top[1] & 0xF) as usize] as usize,
+            self.col_cache.cell_idx[15 - (top[2] & 0xF) as usize] as usize,
+            self.col_cache.cell_idx[15 - (top[3] & 0xF) as usize] as usize,
+        ];
 
         let status1 = self.get_aquifer_status(closest_idx[0], noises);
         let fluid_at = status1.at(world_y);

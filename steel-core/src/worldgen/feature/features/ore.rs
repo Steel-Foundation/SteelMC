@@ -228,6 +228,7 @@ impl FeatureDecorationRunner {
 
     #[expect(
         clippy::too_many_arguments,
+        clippy::too_many_lines,
         reason = "keeps the vanilla ore candidate loop monomorphized without hiding state"
     )]
     fn collect_ore_candidates<const PROFILE: bool>(
@@ -290,8 +291,35 @@ impl FeatureDecorationRunner {
                 i64::from(y_max) - i64::from(y_start),
                 i64::from(z_max) - i64::from(z_start),
             );
+            let size_xz_y_usize = usize::try_from(search_volume.size_xz_y).ok();
+            let direct_tested = max_tested_index.is_some() && size_xz_y_usize.is_some();
             if let Some(max_index) = max_tested_index {
                 tested.ensure_index_capacity(max_index);
+            }
+            let z_step = size_xz_y_usize.unwrap_or(0);
+            let mut active_section: Option<(PendingOreSectionKey, usize)> = None;
+
+            if !PROFILE && batch_no_air_exposure && direct_tested {
+                collect_batched_ore_node_candidates(
+                    node[0],
+                    radius,
+                    x_min,
+                    x_max,
+                    y_min,
+                    z_min,
+                    x_start,
+                    y_start,
+                    min_y,
+                    search_volume.size_xz,
+                    z_offset_start * search_volume.size_xz_y,
+                    z_step,
+                    y_dists,
+                    z_dists,
+                    tested.words.as_mut_slice(),
+                    pending_no_air_sections,
+                    &mut active_section,
+                );
+                continue;
             }
 
             for x in x_min..=x_max {
@@ -304,23 +332,24 @@ impl FeatureDecorationRunner {
                 let chunk_x = SectionPos::block_to_section_coord(x);
                 let local_x = (x & 15) as u8;
 
-                for (y, &y_distance_squared) in (y_min..=y_max).zip(y_dists) {
+                for (y_step, &y_distance_squared) in y_dists.iter().enumerate() {
                     let x_y_distance_squared = x_distance_squared + y_distance_squared;
                     if x_y_distance_squared >= 1.0 {
                         continue;
                     }
+                    let y = y_min + y_step as i32;
                     let y_offset = i64::from(y) - i64::from(y_start);
                     let xy_index = x_offset + y_offset * search_volume.size_xz;
                     let section_index = ((y - min_y) as usize) >> 4;
                     let local_y = (y & 15) as u8;
 
                     let mut z_offset = z_offset_start;
-                    for (z, &z_distance_squared) in (z_min..=z_max).zip(z_dists) {
+                    for (z_step_i, &z_distance_squared) in z_dists.iter().enumerate() {
                         if x_y_distance_squared + z_distance_squared < 1.0 {
                             if PROFILE {
                                 sections.record_ore_candidate_position();
                             }
-                            let tested_index = if max_tested_index.is_some() {
+                            let tested_index = if direct_tested {
                                 (xy_index + z_offset * search_volume.size_xz_y) as usize
                             } else {
                                 let Some(index) =
@@ -335,6 +364,7 @@ impl FeatureDecorationRunner {
                                 if PROFILE {
                                     sections.record_ore_unique_position();
                                 }
+                                let z = z_min + z_step_i as i32;
                                 if batch_no_air_exposure {
                                     let section_key = PendingOreSectionKey {
                                         chunk_x,
@@ -348,8 +378,9 @@ impl FeatureDecorationRunner {
                                     ) else {
                                         panic!("masked ore section-local position escaped section");
                                     };
-                                    push_pending_ore_position(
+                                    push_pending_ore_position_cached(
                                         pending_no_air_sections,
+                                        &mut active_section,
                                         section_key,
                                         pos,
                                     );
@@ -745,28 +776,123 @@ impl ResolvedOreTarget {
     }
 }
 
+#[inline(never)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "isolated hot inner loop to prevent register spills inside do_place_ore"
+)]
+fn collect_batched_ore_node_candidates(
+    node_x: f64,
+    radius: f64,
+    x_min: i32,
+    x_max: i32,
+    y_min: i32,
+    z_min: i32,
+    x_start: i32,
+    y_start: i32,
+    min_y: i32,
+    size_xz: i64,
+    z_base_offset: i64,
+    z_step: usize,
+    y_dists: &[f64],
+    z_dists: &[f64],
+    tested_words: &mut [u64],
+    pending_no_air_sections: &mut SmallVec<[PendingOreSection; 8]>,
+    active_section: &mut Option<(PendingOreSectionKey, usize)>,
+) {
+    for x in x_min..=x_max {
+        let x_distance = (f64::from(x) + 0.5 - node_x) / radius;
+        let x_distance_squared = x_distance * x_distance;
+        if x_distance_squared >= 1.0 {
+            continue;
+        }
+        let x_offset = i64::from(x) - i64::from(x_start);
+        let chunk_x = SectionPos::block_to_section_coord(x);
+        let local_x = (x & 15) as u8;
+
+        for (y_step, &y_distance_squared) in y_dists.iter().enumerate() {
+            let x_y_distance_squared = x_distance_squared + y_distance_squared;
+            if x_y_distance_squared >= 1.0 {
+                continue;
+            }
+            let y = y_min + y_step as i32;
+            let y_offset = i64::from(y) - i64::from(y_start);
+            let section_index = ((y - min_y) as usize) >> 4;
+            let local_y = (y & 15) as u8;
+            let mut tested_index = (x_offset + y_offset * size_xz + z_base_offset) as usize;
+
+            for (z_step_i, &z_distance_squared) in z_dists.iter().enumerate() {
+                if x_y_distance_squared + z_distance_squared < 1.0 {
+                    let word_index = tested_index / u64::BITS as usize;
+                    let mask = 1_u64 << (tested_index % u64::BITS as usize);
+                    let word = &mut tested_words[word_index];
+                    if *word & mask == 0 {
+                        *word |= mask;
+                        let z = z_min + z_step_i as i32;
+                        let section_key = PendingOreSectionKey {
+                            chunk_x,
+                            chunk_z: SectionPos::block_to_section_coord(z),
+                            section_index,
+                        };
+                        let Some(pos) =
+                            PackedSectionBlockPos::from_local_xyz(local_x, local_y, (z & 15) as u8)
+                        else {
+                            panic!("masked ore section-local position escaped section");
+                        };
+                        push_pending_ore_position_cached(
+                            pending_no_air_sections,
+                            active_section,
+                            section_key,
+                            pos,
+                        );
+                    }
+                }
+                tested_index += z_step;
+            }
+        }
+    }
+}
+
 #[inline]
-fn push_pending_ore_position(
+fn push_pending_ore_position_cached(
     sections: &mut SmallVec<[PendingOreSection; 8]>,
+    active: &mut Option<(PendingOreSectionKey, usize)>,
     key: PendingOreSectionKey,
     pos: PackedSectionBlockPos,
 ) {
-    if let Some(section) = sections.last_mut()
-        && section.key == key
+    if let Some((active_key, active_idx)) = *active
+        && active_key == key
+    {
+        sections[active_idx].positions.push(pos);
+        return;
+    }
+
+    push_pending_ore_position_slow(sections, active, key, pos);
+}
+
+#[cold]
+fn push_pending_ore_position_slow(
+    sections: &mut SmallVec<[PendingOreSection; 8]>,
+    active: &mut Option<(PendingOreSectionKey, usize)>,
+    key: PendingOreSectionKey,
+    pos: PackedSectionBlockPos,
+) {
+    if let Some((idx, section)) = sections
+        .iter_mut()
+        .enumerate()
+        .find(|(_, section)| section.key == key)
     {
         section.positions.push(pos);
+        *active = Some((key, idx));
         return;
     }
 
-    if let Some(section) = sections.iter_mut().find(|section| section.key == key) {
-        section.positions.push(pos);
-        return;
-    }
-
+    let idx = sections.len();
     sections.push(PendingOreSection {
         key,
         positions: smallvec::smallvec![pos],
     });
+    *active = Some((key, idx));
 }
 
 impl OreTestedPositions {

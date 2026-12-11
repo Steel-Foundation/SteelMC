@@ -145,6 +145,32 @@ impl<'a> SurfaceRuleContext<'a> {
         Some(biome_id)
     }
 
+    /// Evaluates a vertical gradient condition, short-circuiting outside the
+    /// gradient band before dispatching to the provider's positional random.
+    #[inline]
+    #[must_use]
+    pub fn vertical_gradient(
+        &self,
+        gradient_index: usize,
+        true_at_and_below: i32,
+        false_at_and_above: i32,
+    ) -> bool {
+        if self.block_y <= true_at_and_below {
+            return true;
+        }
+        if self.block_y >= false_at_and_above {
+            return false;
+        }
+        self.system.vertical_gradient(
+            gradient_index,
+            self.block_x,
+            self.block_y,
+            self.block_z,
+            true_at_and_below,
+            false_at_and_above,
+        )
+    }
+
     /// Lazily evaluates the vanilla temperature surface condition.
     #[must_use]
     pub fn cold_enough_to_snow(&mut self) -> bool {

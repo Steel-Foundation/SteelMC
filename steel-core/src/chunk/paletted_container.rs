@@ -286,7 +286,7 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
     #[expect(clippy::boxed_local, reason = "callers pass boxed cubes from worldgen")]
     pub fn from_cube(cube: Box<Cube<V, DIM>>) -> Self {
         let total = Self::VOLUME;
-        debug_assert!(total <= usize::from(u16::MAX));
+        debug_assert!(u16::try_from(total).is_ok());
         let flat = cube.as_flattened().as_flattened();
 
         // Fast path for homogeneous sections: zero heap allocations.

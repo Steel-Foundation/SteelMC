@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::simd::{f64x4, i64x4, num::SimdInt};
 use std::{cell::Cell, iter, marker::PhantomData, sync::Arc};
 
 use glam::{DVec3, IVec3};
@@ -889,6 +890,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                             let offset = relative_y * material_ore_vein_value_count;
                             if let Some(values) =
                                 material_column.get(offset..offset + material_ore_vein_value_count)
+                                && has_active_ore_vein(values)
                             {
                                 material_ore_vein_results.fill(None);
                                 N::fill_prefilled_material_ore_vein_results(
@@ -1167,24 +1169,46 @@ where
     }
 }
 
+// ── Material ore-vein helper ──────────────────────────────────────────────────
+
+#[inline]
+pub(crate) fn has_active_ore_vein(values: &[f32]) -> bool {
+    match values {
+        [d0, _, d1, _] => *d0 > 0.0 || *d1 > 0.0,
+        [d0, _] => *d0 > 0.0,
+        _ => values.as_chunks::<2>().0.iter().any(|pair| pair[0] > 0.0),
+    }
+}
+
 // ── BiomeManager biome zoom helpers ──────────────────────────────────────────
+
+const LCG_MULTIPLIER: i64 = 6_364_136_223_846_793_005;
+const LCG_INCREMENT: i64 = 1_442_695_040_888_963_407;
 
 /// Vanilla's `LinearCongruentialGenerator.next()`.
 #[inline]
 pub(super) const fn lcg_next(mut rval: i64, c: i64) -> i64 {
     rval = rval.wrapping_mul(
-        rval.wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407),
+        rval.wrapping_mul(LCG_MULTIPLIER)
+            .wrapping_add(LCG_INCREMENT),
     );
     rval = rval.wrapping_add(c);
     rval
 }
 
+#[inline]
+pub(super) fn lcg_next_x4(rval: i64x4, c: i64x4) -> i64x4 {
+    let mul = i64x4::splat(LCG_MULTIPLIER);
+    let add = i64x4::splat(LCG_INCREMENT);
+    rval * (rval * mul + add) + c
+}
+
 /// Vanilla's `BiomeManager.getFiddle()`.
 #[inline]
-pub(super) fn get_fiddle(rval: i64) -> f64 {
-    let uniform = ((rval >> 24).rem_euclid(1024)) as f64 / 1024.0;
-    (uniform - 0.5) * 0.9
+pub(super) fn get_fiddle_x4(rval: i64x4) -> f64x4 {
+    let masked = (rval >> i64x4::splat(24)) & i64x4::splat(1023);
+    let uniform = masked.cast::<f64>() * f64x4::splat(1.0 / 1024.0);
+    (uniform - f64x4::splat(0.5)) * f64x4::splat(0.9)
 }
 
 /// Single-shot fuzzed biome lookup at a block position. Matches vanilla's
@@ -1207,6 +1231,10 @@ pub(crate) fn fuzzed_biome_at_block<F: FnMut(IVec3) -> u16>(
 
 /// Selects the quart cell before its biome is read, allowing callers to request
 /// the cell's chunk without substituting generator output for persisted biomes.
+#[expect(
+    clippy::similar_names,
+    reason = "SIMD quart coordinate and offset vectors mirror the x/y/z axes"
+)]
 pub(crate) fn fuzzed_biome_quart_position(biome_zoom_seed: i64, pos: BlockPos) -> IVec3 {
     let abs = pos.0 - IVec3::splat(2);
     let parent = IVec3::new(abs.x >> 2, abs.y >> 2, abs.z >> 2);
@@ -1214,43 +1242,55 @@ pub(crate) fn fuzzed_biome_quart_position(biome_zoom_seed: i64, pos: BlockPos) -
         f64::from(abs.x & 3),
         f64::from(abs.y & 3),
         f64::from(abs.z & 3),
-    ) / 4.0;
+    ) * 0.25;
+
+    let seed_v = i64x4::splat(biome_zoom_seed);
+    let cy_v = i64x4::from_array([
+        i64::from(parent.y),
+        i64::from(parent.y),
+        i64::from(parent.y + 1),
+        i64::from(parent.y + 1),
+    ]);
+    let cz_v = i64x4::from_array([
+        i64::from(parent.z),
+        i64::from(parent.z + 1),
+        i64::from(parent.z),
+        i64::from(parent.z + 1),
+    ]);
+    let dy_v = f64x4::from_array([fract.y, fract.y, fract.y - 1.0, fract.y - 1.0]);
+    let dz_v = f64x4::from_array([fract.z, fract.z - 1.0, fract.z, fract.z - 1.0]);
 
     let mut min_i = 0usize;
     let mut min_dist = f64::INFINITY;
 
-    for i in 0..8usize {
-        let x_even = (i & 4) == 0;
-        let y_even = (i & 2) == 0;
-        let z_even = (i & 1) == 0;
-        let cx = if x_even { parent.x } else { parent.x + 1 };
-        let cy = if y_even { parent.y } else { parent.y + 1 };
-        let cz = if z_even { parent.z } else { parent.z + 1 };
-        let dx = if x_even { fract.x } else { fract.x - 1.0 };
-        let dy = if y_even { fract.y } else { fract.y - 1.0 };
-        let dz = if z_even { fract.z } else { fract.z - 1.0 };
+    for cx_off in 0..2usize {
+        let cx = i64::from(parent.x + cx_off as i32);
+        let dx_v = f64x4::splat(if cx_off == 0 { fract.x } else { fract.x - 1.0 });
+        let cx_v = i64x4::splat(cx);
 
-        // BiomeManager.getFiddledDistance — identical sequence to
-        // FuzzedBiomeColumn::compute_cy_group but without the column cache.
-        let mut rval = lcg_next(biome_zoom_seed, i64::from(cx));
-        rval = lcg_next(rval, i64::from(cy));
-        rval = lcg_next(rval, i64::from(cz));
-        rval = lcg_next(rval, i64::from(cx));
-        rval = lcg_next(rval, i64::from(cy));
-        rval = lcg_next(rval, i64::from(cz));
-        let fx = get_fiddle(rval);
-        rval = lcg_next(rval, biome_zoom_seed);
-        let fy = get_fiddle(rval);
-        rval = lcg_next(rval, biome_zoom_seed);
-        let fz = get_fiddle(rval);
+        let rval_cx = i64x4::splat(lcg_next(biome_zoom_seed, cx));
+        let mut rval = lcg_next_x4(rval_cx, cy_v);
+        rval = lcg_next_x4(rval, cz_v);
+        rval = lcg_next_x4(rval, cx_v);
+        rval = lcg_next_x4(rval, cy_v);
+        rval = lcg_next_x4(rval, cz_v);
+        let fx = get_fiddle_x4(rval);
+        rval = lcg_next_x4(rval, seed_v);
+        let fy = get_fiddle_x4(rval);
+        rval = lcg_next_x4(rval, seed_v);
+        let fz = get_fiddle_x4(rval);
 
-        let dx = dx + fx;
-        let dy = dy + fy;
-        let dz = dz + fz;
-        let dist = dz * dz + dy * dy + dx * dx;
-        if min_dist > dist {
-            min_i = i;
-            min_dist = dist;
+        let dx = dx_v + fx;
+        let dy = dy_v + fy;
+        let dz = dz_v + fz;
+        // Preserve vanilla's `(dz^2 + dy^2) + dx^2` floating-point addition order.
+        let dists = ((dz * dz + dy * dy) + dx * dx).to_array();
+        let base = cx_off * 4;
+        for (lane, dist) in dists.into_iter().enumerate() {
+            if min_dist > dist {
+                min_i = base + lane;
+                min_dist = dist;
+            }
         }
     }
 
