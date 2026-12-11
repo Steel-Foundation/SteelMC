@@ -13,7 +13,7 @@ use steel_protocol::packets::common::{
 };
 use steel_protocol::packets::game::{EquipmentSlotItem, SPlayerInput, SSetCreativeModeSlot};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
-use steel_registry::blocks::properties::{BlockStateProperties, Direction};
+use steel_registry::blocks::properties::{BlockStateProperties, Direction, DoubleBlockHalf};
 use steel_registry::data_component_predicate::DataComponentMatchers;
 use steel_registry::data_components::vanilla_components::{CAN_BREAK, EQUIPPABLE};
 use steel_registry::data_components::{AdventureModePredicate, BlockPredicate};
@@ -1910,6 +1910,61 @@ fn monster_prevents_rest_blocks_sleeping_near_a_bed() {
         "a monster nearby must yield the not-safe problem, got {result:?}"
     );
     assert!(!player.is_sleeping());
+}
+
+#[test]
+fn shears_lose_one_durability_when_mining_either_half_of_tall_grass() {
+    init_vanilla_registry();
+    init_behaviors();
+
+    let world_fixture = fresh_test_world("shears_mine_tall_grass");
+    let world = &world_fixture.world;
+    let lower_pos = BlockPos::new(1, 64, 0);
+    let upper_pos = lower_pos.above();
+    insert_ready_full_chunk(world, ChunkPos::from_block_pos(lower_pos));
+    assert!(world.set_block(
+        lower_pos.below(),
+        vanilla_blocks::DIRT.default_state(),
+        UpdateFlags::UPDATE_NONE,
+    ));
+
+    let player = test_player(Arc::clone(world));
+    player.base.set_position_local(DVec3::new(1.0, 64.0, 0.0));
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::new(&vanilla_items::SHEARS));
+
+    let lower = vanilla_blocks::TALL_GRASS.default_state();
+    let upper = lower.set_value(
+        &BlockStateProperties::DOUBLE_BLOCK_HALF,
+        DoubleBlockHalf::Upper,
+    );
+    let item_used = vanilla_stat_types::ITEM_USED.get(&vanilla_items::SHEARS);
+    for (pos, expected_damage) in [(lower_pos, 1), (upper_pos, 2)] {
+        assert!(world.set_block(lower_pos, lower, UpdateFlags::UPDATE_NONE));
+        assert!(world.set_block(upper_pos, upper, UpdateFlags::UPDATE_NONE));
+
+        player.block_breaking.lock().handle_block_break_action(
+            &player,
+            world,
+            pos,
+            BlockBreakAction::Start,
+            Direction::Up,
+        );
+
+        assert!(world.get_block_state(lower_pos).is_air());
+        assert!(world.get_block_state(upper_pos).is_air());
+        assert_eq!(
+            player
+                .inventory
+                .lock()
+                .get_selected_item()
+                .get_damage_value(),
+            expected_damage,
+        );
+        assert_eq!(player.stats.lock().get(&item_used), expected_damage);
+    }
 }
 
 #[test]

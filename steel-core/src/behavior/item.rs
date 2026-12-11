@@ -6,6 +6,7 @@ use std::sync::Arc;
 use text_components::{Modifier as _, TextComponent};
 
 use steel_protocol::packets::game::SoundSource;
+use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::data_components::Consumable;
 pub use steel_registry::data_components::vanilla_components::ItemUseAnimation;
 use steel_registry::data_components::vanilla_components::{
@@ -21,6 +22,7 @@ use steel_registry::{
     ItemStackTemplate, REGISTRY, RegistryEntry, RegistryExt, sound_events, vanilla_game_events,
     vanilla_items,
 };
+use steel_utils::BlockStateId;
 use steel_utils::translations::CHAT_SQUARE_BRACKETS;
 use steel_utils::types::{InteractionHand, SignTextSlot};
 
@@ -523,6 +525,17 @@ pub trait ItemBehavior: Send + Sync {
         stack
             .get_weapon()
             .map(|weapon| weapon.item_damage_per_attack)
+    }
+
+    /// Returns how much durability this tool consumes after mining this block.
+    fn item_damage_per_block(&self, stack: &ItemStack, state: BlockStateId) -> Option<i32> {
+        let tool = stack.get_tool()?;
+        let damage = if state.get_block().config.destroy_time != 0.0 {
+            tool.damage_per_block
+        } else {
+            0
+        };
+        Some(damage)
     }
 
     /// Whether this item may be stored inside container items such as shulker
