@@ -41,7 +41,7 @@ impl Goal for SquidRandomMovementGoal {
     }
 
     fn tick(&mut self, mob: &Mob<'_>) {
-        let Some(squid) = mob.entity().downcast_ref::<SquidEntity>() else {
+        let Some(squid) = mob.downcast_ref::<SquidEntity>() else {
             return;
         };
         if mob.no_action_time() > wander::NO_ACTION_TIME_LIMIT {
@@ -96,7 +96,7 @@ impl Goal for SquidFleeGoal {
         let Some(attacker) = mob.last_hurt_by_mob() else {
             return;
         };
-        let Some(squid) = mob.entity().downcast_ref::<SquidEntity>() else {
+        let Some(squid) = mob.downcast_ref::<SquidEntity>() else {
             return;
         };
         let Some(world) = mob.level() else {

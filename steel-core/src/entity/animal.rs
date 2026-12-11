@@ -255,8 +255,7 @@ impl<'a> Animal<'a> {
                 state.love_cause = Some(player.gameprofile.id());
             }
         }
-        self.entity()
-            .broadcast_entity_event(EntityStatus::InLoveHearts);
+        self.broadcast_entity_event(EntityStatus::InLoveHearts);
     }
 
     /// Ends love mode without clearing its cause (`Animal.resetLove`).
@@ -268,8 +267,8 @@ impl<'a> Animal<'a> {
     /// of the same type, both in love (`Animal.canMate`).
     #[must_use]
     pub fn can_mate(&self, partner: &Animal<'_>) -> bool {
-        self.entity().uuid() != partner.entity().uuid()
-            && self.entity().entity_type() == partner.entity().entity_type()
+        self.uuid() != partner.uuid()
+            && self.entity_type() == partner.entity_type()
             && self.is_in_love()
             && partner.is_in_love()
     }
@@ -284,16 +283,16 @@ impl<'a> Animal<'a> {
         let Some(offspring_ageable) = Ageable::of(offspring.as_ref()) else {
             log::error!(
                 "breeding entity type {} created non-ageable offspring",
-                self.entity().entity_type().key
+                self.entity_type().key
             );
             return;
         };
         offspring_ageable.set_baby(true);
-        if let Err(error) = offspring.try_set_position(self.entity().position()) {
+        if let Err(error) = offspring.try_set_position(self.position()) {
             log::error!(
                 "failed to position breeding offspring {} at parent {}: {error}",
                 offspring.id(),
-                self.entity().id()
+                self.id()
             );
             return;
         }
@@ -305,7 +304,7 @@ impl<'a> Animal<'a> {
         if let Err(error) = world.try_add_entity(offspring) {
             log::error!(
                 "failed to add breeding offspring for entity {} to world: {error}",
-                self.entity().id()
+                self.id()
             );
         }
     }
@@ -320,14 +319,13 @@ impl<'a> Animal<'a> {
         partner.set_age(PARENT_AGE_AFTER_BREEDING);
         self.reset_love();
         partner.reset_love();
-        self.entity()
-            .broadcast_entity_event(EntityStatus::InLoveHearts);
+        self.broadcast_entity_event(EntityStatus::InLoveHearts);
 
         if world.get_game_rule(&MOB_DROPS) {
             let orb: SharedEntity = ExperienceOrbEntity::with_value(
                 &vanilla_entities::EXPERIENCE_ORB,
                 next_entity_id(),
-                self.entity().position(),
+                self.position(),
                 rand::random_range(BREEDING_XP),
                 Arc::downgrade(world),
             );

@@ -125,14 +125,8 @@ impl<'a> Ageable<'a> {
         })
     }
 
-    /// Returns the entity this view belongs to.
-    #[must_use]
-    pub const fn entity(&self) -> &'a dyn Entity {
-        self.mob.entity()
-    }
-
     fn with_synced<R>(&self, f: impl FnOnce(&mut AgeableMobEntityData) -> R) -> Option<R> {
-        let synced = self.entity().synced_data()?;
+        let synced = self.synced_data()?;
         let mut data = synced.lock_data();
         data.ageable_mob_layer_mut().map(f)
     }
@@ -158,7 +152,7 @@ impl<'a> Ageable<'a> {
             // Vanilla refreshes from `onSyncedDataUpdated(DATA_BABY_ID)`.
             // TODO: `ageBoundaryReached` also dismounts grown mobs from boats
             // without space for them.
-            self.entity().refresh_dimensions();
+            self.refresh_dimensions();
         }
     }
 
@@ -242,17 +236,13 @@ impl<'a> Ageable<'a> {
     /// Creates a same-type entity at this mob's position to become offspring.
     #[must_use]
     pub fn create_offspring(&self, world: &Arc<World>) -> Option<SharedEntity> {
-        ENTITIES.create(
-            self.entity().entity_type(),
-            self.entity().position(),
-            Arc::downgrade(world),
-        )
+        ENTITIES.create(self.entity_type(), self.position(), Arc::downgrade(world))
     }
 
     /// `AgeableMob.aiStep` after `super`: forced-growth particles, natural growth
     /// and the age-lock particles.
     pub fn tick_age(&self) {
-        let world = self.entity().level();
+        let world = self.level();
         let forced_age_particle = {
             let mut state = self.age.state.lock();
             let send = state.forced_age_timer > 0
@@ -277,7 +267,7 @@ impl<'a> Ageable<'a> {
             );
         }
 
-        if self.entity().is_alive() {
+        if self.is_alive() {
             let age = self.age();
             if self.can_age_up() {
                 self.set_age(age + 1);

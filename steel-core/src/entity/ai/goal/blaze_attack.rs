@@ -201,7 +201,7 @@ impl Goal for BlazeAttackGoal {
 /// The charged flag lives in the blaze's synced data, so the goal reaches the
 /// concrete entity through Steel's keyed downcasting.
 fn set_charged(mob: &Mob<'_>, charged: bool) {
-    if let Some(blaze) = mob.entity().downcast_ref::<BlazeEntity>() {
+    if let Some(blaze) = mob.downcast_ref::<BlazeEntity>() {
         blaze.set_charged(charged);
     }
 }

@@ -240,12 +240,6 @@ impl<'a> Mob<'a> {
         })
     }
 
-    /// Returns the entity this view belongs to.
-    #[must_use]
-    pub const fn entity(&self) -> &'a (dyn Entity + 'static) {
-        self.living.entity()
-    }
-
     /// Returns the living entity this view belongs to.
     #[must_use]
     pub const fn living(&self) -> Living<'a> {
