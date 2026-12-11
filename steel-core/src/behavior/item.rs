@@ -530,10 +530,10 @@ pub trait ItemBehavior: Send + Sync {
     /// Returns how much durability this tool consumes after mining this block.
     fn item_damage_per_block(&self, stack: &ItemStack, state: BlockStateId) -> Option<i32> {
         let tool = stack.get_tool()?;
-        let damage = if state.get_block().config.destroy_time != 0.0 {
-            tool.damage_per_block
-        } else {
+        let damage = if state.get_block().config.destroy_time == 0.0 {
             0
+        } else {
+            tool.damage_per_block
         };
         Some(damage)
     }
