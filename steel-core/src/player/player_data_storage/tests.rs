@@ -540,6 +540,121 @@ fn global_file_roundtrip_preserves_last_active_domain() {
 }
 
 #[tokio::test]
+async fn incompatible_domain_player_versions_load_as_missing() {
+    let root = temp_storage_root("incompatible-domain-player-versions");
+    let storage = FilePlayerDataStorage::new(root.clone())
+        .await
+        .expect("test storage should initialize");
+    let unsupported_payload = encode_player_file(&sample_player_file(PLAYER_DATA_VERSION - 1))
+        .expect("old-payload player file should encode");
+    let mut unsupported_storage = encode_player_file(&sample_player_file(PLAYER_DATA_VERSION))
+        .expect("current-payload player file should encode");
+    unsupported_storage[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+
+    for (index, bytes) in [unsupported_payload, unsupported_storage]
+        .into_iter()
+        .enumerate()
+    {
+        let uuid = Uuid::from_u128(index as u128 + 1);
+        let path =
+            FilePlayerDataStorage::player_data_file(&storage.domain_players_dir("lobby"), uuid);
+        fs::create_dir_all(path.parent().expect("player file should have a parent"))
+            .await
+            .expect("player data directory should be created");
+        fs::write(&path, bytes)
+            .await
+            .expect("incompatible player data should be seeded");
+
+        assert!(
+            storage
+                .load_domain("lobby", uuid)
+                .await
+                .expect("incompatible player data should be ignored")
+                .is_none()
+        );
+        assert!(path.exists(), "ignored player data should remain in place");
+    }
+
+    fs::remove_dir_all(root)
+        .await
+        .expect("temporary storage should be removable");
+}
+
+#[tokio::test]
+async fn incompatible_global_player_versions_load_as_missing() {
+    let root = temp_storage_root("incompatible-global-player-versions");
+    let storage = FilePlayerDataStorage::new(root.clone())
+        .await
+        .expect("test storage should initialize");
+
+    for (index, data_version) in [GLOBAL_PLAYER_DATA_VERSION - 1, GLOBAL_PLAYER_DATA_VERSION]
+        .into_iter()
+        .enumerate()
+    {
+        let uuid = Uuid::from_u128(index as u128 + 1);
+        let mut bytes = encode_global_file(&GlobalPlayerDataFile {
+            data_version,
+            last_active_domain: "minecraft".to_owned(),
+        })
+        .expect("global player file should encode");
+        if index == 1 {
+            bytes[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+        }
+        let path = FilePlayerDataStorage::player_data_file(&storage.global_players_dir(), uuid);
+        fs::create_dir_all(path.parent().expect("global file should have a parent"))
+            .await
+            .expect("global player data directory should be created");
+        fs::write(&path, bytes)
+            .await
+            .expect("incompatible global player data should be seeded");
+
+        assert!(
+            storage
+                .load_global(uuid)
+                .await
+                .expect("incompatible global player data should be ignored")
+                .is_none()
+        );
+        assert!(path.exists(), "ignored global data should remain in place");
+    }
+
+    fs::remove_dir_all(root)
+        .await
+        .expect("temporary storage should be removable");
+}
+
+#[tokio::test]
+async fn corrupt_domain_player_data_remains_an_error() {
+    let root = temp_storage_root("corrupt-domain-player-data");
+    let storage = FilePlayerDataStorage::new(root.clone())
+        .await
+        .expect("test storage should initialize");
+    let uuid = Uuid::from_u128(42);
+    let path = FilePlayerDataStorage::player_data_file(&storage.domain_players_dir("lobby"), uuid);
+    fs::create_dir_all(path.parent().expect("player file should have a parent"))
+        .await
+        .expect("player data directory should be created");
+    let mut bytes = encode_player_file(&sample_player_file(PLAYER_DATA_VERSION))
+        .expect("player file should encode");
+    bytes.truncate(6);
+    bytes.extend_from_slice(b"corrupt zstd payload");
+    fs::write(&path, bytes)
+        .await
+        .expect("corrupt player data should be seeded");
+
+    let error = storage
+        .load_domain("lobby", uuid)
+        .await
+        .expect_err("corrupt player data must not be treated as an old profile");
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(path.exists());
+
+    fs::remove_dir_all(root)
+        .await
+        .expect("temporary storage should be removable");
+}
+
+#[tokio::test]
 async fn permission_subject_snapshot_removes_noncanonical_uuid_key() {
     let root = temp_storage_root("permission-uuid-key");
     let storage = match FilePlayerDataStorage::new(root.clone()).await {
@@ -695,7 +810,7 @@ fn stale_player_payload_version_is_rejected() {
         .into_persistent()
         .expect_err("stale payload should fail");
 
-    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(error.kind(), io::ErrorKind::Unsupported);
 }
 
 #[test]

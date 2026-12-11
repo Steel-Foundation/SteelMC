@@ -309,6 +309,23 @@ impl PlayerDataStorage {
     }
 }
 
+impl GlobalPlayerDataFile {
+    fn into_global(self) -> io::Result<GlobalPlayerData> {
+        if self.data_version != GLOBAL_PLAYER_DATA_VERSION {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!(
+                    "unsupported global player data payload version {}",
+                    self.data_version
+                ),
+            ));
+        }
+        Ok(GlobalPlayerData {
+            last_active_domain: self.last_active_domain,
+        })
+    }
+}
+
 impl PlayerDataFile {
     fn from_persistent(data: &PersistentPlayerData) -> io::Result<Self> {
         let mut inventory = Vec::with_capacity(data.inventory.len());
@@ -399,7 +416,7 @@ impl PlayerDataFile {
     fn into_persistent(self) -> io::Result<PersistentPlayerData> {
         if self.data_version != PLAYER_DATA_VERSION {
             return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
+                io::ErrorKind::Unsupported,
                 format!(
                     "unsupported player data payload version {}",
                     self.data_version
@@ -628,9 +645,9 @@ fn decode_file(
     let version = u16::from_le_bytes([bytes[4], bytes[5]]);
     if version != expected_version {
         return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
+            io::ErrorKind::Unsupported,
             format!("unsupported player data storage version {version}"),
         ));
     }
-    zstd::decode_all(&bytes[6..])
+    zstd::decode_all(&bytes[6..]).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
