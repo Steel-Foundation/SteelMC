@@ -1913,6 +1913,55 @@ fn monster_prevents_rest_blocks_sleeping_near_a_bed() {
 }
 
 #[test]
+fn shears_lose_durability_on_short_grass_but_not_fire() {
+    init_vanilla_registry();
+    init_behaviors();
+
+    let world_fixture = fresh_test_world("shears_mine_short_grass_and_fire");
+    let world = &world_fixture.world;
+    let pos = BlockPos::new(8, 64, 8);
+    insert_ready_full_chunk(world, ChunkPos::from_block_pos(pos));
+    assert!(world.set_block(
+        pos.below(),
+        vanilla_blocks::DIRT.default_state(),
+        UpdateFlags::UPDATE_ALL,
+    ));
+
+    let player = test_player(Arc::clone(world));
+    player.base.set_position_local(DVec3::new(8.5, 64.0, 8.5));
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::new(&vanilla_items::SHEARS));
+
+    for block in [&vanilla_blocks::SHORT_GRASS, &vanilla_blocks::FIRE] {
+        let state = block.default_state();
+        assert!(world.set_block(pos, state, UpdateFlags::UPDATE_ALL));
+        assert_eq!(world.get_block_state(pos), state);
+
+        player.block_breaking.lock().handle_block_break_action(
+            &player,
+            world,
+            pos,
+            BlockBreakAction::Start,
+            Direction::Up,
+        );
+
+        assert!(world.get_block_state(pos).is_air());
+        assert_eq!(
+            player
+                .inventory
+                .lock()
+                .get_selected_item()
+                .get_damage_value(),
+            1,
+            "unexpected shears damage after breaking {}",
+            block.key,
+        );
+    }
+}
+
+#[test]
 fn sword_does_not_destroy_blocks_in_creative() {
     init_vanilla_registry();
     init_behaviors();
