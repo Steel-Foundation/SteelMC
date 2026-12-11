@@ -1,5 +1,8 @@
 use steel_registry::{
-    data_components::vanilla_components::{ADDITIONAL_TRADE_COST, STORED_ENCHANTMENTS},
+    data_components::{
+        components::ItemEnchantments,
+        vanilla_components::{ADDITIONAL_TRADE_COST, STORED_ENCHANTMENTS},
+    },
     vanilla_enchantments, vanilla_items,
 };
 use steel_utils::random::Random;
@@ -79,7 +82,7 @@ fn enchant_with_levels_matches_vanilla_weighted_roll_and_rng() {
     assert!(
         book_without_options
             .get(STORED_ENCHANTMENTS)
-            .is_some_and(|enchantments| enchantments.is_empty())
+            .is_some_and(ItemEnchantments::is_empty)
     );
     assert_eq!(rng.next_i64(), 2_132_282_762_986_792_902);
 }
