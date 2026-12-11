@@ -1,9 +1,11 @@
+use glam::IVec3;
+
+use steel_math::{lerp, vector::lerp_vec3};
+use steel_registry::blocks::BlockRef;
+
 use super::*;
 use crate::chunk::gameplay_chunk_lookup_cache::LocalFullChunkHolderCache;
 use crate::physics::block_has_extensible_collision_behavior;
-use glam::IVec3;
-use steel_math::{lerp, vector::lerp_vec3};
-use steel_registry::blocks::BlockRef;
 
 /// Controls how a block position is treated during a raytrace traversal.
 ///
@@ -954,7 +956,7 @@ impl World {
         entity_is_player: bool,
     ) -> VoxelShape {
         let block = state.get_block();
-        if block.has_tag(&BlockTag::FALL_DAMAGE_RESETTING) {
+        if block.has_tag(BlockTag::FALL_DAMAGE_RESETTING) {
             return VoxelShape::FULL_BLOCK;
         }
 
@@ -1621,12 +1623,13 @@ mod voxel_shape_clip_tests {
 
 #[cfg(test)]
 mod explosion_exposure_cache_tests {
-    use super::*;
-    use crate::test_support::fresh_test_world;
     use steel_registry::{
         blocks::{Block, behavior::BlockConfig},
         vanilla_blocks,
     };
+
+    use super::*;
+    use crate::test_support::fresh_test_world;
 
     const TEST_DDA_MAX_STEPS: usize = 64;
 

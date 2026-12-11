@@ -4,20 +4,23 @@
 //! checking whether it can survive when it reaches the maximum value.
 //! They are also bound to a position, and cannot move.
 
+use std::sync::Arc;
+
+use glam::DVec3;
+use simdnbt::owned::{NbtCompound, NbtTag};
+
+use steel_registry::vanilla_damage_types;
+use steel_registry::vanilla_game_events;
+use steel_registry::vanilla_game_rules::MOB_GRIEFING;
+use steel_utils::BlockPos;
+use steel_utils::locks::SyncMutex;
+
 use crate::entity::damage::DamageSource;
 use crate::entity::mob::block_pos_distance_sqr;
 use crate::entity::{BorrowedNbtCompoundView, EntityMoveError, SharedEntity};
 use crate::entity::{Entity, RemovalReason};
 use crate::physics::{MoveResult, MoverType};
 use crate::world::World;
-use glam::DVec3;
-use simdnbt::owned::{NbtCompound, NbtTag};
-use std::sync::Arc;
-use steel_registry::vanilla_damage_types;
-use steel_registry::vanilla_game_events;
-use steel_registry::vanilla_game_rules::MOB_GRIEFING;
-use steel_utils::BlockPos;
-use steel_utils::locks::SyncMutex;
 
 pub const VALID_READ_DISTANCE_SQR: f64 = 16.0 * 16.0;
 

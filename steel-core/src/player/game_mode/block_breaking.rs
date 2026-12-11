@@ -20,6 +20,7 @@ use steel_utils::{
     types::{GameType, InteractionHand, UpdateFlags},
 };
 
+use super::adventure_mode;
 use crate::behavior::{BLOCK_BEHAVIORS, BlockLootContext};
 use crate::block_entity::BlockEntity;
 use crate::entity::{ActiveMobEffect, Entity, LivingEntity};
@@ -27,8 +28,6 @@ use crate::fluid::fluid_state_to_block;
 use crate::player::Player;
 use crate::player::food_data::food_constants;
 use crate::world::{ConditionalBlockSetResult, World, game_event::GameEventContext};
-
-use super::adventure_mode;
 
 impl Player {
     /// Mining speed for `state` with the held item, after attributes, effects and

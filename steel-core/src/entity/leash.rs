@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use crate::entity::entities::LeashFenceKnotEntity;
-use crate::entity::{Entity, Mob, SharedEntity, WeakEntity};
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
+use uuid::Uuid;
+
 use steel_math::{DEG_TO_RAD, vector::y_rot};
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -13,7 +13,9 @@ use steel_registry::vanilla_game_rules::ENTITY_DROPS;
 use steel_registry::{sound_events, vanilla_items};
 use steel_utils::locks::SyncMutex;
 use steel_utils::{BlockPos, Downcast, UuidExt as _};
-use uuid::Uuid;
+
+use crate::entity::entities::LeashFenceKnotEntity;
+use crate::entity::{Entity, Mob, SharedEntity, WeakEntity};
 
 pub const LEASH_SNAP_DISTANCE: f64 = 12.0;
 pub const LEASH_ELASTIC_DISTANCE: f64 = 6.0;

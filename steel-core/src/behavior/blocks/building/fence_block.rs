@@ -4,14 +4,6 @@
 
 use std::sync::Arc;
 
-use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
-use crate::behavior::blocks::utils::is_excluded_for_connection;
-use crate::behavior::context::BlockPlaceContext;
-use crate::behavior::items::LeadItem;
-use crate::behavior::{InteractionResult, InventoryAccess};
-use crate::entity::ai::path::PathComputationType;
-use crate::player::Player;
-use crate::world::{LevelReader, ScheduledTickAccess, World};
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -21,6 +13,15 @@ use steel_registry::blocks::properties::{
 use steel_registry::items::item::BlockHitResult;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::{BlockPos, BlockStateId};
+
+use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
+use crate::behavior::blocks::utils::is_excluded_for_connection;
+use crate::behavior::context::BlockPlaceContext;
+use crate::behavior::items::LeadItem;
+use crate::behavior::{InteractionResult, InventoryAccess};
+use crate::entity::ai::path::PathComputationType;
+use crate::player::Player;
+use crate::world::{LevelReader, ScheduledTickAccess, World};
 
 /// Behavior for fence blocks.
 ///
@@ -63,15 +64,15 @@ impl FenceBlock {
     ) -> bool {
         let neighbor_block = neighbor_state.get_block();
 
-        if neighbor_block.has_tag(&BlockTag::FENCES)
-            && neighbor_block.has_tag(&BlockTag::WOODEN_FENCES)
-                == self.block.has_tag(&BlockTag::WOODEN_FENCES)
+        if neighbor_block.has_tag(BlockTag::FENCES)
+            && neighbor_block.has_tag(BlockTag::WOODEN_FENCES)
+                == self.block.has_tag(BlockTag::WOODEN_FENCES)
         {
             return true;
         }
 
         // Check if it's a fence gate facing the right direction
-        if neighbor_block.has_tag(&BlockTag::FENCE_GATES) {
+        if neighbor_block.has_tag(BlockTag::FENCE_GATES) {
             // Fence gates connect perpendicular to their facing direction
             // A gate facing north/south connects to fences to its east/west
             // A gate facing east/west connects to fences to its north/south
@@ -214,9 +215,8 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
     use steel_utils::BlockPos;
 
-    use crate::test_support::TestLevel;
-
     use super::*;
+    use crate::test_support::TestLevel;
 
     #[test]
     fn waterlogged_fence_update_shape_schedules_water_tick() {

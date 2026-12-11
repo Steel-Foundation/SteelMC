@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
+
 use steel_utils::ChunkPos;
 
 use crate::{chunk::player_chunk_view::PlayerChunkView, entity::Entity, player::Player};

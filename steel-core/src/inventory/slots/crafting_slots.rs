@@ -1,10 +1,10 @@
-use crate::player::player_inventory::Prediction;
 use std::sync::Arc;
 
 use steel_registry::item_stack::ItemStack;
 use steel_utils::locks::Shared;
 
 use crate::inventory::container::{CraftingContainer, ResultContainer};
+use crate::player::player_inventory::Prediction;
 use crate::{
     inventory::{
         container::Container,

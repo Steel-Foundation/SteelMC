@@ -1,12 +1,15 @@
-use crate::behavior::{BlockBehavior, BlockPlaceContext};
-use crate::entity::{Entity, InsideBlockEffectCollector};
-use crate::world::World;
-use glam::DVec3;
 use std::sync::Arc;
+
+use glam::DVec3;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::vanilla_mob_effects::WEAVING;
 use steel_utils::{BlockPos, BlockStateId};
+
+use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::entity::{Entity, InsideBlockEffectCollector};
+use crate::world::World;
 
 /// Behavior for cobwebs.
 #[block_behavior]

@@ -1,6 +1,7 @@
 use std::io::Cursor;
 
 use simdnbt::borrow::read_compound;
+
 use steel_registry::{vanilla_entities, vanilla_game_rules};
 use steel_utils::{ChunkPos, Downcast as _};
 

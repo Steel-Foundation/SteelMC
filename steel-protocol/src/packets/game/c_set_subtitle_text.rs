@@ -1,6 +1,7 @@
+use text_components::TextComponent;
+
 use steel_macros::{ClientPacket, WriteTo};
 use steel_registry::packets::play::C_SET_SUBTITLE_TEXT;
-use text_components::TextComponent;
 
 /// Sets the subtitle text displayed by the client.
 #[derive(ClientPacket, WriteTo, Clone, Debug)]

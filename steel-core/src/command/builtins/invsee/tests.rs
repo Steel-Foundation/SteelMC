@@ -6,6 +6,8 @@ use std::{
     },
 };
 
+use text_components::TextComponent;
+
 use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
 use steel_registry::packets::play::C_SET_PLAYER_INVENTORY;
 use steel_registry::{item_stack::ItemStack, vanilla_items, vanilla_menu_types};
@@ -13,7 +15,6 @@ use steel_utils::codec::VarInt;
 use steel_utils::locks::{IntoShared as _, Shared, SyncMutex};
 use steel_utils::serial::ReadFrom as _;
 use steel_utils::types::GameType;
-use text_components::TextComponent;
 
 use super::*;
 use crate::{

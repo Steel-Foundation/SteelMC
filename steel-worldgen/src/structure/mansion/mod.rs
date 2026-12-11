@@ -2,6 +2,7 @@
 //! template pieces for walls, corridors, rooms, and roofs.
 
 use glam::IVec3;
+
 use steel_registry::structure::{LiquidSettingsData, StructureData};
 use steel_utils::random::Random;
 use steel_utils::random::legacy_random::LegacyRandom;

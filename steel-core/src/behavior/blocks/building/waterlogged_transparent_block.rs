@@ -96,10 +96,11 @@ impl BlockBehavior for WeatheringCopperGrateBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_registry::init_vanilla_registry;
     use steel_registry::vanilla_blocks;
     use steel_registry::vanilla_fluids;
+
+    use super::*;
 
     #[test]
     fn waterlogged_transparent_block_returns_falling_source_water() {

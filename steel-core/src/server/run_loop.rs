@@ -1,3 +1,8 @@
+use steel_protocol::packets::game::ChatTypeBound;
+use steel_registry::{RegistryEntry, vanilla_chat_types, vanilla_custom_stats};
+use steel_utils::threading::{available_worker_threads, worker_threads_for_available};
+use steel_utils::translations;
+
 use super::tick_overload::TickOverloadGuard;
 use super::world_tick_workers::{WorldTickWorkerError, WorldTickWorkers};
 use super::{
@@ -13,11 +18,6 @@ use super::{
 };
 use crate::command::signing_context::CommandSigningContext;
 use crate::entity::Entity;
-use steel_protocol::packets::game::ChatTypeBound;
-use steel_registry::{RegistryEntry, vanilla_chat_types, vanilla_custom_stats};
-use steel_utils::threading::{available_worker_threads, worker_threads_for_available};
-use steel_utils::translations;
-
 use crate::world::WorldGameTickTimings;
 
 impl Server {
@@ -744,14 +744,15 @@ impl Server {
 mod tests {
     use std::sync::Arc;
 
-    use super::Server;
+    use rustc_hash::FxHashMap;
 
+    use steel_utils::ChunkPos;
+
+    use super::Server;
     use crate::{
         player::ResetReason,
         test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk},
     };
-    use rustc_hash::FxHashMap;
-    use steel_utils::ChunkPos;
 
     #[test]
     fn chunk_send_commit_rechecks_live_world_membership() {

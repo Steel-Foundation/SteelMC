@@ -8,16 +8,16 @@ use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, Direction, IntProperty};
 use steel_registry::fluid::FluidRef;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::level_events;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_blocks;
 use steel_registry::vanilla_fluid_tags::FluidTag;
+use steel_registry::vanilla_items;
 use steel_utils::BlockPos;
 use steel_utils::BlockStateId;
 use steel_utils::types::UpdateFlags;
 
-use steel_registry::level_events;
-use steel_registry::vanilla_items;
-
+use super::BubbleColumnBlock;
 use crate::behavior::FLUID_BEHAVIORS;
 use crate::behavior::block::{BlockBehavior, PickupResult};
 use crate::behavior::context::BlockPlaceContext;
@@ -25,8 +25,6 @@ use crate::entity::ai::path::PathComputationType;
 use crate::fluid::{FluidStateExt, is_lava_fluid};
 use crate::player::Player;
 use crate::world::{ConditionalBlockSetResult, ScheduledTickAccess, World};
-
-use super::BubbleColumnBlock;
 
 /// Behavior for liquid blocks (water and lava).
 ///
@@ -105,7 +103,7 @@ impl LiquidBlock {
             && fluid_state.is_full()
             && fluid_state
                 .fluid_id
-                .has_tag(&FluidTag::BUBBLE_COLUMN_CAN_OCCUPY)
+                .has_tag(FluidTag::BUBBLE_COLUMN_CAN_OCCUPY)
     }
 
     fn try_schedule_bubble_block_column(
@@ -115,8 +113,8 @@ impl LiquidBlock {
         state_below: BlockStateId,
     ) {
         let block_below = state_below.get_block();
-        if block_below.has_tag(&BlockTag::ENABLES_BUBBLE_COLUMN_DRAG_DOWN)
-            || block_below.has_tag(&BlockTag::ENABLES_BUBBLE_COLUMN_PUSH_UP)
+        if block_below.has_tag(BlockTag::ENABLES_BUBBLE_COLUMN_DRAG_DOWN)
+            || block_below.has_tag(BlockTag::ENABLES_BUBBLE_COLUMN_PUSH_UP)
         {
             let _ = ticks.schedule_block_tick_default(pos, self.block, 20);
         }
@@ -258,13 +256,12 @@ impl BlockBehavior for LiquidBlock {
 
 #[cfg(test)]
 mod tests {
-    use crate::behavior::init_behaviors;
     use steel_registry::{init_vanilla_registry, sound_events, vanilla_fluids};
-
-    use crate::test_support::{TestLevel, fresh_test_world, insert_ready_full_chunk};
     use steel_utils::ChunkPos;
 
     use super::*;
+    use crate::behavior::init_behaviors;
+    use crate::test_support::{TestLevel, fresh_test_world, insert_ready_full_chunk};
 
     #[test]
     fn update_shape_schedules_actual_flowing_fluid_variant() {

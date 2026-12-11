@@ -1,6 +1,7 @@
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
+
 use steel_registry::{
     init_vanilla_registry, vanilla_damage_types, vanilla_dimension_types, vanilla_entities,
 };
@@ -9,7 +10,6 @@ use steel_utils::{Identifier, types::Difficulty};
 use super::{DamageHistory, DamageSource};
 use crate::entity::entities::{PigEntity, SnowballEntity};
 use crate::entity::{Entity, LivingEntity, RemovalReason, SharedEntity};
-
 use crate::level_data::GameTimeSource;
 use crate::player::Player;
 use crate::test_support::{

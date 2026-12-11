@@ -73,7 +73,6 @@ impl Goal for RandomLookAroundGoal {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-
     use std::sync::Weak;
 
     use steel_registry::entity_type::EntityTypeRef;

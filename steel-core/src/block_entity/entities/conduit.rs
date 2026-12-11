@@ -8,6 +8,7 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::NbtCompound;
+
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::{
@@ -132,7 +133,7 @@ impl ConduitBlockEntity {
                 let state = world.get_block_state(pos.offset(ox, oy, oz));
                 REGISTRY.blocks.is_in_tag(
                     state.get_block(),
-                    &vanilla_block_tags::BlockTag::CONDUIT_EFFECT_BLOCK,
+                    vanilla_block_tags::BlockTag::CONDUIT_EFFECT_BLOCK,
                 )
             })
             .count()

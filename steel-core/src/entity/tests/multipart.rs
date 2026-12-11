@@ -1,7 +1,6 @@
-use super::*;
-
 use steel_registry::entity_type::EntityDimensions;
 
+use super::*;
 use crate::entity::{EntityVisibility, PartEntity, PartEntityBase, reserve_entity_ids};
 use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};
 

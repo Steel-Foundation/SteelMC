@@ -47,7 +47,7 @@ impl PotentSulfurBlock {
 
         if below
             .get_block()
-            .has_tag(&BlockTag::CAUSES_CONTINUOUS_GEYSER_ERUPTIONS)
+            .has_tag(BlockTag::CAUSES_CONTINUOUS_GEYSER_ERUPTIONS)
             && fluid_ok
         {
             return state.set_value(POTENT_SULFUR_STATE, PotentSulfurState::Continuous);
@@ -55,7 +55,7 @@ impl PotentSulfurBlock {
 
         if below
             .get_block()
-            .has_tag(&BlockTag::CAUSES_PERIODIC_GEYSER_ERUPTIONS)
+            .has_tag(BlockTag::CAUSES_PERIODIC_GEYSER_ERUPTIONS)
             && fluid_ok
         {
             let is_geyser = matches!(

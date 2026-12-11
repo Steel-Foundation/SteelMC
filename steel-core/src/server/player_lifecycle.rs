@@ -1,7 +1,5 @@
 use std::ptr;
 
-use crate::player::connection::NetworkConnection;
-
 use super::{
     Arc, CLogin, CSetDefaultSpawnPosition, CommonPlayerSpawnInfo, DVec3, DomainPlayerData,
     DomainPlayerState, DomainResidenceToken, EnderPearlRestoreJob, Entity, IMMEDIATE_RESPAWN,
@@ -10,6 +8,7 @@ use super::{
     UnpreparedDomainPlayerData, UnpreparedDomainPlayerState, Uuid, World, apply_default_spawn,
     local_respawn_data_for_world,
 };
+use crate::player::connection::NetworkConnection;
 
 pub(super) struct PreparedDomainRestores {
     pub(super) target_world: Arc<World>,

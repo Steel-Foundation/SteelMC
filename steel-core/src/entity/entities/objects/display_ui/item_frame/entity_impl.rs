@@ -1,3 +1,18 @@
+use std::sync::Arc;
+
+use glam::DVec3;
+use simdnbt::{borrow::NbtCompound as BorrowedNbtCompoundView, owned::NbtCompound};
+
+use steel_registry::{
+    data_components::vanilla_components::MAP_ID, entity_type::EntityTypeRef, item_stack::ItemStack,
+    sound_events, vanilla_damage_type_tags::DamageTypeTag, vanilla_entities, vanilla_game_events,
+};
+use steel_utils::{
+    Direction,
+    nbt::{NbtNumeric, NbtValueInput},
+    types::InteractionHand,
+};
+
 use super::{ItemFrameEntity, direction_3d_data_value};
 use crate::{
     behavior::InteractionResult,
@@ -9,18 +24,6 @@ use crate::{
     physics::{MoveResult, MoverType},
     player::Player,
     world::{Explosion, World},
-};
-use glam::DVec3;
-use simdnbt::{borrow::NbtCompound as BorrowedNbtCompoundView, owned::NbtCompound};
-use std::sync::Arc;
-use steel_registry::{
-    data_components::vanilla_components::MAP_ID, entity_type::EntityTypeRef, item_stack::ItemStack,
-    sound_events, vanilla_damage_type_tags::DamageTypeTag, vanilla_entities, vanilla_game_events,
-};
-use steel_utils::{
-    Direction,
-    nbt::{NbtNumeric, NbtValueInput},
-    types::InteractionHand,
 };
 
 impl Entity for ItemFrameEntity {
@@ -72,7 +75,7 @@ impl Entity for ItemFrameEntity {
         if self.is_invulnerable_to_base(source) {
             return false;
         }
-        if !source.is(&DamageTypeTag::IS_EXPLOSION) && !self.item().is_empty() {
+        if !source.is(DamageTypeTag::IS_EXPLOSION) && !self.item().is_empty() {
             self.drop_contents(source.causing_entity().map(AsRef::as_ref), false);
             self.game_event_with_source_entity(
                 &vanilla_game_events::BLOCK_CHANGE,

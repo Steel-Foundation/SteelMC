@@ -1,16 +1,17 @@
 //! Explosion damage calculator with a fixed per-explosion policy.
 
+use steel_registry::TagRef;
+use steel_registry::blocks::Block;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::fluid::FluidState;
-use steel_utils::{BlockPos, BlockStateId, Identifier};
-
-use crate::entity::Entity;
-use crate::world::World;
+use steel_utils::{BlockPos, BlockStateId};
 
 use super::{
     DefaultExplosionDamageCalculator, Explosion, ExplosionBlockReader, ExplosionDamageCalculator,
     ImmutableExplosionBlockCalculator,
 };
+use crate::entity::Entity;
+use crate::world::World;
 
 const IMMUNE_BLOCK_RESISTANCE: f32 = 3_600_000.0;
 
@@ -21,7 +22,7 @@ pub struct SimpleExplosionDamageCalculator {
     knockback_multiplier: Option<f32>,
     /// When set, blocks in this tag fully resist the blast and every other block
     /// offers no resistance at all.
-    immune_blocks: Option<Identifier>,
+    immune_blocks: Option<TagRef<Block>>,
 }
 
 impl SimpleExplosionDamageCalculator {
@@ -31,7 +32,7 @@ impl SimpleExplosionDamageCalculator {
         explodes_blocks: bool,
         damages_entities: bool,
         knockback_multiplier: Option<f32>,
-        immune_blocks: Option<Identifier>,
+        immune_blocks: Option<TagRef<Block>>,
     ) -> Self {
         Self {
             explodes_blocks,
@@ -42,7 +43,7 @@ impl SimpleExplosionDamageCalculator {
     }
 
     fn resistance(&self, state: BlockStateId, fluid: FluidState) -> Option<f32> {
-        let Some(immune_blocks) = &self.immune_blocks else {
+        let Some(immune_blocks) = self.immune_blocks else {
             return super::default_block_explosion_resistance(state, fluid);
         };
         state

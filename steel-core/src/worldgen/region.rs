@@ -10,6 +10,7 @@ use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
 use simdnbt::owned::NbtCompound;
 use small_map::FxSmallMap;
 use smallvec::SmallVec;
+
 use steel_registry::{
     REGISTRY, block_entity_type::BlockEntityTypeRef, blocks::BlockRef,
     blocks::block_state_ext::BlockStateExt as _, blocks::properties::Direction,
@@ -1619,6 +1620,10 @@ mod tests {
     use steel_utils::{BlockPos, ChunkPos, types::UpdateFlags};
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
+    use super::{
+        CachedWorldGenChunk, WorldGenAccessMode, WorldGenBulkSectionAccess, WorldGenChunkRef,
+        WorldGenRegion,
+    };
     use crate::behavior::init_behaviors;
     use crate::chunk::{
         Chunk,
@@ -1627,11 +1632,6 @@ mod tests {
         heightmap::{Heightmap, HeightmapType},
         section::{ChunkSection, SectionHolder, Sections},
         status::ChunkStatus,
-    };
-
-    use super::{
-        CachedWorldGenChunk, WorldGenAccessMode, WorldGenBulkSectionAccess, WorldGenChunkRef,
-        WorldGenRegion,
     };
 
     fn test_holder() -> ChunkHolder {

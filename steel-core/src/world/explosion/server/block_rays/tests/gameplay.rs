@@ -4,13 +4,13 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use crate::entity::{Entity as _, SharedEntity, entities::PrimedTntEntity, next_entity_id};
-use crate::world::{DefaultExplosionDamageCalculator, Explosion, ExplosionDamageCalculator, World};
 use steel_registry::vanilla_entities;
 use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::{Downcast as _, WorldAabb};
 
 use super::*;
+use crate::entity::{Entity as _, SharedEntity, entities::PrimedTntEntity, next_entity_id};
+use crate::world::{DefaultExplosionDamageCalculator, Explosion, ExplosionDamageCalculator, World};
 
 #[derive(serde::Deserialize)]
 struct TntExplosionFixture {

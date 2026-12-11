@@ -1,11 +1,11 @@
-use std::{future::poll_fn, io, sync::Arc, task::Poll};
+use std::{io, sync::Arc};
 
 use steel_utils::ChunkPos;
 
 use crate::{
     chunk::{
         chunk_holder::ChunkHolder,
-        chunk_request::{ChunkRequestHandle, ChunkRequestState, ChunkTicketKind},
+        chunk_request::{ChunkRequestHandle, ChunkTicketKind},
         status::ChunkStatus,
     },
     world::World,
@@ -18,7 +18,7 @@ pub(super) struct MapChunk {
 }
 
 impl MapChunk {
-    fn get_loaded(world: &World, pos: ChunkPos, status: ChunkStatus) -> Option<Self> {
+    pub(super) fn get_loaded(world: &World, pos: ChunkPos, status: ChunkStatus) -> Option<Self> {
         let holder = world
             .chunk_map
             .chunks
@@ -29,6 +29,36 @@ impl MapChunk {
             holder,
             _request: None,
         })
+    }
+
+    /// Uses an existing chunk's permitted generation work without adding a ticket.
+    pub(super) async fn load_if_present(
+        world: &Arc<World>,
+        pos: ChunkPos,
+        status: ChunkStatus,
+    ) -> io::Result<Option<Self>> {
+        let Some(holder) = world
+            .chunk_map
+            .chunks
+            .read_sync(&pos, |_, holder| Arc::clone(holder))
+        else {
+            return Ok(None);
+        };
+        if holder.is_status_disallowed(status) {
+            return Ok(None);
+        }
+        if holder.try_chunk(status).is_none()
+            && (!world
+                .chunk_map
+                .schedule_existing_chunk_generation(&holder, status)
+                || holder.await_chunk_or_load_error(status).await?.is_none())
+        {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            holder,
+            _request: None,
+        }))
     }
 
     pub(super) async fn load(
@@ -42,24 +72,11 @@ impl MapChunk {
         let request = world
             .chunk_map
             .request_chunk(pos, status, ChunkTicketKind::Map);
-        poll_fn(|_| match request.poll() {
-            ChunkRequestState::Pending { .. } => match request.load_error() {
-                Some(error) => Poll::Ready(Err(io::Error::new(error.kind(), error))),
-                None => Poll::Pending,
-            },
-            ChunkRequestState::Cancelled => Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "map chunk request was cancelled",
-            ))),
-            ChunkRequestState::Ready => Poll::Ready(Ok(())),
-        })
-        .await?;
-        let Some(ready) = request.ready_chunks() else {
-            return Err(io::Error::other("ready map request lost its chunk"));
-        };
-        let Some(holder) = ready.holders.into_iter().next() else {
-            return Err(io::Error::other("map request returned no chunk"));
-        };
+        Self::from_request(request).await
+    }
+
+    pub(super) async fn from_request(request: ChunkRequestHandle) -> io::Result<Self> {
+        let holder = request.wait_for_single_chunk().await?;
         Ok(Self {
             holder,
             _request: Some(request),

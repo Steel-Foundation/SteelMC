@@ -1,4 +1,6 @@
 use glam::DVec3;
+use text_components::{TextComponent, translation::TranslatedMessage};
+
 use steel_protocol::packets::game::{AnimateAction, CAnimate};
 use steel_registry::{
     blocks::{block_state_ext::BlockStateExt as _, properties::BlockStateProperties},
@@ -7,7 +9,6 @@ use steel_registry::{
     vanilla_blocks, vanilla_custom_stats,
 };
 use steel_utils::{BlockPos, Direction, WorldAabb, types::GameType};
-use text_components::{TextComponent, translation::TranslatedMessage};
 
 use super::sleep_state::SLEEP_DURATION;
 use super::{Player, PlayerRespawnConfig};
@@ -302,6 +303,7 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_utils::{BlockPos, Direction};
 
     use super::Player;

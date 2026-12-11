@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use rand::RngExt;
+
 use steel_macros::block_behavior;
 use steel_registry::{
     blocks::{
@@ -13,24 +14,17 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
-use crate::{
-    behavior::{
-        BlockBehavior, BlockPlaceContext,
-        blocks::{
-            DoublePlantBlock,
-            vegetation::{
-                Vegetation, bonemealable::Bonemealable, crop_block::destroy_crop_on_ravager_contact,
-            },
-        },
-    },
-    entity::{Entity, InsideBlockEffectCollector},
-    world::{LevelReader, ScheduledTickAccess, World},
-};
-
 use super::crop_block::{
     ADJACENT_FARMLAND_SPEED_DIVISOR, CROP_GROWTH_CHANCE_BASE, CROWDED_CROP_SPEED_DIVISOR,
     MIN_CROP_LIGHT_LEVEL,
 };
+use crate::behavior::blocks::DoublePlantBlock;
+use crate::behavior::blocks::vegetation::Vegetation;
+use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
+use crate::behavior::blocks::vegetation::crop_block::destroy_crop_on_ravager_contact;
+use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::entity::{Entity, InsideBlockEffectCollector};
+use crate::world::{LevelReader, ScheduledTickAccess, World};
 
 const HALF_PROPERTY: &EnumProperty<DoubleBlockHalf> = &BlockStateProperties::DOUBLE_BLOCK_HALF;
 const AGE: &IntProperty = &BlockStateProperties::AGE_4;
@@ -68,7 +62,7 @@ impl PitcherCropBlock {
                 let block_state = world.get_block_state(check_pos);
                 let mut block_speed = 0.0f32;
 
-                if block_state.get_block().has_tag(&BlockTag::GROWS_CROPS) {
+                if block_state.get_block().has_tag(BlockTag::GROWS_CROPS) {
                     block_speed = 1.0;
                     // Check moisture level (defaults to 0 for non-farmland blocks)
                     let moisture = block_state.try_get_value(MOISTURE).unwrap_or(0);
@@ -238,7 +232,7 @@ impl BlockBehavior for PitcherCropBlock {
 
 impl Vegetation for PitcherCropBlock {
     fn may_place_on(&self, state: BlockStateId, _world: &dyn LevelReader, _pos: BlockPos) -> bool {
-        state.get_block().has_tag(&BlockTag::SUPPORTS_CROPS)
+        state.get_block().has_tag(BlockTag::SUPPORTS_CROPS)
     }
 }
 

@@ -1,11 +1,12 @@
 use bitflags::bitflags;
+use text_components::TextComponent;
+
 use steel_registry::{
     entity_data::{DataValue, EntityPose},
     vanilla_entity_data::{VanillaEntityData, VanillaLivingEntityData},
 };
 use steel_utils::BlockPos;
 use steel_utils::locks::SyncMutex;
-use text_components::TextComponent;
 
 bitflags! {
     /// Vanilla base entity shared-flags metadata byte.
@@ -262,11 +263,12 @@ where
 
 #[cfg(test)]
 mod tests {
+    use text_components::TextComponent;
+
     use steel_registry::{
         entity_data::EntityData,
         vanilla_entity_data::{ItemEntityData, PlayerEntityData},
     };
-    use text_components::TextComponent;
 
     use super::*;
 

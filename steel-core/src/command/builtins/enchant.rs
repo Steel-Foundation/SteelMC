@@ -2,6 +2,8 @@
 
 use std::borrow::Cow;
 
+use text_components::{Modifier, TextComponent, format::Color, translation::TranslatedMessage};
+
 use steel_registry::{
     REGISTRY, TaggedRegistryExt as _,
     enchantment::{Enchantment, EnchantmentRef},
@@ -9,9 +11,8 @@ use steel_registry::{
     vanilla_enchantment_tags::EnchantmentTag,
 };
 use steel_utils::{Identifier, translations};
-use text_components::{Modifier, TextComponent, format::Color, translation::TranslatedMessage};
 
-use super::super::{
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -175,7 +176,7 @@ fn incompatible_error(item_name: Box<str>) -> CommandSyntaxError {
 fn enchantment_display_name(enchantment: EnchantmentRef, level: u32) -> TextComponent {
     let color = if REGISTRY
         .enchantments
-        .is_in_tag(enchantment, &EnchantmentTag::CURSE)
+        .is_in_tag(enchantment, EnchantmentTag::CURSE)
     {
         Color::Red
     } else {
@@ -209,14 +210,15 @@ mod tests {
     use std::sync::Weak;
 
     use glam::DVec3;
+
     use steel_registry::{
         entity_type::EntityTypeRef, equipment::EquipmentSlot, init_vanilla_registry,
         item_stack::ItemStack, vanilla_enchantments, vanilla_entities, vanilla_items,
     };
     use steel_utils::locks::SyncMutex;
 
-    use super::super::create_dispatcher;
     use super::{EnchantTargetResult, enchant_main_hand};
+    use crate::command::builtins::create_dispatcher;
     use crate::{
         command::{
             brigadier::{ArgumentType, CommandDispatcher, NodeId},

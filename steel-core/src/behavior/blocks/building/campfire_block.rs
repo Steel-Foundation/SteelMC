@@ -104,7 +104,7 @@ impl CampfireBlock {
     /// Whether `state` is a lit campfire or soul campfire.
     #[must_use]
     pub fn is_lit_campfire(state: BlockStateId) -> bool {
-        state.get_block().has_tag(&BlockTag::CAMPFIRES) && state.try_get_value(LIT) == Some(true)
+        state.get_block().has_tag(BlockTag::CAMPFIRES) && state.try_get_value(LIT) == Some(true)
     }
 
     /// The shared part of putting out a campfire (shovels, water potions,
@@ -160,7 +160,7 @@ impl BlockBehavior for CampfireBlock {
             }
         }
 
-        let douses = inv.with_item(|stack| stack.item().has_tag(&ItemTag::DOUSES_CAMPFIRES));
+        let douses = inv.with_item(|stack| stack.item().has_tag(ItemTag::DOUSES_CAMPFIRES));
         if douses && state.get_value(LIT) {
             world.level_event(level_events::SOUND_EXTINGUISH_FIRE, pos, 0, None);
             Self::douse(Some(player), world, pos);
@@ -292,11 +292,12 @@ impl BlockBehavior for CampfireBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::test_support::TestLevel;
     use steel_registry::{
         blocks::block_state_ext::BlockStateExt, init_vanilla_registry, vanilla_blocks,
     };
+
+    use super::*;
+    use crate::test_support::TestLevel;
 
     #[test]
     fn lit_campfire_damages_living_entities() {

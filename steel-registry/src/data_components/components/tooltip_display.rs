@@ -5,6 +5,7 @@ use std::str::FromStr;
 
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::Identifier;
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
@@ -227,12 +228,12 @@ mod tests {
 
     use simdnbt::borrow::read_tag;
     use simdnbt::{FromNbtTag, ToNbtTag};
+
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 
+    use super::TooltipDisplay;
     use crate::data_components::vanilla_components::{DAMAGE, ENCHANTMENTS, LORE};
     use crate::init_vanilla_registry;
-
-    use super::TooltipDisplay;
 
     #[test]
     fn hidden_components_preserve_first_insertion_order() {

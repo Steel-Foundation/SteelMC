@@ -3,6 +3,9 @@ use std::{collections::BTreeSet, io::Cursor, sync::Arc};
 use glam::DVec3;
 use simdnbt::borrow::{BaseNbtCompound, NbtCompound as BorrowedNbtCompoundView, read_compound};
 use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
+use uuid::Uuid;
+
 use steel_math::{DEGREE_360, wrap_degrees};
 use steel_registry::data_components::vanilla_components::ENTITY_DATA;
 use steel_registry::entity_data::EntityPose;
@@ -12,8 +15,6 @@ use steel_registry::{REGISTRY, RegistryExt};
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::nbt::{NbtNumeric, merge_nbt_compounds, nbt_collection_values};
 use steel_utils::{BlockPos, Identifier, UuidExt, WorldAabb, axis::Axis, types::Difficulty};
-use text_components::TextComponent;
-use uuid::Uuid;
 
 use super::{AddEntityError, ENTITIES, SharedEntity};
 use crate::entity::entity::{read_nbt_dvec3, read_nbt_rotation, sanitize_nbt_motion};
@@ -517,6 +518,8 @@ mod tests {
 
     use glam::DVec3;
     use simdnbt::owned::{NbtCompound, NbtList};
+    use text_components::TextComponent;
+
     use steel_registry::data_components::CustomData;
     use steel_registry::data_components::components::EntityData;
     use steel_registry::data_components::vanilla_components::{
@@ -531,16 +534,14 @@ mod tests {
         vanilla_pig_variants,
     };
     use steel_utils::types::Difficulty;
-    use text_components::TextComponent;
 
+    use super::{AgeableMobGroupData, apply_item_stack_components};
     use crate::entity::entities::{ChickenEntity, CowEntity, PigEntity, SheepEntity};
     use crate::entity::{
         AgeableMob, Entity, EntitySpawnReason, SharedEntity, init_entities,
         load_entity_recursive_owned,
     };
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
-
-    use super::{AgeableMobGroupData, apply_item_stack_components};
 
     fn entity_nbt(id: &str) -> NbtCompound {
         let mut entity = NbtCompound::new();

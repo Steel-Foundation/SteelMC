@@ -4,6 +4,7 @@ use std::sync::Weak;
 
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::{NbtCompound, NbtList};
+
 use steel_registry::{vanilla_block_entity_types, vanilla_entities};
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, locks::SyncMutex};

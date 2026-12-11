@@ -1,3 +1,18 @@
+use std::collections::BTreeMap;
+use std::{
+    env,
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use tokio::fs;
+
+use steel_registry::stat::vanilla_stat_types;
+use steel_registry::vanilla_mob_effects::{ABSORPTION, HEALTH_BOOST, SPEED};
+use steel_registry::{
+    REGISTRY, init_vanilla_registry, vanilla_blocks, vanilla_custom_stats, vanilla_items,
+};
+
 use crate::bootstrap::init_globals;
 use crate::entity::{DEFAULT_MAX_AIR_SUPPLY, LivingEntity};
 use crate::permission::PermissionSet;
@@ -14,18 +29,6 @@ use crate::player::player_data_storage::permissions::{
 use crate::player::player_data_storage::stats::PlayerStatsFile;
 use crate::player::player_data_storage::*;
 use crate::test_support::{TestPlayerBuilder, fresh_test_world};
-use std::collections::BTreeMap;
-use std::{
-    env,
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
-use steel_registry::stat::vanilla_stat_types;
-use steel_registry::vanilla_mob_effects::{ABSORPTION, HEALTH_BOOST, SPEED};
-use steel_registry::{
-    REGISTRY, init_vanilla_registry, vanilla_blocks, vanilla_custom_stats, vanilla_items,
-};
-use tokio::fs;
 
 fn temp_storage_root(name: &str) -> PathBuf {
     let suffix = SystemTime::now()

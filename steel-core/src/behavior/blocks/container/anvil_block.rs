@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use text_components::TextComponent;
+
 use steel_macros::block_behavior;
 use steel_registry::{
     blocks::{
@@ -11,7 +13,6 @@ use steel_registry::{
     vanilla_blocks, vanilla_custom_stats,
 };
 use steel_utils::{BlockStateId, Direction, translations};
-use text_components::TextComponent;
 
 use crate::{
     behavior::{BlockBehavior, BlockPlaceContext, InteractionResult, InventoryAccess},

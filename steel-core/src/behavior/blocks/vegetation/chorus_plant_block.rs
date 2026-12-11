@@ -7,12 +7,11 @@ use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_blocks;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::BlockRef;
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::context::BlockPlaceContext;
 use crate::entity::ai::path::PathComputationType;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::BlockRef;
 
 const HORIZONTAL_DIRECTIONS: [Direction; 4] = [
     Direction::North,
@@ -59,7 +58,7 @@ impl ChorusPlantBlock {
             DOWN,
             down.get_block() == block
                 || down.get_block() == &vanilla_blocks::CHORUS_FLOWER
-                || down.get_block().has_tag(&BlockTag::SUPPORTS_CHORUS_PLANT),
+                || down.get_block().has_tag(BlockTag::SUPPORTS_CHORUS_PLANT),
         );
         state = state.set_value(
             UP,
@@ -111,7 +110,7 @@ impl BlockBehavior for ChorusPlantBlock {
 
                 let below = world.get_block_state(neighbor_pos.below());
                 if below.get_block() == self.block
-                    || below.get_block().has_tag(&BlockTag::SUPPORTS_CHORUS_PLANT)
+                    || below.get_block().has_tag(BlockTag::SUPPORTS_CHORUS_PLANT)
                 {
                     return true;
                 }
@@ -121,7 +120,7 @@ impl BlockBehavior for ChorusPlantBlock {
         below_state.get_block() == self.block
             || below_state
                 .get_block()
-                .has_tag(&BlockTag::SUPPORTS_CHORUS_PLANT)
+                .has_tag(BlockTag::SUPPORTS_CHORUS_PLANT)
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
@@ -151,7 +150,7 @@ impl BlockBehavior for ChorusPlantBlock {
             || direction == Direction::Down
                 && neighbor_state
                     .get_block()
-                    .has_tag(&BlockTag::SUPPORTS_CHORUS_PLANT);
+                    .has_tag(BlockTag::SUPPORTS_CHORUS_PLANT);
         state.set_value(Self::property_for_direction(direction), connects)
     }
 
@@ -174,9 +173,8 @@ impl BlockBehavior for ChorusPlantBlock {
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use crate::test_support::TestLevel;
-
     use super::*;
+    use crate::test_support::TestLevel;
 
     #[test]
     fn update_shape_tracks_vertical_connections() {

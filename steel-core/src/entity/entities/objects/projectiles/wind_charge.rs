@@ -10,6 +10,7 @@ use std::sync::Weak;
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::ExplosionParticlePalette;
 use steel_registry::entity_type::EntityTypeRef;
@@ -119,7 +120,7 @@ impl Entity for WindChargeEntity {
     fn is_pickable(&self) -> bool {
         REGISTRY
             .entity_types
-            .is_in_tag(self.entity_type, &EntityTypeTag::REDIRECTABLE_PROJECTILE)
+            .is_in_tag(self.entity_type, EntityTypeTag::REDIRECTABLE_PROJECTILE)
     }
 
     fn can_collide_with(&self, other: &dyn Entity) -> bool {
@@ -254,6 +255,7 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::blocks::block_state_ext::BlockStateExt as _;
     use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty};
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_entities};

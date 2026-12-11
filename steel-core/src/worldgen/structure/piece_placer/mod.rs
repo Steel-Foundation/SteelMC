@@ -24,6 +24,7 @@ use std::sync::Weak;
 
 use glam::DVec3;
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
 use steel_registry::block_entity_type::BlockEntityTypeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::BlockStateProperties;
@@ -36,13 +37,13 @@ use steel_utils::{
     BlockPos, BlockStateId, BoundingBox, Direction, Identifier, PackedBlockPos, Rotation,
     types::UpdateFlags,
 };
+use steel_worldgen::structure::{
+    ProceduralPieceData, StructureMirror, StructurePiece, StructurePiecePayload,
+};
 
 use crate::entity::{ENTITIES, SharedEntity};
 use crate::world::World;
 use crate::worldgen::region::WorldGenRegion;
-use steel_worldgen::structure::{
-    ProceduralPieceData, StructureMirror, StructurePiece, StructurePiecePayload,
-};
 
 pub(crate) struct StructurePiecePlacer;
 

@@ -1,12 +1,14 @@
-use super::super::{
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
+use crate::loot_tables::{
     Compiler, TokenStream, ident, identifier,
     model::{
         CompileModifier, Condition, ContextFloatProvider, ContextIntProvider, Holder, HolderSet,
     },
     quote,
 };
-use serde::Deserialize;
-use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

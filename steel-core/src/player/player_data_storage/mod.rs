@@ -9,7 +9,7 @@ mod stats;
 #[cfg(test)]
 mod tests;
 
-use std::{io::Cursor, path::PathBuf};
+use std::{io::Cursor, path::PathBuf, sync::Arc};
 
 use simdnbt::{
     ToNbtTag,
@@ -19,6 +19,10 @@ use simdnbt::{
 use tokio::io;
 use uuid::Uuid;
 use wincode::{SchemaRead, SchemaWrite};
+
+use steel_registry::MobEffectInstance as RegistryMobEffectInstance;
+use steel_registry::item_stack::ItemStack;
+use steel_utils::{BlockPos, Identifier};
 
 #[cfg(test)]
 use self::permissions::set_permission_subject;
@@ -38,9 +42,6 @@ use crate::player::KnownPlayers;
 use crate::player::Player;
 use crate::player::player_data_storage::file_storage::FilePlayerDataStorage;
 use crate::player::player_data_storage::memory_storage::MemoryPlayerDataStorage;
-use steel_registry::MobEffectInstance as RegistryMobEffectInstance;
-use steel_registry::item_stack::ItemStack;
-use steel_utils::{BlockPos, Identifier};
 
 const PLAYER_MAGIC: [u8; 4] = *b"STLP";
 const GLOBAL_MAGIC: [u8; 4] = *b"STLG";
@@ -196,6 +197,9 @@ impl PlayerDataStorage {
 
     /// Saves a player's data for a specific domain.
     pub async fn save_domain(&self, domain: &str, player: &Player) -> io::Result<()> {
+        let world = player.get_world();
+        let lifecycle = Arc::clone(&world.loot_lifecycle.read());
+        let _barrier = lifecycle.save_barrier().await;
         match &self.backend {
             PlayerDataStorageBackend::File(storage) => storage.save_domain(domain, player).await,
             PlayerDataStorageBackend::Memory(storage) => {

@@ -5,22 +5,22 @@
 
 mod java;
 
-pub use java::{
-    BundleBuilder, JavaConnection, JavaNetworkReader, JavaNetworkWriter, JavaTransportRead,
-    JavaTransportWrite, OutboundPacket,
-};
-pub(crate) use java::{ScheduledPacketExecution, ScheduledPlayPacket};
-
 use enum_dispatch::enum_dispatch;
+use text_components::TextComponent;
+
 use steel_protocol::packet_traits::{ClientPacket, CompressionInfo, EncodedPacket};
 use steel_protocol::packets::common::{
     ChatVisibility, HumanoidArm, ParticleStatus, SClientInformation,
 };
 use steel_protocol::packets::game::CPlayerInfoUpdate;
 use steel_protocol::utils::ConnectionProtocol;
-use text_components::TextComponent;
 
 use crate::player::Player;
+pub use java::{
+    BundleBuilder, JavaConnection, JavaNetworkReader, JavaNetworkWriter, JavaTransportRead,
+    JavaTransportWrite, OutboundPacket,
+};
+pub(crate) use java::{ScheduledPacketExecution, ScheduledPlayPacket};
 
 /// Client-side settings sent via `SClientInformation` packet.
 /// This is stored separately from the packet struct to allow default initialization.

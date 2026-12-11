@@ -6,12 +6,11 @@ use steel_utils::BlockPos;
 use steel_utils::random::Random;
 use steel_utils::types::UpdateFlags;
 
+use super::ServerExplosion;
 use crate::behavior::BLOCK_BEHAVIORS;
 use crate::behavior::blocks::FireBlock;
 use crate::chunk::gameplay_chunk_lookup_cache::LocalFullChunkHolderCache;
 use crate::entity::entities::ItemEntity;
-
-use super::ServerExplosion;
 
 const FIRE_CHANCE_DENOMINATOR: i32 = 3;
 const MAX_DROPS_PER_COMBINED_STACK: i32 = 16;
@@ -89,6 +88,7 @@ fn add_or_append_stack(stacks: &mut Vec<StackCollector>, mut stack: ItemStack, p
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_registry::item_stack::ItemStack;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_items};
     use steel_utils::types::UpdateFlags;

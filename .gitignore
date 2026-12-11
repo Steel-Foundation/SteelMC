@@ -1,5 +1,7 @@
 # Build/Generated
 /target
+/tools/class-flattener/target
+/tools/import-policy/target
 /steel-registry/src/generated
 /steel-utils/src/generated
 /steel-core/src/behavior/generated
@@ -23,7 +25,6 @@
 /world
 /saves
 /players
-/script/.gitcraft-tmp
 
 # Misc
 CLAUDE.md
