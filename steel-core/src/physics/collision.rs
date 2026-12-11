@@ -501,6 +501,21 @@ impl<'a> WorldCollisionProvider<'a> {
         )
     }
 
+    /// Whether `aabb` intersects a block, using the source entity's collision
+    /// context when there is one.
+    ///
+    /// Mirrors vanilla `CollisionGetter.getBlockCollisions(entity, box)`:
+    /// unlike [`Self::has_entity_context_collision`], entities are ignored.
+    #[must_use]
+    pub fn has_source_block_collision(&self, aabb: &WorldAabb) -> bool {
+        let context = self
+            .source
+            .map_or(BlockCollisionContext::empty(), |source| {
+                self.entity_collision_context(source.position().y, source.is_descending(), false)
+            });
+        self.has_block_collision_with_context(aabb, context)
+    }
+
     /// Finds the block supporting an entity within `aabb`.
     ///
     /// Mirrors vanilla `CollisionGetter.findSupportingBlock`: among colliding

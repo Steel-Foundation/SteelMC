@@ -20,11 +20,11 @@ use crate::entity::ai::walk::WalkPathEvaluator;
 use crate::physics::{CollisionWorld, WorldCollisionProvider};
 use crate::world::World;
 
+/// Vanilla `LivingEntity.dismountVehicle` only searches free space for
+/// passengers at most this wide and tall.
+const SMALL_ENTITY_DIMENSION_LIMIT: f32 = 4.0;
+
 #[must_use]
-#[expect(
-    dead_code,
-    reason = "vanilla DismountHelper foundation; vehicle dismounts use this next"
-)]
 pub(crate) const fn offsets_for_direction(forward: steel_utils::Direction) -> [(i32, i32); 8] {
     let right = forward.rotate_y_clockwise();
     let left = right.opposite();
@@ -76,10 +76,6 @@ pub(crate) fn can_dismount_to_pose(
 }
 
 #[must_use]
-#[expect(
-    dead_code,
-    reason = "vanilla DismountHelper foundation; vehicle dismounts use this next"
-)]
 pub(crate) fn find_ceiling_from(
     pos: BlockPos,
     blocks: i32,
@@ -109,10 +105,7 @@ pub(crate) fn find_safe_dismount_location(
         return None;
     }
 
-    let floor_height = block_floor_height(
-        non_climbable_shape(world, block_pos),
-        non_climbable_shape(world, block_pos.below()),
-    );
+    let floor_height = non_climbable_floor_height(world, block_pos);
     if !is_block_floor_valid(floor_height) {
         return None;
     }
@@ -167,7 +160,16 @@ fn non_climbable_shape(world: &Arc<World>, pos: BlockPos) -> OffsetVoxelShape {
         return OffsetVoxelShape::without_offset(VoxelShape::EMPTY);
     }
 
-    let behavior = BLOCK_BEHAVIORS.get_behavior(block);
+    collision_shape_of(world, state, pos)
+}
+
+/// Vanilla `BlockState.getCollisionShape(level, pos)` with an empty context.
+pub(crate) fn collision_shape(world: &Arc<World>, pos: BlockPos) -> OffsetVoxelShape {
+    collision_shape_of(world, world.get_block_state(pos), pos)
+}
+
+fn collision_shape_of(world: &Arc<World>, state: BlockStateId, pos: BlockPos) -> OffsetVoxelShape {
+    let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
     let shape =
         behavior.get_collision_shape(state, world.as_ref(), pos, BlockCollisionContext::empty());
     if shape.is_empty() {
@@ -185,12 +187,25 @@ fn non_climbable_shape(world: &Arc<World>, pos: BlockPos) -> OffsetVoxelShape {
     )
 }
 
-fn block_floor_height(block_shape: OffsetVoxelShape, below_block_shape: OffsetVoxelShape) -> f64 {
+/// Floor height a passenger would stand on at `pos`, relative to the block.
+///
+/// Vanilla parity: `BlockGetter.getBlockFloorHeight` over
+/// `DismountHelper.nonClimbableShape` of `pos` and, lazily, the block below.
+pub(crate) fn non_climbable_floor_height(world: &Arc<World>, pos: BlockPos) -> f64 {
+    block_floor_height(non_climbable_shape(world, pos), || {
+        non_climbable_shape(world, pos.below())
+    })
+}
+
+fn block_floor_height(
+    block_shape: OffsetVoxelShape,
+    below_block_shape: impl FnOnce() -> OffsetVoxelShape,
+) -> f64 {
     if !block_shape.is_empty() {
         return block_shape.max(Axis::Y);
     }
 
-    let below_floor = below_block_shape.max(Axis::Y);
+    let below_floor = below_block_shape().max(Axis::Y);
     if below_floor >= 1.0 {
         below_floor - 1.0
     } else {
@@ -198,8 +213,96 @@ fn block_floor_height(block_shape: OffsetVoxelShape, below_block_shape: OffsetVo
     }
 }
 
-fn is_block_floor_valid(block_floor_height: f64) -> bool {
+pub(crate) fn is_block_floor_valid(block_floor_height: f64) -> bool {
     !block_floor_height.is_infinite() && block_floor_height < 1.0
+}
+
+/// Whether `passenger` fits in `aabb` without hitting blocks or leaving the
+/// world border.
+///
+/// Vanilla parity: `DismountHelper.canDismountTo(level, passenger, box)`, which
+/// collides using the passenger's own collision context.
+#[must_use]
+pub(crate) fn can_passenger_dismount_to(
+    world: &Arc<World>,
+    passenger: &dyn Entity,
+    aabb: &WorldAabb,
+) -> bool {
+    !WorldCollisionProvider::for_entity(world, passenger).has_source_block_collision(aabb)
+        && world.world_border_snapshot().is_within_bounds(*aabb)
+}
+
+/// Moves a living passenger off `vehicle` once it has stopped riding it.
+///
+/// Vanilla parity: `LivingEntity.dismountVehicle`.
+pub(crate) fn dismount_vehicle(passenger: &dyn Entity, vehicle: &dyn Entity) {
+    // Vanilla teleports a removed passenger to its own position, a no-op.
+    if passenger.is_removed() {
+        return;
+    }
+    let Some(world) = passenger.level() else {
+        return;
+    };
+    let vehicle_in_portal = world
+        .get_block_state(vehicle.block_position())
+        .get_block()
+        .has_tag(&BlockTag::PORTALS);
+    let target = if !vehicle.is_removed() && !vehicle_in_portal {
+        vehicle.dismount_location_for_passenger(passenger)
+    } else {
+        free_dismount_location(&world, passenger, vehicle.position().y)
+    };
+    dismount_to(passenger, target);
+}
+
+/// [`dismount_vehicle`] for a living passenger of a destroyed vehicle, after
+/// the passenger relationship has already been cleared.
+pub(crate) fn dismount_removed_vehicle(passenger: &dyn Entity, vehicle_y: f64) {
+    if passenger.is_removed() || !passenger.is_living_entity() {
+        return;
+    }
+    let Some(world) = passenger.level() else {
+        return;
+    };
+    dismount_to(
+        passenger,
+        free_dismount_location(&world, passenger, vehicle_y),
+    );
+}
+
+/// Vanilla `LivingEntity.dismountVehicle` fallback for removed vehicles and
+/// vehicles inside portals: the nearest free spot around the passenger, raised
+/// to at least the vehicle's height.
+fn free_dismount_location(world: &Arc<World>, passenger: &dyn Entity, vehicle_y: f64) -> DVec3 {
+    let position = passenger.position();
+    let target = DVec3::new(position.x, position.y.max(vehicle_y), position.z);
+    let dimensions = passenger.base().dimensions();
+    if dimensions.width > SMALL_ENTITY_DIMENSION_LIMIT
+        || dimensions.height > SMALL_ENTITY_DIMENSION_LIMIT
+    {
+        return target;
+    }
+
+    let width = f64::from(dimensions.width);
+    let height = f64::from(dimensions.height);
+    let half_height = height / 2.0;
+    let center = target + DVec3::new(0.0, half_height, 0.0);
+    let allowed_centers = [WorldAabb::of_size(center, width, height, width)];
+    WorldCollisionProvider::for_entity(world, passenger)
+        .find_free_position(&allowed_centers, center, width, height, width)
+        .map_or(target, |free_center| {
+            free_center - DVec3::new(0.0, half_height, 0.0)
+        })
+}
+
+/// Vanilla `Entity.dismountTo`.
+fn dismount_to(passenger: &dyn Entity, target: DVec3) {
+    if let Err(error) = passenger.teleport_to(target) {
+        log::warn!(
+            "Failed to move entity {} to its dismount location {target:?}: {error}",
+            passenger.id()
+        );
+    }
 }
 
 fn is_block_dangerous(entity: &dyn Entity, state: BlockStateId) -> bool {

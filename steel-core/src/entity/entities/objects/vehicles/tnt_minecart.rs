@@ -473,6 +473,10 @@ impl Entity for TntMinecartEntity {
         self.minecart_passenger_attachment_point(passenger)
     }
 
+    fn dismount_location_for_passenger(&self, passenger: &dyn Entity) -> DVec3 {
+        self.minecart_dismount_location_for_passenger(passenger)
+    }
+
     fn can_collide_with(&self, other: &dyn Entity) -> bool {
         self.minecart_can_collide_with(other)
     }
