@@ -37,13 +37,6 @@ deferred!(EnchantWithLevels, "minecraft:enchant_with_levels" {
     options: Option<HolderSet>,
 });
 
-// TODO: Copy the selected context block-state properties into the item's
-// block_state component using the configured block's property definitions.
-deferred!(CopyState, "minecraft:copy_state" {
-    block: Option<String>,
-    properties: Option<Vec<String>>,
-});
-
 // TODO: Decode typed component patches and apply them with item validation.
 deferred!(SetComponents, "minecraft:set_components" { components: Option<IgnoredAny> });
 

@@ -42,7 +42,7 @@ use crate::entity::{
 };
 use crate::fluid::is_water_fluid;
 use crate::loot::OperationResult;
-use crate::loot::{LootContext, LootTableRef};
+use crate::loot::{DynamicDrops, LootContext, LootTableRef};
 use crate::physics::collide;
 use crate::player::Player;
 use crate::world::game_event::SharedGameEventListener;
@@ -382,7 +382,7 @@ pub trait BlockBehavior: Send + Sync {
         // Default: no-op
     }
 
-    /// Overrides the loot generated for this block state.
+    /// Supplies dynamic drops or overrides the loot generated for this block state.
     ///
     /// Returning `None` evaluates the state's normal loot table. Returning
     /// `Some` uses the provided items, including an empty list. This mirrors
@@ -391,10 +391,11 @@ pub trait BlockBehavior: Send + Sync {
         unused_variables,
         reason = "default trait implementation ignores all params"
     )]
-    fn get_drops(
+    fn get_drops<'a>(
         &self,
         state: BlockStateId,
-        context: &BlockLootContext<'_>,
+        context: &BlockLootContext<'a>,
+        dynamic_drops: &mut DynamicDrops<'a>,
     ) -> Option<Vec<ItemStack>> {
         None
     }
@@ -465,7 +466,7 @@ pub trait BlockBehavior: Send + Sync {
                 .indirect_source_entity()
                 .is_some_and(|entity| entity.as_player().is_some());
             self.spawn_after_break(state, world, pos, &empty_tool, drop_experience);
-            for stack in World::block_drops(state, &context) {
+            for stack in context.get_drops(state) {
                 on_hit(stack, pos);
             }
         }

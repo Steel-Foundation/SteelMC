@@ -116,6 +116,11 @@ impl Bees {
     pub fn bees(&self) -> &[BeehiveOccupant] {
         &self.bees
     }
+
+    /// Appends an occupant to the end of the hive's stored order.
+    pub fn push(&mut self, occupant: BeehiveOccupant) {
+        self.bees.push(occupant);
+    }
 }
 
 impl WriteTo for Bees {
@@ -140,6 +145,12 @@ impl ReadFrom for Bees {
 }
 
 impl ToNbtTag for Bees {
+    fn to_nbt_tag(self) -> NbtTag {
+        (&self).to_nbt_tag()
+    }
+}
+
+impl ToNbtTag for &Bees {
     fn to_nbt_tag(self) -> NbtTag {
         if self.bees.is_empty() {
             NbtTag::List(NbtList::Empty)

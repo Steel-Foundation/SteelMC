@@ -8,6 +8,7 @@ use simdnbt::{
 use text_components::TextComponent;
 
 use steel_registry::{
+    data_components::DataComponentMap,
     data_components::vanilla_components::{CUSTOM_NAME, LOCK},
     equipment::EquipmentSlot,
     item_predicate::LockCode,
@@ -78,6 +79,14 @@ impl ContainerProperties {
             name: components.get(CUSTOM_NAME),
             lock: components.get_or_default(LOCK, LockCode::NO_LOCK),
         });
+    }
+
+    pub(crate) fn collect_components(&self, components: &mut DataComponentMap) {
+        let properties = self.properties.read();
+        components.set(CUSTOM_NAME, properties.name.clone());
+        if properties.lock != LockCode::NO_LOCK {
+            components.set(LOCK, Some(properties.lock.clone()));
+        }
     }
 
     pub(crate) fn custom_name(&self) -> Option<TextComponent> {

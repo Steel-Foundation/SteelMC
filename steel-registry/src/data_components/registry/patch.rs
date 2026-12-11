@@ -113,7 +113,11 @@ impl DataComponentPatch {
 
     /// Clears any patch entry for a component.
     pub fn clear<T>(&mut self, component: DataComponentType<T>) {
-        self.entries.remove(&component.key);
+        self.clear_key(&component.key);
+    }
+
+    pub(crate) fn clear_key(&mut self, key: &Identifier) {
+        self.entries.remove(key);
     }
 
     /// Gets the patch entry for a key.

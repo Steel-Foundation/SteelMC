@@ -6,15 +6,17 @@ use simdnbt::{FromNbtTag, ToNbtTag};
 use text_components::TextComponent;
 
 use steel_registry::blocks::block_state_ext::BlockStateExt;
-use steel_registry::data_components::DataComponentPatch;
+use steel_registry::data_components::{
+    DataComponentMap, DataComponentPatch,
+    vanilla_components::{CUSTOM_NAME, NOTE_BLOCK_SOUND, PROFILE},
+};
 use steel_registry::item_stack::ItemStack;
 use steel_registry::{REGISTRY, ResolvableProfile, vanilla_block_entity_types};
 use steel_utils::locks::SyncMutex;
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, Identifier};
 
-use crate::behavior::blocks::{SkullData, SkullType};
-use crate::behavior::skull_types;
-use crate::block_entity::{BlockEntity, BlockEntityBase};
+use crate::behavior::blocks::SkullData;
+use crate::block_entity::{BlockEntity, BlockEntityBase, ImplicitComponentGetter};
 use crate::world::World;
 
 const PROFILE_NBT_KEY: &str = "profile";
@@ -76,20 +78,6 @@ impl SkullBlockEntity {
         Self::skull_as_item(state, patch)
     }
 
-    /// Builds the dropped item form of a placed skull. Only player heads keep their profile and
-    /// note block sound.
-    pub fn skull_as_dropped_item(&self, state: BlockStateId) -> ItemStack {
-        let is_player_head = SkullType::from_block(state.get_block()) == Some(&skull_types::PLAYER);
-        let data = self.state.lock();
-        let patch = if is_player_head {
-            data.component_patch()
-        } else {
-            data.custom_name_patch()
-        };
-        drop(data);
-        Self::skull_as_item(state, patch)
-    }
-
     fn skull_as_item(state: BlockStateId, patch: DataComponentPatch) -> ItemStack {
         let block_item = REGISTRY.items.by_block(state.get_block());
         ItemStack::with_count_and_patch(block_item, 1, patch)
@@ -134,8 +122,18 @@ impl BlockEntity for SkullBlockEntity {
         Some(self.save_custom_only())
     }
 
-    fn apply_components_from_item_stack(&self, item: &ItemStack) {
-        let mut state = self.state.lock();
-        *state = SkullData::from_item(item);
+    fn apply_implicit_components(&self, components: &mut ImplicitComponentGetter<'_>) {
+        *self.state.lock() = SkullData {
+            owner: components.get(PROFILE),
+            note_block_sound: components.get(NOTE_BLOCK_SOUND),
+            custom_name: components.get(CUSTOM_NAME),
+        };
+    }
+
+    fn collect_implicit_components(&self, components: &mut DataComponentMap) {
+        let state = self.state.lock();
+        components.set(PROFILE, state.owner.clone());
+        components.set(NOTE_BLOCK_SOUND, state.note_block_sound.clone());
+        components.set(CUSTOM_NAME, state.custom_name.clone());
     }
 }
