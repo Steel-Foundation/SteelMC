@@ -13,7 +13,7 @@ use crate::command::{
     execution::{CommandSource, SteelArgumentType, SteelCommandRuntime, argument, literal},
     registration::CommandRegistration,
 };
-use crate::entity::Entity;
+use crate::entity::EntityMethods as _;
 use crate::player::chat::OutgoingChatMessage;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {

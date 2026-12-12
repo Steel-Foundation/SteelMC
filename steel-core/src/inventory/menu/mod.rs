@@ -19,6 +19,7 @@ use steel_registry::{
 use steel_utils::locks::Shared;
 use steel_utils::{Downcast as _, types::GameType};
 
+use crate::entity::prelude::*;
 use crate::inventory::click::{Click, ClickOutcome, SwapTarget, can_item_quick_replace};
 use crate::inventory::container::Container as _;
 use crate::inventory::container::CraftingContainer;
@@ -26,7 +27,6 @@ use crate::inventory::menu::kinds::InventoryKind;
 use crate::loot::OperationResult;
 use crate::player::player_inventory::Prediction;
 use crate::{
-    entity::LivingEntity,
     inventory::lock::{ContainerId, ContainerLockGuard, ContainerRef},
     inventory::slots::{ArmorSlot, Slot},
     player::{Player, PlayerConnection},
@@ -415,7 +415,7 @@ impl Menu {
             return;
         };
         for ((slot, previous), (_, current)) in armor_before.into_iter().zip(armor_after) {
-            player.on_equip_item(slot, &previous, &current);
+            player.living().on_equip_item(slot, &previous, &current);
         }
     }
 

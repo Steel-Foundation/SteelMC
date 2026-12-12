@@ -25,7 +25,9 @@ use steel_utils::{
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::block_entity::{BlockEntity, BlockEntityBase, BlockEntityLifecycleExt as _};
 use crate::entity::MobEffectInstance;
+use crate::entity::prelude::*;
 use crate::fluid::FluidStateExt as _;
+use crate::player::Player;
 use crate::world::{LevelReader, World};
 
 const GEYSER_SALT: i64 = -904_011_478;
@@ -227,7 +229,7 @@ impl PotentSulfurBlockEntity {
             if !entity.can_simulate_movement() {
                 continue;
             }
-            if entity.is_flying_player() {
+            if entity.as_player().is_some_and(Player::is_flying) {
                 continue;
             }
             if entity.is_passenger() {
@@ -265,7 +267,7 @@ impl PotentSulfurBlockEntity {
                 continue;
             };
             let feet = e.position();
-            let eye = DVec3::new(feet.x, e.get_eye_y(), feet.z);
+            let eye = DVec3::new(feet.x, e.eye_y(), feet.z);
             if !Self::can_get_nausea(world, source, eye) {
                 continue;
             }

@@ -1,27 +1,20 @@
-//! Vanilla's text display implementation.
-
-use std::sync::{Arc, Weak};
+//! Vanilla `Display.TextDisplay`: renders a text component.
 
 use bitflags::bitflags;
-use glam::DVec3;
-use parking_lot::MutexGuard;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
 use text_components::TextComponent;
 
 use steel_macros::entity_behavior;
-use steel_registry::blocks::behavior::PushReaction;
 use steel_registry::entity_type::EntityTypeRef;
-use steel_registry::vanilla_entity_data::{DisplayEntityData, TextDisplayEntityData};
+use steel_registry::vanilla_entity_data::TextDisplayEntityData;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
-use steel_utils::{DowncastType, DowncastTypeKey};
 
-use super::{Display, DisplayView, PrivateDisplayView, modify_display_entity_base};
-use crate::entity::damage::DamageSource;
-use crate::entity::{Entity, EntityBase, EntityBaseLoad, EntitySyncedData};
-use crate::world::World;
+use super::DisplayBase;
+use crate::entity::layer::DisplayLayer;
+use crate::entity::{Entity, EntityBase, EntityProps, EntityTable, FromEntityBase};
 
 /// The default line width of text shown by a text display.
 pub const DEFAULT_LINE_WIDTH: i32 = 200;
@@ -36,188 +29,56 @@ pub const DEFAULT_BACKGROUND_COLOR: i32 = 0x4000_0000;
 
 /// A display entity that renders text with configurable text properties.
 ///
-/// To **access** or **modify** the data of a text display, you will need to use [`Display::with_view`].
-/// This method takes a function with a [`TextDisplayView`] as a parameter, which can be used within the function.
+/// The state shared by all displays is reached through [`Parts::display`](super::Parts::display).
 #[entity_behavior(class = "TextDisplay")]
+#[derive(Entity)]
+#[entity(save = Self::save_text_display, load = Self::load_text_display)]
 pub struct TextDisplayEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
+    #[entity(component)]
+    display: DisplayBase,
     entity_data: SyncMutex<TextDisplayEntityData>,
 }
 
-// SAFETY: This key is owned by Steel and uniquely identifies `TextDisplayEntity`.
-unsafe impl DowncastType for TextDisplayEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/text_display");
-}
-
-impl TextDisplayEntity {
-    /// Creates a new text display entity.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
-        Self::new_with_base(
-            EntityBase::new(id, position, entity_type.dimensions, world),
-            entity_type,
-        )
-    }
-
-    /// Creates a text display entity from saved base data.
-    #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
-        Self::new_with_base(
-            EntityBase::from_load(load, entity_type.dimensions),
-            entity_type,
-        )
-    }
-
-    #[must_use]
-    fn new_with_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+impl FromEntityBase for TextDisplayEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        base.set_no_physics(true);
         Self {
-            base: modify_display_entity_base(base),
+            base,
             entity_type,
+            display: DisplayBase,
             entity_data: SyncMutex::new(TextDisplayEntityData::new()),
         }
     }
 }
 
-impl Entity for TextDisplayEntity {
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
-
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn tick(self: Arc<Self>) {
-        self.tick_display();
-    }
-
-    fn hurt(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
-        self.hurt_display(world, source, amount)
-    }
-
-    fn piston_push_reaction(&self) -> PushReaction {
-        self.piston_push_reaction_display()
-    }
-
-    fn is_ignoring_block_triggers(&self) -> bool {
-        self.is_ignoring_block_triggers_display()
-    }
-
-    fn save_additional(&self, nbt: &mut NbtCompound) {
-        self.with_view(|view| {
-            <Self as Display>::save_display(&view, nbt);
-
-            nbt.insert("text", view.text_ref());
-            nbt.insert("line_width", view.line_width());
-            nbt.insert("background", view.background_color());
-            nbt.insert("text_opacity", view.text_opacity());
-
-            nbt.insert("shadow", view.shadow());
-            nbt.insert("see_through", view.see_through());
-            nbt.insert("default_background", view.default_background());
-
-            nbt.insert("alignment", view.alignment());
-        });
-    }
-
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.with_view(|mut view| {
-            <Self as Display>::load_display(&mut view, nbt);
-
-            view.set_line_width(nbt.int_value("line_width").unwrap_or(DEFAULT_LINE_WIDTH));
-            view.set_text_opacity(
-                nbt.byte_value("text_opacity")
-                    .unwrap_or(DEFAULT_TEXT_OPACITY) as u8,
-            );
-            view.set_background_color(
-                nbt.int_value("background")
-                    .unwrap_or(DEFAULT_BACKGROUND_COLOR),
-            );
-
-            let mut flags = TextDisplayFlags::empty();
-            if nbt.byte_value("shadow").is_some_and(|v| v != 0) {
-                flags.insert(TextDisplayFlags::SHADOW);
-            }
-            if nbt.byte_value("see_through").is_some_and(|v| v != 0) {
-                flags.insert(TextDisplayFlags::SEE_THROUGH);
-            }
-            if nbt.byte_value("default_background").is_some_and(|v| v != 0) {
-                flags.insert(TextDisplayFlags::USE_DEFAULT_BACKGROUND);
-            }
-            view.set_flags(flags);
-
-            let alignment = nbt.get("alignment").and_then(Alignment::from_nbt_tag);
-            if let Some(alignment) = alignment {
-                view.set_alignment(alignment);
-            }
-
-            // TODO: Resolve the text component with this display entity's world.
-            let text = nbt.get("text").and_then(TextComponent::from_nbt_tag);
-            if let Some(text) = text {
-                view.set_text(text);
-            }
-        });
-    }
+impl EntityTable for TextDisplayEntity {
+    type Layer = DisplayLayer;
+    const ENTITY: EntityProps<Self> = super::entity_props();
 }
 
-impl Display for TextDisplayEntity {
-    type View<'a> = TextDisplayView<'a>;
-
-    fn with_view(&self, f: impl FnOnce(Self::View<'_>)) {
-        f(TextDisplayView(self.entity_data.lock()));
-    }
-}
-
-/// A view to the data of a text display.
-///
-/// Along with having the methods in [`DisplayView`], this view also has additional methods
-/// to access and manipulate the text and the way it is displayed of the text display.
-pub struct TextDisplayView<'a>(MutexGuard<'a, TextDisplayEntityData>);
-
-impl<'a> PrivateDisplayView<'a> for TextDisplayView<'a> {
-    fn display_data(&self) -> &DisplayEntityData {
-        self.0.display()
-    }
-
-    fn display_data_mut(&mut self) -> &mut DisplayEntityData {
-        self.0.display_mut()
-    }
-}
-
-impl<'a> DisplayView<'a> for TextDisplayView<'a> {}
-
-impl TextDisplayView<'_> {
-    /// Gets a clone of the text component currently displayed by this text display.
+impl TextDisplayEntity {
+    /// Gets a copy of the text component currently displayed by this text display.
     #[must_use]
-    pub fn text(&self) -> Box<TextComponent> {
-        self.0.text.get().clone()
-    }
-
-    /// Gets a reference to the text component currently displayed by this text display.
-    #[must_use]
-    pub fn text_ref(&self) -> &TextComponent {
-        self.0.text.get()
+    pub fn text(&self) -> TextComponent {
+        TextComponent::clone(self.entity_data.lock().text.get())
     }
 
     /// Sets the text displayed by this text display to `text`.
-    pub fn set_text(&mut self, text: impl Into<TextComponent>) {
-        self.0.text.set(Box::new(text.into()));
+    pub fn set_text(&self, text: impl Into<TextComponent>) {
+        self.entity_data.lock().text.set(Box::new(text.into()));
     }
 
     /// Gets the maximum width of a single line on this text display.
     #[must_use]
     pub fn line_width(&self) -> i32 {
-        *self.0.line_width.get()
+        *self.entity_data.lock().line_width.get()
     }
 
     /// Sets the maximum width of a single line on this text display to `width`.
-    pub fn set_line_width(&mut self, width: i32) {
-        self.0.line_width.set(width);
+    pub fn set_line_width(&self, width: i32) {
+        self.entity_data.lock().line_width.set(width);
     }
 
     /// Gets the text opacity of this text display.
@@ -227,7 +88,7 @@ impl TextDisplayView<'_> {
     /// **Note:** This property is interpolated.
     #[must_use]
     pub fn text_opacity(&self) -> u8 {
-        *self.0.text_opacity.get() as u8
+        *self.entity_data.lock().text_opacity.get() as u8
     }
 
     /// Sets the opacity of this text display to `opacity`.
@@ -235,8 +96,8 @@ impl TextDisplayView<'_> {
     /// The client uses this value as the glyph alpha, with `255` representing full opacity.
     ///
     /// **Note:** This property is interpolated.
-    pub fn set_text_opacity(&mut self, opacity: u8) {
-        self.0.text_opacity.set(opacity as i8);
+    pub fn set_text_opacity(&self, opacity: u8) {
+        self.entity_data.lock().text_opacity.set(opacity as i8);
     }
 
     /// Gets the background color of this text display.
@@ -244,14 +105,14 @@ impl TextDisplayView<'_> {
     /// **Note:** This property is interpolated.
     #[must_use]
     pub fn background_color(&self) -> i32 {
-        *self.0.background_color.get()
+        *self.entity_data.lock().background_color.get()
     }
 
     /// Sets the background color of this text display to `color`.
     ///
     /// **Note:** This property is interpolated.
-    pub fn set_background_color(&mut self, color: i32) {
-        self.0.background_color.set(color);
+    pub fn set_background_color(&self, color: i32) {
+        self.entity_data.lock().background_color.set(color);
     }
 
     /// Gets whether a shadow is present for the text in this text display.
@@ -261,10 +122,8 @@ impl TextDisplayView<'_> {
     }
 
     /// Sets whether a shadow is present for the text in this text display to `shadow`.
-    pub fn set_shadow(&mut self, shadow: bool) {
-        let mut flags = self.flags();
-        flags.set(TextDisplayFlags::SHADOW, shadow);
-        self.set_flags(flags);
+    pub fn set_shadow(&self, shadow: bool) {
+        self.update_flags(|flags| flags.set(TextDisplayFlags::SHADOW, shadow));
     }
 
     /// Gets whether the text in this text display is see-through.
@@ -274,10 +133,8 @@ impl TextDisplayView<'_> {
     }
 
     /// Sets whether the text in this text display is see-through to `state`.
-    pub fn set_see_through(&mut self, state: bool) {
-        let mut flags = self.flags();
-        flags.set(TextDisplayFlags::SEE_THROUGH, state);
-        self.set_flags(flags);
+    pub fn set_see_through(&self, state: bool) {
+        self.update_flags(|flags| flags.set(TextDisplayFlags::SEE_THROUGH, state));
     }
 
     /// Gets whether the color of the text's background in this text display
@@ -291,10 +148,8 @@ impl TextDisplayView<'_> {
     /// Sets whether the color of the text's background in this text display
     /// matches with that of the default text background (the same as that of chat)
     /// to `state`.
-    pub fn set_default_background(&mut self, state: bool) {
-        let mut flags = self.flags();
-        flags.set(TextDisplayFlags::USE_DEFAULT_BACKGROUND, state);
-        self.set_flags(flags);
+    pub fn set_default_background(&self, state: bool) {
+        self.update_flags(|flags| flags.set(TextDisplayFlags::USE_DEFAULT_BACKGROUND, state));
     }
 
     /// Gets the [`Alignment`] of this text display.
@@ -304,28 +159,85 @@ impl TextDisplayView<'_> {
     }
 
     /// Sets the alignment of this text display to `alignment`.
-    pub fn set_alignment(&mut self, alignment: Alignment) {
-        let mut flags = self.flags();
-        flags.set(
-            TextDisplayFlags::ALIGN_LEFT,
-            matches!(alignment, Alignment::Left),
-        );
-        flags.set(
-            TextDisplayFlags::ALIGN_RIGHT,
-            matches!(alignment, Alignment::Right),
-        );
-        self.set_flags(flags);
+    pub fn set_alignment(&self, alignment: Alignment) {
+        self.update_flags(|flags| {
+            flags.set(
+                TextDisplayFlags::ALIGN_LEFT,
+                matches!(alignment, Alignment::Left),
+            );
+            flags.set(
+                TextDisplayFlags::ALIGN_RIGHT,
+                matches!(alignment, Alignment::Right),
+            );
+        });
     }
 
-    /// Gets the boolean flags of this text display.
-    #[must_use]
     fn flags(&self) -> TextDisplayFlags {
-        TextDisplayFlags(*self.0.style_flags.get())
+        TextDisplayFlags(*self.entity_data.lock().style_flags.get())
     }
 
-    /// Sets the boolean flags of this text display to `flags`.
-    fn set_flags(&mut self, flags: TextDisplayFlags) {
-        self.0.style_flags.set(flags.0);
+    fn set_flags(&self, flags: TextDisplayFlags) {
+        self.entity_data.lock().style_flags.set(flags.0);
+    }
+
+    /// Edits the flags under one lock, so concurrent edits cannot lose a flag.
+    fn update_flags(&self, edit: impl FnOnce(&mut TextDisplayFlags)) {
+        let mut data = self.entity_data.lock();
+        let mut flags = TextDisplayFlags(*data.style_flags.get());
+        edit(&mut flags);
+        data.style_flags.set(flags.0);
+    }
+
+    fn save_text_display(&self, nbt: &mut NbtCompound) {
+        {
+            let data = self.entity_data.lock();
+            let text: &TextComponent = data.text.get();
+            nbt.insert("text", text);
+        }
+        nbt.insert("line_width", self.line_width());
+        nbt.insert("background", self.background_color());
+        nbt.insert("text_opacity", self.text_opacity());
+
+        nbt.insert("shadow", self.shadow());
+        nbt.insert("see_through", self.see_through());
+        nbt.insert("default_background", self.default_background());
+
+        nbt.insert("alignment", self.alignment());
+    }
+
+    fn load_text_display(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        self.set_line_width(nbt.int_value("line_width").unwrap_or(DEFAULT_LINE_WIDTH));
+        self.set_text_opacity(
+            nbt.byte_value("text_opacity")
+                .unwrap_or(DEFAULT_TEXT_OPACITY) as u8,
+        );
+        self.set_background_color(
+            nbt.int_value("background")
+                .unwrap_or(DEFAULT_BACKGROUND_COLOR),
+        );
+
+        let mut flags = TextDisplayFlags::empty();
+        if nbt.byte_value("shadow").is_some_and(|v| v != 0) {
+            flags.insert(TextDisplayFlags::SHADOW);
+        }
+        if nbt.byte_value("see_through").is_some_and(|v| v != 0) {
+            flags.insert(TextDisplayFlags::SEE_THROUGH);
+        }
+        if nbt.byte_value("default_background").is_some_and(|v| v != 0) {
+            flags.insert(TextDisplayFlags::USE_DEFAULT_BACKGROUND);
+        }
+        self.set_flags(flags);
+
+        let alignment = nbt.get("alignment").and_then(Alignment::from_nbt_tag);
+        if let Some(alignment) = alignment {
+            self.set_alignment(alignment);
+        }
+
+        // TODO: Resolve the text component with this display entity's world.
+        let text = nbt.get("text").and_then(TextComponent::from_nbt_tag);
+        if let Some(text) = text {
+            self.set_text(text);
+        }
     }
 }
 
@@ -387,5 +299,41 @@ impl FromNbtTag for Alignment {
             "right" => Some(Self::Right),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Weak};
+
+    use glam::DVec3;
+
+    use steel_registry::{init_vanilla_registry, vanilla_entities};
+
+    use super::*;
+
+    fn text_display(id: i32) -> Arc<TextDisplayEntity> {
+        TextDisplayEntity::new(
+            &vanilla_entities::TEXT_DISPLAY,
+            id,
+            DVec3::ZERO,
+            Weak::new(),
+        )
+    }
+
+    #[test]
+    fn changing_alignment_keeps_the_other_flags() {
+        init_vanilla_registry();
+        let display = text_display(1);
+        display.set_see_through(true);
+        display.set_alignment(Alignment::Left);
+        display.set_alignment(Alignment::Right);
+
+        assert_eq!(display.alignment(), Alignment::Right);
+        assert!(display.see_through());
+
+        display.set_alignment(Alignment::Center);
+        assert_eq!(display.alignment(), Alignment::Center);
+        assert!(display.see_through());
     }
 }

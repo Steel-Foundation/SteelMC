@@ -22,6 +22,7 @@ pub(crate) use self::creature::{SpawnCount, WorldgenCreature, WorldgenCreatureSp
 use self::finalize::{SpawnContext, SpawnData, SpawnState};
 use self::placement::Attempt;
 pub(crate) use self::placement::Placement;
+use crate::entity::prelude::*;
 use crate::entity::{ENTITIES, Entity, EntityBase, SharedEntity};
 use crate::world::World;
 use crate::worldgen::generator::vanilla::fuzzed_biome_at_block;

@@ -14,7 +14,8 @@ use steel_utils::TICKS_PER_SECOND;
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::types::InteractionHand;
 
-use crate::entity::{Entity, LivingEntity as _, PartEntity};
+use crate::entity::prelude::*;
+use crate::entity::{Entity, PartEntity};
 use crate::player::Player;
 
 /// Kinetic conditions compare speeds in blocks per second; known speed is per tick.
@@ -55,7 +56,8 @@ impl Player {
         let look = self.look_angle();
         let attacker_speed = look.dot(kinetic_motion(self.as_ref()));
         let base_damage =
-            self.attributes()
+            self.living()
+                .attributes()
                 .lock()
                 .required_base_value(vanilla_attributes::ATTACK_DAMAGE) as f32;
         let world = self.get_world();
@@ -65,7 +67,7 @@ impl Player {
         // Vanilla charges before `aiStep` turns the head, so the ray uses last tick's head yaw.
         let ray_look = self.calculate_view_vector(
             self.rotation().1,
-            self.living_rotation_state().y_head_rot_o(),
+            self.living().living_rotation_state().y_head_rot_o(),
         );
 
         for hit in self.piercing_hit_entities(weapon, &world, ray_look) {

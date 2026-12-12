@@ -14,8 +14,8 @@ use crate::command::{
     },
     registration::CommandRegistration,
 };
+use crate::entity::EntityMethods;
 use crate::{
-    entity::Entity as _,
     level_data::RespawnData,
     player::{Player, PlayerRespawnConfig},
 };

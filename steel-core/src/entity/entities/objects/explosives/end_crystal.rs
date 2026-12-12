@@ -1,9 +1,7 @@
-//! Minimal End Crystal entity implementation for End spike worldgen.
+//! Vanilla `EndCrystal`, as far as End spike worldgen and saving need it.
 
 use std::sync::Arc;
-use std::sync::Weak;
 
-use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 
@@ -12,106 +10,84 @@ use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
 use steel_registry::vanilla_entities;
 use steel_registry::vanilla_entity_data::EndCrystalEntityData;
+use steel_utils::BlockPos;
+use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
-use steel_utils::{BlockPos, locks::SyncMutex};
-use steel_utils::{DowncastType, DowncastTypeKey};
 
+use crate::entity::EntityTable;
 use crate::entity::damage::DamageSource;
-use crate::entity::{
-    Entity, EntityBase, EntityBaseLoad, EntityMovementEmission, EntitySyncedData, RemovalReason,
-};
-use crate::world::World;
+use crate::entity::prelude::*;
+use crate::entity::{Entity, EntityBase, EntityMovementEmission, EntityProps, RemovalReason};
 use crate::world::explosion::{
     DefaultExplosionDamageCalculator, ExplosionInteraction, ExplosionOptions,
 };
 
 const EXPLOSION_RADIUS: f32 = 6.0;
 
-/// End Crystal entity state needed by worldgen and persistence.
-///
-/// Steel currently implements the synchronized data and saved fields used by generated
-/// End spikes, plus the explosion when destroyed. Portal handling and dragon fight
-/// callbacks are still intentionally left to the broader entity/combat foundations.
+/// An End crystal.
+// TODO: the fire it keeps lit in the End and the dragon fight callbacks.
 #[entity_behavior(class = "EndCrystal")]
+#[derive(Entity)]
+#[entity(save = Self::save_crystal, load = Self::load_crystal)]
 pub struct EndCrystalEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
     entity_data: SyncMutex<EndCrystalEntityData>,
 }
 
-// SAFETY: This key is owned by Steel and uniquely identifies `EndCrystalEntity`.
-unsafe impl DowncastType for EndCrystalEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/end_crystal");
+impl FromEntityBase for EndCrystalEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        Self {
+            base,
+            entity_type,
+            entity_data: SyncMutex::new(EndCrystalEntityData::new()),
+        }
+    }
+}
+
+impl EntityTable for EndCrystalEntity {
+    type Layer = EntityLayer;
+    const ENTITY: EntityProps<Self> = EntityProps {
+        tick: Self::entity_tick,
+        hurt: |crystal, _, source, _| crystal.hurt_crystal(source),
+        movement_emission: |_| EntityMovementEmission::None,
+        is_pickable: |_| true,
+        blocks_building: |_| true,
+        ..EntityProps::new()
+    };
 }
 
 impl EndCrystalEntity {
-    /// Creates a new End Crystal entity.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
-        Self {
-            base: EntityBase::new(id, position, entity_type.dimensions, world),
-            entity_type,
-            entity_data: SyncMutex::new(EndCrystalEntityData::new()),
-        }
+    /// `EndCrystal.tick` never calls `super`.
+    fn entity_tick(&self) {
+        self.apply_effects_from_blocks();
+        self.handle_portal();
     }
 
-    /// Creates an End Crystal entity from saved data.
-    #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
-        Self {
-            base: EntityBase::from_load(load, entity_type.dimensions),
-            entity_type,
-            entity_data: SyncMutex::new(EndCrystalEntityData::new()),
-        }
-    }
-
-    /// Sets the optional beam target.
-    pub fn set_beam_target(&self, target: Option<BlockPos>) {
-        self.entity_data.lock().beam_target.set(target);
-    }
-
-    /// Returns the optional beam target.
+    /// The block its beam points at.
     #[must_use]
     pub fn beam_target(&self) -> Option<BlockPos> {
         *self.entity_data.lock().beam_target.get()
     }
 
-    /// Sets whether the crystal renders its bedrock base.
-    pub fn set_show_bottom(&self, show_bottom: bool) {
-        self.entity_data.lock().show_bottom.set(show_bottom);
+    /// Sets the block its beam points at.
+    pub fn set_beam_target(&self, target: Option<BlockPos>) {
+        self.entity_data.lock().beam_target.set(target);
     }
 
-    /// Returns whether the crystal renders its bedrock base.
+    /// Whether the bedrock base renders.
     #[must_use]
     pub fn shows_bottom(&self) -> bool {
         *self.entity_data.lock().show_bottom.get()
     }
 
-    const fn nbt_bool(value: bool) -> i8 {
-        if value { 1 } else { 0 }
-    }
-}
-
-impl Entity for EndCrystalEntity {
-    fn base(&self) -> &EntityBase {
-        &self.base
+    /// Sets whether the bedrock base renders.
+    pub fn set_show_bottom(&self, show_bottom: bool) {
+        self.entity_data.lock().show_bottom.set(show_bottom);
     }
 
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    fn movement_emission(&self) -> EntityMovementEmission {
-        EntityMovementEmission::None
-    }
-
-    fn tick(self: Arc<Self>) {
-        // TODO: Implement portal handling and fire refresh.
-    }
-
-    /// Vanilla `EndCrystal.hurtServer`: any accepted hit destroys the crystal, so the
-    /// damage amount is irrelevant.
-    fn hurt(&self, _world: &World, source: &DamageSource, _amount: f32) -> bool {
+    /// Any accepted hit destroys the crystal, so the damage amount is irrelevant.
+    fn hurt_crystal(&self, source: &DamageSource) -> bool {
         if self.is_invulnerable_to_base(source) {
             return false;
         }
@@ -144,7 +120,7 @@ impl Entity for EndCrystalEntity {
                 DamageSource::explosion(crystal.clone(), Some(Arc::clone(attacker)))
             });
             options.source = crystal;
-            // The crystal keeps the default block-explosion hooks.
+            // The crystal keeps the default block-explosion properties.
             options.immutable_block_calculator = Some(&DefaultExplosionDamageCalculator);
             world.explode(options);
         }
@@ -154,36 +130,22 @@ impl Entity for EndCrystalEntity {
         true
     }
 
-    fn is_pickable(&self) -> bool {
-        true
-    }
-
-    fn blocks_building(&self) -> bool {
-        true
-    }
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn save_additional(&self, nbt: &mut NbtCompound) {
+    fn save_crystal(&self, nbt: &mut NbtCompound) {
         if let Some(target) = self.beam_target() {
             nbt.insert(
                 "beam_target",
                 NbtTag::IntArray(vec![target.x(), target.y(), target.z()]),
             );
         }
-
-        nbt.insert("ShowBottom", Self::nbt_bool(self.shows_bottom()));
+        nbt.insert("ShowBottom", i8::from(self.shows_bottom()));
     }
 
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+    fn load_crystal(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
         if let Some(target) = nbt.int_array("beam_target")
-            && target.len() == 3
+            && let [x, y, z] = target[..]
         {
-            self.set_beam_target(Some(BlockPos::new(target[0], target[1], target[2])));
+            self.set_beam_target(Some(BlockPos::new(x, y, z)));
         }
-
         if let Some(show_bottom) = nbt.byte_value("ShowBottom") {
             self.set_show_bottom(show_bottom != 0);
         }
@@ -192,6 +154,10 @@ impl Entity for EndCrystalEntity {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Weak;
+
+    use glam::DVec3;
+
     use steel_registry::blocks::block_state_ext::BlockStateExt as _;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_damage_types};
     use steel_utils::ChunkPos;
@@ -216,12 +182,12 @@ mod tests {
             vanilla_blocks::STONE.default_state(),
             UpdateFlags::UPDATE_ALL,
         ));
-        let crystal = Arc::new(EndCrystalEntity::new(
+        let crystal = EndCrystalEntity::new(
             &vanilla_entities::END_CRYSTAL,
             next_entity_id(),
             DVec3::new(0.5, 64.0, 0.5),
             Arc::downgrade(world),
-        ));
+        );
         let Ok(()) = world.try_add_entity(Arc::<EndCrystalEntity>::clone(&crystal)) else {
             panic!("crystal must be added to its loaded chunk");
         };

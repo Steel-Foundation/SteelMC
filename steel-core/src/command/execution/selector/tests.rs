@@ -17,6 +17,9 @@ use super::{
     EntitySelector, IntRange, SelectorFilter, SelectorKind, SelectorParseErrorKind, SelectorType,
     parse_entity_selector, suggest_entity_selector,
 };
+use crate::entity::WeakSelf;
+use crate::entity::layer::EntityLayer;
+use crate::entity::{EntityProps, EntityTable};
 use crate::{
     command::{
         brigadier::{CommandSyntaxError, StringReader, Suggestion, SuggestionsBuilder},
@@ -38,6 +41,7 @@ impl SelectorTestEntity {
                 DVec3::ZERO,
                 vanilla_entities::ITEM.dimensions,
                 Weak::new(),
+                WeakSelf::detached(),
             ),
         }
     }
@@ -53,6 +57,11 @@ impl Entity for SelectorTestEntity {
     fn entity_type(&self) -> EntityTypeRef {
         &vanilla_entities::ITEM
     }
+}
+
+impl EntityTable for SelectorTestEntity {
+    type Layer = EntityLayer;
+    const ENTITY: EntityProps<Self> = EntityProps::new();
 }
 
 struct TestSource {
@@ -141,7 +150,7 @@ fn selector_argument_shapes_enforce_cardinality_and_player_only_rules() {
 fn selector_parses_core_filters_and_nested_snbt() {
     init_vanilla_registry();
     let Ok(selector) = parse_selector_plan(
-        "@e[type=pig,nbt={Tags:[\"foo\"]},scores={kills=1..},team=!red]",
+        "@e[type=chicken,nbt={Tags:[\"foo\"]},scores={kills=1..},team=!red]",
         true,
     ) else {
         panic!("selector should parse");
@@ -154,7 +163,7 @@ fn selector_parses_core_filters_and_nested_snbt() {
     assert!(selector.filters.iter().any(|filter| matches!(
         filter,
         SelectorFilter::EntityType { value, inverted: false }
-            if ptr::eq(*value, &raw const vanilla_entities::PIG)
+            if ptr::eq(*value, &raw const vanilla_entities::CHICKEN)
     )));
     assert!(selector.filters.iter().any(|filter| matches!(
         filter,

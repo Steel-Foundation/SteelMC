@@ -4,6 +4,7 @@ use steel_macros::block_behavior;
 use steel_registry::blocks::{BlockRef, properties::Direction, shapes::VoxelShape};
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId};
 
+use crate::entity::EntityFireAndFreeze;
 use crate::loot::OperationResult;
 use crate::{
     behavior::{BlockBehavior, BlockPlaceContext},
@@ -92,7 +93,7 @@ impl BlockBehavior for LavaCauldronBlock {
         effect_collector.apply(InsideBlockEffectType::LavaIgnite);
         effect_collector.run_after(
             InsideBlockEffectType::LavaIgnite,
-            Box::new(Entity::lava_hurt),
+            Box::new(EntityFireAndFreeze::lava_hurt),
         );
     }
 }

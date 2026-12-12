@@ -1,6 +1,9 @@
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use glam::DVec3;
+use parking_lot::MutexGuard;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use uuid::Uuid;
@@ -12,10 +15,11 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_game_rules::ENTITY_DROPS;
 use steel_registry::{sound_events, vanilla_items};
 use steel_utils::locks::SyncMutex;
-use steel_utils::{BlockPos, Downcast, UuidExt as _};
+use steel_utils::{BlockPos, Downcast as _, UuidExt as _};
 
 use crate::entity::entities::LeashFenceKnotEntity;
-use crate::entity::{Entity, Mob, SharedEntity, WeakEntity};
+use crate::entity::prelude::*;
+use crate::entity::{Entity, SharedEntity, WeakEntity};
 
 pub const LEASH_SNAP_DISTANCE: f64 = 12.0;
 pub const LEASH_ELASTIC_DISTANCE: f64 = 6.0;
@@ -30,39 +34,120 @@ pub const BASE_HORIZONTAL_FRICTION: f64 = 0.91;
 /// Angular leash friction in water or lava.
 pub const LEASH_LIQUID_ANGULAR_FRICTION: f64 = 0.8;
 
+/// A leashable's leash data, with a flag for whether any exists so that an
+/// unleashed entity is answered without locking.
+pub struct LeashSlot {
+    data: SyncMutex<Option<LeashData>>,
+    /// Whether `data` holds leash data. Written only while `data` is locked.
+    present: AtomicBool,
+}
+
+impl LeashSlot {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            data: SyncMutex::new(None),
+            present: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether leash data exists, read without locking.
+    #[must_use]
+    pub fn is_present(&self) -> bool {
+        self.present.load(Ordering::Acquire)
+    }
+
+    /// Locks the leash data. The guard records whether any is left when it drops.
+    #[track_caller]
+    pub fn lock(&self) -> LeashSlotGuard<'_> {
+        LeashSlotGuard {
+            present: &self.present,
+            data: self.data.lock(),
+        }
+    }
+}
+
+impl Default for LeashSlot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Guard of a [`LeashSlot`].
+pub struct LeashSlotGuard<'a> {
+    present: &'a AtomicBool,
+    data: MutexGuard<'a, Option<LeashData>>,
+}
+
+impl Deref for LeashSlotGuard<'_> {
+    type Target = Option<LeashData>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
+}
+
+impl DerefMut for LeashSlotGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.data
+    }
+}
+
+impl Drop for LeashSlotGuard<'_> {
+    fn drop(&mut self) {
+        self.present.store(self.data.is_some(), Ordering::Release);
+    }
+}
+
 /// Vanilla behavior shared by entities that extend `Leashable`.
 ///
 /// Leashable entities can be leashed to an entity holding a lead, or a fence holding a lead.
 pub trait Leashable: Entity {
     /// Returns the shared leash data (if any).
-    fn leash_data(&self) -> &SyncMutex<Option<LeashData>>;
+    fn leash_data(&self) -> &LeashSlot;
 
-    /// Returns whether this entity is leashed.
+    /// Returns whether this entity is leashed to an entity, even one that has
+    /// since been dropped; vanilla checks the holder field, not its liveness.
     fn is_leashed(&self) -> bool {
-        self.leash_holder().is_some()
+        let leash_data = self.leash_data();
+        leash_data.is_present()
+            && leash_data
+                .lock()
+                .as_ref()
+                .is_some_and(LeashData::has_entity_holder)
+    }
+
+    /// Whether the holder entity has been dropped before the leash was
+    /// released: as unreachable as vanilla's removed holder.
+    fn leash_holder_dropped(&self) -> bool {
+        self.is_leashed() && self.leash_holder().is_none()
     }
 
     /// Whether leash data exists, including pending save restoration.
     /// This follows vanilla's `mayBeLeashed`; permission is [`Self::can_be_leashed`].
     fn may_be_leashed(&self) -> bool {
-        self.leash_data().lock().is_some()
+        self.leash_data().is_present()
     }
 
     /// Returns the entity holding this entity with a leash, if any.
     fn leash_holder(&self) -> Option<SharedEntity> {
-        self.leash_data()
-            .lock()
-            .as_ref()
-            .and_then(LeashData::holder)
+        let leash_data = self.leash_data();
+        if !leash_data.is_present() {
+            return None;
+        }
+        leash_data.lock().as_ref().and_then(LeashData::holder)
     }
 
+    /// Returns the persisted leash attachment (holder UUID or fence block), if any.
     fn leash_attachment(&self) -> Option<LeashAttachment> {
-        self.leash_data()
-            .lock()
-            .as_ref()
-            .and_then(LeashData::attachment)
+        let leash_data = self.leash_data();
+        if !leash_data.is_present() {
+            return None;
+        }
+        leash_data.lock().as_ref().and_then(LeashData::attachment)
     }
 
+    /// Stores a pending leash attachment to resolve on a later tick.
     fn set_delayed_leash_attachment(&self, attachment: LeashAttachment) {
         *self.leash_data().lock() = Some(LeashData::from_delayed_attachment(attachment));
         self.remove_leash();
@@ -78,8 +163,7 @@ pub trait Leashable: Entity {
     ///
     /// Despite the same, this function does not check for any leash state.
     fn leash_distance_to(&self, holder: &dyn Entity) -> f64 {
-        leash_bounding_box_center(self.as_entity_event_source())
-            .distance(leash_bounding_box_center(holder))
+        leash_bounding_box_center(self.as_entity()).distance(leash_bounding_box_center(holder))
     }
 
     /// Returns the minimum leash distance for which a leash will snap.
@@ -95,7 +179,7 @@ pub trait Leashable: Entity {
 
     /// Called when this entity is leashed to `holder`.
     fn when_leashed_to(&self, holder: &dyn Entity) {
-        holder.notify_leash_holder(self.as_entity_event_source());
+        holder.notify_leash_holder(self.as_entity());
     }
 
     /// Called by leash-drop paths after clearing leash data.
@@ -117,11 +201,9 @@ pub trait Leashable: Entity {
     /// Performs the calculations to pull this entity towards its leash holder and applies
     /// velocity to it.
     fn check_elastic_interactions(&self, holder: &dyn Entity) -> bool {
-        let Some(wrench) = compute_elastic_interaction(
-            self.as_entity_event_source(),
-            holder,
-            self.leash_elastic_distance(),
-        ) else {
+        let Some(wrench) =
+            compute_elastic_interaction(self.as_entity(), holder, self.leash_elastic_distance())
+        else {
             return false;
         };
 
@@ -134,7 +216,7 @@ pub trait Leashable: Entity {
         }
 
         let relative_velocity_to_leasher =
-            leash_holder_movement(holder) - leash_holder_movement(self.as_entity_event_source());
+            leash_holder_movement(holder) - leash_holder_movement(self.as_entity());
         self.push_impulse(
             axis_specific_leash_elasticity(wrench.force)
                 + relative_velocity_to_leasher * LEASH_STIFFNESS,
@@ -225,7 +307,7 @@ pub trait Leashable: Entity {
         if let Some(old_holder) = old_holder
             && old_holder.id() != holder.id()
         {
-            old_holder.notify_leashee_removed(self.as_entity_event_source());
+            old_holder.notify_leashee_removed(self.as_entity());
         }
         true
     }
@@ -262,58 +344,62 @@ pub trait Leashable: Entity {
     fn tick_leash(&self) {
         self.restore_leash_from_save();
 
-        if let Some(holder) = self.leash_holder() {
-            if !self.can_interact_with_level() || !holder.can_interact_with_level() {
-                if let Some(world) = self.level()
-                    && world.get_game_rule(&ENTITY_DROPS)
-                {
-                    self.drop_leash();
-                } else {
-                    self.remove_leash();
-                }
-                return;
-            }
-            if let Some(holder) = self.leash_holder()
-                && holder.level().map(|level| level.key.clone())
-                    == self.level().map(|level| level.key.clone())
+        let holder = self.leash_holder();
+        let holder_unreachable = match &holder {
+            Some(holder) => !self.can_interact_with_level() || !holder.can_interact_with_level(),
+            None => self.leash_holder_dropped(),
+        };
+        if holder_unreachable {
+            if let Some(world) = self.level()
+                && world.get_game_rule(&ENTITY_DROPS)
             {
-                let distance_to = self.leash_distance_to(holder.as_ref());
-                self.when_leashed_to(holder.as_ref());
-                let angular_momentum_before_distance_action = self.leash_angular_momentum();
-                if distance_to > self.leash_snap_distance() {
-                    if let Some(world) = self.level() {
-                        world.play_sound_at(
-                            &sound_events::ITEM_LEAD_BREAK,
-                            SoundSource::Neutral,
-                            holder.position(),
-                            1.0,
-                            1.0,
-                            None,
-                        );
-                    }
-                    self.leash_too_far_behaviour();
-                } else if distance_to
-                    > self.leash_elastic_distance()
-                        - f64::from(holder.base().dimensions().width)
-                        - f64::from(self.base().dimensions().width)
-                    && self.check_elastic_interactions(holder.as_ref())
-                {
-                    self.on_elastic_leash_pull();
-                } else {
-                    self.close_range_leash_behaviour(holder.as_ref());
+                self.drop_leash();
+            } else {
+                self.remove_leash();
+            }
+            return;
+        }
+
+        if let Some(holder) = holder
+            && holder.level().map(|level| level.key.clone())
+                == self.level().map(|level| level.key.clone())
+        {
+            let distance_to = self.leash_distance_to(holder.as_ref());
+            self.when_leashed_to(holder.as_ref());
+            let angular_momentum_before_distance_action = self.leash_angular_momentum();
+            if distance_to > self.leash_snap_distance() {
+                if let Some(world) = self.level() {
+                    world.play_sound_at(
+                        &sound_events::ITEM_LEAD_BREAK,
+                        SoundSource::Neutral,
+                        holder.position(),
+                        1.0,
+                        1.0,
+                        None,
+                    );
                 }
-                if !self.apply_leash_angular_momentum()
-                    && let Some(angular_momentum) = angular_momentum_before_distance_action
-                {
-                    self.rotate_by_leash_angular_momentum(angular_momentum);
-                }
+                self.leash_too_far_behaviour();
+            } else if distance_to
+                > self.leash_elastic_distance()
+                    - f64::from(holder.base().dimensions().width)
+                    - f64::from(self.base().dimensions().width)
+                && self.check_elastic_interactions(holder.as_ref())
+            {
+                self.on_elastic_leash_pull();
+            } else {
+                self.close_range_leash_behaviour(holder.as_ref());
+            }
+            if !self.apply_leash_angular_momentum()
+                && let Some(angular_momentum) = angular_momentum_before_distance_action
+            {
+                self.rotate_by_leash_angular_momentum(angular_momentum);
             }
         }
     }
 
     /// Breaks the leash and drops a lead item.
     fn drop_leash(&self) {
-        if self.leash_holder().is_none() {
+        if !self.is_leashed() {
             return;
         }
 
@@ -321,17 +407,20 @@ pub trait Leashable: Entity {
         self.on_leash_removed();
         let _ = self.spawn_at_location(ItemStack::new(&vanilla_items::LEAD), 0.0);
         if let Some(holder) = holder {
-            holder.notify_leashee_removed(self.as_entity_event_source());
+            holder.notify_leashee_removed(self.as_entity());
         }
     }
 
     /// Removes the leash without dropping a lead item.
     fn remove_leash(&self) {
-        if self.leash_holder().is_some()
-            && let Some(holder) = self.remove_leash_state()
-        {
-            self.on_leash_removed();
-            holder.notify_leashee_removed(self.as_entity_event_source());
+        if !self.is_leashed() {
+            return;
+        }
+
+        let holder = self.remove_leash_state();
+        self.on_leash_removed();
+        if let Some(holder) = holder {
+            holder.notify_leashee_removed(self.as_entity());
         }
     }
 
@@ -400,6 +489,10 @@ impl LeashData {
         entity.upgrade()
     }
 
+    pub(super) const fn has_entity_holder(&self) -> bool {
+        matches!(self.holder, LeashHolder::Entity(_))
+    }
+
     pub(super) const fn attachment(&self) -> Option<LeashAttachment> {
         let LeashHolder::Delayed(attachment) = self.holder else {
             return None;
@@ -412,10 +505,8 @@ impl LeashData {
             LeashHolder::Entity(holder) => {
                 let upgraded = holder.upgrade()?;
                 if let Some(knot) = upgraded.downcast_ref::<LeashFenceKnotEntity>() {
-                    // This is a leash knot. Store a position.
                     Some(LeashAttachment::FenceKnot(knot.block_pos()))
                 } else {
-                    // This is a normal entity. Store its UUID.
                     Some(LeashAttachment::Entity(upgraded.uuid()))
                 }
             }
@@ -482,7 +573,7 @@ pub(super) fn leash_bounding_box_center(entity: &dyn Entity) -> DVec3 {
 }
 
 pub(super) fn leash_holder_movement(entity: &dyn Entity) -> DVec3 {
-    if entity.as_mob().is_some_and(Mob::is_no_ai) {
+    if entity.as_mob().is_some_and(|mob| mob.is_no_ai()) {
         return DVec3::ZERO;
     }
 
@@ -544,4 +635,25 @@ pub(super) fn compute_dampened_spring_interaction(
 
 pub(super) fn torque_from_force(lever_arm: DVec3, force: DVec3) -> f64 {
     lever_arm.z * force.x - lever_arm.x * force.z
+}
+
+#[cfg(test)]
+mod tests {
+    use steel_utils::BlockPos;
+
+    use super::{LeashAttachment, LeashData, LeashSlot};
+
+    #[test]
+    fn slot_presence_follows_writes_through_the_guard() {
+        let slot = LeashSlot::new();
+        assert!(!slot.is_present());
+
+        *slot.lock() = Some(LeashData::from_delayed_attachment(
+            LeashAttachment::FenceKnot(BlockPos::new(1, 64, 1)),
+        ));
+        assert!(slot.is_present());
+
+        drop(slot.lock().take());
+        assert!(!slot.is_present());
+    }
 }

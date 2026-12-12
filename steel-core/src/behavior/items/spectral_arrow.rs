@@ -27,13 +27,13 @@ impl ArrowItemBehavior for SpectralArrowItem {
         weapon: Option<&ItemStack>,
         is_crit: bool,
     ) -> Option<SharedEntity> {
-        Some(Arc::new(SpectralArrowEntity::from_owner(
+        Some(SpectralArrowEntity::from_owner(
             next_entity_id(),
             Arc::downgrade(world),
             shooter,
             pickup_item_stack,
             weapon,
             is_crit,
-        )))
+        ))
     }
 }

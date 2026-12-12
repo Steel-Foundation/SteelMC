@@ -20,6 +20,7 @@ use crate::command::{
         literal,
     },
 };
+use crate::entity::prelude::*;
 use crate::{block_entity::SharedBlockEntity, command::missing_argument, world::World};
 
 type Builder = CommandNodeBuilder<CommandSource, SteelCommandRuntime>;

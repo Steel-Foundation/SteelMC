@@ -3,9 +3,7 @@ use simdnbt::ToNbtTag;
 use simdnbt::owned::NbtTag;
 
 use steel_utils::Identifier;
-use steel_utils::random::Random;
 
-use crate::RegistryExt;
 use crate::sound_event::SoundEventRef;
 
 /// Represents a set of sounds for a cow variant from a data pack JSON file.
@@ -51,18 +49,9 @@ impl CowSoundVariantRegistry {
             allows_registering: true,
         }
     }
-
-    #[must_use]
-    pub fn pick_random(&self, random: &mut impl Random) -> Option<CowSoundVariantRef> {
-        // Vanilla picks a random sound-set holder from the cow sound variant registry.
-        let bound = i32::try_from(self.len()).ok()?;
-        if bound == 0 {
-            return None;
-        }
-
-        self.by_id(random.next_i32_bounded(bound) as usize)
-    }
 }
+
+impl crate::SoundVariantRegistry for CowSoundVariantRegistry {}
 
 crate::impl_standard_methods!(
     CowSoundVariantRegistry,

@@ -6,10 +6,11 @@ use super::{
     CBlockChangedAck, CChangeDifficulty, CGameEvent, CPlayerInfoUpdate,
     CREATIVE_BLOCK_RANGE_MODIFIER_AMOUNT, CREATIVE_ENTITY_RANGE_MODIFIER_AMOUNT, CSetCamera,
     CollisionWorld, Difficulty, Entity, FLIGHT_DISABLE_RANGE, GameEventType, GameType, Identifier,
-    LivingEntity, Player, SSpectatorAction, WorldAabb, WorldCollisionProvider,
-    player_can_change_difficulty, shapes, vanilla_attributes,
+    Player, SSpectatorAction, WorldAabb, WorldCollisionProvider, player_can_change_difficulty,
+    shapes, vanilla_attributes,
 };
 use crate::behavior::blocks::PowderSnowBlock;
+use crate::entity::prelude::*;
 
 impl Player {
     /// Default reach distance for block interactions, in blocks.
@@ -48,7 +49,7 @@ impl Player {
         self.get_world().update_sleeping_player_list();
 
         if gamemode == GameType::Creative {
-            self.reset_current_impulse_context();
+            self.living().reset_current_impulse_context();
         }
 
         self.send_packet(CGameEvent {
@@ -75,7 +76,7 @@ impl Player {
 
     fn update_game_mode_invisibility(&self) {
         self.living_base.mark_effects_dirty();
-        self.update_data_before_sync();
+        self.living().sync_mob_effect_data();
         self.sync_entity_data();
     }
 
@@ -157,7 +158,7 @@ impl Player {
     /// range modifiers every tick.
     pub(in crate::player) fn update_player_attributes(&self) {
         let is_creative = self.game_mode() == GameType::Creative;
-        let mut attrs = self.attributes().lock();
+        let mut attrs = self.living_base.attributes().lock();
 
         if is_creative {
             attrs.set_modifier(
@@ -224,7 +225,8 @@ impl Player {
     /// attribute modifier if set, or the default range otherwise.
     #[must_use]
     pub fn block_interaction_range(&self) -> f64 {
-        self.attributes()
+        self.living()
+            .attributes()
             .lock()
             .get_value(vanilla_attributes::BLOCK_INTERACTION_RANGE)
             .unwrap_or(Self::DEFAULT_BLOCK_INTERACTION_RANGE)
@@ -238,7 +240,7 @@ impl Player {
         buffer: f64,
     ) -> bool {
         let player_pos = self.position();
-        let eye_y = player_pos.y + self.get_eye_height();
+        let eye_y = player_pos.y + self.eye_height();
 
         let min_x = f64::from(pos.x());
         let min_y = f64::from(pos.y());
@@ -261,7 +263,7 @@ impl Player {
     #[must_use]
     pub fn is_within_entity_interaction_range(&self, aabb: WorldAabb, buffer: f64) -> bool {
         let player_pos = self.position();
-        let eye_y = player_pos.y + self.get_eye_height();
+        let eye_y = player_pos.y + self.eye_height();
 
         let dx = f64::max(
             f64::max(aabb.min_x() - player_pos.x, player_pos.x - aabb.max_x()),
@@ -275,6 +277,7 @@ impl Player {
         let dist_sq = dx * dx + dy * dy + dz * dz;
 
         let base_range = self
+            .living()
             .attributes()
             .lock()
             .get_value(vanilla_attributes::ENTITY_INTERACTION_RANGE)
@@ -321,7 +324,7 @@ impl Player {
         self.reset_last_action_time();
         self.swing(
             InteractionHand::MainHand,
-            self.attack_animation(InteractionHand::MainHand),
+            self.living().attack_animation(InteractionHand::MainHand),
             false,
         );
         self.reset_attack_strength_ticker();

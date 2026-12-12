@@ -10,23 +10,19 @@ use steel_registry::sound_event::SoundEventHolder;
 use steel_registry::stat::vanilla_stat_types;
 use steel_utils::types::InteractionHand;
 
-use crate::entity::LivingEntity;
+use crate::entity::Living;
 use crate::world::World;
 
 /// Plays the block sound after `user` blocks an attack.
-pub(crate) fn on_blocked<E: LivingEntity + ?Sized>(
-    blocks_attacks: &BlocksAttacks,
-    world: &World,
-    user: &E,
-) {
+pub(crate) fn on_blocked(blocks_attacks: &BlocksAttacks, world: &World, user: &Living<'_>) {
     play_user_sound(world, user, blocks_attacks.block_sound(), 1.0);
 }
 
 /// Disables blocking after an attack with `base_seconds` of blocking disable.
-pub(crate) fn disable<E: LivingEntity + ?Sized>(
+pub(crate) fn disable(
     blocks_attacks: &BlocksAttacks,
     world: &World,
-    user: &E,
+    user: &Living<'_>,
     base_seconds: f32,
     blocking_with: &ItemStack,
 ) {
@@ -42,10 +38,10 @@ pub(crate) fn disable<E: LivingEntity + ?Sized>(
 }
 
 /// Awards item use and applies durability damage for blocking `damage`.
-pub(crate) fn hurt_blocking_item<E: LivingEntity + ?Sized>(
+pub(crate) fn hurt_blocking_item(
     blocks_attacks: &BlocksAttacks,
     item: &ItemStack,
-    user: &E,
+    user: &Living<'_>,
     hand: InteractionHand,
     damage: f32,
 ) {
@@ -68,9 +64,9 @@ pub(crate) fn hurt_blocking_item<E: LivingEntity + ?Sized>(
     }
 }
 
-fn play_user_sound<E: LivingEntity + ?Sized>(
+fn play_user_sound(
     world: &World,
-    user: &E,
+    user: &Living<'_>,
     sound: Option<&SoundEventHolder>,
     volume: f32,
 ) {

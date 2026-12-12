@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use glam::DVec3;
-use rand::{RngExt, rng};
 
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::SoundSource;
@@ -13,9 +12,11 @@ use steel_registry::stat::vanilla_stat_types;
 use steel_registry::{vanilla_entities, vanilla_game_events, vanilla_items};
 use steel_utils::TICKS_PER_SECOND;
 
+use super::throw_projectile::throw_sound_pitch;
 use crate::behavior::{InteractionResult, ItemBehavior, UseItemContext};
-use crate::entity::entities::objects::projectiles::FishingHookEntity;
-use crate::entity::{Entity, RemovalReason, SharedEntity, next_entity_id};
+use crate::entity::entities::FishingHookEntity;
+use crate::entity::prelude::*;
+use crate::entity::{RemovalReason, SharedEntity, next_entity_id};
 
 /// Behavior for the fishing rod item.
 #[item_behavior]
@@ -41,8 +42,6 @@ impl ItemBehavior for FishingRodItem {
         let world = context.world;
         let item = context.inv.with_item(|item| item.clone());
 
-        let pitch = 0.4 / rng().random_range(0.8..1.2);
-
         if let Some(fishing) = player.fishing_hook() {
             if item.is(&vanilla_items::FISHING_ROD) {
                 let damage = fishing.retrieve(&item);
@@ -57,7 +56,7 @@ impl ItemBehavior for FishingRodItem {
                 SoundSource::Neutral,
                 player.position(),
                 1.0,
-                pitch,
+                throw_sound_pitch(),
                 None,
             );
             Self::cause_use_vibration(context, &vanilla_game_events::ITEM_INTERACT_FINISH);
@@ -67,12 +66,12 @@ impl ItemBehavior for FishingRodItem {
                 SoundSource::Neutral,
                 player.position(),
                 0.5,
-                pitch,
+                throw_sound_pitch(),
                 None,
             );
 
             let player_pos = player.position();
-            let spawn_pos = DVec3::new(player_pos.x, player.get_eye_y() - 0.1, player_pos.z);
+            let spawn_pos = DVec3::new(player_pos.x, player.eye_y() - 0.1, player_pos.z);
 
             let luck = item.apply_unconditional_enchantment_value_effects(
                 EnchantmentEffectComponent::FishingLuckBonus,
@@ -84,20 +83,15 @@ impl ItemBehavior for FishingRodItem {
                 0.0,
             );
 
-            let hook = Arc::new(FishingHookEntity::new(
+            let hook = FishingHookEntity::new(
                 &vanilla_entities::FISHING_BOBBER,
                 next_entity_id(),
                 spawn_pos,
                 Arc::downgrade(world),
-            ));
-
-            let player_arc = world
-                .players
-                .get_by_uuid(&player.gameprofile.id())
-                .expect("Failed to obtain `player_arc` for launching fishing hook: `player` must be registered in the world.");
+            );
 
             hook.shoot_from_player(
-                &player_arc,
+                player,
                 luck as i32,
                 (lure_speed * TICKS_PER_SECOND as f32) as i32,
             );
@@ -125,11 +119,11 @@ mod tests {
     use steel_registry::{item_stack::ItemStack, vanilla_items};
     use steel_utils::locks::SyncMutex;
     use steel_utils::types::InteractionHand;
-    use steel_utils::{BlockPos, ChunkPos, SectionPos};
+    use steel_utils::{BlockPos, SectionPos};
 
     use super::*;
     use crate::behavior::UseItemContext;
-    use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
+    use crate::test_support::{TestPlayerBuilder, fresh_loaded_test_world, fresh_test_world};
     use crate::world::World;
     use crate::world::game_event::{GameEventContext, GameEventListener};
 
@@ -170,12 +164,12 @@ mod tests {
 
         let player_owner = Arc::clone(&player);
         let owner: SharedEntity = player_owner;
-        let hook = Arc::new(FishingHookEntity::new(
+        let hook = FishingHookEntity::new(
             &vanilla_entities::FISHING_BOBBER,
             2,
             DVec3::ZERO,
             Arc::downgrade(world),
-        ));
+        );
         hook.set_owner(&owner);
         hook.set_on_ground(true);
 
@@ -197,9 +191,8 @@ mod tests {
 
     #[test]
     fn use_emits_vanilla_interact_vibrations() {
-        let world_fixture = fresh_test_world("fishing_rod_vibrations");
+        let world_fixture = fresh_loaded_test_world("fishing_rod_vibrations");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let player = TestPlayerBuilder::new(Arc::clone(world), "Player", 11)
             .uuid(Uuid::from_u128(3))
             .build();
@@ -249,9 +242,8 @@ mod tests {
 
     #[test]
     fn casting_fishing_rod_spawns_and_links_hook() {
-        let world_fixture = fresh_test_world("fishing_rod_cast");
+        let world_fixture = fresh_loaded_test_world("fishing_rod_cast");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let player = TestPlayerBuilder::new(Arc::clone(world), "Player", 10)
             .uuid(Uuid::from_u128(2))
             .build();

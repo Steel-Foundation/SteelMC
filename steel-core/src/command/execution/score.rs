@@ -12,7 +12,7 @@ use crate::command::brigadier::{
 use crate::command::execution::selector::{
     EntitySelector, parse_entity_selector, suggest_entity_selector,
 };
-use crate::entity::Entity as _;
+use crate::entity::EntityMethods;
 use crate::scoreboard::{ScoreHolder, Scoreboard};
 
 /// A score holder expression retained until command execution.

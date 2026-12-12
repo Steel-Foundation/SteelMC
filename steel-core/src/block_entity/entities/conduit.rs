@@ -22,9 +22,8 @@ use steel_utils::{
 
 use crate::block_entity::{BlockEntity, BlockEntityBase};
 use crate::entity::damage::DamageSource;
-use crate::entity::{
-    Entity as _, EntityReference, LivingEntity as _, MobEffectInstance, SharedEntity,
-};
+use crate::entity::prelude::*;
+use crate::entity::{Entity as _, EntityReference, MobEffectInstance, SharedEntity};
 use crate::fluid::{FluidStateExt as _, get_fluid_state};
 use crate::player::Player;
 use crate::world::World;
@@ -157,7 +156,7 @@ impl ConduitBlockEntity {
             {
                 continue;
             }
-            player.add_mob_effect(
+            player.living().add_mob_effect(
                 MobEffectInstance::with_duration(
                     vanilla_mob_effects::CONDUIT_POWER,
                     EFFECT_DURATION,
@@ -186,8 +185,8 @@ impl ConduitBlockEntity {
                 1.0,
                 None,
             );
-            if let Some(living) = target.as_living_entity() {
-                living.hurt_server(
+            if target.is_living_entity() {
+                target.hurt(
                     world,
                     &DamageSource::environment(&vanilla_damage_types::MAGIC),
                     ATTACK_DAMAGE,

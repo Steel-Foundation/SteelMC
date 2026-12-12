@@ -11,6 +11,7 @@ use super::ServerExplosion;
 use super::exposure::EntityExplosionExposure;
 use crate::behavior::BlockCollisionContext;
 use crate::entity::Entity;
+use crate::entity::EntityMethods;
 use crate::entity::entities::PrimedTntEntity;
 use crate::world::explosion::ExplosionDamageCalculator as _;
 use crate::world::raycast::ExplosionExposureRaycast;
@@ -116,7 +117,7 @@ impl ServerExplosion<'_> {
                 .is_in_tag(entity.entity_type(), EntityTypeTag::REDIRECTABLE_PROJECTILE)
             {
                 if let Some(projectile) = entity.as_projectile() {
-                    projectile.set_owner_entity(self.damage_source.causing_entity());
+                    projectile.set_owner(self.damage_source.causing_entity());
                 }
             } else if let Some(player) = entity.as_player()
                 && !player.is_spectator()

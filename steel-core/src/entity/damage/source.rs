@@ -11,7 +11,7 @@ use steel_registry::{
 };
 
 use crate::behavior::ITEM_BEHAVIORS;
-use crate::entity::{LivingEntity, SharedEntity, get_kill_credit};
+use crate::entity::{Living, SharedEntity, get_kill_credit};
 use crate::inventory::equipment::EquipmentSlot;
 use crate::player::Player;
 
@@ -161,10 +161,7 @@ impl DamageSource {
 
     /// Returns the death message shown for `victim`.
     #[must_use]
-    pub fn get_localized_death_message<E: LivingEntity + ?Sized>(
-        &self,
-        victim: &E,
-    ) -> TextComponent {
+    pub fn get_localized_death_message(&self, victim: &Living<'_>) -> TextComponent {
         let death_message = format!("death.attack.{}", self.damage_type.message_id);
 
         let Some(name_entity) = self.causing_entity().or_else(|| self.direct_entity()) else {
@@ -183,23 +180,23 @@ impl DamageSource {
 
         let name = name_entity.display_name();
 
-        let held = self
+        let mut weapon_name = None;
+        if let Some(living) = self
             .causing_entity()
             .and_then(|entity| entity.as_living_entity())
-            .map(|living| {
-                living
-                    .living_base()
-                    .equipment()
-                    .lock()
-                    .get_ref(EquipmentSlot::MainHand)
-                    .clone()
+        {
+            living.with_equipment_slot(EquipmentSlot::MainHand, &mut |item| {
+                if !item.is_empty() && item.has(CUSTOM_NAME) {
+                    weapon_name = Some(ITEM_BEHAVIORS.display_name(item));
+                }
             });
+        }
 
         let victim_name = victim.display_name();
-        match held {
-            Some(held) if !held.is_empty() && held.has(CUSTOM_NAME) => translated_message(
+        match weapon_name {
+            Some(weapon_name) => translated_message(
                 format!("{death_message}.item"),
-                vec![victim_name, name, ITEM_BEHAVIORS.display_name(&held)],
+                vec![victim_name, name, weapon_name],
             ),
             _ => translated_message(death_message, vec![victim_name, name]),
         }

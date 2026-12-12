@@ -14,7 +14,8 @@ use crate::command::{
     },
     registration::CommandRegistration,
 };
-use crate::{entity::Entity as _, player::Player};
+use crate::entity::EntityMethods;
+use crate::player::Player;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("title"), |_| command())

@@ -34,7 +34,7 @@ impl PreparedResource for PreparedAdvancements {
         REGISTRY.advancements.replace_tree(self.tree);
         let tree = REGISTRY.advancements.snapshot();
         for player in server.get_players() {
-            player.advancements.lock().sync(Arc::clone(&tree));
+            player.session.advancements.lock().sync(Arc::clone(&tree));
         }
         Ok(())
     }

@@ -1,5 +1,7 @@
 use std::io::Cursor;
+use std::sync::{Arc, Weak};
 
+use glam::DVec3;
 use simdnbt::borrow::read_compound;
 
 use steel_registry::{vanilla_entities, vanilla_game_rules};
@@ -8,6 +10,7 @@ use steel_utils::{ChunkPos, Downcast as _};
 use super::*;
 use crate::block_entity::entities::BaseSpawnerConfig;
 use crate::bootstrap::init_globals;
+use crate::entity::entities::objects::vehicles::abstract_minecart::Parts as _;
 use crate::entity::entities::objects::vehicles::test_support::test_world;
 use crate::entity::{ENTITIES, next_entity_id};
 use crate::player::ResetReason;
@@ -22,9 +25,11 @@ fn factory_cart_round_trips_minecart_and_spawner_data_together() {
         DVec3::ZERO,
         Weak::new(),
     );
-    original.set_custom_display_block(Some(vanilla_blocks::STONE.default_state()));
-    original.set_display_offset(-7);
-    original.minecart_base().set_flipped(true);
+    original
+        .abstract_minecart()
+        .set_custom_display_block(Some(vanilla_blocks::STONE.default_state()));
+    original.abstract_minecart().set_display_offset(-7);
+    original.abstract_minecart().set_flipped(true);
     original.set_first_tick(false);
     original.spawner().set_entity_id(&vanilla_entities::PIG);
     original.spawner().set_spawn_delay(37);
@@ -54,11 +59,11 @@ fn factory_cart_round_trips_minecart_and_spawner_data_together() {
         .expect("factory should create a spawner minecart");
 
     assert_eq!(
-        loaded.custom_display_block(),
-        original.custom_display_block()
+        loaded.abstract_minecart().custom_display_block(),
+        original.abstract_minecart().custom_display_block()
     );
-    assert_eq!(loaded.display_offset(), -7);
-    assert!(loaded.is_flipped());
+    assert_eq!(loaded.abstract_minecart().display_offset(), -7);
+    assert!(loaded.abstract_minecart().is_flipped());
     assert!(!loaded.is_first_tick());
     assert_eq!(loaded.spawner().spawn_delay(), 37);
     assert_eq!(loaded.spawner().config(), original.spawner().config());
@@ -76,14 +81,14 @@ fn spawner_uses_the_post_movement_block_position_and_obeys_the_game_rule() {
         TestPlayerBuilder::new(Arc::clone(world), "SpawnerPlayer", next_entity_id()).build();
     player.snap_to(DVec3::new(9.6, 65.2, 8.5), 0.0, 0.0);
     assert!(world.add_player(player, ResetReason::InitialJoin));
-    let cart = Arc::new(SpawnerMinecartEntity::new(
+    let cart = SpawnerMinecartEntity::new(
         &vanilla_entities::SPAWNER_MINECART,
         next_entity_id(),
         DVec3::new(8.9, 64.0, 8.5),
         Arc::downgrade(world),
-    ));
+    );
     world
-        .try_add_entity(Arc::clone(&cart).into_shared_entity())
+        .try_add_entity(Arc::<SpawnerMinecartEntity>::clone(&cart))
         .expect("spawner minecart should enter the loaded chunk");
     cart.set_no_gravity(true);
     cart.set_velocity(DVec3::new(0.4, 0.0, 0.0));
@@ -93,13 +98,13 @@ fn spawner_uses_the_post_movement_block_position_and_obeys_the_game_rule() {
     });
     cart.spawner().set_spawn_delay(2);
 
-    Arc::clone(&cart).tick();
+    cart.tick();
 
     assert_eq!(cart.block_position().x(), 9);
     assert_eq!(cart.spawner().spawn_delay(), 1);
 
     assert!(world.set_game_rule(&vanilla_game_rules::SPAWNER_BLOCKS_WORK, false));
     cart.set_velocity(DVec3::ZERO);
-    Arc::clone(&cart).tick();
+    cart.tick();
     assert_eq!(cart.spawner().spawn_delay(), 1);
 }

@@ -32,8 +32,10 @@ use steel_utils::{
 use super::{
     EquipmentSwapResult, InvalidHotbarSlot, MenuItemDisposition, MenuRemovalStatus, PlayerInventory,
 };
+use crate::entity::prelude::*;
+use crate::test_support::fresh_loaded_test_world;
 use crate::{
-    entity::{Entity, LivingEntity as _, RemovalReason, entities::ItemEntity, next_entity_id},
+    entity::{Entity, RemovalReason, entities::ItemEntity, next_entity_id},
     inventory::{
         click::{Click, ClickOutcome, DragKind, MouseButton, QuickCraft},
         container::{Container, SimpleContainer},
@@ -42,7 +44,7 @@ use crate::{
         menu::{Menu, MenuBehavior, MenuBuilder, MenuKind, kinds::BasicKind},
     },
     player::{Player, PlayerConnection, ResetReason, connection::NetworkConnection},
-    test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk, test_world},
+    test_support::{TestPlayerBuilder, test_world},
     world::World,
 };
 
@@ -1174,9 +1176,8 @@ fn empty_test_menu(player: &Player, container_id: u8, kind: impl MenuKind + 'sta
 #[test]
 fn disconnected_menu_removal_drops_transient_items() {
     init_vanilla_registry();
-    let world_fixture = fresh_test_world("disconnected_menu_close");
+    let world_fixture = fresh_loaded_test_world("disconnected_menu_close");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let player = test_player(Arc::clone(world));
     let transient = SimpleContainer::new(9).into_shared();
     transient
@@ -1241,7 +1242,7 @@ fn disconnected_menu_removal_drops_transient_items() {
     let Some(item) = dropped[0].as_ref().downcast_ref::<ItemEntity>() else {
         panic!("dropped entity should retain its concrete item type");
     };
-    assert!(item.get_item().is(&vanilla_items::STONE));
+    assert!(item.item().is(&vanilla_items::STONE));
 
     probe_state.armed.store(false, Ordering::Release);
     world.remove_player_for_world_change(&observer);
@@ -1326,7 +1327,7 @@ fn dead_player_container_click_only_resynchronizes() {
         .inventory
         .lock()
         .set_item(0, ItemStack::new(&vanilla_items::STONE));
-    player.set_health(0.0);
+    player.living().set_health(0.0);
 
     player.handle_container_click(SContainerClick {
         container_id: 0,
@@ -1358,7 +1359,7 @@ fn dead_player_cannot_drop_selected_item() {
         .inventory
         .lock()
         .set_selected_item(ItemStack::new(&vanilla_items::DIAMOND));
-    player.set_health(0.0);
+    player.living().set_health(0.0);
 
     for action in [PlayerAction::DropItem, PlayerAction::DropAllItems] {
         player.handle_player_action(SPlayerAction {
@@ -1483,9 +1484,8 @@ fn malformed_non_quickcraft_click_resets_active_drag() {
 #[test]
 fn closing_menu_while_dead_does_not_return_items_to_inventory() {
     init_vanilla_registry();
-    let world_fixture = fresh_test_world("dead_menu_close");
+    let world_fixture = fresh_loaded_test_world("dead_menu_close");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let player = test_player(Arc::clone(world));
     let transient = SimpleContainer::new(9).into_shared();
     transient
@@ -1500,7 +1500,7 @@ fn closing_menu_while_dead_does_not_return_items_to_inventory() {
         builder.drain([transient_slots]);
         builder.build(BasicKind {})
     });
-    player.set_health(0.0);
+    player.living().set_health(0.0);
 
     player.do_close_container();
 
@@ -1733,9 +1733,8 @@ fn terminal_menu_removal_skips_queued_factory_and_drains_base_menu() {
 #[test]
 fn pending_terminal_removal_preserves_drop_disposition() {
     init_vanilla_registry();
-    let world_fixture = fresh_test_world("pending_terminal_menu_drop");
+    let world_fixture = fresh_loaded_test_world("pending_terminal_menu_drop");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let player = test_player(Arc::clone(world));
     *player.inventory_menu.lock().behavior_mut().carried_mut() =
         ItemStack::with_count(&vanilla_items::STONE, 2);
@@ -1761,8 +1760,8 @@ fn pending_terminal_removal_preserves_drop_disposition() {
     let Some(item) = dropped[0].as_ref().downcast_ref::<ItemEntity>() else {
         panic!("dropped entity should retain its concrete item type");
     };
-    assert!(item.get_item().is(&vanilla_items::STONE));
-    assert_eq!(item.get_item().count(), 2);
+    assert!(item.item().is(&vanilla_items::STONE));
+    assert_eq!(item.item().count(), 2);
 }
 
 #[test]
@@ -1787,9 +1786,8 @@ fn menu_open_stops_when_predecessor_removal_turns_terminal() {
 #[test]
 fn prepared_menu_is_cleaned_when_replacement_removal_turns_terminal() {
     init_vanilla_registry();
-    let world_fixture = fresh_test_world("prepared_menu_terminal_cleanup");
+    let world_fixture = fresh_loaded_test_world("prepared_menu_terminal_cleanup");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let player = test_player(Arc::clone(world));
     player.open_menu("Open terminal replacement", |context| {
         empty_test_menu(
@@ -1835,16 +1833,15 @@ fn prepared_menu_is_cleaned_when_replacement_removal_turns_terminal() {
     let Some(item) = dropped[0].as_ref().downcast_ref::<ItemEntity>() else {
         panic!("dropped entity should retain its concrete item type");
     };
-    assert!(item.get_item().is(&vanilla_items::STONE));
-    assert_eq!(item.get_item().count(), 2);
+    assert!(item.item().is(&vanilla_items::STONE));
+    assert_eq!(item.item().count(), 2);
 }
 
 #[test]
 fn deferred_factory_is_not_run_when_earlier_close_turns_terminal() {
     init_vanilla_registry();
-    let world_fixture = fresh_test_world("deferred_open_terminal_cleanup");
+    let world_fixture = fresh_loaded_test_world("deferred_open_terminal_cleanup");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let player = test_player(Arc::clone(world));
     let transient = SimpleContainer::new(9).into_shared();
     transient

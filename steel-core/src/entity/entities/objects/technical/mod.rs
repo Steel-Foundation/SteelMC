@@ -1,14 +1,14 @@
-//! Technical entity implementations.
+//! Technical entities: map-making and data pack helpers.
 
-mod display;
+pub mod display;
 mod interaction;
 mod marker;
 
 pub use display::{
-    BillboardConstraints, Brightness, Display, DisplayView, Transformation,
-    block_display::{BlockDisplayEntity, BlockDisplayView},
-    item_display::{ItemDisplayContext, ItemDisplayEntity, ItemDisplayView},
-    text_display::{Alignment, TextDisplayEntity, TextDisplayView},
+    BillboardConstraints, Brightness, Display, Transformation,
+    block_display::BlockDisplayEntity,
+    item_display::{ItemDisplayContext, ItemDisplayEntity},
+    text_display::{Alignment, TextDisplayEntity},
 };
 pub use interaction::{InteractionEntity, InteractionEntityDataView, PlayerAction};
 pub use marker::MarkerEntity;

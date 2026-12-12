@@ -1,6 +1,7 @@
 use text_components::TextComponent;
 
 use steel_registry::init_vanilla_registry;
+use steel_utils::locks::SyncMutex;
 
 use super::benchmark_support::prepared_full_chunk;
 use super::*;

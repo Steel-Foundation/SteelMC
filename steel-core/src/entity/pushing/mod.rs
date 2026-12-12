@@ -5,9 +5,9 @@ use std::cell::RefCell;
 use steel_registry::vanilla_game_rules::MAX_ENTITY_CRAMMING;
 
 use super::selector::EntitySelector;
-use super::{Entity, LivingEntity, SharedEntity};
+use super::{Entity, Living, SharedEntity};
 use crate::world::World;
-pub use snapshot::{DefaultEntityPush, EntityPushSnapshot};
+pub use snapshot::EntityPushSnapshot;
 
 mod impulse;
 mod snapshot;
@@ -19,7 +19,7 @@ thread_local! {
 pub(crate) struct EntityPush;
 
 impl EntityPush {
-    pub(crate) fn push_entities<E: LivingEntity + ?Sized>(pusher: &E) {
+    pub(crate) fn push_entities(pusher: &Living<'_>) {
         let Some(world) = pusher.level() else {
             return;
         };
@@ -28,8 +28,8 @@ impl EntityPush {
             return;
         }
 
-        let target = pusher.as_entity_event_source();
-        let candidates = if let Some(default_push) = target.as_default_entity_push() {
+        let target = pusher.as_entity();
+        let candidates = if target.uses_default_push() {
             let max_cramming = world.get_game_rule(&MAX_ENTITY_CRAMMING);
             let target_id = target.id();
             let borrow_limit = usize::try_from(max_cramming)
@@ -45,10 +45,8 @@ impl EntityPush {
                             && entities.iter().any(|entity| entity.id() == target_id));
 
                     below_cramming_limit
-                        && entities
-                            .iter()
-                            .all(|entity| entity.as_default_entity_push().is_some())
-                        && Self::push_selected_entities(default_push, entities)
+                        && entities.iter().all(|entity| entity.uses_default_push())
+                        && Self::push_selected_entities(target, entities)
                 },
             );
 
@@ -71,23 +69,23 @@ impl EntityPush {
         pusher.push_entities_in_order(&entities);
     }
 
-    fn push_selected_entities(target: &dyn DefaultEntityPush, entities: &[&SharedEntity]) -> bool {
+    fn push_selected_entities(target: &dyn Entity, entities: &[&SharedEntity]) -> bool {
         SELECTED_PUSH_STATES.with(|states| {
             let mut states = states.borrow_mut();
             states.clear();
             let predicate = EntitySelector::pushable_by(target);
 
             for entity in entities {
-                let Some(source) = entity.as_default_entity_push() else {
+                if !entity.uses_default_push() {
                     return false;
-                };
+                }
 
                 if !predicate(entity.as_ref()) {
                     states.push(None);
                     continue;
                 }
 
-                let Some(state) = source.push_snapshot(true) else {
+                let Some(state) = EntityPushSnapshot::for_entity(entity.as_ref(), true) else {
                     return false;
                 };
 
@@ -98,7 +96,7 @@ impl EntityPush {
                 return true;
             }
 
-            let Some(target_state) = target.push_snapshot(false) else {
+            let Some(target_state) = EntityPushSnapshot::for_entity(target, false) else {
                 return false;
             };
 
@@ -115,21 +113,21 @@ impl EntityPush {
     }
 
     pub(crate) fn push_entities_in_order(target: &dyn Entity, entities: &[SharedEntity]) {
-        let Some(default_target) = target.as_default_entity_push() else {
+        if !target.uses_default_push() {
             for entity in entities {
                 entity.push_entity(target);
             }
 
             return;
-        };
+        }
 
         let mut cached = None;
 
         for entity in entities {
-            if let Some(source) = entity.as_default_entity_push()
+            if entity.uses_default_push()
                 && let Some(target_state) =
-                    *cached.get_or_insert_with(|| default_target.push_snapshot(false))
-                && let Some(source_state) = source.push_snapshot(false)
+                    *cached.get_or_insert_with(|| EntityPushSnapshot::for_entity(target, false))
+                && let Some(source_state) = EntityPushSnapshot::for_entity(entity.as_ref(), false)
             {
                 if entity.id() != target.id() {
                     Self::apply_contact(entity.as_ref(), source_state, target, target_state);

@@ -6,8 +6,9 @@ use std::sync::{
 use steel_utils::locks::{SyncMutex, SyncRwLock};
 
 use super::{
-    DROP_SPAM_THROTTLER_INCREMENT_STEP, DROP_SPAM_THROTTLER_THRESHOLD, Player, chat::ChatState,
-    chunk_sender::ChunkSender, spam_throttler::TickThrottler,
+    ClientInformation, DROP_SPAM_THROTTLER_INCREMENT_STEP, DROP_SPAM_THROTTLER_THRESHOLD, Player,
+    advancement::PlayerAdvancement, chat::ChatState, chunk_sender::ChunkSender,
+    permissions::PlayerPermissionState, spam_throttler::TickThrottler, stats_counter::StatsCounter,
 };
 
 static LAST_PLAYER_SESSION_ID: AtomicU64 = AtomicU64::new(0);
@@ -24,6 +25,17 @@ pub struct PlayerSession {
     pub(crate) chat: SyncMutex<ChatState>,
     /// Vanilla keeps creative drop throttling on the connection across respawns.
     pub(super) drop_spam_throttler: SyncMutex<TickThrottler>,
+    /// The client's settings (language, view distance, chat visibility, etc.).
+    /// Written through `Player::set_client_information`, which also syncs entity data.
+    pub(super) client_information: SyncMutex<ClientInformation>,
+    /// Assigned groups, direct overrides, and the effective permission set.
+    pub(super) permissions: SyncMutex<PlayerPermissionState>,
+    /// The counter keeping track of this player's statistics. Vanilla keeps it
+    /// on `PlayerList`, outside the player entity.
+    pub(crate) stats: SyncMutex<StatsCounter>,
+    /// This player's advancement progress, kept outside the entity as vanilla's
+    /// `PlayerList` does.
+    pub(crate) advancements: SyncMutex<PlayerAdvancement>,
 }
 
 enum CurrentPlayerSlot {
@@ -39,7 +51,11 @@ impl PlayerSession {
     ///
     /// Panics if the process exhausts the player-session ID space.
     #[must_use]
-    pub fn new(chat_spam_threshold_seconds: i32, command_spam_threshold_seconds: i32) -> Self {
+    pub fn new(
+        chat_spam_threshold_seconds: i32,
+        command_spam_threshold_seconds: i32,
+        client_information: ClientInformation,
+    ) -> Self {
         let Ok(previous) =
             LAST_PLAYER_SESSION_ID.try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current.checked_add(1)
@@ -60,16 +76,16 @@ impl PlayerSession {
                 DROP_SPAM_THROTTLER_INCREMENT_STEP,
                 DROP_SPAM_THROTTLER_THRESHOLD,
             )),
+            client_information: SyncMutex::new(client_information),
+            permissions: SyncMutex::new(PlayerPermissionState::default()),
+            stats: SyncMutex::new(StatsCounter::new()),
+            advancements: SyncMutex::new(PlayerAdvancement::default()),
         }
     }
 
     #[must_use]
     pub(crate) const fn id(&self) -> PlayerSessionId {
         self.id
-    }
-
-    pub(crate) const fn chunk_sender(&self) -> &SyncMutex<ChunkSender> {
-        &self.chunk_sender
     }
 
     /// Returns the player entity currently controlled by this connection.
@@ -156,7 +172,7 @@ mod tests {
     };
 
     fn replacement_for(player: &Arc<Player>, session: Arc<PlayerSession>) -> Arc<Player> {
-        Arc::new(Player::new(
+        Player::new(
             player.gameprofile.clone(),
             Arc::clone(&player.connection),
             session,
@@ -164,8 +180,7 @@ mod tests {
             Weak::clone(&player.server),
             Arc::clone(&player.config),
             player.id(),
-            ClientInformation::default(),
-        ))
+        )
     }
 
     #[test]
@@ -194,7 +209,7 @@ mod tests {
 
     #[test]
     fn closed_session_cannot_be_bound_again() {
-        let session = Arc::new(PlayerSession::new(10, 10));
+        let session = Arc::new(PlayerSession::new(10, 10, ClientInformation::default()));
 
         let world_fixture = fresh_test_world("player_session_foreign_initial_bind");
         let world = &world_fixture.world;

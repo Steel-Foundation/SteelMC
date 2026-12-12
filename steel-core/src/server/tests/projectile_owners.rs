@@ -8,29 +8,8 @@ use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
 use crate::level_data::GameTimeSource;
 use crate::test_support::create_test_world_with_time_source;
 
-#[test]
-fn uuid_pearl_impact_overworld_to_nether() {
-    assert_pearl_impact(false, true, false);
-}
-
-#[test]
-fn uuid_pearl_impact_nether_to_overworld() {
-    assert_pearl_impact(true, false, false);
-}
-
-#[test]
-fn same_dimension_uuid_pearl_impact() {
-    assert_pearl_impact(false, false, false);
-    assert_pearl_impact(true, true, false);
-}
-
-#[test]
-fn cached_owner_pearl_impact_between_dimensions() {
-    assert_pearl_impact(false, true, true);
-    assert_pearl_impact(true, false, true);
-}
-
 fn assert_pearl_impact(owner_in_nether: bool, pearl_in_nether: bool, cached: bool) {
+    init_vanilla_registry();
     init_behaviors();
     init_entities();
     let overworld_fixture = fresh_test_world_in_domain("pearl_impact", "overworld");
@@ -76,22 +55,24 @@ fn assert_pearl_impact(owner_in_nether: bool, pearl_in_nether: bool, cached: boo
         assert!(server.online_players.insert(Arc::clone(&player)));
         assert!(owner_world.add_player(Arc::clone(&player), ResetReason::InitialJoin));
         let _ = player.mark_joined_world();
+        // A player whose client has not loaded is invulnerable.
+        player.set_client_loaded(true);
         assert!(pearl_world.set_block(
             BlockPos::new(0, 64, 0),
             vanilla_blocks::STONE.default_state(),
             UpdateFlags::UPDATE_ALL,
         ));
-        let pearl = Arc::new(EnderPearlEntity::new(
+        let pearl = EnderPearlEntity::new(
             &vanilla_entities::ENDER_PEARL,
             2,
             DVec3::new(0.5, 65.25, 0.5),
             Arc::downgrade(pearl_world),
-        ));
+        );
         if cached {
             let owner: SharedEntity = Arc::<Player>::clone(&player);
-            pearl.set_owner_entity(Some(&owner));
+            pearl.projectile().set_owner(Some(&owner));
         } else {
-            pearl.set_owner_uuid(Some(player.uuid()));
+            pearl.projectile().set_owner_uuid(Some(player.uuid()));
         }
         pearl.set_velocity(DVec3::new(0.0, -1.0, 0.0));
         let shared_pearl: SharedEntity = Arc::<EnderPearlEntity>::clone(&pearl);
@@ -105,7 +86,7 @@ fn assert_pearl_impact(owner_in_nether: bool, pearl_in_nether: bool, cached: boo
         assert!(pearl.is_removed());
         assert!(Arc::ptr_eq(&player.get_world(), pearl_world));
         assert_eq!(player.position(), DVec3::new(0.5, 65.25, 0.5));
-        assert_eq!(player.get_health(), 15.0);
+        assert_eq!(player.living().health(), 15.0);
         assert!(
             packets
                 .lock()
@@ -121,4 +102,26 @@ fn assert_pearl_impact(owner_in_nether: bool, pearl_in_nether: bool, cached: boo
             world.chunk_map.task_tracker.wait().await;
         }
     });
+}
+
+#[test]
+fn uuid_pearl_impact_overworld_to_nether() {
+    assert_pearl_impact(false, true, false);
+}
+
+#[test]
+fn uuid_pearl_impact_nether_to_overworld() {
+    assert_pearl_impact(true, false, false);
+}
+
+#[test]
+fn same_dimension_uuid_pearl_impact() {
+    assert_pearl_impact(false, false, false);
+    assert_pearl_impact(true, true, false);
+}
+
+#[test]
+fn cached_owner_pearl_impact_between_dimensions() {
+    assert_pearl_impact(false, true, true);
+    assert_pearl_impact(true, false, true);
 }

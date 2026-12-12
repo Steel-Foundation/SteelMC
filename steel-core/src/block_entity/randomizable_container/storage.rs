@@ -18,7 +18,7 @@ use steel_utils::{
 
 use crate::block_entity::{BlockEntityBase, ImplicitComponentGetter, RandomizableContainer};
 use crate::chunk::status::ChunkStatus;
-use crate::entity::LivingEntity;
+use crate::entity::living_entity::Parts as _;
 use crate::inventory::container::{Container, load_all_items};
 use crate::inventory::lock::{ContainerRef, SharedContainer};
 use crate::loot::{
@@ -251,7 +251,7 @@ impl RandomizableContainerStorage {
             });
         let params = LootParams {
             origin: Some(pos.get_center()),
-            luck: player.map_or(0.0, LivingEntity::get_luck),
+            luck: player.map_or(0.0, |player| player.living().luck()),
             this_entity: player.map(|player| LootEntitySnapshot::capture(player)),
             ..LootParams::default()
         };

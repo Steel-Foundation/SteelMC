@@ -7,7 +7,7 @@ use steel_registry::vanilla_game_rules::{
 use steel_utils::Identifier;
 
 use super::{World, sleep_status::SleepStatus};
-use crate::entity::LivingEntity as _;
+use crate::entity::prelude::*;
 
 const WAKE_UP_FROM_SLEEP_TIME_MARKER: Identifier = Identifier::vanilla_static("wake_up_from_sleep");
 
@@ -118,7 +118,7 @@ impl World {
     fn wake_up_all_players(&self) {
         self.sleep_status.lock().remove_all_sleepers();
         self.players.iter_players(|_, player| {
-            if player.is_sleeping() {
+            if player.living().is_sleeping() {
                 player.stop_sleep_in_bed(false, false);
             }
             true

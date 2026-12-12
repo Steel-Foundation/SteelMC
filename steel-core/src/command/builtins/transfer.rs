@@ -5,13 +5,13 @@ use text_components::TextComponent;
 use steel_protocol::packets::common::CTransfer;
 use steel_utils::{Identifier, translations};
 
+use crate::entity::EntityMethods;
 use crate::{
     command::{
         brigadier::{ArgumentType, CommandContext, CommandNodeBuilder, CommandSyntaxError},
         execution::{CommandSource, SteelArgumentType, SteelCommandRuntime, argument, literal},
         registration::CommandRegistration,
     },
-    entity::Entity,
     player::Player,
 };
 

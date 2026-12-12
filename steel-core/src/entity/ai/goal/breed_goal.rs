@@ -3,10 +3,12 @@ use glam::DVec3;
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
 use crate::entity::ai::targeting::TargetingConditions;
-use crate::entity::{Animal, PathfinderMob, SharedEntity};
+use crate::entity::prelude::*;
+use crate::entity::{Animal, Mob, SharedEntity};
+
+const BREED_DISTANCE_SQR: f64 = 9.0;
 
 const PARTNER_SEARCH_RANGE: f64 = 8.0;
-const BREED_DISTANCE_SQR: f64 = 9.0;
 const BREED_TIME: i32 = 60;
 
 pub struct BreedGoal {
@@ -25,7 +27,7 @@ impl BreedGoal {
         }
     }
 
-    fn get_free_partner(mob: &dyn PathfinderMob, animal: &dyn Animal) -> Option<SharedEntity> {
+    fn get_free_partner(mob: &Mob<'_>, animal: &Animal<'_>) -> Option<SharedEntity> {
         let world = mob.level()?;
         let search_box = mob.bounding_box().inflate(PARTNER_SEARCH_RANGE);
         let partner_targeting = TargetingConditions::for_non_combat()
@@ -33,19 +35,20 @@ impl BreedGoal {
             .ignore_line_of_sight();
 
         world.nearest_entity_in_aabb_matching(&search_box, mob.position(), |entity| {
-            let Some(candidate) = entity.as_animal() else {
+            let (Some(candidate), Some(living)) = (Animal::of(entity), entity.as_living_entity())
+            else {
                 return false;
             };
-            if !partner_targeting.test(world.as_ref(), Some(mob), candidate) {
+            if !partner_targeting.test(world.as_ref(), Some(&mob.living()), &living) {
                 return false;
             }
-            if !animal.can_mate(candidate) {
+            if !animal.can_mate(&candidate) {
                 return false;
             }
 
             !entity
                 .as_pathfinder_mob()
-                .is_some_and(PathfinderMob::is_panicking)
+                .is_some_and(|mob| mob.is_panicking())
         })
     }
 }
@@ -55,19 +58,19 @@ impl Goal for BreedGoal {
         GoalControls::MOVE | GoalControls::LOOK
     }
 
-    fn can_use(&mut self, mob: &dyn PathfinderMob) -> bool {
-        let Some(animal) = mob.as_animal() else {
+    fn can_use(&mut self, mob: &Mob<'_>) -> bool {
+        let Some(animal) = Animal::of(mob.as_entity()) else {
             return false;
         };
         if !animal.is_in_love() {
             return false;
         }
 
-        self.partner = Self::get_free_partner(mob, animal);
+        self.partner = Self::get_free_partner(mob, &animal);
         self.partner.is_some()
     }
 
-    fn can_continue_to_use(&mut self, _mob: &dyn PathfinderMob) -> bool {
+    fn can_continue_to_use(&mut self, _mob: &Mob<'_>) -> bool {
         let Some(partner) = &self.partner else {
             return false;
         };
@@ -79,33 +82,33 @@ impl Goal for BreedGoal {
         }
         if partner
             .as_pathfinder_mob()
-            .is_some_and(PathfinderMob::is_panicking)
+            .is_some_and(|mob| mob.is_panicking())
         {
             return false;
         }
 
-        partner.as_animal().is_some_and(Animal::is_in_love)
+        Animal::of(partner.as_ref()).is_some_and(|partner| partner.is_in_love())
     }
 
-    fn stop(&mut self, _mob: &dyn PathfinderMob) {
+    fn stop(&mut self, _mob: &Mob<'_>) {
         self.partner = None;
         self.love_time = 0;
     }
 
-    fn tick(&mut self, mob: &dyn PathfinderMob, _entity: &SharedEntity) {
+    fn tick(&mut self, mob: &Mob<'_>) {
         let Some(partner) = &self.partner else {
             return;
         };
-        let Some(animal) = mob.as_animal() else {
+        let Some(animal) = Animal::of(mob.as_entity()) else {
             return;
         };
-        let Some(partner_animal) = partner.as_animal() else {
+        let Some(partner_animal) = Animal::of(partner.as_ref()) else {
             return;
         };
 
         let partner_position = partner.position();
         mob.mob_base().controls().lock().look_control.set_look_at(
-            DVec3::new(partner_position.x, partner.get_eye_y(), partner_position.z),
+            DVec3::new(partner_position.x, partner.eye_y(), partner_position.z),
             10.0,
             mob.max_head_x_rot(),
         );
@@ -121,7 +124,7 @@ impl Goal for BreedGoal {
         let Some(world) = mob.level() else {
             return;
         };
-        animal.spawn_child_from_breeding(&world, partner_animal);
+        animal.spawn_child_from_breeding(&world, &partner_animal);
     }
 }
 
@@ -134,7 +137,7 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
-    use crate::entity::entities::PigEntity;
+    use crate::entity::entities::ChickenEntity;
 
     #[test]
     fn breed_goal_uses_move_and_look_controls() {
@@ -146,9 +149,9 @@ mod tests {
     #[test]
     fn breed_goal_requires_love_mode() {
         init_vanilla_registry();
-        let pig = PigEntity::new(&vanilla_entities::PIG, 1, DVec3::ZERO, Weak::new());
+        let chicken = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
         let mut goal = BreedGoal::new(1.0);
 
-        assert!(!goal.can_use(&pig));
+        assert!(!goal.can_use(&chicken.mob()));
     }
 }

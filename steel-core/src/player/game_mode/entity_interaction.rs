@@ -15,13 +15,13 @@ use super::{
     ATTACK_RANGE_BUFFER, BlockCollisionContext, CSetEntityMotion, ClipBlockShape, ClipFluid, DVec3,
     DamageSource, DamageType, ENTITY_INTERACTION_RANGE_BUFFER, EnchantmentDamageContext,
     EnchantmentPostAttackContext, Entity, EntityTypeRef, GameType, ITEM_BEHAVIORS, InteractionHand,
-    InteractionResult, InventoryAccess, ItemStack, LivingEntity, PiercingWeapon, Player, SAttack,
-    SInteract, SharedEntity, SoundEventHolder, SoundEventRef, TextComponent, TranslatedMessage,
-    World, WorldAabb, enchantment_helper, piercing_ray_hits, sound_events, vanilla_attributes,
+    InteractionResult, InventoryAccess, ItemStack, PiercingWeapon, Player, SAttack, SInteract,
+    SharedEntity, SoundEventHolder, SoundEventRef, TextComponent, TranslatedMessage, World,
+    WorldAabb, enchantment_helper, piercing_ray_hits, sound_events, vanilla_attributes,
     vanilla_damage_types, vanilla_entities,
 };
-use crate::entity::PartEntity;
-use crate::entity::{EntityReference, ProjectileDeflection};
+use crate::entity::prelude::*;
+use crate::entity::{DAMAGE_STAT_SCALE, EntityReference, PartEntity, ProjectileDeflection};
 use crate::player::food_data::food_constants;
 
 /// An attack only counts as full strength once the attack strength scale exceeds this.
@@ -82,7 +82,7 @@ impl Player {
 
     fn eye_position(&self) -> DVec3 {
         let position = self.position();
-        DVec3::new(position.x, self.get_eye_y(), position.z)
+        DVec3::new(position.x, self.eye_y(), position.z)
     }
 
     /// Returns a copy of the current main-hand item.
@@ -142,6 +142,7 @@ impl Player {
 
     fn current_item_attack_strength_delay(&self) -> f32 {
         let attack_speed = self
+            .living()
             .attributes()
             .lock()
             .required_value(vanilla_attributes::ATTACK_SPEED);
@@ -208,7 +209,7 @@ impl Player {
 
             let velocity = self.velocity();
             self.set_velocity(DVec3::new(velocity.x * 0.6, velocity.y, velocity.z * 0.6));
-            self.set_sprinting(false);
+            self.living().set_sprinting(false);
         }
 
         if entity.entity_type() == &vanilla_entities::PLAYER
@@ -223,7 +224,8 @@ impl Player {
     }
 
     fn entity_interaction_range(&self) -> f64 {
-        self.attributes()
+        self.living()
+            .attributes()
             .lock()
             .required_value(vanilla_attributes::ENTITY_INTERACTION_RANGE)
     }
@@ -308,12 +310,14 @@ impl Player {
         let movement_extension = self.known_movement().dot(look).max(0.0);
         let mut to = eye_position + look * (max_reach + movement_extension);
 
+        let collision_context =
+            BlockCollisionContext::entity(self.position().y, self.is_descending());
         let block_hit = world.clip_including_border(
             eye_position,
             to,
             ClipBlockShape::Collider,
             ClipFluid::None,
-            BlockCollisionContext::entity(self.position().y, self.is_descending()),
+            collision_context,
         );
         if !block_hit.is_miss() {
             to = block_hit.location;
@@ -325,22 +329,17 @@ impl Player {
         let search_area = WorldAabb::of_size(from, hitbox_margin, hitbox_margin, hitbox_margin)
             .expand_towards(to - from)
             .inflate(1.0);
-        world
-            .get_entities_in_aabb_matching(&search_area, |entity| {
-                self.can_piercing_hit_entity(entity)
-            })
-            .into_iter()
-            .filter(|entity| {
-                piercing_ray_hits(
+        world.get_entities_in_aabb_excluding(&search_area, self, |entity| {
+            self.can_piercing_hit_entity(entity)
+                && piercing_ray_hits(
                     world,
                     entity.bounding_box(),
                     from,
                     to,
                     hitbox_margin,
-                    BlockCollisionContext::entity(self.position().y, self.is_descending()),
+                    collision_context,
                 )
-            })
-            .collect()
+        })
     }
 
     /// Vanilla `PiercingWeapon.canHitEntity`, shared by jabs and kinetic charges.
@@ -365,6 +364,7 @@ impl Player {
     ) {
         let world = self.get_world();
         let base_damage = self
+            .living()
             .attributes()
             .lock()
             .required_value(vanilla_attributes::ATTACK_DAMAGE) as f32;
@@ -381,14 +381,14 @@ impl Player {
         }
 
         self.reset_attack_strength_ticker();
-        enchantment_helper::do_post_piercing_attack_effects(&world, self.as_ref());
+        enchantment_helper::do_post_piercing_attack_effects(&world, &self.living());
         if hit_something {
             self.play_sound_holder(piercing_weapon.hit_sound.as_ref());
         }
         self.play_sound_holder(piercing_weapon.sound.as_ref());
         self.swing(
             InteractionHand::MainHand,
-            self.attack_animation(InteractionHand::MainHand),
+            self.living().attack_animation(InteractionHand::MainHand),
             false,
         );
     }
@@ -433,7 +433,7 @@ impl Player {
 
         let old_entity_living_health = entity
             .as_living_entity()
-            .map_or(0.0, LivingEntity::get_health);
+            .map_or(0.0, |living| living.health());
         let old_movement = entity.velocity();
         let was_hurt = deals_damage
             && entity.level().is_some_and(|world| {
@@ -441,6 +441,7 @@ impl Player {
             });
         if deals_knockback {
             let attack_knockback = self
+                .living()
                 .attributes()
                 .lock()
                 .required_value(vanilla_attributes::ATTACK_KNOCKBACK);
@@ -467,7 +468,7 @@ impl Player {
         }
 
         self.attack_visual_effects(entity, AttackVisualKind::Stab, magic_boost);
-        self.set_last_hurt_mob(Some(target));
+        self.living().set_last_hurt_mob(Some(target));
         self.item_attack_interaction(hand, target, attacking_item, &damage_source, was_hurt);
         self.damage_stats_and_hearts(entity, old_entity_living_health);
         self.cause_food_exhaustion(food_constants::EXHAUSTION_ATTACK);
@@ -505,7 +506,6 @@ impl Player {
             Some(self.as_ref()),
             Some(EntityReference::from_entity(&owner)),
             true,
-            DVec3::ONE,
         ) {
             return false;
         }
@@ -530,7 +530,7 @@ impl Player {
 
         let attacking_item = self.weapon_item();
         let (attack_damage, attack_speed, attack_knockback) = {
-            let attributes = self.attributes().lock();
+            let attributes = self.living_base.attributes().lock();
             (
                 attributes.required_value(vanilla_attributes::ATTACK_DAMAGE) as f32,
                 attributes.required_value(vanilla_attributes::ATTACK_SPEED),
@@ -559,18 +559,18 @@ impl Player {
         if base_damage <= 0.0 && magic_boost <= 0.0 {
             // Vanilla still runs post-piercing attack effects when no damage is dealt.
             let world = self.get_world();
-            enchantment_helper::do_post_piercing_attack_effects(&world, self.as_ref());
+            enchantment_helper::do_post_piercing_attack_effects(&world, &self.living());
             return false;
         }
 
         let full_strength_attack = attack_strength_scale > FULL_ATTACK_STRENGTH_SCALE_THRESHOLD;
-        let knockback_attack = self.is_sprinting() && full_strength_attack;
+        let knockback_attack = self.living().is_sprinting() && full_strength_attack;
         if knockback_attack {
             self.play_attack_sound(&sound_events::ENTITY_PLAYER_ATTACK_KNOCKBACK);
         }
         base_damage += ITEM_BEHAVIORS
             .get_behavior(attacking_item.item())
-            .get_attack_damage_bonus(self.as_ref(), entity, base_damage, &damage_source);
+            .get_attack_damage_bonus(&self.living(), entity, base_damage, &damage_source);
         let critical_attack = full_strength_attack && self.can_critical_attack(entity);
         if critical_attack {
             base_damage *= CRITICAL_ATTACK_DAMAGE_MULTIPLIER;
@@ -585,7 +585,7 @@ impl Player {
 
         let old_entity_living_health = entity
             .as_living_entity()
-            .map_or(0.0, LivingEntity::get_health);
+            .map_or(0.0, |living| living.health());
 
         let old_movement = entity.velocity();
         let Some(target_world) = entity.level() else {
@@ -606,7 +606,7 @@ impl Player {
             let visual_kind =
                 AttackVisualKind::melee(critical_attack, sweep_attack, full_strength_attack);
             self.attack_visual_effects(entity, visual_kind, magic_boost);
-            self.set_last_hurt_mob(Some(target));
+            self.living().set_last_hurt_mob(Some(target));
             self.item_attack_interaction(
                 InteractionHand::MainHand,
                 target,
@@ -621,7 +621,7 @@ impl Player {
         }
 
         let world = self.get_world();
-        enchantment_helper::do_post_piercing_attack_effects(&world, self.as_ref());
+        enchantment_helper::do_post_piercing_attack_effects(&world, &self.living());
         was_hurt
     }
 
@@ -633,11 +633,11 @@ impl Player {
             && !self.is_mobility_restricted()
             && !self.is_passenger()
             && target.as_living_entity().is_some()
-            && !self.is_sprinting()
+            && !self.living().is_sprinting()
     }
 
     fn is_mobility_restricted(&self) -> bool {
-        self.has_mob_effect(vanilla_mob_effects::BLINDNESS)
+        self.living().has_mob_effect(vanilla_mob_effects::BLINDNESS)
     }
 
     fn is_sweep_attack(
@@ -655,6 +655,7 @@ impl Player {
         let approximate_speed_sq =
             known_movement.x * known_movement.x + known_movement.z * known_movement.z;
         let movement_speed = self
+            .living()
             .attributes()
             .lock()
             .required_value(vanilla_attributes::MOVEMENT_SPEED);
@@ -676,7 +677,8 @@ impl Player {
         self.play_attack_sound(&sound_events::ENTITY_PLAYER_ATTACK_SWEEP);
         let world = self.get_world();
         let sweeping_damage_ratio =
-            self.attributes()
+            self.living()
+                .attributes()
                 .lock()
                 .required_value(vanilla_attributes::SWEEPING_DAMAGE_RATIO) as f32;
         let sweep_damage = 1.0 + sweeping_damage_ratio * base_damage;
@@ -790,7 +792,7 @@ impl Player {
                 }
                 let behavior = ITEM_BEHAVIORS.get_behavior(stack.item());
                 if let Some(living_target) = hurt_target.as_living_entity() {
-                    behavior.hurt_enemy(stack, living_target, self);
+                    behavior.hurt_enemy(stack, &living_target, &self.living());
                 }
                 stack.get_weapon().is_some()
             })
@@ -820,7 +822,7 @@ impl Player {
                 return;
             }
             let behavior = ITEM_BEHAVIORS.get_behavior(stack.item());
-            behavior.post_hurt_enemy(stack, living_target, self);
+            behavior.post_hurt_enemy(stack, &living_target, &self.living());
             if let Some(damage) = behavior.item_damage_per_attack(stack) {
                 stack.hurt_and_break(damage, has_infinite_materials);
             }
@@ -876,7 +878,7 @@ impl Player {
         let item_ref = inventory_access.with_item(|item| item.item());
         let item_behavior = ITEM_BEHAVIORS.get_behavior(item_ref);
         let result = inventory_access.with_item(|item| {
-            item_behavior.interact_living_entity(item, self, living_entity, hand)
+            item_behavior.interact_living_entity(item, self, &living_entity, hand)
         });
         if self.has_infinite_materials() {
             inventory_access.with_item(|item| {
@@ -993,7 +995,7 @@ impl Player {
             return;
         }
 
-        let animation = self.interact_animation(packet.hand);
+        let animation = self.living().interact_animation(packet.hand);
         let result = self.interact_on(target.as_ref(), packet.hand, packet.location);
         self.swing_after_interaction(packet.hand, animation, result);
         self.broadcast_inventory_changes();
@@ -1010,10 +1012,10 @@ impl Player {
         const PARTICLE_SPEED: f64 = 0.2;
 
         if let Some(entity) = entity.as_living_entity() {
-            let actual_damage = old_entity_living_health - entity.get_health();
+            let actual_damage = old_entity_living_health - entity.health();
             self.award_custom_stat_with_count(
                 &vanilla_custom_stats::DAMAGE_DEALT,
-                round_f32(actual_damage * 10.0),
+                round_f32(actual_damage * DAMAGE_STAT_SCALE),
             );
 
             if actual_damage <= MIN_DAMAGE_FOR_INDICATORS {

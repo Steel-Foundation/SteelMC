@@ -20,7 +20,6 @@ use tokio::io;
 use uuid::Uuid;
 use wincode::{SchemaRead, SchemaWrite};
 
-use steel_registry::MobEffectInstance as RegistryMobEffectInstance;
 use steel_registry::item_stack::ItemStack;
 use steel_utils::{BlockPos, Identifier};
 
@@ -33,7 +32,6 @@ use super::player_data::{
 };
 use crate::chunk_saver::PersistentEntity;
 use crate::config::StorageSelection;
-use crate::entity::MobEffectInstance;
 use crate::level_data::RespawnData;
 use crate::permission::PermissionSubjectIndex;
 #[cfg(test)]
@@ -69,19 +67,7 @@ enum PlayerDataStorageBackend {
 #[derive(SchemaWrite, SchemaRead)]
 struct PlayerDataFile {
     data_version: i32,
-    pos: [f64; 3],
-    motion: [f64; 3],
-    rotation: [f32; 2],
-    on_ground: bool,
-    fall_flying: bool,
-    remaining_fire_ticks: i32,
-    ticks_frozen: i32,
-    is_in_powder_snow: bool,
-    was_in_powder_snow: bool,
-    has_visual_fire: bool,
-    health: f32,
-    absorption_amount: f32,
-    active_effects: Vec<Vec<u8>>,
+    entity: PersistentEntity,
     game_mode: i32,
     prev_game_mode: Option<i32>,
     abilities: AbilitiesFile,
@@ -98,6 +84,7 @@ struct PlayerDataFile {
     enchantment_seed: i32,
     score: i32,
     seen_credits: bool,
+    spawn_extra_particles_on_fall: bool,
     root_vehicle: Option<RootVehicleFile>,
     respawn_config: Option<RespawnConfigFile>,
     ender_pearls: Vec<EnderPearlFile>,
@@ -321,27 +308,7 @@ impl PlayerDataFile {
 
         Ok(Self {
             data_version: data.data_version,
-            pos: data.pos,
-            motion: data.motion,
-            rotation: data.rotation,
-            on_ground: data.on_ground,
-            fall_flying: data.fall_flying,
-            remaining_fire_ticks: data.remaining_fire_ticks,
-            ticks_frozen: data.ticks_frozen,
-            is_in_powder_snow: data.is_in_powder_snow,
-            was_in_powder_snow: data.was_in_powder_snow,
-            has_visual_fire: data.has_visual_fire,
-            health: data.health,
-            absorption_amount: data.absorption_amount,
-            active_effects: data
-                .active_effects
-                .iter()
-                .map(|effect| {
-                    let mut bytes = Vec::new();
-                    effect.to_vanilla_nbt().write(&mut bytes);
-                    bytes
-                })
-                .collect(),
+            entity: data.entity.clone(),
             game_mode: data.game_mode,
             prev_game_mode: data.prev_game_mode,
             abilities: AbilitiesFile {
@@ -366,6 +333,7 @@ impl PlayerDataFile {
             enchantment_seed: data.enchantment_seed,
             score: data.score,
             seen_credits: data.seen_credits,
+            spawn_extra_particles_on_fall: data.spawn_extra_particles_on_fall,
             root_vehicle: data
                 .root_vehicle
                 .clone()
@@ -415,22 +383,8 @@ impl PlayerDataFile {
             });
         }
 
-        let active_effects = Self::decode_active_effects(self.active_effects)?;
-
         Ok(PersistentPlayerData {
-            pos: self.pos,
-            motion: self.motion,
-            rotation: self.rotation,
-            on_ground: self.on_ground,
-            fall_flying: self.fall_flying,
-            remaining_fire_ticks: self.remaining_fire_ticks,
-            ticks_frozen: self.ticks_frozen,
-            is_in_powder_snow: self.is_in_powder_snow,
-            was_in_powder_snow: self.was_in_powder_snow,
-            has_visual_fire: self.has_visual_fire,
-            health: self.health,
-            absorption_amount: self.absorption_amount,
-            active_effects,
+            entity: self.entity,
             game_mode: self.game_mode,
             prev_game_mode: self.prev_game_mode,
             abilities: PersistentAbilities {
@@ -456,6 +410,7 @@ impl PlayerDataFile {
             enchantment_seed: self.enchantment_seed,
             score: self.score,
             seen_credits: self.seen_credits,
+            spawn_extra_particles_on_fall: self.spawn_extra_particles_on_fall,
             root_vehicle: self.root_vehicle.map(|root_vehicle| PersistentRootVehicle {
                 attach: root_vehicle.attach,
                 entity: root_vehicle.entity,
@@ -485,29 +440,6 @@ impl PlayerDataFile {
             stats: Vec::new(),
             advancements: Vec::new(),
         })
-    }
-
-    fn decode_active_effects(entries: Vec<Vec<u8>>) -> io::Result<Vec<MobEffectInstance>> {
-        let mut active_effects = Vec::with_capacity(entries.len());
-        for (index, bytes) in entries.into_iter().enumerate() {
-            let nbt =
-                read_borrowed_compound(&mut Cursor::new(bytes.as_slice())).map_err(|error| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("invalid NBT in player active_effects[{index}]: {error}"),
-                    )
-                })?;
-            let compound = NbtCompound::from(&nbt);
-            let Some(effect) = RegistryMobEffectInstance::from_borrowed_compound(&compound) else {
-                log::warn!(
-                    "Skipping invalid player active_effects[{index}] with id {:?}",
-                    compound.string("id").map(ToString::to_string),
-                );
-                continue;
-            };
-            active_effects.push(MobEffectInstance::from_saved(&effect));
-        }
-        Ok(active_effects)
     }
 }
 
@@ -573,10 +505,31 @@ fn encode_player_file(file: &PlayerDataFile) -> io::Result<Vec<u8>> {
     )
 }
 
-fn decode_player_file(bytes: &[u8]) -> io::Result<PlayerDataFile> {
+/// A player data file as found on disk.
+enum StoredPlayerFile {
+    /// Written in the current format.
+    Current(Box<PlayerDataFile>),
+    /// Written in a format this server no longer reads, named for the log.
+    UnsupportedVersion(String),
+}
+
+fn decode_player_file(bytes: &[u8]) -> io::Result<StoredPlayerFile> {
+    let version = stored_file_version(PLAYER_MAGIC, bytes)?;
+    if version != PLAYER_STORAGE_VERSION {
+        return Ok(StoredPlayerFile::UnsupportedVersion(format!(
+            "storage version {version}"
+        )));
+    }
     let payload = decode_file(PLAYER_MAGIC, PLAYER_STORAGE_VERSION, bytes)?;
-    wincode::deserialize(&payload)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
+    let file: PlayerDataFile = wincode::deserialize(&payload)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+    if file.data_version != PLAYER_DATA_VERSION {
+        return Ok(StoredPlayerFile::UnsupportedVersion(format!(
+            "payload version {}",
+            file.data_version
+        )));
+    }
+    Ok(StoredPlayerFile::Current(Box::new(file)))
 }
 
 fn encode_global_file(file: &GlobalPlayerDataFile) -> io::Result<Vec<u8>> {
@@ -608,11 +561,8 @@ fn encode_file(
     Ok(bytes)
 }
 
-fn decode_file(
-    expected_magic: [u8; 4],
-    expected_version: u16,
-    bytes: &[u8],
-) -> io::Result<Vec<u8>> {
+/// Reads the storage version from a file's header.
+fn stored_file_version(expected_magic: [u8; 4], bytes: &[u8]) -> io::Result<u16> {
     if bytes.len() < 6 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -625,7 +575,15 @@ fn decode_file(
             "invalid player data magic",
         ));
     }
-    let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+    Ok(u16::from_le_bytes([bytes[4], bytes[5]]))
+}
+
+fn decode_file(
+    expected_magic: [u8; 4],
+    expected_version: u16,
+    bytes: &[u8],
+) -> io::Result<Vec<u8>> {
+    let version = stored_file_version(expected_magic, bytes)?;
     if version != expected_version {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,

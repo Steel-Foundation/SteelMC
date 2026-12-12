@@ -1,3 +1,5 @@
+use steel_protocol::packets::game::SoundSource;
+
 use super::*;
 
 #[test]
@@ -10,8 +12,8 @@ fn mob_death_loot_continues_across_worlds_and_explicit_seeds_bypass_the_sequence
     use crate::{
         behavior::init_behaviors,
         entity::{
-            LivingEntity as _, Mob as _, damage::DamageSource, entities::PigEntity,
-            entity_loot_ref, living_loot_equipment, next_entity_id,
+            damage::DamageSource, entities::PigEntity, entity_loot_ref, living_loot_equipment,
+            next_entity_id, prelude::*,
         },
         loot::{DamageSourceInfo, LootContext},
         test_support::{dropped_items, insert_ready_full_chunk, test_domain},
@@ -45,13 +47,13 @@ fn mob_death_loot_continues_across_worlds_and_explicit_seeds_bypass_the_sequence
                 position,
                 Arc::downgrade(world),
             );
-            pig.set_death_loot_table_seed(seed);
-            let equipment = living_loot_equipment(&pig);
+            pig.mob().set_death_loot_table_seed(seed);
+            let equipment = living_loot_equipment(&pig.living());
             let generate = |rng: &mut RandomSource| {
                 let mut context = LootContext::new(rng)
                     .with_world(world)
                     .with_origin(position)
-                    .with_this_entity(entity_loot_ref(&pig, Some(&equipment)))
+                    .with_this_entity(entity_loot_ref(pig.as_ref(), Some(&equipment)))
                     .with_damage_source(DamageSourceInfo {
                         damage_type: Some(&source.damage_type.key),
                         tags: &[],
@@ -68,7 +70,7 @@ fn mob_death_loot_continues_across_worlds_and_explicit_seeds_bypass_the_sequence
             }
             .expect("expected death loot");
             let before = dropped_items(world, position).len();
-            pig.drop_from_loot_table(&source, false);
+            pig.living().drop_from_loot_table(&source, false);
             assert_eq!(
                 dropped_items(world, position).len() - before,
                 expected_items.len()
@@ -92,7 +94,10 @@ fn repeated_shearing_uses_the_outer_table_sequence_for_nested_color_tables() {
 
     use crate::{
         behavior::init_behaviors,
-        entity::{entities::SheepEntity, entity_loot_ref, living_loot_equipment, next_entity_id},
+        entity::{
+            entities::SheepEntity, entity_loot_ref, living_loot_equipment, next_entity_id,
+            prelude::*,
+        },
         loot::LootContext,
         test_support::{dropped_items, fresh_test_world, insert_ready_full_chunk},
     };
@@ -116,20 +121,23 @@ fn repeated_shearing_uses_the_outer_table_sequence_for_nested_color_tables() {
     for color in [DyeColor::Red, DyeColor::Blue, DyeColor::White] {
         sheep.set_sheared(false);
         sheep.set_color(color);
-        let equipment = living_loot_equipment(&sheep);
+        let equipment = living_loot_equipment(&sheep.living());
         let items = expected
             .with_random(sequence, |random| {
                 let mut context = LootContext::new(random)
                     .with_world(world)
                     .with_origin(position)
-                    .with_this_entity(entity_loot_ref(&sheep, Some(&equipment)))
+                    .with_this_entity(entity_loot_ref(sheep.as_ref(), Some(&equipment)))
                     .with_tool(&tool);
                 table.get_random_items(&mut context)
             })
             .expect("expected shearing loot");
         let expected_count: i32 = items.iter().map(ItemStack::count).sum();
         let before = dropped_items(world, position).len();
-        sheep.shear(world, &tool);
+        sheep
+            .as_shearable()
+            .expect("shearable sheep")
+            .shear(world, SoundSource::Players, &tool);
         assert!(sheep.is_sheared());
         assert_eq!(
             dropped_items(world, position).len() - before,
@@ -153,9 +161,9 @@ fn constant_mooshroom_and_egg_loot_still_register_their_named_streams() {
     use crate::{
         behavior::init_behaviors,
         entity::{
-            Entity as _, LivingEntity as _, SharedEntity,
             entities::{ChickenEntity, MushroomCowEntity},
             next_entity_id,
+            prelude::*,
         },
         test_support::{dropped_items, fresh_test_world, insert_ready_full_chunk},
     };
@@ -172,23 +180,29 @@ fn constant_mooshroom_and_egg_loot_still_register_their_named_streams() {
         position,
         Arc::downgrade(world),
     );
-    mooshroom.shear(world, &ItemStack::new(&vanilla_items::SHEARS));
+    mooshroom
+        .as_shearable()
+        .expect("shearable mooshroom")
+        .shear(
+            world,
+            SoundSource::Players,
+            &ItemStack::new(&vanilla_items::SHEARS),
+        );
     assert_eq!(dropped_items(world, position).len(), 5);
 
-    let chicken = Arc::new(ChickenEntity::new(
+    let chicken = ChickenEntity::new(
         &vanilla_entities::CHICKEN,
         next_entity_id(),
         position,
         Arc::downgrade(world),
-    ));
+    );
     let mut nbt = NbtCompound::new();
     nbt.insert("EggLayTime", 1_i32);
     let mut bytes = Vec::new();
     nbt.write(&mut bytes);
     let borrowed = read_compound(&mut Cursor::new(&bytes)).expect("chicken data");
     chicken.load_additional((&borrowed).into());
-    let entity: SharedEntity = Arc::clone(&chicken) as SharedEntity;
-    chicken.ai_step(&entity);
+    let _ = chicken.living().ai_step();
     assert_eq!(dropped_items(world, position).len(), 6);
     let actual = bound(world);
     let (_, saved) = actual

@@ -1,10 +1,7 @@
-//! Hostile entity implementations.
-//!
-//! Those mobs are aggressive creatures that attack players on sight.
+//! Hostile mobs.
 
-/// Hostile blaze entity module.
-pub mod blaze;
-/// Hostile endermite entity module.
-pub mod endermite;
+mod blaze;
+mod endermite;
+
 pub use blaze::BlazeEntity;
 pub use endermite::EndermiteEntity;

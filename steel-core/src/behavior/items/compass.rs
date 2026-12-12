@@ -133,7 +133,7 @@ mod tests {
 
     use super::*;
     use crate::behavior::init_behaviors;
-    use crate::entity::{Entity, LivingEntity};
+    use crate::entity::prelude::*;
     use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 
     #[test]
@@ -234,7 +234,7 @@ mod tests {
         compass.set(LODESTONE_TRACKER, tracker);
 
         player.inventory.lock().set_offhand_item(compass);
-        LivingEntity::tick_equipment(player.as_ref());
+        player.living().tick_equipment();
 
         let compass = player.inventory.lock().get_offhand_item().clone();
         let tracker = compass

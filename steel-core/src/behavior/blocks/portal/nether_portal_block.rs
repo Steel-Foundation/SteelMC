@@ -11,6 +11,7 @@ use steel_utils::{BlockPos, BlockStateId, Direction};
 
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::context::BlockPlaceContext;
+use crate::entity::prelude::*;
 use crate::entity::{Entity, InsideBlockEffectCollector};
 use crate::portal::PortalKind;
 use crate::portal::portal_shape::{PortalShape, nether_portal_config};
@@ -91,6 +92,8 @@ mod tests {
 
     use super::*;
     use crate::entity::EntityBase;
+    use crate::entity::WeakSelf;
+    use crate::entity::{EntityProps, EntityTable};
 
     struct TestEntity {
         base: EntityBase,
@@ -104,6 +107,7 @@ mod tests {
                     DVec3::ZERO,
                     vanilla_entities::ITEM.dimensions,
                     Weak::new(),
+                    WeakSelf::detached(),
                 ),
             }
         }
@@ -119,6 +123,11 @@ mod tests {
         fn entity_type(&self) -> EntityTypeRef {
             &vanilla_entities::ITEM
         }
+    }
+
+    impl EntityTable for TestEntity {
+        type Layer = EntityLayer;
+        const ENTITY: EntityProps<Self> = EntityProps::new();
     }
 
     #[test]

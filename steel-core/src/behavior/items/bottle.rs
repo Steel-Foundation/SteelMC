@@ -74,6 +74,7 @@ impl ItemBehavior for BottleItem {
 
 #[cfg(test)]
 mod tests {
+
     use std::sync::Arc;
 
     use glam::DVec3;
@@ -89,6 +90,7 @@ mod tests {
     use crate::behavior::item::ItemBehavior;
     use crate::behavior::{InteractionResult, UseItemContext, init_behaviors};
     use crate::entity::Entity;
+    use crate::entity::EntityMethods;
     use crate::player::Player;
     use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
     use crate::world::World;

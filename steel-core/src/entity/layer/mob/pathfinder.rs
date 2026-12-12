@@ -1,0 +1,426 @@
+//! Vanilla `PathfinderMob`: path navigation targets, leash following and the
+//! mob properties every pathfinder mob shares.
+
+use std::sync::Arc;
+
+use glam::DVec3;
+
+use steel_math::{fast_floor, vector};
+use steel_registry::blocks::block_state_ext::BlockStateExt as _;
+use steel_registry::vanilla_attributes;
+use steel_registry::vanilla_fluid_tags::FluidTag;
+use steel_utils::{BlockPos, ChunkPos};
+
+use super::{Mob, MobProps, Parts, TARGET_REACH_DISTANCE_SQR};
+use crate::entity::EntitySpawnReason;
+use crate::entity::ai::goal::{Goal, GoalControl};
+use crate::entity::ai::navigation::{
+    NavigationPathRequest, NavigationRecomputeRequest, NavigationTickContext,
+};
+use crate::entity::ai::path::Path;
+use crate::entity::ai::walk::{MobPathSettings, WalkNodeEvaluator};
+use crate::entity::prelude::*;
+use crate::entity::{Entity, EntityProps, Living, LivingProps, SharedEntity};
+use crate::physics::WorldCollisionProvider;
+use crate::world::{LevelReader, World};
+
+const MAX_FLOATABLE_SURFACE_SCAN_BLOCKS: usize = 16;
+pub(super) const LEASH_CLOSE_RANGE_WANTED_DISTANCE: f32 = 2.0;
+
+/// `PathfinderMob`'s [`MobProps::is_pathfinder`].
+pub const fn is_pathfinder<E: Parts>(_: &E) -> bool {
+    true
+}
+
+/// `PathfinderMob`'s [`MobProps::check_spawn_rules`].
+pub fn check_spawn_rules<E: Parts>(mob: &E, _: &Arc<World>, _: EntitySpawnReason) -> bool {
+    let mob = mob.mob();
+    mob.walk_target_value(mob.block_position()) >= 0.0
+}
+
+/// `PathfinderMob`'s changes to the mob defaults.
+#[must_use]
+pub const fn mob_props<E: Parts>() -> MobProps<E, PathfinderLayer> {
+    MobProps {
+        is_pathfinder: is_pathfinder::<E>,
+        check_spawn_rules: check_spawn_rules::<E>,
+        ..MobProps::new().inherited()
+    }
+}
+
+/// `PathfinderMob` overrides no entity property.
+#[must_use]
+pub const fn entity_props<E: Parts>() -> EntityProps<E, PathfinderLayer> {
+    super::entity_props().inherited()
+}
+
+/// `PathfinderMob` overrides no living property.
+#[must_use]
+pub const fn living_props<E: Parts>() -> LivingProps<E, PathfinderLayer> {
+    super::living_props().inherited()
+}
+
+pub(super) fn tick_path_navigation_target(
+    mob: &Mob<'_>,
+    world: &Arc<World>,
+    game_time: i64,
+    can_update_path: bool,
+) {
+    let (target, speed_modifier) = {
+        let mut navigation = mob.mob_base().navigation().lock();
+        let ground_mob_position =
+            ground_navigation_temp_mob_pos(mob, world.as_ref(), navigation.can_float());
+        let context = NavigationTickContext {
+            ground_mob_position,
+            mob_position: mob.position(),
+            mob_bounding_box_width: mob.base().dimensions().width,
+            mob_speed: mob.speed(),
+            game_time,
+        };
+        let next_target = if can_update_path {
+            navigation.next_move_target(context)
+        } else {
+            navigation.next_move_target_without_path_update(context, mob.on_ground())
+        };
+        let Some(target) = next_target else {
+            return;
+        };
+        target
+    };
+
+    let target_pos = BlockPos::containing(target.x, target.y, target.z);
+    let ground_y = if world.get_block_state(target_pos.below()).is_air() {
+        target.y
+    } else {
+        WalkNodeEvaluator::floor_level(world.as_ref(), target_pos)
+    };
+    mob.set_wanted_position(DVec3::new(target.x, ground_y, target.z), speed_modifier);
+}
+
+fn ground_navigation_temp_mob_pos(mob: &Mob<'_>, world: &World, can_float: bool) -> DVec3 {
+    let position = mob.position();
+    DVec3::new(
+        position.x,
+        f64::from(ground_navigation_surface_y(mob, world, can_float)),
+        position.z,
+    )
+}
+
+fn ground_navigation_surface_y(mob: &Mob<'_>, world: &World, can_float: bool) -> i32 {
+    if !mob.is_in_water() || !can_float {
+        return fast_floor(mob.position().y + 0.5);
+    }
+
+    let block_pos = mob.block_position();
+    let mut surface = block_pos;
+
+    for _ in 0..=MAX_FLOATABLE_SURFACE_SCAN_BLOCKS {
+        let fluid = world.get_block_state(surface).get_fluid_state();
+        if !fluid.fluid_id.has_tag(FluidTag::ENTITY_FLOATABLE) {
+            return surface.y();
+        }
+
+        surface = surface.above();
+    }
+
+    block_pos.y()
+}
+
+impl Mob<'_> {
+    pub fn controlled_pathfinder_vehicle(&self) -> Option<SharedEntity> {
+        let vehicle = self.controlled_mob_vehicle()?;
+        Mob::of(vehicle.as_ref())?
+            .is_pathfinder()
+            .then_some(vehicle)
+    }
+
+    pub fn can_update_path(&self) -> bool {
+        self.on_ground() || self.is_in_water() || self.is_in_lava() || self.is_passenger()
+    }
+
+    pub fn can_path_to_targets_below_surface(&self) -> bool {
+        if let Some(vehicle) = self.controlled_pathfinder_vehicle()
+            && let Some(pathfinder) = Mob::of(vehicle.as_ref())
+        {
+            return pathfinder.can_path_to_targets_below_surface();
+        }
+
+        self.mob_base()
+            .navigation()
+            .lock()
+            .can_path_to_targets_below_surface()
+    }
+
+    pub fn can_reach_living_target(&self, target: &Living<'_>) -> bool {
+        let target_pos = target.block_position();
+        self.create_path_to(target_pos, 0)
+            .is_some_and(|path| path_end_node_can_reach_target(&path, target_pos))
+    }
+
+    pub fn is_stable_destination(&self, pos: BlockPos) -> bool {
+        self.level()
+            .is_some_and(|world| world.get_block_state(pos.below()).is_solid_render())
+    }
+
+    pub fn create_path_to(&self, target: BlockPos, reach_range: i32) -> Option<Path> {
+        if let Some(vehicle) = self.controlled_pathfinder_vehicle()
+            && let Some(pathfinder) = Mob::of(vehicle.as_ref())
+        {
+            return pathfinder.create_path_to(target, reach_range);
+        }
+
+        let world = self.level()?;
+        if !world.has_full_chunk(ChunkPos::from_block_pos(target)) {
+            return None;
+        }
+
+        let target = path_target_for_mob(self, world.as_ref(), target);
+        let targets = [target];
+        self.create_path_to_targets(&world, &targets, reach_range)
+    }
+
+    pub fn recompute_path(&self, request: NavigationRecomputeRequest) {
+        if let Some(vehicle) = self.controlled_pathfinder_vehicle()
+            && let Some(pathfinder) = Mob::of(vehicle.as_ref())
+        {
+            pathfinder.recompute_path(request);
+            return;
+        }
+
+        let path = self.create_path_to(request.target_pos, request.reach_range);
+        self.mob_base()
+            .navigation()
+            .lock()
+            .complete_recompute_path(path, request.game_time);
+    }
+
+    pub fn move_to_pos(&self, target: DVec3, speed_modifier: f64) -> bool {
+        self.move_to_pos_with_reach(target, 1, speed_modifier)
+    }
+
+    pub fn move_to_pos_with_reach(
+        &self,
+        target: DVec3,
+        reach_range: i32,
+        speed_modifier: f64,
+    ) -> bool {
+        if let Some(vehicle) = self.controlled_pathfinder_vehicle()
+            && let Some(pathfinder) = Mob::of(vehicle.as_ref())
+        {
+            return pathfinder.move_to_pos_with_reach(target, reach_range, speed_modifier);
+        }
+
+        let target_pos = BlockPos::containing(target.x, target.y, target.z);
+        let Some(world) = self.level() else {
+            self.mob_base().navigation().lock().stop();
+            return false;
+        };
+        if !world.has_full_chunk(ChunkPos::from_block_pos(target_pos)) {
+            self.mob_base().navigation().lock().stop();
+            return false;
+        }
+
+        let target_pos = path_target_for_mob(self, world.as_ref(), target_pos);
+        let targets = [target_pos];
+        if self
+            .mob_base()
+            .navigation()
+            .lock()
+            .reuse_current_path_to_targets(
+                world.as_ref(),
+                &targets,
+                speed_modifier,
+                self.position(),
+            )
+        {
+            return true;
+        }
+
+        let path = self.create_path_to_targets(&world, &targets, reach_range);
+        self.move_to_path(path, speed_modifier)
+    }
+
+    pub fn move_to_path(&self, path: Option<Path>, speed_modifier: f64) -> bool {
+        if let Some(vehicle) = self.controlled_pathfinder_vehicle()
+            && let Some(pathfinder) = Mob::of(vehicle.as_ref())
+        {
+            return pathfinder.move_to_path(path, speed_modifier);
+        }
+
+        let Some(world) = self.level() else {
+            self.mob_base().navigation().lock().stop();
+            return false;
+        };
+        let mut navigation = self.mob_base().navigation().lock();
+        let Some(path) = path else {
+            navigation.stop();
+            return false;
+        };
+
+        navigation.move_to(world.as_ref(), path, speed_modifier, self.position())
+    }
+
+    pub fn is_path_finding(&self) -> bool {
+        if let Some(vehicle) = self.controlled_pathfinder_vehicle()
+            && let Some(pathfinder) = Mob::of(vehicle.as_ref())
+        {
+            return pathfinder.is_path_finding();
+        }
+
+        !self.mob_base().navigation().lock().is_done()
+    }
+
+    pub fn is_panicking(&self) -> bool {
+        self.mob_base().goal_selector().has_running_panic_goal()
+    }
+
+    pub fn when_leashed_to_pathfinder(&self, holder: &dyn Entity) {
+        let radius = self.leashable().leash_elastic_distance() as i32 - 1;
+        self.set_home_to(holder.block_position(), radius);
+        holder.notify_leash_holder(self.as_entity());
+    }
+
+    /// Re-enables MOVE and follows a nearby holder unless panicking.
+    ///
+    /// Brain-based panic detection awaits Brain support; Steel uses vanilla's
+    /// running-`PanicGoal` fallback.
+    pub fn close_range_leash_behaviour_pathfinder(&self, holder: &dyn Entity) {
+        if !self.should_stay_close_to_leash_holder() || self.is_panicking() {
+            return;
+        }
+
+        self.mob_base()
+            .goal_selector()
+            .enable_control(GoalControl::Move);
+        let offset = holder.position() - self.position();
+        // `Entity.distanceTo` works in floats.
+        let (xd, yd, zd) = (-offset.x as f32, -offset.y as f32, -offset.z as f32);
+        let distance_to = (xd * xd + yd * yd + zd * zd).sqrt();
+        let delta = vector::normalize(offset)
+            * f64::from((distance_to - LEASH_CLOSE_RANGE_WANTED_DISTANCE).max(0.0));
+        self.move_to_pos(self.position() + delta, self.follow_leash_speed());
+    }
+
+    /// Stops and removes matching goals. Lives on `PathfinderMob` rather than
+    /// vanilla's `Mob` because Steel's goal hooks require pathfinding mobs.
+    pub fn remove_all_goals(&self, predicate: impl FnMut(&dyn Goal) -> bool)
+    where
+        Self: Sized,
+    {
+        self.mob_base()
+            .goal_selector()
+            .remove_all_goals(self, predicate);
+    }
+
+    pub fn remove_free_will(&self)
+    where
+        Self: Sized,
+    {
+        self.remove_all_goals(|_| true);
+        // Vanilla also removes all brain behaviors; Steel has no brain system.
+    }
+
+    pub fn create_path_to_targets(
+        &self,
+        world: &Arc<World>,
+        targets: &[BlockPos],
+        reach_range: i32,
+    ) -> Option<Path> {
+        if let Some(vehicle) = self.controlled_pathfinder_vehicle()
+            && let Some(pathfinder) = Mob::of(vehicle.as_ref())
+        {
+            return pathfinder.create_path_to_targets(world, targets, reach_range);
+        }
+
+        if targets.is_empty()
+            || self.position().y < f64::from(world.min_y())
+            || !self.can_update_path()
+        {
+            return None;
+        }
+
+        let follow_range = self
+            .attributes()
+            .lock()
+            .required_value(vanilla_attributes::FOLLOW_RANGE);
+        let max_path_length = {
+            let mut navigation = self.mob_base().navigation().lock();
+            navigation.update_pathfinder_max_visited_nodes(follow_range);
+            navigation.max_path_length(follow_range)
+        };
+
+        let mob_position = self.block_position();
+        let settings = MobPathSettings::from_mob(self);
+        let mut evaluator = WalkNodeEvaluator::new(settings);
+        let collision_world = WorldCollisionProvider::for_path_navigation(world, self.as_entity());
+        let mut collision = |aabb| {
+            collision_world.has_entity_context_collision(
+                aabb,
+                self.position().y,
+                self.is_descending(),
+            )
+        };
+
+        self.mob_base().navigation().lock().create_path(
+            &mut evaluator,
+            world.as_ref(),
+            &mut world.path_type_cache.lock(),
+            &mut collision,
+            NavigationPathRequest {
+                mob_position,
+                targets,
+                max_path_length,
+                reach_range,
+            },
+        )
+    }
+}
+
+pub(super) fn path_end_node_can_reach_target(path: &Path, target: BlockPos) -> bool {
+    let Some(end_node) = path.end_node() else {
+        return false;
+    };
+    let dx = end_node.x - target.x();
+    let dz = end_node.z - target.z();
+    f64::from(dx * dx + dz * dz) <= TARGET_REACH_DISTANCE_SQR
+}
+
+fn path_target_for_mob<L: LevelReader>(mob: &Mob<'_>, level: &L, target: BlockPos) -> BlockPos {
+    if mob.can_path_to_targets_below_surface() {
+        target
+    } else {
+        find_ground_path_target_surface(level, target)
+    }
+}
+
+pub(super) fn find_ground_path_target_surface(
+    level: &impl LevelReader,
+    mut pos: BlockPos,
+) -> BlockPos {
+    if level.get_block_state(pos).is_air() {
+        let mut column_pos = pos.below();
+        while column_pos.y() >= level.min_y() && level.get_block_state(column_pos).is_air() {
+            column_pos = column_pos.below();
+        }
+        if column_pos.y() >= level.min_y() {
+            return column_pos.above();
+        }
+
+        column_pos = pos.at_y(pos.y() + 1);
+        while column_pos.y() < level.max_y_exclusive() && level.get_block_state(column_pos).is_air()
+        {
+            column_pos = column_pos.above();
+        }
+        pos = column_pos;
+    }
+
+    if !level.get_block_state(pos).is_solid() {
+        return pos;
+    }
+
+    let mut column_pos = pos.above();
+    while column_pos.y() < level.max_y_exclusive() && level.get_block_state(column_pos).is_solid() {
+        column_pos = column_pos.above();
+    }
+    column_pos
+}

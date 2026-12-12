@@ -12,7 +12,7 @@ use glam::DVec3;
 use rustc_hash::FxHashMap;
 
 use steel_core::behavior::BlockCollisionContext;
-use steel_core::entity::{Entity, LivingEntity};
+use steel_core::entity::prelude::*;
 use steel_core::inventory::container::Container;
 use steel_core::player::game_mode;
 use steel_core::player::player_inventory::PlayerInventory;
@@ -56,16 +56,14 @@ impl SteelTestPlayer {
         let player = Player::new(
             game_profile,
             player_connection,
-            Arc::new(PlayerSession::new(10, 10)),
+            Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
             world,
             Arc::downgrade(server),
             server.config.clone(),
             -1, // Negative entity ID for test players
-            ClientInformation::default(),
         );
         // Mark as loaded so interactions work
         player.set_client_loaded(true);
-        let player = Arc::new(player);
         // Behaviors (e.g. fishing rod) resolve the player through the world's player map.
         player.get_world().players.insert(Arc::clone(&player));
         Self { player }
@@ -205,7 +203,7 @@ impl FlintPlayer for SteelTestPlayer {
         );
 
         let hand = InteractionHand::MainHand;
-        let animation = self.player.interact_animation(hand);
+        let animation = self.player.living().interact_animation(hand);
         let result = if clip.is_miss() {
             game_mode::use_item(&self.player, &world, hand)
         } else {

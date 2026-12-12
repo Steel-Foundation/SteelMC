@@ -14,6 +14,7 @@ use steel_registry::{
 use steel_utils::translations;
 
 use super::{CommandExecutionContext, GameProfileArgument, selector::EntitySelector};
+use crate::entity::prelude::*;
 use crate::{
     command::{
         brigadier::CommandSyntaxError,
@@ -422,7 +423,7 @@ impl CommandSource {
         {
             return DVec3::new(
                 self.position.x,
-                self.position.y + entity.get_eye_height(),
+                self.position.y + entity.eye_height(),
                 self.position.z,
             );
         }
@@ -915,6 +916,10 @@ mod tests {
 
     use super::{CommandAuthorizationContext, admin_broadcast_source_name, normalize_rotation};
     use crate::command::sender::CommandSender;
+    use crate::entity::EntityProps;
+    use crate::entity::EntityTable;
+    use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
     use crate::entity::{Entity, EntityBase};
     use crate::permission::{
         PermissionContext, PermissionEntry, PermissionExpr, PermissionKey, PermissionSet,
@@ -927,6 +932,14 @@ mod tests {
 
     crate::entity::impl_test_downcast_type!(NamedTestEntity);
 
+    impl EntityTable for NamedTestEntity {
+        type Layer = EntityLayer;
+        const ENTITY: EntityProps<Self> = EntityProps {
+            plain_text_name: |_| "Executor".to_owned(),
+            ..EntityProps::new()
+        };
+    }
+
     impl Entity for NamedTestEntity {
         fn base(&self) -> &EntityBase {
             &self.base
@@ -934,10 +947,6 @@ mod tests {
 
         fn entity_type(&self) -> EntityTypeRef {
             &vanilla_entities::ITEM
-        }
-
-        fn plain_text_name(&self) -> String {
-            "Executor".to_owned()
         }
     }
 
@@ -962,6 +971,7 @@ mod tests {
                 DVec3::ZERO,
                 vanilla_entities::ITEM.dimensions,
                 Weak::new(),
+                WeakSelf::detached(),
             ),
         };
 

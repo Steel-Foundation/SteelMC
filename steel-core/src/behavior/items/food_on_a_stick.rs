@@ -7,7 +7,7 @@ use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_items;
 
 use crate::behavior::{InteractionResult, ItemBehavior, UseItemContext};
-use crate::entity::Entity as _;
+use crate::entity::prelude::*;
 use crate::player::Player;
 
 /// Food on a stick item behavior.

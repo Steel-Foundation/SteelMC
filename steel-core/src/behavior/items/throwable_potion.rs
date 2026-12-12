@@ -17,7 +17,7 @@ use super::throw_projectile::{ThrowParams, throw_item_projectile};
 use crate::behavior::context::{InteractionResult, UseItemContext, UseOnContext};
 use crate::behavior::item::ItemBehavior;
 use crate::entity::entities::{LingeringPotionEntity, SplashPotionEntity};
-use crate::entity::next_entity_id;
+use crate::entity::{FromEntityBase as _, next_entity_id};
 
 const SPLASH_THROW: ThrowParams = ThrowParams {
     sound: &sound_events::ENTITY_SPLASH_POTION_THROW,

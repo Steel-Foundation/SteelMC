@@ -7,7 +7,7 @@ use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_utils::BlockPos;
 use steel_utils::random::{Random, legacy_random::LegacyRandom};
 
-use crate::entity::PathfinderMob;
+use crate::entity::Mob;
 use crate::entity::ai::path::PathfindingContext;
 use crate::entity::ai::walk::WalkPathEvaluator;
 use crate::fluid::FluidStateExt as _;
@@ -15,7 +15,7 @@ use crate::fluid::FluidStateExt as _;
 const RANDOM_POS_ATTEMPTS: usize = 10;
 
 pub(super) fn default_random_pos(
-    mob: &(impl PathfinderMob + ?Sized),
+    mob: &Mob<'_>,
     horizontal_dist: i32,
     vertical_dist: i32,
 ) -> Option<DVec3> {
@@ -27,7 +27,7 @@ pub(super) fn default_random_pos(
 }
 
 pub(super) fn default_random_pos_towards(
-    mob: &(impl PathfinderMob + ?Sized),
+    mob: &Mob<'_>,
     horizontal_dist: i32,
     vertical_dist: i32,
     towards_pos: DVec3,
@@ -54,7 +54,7 @@ pub(super) fn default_random_pos_towards(
 }
 
 pub(super) fn default_random_pos_away(
-    mob: &(impl PathfinderMob + ?Sized),
+    mob: &Mob<'_>,
     horizontal_dist: i32,
     vertical_dist: i32,
     avoid_pos: DVec3,
@@ -80,7 +80,7 @@ pub(super) fn default_random_pos_away(
 }
 
 pub(super) fn land_random_pos(
-    mob: &(impl PathfinderMob + ?Sized),
+    mob: &Mob<'_>,
     horizontal_dist: i32,
     vertical_dist: i32,
 ) -> Option<DVec3> {
@@ -94,7 +94,7 @@ pub(super) fn land_random_pos(
 }
 
 fn generate_random_pos(
-    mob: &(impl PathfinderMob + ?Sized),
+    mob: &Mob<'_>,
     mut pos_supplier: impl FnMut() -> Option<BlockPos>,
 ) -> Option<DVec3> {
     let mut best_weight = f32::NEG_INFINITY;
@@ -104,7 +104,7 @@ fn generate_random_pos(
         let Some(pos) = pos_supplier() else {
             continue;
         };
-        let value = mob.get_walk_target_value(pos);
+        let value = mob.walk_target_value(pos);
         if value > best_weight {
             best_weight = value;
             best_pos = Some(pos);
@@ -114,11 +114,7 @@ fn generate_random_pos(
     best_pos.map(|pos| pos.get_bottom_center())
 }
 
-fn generate_random_direction(
-    _mob: &(impl PathfinderMob + ?Sized),
-    horizontal_dist: i32,
-    vertical_dist: i32,
-) -> BlockPos {
+fn generate_random_direction(_mob: &Mob<'_>, horizontal_dist: i32, vertical_dist: i32) -> BlockPos {
     BlockPos::new(
         rand::random_range(0..(2 * horizontal_dist + 1)) - horizontal_dist,
         rand::random_range(0..(2 * vertical_dist + 1)) - vertical_dist,
@@ -159,7 +155,7 @@ fn generate_random_direction_within_radians(
 }
 
 fn default_random_pos_toward_direction(
-    mob: &(impl PathfinderMob + ?Sized),
+    mob: &Mob<'_>,
     horizontal_dist: f64,
     restrict: bool,
     direction: BlockPos,
@@ -177,7 +173,7 @@ fn default_random_pos_toward_direction(
 }
 
 fn land_random_pos_toward_direction(
-    mob: &(impl PathfinderMob + ?Sized),
+    mob: &Mob<'_>,
     horizontal_dist: f64,
     restrict: bool,
     direction: BlockPos,
@@ -194,7 +190,7 @@ fn land_random_pos_toward_direction(
 }
 
 fn generate_random_pos_toward_direction(
-    mob: &(impl PathfinderMob + ?Sized),
+    mob: &Mob<'_>,
     horizontal_dist: f64,
     direction: BlockPos,
 ) -> BlockPos {
@@ -223,10 +219,7 @@ fn generate_random_pos_toward_direction(
     )
 }
 
-fn land_move_pos_up_out_of_solid(
-    mob: &(impl PathfinderMob + ?Sized),
-    pos: BlockPos,
-) -> Option<BlockPos> {
+fn land_move_pos_up_out_of_solid(mob: &Mob<'_>, pos: BlockPos) -> Option<BlockPos> {
     let pos = move_up_out_of_solid(mob, pos)?;
     if !is_water(mob, pos) && !has_malus(mob, pos) {
         Some(pos)
@@ -235,7 +228,7 @@ fn land_move_pos_up_out_of_solid(
     }
 }
 
-fn move_up_out_of_solid(mob: &(impl PathfinderMob + ?Sized), pos: BlockPos) -> Option<BlockPos> {
+fn move_up_out_of_solid(mob: &Mob<'_>, pos: BlockPos) -> Option<BlockPos> {
     if !is_solid(mob, pos) {
         return Some(pos);
     }
@@ -248,36 +241,36 @@ fn move_up_out_of_solid(mob: &(impl PathfinderMob + ?Sized), pos: BlockPos) -> O
     Some(pos)
 }
 
-fn mob_restricted(mob: &(impl PathfinderMob + ?Sized), horizontal_dist: f64) -> bool {
+fn mob_restricted(mob: &Mob<'_>, horizontal_dist: f64) -> bool {
     mob.has_home()
         && block_center_distance_sqr(mob.home_position(), mob.position())
             < (f64::from(mob.home_radius()) + horizontal_dist + 1.0).powi(2)
 }
 
-fn is_outside_limits(mob: &(impl PathfinderMob + ?Sized), pos: BlockPos) -> bool {
+fn is_outside_limits(mob: &Mob<'_>, pos: BlockPos) -> bool {
     mob.level()
         .is_none_or(|world| world.is_outside_build_height(pos.y()))
 }
 
-fn is_restricted(restrict: bool, mob: &(impl PathfinderMob + ?Sized), pos: BlockPos) -> bool {
+fn is_restricted(restrict: bool, mob: &Mob<'_>, pos: BlockPos) -> bool {
     restrict && !mob.is_within_home_pos(pos)
 }
 
-fn is_water(mob: &(impl PathfinderMob + ?Sized), pos: BlockPos) -> bool {
+fn is_water(mob: &Mob<'_>, pos: BlockPos) -> bool {
     mob.level()
         .is_none_or(|world| world.get_block_state(pos).get_fluid_state().is_water())
 }
 
-fn has_malus(mob: &(impl PathfinderMob + ?Sized), pos: BlockPos) -> bool {
+fn has_malus(mob: &Mob<'_>, pos: BlockPos) -> bool {
     let Some(world) = mob.level() else {
         return true;
     };
     let mut context = PathfindingContext::new(world.as_ref(), mob.block_position());
     let path_type = WalkPathEvaluator::path_type_static(&mut context, pos);
-    mob.get_pathfinding_malus(path_type) != 0.0
+    mob.pathfinding_malus(path_type) != 0.0
 }
 
-fn is_solid(mob: &(impl PathfinderMob + ?Sized), pos: BlockPos) -> bool {
+fn is_solid(mob: &Mob<'_>, pos: BlockPos) -> bool {
     mob.level()
         .is_some_and(|world| world.get_block_state(pos).is_solid())
 }

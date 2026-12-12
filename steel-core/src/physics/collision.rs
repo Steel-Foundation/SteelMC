@@ -11,6 +11,7 @@ use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, WorldAabb};
 use crate::behavior::{
     BLOCK_BEHAVIORS, BlockCollisionBoxes, BlockCollisionContext, blocks::PowderSnowBlock,
 };
+use crate::entity::prelude::*;
 use crate::entity::{Entity, EntityCollisionCandidates};
 use crate::physics::shapes::join_is_not_empty;
 use crate::physics::{COLLISION_EPSILON, block_state_may_expand_collision_cursor};
@@ -484,6 +485,16 @@ impl<'a> WorldCollisionProvider<'a> {
         }
     }
 
+    /// Vanilla `CollisionContext.of(source)`: the source entity's normal
+    /// collision context, or an empty one without a source.
+    #[must_use]
+    pub fn source_collision_context(&self) -> BlockCollisionContext {
+        self.source
+            .map_or(BlockCollisionContext::empty(), |source| {
+                self.entity_collision_context(source.position().y, source.is_descending(), false)
+            })
+    }
+
     /// Returns whether an entity-context collision query intersects anything.
     ///
     /// Mirrors vanilla `Level.noCollision(entity, box)` callers by using the
@@ -940,10 +951,8 @@ mod tests {
 
     use super::*;
     use crate::physics::block_may_expand_collision_cursor;
-    use crate::{
-        behavior::init_behaviors,
-        test_support::{fresh_test_world, insert_ready_full_chunk},
-    };
+    use crate::test_support::fresh_loaded_test_world;
+    use crate::{behavior::init_behaviors, test_support::insert_ready_full_chunk};
 
     struct TestCollisionWorld {
         block_collisions: Vec<WorldAabb>,
@@ -1080,9 +1089,8 @@ mod tests {
     fn live_block_collisions_use_bounded_region_reads() {
         init_vanilla_registry();
         init_behaviors();
-        let world_fixture = fresh_test_world("bounded_collision_reads");
+        let world_fixture = fresh_loaded_test_world("bounded_collision_reads");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let block_pos = BlockPos::new(0, 64, 0);
         assert!(world.set_block(
             block_pos,
@@ -1104,9 +1112,8 @@ mod tests {
     fn prefetched_candidates_use_full_cursor_only_for_special_sections() {
         init_vanilla_registry();
         init_behaviors();
-        let fixture = fresh_test_world("special_collision_section_scan");
+        let fixture = fresh_loaded_test_world("special_collision_section_scan");
         let world = &fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let bounds = BlockCollisionSearchBounds {
             min_x: 1,
             min_y: 64,
@@ -1228,9 +1235,8 @@ mod tests {
     fn prefetched_callbacks_match_full_cursor_across_chunk_section_and_missing_data() {
         init_vanilla_registry();
         init_behaviors();
-        let fixture = fresh_test_world("cross_boundary_collision_reads");
+        let fixture = fresh_loaded_test_world("cross_boundary_collision_reads");
         let world = &fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         insert_ready_full_chunk(world, ChunkPos::new(1, 0));
 
         let bounds = BlockCollisionSearchBounds {

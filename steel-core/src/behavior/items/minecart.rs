@@ -119,6 +119,7 @@ mod tests {
 
     use crate::behavior::{BlockHitResult, InteractionResult};
     use crate::bootstrap::init_globals;
+    use crate::entity::EntityMethods;
     use crate::entity::{Entity, SharedEntity, next_entity_id};
     use crate::player::{Player, game_mode::use_item_on};
     use crate::test_support::{

@@ -14,7 +14,7 @@ use crate::command::{
     },
     registration::CommandRegistration,
 };
-use crate::entity::Entity;
+use crate::entity::EntityMethods;
 use crate::player::Player;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {

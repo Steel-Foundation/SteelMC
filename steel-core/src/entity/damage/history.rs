@@ -17,7 +17,6 @@ use binding::DamageHistoryVictim;
 pub use source::RecentDamageSource;
 use source::WeakDamageSource;
 
-/// Maximum retained age from vanilla `LivingEntity.getLastDamageSource`.
 const MAX_DAMAGE_SOURCE_AGE_TICKS: i64 = 40;
 
 struct DamageRecord {

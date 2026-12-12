@@ -18,7 +18,9 @@ use crate::command::{
     execution::{CommandSource, SteelArgumentType, SteelCommandRuntime, literal},
     registration::CommandRegistration,
 };
-use crate::entity::{MAX_EFFECT_AMPLIFIER, MIN_EFFECT_AMPLIFIER, MobEffectInstance, SharedEntity};
+use crate::entity::{
+    Living, MAX_EFFECT_AMPLIFIER, MIN_EFFECT_AMPLIFIER, MobEffectInstance, SharedEntity,
+};
 
 const BASE_DURATION: i32 = 600;
 const BASE_AMPLIFIER: i32 = 0;
@@ -193,7 +195,7 @@ fn clear(
         let target_count = entities
             .iter()
             .filter_map(|entity| entity.as_living_entity())
-            .filter(|living| living.remove_all_mob_effect())
+            .filter(Living::remove_all_mob_effect)
             .count() as i32;
 
         if target_count == 0 {

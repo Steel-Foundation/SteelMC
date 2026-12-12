@@ -12,8 +12,9 @@ use steel_utils::{BlockPos, Direction};
 use crate::behavior::context::{InteractionResult, UseOnContext};
 use crate::behavior::{BLOCK_BEHAVIORS, ItemBehavior, ItemUseAnimation};
 use crate::block_entity::entities::BrushableBlockEntity;
+use crate::entity::prelude::*;
 use crate::entity::projectile::{ViewVectorHitResult, get_hit_result_on_view_vector};
-use crate::entity::{Entity, LivingEntity, LivingEntityRef};
+use crate::entity::{Entity, Living, LivingEntityRef};
 use crate::inventory::equipment::EquipmentSlot;
 use crate::player::Player;
 use crate::world::World;
@@ -34,7 +35,7 @@ impl ItemBehavior for BrushItem {
         InteractionResult::Consume
     }
 
-    fn get_use_duration(&self, _stack: &ItemStack, _user: &dyn LivingEntity) -> i32 {
+    fn get_use_duration(&self, _stack: &ItemStack, _user: &Living<'_>) -> i32 {
         USE_DURATION
     }
 
@@ -54,11 +55,11 @@ impl ItemBehavior for BrushItem {
             return;
         }
 
-        let Some(player) = user.living().as_player() else {
+        let Some(player) = user.entity().as_player() else {
             return;
         };
         let Some((pos, direction)) = calculate_block_hit(world, player) else {
-            player.release_using_item(user.entity());
+            player.release_using_item();
             return;
         };
 
@@ -89,7 +90,7 @@ impl ItemBehavior for BrushItem {
             let slot = equipped_brush_slot(player, stack);
             let item_ref = stack.item;
             if stack.hurt_and_break(1, player.has_infinite_materials()) {
-                player.on_equipped_item_broken(item_ref, slot);
+                player.living().on_equipped_item_broken(item_ref, slot);
             }
         }
     }
@@ -97,7 +98,7 @@ impl ItemBehavior for BrushItem {
 
 fn calculate_block_hit(world: &World, player: &Player) -> Option<(BlockPos, Direction)> {
     let distance = player.block_interaction_range();
-    match get_hit_result_on_view_vector(world, player, distance, Entity::is_pickable) {
+    match get_hit_result_on_view_vector(world, player, distance, EntityMethods::is_pickable) {
         ViewVectorHitResult::Block(hit) => Some((hit.block_pos, hit.direction)),
         ViewVectorHitResult::Miss | ViewVectorHitResult::Entity(_) => None,
     }
@@ -112,6 +113,6 @@ fn equipped_brush_slot(player: &Player, _stack: &ItemStack) -> EquipmentSlot {
 
 fn release_player_use(user: LivingEntityRef<'_>) {
     if let Some(player) = user.living().as_player() {
-        player.release_using_item(user.entity());
+        player.release_using_item();
     }
 }
