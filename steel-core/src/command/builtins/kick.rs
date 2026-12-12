@@ -13,7 +13,7 @@ use crate::command::{
     },
     registration::CommandRegistration,
 };
-use crate::entity::Entity as _;
+use crate::entity::EntityMethods;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("kick"), |_| command())

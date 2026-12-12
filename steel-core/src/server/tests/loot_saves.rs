@@ -246,6 +246,7 @@ fn pending_loot_menu_stays_closed_after_dimension_round_trip() {
         let player = test_player(&server, Arc::clone(overworld));
         player.base().set_position_local(position);
         insert_ready_full_chunk(overworld, ChunkPos::from_block_pos(pos));
+        assert!(server.online_players.insert(Arc::clone(&player)));
         assert!(overworld.add_player(Arc::clone(&player), ResetReason::InitialJoin));
         player.set_client_loaded(true);
         assert!(overworld.set_block(

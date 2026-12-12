@@ -27,7 +27,7 @@ use crate::{
         BLOCK_ENTITIES, SharedBlockEntity,
         entities::{CHEST_SLOTS, ChestBlockEntity},
     },
-    entity::{Entity as _, ai::path::PathComputationType},
+    entity::{EntityMethods as _, ai::path::PathComputationType},
     inventory::{
         container::calculate_redstone_signal_from_containers,
         lock::{ContainerLockGuard, ContainerRef},

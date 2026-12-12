@@ -72,6 +72,7 @@ use crate::chunk::{
     status::ChunkStatus,
 };
 use crate::chunk_saver::ChunkStorage;
+use crate::entity::EntityMethods as _;
 use crate::player::connection::NetworkConnection;
 use crate::world::World;
 use crate::world::tick_scheduler::{BlockTick, FluidTick, ScheduledTickRunBatch};

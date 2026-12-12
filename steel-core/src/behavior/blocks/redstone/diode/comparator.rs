@@ -464,7 +464,10 @@ mod tests {
 
     use super::*;
     use crate::entity::HangingEntity;
+    use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
     use crate::entity::{EntityBase, SharedEntity};
+    use crate::entity::{EntityProps, EntityTable};
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 
     struct TestItemFrame {
@@ -483,6 +486,11 @@ mod tests {
         fn entity_type(&self) -> EntityTypeRef {
             &vanilla_entities::ITEM_FRAME
         }
+    }
+
+    impl EntityTable for TestItemFrame {
+        type Layer = EntityLayer;
+        const ENTITY: EntityProps<Self> = EntityProps::new();
     }
 
     impl HangingEntity for TestItemFrame {
@@ -573,6 +581,7 @@ mod tests {
                 DVec3::new(8.5, 64.25, 8.5),
                 vanilla_entities::ITEM_FRAME.dimensions,
                 Arc::downgrade(world),
+                WeakSelf::detached(),
             ),
             direction: Direction::North,
             analog_output: 6,

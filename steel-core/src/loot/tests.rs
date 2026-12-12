@@ -413,14 +413,13 @@ fn looting_uses_attacker_equipment_and_limits_the_final_count() {
 
     use steel_registry::{equipment::EquipmentSlot, vanilla_entities};
 
-    use crate::entity::{
-        LivingEntity, entities::PigEntity, entity_loot_ref, living_loot_equipment,
-    };
+    use crate::entity::{entities::PigEntity, entity_loot_ref, living_loot_equipment, prelude::*};
     let tables = tables();
     let attacker = PigEntity::new(&vanilla_entities::PIG, 1, DVec3::ZERO, Weak::new());
     let mut sword = ItemStack::new(&vanilla_items::DIAMOND_SWORD);
     sword.set_enchantments(&[(vanilla_enchantments::LOOTING.key.clone(), 4)], false);
     attacker
+        .living()
         .living_base()
         .equipment()
         .lock()
@@ -428,20 +427,21 @@ fn looting_uses_attacker_equipment_and_limits_the_final_count() {
     let mut helmet = ItemStack::new(&vanilla_items::DIAMOND_HELMET);
     helmet.set_enchantments(&[(vanilla_enchantments::LOOTING.key.clone(), 9)], false);
     attacker
+        .living()
         .living_base()
         .equipment()
         .lock()
         .set(EquipmentSlot::Head, helmet);
     let mut tool = ItemStack::new(&vanilla_items::DIAMOND_SWORD);
     tool.set_enchantments(&[(vanilla_enchantments::LOOTING.key.clone(), 1)], false);
-    let snapshot = living_loot_equipment(&attacker);
+    let snapshot = living_loot_equipment(&attacker.living());
     for equipment in [None, Some(&snapshot)] {
         for with_attacker in [false, true] {
             let mut rng = random(12345);
             let mut ctx = LootContext::new(&mut rng).with_tool(&tool);
             ctx.tables = Some(&tables);
             if with_attacker {
-                ctx = ctx.with_killer_entity(entity_loot_ref(&attacker, equipment));
+                ctx = ctx.with_killer_entity(entity_loot_ref(attacker.as_ref(), equipment));
             }
             assert_eq!(
                 ctx.attacker_enchantment_level(&vanilla_enchantments::LOOTING.key),

@@ -257,7 +257,7 @@ mod tests {
         use steel_registry::vanilla_entities;
         use steel_utils::ChunkPos;
 
-        use crate::entity::{SharedEntity, entities::PigEntity};
+        use crate::entity::{FromEntityBase as _, SharedEntity, entities::ChickenEntity};
         use crate::test_support::{
             fresh_test_derived_world, fresh_test_world_in_domain, insert_ready_full_chunk,
         };
@@ -267,12 +267,12 @@ mod tests {
         let other_fixture = fresh_test_derived_world(primary, "other");
         let other = &other_fixture.world;
         insert_ready_full_chunk(other, ChunkPos::new(0, 0));
-        let owner: SharedEntity = Arc::new(PigEntity::new(
-            &vanilla_entities::PIG,
+        let owner: SharedEntity = ChickenEntity::new(
+            &vanilla_entities::CHICKEN,
             1,
             DVec3::ZERO,
             Arc::downgrade(other),
-        ));
+        );
         other
             .try_add_entity(Arc::clone(&owner))
             .expect("register owner");
