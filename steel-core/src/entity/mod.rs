@@ -81,10 +81,10 @@ use crate::physics::{
 use crate::world::game_event::GameEventContext;
 use crate::world::{ClipBlockShape, ClipFluid, Explosion, LevelReader, World};
 use crate::{enchantment_helper, entity::damage::DamageSource, player::Player};
-pub(crate) use component::living_base::MAX_EFFECT_AMPLIFIER;
-pub(crate) use component::living_base::MIN_EFFECT_AMPLIFIER;
 pub use container_user::ContainerUser;
 use entities::ExperienceOrbEntity;
+pub(crate) use layer::living_entity::component::MAX_EFFECT_AMPLIFIER;
+pub(crate) use layer::living_entity::component::MIN_EFFECT_AMPLIFIER;
 
 pub(crate) const ENTITY_LOAD_MAX_HORIZONTAL_POSITION: f64 = 3.000_051_2E7;
 pub(crate) const ENTITY_LOAD_MAX_VERTICAL_POSITION: f64 = 2.0E7;
@@ -704,12 +704,9 @@ fn apply_effects_from_block_movements(entity: &dyn Entity, movements: &[EntityMo
     finish_inside_block_effects(entity, &mut effect_collector, before_effects);
 }
 
-pub(crate) mod ageable;
 pub(crate) mod ai;
-pub(crate) mod animal;
 pub mod attribute;
 mod base;
-pub(crate) mod block_attached;
 mod block_effects;
 pub(crate) mod blocks_attacks;
 mod callback;
@@ -720,11 +717,6 @@ mod conversion;
 pub mod damage;
 pub(crate) mod dismount_helper;
 pub mod entities;
-#[expect(
-    clippy::module_inception,
-    reason = "the entity module mirrors vanilla's Entity class and groups its implementation"
-)]
-pub mod entity;
 pub mod entity_selector;
 mod fluid_contact;
 #[expect(warnings)]
@@ -738,16 +730,12 @@ mod item_based_steering;
 mod item_frame;
 pub mod layer;
 mod leash;
-pub(crate) mod living_entity;
 mod living_reference;
 mod manager;
-pub(crate) mod mob;
 pub mod mob_effect;
-pub(crate) mod monster;
 mod movement_sync;
 mod part;
 mod potion_contents;
-pub mod projectile;
 pub(crate) mod pushing;
 mod reference;
 mod registry;
@@ -761,12 +749,21 @@ mod ticking;
 mod tracker;
 pub(crate) mod variant;
 
+pub(crate) use ageable::{Ageable, AgeableMethods};
+pub(crate) use animal::{Animal, AnimalMethods};
+pub(crate) use entity::apply_entity_look_at;
+pub(crate) use entity::nbt_dvec3;
+pub use entity::{
+    AcceptedClientMovement, AcceptedClientMovementOutcome, AsEntity, Entity, EntityBlockContact,
+    EntityBody, EntityCombat, EntityFireAndFreeze, EntityFluids, EntityInteraction, EntityMethods,
+    EntityMotion, EntityPersistence, EntityPortals, EntityProps, EntityRiding, EntitySounds,
+    EntityTable, FromEntityBase, RiderMove,
+};
+
 use crate::portal::{
     PortalKind, PortalProcessResult, PortalProcessor, PortalTicketTarget, TeleportPostAction,
     TeleportTransition, WorldChangeRequest, portal_shape::PortalShape,
 };
-pub(crate) use ageable::{Ageable, AgeableMethods};
-pub(crate) use animal::{Animal, AnimalMethods};
 pub use base::{
     DEFAULT_MAX_AIR_SUPPLY, DEFAULT_TICKS_REQUIRED_TO_FREEZE, EntityAmethystStepSound, EntityBase,
     EntityBaseLoad, EntityBaseSaveData, EntityBaseState, EntityFireFreezeState,
@@ -779,14 +776,8 @@ pub use callback::{
     PlayerEntityCallback, RemovalReason,
 };
 pub use conversion::{AfterConversion, ConversionParams, ConversionType};
-pub(crate) use entity::apply_entity_look_at;
-pub(crate) use entity::nbt_dvec3;
-pub use entity::{
-    AcceptedClientMovement, AcceptedClientMovementOutcome, AsEntity, Entity, EntityBlockContact,
-    EntityBody, EntityCombat, EntityFireAndFreeze, EntityFluids, EntityInteraction, EntityMethods,
-    EntityMotion, EntityPersistence, EntityPortals, EntityProps, EntityRiding, EntitySounds,
-    EntityTable, FromEntityBase, RiderMove,
-};
+pub(crate) use layer::{ageable, animal, block_attached, living_entity, mob, monster};
+pub use layer::{entity, projectile};
 
 /// [`Entity`] and the traits that extend it, for `use crate::entity::prelude::*`.
 pub mod prelude {
@@ -796,30 +787,34 @@ pub mod prelude {
         EntityRiding, EntitySounds, FromEntityBase,
     };
     // The layer markers an entity type names as its `EntityTable::Layer`.
-    pub use super::layer::*;
+    pub use super::layer::hierarchy::*;
     // The layers' `Parts` traits give `.living()`, `.mob()`, `.animal()`,
     // `.projectile()`, ... on concrete entity types.
     pub use super::ageable::Parts as _;
     pub use super::animal::Parts as _;
     pub use super::block_attached::BlockAttached as _;
-    pub use super::entities::objects::technical::display::Parts as _;
+    pub use super::layer::display::Parts as _;
     pub use super::living_entity::Parts as _;
     pub use super::mob::Parts as _;
     pub use super::projectile::Parts as _;
     pub use super::projectile::throwable_item::Parts as _;
     pub use super::projectile::thrown_potion::ThrownPotion as _;
 }
+pub use living_entity::{Living, LivingMethods, LivingProps, LivingTable};
+pub(crate) use mob::{Mob, MobBase, MobMethods, MobProps, MobSpawnState, MobTable};
+pub(crate) use monster::Enemy;
+pub use projectile::{
+    AbstractWindCharge, EntityHitResult, HurtingProjectileBase, INITIAL_ACCELERATION_POWER,
+    Projectile, ProjectileBase, ProjectileDeflection, ProjectileHit, ProjectileMethods,
+    ProjectileProps, SPLASH_HORIZONTAL_REACH, SPLASH_RANGE_SQ, SPLASH_VERTICAL_REACH,
+    ViewVectorHitResult, compute_margin, get_hit_result_on_view_vector,
+    spawn_projectile_from_rotation, spawn_throwable_item_projectile,
+};
+
 /// `#[derive(Entity)]`; see [`steel_macros::Entity`].
 pub use steel_macros::Entity;
 pub use steel_registry::entity_variant::{HorseMarkings, PandaGene};
 
-pub use component::living_base::{
-    ActiveItemUseState, ActiveMobEffect, DEATH_DURATION, DEFAULT_SWING_DURATION,
-    HURT_DURATION_TICKS, LivingEntityBase, LivingRotationState, LivingSwingState,
-    LivingTravelInput, MobEffectAddResult, MobEffectInstance, MobEffectSyncChange,
-    MobEffectSyncPacket,
-};
-pub(crate) use entities::objects::vehicles::abstract_minecart::AbstractMinecartMethods;
 pub use fluid_contact::EntityFluidContact;
 pub use hanging_entity::HangingEntity;
 pub use identity::EntityGeneration;
@@ -828,8 +823,14 @@ pub use inside_block_effects::{
 };
 pub(crate) use item_based_steering::ItemSteerable;
 pub use item_frame::ItemFrame;
+pub(crate) use layer::abstract_minecart::AbstractMinecartMethods;
+pub use layer::living_entity::component::{
+    ActiveItemUseState, ActiveMobEffect, DEATH_DURATION, DEFAULT_SWING_DURATION,
+    HURT_DURATION_TICKS, LivingEntityBase, LivingRotationState, LivingSwingState,
+    LivingTravelInput, MobEffectAddResult, MobEffectInstance, MobEffectSyncChange,
+    MobEffectSyncPacket,
+};
 pub use leash::Leashable;
-pub use living_entity::{Living, LivingMethods, LivingProps, LivingTable};
 pub(crate) use manager::EntityCollisionCandidates;
 #[cfg(feature = "benchmark-support")]
 pub use manager::benchmark_support as entity_manager_benchmark_support;
@@ -837,8 +838,6 @@ pub use manager::{
     AddEntityError, ChunkEntityLoadResult, EntityLifecycleChanges, EntityMoveError,
     EntityMoveUpdate, EntityOwnership, EntityVisibility, WorldEntityManager,
 };
-pub(crate) use mob::{Mob, MobBase, MobMethods, MobProps, MobSpawnState, MobTable};
-pub(crate) use monster::Enemy;
 pub use movement_sync::{
     EntityMovementSyncPacket, EntityMovementSyncPackets, EntityMovementSyncState,
     EntityMovementSyncUpdate, EntityPositionRotSyncPacket, EntityPositionSyncDecision,
@@ -848,13 +847,6 @@ pub use movement_sync::{
 };
 pub use part::{PartEntity, PartEntityBase};
 pub(crate) use potion_contents::apply_potion_contents;
-pub use projectile::{
-    AbstractWindCharge, EntityHitResult, HurtingProjectileBase, INITIAL_ACCELERATION_POWER,
-    Projectile, ProjectileBase, ProjectileDeflection, ProjectileHit, ProjectileMethods,
-    ProjectileProps, SPLASH_HORIZONTAL_REACH, SPLASH_RANGE_SQ, SPLASH_VERTICAL_REACH,
-    ViewVectorHitResult, compute_margin, get_hit_result_on_view_vector,
-    spawn_projectile_from_rotation, spawn_throwable_item_projectile,
-};
 pub use pushing::EntityPushSnapshot;
 pub use reference::EntityReference;
 pub use registry::{ENTITIES, EntityLoadRequest, EntityRegistry, init_entities};

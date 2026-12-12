@@ -19,4 +19,4 @@ pub use vehicle_entity::Vehicle;
 
 #[cfg(test)]
 #[path = "tests/support.rs"]
-mod test_support;
+pub(in crate::entity) mod test_support;

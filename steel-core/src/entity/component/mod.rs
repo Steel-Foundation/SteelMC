@@ -1,4 +1,6 @@
-//! Entity components: per-concern state shared by many entity types.
+//! Shared traits for entity state and re-exports of component types.
+//!
+//! Each component implementation lives with the layer that uses it.
 //!
 //! Vanilla models entities as a deep class hierarchy (`Entity` → `LivingEntity`
 //! → `Mob` → `AgeableMob` → `Animal` → `Chicken`). Steel splits what those
@@ -29,33 +31,22 @@
 //! Layer modules expose borrowed views (for example `Ageable`) that pair an
 //! entity with its components and carry the layer's behavior.
 
-mod abstract_minecart;
-mod age;
-mod block_attachment;
-mod breeding;
-mod display;
-pub(super) mod living_base;
-pub(super) mod mob;
-pub(super) mod projectile;
-pub(crate) mod props;
-
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 
 use steel_utils::{Downcast as _, DowncastType, ErasedType};
 
 use crate::entity::Entity;
-pub use abstract_minecart::AbstractMinecartBase;
-pub(crate) use age::Age;
-pub(crate) use block_attachment::BlockAttachment;
-pub(crate) use breeding::Breeding;
-pub use display::DisplayBase;
-pub use living_base::LivingEntityBase;
-pub(crate) use mob::MobBase;
-pub use projectile::{
-    ArrowBase, FireballItem, HurtingProjectileBase, INITIAL_ACCELERATION_POWER, ProjectileBase,
-    ThrownItem,
+pub use crate::entity::layer::abstract_minecart::AbstractMinecartBase;
+pub use crate::entity::layer::display::DisplayBase;
+pub use crate::entity::layer::living_entity::component::LivingEntityBase;
+pub use crate::entity::layer::projectile::ProjectileBase;
+pub use crate::entity::layer::projectile::arrow::ArrowBase;
+pub use crate::entity::layer::projectile::fireball::FireballItem;
+pub use crate::entity::layer::projectile::hurting::{
+    HurtingProjectileBase, INITIAL_ACCELERATION_POWER,
 };
+pub use crate::entity::layer::projectile::throwable_item::ThrownItem;
 
 /// State for one concern of an entity, found by its downcast key.
 ///

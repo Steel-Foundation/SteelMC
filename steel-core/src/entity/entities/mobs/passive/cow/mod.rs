@@ -1,7 +1,5 @@
 //! Vanilla Cow entity with variant + sound-variant parity.
 
-pub mod abstract_cow;
-
 use std::sync::Arc;
 
 use steel_macros::entity_behavior;
@@ -16,6 +14,7 @@ use steel_registry::{SoundVariantRegistry as _, SpawnVariantRegistry as _};
 use steel_utils::locks::SyncMutex;
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::abstract_cow;
 use crate::entity::EntitySpawnReason;
 use crate::entity::EntityTable;
 use crate::entity::LivingTable;

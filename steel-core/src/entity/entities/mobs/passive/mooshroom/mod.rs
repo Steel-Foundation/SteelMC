@@ -31,6 +31,7 @@ use steel_utils::locks::SyncMutex;
 use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, Downcast as _};
 
+use super::abstract_cow;
 use crate::behavior::InteractionResult;
 use crate::entity::EntityTable;
 use crate::entity::LivingTable;
@@ -38,7 +39,6 @@ use crate::entity::MobTable;
 use crate::entity::ageable::{Age, Ageable, AgeableProps, AgeableTable};
 use crate::entity::animal::{self, AnimalProps, AnimalTable, Breeding};
 use crate::entity::entities::ItemEntity;
-use crate::entity::entities::mobs::passive::cow::abstract_cow;
 use crate::entity::prelude::*;
 use crate::entity::shearable::{self, Shearable};
 use crate::entity::{

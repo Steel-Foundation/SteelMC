@@ -1,4 +1,6 @@
 //! Passive entity implementations.
+
+mod abstract_cow;
 /// Those mobs are passive creatures that run away when attacked by a player.
 mod chicken;
 pub(crate) mod cow;
