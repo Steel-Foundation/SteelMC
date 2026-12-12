@@ -10,10 +10,11 @@ use std::{collections::BTreeMap, error::Error, fmt, iter::FusedIterator, mem, sl
 use glam::DVec3;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
+use uuid::Uuid;
+
 use steel_registry::vanilla_entities;
 use steel_utils::locks::SyncRwLock;
 use steel_utils::{BlockPos, ChunkPos, PackedSectionPos, SectionPos, WorldAabb};
-use uuid::Uuid;
 
 use self::entries::{EntityEntries, EntitySlot};
 use self::spatial_query::EntityQueryEntries;
@@ -22,6 +23,7 @@ use super::{
     Entity, NullEntityCallback, RemovalReason, SharedEntity, snapshot_old_pos_and_rot_for_tick,
     tick_vehicle_passengers_if,
 };
+use crate::entity::prelude::*;
 
 // Vanilla treats four blocks as the largest ordinary entity search extent.
 const ENTITY_SPATIAL_CELL_SIZE: f64 = 4.0;
@@ -69,7 +71,7 @@ impl EntityCollisionCandidates {
     /// Selects the exact-safe broad phase for an optional movement source.
     #[must_use]
     pub(crate) fn for_source(source: Option<&dyn Entity>) -> Self {
-        if source.is_some_and(Entity::is_hard_collision_relevant) {
+        if source.is_some_and(EntityMethods::is_hard_collision_relevant) {
             Self::All
         } else {
             Self::HardCollisionRelevant
@@ -1021,6 +1023,9 @@ impl WorldEntityManager {
                 .entity
                 .set_level_callback(Arc::new(NullEntityCallback));
             entry.entity.set_removed(RemovalReason::UnloadedToChunk);
+            if let Some(living) = entry.entity.as_living_entity() {
+                living.clear_combat_history();
+            }
         }
     }
 
@@ -2125,7 +2130,7 @@ impl WorldEntityManager {
     fn tick_non_passenger(&self, entity: &SharedEntity, dirty_chunks: &mut FxHashSet<ChunkPos>) {
         snapshot_old_pos_and_rot_for_tick(entity.as_ref());
         entity.advance_tick_count();
-        Arc::clone(entity).tick();
+        entity.tick();
         self.mark_dirty_after_tick(entity, dirty_chunks);
         self.tick_vehicle_passengers(entity.as_ref(), dirty_chunks);
     }

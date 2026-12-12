@@ -5,6 +5,7 @@ use std::{
 
 use rustc_hash::FxHashMap;
 use serde_json::Value;
+
 use steel_utils::{Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier};
 
 /// Categories for game rules, used for organization in the UI.
@@ -470,8 +471,9 @@ impl GameRuleValues {
 mod tests {
     use serde_json::Value;
 
-    use super::{GameRule, GameRuleCategory, GameRuleRegistry, GameRuleValue, GameRuleValues};
     use steel_utils::Identifier;
+
+    use super::{GameRule, GameRuleCategory, GameRuleRegistry, GameRuleValue, GameRuleValues};
 
     static BOOL_RULE: GameRule<bool> = GameRule::boolean(
         Identifier::vanilla_static("test_bool"),

@@ -3,6 +3,7 @@
 use std::io::{Cursor, Result, Write};
 
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::hash::{ComponentHasher, HashComponent};
 use steel_utils::serial::{ReadFrom, WriteTo};
 
@@ -68,10 +69,11 @@ mod tests {
 
     use simdnbt::borrow::read_tag;
     use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+    use text_components::{TextComponent, format::Color};
+
     use steel_utils::Identifier;
     use steel_utils::hash::HashComponent as _;
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
-    use text_components::{TextComponent, format::Color};
 
     use super::ProvidesTrimMaterial;
     use crate::RegistryHolder;

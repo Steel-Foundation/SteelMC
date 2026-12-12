@@ -4,6 +4,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use tokio::fs as async_fs;
+
 use steel_core::{
     config::{
         PROXY_FORWARDING_REQUIRES_OFFLINE_MODE, PlayerInfoForwarding, RuntimeConfig, WorldsConfig,
@@ -13,7 +15,6 @@ use steel_core::{
         PermissionMetadataRuleConfig, PermissionMetadataValue,
     },
 };
-use tokio::fs as async_fs;
 
 use super::{
     DEFAULT_CONFIG, DEFAULT_WORLDS, FilePermissionGroupStore, LogLevel, RotationTimeFormat,

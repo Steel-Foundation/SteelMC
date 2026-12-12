@@ -14,11 +14,12 @@ use crate::{
 mod container;
 mod core;
 mod equipment;
+mod loot;
 mod player_handlers;
 
+pub use self::core::PlayerInventory;
 pub use container::InvalidHotbarSlot;
 pub(crate) use container::armor_equipment;
-pub use core::PlayerInventory;
 pub use equipment::EquipmentSwapResult;
 
 /// Inputs supplied when an external menu factory is safe to execute.
@@ -68,6 +69,7 @@ impl MenuItemDisposition {
 }
 
 pub(super) struct OpenMenuState {
+    pending_open: Option<Arc<()>>,
     menu: Option<Menu>,
     dispatch: Option<OpenMenuDispatch>,
     terminal_removal: Option<TerminalMenuRemoval>,
@@ -150,6 +152,7 @@ enum OpenMenuUnavailable {
 impl OpenMenuState {
     pub(super) const fn new() -> Self {
         Self {
+            pending_open: None,
             menu: None,
             dispatch: None,
             terminal_removal: None,

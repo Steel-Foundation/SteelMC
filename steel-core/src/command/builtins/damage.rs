@@ -2,7 +2,13 @@
 
 use std::sync::Arc;
 
-use super::super::{
+use text_components::TextComponent;
+
+use steel_registry::vanilla_damage_types;
+use steel_utils::Identifier;
+use steel_utils::translations::{COMMANDS_DAMAGE_INVULNERABLE, COMMANDS_DAMAGE_SUCCESS};
+
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -11,10 +17,6 @@ use super::super::{
     registration::CommandRegistration,
 };
 use crate::entity::damage::DamageSource;
-use steel_registry::vanilla_damage_types;
-use steel_utils::Identifier;
-use steel_utils::translations::{COMMANDS_DAMAGE_INVULNERABLE, COMMANDS_DAMAGE_SUCCESS};
-use text_components::TextComponent;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("damage"), |_| command())

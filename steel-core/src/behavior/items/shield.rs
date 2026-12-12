@@ -1,12 +1,12 @@
 use std::borrow::Cow;
 
-use steel_macros::item_behavior;
-use steel_registry::{data_components::vanilla_components::BASE_COLOR, item_stack::ItemStack};
 use text_components::TextComponent;
 
-use crate::behavior::ItemBehavior;
+use steel_macros::item_behavior;
+use steel_registry::{data_components::vanilla_components::BASE_COLOR, item_stack::ItemStack};
 
 use super::dynamic_name::{default_name, description_id, translated};
+use crate::behavior::ItemBehavior;
 
 /// Shield behavior providing the base-color-specific name.
 ///

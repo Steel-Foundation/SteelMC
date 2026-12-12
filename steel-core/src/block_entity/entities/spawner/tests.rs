@@ -9,17 +9,17 @@ use simdnbt::{
     borrow::read_compound,
     owned::{NbtList, NbtTag},
 };
+
 use steel_registry::data_components::components::{CustomData, EntityData};
 use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_entities};
 use steel_utils::WorldAabb;
 use steel_utils::nbt::{compare_nbt_compounds, parse_snbt_compound};
 
+use super::base_spawner::choose_weighted;
+use super::*;
 use crate::entity::init_entities;
 use crate::player::ResetReason;
 use crate::test_support::{TestPlayerBuilder, fresh_test_world};
-
-use super::base_spawner::choose_weighted;
-use super::*;
 
 #[derive(Debug)]
 struct FixedRng(u64);

@@ -5,26 +5,12 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use crate::block_entity::{BLOCK_ENTITIES, SharedBlockEntity};
-use crate::chunk::full_chunk::FullChunkRef;
-use crate::chunk::heightmap::{ChunkHeightmaps, Heightmap, HeightmapType};
-use crate::chunk::light::{
-    ChunkLightData, ChunkLightLayerStorage, DATA_LAYER_SIZE, LightSection, LightSectionData,
-};
-use crate::chunk::paletted_container::PalettedContainer;
-use crate::chunk::section::{ChunkSection, SectionHolder, Sections};
-use crate::chunk::{Chunk, status::ChunkStatus};
-use crate::chunk_saver::bit_pack::{bits_for_palette_len, pack_indices_from_iter, unpack_indices};
-use crate::entity::{
-    ENTITIES, Entity, EntityBase, EntityBaseSaveData, EntityFireFreezeState, EntityLoadRequest,
-    MAX_ENTITY_TAGS, RemovalReason, SharedEntity,
-};
-use crate::world::World;
-use crate::world::tick_scheduler::{BlockTickList, FluidTickList, SavedTick, TickPriority};
 use glam::{DVec3, IVec3};
 use rustc_hash::FxHashSet;
 use simdnbt::borrow::read_compound as read_borrowed_compound;
 use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
+
 use steel_registry::structure::{
     LiquidSettingsData, OceanRuinBiomeTempData, RuinedPortalPlacementData, TerrainAdjustment,
 };
@@ -37,8 +23,6 @@ use steel_registry::{
 use steel_utils::{
     BlockPos, BlockStateId, ChunkPos, Direction, Identifier, PackedChunkPos, Rotation,
 };
-use text_components::TextComponent;
-
 use steel_worldgen::structure::desert_pyramid::DesertPyramidPieceData;
 use steel_worldgen::structure::fortress::FortressPieceData;
 use steel_worldgen::structure::jigsaw::{JigsawJunction, JigsawPieceData};
@@ -58,6 +42,23 @@ use steel_worldgen::structure::{
     StructureStartMap, TemplateMarkerHandling, TemplatePieceData, TemplatePlacementAdjustment,
     TemplatePlacementClip, TemplatePostProcess, TemplateProcessorList,
 };
+
+use crate::block_entity::{BLOCK_ENTITIES, SharedBlockEntity};
+use crate::chunk::full_chunk::FullChunkRef;
+use crate::chunk::heightmap::{ChunkHeightmaps, Heightmap, HeightmapType};
+use crate::chunk::light::{
+    ChunkLightData, ChunkLightLayerStorage, DATA_LAYER_SIZE, LightSection, LightSectionData,
+};
+use crate::chunk::paletted_container::PalettedContainer;
+use crate::chunk::section::{ChunkSection, SectionHolder, Sections};
+use crate::chunk::{Chunk, status::ChunkStatus};
+use crate::chunk_saver::bit_pack::{bits_for_palette_len, pack_indices_from_iter, unpack_indices};
+use crate::entity::{
+    ENTITIES, Entity, EntityBase, EntityBaseSaveData, EntityFireFreezeState, EntityLoadRequest,
+    MAX_ENTITY_TAGS, RemovalReason, SharedEntity,
+};
+use crate::world::World;
+use crate::world::tick_scheduler::{BlockTickList, FluidTickList, SavedTick, TickPriority};
 
 mod chunk;
 mod entities;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::entity::entities::{ChestMinecartEntity, FishingHookEntity, SnowballEntity};
 
 #[test]
 fn default_tick_runs_vanilla_entity_base_tick() {
@@ -6,7 +7,7 @@ fn default_tick_runs_vanilla_entity_base_tick() {
     entity.base().set_boarding_cooldown(2);
     entity.base().set_portal_cooldown(2);
 
-    entity.default_tick();
+    entity.tick();
 
     assert_eq!(entity.base().boarding_cooldown(), 1);
     assert_eq!(entity.base().portal_cooldown(), 1);
@@ -24,23 +25,19 @@ fn can_use_portal_requires_alive_entity() {
 
 #[test]
 fn static_vanilla_portal_overrides_reject_special_entities() {
-    let fishing_hook = TypedTestEntity::new(1, &vanilla_entities::FISHING_BOBBER);
+    init_vanilla_registry();
+    let fishing_hook = FishingHookEntity::new(
+        &vanilla_entities::FISHING_BOBBER,
+        1,
+        DVec3::ZERO,
+        Weak::new(),
+    );
     let dragon = TypedTestEntity::new(2, &vanilla_entities::ENDER_DRAGON);
     let wither = TypedTestEntity::new(3, &vanilla_entities::WITHER);
 
     assert!(!fishing_hook.can_use_portal(true));
     assert!(!dragon.can_use_portal(true));
     assert!(!wither.can_use_portal(true));
-}
-
-#[test]
-fn projectile_owner_uuid_reports_projectile_owner_identity() {
-    let owner_uuid = Uuid::from_u128(42);
-    let pearl = TypedTestEntity::projectile_with_owner_uuid(1, owner_uuid);
-    let no_player_owner = TypedTestEntity::new(3, &vanilla_entities::ENDER_PEARL);
-
-    assert_eq!(pearl.projectile_owner_uuid(), Some(owner_uuid));
-    assert_eq!(no_player_owner.projectile_owner_uuid(), None);
 }
 
 #[test]
@@ -153,27 +150,29 @@ fn dimension_transition_persistence_keeps_non_chunk_serializable_entities() {
 fn remove_after_changing_dimensions_clears_old_mob_leash_and_equipment() {
     init_vanilla_registry();
 
-    let pig = PigEntity::new(&vanilla_entities::PIG, 1, DVec3::ZERO, Weak::new());
-    let holder: SharedEntity = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
+    let chicken = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
+    let holder: SharedEntity = ChickenEntity::new(
+        &vanilla_entities::CHICKEN,
         2,
         DVec3::new(1.0, 0.0, 0.0),
         Weak::new(),
-    ));
-    let Some(mob) = pig.as_mob() else {
-        panic!("pig should expose mob behavior");
+    );
+    let Some(mob) = chicken.as_mob() else {
+        panic!("chicken should expose mob behavior");
     };
-    assert!(mob.set_leashed_to(&holder));
-    pig.living_base().equipment().lock().set(
+    assert!(mob.leashable().set_leashed_to(&holder));
+    chicken.living().living_base().equipment().lock().set(
         EquipmentSlot::Saddle,
         ItemStack::new(&vanilla_items::SADDLE),
     );
 
-    remove_after_changing_dimensions(&pig);
+    remove_after_changing_dimensions(&*chicken);
 
-    assert!(!mob.is_leashed());
+    assert!(!mob.leashable().is_leashed());
     assert!(
-        pig.living_base()
+        chicken
+            .living()
+            .living_base()
             .equipment()
             .lock()
             .get_ref(EquipmentSlot::Saddle)
@@ -188,29 +187,9 @@ fn can_use_portal_rejects_sleeping_living_entities() {
     let entity = LivingFluidTestEntity::new(0.0, 0.0, true);
     assert!(entity.can_use_portal(false));
 
-    entity.set_sleeping_pos(BlockPos::ZERO);
+    entity.living().set_sleeping_pos(BlockPos::ZERO);
 
     assert!(!entity.can_use_portal(false));
-}
-
-#[test]
-fn dimension_changing_delay_uses_vanilla_class_overrides() {
-    let base = TypedTestEntity::new(1, &vanilla_entities::ITEM);
-    assert_eq!(base.dimension_changing_delay(), 300);
-
-    let unimplemented_minecart = TypedTestEntity::new(2, &vanilla_entities::MINECART);
-    assert_eq!(unimplemented_minecart.dimension_changing_delay(), 300);
-
-    let minecart = ChestMinecartEntity::new(
-        &vanilla_entities::CHEST_MINECART,
-        3,
-        DVec3::ZERO,
-        Weak::new(),
-    );
-    assert_eq!(minecart.dimension_changing_delay(), 10);
-
-    let arrow = TypedTestEntity::new(4, &vanilla_entities::ARROW);
-    assert_eq!(arrow.dimension_changing_delay(), 2);
 }
 
 #[test]
@@ -227,11 +206,29 @@ fn set_as_inside_portal_starts_portal_process_when_not_on_cooldown() {
 
 #[test]
 fn set_as_inside_portal_resets_cooldown_without_starting_process() {
-    let entity = TypedTestEntity::new(1, &vanilla_entities::ARROW);
+    let entity = TypedTestEntity::new(1, &vanilla_entities::ITEM);
     entity.set_portal_cooldown(1);
 
     entity.set_as_inside_portal(PortalKind::Nether, BlockPos::new(2, 64, 2));
 
-    assert_eq!(entity.portal_cooldown(), 2);
+    assert_eq!(entity.portal_cooldown(), 300);
     assert_eq!(entity.base().portal_process(), None);
+}
+
+#[test]
+fn dimension_changing_delay_uses_vanilla_class_overrides() {
+    init_vanilla_registry();
+    let base = TypedTestEntity::new(1, &vanilla_entities::ITEM);
+    assert_eq!(base.dimension_changing_delay(), 300);
+
+    let minecart = ChestMinecartEntity::new(
+        &vanilla_entities::CHEST_MINECART,
+        3,
+        DVec3::ZERO,
+        Weak::new(),
+    );
+    assert_eq!(minecart.dimension_changing_delay(), 10);
+
+    let projectile = SnowballEntity::new(&vanilla_entities::SNOWBALL, 4, DVec3::ZERO, Weak::new());
+    assert_eq!(projectile.dimension_changing_delay(), 2);
 }

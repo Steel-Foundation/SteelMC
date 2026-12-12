@@ -1,9 +1,10 @@
+use std::str::FromStr;
+use std::{collections::BTreeMap, fs, path::Path};
+
 use proc_macro2::TokenStream;
 use quote::quote;
 use serde::Deserialize;
 use serde_json::Value;
-use std::str::FromStr;
-use std::{collections::BTreeMap, fs, path::Path};
 
 #[derive(Deserialize)]
 struct DeprecatedTranslations {
@@ -49,6 +50,27 @@ pub(crate) fn prepare(output: &Path) {
     let content = serde_json::to_string(&translations)
         .expect("Failed to serialize processed vanilla translations");
     super::codegen::write_file_if_changed(output, content);
+
+    // `text_components::build::build_translations` emits `cargo:rerun-if-changed` for `output`.
+    // Pin its mtime to the inputs so creating it during this build script does not make it newer
+    // than Cargo's `invoked.timestamp` and invalidate the next build.
+    let en_us_mtime = fs::metadata("build_assets/en_us.json")
+        .and_then(|meta| meta.modified())
+        .expect("Failed to read en_us.json modified time");
+    let deprecated_mtime = fs::metadata("build_assets/deprecated.json")
+        .and_then(|meta| meta.modified())
+        .expect("Failed to read deprecated.json modified time");
+    let input_mtime = en_us_mtime.max(deprecated_mtime);
+    fs::File::options()
+        .write(true)
+        .open(output)
+        .and_then(|file| file.set_modified(input_mtime))
+        .unwrap_or_else(|error| {
+            panic!(
+                "Failed to set modified time on {}: {error}",
+                output.display()
+            )
+        });
 }
 
 pub(crate) fn build(path: &str) -> TokenStream {

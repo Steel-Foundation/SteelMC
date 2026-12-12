@@ -1,9 +1,10 @@
 use std::slice;
 
-use super::*;
 use steel_registry::blocks::properties::{DoorHingeSide, SlabType};
 use steel_registry::init_vanilla_registry;
 use steel_registry::vanilla_entities;
+
+use super::*;
 
 fn test_registry() -> Registry {
     init_vanilla_registry();

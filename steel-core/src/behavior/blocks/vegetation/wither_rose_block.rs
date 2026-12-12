@@ -1,18 +1,18 @@
 use std::sync::Arc;
+
 use steel_macros::block_behavior;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::{vanilla_damage_types, vanilla_mob_effects};
 use steel_utils::types::Difficulty;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::{BlockRef, default_surviving_state, survives_on_tag};
 use crate::behavior::blocks::vegetation::vegetation_block::survival_update_shape;
 use crate::behavior::context::BlockPlaceContext;
 use crate::entity::damage::DamageSource;
 use crate::entity::{Entity, InsideBlockEffectCollector, MobEffectInstance};
 use crate::world::{LevelReader, ScheduledTickAccess};
 use crate::{behavior::block::BlockBehavior, world::World};
-
-use super::{BlockRef, default_surviving_state, survives_on_tag};
 
 /// Behavior for wither roses.
 #[block_behavior]
@@ -30,7 +30,7 @@ impl WitherRoseBlock {
 
 impl BlockBehavior for WitherRoseBlock {
     fn can_survive(&self, _state: BlockStateId, world: &dyn LevelReader, pos: BlockPos) -> bool {
-        survives_on_tag(world, pos, &BlockTag::SUPPORTS_WITHER_ROSE)
+        survives_on_tag(world, pos, BlockTag::SUPPORTS_WITHER_ROSE)
     }
     fn update_shape(
         &self,

@@ -10,6 +10,7 @@ use std::{
 
 use glam::DVec3;
 use rustc_hash::FxHashMap;
+
 use steel_registry::game_events::GameEventRef;
 use steel_utils::BlockPos;
 #[cfg(test)]
@@ -512,6 +513,7 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::{game_events::GameEventRef, init_vanilla_registry, vanilla_game_events};
     use steel_utils::{BlockPos, SectionPos, locks::SyncMutex};
 

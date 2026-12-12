@@ -1,197 +1,76 @@
-//! Vanilla rideable minecart.
-
-use std::sync::{Arc, Weak};
-
-use glam::DVec3;
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::NbtCompound;
+//! Vanilla `Minecart`: the rideable minecart.
 
 use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
+use steel_registry::items::ItemRef;
 use steel_registry::vanilla_entity_data::MinecartEntityData;
-use steel_registry::{items::ItemRef, vanilla_items};
-use steel_utils::axis::Axis;
-use steel_utils::block_util::FoundRectangle;
+use steel_registry::vanilla_items;
+use steel_utils::BlockPos;
 use steel_utils::locks::SyncMutex;
-use steel_utils::types::InteractionHand;
-use steel_utils::{BlockPos, BlockStateId, Direction, DowncastType, DowncastTypeKey};
 
-use super::abstract_minecart::{
-    AbstractMinecart, AbstractMinecartBase, minecart_relative_portal_position,
-};
-use super::minecart_behavior::MinecartBehavior;
-use super::vehicle_entity::{
-    VEHICLE_DIMENSION_CHANGING_DELAY, VEHICLE_HURT_DURATION_TICKS, VehicleEntity,
-    vehicle_ignores_explosion,
-};
+use super::abstract_minecart::{self, AbstractMinecartBase, AbstractMinecartProps};
+use super::vehicle_entity::{HURT_DURATION, VehicleEntity};
 use crate::behavior::InteractionResult;
-use crate::entity::{
-    DamageSource, Entity, EntityBase, EntityBaseLoad, EntityEventSource, EntityMovementEmission,
-    EntitySyncedData,
-};
-use crate::physics::{MoveResult, MoverType};
+use crate::entity::EntityTable;
+use crate::entity::entities::objects::vehicles::abstract_minecart::AbstractMinecartTable;
+use crate::entity::prelude::*;
+use crate::entity::{EntityBase, EntityProps};
 use crate::player::Player;
-use crate::world::{Explosion, World};
+use crate::world::World;
 
+/// The damage an activator rail deals, enough to rock the cart without
+/// breaking it.
 const ACTIVATOR_RAIL_DAMAGE: f32 = 50.0;
 
-/// A minecart entity.
+/// A rideable minecart.
+// TODO: implement getPickResult.
 #[entity_behavior(class = "Minecart")]
+#[derive(Entity)]
 pub struct MinecartEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
     entity_data: SyncMutex<MinecartEntityData>,
-    minecart_base: AbstractMinecartBase,
+    #[entity(component)]
+    minecart: AbstractMinecartBase,
 }
 
-// SAFETY: This key is owned by Steel and uniquely identifies `MinecartEntity`.
-unsafe impl DowncastType for MinecartEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/minecart");
-}
-
-impl MinecartEntity {
-    /// Creates a new minecart entity.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
+impl FromEntityBase for MinecartEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         Self {
-            base: EntityBase::new(id, position, entity_type.dimensions, world),
+            base,
             entity_type,
             entity_data: SyncMutex::new(MinecartEntityData::new()),
-            minecart_base: AbstractMinecartBase::new(),
-        }
-    }
-
-    /// Creates a minecart entity from saved data.
-    #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
-        Self {
-            base: EntityBase::from_load(load, entity_type.dimensions),
-            entity_type,
-            entity_data: SyncMutex::new(MinecartEntityData::new()),
-            minecart_base: AbstractMinecartBase::new(),
+            minecart: AbstractMinecartBase::new(),
         }
     }
 }
 
 impl VehicleEntity for MinecartEntity {
-    fn hurt_time(&self) -> i32 {
-        *self.entity_data.lock().vehicle_entity().id_hurt.get()
-    }
-
-    fn set_hurt_time(&self, value: i32) {
-        self.entity_data
-            .lock()
-            .vehicle_entity_mut()
-            .id_hurt
-            .set(value);
-    }
-
-    fn hurt_dir(&self) -> i32 {
-        *self.entity_data.lock().vehicle_entity().id_hurtdir.get()
-    }
-
-    fn set_hurt_dir(&self, value: i32) {
-        self.entity_data
-            .lock()
-            .vehicle_entity_mut()
-            .id_hurtdir
-            .set(value);
-    }
-
-    fn damage(&self) -> f32 {
-        *self.entity_data.lock().vehicle_entity().id_damage.get()
-    }
-
-    fn set_damage(&self, value: f32) {
-        self.entity_data
-            .lock()
-            .vehicle_entity_mut()
-            .id_damage
-            .set(value);
-    }
-
-    fn vehicle_drop_item(&self) -> ItemRef {
+    fn drop_item(&self) -> ItemRef {
         &vanilla_items::MINECART
     }
 }
 
-impl AbstractMinecart for MinecartEntity {
-    fn minecart_base(&self) -> &AbstractMinecartBase {
-        &self.minecart_base
-    }
-
-    fn is_rideable(&self) -> bool {
-        true
-    }
-
-    fn custom_display_block(&self) -> Option<BlockStateId> {
-        *self
-            .entity_data
-            .lock()
-            .abstract_minecart()
-            .id_custom_display_block
-            .get()
-    }
-
-    fn set_custom_display_block(&self, value: Option<BlockStateId>) {
-        self.entity_data
-            .lock()
-            .abstract_minecart_mut()
-            .id_custom_display_block
-            .set(value);
-    }
-
-    fn display_offset(&self) -> i32 {
-        *self
-            .entity_data
-            .lock()
-            .abstract_minecart()
-            .id_display_offset
-            .get()
-    }
-
-    fn set_display_offset(&self, value: i32) {
-        self.entity_data
-            .lock()
-            .abstract_minecart_mut()
-            .id_display_offset
-            .set(value);
-    }
-
-    fn activate_minecart(&self, _world: &World, _pos: BlockPos, powered: bool) {
-        if !powered {
-            return;
-        }
-        if self.is_vehicle() {
-            self.eject_passengers();
-        }
-        if self.hurt_time() == 0 {
-            self.set_hurt_dir(-self.hurt_dir());
-            self.set_hurt_time(VEHICLE_HURT_DURATION_TICKS);
-            self.set_damage(ACTIVATOR_RAIL_DAMAGE);
-            self.mark_hurt();
-        }
-    }
+impl EntityTable for MinecartEntity {
+    type Layer = AbstractMinecartLayer;
+    const ENTITY: EntityProps<Self> = EntityProps {
+        // `Minecart.interact` replaces `Entity`'s.
+        interact: |minecart, player, _, _| minecart.interact_minecart(player),
+        ..abstract_minecart::entity_props()
+    };
 }
 
-impl Entity for MinecartEntity {
-    fn interact(
-        &self,
-        player: &Player,
-        _hand: InteractionHand,
-        _location: DVec3,
-    ) -> InteractionResult {
+impl MinecartEntity {
+    fn interact_minecart(&self, player: &Player) -> InteractionResult {
         if player.is_secondary_use_active() || self.is_vehicle() {
             return InteractionResult::Pass;
         }
-
         let Some(world) = self.level() else {
             return InteractionResult::Pass;
         };
         let Some(minecart) = world.get_entity_by_id(self.id()) else {
             return InteractionResult::Pass;
         };
-
         if player.start_riding(&minecart) {
             InteractionResult::SuccessServer
         } else {
@@ -199,110 +78,30 @@ impl Entity for MinecartEntity {
         }
     }
 
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
-
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    fn tick(self: Arc<Self>) {
-        let entity = self.into_shared_entity();
-        if let Some(minecart) = entity.as_abstract_minecart() {
-            minecart.tick_minecart(&entity);
+    /// A powered activator rail ejects the passengers and rocks the cart.
+    fn activate_minecart(&self, _world: &World, _pos: BlockPos, powered: bool) {
+        if !powered {
+            return;
+        }
+        if self.is_vehicle() {
+            self.eject_passengers();
+        }
+        let vehicle = self.vehicle_entity();
+        if vehicle.hurt_time() == 0 {
+            vehicle.set_hurt_dir(-vehicle.hurt_dir());
+            vehicle.set_hurt_time(HURT_DURATION);
+            vehicle.set_damage(ACTIVATOR_RAIL_DAMAGE);
+            self.mark_hurt();
         }
     }
+}
 
-    fn get_default_gravity(&self) -> f64 {
-        self.minecart_default_gravity()
-    }
-
-    fn get_air_drag(&self) -> f64 {
-        self.minecart_air_drag()
-    }
-
-    fn block_speed_factor(&self) -> f32 {
-        self.minecart_block_speed_factor()
-    }
-
-    fn move_entity(self: Arc<Self>, mover_type: MoverType, delta: DVec3) -> Option<MoveResult> {
-        self.minecart_move_entity(mover_type, delta)
-    }
-
-    fn apply_effects_from_blocks(&self) {
-        self.minecart_apply_effects_from_blocks();
-    }
-
-    fn known_movement(&self) -> DVec3 {
-        MinecartBehavior::known_movement(self.default_known_movement())
-    }
-
-    fn motion_direction(&self) -> Direction {
-        MinecartBehavior::motion_direction(self)
-    }
-
-    fn is_on_rails(&self) -> bool {
-        self.minecart_base().on_rails()
-    }
-
-    fn is_pickable(&self) -> bool {
-        self.minecart_is_pickable()
-    }
-
-    fn is_pushable(&self) -> bool {
-        self.minecart_is_pushable()
-    }
-
-    fn movement_emission(&self) -> EntityMovementEmission {
-        self.minecart_movement_emission()
-    }
-
-    fn blocks_building(&self) -> bool {
-        self.minecart_blocks_building()
-    }
-
-    fn dimension_changing_delay(&self) -> i32 {
-        VEHICLE_DIMENSION_CHANGING_DELAY
-    }
-
-    fn get_relative_portal_position(&self, axis: Axis, area: FoundRectangle) -> DVec3 {
-        minecart_relative_portal_position(self, axis, area)
-    }
-
-    fn passenger_attachment_point(&self, passenger: &dyn Entity) -> DVec3 {
-        self.minecart_passenger_attachment_point(passenger)
-    }
-
-    fn can_collide_with(&self, other: &dyn Entity) -> bool {
-        self.minecart_can_collide_with(other)
-    }
-
-    fn push_entity(&self, entity: &dyn Entity) {
-        self.minecart_push_entity(entity);
-    }
-
-    fn hurt(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
-        self.vehicle_hurt(world, source, amount)
-    }
-
-    fn ignore_explosion(&self, explosion: &dyn Explosion) -> bool {
-        vehicle_ignores_explosion(explosion)
-    }
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn save_additional(&self, nbt: &mut NbtCompound) {
-        self.save_abstract_minecart_data(nbt);
-    }
-
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.load_abstract_minecart_data(nbt);
-    }
-
-    // TODO: Implement getPickResult.
+impl AbstractMinecartTable for MinecartEntity {
+    const MINECART: AbstractMinecartProps<Self> = AbstractMinecartProps {
+        is_rideable: |_| true,
+        activate_minecart: Self::activate_minecart,
+        ..AbstractMinecartProps::new()
+    };
 }
 
 #[cfg(test)]

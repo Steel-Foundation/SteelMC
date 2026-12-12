@@ -1,7 +1,5 @@
-//! Ambient entity implementations.
-//!
-//! Those mobs are harmless creatures that flutter or scurry around the world.
+//! Ambient mobs.
 
-pub mod bat;
+mod bat;
 
 pub use bat::BatEntity;

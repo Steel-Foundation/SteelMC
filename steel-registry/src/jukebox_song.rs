@@ -1,13 +1,14 @@
-use rustc_hash::FxHashMap;
 use std::io::{Cursor, Result, Write};
 
+use rustc_hash::FxHashMap;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+use text_components::TextComponent;
+
 use steel_utils::Identifier;
 use steel_utils::hash::{ComponentHasher, HashComponent};
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::serial::{ReadFrom, WriteTo};
-use text_components::TextComponent;
 
 use crate::sound_event::SoundEventHolder;
 use crate::{REGISTRY, RegistryExt, RegistryHolderEntry, RegistryTags};
@@ -147,7 +148,7 @@ crate::impl_registry!(
     jukebox_songs_by_key,
     jukebox_songs
 );
-crate::impl_tagged_registry!(JukeboxSongRegistry, jukebox_songs_by_key, "jukebox song");
+crate::impl_tagged_registry!(JukeboxSongRegistry, "jukebox song");
 
 impl RegistryHolderEntry for JukeboxSong {
     type Value = JukeboxSongValue;

@@ -5,11 +5,12 @@ use std::io::{Cursor, Result, Write};
 use rustc_hash::FxHashMap;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+use text_components::TextComponent;
+
 use steel_utils::Identifier;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::serial::{ReadFrom, WriteTo};
-use text_components::TextComponent;
 
 use crate::{REGISTRY, RegistryExt, RegistryHolderEntry, RegistryTags};
 
@@ -177,7 +178,7 @@ crate::impl_registry!(
     trim_patterns_by_key,
     trim_patterns
 );
-crate::impl_tagged_registry!(TrimPatternRegistry, trim_patterns_by_key, "trim pattern");
+crate::impl_tagged_registry!(TrimPatternRegistry, "trim pattern");
 
 impl RegistryHolderEntry for TrimPattern {
     type Value = TrimPatternValue;
@@ -203,10 +204,11 @@ mod tests {
 
     use simdnbt::borrow::read_tag;
     use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+    use text_components::TextComponent;
+
     use steel_utils::Identifier;
     use steel_utils::hash::HashComponent as _;
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
-    use text_components::TextComponent;
 
     use super::TrimPatternValue;
     use crate::init_vanilla_registry;

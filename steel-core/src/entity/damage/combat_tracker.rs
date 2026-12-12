@@ -1,5 +1,8 @@
 //! Exact `CombatTracker` port used for death messages and combat status.
 
+use text_components::interactivity::{ClickEvent, HoverEvent};
+use text_components::{Modifier as _, TextComponent};
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::damage_type::DeathMessageType;
 use steel_registry::data_components::vanilla_components::CUSTOM_NAME;
@@ -8,13 +11,11 @@ use steel_registry::vanilla_blocks;
 use steel_registry::vanilla_damage_type_tags;
 use steel_utils::BlockStateId;
 use steel_utils::translations::CHAT_SQUARE_BRACKETS;
-use text_components::interactivity::{ClickEvent, HoverEvent};
-use text_components::{Modifier as _, TextComponent};
 
 use super::DamageSource;
 use super::source::translated_message;
 use crate::behavior::ITEM_BEHAVIORS;
-use crate::entity::{LivingEntity, SharedEntity};
+use crate::entity::{Living, SharedEntity};
 use crate::inventory::equipment::EquipmentSlot;
 
 /// Ticks after the last hit before damage status resets outside combat.
@@ -63,7 +64,7 @@ impl FallLocation {
     #[must_use]
     pub fn from_block_state(state: BlockStateId) -> Self {
         let block = state.get_block();
-        if block == &vanilla_blocks::LADDER || block.has_tag(&BlockTag::TRAPDOORS) {
+        if block == &vanilla_blocks::LADDER || block.has_tag(BlockTag::TRAPDOORS) {
             Self::Ladder
         } else if block == &vanilla_blocks::VINE {
             Self::Vines
@@ -192,7 +193,7 @@ impl CombatTracker {
 }
 
 /// Builds the death message from the recorded combat entries.
-pub(crate) fn death_message<E: LivingEntity + ?Sized>(victim: &E) -> TextComponent {
+pub(crate) fn death_message(victim: &Living<'_>) -> TextComponent {
     let entries = victim.living_base().combat_entries();
     let Some(killing_blow) = entries.last() else {
         return translated_message(
@@ -242,7 +243,7 @@ fn most_significant_fall(entries: &[CombatEntry]) -> Option<&CombatEntry> {
         let previous = index.checked_sub(1).map(|previous| &entries[previous]);
         let is_fake_fall = entry
             .source
-            .is(&vanilla_damage_type_tags::DamageTypeTag::ALWAYS_MOST_SIGNIFICANT_FALL);
+            .is(vanilla_damage_type_tags::DamageTypeTag::ALWAYS_MOST_SIGNIFICANT_FALL);
         let fall_distance = if is_fake_fall {
             f32::MAX
         } else {
@@ -251,7 +252,7 @@ fn most_significant_fall(entries: &[CombatEntry]) -> Option<&CombatEntry> {
 
         if (entry
             .source
-            .is(&vanilla_damage_type_tags::DamageTypeTag::IS_FALL)
+            .is(vanilla_damage_type_tags::DamageTypeTag::IS_FALL)
             || is_fake_fall)
             && fall_distance > 0.0
             && (result.is_none() || fall_distance > best_fall)
@@ -278,15 +279,15 @@ fn most_significant_fall(entries: &[CombatEntry]) -> Option<&CombatEntry> {
 }
 
 /// Builds a fall death message from the entry that knocked the victim off.
-fn fall_message<E: LivingEntity + ?Sized>(
-    victim: &E,
+fn fall_message(
+    victim: &Living<'_>,
     knock_off_entry: &CombatEntry,
     killing_entity: Option<&SharedEntity>,
 ) -> TextComponent {
     let knock_off_source = &knock_off_entry.source;
-    if !knock_off_source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_FALL)
+    if !knock_off_source.is(vanilla_damage_type_tags::DamageTypeTag::IS_FALL)
         && !knock_off_source
-            .is(&vanilla_damage_type_tags::DamageTypeTag::ALWAYS_MOST_SIGNIFICANT_FALL)
+            .is(vanilla_damage_type_tags::DamageTypeTag::ALWAYS_MOST_SIGNIFICANT_FALL)
     {
         let killer_name = killing_entity.map(|entity| entity.display_name());
         let attacker_entity = knock_off_source.causing_entity();
@@ -327,33 +328,26 @@ fn fall_message<E: LivingEntity + ?Sized>(
 }
 
 /// Builds a fall message naming `attacker_entity`, including their named item.
-fn assisted_fall_message<E: LivingEntity + ?Sized>(
-    victim: &E,
+fn assisted_fall_message(
+    victim: &Living<'_>,
     attacker_entity: Option<&SharedEntity>,
     attacker_name: TextComponent,
     message_with_item: &str,
     message_without_item: &str,
 ) -> TextComponent {
-    let attacker_item = attacker_entity
-        .and_then(|entity| entity.as_living_entity())
-        .map(|living| {
-            living
-                .living_base()
-                .equipment()
-                .lock()
-                .get_ref(EquipmentSlot::MainHand)
-                .clone()
-        })
-        .filter(|item| !item.is_empty());
+    let mut weapon_name = None;
+    if let Some(living) = attacker_entity.and_then(|entity| entity.as_living_entity()) {
+        living.with_equipment_slot(EquipmentSlot::MainHand, &mut |item| {
+            if !item.is_empty() && item.has(CUSTOM_NAME) {
+                weapon_name = Some(ITEM_BEHAVIORS.display_name(item));
+            }
+        });
+    }
 
-    match attacker_item {
-        Some(item) if item.has(CUSTOM_NAME) => translated_message(
+    match weapon_name {
+        Some(weapon_name) => translated_message(
             message_with_item.to_owned(),
-            vec![
-                victim.display_name(),
-                attacker_name,
-                ITEM_BEHAVIORS.display_name(&item),
-            ],
+            vec![victim.display_name(), attacker_name, weapon_name],
         ),
         _ => translated_message(
             message_without_item.to_owned(),
@@ -364,9 +358,10 @@ fn assisted_fall_message<E: LivingEntity + ?Sized>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_registry::damage_type::DamageType;
     use steel_registry::{init_vanilla_registry, vanilla_damage_types};
+
+    use super::*;
 
     fn entry(
         damage_type: &'static DamageType,

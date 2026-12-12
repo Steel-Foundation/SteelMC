@@ -1,16 +1,18 @@
 //! Non-empty item stack templates used by recursive Vanilla codecs.
 
-use simdnbt::owned::{NbtCompound, NbtTag};
-use simdnbt::{FromNbtTag, ToNbtTag};
 use std::cell::Cell;
 use std::io::{Cursor, Error, Result, Write};
 use std::str::FromStr;
+
+use simdnbt::owned::{NbtCompound, NbtTag};
+use simdnbt::{FromNbtTag, ToNbtTag};
+use text_components::{EncodedNbt, interactivity::HoverEvent};
+
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, Identifier};
-use text_components::{EncodedNbt, interactivity::HoverEvent};
 
 use crate::data_components::vanilla_components::MAX_STACK_SIZE;
 use crate::data_components::{
@@ -385,6 +387,8 @@ mod tests {
     use simdnbt::borrow::read_tag;
     use simdnbt::owned::{NbtCompound, NbtTag};
     use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+    use text_components::{Modifier as _, TextComponent};
+
     use steel_utils::hash::HashComponent as _;
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 
@@ -401,7 +405,6 @@ mod tests {
     use crate::init_vanilla_registry;
     use crate::vanilla_items;
     use crate::{REGISTRY, RegistryExt as _};
-    use text_components::{Modifier as _, TextComponent};
 
     fn parse(tag: NbtTag) -> Option<ItemStackTemplate> {
         let mut bytes = Vec::new();

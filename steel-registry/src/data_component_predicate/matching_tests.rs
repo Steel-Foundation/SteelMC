@@ -71,7 +71,7 @@ fn named_enchantment_predicates_require_a_nonzero_level() {
         IntBounds::ANY,
     );
     let mut enchantments = vanilla_components::ItemEnchantments::empty();
-    // The component codecs can retain level zero, unlike ItemEnchantments::set.
+    // Only a direct map write can store level zero; the codecs and `set` reject it.
     enchantments.levels.insert(sharpness.key.clone(), 0);
     assert!(!predicate.contained_in(&enchantments));
     assert!(EnchantmentPredicate::new(None, IntBounds::exactly(0)).contained_in(&enchantments));

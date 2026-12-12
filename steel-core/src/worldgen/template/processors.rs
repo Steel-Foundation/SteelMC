@@ -119,7 +119,7 @@ impl StructureTemplate {
             StructureProcessorKind::ProtectedBlocks { cannot_replace } => {
                 let existing =
                     Self::block_for_state(registry, region.block_state(current.world_pos));
-                (!existing.has_tag(cannot_replace)).then_some(current)
+                (!existing.has_tag(cannot_replace.as_ref())).then_some(current)
             }
             StructureProcessorKind::Rule { rules } => {
                 let mut rule_random =
@@ -187,11 +187,11 @@ impl StructureTemplate {
             || block == &vanilla_blocks::CHISELED_STONE_BRICKS
         {
             Self::maybe_replace_full_stone_block(registry, mossiness, random)
-        } else if block.has_tag(&BlockTag::STAIRS) {
+        } else if block.has_tag(BlockTag::STAIRS) {
             Self::maybe_replace_stairs(registry, current.state, mossiness, random)
-        } else if block.has_tag(&BlockTag::SLABS) {
+        } else if block.has_tag(BlockTag::SLABS) {
             Self::maybe_replace_slab(registry, current.state, mossiness, random)
-        } else if block.has_tag(&BlockTag::WALLS) {
+        } else if block.has_tag(BlockTag::WALLS) {
             Self::maybe_replace_wall(registry, current.state, mossiness, random)
         } else if block == &vanilla_blocks::OBSIDIAN {
             Self::maybe_replace_obsidian(registry, random)

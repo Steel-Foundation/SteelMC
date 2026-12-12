@@ -1,7 +1,8 @@
-use steel_utils::{Identifier, translations, types::Difficulty};
 use text_components::{TextComponent, translation::Translation};
 
-use super::super::{
+use steel_utils::{Identifier, translations, types::Difficulty};
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{CommandSource, SteelCommandContext, SteelCommandRuntime, literal},
     registration::CommandRegistration,

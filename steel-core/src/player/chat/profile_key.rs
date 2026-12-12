@@ -5,13 +5,14 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rsa::PublicKey;
+use thiserror::Error;
+use uuid::Uuid;
+
 use steel_crypto::{
     CryptError, SignatureValidator, public_key_from_bytes, public_key_to_bytes,
     signature::RsaPublicKeyValidator,
 };
 use steel_protocol::packets::game::ProtocolRemoteChatSessionData;
-use thiserror::Error;
-use uuid::Uuid;
 
 /// Grace period for expired keys (8 hours, as in vanilla)
 pub const EXPIRY_GRACE_PERIOD: Duration = Duration::from_hours(8);
@@ -384,8 +385,9 @@ mod tests {
         signature::{SignatureEncoding as _, Signer as _},
     };
     use sha1::Sha1;
-    use steel_crypto::{generate_key_pair, public_key_to_bytes, signature::ProfileKeyValidator};
     use uuid::Uuid;
+
+    use steel_crypto::{generate_key_pair, public_key_to_bytes, signature::ProfileKeyValidator};
 
     use super::{ProfilePublicKeyData, ValidationError, system_time_from_millis};
 

@@ -8,12 +8,13 @@ use rand::Rng;
 use simdnbt::borrow::{
     BaseNbtCompound as BorrowedNbtCompound, NbtCompound as BorrowedNbtCompoundView,
 };
+use uuid::Uuid;
+
 use steel_registry::RegistryExt;
 use steel_registry::biome::BiomeRef;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::{REGISTRY, RegistryEntry};
 use steel_utils::BlockPos;
-use uuid::Uuid;
 
 use super::generated_entities::{
     register_entity_factories, register_spawn_rules, register_worldgen_creature_spawns,
@@ -22,6 +23,7 @@ use super::{
     EntityBaseLoad, EntityBaseSaveData, EntityFireFreezeState, EntityIdBlock, EntitySpawnReason,
     SharedEntity, reserve_entity_ids,
 };
+use crate::entity::prelude::*;
 use crate::world::{LevelReader, World};
 use crate::worldgen::spawn::WorldgenCreatureSpawn;
 
@@ -110,14 +112,9 @@ pub struct EntityRegistry {
 impl EntityRegistry {
     fn finish_registered_load_view(entity: &SharedEntity, nbt: &BorrowedNbtCompoundView<'_, '_>) {
         let yaw = entity.rotation().0;
-        if let Some(living) = entity.as_living_entity() {
-            living.set_y_head_rot(yaw);
-            living.set_y_body_rot(yaw);
-        }
+        entity.set_y_head_rot(yaw);
+        entity.set_y_body_rot(yaw);
 
-        if let Some(living) = entity.as_living_entity() {
-            living.load_persistent_living_data(*nbt);
-        }
         entity.load_additional(*nbt);
         entity.set_old_position_to_current();
         entity.base().set_old_rotation_to_current();
@@ -298,7 +295,7 @@ impl EntityRegistry {
     }
 
     /// Get all entity types with a registered factory.
-    #[cfg(feature = "test-framework")]
+    #[cfg(any(test, feature = "test-framework"))]
     pub fn get_implemented(&self) -> impl Iterator<Item = EntityTypeRef> + '_ {
         REGISTRY
             .entity_types
@@ -361,16 +358,15 @@ pub fn init_entities() {
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
-    use std::sync::Arc;
 
     use simdnbt::borrow::read_compound as read_borrowed_compound;
     use simdnbt::owned::NbtCompound;
+
     use steel_registry::init_vanilla_registry;
     use steel_registry::vanilla_entities;
 
-    use crate::entity::entities::PigEntity;
-
     use super::*;
+    use crate::entity::entities::ChickenEntity;
     use crate::test_support::TestEntity;
 
     #[test]
@@ -385,7 +381,7 @@ mod tests {
 
         let Some(entity) = registry.create_and_load(
             EntityLoadRequest {
-                entity_type: &vanilla_entities::PIG,
+                entity_type: &vanilla_entities::CHICKEN,
                 position: DVec3::ZERO,
                 uuid: Uuid::from_u128(1),
                 velocity: DVec3::ZERO,
@@ -467,7 +463,7 @@ mod tests {
         init_vanilla_registry();
         let mut registry = EntityRegistry::new();
         registry.register_load(&vanilla_entities::PIG, |entity_type, load| {
-            let entity: SharedEntity = Arc::new(PigEntity::from_saved(entity_type, load));
+            let entity: SharedEntity = ChickenEntity::from_saved(entity_type, load);
             entity
         });
         assert!(!registry.has_factory(&vanilla_entities::PIG));
