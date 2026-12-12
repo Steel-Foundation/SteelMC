@@ -8,9 +8,11 @@ mod movement;
 mod persistence;
 mod relationships;
 
-use std::mem::take;
+use std::mem;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Weak};
 
+use arc_swap::ArcSwap;
 use glam::DVec3;
 use simdnbt::owned::NbtCompound;
 use smallvec::SmallVec;
@@ -27,8 +29,8 @@ use steel_utils::{BlockPos, BlockStateId, WorldAabb};
 use crate::entity::damage::DamageHistoryBinding;
 use crate::entity::fluid_contact::EntityFluidContact;
 use crate::entity::{
-    EntityGeneration, EntityLevelCallback, EntityMoveError, InsideBlockEffectType,
-    NullEntityCallback, RemovalReason, SharedEntity,
+    Entity, EntityGeneration, EntityLevelCallback, EntityMoveError, InsideBlockEffectType,
+    NullEntityCallback, RemovalReason, SharedEntity, WeakEntity,
 };
 use crate::physics::EntityPhysicsState;
 use crate::portal::{PortalKind, PortalProcessResult, PortalProcessor};
@@ -36,19 +38,25 @@ use crate::world::World;
 pub use fire_freeze::EntityFireFreezeState;
 pub use movement::{
     EntityGroundContact, EntityMovement, EntityMovementEmission, EntityMovementFlags,
-    EntityMovementProgress, EntityVerticalMovementStateUpdate,
+    EntityMovementProgress, EntityTrackerSnapshot, EntityVerticalMovementStateUpdate,
 };
 pub use persistence::{EntityBaseLoad, EntityBaseSaveData};
 pub use relationships::PendingWorldChangeToken;
 use relationships::{EntityLifecycleState, EntityRelationshipState};
 
 const BOARDING_COOLDOWN: i32 = 60;
-const PISTON_MOVEMENT_LIMIT: f64 = 0.51;
-const PISTON_ZERO_MOVEMENT_EPSILON: f64 = 1.0e-7;
-const PISTON_APPLIED_MOVEMENT_EPSILON: f64 = 1.0e-5;
 const STUCK_SPEED_MULTIPLIER_EPSILON: f64 = 1.0e-7;
-const MOVEMENT_TRACE_LIMIT: usize = 100;
-const MOVEMENT_TRACE_POSITION_EPSILON_SQ: f64 = 9.999_999_4e-11;
+
+mod piston {
+    pub const MOVEMENT_LIMIT: f64 = 0.51;
+    pub const ZERO_MOVEMENT_EPSILON: f64 = 1.0e-7;
+    pub const APPLIED_MOVEMENT_EPSILON: f64 = 1.0e-5;
+}
+
+mod movement_trace {
+    pub const LIMIT: usize = 100;
+    pub const POSITION_EPSILON_SQ: f64 = 9.999_999_4e-11;
+}
 /// Default ticks of powder-snow exposure required before an entity starts
 /// taking freeze damage.
 pub const DEFAULT_TICKS_REQUIRED_TO_FREEZE: i32 = 140;
@@ -71,7 +79,7 @@ fn normalize_rotation(rotation: (f32, f32)) -> (f32, f32) {
     );
     (
         rotation.0 % DEGREE_360,
-        rotation.1.clamp(-DEGREE_90, DEGREE_90) % DEGREE_360,
+        (rotation.1 % DEGREE_360).clamp(-DEGREE_90, DEGREE_90),
     )
 }
 
@@ -101,7 +109,7 @@ struct EntityMovementTrace {
 
 impl EntityMovementTrace {
     fn record(&mut self, movement: EntityMovement) {
-        if self.movement_this_tick.len() >= MOVEMENT_TRACE_LIMIT {
+        if self.movement_this_tick.len() >= movement_trace::LIMIT {
             let first = self.movement_this_tick.remove(0);
             let second = self.movement_this_tick.remove(0);
             self.movement_this_tick
@@ -130,7 +138,8 @@ impl EntityMovementTrace {
             .extend(self.movement_this_tick.drain(..));
 
         if let Some(last_movement) = self.final_movements_this_tick.last().copied() {
-            if (last_movement.to() - position).length_squared() > MOVEMENT_TRACE_POSITION_EPSILON_SQ
+            if (last_movement.to() - position).length_squared()
+                > movement_trace::POSITION_EPSILON_SQ
             {
                 self.final_movements_this_tick
                     .push(EntityMovement::new(last_movement.to(), position));
@@ -164,7 +173,7 @@ impl EntityPistonMovement {
     }
 
     fn limit_movement(&mut self, movement: DVec3, current_game_time: i64) -> DVec3 {
-        if movement.length_squared() <= PISTON_ZERO_MOVEMENT_EPSILON {
+        if movement.length_squared() <= piston::ZERO_MOVEMENT_EPSILON {
             return movement;
         }
 
@@ -188,11 +197,11 @@ impl EntityPistonMovement {
 
     fn apply_axis_restriction(&mut self, axis: usize, amount: f64, unit: DVec3) -> DVec3 {
         let limited =
-            (amount + self.deltas[axis]).clamp(-PISTON_MOVEMENT_LIMIT, PISTON_MOVEMENT_LIMIT);
+            (amount + self.deltas[axis]).clamp(-piston::MOVEMENT_LIMIT, piston::MOVEMENT_LIMIT);
         let applied = limited - self.deltas[axis];
         self.deltas[axis] = limited;
 
-        if applied.abs() <= PISTON_APPLIED_MOVEMENT_EPSILON {
+        if applied.abs() <= piston::APPLIED_MOVEMENT_EPSILON {
             DVec3::ZERO
         } else {
             unit * applied
@@ -249,6 +258,11 @@ pub struct EntityBaseState {
 }
 
 impl EntityBaseState {
+    fn compute_known_speed(&mut self) {
+        self.last_known_speed = self.position - self.last_known_position.unwrap_or(self.position);
+        self.last_known_position = Some(self.position);
+    }
+
     /// Creates base state for a freshly spawned entity.
     #[must_use]
     pub fn new(position: DVec3, dimensions: EntityDimensions) -> Self {
@@ -366,31 +380,15 @@ impl EntityBaseState {
     }
 }
 
+enum EntityWorld {
+    Fixed(Weak<World>),
+    Player(Arc<ArcSwap<World>>),
+}
+
 /// Common fields and methods shared by all entities.
 ///
-/// Entities embed this struct to avoid duplicating core identity, position,
-/// and lifecycle management code. The `Entity` trait implementation can then
-/// delegate to `EntityBase` methods for common functionality.
-///
-/// # Example
-///
-/// ```ignore
-/// pub struct MyEntity {
-///     base: EntityBase,
-///     // Entity-specific fields...
-/// }
-///
-/// impl Entity for MyEntity {
-///     fn id(&self) -> i32 { self.base.id() }
-///     fn uuid(&self) -> Uuid { self.base.uuid() }
-///     fn position(&self) -> DVec3 { self.base.position() }
-///     // ... delegate other common methods ...
-///
-///     // Entity-specific implementations:
-///     fn entity_type(&self) -> EntityTypeRef { vanilla_entities::MY_ENTITY }
-///     fn tick(&self) { /* custom tick logic */ }
-/// }
-/// ```
+/// Entities embed this struct for core identity, position, and lifecycle
+/// state, and expose it through `Entity::base`.
 pub struct EntityBase {
     damage_history: DamageHistoryBinding,
     /// Generation counter for this runtime construction of the entity.
@@ -399,8 +397,7 @@ pub struct EntityBase {
     id: i32,
     /// Persistent UUID for this entity.
     uuid: Uuid,
-    /// The world this entity is in.
-    world: SyncMutex<Weak<World>>,
+    world: EntityWorld,
     /// Current vanilla movement state.
     state: SyncMutex<EntityBaseState>,
     /// Shared vanilla save data outside the movement snapshot.
@@ -409,19 +406,63 @@ pub struct EntityBase {
     movement_trace: SyncMutex<EntityMovementTrace>,
     /// Removal and tick bookkeeping.
     lifecycle: SyncMutex<EntityLifecycleState>,
+    /// Whether `lifecycle` holds a removal reason. Written only while the
+    /// `lifecycle` lock is held, so [`Self::is_removed`] can skip the lock.
+    removed: AtomicBool,
     /// Passenger, vehicle, and boarding-cooldown state.
     relationships: SyncMutex<EntityRelationshipState>,
+    /// Whether `relationships` holds a vehicle or passengers, as `Self::HAS_*`
+    /// bits. Written only while the `relationships` lock is held, so an entity
+    /// that rides nothing and carries nothing skips the lock.
+    riding_links: AtomicU8,
     /// Active vanilla portal timing state.
     portal_process: SyncMutex<Option<PortalProcessor>>,
     /// Callback for entity lifecycle events.
     level_callback: SyncMutex<Arc<dyn EntityLevelCallback>>,
+    /// This entity's handle to its own allocation.
+    this: WeakSelf,
+}
+
+/// An entity's weak handle to its own allocation, handed to the entity while
+/// it is built so `&self` code can reach its [`SharedEntity`] without one
+/// being threaded through every call.
+pub struct WeakSelf(Option<WeakEntity>);
+
+impl WeakSelf {
+    /// Builds an entity around its own handle.
+    #[must_use]
+    pub fn build<E: Entity>(build: impl FnOnce(Self) -> E) -> Arc<E> {
+        Arc::new_cyclic(|this: &Weak<E>| {
+            let this: WeakEntity = Weak::<E>::clone(this);
+            build(Self(Some(this)))
+        })
+    }
+
+    /// A handle for an entity that lives outside an `Arc`, which can never
+    /// hand out a [`SharedEntity`].
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn detached() -> Self {
+        Self(None)
+    }
 }
 
 impl EntityBase {
+    /// `relationships` holds a vehicle.
+    const HAS_VEHICLE: u8 = 1 << 0;
+    /// `relationships` holds at least one passenger.
+    const HAS_PASSENGERS: u8 = 1 << 1;
+
     /// Creates a new `EntityBase` with a randomly generated UUID.
     #[must_use]
-    pub fn new(id: i32, position: DVec3, dimensions: EntityDimensions, world: Weak<World>) -> Self {
-        Self::new_with_state(id, EntityBaseState::new(position, dimensions), world)
+    pub fn new(
+        id: i32,
+        position: DVec3,
+        dimensions: EntityDimensions,
+        world: Weak<World>,
+        this: WeakSelf,
+    ) -> Self {
+        Self::new_with_state(id, EntityBaseState::new(position, dimensions), world, this)
     }
 
     /// Creates a new `EntityBase` with a randomly generated UUID and explicit state.
@@ -430,8 +471,13 @@ impl EntityBase {
         clippy::large_types_passed_by_value,
         reason = "EntityBaseState is an owned construction snapshot built with with_* helpers"
     )]
-    pub fn new_with_state(id: i32, state: EntityBaseState, world: Weak<World>) -> Self {
-        Self::with_uuid_and_state(id, Uuid::new_v4(), state, world)
+    pub fn new_with_state(
+        id: i32,
+        state: EntityBaseState,
+        world: Weak<World>,
+        this: WeakSelf,
+    ) -> Self {
+        Self::with_uuid_and_state(id, Uuid::new_v4(), state, world, this)
     }
 
     /// Creates a new `EntityBase` with the specified UUID.
@@ -444,8 +490,15 @@ impl EntityBase {
         position: DVec3,
         dimensions: EntityDimensions,
         world: Weak<World>,
+        this: WeakSelf,
     ) -> Self {
-        Self::with_uuid_and_state(id, uuid, EntityBaseState::new(position, dimensions), world)
+        Self::with_uuid_and_state(
+            id,
+            uuid,
+            EntityBaseState::new(position, dimensions),
+            world,
+            this,
+        )
     }
 
     /// Creates a new `EntityBase` with the specified UUID and restored movement state.
@@ -462,26 +515,71 @@ impl EntityBase {
         uuid: Uuid,
         state: EntityBaseState,
         world: Weak<World>,
+        this: WeakSelf,
+    ) -> Self {
+        Self::with_world(
+            id,
+            uuid,
+            SyncMutex::new(state),
+            EntityWorld::Fixed(world),
+            this,
+        )
+    }
+
+    pub(crate) fn for_player(
+        id: i32,
+        uuid: Uuid,
+        dimensions: EntityDimensions,
+        world: Arc<ArcSwap<World>>,
+        this: WeakSelf,
+    ) -> Self {
+        Self::with_world(
+            id,
+            uuid,
+            SyncMutex::new(EntityBaseState::new(DVec3::ZERO, dimensions)),
+            EntityWorld::Player(world),
+            this,
+        )
+    }
+
+    fn with_world(
+        id: i32,
+        uuid: Uuid,
+        state: SyncMutex<EntityBaseState>,
+        world: EntityWorld,
+        this: WeakSelf,
     ) -> Self {
         Self {
             damage_history: DamageHistoryBinding::default(),
             generation: EntityGeneration::next(),
             id,
             uuid,
-            world: SyncMutex::new(world),
-            state: SyncMutex::new(state),
+            world,
+            state,
             save_data: SyncMutex::new(EntityBaseSaveData::new()),
             movement_trace: SyncMutex::new(EntityMovementTrace::default()),
             lifecycle: SyncMutex::new(EntityLifecycleState::new()),
+            removed: AtomicBool::new(false),
             relationships: SyncMutex::new(EntityRelationshipState::default()),
+            riding_links: AtomicU8::new(0),
             portal_process: SyncMutex::new(None),
             level_callback: SyncMutex::new(Arc::new(NullEntityCallback)),
+            this,
         }
+    }
+
+    /// Returns a shared handle to the entity this base belongs to.
+    ///
+    /// `None` while the entity is still being built or is being dropped, so
+    /// constructors and `Drop` impls cannot rely on it.
+    #[must_use]
+    pub fn shared(&self) -> Option<SharedEntity> {
+        self.this.0.as_ref()?.upgrade()
     }
 
     /// Creates a base from persistent vanilla entity fields.
     #[must_use]
-    pub fn from_load(load: EntityBaseLoad, dimensions: EntityDimensions) -> Self {
+    pub fn from_load(load: EntityBaseLoad, dimensions: EntityDimensions, this: WeakSelf) -> Self {
         let base = Self::with_uuid_and_state(
             load.id,
             load.uuid,
@@ -492,6 +590,7 @@ impl EntityBase {
                 .with_fire_freeze_state(load.fire_freeze)
                 .with_on_ground(load.on_ground),
             load.world,
+            this,
         );
         base.replace_save_data(load.save_data);
         base
@@ -720,14 +819,20 @@ impl EntityBase {
     /// Reads the push inputs under one lock, or `None` while riding so the caller
     /// falls back to the regular push callbacks.
     pub(crate) fn unmounted_push_state(&self) -> Option<EntityPushState> {
-        let mut relationships = self.relationships.lock();
-
-        if relationships.vehicle().is_some() {
-            return None;
-        }
-
-        let is_vehicle = relationships.first_passenger().is_some();
-        drop(relationships);
+        let is_vehicle = if self.riding_links.load(Ordering::Acquire) == 0 {
+            false
+        } else {
+            let (riding, is_vehicle) = self.with_riding_links(|relationships| {
+                (
+                    relationships.vehicle().is_some(),
+                    relationships.first_passenger().is_some(),
+                )
+            });
+            if riding {
+                return None;
+            }
+            is_vehicle
+        };
 
         let state = self.state.lock();
 
@@ -827,6 +932,24 @@ impl EntityBase {
         self.state.lock().requires_precise_position
     }
 
+    /// Reads the tracker's movement state, consuming the pending predicted
+    /// movement and position sync.
+    #[must_use]
+    pub fn take_tracker_snapshot(&self) -> EntityTrackerSnapshot {
+        let mut state = self.state.lock();
+        EntityTrackerSnapshot {
+            position: state.position,
+            velocity: state.velocity,
+            rotation: state.rotation,
+            movement_flags: state.movement_flags,
+            needs_velocity_sync: state.needs_velocity_sync,
+            hurt_marked: state.hurt_marked,
+            requires_precise_position: state.requires_precise_position,
+            predicted_movement: mem::take(&mut state.predicted_movement),
+            sync_position: mem::take(&mut state.sync_position),
+        }
+    }
+
     /// Sets whether tracker movement sync must send a full position packet.
     pub fn set_requires_precise_position(&self, requires_precise_position: bool) {
         self.state.lock().requires_precise_position = requires_precise_position;
@@ -840,35 +963,39 @@ impl EntityBase {
         self.state.lock().sync_position = true;
     }
 
-    pub(crate) fn take_movement_interpolation(&self) -> (DVec3, bool) {
-        let mut state = self.state.lock();
-        (
-            take(&mut state.predicted_movement),
-            take(&mut state.sync_position),
-        )
-    }
-
     /// Gets the world this entity is in.
     ///
     /// Returns `None` if the world has been dropped.
     #[inline]
     pub fn level(&self) -> Option<Arc<World>> {
-        self.world.lock().upgrade()
+        match &self.world {
+            EntityWorld::Fixed(world) => world.upgrade(),
+            EntityWorld::Player(world) => Some(world.load_full()),
+        }
     }
 
     /// Gets the vehicle this entity is riding, if it is still loaded.
     pub fn vehicle(&self) -> Option<SharedEntity> {
-        self.relationships.lock().vehicle()
+        if !self.has_riding_link(Self::HAS_VEHICLE) {
+            return None;
+        }
+        self.with_riding_links(EntityRelationshipState::vehicle)
     }
 
     /// Gets this entity's direct passengers, pruning stale weak references.
     pub fn passengers(&self) -> Vec<SharedEntity> {
-        self.relationships.lock().passengers()
+        if !self.has_riding_link(Self::HAS_PASSENGERS) {
+            return Vec::new();
+        }
+        self.with_riding_links(EntityRelationshipState::passengers)
     }
 
     /// Gets this entity's first direct passenger, if present.
     pub fn first_passenger(&self) -> Option<SharedEntity> {
-        self.relationships.lock().first_passenger()
+        if !self.has_riding_link(Self::HAS_PASSENGERS) {
+            return None;
+        }
+        self.with_riding_links(EntityRelationshipState::first_passenger)
     }
 
     /// Returns true when this entity has at least one direct passenger.
@@ -878,7 +1005,29 @@ impl EntityBase {
 
     /// Returns true when the entity ID is a direct passenger.
     pub fn has_passenger_id(&self, passenger_id: i32) -> bool {
-        self.relationships.lock().has_passenger_id(passenger_id)
+        self.has_riding_link(Self::HAS_PASSENGERS)
+            && self.with_riding_links(|relationships| relationships.has_passenger_id(passenger_id))
+    }
+
+    fn has_riding_link(&self, link: u8) -> bool {
+        self.riding_links.load(Ordering::Acquire) & link != 0
+    }
+
+    /// Runs `f` on the locked riding links, then records which links it left
+    /// behind. Every access to the vehicle or the passengers goes through here,
+    /// including reads, because reading prunes links to dropped entities.
+    fn with_riding_links<R>(&self, f: impl FnOnce(&mut EntityRelationshipState) -> R) -> R {
+        let mut relationships = self.relationships.lock();
+        let result = f(&mut relationships);
+        let mut links = 0;
+        if relationships.vehicle.is_some() {
+            links |= Self::HAS_VEHICLE;
+        }
+        if !relationships.passengers.is_empty() {
+            links |= Self::HAS_PASSENGERS;
+        }
+        self.riding_links.store(links, Ordering::Release);
+        result
     }
 
     /// Returns the vanilla boarding cooldown in ticks.
@@ -888,7 +1037,7 @@ impl EntityBase {
 
     /// Removes a direct passenger by entity ID.
     pub(crate) fn remove_passenger_id(&self, passenger_id: i32) -> bool {
-        self.relationships.lock().remove_passenger_id(passenger_id)
+        self.with_riding_links(|relationships| relationships.remove_passenger_id(passenger_id))
     }
 
     /// Stops riding the current vehicle, if any.
@@ -913,17 +1062,20 @@ impl EntityBase {
             return;
         }
 
-        passenger.base().relationships.lock().vehicle = Some(Arc::downgrade(vehicle));
+        passenger.base().with_riding_links(|relationships| {
+            relationships.vehicle = Some(Arc::downgrade(vehicle));
+        });
         let passenger_ref = Arc::downgrade(passenger);
-        let mut vehicle_relationships = vehicle.base().relationships.lock();
-        let first_passenger_is_player = vehicle_relationships
-            .first_passenger()
-            .is_some_and(|first| first.entity_type() == &vanilla_entities::PLAYER);
-        if passenger.entity_type() == &vanilla_entities::PLAYER && !first_passenger_is_player {
-            vehicle_relationships.passengers.insert(0, passenger_ref);
-        } else {
-            vehicle_relationships.passengers.push(passenger_ref);
-        }
+        vehicle.base().with_riding_links(|vehicle_relationships| {
+            let first_passenger_is_player = vehicle_relationships
+                .first_passenger()
+                .is_some_and(|first| first.entity_type() == &vanilla_entities::PLAYER);
+            if passenger.entity_type() == &vanilla_entities::PLAYER && !first_passenger_is_player {
+                vehicle_relationships.passengers.insert(0, passenger_ref);
+            } else {
+                vehicle_relationships.passengers.push(passenger_ref);
+            }
+        });
     }
 
     /// Sets the vanilla boarding cooldown in ticks.
@@ -933,26 +1085,19 @@ impl EntityBase {
 
     /// Advances the base-tick movement and relationship state Steel currently implements.
     pub fn advance_base_tick_state(&self) {
-        self.clear_in_block_state_for_base_tick();
-        self.set_old_rotation_to_current();
-        self.compute_known_speed();
-        self.decrement_boarding_cooldown();
-    }
+        {
+            let mut state = self.state.lock();
+            state.in_block_state = None;
+            state.old_rotation = state.rotation;
+            state.compute_known_speed();
+        }
 
-    /// Clears vanilla `inBlockState` at the start of base tick.
-    fn clear_in_block_state_for_base_tick(&self) {
-        self.state.lock().in_block_state = None;
+        self.decrement_boarding_cooldown();
     }
 
     /// Computes vanilla `lastKnownSpeed` from the previous base-tick position.
     pub fn compute_known_speed(&self) {
-        let mut state = self.state.lock();
-        let previous_position = match state.last_known_position {
-            Some(position) => position,
-            None => state.position,
-        };
-        state.last_known_speed = state.position - previous_position;
-        state.last_known_position = Some(state.position);
+        self.state.lock().compute_known_speed();
     }
 
     fn decrement_boarding_cooldown(&self) {
@@ -970,29 +1115,18 @@ impl EntityBase {
         }
     }
 
-    /// Updates the world reference used by this entity.
-    pub(crate) fn set_world(&self, world: Weak<World>) {
-        *self.world.lock() = world;
-    }
-
     /// Marks this entity as waiting for a prepared world change.
     pub fn begin_pending_world_change(&self) -> Option<PendingWorldChangeToken> {
-        let mut lifecycle = self.lifecycle.lock();
-        if lifecycle.removal_reason.is_some() || lifecycle.pending_world_change.is_some() {
-            return None;
-        }
-        let token = lifecycle.next_world_change_token();
-        lifecycle.pending_world_change = Some(token);
-        Some(token)
+        self.reserve_world_change(None)
     }
 
-    /// Marks a live or killed player as waiting for respawn preparation.
-    ///
-    /// Killed players remain eligible because their async spawn search may need
-    /// to be retried after the death animation removes their live entity.
-    pub(crate) fn begin_pending_player_respawn(&self) -> Option<PendingWorldChangeToken> {
+    /// End credits can detach the player before respawn.
+    pub(crate) fn reserve_world_change(
+        &self,
+        allowed_removal: Option<RemovalReason>,
+    ) -> Option<PendingWorldChangeToken> {
         let mut lifecycle = self.lifecycle.lock();
-        if !matches!(lifecycle.removal_reason, None | Some(RemovalReason::Killed))
+        if lifecycle.removal_reason.is_some() && lifecycle.removal_reason != allowed_removal
             || lifecycle.pending_world_change.is_some()
         {
             return None;
@@ -1027,7 +1161,7 @@ impl EntityBase {
     /// Returns true if the entity has been marked for removal.
     #[inline]
     pub fn is_removed(&self) -> bool {
-        self.lifecycle.lock().removal_reason.is_some()
+        self.removed.load(Ordering::Acquire)
     }
 
     /// Returns the reason this entity was removed, if it has been removed.
@@ -1038,14 +1172,30 @@ impl EntityBase {
 
     /// Marks the entity as removed with the given reason.
     ///
-    /// Notifies the level callback on first removal.
-    pub fn set_removed(&self, reason: RemovalReason) {
+    /// Notifies the level callback on first removal, and returns whether this
+    /// was the first removal. [`Entity::set_removed`] runs the dismounting
+    /// between `mark_removed` and `finish_removal` instead.
+    pub fn set_removed(&self, reason: RemovalReason) -> bool {
+        let Some(callback) = self.mark_removed(reason) else {
+            return false;
+        };
+        self.finish_removal(callback, reason);
+        true
+    }
+
+    /// Records the removal and returns the level callback to notify, or
+    /// `None` when the entity was already removed.
+    pub(crate) fn mark_removed(
+        &self,
+        reason: RemovalReason,
+    ) -> Option<Arc<dyn EntityLevelCallback>> {
         let (callback, released) = {
             let mut lifecycle = self.lifecycle.lock();
             if lifecycle.removal_reason.is_some() {
                 (None, None)
             } else {
                 lifecycle.removal_reason = Some(reason);
+                self.removed.store(true, Ordering::Release);
                 lifecycle.pending_world_change = None;
                 (
                     Some(self.level_callback.lock().clone()),
@@ -1054,12 +1204,19 @@ impl EntityBase {
             }
         };
         drop(released);
+        callback
+    }
 
-        if let Some(callback) = callback {
-            self.detach_from_relationships(reason);
-            callback.on_remove(reason);
-            *self.level_callback.lock() = Arc::new(NullEntityCallback);
-        }
+    /// Drops whatever riding relationships are left, notifies `callback` and
+    /// disconnects the entity from its world.
+    pub(crate) fn finish_removal(
+        &self,
+        callback: Arc<dyn EntityLevelCallback>,
+        reason: RemovalReason,
+    ) {
+        self.detach_from_relationships(reason);
+        callback.on_remove(reason);
+        *self.level_callback.lock() = Arc::new(NullEntityCallback);
     }
 
     fn detach_from_relationships(&self, reason: RemovalReason) {
@@ -1070,12 +1227,11 @@ impl EntityBase {
     }
 
     fn stop_riding_relationship(&self) {
-        let vehicle = {
-            let mut relationships = self.relationships.lock();
+        let vehicle = self.with_riding_links(|relationships| {
             let vehicle = relationships.vehicle();
             relationships.vehicle = None;
             vehicle
-        };
+        });
 
         if let Some(vehicle) = vehicle {
             vehicle.base().remove_passenger_id(self.id);
@@ -1084,12 +1240,11 @@ impl EntityBase {
     }
 
     fn eject_passenger_relationships(&self) {
-        let passengers = {
-            let mut relationships = self.relationships.lock();
+        let passengers = self.with_riding_links(|relationships| {
             let passengers = relationships.passengers();
             relationships.passengers.clear();
             passengers
-        };
+        });
 
         for passenger in passengers {
             if passenger.base().clear_vehicle_if(self.id) {
@@ -1099,14 +1254,13 @@ impl EntityBase {
     }
 
     fn clear_vehicle_if(&self, vehicle_id: i32) -> bool {
-        {
-            let mut relationships = self.relationships.lock();
-            let Some(vehicle) = relationships.vehicle() else {
-                return false;
-            };
-            if vehicle.id() != vehicle_id {
-                return false;
-            }
+        let rides_vehicle = |relationships: &mut EntityRelationshipState| {
+            relationships
+                .vehicle()
+                .is_some_and(|vehicle| vehicle.id() == vehicle_id)
+        };
+        if !self.with_riding_links(rides_vehicle) {
+            return false;
         }
 
         if let Err(error) = self.try_set_position(self.position()) {
@@ -1116,15 +1270,13 @@ impl EntityBase {
             );
         }
 
-        let mut relationships = self.relationships.lock();
-        let Some(vehicle) = relationships.vehicle() else {
-            return false;
-        };
-        if vehicle.id() != vehicle_id {
-            return false;
-        }
-        relationships.vehicle = None;
-        true
+        self.with_riding_links(|relationships| {
+            if !rides_vehicle(relationships) {
+                return false;
+            }
+            relationships.vehicle = None;
+            true
+        })
     }
 
     /// Clears the removed flag and returns whether the entity had been removed.
@@ -1135,6 +1287,7 @@ impl EntityBase {
         let mut lifecycle = self.lifecycle.lock();
         let was_removed = lifecycle.removal_reason.is_some();
         lifecycle.removal_reason = None;
+        self.removed.store(false, Ordering::Release);
         lifecycle.pending_world_change = None;
         self.damage_history.clear_removed();
         was_removed
@@ -1212,9 +1365,13 @@ impl EntityBase {
         state.old_rotation.0 = state.rotation.0;
     }
 
-    /// Sets the old-rotation snapshot explicitly, normalizing the angles.
+    /// Keeps full turns for interpolation.
+    ///
+    /// # Panics
+    /// Panics if either angle is non-finite.
     pub fn set_old_rotation(&self, old_rotation: (f32, f32)) {
-        self.state.lock().old_rotation = normalize_rotation(old_rotation);
+        assert!(old_rotation.0.is_finite() && old_rotation.1.is_finite());
+        self.state.lock().old_rotation = old_rotation;
     }
 
     /// Records a movement segment for vanilla block-contact effects.

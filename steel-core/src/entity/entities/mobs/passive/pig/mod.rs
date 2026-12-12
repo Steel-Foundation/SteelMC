@@ -1,45 +1,48 @@
-//! Pig entity implementation.
-//!
-//! This is the first concrete pathfinder mob foundation.
+//! Vanilla Pig entity: variants, saddles and carrot-on-a-stick steering.
 
-use std::str::FromStr;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use glam::DVec3;
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::NbtCompound;
 
 use steel_macros::entity_behavior;
 use steel_registry::data_components::vanilla_components::{PIG_SOUND_VARIANT, PIG_VARIANT};
-use steel_registry::entity_type::{
-    EntityAttachmentPoint, EntityAttachments, EntityDimensions, EntityTypeRef,
-};
+use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
-use steel_registry::pig_sound_variant::{PigAge, PigSoundVariantRef};
-use steel_registry::pig_variant::PigVariantRef;
+use steel_registry::pig_sound_variant::{PigAge, PigSoundVariantRef, PigSoundVariantRegistry};
+use steel_registry::pig_variant::{PigVariantRef, PigVariantRegistry};
 use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_entity_data::PigEntityData;
 use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::{
-    REGISTRY, RegistryExt, RegistryReference, TaggedRegistryExt, sound_events, vanilla_attributes,
-    vanilla_items,
+    REGISTRY, RegistryReference, TaggedRegistryExt, sound_events, vanilla_attributes, vanilla_items,
 };
+use steel_registry::{SoundVariantRegistry as _, SpawnVariantRegistry as _};
 use steel_utils::locks::SyncMutex;
-use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::types::InteractionHand;
-use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, Identifier};
+use steel_utils::{BlockPos, BlockStateId};
 
 use crate::behavior::InteractionResult;
+use crate::entity::EntitySpawnReason;
+use crate::entity::EntityTable;
+use crate::entity::LivingTable;
+use crate::entity::MobTable;
+use crate::entity::SharedEntity;
+use crate::entity::SpawnGroupData;
+use crate::entity::ageable;
+use crate::entity::ageable::{Age, AgeableProps, AgeableTable};
 use crate::entity::ai::goal::{
     BreedGoal, FloatGoal, FollowParentGoal, LookAtPlayerGoal, PanicGoal, RandomLookAroundGoal,
     TemptGoal, WaterAvoidingRandomStrollGoal,
 };
-use crate::entity::damage::DamageSource;
+use crate::entity::animal::{self, AnimalProps, AnimalTable, Breeding};
+use crate::entity::item_based_steering::ItemBasedSteering;
+use crate::entity::living_entity;
+use crate::entity::mob;
+use crate::entity::prelude::*;
+use crate::entity::variant::{self, Variants};
 use crate::entity::{
-    AgeableMob, AgeableMobBase, Animal, AnimalBase, DefaultEntityPush, Entity, EntityBase,
-    EntityBaseLoad, EntityPose, EntitySpawnReason, EntitySyncedData, ItemBasedSteering,
-    ItemSteerable, LivingEntity, LivingEntityBase, LivingEntitySyncedData, Mob, MobBase,
-    MoveResult, PathfinderMob, SharedEntity, SpawnGroupData, SpawnRule, sync_dirty_mob_effects,
+    EntityBase, EntityProps, ItemSteerable, LivingEntityBase, LivingProps, MobBase, MobProps,
+    SpawnRule,
 };
 use crate::inventory::equipment::EquipmentSlot;
 use crate::player::Player;
@@ -50,42 +53,68 @@ use crate::worldgen::spawn::finalize::{
 };
 use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 
-const PIG_BABY_PASSENGER_ATTACHMENTS: [EntityAttachmentPoint; 1] =
-    [EntityAttachmentPoint::new(0.0, 0.5, 0.0)];
-const PIG_BABY_DIMENSIONS: EntityDimensions = EntityDimensions::new_with_attachments(
-    0.45,
-    0.45,
-    0.40625,
-    EntityAttachments::new(&PIG_BABY_PASSENGER_ATTACHMENTS, &[], &[], &[]),
-);
-
 /// Vanilla pig entity.
+// TODO: `Pig.thunderHit` turns pigs into zombified piglins once lightning bolts and
+// `ZombifiedPiglin` are ported.
 #[entity_behavior(class = "Pig", spawn_rule)]
+#[derive(Entity)]
+#[entity(save = variant::save, load = variant::load)]
 pub struct PigEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
+    #[entity(component)]
     living_base: LivingEntityBase,
+    #[entity(component)]
     mob_base: MobBase,
-    ageable_base: AgeableMobBase,
-    animal_base: AnimalBase,
+    #[entity(component)]
+    age: Age,
+    #[entity(component)]
+    breeding: Breeding,
     steering: SyncMutex<ItemBasedSteering>,
     entity_data: SyncMutex<PigEntityData>,
 }
 
-// SAFETY: This key is owned by Steel and uniquely identifies `PigEntity`.
-unsafe impl DowncastType for PigEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/pig");
+impl FromEntityBase for PigEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        let mut entity_data = PigEntityData::new();
+        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
+        Self {
+            base,
+            entity_type,
+            living_base,
+            mob_base: MobBase::new(Self::construct),
+            age: Age::new(),
+            breeding: Breeding::new(),
+            steering: SyncMutex::new(ItemBasedSteering::new()),
+            entity_data: SyncMutex::new(entity_data),
+        }
+    }
+}
+
+impl AgeableTable for PigEntity {
+    const AGEABLE: AgeableProps<Self> = AgeableProps {
+        breed_offspring: variant::breed_offspring::<Self>,
+        ..animal::ageable_props()
+    };
+}
+
+impl AnimalTable for PigEntity {
+    const ANIMAL: AnimalProps<Self> = AnimalProps {
+        is_food: |_, item_stack| Self::is_food(item_stack),
+        play_eating_sound: |pig| pig.living().make_sound(Some(pig.sound_set().eat_sound)),
+        ..AnimalProps::new()
+    };
 }
 
 impl PigEntity {
     /// Vanilla `SpawnPlacements` predicate: `Animal.checkAnimalSpawnRules`.
     pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, random| {
-        <Self as Animal>::check_animal_spawn_rules(entity_type, level, spawn_reason, pos, random)
+        animal::check_animal_spawn_rules(entity_type, level, spawn_reason, pos, random)
     };
 
     pub(crate) const WORLDGEN_SPAWN_RULE: WorldgenSpawnRule =
         WorldgenSpawnRule::new(|level, spawn_reason, pos| {
-            <Self as Animal>::check_animal_spawn_placement(level, spawn_reason, pos)
+            animal::check_animal_spawn_placement(level, spawn_reason, pos)
         });
 
     pub(crate) const WORLDGEN_SPAWN_GROUP: SpawnGroupFactory = |run| {
@@ -103,164 +132,149 @@ impl PigEntity {
         });
     };
 
-    /// Creates a new pig entity.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
-        Self::new_with_base(
-            EntityBase::new(id, position, entity_type.dimensions, world),
-            entity_type,
-        )
+    /// `Mob`'s constructor registers goals before `Animal`'s sets its malus.
+    fn construct(mob_base: &MobBase) {
+        Self::register_goals(mob_base);
+        animal::construct(mob_base);
     }
 
-    /// Creates a pig entity from saved base data.
-    #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
-        Self::new_with_base(
-            EntityBase::from_load(load, entity_type.dimensions),
-            entity_type,
-        )
-    }
-
-    fn new_with_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        let living_base = LivingEntityBase::new(entity_type);
-        let mob_base = MobBase::new();
-        let ageable_base = AgeableMobBase::new();
-        let animal_base = AnimalBase::new();
-        AnimalBase::initialize_pathfinding_malus(&mob_base);
-        let steering = SyncMutex::new(ItemBasedSteering::new());
-        let mut entity_data = PigEntityData::new();
-        living_base.initialize_synced_data(&mut entity_data);
-        {
-            let mut goal_selector = mob_base.goal_selector().lock();
-            goal_selector.add_goal(0, FloatGoal::new(&mob_base));
-            goal_selector.add_goal(1, PanicGoal::new(1.25));
-            goal_selector.add_goal(3, BreedGoal::new(1.0));
-            goal_selector.add_goal(
-                4,
-                TemptGoal::new(
-                    1.2,
-                    |item_stack| item_stack.is(&vanilla_items::CARROT_ON_A_STICK),
-                    false,
-                ),
-            );
-            goal_selector.add_goal(
-                4,
-                TemptGoal::new(
-                    1.2,
-                    |item_stack| {
-                        REGISTRY
-                            .items
-                            .is_in_tag(item_stack.item(), ItemTag::PIG_FOOD)
-                    },
-                    false,
-                ),
-            );
-            goal_selector.add_goal(5, FollowParentGoal::new(1.1));
-            goal_selector.add_goal(6, WaterAvoidingRandomStrollGoal::new(1.0));
-            goal_selector.add_goal(7, LookAtPlayerGoal::new(6.0));
-            goal_selector.add_goal(8, RandomLookAroundGoal::new());
-        }
-
-        Self {
-            base,
-            entity_type,
-            living_base,
-            mob_base,
-            ageable_base,
-            animal_base,
-            steering,
-            entity_data: SyncMutex::new(entity_data),
-        }
-    }
-
-    /// Sets the current pig variant by registry entry.
-    pub fn set_variant(&self, variant: PigVariantRef) {
-        self.entity_data
-            .lock()
-            .variant
-            .set(RegistryReference::new(variant));
-    }
-
-    /// Returns the current pig variant.
-    #[must_use]
-    pub fn variant(&self) -> PigVariantRef {
-        self.entity_data.lock().variant.get().value()
-    }
-
-    /// Sets the current pig sound variant by registry entry.
-    pub fn set_sound_variant(&self, sound_variant: PigSoundVariantRef) {
-        self.entity_data
-            .lock()
-            .sound_variant
-            .set(RegistryReference::new(sound_variant));
-    }
-
-    /// Returns the current pig sound variant.
-    #[must_use]
-    pub fn sound_variant(&self) -> PigSoundVariantRef {
-        self.entity_data.lock().sound_variant.get().value()
-    }
-
-    fn set_variant_by_key(&self, key: &Identifier) -> bool {
-        let Some(variant) = REGISTRY.pig_variants.by_key(key) else {
-            return false;
-        };
-        self.set_variant(variant);
-        true
-    }
-
-    fn set_sound_variant_by_key(&self, key: &Identifier) {
-        if let Some(sound_variant) = REGISTRY.pig_sound_variants.by_key(key) {
-            self.set_sound_variant(sound_variant);
-        }
-    }
-
-    fn current_sound_set(&self) -> &'static PigAge {
-        let sound_variant = self.sound_variant();
-        if AgeableMob::is_baby(self) {
-            &sound_variant.baby_sounds
-        } else {
-            &sound_variant.adult_sounds
-        }
-    }
-
-    fn set_ridden_rotation(&self, controller_yaw: f32, controller_pitch: f32) {
-        self.set_rotation((controller_yaw, controller_pitch * 0.5));
-        self.base.set_old_yaw_to_current();
-        let yaw = self.rotation().0;
-        self.set_y_body_rot(yaw);
-        self.set_y_head_rot(yaw);
-    }
-
-    /// Returns whether the stack is vanilla pig food.
+    /// `Pig.isFood`.
     #[must_use]
     pub fn is_food(item_stack: &ItemStack) -> bool {
         REGISTRY
             .items
             .is_in_tag(item_stack.item(), ItemTag::PIG_FOOD)
     }
-}
 
-impl DefaultEntityPush for PigEntity {}
-
-impl Entity for PigEntity {
-    fn is_hard_collision_relevant(&self) -> bool {
-        false
+    /// `Pig.registerGoals`.
+    fn register_goals(mob_base: &MobBase) {
+        let goal_selector = mob_base.goal_selector();
+        goal_selector.add_goal(0, FloatGoal::new(mob_base));
+        goal_selector.add_goal(1, PanicGoal::new(1.25));
+        goal_selector.add_goal(3, BreedGoal::new(1.0));
+        goal_selector.add_goal(
+            4,
+            TemptGoal::new(
+                1.2,
+                |item_stack| item_stack.is(&vanilla_items::CARROT_ON_A_STICK),
+                false,
+            ),
+        );
+        goal_selector.add_goal(4, TemptGoal::new(1.2, Self::is_food, false));
+        goal_selector.add_goal(5, FollowParentGoal::new(1.1));
+        goal_selector.add_goal(6, WaterAvoidingRandomStrollGoal::new(1.0));
+        goal_selector.add_goal(7, LookAtPlayerGoal::new(6.0));
+        goal_selector.add_goal(8, RandomLookAroundGoal::new());
     }
 
-    fn as_default_entity_push(&self) -> Option<&dyn DefaultEntityPush> {
-        Some(self)
+    /// `Pig.getSoundSet`: the baby or adult sounds of the sound variant.
+    fn sound_set(&self) -> &'static PigAge {
+        let sound_variant = self.sound_variant();
+        if self.animal().is_baby() {
+            &sound_variant.baby_sounds
+        } else {
+            &sound_variant.adult_sounds
+        }
     }
 
-    fn base(&self) -> &EntityBase {
-        &self.base
+    /// `Pig.mobInteract` before `super`: a player without food mounts a saddled pig.
+    fn ride(&self, player: &Player, hand: InteractionHand) -> Option<InteractionResult> {
+        let has_food = Self::is_food(player.inventory.lock().get_item_in_hand(hand));
+        if has_food
+            || !self.mob().is_saddled()
+            || self.is_vehicle()
+            || player.is_secondary_use_active()
+        {
+            return None;
+        }
+
+        if let Some(pig) = self
+            .level()
+            .and_then(|world| world.get_entity_by_id(self.id()))
+        {
+            player.start_riding(&pig);
+        }
+        Some(InteractionResult::Success)
     }
 
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
+    /// `Pig.mobInteract` after `super` declined: equip a held saddle.
+    fn put_on_saddle(&self, player: &Player, hand: InteractionHand) -> InteractionResult {
+        let held = player.inventory.lock().get_item_in_hand(hand).clone();
+        if self
+            .living()
+            .is_equippable_in_slot(&held, EquipmentSlot::Saddle)
+        {
+            return self
+                .living()
+                .interact_living_entity_with_equippable(player, hand);
+        }
+        InteractionResult::Pass
     }
 
-    fn apply_implicit_item_components(&self, item_stack: &ItemStack) {
+    /// `Pig.tickRidden`: face where the rider looks and run the boost.
+    /// `Pig.tickRidden`: after `super`, faces where the rider looks and ticks
+    /// the boost.
+    fn living_tick_ridden(&self, controller: &Player, ridden_input: DVec3) {
+        living_entity::tick_ridden(self, controller, ridden_input);
+        let (yaw, pitch) = controller.rotation();
+        self.set_rotation((yaw, pitch * 0.5));
+        self.base.set_old_yaw_to_current();
+        let yaw = self.rotation().0;
+        self.set_y_body_rot(yaw);
+        self.set_y_head_rot(yaw);
+        self.tick_boost();
+    }
+
+    /// `Pig.mobInteract`: mounting a saddled pig comes before `super`,
+    /// saddling after `super` declined.
+    fn mob_interact(&self, player: &Player, hand: InteractionHand) -> InteractionResult {
+        if let Some(result) = self.ride(player, hand) {
+            return result;
+        }
+        let result = animal::mob_interact(self, player, hand);
+        if result.consumes_action() {
+            return result;
+        }
+        self.put_on_saddle(player, hand)
+    }
+
+    /// `Pig.finalizeSpawn` picks the variants before `super`.
+    fn mob_finalize_spawn(
+        &self,
+        world: &Arc<World>,
+        difficulty: DifficultyInstance,
+        reason: EntitySpawnReason,
+        group_data: Option<SpawnGroupData>,
+    ) -> Option<SpawnGroupData> {
+        variant::pick_spawn_variants(self, world);
+        ageable::finalize_spawn(self, world, difficulty, reason, group_data)
+    }
+
+    fn living_ridden_speed(&self, _: &Player) -> f32 {
+        let movement_speed = self
+            .living()
+            .attributes()
+            .lock()
+            .required_value(vanilla_attributes::MOVEMENT_SPEED);
+        (movement_speed * 0.225 * f64::from(self.boost_factor())) as f32
+    }
+
+    /// The saddle slot is the pig's own; other slots fall to `super`.
+    fn living_can_use_slot(&self, slot: EquipmentSlot) -> bool {
+        if slot == EquipmentSlot::Saddle {
+            return self.is_alive() && !self.animal().is_baby();
+        }
+        living_entity::can_use_slot(self, slot)
+    }
+
+    fn living_equip_sound(&self, slot: EquipmentSlot, stack: &ItemStack) -> Option<SoundEventRef> {
+        if slot == EquipmentSlot::Saddle {
+            return Some(&sound_events::ENTITY_PIG_SADDLE);
+        }
+        living_entity::equip_sound(self, slot, stack)
+    }
+
+    fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
         if let Some(variant) = item_stack.get(PIG_VARIANT) {
             self.set_variant(variant.value());
         }
@@ -269,207 +283,84 @@ impl Entity for PigEntity {
         }
     }
 
-    fn base_tick(&self) {
-        Mob::base_tick_mob(self);
+    fn entity_play_step_sound(&self, _pos: BlockPos, _block_state: BlockStateId) {
+        self.play_sound(self.sound_set().step_sound, 0.15, 1.0);
     }
 
-    fn dimensions_for_pose(&self, _pose: EntityPose) -> EntityDimensions {
-        let scale = LivingEntity::get_scale(self);
-        if AgeableMob::is_baby(self) {
-            PIG_BABY_DIMENSIONS.scale(scale)
-        } else if self.entity_type.fixed {
-            self.entity_type.dimensions
-        } else {
-            self.entity_type.dimensions.scale(scale)
-        }
-    }
-
-    fn controlling_passenger(&self) -> Option<SharedEntity> {
-        if self.is_saddled()
+    /// `Pig.getControllingPassenger` before `super`: a rider holding a carrot
+    /// on a stick steers a saddled pig.
+    fn rider_with_carrot(&self) -> Option<SharedEntity> {
+        if self.mob().is_saddled()
             && let Some(passenger) = self.first_passenger()
             && passenger.as_player().is_some_and(|player| {
-                let mut is_holding_carrot_on_a_stick =
-                    |item_stack: &ItemStack| item_stack.is(&vanilla_items::CARROT_ON_A_STICK);
-                player.is_holding(&mut is_holding_carrot_on_a_stick)
+                player.living().is_holding(&mut |item_stack: &ItemStack| {
+                    item_stack.is(&vanilla_items::CARROT_ON_A_STICK)
+                })
             })
         {
             return Some(passenger);
         }
-
-        self.controlling_passenger_mob()
-    }
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn update_data_before_sync(&self) {
-        if let Some(display) = sync_dirty_mob_effects(&self.living_base, &self.entity_data) {
-            self.entity_data
-                .set_base_glowing_flag(self.has_glowing_tag() || display.glowing);
-        }
-    }
-
-    fn play_step_sound(&self, _pos: BlockPos, _block_state: BlockStateId) {
-        self.play_sound(self.current_sound_set().step_sound, 0.15, 1.0);
-    }
-
-    fn save_additional(&self, nbt: &mut NbtCompound) {
-        self.save_mob(nbt);
-        self.save_ageable_mob(nbt);
-        self.save_animal(nbt);
-        nbt.insert("variant", self.variant().key.to_string());
-        nbt.insert("sound_variant", self.sound_variant().key.to_string());
-    }
-
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.load_mob(nbt);
-        self.load_ageable_mob(nbt);
-        self.load_animal(nbt);
-
-        if let Some(variant) = nbt.string("variant")
-            && let Ok(key) = Identifier::from_str(variant.to_str().as_ref())
-        {
-            self.set_variant_by_key(&key);
-        }
-        if let Some(sound_variant) = nbt.string("sound_variant")
-            && let Ok(key) = Identifier::from_str(sound_variant.to_str().as_ref())
-        {
-            self.set_sound_variant_by_key(&key);
-        }
+        None
     }
 }
 
-impl LivingEntity for PigEntity {
-    fn living_base(&self) -> &LivingEntityBase {
-        &self.living_base
+impl MobTable for PigEntity {
+    const MOB: MobProps<Self> = MobProps {
+        ambient_sound: |pig| Some(pig.sound_set().ambient_sound),
+        mob_interact: Self::mob_interact,
+        finalize_spawn: Self::mob_finalize_spawn,
+        ..animal::mob_props()
+    };
+}
+
+impl LivingTable for PigEntity {
+    const LIVING: LivingProps<Self> = LivingProps {
+        hurt_sound: |pig, _| Some(pig.sound_set().hurt_sound),
+        death_sound: |pig| Some(pig.sound_set().death_sound),
+        ridden_input: |_, _, _| DVec3::new(0.0, 0.0, 1.0),
+        ridden_speed: Self::living_ridden_speed,
+        can_use_slot: Self::living_can_use_slot,
+        can_dispenser_equip_into_slot: |pig, slot| {
+            slot == EquipmentSlot::Saddle || mob::can_dispenser_equip_into_slot(pig, slot)
+        },
+        equip_sound: Self::living_equip_sound,
+        tick_ridden: Self::living_tick_ridden,
+        ..animal::living_props()
+    };
+}
+
+impl Variants for PigEntity {
+    type VariantRegistry = PigVariantRegistry;
+    type SoundVariantRegistry = PigSoundVariantRegistry;
+
+    fn variant_registry() -> &'static PigVariantRegistry {
+        &REGISTRY.pig_variants
     }
 
-    fn living_synced_data(&self) -> Option<&dyn LivingEntitySyncedData> {
-        Some(&self.entity_data)
+    fn sound_variant_registry() -> &'static PigSoundVariantRegistry {
+        &REGISTRY.pig_sound_variants
     }
 
-    fn get_health(&self) -> f32 {
-        *self.entity_data.lock().living_entity().health.get()
+    fn variant(&self) -> PigVariantRef {
+        self.entity_data.lock().variant.get().value()
     }
 
-    fn set_health(&self, health: f32) {
-        let max_health = self.get_max_health();
-        let clamped = health.clamp(0.0, max_health);
+    fn set_variant(&self, variant: PigVariantRef) {
         self.entity_data
             .lock()
-            .living_entity_mut()
-            .health
-            .set(clamped);
+            .variant
+            .set(RegistryReference::new(variant));
     }
 
-    fn hurt_sound(&self, _source: &DamageSource) -> Option<SoundEventRef> {
-        Some(self.current_sound_set().hurt_sound)
+    fn sound_variant(&self) -> PigSoundVariantRef {
+        self.entity_data.lock().sound_variant.get().value()
     }
 
-    fn death_sound(&self) -> Option<SoundEventRef> {
-        Some(self.current_sound_set().death_sound)
-    }
-
-    fn can_use_slot(&self, slot: EquipmentSlot) -> bool {
-        slot != EquipmentSlot::Saddle || (Entity::is_alive(self) && !AgeableMob::is_baby(self))
-    }
-
-    fn can_dispenser_equip_into_slot(&self, slot: EquipmentSlot) -> bool {
-        slot == EquipmentSlot::Saddle || Mob::can_pick_up_loot(self)
-    }
-
-    fn equip_sound(&self, slot: EquipmentSlot, _stack: &ItemStack) -> Option<SoundEventRef> {
-        (slot == EquipmentSlot::Saddle).then_some(&sound_events::ENTITY_PIG_SADDLE)
-    }
-
-    fn server_ai_step(&self, entity: &SharedEntity) {
-        Mob::mob_server_ai_step(self, entity);
-    }
-
-    fn tick_ridden(&self, controller: &Player, _ridden_input: DVec3) {
-        let (yaw, pitch) = controller.rotation();
-        self.set_ridden_rotation(yaw, pitch);
-        ItemSteerable::tick_boost(self);
-    }
-
-    fn ridden_input(&self, _controller: &Player, _self_input: DVec3) -> DVec3 {
-        DVec3::new(0.0, 0.0, 1.0)
-    }
-
-    fn ridden_speed(&self, _controller: &Player) -> f32 {
-        let movement_speed = self
-            .attributes()
-            .lock()
-            .required_value(vanilla_attributes::MOVEMENT_SPEED) as f32;
-        movement_speed * 0.225 * ItemSteerable::boost_factor(self)
-    }
-
-    fn ai_step(&self, entity: &SharedEntity) -> Option<MoveResult> {
-        let result = Mob::mob_ai_step(self, entity);
-        AgeableMob::tick_ageable_mob(self);
-        Animal::tick_animal_love(self);
-        result
-    }
-}
-
-impl AgeableMob for PigEntity {
-    fn ageable_base(&self) -> &AgeableMobBase {
-        &self.ageable_base
-    }
-
-    fn is_age_locked(&self) -> bool {
-        *self.entity_data.lock().ageable_mob().age_locked.get()
-    }
-
-    fn set_age_locked(&self, age_locked: bool) {
+    fn set_sound_variant(&self, sound_variant: PigSoundVariantRef) {
         self.entity_data
             .lock()
-            .ageable_mob_mut()
-            .age_locked
-            .set(age_locked);
-    }
-
-    fn set_synced_baby(&self, baby: bool) {
-        self.entity_data.lock().ageable_mob_mut().baby.set(baby);
-    }
-
-    fn breed_variant_key(&self) -> Option<&Identifier> {
-        Some(&self.variant().key)
-    }
-
-    fn set_breed_variant_key(&self, key: &Identifier) -> bool {
-        self.set_variant_by_key(key)
-    }
-
-    fn initialize_breed_offspring(&self, partner: &dyn AgeableMob, offspring: &dyn AgeableMob) {
-        let use_self_variant = rand::random::<bool>();
-        let variant_key = if use_self_variant {
-            self.breed_variant_key()
-        } else {
-            partner.breed_variant_key()
-        };
-        let Some(variant_key) = variant_key else {
-            return;
-        };
-
-        if !offspring.set_breed_variant_key(variant_key) {
-            log::error!("pig offspring could not inherit breeding variant {variant_key}");
-        }
-    }
-}
-
-impl Animal for PigEntity {
-    fn animal_base(&self) -> &AnimalBase {
-        &self.animal_base
-    }
-
-    fn is_food(&self, item_stack: &ItemStack) -> bool {
-        PigEntity::is_food(item_stack)
-    }
-
-    fn play_eating_sound(&self) {
-        self.play_sound(self.current_sound_set().eat_sound, 1.0, 1.0);
+            .sound_variant
+            .set(RegistryReference::new(sound_variant));
     }
 }
 
@@ -487,97 +378,20 @@ impl ItemSteerable for PigEntity {
     }
 }
 
-impl Mob for PigEntity {
-    fn mob_base(&self) -> &MobBase {
-        &self.mob_base
-    }
-
-    fn tick_goal_selectors(&self, entity: &SharedEntity) {
-        PathfinderMob::tick_pathfinder_goal_selectors(self, entity);
-    }
-
-    fn tick_path_navigation(&self) {
-        PathfinderMob::tick_pathfinder_path_navigation(self);
-    }
-
-    fn custom_server_ai_step(&self) {
-        Animal::custom_server_ai_step_animal(self);
-    }
-
-    fn ambient_sound(&self) -> Option<SoundEventRef> {
-        Some(self.current_sound_set().ambient_sound)
-    }
-
-    fn finalize_spawn(
-        &self,
-        world: &Arc<World>,
-        difficulty: DifficultyInstance,
-        spawn_reason: EntitySpawnReason,
-        group_data: Option<SpawnGroupData>,
-    ) -> Option<SpawnGroupData> {
-        let biome = world.biome_at(self.block_position());
-        let (variant, sound_variant) = {
-            let mut random = LegacyRandom::from_seed(rand::random());
-            let variant = biome.and_then(|biome| {
-                REGISTRY
-                    .pig_variants
-                    .select_spawn_variant(biome, &mut random)
-            });
-            let sound_variant = REGISTRY.pig_sound_variants.pick_random(&mut random);
-            (variant, sound_variant)
-        };
-
-        if let Some(variant) = variant {
-            self.set_variant(variant);
-        }
-
-        if let Some(sound_variant) = sound_variant {
-            self.set_sound_variant(sound_variant);
-        }
-
-        self.finalize_spawn_ageable_mob(world, difficulty, spawn_reason, group_data)
-    }
-
-    fn mob_interact(&self, player: &Player, hand: InteractionHand) -> InteractionResult {
-        let item_stack = {
-            let inventory = player.inventory.lock();
-            let item_stack = inventory.get_item_in_hand(hand);
-            item_stack.copy_with_count(item_stack.count())
-        };
-        let has_food = PigEntity::is_food(&item_stack);
-
-        if !has_food && self.is_saddled() && !self.is_vehicle() && !player.is_secondary_use_active()
-        {
-            if let Some(world) = self.level()
-                && let Some(vehicle) = world.get_entity_by_id(self.id())
-            {
-                player.start_riding(&vehicle);
-            }
-            return InteractionResult::Success;
-        }
-
-        let interaction_result = Animal::mob_interact_animal(self, player, hand);
-        if interaction_result.consumes_action() {
-            return interaction_result;
-        }
-
-        if LivingEntity::is_equippable_in_slot(self, &item_stack, EquipmentSlot::Saddle) {
-            return LivingEntity::interact_living_entity_with_equippable(self, player, hand);
-        }
-
-        InteractionResult::Pass
-    }
-
-    fn mob_flags(&self) -> i8 {
-        *self.entity_data.lock().mob().mob_flags.get()
-    }
-
-    fn set_mob_flags(&self, flags: i8) {
-        self.entity_data.lock().mob_mut().mob_flags.set(flags);
-    }
+impl EntityTable for PigEntity {
+    type Layer = AnimalLayer;
+    const ENTITY: EntityProps<Self> = EntityProps {
+        apply_implicit_item_components: Self::entity_apply_implicit_item_components,
+        play_step_sound: Self::entity_play_step_sound,
+        // `Pig.getControllingPassenger`: a rider holding a carrot on a stick
+        // steers, else `super` decides.
+        controlling_passenger: |pig| {
+            pig.rider_with_carrot()
+                .or_else(|| mob::controlling_passenger(pig))
+        },
+        ..animal::entity_props()
+    };
 }
-
-impl PathfinderMob for PigEntity {}
 
 #[cfg(test)]
 mod tests;

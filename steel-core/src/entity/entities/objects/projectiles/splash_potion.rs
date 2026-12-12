@@ -1,82 +1,70 @@
-//! Splash potion projectile with distance scaled effects and water interactions
+//! Vanilla `ThrownSplashPotion`.
 
-use std::sync::{Arc, Weak};
-
-use glam::DVec3;
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::NbtCompound;
+use std::sync::Arc;
 
 use steel_macros::entity_behavior;
-use steel_protocol::packets::game::SoundSource;
+use steel_registry::MobEffectInstance as RegistryMobEffectInstance;
 use steel_registry::data_components::{PotionContents, vanilla_components};
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
-use steel_registry::items::ItemRef;
 use steel_registry::vanilla_entity_data::SplashPotionEntityData;
-use steel_registry::{MobEffectInstance as RegistryMobEffectInstance, vanilla_items};
+use steel_registry::vanilla_items;
 use steel_utils::locks::SyncMutex;
-use steel_utils::{DowncastType, DowncastTypeKey};
 
 use crate::behavior::MOB_EFFECT_BEHAVIORS;
-use crate::entity::damage::DamageSource;
+use crate::entity::EntityTable;
 use crate::entity::potion_contents::to_runtime_instance_icon_from_visibility;
+use crate::entity::prelude::*;
+use crate::entity::projectile::ProjectileTable;
+use crate::entity::projectile::throwable_item::ThrownItem;
+use crate::entity::projectile::{ProjectileBase, ProjectileHit, ProjectileProps, thrown_potion};
 use crate::entity::{
-    AbstractThrownPotion, Entity, EntityBase, EntityBaseLoad, EntitySyncedData, LivingEntity,
-    Projectile, ProjectileBase, ProjectileHit, SPLASH_HORIZONTAL_REACH, SPLASH_RANGE_SQ,
-    SPLASH_VERTICAL_REACH, SharedEntity, ThrowableItemProjectile, ThrowableProjectile,
-    compute_margin,
+    Entity, EntityBase, EntityProps, Living, SPLASH_HORIZONTAL_REACH, SPLASH_RANGE_SQ,
+    SPLASH_VERTICAL_REACH, SharedEntity, compute_margin,
 };
-use crate::world::{ClipHitResult, World};
+use crate::world::World;
 
-/// Scaled effects lasting 20 ticks or less are skipped
+/// Effects that would last at most this many ticks are not applied.
 const MIN_REMAINING_TICKS: i32 = 20;
 
 /// A thrown splash potion.
 #[entity_behavior(class = "ThrownSplashPotion")]
+#[derive(Entity)]
 pub struct SplashPotionEntity {
-    /// Common entity fields (id, uuid, position, etc.).
     base: EntityBase,
-    /// Vanilla entity type registered for this implementation.
     entity_type: EntityTypeRef,
-    /// Synced data carrying the rendered item stack.
+    #[entity(component)]
+    projectile: ProjectileBase,
+    #[entity(component)]
+    thrown_item: ThrownItem,
     entity_data: SyncMutex<SplashPotionEntityData>,
-    /// Shared `Projectile` state (owner / left-owner / has-been-shot).
-    projectile_base: ProjectileBase,
 }
 
-// SAFETY: This key is owned by Steel and uniquely identifies `SplashPotionEntity`.
-unsafe impl DowncastType for SplashPotionEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/splash_potion");
+impl FromEntityBase for SplashPotionEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        let mut entity_data = SplashPotionEntityData::new();
+        let thrown_item = ThrownItem::new(&vanilla_items::SPLASH_POTION, &mut entity_data);
+        Self {
+            base,
+            entity_type,
+            projectile: ProjectileBase::new(),
+            thrown_item,
+            entity_data: SyncMutex::new(entity_data),
+        }
+    }
+}
+
+impl EntityTable for SplashPotionEntity {
+    type Layer = ThrownPotionLayer;
+    const ENTITY: EntityProps<Self> = thrown_potion::entity_props();
 }
 
 impl SplashPotionEntity {
-    /// Creates a new thrown splash potion with no owner and the default rendered item.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
-        Self {
-            base: EntityBase::new(id, position, entity_type.dimensions, world),
-            entity_type,
-            entity_data: SyncMutex::new(SplashPotionEntityData::new()),
-            projectile_base: ProjectileBase::new(),
-        }
-    }
-
-    /// Creates a thrown splash potion from saved base data.
-    #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
-        Self {
-            base: EntityBase::from_load(load, entity_type.dimensions),
-            entity_type,
-            entity_data: SyncMutex::new(SplashPotionEntityData::new()),
-            projectile_base: ProjectileBase::new(),
-        }
-    }
-
-    /// Applies one effect with distance falloff and duration scaling
+    /// Applies one of the potion's effects to `living`, scaled by distance.
     fn apply_effect(
-        self: &Arc<Self>,
+        entity: &SharedEntity,
         world: &World,
-        living: &dyn LivingEntity,
+        living: &Living<'_>,
         effect: &RegistryMobEffectInstance,
         scale: f64,
         duration_scale: f32,
@@ -84,12 +72,11 @@ impl SplashPotionEntity {
     ) {
         let behavior = MOB_EFFECT_BEHAVIORS.get_behavior(effect.effect());
         if let Some(instantaneous) = behavior.as_instantaneous() {
-            let this: SharedEntity = Arc::<Self>::clone(self);
             instantaneous.apply_instantaneous(
                 world,
                 living,
                 effect.amplifier(),
-                Some(&this),
+                Some(entity),
                 owner,
                 scale,
             );
@@ -103,113 +90,21 @@ impl SplashPotionEntity {
         if scaled_effect.ends_within(MIN_REMAINING_TICKS) {
             return;
         }
-        let effect_source: &dyn Entity = owner.map_or(self.as_ref(), |owner| owner.as_ref());
+        let effect_source: &dyn Entity = owner.map_or(entity.as_ref(), AsRef::as_ref);
         living.add_mob_effect_with_source(scaled_effect, Some(effect_source));
     }
 }
 
-impl Entity for SplashPotionEntity {
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
-
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    fn tick(self: Arc<Self>) {
-        self.throwable_projectile_tick();
-    }
-
-    fn get_default_gravity(&self) -> f64 {
-        self.thrown_potion_default_gravity()
-    }
-
-    fn sound_source(&self) -> SoundSource {
-        SoundSource::Neutral
-    }
-
-    fn spawn_data(&self) -> i32 {
-        self.get_owner().map_or(0, |owner| owner.id())
-    }
-
-    fn restore_owner_reference(&self, owner: &SharedEntity) {
-        self.cache_owner_entity(owner);
-    }
-
-    fn projectile_owner_uuid(&self) -> Option<uuid::Uuid> {
-        self.owner_uuid()
-    }
-
-    fn projectile_owner(&self) -> Option<SharedEntity> {
-        self.get_owner()
-    }
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn save_additional(&self, nbt: &mut NbtCompound) {
-        self.save_projectile(nbt);
-        self.save_throwable_item(nbt);
-    }
-
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.load_projectile(nbt);
-        self.load_throwable_item(nbt);
-    }
+impl ProjectileTable for SplashPotionEntity {
+    const PROJECTILE: ProjectileProps<Self> = thrown_potion::projectile_props();
 }
 
-impl Projectile for SplashPotionEntity {
-    fn projectile_base(&self) -> &ProjectileBase {
-        &self.projectile_base
-    }
-
-    fn calculate_horizontal_hurt_knockback_direction(
-        &self,
-        hurt_entity: &dyn LivingEntity,
-        _damage_source: &DamageSource,
-    ) -> (f64, f64) {
-        self.thrown_potion_knockback_direction(hurt_entity)
-    }
-
-    fn on_hit(self: Arc<Self>, hit: &ProjectileHit) {
-        self.thrown_potion_on_hit(hit);
-    }
-
-    fn on_hit_block(self: Arc<Self>, hit: &ClipHitResult) {
-        self.thrown_potion_on_hit_block(hit);
-    }
-}
-
-impl ThrowableProjectile for SplashPotionEntity {}
-
-impl ThrowableItemProjectile for SplashPotionEntity {
-    fn get_default_item(&self) -> ItemRef {
-        &vanilla_items::SPLASH_POTION
-    }
-
-    fn set_item(&self, item: ItemStack) {
-        self.entity_data
-            .lock()
-            .throwable_item_projectile
-            .item_stack
-            .set(item);
-    }
-
-    fn get_item(&self) -> ItemStack {
-        self.entity_data
-            .lock()
-            .throwable_item_projectile
-            .item_stack
-            .get()
-            .clone()
-    }
-}
-
-impl AbstractThrownPotion for SplashPotionEntity {
+impl thrown_potion::ThrownPotion for SplashPotionEntity {
+    /// `ThrownSplashPotion.onHitAsPotion`: applies the effects to living
+    /// entities in reach, weaker further from the impact.
     fn on_hit_as_potion(
-        self: &Arc<Self>,
+        &self,
+        entity: &SharedEntity,
         world: &Arc<World>,
         potion_item: &ItemStack,
         hit: &ProjectileHit,
@@ -228,31 +123,36 @@ impl AbstractThrownPotion for SplashPotionEntity {
             SPLASH_VERTICAL_REACH,
             SPLASH_HORIZONTAL_REACH,
         );
-        let entities =
-            world.get_entities_in_aabb_matching(&effect_aabb, |entity| !entity.is_spectator());
-        if entities.is_empty() {
+        let targets =
+            world.get_entities_in_aabb_matching(&effect_aabb, |target| !target.is_spectator());
+        if targets.is_empty() {
             return;
         }
 
         let margin = compute_margin(self.tick_count());
-        let owner = self.get_owner();
-
-        for entity in entities {
-            let Some(living) = entity.as_living_entity() else {
+        let owner = self.projectile().owner();
+        for target in targets {
+            let Some(living) = target.as_living_entity() else {
                 continue;
             };
             if !living.is_affected_by_potions() {
                 continue;
             }
-
-            let dist = potion_aabb.distance_to_sqr_aabb(entity.bounding_box().inflate(margin));
+            let dist = potion_aabb.distance_to_sqr_aabb(target.bounding_box().inflate(margin));
             if dist >= SPLASH_RANGE_SQ {
                 continue;
             }
             let scale = 1.0 - dist.sqrt() / 4.0;
-
             for effect in &mob_effects {
-                self.apply_effect(world, living, effect, scale, duration_scale, owner.as_ref());
+                Self::apply_effect(
+                    entity,
+                    world,
+                    &living,
+                    effect,
+                    scale,
+                    duration_scale,
+                    owner.as_ref(),
+                );
             }
         }
     }
@@ -260,31 +160,27 @@ impl AbstractThrownPotion for SplashPotionEntity {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use glam::DVec3;
 
     use steel_registry::{init_vanilla_registry, vanilla_entities};
     use steel_utils::{BlockPos, Direction};
 
-    use super::SplashPotionEntity;
+    use super::*;
     use crate::behavior::init_behaviors;
-    use crate::entity::{Entity, Projectile, ProjectileHit};
     use crate::test_support::test_world;
     use crate::world::ClipHitResult;
 
     #[test]
-    fn on_hit_discards_the_splash_potion() {
+    fn hitting_a_block_discards_the_splash_potion() {
         init_vanilla_registry();
         init_behaviors();
 
-        let world = test_world();
-        let potion = Arc::new(SplashPotionEntity::new(
+        let potion = SplashPotionEntity::new(
             &vanilla_entities::SPLASH_POTION,
             1,
             DVec3::ZERO,
-            Arc::downgrade(world),
-        ));
+            Arc::downgrade(test_world()),
+        );
         let hit = ProjectileHit::Block {
             location: DVec3::ZERO,
             hit: ClipHitResult {
@@ -297,7 +193,7 @@ mod tests {
             },
         };
 
-        Arc::clone(&potion).on_hit(&hit);
+        potion.projectile().on_hit(&hit);
         assert!(potion.is_removed());
     }
 }

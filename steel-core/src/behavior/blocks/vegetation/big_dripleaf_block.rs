@@ -19,6 +19,7 @@ use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::BigDripleafStemBlock;
 use crate::behavior::blocks::vegetation::bonemealable::{BonemealAction, Bonemealable};
 use crate::behavior::context::BlockPlaceContext;
+use crate::entity::prelude::*;
 use crate::entity::{Entity, InsideBlockEffectCollector, projectile::Projectile};
 use crate::world::game_event::GameEventContext;
 use crate::world::tick_scheduler::TickPriority;
@@ -249,7 +250,7 @@ impl BlockBehavior for BigDripleafBlock {
         state: BlockStateId,
         world: &Arc<World>,
         hit: &ClipHitResult,
-        _projectile: &dyn Projectile,
+        _projectile: &Projectile<'_>,
     ) {
         self.set_tilt_and_schedule_tick(
             state,
@@ -352,6 +353,7 @@ impl Bonemealable for BigDripleafBlock {
 
 #[cfg(test)]
 mod tests {
+
     use std::sync::Arc;
 
     use glam::DVec3;

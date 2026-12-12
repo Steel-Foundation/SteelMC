@@ -17,8 +17,9 @@ use crate::command::{
     },
     registration::CommandRegistration,
 };
+use crate::entity::prelude::*;
 use crate::{
-    entity::{Entity, EntityAnchor, LivingEntity as _, SharedEntity, change_entity_world},
+    entity::{Entity, EntityAnchor, SharedEntity, change_entity_world},
     portal::{TeleportPostTransition, TeleportTransition},
     world::World,
 };
@@ -273,16 +274,14 @@ fn perform_teleport(
     facing: Option<&TeleportFacing>,
 ) {
     if let Some(player) = target.as_player() {
-        if player.is_sleeping() {
-            player.stop_sleeping();
+        if player.living().is_sleeping() {
+            player.living().stop_sleeping();
         }
         player.set_camera(player.id());
     }
     if change_entity_world(Arc::clone(target), &transition).is_none() {
         return;
     }
-
-    // Vanilla applies command post-effects through the original target reference.
     if let Some(facing) = facing {
         match facing {
             TeleportFacing::Position(position) => target.look_at(source.anchor(), *position),

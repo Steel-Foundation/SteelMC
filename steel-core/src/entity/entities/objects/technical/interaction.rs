@@ -1,113 +1,115 @@
-use std::sync::Arc;
-use std::sync::Weak;
+//! Vanilla `Interaction`: an invisible box that records player clicks.
+
+use std::sync::{Arc, Weak};
 
 use glam::DVec3;
 use parking_lot::MutexGuard;
+use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
 use uuid::Uuid;
 
 use steel_macros::entity_behavior;
 use steel_registry::blocks::behavior::PushReaction;
-use steel_registry::entity_data::EntityPose;
 use steel_registry::entity_type::{EntityDimensions, EntityTypeRef};
 use steel_registry::vanilla_entity_data::InteractionEntityData;
+use steel_utils::UuidExt;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::nbt::NbtValueInput as _;
-use steel_utils::types::InteractionHand;
-use steel_utils::{DowncastType, DowncastTypeKey, UuidExt, WorldAabb};
 
 use crate::behavior::InteractionResult;
-use crate::entity::damage::DamageSource;
-use crate::entity::{BorrowedNbtCompoundView, SharedEntity};
-use crate::entity::{Entity, EntityBase, EntityBaseLoad, EntitySyncedData};
+use crate::entity::EntityPose;
+use crate::entity::EntityTable;
+use crate::entity::prelude::*;
+use crate::entity::{EntityBase, EntityBaseLoad, EntityProps, SharedEntity, WeakSelf};
 use crate::player::Player;
 use crate::world::World;
 
 const DEFAULT_WIDTH: f32 = 1.0;
 const DEFAULT_HEIGHT: f32 = 1.0;
-const DEFAULT_RESPONSE: bool = false;
-
 const DEFAULT_DIMENSIONS: EntityDimensions =
     EntityDimensions::with_default_eye_height(DEFAULT_WIDTH, DEFAULT_HEIGHT);
 
-const TAG_WIDTH: &str = "width";
-const TAG_HEIGHT: &str = "height";
-const TAG_ATTACK: &str = "attack";
-const TAG_INTERACTION: &str = "interaction";
-const TAG_RESPONSE: &str = "response";
-
-const TAG_PLAYER: &str = "player";
-const TAG_TIMESTAMP: &str = "timestamp";
-
-/// An invisible, invincible, interactable entity which records when a player clicks on its bounding
-/// box. It is used in map-making or data packs, and its bounding box is customizable.
-///
-/// The dimensions of its bounding box (`width` and `height`) and whether it triggers a response from
-/// the player (`response`) can be accessed and/or modified with [`InteractionEntity::with_entity_data`].
+/// An invisible, invincible box whose size is configurable and which records
+/// the last player to attack it and the last to interact with it.
 #[entity_behavior(class = "Interaction")]
+#[derive(Entity)]
+#[entity(save = Self::save_interaction, load = Self::load_interaction)]
 pub struct InteractionEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
+    actions: SyncMutex<RecordedActions>,
     entity_data: SyncMutex<InteractionEntityData>,
-    interaction: SyncMutex<Option<PlayerAction>>,
-    attack: SyncMutex<Option<PlayerAction>>,
 }
 
-// SAFETY: This key is owned by Steel and uniquely identifies `InteractionEntity`.
-unsafe impl DowncastType for InteractionEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/interaction");
+#[derive(Default)]
+struct RecordedActions {
+    attack: Option<PlayerAction>,
+    interaction: Option<PlayerAction>,
+}
+
+impl EntityTable for InteractionEntity {
+    type Layer = EntityLayer;
+    const ENTITY: EntityProps<Self> = EntityProps {
+        // `Interaction.tick` and `Interaction.interact` never call `super`.
+        tick: |_| {},
+        interact: |interaction, player, _, _| interaction.record_interaction(player),
+        is_pickable: |_| true,
+        can_be_hit_by_projectile: |_| false,
+        piston_push_reaction: |_| PushReaction::IgnoreEntity,
+        is_ignoring_block_triggers: |_| true,
+        skip_attack_interaction: Self::entity_skip_attack_interaction,
+        dimensions_for_pose: Self::entity_dimensions_for_pose,
+        ..EntityProps::new()
+    };
 }
 
 impl InteractionEntity {
-    /// Creates a new interaction entity.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
-        Self {
-            base: EntityBase::new(id, position, DEFAULT_DIMENSIONS, world),
-            entity_type,
-            entity_data: SyncMutex::new(InteractionEntityData::new()),
-            attack: SyncMutex::new(None),
-            interaction: SyncMutex::new(None),
-        }
+    fn entity_dimensions_for_pose(&self, _: EntityPose) -> EntityDimensions {
+        let data = self.entity_data.lock();
+        EntityDimensions::with_default_eye_height(*data.width.get(), *data.height.get())
     }
 
-    /// Creates a new interaction entity with a specific UUID.
+    /// Creates a new interaction.
     #[must_use]
-    pub fn with_uuid(
+    pub fn new(
         entity_type: EntityTypeRef,
         id: i32,
         position: DVec3,
-        uuid: Uuid,
         world: Weak<World>,
-    ) -> Self {
-        Self {
-            base: EntityBase::with_uuid(id, uuid, position, DEFAULT_DIMENSIONS, world),
-            entity_type,
-            entity_data: SyncMutex::new(InteractionEntityData::new()),
-            attack: SyncMutex::new(None),
-            interaction: SyncMutex::new(None),
-        }
+    ) -> Arc<Self> {
+        WeakSelf::build(|this| {
+            Self::from_base(
+                EntityBase::new(id, position, DEFAULT_DIMENSIONS, world, this),
+                entity_type,
+            )
+        })
     }
 
-    /// Creates an interaction entity from saved data.
+    /// Reconstructs an interaction from saved base data.
     #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
+    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Arc<Self> {
+        WeakSelf::build(|this| {
+            Self::from_base(
+                EntityBase::from_load(load, DEFAULT_DIMENSIONS, this),
+                entity_type,
+            )
+        })
+    }
+
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        base.set_no_physics(true);
         Self {
-            base: EntityBase::from_load(load, DEFAULT_DIMENSIONS),
+            base,
             entity_type,
+            actions: SyncMutex::new(RecordedActions::default()),
             entity_data: SyncMutex::new(InteractionEntityData::new()),
-            attack: SyncMutex::new(None),
-            interaction: SyncMutex::new(None),
         }
     }
 
-    /// Provides an exclusive view to the synced entity data to the given closure, which includes
-    /// the dimensions of its bounding box (`width` and `height`), and whether it triggers a response
-    /// from the player (`response`).
-    ///
-    /// Do not attempt to lock entity data within the closure provided.
+    /// Edits the box size and `response` flag; a size change refreshes the
+    /// dimensions. Do not lock the entity data inside `f`.
     pub fn with_entity_data<R>(
         &self,
         f: impl FnOnce(&mut InteractionEntityDataView<'_>) -> R,
@@ -126,170 +128,90 @@ impl InteractionEntity {
         value
     }
 
-    /// Provides the latest attack (left-click) on this entity, if it exists.
+    /// The last attack (left-click), if any.
+    #[must_use]
     pub fn last_attack(&self) -> Option<PlayerAction> {
-        *self.attack.lock()
+        self.actions.lock().attack
     }
 
-    /// Provides the latest interaction (right-click) on this entity, if it exists.
+    /// The last interaction (right-click), if any.
+    #[must_use]
     pub fn last_interaction(&self) -> Option<PlayerAction> {
-        *self.interaction.lock()
-    }
-}
-
-impl Entity for InteractionEntity {
-    fn base(&self) -> &EntityBase {
-        &self.base
+        self.actions.lock().interaction
     }
 
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    fn is_pickable(&self) -> bool {
-        true
-    }
-
-    fn skip_attack_interaction(&self, source: &SharedEntity) -> bool {
+    /// `Interaction.skipAttackInteraction`: records a player's attack, and lets
+    /// the attack through only when `response` is set.
+    fn entity_skip_attack_interaction(&self, source: &SharedEntity) -> bool {
         let Some(player) = source.as_player() else {
             return false;
         };
-        if let Some(world) = self.level() {
-            *self.attack.lock() = Some(PlayerAction {
-                player: player.uuid(),
-                timestamp: world.game_time(),
-            });
-            // TODO: Trigger PLAYER_HURT_ENTITY advancement criterion trigger
+        if let Some(action) = self.action_by(player) {
+            self.actions.lock().attack = Some(action);
+            // TODO: trigger PLAYER_HURT_ENTITY once advancement criteria exist.
         }
-        !self.entity_data.lock().response.get()
+        !*self.entity_data.lock().response.get()
     }
 
-    fn is_ignoring_block_triggers(&self) -> bool {
-        true
-    }
-
-    fn piston_push_reaction(&self) -> PushReaction {
-        PushReaction::IgnoreEntity
-    }
-
-    fn can_be_hit_by_projectile(&self) -> bool {
-        false
-    }
-
-    fn make_bounding_box_at(&self, position: DVec3) -> WorldAabb {
-        let guard = self.entity_data.lock();
-        WorldAabb::entity_box(
-            position.x,
-            position.y,
-            position.z,
-            f64::from(*guard.width.get() / 2.0),
-            f64::from(*guard.height.get()),
-        )
-    }
-
-    fn tick(self: Arc<Self>) {}
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn interact(
-        &self,
-        player: &Player,
-        _hand: InteractionHand,
-        _location: DVec3,
-    ) -> InteractionResult {
-        if let Some(world) = self.level() {
-            *self.interaction.lock() = Some(PlayerAction {
-                player: player.uuid(),
-                timestamp: world.game_time(),
-            });
+    /// `Interaction.interact`: records a player's interaction.
+    fn record_interaction(&self, player: &Player) -> InteractionResult {
+        if let Some(action) = self.action_by(player) {
+            self.actions.lock().interaction = Some(action);
         }
         InteractionResult::Consume
     }
 
-    fn no_physics(&self) -> bool {
-        true
+    fn action_by(&self, player: &Player) -> Option<PlayerAction> {
+        let world = self.level()?;
+        Some(PlayerAction {
+            player: player.uuid(),
+            timestamp: world.game_time(),
+        })
     }
 
-    fn dimensions_for_pose(&self, _pose: EntityPose) -> EntityDimensions {
-        let guard = self.entity_data.lock();
-        EntityDimensions::with_default_eye_height(*guard.width.get(), *guard.height.get())
-    }
-
-    fn save_additional(&self, nbt: &mut NbtCompound) {
+    fn save_interaction(&self, nbt: &mut NbtCompound) {
         {
-            let guard = self.entity_data.lock();
-            nbt.insert(TAG_WIDTH, *guard.width.get());
-            nbt.insert(TAG_HEIGHT, *guard.height.get());
-            nbt.insert(TAG_RESPONSE, *guard.response.get());
+            let data = self.entity_data.lock();
+            nbt.insert("width", *data.width.get());
+            nbt.insert("height", *data.height.get());
+            nbt.insert("response", *data.response.get());
         }
-        {
-            let guard = self.attack.lock();
-            if let Some(attack) = guard.as_ref() {
-                nbt.insert(TAG_ATTACK, attack);
-            }
+        let actions = self.actions.lock();
+        if let Some(attack) = actions.attack.as_ref() {
+            nbt.insert("attack", attack);
         }
-        {
-            let guard = self.interaction.lock();
-            if let Some(interaction) = guard.as_ref() {
-                nbt.insert(TAG_INTERACTION, interaction);
-            }
+        if let Some(interaction) = actions.interaction.as_ref() {
+            nbt.insert("interaction", interaction);
         }
     }
 
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        let dimensions_changed = {
-            let mut guard = self.entity_data.lock();
-
-            guard
-                .width
-                .set(nbt.float_value(TAG_WIDTH).unwrap_or(DEFAULT_WIDTH));
-            guard
-                .height
-                .set(nbt.float_value(TAG_HEIGHT).unwrap_or(DEFAULT_HEIGHT));
-            guard.response.set(
-                nbt.byte_value(TAG_RESPONSE)
-                    .map_or(DEFAULT_RESPONSE, |b| b != 0),
-            );
-
-            guard.width.is_dirty() || guard.height.is_dirty()
-        };
-        *self.attack.lock() = nbt.get(TAG_ATTACK).and_then(PlayerAction::from_nbt_tag);
-        *self.interaction.lock() = nbt
-            .get(TAG_INTERACTION)
-            .and_then(PlayerAction::from_nbt_tag);
-        if dimensions_changed {
-            self.refresh_dimensions();
-        }
-        self.base
-            .set_bounding_box(self.make_bounding_box_at(self.position()));
-    }
-
-    fn hurt(&self, _world: &World, _source: &DamageSource, _amount: f32) -> bool {
-        false
+    fn load_interaction(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        self.with_entity_data(|data| {
+            data.set_width(nbt.float_value("width").unwrap_or(DEFAULT_WIDTH));
+            data.set_height(nbt.float_value("height").unwrap_or(DEFAULT_HEIGHT));
+            data.set_response(nbt.byte_value("response").is_some_and(|value| value != 0));
+        });
+        let mut actions = self.actions.lock();
+        actions.attack = nbt.get("attack").and_then(PlayerAction::from_nbt_tag);
+        actions.interaction = nbt.get("interaction").and_then(PlayerAction::from_nbt_tag);
     }
 }
 
-/// Represents an action of a player. It contains the UUID of the player who executed this action
-/// and the timestamp (based on game time, expressed in ticks) when it was executed.
+/// A player's click: who, and the game time it happened.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct PlayerAction {
-    /// The player who executed the action.
     player: Uuid,
-
-    /// The game time (in ticks) when the player executed the action.
     timestamp: i64,
 }
 
 impl PlayerAction {
-    /// Returns the unique ID of the player who executed this action.
+    /// The player who clicked.
     #[must_use]
     pub const fn player(&self) -> Uuid {
         self.player
     }
 
-    /// Returns the game time (in ticks) when the player executed the action.
+    /// The game time of the click, in ticks.
     #[must_use]
     pub const fn timestamp(&self) -> i64 {
         self.timestamp
@@ -300,8 +222,8 @@ impl FromNbtTag for PlayerAction {
     fn from_nbt_tag(tag: simdnbt::borrow::NbtTag) -> Option<Self> {
         let compound = tag.compound()?;
         Some(Self {
-            player: Uuid::from_int_array(&compound.int_array(TAG_PLAYER)?)?,
-            timestamp: compound.get(TAG_TIMESTAMP)?.codec_i64()?,
+            player: Uuid::from_int_array(&compound.int_array("player")?)?,
+            timestamp: compound.get("timestamp")?.codec_i64()?,
         })
     }
 }
@@ -310,229 +232,57 @@ impl ToNbtTag for &PlayerAction {
     fn to_nbt_tag(self) -> NbtTag {
         let mut compound = NbtCompound::new();
         compound.insert(
-            TAG_PLAYER,
+            "player",
             NbtTag::IntArray(self.player.to_int_array().to_vec()),
         );
-        compound.insert(TAG_TIMESTAMP, self.timestamp);
+        compound.insert("timestamp", self.timestamp);
         NbtTag::Compound(compound)
     }
 }
 
-/// Provides an exclusive view of the synchronized entity data of an interaction entity.
-/// This includes its `width`, its `height`, and the `response` boolean.
+/// Exclusive access to an interaction's box size and `response` flag.
 pub struct InteractionEntityDataView<'a> {
     guard: MutexGuard<'a, InteractionEntityData>,
     dimensions_changed: bool,
 }
 
 impl InteractionEntityDataView<'_> {
-    /// Gets the width of the bounding box of the interaction entity.
+    /// The box width.
     #[must_use]
     pub fn width(&self) -> f32 {
         *self.guard.width.get()
     }
 
-    /// Sets the width of the bounding box of the interaction entity to the provided value.
+    /// Sets the box width.
     pub fn set_width(&mut self, width: f32) {
         self.guard.width.set(width);
-        if self.guard.width.is_dirty() {
-            self.dimensions_changed = true;
-        }
+        self.dimensions_changed |= self.guard.width.is_dirty();
     }
 
-    /// Gets the height of the bounding box of the interaction entity.
+    /// The box height.
     #[must_use]
     pub fn height(&self) -> f32 {
         *self.guard.height.get()
     }
 
-    /// Sets the height of the bounding box of the interaction entity to the provided value.
+    /// Sets the box height.
     pub fn set_height(&mut self, height: f32) {
         self.guard.height.set(height);
-        if self.guard.height.is_dirty() {
-            self.dimensions_changed = true;
-        }
+        self.dimensions_changed |= self.guard.height.is_dirty();
     }
 
-    /// Gets whether interacting with the interaction entity will trigger a response
-    /// from the player. If `true`, this means that
-    /// - for left clicks, a punching sound will play, and
-    /// - for right clicks, the player's hand will swing.
+    /// Whether clicks get a player response: a punch sound for attacks and a
+    /// hand swing for interactions.
     #[must_use]
     pub fn response(&self) -> bool {
         *self.guard.response.get()
     }
 
-    /// Sets whether interacting with the interaction entity will trigger a response
-    /// from the player. If set to `true`, this means that
-    /// - for left clicks, a punching sound will play, and
-    /// - for right clicks, the player's hand will swing.
+    /// Sets whether clicks get a player response.
     pub fn set_response(&mut self, response: bool) {
         self.guard.response.set(response);
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::io::Cursor;
-    use std::sync::Arc;
-
-    use glam::DVec3;
-    use simdnbt::borrow::read_compound;
-    use simdnbt::owned::NbtCompound;
-
-    use steel_registry::vanilla_entities;
-    use steel_utils::types::InteractionHand;
-
-    use crate::entity::entities::InteractionEntity;
-    use crate::entity::entities::objects::technical::interaction::{
-        DEFAULT_HEIGHT, DEFAULT_WIDTH, PlayerAction, TAG_HEIGHT, TAG_WIDTH,
-    };
-    use crate::entity::{Entity, SharedEntity};
-    use crate::player::Player;
-    use crate::test_support::tick_test_world;
-    use crate::test_support::{TestPlayerBuilder, fresh_test_world};
-
-    const TEST_POSITION: DVec3 = DVec3::new(-8.0, 128.0, 4.0);
-
-    #[test]
-    fn skip_attack_interaction_when_required() {
-        let world_fixture = fresh_test_world("skip_interaction_when_required");
-        let world = &world_fixture.world;
-        let player = TestPlayerBuilder::new(Arc::clone(world), "InteractPlayer", 0).build();
-
-        let response_false_interaction = InteractionEntity::new(
-            &vanilla_entities::INTERACTION,
-            1,
-            TEST_POSITION,
-            Arc::downgrade(world),
-        );
-        let response_true_interaction = InteractionEntity::new(
-            &vanilla_entities::INTERACTION,
-            2,
-            TEST_POSITION,
-            Arc::downgrade(world),
-        );
-        response_true_interaction.with_entity_data(|data| data.set_response(true));
-
-        let shared_player: SharedEntity = Arc::<Player>::clone(&player);
-        assert!(response_false_interaction.skip_attack_interaction(&shared_player));
-        assert!(!response_true_interaction.skip_attack_interaction(&shared_player));
-    }
-
-    #[test]
-    fn record_player_actions() {
-        let world_fixture = fresh_test_world("interaction_records_player_actions");
-        let world = &world_fixture.world;
-        let player = TestPlayerBuilder::new(Arc::clone(world), "InteractPlayer", 0).build();
-
-        let interaction = InteractionEntity::new(
-            &vanilla_entities::INTERACTION,
-            1,
-            TEST_POSITION,
-            Arc::downgrade(world),
-        );
-
-        assert_eq!(interaction.last_attack(), None);
-        assert_eq!(interaction.last_interaction(), None);
-
-        tick_test_world(world, 0, true);
-        tick_test_world(world, 1, true);
-        tick_test_world(world, 2, true);
-
-        let shared_player: SharedEntity = Arc::<Player>::clone(&player);
-        interaction.skip_attack_interaction(&shared_player);
-        assert_eq!(
-            interaction.last_attack(),
-            Some(PlayerAction {
-                player: player.uuid(),
-                timestamp: 3
-            })
-        );
-        assert_eq!(interaction.last_interaction(), None);
-
-        tick_test_world(world, 3, true);
-        tick_test_world(world, 4, true);
-
-        interaction.interact(player.as_ref(), InteractionHand::MainHand, TEST_POSITION);
-        assert_eq!(
-            interaction.last_attack(),
-            Some(PlayerAction {
-                player: player.uuid(),
-                timestamp: 3
-            })
-        );
-        assert_eq!(
-            interaction.last_interaction(),
-            Some(PlayerAction {
-                player: player.uuid(),
-                timestamp: 5
-            })
-        );
-
-        tick_test_world(world, 5, true);
-
-        interaction.skip_attack_interaction(&shared_player);
-        assert_eq!(
-            interaction.last_attack(),
-            Some(PlayerAction {
-                player: player.uuid(),
-                timestamp: 6
-            })
-        );
-    }
-
-    #[test]
-    fn update_dimensions_on_edit() {
-        let world_fixture = fresh_test_world("interaction_updates_dimensions_on_edit");
-        let world = &world_fixture.world;
-
-        let interaction = InteractionEntity::new(
-            &vanilla_entities::INTERACTION,
-            0,
-            TEST_POSITION,
-            Arc::downgrade(world),
-        );
-
-        let check_dimensions_and_bounding_box = |expected_width: f32, expected_height: f32| {
-            let dimensions = interaction.base.dimensions();
-            assert_eq!(dimensions.width, expected_width);
-            assert_eq!(dimensions.height, expected_height);
-
-            let bounding_box = interaction.base.bounding_box();
-            assert_eq!(bounding_box.width(), f64::from(expected_width));
-            assert_eq!(bounding_box.height(), f64::from(expected_height));
-        };
-
-        check_dimensions_and_bounding_box(DEFAULT_WIDTH, DEFAULT_HEIGHT);
-
-        interaction.with_entity_data(|data| {
-            data.set_width(2.0);
-        });
-        check_dimensions_and_bounding_box(2.0, DEFAULT_HEIGHT);
-
-        interaction.with_entity_data(|data| {
-            data.set_height(4.0);
-        });
-        check_dimensions_and_bounding_box(2.0, 4.0);
-
-        interaction.with_entity_data(|data| {
-            data.set_width(0.5);
-            data.set_height(0.25);
-        });
-        check_dimensions_and_bounding_box(0.5, 0.25);
-
-        let bytes = {
-            let mut compound = NbtCompound::new();
-            compound.insert(TAG_WIDTH, 2.0f32);
-            compound.remove(TAG_HEIGHT);
-            let mut bytes = Vec::new();
-            compound.write(&mut bytes);
-            bytes
-        };
-        let borrowed = read_compound(&mut Cursor::new(&bytes))
-            .unwrap_or_else(|error| panic!("test nbt should reborrow: {error}"));
-        interaction.load_additional((&borrowed).into());
-        check_dimensions_and_bounding_box(2.0, DEFAULT_HEIGHT);
-    }
-}
+mod tests;
