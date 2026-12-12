@@ -166,6 +166,10 @@ mod tests {
     use steel_utils::locks::SyncMutex;
 
     use super::{InsideBlockEffectCollector, InsideBlockEffectType};
+    use crate::entity::EntityProps;
+    use crate::entity::EntityTable;
+    use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
     use crate::entity::{Entity, EntityBase};
 
     struct EffectTestEntity {
@@ -185,6 +189,7 @@ mod tests {
                     DVec3::ZERO,
                     vanilla_entities::ITEM.dimensions,
                     Weak::new(),
+                    WeakSelf::detached(),
                 ),
                 calls,
                 alive,
@@ -194,20 +199,17 @@ mod tests {
 
     crate::entity::impl_test_downcast_type!(EffectTestEntity);
 
-    impl Entity for EffectTestEntity {
-        fn base(&self) -> &EntityBase {
-            &self.base
-        }
+    impl EntityTable for EffectTestEntity {
+        type Layer = EntityLayer;
+        const ENTITY: EntityProps<Self> = EntityProps {
+            is_alive: |entity| !entity.is_removed() && *entity.alive.lock(),
+            apply_inside_block_effect: Self::entity_apply_inside_block_effect,
+            ..EntityProps::new()
+        };
+    }
 
-        fn entity_type(&self) -> EntityTypeRef {
-            &vanilla_entities::ITEM
-        }
-
-        fn is_alive(&self) -> bool {
-            !self.is_removed() && *self.alive.lock()
-        }
-
-        fn apply_inside_block_effect(&self, effect_type: InsideBlockEffectType) {
+    impl EffectTestEntity {
+        fn entity_apply_inside_block_effect(&self, effect_type: InsideBlockEffectType) {
             self.calls.lock().push(match effect_type {
                 InsideBlockEffectType::Freeze => "freeze",
                 InsideBlockEffectType::ClearFreeze => "clear_freeze",
@@ -215,6 +217,16 @@ mod tests {
                 InsideBlockEffectType::LavaIgnite => "lava_ignite",
                 InsideBlockEffectType::Extinguish => "extinguish",
             });
+        }
+    }
+
+    impl Entity for EffectTestEntity {
+        fn base(&self) -> &EntityBase {
+            &self.base
+        }
+
+        fn entity_type(&self) -> EntityTypeRef {
+            &vanilla_entities::ITEM
         }
     }
 

@@ -20,6 +20,7 @@ use steel_utils::{BlockPos, BlockStateId};
 
 use crate::behavior::FLUID_BEHAVIORS;
 use crate::entity::damage::DamageSource;
+use crate::entity::prelude::*;
 use crate::entity::{Entity, SharedEntity};
 use crate::player::connection::NetworkConnection as _;
 use crate::world::World;

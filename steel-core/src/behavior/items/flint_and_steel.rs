@@ -15,6 +15,7 @@ use crate::behavior::blocks::FireBlock;
 use crate::behavior::context::{InteractionResult, UseOnContext};
 use crate::behavior::item::ItemBehavior;
 use crate::entity::Entity;
+use crate::entity::prelude::*;
 use crate::world::game_event::GameEventContext;
 
 /// Behavior for flint and steel items.

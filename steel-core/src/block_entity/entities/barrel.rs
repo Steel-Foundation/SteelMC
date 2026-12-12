@@ -22,7 +22,7 @@ use crate::{
         container_properties::ContainerProperties,
         randomizable_container::RandomizableContainerStorage,
     },
-    entity::{ContainerUser, Entity},
+    entity::{ContainerUser, Entity, EntityMethods as _},
     inventory::lock::ContainerRef,
     loot::OperationResult,
     nameable::Nameable,

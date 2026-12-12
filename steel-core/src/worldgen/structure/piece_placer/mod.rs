@@ -41,6 +41,7 @@ use steel_worldgen::structure::{
     ProceduralPieceData, StructureMirror, StructurePiece, StructurePiecePayload,
 };
 
+use crate::entity::prelude::*;
 use crate::entity::{ENTITIES, SharedEntity};
 use crate::world::World;
 use crate::worldgen::region::WorldGenRegion;
@@ -432,7 +433,7 @@ mod tests {
 
         for persistence_required in [false, true] {
             let Some(entity) = StructurePiecePlacer::create_mob(
-                &vanilla_entities::PIG,
+                &vanilla_entities::CHICKEN,
                 position,
                 Weak::new(),
                 persistence_required,

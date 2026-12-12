@@ -6,16 +6,15 @@ use std::sync::Arc;
 use glam::DVec3;
 
 use steel_math::vector;
-use steel_registry::{level_events, vanilla_attributes, vanilla_entities};
+use steel_registry::{level_events, vanilla_entities};
 use steel_utils::Downcast as _;
 
 use super::selector::{Goal, GoalControls};
+use super::target_goal::follow_distance;
 use crate::entity::entities::{BlazeEntity, SmallFireballEntity};
+use crate::entity::prelude::*;
 use crate::entity::projectile::triangle_random;
-use crate::entity::{
-    Entity, INITIAL_ACCELERATION_POWER, LivingEntity, Mob, PathfinderMob, Projectile, SharedEntity,
-    next_entity_id,
-};
+use crate::entity::{INITIAL_ACCELERATION_POWER, Mob, SharedEntity, next_entity_id};
 
 /// Squared distance below which the blaze attacks with melee.
 const MELEE_DISTANCE_SQR: f64 = 4.0;
@@ -48,21 +47,17 @@ impl BlazeAttackGoal {
         }
     }
 
-    fn follow_distance(mob: &dyn PathfinderMob) -> f64 {
-        mob.attributes()
-            .lock()
-            .get_value(vanilla_attributes::FOLLOW_RANGE)
-            .unwrap_or(0.0)
-    }
-
     fn fireball_velocity(direction: DVec3) -> DVec3 {
         // blaze normalizes its aim before the projectile normalizes it again
         let heading = vector::normalize(direction);
         vector::normalize(heading) * INITIAL_ACCELERATION_POWER
     }
 
-    fn spawn_fireball(mob: &dyn PathfinderMob, entity: &SharedEntity, target: &SharedEntity) {
+    fn spawn_fireball(mob: &Mob<'_>, target: &SharedEntity) {
         let Some(world) = mob.level() else {
+            return;
+        };
+        let Some(owner) = mob.shared() else {
             return;
         };
 
@@ -96,12 +91,12 @@ impl BlazeAttackGoal {
             spawn_position,
             Arc::downgrade(&world),
         );
-        fireball.set_owner_entity(Some(entity));
+        fireball.projectile().set_owner(Some(&owner));
         fireball.set_rotation(mob.rotation());
         fireball.set_velocity(Self::fireball_velocity(shot_direction));
         fireball.mark_velocity_sync();
 
-        if let Err(error) = world.try_add_entity(Arc::new(fireball) as SharedEntity) {
+        if let Err(error) = world.try_add_entity(fireball as SharedEntity) {
             log::debug!("failed to spawn blaze fireball: {error}");
         }
     }
@@ -112,21 +107,21 @@ impl Goal for BlazeAttackGoal {
         GoalControls::MOVE | GoalControls::LOOK
     }
 
-    fn can_use(&mut self, mob: &dyn PathfinderMob) -> bool {
+    fn can_use(&mut self, mob: &Mob<'_>) -> bool {
         let Some(target) = mob.target() else {
             return false;
         };
         let Some(target_living) = target.as_living_entity() else {
             return false;
         };
-        LivingEntity::is_alive(target_living) && Mob::can_attack(mob, target_living)
+        target_living.is_alive() && mob.can_attack(&target_living)
     }
 
-    fn start(&mut self, _mob: &dyn PathfinderMob) {
+    fn start(&mut self, _mob: &Mob<'_>) {
         self.attack_step = 0;
     }
 
-    fn stop(&mut self, mob: &dyn PathfinderMob) {
+    fn stop(&mut self, mob: &Mob<'_>) {
         set_charged(mob, false);
         self.last_seen = 0;
     }
@@ -135,7 +130,7 @@ impl Goal for BlazeAttackGoal {
         true
     }
 
-    fn tick(&mut self, mob: &dyn PathfinderMob, entity: &SharedEntity) {
+    fn tick(&mut self, mob: &Mob<'_>) {
         self.attack_time -= 1;
         let Some(target) = mob.target() else {
             return;
@@ -158,12 +153,12 @@ impl Goal for BlazeAttackGoal {
             if self.attack_time <= 0 {
                 self.attack_time = MELEE_ATTACK_INTERVAL;
                 if let Some(world) = mob.level() {
-                    let _ = mob.do_hurt_target(entity, &world, &target);
+                    let _ = mob.do_hurt_target(&world, &target);
                 }
             }
 
             mob.set_wanted_position(target_position, MOVE_SPEED);
-        } else if distance_sqr < Self::follow_distance(mob).powi(2) && has_line_of_sight {
+        } else if distance_sqr < follow_distance(mob).powi(2) && has_line_of_sight {
             if self.attack_time <= 0 {
                 self.attack_step += 1;
                 if self.attack_step == 1 {
@@ -188,12 +183,12 @@ impl Goal for BlazeAttackGoal {
                             None,
                         );
                     }
-                    Self::spawn_fireball(mob, entity, &target);
+                    Self::spawn_fireball(mob, &target);
                 }
             }
 
             mob.mob_base().controls().lock().look_control.set_look_at(
-                DVec3::new(target_position.x, target.get_eye_y(), target_position.z),
+                DVec3::new(target_position.x, target.eye_y(), target_position.z),
                 LOOK_SPEED,
                 LOOK_SPEED,
             );
@@ -205,7 +200,7 @@ impl Goal for BlazeAttackGoal {
 
 /// The charged flag lives in the blaze's synced data, so the goal reaches the
 /// concrete entity through Steel's keyed downcasting.
-fn set_charged(mob: &dyn PathfinderMob, charged: bool) {
+fn set_charged(mob: &Mob<'_>, charged: bool) {
     if let Some(blaze) = mob.downcast_ref::<BlazeEntity>() {
         blaze.set_charged(charged);
     }
@@ -221,29 +216,29 @@ mod tests {
     use steel_utils::ChunkPos;
 
     use super::*;
+    use crate::entity::Projectile;
     use crate::entity::entities::PigEntity;
-    use crate::entity::{Entity, Mob, SharedEntity};
     use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};
     use crate::world::World;
 
-    fn fixture(name: &'static str) -> (TestWorld, Arc<BlazeEntity>, SharedEntity, SharedEntity) {
+    fn fixture(name: &'static str) -> (TestWorld, Arc<BlazeEntity>, SharedEntity) {
         init_vanilla_registry();
         let fixture = fresh_test_world(name);
         let world = &fixture.world;
         insert_ready_full_chunk(world, ChunkPos::new(0, 0));
 
-        let blaze = Arc::new(BlazeEntity::new(
+        let blaze = BlazeEntity::new(
             &vanilla_entities::BLAZE,
             next_entity_id(),
             DVec3::new(8.0, 65.0, 8.0),
             Arc::downgrade(world),
-        ));
-        let target = Arc::new(PigEntity::new(
+        );
+        let target = PigEntity::new(
             &vanilla_entities::PIG,
             next_entity_id(),
             DVec3::new(13.0, 65.0, 8.0),
             Arc::downgrade(world),
-        ));
+        );
 
         let blaze_entity: SharedEntity = Arc::<BlazeEntity>::clone(&blaze);
         let target_entity: SharedEntity = Arc::<PigEntity>::clone(&target);
@@ -253,9 +248,9 @@ mod tests {
         world
             .try_add_entity(Arc::clone(&target_entity))
             .expect("target should attach to the loaded chunk");
-        assert!(blaze.set_target(Some(&target_entity)));
+        assert!(blaze.mob().set_target(Some(&target_entity)));
 
-        (fixture, blaze, blaze_entity, target_entity)
+        (fixture, blaze, target_entity)
     }
 
     fn fireballs(world: &World, blaze: &BlazeEntity) -> Vec<SharedEntity> {
@@ -269,33 +264,33 @@ mod tests {
 
     #[test]
     fn charged_volley_fires_three_owned_fireballs_then_cools_down() {
-        let (fixture, blaze, blaze_entity, _target) = fixture("blaze_attack_volley");
+        let (fixture, blaze, _target) = fixture("blaze_attack_volley");
+        let mob = blaze.mob();
         let mut goal = BlazeAttackGoal::new();
-        assert!(goal.can_use(blaze.as_ref()));
-        goal.start(blaze.as_ref());
+        assert!(goal.can_use(&mob));
+        goal.start(&mob);
 
-        goal.tick(blaze.as_ref(), &blaze_entity);
+        goal.tick(&mob);
         assert!(blaze.is_charged());
         assert_eq!(goal.attack_step, 1);
         assert_eq!(goal.attack_time, CHARGE_DELAY);
         assert!(fireballs(&fixture.world, &blaze).is_empty());
 
         for _ in 0..CHARGE_DELAY - 1 {
-            goal.tick(blaze.as_ref(), &blaze_entity);
+            goal.tick(&mob);
         }
         assert!(
             fireballs(&fixture.world, &blaze).is_empty(),
             "the blaze must not fire on the tick the charge timer reaches zero"
         );
 
-        goal.tick(blaze.as_ref(), &blaze_entity);
+        goal.tick(&mob);
         assert_eq!(goal.attack_step, 2);
         assert_eq!(goal.attack_time, SHOT_DELAY);
         let first_shot = fireballs(&fixture.world, &blaze);
         assert_eq!(first_shot.len(), 1);
-        let projectile = first_shot[0]
-            .as_projectile()
-            .expect("small fireball should be a projectile");
+        let projectile =
+            Projectile::of(first_shot[0].as_ref()).expect("small fireball should be a projectile");
         assert_eq!(projectile.owner_uuid(), Some(blaze.uuid()));
         assert!(
             (projectile.velocity().length() - INITIAL_ACCELERATION_POWER).abs() < f64::EPSILON,
@@ -304,13 +299,13 @@ mod tests {
 
         for expected_shots in 2..=3 {
             for _ in 0..SHOT_DELAY {
-                goal.tick(blaze.as_ref(), &blaze_entity);
+                goal.tick(&mob);
             }
             assert_eq!(fireballs(&fixture.world, &blaze).len(), expected_shots);
         }
 
         for _ in 0..SHOT_DELAY {
-            goal.tick(blaze.as_ref(), &blaze_entity);
+            goal.tick(&mob);
         }
         assert_eq!(goal.attack_step, 0);
         assert_eq!(goal.attack_time, COOLDOWN_DELAY);

@@ -11,16 +11,15 @@ use steel_utils::types::UpdateFlags;
 
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
-use crate::entity::{AgeableMob, Mob, PathfinderMob, SharedEntity};
+use crate::entity::{Animal, Mob};
 use crate::world::LevelAccessor;
+
+const EAT_BLOCK_TICK: i32 = 4;
 
 /// Constant mirroring vanilla `EatBlockGoal.EAT_ANIMATION_TICKS`, the full animation
 /// length before the goal's tick reaches the block-eating step.
 const EAT_ANIMATION_TICKS: i32 = 40;
-/// Constant mirroring vanilla `EatBlockGoal`'s check point (`adjustedTickDelay(4)`).
-const EAT_BLOCK_TICK: i32 = 4;
-/// Vanilla `EatBlockGoal.canUse` rolls `nextInt(adjustedTickDelay(baby ? 50 : 1000))`;
-/// babies check far more often so they regrow wool quickly.
+/// Babies check far more often than adults so they regrow wool quickly.
 const BABY_EAT_CHECK_TICKS: i32 = 50;
 const ADULT_EAT_CHECK_TICKS: i32 = 1000;
 
@@ -53,8 +52,8 @@ impl Goal for EatBlockGoal {
         GoalControls::MOVE | GoalControls::LOOK | GoalControls::JUMP
     }
 
-    fn can_use(&mut self, mob: &dyn PathfinderMob) -> bool {
-        let interval = if mob.as_animal().is_some_and(AgeableMob::is_baby) {
+    fn can_use(&mut self, mob: &Mob<'_>) -> bool {
+        let interval = if Animal::of(mob.as_entity()).is_some_and(|animal| animal.is_baby()) {
             BABY_EAT_CHECK_TICKS
         } else {
             ADULT_EAT_CHECK_TICKS
@@ -75,21 +74,21 @@ impl Goal for EatBlockGoal {
             || world.get_block_state(pos.below()).get_block() == &vanilla_blocks::GRASS_BLOCK
     }
 
-    fn can_continue_to_use(&mut self, _mob: &dyn PathfinderMob) -> bool {
+    fn can_continue_to_use(&mut self, _mob: &Mob<'_>) -> bool {
         self.eat_animation_tick > 0
     }
 
-    fn start(&mut self, mob: &dyn PathfinderMob) {
+    fn start(&mut self, mob: &Mob<'_>) {
         self.eat_animation_tick = reduced_tick_delay(EAT_ANIMATION_TICKS);
         mob.broadcast_entity_event(EntityStatus::EatGrass);
         mob.mob_base().navigation().lock().stop();
     }
 
-    fn stop(&mut self, _mob: &dyn PathfinderMob) {
+    fn stop(&mut self, _mob: &Mob<'_>) {
         self.eat_animation_tick = 0;
     }
 
-    fn tick(&mut self, mob: &dyn PathfinderMob, _entity: &SharedEntity) {
+    fn tick(&mut self, mob: &Mob<'_>) {
         self.eat_animation_tick = (self.eat_animation_tick - 1).max(0);
         if self.eat_animation_tick != reduced_tick_delay(EAT_BLOCK_TICK) {
             return;
@@ -129,18 +128,21 @@ impl Goal for EatBlockGoal {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Weak};
+    use std::sync::Arc;
+    use std::sync::Weak;
 
     use glam::DVec3;
 
     use steel_registry::init_vanilla_registry;
+    use steel_registry::vanilla_game_rules::MOB_GRIEFING;
     use steel_utils::Downcast as _;
     use steel_utils::types::UpdateFlags;
 
     use super::*;
     use crate::behavior::init_behaviors;
     use crate::entity::SharedEntity;
-    use crate::entity::entities::{PigEntity, SheepEntity};
+    use crate::entity::entities::{ChickenEntity, SheepEntity};
+    use crate::entity::prelude::*;
     use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};
 
     #[test]
@@ -149,8 +151,8 @@ mod tests {
 
         init_vanilla_registry();
         let mut goal = EatBlockGoal::new();
-        let mob = PigEntity::new(&vanilla_entities::PIG, 1, DVec3::ZERO, Weak::new());
-        goal.start(&mob);
+        let mob = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
+        goal.start(&mob.mob());
 
         assert_eq!(goal.get_eat_animation_tick(), 20);
     }
@@ -171,7 +173,7 @@ mod tests {
             Arc::downgrade(world),
         );
         sheep.set_sheared(true);
-        let shared: SharedEntity = Arc::new(sheep);
+        let shared: SharedEntity = sheep;
         world
             .try_add_entity(Arc::clone(&shared))
             .expect("sheep should attach to the loaded test chunk");
@@ -190,14 +192,12 @@ mod tests {
         init_vanilla_registry();
         let (world_fixture, shared) = sheep_on_grass_world("eat_grass");
         let world = &world_fixture.world;
-        let mob = shared
-            .as_pathfinder_mob()
-            .expect("sheep should be a pathfinder mob");
+        let mob = shared.as_mob().expect("sheep should be a mob");
 
         let mut goal = EatBlockGoal::new();
-        goal.start(mob);
+        goal.start(&mob);
         for _ in 0..18 {
-            goal.tick(mob, &shared);
+            goal.tick(&mob);
         }
 
         let sheep = shared
@@ -221,14 +221,12 @@ mod tests {
         let (world_fixture, shared) = sheep_on_grass_world("eat_grass_no_grief");
         let world = &world_fixture.world;
         world.set_game_rule(&MOB_GRIEFING, false);
-        let mob = shared
-            .as_pathfinder_mob()
-            .expect("sheep should be a pathfinder mob");
+        let mob = shared.as_mob().expect("sheep should be a mob");
 
         let mut goal = EatBlockGoal::new();
-        goal.start(mob);
+        goal.start(&mob);
         for _ in 0..18 {
-            goal.tick(mob, &shared);
+            goal.tick(&mob);
         }
 
         let sheep = shared

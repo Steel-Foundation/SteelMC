@@ -3,7 +3,8 @@ use steel_registry::{TaggedRegistryExt as _, vanilla_blocks, vanilla_entity_type
 
 use super::selector::{Goal, GoalControls};
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
-use crate::entity::{PathfinderMob, SharedEntity};
+use crate::entity::Mob;
+use crate::entity::prelude::*;
 
 pub struct ClimbOnTopOfPowderSnowGoal;
 
@@ -13,7 +14,7 @@ impl ClimbOnTopOfPowderSnowGoal {
         Self
     }
 
-    fn is_powder_snow_walkable_entity(mob: &dyn PathfinderMob) -> bool {
+    fn is_powder_snow_walkable_entity(mob: &Mob<'_>) -> bool {
         steel_registry::REGISTRY.entity_types.is_in_tag(
             mob.entity_type(),
             vanilla_entity_type_tags::EntityTypeTag::POWDER_SNOW_WALKABLE_MOBS,
@@ -26,7 +27,7 @@ impl Goal for ClimbOnTopOfPowderSnowGoal {
         GoalControls::JUMP
     }
 
-    fn can_use(&mut self, mob: &dyn PathfinderMob) -> bool {
+    fn can_use(&mut self, mob: &Mob<'_>) -> bool {
         let in_powder_snow = mob.was_in_powder_snow() || mob.is_in_powder_snow();
         if !in_powder_snow || !Self::is_powder_snow_walkable_entity(mob) {
             return false;
@@ -57,7 +58,7 @@ impl Goal for ClimbOnTopOfPowderSnowGoal {
         true
     }
 
-    fn tick(&mut self, mob: &dyn PathfinderMob, _entity: &SharedEntity) {
+    fn tick(&mut self, mob: &Mob<'_>) {
         mob.mob_base().controls().lock().jump_control.jump();
     }
 }
@@ -72,11 +73,11 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
-    use crate::entity::entities::PigEntity;
-    use crate::entity::{Entity as _, InsideBlockEffectType, Mob as _};
+    use crate::entity::InsideBlockEffectType;
+    use crate::entity::entities::ChickenEntity;
 
-    fn pig() -> PigEntity {
-        PigEntity::new(&vanilla_entities::PIG, 1, DVec3::ZERO, Weak::new())
+    fn pig() -> Arc<ChickenEntity> {
+        ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new())
     }
 
     #[test]
@@ -93,7 +94,7 @@ mod tests {
         let mut goal = ClimbOnTopOfPowderSnowGoal::new();
         let mob = pig();
 
-        assert!(!goal.can_use(&mob));
+        assert!(!goal.can_use(&mob.mob()));
     }
 
     #[test]
@@ -103,28 +104,27 @@ mod tests {
         let mob = pig();
         mob.apply_inside_block_effect(InsideBlockEffectType::Freeze);
 
-        assert!(!goal.can_use(&mob));
+        assert!(!goal.can_use(&mob.mob()));
     }
 
     #[test]
     fn climb_on_top_of_powder_snow_goal_requires_world_after_tag_and_contact() {
         init_vanilla_registry();
         let mut goal = ClimbOnTopOfPowderSnowGoal::new();
-        let mob = PigEntity::new(&vanilla_entities::RABBIT, 1, DVec3::ZERO, Weak::new());
+        let mob = ChickenEntity::new(&vanilla_entities::RABBIT, 1, DVec3::ZERO, Weak::new());
         mob.apply_inside_block_effect(InsideBlockEffectType::Freeze);
 
-        assert!(!goal.can_use(&mob));
+        assert!(!goal.can_use(&mob.mob()));
     }
 
     #[test]
     fn climb_on_top_of_powder_snow_goal_ticks_jump_control() {
         init_vanilla_registry();
         let mut goal = ClimbOnTopOfPowderSnowGoal::new();
-        let mob = Arc::new(pig());
-        let mob_entity: SharedEntity = Arc::<PigEntity>::clone(&mob);
+        let mob = pig();
 
-        goal.tick(mob.as_ref(), &mob_entity);
+        goal.tick(&mob.mob());
 
-        assert!(mob.mob_base().controls().lock().jump_control.tick());
+        assert!(mob.mob().mob_base().controls().lock().jump_control.tick());
     }
 }
