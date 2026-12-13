@@ -3,14 +3,14 @@ use glam::DVec3;
 use super::reduced_tick_delay;
 use crate::entity::ai::control::{DEFAULT_LOOK_X_MAX_ROT_ANGLE, DEFAULT_LOOK_Y_MAX_ROT_SPEED};
 use crate::entity::ai::goal::selector::{Goal, GoalControls};
-use crate::entity::ai::targeting::TargetingConditions;
-use crate::entity::{LivingEntity, PathfinderMob, SharedEntity};
+use crate::entity::ai::targeting::{TargetingConditions, UNBOUNDED_PLAYER_SEARCH_DISTANCE};
+use crate::entity::prelude::*;
+use crate::entity::{Living, Mob, SharedEntity};
 use crate::world::World;
 
 const DEFAULT_PROBABILITY: f32 = 0.02;
-const UNBOUNDED_PLAYER_SEARCH_DISTANCE: f64 = -1.0;
 
-type LookAtEntitySelector = Box<dyn Fn(&dyn LivingEntity, &World) -> bool + Send + Sync>;
+type LookAtEntitySelector = Box<dyn Fn(&Living<'_>, &World) -> bool + Send + Sync>;
 
 enum LookAtTargetType {
     Player,
@@ -57,7 +57,7 @@ impl LookAtPlayerGoal {
     pub(crate) fn new_for_living_entities(
         look_distance: f64,
         probability: f32,
-        selector: impl Fn(&dyn LivingEntity, &World) -> bool + Send + Sync + 'static,
+        selector: impl Fn(&Living<'_>, &World) -> bool + Send + Sync + 'static,
     ) -> Self {
         Self::new_for_living_entities_with_controls(
             look_distance,
@@ -93,7 +93,7 @@ impl LookAtPlayerGoal {
         probability: f32,
         only_horizontal: bool,
         controls: GoalControls,
-        selector: impl Fn(&dyn LivingEntity, &World) -> bool + Send + Sync + 'static,
+        selector: impl Fn(&Living<'_>, &World) -> bool + Send + Sync + 'static,
     ) -> Self {
         Self {
             look_at: None,
@@ -113,7 +113,7 @@ impl Goal for LookAtPlayerGoal {
         self.controls
     }
 
-    fn can_use(&mut self, mob: &dyn PathfinderMob) -> bool {
+    fn can_use(&mut self, mob: &Mob<'_>) -> bool {
         if rand::random::<f32>() >= self.probability {
             return false;
         }
@@ -123,12 +123,16 @@ impl Goal for LookAtPlayerGoal {
         };
 
         let position = mob.position();
-        let origin = DVec3::new(position.x, mob.get_eye_y(), position.z);
+        let origin = DVec3::new(position.x, mob.eye_y(), position.z);
         self.look_at = match &self.look_at_type {
             LookAtTargetType::Player => world
                 .nearest_player(origin, UNBOUNDED_PLAYER_SEARCH_DISTANCE, |player| {
                     !mob.has_indirect_passenger(player)
-                        && self.look_at_context.test(world.as_ref(), Some(mob), player)
+                        && self.look_at_context.test(
+                            world.as_ref(),
+                            Some(&mob.living()),
+                            &player.living(),
+                        )
                 })
                 .map(|player| -> SharedEntity { player }),
             LookAtTargetType::LivingEntity(selector) => {
@@ -137,8 +141,12 @@ impl Goal for LookAtPlayerGoal {
                         .inflate_xyz(self.look_distance, 3.0, self.look_distance);
                 world.nearest_entity_in_aabb_matching(&search_box, origin, |entity| {
                     entity.as_living_entity().is_some_and(|living| {
-                        selector(living, world.as_ref())
-                            && self.look_at_context.test(world.as_ref(), Some(mob), living)
+                        selector(&living, world.as_ref())
+                            && self.look_at_context.test(
+                                world.as_ref(),
+                                Some(&mob.living()),
+                                &living,
+                            )
                     })
                 })
             }
@@ -147,7 +155,7 @@ impl Goal for LookAtPlayerGoal {
         self.look_at.is_some()
     }
 
-    fn can_continue_to_use(&mut self, mob: &dyn PathfinderMob) -> bool {
+    fn can_continue_to_use(&mut self, mob: &Mob<'_>) -> bool {
         let Some(look_at) = &self.look_at else {
             return false;
         };
@@ -163,15 +171,15 @@ impl Goal for LookAtPlayerGoal {
         self.look_time > 0
     }
 
-    fn start(&mut self, _mob: &dyn PathfinderMob) {
+    fn start(&mut self, _mob: &Mob<'_>) {
         self.look_time = reduced_tick_delay(40 + rand::random_range(0..40));
     }
 
-    fn stop(&mut self, _mob: &dyn PathfinderMob) {
+    fn stop(&mut self, _mob: &Mob<'_>) {
         self.look_at = None;
     }
 
-    fn tick(&mut self, mob: &dyn PathfinderMob, _entity: &SharedEntity) {
+    fn tick(&mut self, mob: &Mob<'_>) {
         let Some(look_at) = &self.look_at else {
             return;
         };
@@ -181,9 +189,9 @@ impl Goal for LookAtPlayerGoal {
 
         let position = look_at.position();
         let target_y = if self.only_horizontal {
-            mob.get_eye_y()
+            mob.eye_y()
         } else {
-            look_at.get_eye_y()
+            look_at.eye_y()
         };
         mob.mob_base().controls().lock().look_control.set_look_at(
             DVec3::new(position.x, target_y, position.z),
@@ -203,7 +211,7 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_entities};
 
     use super::*;
-    use crate::entity::entities::PigEntity;
+    use crate::entity::entities::ChickenEntity;
 
     #[test]
     fn look_at_player_goal_claims_only_look_control() {
@@ -236,10 +244,10 @@ mod tests {
     #[test]
     fn look_at_player_goal_uses_vanilla_adjusted_look_time() {
         init_vanilla_registry();
-        let pig = PigEntity::new(&vanilla_entities::PIG, 1, DVec3::ZERO, Weak::new());
+        let chicken = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
         let mut goal = LookAtPlayerGoal::new(6.0);
 
-        goal.start(&pig);
+        goal.start(&chicken.mob());
 
         assert!(
             (reduced_tick_delay(40)..=reduced_tick_delay(79)).contains(&goal.look_time),

@@ -1,5 +1,6 @@
 use super::*;
 use crate::entity::entities::ItemEntity;
+use crate::entity::entities::PigEntity;
 use crate::entity::next_entity_id;
 use crate::player::{Player, ResetReason};
 use crate::test_support::{
@@ -31,27 +32,23 @@ fn player_holding(world: &Arc<World>, weapon: ItemStack) -> Arc<Player> {
 }
 
 fn kill_pig(world: &Arc<World>, loot_seed: i64, source: &DamageSource) {
-    let pig = Arc::new(PigEntity::new(
+    let pig = PigEntity::new(
         &vanilla_entities::PIG,
         next_entity_id(),
         PIG_POSITION,
         Arc::downgrade(world),
-    ));
-    pig.set_death_loot_table_seed(loot_seed);
+    );
+    pig.mob().set_death_loot_table_seed(loot_seed);
     world
         .try_add_entity(Arc::clone(&pig) as SharedEntity)
         .expect("pig should attach to the loaded chunk");
-    pig.die(source);
+    pig.living().die(source);
 }
 
 fn dropped_item_stacks(world: &World) -> Vec<ItemStack> {
     dropped_items(world, PIG_POSITION)
         .iter()
-        .filter_map(|entity| {
-            entity
-                .downcast_ref::<ItemEntity>()
-                .map(ItemEntity::get_item)
-        })
+        .filter_map(|entity| entity.downcast_ref::<ItemEntity>().map(ItemEntity::item))
         .collect()
 }
 

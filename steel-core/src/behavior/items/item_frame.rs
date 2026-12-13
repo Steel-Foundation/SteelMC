@@ -9,8 +9,8 @@ use steel_registry::{
 use crate::{
     behavior::{InteractionResult, ItemBehavior, UseOnContext},
     entity::{
-        BlockAttachedEntity, Entity, SharedEntity, apply_item_stack_components,
-        entities::ItemFrameEntity, next_entity_id,
+        SharedEntity, apply_item_stack_components, entities::ItemFrameEntity, next_entity_id,
+        prelude::*,
     },
     world::game_event::GameEventContext,
 };
@@ -40,13 +40,13 @@ impl ItemBehavior for ItemFrameItem {
         {
             return InteractionResult::Fail;
         }
-        let frame = Arc::new(ItemFrameEntity::new_attached(
+        let frame = ItemFrameEntity::new_attached(
             self.entity_type,
             next_entity_id(),
             pos,
             direction,
             Arc::downgrade(context.world),
-        ));
+        );
         let entity: SharedEntity = Arc::<ItemFrameEntity>::clone(&frame);
         if let Err(error) =
             apply_item_stack_components(&entity, &stack, context.player.is_operator())
