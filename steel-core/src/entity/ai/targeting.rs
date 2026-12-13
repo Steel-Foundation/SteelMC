@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use steel_utils::types::Difficulty;
 
+use crate::entity::EntityCast as _;
 use crate::entity::Living;
+use crate::entity::Mob;
 use crate::world::World;
 
 const MIN_VISIBILITY_DISTANCE_FOR_INVISIBLE_TARGET: f64 = 2.0;
@@ -114,7 +116,7 @@ impl TargetingConditions {
         }
 
         if self.check_line_of_sight
-            && let Some(mob) = targeter.as_mob()
+            && let Some(mob) = targeter.cast::<Mob<'_>>()
             && !mob.has_line_of_sight_cached(target.entity())
         {
             return false;
@@ -249,7 +251,7 @@ mod tests {
         let target = HoveringTestMob::new(2, DVec3::new(4.5, 64.0, 0.5), Arc::downgrade(world));
 
         assert!(
-            targeter.as_pathfinder_mob().is_none(),
+            !targeter.is_type::<PathfinderLayer>(),
             "the targeter must not pathfind or this test proves nothing"
         );
 

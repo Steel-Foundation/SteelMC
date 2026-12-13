@@ -9,7 +9,7 @@ use crate::entity::prelude::*;
 use crate::player::Player;
 use crate::world::World;
 
-/// A mob shears act on. Found through [`Entity::as_shearable`].
+/// A mob shears act on. Found through [`EntityCast::cast`](crate::entity::EntityCast::cast).
 pub trait Shearable: Entity {
     /// `Shearable.shear`: drops the shearing loot and marks the mob sheared.
     fn shear(&self, world: &World, sound_source: SoundSource, tool: &ItemStack);

@@ -192,7 +192,7 @@ mod tests {
         init_vanilla_registry();
         let (world_fixture, shared) = sheep_on_grass_world("eat_grass");
         let world = &world_fixture.world;
-        let mob = shared.as_mob().expect("sheep should be a mob");
+        let mob = shared.cast::<Mob<'_>>().expect("sheep should be a mob");
 
         let mut goal = EatBlockGoal::new();
         goal.start(&mob);
@@ -221,7 +221,7 @@ mod tests {
         let (world_fixture, shared) = sheep_on_grass_world("eat_grass_no_grief");
         let world = &world_fixture.world;
         world.set_game_rule(&MOB_GRIEFING, false);
-        let mob = shared.as_mob().expect("sheep should be a mob");
+        let mob = shared.cast::<Mob<'_>>().expect("sheep should be a mob");
 
         let mut goal = EatBlockGoal::new();
         goal.start(&mob);

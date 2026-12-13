@@ -12,6 +12,7 @@ use steel_utils::{BlockPos, Direction, WorldAabb, types::GameType};
 
 use super::sleep_state::SLEEP_DURATION;
 use super::{Player, PlayerRespawnConfig};
+use crate::entity::Mob;
 use crate::entity::living_entity;
 use crate::entity::prelude::*;
 use crate::{entity::Entity, level_data::RespawnData, world::World};
@@ -53,7 +54,7 @@ impl Player {
         );
         world.has_entity_in_aabb_matching(&search, |entity| {
             entity
-                .as_mob()
+                .cast::<Mob<'_>>()
                 .is_some_and(|mob| mob.is_preventing_player_rest(&world, self))
         })
     }

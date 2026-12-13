@@ -10,6 +10,7 @@ use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::{BlockPos, DowncastType, DowncastTypeKey, Identifier};
 
 use super::Mob;
+use crate::entity::EntityCast as _;
 use crate::entity::ai::control::MobControls;
 use crate::entity::ai::goal::GoalSelector;
 use crate::entity::ai::navigation::PathNavigation;
@@ -185,7 +186,7 @@ impl MobBase {
             *target = None;
             return None;
         };
-        let living_target = upgraded.as_living_entity()?;
+        let living_target = upgraded.cast::<Living<'_>>()?;
         if !is_valid(&living_target) {
             return None;
         }
@@ -201,10 +202,10 @@ impl MobBase {
             *self.target.lock() = None;
             return true;
         };
-        if !target.is_living_entity() {
+        if !target.is_type::<Living<'_>>() {
             return false;
         }
-        let Some(living_target) = target.as_living_entity() else {
+        let Some(living_target) = target.cast::<Living<'_>>() else {
             return false;
         };
         if !is_valid(&living_target) {

@@ -17,6 +17,7 @@ use crate::command::{
     },
     registration::CommandRegistration,
 };
+use crate::entity::Mob;
 use crate::entity::load_entity_recursive_owned;
 use crate::entity::prelude::*;
 use crate::{
@@ -95,7 +96,7 @@ pub(super) fn create_entity(
         return Err(command_failed(&translations::COMMANDS_SUMMON_FAILED));
     };
     if nbt.is_none()
-        && let Some(mob) = loaded.root.as_mob()
+        && let Some(mob) = loaded.root.cast::<Mob<'_>>()
     {
         let difficulty = world.get_current_difficulty_at(loaded.root.block_position());
         let _ = mob.finalize_spawn(world, difficulty, EntitySpawnReason::Command, None);

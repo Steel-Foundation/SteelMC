@@ -3,6 +3,7 @@ use text_components::content::Content;
 use steel_registry::data_components::vanilla_components::CUSTOM_NAME;
 
 use super::*;
+use crate::entity::Living;
 use crate::test_support::TestPlayerBuilder;
 
 #[test]
@@ -179,18 +180,18 @@ fn generic_living_hurt_applies_source_position_knockback() {
 }
 
 #[test]
-fn try_as_dyn_exposes_living_entity_behavior() {
+fn entity_cast_exposes_living_entity_behavior() {
     init_vanilla_registry();
     let entity = LivingFluidTestEntity::new(0.0, 0.0, true);
     let entity_ref: &dyn Entity = &entity;
-    let Some(living) = entity_ref.as_living_entity() else {
+    let Some(living) = entity_ref.cast::<Living<'_>>() else {
         panic!("living test entity did not expose LivingEntity behavior");
     };
 
     assert_f32_close(living.health(), 20.0);
 
     let non_living = PushableTestEntity::shared(2, DVec3::ZERO);
-    assert!(non_living.as_living_entity().is_none());
+    assert!(!non_living.is_type::<Living<'_>>());
 }
 
 #[test]

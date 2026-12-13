@@ -109,7 +109,7 @@ impl NearestAttackableTargetGoal {
             TargetSearch::Entities => {
                 let search_box = mob.bounding_box().inflate_xyz(follow, follow, follow);
                 level.nearest_entity_in_aabb_matching(&search_box, origin, |entity| {
-                    entity.as_living_entity().is_some_and(|target| {
+                    entity.cast::<Living<'_>>().is_some_and(|target| {
                         target_conditions.test(level, Some(&mob.living()), &target)
                     })
                 })

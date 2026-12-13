@@ -225,7 +225,7 @@ impl ItemFrameEntity {
             return;
         }
         if caused_by
-            .and_then(Entity::as_player)
+            .and_then(EntityCast::cast::<Player>)
             .is_some_and(Player::has_infinite_materials)
         {
             self.remove_framed_map(&item);

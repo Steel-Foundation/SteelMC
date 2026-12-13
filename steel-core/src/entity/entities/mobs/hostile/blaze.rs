@@ -8,6 +8,7 @@ use steel_registry::sound_events;
 use steel_registry::vanilla_entity_data::BlazeEntityData;
 use steel_utils::locks::SyncMutex;
 
+use crate::entity::Living;
 use crate::entity::ai::goal::{
     BlazeAttackGoal, HurtByTargetGoal, LookAtPlayerGoal, MoveTowardsRestrictionGoal,
     NearestAttackableTargetGoal, RandomLookAroundGoal, WaterAvoidingRandomStrollGoal,
@@ -176,7 +177,7 @@ impl BlazeEntity {
         let Some(target) = mob.target() else {
             return;
         };
-        let Some(target_living) = target.as_living_entity() else {
+        let Some(target_living) = target.cast::<Living<'_>>() else {
             return;
         };
         let allowed_height_offset = self.height_offset.lock().allowed;
