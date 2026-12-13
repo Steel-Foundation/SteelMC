@@ -98,9 +98,20 @@ impl ExperienceOrbEntity {
         value: i32,
         world: Weak<World>,
     ) -> Arc<Self> {
+        Self::with_value_and_direction(entity_type, id, position, DVec3::ZERO, value, world)
+    }
+
+    fn with_value_and_direction(
+        entity_type: EntityTypeRef,
+        id: i32,
+        position: DVec3,
+        direction: DVec3,
+        value: i32,
+        world: Weak<World>,
+    ) -> Arc<Self> {
         let entity = Self::new(entity_type, id, position, world);
         entity.set_value(value);
-        entity.initialize_spawn_movement();
+        entity.initialize_spawn_movement(direction);
         entity.unstuck_if_possible();
         entity
     }
@@ -135,7 +146,17 @@ impl ExperienceOrbEntity {
     }
 
     /// Spawns vanilla experience orbs for an XP amount.
-    pub fn award(world: &Arc<World>, position: DVec3, mut amount: i32) {
+    pub fn award(world: &Arc<World>, position: DVec3, amount: i32) {
+        Self::award_with_direction(world, position, DVec3::ZERO, amount);
+    }
+
+    /// Spawns experience orbs for `amount` XP, pushed away from `direction`.
+    pub fn award_with_direction(
+        world: &Arc<World>,
+        position: DVec3,
+        direction: DVec3,
+        mut amount: i32,
+    ) {
         while amount > 0 {
             let value = Self::get_experience_value(amount);
             amount -= value;
@@ -143,10 +164,11 @@ impl ExperienceOrbEntity {
                 continue;
             }
 
-            let entity: SharedEntity = Self::with_value(
+            let entity: SharedEntity = Self::with_value_and_direction(
                 &vanilla_entities::EXPERIENCE_ORB,
                 next_entity_id(),
                 position,
+                direction,
                 value,
                 Arc::downgrade(world),
             );
@@ -219,14 +241,21 @@ impl ExperienceOrbEntity {
         self.state.lock().health
     }
 
-    fn initialize_spawn_movement(&self) {
+    fn initialize_spawn_movement(&self, direction: DVec3) {
         let yaw = rand::random_range(0.0..DEGREE_360);
-        let velocity = DVec3::new(
+        let mut velocity = DVec3::new(
             f64::from(rand::random_range(-0.1f32..0.1)) * 2.0,
             f64::from(rand::random_range(0.0f32..0.2)) * 2.0,
             f64::from(rand::random_range(-0.1f32..0.1)) * 2.0,
         );
+        if direction.length_squared() > 0.0 && direction.dot(velocity) < 0.0 {
+            velocity = -velocity;
+        }
         self.base.set_rotation((yaw, 0.0));
+        let offset = vector::normalize(direction) * (self.bounding_box().size() * 0.5);
+        if let Err(error) = self.try_set_position(self.position() + offset) {
+            log::debug!("failed to offset experience orb {}: {error}", self.id());
+        }
         self.base.set_velocity(velocity);
     }
 
