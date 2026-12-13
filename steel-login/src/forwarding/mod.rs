@@ -157,9 +157,7 @@ pub(crate) fn builtin_forwarder(
         PlayerInfoForwarding::BungeeGuard(secret) => {
             Some(Box::new(BungeeCordForwarder::new(Some(secret))))
         }
-        PlayerInfoForwarding::Modern(secret) => {
-            Some(Box::new(VelocityForwarder::new(secret.clone())))
-        }
+        PlayerInfoForwarding::Modern(secret) => Some(Box::new(VelocityForwarder::new(secret))),
     }
 }
 

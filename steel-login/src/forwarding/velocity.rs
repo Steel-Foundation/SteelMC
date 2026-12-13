@@ -51,12 +51,15 @@ const VERIFICATION_FAILURE_MESSAGE: &str = "Unable to verify player details";
 
 /// Velocity modern forwarding, verified with the shared forwarding secret.
 pub(crate) struct VelocityForwarder {
-    secret: ForwardingSecret,
+    /// HMAC-SHA256 keyed with the forwarding secret once; each login verifies with a clone.
+    key: Hmac<Sha256>,
 }
 
 impl VelocityForwarder {
-    pub(crate) const fn new(secret: ForwardingSecret) -> Self {
-        Self { secret }
+    pub(crate) fn new(secret: &ForwardingSecret) -> Self {
+        Self {
+            key: Hmac::new_from_slice(secret.as_bytes()).expect("HMAC accepts keys of any length"),
+        }
     }
 }
 
@@ -84,7 +87,7 @@ impl PlayerInfoForwarder for VelocityForwarder {
             ));
         };
         // The detail is only logged; the client gets Paper's generic message.
-        let info = VelocityPlayerInfo::read(&self.secret, payload).map_err(|error| {
+        let info = VelocityPlayerInfo::read(&self.key, payload).map_err(|error| {
             ForwardingRejection::new(error.to_string(), VERIFICATION_FAILURE_MESSAGE)
         })?;
         Ok(ForwardedPlayer {
@@ -122,10 +125,10 @@ impl VelocityPlayerInfo {
     /// Verifies and decodes a `velocity:player_info` answer.
     ///
     /// # Errors
-    /// Returns [`VelocityForwardingError::Integrity`] unless the signature matches `secret`; nothing
+    /// Returns [`VelocityForwardingError::Integrity`] unless the signature matches `key`; nothing
     /// after the signature is parsed before that check passes.
-    fn read(secret: &ForwardingSecret, payload: &[u8]) -> Result<Self, VelocityForwardingError> {
-        let data = Self::verify(secret, payload)?;
+    fn read(key: &Hmac<Sha256>, payload: &[u8]) -> Result<Self, VelocityForwardingError> {
+        let data = Self::verify(key, payload)?;
         let data = &mut Cursor::new(data);
 
         let version = VarInt::read(data)?.0;
@@ -144,14 +147,13 @@ impl VelocityPlayerInfo {
 
     /// Checks the HMAC-SHA256 signature in constant time and returns the signed data.
     fn verify<'a>(
-        secret: &ForwardingSecret,
+        key: &Hmac<Sha256>,
         payload: &'a [u8],
     ) -> Result<&'a [u8], VelocityForwardingError> {
         let (signature, data) = payload
             .split_at_checked(SIGNATURE_LEN)
             .ok_or(VelocityForwardingError::Integrity)?;
-        let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes())
-            .map_err(|_| VelocityForwardingError::Integrity)?;
+        let mut mac = key.clone();
         mac.update(data);
         mac.verify_slice(signature)
             .map_err(|_| VelocityForwardingError::Integrity)?;
@@ -167,10 +169,7 @@ mod tests {
     use sha2::Sha256;
     use uuid::Uuid;
 
-    use steel_core::{
-        config::ForwardingSecret,
-        player::{GameProfile, offline_uuid},
-    };
+    use steel_core::player::{GameProfile, offline_uuid};
     use steel_registry::ProfileProperty;
     use steel_utils::{
         codec::VarInt,
@@ -181,8 +180,8 @@ mod tests {
 
     const SECRET: &[u8] = b"velocity-secret";
 
-    fn secret() -> ForwardingSecret {
-        ForwardingSecret::new(SECRET).expect("non-empty secret")
+    fn key() -> Hmac<Sha256> {
+        Hmac::new_from_slice(SECRET).expect("any key size")
     }
 
     fn profile() -> GameProfile {
@@ -225,7 +224,7 @@ mod tests {
         let profile = profile();
         let payload = sign(SECRET, &forwarding_data(4, "203.0.113.7", &profile));
 
-        let info = VelocityPlayerInfo::read(&secret(), &payload).expect("valid payload");
+        let info = VelocityPlayerInfo::read(&key(), &payload).expect("valid payload");
 
         assert_eq!(info.address, IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)));
         assert_eq!(info.profile, profile);
@@ -238,8 +237,7 @@ mod tests {
         let mut data = forwarding_data(3, "203.0.113.7", &profile);
         data.extend_from_slice(&[0xAA; 64]);
 
-        let info =
-            VelocityPlayerInfo::read(&secret(), &sign(SECRET, &data)).expect("valid payload");
+        let info = VelocityPlayerInfo::read(&key(), &sign(SECRET, &data)).expect("valid payload");
         assert_eq!(info.profile, profile);
     }
 
@@ -250,7 +248,7 @@ mod tests {
 
         let wrong_secret = sign(b"another-secret", &data);
         assert!(matches!(
-            VelocityPlayerInfo::read(&secret(), &wrong_secret),
+            VelocityPlayerInfo::read(&key(), &wrong_secret),
             Err(VelocityForwardingError::Integrity)
         ));
 
@@ -265,13 +263,13 @@ mod tests {
         tampered.truncate(32);
         tampered.extend_from_slice(&forged);
         assert!(matches!(
-            VelocityPlayerInfo::read(&secret(), &tampered),
+            VelocityPlayerInfo::read(&key(), &tampered),
             Err(VelocityForwardingError::Integrity)
         ));
 
         for short in [&[][..], &[0; 31][..], &[0; 32][..]] {
             assert!(matches!(
-                VelocityPlayerInfo::read(&secret(), short),
+                VelocityPlayerInfo::read(&key(), short),
                 Err(VelocityForwardingError::Integrity)
             ));
         }
@@ -283,7 +281,7 @@ mod tests {
         for version in [0, 5] {
             let payload = sign(SECRET, &forwarding_data(version, "203.0.113.7", &profile));
             assert!(matches!(
-                VelocityPlayerInfo::read(&secret(), &payload),
+                VelocityPlayerInfo::read(&key(), &payload),
                 Err(VelocityForwardingError::UnsupportedVersion(v)) if v == version
             ));
         }
@@ -293,7 +291,7 @@ mod tests {
     fn rejects_hostname_addresses() {
         let payload = sign(SECRET, &forwarding_data(4, "example.com", &profile()));
         assert!(matches!(
-            VelocityPlayerInfo::read(&secret(), &payload),
+            VelocityPlayerInfo::read(&key(), &payload),
             Err(VelocityForwardingError::InvalidAddress)
         ));
     }

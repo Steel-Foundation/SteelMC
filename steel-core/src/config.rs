@@ -8,7 +8,6 @@ use std::{
     collections::BTreeMap,
     fmt::{self, Debug, Formatter},
     path::{Component, Path, PathBuf},
-    sync::Arc,
 };
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -65,15 +64,14 @@ const MIN_RECOMMENDED_SECRET_LEN: usize = 12;
 
 /// Shared secret for Velocity modern forwarding or a `BungeeGuard` token.
 ///
-/// `Debug` is redacted so the secret never reaches logs. Clones share one allocation, so the
-/// login forwarder and the runtime config hold the same secret.
+/// `Debug` is redacted so the secret never reaches logs.
 #[derive(Clone)]
-pub struct ForwardingSecret(Arc<[u8]>);
+pub struct ForwardingSecret(Box<[u8]>);
 
 impl ForwardingSecret {
     /// Wraps a secret, returning `None` when it is empty.
     #[must_use]
-    pub fn new(secret: impl Into<Arc<[u8]>>) -> Option<Self> {
+    pub fn new(secret: impl Into<Box<[u8]>>) -> Option<Self> {
         let secret = secret.into();
         (!secret.is_empty()).then_some(Self(secret))
     }
