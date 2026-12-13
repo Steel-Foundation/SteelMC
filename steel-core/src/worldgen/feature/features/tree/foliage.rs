@@ -7,9 +7,9 @@
 
 use steel_registry::vanilla_block_tags::BlockTag;
 
-use super::super::super::prelude::*;
-use super::super::super::runner::FeatureDecorationRunner;
 use super::{FoliageAttachment, TreePlacement, abs_i32};
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(super) fn tree_foliage_height(
@@ -1276,7 +1276,7 @@ impl FeatureDecorationRunner {
         let valid_tree_pos = current_state.is_air()
             || current_state
                 .get_block()
-                .has_tag(&BlockTag::REPLACEABLE_BY_TREES);
+                .has_tag(BlockTag::REPLACEABLE_BY_TREES);
         if is_persistent || !valid_tree_pos {
             return false;
         }

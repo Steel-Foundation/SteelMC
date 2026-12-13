@@ -132,7 +132,7 @@ pub(super) fn generate_tool_rule(rule: &Value) -> TokenStream {
             Identifier::from_str(tag_value)
                 .unwrap_or_else(|error| panic!("invalid tool block tag {value:?}: {error}"));
             let tag = identifier_token(tag_value);
-            quote! { vanilla_components::ToolRuleBlocks::Tag(#tag) }
+            quote! { vanilla_components::ToolRuleBlocks::from_tag_key(#tag) }
         }
         Some(Value::String(value)) => {
             let block = block_ref_token(value);

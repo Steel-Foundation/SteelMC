@@ -1,11 +1,5 @@
 //! Build script for steel-utils that generates translation constants.
 
-use chrono::{DateTime, Utc};
-use proc_macro2::TokenStream;
-use quote::quote;
-use reqwest::blocking::{self, Response};
-use serde::Deserialize;
-use sha1::{Digest, Sha1};
 use std::{
     env,
     fmt::Write as _,
@@ -17,6 +11,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use chrono::{DateTime, Utc};
+use proc_macro2::TokenStream;
+use quote::quote;
+use reqwest::blocking::{self, Response};
+use serde::Deserialize;
+use sha1::{Digest, Sha1};
 use text_components::build::build_translations;
 
 #[path = "../../build/codegen.rs"]

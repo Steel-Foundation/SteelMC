@@ -7,7 +7,7 @@ use super::{
     is_allowed_to_enter_portal, is_nether_dimension_type, mem, nether_portal,
     portal_entity_still_valid,
 };
-use crate::entity::LivingEntity as _;
+use crate::entity::prelude::*;
 use crate::world::player_spawn_finder::PlayerSpawnSearch;
 
 impl Server {
@@ -379,7 +379,7 @@ impl Server {
         if player.connection.closed() {
             return Err("player is disconnecting".to_owned());
         }
-        if player.get_health() <= 0.0 {
+        if player.living().health() <= 0.0 {
             return Err("cannot change worlds while dead".to_owned());
         }
         if player.has_won_game() {
@@ -490,6 +490,12 @@ impl Server {
         let switches = mem::take(&mut *self.pending_domain_switches.lock());
 
         for request in switches {
+            let world = request.player.get_world();
+            let lifecycle = Arc::clone(&world.loot_lifecycle.read());
+            let Some(_barrier) = lifecycle.try_save_barrier() else {
+                self.pending_domain_switches.lock().push(request);
+                continue;
+            };
             let player = Arc::clone(&request.player);
             let player_name = player.gameprofile.name().to_owned();
             let pending_token = request.pending_token;
@@ -528,7 +534,7 @@ impl Server {
         if current_domain == target_domain {
             return Err(format!("already in domain {target_domain}"));
         }
-        if player.get_health() <= 0.0 {
+        if player.living().health() <= 0.0 {
             return Err("player died before the domain switch started".to_owned());
         }
         if player.has_won_game() {

@@ -3,15 +3,15 @@
 use std::sync::LazyLock;
 
 use glam::DVec3;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::ServerExplosion;
 use crate::world::explosion::{
     ExplosionBlockReader, ExplosionDamageCalculator as _, ImmutableExplosionBlockCalculator,
 };
 use crate::world::{BlockRegionBounds, BlockRegionRead, World};
-
-use super::ServerExplosion;
 
 mod cache;
 

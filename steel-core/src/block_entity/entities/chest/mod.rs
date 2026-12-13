@@ -2,6 +2,8 @@ use std::sync::{Arc, Weak};
 
 use glam::DVec3;
 use simdnbt::{borrow::BaseNbtCompound, owned::NbtCompound};
+use text_components::TextComponent;
+
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::{
     blocks::{
@@ -12,8 +14,8 @@ use steel_registry::{
     vanilla_block_entity_types, vanilla_game_events,
 };
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, translations};
-use text_components::TextComponent;
 
+use crate::entity::EntityMethods as _;
 use crate::{
     behavior::{BLOCK_BEHAVIORS, blocks::ChestBlock},
     block_entity::{
@@ -25,7 +27,7 @@ use crate::{
     },
     entity::{ContainerUser, Entity},
     inventory::lock::ContainerRef,
-    loot::LootResult,
+    loot::OperationResult,
     nameable::Nameable,
     player::Player,
     world::{World, game_event::GameEventContext},
@@ -213,7 +215,7 @@ impl RandomizableContainer for ChestBlockEntity {
     fn set_loot_table(&self, loot: Option<SeededContainerLoot>) {
         self.storage.set_loot_table(loot);
     }
-    fn unpack_loot_table(&self, player: Option<&Player>) -> LootResult<()> {
+    fn unpack_loot_table(&self, player: Option<&Player>) -> OperationResult<()> {
         self.storage.unpack_loot_table(player)
     }
 }

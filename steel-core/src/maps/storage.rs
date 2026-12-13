@@ -5,6 +5,8 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use wincode::{SchemaRead, SchemaWrite};
+
 use steel_registry::{
     DyeColor, data_components::vanilla_components::MapId, vanilla_map_decoration_types,
 };
@@ -13,7 +15,6 @@ use steel_utils::{
     locks::{AsyncMutex, SyncMutex, SyncRwLock},
     saved_data::{SavedDataManager, names},
 };
-use wincode::{SchemaRead, SchemaWrite};
 
 use super::{MAP_SIZE, MapBanner, MapFrame, MapItemSavedData};
 use crate::server::{jobs::ServerJobQueue, worlds::WorldMap};
@@ -322,6 +323,8 @@ impl DomainMaps {
             let world = worlds
                 .default_world(domain)
                 .ok_or_else(|| io::Error::other(format!("domain {domain} has no default world")))?;
+            let lifecycle = Arc::clone(&world.loot_lifecycle.read());
+            let _barrier = lifecycle.save_barrier().await;
             saved_count += storage.save(&world.saved_data).await?;
         }
         Ok(saved_count)
@@ -331,12 +334,13 @@ impl DomainMaps {
 #[cfg(test)]
 mod tests {
     use std::{env::temp_dir, fs, io::ErrorKind, time::Duration};
+
+    use text_components::TextComponent;
     use tokio::runtime::Builder;
     use tokio::time::timeout;
 
     use steel_registry::init_vanilla_registry;
     use steel_utils::saved_data::SavedDataManager;
-    use text_components::TextComponent;
 
     use super::*;
     use crate::{
@@ -499,3 +503,7 @@ mod tests {
         fs::remove_dir_all(root).expect("remove fixture files");
     }
 }
+
+#[cfg(test)]
+#[path = "generation_tests.rs"]
+mod generation_tests;

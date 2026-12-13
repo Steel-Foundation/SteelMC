@@ -9,10 +9,9 @@ use steel_registry::blocks::properties::{
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::base_rail_block::BaseRailBlock;
 use crate::behavior::{BlockBehavior, BlockPlaceContext, RailBehavior};
 use crate::world::{LevelReader, ScheduledTickAccess, SignalGetter as _, World};
-
-use super::base_rail_block::BaseRailBlock;
 
 /// Vanilla powered-rail behavior, also used by activator rails.
 #[block_behavior]

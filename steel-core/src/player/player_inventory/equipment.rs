@@ -6,12 +6,11 @@ use steel_registry::{
 };
 use steel_utils::types::InteractionHand;
 
+use super::core::PlayerInventory;
 use crate::inventory::{
     container::Container,
     equipment::{EntityEquipment, EquipmentSlot},
 };
-
-use super::core::PlayerInventory;
 
 /// Result of swapping a held item with an equipment slot.
 #[derive(Debug, PartialEq)]
@@ -367,5 +366,9 @@ impl EntityEquipment for PlayerInventory {
         if changed {
             Container::set_changed(self);
         }
+    }
+
+    fn saves_slot(&self, slot: EquipmentSlot) -> bool {
+        slot != EquipmentSlot::MainHand
     }
 }

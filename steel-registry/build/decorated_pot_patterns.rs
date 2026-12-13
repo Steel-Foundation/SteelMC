@@ -1,9 +1,11 @@
-use crate::generator_functions::{generate_identifier, read_json_asset};
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 use serde::Deserialize;
+
 use steel_utils::Identifier;
+
+use crate::generator_functions::{generate_identifier, read_json_asset};
 
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]

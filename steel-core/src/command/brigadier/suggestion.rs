@@ -1,9 +1,11 @@
 //! Command completion suggestions and UTF-16 replacement ranges.
 
-use super::{ArgumentSuggestionContext, CommandArgumentParser, StringRange};
 use std::{cmp::Ordering, ops::Range};
+
 use text_components::TextComponent;
 use thiserror::Error;
+
+use super::{ArgumentSuggestionContext, CommandArgumentParser, StringRange};
 
 /// A suggestion range could not be mapped to valid UTF-8 boundaries.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]

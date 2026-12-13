@@ -2,12 +2,14 @@ use std::hash::{Hash, Hasher};
 
 pub mod instance;
 
+use rustc_hash::FxHashMap;
+
+use steel_utils::{ArgbColor, Identifier, RgbColor};
+
 use crate::RegistryTags;
 use crate::attribute::{AttributeModifierOperation, AttributeRef};
 use crate::particle_type::{ColorParticleOption, ParticleData, ParticleTypeRef};
 use crate::sound_event::SoundEventRef;
-use rustc_hash::FxHashMap;
-use steel_utils::{ArgbColor, Identifier, RgbColor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MobEffectCategory {
@@ -196,4 +198,4 @@ mod tests {
     }
 }
 
-crate::impl_tagged_registry!(MobEffectRegistry, effects_by_key, "mob effect");
+crate::impl_tagged_registry!(MobEffectRegistry, "mob effect");

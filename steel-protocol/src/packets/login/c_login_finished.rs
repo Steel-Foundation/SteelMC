@@ -1,7 +1,8 @@
+use uuid::Uuid;
+
 use steel_macros::{ClientPacket, WriteTo};
 use steel_registry::GameProfile;
 use steel_registry::packets::login::C_LOGIN_FINISHED;
-use uuid::Uuid;
 
 #[derive(ClientPacket, WriteTo, Clone, Debug)]
 #[packet_id(Login = C_LOGIN_FINISHED)]

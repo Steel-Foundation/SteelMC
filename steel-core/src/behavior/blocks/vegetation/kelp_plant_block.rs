@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use rand::Rng;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::{block_state_ext::BlockStateExt, properties::Direction};
 use steel_registry::fluid::FluidRef;
@@ -8,6 +9,7 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::{vanilla_blocks, vanilla_items};
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::BlockRef;
 use crate::behavior::blocks::KelpBlock;
 use crate::behavior::blocks::vegetation::bonemealable::{BonemealAction, Bonemealable};
 use crate::behavior::context::BlockPlaceContext;
@@ -16,8 +18,6 @@ use crate::behavior::{
 };
 use crate::block_entity::SharedBlockEntity;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::BlockRef;
 
 /// Vanilla `KelpPlantBlock` survival and fluid state.
 #[block_behavior]
@@ -131,12 +131,13 @@ impl Bonemealable for KelpPlantBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::test_support::TestLevel;
     use steel_registry::blocks::block_state_ext::BlockStateExt;
     use steel_registry::blocks::properties::{BlockStateProperties, IntProperty};
     use steel_registry::init_vanilla_registry;
     use steel_registry::vanilla_blocks;
+
+    use super::*;
+    use crate::test_support::TestLevel;
 
     const AGE: &IntProperty = &BlockStateProperties::AGE_25;
 

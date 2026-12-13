@@ -8,11 +8,10 @@
 
 use std::{collections::VecDeque, sync::Arc};
 
-use crate::command::brigadier::{CommandSyntaxError, ContextChainStage};
-
 use super::{
     CommandResultCallback, ExecutionCommandSource, SteelContextChain, SteelExecutor, SteelModifier,
 };
+use crate::command::brigadier::{CommandSyntaxError, ContextChainStage};
 
 const MAX_COMMAND_QUEUE_DEPTH: usize = 10_000_000;
 

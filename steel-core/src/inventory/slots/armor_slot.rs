@@ -1,3 +1,8 @@
+use steel_registry::{
+    enchantment_effect::EnchantmentEffectComponent, equipment::EquipmentSlot, item_stack::ItemStack,
+};
+use steel_utils::{DowncastType, DowncastTypeKey};
+
 use crate::{
     inventory::{
         lock::{ContainerLockGuard, ContainerRef},
@@ -5,10 +10,6 @@ use crate::{
     },
     player::Player,
 };
-use steel_registry::{
-    enchantment_effect::EnchantmentEffectComponent, equipment::EquipmentSlot, item_stack::ItemStack,
-};
-use steel_utils::{DowncastType, DowncastTypeKey};
 
 /// A [`NormalSlot`] that only accepts items equippable in its equipment slot,
 /// caps at one item, and respects the prevent-armor-change enchantment effect.

@@ -334,6 +334,7 @@ mod tests {
 /// Direct generator calls used by Criterion benchmarks.
 pub mod benchmark_support {
     use glam::IVec3;
+
     use steel_worldgen::noise::Beardifier;
 
     use super::{GenerationChunk, TerrainPhase};

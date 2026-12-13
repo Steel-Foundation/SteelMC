@@ -1,6 +1,7 @@
+use text_components::TextComponent;
+
 use steel_macros::{ClientPacket, WriteTo};
 use steel_registry::packets::play::C_PLAYER_COMBAT_KILL;
-use text_components::TextComponent;
 
 #[derive(ClientPacket, WriteTo, Clone, Debug)]
 #[packet_id(Play = C_PLAYER_COMBAT_KILL)]

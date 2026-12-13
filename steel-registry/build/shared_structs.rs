@@ -1,5 +1,7 @@
-use serde::{Deserialize, Deserializer, de::Error as _};
 use std::{collections::BTreeMap, str::FromStr};
+
+use serde::{Deserialize, Deserializer, de::Error as _};
+
 use steel_utils::Identifier;
 
 /// Shared `{"id": ..., "properties": {...}}`-or-bare-string shorthand

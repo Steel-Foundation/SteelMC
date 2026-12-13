@@ -3,12 +3,14 @@
     reason = "sculk spreading helpers mirror vanilla cursor state"
 )]
 
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
-use crate::behavior::blocks::multiface_face_property;
 use core::mem;
+
 use steel_registry::vanilla_block_entity_types;
 use steel_registry::vanilla_block_tags::BlockTag;
+
+use crate::behavior::blocks::multiface_face_property;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 const SCULK_DEFAULT_SPREAD_TYPES: [SculkSpreadType; 3] = [
     SculkSpreadType::SamePosition,
@@ -38,7 +40,7 @@ enum SculkBehaviorKind {
 
 struct SculkSpreader {
     is_world_generation: bool,
-    replaceable_blocks: Identifier,
+    replaceable_blocks: TagRef<Block>,
     growth_spawn_cost: i32,
     no_growth_radius: i32,
     charge_decay_rate: i32,
@@ -401,7 +403,7 @@ impl FeatureDecorationRunner {
             let support_state = region.block_state(support_pos);
             if !registry
                 .blocks
-                .is_in_tag(support_state.get_block(), &spreader.replaceable_blocks)
+                .is_in_tag(support_state.get_block(), spreader.replaceable_blocks)
             {
                 continue;
             }
@@ -598,7 +600,7 @@ impl FeatureDecorationRunner {
             return false;
         }
 
-        if existing_state.get_block().has_tag(&BlockTag::FIRE) {
+        if existing_state.get_block().has_tag(BlockTag::FIRE) {
             return false;
         }
 
@@ -839,7 +841,7 @@ impl FeatureDecorationRunner {
                 && region
                     .block_state(pos.relative(direction))
                     .get_block()
-                    .has_tag(&BlockTag::SCULK_REPLACEABLE)
+                    .has_tag(BlockTag::SCULK_REPLACEABLE)
         })
     }
 

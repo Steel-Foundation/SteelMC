@@ -1,15 +1,15 @@
+use steel_macros::block_behavior;
+use steel_registry::blocks::properties::{BlockStateProperties, IntProperty};
+use steel_utils::{BlockPos, BlockStateId, Direction};
+
 use super::BlockRef;
+use super::vegetation_block::survival_update_shape;
 use crate::behavior::BlockBehavior;
 use crate::behavior::BlockPlaceContext;
 use crate::behavior::blocks::vegetation::segmentable_block::{
     segmentable_can_be_replaced, segmentable_get_state_for_placement,
 };
 use crate::world::{LevelReader, ScheduledTickAccess};
-use steel_macros::block_behavior;
-use steel_registry::blocks::properties::{BlockStateProperties, IntProperty};
-use steel_utils::{BlockPos, BlockStateId, Direction};
-
-use super::vegetation_block::survival_update_shape;
 
 const SEGMENT_PROPERTY: &IntProperty = &BlockStateProperties::SEGMENT_AMOUNT;
 

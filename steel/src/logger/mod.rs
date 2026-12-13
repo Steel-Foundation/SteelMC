@@ -1,22 +1,25 @@
-use crate::config::{LogConfig, LogTimeFormat};
-use chrono::Utc;
-use crossterm::{
-    style::{Color::DarkGrey, ResetColor, SetForegroundColor},
-    terminal::{self, Clear, ClearType, disable_raw_mode},
-};
 use std::{
     env,
     io::{IsTerminal, Write, stdin, stdout},
     sync::Arc,
     time::{self, Instant},
 };
-use steel_utils::locks::AsyncRwLock;
-use steel_utils::logger::{Level, LogData, STEEL_LOGGER, SteelLogger};
+
+use chrono::Utc;
+use crossterm::{
+    style::{Color::DarkGrey, ResetColor, SetForegroundColor},
+    terminal::{self, Clear, ClearType, disable_raw_mode},
+};
 use tokio::{sync::mpsc, task, time::timeout};
 use tokio_util::sync::CancellationToken;
 use tracing::Subscriber;
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
+
+use steel_utils::locks::AsyncRwLock;
+use steel_utils::logger::{Level, LogData, STEEL_LOGGER, SteelLogger};
+
+use crate::config::{LogConfig, LogTimeFormat};
 
 mod file;
 mod history;

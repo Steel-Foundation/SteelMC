@@ -1,24 +1,22 @@
 use std::sync::{Arc, LazyLock};
 
 use rand::{Rng, RngExt};
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::Direction;
 use steel_registry::feature::{ConfiguredFeature, ConfiguredFeatureKind};
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::{REGISTRY, vanilla_blocks};
+use steel_utils::random::worldgen_random::WorldgenRandom;
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::BlockRef;
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::BlockRef;
-
-use steel_utils::random::worldgen_random::WorldgenRandom;
-
 use crate::worldgen::feature::FeatureDecorationRunner;
 
 const SPREAD_CHANCE: u32 = 25; //
@@ -147,7 +145,7 @@ impl BlockBehavior for MushroomBlock {
         let below = world.get_block_state(below_pos);
         if below
             .get_block()
-            .has_tag(&BlockTag::OVERRIDES_MUSHROOM_LIGHT_REQUIREMENT)
+            .has_tag(BlockTag::OVERRIDES_MUSHROOM_LIGHT_REQUIREMENT)
         {
             return true;
         }
@@ -210,9 +208,8 @@ mod tests {
         REGISTRY, init_vanilla_registry, vanilla_blocks, vanilla_configured_features,
     };
 
-    use crate::test_support::TestLevel;
-
     use super::*;
+    use crate::test_support::TestLevel;
 
     fn single_support_level(support: BlockStateId, raw_brightness: u8) -> TestLevel {
         TestLevel::default()

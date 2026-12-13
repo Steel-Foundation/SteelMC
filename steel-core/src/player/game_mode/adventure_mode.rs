@@ -97,12 +97,11 @@ mod tests {
         types::{GameType, UpdateFlags},
     };
 
+    use super::can_break;
     use crate::{
         behavior::init_behaviors,
         test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk},
     };
-
-    use super::can_break;
 
     #[test]
     fn may_use_item_at_tests_the_block_behind_the_placement_face() {

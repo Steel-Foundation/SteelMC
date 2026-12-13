@@ -4,7 +4,13 @@
 //! allowing the Flint testing framework to create test worlds using the real steel-core
 //! World implementation.
 
-use crate::world::SteelTestWorld;
+use std::any::type_name;
+use std::env::var;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
 use anyhow::Context;
 use dotenvy::dotenv;
 use flint_core::results::TestSummary;
@@ -12,12 +18,8 @@ use flint_core::test_spec::MinimalTestSpec;
 use flint_core::{FlintAdapter, FlintWorld, ServerInfo, TestLoader};
 use rustc_hash::FxHashSet;
 use serde::Deserialize;
-use std::any::type_name;
-use std::env::var;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use toml::from_str;
+
 use steel_core::behavior::block_behaviors::PLAIN_BLOCKS;
 use steel_core::behavior::item_behaviors::PLAIN_ITEMS;
 use steel_core::behavior::{
@@ -26,7 +28,8 @@ use steel_core::behavior::{
 use steel_core::entity::ENTITIES;
 use steel_registry::blocks::BlockRef;
 use steel_registry::{REGISTRY, RegistryExt};
-use toml::from_str;
+
+use crate::world::SteelTestWorld;
 
 /// Adapter for running Flint tests against `SteelMC`.
 ///
@@ -350,10 +353,12 @@ pub fn print_failure_urls(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use steel_utils::locks::SyncMutex;
+
     use super::*;
     use crate::{TestLoader, TestRunner};
-    use std::sync::Arc;
-    use steel_utils::locks::SyncMutex;
 
     static SUMMARY_LOCK: SyncMutex<()> = SyncMutex::new(());
 
@@ -417,9 +422,10 @@ mod tests {
         loader: &TestLoader,
         paths: Vec<PathBuf>,
     ) -> anyhow::Result<()> {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
         use flint_core::TestSpecLoadResult;
         use flint_core::results::TestResult;
-        use std::panic::{AssertUnwindSafe, catch_unwind};
 
         anyhow::ensure!(
             !paths.is_empty(),

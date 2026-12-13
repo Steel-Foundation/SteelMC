@@ -1,17 +1,20 @@
+use std::sync::Arc;
+
+use glam::DVec3;
+
+use steel_registry::{init_vanilla_registry, vanilla_attributes, vanilla_blocks};
+use steel_utils::types::GameType;
+use steel_utils::{BlockPos, ChunkPos, types::UpdateFlags};
+
 use super::ContainerOpenersCounter;
 use crate::{
     behavior::init_behaviors,
     block_entity::init_block_entities,
-    entity::{Entity as _, LivingEntity as _},
+    entity::prelude::*,
     inventory::lock::ContainerRef,
     player::ResetReason,
     test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk, use_block},
 };
-use glam::DVec3;
-use std::sync::Arc;
-use steel_registry::{init_vanilla_registry, vanilla_attributes, vanilla_blocks};
-use steel_utils::types::GameType;
-use steel_utils::{BlockPos, ChunkPos, types::UpdateFlags};
 
 #[test]
 fn recheck_tracks_live_menus_ranges_and_spectators() {
@@ -46,6 +49,7 @@ fn recheck_tracks_live_menus_ranges_and_spectators() {
         "one live menu corrects stale increments"
     );
     player
+        .living()
         .attributes()
         .lock()
         .set_base_value(vanilla_attributes::BLOCK_INTERACTION_RANGE, 2.0);

@@ -1,7 +1,5 @@
-use crate::behavior::BlockEntityCreation;
-use crate::block_entity::entities::BannerBlockEntity;
-use crate::world::World;
 use std::sync::{Arc, Weak};
+
 use steel_macros::block_behavior;
 use steel_math::{DEGREE_180, convert_to_rotation_segment};
 use steel_registry::blocks::properties::{
@@ -12,7 +10,10 @@ use steel_registry::vanilla_blocks;
 use steel_registry::{DyeColor, REGISTRY};
 use steel_utils::{BlockPos, BlockStateId};
 
+use crate::behavior::BlockEntityCreation;
 use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::block_entity::entities::BannerBlockEntity;
+use crate::world::World;
 use crate::world::{LevelReader, ScheduledTickAccess};
 
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACING;

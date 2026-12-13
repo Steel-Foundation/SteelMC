@@ -1,6 +1,6 @@
 use text_components::TextComponent;
 
-use super::super::{
+use crate::command::brigadier::{
     ArgumentType, CommandDispatcher, CommandNodeBuilder, CommandRequirement, NodeId, StringRange,
     Suggestion, SuggestionError, Suggestions, SuggestionsBuilder, argument, literal,
 };
