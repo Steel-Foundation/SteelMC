@@ -238,9 +238,9 @@ pub async fn test_server_with_worlds_and_config(
         .load_config()
         .map_err(|error| format!("test permission groups should resolve: {error}"))?;
     let command_permission_keys = permission_groups
-        .declared_permission_keys()
+        .declared_permissions()
         .iter()
-        .map(|permission| permission.as_str().to_owned())
+        .map(ToString::to_string)
         .collect();
     let registry_cache = RegistryCache::new(config.compression);
     let chunk_encoding_pool = ThreadPoolBuilder::new()
@@ -859,9 +859,9 @@ impl Server {
             .load_config()
             .map_err(|error| format!("failed to apply permission config: {error}"))?;
         let command_permission_keys = permissions
-            .declared_permission_keys()
+            .declared_permissions()
             .iter()
-            .map(|permission| permission.as_str().to_owned())
+            .map(ToString::to_string)
             .collect::<Vec<_>>();
 
         let maps = DomainMaps::load(&worlds)

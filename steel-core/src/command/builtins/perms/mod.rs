@@ -32,7 +32,7 @@ use crate::permission::{
 pub(super) const MANAGE_ALL_PERMISSION: &str = "steel:permission.manage.*";
 #[cfg(test)]
 pub(super) const GROUP_ALL_PERMISSION: &str = "steel:permission.group.*";
-pub(super) const METADATA_PERMISSION: &str = "steel:permission.metadata";
+pub(super) const METADATA_PERMISSION: Identifier = Identifier::from_steel("permission.metadata");
 
 /// Collection that receives `steel:command.perms` by default.
 ///
@@ -876,7 +876,7 @@ fn require_group_management(source: &CommandSource, group: &str) -> Result<(), C
 }
 
 fn require_metadata_management(source: &CommandSource) -> Result<(), CommandSyntaxError> {
-    let key = management_key(METADATA_PERMISSION.to_owned())?;
+    let key = management_key(METADATA_PERMISSION.to_string())?;
     require_pattern_permission(source, &key)
 }
 
@@ -1006,7 +1006,7 @@ async fn user_info_operation(
     targets: GameProfileArgument,
 ) -> Result<OperationResult, CommandSyntaxError> {
     let targets = targets.resolve(source).await?;
-    let show_metadata = has_dynamic_permission(source, METADATA_PERMISSION);
+    let show_metadata = has_dynamic_permission(source, &METADATA_PERMISSION);
     let mut messages = Vec::new();
     for target in &targets {
         let state = source
@@ -1334,7 +1334,7 @@ fn group_info_operation(
         .filter(|expression| manageable_expression(source, expression))
         .cloned()
         .collect::<Vec<_>>();
-    let metadata = if has_dynamic_permission(source, METADATA_PERMISSION) {
+    let metadata = if has_dynamic_permission(source, &METADATA_PERMISSION) {
         group_config
             .metadata
             .iter()
@@ -1826,11 +1826,15 @@ fn manageable_expression(source: &CommandSource, expression: &str) -> bool {
 }
 
 fn can_manage_group(source: &CommandSource, group: &str) -> bool {
-    has_dynamic_permission(source, &format!("steel:permission.group.{group}"))
+    let permission = Identifier::new(
+        Identifier::STEEL_NAMESPACE,
+        format!("permission.group.{group}"),
+    );
+    has_dynamic_permission(source, &permission)
 }
 
-fn has_dynamic_permission(source: &CommandSource, value: &str) -> bool {
-    PermissionKey::parse(value).is_ok_and(|key| source.has_permission_pattern(&key))
+fn has_dynamic_permission(source: &CommandSource, permission: &Identifier) -> bool {
+    source.has_permission_pattern(&PermissionKey::from_identifier(permission))
 }
 
 const fn state_name(state: PermissionState) -> &'static str {
@@ -2011,14 +2015,17 @@ mod tests {
         else {
             panic!("built-in dispatcher should build");
         };
-        let declared_keys = manager.declared_permission_keys();
-        let permissions = declared_keys
+        let declared_permissions = manager.declared_permissions();
+        let permissions = declared_permissions
             .iter()
-            .map(PermissionKey::as_str)
+            .map(ToString::to_string)
             .collect::<Vec<_>>();
 
+        assert!(
+            permissions.contains(&METADATA_PERMISSION.to_string()),
+            "missing {METADATA_PERMISSION}"
+        );
         for expected in [
-            METADATA_PERMISSION,
             "steel:command.perms.user.allow",
             "steel:command.perms.user.metadata.set",
             "steel:command.perms.group.inherit.add",
@@ -2027,11 +2034,14 @@ mod tests {
             "steel:command.perms.groups.op.set",
             "steel:command.perms.reload",
         ] {
-            assert!(permissions.contains(&expected), "missing {expected}");
+            assert!(
+                permissions.iter().any(|permission| permission == expected),
+                "missing {expected}"
+            );
         }
         for hidden in [MANAGE_ALL_PERMISSION, GROUP_ALL_PERMISSION] {
             assert!(
-                !permissions.contains(&hidden),
+                !permissions.iter().any(|permission| permission == hidden),
                 "administrative wildcard {hidden} should not be suggested"
             );
         }

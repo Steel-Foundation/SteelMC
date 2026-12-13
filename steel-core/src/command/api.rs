@@ -943,13 +943,14 @@ mod tests {
     use super::{CommandNode, CommandReader, CommandRegistration, CommandRegistry};
     use crate::command::brigadier::StringReader;
     use crate::permission::{
-        PermissionCollectionsConfig, PermissionDeclaration, PermissionGroupRule,
-        PermissionGroupsConfig, PermissionKey, PermissionManager, PermissionSet,
+        PermissionCollectionsConfig, PermissionGroupRule, PermissionGroupsConfig, PermissionKey,
+        PermissionManager, PermissionSet,
     };
 
     #[test]
     fn declared_permission_becomes_discoverable_and_managed_member() {
         let collection = Identifier::new("steel_test", "commands");
+        let permission = Identifier::new("steel_test", "build");
         let key = PermissionKey::parse("steel_test:build").expect("Could not parse permission key");
 
         let mut manager = PermissionManager::transient(
@@ -959,18 +960,15 @@ mod tests {
         manager
             .create_collection(collection.clone())
             .expect("declaring manager should accept collections")
-            .push_managed_permission(Identifier::new("steel_test", "build"));
+            .push_managed_permission(permission.clone());
         manager
-            .declare_permission(
-                PermissionDeclaration::new("steel_test:build")
-                    .expect("Could not declare permission"),
-            )
+            .declare_permission(permission.clone())
             .expect("Could not declare permission");
         let manager = manager
             .load_config()
             .expect("Could not load permission config");
 
-        assert!(manager.declared_permission_keys().contains(&key));
+        assert!(manager.declared_permissions().contains(&permission));
 
         let members = manager
             .collections_snapshot()
@@ -1067,9 +1065,7 @@ mod tests {
             PermissionCollectionsConfig::default(),
         );
         manager
-            .declare_permission(
-                PermissionDeclaration::new("steel_test:fly").expect("Could not declare permission"),
-            )
+            .declare_permission(Identifier::new("steel_test", "fly"))
             .expect("Could not declare permission");
         manager
             .collection_mut(&Identifier::new("minecraft", "moderators"))

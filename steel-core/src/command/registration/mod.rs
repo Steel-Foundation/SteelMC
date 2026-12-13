@@ -23,18 +23,19 @@ use crate::permission::{
 type CommandFactory<S> =
     dyn FnOnce(NodeId) -> CommandNodeBuilder<S, SteelCommandRuntime> + Send + 'static;
 
-pub(crate) const ENTITY_SELECTOR_PERMISSION_KEY: &str = "minecraft:selector";
-pub(crate) const ENTITY_SELECTOR_ADVANCED_PERMISSION_KEY: &str = "minecraft:selector.advanced";
+pub(crate) const ENTITY_SELECTOR_PERMISSION: Identifier = Identifier::vanilla_static("selector");
+pub(crate) const ENTITY_SELECTOR_ADVANCED_PERMISSION: Identifier =
+    Identifier::vanilla_static("selector.advanced");
 
 /// Permission collection that receives commands that declare no collection.
 const DEFAULT_COMMAND_COLLECTION: Identifier = OWNERS_COLLECTION;
 
 pub(crate) const fn entity_selector_permission_expr() -> PermissionExpr {
-    PermissionExpr::key(Identifier::vanilla_static("selector"))
+    PermissionExpr::key(ENTITY_SELECTOR_PERMISSION)
 }
 
 pub(crate) const fn entity_selector_advanced_permission_expr() -> PermissionExpr {
-    PermissionExpr::key(Identifier::vanilla_static("selector.advanced"))
+    PermissionExpr::key(ENTITY_SELECTOR_ADVANCED_PERMISSION)
 }
 
 /// One complete command tree and its stable owner identity.
@@ -219,7 +220,7 @@ where
     S: CommandPermissionSource,
 {
     pub(crate) dispatcher: CommandDispatcher<S, SteelCommandRuntime>,
-    pub(crate) permissions: Vec<PermissionKey>,
+    pub(crate) permissions: Vec<Identifier>,
     collection_contributions: PermissionCollections,
 }
 
@@ -322,7 +323,7 @@ where
                 match &member {
                     PermissionGroupRule::Expression(expression) => {
                         if let Some(identifier) = expression.key().as_identifier() {
-                            permissions.insert(PermissionKey::from_identifier(&identifier));
+                            permissions.insert(identifier);
                         }
                     }
                     PermissionGroupRule::Collection(_) => {}
@@ -400,7 +401,7 @@ fn apply_registration_requirements<S>(
     root_permission: PermissionExpr,
     derived_root: Option<&Identifier>,
     subcommand_permissions: &[Vec<Box<str>>],
-    permissions: &mut BTreeSet<PermissionKey>,
+    permissions: &mut BTreeSet<Identifier>,
 ) -> Result<CommandNodeBuilder<S, SteelCommandRuntime>, CommandRegistrationError>
 where
     S: CommandPermissionSource,
@@ -417,7 +418,7 @@ where
     let mut scoped_permissions = Vec::with_capacity(subcommand_permissions.len());
     for path in subcommand_permissions {
         let permission = derived_subcommand_permission(id, derived_root, path)?;
-        permissions.insert(PermissionKey::from_identifier(&permission));
+        permissions.insert(permission.clone());
         match root.literal_path_match_count(path) {
             1 => scoped_permissions.push(permission),
             0 => {
@@ -560,14 +561,14 @@ where
     permission_requirement(permission)
 }
 
-fn collect_permission_keys(expression: &PermissionExpr, keys: &mut BTreeSet<PermissionKey>) {
+fn collect_permission_keys(expression: &PermissionExpr, keys: &mut BTreeSet<Identifier>) {
     match expression {
         PermissionExpr::Key(identifier) => {
-            keys.insert(PermissionKey::from_identifier(identifier));
+            keys.insert(identifier.clone());
         }
         PermissionExpr::ScopedKey { parent, key } => {
-            keys.insert(PermissionKey::from_identifier(parent));
-            keys.insert(PermissionKey::from_identifier(key));
+            keys.insert(parent.clone());
+            keys.insert(key.clone());
         }
         PermissionExpr::All(expressions) | PermissionExpr::Any(expressions) => {
             for expression in expressions {
@@ -637,12 +638,6 @@ pub(crate) enum CommandRegistrationError {
     #[error("command '{id}' cannot derive a permission from its id: {source}")]
     InvalidDerivedPermission {
         id: Identifier,
-        #[source]
-        source: PermissionKeyError,
-    },
-    #[error("invalid internal permission declaration '{value}': {source}")]
-    InvalidInternalPermission {
-        value: String,
         #[source]
         source: PermissionKeyError,
     },

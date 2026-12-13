@@ -2,7 +2,6 @@
 
 mod collection;
 mod context;
-mod declaration;
 mod expression;
 mod groups;
 mod key;
@@ -25,7 +24,6 @@ pub use context::{
     PermissionContext, PermissionContextKey, PermissionContextKeyError, PermissionContextValue,
     PermissionDomain, PermissionRuleContext, PermissionRuleContextError, PermissionRuleContexts,
 };
-pub use declaration::{PermissionDeclaration, PermissionDeclarationError};
 pub use expression::PermissionExpr;
 pub use generated_collections::{
     ADMINS_COLLECTION, ADMINS_GROUP, ALL_COLLECTION, ALL_GROUP, COMMAND_BLOCK_GROUPS,

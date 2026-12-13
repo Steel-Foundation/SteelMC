@@ -54,16 +54,15 @@ use super::{
     CommandRegistry,
     execution::CommandSource,
     registration::{
-        CommandDispatcherBuilder, CommandRegistrationError,
-        ENTITY_SELECTOR_ADVANCED_PERMISSION_KEY, ENTITY_SELECTOR_PERMISSION_KEY,
-        RegisteredCommandDispatcher,
+        CommandDispatcherBuilder, CommandRegistrationError, ENTITY_SELECTOR_ADVANCED_PERMISSION,
+        ENTITY_SELECTOR_PERMISSION, RegisteredCommandDispatcher,
     },
 };
 #[cfg(test)]
 use super::{brigadier::CommandDispatcher, execution::SteelCommandRuntime};
+use crate::permission::PermissionManager;
 #[cfg(test)]
 use crate::permission::{PermissionCollectionsConfig, PermissionGroupsConfig};
-use crate::permission::{PermissionKey, PermissionManager};
 pub(crate) use difficulty::player_can_change_difficulty;
 
 #[cfg(test)]
@@ -87,10 +86,10 @@ pub(crate) fn create_registered_dispatcher(
     permissions: &mut PermissionManager,
 ) -> Result<RegisteredCommandDispatcher<CommandSource>, CommandRegistrationError> {
     let mut builder = CommandDispatcherBuilder::new();
-    declare_builtin_permission(permissions, ENTITY_SELECTOR_PERMISSION_KEY)?;
-    declare_builtin_permission(permissions, ENTITY_SELECTOR_ADVANCED_PERMISSION_KEY)?;
+    permissions.declare_permission(ENTITY_SELECTOR_PERMISSION)?;
+    permissions.declare_permission(ENTITY_SELECTOR_ADVANCED_PERMISSION)?;
     // Administrative wildcards stay valid at runtime but are not autocomplete candidates.
-    declare_builtin_permission(permissions, perms::METADATA_PERMISSION)?;
+    permissions.declare_permission(perms::METADATA_PERMISSION)?;
     builder.register(advancement::registration())?;
     builder.register(clear::registration())?;
     builder.register(operator::deop_registration())?;
@@ -154,20 +153,6 @@ pub(crate) fn create_registered_dispatcher(
     Ok(registered)
 }
 
-fn declare_builtin_permission(
-    permissions: &mut PermissionManager,
-    value: &str,
-) -> Result<(), CommandRegistrationError> {
-    let key = PermissionKey::parse(value.to_owned()).map_err(|source| {
-        CommandRegistrationError::InvalidInternalPermission {
-            value: value.to_owned(),
-            source,
-        }
-    })?;
-    permissions.declare_key(key)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use steel_registry::init_vanilla_registry;
@@ -180,9 +165,7 @@ mod tests {
         CommandRegistration as ExtensionCommandRegistration, CommandRegistry,
         literal as extension_literal,
     };
-    use crate::permission::{
-        OWNERS_COLLECTION, PermissionCollections, PermissionGroupRule, PermissionKey,
-    };
+    use crate::permission::{OWNERS_COLLECTION, PermissionCollections, PermissionGroupRule};
 
     #[expect(
         clippy::too_many_lines,
@@ -352,7 +335,8 @@ mod tests {
             registered
                 .permissions
                 .iter()
-                .any(|permission| permission.as_str() == "steel_test:command.stop")
+                .any(|permission| permission
+                    == &Identifier::new_static("steel_test", "command.stop"))
         );
     }
 
@@ -400,15 +384,11 @@ mod tests {
         else {
             panic!("built-in commands should register");
         };
-        let permissions = registered
-            .permissions
-            .iter()
-            .map(PermissionKey::as_str)
-            .collect::<Vec<_>>();
+        let permissions = registered.permissions;
 
-        assert!(permissions.contains(&"steel:command.invsee"));
-        assert!(permissions.contains(&"steel:command.invsee.modify"));
-        assert!(!permissions.contains(&"minecraft:command.invsee"));
+        assert!(permissions.contains(&Identifier::new_static("steel", "command.invsee")));
+        assert!(permissions.contains(&Identifier::new_static("steel", "command.invsee.modify")));
+        assert!(!permissions.contains(&Identifier::new_static("minecraft", "command.invsee")));
     }
 
     #[test]

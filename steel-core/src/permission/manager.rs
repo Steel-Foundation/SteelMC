@@ -9,8 +9,8 @@ use steel_utils::{
 
 use super::{
     PermissionCollection, PermissionCollectionError, PermissionCollections,
-    PermissionCollectionsConfig, PermissionConfigError, PermissionDeclaration, PermissionGroups,
-    PermissionGroupsConfig, PermissionKey, PermissionMetadataSet, PermissionSet,
+    PermissionCollectionsConfig, PermissionConfigError, PermissionGroups, PermissionGroupsConfig,
+    PermissionMetadataSet, PermissionSet,
 };
 
 /// Persists permission configuration owned outside `steel-core`.
@@ -59,7 +59,7 @@ impl PermissionGroupStoreError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct DeclaringState {
     base: PermissionCollections,
-    declared_permissions: BTreeSet<PermissionKey>,
+    declared_permissions: BTreeSet<Identifier>,
     group_config: PermissionGroupsConfig,
     collections_config: PermissionCollectionsConfig,
 }
@@ -83,7 +83,7 @@ impl DeclaringState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ReadyState {
     base: PermissionCollections,
-    declared_permissions: BTreeSet<PermissionKey>,
+    declared_permissions: BTreeSet<Identifier>,
     group_config: PermissionGroupsConfig,
     collections_config: PermissionCollectionsConfig,
     collections: PermissionCollections,
@@ -191,26 +191,17 @@ impl PermissionManager {
         })
     }
 
-    /// Declares one permission for `/perms` discovery.
+    /// Declares one concrete permission for `/perms` discovery.
     ///
     /// # Errors
     ///
     /// Returns an error when the manager is already configured.
     pub fn declare_permission(
         &mut self,
-        declaration: PermissionDeclaration,
+        permission: Identifier,
     ) -> Result<(), PermissionManagerError> {
-        self.declare_key(declaration.key().clone())
-    }
-
-    /// Declares one permission key for `/perms` discovery.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the manager is already configured.
-    pub(crate) fn declare_key(&mut self, key: PermissionKey) -> Result<(), PermissionManagerError> {
         let declaring = self.declaring_mut()?;
-        declaring.declared_permissions.insert(key);
+        declaring.declared_permissions.insert(permission);
         Ok(())
     }
 
@@ -264,7 +255,7 @@ impl PermissionManager {
     /// targets a collection that code did not declare.
     pub(crate) fn apply_command_declarations(
         &mut self,
-        permissions: impl IntoIterator<Item = PermissionKey>,
+        permissions: impl IntoIterator<Item = Identifier>,
         collections: &PermissionCollections,
     ) -> Result<(), PermissionManagerError> {
         let declaring = self.declaring_mut()?;
@@ -314,9 +305,9 @@ impl PermissionManager {
             })
     }
 
-    /// Returns the declared permission keys.
+    /// Returns the declared concrete permissions.
     #[must_use]
-    pub fn declared_permission_keys(&self) -> Vec<PermissionKey> {
+    pub fn declared_permissions(&self) -> Vec<Identifier> {
         match &self.state {
             ManagerState::Declaring(declaring) => {
                 declaring.declared_permissions.iter().cloned().collect()

@@ -363,15 +363,12 @@ fn dispatcher_build_retains_derived_permission_keys() {
     let Ok(registered) = builder.build_with_permissions(&collections) else {
         panic!("valid command declarations should build");
     };
-    let permissions = registered
-        .permissions
-        .iter()
-        .map(PermissionKey::as_str)
-        .collect::<Vec<_>>();
-
     assert_eq!(
-        permissions,
-        ["minecraft:command.tick", "minecraft:command.tick.freeze"]
+        registered.permissions,
+        [
+            Identifier::new_static("minecraft", "command.tick"),
+            Identifier::new_static("minecraft", "command.tick.freeze"),
+        ]
     );
 }
 
@@ -414,11 +411,7 @@ fn command_collection_permissions_resolve_default_and_explicit_collections() {
             .members()
             .contains(&PermissionGroupRule::permission(owner_only))
     );
-    assert!(
-        registered
-            .permissions
-            .contains(&PermissionKey::from_identifier(&granted))
-    );
+    assert!(registered.permissions.contains(&granted));
 }
 
 #[test]

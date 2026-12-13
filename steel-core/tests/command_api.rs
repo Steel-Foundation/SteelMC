@@ -8,8 +8,7 @@ use steel_core::command::{
     SuspendedCommand, SuspendedCommandPoll, argument, literal,
 };
 use steel_core::permission::{
-    GAMEMASTERS_COLLECTION, PermissionCollectionsConfig, PermissionDeclaration,
-    PermissionGroupsConfig, PermissionManager,
+    GAMEMASTERS_COLLECTION, PermissionCollectionsConfig, PermissionGroupsConfig, PermissionManager,
 };
 use steel_protocol::packets::game::{
     ArgumentType as ProtocolArgumentType, SuggestionType as ProtocolSuggestionType,
@@ -102,10 +101,7 @@ fn downstream_commands_can_register_primitive_keyed_and_suspended_nodes() {
     );
     assert!(
         permissions
-            .declare_permission(
-                PermissionDeclaration::new("steel_test:extra")
-                    .expect("Could not declare permission key")
-            )
+            .declare_permission(Identifier::new("steel_test", "extra"))
             .is_ok()
     );
     permissions
