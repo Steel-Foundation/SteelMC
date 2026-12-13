@@ -38,6 +38,8 @@ pub struct LootContext<'a> {
     pub tables: Option<&'a LootTableBehaviorRegistry>,
     /// Luck value (e.g., from Luck of the Sea enchantment).
     pub luck: f32,
+    /// Whether this caller permits item modifiers to attach an additional trade cost.
+    pub additional_cost_component_allowed: bool,
     /// The block state being broken (for block loot tables).
     pub block_state: Option<BlockStateId>,
     /// The tool used to break the block.
@@ -180,6 +182,7 @@ impl<'a> LootContext<'a> {
             visited: LootVisitation::default(),
             tables: None,
             luck: 0.0,
+            additional_cost_component_allowed: false,
             block_state: None,
             tool: None,
             explosion_radius: None,
