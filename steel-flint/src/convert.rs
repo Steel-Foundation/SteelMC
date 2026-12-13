@@ -1,5 +1,6 @@
 //! Conversion utilities between Flint types and `SteelMC` types.
 
+use anyhow::{Result, anyhow};
 use flint_core::Block;
 use flint_core::test_spec::GameruleValue;
 use rustc_hash::FxHashMap;
@@ -58,15 +59,15 @@ pub const fn flint_pos_to_steel(pos: flint_core::BlockPos) -> SteelBlockPos {
 pub fn flint_gamerule_value(
     rule: ErasedGameRuleRef,
     value: GameruleValue,
-) -> anyhow::Result<GameRuleValue> {
+) -> Result<GameRuleValue> {
     match (rule.value_type(), value) {
         (GameRuleType::Bool, GameruleValue::Bool(value)) => Ok(GameRuleValue::new(value)),
         (GameRuleType::Int, GameruleValue::Integer(value)) => {
             i32::try_from(value).map(GameRuleValue::new).map_err(|_| {
-                anyhow::anyhow!("Gamerule '{}' value {value} out of i32 range", rule.key())
+                anyhow!("Gamerule '{}' value {value} out of i32 range", rule.key())
             })
         }
-        (expected, value) => Err(anyhow::anyhow!(
+        (expected, value) => Err(anyhow!(
             "Gamerule '{}' expects {expected:?}, got '{value}'",
             rule.key()
         )),

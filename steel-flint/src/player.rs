@@ -6,6 +6,7 @@
 use std::any::Any;
 use std::sync::Arc;
 
+use anyhow::{Result, anyhow, ensure};
 use flint_core::test_spec::{GameMode, PlayerSlot};
 use flint_core::{FlintPlayer, Item};
 use glam::DVec3;
@@ -97,15 +98,15 @@ const fn player_slot_to_index(slot: PlayerSlot) -> usize {
 }
 
 /// Converts a Flint [`Item`] to a Steel [`ItemStack`].
-fn flint_item_to_stack(item: &Item) -> anyhow::Result<ItemStack> {
+fn flint_item_to_stack(item: &Item) -> Result<ItemStack> {
     let id = item
         .id
         .parse::<Identifier>()
-        .map_err(|error| anyhow::anyhow!("Invalid item ID {}: {error}", item.id))?;
+        .map_err(|error| anyhow!("Invalid item ID {}: {error}", item.id))?;
     let item_ref = REGISTRY
         .items
         .by_key(&id)
-        .ok_or_else(|| anyhow::anyhow!("Unknown item {id}"))?;
+        .ok_or_else(|| anyhow!("Unknown item {id}"))?;
     Ok(ItemStack::with_count(item_ref, i32::from(item.count)))
 }
 
@@ -146,7 +147,7 @@ impl FlintPlayer for SteelTestPlayer {
         self
     }
 
-    fn set_slot(&mut self, slot: PlayerSlot, item: Option<&Item>) -> Result<(), anyhow::Error> {
+    fn set_slot(&mut self, slot: PlayerSlot, item: Option<&Item>) -> Result<()> {
         let index = player_slot_to_index(slot);
         let stack = item
             .map(flint_item_to_stack)
@@ -158,11 +159,7 @@ impl FlintPlayer for SteelTestPlayer {
         Ok(())
     }
 
-    fn get_slot(
-        &mut self,
-        slot: PlayerSlot,
-        requested_data: Vec<String>,
-    ) -> Result<Option<Item>, anyhow::Error> {
+    fn get_slot(&mut self, slot: PlayerSlot, requested_data: Vec<String>) -> Result<Option<Item>> {
         let index = player_slot_to_index(slot);
 
         let inv = self.player.inventory.lock();
@@ -170,8 +167,8 @@ impl FlintPlayer for SteelTestPlayer {
         Ok(stack_to_flint_item(stack, requested_data))
     }
 
-    fn select_hotbar(&mut self, slot: u8) -> Result<(), anyhow::Error> {
-        anyhow::ensure!(
+    fn select_hotbar(&mut self, slot: u8) -> Result<()> {
+        ensure!(
             (1..=PlayerInventory::SELECTION_SIZE).contains(&slot),
             "Invalid Flint hotbar slot {slot}"
         );
@@ -184,14 +181,14 @@ impl FlintPlayer for SteelTestPlayer {
         self.player.inventory.lock().get_selected_slot() + 1
     }
 
-    fn teleport(&mut self, pos: [f64; 3], rot: Option<[f32; 2]>) -> Result<(), anyhow::Error> {
+    fn teleport(&mut self, pos: [f64; 3], rot: Option<[f32; 2]>) -> Result<()> {
         self.player
             .try_set_position(DVec3::new(pos[0], pos[1], pos[2]))?;
         self.player.set_rotation((rot.unwrap_or([0.0, 0.0])).into());
         Ok(())
     }
 
-    fn interact(&mut self) -> Result<(), anyhow::Error> {
+    fn interact(&mut self) -> Result<()> {
         let world = self.player.get_world();
         let (start, end) = self.player.get_ray_endpoints();
         let clip = world.clip(
@@ -219,7 +216,7 @@ impl FlintPlayer for SteelTestPlayer {
         Ok(())
     }
 
-    fn set_game_mode(&mut self, mode: GameMode) -> Result<(), anyhow::Error> {
+    fn set_game_mode(&mut self, mode: GameMode) -> Result<()> {
         self.player.set_game_mode(match mode {
             GameMode::Survival => GameType::Survival,
             GameMode::Creative => GameType::Creative,

@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use anyhow::Context;
+use anyhow::{Context, Result};
 use dotenvy::dotenv;
 use flint_core::results::TestSummary;
 use flint_core::test_spec::MinimalTestSpec;
@@ -38,7 +38,7 @@ use crate::world::SteelTestWorld;
 pub struct SteelAdapter;
 
 impl FlintAdapter for SteelAdapter {
-    fn create_test_world(&self) -> Result<Box<dyn FlintWorld + 'static>, anyhow::Error> {
+    fn create_test_world(&self) -> Result<Box<dyn FlintWorld + 'static>> {
         Ok(Box::new(SteelTestWorld::new()?))
     }
 
@@ -130,7 +130,7 @@ struct FilterConfig {
 }
 
 /// Loads `flint.toml` from the working directory, using defaults when the file is absent.
-pub fn load_config() -> anyhow::Result<FlintConfig> {
+pub fn load_config() -> Result<FlintConfig> {
     match fs::read_to_string("flint.toml") {
         Ok(contents) => from_str(&contents).context("Invalid flint.toml"),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(FlintConfig::default()),
@@ -139,7 +139,7 @@ pub fn load_config() -> anyhow::Result<FlintConfig> {
 }
 
 /// Loads environment variables from `.env`, if present.
-pub fn init_env() -> anyhow::Result<()> {
+pub fn init_env() -> Result<()> {
     match dotenv() {
         Ok(_) => Ok(()),
         Err(error) if error.not_found() => Ok(()),
@@ -149,10 +149,7 @@ pub fn init_env() -> anyhow::Result<()> {
 
 /// Collects test file paths based on environment variables and `flint.toml`.
 /// Priority: `FLINT_TEST` > `FLINT_TAGS` > `implemented_only` (`FLINT_IMPLEMENTED_ONLY` env > toml) > `filter.tags` > `FLINT_PATTERN` > all
-pub fn collect_filtered_paths(
-    loader: &TestLoader,
-    cfg: &FlintConfig,
-) -> anyhow::Result<Vec<PathBuf>> {
+pub fn collect_filtered_paths(loader: &TestLoader, cfg: &FlintConfig) -> Result<Vec<PathBuf>> {
     let filter = cfg.filter.as_ref();
 
     // Single test by name: env > toml
@@ -237,7 +234,7 @@ pub fn collect_filtered_paths(
 }
 
 /// Whether every `minecraftIds` entry of the test at `path` is implemented.
-fn all_ids_implemented(path: &Path, implemented: &FxHashSet<String>) -> anyhow::Result<bool> {
+fn all_ids_implemented(path: &Path, implemented: &FxHashSet<String>) -> Result<bool> {
     let json =
         fs::read_to_string(path).with_context(|| format!("Could not read {}", path.display()))?;
     let spec: MinimalTestSpec = serde_json::from_str(&json)
@@ -355,6 +352,8 @@ pub fn print_failure_urls(
 mod tests {
     use std::sync::Arc;
 
+    use anyhow::ensure;
+
     use steel_utils::locks::SyncMutex;
 
     use super::*;
@@ -390,7 +389,7 @@ mod tests {
 
     #[test]
     #[ignore = "needs FlintBenchmark tests (TEST_PATH); run with --ignored"]
-    fn test_run_flint_selected() -> anyhow::Result<()> {
+    fn test_run_flint_selected() -> Result<()> {
         let _summary_guard = SUMMARY_LOCK.lock();
         let cfg = load_suite_config()?;
         let loader = TestLoader::new(&cfg.test_path(), true)?;
@@ -399,14 +398,14 @@ mod tests {
 
     #[test]
     #[ignore = "needs FlintBenchmark tests (TEST_PATH); run with --ignored"]
-    fn test_run_all_flint_benchmarks() -> anyhow::Result<()> {
+    fn test_run_all_flint_benchmarks() -> Result<()> {
         let _summary_guard = SUMMARY_LOCK.lock();
         let cfg = load_suite_config()?;
         let loader = TestLoader::new(&cfg.test_path(), true)?;
         run_suite(&cfg, &loader, loader.collect_all_test_files()?)
     }
 
-    fn load_suite_config() -> anyhow::Result<FlintConfig> {
+    fn load_suite_config() -> Result<FlintConfig> {
         match fs::remove_file("log/flint_summary.json") {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -417,17 +416,13 @@ mod tests {
         load_config()
     }
 
-    fn run_suite(
-        cfg: &FlintConfig,
-        loader: &TestLoader,
-        paths: Vec<PathBuf>,
-    ) -> anyhow::Result<()> {
+    fn run_suite(cfg: &FlintConfig, loader: &TestLoader, paths: Vec<PathBuf>) -> Result<()> {
         use std::panic::{AssertUnwindSafe, catch_unwind};
 
         use flint_core::TestSpecLoadResult;
         use flint_core::results::TestResult;
 
-        anyhow::ensure!(
+        ensure!(
             !paths.is_empty(),
             "No Flint tests selected in {}",
             cfg.test_path().display()
@@ -465,11 +460,11 @@ mod tests {
                 eprintln!("error: {}: {reason}", result.test_name);
             }
         }
-        anyhow::ensure!(
+        ensure!(
             summary.total_tests > summary.skipped_tests,
             "No Flint tests executed"
         );
-        anyhow::ensure!(summary.failed_tests == 0, "Flint tests failed");
+        ensure!(summary.failed_tests == 0, "Flint tests failed");
         Ok(())
     }
 }
