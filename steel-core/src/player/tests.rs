@@ -1975,7 +1975,11 @@ fn shears_lose_durability_on_short_grass_but_not_fire() {
         .lock()
         .set_selected_item(ItemStack::new(&vanilla_items::SHEARS));
 
-    for block in [&vanilla_blocks::SHORT_GRASS, &vanilla_blocks::FIRE] {
+    let shears_used = vanilla_stat_types::ITEM_USED.get(&vanilla_items::SHEARS);
+    for (block, expected_uses) in [
+        (&vanilla_blocks::SHORT_GRASS, 1),
+        (&vanilla_blocks::FIRE, 2),
+    ] {
         let state = block.default_state();
         assert!(world.set_block(pos, state, UpdateFlags::UPDATE_ALL));
         assert_eq!(world.get_block_state(pos), state);
@@ -1997,6 +2001,12 @@ fn shears_lose_durability_on_short_grass_but_not_fire() {
                 .get_damage_value(),
             1,
             "unexpected shears damage after breaking {}",
+            block.key,
+        );
+        assert_eq!(
+            player.session.stats.lock().get(&shears_used),
+            expected_uses,
+            "unexpected shears use count after breaking {}",
             block.key,
         );
     }
