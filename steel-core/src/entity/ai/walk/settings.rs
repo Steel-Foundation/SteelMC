@@ -1,4 +1,5 @@
 use super::{BlockPos, FluidState, Mob, PathType, PathfindingMalus, WorldAabb, fast_floor};
+use crate::entity::prelude::*;
 
 #[derive(Debug, Clone)]
 pub struct MobPathSettings {
@@ -22,11 +23,11 @@ pub struct MobPathSettings {
 
 impl MobPathSettings {
     #[must_use]
-    pub fn from_mob<M: Mob + ?Sized>(mob: &M) -> Self {
+    pub fn from_mob(mob: &Mob<'_>) -> Self {
         let bounding_box = mob.bounding_box();
         let mut malus = [0.0; PathType::COUNT];
         for path_type in PathType::ALL {
-            malus[path_type.index()] = mob.get_pathfinding_malus(path_type);
+            malus[path_type.index()] = mob.pathfinding_malus(path_type);
         }
 
         let navigation = mob.mob_base().navigation().lock();

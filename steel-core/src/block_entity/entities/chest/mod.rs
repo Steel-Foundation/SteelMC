@@ -15,6 +15,7 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, translations};
 
+use crate::entity::EntityMethods as _;
 use crate::{
     behavior::{BLOCK_BEHAVIORS, blocks::ChestBlock},
     block_entity::{

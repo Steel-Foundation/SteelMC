@@ -29,6 +29,7 @@ use steel_core::chunk::chunk_request::{ChunkRequestHandle, ChunkRequestState, Ch
 use steel_core::chunk::status::ChunkStatus;
 use steel_core::config::{ResolvedDomainConfig, RuntimeConfig};
 use steel_core::entity::damage::DamageHistory;
+use steel_core::entity::prelude::*;
 use steel_core::entity::{ENTITIES, Entity, SharedEntity};
 use steel_core::level_data::{GameTimeSource, WorldGenerationSettings};
 use steel_core::permission::PermissionSubjectIndex;

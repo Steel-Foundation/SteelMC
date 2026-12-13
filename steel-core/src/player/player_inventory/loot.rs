@@ -2,7 +2,7 @@ use std::{ptr, sync::Arc};
 
 use crate::{
     block_entity::SharedBlockEntity,
-    entity::Entity,
+    entity::{Entity, EntityMethods as _},
     loot::OperationError,
     player::{Player, connection::NetworkConnection},
 };

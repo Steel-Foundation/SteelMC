@@ -13,9 +13,8 @@ use steel_utils::types::InteractionHand;
 
 use super::MeleeFixture;
 use crate::entity::entities::PigEntity;
-use crate::entity::{Entity as _, LivingEntity as _, SharedEntity};
+use crate::entity::prelude::*;
 use crate::inventory::container::Container as _;
-use crate::player::Player;
 
 /// Attacker faces +X toward a pig just past the spear's minimum reach.
 fn spear_fixture(name: &'static str) -> (MeleeFixture, Arc<PigEntity>) {
@@ -23,7 +22,10 @@ fn spear_fixture(name: &'static str) -> (MeleeFixture, Arc<PigEntity>) {
     let fixture = MeleeFixture::new(name);
     fixture.attacker.set_rotation((FACE_POSITIVE_X_YAW, 0.0));
     fixture.attacker.set_y_head_rot(FACE_POSITIVE_X_YAW);
-    fixture.attacker.advance_living_rotation_for_base_tick();
+    fixture
+        .attacker
+        .living()
+        .advance_living_rotation_for_base_tick();
     fixture
         .attacker
         .inventory
@@ -43,7 +45,7 @@ fn spear_jab_hits_targets_outside_invulnerability_frames() {
         direction: Direction::Down,
         sequence: 0,
     });
-    assert!(pig.get_health() < pig.get_max_health());
+    assert!(pig.living().health() < pig.living().max_health());
 }
 
 #[test]
@@ -55,21 +57,20 @@ fn spear_charge_damages_by_relative_speed_after_delay_and_respects_contact_coold
 
     let (fixture, pig) = spear_fixture("player_spear_charge");
     let attacker = &fixture.attacker;
-    let attacker_entity: SharedEntity = Arc::<Player>::clone(attacker);
     attacker
         .movement
         .lock()
         .set_last_known_client_movement(DVec3::new(APPROACH_BLOCKS_PER_TICK, 0.0, 0.0));
-    let start_health = pig.get_health();
+    let start_health = pig.living().health();
 
     attacker.start_using_item(InteractionHand::MainHand);
     for _ in 0..NETHERITE_SPEAR_DELAY_TICKS {
-        attacker.tick_active_item_use(&attacker_entity);
+        attacker.tick_active_item_use();
     }
-    assert!((pig.get_health() - start_health).abs() < f32::EPSILON);
+    assert!((pig.living().health() - start_health).abs() < f32::EPSILON);
 
-    attacker.tick_active_item_use(&attacker_entity);
-    assert!((pig.get_health() - (start_health - CHARGE_DAMAGE)).abs() < f32::EPSILON);
+    attacker.tick_active_item_use();
+    assert!((pig.living().health() - (start_health - CHARGE_DAMAGE)).abs() < f32::EPSILON);
     assert!(
         attacker
             .inventory
@@ -81,10 +82,10 @@ fn spear_charge_damages_by_relative_speed_after_delay_and_respects_contact_coold
     );
 
     // Contact cooldown, not hurt invulnerability, blocks the second hit.
-    pig.set_invulnerable_time(0);
-    attacker.tick_active_item_use(&attacker_entity);
-    assert!((pig.get_health() - (start_health - CHARGE_DAMAGE)).abs() < f32::EPSILON);
-    assert!(attacker.is_using_item());
+    pig.living().set_invulnerable_time(0);
+    attacker.tick_active_item_use();
+    assert!((pig.living().health() - (start_health - CHARGE_DAMAGE)).abs() < f32::EPSILON);
+    assert!(attacker.living().is_using_item());
 }
 
 #[test]
@@ -102,5 +103,5 @@ fn switching_to_an_identical_spear_restarts_the_charge_windup() {
     attacker.handle_set_carried_item(SSetCarriedItem {
         slot: OTHER_HOTBAR_SLOT,
     });
-    assert!(!attacker.is_using_item());
+    assert!(!attacker.living().is_using_item());
 }

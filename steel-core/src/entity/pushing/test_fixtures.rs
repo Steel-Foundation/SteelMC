@@ -12,11 +12,15 @@ use steel_registry::{
 use steel_utils::{BlockPos, ChunkPos};
 
 use crate::bootstrap::init_globals;
+use crate::entity::EntityTable;
+use crate::entity::WeakSelf;
 use crate::entity::entities::{
     BatEntity, ChickenEntity, CowEntity, EndermiteEntity, ExperienceOrbEntity, ItemEntity,
     MushroomCowEntity, PigEntity, SheepEntity,
 };
+use crate::entity::prelude::*;
 use crate::entity::{Entity, EntityBase, SharedEntity, next_entity_id};
+use crate::entity::{EntityMethods, EntityProps};
 use crate::test_support::{
     TestPlayerBuilder, TestWorld, fresh_test_world, insert_ready_full_chunk,
 };
@@ -24,80 +28,49 @@ use crate::world::World;
 
 pub(super) type Factory = fn(&Arc<World>, i32, DVec3) -> SharedEntity;
 
+/// Leading `DEFAULT_ENTITIES` entries that push others; the bat after them
+/// never does.
+pub(super) const LIVING_FIXTURES: usize = 6;
+
 pub(super) const DEFAULT_ENTITIES: [(&str, Factory); 9] = [
     ("cow", |world, id, pos| {
-        Arc::new(CowEntity::new(
-            &vanilla_entities::COW,
-            id,
-            pos,
-            Arc::downgrade(world),
-        ))
+        CowEntity::new(&vanilla_entities::COW, id, pos, Arc::downgrade(world))
     }),
     ("pig", |world, id, pos| {
-        Arc::new(PigEntity::new(
-            &vanilla_entities::PIG,
-            id,
-            pos,
-            Arc::downgrade(world),
-        ))
+        PigEntity::new(&vanilla_entities::PIG, id, pos, Arc::downgrade(world))
     }),
     ("sheep", |world, id, pos| {
-        Arc::new(SheepEntity::new(
-            &vanilla_entities::SHEEP,
-            id,
-            pos,
-            Arc::downgrade(world),
-        ))
+        SheepEntity::new(&vanilla_entities::SHEEP, id, pos, Arc::downgrade(world))
     }),
     ("chicken", |world, id, pos| {
-        Arc::new(ChickenEntity::new(
-            &vanilla_entities::CHICKEN,
-            id,
-            pos,
-            Arc::downgrade(world),
-        ))
+        ChickenEntity::new(&vanilla_entities::CHICKEN, id, pos, Arc::downgrade(world))
     }),
     ("mooshroom", |world, id, pos| {
-        Arc::new(MushroomCowEntity::new(
-            &vanilla_entities::MOOSHROOM,
-            id,
-            pos,
-            Arc::downgrade(world),
-        ))
+        MushroomCowEntity::new(&vanilla_entities::MOOSHROOM, id, pos, Arc::downgrade(world))
     }),
     ("endermite", |world, id, pos| {
-        Arc::new(EndermiteEntity::new(
-            &vanilla_entities::ENDERMITE,
-            id,
-            pos,
-            Arc::downgrade(world),
-        ))
+        EndermiteEntity::new(&vanilla_entities::ENDERMITE, id, pos, Arc::downgrade(world))
     }),
     ("bat", |world, id, pos| {
-        Arc::new(BatEntity::new(
-            &vanilla_entities::BAT,
-            id,
-            pos,
-            Arc::downgrade(world),
-        ))
+        BatEntity::new(&vanilla_entities::BAT, id, pos, Arc::downgrade(world))
     }),
     ("item", |world, id, pos| {
-        Arc::new(ItemEntity::with_item_and_velocity(
+        ItemEntity::with_item_and_velocity(
             &vanilla_entities::ITEM,
             id,
             pos,
             ItemStack::new(&vanilla_items::WHEAT),
             DVec3::ZERO,
             Arc::downgrade(world),
-        ))
+        )
     }),
     ("experience_orb", |world, id, pos| {
-        Arc::new(ExperienceOrbEntity::new(
+        ExperienceOrbEntity::new(
             &vanilla_entities::EXPERIENCE_ORB,
             id,
             pos,
             Arc::downgrade(world),
-        ))
+        )
     }),
 ];
 
@@ -113,8 +86,6 @@ pub(super) fn player(world: &Arc<World>, id: i32, position: DVec3) -> SharedEnti
 pub(super) struct CustomContact {
     base: EntityBase,
     contacts: AtomicUsize,
-    pub(super) velocity_writes: AtomicUsize,
-    pub(super) sync_writes: AtomicUsize,
 }
 
 impl CustomContact {
@@ -125,33 +96,33 @@ impl CustomContact {
                 DVec3::new(1.65, 64.0, 1.65),
                 vanilla_entities::ITEM.dimensions,
                 world,
+                WeakSelf::detached(),
             ),
             contacts: AtomicUsize::new(0),
-            velocity_writes: AtomicUsize::new(0),
-            sync_writes: AtomicUsize::new(0),
         })
     }
 }
 
 crate::entity::impl_test_downcast_type!(CustomContact);
 
-impl Entity for CustomContact {
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
+impl EntityTable for CustomContact {
+    type Layer = EntityLayer;
+    const ENTITY: EntityProps<Self> = EntityProps {
+        is_pushable: Self::entity_is_pushable,
+        push_entity: Self::entity_push_entity,
+        ..EntityProps::new()
+    };
+}
 
-    fn entity_type(&self) -> EntityTypeRef {
-        &vanilla_entities::ITEM
-    }
-
-    fn is_pushable(&self) -> bool {
+impl CustomContact {
+    fn entity_is_pushable(&self) -> bool {
         let world = self.level().expect("custom contact world");
         assert!(world.entity_manager().get_by_id(self.id()).is_some());
 
         true
     }
 
-    fn push_entity(&self, target: &dyn Entity) {
+    fn entity_push_entity(&self, target: &dyn Entity) {
         self.contacts.fetch_add(1, Ordering::Relaxed);
         target
             .try_set_position(DVec3::new(-0.5, 64.0, 0.75))
@@ -162,15 +133,15 @@ impl Entity for CustomContact {
             .set_health(0.0);
         target.push_impulse(DVec3::new(0.25, 0.0, -0.125));
     }
+}
 
-    fn set_velocity(&self, velocity: DVec3) {
-        self.velocity_writes.fetch_add(1, Ordering::Relaxed);
-        self.base.set_velocity(velocity);
+impl Entity for CustomContact {
+    fn base(&self) -> &EntityBase {
+        &self.base
     }
 
-    fn mark_velocity_sync(&self) {
-        self.sync_writes.fetch_add(1, Ordering::Relaxed);
-        self.base.mark_velocity_sync();
+    fn entity_type(&self) -> EntityTypeRef {
+        &vanilla_entities::ITEM
     }
 }
 
@@ -238,7 +209,7 @@ impl Fixture {
         for (index, entity) in self.entities.iter().enumerate() {
             if let Some(living) = entity.as_living_entity() {
                 living.clear_sleeping_pos();
-                living.set_health(living.get_max_health());
+                living.set_health(living.max_health());
             }
 
             entity.set_no_physics(false);
@@ -299,10 +270,10 @@ impl Fixture {
             assert_eq!(
                 actual
                     .as_living_entity()
-                    .map(|living| living.get_health().to_bits()),
+                    .map(|living| living.health().to_bits()),
                 expected
                     .as_living_entity()
-                    .map(|living| living.get_health().to_bits()),
+                    .map(|living| living.health().to_bits()),
                 "{label}/{case}: health"
             );
             assert_eq!(

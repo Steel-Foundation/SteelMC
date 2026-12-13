@@ -10,6 +10,7 @@ mod block_data;
 mod container;
 mod context;
 mod dynamic_drops;
+mod enchanting;
 mod entries;
 mod lifecycle;
 #[cfg(test)]

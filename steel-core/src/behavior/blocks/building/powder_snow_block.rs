@@ -13,6 +13,7 @@ use steel_registry::{
 };
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, types::UpdateFlags};
 
+use crate::entity::prelude::*;
 use crate::{
     behavior::block::PickupResult,
     behavior::{
