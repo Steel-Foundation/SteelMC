@@ -12,6 +12,8 @@ use std::{
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
+use thiserror::Error;
+
 use steel_core::{config::ForwardingSecret, player::GameProfile};
 use steel_utils::{
     Identifier,
@@ -21,7 +23,6 @@ use steel_utils::{
         prefixed_read::{MAX_STRING_LENGTH, read_utf},
     },
 };
-use thiserror::Error;
 
 use super::{
     ForwardedPlayer, ForwardedProfile, ForwardingRejection, ForwardingStep, LoginQuery,
@@ -164,6 +165,8 @@ mod tests {
 
     use hmac::{Hmac, KeyInit, Mac};
     use sha2::Sha256;
+    use uuid::Uuid;
+
     use steel_core::{
         config::ForwardingSecret,
         player::{GameProfile, offline_uuid},
@@ -173,7 +176,6 @@ mod tests {
         codec::VarInt,
         serial::{PrefixedWrite, WriteTo},
     };
-    use uuid::Uuid;
 
     use super::{VelocityForwardingError, VelocityPlayerInfo};
 

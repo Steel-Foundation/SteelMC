@@ -15,12 +15,13 @@ pub(crate) mod velocity;
 
 use std::net::IpAddr;
 
+use text_components::TextComponent;
+use uuid::Uuid;
+
 use steel_core::{config::PlayerInfoForwarding, player::GameProfile};
 use steel_protocol::packets::handshake::MAX_HOST_LENGTH;
 use steel_registry::ProfileProperty;
 use steel_utils::{Identifier, translations};
-use text_components::TextComponent;
-use uuid::Uuid;
 
 use self::{bungee::BungeeCordForwarder, velocity::VelocityForwarder};
 

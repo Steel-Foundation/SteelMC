@@ -3,6 +3,7 @@
 use std::{fmt, fs, path::Path};
 
 use serde::Deserialize;
+
 use steel_core::config::{ForwardingSecret, PlayerInfoForwarding, ProxyConfig};
 
 const MISSING_SECRET: &str = "proxy.forwarding_secret or proxy.forwarding_secret_file is required for the bungeeguard and modern forwarding modes";

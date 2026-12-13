@@ -11,11 +11,12 @@ use std::net::IpAddr;
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+use uuid::Uuid;
+
 use steel_core::config::ForwardingSecret;
 use steel_registry::ProfileProperty;
 use steel_utils::serial::prefixed_read::MAX_STRING_LENGTH;
-use subtle::ConstantTimeEq;
-use uuid::Uuid;
 
 use super::{
     ForwardedPlayer, ForwardedProfile, ForwardingRejection, ForwardingStep, PlayerInfoForwarder,
