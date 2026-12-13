@@ -93,7 +93,7 @@ mod tests {
     use crate::behavior::{BlockHitResult, InteractionResult, ItemBehavior, UseOnContext};
     use crate::bootstrap::init_globals;
     use crate::chunk::chunk_holder::ChunkHolder;
-    use crate::entity::Entity;
+    use crate::entity::prelude::*;
     use crate::player::connection::NetworkConnection;
     use crate::player::{Player, PlayerConnection, ResetReason};
     use crate::test_support::{

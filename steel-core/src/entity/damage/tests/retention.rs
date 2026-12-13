@@ -5,28 +5,28 @@ use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
 use super::*;
 use crate::player::Player;
 
-fn live_pig(world: &Arc<World>, id: i32) -> Arc<PigEntity> {
+fn live_chicken(world: &Arc<World>, id: i32) -> Arc<ChickenEntity> {
     let chunk = steel_utils::ChunkPos::new(0, 0);
     if !world.has_full_chunk(chunk) {
         insert_ready_full_chunk(world, chunk);
     }
-    let pig = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
+    let chicken = ChickenEntity::new(
+        &vanilla_entities::CHICKEN,
         id,
         DVec3::ZERO,
         Arc::downgrade(world),
-    ));
+    );
     world
-        .try_add_entity(Arc::<PigEntity>::clone(&pig))
-        .expect("register pig");
-    pig
+        .try_add_entity(Arc::<ChickenEntity>::clone(&chicken))
+        .expect("register chicken");
+    chicken
 }
 
 #[test]
 fn removed_history_resolves_shooter_after_projectile_is_released_without_rebinding() {
     let history = Arc::new(DamageHistory::default());
     let world = history_world(&history, "removed_projectile_history");
-    let victim = live_pig(&world, 1);
+    let victim = live_chicken(&world, 1);
     let shooter = TestPlayerBuilder::new(Arc::clone(&world), "Shooter", 2).build();
     assert!(world.players.insert(Arc::clone(&shooter)));
     let projectile = TestEntity::shared(3, DVec3::ZERO, Weak::new(), &vanilla_entities::SNOWBALL);
@@ -35,7 +35,7 @@ fn removed_history_resolves_shooter_after_projectile_is_released_without_rebindi
     let source = DamageSource::environment(&vanilla_damage_types::THROWN)
         .with_causing_entity(Arc::<Player>::clone(&shooter))
         .with_direct_entity(projectile);
-    victim.record_last_damage_source(&source);
+    victim.living().record_last_damage_source(&source);
     victim.set_removed(RemovalReason::Discarded);
     assert!(
         source.direct_entity().is_some(),
@@ -51,7 +51,10 @@ fn removed_history_resolves_shooter_after_projectile_is_released_without_rebindi
     for age in [0, 40] {
         advance_test_game_time_to(&world, age);
         history.expire();
-        let recent = victim.last_damage_source().expect("unexpired history");
+        let recent = victim
+            .living()
+            .last_damage_source()
+            .expect("unexpired history");
         assert_eq!(recent.damage_type, &vanilla_damage_types::THROWN);
         assert!(recent.is(DamageTypeTag::IS_PROJECTILE));
         assert_eq!(
@@ -75,7 +78,7 @@ fn removed_history_resolves_shooter_after_projectile_is_released_without_rebindi
         assert!(!recent.is_direct());
     }
     advance_test_game_time_to(&world, 41);
-    assert!(victim.last_damage_source().is_none());
+    assert!(victim.living().last_damage_source().is_none());
     assert!(world.players.remove_player_sync(&shooter).is_some());
 }
 
@@ -83,21 +86,27 @@ fn removed_history_resolves_shooter_after_projectile_is_released_without_rebindi
 fn active_history_retains_removed_attacker_but_not_its_removed_attacker() {
     let history = Arc::new(DamageHistory::default());
     let world = history_world(&history, "transitive_damage_history");
-    let victim = live_pig(&world, 1);
-    let first = live_pig(&world, 2);
-    let second = live_pig(&world, 3);
-    victim.record_last_damage_source(&DamageSource::direct(
-        &vanilla_damage_types::MOB_ATTACK,
-        Arc::<PigEntity>::clone(&first),
-    ));
-    first.record_last_damage_source(&DamageSource::direct(
-        &vanilla_damage_types::MOB_ATTACK,
-        Arc::<PigEntity>::clone(&second),
-    ));
-    second.record_last_damage_source(&DamageSource::direct(
-        &vanilla_damage_types::MOB_ATTACK,
-        Arc::<PigEntity>::clone(&first),
-    ));
+    let victim = live_chicken(&world, 1);
+    let first = live_chicken(&world, 2);
+    let second = live_chicken(&world, 3);
+    victim
+        .living()
+        .record_last_damage_source(&DamageSource::direct(
+            &vanilla_damage_types::MOB_ATTACK,
+            Arc::<ChickenEntity>::clone(&first),
+        ));
+    first
+        .living()
+        .record_last_damage_source(&DamageSource::direct(
+            &vanilla_damage_types::MOB_ATTACK,
+            Arc::<ChickenEntity>::clone(&second),
+        ));
+    second
+        .living()
+        .record_last_damage_source(&DamageSource::direct(
+            &vanilla_damage_types::MOB_ATTACK,
+            Arc::<ChickenEntity>::clone(&first),
+        ));
     let second_generation = second.generation();
     let first_weak = Arc::downgrade(&first);
     let second_weak = Arc::downgrade(&second);
@@ -106,7 +115,10 @@ fn active_history_retains_removed_attacker_but_not_its_removed_attacker() {
     drop((first, second));
     assert!(second_weak.upgrade().is_none());
     {
-        let recent = victim.last_damage_source().expect("active victim history");
+        let recent = victim
+            .living()
+            .last_damage_source()
+            .expect("active victim history");
         let attacker = recent.causing_entity().expect("retained first attacker");
         assert!(attacker.is_removed());
         let prior = attacker
@@ -127,16 +139,18 @@ fn active_history_retains_removed_attacker_but_not_its_removed_attacker() {
 fn final_removal_cannot_be_undone_by_a_late_history_write() {
     let history = Arc::new(DamageHistory::default());
     let world = history_world(&history, "late_damage_record");
-    let victim = live_pig(&world, 1);
+    let victim = live_chicken(&world, 1);
     let _owner = victim.base().damage_history().retain_owner();
     victim.set_removed(RemovalReason::Discarded);
     let attacker = TestEntity::shared(2, DVec3::ZERO, Weak::new(), &vanilla_entities::ITEM);
     let attacker_generation = attacker.generation();
     let weak = Arc::downgrade(&attacker);
-    victim.record_last_damage_source(&DamageSource::direct(
-        &vanilla_damage_types::GENERIC,
-        Arc::clone(&attacker),
-    ));
+    victim
+        .living()
+        .record_last_damage_source(&DamageSource::direct(
+            &vanilla_damage_types::GENERIC,
+            Arc::clone(&attacker),
+        ));
     assert_eq!(weak.strong_count(), 1, "late hits must not retain sources");
 
     advance_test_game_time_to(&world, 40);
@@ -144,6 +158,7 @@ fn final_removal_cannot_be_undone_by_a_late_history_write() {
     drop(attacker);
     assert!(weak.upgrade().is_none());
     let recent = victim
+        .living()
         .last_damage_source()
         .expect("old metadata after reactivation");
     assert_eq!(
@@ -153,18 +168,20 @@ fn final_removal_cannot_be_undone_by_a_late_history_write() {
     assert!(recent.causing_entity().is_none());
     advance_test_game_time_to(&world, 41);
     assert!(
-        victim.last_damage_source().is_none(),
+        victim.living().last_damage_source().is_none(),
         "clearing removal must not reset age"
     );
     world
-        .try_add_entity(Arc::<PigEntity>::clone(&victim))
+        .try_add_entity(Arc::<ChickenEntity>::clone(&victim))
         .expect("reactivate victim");
     let attacker = TestEntity::shared(2, DVec3::ZERO, Weak::new(), &vanilla_entities::ITEM);
     let weak = Arc::downgrade(&attacker);
-    victim.record_last_damage_source(&DamageSource::direct(
-        &vanilla_damage_types::GENERIC,
-        attacker,
-    ));
+    victim
+        .living()
+        .record_last_damage_source(&DamageSource::direct(
+            &vanilla_damage_types::GENERIC,
+            attacker,
+        ));
     assert!(weak.upgrade().is_some());
     victim.set_removed(RemovalReason::Discarded);
     assert!(weak.upgrade().is_none());
@@ -174,11 +191,13 @@ fn final_removal_cannot_be_undone_by_a_late_history_write() {
 fn world_teardown_releases_self_history_on_the_frozen_ownership_sweep() {
     let history = Arc::new(DamageHistory::default());
     let world = history_world(&history, "history_world_teardown");
-    let victim = live_pig(&world, 1);
-    victim.record_last_damage_source(&DamageSource::direct(
-        &vanilla_damage_types::GENERIC,
-        Arc::<PigEntity>::clone(&victim),
-    ));
+    let victim = live_chicken(&world, 1);
+    victim
+        .living()
+        .record_last_damage_source(&DamageSource::direct(
+            &vanilla_damage_types::GENERIC,
+            Arc::<ChickenEntity>::clone(&victim),
+        ));
     let weak = Arc::downgrade(&victim);
     drop(victim);
     history.expire();
@@ -197,13 +216,15 @@ fn world_teardown_releases_self_history_on_the_frozen_ownership_sweep() {
 fn chunk_recovery_preserves_history_until_final_unload() {
     let history = Arc::new(DamageHistory::default());
     let world = history_world(&history, "history_chunk_recovery");
-    let victim = live_pig(&world, 1);
+    let victim = live_chicken(&world, 1);
     let attacker = TestEntity::shared(2, DVec3::ZERO, Weak::new(), &vanilla_entities::ITEM);
     let weak = Arc::downgrade(&attacker);
-    victim.record_last_damage_source(&DamageSource::direct(
-        &vanilla_damage_types::GENERIC,
-        attacker,
-    ));
+    victim
+        .living()
+        .record_last_damage_source(&DamageSource::direct(
+            &vanilla_damage_types::GENERIC,
+            attacker,
+        ));
     let chunk = steel_utils::ChunkPos::new(0, 0);
     let manager = world.entity_manager();
     drop(manager.begin_chunk_unload(chunk));
@@ -219,31 +240,39 @@ fn chunk_recovery_preserves_history_until_final_unload() {
         Some(RemovalReason::UnloadedToChunk)
     );
     assert!(weak.upgrade().is_none());
-    assert!(victim.last_damage_source().is_some());
+    assert!(victim.living().last_damage_source().is_some());
 }
 
 #[test]
 fn weak_history_preserves_live_position_and_explicit_position_semantics() {
     let history = Arc::new(DamageHistory::default());
     let world = history_world(&history, "weak_history_position");
-    let victim = live_pig(&world, 1);
+    let victim = live_chicken(&world, 1);
     let direct = TestEntity::shared(2, DVec3::ZERO, Weak::new(), &vanilla_entities::ITEM);
     let source = DamageSource::environment(&vanilla_damage_types::GENERIC)
         .with_direct_entity(Arc::clone(&direct));
-    victim.record_last_damage_source(&source);
+    victim.living().record_last_damage_source(&source);
     victim.set_removed(RemovalReason::Discarded);
     let position = DVec3::new(1.0, 2.0, 3.0);
     direct
         .try_set_position(position)
         .expect("move original source");
     {
-        let recent = victim.last_damage_source().expect("removed history");
+        let recent = victim
+            .living()
+            .last_damage_source()
+            .expect("removed history");
         assert_eq!(recent.source_position(), Some(position));
         assert!(recent.source_position_raw().is_none());
     }
-    victim.record_last_damage_source(&source.with_source_position(DVec3::ZERO));
+    victim
+        .living()
+        .record_last_damage_source(&source.with_source_position(DVec3::ZERO));
     drop(direct);
-    let recent = victim.last_damage_source().expect("positioned history");
+    let recent = victim
+        .living()
+        .last_damage_source()
+        .expect("positioned history");
     assert!(recent.causing_entity_generation().is_none());
     assert!(recent.direct_entity_generation().is_some());
     assert!(recent.direct_entity().is_none());

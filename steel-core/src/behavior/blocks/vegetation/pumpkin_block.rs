@@ -17,7 +17,7 @@ use crate::behavior::block::drop_from_block_interact_loot_table;
 use crate::behavior::{
     BlockBehavior, BlockPlaceContext, BlockRef, InteractionResult, InventoryAccess,
 };
-use crate::entity::Entity;
+use crate::entity::prelude::*;
 use crate::loot::vanilla_loot_tables;
 use crate::player::Player;
 use crate::world::World;
@@ -213,7 +213,7 @@ mod tests {
         let Some(seeds) = dropped[0].downcast_ref::<ItemEntity>() else {
             panic!("carved pumpkin drop should be an item entity");
         };
-        let seeds = seeds.get_item();
+        let seeds = seeds.item();
         assert!(seeds.is(&vanilla_items::PUMPKIN_SEEDS));
         assert_eq!(seeds.count, 4);
     }

@@ -17,6 +17,7 @@ use crate::command::{
     registration::CommandRegistration,
 };
 use crate::entity::Entity;
+use crate::entity::EntityMethods;
 use crate::permission::{PermissionContext, PermissionExpr};
 use crate::player::Player;
 use crate::server::Server;

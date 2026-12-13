@@ -8,6 +8,7 @@ mod async_entries;
 mod behavior_registry;
 mod container;
 mod context;
+mod enchanting;
 mod entries;
 mod lifecycle;
 #[cfg(test)]

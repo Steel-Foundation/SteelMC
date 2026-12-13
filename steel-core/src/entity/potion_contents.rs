@@ -26,7 +26,7 @@ pub(crate) fn apply_potion_contents(
             // a `source` distinct from `owner`.
             instantaneous.apply_instantaneous(
                 world,
-                user.living(),
+                &user.living(),
                 effect.amplifier(),
                 damage_source_entity,
                 damage_source_entity,
@@ -55,7 +55,8 @@ pub(crate) const fn to_runtime_instance(
         .with_show_icon(effect.show_icon())
 }
 
-/// Reproduces MC-276746: splash potions use `show_particles` for `show_icon`
+/// [`to_runtime_instance`] for splash and lingering potions, which take
+/// `show_icon` from `show_particles` (vanilla MC-276746).
 pub(crate) const fn to_runtime_instance_icon_from_visibility(
     effect: &RegistryMobEffectInstance,
     duration: i32,
@@ -71,15 +72,50 @@ mod tests {
     use steel_registry::{
         MobEffectInstance as RegistryMobEffectInstance, init_vanilla_registry, vanilla_mob_effects,
     };
-    use steel_utils::ChunkPos;
 
-    use super::{
-        apply_potion_contents, to_runtime_instance, to_runtime_instance_icon_from_visibility,
-    };
+    use super::apply_potion_contents;
+    use super::{to_runtime_instance, to_runtime_instance_icon_from_visibility};
     use crate::behavior::init_behaviors;
-    use crate::entity::{LivingEntity, LivingEntityRef, SharedEntity};
+    use crate::entity::prelude::*;
+    use crate::entity::{LivingEntityRef, SharedEntity};
     use crate::player::Player;
-    use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
+    use crate::test_support::{TestPlayerBuilder, fresh_loaded_test_world};
+
+    /// Vanilla's `int` shift is masked to the low 5 bits (Java `<<` never
+    /// throws), so an Instant Health/Instant Damage amplifier of 32 or more
+    /// must not panic and must reproduce that masked value rather than the
+    /// naive (and here overflowing) shift amount.
+    #[test]
+    fn instant_health_amplifier_at_shift_width_does_not_panic_and_wraps_like_vanilla() {
+        init_vanilla_registry();
+        init_behaviors();
+        let world_fixture = fresh_loaded_test_world("instant_health_high_amplifier");
+        let world = &world_fixture.world;
+        let player = TestPlayerBuilder::new(Arc::clone(world), "Test", 1).build();
+        let player_entity: SharedEntity = Arc::<Player>::clone(&player);
+        player.living().set_health(1.0);
+
+        let contents = PotionContents::new(
+            None,
+            None,
+            vec![RegistryMobEffectInstance::simple(
+                vanilla_mob_effects::INSTANT_HEALTH,
+                1,
+                32,
+            )],
+            None,
+        );
+
+        apply_potion_contents(
+            &contents,
+            world,
+            LivingEntityRef::new(&player_entity).expect("player is living"),
+            1.0,
+        );
+
+        // 4 << 32 wraps to 4 << (32 % 32) == 4 << 0 == 4, matching Java.
+        assert_eq!(player.living().health(), 5.0);
+    }
 
     #[test]
     fn splash_rebuild_takes_its_icon_flag_from_visibility() {
@@ -113,42 +149,5 @@ mod tests {
         assert_eq!(splashed.duration(), drunk.duration());
         assert_eq!(splashed.amplifier(), drunk.amplifier());
         assert_eq!(splashed.is_ambient(), drunk.is_ambient());
-    }
-
-    /// Vanilla's `int` shift is masked to the low 5 bits (Java `<<` never
-    /// throws), so an Instant Health/Instant Damage amplifier of 32 or more
-    /// must not panic and must reproduce that masked value rather than the
-    /// naive (and here overflowing) shift amount.
-    #[test]
-    fn instant_health_amplifier_at_shift_width_does_not_panic_and_wraps_like_vanilla() {
-        init_vanilla_registry();
-        init_behaviors();
-        let world_fixture = fresh_test_world("instant_health_high_amplifier");
-        let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
-        let player = TestPlayerBuilder::new(Arc::clone(world), "Test", 1).build();
-        let player_entity: SharedEntity = Arc::<Player>::clone(&player);
-        player.set_health(1.0);
-
-        let contents = PotionContents::new(
-            None,
-            None,
-            vec![RegistryMobEffectInstance::simple(
-                vanilla_mob_effects::INSTANT_HEALTH,
-                1,
-                32,
-            )],
-            None,
-        );
-
-        apply_potion_contents(
-            &contents,
-            world,
-            LivingEntityRef::new(&player_entity).expect("player is living"),
-            1.0,
-        );
-
-        // 4 << 32 wraps to 4 << (32 % 32) == 4 << 0 == 4, matching Java.
-        assert_eq!(player.get_health(), 5.0);
     }
 }

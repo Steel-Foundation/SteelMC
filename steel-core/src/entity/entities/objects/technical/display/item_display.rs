@@ -1,183 +1,101 @@
-//! Vanilla's item display implementation.
+//! Vanilla `Display.ItemDisplay`: renders an item model.
 
-use std::sync::{Arc, Weak};
-
-use glam::DVec3;
-use parking_lot::MutexGuard;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
 
 use steel_macros::entity_behavior;
-use steel_registry::blocks::behavior::PushReaction;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
-use steel_registry::vanilla_entity_data::{DisplayEntityData, ItemDisplayEntityData};
+use steel_registry::vanilla_entity_data::ItemDisplayEntityData;
 use steel_utils::locks::SyncMutex;
-use steel_utils::{DowncastType, DowncastTypeKey};
 
-use super::{Display, DisplayView, PrivateDisplayView, modify_display_entity_base};
-use crate::entity::damage::DamageSource;
-use crate::entity::{Entity, EntityBase, EntityBaseLoad, EntitySyncedData};
-use crate::world::World;
+use super::DisplayBase;
+use crate::entity::layer::DisplayLayer;
+use crate::entity::{Entity, EntityBase, EntityProps, EntityTable, FromEntityBase};
 
 /// A display entity that renders the model of an [`ItemStack`] using an [`ItemDisplayContext`].
 ///
-/// To **access** or **modify** the data of an item display, you will need to use [`Display::with_view`].
-/// This method takes a function with an [`ItemDisplayView`] as a parameter, which can be used within the function.
+/// The state shared by all displays is reached through [`Parts::display`](super::Parts::display).
+// TODO: Expose slot 0 once entity slot access is available to /item
 #[entity_behavior(class = "ItemDisplay")]
+#[derive(Entity)]
+#[entity(save = Self::save_item_display, load = Self::load_item_display)]
 pub struct ItemDisplayEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
+    #[entity(component)]
+    display: DisplayBase,
     entity_data: SyncMutex<ItemDisplayEntityData>,
 }
 
-// SAFETY: This key is owned by Steel and uniquely identifies `ItemDisplayEntity`.
-unsafe impl DowncastType for ItemDisplayEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/item_display");
-}
-
-impl ItemDisplayEntity {
-    /// Creates a new item display entity.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
-        Self::new_with_base(
-            EntityBase::new(id, position, entity_type.dimensions, world),
-            entity_type,
-        )
-    }
-
-    /// Creates an item display entity from saved base data.
-    #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
-        Self::new_with_base(
-            EntityBase::from_load(load, entity_type.dimensions),
-            entity_type,
-        )
-    }
-
-    #[must_use]
-    fn new_with_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+impl FromEntityBase for ItemDisplayEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        base.set_no_physics(true);
         Self {
-            base: modify_display_entity_base(base),
+            base,
             entity_type,
+            display: DisplayBase,
             entity_data: SyncMutex::new(ItemDisplayEntityData::new()),
         }
     }
 }
 
-impl Entity for ItemDisplayEntity {
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
-
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn tick(self: Arc<Self>) {
-        self.tick_display();
-    }
-
-    fn hurt(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
-        self.hurt_display(world, source, amount)
-    }
-
-    fn piston_push_reaction(&self) -> PushReaction {
-        self.piston_push_reaction_display()
-    }
-
-    fn is_ignoring_block_triggers(&self) -> bool {
-        self.is_ignoring_block_triggers_display()
-    }
-
-    fn save_additional(&self, nbt: &mut NbtCompound) {
-        self.with_view(|view| {
-            <Self as Display>::save_display(&view, nbt);
-
-            let stack = view.item_stack_ref();
-            if !stack.is_empty() {
-                nbt.insert("item", stack.to_nbt_tag_ref());
-            }
-
-            nbt.insert("item_display", view.item_transform());
-        });
-    }
-
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.with_view(|mut view| {
-            <Self as Display>::load_display(&mut view, nbt);
-
-            view.set_item_stack(
-                nbt.get("item")
-                    .and_then(ItemStack::from_nbt_tag)
-                    .unwrap_or_else(ItemStack::empty),
-            );
-            view.set_item_transform(
-                nbt.get("item_display")
-                    .and_then(ItemDisplayContext::from_nbt_tag)
-                    .unwrap_or(ItemDisplayContext::None),
-            );
-        });
-    }
-
-    // TODO: Expose slot 0 once entity slot access is available to /item
+impl EntityTable for ItemDisplayEntity {
+    type Layer = DisplayLayer;
+    const ENTITY: EntityProps<Self> = super::entity_props();
 }
 
-impl Display for ItemDisplayEntity {
-    type View<'a> = ItemDisplayView<'a>;
-
-    fn with_view(&self, f: impl FnOnce(Self::View<'_>)) {
-        f(ItemDisplayView(self.entity_data.lock()));
-    }
-}
-
-/// A view to the data of an item display.
-pub struct ItemDisplayView<'a>(MutexGuard<'a, ItemDisplayEntityData>);
-
-impl<'a> PrivateDisplayView<'a> for ItemDisplayView<'a> {
-    fn display_data(&self) -> &DisplayEntityData {
-        self.0.display()
-    }
-
-    fn display_data_mut(&mut self) -> &mut DisplayEntityData {
-        self.0.display_mut()
-    }
-}
-
-impl<'a> DisplayView<'a> for ItemDisplayView<'a> {}
-
-impl ItemDisplayView<'_> {
+impl ItemDisplayEntity {
     /// Gets the context to display the item stack of this item display.
     #[must_use]
     pub fn item_transform(&self) -> ItemDisplayContext {
-        ItemDisplayContext::try_from(*self.0.item_display.get()).unwrap_or(ItemDisplayContext::None)
+        ItemDisplayContext::try_from(*self.entity_data.lock().item_display.get())
+            .unwrap_or(ItemDisplayContext::None)
     }
 
     /// Sets the context to display the item stack of this item display to `context`.
-    pub fn set_item_transform(&mut self, context: ItemDisplayContext) {
-        self.0.item_display.set(context as i8);
+    pub fn set_item_transform(&self, context: ItemDisplayContext) {
+        self.entity_data.lock().item_display.set(context as i8);
     }
 
-    /// Gets a clone of the item stack used in this item display.
+    /// Gets a copy of the item stack used in this item display.
     #[must_use]
     pub fn item_stack(&self) -> ItemStack {
-        self.item_stack_ref().clone()
-    }
-
-    /// Gets a reference to the item stack used in this item display.
-    #[must_use]
-    pub fn item_stack_ref(&self) -> &ItemStack {
-        self.0.item_stack.get()
+        self.entity_data.lock().item_stack.get().clone()
     }
 
     /// Sets the item stack used in this item display to `item`.
-    pub fn set_item_stack(&mut self, item: ItemStack) {
-        self.0.item_stack.set_and_force_dirty(item, true);
+    pub fn set_item_stack(&self, item: ItemStack) {
+        self.entity_data
+            .lock()
+            .item_stack
+            .set_and_force_dirty(item, true);
+    }
+
+    fn save_item_display(&self, nbt: &mut NbtCompound) {
+        {
+            let data = self.entity_data.lock();
+            let stack = data.item_stack.get();
+            if !stack.is_empty() {
+                nbt.insert("item", stack.to_nbt_tag_ref());
+            }
+        }
+
+        nbt.insert("item_display", self.item_transform());
+    }
+
+    fn load_item_display(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        self.set_item_stack(
+            nbt.get("item")
+                .and_then(ItemStack::from_nbt_tag)
+                .unwrap_or_else(ItemStack::empty),
+        );
+        self.set_item_transform(
+            nbt.get("item_display")
+                .and_then(ItemDisplayContext::from_nbt_tag)
+                .unwrap_or(ItemDisplayContext::None),
+        );
     }
 }
 
@@ -265,5 +183,32 @@ impl FromNbtTag for ItemDisplayContext {
             "on_shelf" => Some(Self::OnShelf),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Weak;
+
+    use glam::DVec3;
+
+    use steel_registry::{init_vanilla_registry, vanilla_entities, vanilla_items};
+
+    use super::*;
+    use crate::test_support::load_additional;
+
+    #[test]
+    fn empty_item_is_not_saved_and_loads_back_empty() {
+        init_vanilla_registry();
+        let display =
+            ItemDisplayEntity::new(&vanilla_entities::ITEM_DISPLAY, 1, DVec3::ZERO, Weak::new());
+
+        let mut nbt = NbtCompound::new();
+        display.save_additional(&mut nbt);
+        assert!(!nbt.contains("item"));
+
+        display.set_item_stack(ItemStack::new(&vanilla_items::DIAMOND));
+        load_additional(&*display, &nbt);
+        assert!(display.item_stack().is_empty());
     }
 }

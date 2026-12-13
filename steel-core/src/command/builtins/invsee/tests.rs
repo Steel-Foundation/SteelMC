@@ -17,6 +17,7 @@ use steel_utils::serial::ReadFrom as _;
 use steel_utils::types::GameType;
 
 use super::*;
+use crate::entity::prelude::*;
 use crate::{
     behavior::init_behaviors,
     entity::PendingWorldChangeToken,
