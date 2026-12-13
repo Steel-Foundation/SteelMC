@@ -499,7 +499,10 @@ impl SteelArgumentParser for PermissionCollectionParser {
         source: &dyn CommandArgumentSource,
     ) -> Result<Self::Value, CommandSyntaxError> {
         let identifier = parse_identifier(reader)?;
-        if !source.permission_collection_names().contains(&identifier) {
+        if !source
+            .permission_collection_namespaces()
+            .contains(&identifier)
+        {
             return Err(reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(
                 format!("Unknown permission collection '{identifier}'").into(),
             ))));

@@ -137,7 +137,7 @@ pub(crate) trait CommandArgumentSource: Send + Sync {
         Vec::new()
     }
 
-    fn permission_collection_names(&self) -> Vec<steel_utils::Identifier> {
+    fn permission_collection_namespaces(&self) -> Vec<Identifier> {
         Vec::new()
     }
 
@@ -168,7 +168,7 @@ pub(crate) trait CommandArgumentSource: Send + Sync {
 
     /// Returns collection ids this source may manage, for completion only.
     fn manageable_permission_collection_names(&self) -> Vec<Identifier> {
-        self.permission_collection_names()
+        self.permission_collection_namespaces()
             .into_iter()
             .filter(|collection| {
                 self.can_manage_permission_key(&PermissionKey::from_identifier(collection))
@@ -828,7 +828,7 @@ impl CommandArgumentSource for CommandSource {
             .command_block_groups
     }
 
-    fn permission_collection_names(&self) -> Vec<Identifier> {
+    fn permission_collection_namespaces(&self) -> Vec<Identifier> {
         self.server.permissions.collection_names()
     }
 

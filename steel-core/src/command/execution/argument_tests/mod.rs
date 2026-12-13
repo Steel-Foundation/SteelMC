@@ -170,7 +170,7 @@ impl CommandArgumentSource for TestSource {
         vec!["builder".to_owned()]
     }
 
-    fn permission_collection_names(&self) -> Vec<Identifier> {
+    fn permission_collection_namespaces(&self) -> Vec<Identifier> {
         vec![Identifier::new("minecraft", "gamemasters")]
     }
 
