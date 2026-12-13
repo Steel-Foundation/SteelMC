@@ -32,7 +32,8 @@ use crate::permission::{
 pub(super) const MANAGE_ALL_PERMISSION: &str = "steel:permission.manage.*";
 #[cfg(test)]
 pub(super) const GROUP_ALL_PERMISSION: &str = "steel:permission.group.*";
-pub(super) const METADATA_PERMISSION: Identifier = Identifier::from_steel("permission.metadata");
+pub(super) const METADATA_PERMISSION: Identifier =
+    Identifier::new_static(Identifier::STEEL_NAMESPACE, "permission.metadata");
 
 /// Collection that receives `steel:command.perms` by default.
 ///
@@ -871,19 +872,22 @@ fn require_collection_management(
 }
 
 fn require_group_management(source: &CommandSource, group: &str) -> Result<(), CommandSyntaxError> {
-    let key = management_key(format!("steel:permission.group.{group}"))?;
-    require_pattern_permission(source, &key)
+    require_pattern_permission(
+        source,
+        &PermissionKey::from_identifier(&group_authority(group)),
+    )
 }
 
 fn require_metadata_management(source: &CommandSource) -> Result<(), CommandSyntaxError> {
-    let key = management_key(METADATA_PERMISSION.to_string())?;
-    require_pattern_permission(source, &key)
+    require_pattern_permission(
+        source,
+        &PermissionKey::from_identifier(&METADATA_PERMISSION),
+    )
 }
 
-fn management_key(value: String) -> Result<PermissionKey, CommandSyntaxError> {
-    PermissionKey::parse(value.clone()).map_err(|error| {
-        CommandSyntaxError::dynamic(format!("Invalid management permission '{value}': {error}"))
-    })
+/// Permission guarding administration of one configured group.
+fn group_authority(group: &str) -> Identifier {
+    Identifier::from_steel(format!("permission.group.{group}"))
 }
 
 fn require_pattern_permission(
@@ -1826,11 +1830,7 @@ fn manageable_expression(source: &CommandSource, expression: &str) -> bool {
 }
 
 fn can_manage_group(source: &CommandSource, group: &str) -> bool {
-    let permission = Identifier::new(
-        Identifier::STEEL_NAMESPACE,
-        format!("permission.group.{group}"),
-    );
-    has_dynamic_permission(source, &permission)
+    has_dynamic_permission(source, &group_authority(group))
 }
 
 fn has_dynamic_permission(source: &CommandSource, permission: &Identifier) -> bool {
