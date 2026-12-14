@@ -348,10 +348,6 @@ async fn run_server(
         steel_config.permission_group_store(),
     );
 
-    // Plugin hook: register plugin permissions, collections, and commands here,
-    // before the server builds the command graph and applies the permission
-    // config. This requires a mutable `permissions` manager and, for commands,
-    // `SteelServer::new_with_commands` with a `CommandRegistry`.
     let mut steel = SteelServer::new(
         Arc::clone(&chunk_runtime),
         cancel_token.clone(),
