@@ -17,6 +17,7 @@ use steel_registry::{sound_events, vanilla_items};
 use steel_utils::locks::SyncMutex;
 use steel_utils::{BlockPos, Downcast as _, UuidExt as _};
 
+use crate::entity::Mob;
 use crate::entity::entities::LeashFenceKnotEntity;
 use crate::entity::prelude::*;
 use crate::entity::{Entity, SharedEntity, WeakEntity};
@@ -573,7 +574,7 @@ pub(super) fn leash_bounding_box_center(entity: &dyn Entity) -> DVec3 {
 }
 
 pub(super) fn leash_holder_movement(entity: &dyn Entity) -> DVec3 {
-    if entity.as_mob().is_some_and(|mob| mob.is_no_ai()) {
+    if entity.cast::<Mob<'_>>().is_some_and(|mob| mob.is_no_ai()) {
         return DVec3::ZERO;
     }
 

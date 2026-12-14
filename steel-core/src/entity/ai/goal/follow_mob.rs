@@ -50,15 +50,17 @@ impl FollowMobGoal {
             return true;
         }
 
-        following_mob.as_mob().is_some_and(|following_mob| {
-            following_mob
-                .mob_base()
-                .controls()
-                .lock()
-                .look_control
-                .wanted_position()
-                == mob_position
-        })
+        following_mob
+            .cast::<Mob<'_>>()
+            .is_some_and(|following_mob| {
+                following_mob
+                    .mob_base()
+                    .controls()
+                    .lock()
+                    .look_control
+                    .wanted_position()
+                    == mob_position
+            })
     }
 }
 
@@ -77,7 +79,7 @@ impl Goal for FollowMobGoal {
             if entity.uuid() == mob.uuid() {
                 return false;
             }
-            let Some(candidate_mob) = entity.as_mob() else {
+            let Some(candidate_mob) = entity.cast::<Mob<'_>>() else {
                 return false;
             };
             !candidate_mob.is_invisible() && (self.follow_predicate)(mob, &candidate_mob)

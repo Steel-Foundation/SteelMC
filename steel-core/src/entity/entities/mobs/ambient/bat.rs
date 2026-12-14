@@ -356,7 +356,10 @@ mod tests {
         init_vanilla_registry();
         let bat = BatEntity::new(&vanilla_entities::BAT, 1, DVec3::ZERO, Weak::new());
         assert!(bat.is_resting());
-        assert!(!bat.as_leashable().is_some_and(Leashable::can_be_leashed));
+        assert!(
+            !bat.cast::<dyn Leashable>()
+                .is_some_and(Leashable::can_be_leashed)
+        );
 
         bat.set_resting(false);
         let mut nbt = NbtCompound::new();

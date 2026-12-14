@@ -1,6 +1,7 @@
 use steel_registry::vanilla_attributes;
 
 use super::reduced_tick_delay;
+use crate::entity::EntityCast as _;
 use crate::entity::ai::targeting::TargetingConditions;
 use crate::entity::{Living, Mob, SharedEntity};
 
@@ -49,7 +50,7 @@ impl TargetGoalBase {
         let Some(target) = mob.target().or_else(|| self.target_mob.clone()) else {
             return false;
         };
-        let Some(target_living) = target.as_living_entity() else {
+        let Some(target_living) = target.cast::<Living<'_>>() else {
             return false;
         };
 
@@ -164,7 +165,7 @@ mod tests {
     }
 
     fn target_living(target: &SharedEntity) -> Living<'_> {
-        let Some(living) = target.as_living_entity() else {
+        let Some(living) = target.cast::<Living<'_>>() else {
             panic!("test target should be a living entity");
         };
         living

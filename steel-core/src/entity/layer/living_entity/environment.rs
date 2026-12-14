@@ -1,6 +1,7 @@
 //! Air supply, drowning, in-wall damage and freezing.
 
 use super::*;
+use crate::player::Player;
 
 impl Living<'_> {
     /// Returns whether vanilla effects keep this entity from drowning.
@@ -33,7 +34,7 @@ impl Living<'_> {
         }
 
         !self
-            .as_player()
+            .cast::<Player>()
             .is_some_and(|player| player.abilities.lock().invulnerable)
     }
 
@@ -145,7 +146,7 @@ impl Living<'_> {
 
         if self.is_in_wall() {
             self.tick_in_wall_damage();
-        } else if self.as_player().is_some()
+        } else if self.is_type::<Player>()
             && let Some(world) = self.level()
         {
             let border = world.world_border_snapshot();

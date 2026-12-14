@@ -69,7 +69,7 @@ impl ItemBehavior for BowItem {
         user: LivingEntityRef<'_>,
         time_left: i32,
     ) -> bool {
-        let Some(player) = user.entity().as_player() else {
+        let Some(player) = user.entity().cast::<Player>() else {
             return false;
         };
         let Some((projectile, slot)) = player.get_ammo(stack) else {

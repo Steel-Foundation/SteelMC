@@ -20,6 +20,9 @@ use steel_utils::locks::{SyncMutex, SyncRwLock};
 use steel_utils::{ChunkPos, SectionPos};
 
 use crate::chunk::player_chunk_view::PlayerChunkView;
+use crate::entity::Living;
+use crate::entity::PartEntity;
+use crate::entity::component::Components as _;
 use crate::entity::leash::Leashable;
 use crate::entity::prelude::*;
 use crate::entity::{
@@ -158,7 +161,7 @@ impl EntityTracker {
     ) {
         // A part reports its parent's type and would get a live tracking range, so skip it
         // as vanilla's `ChunkMap.addEntity` does.
-        if entity.as_part_entity().is_some() {
+        if entity.is_type::<dyn PartEntity>() {
             return;
         }
 
@@ -378,7 +381,7 @@ impl EntityTracker {
                 return true;
             }
 
-            let frame = entity.as_item_frame();
+            let frame = entity.cast::<dyn ItemFrame>();
             if frame.is_some_and(|frame| !tracked.should_sync_frame(frame)) {
                 return true;
             }
@@ -447,7 +450,7 @@ impl EntityTracker {
                         has_dirty_entity_data,
                         force_velocity_sync: entity.forces_fall_flying_velocity_sync(),
                         projectile_acceleration_power: entity
-                            .as_hurting_projectile()
+                            .query::<HurtingProjectileBase>()
                             .map(HurtingProjectileBase::acceleration_power),
                     });
             if result.should_clear_velocity_sync() {
@@ -471,7 +474,7 @@ impl EntityTracker {
             if let Some(dirty_entity_data) = dirty_entity_data {
                 entity_data_to_broadcast.push((entity_id, dirty_entity_data));
             }
-            if let Some(living) = entity.as_living_entity() {
+            if let Some(living) = entity.cast::<Living<'_>>() {
                 let dirty_attributes = living.drain_dirty_syncable_attributes();
                 if !dirty_attributes.is_empty() {
                     attributes_to_broadcast.push((entity_id, dirty_attributes));
@@ -857,7 +860,7 @@ impl EntityTracker {
 
 fn leash_holder_id(entity: &dyn Entity) -> Option<i32> {
     entity
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .and_then(Leashable::leash_holder)
         .map(|holder| holder.id())
 }
@@ -927,7 +930,7 @@ impl EntitySpawnPairing {
         let y_rot = to_angle_byte(yaw);
         let head_y_rot = to_angle_byte(head_yaw);
 
-        let (attributes, equipment) = entity.as_living_entity().map_or_else(
+        let (attributes, equipment) = entity.cast::<Living<'_>>().map_or_else(
             || (Vec::new(), Vec::new()),
             |living| {
                 (

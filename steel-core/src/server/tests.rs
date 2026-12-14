@@ -3740,7 +3740,7 @@ fn death_respawn_replaces_the_live_player_incarnation() {
         assert!(old_player.living().last_damage_source().is_some());
         let retained = source.causing_entity().expect("retained old player");
         assert!(ptr::eq(
-            retained.as_player().expect("player"),
+            retained.cast::<Player>().expect("player"),
             old_player.as_ref()
         ));
         assert!(!replacement.experience.lock().dirty);
