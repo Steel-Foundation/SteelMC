@@ -1,11 +1,14 @@
-//! Passive brewing recipe data and input snapshots.
+//! Brewing recipe data, input snapshots, and ingredient checks.
 
 use steel_utils::{DowncastType, DowncastTypeKey};
 
-use super::{Ingredient, RecipeData, RecipeInput, RecipeMatches, RecipeProperties};
+use super::{
+    Ingredient, RecipeData, RecipeInput, RecipeMatches, RecipeProperties, vanilla_recipe_types,
+};
 use crate::data_component_predicate::{DataComponentPredicate, PotionsPredicate};
 use crate::item_stack::ItemStack;
 use crate::item_stack_template::ItemStackTemplate;
+use crate::items::ItemRef;
 use crate::{REGISTRY, TaggedRegistryExt as _, vanilla_item_tags};
 
 /// Brewing stand input snapshot: the potion slot stack and the reagent stack.
@@ -71,11 +74,34 @@ impl PotionIngredient {
     /// `minecraft:brewing_potion_inputs`, such as glass bottles.
     #[must_use]
     pub fn is_potion_input(stack: &ItemStack) -> bool {
-        REGISTRY.recipes.is_brewing_input(stack.item())
+        Self::is_brewing_input(stack.item())
             || REGISTRY.items.is_in_tag(
                 stack.item(),
                 vanilla_item_tags::ItemTag::BREWING_POTION_INPUTS,
             )
+    }
+
+    /// Returns whether `item` is an input ingredient of a registered brewing recipe.
+    #[must_use]
+    pub fn is_brewing_input(item: ItemRef) -> bool {
+        Self::brewing_ingredient_matches(|recipe| &recipe.input.ingredient, item)
+    }
+
+    /// Returns whether `item` is a reagent ingredient of a registered brewing recipe.
+    #[must_use]
+    pub fn is_brewing_reagent(item: ItemRef) -> bool {
+        Self::brewing_ingredient_matches(|recipe| &recipe.reagent.ingredient, item)
+    }
+
+    fn brewing_ingredient_matches(
+        ingredient: impl Fn(&BrewingRecipe) -> &Ingredient,
+        item: ItemRef,
+    ) -> bool {
+        REGISTRY
+            .recipes
+            .by_type(&vanilla_recipe_types::BREWING)
+            .iter()
+            .any(|recipe| ingredient(recipe.data()).test_item(item))
     }
 }
 
@@ -111,26 +137,22 @@ mod tests {
     use crate::data_components::vanilla_components::PotionContents;
     use crate::item_stack::ItemStack;
     use crate::recipe::RecipeMatches as _;
-    use crate::{REGISTRY, init_vanilla_registry, vanilla_items, vanilla_potions, vanilla_recipes};
+    use crate::{init_vanilla_registry, vanilla_items, vanilla_potions, vanilla_recipes};
 
     #[test]
     fn brewing_property_sets_follow_the_registered_recipe_ingredients() {
         init_vanilla_registry();
 
-        assert!(
-            REGISTRY
-                .recipes
-                .is_brewing_reagent(&vanilla_items::BLAZE_POWDER)
-        );
-        assert!(!REGISTRY.recipes.is_brewing_reagent(&vanilla_items::DIRT));
+        assert!(PotionIngredient::is_brewing_reagent(
+            &vanilla_items::BLAZE_POWDER
+        ));
+        assert!(!PotionIngredient::is_brewing_reagent(&vanilla_items::DIRT));
 
-        assert!(REGISTRY.recipes.is_brewing_input(&vanilla_items::POTION));
+        assert!(PotionIngredient::is_brewing_input(&vanilla_items::POTION));
         // Glass bottles are valid potion-slot inputs only through the item tag.
-        assert!(
-            !REGISTRY
-                .recipes
-                .is_brewing_input(&vanilla_items::GLASS_BOTTLE)
-        );
+        assert!(!PotionIngredient::is_brewing_input(
+            &vanilla_items::GLASS_BOTTLE
+        ));
         assert!(PotionIngredient::is_potion_input(&ItemStack::new(
             &vanilla_items::GLASS_BOTTLE
         )));

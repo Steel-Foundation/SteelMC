@@ -124,7 +124,7 @@ impl BrewingStandContainer {
 
     fn is_brewable(&mut self) -> bool {
         let ingredient = self.items[SLOT_INGREDIENT].clone();
-        if ingredient.is_empty() || !REGISTRY.recipes.is_brewing_reagent(ingredient.item()) {
+        if ingredient.is_empty() || !PotionIngredient::is_brewing_reagent(ingredient.item()) {
             return false;
         }
 
@@ -273,7 +273,7 @@ impl Container for BrewingStandContainer {
     fn can_place_item(&self, slot: usize, stack: &ItemStack) -> bool {
         match slot {
             SLOT_FUEL => stack.has(BREWING_FUEL),
-            SLOT_INGREDIENT => REGISTRY.recipes.is_brewing_reagent(stack.item()),
+            SLOT_INGREDIENT => PotionIngredient::is_brewing_reagent(stack.item()),
             SLOT_POTION_0 | SLOT_POTION_1 | SLOT_POTION_2 => {
                 PotionIngredient::is_potion_input(stack) && self.items[slot].is_empty()
             }
