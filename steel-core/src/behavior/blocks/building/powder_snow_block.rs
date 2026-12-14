@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::{BlockRef, block_state_ext::BlockStateExt as _, shapes::VoxelShape};
 use steel_registry::item_stack::ItemStack;
@@ -12,6 +13,8 @@ use steel_registry::{
 };
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, types::UpdateFlags};
 
+use crate::entity::Living;
+use crate::entity::prelude::*;
 use crate::{
     behavior::block::PickupResult,
     behavior::{
@@ -53,12 +56,12 @@ impl PowderSnowBlock {
     pub(crate) fn can_entity_walk_on_powder_snow<E: Entity + ?Sized>(entity: &E) -> bool {
         if REGISTRY.entity_types.is_in_tag(
             entity.entity_type(),
-            &EntityTypeTag::POWDER_SNOW_WALKABLE_MOBS,
+            EntityTypeTag::POWDER_SNOW_WALKABLE_MOBS,
         ) {
             return true;
         }
 
-        let Some(living) = entity.as_living_entity() else {
+        let Some(living) = entity.cast::<Living<'_>>() else {
             return false;
         };
         let mut has_leather_boots = false;
@@ -193,7 +196,8 @@ impl BlockBehavior for PowderSnowBlock {
         effect_collector: &mut InsideBlockEffectCollector,
         _is_precise: bool,
     ) {
-        if !entity.is_living_entity() || entity.in_block_state(world).get_block() == self.block {
+        if !entity.is_type::<Living<'_>>() || entity.in_block_state(world).get_block() == self.block
+        {
             entity.make_stuck_in_block(state, IN_BLOCK_SPEED_MULTIPLIER);
         }
 
@@ -220,10 +224,9 @@ impl BlockBehavior for PowderSnowBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     use steel_registry::{init_vanilla_registry, sound_events, vanilla_blocks, vanilla_entities};
 
+    use super::*;
     use crate::behavior::EntityFallOnFacts;
     use crate::test_support::TestLevel;
 

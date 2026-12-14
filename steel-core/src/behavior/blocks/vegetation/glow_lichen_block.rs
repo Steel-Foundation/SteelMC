@@ -1,17 +1,17 @@
 use std::sync::Arc;
 
 use rand::Rng;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::properties::Direction;
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::multiface_block::MultifaceSpreader;
+use super::{BlockRef, MultifaceBlock};
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::multiface_block::MultifaceSpreader;
-use super::{BlockRef, MultifaceBlock};
 
 /// Vanilla glow lichen behavior.
 #[block_behavior]
@@ -23,7 +23,7 @@ pub struct GlowLichenBlock {
 impl GlowLichenBlock {
     /// Creates a new glow lichen block behavior.
     #[must_use]
-    pub const fn new(block: BlockRef) -> Self {
+    pub fn new(block: BlockRef) -> Self {
         Self {
             multiface: MultifaceBlock::new(block),
             spreader: MultifaceSpreader::new(block),
@@ -94,9 +94,8 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
     use steel_utils::types::UpdateFlags;
 
-    use crate::test_support::TestLevel;
-
     use super::*;
+    use crate::test_support::TestLevel;
 
     const DOWN: &BoolProperty = &BlockStateProperties::DOWN;
     const EAST: &BoolProperty = &BlockStateProperties::EAST;

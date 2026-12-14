@@ -1,3 +1,8 @@
+use simdnbt::borrow::{NbtTag as BorrowedNbtTag, read_tag};
+use text_components::content::Content;
+
+use steel_utils::Identifier;
+
 use super::patch_persistence::hash_entry;
 use super::*;
 use crate::{
@@ -14,9 +19,6 @@ use crate::{
     item_stack::ItemStack,
     sound_events, vanilla_chicken_variants, vanilla_items,
 };
-use simdnbt::borrow::{NbtTag as BorrowedNbtTag, read_tag};
-use steel_utils::Identifier;
-use text_components::content::Content;
 
 fn with_borrowed_tag<R>(tag: OwnedNbtTag, visitor: impl FnOnce(BorrowedNbtTag<'_, '_>) -> R) -> R {
     let mut bytes = Vec::new();

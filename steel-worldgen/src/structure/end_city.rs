@@ -3,7 +3,9 @@
 
 use glam::IVec3;
 use rustc_hash::FxHashMap;
+
 use steel_registry::structure::LiquidSettingsData;
+use steel_registry::structure::StructureData;
 use steel_registry::template_pool::TemplateData;
 use steel_utils::random::Random;
 use steel_utils::random::legacy_random::LegacyRandom;
@@ -14,7 +16,6 @@ use crate::structure::{
     StructurePiece, StructurePiecePayload, TemplateMarkerHandling, TemplatePieceData,
     TemplatePlacementAdjustment, TemplatePlacementClip, TemplatePostProcess, TemplateProcessorList,
 };
-use steel_registry::structure::StructureData;
 
 const MAX_GEN_DEPTH: i32 = 8;
 

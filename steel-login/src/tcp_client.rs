@@ -14,6 +14,23 @@ use std::{
 };
 
 use crossbeam::atomic::AtomicCell;
+use text_components::{
+    TextComponent, content::Resolvable, custom::CustomData, resolving::TextResolutor,
+};
+use tokio::{
+    io::{BufReader, BufWriter},
+    net::TcpStream,
+    select,
+    sync::{
+        Notify,
+        broadcast::{self, Sender, error::RecvError},
+        mpsc::{self, UnboundedReceiver, UnboundedSender, error::TryRecvError},
+    },
+    time::timeout,
+};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
+use uuid::Uuid;
+
 use steel_core::player::{
     ClientInformation, PlayerConnection,
     connection::{
@@ -41,22 +58,6 @@ use steel_utils::{
     locks::{AsyncMutex, SyncMutex},
     translations,
 };
-use text_components::{
-    TextComponent, content::Resolvable, custom::CustomData, resolving::TextResolutor,
-};
-use tokio::{
-    io::{BufReader, BufWriter},
-    net::TcpStream,
-    select,
-    sync::{
-        Notify,
-        broadcast::{self, Sender, error::RecvError},
-        mpsc::{self, UnboundedReceiver, UnboundedSender, error::TryRecvError},
-    },
-    time::timeout,
-};
-use tokio_util::{sync::CancellationToken, task::TaskTracker};
-use uuid::Uuid;
 
 use crate::pre_play_state::{PacketSequenceError, PrePlayPacket, PrePlayState};
 

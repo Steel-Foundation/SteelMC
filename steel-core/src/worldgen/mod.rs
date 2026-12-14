@@ -12,10 +12,14 @@ mod chunk_stage_hashes;
 pub(crate) mod feature;
 pub mod generator;
 pub mod region;
+pub(crate) mod spawn;
 pub(crate) mod stages;
 pub(crate) mod structure;
 pub mod surface;
 pub(crate) mod template;
+
+pub use steel_worldgen::density_functions::overworld::OverworldColumnCache;
+pub use steel_worldgen::noise::EndIslands;
 
 pub use generator::context::{
     ChunkGeneratorType, EndGenerator, NetherGenerator, OverworldGenerator, WorldGenContext,
@@ -23,8 +27,8 @@ pub use generator::context::{
 pub use generator::registry::{GeneratorOutput, WorldGeneratorRegistry};
 pub use generator::{ChunkGenerator, EmptyChunkGenerator, FlatChunkGenerator, VanillaGenerator};
 pub use region::WorldGenRegion;
-pub use steel_worldgen::density_functions::overworld::OverworldColumnCache;
-pub use steel_worldgen::noise::EndIslands;
+#[cfg(feature = "benchmark-support")]
+pub use spawn::fixture as spawn_benchmark_support;
 
 /// Material ore values are contiguous within each vertical column.
 const fn material_ore_vein_column_range(
@@ -47,7 +51,7 @@ pub mod generators {
     pub use super::generator::{EmptyChunkGenerator, FlatChunkGenerator, VanillaGenerator};
 
     pub(crate) mod vanilla {
-        pub(crate) use super::super::generator::vanilla::*;
+        pub(crate) use crate::worldgen::generator::vanilla::*;
     }
 }
 

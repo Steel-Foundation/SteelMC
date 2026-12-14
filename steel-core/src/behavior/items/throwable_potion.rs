@@ -3,12 +3,13 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use text_components::TextComponent;
+
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
 use steel_registry::{sound_events, vanilla_entities};
-use text_components::TextComponent;
 
 use super::dynamic_name::potion_name;
 use super::potion::{potion_default_instance, potion_use_on};
@@ -16,7 +17,7 @@ use super::throw_projectile::{ThrowParams, throw_item_projectile};
 use crate::behavior::context::{InteractionResult, UseItemContext, UseOnContext};
 use crate::behavior::item::ItemBehavior;
 use crate::entity::entities::{LingeringPotionEntity, SplashPotionEntity};
-use crate::entity::next_entity_id;
+use crate::entity::{FromEntityBase as _, next_entity_id};
 
 const SPLASH_THROW: ThrowParams = ThrowParams {
     sound: &sound_events::ENTITY_SPLASH_POTION_THROW,

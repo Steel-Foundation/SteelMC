@@ -1077,13 +1077,14 @@ impl MenuBuilder {
 
 #[cfg(test)]
 mod tests {
+    use steel_utils::locks::IntoShared;
+
     use super::*;
     use crate::inventory::{
         lock::ContainerLockGuard,
         slots::{NormalSlot, ResultHandler},
     };
     use crate::player::Player;
-    use steel_utils::locks::IntoShared;
 
     struct NoopResultHandler(ContainerRef);
 

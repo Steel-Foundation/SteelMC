@@ -1,12 +1,14 @@
-use crate::generator_functions::{
-    generate_identifier, generate_spawn_condition_entry, read_variants_from_dir,
-};
-use crate::shared_structs::SpawnConditionEntry;
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 use serde::Deserialize;
+
 use steel_utils::Identifier;
+
+use crate::generator_functions::{
+    generate_identifier, generate_spawn_condition_entry, read_variants_from_dir,
+};
+use crate::shared_structs::SpawnConditionEntry;
 
 #[derive(Deserialize, Debug)]
 pub struct PigVariantJson {

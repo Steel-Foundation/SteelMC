@@ -7,8 +7,9 @@ use steel_utils::{ChunkPos, Identifier};
 
 use super::*;
 use crate::behavior::init_behaviors;
-use crate::entity::entities::PigEntity;
-use crate::entity::{LivingEntity, change_entity_world, init_entities, next_entity_id};
+use crate::entity::SharedEntity;
+use crate::entity::entities::ChickenEntity;
+use crate::entity::{change_entity_world, init_entities, next_entity_id};
 use crate::player::ResetReason;
 use crate::portal::{TeleportPostTransition, TeleportTransition};
 use crate::test_support::{
@@ -31,12 +32,12 @@ fn ready_tnt_world(key: &'static str) -> TestWorld {
 }
 
 fn primed_tnt(world: &Arc<World>, position: DVec3) -> Arc<PrimedTntEntity> {
-    Arc::new(PrimedTntEntity::new(
+    PrimedTntEntity::new(
         &vanilla_entities::TNT,
         next_entity_id(),
         position,
         Arc::downgrade(world),
-    ))
+    )
 }
 
 #[test]
@@ -73,13 +74,13 @@ fn cross_world_recreation_preserves_owner_and_explosion_attribution() {
     let player = TestPlayerBuilder::new(Arc::clone(source), "Owner", next_entity_id()).build();
     assert!(source.add_player(Arc::clone(&player), ResetReason::InitialJoin));
     let owner: SharedEntity = player;
-    let previous = Arc::new(PrimedTntEntity::primed(
+    let previous = PrimedTntEntity::primed(
         &vanilla_entities::TNT,
         next_entity_id(),
         position,
         source,
         Some(owner.as_ref()),
-    ));
+    );
     let previous_entity: SharedEntity = Arc::<PrimedTntEntity>::clone(&previous);
     source
         .try_add_entity(Arc::clone(&previous_entity))
@@ -101,20 +102,23 @@ fn cross_world_recreation_preserves_owner_and_explosion_attribution() {
         .expect("recreated entity should remain primed TNT");
     assert!(recreated_tnt.state.lock().used_portal);
 
-    let victim = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
+    let victim = ChickenEntity::new(
+        &vanilla_entities::CHICKEN,
         next_entity_id(),
         position + DVec3::X,
         Arc::downgrade(target),
-    ));
+    );
     target
-        .try_add_entity(Arc::<PigEntity>::clone(&victim))
+        .try_add_entity(Arc::<ChickenEntity>::clone(&victim))
         .expect("victim should enter the loaded target chunk");
     recreated_tnt.set_fuse(1);
-    Arc::clone(&recreated).tick();
+    recreated.tick();
 
     // The damage source retains the discarded TNT and the owner resolved from another world.
-    let source = victim.last_damage_source().expect("TNT damage source");
+    let source = victim
+        .living()
+        .last_damage_source()
+        .expect("TNT damage source");
     assert_eq!(source.damage_type, &vanilla_damage_types::PLAYER_EXPLOSION);
     let direct = source.direct_entity().expect("discarded primed TNT");
     assert!(Arc::ptr_eq(direct, &recreated));
@@ -124,10 +128,16 @@ fn cross_world_recreation_preserves_owner_and_explosion_attribution() {
         &owner
     ));
     assert!(Arc::ptr_eq(
-        &victim.last_hurt_by_mob().expect("responsible owner"),
+        &victim
+            .living()
+            .last_hurt_by_mob()
+            .expect("responsible owner"),
         &owner
     ));
-    assert_eq!(victim.last_hurt_by_player_uuid(), Some(owner.uuid()));
+    assert_eq!(
+        victim.living().last_hurt_by_player_uuid(),
+        Some(owner.uuid())
+    );
 }
 
 #[test]
@@ -159,9 +169,9 @@ fn flowing_water_pushes_primed_tnt_trajectory() {
     let entity = primed_tnt(world, test_tnt_position());
 
     // TNT skips the base tick, so currents come only from its post-move fluid update.
-    Arc::clone(&entity).tick();
+    entity.tick();
     assert!(entity.velocity().x > 0.0);
-    Arc::clone(&entity).tick();
+    entity.tick();
     assert!(entity.position().x > test_tnt_position().x);
 }
 
@@ -177,14 +187,14 @@ fn colliding_tnt_requests_precise_position_sync_only_while_colliding() {
     let entity = primed_tnt(world, test_tnt_position());
     entity.set_velocity(DVec3::new(0.0, -0.1, 0.0));
 
-    Arc::clone(&entity).tick();
+    entity.tick();
     assert!(entity.base().requires_precise_position());
 
     entity
         .base()
         .set_position_local(test_tnt_position() + DVec3::new(0.0, 4.0, 0.0));
     entity.set_velocity(DVec3::ZERO);
-    Arc::clone(&entity).tick();
+    entity.tick();
     assert!(!entity.base().requires_precise_position());
 }
 

@@ -5,11 +5,12 @@
 
 use std::fs;
 
-use crate::generator_functions::generate_option;
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 use serde::{Deserialize, Serialize};
+
+use crate::generator_functions::generate_option;
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct ChatTypeJson {

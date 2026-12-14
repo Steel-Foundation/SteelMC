@@ -2,13 +2,13 @@
 
 pub(crate) mod piece_placer;
 
-use crate::chunk::Chunk;
 use steel_utils::Identifier;
 use steel_worldgen::structure::StructureGenerationContext;
-
 pub use steel_worldgen::structure::{
     StructureGenerator, StructureLocateCandidate, StructureLocatePlan, squared_distance,
 };
+
+use crate::chunk::Chunk;
 
 /// Generates structure starts and writes them into the chunk.
 pub fn create_structures(

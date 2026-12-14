@@ -5,6 +5,7 @@
 use std::io::{self, Cursor};
 
 use glam::IVec3;
+
 use steel_math::{DEGREE_90, DEGREE_180, DEGREE_270, trig};
 
 use crate::{axis::Axis, codec::VarInt, serial::ReadFrom, types::BlockPos};
@@ -381,9 +382,8 @@ impl Direction {
 
 #[cfg(test)]
 mod tests {
-    use crate::axis::Axis;
-
     use super::Direction;
+    use crate::axis::Axis;
 
     #[test]
     fn horizontal_dirs_matches_vanilla_plane_horizontal_order() {

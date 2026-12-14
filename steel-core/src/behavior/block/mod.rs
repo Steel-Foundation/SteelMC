@@ -1,20 +1,19 @@
 //! Block behavior trait and registry.
 
 use std::sync::{Arc, Weak};
-use steel_utils::random::legacy_random::LegacyRandom;
 
-use crate::loot::{LootContext, LootTableRef};
 use glam::DVec3;
 use smallvec::SmallVec;
+
 use steel_registry::DyeColor;
 use steel_registry::block_entity_type::BlockEntityTypeRef;
-use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, Direction};
 use steel_registry::blocks::shapes::{
     BooleanOp, ShapeChannel, SupportType, VoxelShape, is_block_local_face_sturdy,
     is_shape_full_block, join_unoptimized_boxes,
 };
+use steel_registry::blocks::{BlockRef, BlockSpawnRule};
 use steel_registry::enchantment_effect::EnchantmentEffectComponent;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::fluid::{FluidRef, FluidState};
@@ -22,8 +21,10 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_entities;
+use steel_registry::vanilla_fluids;
 use steel_registry::{REGISTRY, RegistryEntry, RegistryExt, sound_events, vanilla_blocks};
 use steel_registry::{vanilla_damage_types, vanilla_items};
+use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::types::{GameType, InteractionHand, UpdateFlags};
 use steel_utils::value_providers::IntProvider;
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, Identifier, WorldAabb, axis::Axis};
@@ -34,12 +35,15 @@ use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
 use crate::behavior::context::{BlockHitResult, BlockPlaceContext, InteractionResult};
 use crate::behavior::{InventoryAccess, PlacementSource};
 use crate::block_entity::{BlockEntity, BlockEntityTicker, SharedBlockEntity};
+use crate::entity::EntityCast;
 use crate::entity::ai::path::PathComputationType;
 use crate::entity::projectile::Projectile;
 use crate::entity::{
     Entity, InsideBlockEffectCollector, damage::DamageSource, entity_loot_ref, loot_equipment,
 };
 use crate::fluid::is_water_fluid;
+use crate::loot::OperationResult;
+use crate::loot::{LootContext, LootTableRef};
 use crate::physics::collide;
 use crate::player::Player;
 use crate::world::game_event::SharedGameEventListener;
@@ -47,7 +51,6 @@ use crate::world::{
     BlockInteraction, ClipHitResult, ConditionalBlockSetResult, Explosion, LevelAccessor,
     LevelReader, ScheduledTickAccess, SignalQueryContext, World,
 };
-use steel_registry::vanilla_fluids;
 
 /// Exclusive block-emission limit for the default mob spawn predicate.
 pub(crate) const MAX_MOB_SPAWN_LIGHT_EMISSION: u8 = 14;
@@ -245,17 +248,21 @@ pub trait BlockBehavior: Send + Sync {
     }
 
     /// Whether this block accepts a mob spawning on or inside it.
-    /// Defaults to full UP support and emission below [`MAX_MOB_SPAWN_LIGHT_EMISSION`].
     fn is_valid_spawn(
         &self,
         state: BlockStateId,
         world: &dyn LevelReader,
         pos: BlockPos,
-        _entity_type: EntityTypeRef,
+        entity_type: EntityTypeRef,
     ) -> bool {
-        // TODO: extract the correct rules from block spawn rule
-        world.is_face_sturdy_for(state, pos, Direction::Up, SupportType::Full)
-            && state.get_light_emission() < MAX_MOB_SPAWN_LIGHT_EMISSION
+        match state.get_block().spawn_rule {
+            BlockSpawnRule::Default => {
+                world.is_face_sturdy_for(state, pos, Direction::Up, SupportType::Full)
+                    && state.get_light_emission() < MAX_MOB_SPAWN_LIGHT_EMISSION
+            }
+            BlockSpawnRule::Always => true,
+            BlockSpawnRule::Allowed(types) => types.contains(&entity_type),
+        }
     }
 
     /// Returns whether this block can be occupied by a forced respawn position
@@ -457,7 +464,7 @@ pub trait BlockBehavior: Send + Sync {
             };
             let drop_experience = explosion
                 .indirect_source_entity()
-                .is_some_and(|entity| entity.as_player().is_some());
+                .is_some_and(EntityCast::is_type::<Player>);
             self.spawn_after_break(state, world, pos, &empty_tool, drop_experience);
             for stack in World::block_drops(state, &context) {
                 on_hit(stack, pos);
@@ -990,7 +997,7 @@ pub trait BlockBehavior: Send + Sync {
         _state: BlockStateId,
         _world: &Arc<World>,
         _hit: &ClipHitResult,
-        _projectile: &dyn Projectile,
+        _projectile: &Projectile<'_>,
     ) {
     }
 
@@ -1126,7 +1133,7 @@ pub trait BlockBehavior: Send + Sync {
     ///
     /// Vanilla mutates the entity in `Block.updateEntityMovementAfterFallOn`.
     /// Steel returns the velocity to apply so movement resolution keeps entity
-    /// state changes centralized in [`Entity::move_entity`].
+    /// state changes centralized in [`crate::entity::EntityMethods::move_entity`].
     fn update_entity_movement_after_fall_on(
         &self,
         state: BlockStateId,
@@ -1134,13 +1141,12 @@ pub trait BlockBehavior: Send + Sync {
         pos: BlockPos,
         context: EntityLandingContext,
     ) -> (DVec3, bool) {
-        let restitution = state.get_block().config.bounce_restitution;
-        if context.velocity.y >= 0.0
-            || restitution <= 0.0
-            || context.suppresses_bounce
-            || state.get_block().has_tag(&BlockTag::SUPPRESSES_BOUNCE)
-            || -context.velocity.y <= context.gravity
-        {
+        let block = state.get_block();
+        let restitution = context.restitution(
+            block.config.bounce_restitution,
+            block.has_tag(BlockTag::SUPPRESSES_BOUNCE),
+        );
+        if restitution == 0.0 {
             (
                 self.default_update_entity_movement_after_fall_on(state, world, pos, context),
                 false,
@@ -1261,10 +1267,10 @@ pub trait BlockBehavior: Send + Sync {
         let old_block = old_state.get_block();
         let new_block = new_state.get_block();
         new_block.key.namespace == Identifier::VANILLA_NAMESPACE
-            && ((old_block.has_tag(&BlockTag::COPPER_CHESTS)
-                && new_block.has_tag(&BlockTag::COPPER_CHESTS))
-                || (old_block.has_tag(&BlockTag::COPPER_GOLEM_STATUES)
-                    && new_block.has_tag(&BlockTag::COPPER_GOLEM_STATUES)))
+            && ((old_block.has_tag(BlockTag::COPPER_CHESTS)
+                && new_block.has_tag(BlockTag::COPPER_CHESTS))
+                || (old_block.has_tag(BlockTag::COPPER_GOLEM_STATUES)
+                    && new_block.has_tag(BlockTag::COPPER_GOLEM_STATUES)))
     }
 
     /// Returns brushable-block data for archaeology brushing
@@ -1307,8 +1313,8 @@ pub trait BlockBehavior: Send + Sync {
         world: &World,
         pos: BlockPos,
         direction: Direction,
-    ) -> i32 {
-        0
+    ) -> OperationResult<i32> {
+        Ok(0)
     }
 
     /// Vanilla parity: whether this block implements `LiquidBlockContainer`.

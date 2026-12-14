@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::chunk::{
-    chunk_generation_task::StaticCache2D, chunk_holder::ChunkHolder, chunk_pyramid::ChunkStep,
+    chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder, chunk_pyramid::ChunkStep,
     status::ChunkStatus,
 };
 use crate::worldgen::generator::ChunkGenerator;
@@ -11,7 +11,7 @@ use crate::worldgen::region::WorldGenRegion;
 pub(crate) fn generate(
     context: Arc<WorldGenContext>,
     step: &ChunkStep,
-    cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    cache: &Arc<ChunkHolderCache>,
     holder: Arc<ChunkHolder>,
 ) {
     let center = holder.get_pos();

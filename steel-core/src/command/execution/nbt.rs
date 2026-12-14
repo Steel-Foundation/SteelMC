@@ -1,7 +1,8 @@
 //! NBT path command arguments.
 
-use steel_utils::nbt::{NbtPath, parse_nbt_path_argument as parse_path};
 use text_components::TextComponent;
+
+use steel_utils::nbt::{NbtPath, parse_nbt_path_argument as parse_path};
 
 use crate::command::brigadier::{CommandSyntaxError, CommandSyntaxErrorKind, StringReader};
 

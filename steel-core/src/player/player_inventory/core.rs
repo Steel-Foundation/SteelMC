@@ -1,15 +1,15 @@
 use std::{array, ops::Range};
 
 use simdnbt::owned::{NbtList, NbtTag};
+
 use steel_registry::{enchantment_effect::EnchantmentEffectComponent, item_stack::ItemStack};
 use steel_utils::{DowncastType, DowncastTypeKey, types::InteractionHand};
 
+use super::container::InvalidHotbarSlot;
 use crate::inventory::{
     container::Container,
     equipment::{EntityEquipment, EquipmentSlot},
 };
-
-use super::container::InvalidHotbarSlot;
 
 /// Player inventory container managing the main inventory and equipment.
 ///
@@ -210,7 +210,7 @@ impl PlayerInventory {
 
     /// Returns whether `hand` still holds the adopted used item.
     #[must_use]
-    pub(in crate::player) const fn holds_use_item(&self, hand: InteractionHand) -> bool {
+    pub(crate) const fn holds_use_item(&self, hand: InteractionHand) -> bool {
         self.use_item_generation[hand as usize] == self.hand_write_generation[hand as usize]
     }
 

@@ -1,15 +1,16 @@
 //! Vanilla server-version reporting command.
 
-use steel_registry::packets::CURRENT_MC_PROTOCOL;
-use steel_utils::{Identifier, translations, version};
 use text_components::TextComponent;
 
-use super::super::{
+use steel_registry::packets::CURRENT_MC_PROTOCOL;
+use steel_utils::{Identifier, translations, version};
+
+use crate::GIT_HASH_SHORT;
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{CommandSource, SteelCommandContext, SteelCommandRuntime, literal},
     registration::CommandRegistration,
 };
-use crate::GIT_HASH_SHORT;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("version"), |_| command())
@@ -86,7 +87,7 @@ fn send_version(context: &SteelCommandContext<CommandSource>) -> Result<i32, Com
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
+    use crate::command::builtins::create_dispatcher;
 
     #[test]
     fn version_is_a_bare_executable_literal() {

@@ -1,11 +1,12 @@
-use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
-use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::string::String;
 use std::sync::Arc;
 use std::{fs, path::PathBuf};
+
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use serde::Deserialize;
 
 use super::surface_rules::{SurfaceRuleJson, collect_ore_veins, generate_surface_rule_function};
 use super::transpiler::material_ore;
@@ -283,6 +284,7 @@ struct NoiseSettingsJson {
     aquifers: Option<AquifersJson>,
     #[serde(default)]
     legacy_random_source: bool,
+    disable_mob_generation: bool,
     default_block: String,
     default_fluid: String,
     noise: NoiseConfigJson,
@@ -1115,6 +1117,7 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
     let material_ore_vein_count = material_ore_veins.len();
     let material_ore_vein_value_count = material_ore_vein_count * 2;
     let legacy_random_source = settings.legacy_random_source;
+    let disable_mob_generation = settings.disable_mob_generation;
 
     let registry: BTreeMap<String, DensityFunction> = read_density_function_registry()
         .iter()
@@ -1314,6 +1317,7 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
             const ORE_VEINS_ENABLED: bool = #ore_veins_enabled;
             const MATERIAL_ORE_VEINS_ENABLED: bool = #material_ore_veins_enabled;
             const LEGACY_RANDOM_SOURCE: bool = #legacy_random_source;
+            const DISABLE_MOB_GENERATION: bool = #disable_mob_generation;
 
             #[inline]
             fn default_block_id() -> steel_utils::BlockStateId {
@@ -1416,7 +1420,7 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
 
             #[inline]
             fn compute_noise_column(&self, x: i32, block_ys: &[i32], z: i32, out: &mut [f32]) {
-                self.blended_noise.compute_column(x, block_ys, z, out);
+                self.blended_noise.compute_grid_column::<#settings_struct>(x, block_ys, z, out);
             }
 
             #[inline]

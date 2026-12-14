@@ -4,11 +4,12 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use simdnbt::owned::NbtCompound;
-use steel_registry::entity_type::EntityTypeRef;
-use steel_utils::{BlockPos, Identifier, translations, types::Difficulty};
 use text_components::{TextComponent, translation::Translation};
 
-use super::super::{
+use steel_registry::entity_type::EntityTypeRef;
+use steel_utils::{BlockPos, Identifier, translations, types::Difficulty};
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -16,7 +17,9 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
+use crate::entity::Mob;
 use crate::entity::load_entity_recursive_owned;
+use crate::entity::prelude::*;
 use crate::{
     entity::{AddEntityError, EntitySpawnReason, SharedEntity},
     world::World,
@@ -93,7 +96,7 @@ pub(super) fn create_entity(
         return Err(command_failed(&translations::COMMANDS_SUMMON_FAILED));
     };
     if nbt.is_none()
-        && let Some(mob) = loaded.root.as_mob()
+        && let Some(mob) = loaded.root.cast::<Mob<'_>>()
     {
         let difficulty = world.get_current_difficulty_at(loaded.root.block_position());
         let _ = mob.finalize_spawn(world, difficulty, EntitySpawnReason::Command, None);
@@ -114,8 +117,8 @@ fn command_failed(translation: &'static Translation<0>) -> CommandSyntaxError {
 
 #[cfg(test)]
 mod tests {
-    use super::super::create_dispatcher;
     use crate::bootstrap::init_globals;
+    use crate::command::builtins::create_dispatcher;
     use crate::command::{
         brigadier::{CommandDispatcher, NodeId},
         execution::{CommandSource, SteelArgumentType, SteelCommandRuntime},

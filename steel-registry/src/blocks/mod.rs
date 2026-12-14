@@ -16,12 +16,14 @@ use std::{slice, sync::OnceLock};
 use glam::DVec3;
 use rustc_hash::FxHashMap;
 
+use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
+
 use crate::blocks::behavior::BlockConfig;
 use crate::blocks::properties::Property;
 use crate::blocks::shapes::ShapeChannel;
+use crate::entity_type::EntityTypeRef;
 use crate::fluid::{FluidRef, FluidState};
-use crate::{RegistryExt, RegistryTags, TaggedRegistryExt};
-use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
+use crate::{RegistryExt, RegistryTags, TagQuery, TaggedRegistryExt};
 
 /// Function type for shape lookups. Takes a state offset and returns the shape.
 pub type ShapeFn = fn(u16) -> shapes::VoxelShape;
@@ -198,6 +200,17 @@ impl BlockStateTickingMetadata {
     }
 }
 
+/// the extracted typedependent part of the block spawn predicate
+#[derive(Debug, Clone, Copy)]
+pub enum BlockSpawnRule {
+    /// evaluate the default predicate for the block state and lvl
+    Default,
+    /// the block always accepts the spawn surface check
+    Always,
+    /// only these entity types can use the block as a spawn surface
+    Allowed(&'static [EntityTypeRef]),
+}
+
 pub struct Block {
     pub key: Identifier,
     pub config: BlockConfig,
@@ -229,6 +242,12 @@ pub struct Block {
     pub visual_shape: ShapeFn,
     /// Shape channels whose extracted boxes are normalized and need positional offset.
     pub shape_offsets: shapes::ShapeOffsetFlags,
+    /// entitytype restrictions for this block spawn surface.
+    pub spawn_rule: BlockSpawnRule,
+    /// whether this block advertises a redstone signal during chunk gen
+    pub spawn_signal_source: bool,
+    /// land pathfindability overrides for the spawn height adjustment
+    pub spawn_land_pathfinding: Option<StateBooleanData>,
     /// Cached registry ID, set during registration for O(1) lookup on hot paths.
     pub id: OnceLock<usize>,
 }
@@ -281,8 +300,24 @@ impl Block {
             interaction_shape: empty_shape,
             visual_shape: full_block_shape,
             shape_offsets: shapes::ShapeOffsetFlags::NONE,
+            spawn_rule: BlockSpawnRule::Default,
+            spawn_signal_source: false,
+            spawn_land_pathfinding: None,
             id: OnceLock::new(),
         }
+    }
+
+    /// sets the extracted predicates needed during mob placement
+    pub const fn with_spawn_data(
+        mut self,
+        rule: BlockSpawnRule,
+        signal_source: bool,
+        land_pathfinding: Option<StateBooleanData>,
+    ) -> Self {
+        self.spawn_rule = rule;
+        self.spawn_signal_source = signal_source;
+        self.spawn_land_pathfinding = land_pathfinding;
+        self
     }
 
     /// Sets the shape functions for this block.
@@ -469,7 +504,7 @@ impl Block {
     }
 
     /// Returns `true` if this block is tagged with the given tag.
-    pub fn has_tag(&'static self, tag: &Identifier) -> bool {
+    pub fn has_tag(&'static self, tag: &(impl TagQuery<Self> + ?Sized)) -> bool {
         crate::REGISTRY.blocks.is_in_tag(self, tag)
     }
 }
@@ -963,7 +998,7 @@ impl crate::RegistryEntry for Block {
         self.id.get().copied()
     }
 }
-crate::impl_tagged_registry!(BlockRegistry, blocks_by_key, "block");
+crate::impl_tagged_registry!(BlockRegistry, "block");
 
 // Shape lookup methods
 impl BlockRegistry {
@@ -980,6 +1015,27 @@ impl BlockRegistry {
         let base_state = self.block_to_base_state.get(block_id).copied().unwrap_or(0);
         let offset = state_id.0.saturating_sub(base_state);
         Some((block, offset))
+    }
+
+    /// whether worldgen on ground spawn placement should move down into this state
+    #[must_use]
+    pub fn is_land_pathfindable_for_spawn(&self, state_id: BlockStateId) -> bool {
+        let Some((block, offset)) = self.block_and_state_offset(state_id) else {
+            return false;
+        };
+
+        if let Some(data) = block.spawn_land_pathfinding {
+            return data.value(offset);
+        }
+
+        let translation = if block.shape_offsets.uses_offset(ShapeChannel::Collision) {
+            block.offset_at(BlockPos::ZERO)
+        } else {
+            DVec3::ZERO
+        };
+
+        let shape = shapes::OffsetVoxelShape::new(block.get_collision_shape(offset), translation);
+        !shapes::is_offset_shape_full_block(shape)
     }
 
     fn static_shape_for_state(
@@ -1252,13 +1308,14 @@ macro_rules! offset {
 
 /// Re-export for easier access
 pub use offset;
+
 use steel_utils::Identifier;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::blocks::properties::{BlockStateProperties, Direction};
-    use crate::vanilla_blocks;
+    use crate::{Tag, vanilla_blocks};
 
     fn create_test_registry() -> BlockRegistry {
         let mut registry = BlockRegistry::new();
@@ -1271,22 +1328,21 @@ mod tests {
     fn tag_modification_keeps_order_and_membership_in_sync() {
         let mut registry = BlockRegistry::new();
         vanilla_blocks::register_blocks(&mut registry);
-        let tag = Identifier::new_static("test", "ordered_membership");
-        registry.register_tag(
-            Identifier::new_static("test", "ordered_membership"),
-            &["stone", "dirt"],
-        );
+        static ORDERED_MEMBERSHIP: Tag<Block> =
+            Tag::new(Identifier::new_static("test", "ordered_membership"));
+        let tag = ORDERED_MEMBERSHIP.key();
+        registry.register_tag(&ORDERED_MEMBERSHIP, &["stone", "dirt"]);
 
-        assert!(registry.is_in_tag(&vanilla_blocks::STONE, &tag));
+        assert!(registry.is_in_tag(&vanilla_blocks::STONE, tag));
         assert_eq!(
             registry
-                .iter_tag(&tag)
+                .iter_tag(tag)
                 .map(|block| block.key.path.as_ref())
                 .collect::<Vec<_>>(),
             ["stone", "dirt"]
         );
 
-        registry.modify_tag(&tag, |_| {
+        registry.modify_tag(tag, |_| {
             vec![
                 Identifier::vanilla_static("oak_log"),
                 Identifier::vanilla_static("dirt"),
@@ -1294,12 +1350,12 @@ mod tests {
         });
         registry.freeze();
 
-        assert!(!registry.is_in_tag(&vanilla_blocks::STONE, &tag));
-        assert!(registry.is_in_tag(&vanilla_blocks::OAK_LOG, &tag));
-        assert!(registry.is_in_tag(&vanilla_blocks::DIRT, &tag));
+        assert!(!registry.is_in_tag(&vanilla_blocks::STONE, tag));
+        assert!(registry.is_in_tag(&vanilla_blocks::OAK_LOG, tag));
+        assert!(registry.is_in_tag(&vanilla_blocks::DIRT, tag));
         assert_eq!(
             registry
-                .iter_tag(&tag)
+                .iter_tag(tag)
                 .map(|block| block.key.path.as_ref())
                 .collect::<Vec<_>>(),
             ["oak_log", "dirt"]
@@ -1649,8 +1705,9 @@ mod tests {
     #[test]
     #[cfg(feature = "minecraft-src")]
     fn test_all_block_state_ids_match_minecraft() {
-        use rustc_hash::FxHashMap as HashMap;
         use std::fs;
+
+        use rustc_hash::FxHashMap as HashMap;
 
         #[derive(serde::Deserialize)]
         struct BlockState {

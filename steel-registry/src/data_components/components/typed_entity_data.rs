@@ -5,6 +5,7 @@ use std::str::FromStr;
 
 use simdnbt::owned::NbtTag;
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::Identifier;
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent};
@@ -197,6 +198,7 @@ mod tests {
 
     use simdnbt::ToNbtTag as _;
     use simdnbt::owned::{NbtCompound, NbtTag};
+
     use steel_utils::hash::HashComponent as _;
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 

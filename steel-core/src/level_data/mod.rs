@@ -14,12 +14,13 @@ use std::{
 
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use tokio::fs;
+
 use steel_math::{DEGREE_90, wrap_degrees};
 use steel_registry::REGISTRY;
 use steel_registry::game_rules::GameRuleValues;
 use steel_utils::types::Difficulty;
 use steel_utils::{BlockPos, GlobalPos, Identifier};
-use tokio::fs;
 
 use crate::world::{MAX_SIZE, clock::WorldClockManager};
 
@@ -672,13 +673,15 @@ impl LevelDataManager {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::{
         env, fs as std_fs,
         path::PathBuf,
         process,
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    use toml::map::Map;
+
     use steel_registry::{
         init_vanilla_registry,
         vanilla_game_rules::{KEEP_INVENTORY, RANDOM_TICK_SPEED},
@@ -687,7 +690,8 @@ mod tests {
     use steel_worldgen::density_functions::{
         nether::NetherNoiseSettings, overworld::OverworldNoiseSettings,
     };
-    use toml::map::Map;
+
+    use super::*;
 
     pub(super) fn settings(dimension_type: &str, height: i32) -> WorldGenerationSettings {
         let mut config = Map::new();

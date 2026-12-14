@@ -1,3 +1,11 @@
+use std::sync::Arc;
+
+use text_components::TextComponent;
+
+use steel_registry::REGISTRY;
+use steel_registry::advancement::registry::{AdvancementNode, FrozenAdvancementRegistry};
+use steel_utils::{Identifier, translations};
+
 use crate::command::brigadier::{
     ArgumentType, CommandNodeBuilder, CommandSyntaxError, SuggestionsBuilder,
 };
@@ -6,14 +14,9 @@ use crate::command::execution::{
     literal, suggest_list,
 };
 use crate::command::registration::CommandRegistration;
-use crate::entity::Entity;
+use crate::entity::EntityMethods;
 use crate::player::Player;
 use crate::player::advancement::PlayerAdvancement;
-use std::sync::Arc;
-use steel_registry::REGISTRY;
-use steel_registry::advancement::registry::{AdvancementNode, FrozenAdvancementRegistry};
-use steel_utils::{Identifier, translations};
-use text_components::TextComponent;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("advancement"), |_| command())
@@ -178,7 +181,7 @@ impl Action {
         advancements: &[Identifier],
         show_advancement: bool,
     ) -> i32 {
-        let mut guard = player.advancements.lock();
+        let mut guard = player.session.advancements.lock();
         if !show_advancement {
             guard.flush_dirty(player, true);
         }
@@ -198,7 +201,7 @@ impl Action {
         advancement: &Identifier,
         criterion: &str,
     ) -> bool {
-        let mut guard = player.advancements.lock();
+        let mut guard = player.session.advancements.lock();
         match self {
             Self::Grant => guard.award(player, advancement, criterion),
             Self::Revoke => guard.revoke(advancement, criterion),

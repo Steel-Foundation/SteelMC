@@ -35,16 +35,15 @@ pub mod swamp_hut;
 /// Miscellaneous structure utility functions.
 pub mod utils;
 
-pub use piece::{
-    ProceduralPieceData, RuinedPortalProperties, StructureBlockIgnore, StructureMirror,
-    StructurePiece, StructurePiecePayload, TemplateMarkerHandling, TemplatePieceData,
-    TemplatePlacementAdjustment, TemplatePlacementClip, TemplatePostProcess, TemplateProcessorList,
-};
-
 pub use generation::{ColumnBlock, GenerationContext, GenerationStub, StructureGenerationContext};
 pub use generator::{
     StructureBiomeProvider, StructureGenerator, StructureGeneratorAssets, StructureLocateCandidate,
     StructureLocatePlacement, StructureLocatePlan, squared_distance,
+};
+pub use piece::{
+    ProceduralPieceData, RuinedPortalProperties, StructureBlockIgnore, StructureMirror,
+    StructurePiece, StructurePiecePayload, TemplateMarkerHandling, TemplatePieceData,
+    TemplatePlacementAdjustment, TemplatePlacementClip, TemplatePostProcess, TemplateProcessorList,
 };
 pub use start::{StructureReferenceMap, StructureReferenceSet, StructureStart, StructureStartMap};
 pub(crate) use utils::{make_oriented_piece_bounding_box, random_horizontal_direction};

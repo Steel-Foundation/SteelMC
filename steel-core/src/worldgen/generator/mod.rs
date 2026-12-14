@@ -8,6 +8,21 @@ pub mod registry;
 mod surface_biomes;
 pub(crate) mod vanilla;
 
+use enum_dispatch::enum_dispatch;
+use glam::IVec3;
+
+use steel_registry::biome::BiomeRef;
+use steel_utils::random::{
+    PositionalRandom as _, Random as _, RandomSource, RandomSplitter, name_hash::NameHash,
+    xoroshiro::Xoroshiro,
+};
+use steel_utils::{BlockPos, ChunkPos};
+use steel_worldgen::noise::Beardifier;
+
+use self::context::{ChunkGeneratorType, EndGenerator, NetherGenerator, OverworldGenerator};
+use crate::chunk::Chunk;
+use crate::worldgen::region::WorldGenRegion;
+use crate::worldgen::structure::StructureGenerator;
 pub use empty::EmptyChunkGenerator;
 pub use flat::FlatChunkGenerator;
 #[cfg(feature = "benchmark-support")]
@@ -16,21 +31,6 @@ pub use generation_chunk::{GenerationChunk, TerrainPhase};
 pub use vanilla::{
     NoiseSpawnTarget, SteelPostNoiseState, VanillaGenerator, VanillaPostNoiseStateType,
 };
-
-use enum_dispatch::enum_dispatch;
-use glam::IVec3;
-use steel_registry::biome::BiomeRef;
-use steel_utils::random::{
-    PositionalRandom as _, Random as _, RandomSource, RandomSplitter, name_hash::NameHash,
-    xoroshiro::Xoroshiro,
-};
-use steel_utils::{BlockPos, ChunkPos};
-
-use self::context::{ChunkGeneratorType, EndGenerator, NetherGenerator, OverworldGenerator};
-use crate::chunk::Chunk;
-use crate::worldgen::region::WorldGenRegion;
-use crate::worldgen::structure::StructureGenerator;
-use steel_worldgen::noise::Beardifier;
 
 /// A trait for generating chunks.
 #[enum_dispatch]
@@ -43,6 +43,15 @@ pub trait ChunkGenerator: Send + Sync {
 
     /// Returns the generator biome at one quart position without requiring a loaded chunk.
     fn noise_biome(&self, quart_x: i32, quart_y: i32, quart_z: i32) -> BiomeRef;
+
+    /// Returns one biome per quart position in input order.
+    /// Earlier samples may affect how later ties are resolved.
+    fn noise_biomes(&self, positions: &[IVec3]) -> Vec<BiomeRef> {
+        positions
+            .iter()
+            .map(|pos| self.noise_biome(pos.x, pos.y, pos.z))
+            .collect()
+    }
 
     /// Returns the climate-selected origin used by vanilla before searching for a safe spawn chunk.
     fn initial_spawn_search_origin(&self) -> BlockPos {
@@ -111,6 +120,11 @@ pub trait ChunkGenerator: Send + Sync {
 
     /// Applies structure piece placement and biome feature decorations.
     fn apply_biome_decorations(&self, region: &mut WorldGenRegion<'_>);
+
+    /// returns the biome zoom seed if this generator spawns original mobs
+    fn original_mob_spawn_biome_seed(&self) -> Option<i64> {
+        None
+    }
 }
 
 pub(crate) fn worldgen_region_random_from_splitter(

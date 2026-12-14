@@ -4,6 +4,7 @@ use std::io::{Cursor, Error, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_math::{DEG_TO_RAD, DEGREE_90, clamp_f32, round_f32};
 use steel_utils::TICKS_PER_SECOND;
 use steel_utils::codec::VarInt;
@@ -707,6 +708,7 @@ mod tests {
     use std::io::Cursor;
 
     use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 
     use super::{BlocksAttacks, DamageReduction, ItemDamageFunction};
