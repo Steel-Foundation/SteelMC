@@ -120,6 +120,7 @@ mod tests {
 
     use super::*;
     use crate::command::brigadier::{CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 
