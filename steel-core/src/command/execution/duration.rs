@@ -1,9 +1,11 @@
+use chrono::{DateTime, Utc};
+use text_components::TextComponent;
+
+use steel_utils::translations;
+
 use crate::command::brigadier::{
     CommandSyntaxError, CommandSyntaxErrorKind, StringReader, SuggestionsBuilder,
 };
-use chrono::{DateTime, Utc};
-use steel_utils::translations;
-use text_components::TextComponent;
 
 pub fn parse_duration(reader: &mut StringReader<'_>) -> Result<DateTime<Utc>, CommandSyntaxError> {
     let value = reader.read_int()?;

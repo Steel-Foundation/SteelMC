@@ -8,9 +8,9 @@
 
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use simdnbt::owned::NbtCompound;
 use text_components::TextComponent;
-use chrono::{DateTime, Utc};
 
 use steel_registry::damage_type::DamageTypeRef;
 use steel_registry::data_components::vanilla_components::SwingAnimationType;

@@ -1,16 +1,19 @@
-use super::super::{
-    brigadier::CommandNodeBuilder,
-    execution::{CommandSource, SteelCommandRuntime, literal},
-    registration::CommandRegistration,
-};
-use crate::command::brigadier::{ArgumentType, CommandSyntaxError, SuggestionsBuilder};
-use crate::command::execution::{SteelCommandContext, SteelSuggestionContext, argument};
 use std::net::IpAddr;
+
+use text_components::TextComponent;
+
 use steel_utils::Identifier;
 use steel_utils::translations::{
     COMMANDS_PARDONIP_FAILED, COMMANDS_PARDONIP_INVALID, COMMANDS_PARDONIP_SUCCESS,
 };
-use text_components::TextComponent;
+
+use crate::command::brigadier::{ArgumentType, CommandSyntaxError, SuggestionsBuilder};
+use crate::command::execution::{SteelCommandContext, SteelSuggestionContext, argument};
+use crate::command::{
+    brigadier::CommandNodeBuilder,
+    execution::{CommandSource, SteelCommandRuntime, literal},
+    registration::CommandRegistration,
+};
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("pardon-ip"), |_| command())
@@ -68,10 +71,11 @@ fn unban(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, CommandSyntaxE
 
 #[cfg(test)]
 mod tests {
-    use super::super::create_dispatcher;
-    use crate::command::brigadier::{ArgumentType, CommandDispatcher, NodeId};
-    use crate::command::execution::{CommandSource, SteelArgumentType, SteelCommandRuntime};
     use steel_registry::init_vanilla_registry;
+
+    use crate::command::brigadier::{ArgumentType, CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
+    use crate::command::execution::{CommandSource, SteelArgumentType, SteelCommandRuntime};
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

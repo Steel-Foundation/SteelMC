@@ -1,25 +1,28 @@
 //! Vanilla say command.
 
-use super::super::{
-    brigadier::CommandNodeBuilder,
-    execution::{CommandSource, SteelCommandRuntime, literal},
-    registration::CommandRegistration,
-};
-use crate::command::brigadier::{ArgumentType, CommandSyntaxError};
-use crate::command::execution::{SteelArgumentType, SteelCommandContext, argument};
-use crate::entity::EntityMethods;
-use crate::player::Player;
-use crate::player::connection::NetworkConnection;
 use std::net::IpAddr;
 use std::sync::Arc;
+
+use text_components::content::Content;
+use text_components::format::Color;
+use text_components::{Modifier, TextComponent};
+
 use steel_utils::Identifier;
 use steel_utils::translations::{
     COMMANDS_BANIP_FAILED, COMMANDS_BANIP_INFO, COMMANDS_BANIP_INVALID, COMMANDS_BANIP_SUCCESS,
     MULTIPLAYER_DISCONNECT_IP_BANNED,
 };
-use text_components::content::Content;
-use text_components::format::Color;
-use text_components::{Modifier, TextComponent};
+
+use crate::command::brigadier::{ArgumentType, CommandSyntaxError};
+use crate::command::execution::{SteelArgumentType, SteelCommandContext, argument};
+use crate::command::{
+    brigadier::CommandNodeBuilder,
+    execution::{CommandSource, SteelCommandRuntime, literal},
+    registration::CommandRegistration,
+};
+use crate::entity::EntityMethods;
+use crate::player::Player;
+use crate::player::connection::NetworkConnection;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("ban-ip"), |_| command())
@@ -138,9 +141,9 @@ fn join_player_names(players: &[Arc<Player>]) -> TextComponent {
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
     use crate::command::brigadier::{CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

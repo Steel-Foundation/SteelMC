@@ -1,9 +1,9 @@
 use std::{fmt, sync::Arc};
 
+use chrono::{DateTime, Utc};
 use glam::DVec3;
 use simdnbt::owned::NbtCompound;
 use text_components::TextComponent;
-use chrono::{DateTime, Utc};
 
 use steel_math::round_f32;
 use steel_protocol::packets::game::{

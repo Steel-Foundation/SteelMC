@@ -15,22 +15,21 @@ use chrono::{DateTime, Local, Utc};
 use rustc_hash::FxHashMap;
 use serde::de::Error as DeError;
 use serde::{Deserialize, Serialize};
+use text_components::{Modifier, TextComponent};
+use uuid::Uuid;
+
 use steel_utils::locks::SyncRwLock;
 use steel_utils::translations::{
     MULTIPLAYER_DISCONNECT_BANNED, MULTIPLAYER_DISCONNECT_BANNED_EXPIRATION,
     MULTIPLAYER_DISCONNECT_BANNED_IP_EXPIRATION, MULTIPLAYER_DISCONNECT_BANNED_IP_REASON,
     MULTIPLAYER_DISCONNECT_BANNED_REASON, MULTIPLAYER_DISCONNECT_IP_BANNED,
 };
-use text_components::{Modifier, TextComponent};
-use uuid::Uuid;
 
 const DATETIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S %z";
 const DISPLAY_DATETIME_FORMAT: &str = "%Y-%m-%d %H:%M %Z";
 const FOREVER: &str = "forever";
 const BANNED_PLAYERS_FILE: &str = "./config/banned-players.toml";
 const BANNED_IPS_FILE: &str = "./config/banned-ips.toml";
-
-// --- Serde Adapters ---
 
 fn format_datetime(dt: &DateTime<Utc>) -> String {
     dt.format(DATETIME_FORMAT).to_string()
@@ -43,9 +42,10 @@ fn parse_datetime<E: DeError>(s: &str) -> Result<DateTime<Utc>, E> {
 }
 
 mod local_datetime_format {
-    use super::{format_datetime, parse_datetime};
     use chrono::{DateTime, Utc};
     use serde::{Deserialize, Deserializer, Serializer};
+
+    use super::{format_datetime, parse_datetime};
 
     pub fn serialize<S: Serializer>(dt: &DateTime<Utc>, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&format_datetime(dt))
@@ -57,9 +57,10 @@ mod local_datetime_format {
 }
 
 mod local_datetime_or_forever_format {
-    use super::{FOREVER, format_datetime, parse_datetime};
     use chrono::{DateTime, Utc};
     use serde::{Deserialize, Deserializer, Serializer};
+
+    use super::{FOREVER, format_datetime, parse_datetime};
 
     #[expect(clippy::ref_option, reason = "serde `with` requires `&Option<T>`")]
     pub fn serialize<S: Serializer>(dt: &Option<DateTime<Utc>>, s: S) -> Result<S::Ok, S::Error> {
@@ -82,8 +83,9 @@ mod reason_json_string_format {
     use serde::de::Error as DeError;
     use serde::ser::Error;
     use serde::{Deserialize, Deserializer, Serializer};
-    use steel_utils::translations::MULTIPLAYER_DISCONNECT_BANNED_REASON_DEFAULT;
     use text_components::TextComponent;
+
+    use steel_utils::translations::MULTIPLAYER_DISCONNECT_BANNED_REASON_DEFAULT;
     #[expect(clippy::ref_option, reason = "serde `with` requires `&Option<T>`")]
     pub fn serialize<S: Serializer>(
         reason: &Option<TextComponent>,

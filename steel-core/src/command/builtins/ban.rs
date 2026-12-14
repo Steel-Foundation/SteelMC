@@ -1,6 +1,18 @@
 //! Vanilla player ban command with optional duration support.
 
-use super::super::{
+use chrono::{DateTime, Utc};
+use text_components::TextComponent;
+use text_components::content::Content;
+use tokio::{sync::oneshot, task::JoinHandle};
+use uuid::Uuid;
+
+use steel_utils::translations::MULTIPLAYER_DISCONNECT_BANNED_REASON_DEFAULT;
+use steel_utils::{
+    Identifier,
+    translations::{COMMANDS_BAN_FAILED, COMMANDS_BAN_SUCCESS, MULTIPLAYER_DISCONNECT_BANNED},
+};
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandResultSuspension, CommandResultSuspensionPoll, CommandSource,
@@ -9,16 +21,6 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
-use chrono::{DateTime, Utc};
-use steel_utils::translations::MULTIPLAYER_DISCONNECT_BANNED_REASON_DEFAULT;
-use steel_utils::{
-    Identifier,
-    translations::{COMMANDS_BAN_FAILED, COMMANDS_BAN_SUCCESS, MULTIPLAYER_DISCONNECT_BANNED},
-};
-use text_components::TextComponent;
-use text_components::content::Content;
-use tokio::{sync::oneshot, task::JoinHandle};
-use uuid::Uuid;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("ban"), |_| command())
@@ -199,9 +201,9 @@ fn parse_reason(
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
     use crate::command::brigadier::{CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

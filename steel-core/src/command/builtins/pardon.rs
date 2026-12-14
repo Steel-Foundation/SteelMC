@@ -1,20 +1,22 @@
 //! Vanilla pardon command.
 
-use super::super::{
-    brigadier::CommandNodeBuilder,
-    execution::{CommandSource, SteelArgumentType, SteelCommandRuntime, argument, literal},
-    registration::CommandRegistration,
-};
+use text_components::TextComponent;
+use tokio::{sync::oneshot, task::JoinHandle};
+
+use steel_utils::Identifier;
+use steel_utils::translations::{COMMANDS_PARDON_FAILED, COMMANDS_PARDON_SUCCESS};
+
 use crate::command::CommandSuspensionOrder;
 use crate::command::brigadier::{CommandSyntaxError, SuggestionsBuilder};
 use crate::command::execution::{
     CommandResultSuspension, CommandResultSuspensionPoll, GameProfileArgument, SteelCommandContext,
     SteelSuggestionContext,
 };
-use steel_utils::Identifier;
-use steel_utils::translations::{COMMANDS_PARDON_FAILED, COMMANDS_PARDON_SUCCESS};
-use text_components::TextComponent;
-use tokio::{sync::oneshot, task::JoinHandle};
+use crate::command::{
+    brigadier::CommandNodeBuilder,
+    execution::{CommandSource, SteelArgumentType, SteelCommandRuntime, argument, literal},
+    registration::CommandRegistration,
+};
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("pardon"), |_| command())
@@ -126,10 +128,11 @@ impl CommandResultSuspension for PardonCommandSuspension {
 
 #[cfg(test)]
 mod tests {
-    use super::super::create_dispatcher;
-    use crate::command::brigadier::{CommandDispatcher, NodeId};
-    use crate::command::execution::{CommandSource, SteelArgumentType, SteelCommandRuntime};
     use steel_registry::init_vanilla_registry;
+
+    use crate::command::brigadier::{CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
+    use crate::command::execution::{CommandSource, SteelArgumentType, SteelCommandRuntime};
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 
