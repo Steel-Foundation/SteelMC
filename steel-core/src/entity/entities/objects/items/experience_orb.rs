@@ -98,9 +98,22 @@ impl ExperienceOrbEntity {
         value: i32,
         world: Weak<World>,
     ) -> Arc<Self> {
+        Self::with_value_and_direction(entity_type, id, position, DVec3::ZERO, value, world)
+    }
+
+    /// Creates a new experience orb with a value, biased toward `rough_direction`.
+    #[must_use]
+    pub fn with_value_and_direction(
+        entity_type: EntityTypeRef,
+        id: i32,
+        position: DVec3,
+        rough_direction: DVec3,
+        value: i32,
+        world: Weak<World>,
+    ) -> Arc<Self> {
         let entity = Self::new(entity_type, id, position, world);
         entity.set_value(value);
-        entity.initialize_spawn_movement();
+        entity.initialize_spawn_movement(position, rough_direction);
         entity.unstuck_if_possible();
         entity
     }
@@ -135,7 +148,17 @@ impl ExperienceOrbEntity {
     }
 
     /// Spawns vanilla experience orbs for an XP amount.
-    pub fn award(world: &Arc<World>, position: DVec3, mut amount: i32) {
+    pub fn award(world: &Arc<World>, position: DVec3, amount: i32) {
+        Self::award_with_direction(world, position, DVec3::ZERO, amount);
+    }
+
+    /// Spawns vanilla experience orbs for an XP amount biased along `rough_direction`.
+    pub fn award_with_direction(
+        world: &Arc<World>,
+        position: DVec3,
+        rough_direction: DVec3,
+        mut amount: i32,
+    ) {
         while amount > 0 {
             let value = Self::get_experience_value(amount);
             amount -= value;
@@ -143,10 +166,11 @@ impl ExperienceOrbEntity {
                 continue;
             }
 
-            let entity: SharedEntity = Self::with_value(
+            let entity: SharedEntity = Self::with_value_and_direction(
                 &vanilla_entities::EXPERIENCE_ORB,
                 next_entity_id(),
                 position,
+                rough_direction,
                 value,
                 Arc::downgrade(world),
             );
@@ -219,13 +243,19 @@ impl ExperienceOrbEntity {
         self.state.lock().health
     }
 
-    fn initialize_spawn_movement(&self) {
+    fn initialize_spawn_movement(&self, position: DVec3, rough_direction: DVec3) {
         let yaw = rand::random_range(0.0..DEGREE_360);
-        let velocity = DVec3::new(
-            f64::from(rand::random_range(-0.1f32..0.1)) * 2.0,
-            f64::from(rand::random_range(0.0f32..0.2)) * 2.0,
-            f64::from(rand::random_range(-0.1f32..0.1)) * 2.0,
+        let mut velocity = DVec3::new(
+            (rand::random::<f64>() * 0.2 - 0.1) * 2.0,
+            rand::random::<f64>() * 0.2 * 2.0,
+            (rand::random::<f64>() * 0.2 - 0.1) * 2.0,
         );
+        if rough_direction.length_squared() > 0.0 && rough_direction.dot(velocity) < 0.0 {
+            velocity = -velocity;
+        }
+        let size = self.bounding_box().size();
+        let offset_position = position + vector::normalize(rough_direction) * (size * 0.5);
+        self.base.set_position_local(offset_position);
         self.base.set_rotation((yaw, 0.0));
         self.base.set_velocity(velocity);
     }

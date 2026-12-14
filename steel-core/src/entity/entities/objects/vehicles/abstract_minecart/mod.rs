@@ -78,6 +78,8 @@ layer_props! {
         fn default_display_offset() -> i32;
         /// `AbstractMinecart.getMaxSpeed`.
         fn max_speed(world: &World) -> f64;
+        /// `AbstractMinecart.applyNaturalSlowdown`.
+        fn apply_natural_slowdown(movement: DVec3) -> DVec3;
     }
 }
 
@@ -501,17 +503,6 @@ impl AbstractMinecart<'_> {
         self.set_first_tick(false);
     }
 
-    /// Slows horizontal movement and drops vertical movement.
-    #[must_use]
-    pub fn apply_natural_slowdown(&self, movement: DVec3) -> DVec3 {
-        let slowdown = MinecartBehavior::slowdown_factor(self);
-        let mut result = movement * DVec3::new(slowdown, 0.0, slowdown);
-        if self.is_in_water() {
-            result *= f64::from(WATER_SLOWDOWN_FACTOR);
-        }
-        result
-    }
-
     /// Moves the minecart freely after it leaves the track.
     pub fn come_off_track(&self, world: &World) {
         let max_speed = self.max_speed(world);
@@ -669,6 +660,18 @@ pub const fn default_display_offset<E: Parts>(_entity: &E) -> i32 {
 pub fn max_speed<E: Parts>(entity: &E, world: &World) -> f64 {
     let minecart = &entity.abstract_minecart();
     MinecartBehavior::max_speed(minecart, world)
+}
+
+/// `AbstractMinecart`'s [`AbstractMinecartProps::apply_natural_slowdown`].
+#[must_use]
+pub fn apply_natural_slowdown<E: Parts>(entity: &E, movement: DVec3) -> DVec3 {
+    let minecart = entity.abstract_minecart();
+    let slowdown = MinecartBehavior::slowdown_factor(&minecart);
+    let mut result = movement * DVec3::new(slowdown, 0.0, slowdown);
+    if minecart.is_in_water() {
+        result *= f64::from(WATER_SLOWDOWN_FACTOR);
+    }
+    result
 }
 
 /// The block heights tried above and below the minecart for each dismount pose.

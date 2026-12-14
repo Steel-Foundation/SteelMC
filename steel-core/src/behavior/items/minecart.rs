@@ -298,7 +298,6 @@ mod tests {
 
         for item in [
             &vanilla_items::CHEST_MINECART,
-            &vanilla_items::FURNACE_MINECART,
             &vanilla_items::HOPPER_MINECART,
             &vanilla_items::COMMAND_BLOCK_MINECART,
         ] {

@@ -1,5 +1,7 @@
 //! Lingering cloud that applies its potion effects to living entities standing inside it.
 
+use std::mem;
+
 use rustc_hash::FxHashMap;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
@@ -46,6 +48,7 @@ const INSTANTANEOUS_EFFECT_SCALE: f64 = 0.5;
 struct AreaEffectCloudState {
     potion_contents: PotionContents,
     potion_duration_scale: f32,
+    custom_particle: Option<ParticleData>,
     /// Entity id to the tick count at which it may be affected again.
     victims: FxHashMap<i32, i32>,
     duration: i32,
@@ -62,6 +65,7 @@ impl AreaEffectCloudState {
         Self {
             potion_contents: PotionContents::empty(),
             potion_duration_scale: DEFAULT_POTION_DURATION_SCALE,
+            custom_particle: None,
             victims: FxHashMap::default(),
             duration: INFINITE_DURATION,
             wait_time: DEFAULT_WAIT_TIME,
@@ -166,9 +170,23 @@ impl AreaEffectCloudEntity {
 
     /// Sets the potion contents and updates the synced particle color.
     pub fn set_potion_contents(&self, contents: PotionContents) {
-        let color = contents.get_color();
         self.state.lock().potion_contents = contents;
-        self.update_particle(color);
+        self.update_particle();
+    }
+
+    /// Appends a custom status effect to this cloud and updates its particle.
+    pub fn add_effect(&self, effect: RegistryMobEffectInstance) {
+        let mut state = self.state.lock();
+        let updated = mem::take(&mut state.potion_contents).with_effect_added(effect);
+        state.potion_contents = updated;
+        drop(state);
+        self.update_particle();
+    }
+
+    /// Overrides the cloud's synced particle instead of deriving it from potion color.
+    pub fn set_custom_particle(&self, particle: Option<ParticleData>) {
+        self.state.lock().custom_particle = particle;
+        self.update_particle();
     }
 
     /// Sets the duration scale applied to the potion's effects.
@@ -176,12 +194,20 @@ impl AreaEffectCloudEntity {
         self.state.lock().potion_duration_scale = scale;
     }
 
-    fn update_particle(&self, potion_color: i32) {
-        let color = RgbColor::new(potion_color).with_alpha(u8::MAX);
-        self.entity_data.lock().particle.set(ParticleData::new(
-            &vanilla_particle_types::ENTITY_EFFECT,
-            ColorParticleOption::new(color),
-        ));
+    fn update_particle(&self) {
+        let particle = {
+            let state = self.state.lock();
+            if let Some(custom) = state.custom_particle.clone() {
+                custom
+            } else {
+                let color = RgbColor::new(state.potion_contents.get_color()).with_alpha(u8::MAX);
+                ParticleData::new(
+                    &vanilla_particle_types::ENTITY_EFFECT,
+                    ColorParticleOption::new(color),
+                )
+            }
+        };
+        self.entity_data.lock().particle.set(particle);
     }
 
     /// Returns the duration in ticks, or `-1` for a cloud that never expires.

@@ -15,9 +15,9 @@ fn squid() -> Arc<SquidEntity> {
 #[test]
 fn rotate_vector_trails_ink_behind_a_pitched_squid() {
     let squid = squid();
-    squid.swimming.lock().x_body_rot_o = 30.0;
+    squid.swimming.state.lock().x_body_rot_o = 30.0;
 
-    let rotated = squid.rotate_vector(DVec3::new(0.0, -1.0, 0.0));
+    let rotated = rotate_vector(squid.as_ref(), DVec3::new(0.0, -1.0, 0.0));
 
     assert!(
         (rotated - DVec3::new(0.0, -0.866_025, 0.5)).length() < 1e-4,
@@ -32,14 +32,14 @@ fn late_in_a_stroke_the_squid_swims_along_its_movement_vector() {
         .base()
         .set_fluid_contact(EntityFluidContact::from_parts(1.0, 0.0, false, false));
     let movement_vector = DVec3::new(0.1, 0.0, -0.1);
-    squid.set_movement_vector(movement_vector);
+    squid.swimming.set_movement_vector(movement_vector);
     {
-        let mut swimming = squid.swimming.lock();
+        let mut swimming = squid.swimming.state.lock();
         swimming.tentacle_speed = 0.0;
         swimming.tentacle_movement = PI * 0.8;
     }
 
-    squid.swim();
+    swim(squid.as_ref());
 
     assert_eq!(squid.velocity(), movement_vector);
 }

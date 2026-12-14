@@ -75,6 +75,13 @@ impl PotionContents {
         }
     }
 
+    /// Returns these contents with an additional custom effect appended.
+    #[must_use]
+    pub fn with_effect_added(mut self, effect: MobEffectInstance) -> Self {
+        self.custom_effects.push(effect);
+        self
+    }
+
     #[must_use]
     pub fn create_item_stack(item: ItemRef, potion: PotionRef) -> ItemStack {
         let mut stack = ItemStack::new(item);

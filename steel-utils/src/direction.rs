@@ -52,6 +52,19 @@ impl Direction {
         }
     }
 
+    /// Vanilla `Direction.from2DDataValue(int)`: South=0, West=1, North=2, East=3.
+    #[must_use]
+    pub const fn from_2d_data_value(data: i32) -> Direction {
+        let rem = data % 4;
+        let idx = if rem < 0 { -rem } else { rem };
+        match idx {
+            0 => Direction::South,
+            1 => Direction::West,
+            2 => Direction::North,
+            _ => Direction::East,
+        }
+    }
+
     /// Vanilla `Direction.get3DDataValue()` like Down=0,…,East=5.
     #[must_use]
     pub const fn get_3d_data_value(self) -> i32 {

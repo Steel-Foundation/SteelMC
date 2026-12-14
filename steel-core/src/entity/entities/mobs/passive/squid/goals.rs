@@ -7,11 +7,12 @@ use glam::DVec3;
 use steel_math::trig;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::fluid::FluidStateExt as _;
-use steel_utils::{BlockPos, Downcast as _, TICKS_PER_SECOND};
+use steel_utils::{BlockPos, TICKS_PER_SECOND};
 
-use super::SquidEntity;
+use super::SquidSwimming;
 use crate::entity::Mob;
 use crate::entity::ai::goal::{Goal, GoalControls, reduced_tick_delay};
+use crate::entity::component::Components as _;
 use crate::entity::prelude::*;
 use crate::world::LevelReader as _;
 
@@ -41,17 +42,17 @@ impl Goal for SquidRandomMovementGoal {
     }
 
     fn tick(&mut self, mob: &Mob<'_>) {
-        let Some(squid) = mob.downcast_ref::<SquidEntity>() else {
+        let Some(swimming) = mob.entity().query::<SquidSwimming>() else {
             return;
         };
         if mob.no_action_time() > wander::NO_ACTION_TIME_LIMIT {
-            squid.set_movement_vector(DVec3::ZERO);
+            swimming.set_movement_vector(DVec3::ZERO);
         } else if rand::random_range(0..reduced_tick_delay(wander::DIRECTION_CHANGE_INTERVAL)) == 0
-            || !squid.is_in_water()
-            || !squid.has_movement_vector()
+            || !mob.is_in_water()
+            || !swimming.has_movement_vector()
         {
             let angle = rand::random::<f32>() * TAU;
-            squid.set_movement_vector(DVec3::new(
+            swimming.set_movement_vector(DVec3::new(
                 f64::from(trig::cos(angle) * wander::SPEED),
                 f64::from(wander::VERTICAL_BASE + rand::random::<f32>() * wander::SPEED),
                 f64::from(trig::sin(angle) * wander::SPEED),
@@ -96,14 +97,14 @@ impl Goal for SquidFleeGoal {
         let Some(attacker) = mob.last_hurt_by_mob() else {
             return;
         };
-        let Some(squid) = mob.downcast_ref::<SquidEntity>() else {
+        let Some(swimming) = mob.entity().query::<SquidSwimming>() else {
             return;
         };
         let Some(world) = mob.level() else {
             return;
         };
 
-        let squid_pos = squid.position();
+        let squid_pos = mob.position();
         let mut flee_to = squid_pos - attacker.position();
         let block_state = world.get_block_state(BlockPos::from(squid_pos + flee_to));
         if !block_state.get_fluid_state().is_water() && !block_state.is_air() {
@@ -124,7 +125,7 @@ impl Goal for SquidFleeGoal {
         if block_state.is_air() {
             flee_to.y = 0.0;
         }
-        squid.set_movement_vector(flee_to / f64::from(TICKS_PER_SECOND));
+        swimming.set_movement_vector(flee_to / f64::from(TICKS_PER_SECOND));
         // VANILLA CLIENT-LOCAL: the bubble particle every ten ticks.
     }
 }
