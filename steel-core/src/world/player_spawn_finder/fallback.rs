@@ -7,11 +7,10 @@ use steel_registry::blocks::properties::Direction;
 use steel_registry::blocks::shapes::is_offset_face_full;
 use steel_utils::BlockPos;
 
-use crate::chunk::heightmap::HeightmapType;
-use crate::world::World;
-
 use super::chunk_load::{PollBudget, ScanEnd, Visit};
 use super::{LoadPoll, PlayerSpawnSearch};
+use crate::chunk::heightmap::HeightmapType;
+use crate::world::World;
 
 /// Looks for a standing spot in the candidate columns, one chunk at a time.
 pub(super) struct FallbackPass {

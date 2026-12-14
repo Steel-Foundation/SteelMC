@@ -1,10 +1,13 @@
-use rand::Rng;
 use std::sync::Arc;
+
+use rand::Rng;
+
 use steel_macros::block_behavior;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::{BlockRef, default_surviving_state, survives_on_tag};
 use crate::behavior::blocks::vegetation::bonemealable::{
     BonemealAction, find_spreadable_neighbor_pos, has_spreadable_neighbor_pos,
 };
@@ -12,8 +15,6 @@ use crate::behavior::blocks::vegetation::vegetation_block::survival_update_shape
 use crate::behavior::context::BlockPlaceContext;
 use crate::behavior::{block::BlockBehavior, blocks::vegetation::bonemealable::Bonemealable};
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::{BlockRef, default_surviving_state, survives_on_tag};
 
 /// Vanilla `FireflyBushBlock` survival.
 #[block_behavior]
@@ -31,7 +32,7 @@ impl FireflyBushBlock {
 
 impl BlockBehavior for FireflyBushBlock {
     fn can_survive(&self, _state: BlockStateId, world: &dyn LevelReader, pos: BlockPos) -> bool {
-        survives_on_tag(world, pos, &BlockTag::SUPPORTS_VEGETATION)
+        survives_on_tag(world, pos, BlockTag::SUPPORTS_VEGETATION)
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {

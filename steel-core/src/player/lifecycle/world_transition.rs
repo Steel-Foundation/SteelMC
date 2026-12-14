@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    Arc, BlockPos, CLevelEvent, Player, PortalTicketTarget, ResetReason, TeleportPostAction,
+    TeleportPostTransition, TeleportTransition, level_events,
+};
+use crate::entity::prelude::*;
 
 impl Player {
     fn apply_post_teleport_transition(&self, post_transition: &TeleportPostTransition) {
@@ -30,7 +34,7 @@ impl Player {
         teleport_transition: &TeleportTransition,
     ) -> bool {
         let current_world = self.get_world();
-        let new_world = Arc::clone(&teleport_transition.target_world);
+        let new_world = &teleport_transition.target_world;
         if current_world.domain() != new_world.domain() {
             tracing::error!(
                 entity_id = self.id(),
@@ -52,7 +56,7 @@ impl Player {
         if !teleport_transition.as_passenger {
             self.stop_riding();
         }
-        if Arc::ptr_eq(&current_world, &new_world) {
+        if Arc::ptr_eq(&current_world, new_world) {
             if let Err(error) = self.teleport_with_velocity_packet(
                 position,
                 velocity,
@@ -67,9 +71,12 @@ impl Player {
                     self.id()
                 );
             }
+            self.movement.lock().reset_for_position_sync(position);
             self.reset_flying_ticks();
         } else {
-            self.reset(new_world, ResetReason::WorldChange);
+            if !self.move_to_world(new_world) {
+                return false;
+            }
             if !self.spawn_with_velocity_packet(
                 position,
                 rotation,
@@ -82,8 +89,6 @@ impl Player {
             ) {
                 return false;
             }
-            // Vanilla: PlayerList.sendAllPlayerInfo -> inventoryMenu.sendAllDataToRemote
-            self.send_inventory_to_remote();
         }
         self.apply_post_teleport_transition(&teleport_transition.post_transition);
         true

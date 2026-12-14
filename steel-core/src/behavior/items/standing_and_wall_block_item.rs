@@ -9,17 +9,19 @@
 //! direction (skipping the opposite of `attachmentDirection`), using the standing block
 //! when direction matches `attachmentDirection` and wall block otherwise.
 
-use crate::behavior::context::{BlockPlaceContext, InteractionResult, UseOnContext};
-use crate::behavior::items::block_item::SurvivalCheck;
-use crate::behavior::{BLOCK_BEHAVIORS, BlockItem, ItemBehavior};
-use crate::world::World;
 use std::sync::Arc;
+
 use steel_macros::item_behavior;
 use steel_registry::REGISTRY;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::Direction;
 use steel_utils::{BlockPos, BlockStateId};
+
+use crate::behavior::context::{BlockPlaceContext, InteractionResult, UseOnContext};
+use crate::behavior::items::block_item::SurvivalCheck;
+use crate::behavior::{BLOCK_BEHAVIORS, BlockItem, ItemBehavior};
+use crate::world::World;
 
 /// Behavior for items that place either a standing or wall variant of a block.
 ///

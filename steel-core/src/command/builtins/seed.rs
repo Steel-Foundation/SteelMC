@@ -1,11 +1,12 @@
-use steel_utils::{Identifier, translations};
 use text_components::{
     Modifier, TextComponent,
     format::Color,
     interactivity::{ClickEvent, HoverEvent},
 };
 
-use super::super::{
+use steel_utils::{Identifier, translations};
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{CommandSource, SteelCommandContext, SteelCommandRuntime, literal},
     registration::CommandRegistration,

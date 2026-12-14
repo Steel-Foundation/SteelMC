@@ -1,7 +1,5 @@
 use std::sync::OnceLock;
 
-use crate::particle_types::{self, ParticleOptionsType};
-
 use super::{
     AttributeEffectJson, ConditionalDamageImmunityEffectJson, ConditionalEntityEffectJson,
     ConditionalValueEffectJson, CrossbowChargingSoundsJson, DamageSourcePredicateJson,
@@ -14,6 +12,7 @@ use super::{
     ToShoutySnakeCase, TokenStream, ValueEffectJson, damage_type_ref_token,
     generate_sound_event_ref, identifier_token, quote,
 };
+use crate::particle_types::{self, ParticleOptionsType};
 
 pub(super) fn attribute_ref_token(attribute: &Identifier) -> TokenStream {
     assert_eq!(
@@ -159,7 +158,7 @@ pub(super) fn entity_type_predicate_token(predicate: &EntityTypePredicateJson) -
             quote! { EntityTypePredicate::Type(#entity_type) }
         }
         EntityTypePredicateJson::Tag(tag) => {
-            let tag = identifier_token(tag);
+            let tag = crate::tags::const_path("entity_type", tag);
             quote! { EntityTypePredicate::Tag(#tag) }
         }
     }
@@ -306,7 +305,7 @@ pub(super) fn entity_predicate_token(
 
 pub(super) fn damage_source_predicate_token(predicate: &DamageSourcePredicateJson) -> TokenStream {
     let tags = predicate.tags.iter().map(|tag| {
-        let tag_id = identifier_token(&tag.tag);
+        let tag_id = crate::tags::const_path("damage_type", &tag.tag);
         let expected = tag.expected;
         quote! {
             DamageSourceTagPredicate {
@@ -493,7 +492,7 @@ fn generate_explode_effect(
         quote! { None }
     };
     let immune_blocks = if let Some(tag) = &explode.immune_blocks_tag {
-        let tag = identifier_token(tag);
+        let tag = crate::tags::const_path("block", tag);
         quote! { Some(#tag) }
     } else {
         quote! { None }
@@ -618,7 +617,7 @@ pub(super) fn generate_requirements_value(
             let items = if let Some(items) = items {
                 let items = match items {
                     ItemHolderSetJson::Tag(tag) => {
-                        let tag = identifier_token(tag);
+                        let tag = crate::tags::const_path("item", tag);
                         quote! { EnchantmentItemSet::Tag(#tag) }
                     }
                     ItemHolderSetJson::Direct(items) => {

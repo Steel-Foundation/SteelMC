@@ -45,9 +45,10 @@ impl JavaTcpClient {
 
 /// Loads the favicon from config.
 fn load_favicon(config: &RuntimeConfig) -> Option<String> {
-    use base64::{Engine, prelude::BASE64_STANDARD};
     use std::fs;
     use std::path::Path;
+
+    use base64::{Engine, prelude::BASE64_STANDARD};
 
     const ICON_PREFIX: &str = "data:image/png;base64,";
 

@@ -2,30 +2,32 @@ mod item_in_use;
 
 use std::sync::Arc;
 
-use item_in_use::EnchantedItemInUse;
 use steel_math::round_f32;
 use steel_protocol::packets::game::ExplosionParticlePalette;
-use steel_utils::TICKS_PER_SECOND;
-
+use steel_registry::attribute::AttributeRef;
 use steel_registry::enchantment_effect::{
-    DamageSourcePredicate, EnchantmentEffectComponent, EnchantmentEffectRequirements,
-    EnchantmentEntityEffect, EnchantmentEntityTarget, EnchantmentExplodeEffect, EnchantmentTarget,
-    EntityPredicate, EntityTypePredicate, EntityTypeSpecificPredicate, EntityVehiclePredicate,
-    LevelBasedValue, MobEffectSelection,
+    DamageSourcePredicate, EnchantmentAttributeEffect, EnchantmentEffectComponent,
+    EnchantmentEffectRequirements, EnchantmentEntityEffect, EnchantmentEntityTarget,
+    EnchantmentExplodeEffect, EnchantmentTarget, EntityPredicate, EntityTypePredicate,
+    EntityTypeSpecificPredicate, EntityVehiclePredicate, MobEffectSelection,
 };
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
-use steel_registry::mob_effect::MobEffectRef;
 use steel_registry::particle_type::ParticleData;
 use steel_registry::sound_event::SoundEventHolder;
 use steel_registry::{REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_entities, vanilla_items};
+use steel_utils::{Identifier, TICKS_PER_SECOND};
 
+use crate::entity::attribute::AttributeModifier;
 use crate::entity::damage::DamageSource;
-use crate::entity::{Entity, LivingEntity, MobEffectInstance, SharedEntity};
+use crate::entity::prelude::*;
+use crate::entity::{Entity, Living, MobEffectInstance, SharedEntity};
 use crate::inventory::equipment::EquipmentSlot;
+use crate::player::Player;
 use crate::world::{
     ExplosionInteraction, ExplosionOptions, SimpleExplosionDamageCalculator, World,
 };
+use item_in_use::EnchantedItemInUse;
 
 mod selection;
 
@@ -169,10 +171,7 @@ pub(crate) fn modify_smash_damage_per_fallen_block(
     )
 }
 
-pub(crate) fn is_immune_to_damage<V: LivingEntity + ?Sized>(
-    victim: &V,
-    damage_source: &DamageSource,
-) -> bool {
+pub(crate) fn is_immune_to_damage(victim: &Living<'_>, damage_source: &DamageSource) -> bool {
     let context = EnchantmentDamageContext::from_damage_source(victim.entity_type(), damage_source);
 
     for slot in EquipmentSlot::ALL {
@@ -188,10 +187,7 @@ pub(crate) fn is_immune_to_damage<V: LivingEntity + ?Sized>(
     false
 }
 
-pub(crate) fn get_damage_protection<V: LivingEntity + ?Sized>(
-    victim: &V,
-    damage_source: &DamageSource,
-) -> f32 {
+pub(crate) fn get_damage_protection(victim: &Living<'_>, damage_source: &DamageSource) -> f32 {
     let context = EnchantmentDamageContext::from_damage_source(victim.entity_type(), damage_source);
     let mut protection = 0.0;
 
@@ -235,7 +231,7 @@ pub(crate) fn do_post_attack_effects(
     let mut weapon = None;
     if let Some(attacker) = context
         .attacker
-        .filter(|attacker| attacker.as_living_entity().is_some())
+        .filter(|attacker| attacker.is_type::<Living<'_>>())
     {
         attacker.with_weapon_item(&mut |item| {
             weapon = item.map(|stack| stack.copy_with_count(stack.count()));
@@ -250,10 +246,10 @@ pub(crate) fn do_post_attack_effects_with_item_source(
     source: Option<ItemStack>,
     context: &EnchantmentPostAttackContext<'_>,
 ) {
-    if let Some(living_victim) = victim.as_living_entity() {
+    if let Some(living_victim) = victim.cast::<Living<'_>>() {
         for slot in EquipmentSlot::ALL {
             let mut item = EnchantedItemInUse::Equipped {
-                owner: living_victim,
+                owner: &living_victim,
                 slot,
             };
             let mut item_ref = &*vanilla_items::AIR;
@@ -275,7 +271,7 @@ pub(crate) fn do_post_attack_effects_with_item_source(
     };
     let Some(attacker) = context
         .attacker
-        .and_then(|entity| entity.as_living_entity())
+        .and_then(|entity| entity.cast::<Living<'_>>())
     else {
         return;
     };
@@ -380,6 +376,50 @@ fn process_value_effects(
     value
 }
 
+/// Visits the `minecraft:attributes` modifiers an item's enchantments grant in `slot`.
+pub(crate) fn for_each_modifier(
+    item: &ItemStack,
+    slot: EquipmentSlot,
+    consumer: &mut dyn FnMut(AttributeRef, AttributeModifier),
+) {
+    let Some(enchantments) = item.get_enchantments() else {
+        return;
+    };
+
+    for (key, level) in enchantments.iter() {
+        let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
+            continue;
+        };
+        if !enchantment.matching_slot(slot) {
+            continue;
+        }
+        for effect in enchantment.effects.attributes {
+            consumer(effect.attribute, effect.get_modifier(*level as i32, slot));
+        }
+    }
+}
+
+/// Steel-core methods for registry attribute effects; `AttributeModifier` lives
+/// in `steel-core`, so `getModifier` cannot be an inherent registry method.
+trait EnchantmentAttributeEffectExt {
+    /// Suffixes the id with the slot name so the same enchantment on several
+    /// equipment pieces stacks.
+    fn get_modifier(&self, level: i32, slot: EquipmentSlot) -> AttributeModifier;
+}
+
+impl EnchantmentAttributeEffectExt for EnchantmentAttributeEffect {
+    fn get_modifier(&self, level: i32, slot: EquipmentSlot) -> AttributeModifier {
+        AttributeModifier {
+            id: Identifier::new(
+                self.id.namespace.clone(),
+                format!("{}/{}", self.id.path, slot.name()),
+            ),
+            amount: f64::from(self.amount.calculate(level)),
+            operation: self.operation,
+        }
+    }
+}
+
 fn apply_value_effects(
     item: &ItemStack,
     component: EnchantmentEffectComponent,
@@ -405,9 +445,6 @@ fn apply_value_effects_for_slot(
 
     let mut value = input;
     for (key, level) in enchantments.iter() {
-        if *level == 0 {
-            continue;
-        }
         let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
             continue;
         };
@@ -448,10 +485,7 @@ fn item_damage_immunity_matches(
         return false;
     };
 
-    for (key, level) in enchantments.iter() {
-        if *level == 0 {
-            continue;
-        }
+    for key in enchantments.levels.keys() {
         let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
             continue;
         };
@@ -490,9 +524,6 @@ fn apply_post_attack_effects(
     let mut enchanted_item_broke = false;
 
     for (key, level) in enchantments.iter() {
-        if *level == 0 {
-            continue;
-        }
         let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
             continue;
         };
@@ -518,7 +549,7 @@ fn apply_post_attack_effects(
                 world,
                 &effect.effect,
                 level,
-                affected_entity,
+                affected_entity.as_ref(),
                 Some(enchanted_entity),
                 item,
             );
@@ -533,7 +564,7 @@ fn apply_post_attack_effects(
 pub(crate) fn on_projectile_spawned(
     world: &World,
     weapon: &mut ItemStack,
-    projectile: &SharedEntity,
+    projectile: &dyn Entity,
     owner: Option<&SharedEntity>,
 ) -> bool {
     let Some(enchantments) = weapon.get_enchantments() else {
@@ -542,9 +573,6 @@ pub(crate) fn on_projectile_spawned(
     let enchantments = enchantments
         .iter()
         .filter_map(|(key, level)| {
-            if *level == 0 {
-                return None;
-            }
             REGISTRY
                 .enchantments
                 .by_key(key)
@@ -556,7 +584,7 @@ pub(crate) fn on_projectile_spawned(
     for (enchantment, level) in enchantments {
         let level = level as i32;
         for effect in enchantment.effects.projectile_spawned {
-            if entity_requirements_match(effect.requirements, projectile.as_ref(), level) {
+            if entity_requirements_match(effect.requirements, projectile, level) {
                 broke |= apply_entity_effect(
                     world,
                     &effect.effect,
@@ -572,7 +600,7 @@ pub(crate) fn on_projectile_spawned(
     broke
 }
 
-pub(crate) fn do_post_piercing_attack_effects(user: &dyn LivingEntity) {
+pub(crate) fn do_post_piercing_attack_effects(world: &World, user: &Living<'_>) {
     let mut item_stack = ItemStack::empty();
     user.with_equipment_slot(EquipmentSlot::MainHand, &mut |stack| {
         item_stack = stack.copy_with_count(stack.count());
@@ -584,9 +612,6 @@ pub(crate) fn do_post_piercing_attack_effects(user: &dyn LivingEntity) {
 
     let item_ref = item_stack.item;
     for (key, level) in enchantments.iter() {
-        if *level == 0 {
-            continue;
-        }
         let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
             continue;
         };
@@ -596,10 +621,10 @@ pub(crate) fn do_post_piercing_attack_effects(user: &dyn LivingEntity) {
 
         let level = *level as i32;
         for effect in enchantment.effects.post_piercing_attack {
-            if !entity_requirements_match(effect.requirements, user, level) {
+            if !entity_requirements_match(effect.requirements, user.entity(), level) {
                 continue;
             }
-            if apply_post_piercing_entity_effect(&effect.effect, level, user) {
+            if apply_post_piercing_entity_effect(world, &effect.effect, level, user) {
                 user.on_equipped_item_broken(item_ref, EquipmentSlot::MainHand);
             }
         }
@@ -610,7 +635,7 @@ fn apply_entity_effect(
     world: &World,
     effect: &EnchantmentEntityEffect,
     level: i32,
-    entity: &SharedEntity,
+    entity: &dyn Entity,
     enchanted_entity: Option<&SharedEntity>,
     enchanted_item: &mut EnchantedItemInUse<'_>,
 ) -> bool {
@@ -651,7 +676,7 @@ fn apply_supported_entity_effect(
     world: &World,
     effect: &EnchantmentEntityEffect,
     level: i32,
-    entity: &SharedEntity,
+    entity: &dyn Entity,
     enchanted_entity: Option<&SharedEntity>,
     enchanted_item: &mut EnchantedItemInUse<'_>,
 ) -> bool {
@@ -673,8 +698,8 @@ fn apply_supported_entity_effect(
         EnchantmentEntityEffect::ChangeItemDamage { amount } => {
             let amount = amount.calculate(level) as i32;
             let has_infinite_materials = enchanted_entity
-                .and_then(|entity| entity.as_living_entity())
-                .is_some_and(LivingEntity::has_infinite_materials);
+                .and_then(|entity| entity.cast::<Living<'_>>())
+                .is_some_and(|living| living.has_infinite_materials());
             enchanted_item.hurt_and_break(amount, has_infinite_materials)
         }
         EnchantmentEntityEffect::DamageEntity {
@@ -693,7 +718,8 @@ fn apply_supported_entity_effect(
             false
         }
         EnchantmentEntityEffect::Ignite { duration } => {
-            ignite(entity.as_ref(), duration, level);
+            let ticks = (duration.calculate(level) * TICKS_PER_SECOND as f32).floor() as i32;
+            entity.ignite_for_ticks(ticks);
             false
         }
         EnchantmentEntityEffect::ApplyMobEffect {
@@ -703,13 +729,22 @@ fn apply_supported_entity_effect(
             min_amplifier,
             max_amplifier,
         } => {
-            apply_mob_effect(
-                entity.as_ref(),
+            let Some(living) = entity.cast::<Living<'_>>() else {
+                return false;
+            };
+            let min_duration = min_duration.calculate(level);
+            let max_duration = max_duration.calculate(level);
+            let min_amplifier = min_amplifier.calculate(level);
+            let max_amplifier = max_amplifier.calculate(level);
+            let duration_seconds = random_between(min_duration, max_duration);
+            let amplifier = random_between(min_amplifier, max_amplifier);
+            let duration_ticks = round_f32(duration_seconds * TICKS_PER_SECOND as f32);
+            let amplifier = round_f32(amplifier).max(0);
+            living.add_mob_effect(MobEffectInstance::with_duration(
                 effect,
-                [min_duration, max_duration],
-                [min_amplifier, max_amplifier],
-                level,
-            );
+                duration_ticks,
+                amplifier,
+            ));
             false
         }
         EnchantmentEntityEffect::Explode(explode) => {
@@ -725,15 +760,16 @@ fn apply_supported_entity_effect(
 }
 
 fn apply_post_piercing_entity_effect(
+    world: &World,
     effect: &EnchantmentEntityEffect,
     level: i32,
-    user: &dyn LivingEntity,
+    user: &Living<'_>,
 ) -> bool {
     if !post_piercing_entity_effect_is_supported(effect) {
         return false;
     }
 
-    apply_supported_post_piercing_entity_effect(effect, level, user)
+    apply_supported_post_piercing_entity_effect(world, effect, level, user)
 }
 
 fn post_piercing_entity_effect_is_supported(effect: &EnchantmentEntityEffect) -> bool {
@@ -751,8 +787,6 @@ fn post_piercing_entity_effect_is_supported(effect: &EnchantmentEntityEffect) ->
         EnchantmentEntityEffect::ApplyMobEffect { to_apply, .. } => {
             matches!(to_apply, MobEffectSelection::Single(_))
         }
-        // TODO: Support `minecraft:explode` here. Vanilla allows it in post-piercing
-        // effects (no vanilla enchantment uses it); it needs the user as a `SharedEntity`.
         EnchantmentEntityEffect::DamageEntity { .. }
         | EnchantmentEntityEffect::Explode(_)
         | EnchantmentEntityEffect::Unsupported { .. } => false,
@@ -760,16 +794,17 @@ fn post_piercing_entity_effect_is_supported(effect: &EnchantmentEntityEffect) ->
 }
 
 fn apply_supported_post_piercing_entity_effect(
+    world: &World,
     effect: &EnchantmentEntityEffect,
     level: i32,
-    user: &dyn LivingEntity,
+    user: &Living<'_>,
 ) -> bool {
     match effect {
         EnchantmentEntityEffect::AllOf(effects) => {
             let mut enchanted_item_broke = false;
             for effect in *effects {
                 enchanted_item_broke |=
-                    apply_supported_post_piercing_entity_effect(effect, level, user);
+                    apply_supported_post_piercing_entity_effect(world, effect, level, user);
             }
             enchanted_item_broke
         }
@@ -783,7 +818,7 @@ fn apply_supported_post_piercing_entity_effect(
             item_broke
         }
         EnchantmentEntityEffect::ApplyExhaustion { amount } => {
-            if let Some(player) = user.as_player() {
+            if let Some(player) = user.cast::<Player>() {
                 player.cause_food_exhaustion(amount.calculate(level));
             }
             false
@@ -809,76 +844,39 @@ fn apply_supported_post_piercing_entity_effect(
             user.play_sound(sounds[index], *volume, *pitch);
             false
         }
-        EnchantmentEntityEffect::Ignite { duration } => {
-            ignite(user, duration, level);
-            false
-        }
-        EnchantmentEntityEffect::ApplyMobEffect {
-            to_apply: MobEffectSelection::Single(effect),
-            min_duration,
-            max_duration,
-            min_amplifier,
-            max_amplifier,
-        } => {
-            apply_mob_effect(
-                user,
+        EnchantmentEntityEffect::Ignite { .. } | EnchantmentEntityEffect::ApplyMobEffect { .. } => {
+            let mut ignored_item = ItemStack::empty();
+            apply_supported_entity_effect(
+                world,
                 effect,
-                [min_duration, max_duration],
-                [min_amplifier, max_amplifier],
                 level,
-            );
-            false
+                user.entity(),
+                None,
+                &mut EnchantedItemInUse::Stack(&mut ignored_item),
+            )
         }
-        EnchantmentEntityEffect::ApplyMobEffect { .. }
-        | EnchantmentEntityEffect::DamageEntity { .. }
+        EnchantmentEntityEffect::DamageEntity { .. }
         | EnchantmentEntityEffect::Explode(_)
         | EnchantmentEntityEffect::Unsupported { .. } => false,
     }
 }
 
-fn ignite(entity: &dyn Entity, duration: &LevelBasedValue, level: i32) {
-    let ticks = (duration.calculate(level) * TICKS_PER_SECOND as f32).floor() as i32;
-    entity.ignite_for_ticks(ticks);
-}
-
-/// `duration` and `amplifier` are `[min, max]` level-based ranges, with durations in seconds.
-fn apply_mob_effect(
-    entity: &dyn Entity,
-    effect: MobEffectRef,
-    [min_duration, max_duration]: [&LevelBasedValue; 2],
-    [min_amplifier, max_amplifier]: [&LevelBasedValue; 2],
-    level: i32,
-) {
-    let Some(living) = entity.as_living_entity() else {
-        return;
-    };
-    let duration_seconds =
-        random_between(min_duration.calculate(level), max_duration.calculate(level));
-    let amplifier = random_between(
-        min_amplifier.calculate(level),
-        max_amplifier.calculate(level),
-    );
-    let duration_ticks = round_f32(duration_seconds * TICKS_PER_SECOND as f32);
-    let amplifier = round_f32(amplifier).max(0);
-    living.add_mob_effect(MobEffectInstance::with_duration(
-        effect,
-        duration_ticks,
-        amplifier,
-    ));
-}
-
-/// Runs a `minecraft:explode` effect centered on `entity`.
-fn explode_at(effect: &EnchantmentExplodeEffect, level: i32, entity: &SharedEntity) {
+fn explode_at(effect: &EnchantmentExplodeEffect, level: i32, entity: &dyn Entity) {
     let Some(world) = entity.level() else {
         return;
     };
+    let source = if effect.attribute_to_user {
+        let Some(source) = entity.shared() else {
+            return;
+        };
+        Some(source)
+    } else {
+        None
+    };
     let position = entity.position() + effect.offset;
-    let damage_source = effect.damage_type.map(|damage_type| {
-        if effect.attribute_to_user {
-            DamageSource::direct(damage_type, Arc::clone(entity))
-        } else {
-            DamageSource::environment(damage_type).with_source_position(position)
-        }
+    let damage_source = effect.damage_type.map(|damage_type| match &source {
+        Some(source) => DamageSource::direct(damage_type, Arc::clone(source)),
+        None => DamageSource::environment(damage_type).with_source_position(position),
     });
     let calculator = SimpleExplosionDamageCalculator::new(
         effect.block_interaction != ExplosionInteraction::None,
@@ -886,7 +884,7 @@ fn explode_at(effect: &EnchantmentExplodeEffect, level: i32, entity: &SharedEnti
         effect
             .knockback_multiplier
             .map(|multiplier| multiplier.calculate(level)),
-        effect.immune_blocks.as_ref(),
+        effect.immune_blocks,
     );
 
     let mut options = ExplosionOptions::new(
@@ -894,7 +892,7 @@ fn explode_at(effect: &EnchantmentExplodeEffect, level: i32, entity: &SharedEnti
         effect.radius.calculate(level).max(0.0),
         effect.block_interaction,
     );
-    options.source = effect.attribute_to_user.then(|| Arc::clone(entity));
+    options.source = source;
     options.damage_source = damage_source;
     options.damage_calculator = Some(&calculator);
     options.immutable_block_calculator = Some(&calculator);
@@ -1147,9 +1145,12 @@ fn entity_predicate_matches_entity(
     if predicate.flags.unsupported {
         return None;
     }
-    let is_fall_flying = entity.as_living_entity().map(LivingEntity::is_fall_flying);
+    let is_fall_flying = entity
+        .cast::<Living<'_>>()
+        .map(|living| living.is_fall_flying());
     if let Some(expected) = predicate.flags.is_flying
-        && (is_fall_flying == Some(true) || entity.is_flying_player()) != expected
+        && (is_fall_flying == Some(true) || entity.cast::<Player>().is_some_and(Player::is_flying))
+            != expected
     {
         return Some(false);
     }
@@ -1175,7 +1176,7 @@ fn entity_predicate_matches_entity(
         EntityTypeSpecificPredicate::Any => Some(true),
         EntityTypeSpecificPredicate::Unsupported => None,
         EntityTypeSpecificPredicate::Player(player_predicate) => {
-            let Some(player) = entity.as_player() else {
+            let Some(player) = entity.cast::<Player>() else {
                 return Some(false);
             };
             if player_predicate.unsupported {
@@ -1206,7 +1207,7 @@ fn entity_type_predicate_matches(
     match predicate {
         EntityTypePredicate::Any => Some(true),
         EntityTypePredicate::Type(expected) => Some(entity_type.key == *expected),
-        EntityTypePredicate::Tag(tag) => Some(REGISTRY.entity_types.is_in_tag(entity_type, tag)),
+        EntityTypePredicate::Tag(tag) => Some(REGISTRY.entity_types.is_in_tag(entity_type, *tag)),
         EntityTypePredicate::Unsupported => None,
     }
 }
@@ -1224,16 +1225,19 @@ fn damage_source_predicate_matches(
     predicate
         .tags
         .iter()
-        .all(|tag| damage_source.is(&tag.tag) == tag.expected)
+        .all(|tag| damage_source.is(tag.tag) == tag.expected)
 }
 
 #[cfg(test)]
 mod tests {
+
     use std::sync::{Arc, Weak};
 
     use glam::DVec3;
+
     use steel_registry::entity_type::EntityTypeRef;
     use steel_registry::items::ItemRef;
+    use steel_registry::vanilla_entity_data::LivingEntityData;
     use steel_registry::{
         init_vanilla_registry, vanilla_damage_types, vanilla_enchantments, vanilla_entities,
         vanilla_items, vanilla_mob_effects,
@@ -1243,15 +1247,23 @@ mod tests {
 
     use super::*;
     use crate::behavior::init_behaviors;
-    use crate::entity::{
-        EntityBase, LivingEntity, LivingEntityBase, entities::FireworkRocketEntity,
-    };
+    use crate::entity::EntitySyncedData;
+    use crate::entity::EntityTable;
+    use crate::entity::LivingProps;
+    use crate::entity::LivingTable;
+    use crate::entity::WeakSelf;
+    use crate::entity::component::Component;
+    use crate::entity::component::Has;
+    use crate::entity::entities::FireworkRocketEntity;
+    use crate::entity::{EntityBase, LivingEntityBase};
+    use crate::entity::{EntityProps, living_entity};
+    use crate::test_support::synced_with_health;
     use crate::test_support::{enchanted_item, test_world};
 
     struct TestLivingEntity {
         base: EntityBase,
         living_base: LivingEntityBase,
-        health: SyncMutex<f32>,
+        entity_data: SyncMutex<LivingEntityData>,
         broken_slots: SyncMutex<Vec<EquipmentSlot>>,
         entity_type: EntityTypeRef,
     }
@@ -1264,9 +1276,10 @@ mod tests {
                     DVec3::ZERO,
                     entity_type.dimensions,
                     Arc::downgrade(test_world()),
+                    WeakSelf::detached(),
                 ),
-                living_base: LivingEntityBase::new(entity_type),
-                health: SyncMutex::new(20.0),
+                living_base: LivingEntityBase::without_synced_data(entity_type),
+                entity_data: SyncMutex::new(synced_with_health(LivingEntityData::new(), 20.0)),
                 broken_slots: SyncMutex::new(Vec::new()),
                 entity_type,
             }
@@ -1283,16 +1296,16 @@ mod tests {
 
     crate::entity::impl_test_downcast_type!(TestLivingEntity);
 
-    impl Entity for TestLivingEntity {
-        fn base(&self) -> &EntityBase {
-            &self.base
-        }
+    impl EntityTable for TestLivingEntity {
+        type Layer = LivingLayer;
+        const ENTITY: EntityProps<Self> = EntityProps {
+            with_weapon_item: Self::entity_with_weapon_item,
+            ..living_entity::entity_props()
+        };
+    }
 
-        fn entity_type(&self) -> EntityTypeRef {
-            self.entity_type
-        }
-
-        fn with_weapon_item(&self, visitor: &mut dyn FnMut(Option<&ItemStack>)) {
+    impl TestLivingEntity {
+        fn entity_with_weapon_item(&self, visitor: &mut dyn FnMut(Option<&ItemStack>)) {
             let equipment = self.living_base.equipment().try_lock().expect(
                 "entity effects must release equipment locks before inspecting source weapons",
             );
@@ -1300,27 +1313,56 @@ mod tests {
         }
     }
 
-    impl LivingEntity for TestLivingEntity {
-        fn living_base(&self) -> &LivingEntityBase {
-            &self.living_base
+    impl Entity for TestLivingEntity {
+        fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
+            Some(&self.entity_data)
         }
 
-        fn get_health(&self) -> f32 {
-            *self.health.lock()
+        fn for_each_component<'a>(&'a self, visit: &mut dyn FnMut(&'a dyn Component)) {
+            visit(&self.living_base);
         }
 
-        fn set_health(&self, health: f32) {
-            *self.health.lock() = health.clamp(0.0, self.get_max_health());
+        fn base(&self) -> &EntityBase {
+            &self.base
         }
 
-        fn get_absorption_amount(&self) -> f32 {
+        fn entity_type(&self) -> EntityTypeRef {
+            self.entity_type
+        }
+    }
+
+    impl TestLivingEntity {
+        #[expect(
+            clippy::unused_self,
+            reason = "kept as a method of the view for callers; the body does not need the entity"
+        )]
+        fn living_get_absorption_amount(&self) -> f32 {
             0.0
         }
 
-        fn set_absorption_amount(&self, _amount: f32) {}
+        #[expect(
+            clippy::unused_self,
+            reason = "kept as a method of the view for callers; the body does not need the entity"
+        )]
+        fn living_set_absorption_amount(&self, _amount: f32) {}
 
-        fn on_equipped_item_broken(&self, _item: ItemRef, slot: EquipmentSlot) {
+        fn living_on_equipped_item_broken(&self, _item: ItemRef, slot: EquipmentSlot) {
             self.broken_slots.lock().push(slot);
+        }
+    }
+
+    impl LivingTable for TestLivingEntity {
+        const LIVING: LivingProps<Self> = LivingProps {
+            absorption_amount: Self::living_get_absorption_amount,
+            set_absorption_amount: Self::living_set_absorption_amount,
+            on_equipped_item_broken: Self::living_on_equipped_item_broken,
+            ..LivingProps::new()
+        };
+    }
+
+    impl Has<LivingEntityBase> for TestLivingEntity {
+        fn component(&self) -> &LivingEntityBase {
+            &self.living_base
         }
     }
 
@@ -1485,7 +1527,7 @@ mod tests {
         );
         let source = DamageSource::environment(&vanilla_damage_types::FIREWORKS);
 
-        assert_f32_eq(get_damage_protection(&victim, &source), 8.0);
+        assert_f32_eq(get_damage_protection(&victim.living(), &source), 8.0);
     }
 
     #[test]
@@ -1503,7 +1545,7 @@ mod tests {
         );
         let source = DamageSource::environment(&vanilla_damage_types::GENERIC);
 
-        assert_f32_eq(get_damage_protection(&victim, &source), 0.0);
+        assert_f32_eq(get_damage_protection(&victim.living(), &source), 0.0);
     }
 
     #[test]
@@ -1520,7 +1562,7 @@ mod tests {
         victim.equip(EquipmentSlot::Chest, broken_chestplate);
         let source = DamageSource::environment(&vanilla_damage_types::GENERIC);
 
-        assert_f32_eq(get_damage_protection(&victim, &source), 0.0);
+        assert_f32_eq(get_damage_protection(&victim.living(), &source), 0.0);
     }
 
     #[test]
@@ -1536,11 +1578,11 @@ mod tests {
         victim.equip(EquipmentSlot::Feet, boots);
 
         assert!(is_immune_to_damage(
-            &victim,
+            &victim.living(),
             &DamageSource::environment(&vanilla_damage_types::HOT_FLOOR)
         ));
         assert!(!is_immune_to_damage(
-            &victim,
+            &victim.living(),
             &DamageSource::environment(&vanilla_damage_types::IN_FIRE)
         ));
 
@@ -1553,7 +1595,7 @@ mod tests {
         wrong_slot_victim.equip(EquipmentSlot::Head, helmet);
 
         assert!(!is_immune_to_damage(
-            &wrong_slot_victim,
+            &wrong_slot_victim.living(),
             &DamageSource::environment(&vanilla_damage_types::HOT_FLOOR)
         ));
     }
@@ -1579,28 +1621,6 @@ mod tests {
         do_post_attack_effects_from_item(test_world(), &stack, &context);
 
         assert_eq!(victim.remaining_fire_ticks(), 160);
-    }
-
-    #[test]
-    fn projectile_spawned_effect_ignites_firework() {
-        init_vanilla_registry();
-
-        let projectile = Arc::new(FireworkRocketEntity::new(
-            &vanilla_entities::FIREWORK_ROCKET,
-            2,
-            DVec3::ZERO,
-            Weak::new(),
-        ));
-        let mut rocket = enchanted_item(
-            &vanilla_items::FIREWORK_ROCKET,
-            Identifier::vanilla_static("flame"),
-            1,
-        );
-
-        let projectile_entity: SharedEntity = Arc::<FireworkRocketEntity>::clone(&projectile);
-        on_projectile_spawned(test_world(), &mut rocket, &projectile_entity, None);
-
-        assert_eq!(projectile.remaining_fire_ticks(), 2_000);
     }
 
     #[test]
@@ -1670,9 +1690,11 @@ mod tests {
         );
 
         let mut chestplate_broke = false;
-        victim.with_equipment_slot(EquipmentSlot::Chest, &mut |stack| {
-            chestplate_broke = stack.is_empty();
-        });
+        victim
+            .living()
+            .with_equipment_slot(EquipmentSlot::Chest, &mut |stack| {
+                chestplate_broke = stack.is_empty();
+            });
         assert!(chestplate_broke);
         assert_eq!(victim.broken_slots(), vec![EquipmentSlot::Chest]);
     }
@@ -1736,11 +1758,37 @@ mod tests {
         do_post_attack_effects_from_item(test_world(), &stack, &spider_context);
         do_post_attack_effects_from_item(test_world(), &stack, &zombie_context);
 
-        let Some(slowness) = spider.mob_effect(vanilla_mob_effects::SLOWNESS) else {
+        let Some(slowness) = spider.living().mob_effect(vanilla_mob_effects::SLOWNESS) else {
             panic!("bane of arthropods should apply slowness to spiders");
         };
         assert_eq!(slowness.duration(), 30);
         assert_eq!(slowness.amplifier(), 3);
-        assert!(zombie.mob_effect(vanilla_mob_effects::SLOWNESS).is_none());
+        assert!(
+            zombie
+                .living()
+                .mob_effect(vanilla_mob_effects::SLOWNESS)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn projectile_spawned_effect_ignites_firework() {
+        init_vanilla_registry();
+
+        let projectile = FireworkRocketEntity::new(
+            &vanilla_entities::FIREWORK_ROCKET,
+            2,
+            DVec3::ZERO,
+            Weak::new(),
+        );
+        let mut rocket = enchanted_item(
+            &vanilla_items::FIREWORK_ROCKET,
+            Identifier::vanilla_static("flame"),
+            1,
+        );
+
+        on_projectile_spawned(test_world(), &mut rocket, &*projectile, None);
+
+        assert_eq!(projectile.remaining_fire_ticks(), 2_000);
     }
 }

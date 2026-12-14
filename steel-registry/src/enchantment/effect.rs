@@ -1,15 +1,20 @@
-use crate::attribute::{AttributeModifierOperation, AttributeRef};
-use crate::damage_type::DamageTypeRef;
-use crate::item_predicate::DoubleBounds;
-use crate::items::ItemRef;
-use crate::mob_effect::MobEffectRef;
-use crate::particle_type::ParticleTypeRef;
-use crate::sound_event::SoundEventRef;
 use glam::DVec3;
+
 use steel_math::round_f64;
 use steel_utils::Identifier;
 use steel_utils::random::Random;
 use steel_utils::types::{ExplosionInteraction, GameType};
+
+use crate::TagRef;
+use crate::attribute::{AttributeModifierOperation, AttributeRef};
+use crate::blocks::Block;
+use crate::damage_type::{DamageType, DamageTypeRef};
+use crate::entity_type::EntityType;
+use crate::item_predicate::DoubleBounds;
+use crate::items::{Item, ItemRef};
+use crate::mob_effect::MobEffectRef;
+use crate::particle_type::ParticleTypeRef;
+use crate::sound_event::SoundEventRef;
 
 /// Vanilla enchantment effect component keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -225,7 +230,7 @@ pub enum EnchantmentEntityTarget {
 pub enum EntityTypePredicate {
     Any,
     Type(Identifier),
-    Tag(Identifier),
+    Tag(TagRef<EntityType>),
     Unsupported,
 }
 
@@ -321,7 +326,7 @@ pub struct PlayerPredicate {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct DamageSourceTagPredicate {
-    pub tag: Identifier,
+    pub tag: TagRef<DamageType>,
     pub expected: bool,
 }
 
@@ -334,7 +339,7 @@ pub struct DamageSourcePredicate {
 /// Static holder set used by generated `match_tool` requirements.
 #[derive(Debug, PartialEq, Eq)]
 pub enum EnchantmentItemSet {
-    Tag(Identifier),
+    Tag(TagRef<Item>),
     Direct(&'static [Identifier]),
 }
 
@@ -342,7 +347,7 @@ impl EnchantmentItemSet {
     #[must_use]
     pub fn contains(&self, item: ItemRef) -> bool {
         match self {
-            Self::Tag(tag) => item.has_tag(tag),
+            Self::Tag(tag) => item.has_tag(*tag),
             Self::Direct(items) => items.contains(&item.key),
         }
     }
@@ -499,7 +504,7 @@ pub struct EnchantmentExplodeEffect {
     pub attribute_to_user: bool,
     pub damage_type: Option<DamageTypeRef>,
     pub knockback_multiplier: Option<&'static LevelBasedValue>,
-    pub immune_blocks: Option<Identifier>,
+    pub immune_blocks: Option<TagRef<Block>>,
     pub offset: DVec3,
     pub radius: &'static LevelBasedValue,
     pub create_fire: bool,

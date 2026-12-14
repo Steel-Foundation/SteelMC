@@ -4,14 +4,6 @@ use std::sync::Arc;
 
 use rand::Rng;
 
-use crate::{
-    behavior::{
-        BlockBehavior, BlockPlaceContext, block::schedule_water_tick_if_waterlogged,
-        blocks::vegetation::bonemealable::Bonemealable,
-    },
-    fluid::fluid_state_to_block,
-    world::{LevelReader, ScheduledTickAccess, World},
-};
 use steel_macros::block_behavior;
 use steel_registry::{
     blocks::{
@@ -24,6 +16,14 @@ use steel_registry::{
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
 use super::MangrovePropaguleBlock;
+use crate::{
+    behavior::{
+        BlockBehavior, BlockPlaceContext, block::schedule_water_tick_if_waterlogged,
+        blocks::vegetation::bonemealable::Bonemealable,
+    },
+    fluid::fluid_state_to_block,
+    world::{LevelReader, ScheduledTickAccess, World},
+};
 
 const DISTANCE: &IntProperty = &BlockStateProperties::DISTANCE;
 const PERSISTENT: &BoolProperty = &BlockStateProperties::PERSISTENT;
@@ -72,7 +72,7 @@ impl LeavesBlock {
     fn get_optional_distance_at(state: BlockStateId) -> Option<u8> {
         if state
             .get_block()
-            .has_tag(&BlockTag::PREVENTS_NEARBY_LEAF_DECAY)
+            .has_tag(BlockTag::PREVENTS_NEARBY_LEAF_DECAY)
         {
             return Some(0);
         }
@@ -291,12 +291,11 @@ impl Bonemealable for MangroveLeavesBlock {
 mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
 
+    use super::*;
     use crate::{
         behavior::{BLOCK_BEHAVIORS, init_behaviors},
         test_support::TestLevel,
     };
-
-    use super::*;
 
     #[test]
     fn waterlogged_leaves_decay_into_water() {

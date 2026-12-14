@@ -4,11 +4,12 @@ use std::io::{Cursor, Error, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+use text_components::TextComponent;
+
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::serial::{PrefixedRead, PrefixedWrite, ReadFrom, WriteTo};
-use text_components::TextComponent;
 
 const MAX_NETWORK_STRING_LENGTH: usize = 32_767;
 const MAX_NETWORK_STRING_BYTES: usize = MAX_NETWORK_STRING_LENGTH * 3;
@@ -604,8 +605,9 @@ mod tests {
     use std::io::Cursor;
 
     use simdnbt::ToNbtTag as _;
-    use steel_utils::serial::{ReadFrom as _, WriteTo as _};
     use text_components::TextComponent;
+
+    use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 
     use super::{Filterable, WritableBookContent, WrittenBookContent};
     use crate::data_components::vanilla_components::WRITABLE_BOOK_CONTENT;

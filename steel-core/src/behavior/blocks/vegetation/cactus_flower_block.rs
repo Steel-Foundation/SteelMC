@@ -40,7 +40,7 @@ impl BlockBehavior for CactusFlowerBlock {
         let below = world.get_block_state(below_pos);
         below
             .get_block()
-            .has_tag(&BlockTag::SUPPORT_OVERRIDE_CACTUS_FLOWER)
+            .has_tag(BlockTag::SUPPORT_OVERRIDE_CACTUS_FLOWER)
             || world.is_face_sturdy_for(below, below_pos, Direction::Up, SupportType::Center)
     }
 

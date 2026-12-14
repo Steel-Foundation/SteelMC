@@ -4,6 +4,7 @@ use std::str::FromStr;
 
 use simdnbt::borrow::NbtTag as BorrowedNbtTag;
 use simdnbt::owned::{NbtCompound, NbtTag};
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::{REGISTRY, RegistryExt as _};
 use steel_utils::{BlockStateId, Identifier};
@@ -73,6 +74,7 @@ mod tests {
         NbtCompound as BorrowedNbtCompound, read_compound as read_borrowed_compound,
     };
     use simdnbt::owned::NbtTag;
+
     use steel_registry::blocks::properties::{BlockStateProperties, Direction, PistonType};
     use steel_registry::init_vanilla_registry;
     use steel_registry::vanilla_blocks;

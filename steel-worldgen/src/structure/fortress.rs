@@ -3,6 +3,7 @@
 //! collision constraints. Structure is vertically offset into `Y ∈ [48, 70]`.
 
 use glam::IVec3;
+
 use steel_registry::structure::StructureData;
 use steel_utils::BoundingBox;
 use steel_utils::Direction;

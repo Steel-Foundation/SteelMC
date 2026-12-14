@@ -1,37 +1,40 @@
 //! Explosion damage calculator with a fixed per-explosion policy.
 
+use steel_registry::TagRef;
+use steel_registry::blocks::Block;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::fluid::FluidState;
-use steel_utils::{BlockPos, BlockStateId, Identifier};
-
-use crate::entity::Entity;
-use crate::world::World;
+use steel_utils::{BlockPos, BlockStateId};
 
 use super::{
     DefaultExplosionDamageCalculator, Explosion, ExplosionBlockReader, ExplosionDamageCalculator,
     ImmutableExplosionBlockCalculator,
 };
+use crate::entity::Entity;
+use crate::entity::EntityCast as _;
+use crate::player::Player;
+use crate::world::World;
 
 const IMMUNE_BLOCK_RESISTANCE: f32 = 3_600_000.0;
 
 /// Explosion policy with fixed block, entity-damage, and knockback decisions.
-pub struct SimpleExplosionDamageCalculator<'a> {
+pub struct SimpleExplosionDamageCalculator {
     explodes_blocks: bool,
     damages_entities: bool,
     knockback_multiplier: Option<f32>,
     /// When set, blocks in this tag fully resist the blast and every other block
     /// offers no resistance at all.
-    immune_blocks: Option<&'a Identifier>,
+    immune_blocks: Option<TagRef<Block>>,
 }
 
-impl<'a> SimpleExplosionDamageCalculator<'a> {
+impl SimpleExplosionDamageCalculator {
     /// Creates a calculator; `None` values fall back to the default calculator.
     #[must_use]
     pub const fn new(
         explodes_blocks: bool,
         damages_entities: bool,
         knockback_multiplier: Option<f32>,
-        immune_blocks: Option<&'a Identifier>,
+        immune_blocks: Option<TagRef<Block>>,
     ) -> Self {
         Self {
             explodes_blocks,
@@ -52,7 +55,7 @@ impl<'a> SimpleExplosionDamageCalculator<'a> {
     }
 }
 
-impl ExplosionDamageCalculator for SimpleExplosionDamageCalculator<'_> {
+impl ExplosionDamageCalculator for SimpleExplosionDamageCalculator {
     fn block_explosion_resistance(
         &self,
         _explosion: &dyn Explosion,
@@ -80,7 +83,7 @@ impl ExplosionDamageCalculator for SimpleExplosionDamageCalculator<'_> {
     }
 
     fn knockback_multiplier(&self, entity: &dyn Entity) -> f32 {
-        if entity.is_flying_player() {
+        if entity.cast::<Player>().is_some_and(Player::is_flying) {
             return 0.0;
         }
         self.knockback_multiplier
@@ -88,7 +91,7 @@ impl ExplosionDamageCalculator for SimpleExplosionDamageCalculator<'_> {
     }
 }
 
-impl ImmutableExplosionBlockCalculator for SimpleExplosionDamageCalculator<'_> {
+impl ImmutableExplosionBlockCalculator for SimpleExplosionDamageCalculator {
     fn bounded_block_read_radius(&self) -> Option<u32> {
         Some(0)
     }
@@ -136,9 +139,12 @@ mod tests {
     fn immune_block_tag_leaves_every_other_block_without_resistance() {
         init_vanilla_registry();
 
-        let immune_blocks = BlockTag::BLOCKS_WIND_CHARGE_EXPLOSIONS;
-        let calculator =
-            SimpleExplosionDamageCalculator::new(true, false, None, Some(&immune_blocks));
+        let calculator = SimpleExplosionDamageCalculator::new(
+            true,
+            false,
+            None,
+            Some(BlockTag::BLOCKS_WIND_CHARGE_EXPLOSIONS),
+        );
         let reader: &dyn ExplosionBlockReader = test_world().as_ref();
         let pos = BlockPos::new(0, 64, 0);
         let obsidian = vanilla_blocks::OBSIDIAN.default_state();

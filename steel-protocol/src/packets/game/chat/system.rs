@@ -1,6 +1,7 @@
+use text_components::{TextComponent, resolving::TextResolutor};
+
 use steel_macros::{ClientPacket, WriteTo};
 use steel_registry::packets::play::C_SYSTEM_CHAT;
-use text_components::{TextComponent, resolving::TextResolutor};
 
 #[derive(ClientPacket, WriteTo, Clone, Debug)]
 #[packet_id(Play = C_SYSTEM_CHAT)]

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_registry::{
     init_vanilla_registry, vanilla_damage_types, vanilla_entities, vanilla_items,
 };
@@ -12,7 +13,8 @@ use super::{EnchantmentPostAttackContext, do_post_attack_effects_from_item};
 use crate::behavior::init_behaviors;
 use crate::entity::damage::DamageSource;
 use crate::entity::entities::PigEntity;
-use crate::entity::{Entity as _, SharedEntity, next_entity_id};
+use crate::entity::prelude::*;
+use crate::entity::{SharedEntity, next_entity_id};
 use crate::test_support::{enchanted_item, fresh_test_world, insert_ready_full_chunk};
 
 /// Vanilla Wind Burst only fires once the attacker has fallen more than this.
@@ -32,23 +34,23 @@ fn attacker_velocity_after_wind_burst(
     let world = &fixture.world;
     insert_ready_full_chunk(world, ChunkPos::new(0, 0));
 
-    let attacker = Arc::new(PigEntity::new(
+    let attacker = PigEntity::new(
         &vanilla_entities::PIG,
         next_entity_id(),
         DVec3::new(8.5, 64.0, 8.5),
         Arc::downgrade(world),
-    ));
+    );
     world
         .try_add_entity(Arc::clone(&attacker) as SharedEntity)
         .expect("attacker should attach to the loaded chunk");
     attacker.set_fall_distance(fall_distance);
 
-    let victim: SharedEntity = Arc::new(PigEntity::new(
+    let victim: SharedEntity = PigEntity::new(
         &vanilla_entities::PIG,
         next_entity_id(),
         DVec3::new(9.5, 64.0, 8.5),
         Arc::downgrade(world),
-    ));
+    );
     let attacker_entity: SharedEntity = Arc::<PigEntity>::clone(&attacker);
     let damage_source = DamageSource::direct(&vanilla_damage_types::MOB_ATTACK, attacker_entity);
     let context = EnchantmentPostAttackContext::new(&victim, &damage_source);

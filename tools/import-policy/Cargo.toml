@@ -1,0 +1,13 @@
+[package]
+name = "import-policy"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+serde_json = "1.0.154"
+syn = { version = "3.0.10", features = ["full", "visit"] }
+tempfile = "3.27.0"

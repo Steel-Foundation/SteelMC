@@ -12,16 +12,15 @@ use steel_utils::BlockStateId;
 use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::types::{InteractionHand, UpdateFlags};
 
+use super::copper_chest_events::emit_connected_chest_block_change;
 use crate::behavior::block::drop_from_block_interact_loot_table;
 use crate::behavior::{InteractionResult, UseOnContext};
 use crate::block_state_provider::BlockStateProviderEvaluator;
-use crate::entity::{Entity as _, LivingEntity as _};
+use crate::entity::prelude::*;
 use crate::inventory::equipment::EquipmentSlot;
 use crate::loot::LOOT_TABLES;
 use crate::player::Player;
 use crate::world::game_event::GameEventContext;
-
-use super::copper_chest_events::emit_connected_chest_block_change;
 
 pub(crate) fn use_on(context: &mut UseOnContext) -> InteractionResult {
     let transformer = context.inv.with_item(|item| {
@@ -76,7 +75,7 @@ pub(crate) fn use_on(context: &mut UseOnContext) -> InteractionResult {
                 InteractionHand::MainHand => EquipmentSlot::MainHand,
                 InteractionHand::OffHand => EquipmentSlot::OffHand,
             };
-            context.player.on_equipped_item_broken(item, slot);
+            context.player.living().on_equipped_item_broken(item, slot);
         }
 
         context
@@ -107,7 +106,7 @@ pub(crate) fn use_on(context: &mut UseOnContext) -> InteractionResult {
         );
 
         if transform.transform_type == TransformType::CopperChest
-            && old_state.get_block().has_tag(&BlockTag::COPPER_CHESTS)
+            && old_state.get_block().has_tag(BlockTag::COPPER_CHESTS)
         {
             emit_connected_chest_block_change(
                 context.world,

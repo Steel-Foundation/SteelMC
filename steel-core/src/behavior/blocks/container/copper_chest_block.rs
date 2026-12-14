@@ -99,7 +99,7 @@ fn update_shape(
 ) -> BlockStateId {
     let neighbor_type = neighbor_state
         .get_block()
-        .has_tag(&BlockTag::COPPER_CHESTS)
+        .has_tag(BlockTag::COPPER_CHESTS)
         .then(|| neighbor_state.try_get_value(&BlockStateProperties::CHEST_TYPE))
         .flatten();
     if let Some(neighbor_type) = &neighbor_type

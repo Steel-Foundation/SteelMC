@@ -6,6 +6,7 @@ use std::{
 };
 
 use rand::RngExt;
+use text_components::TextComponent;
 
 use steel_utils::{
     DowncastType, Identifier,
@@ -14,30 +15,25 @@ use steel_utils::{
     random::{Random, xoroshiro::Xoroshiro},
     serial::{ReadFrom, WriteTo},
 };
-use text_components::TextComponent;
 
-use crate::{
-    REGISTRY, RegistryEntry, RegistryExt,
-    damage_type::DamageTypeRef,
-    data_components::{
-        Component, ComponentData, ComponentPatchEntry, CustomData, DataComponentMap,
-        DataComponentPatch, DataComponentType,
-        vanilla_components::{
-            ATTACK_RANGE, ATTRIBUTE_MODIFIERS, AttackRange, BUNDLE_CONTENTS, CHARGED_PROJECTILES,
-            CONTAINER, CUSTOM_DATA, CUSTOM_NAME, DAMAGE, DAMAGE_RESISTANT, DAMAGE_TYPE,
-            ENCHANTABLE, ENCHANTMENTS, EQUIPPABLE, Equippable, ITEM_NAME, ItemAttributeModifiers,
-            ItemEnchantments, MAX_DAMAGE, MAX_STACK_SIZE, MINIMUM_ATTACK_CHARGE,
-            OMINOUS_BOTTLE_AMPLIFIER, OminousBottleAmplifier, PIERCING_WEAPON, PiercingWeapon,
-            REPAIRABLE, STORED_ENCHANTMENTS, TOOL, Tool, UNBREAKABLE, WEAPON, WRITTEN_BOOK_CONTENT,
-            Weapon,
-        },
-    },
-    enchantment_effect::EnchantmentEffectComponent,
-    equipment::EquipmentSlot,
-    item_stack_template::ItemStackTemplate,
-    items::{Item, ItemRef},
-    vanilla_items,
+use crate::damage_type::DamageTypeRef;
+use crate::data_components::vanilla_components::{
+    ATTACK_RANGE, ATTRIBUTE_MODIFIERS, AttackRange, BUNDLE_CONTENTS, CHARGED_PROJECTILES,
+    CONTAINER, CUSTOM_DATA, CUSTOM_NAME, DAMAGE, DAMAGE_RESISTANT, DAMAGE_TYPE, ENCHANTABLE,
+    ENCHANTMENTS, EQUIPPABLE, Equippable, ITEM_NAME, ItemAttributeModifiers, ItemEnchantments,
+    MAX_DAMAGE, MAX_STACK_SIZE, MINIMUM_ATTACK_CHARGE, OMINOUS_BOTTLE_AMPLIFIER,
+    OminousBottleAmplifier, PIERCING_WEAPON, PiercingWeapon, REPAIRABLE, STORED_ENCHANTMENTS, TOOL,
+    Tool, UNBREAKABLE, WEAPON, WRITTEN_BOOK_CONTENT, Weapon,
 };
+use crate::data_components::{
+    Component, ComponentData, ComponentPatchEntry, CustomData, DataComponentMap,
+    DataComponentPatch, DataComponentType,
+};
+use crate::enchantment_effect::EnchantmentEffectComponent;
+use crate::equipment::EquipmentSlot;
+use crate::item_stack_template::ItemStackTemplate;
+use crate::items::{Item, ItemRef};
+use crate::{REGISTRY, RegistryEntry, RegistryExt, vanilla_items};
 
 /// A stack of items with a count and component modifications.
 #[derive(Debug, Clone, PartialEq)]
@@ -947,6 +943,7 @@ use simdnbt::{
     borrow::{NbtCompound as NbtCompoundView, NbtTag as BorrowedNbtTag},
     owned::NbtCompound,
 };
+
 use steel_utils::nbt::NbtNumeric as _;
 
 impl ToNbtTag for ItemStack {
@@ -1280,6 +1277,7 @@ mod persistence_tests {
     use simdnbt::FromNbtTag;
     use simdnbt::borrow::{NbtTag as BorrowedNbtTag, read_tag};
     use simdnbt::owned::{NbtCompound, NbtTag};
+
     use steel_utils::codec::VarInt;
     use steel_utils::serial::WriteTo;
 

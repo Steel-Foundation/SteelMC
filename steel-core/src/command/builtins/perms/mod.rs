@@ -4,7 +4,13 @@ mod config;
 
 use std::{convert::Infallible, fmt};
 
-use super::super::{
+use text_components::TextComponent;
+use tokio::{sync::oneshot, task::JoinHandle};
+
+use steel_utils::Identifier;
+
+use crate::command::missing_argument;
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandPermissionSource, CommandResultSuspension, CommandResultSuspensionPoll,
@@ -13,15 +19,11 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
-use crate::command::missing_argument;
 use crate::permission::{
     PermissionContext, PermissionEntry, PermissionExpr, PermissionKey, PermissionMetadataEntry,
     PermissionMetadataExpression, PermissionMetadataValue, PermissionResolutionSource,
     PermissionRuleExpression, PermissionState, PermissionSubjectState,
 };
-use steel_utils::Identifier;
-use text_components::TextComponent;
-use tokio::{sync::oneshot, task::JoinHandle};
 
 pub(super) const MANAGE_ALL_PERMISSION: &str = "steel.permission.manage.*";
 pub(super) const GROUP_ALL_PERMISSION: &str = "steel.permission.group.*";

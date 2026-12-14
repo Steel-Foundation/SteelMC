@@ -1,11 +1,7 @@
-use crate::behavior::{
-    BlockBehavior, EntityFallOnContext, blocks::vegetation::bonemealable::Bonemealable,
-    context::BlockPlaceContext,
-};
-use crate::entity::ai::path::PathComputationType;
-use crate::world::{LevelReader, ScheduledTickAccess, World};
-use rand::Rng;
 use std::sync::Arc;
+
+use rand::Rng;
+
 use steel_macros::block_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::sound_events::BLOCK_SHELF_MUSHROOM_BOUNCE;
@@ -20,6 +16,13 @@ use steel_registry::{
 };
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
+
+use crate::behavior::{
+    BlockBehavior, EntityFallOnContext, blocks::vegetation::bonemealable::Bonemealable,
+    context::BlockPlaceContext,
+};
+use crate::entity::ai::path::PathComputationType;
+use crate::world::{LevelReader, ScheduledTickAccess, World};
 
 const MAX_AGE: u8 = 1;
 const AGE: &IntProperty = &BlockStateProperties::AGE_1;

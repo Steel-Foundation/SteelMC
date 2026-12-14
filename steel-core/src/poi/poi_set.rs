@@ -1,6 +1,7 @@
 //! POI set for a single chunk section.
 
 use rustc_hash::{FxHashMap, FxHashSet};
+
 use steel_utils::PackedSectionBlockPos;
 
 use super::poi_instance::PointOfInterest;
@@ -144,8 +145,9 @@ impl PointOfInterestSet {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_utils::BlockPos;
+
+    use super::*;
 
     fn packed(x: u8, y: u8, z: u8) -> PackedSectionBlockPos {
         let Some(pos) = PackedSectionBlockPos::from_local_xyz(x, y, z) else {
