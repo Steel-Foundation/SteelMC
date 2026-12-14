@@ -1,8 +1,7 @@
 use steel_utils::random::Random;
 
-use crate::entity::EntityFactory;
-
 use super::{Placement, finalize::SpawnGroupFactory};
+use crate::entity::EntityFactory;
 
 /// A creature that participates in chunk-generation spawning.
 pub(crate) struct WorldgenCreature {

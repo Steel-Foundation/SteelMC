@@ -1,6 +1,7 @@
 //! Single-piece buried treasure structure start generation.
 
 use glam::IVec3;
+
 use steel_registry::structure::StructureData;
 use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::{BoundingBox, Identifier};

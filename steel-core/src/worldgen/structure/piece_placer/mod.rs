@@ -24,6 +24,7 @@ use std::sync::Weak;
 
 use glam::DVec3;
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
 use steel_registry::block_entity_type::BlockEntityTypeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::BlockStateProperties;
@@ -36,13 +37,15 @@ use steel_utils::{
     BlockPos, BlockStateId, BoundingBox, Direction, Identifier, PackedBlockPos, Rotation,
     types::UpdateFlags,
 };
-
-use crate::entity::{ENTITIES, SharedEntity};
-use crate::world::World;
-use crate::worldgen::region::WorldGenRegion;
 use steel_worldgen::structure::{
     ProceduralPieceData, StructureMirror, StructurePiece, StructurePiecePayload,
 };
+
+use crate::entity::Mob;
+use crate::entity::prelude::*;
+use crate::entity::{ENTITIES, SharedEntity};
+use crate::world::World;
+use crate::worldgen::region::WorldGenRegion;
 
 pub(crate) struct StructurePiecePlacer;
 
@@ -71,7 +74,7 @@ impl StructurePiecePlacer {
             );
             return None;
         };
-        let Some(mob) = entity.as_mob() else {
+        let Some(mob) = entity.cast::<Mob<'_>>() else {
             log::warn!(
                 "Skipping structure mob spawn for {} at {position:?}: registered implementation is not a mob",
                 entity_type.key
@@ -431,14 +434,14 @@ mod tests {
 
         for persistence_required in [false, true] {
             let Some(entity) = StructurePiecePlacer::create_mob(
-                &vanilla_entities::PIG,
+                &vanilla_entities::CHICKEN,
                 position,
                 Weak::new(),
                 persistence_required,
             ) else {
                 panic!("registered pig should spawn");
             };
-            let Some(mob) = entity.as_mob() else {
+            let Some(mob) = entity.cast::<Mob<'_>>() else {
                 panic!("pig should be a mob");
             };
 

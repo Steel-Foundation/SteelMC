@@ -1,6 +1,8 @@
 use glam::DVec3;
+
 use steel_utils::{BlockPos, WorldAabb, locks::SyncMutex};
 
+use crate::entity::EntityCast as _;
 use crate::{entity::ContainerUser, inventory::lock::ContainerId, world::World};
 
 const OPENERS_SCAN_MARGIN: f64 = 4.0;
@@ -63,7 +65,7 @@ impl ContainerOpenersCounter {
         let mut count = 0;
         let mut max_range: f64 = 0.0;
         for entity in world.get_entities_in_aabb(&bounds) {
-            let Some(user) = entity.as_container_user() else {
+            let Some(user) = entity.cast::<dyn ContainerUser>() else {
                 continue;
             };
             if !user.is_spectator() && user.has_container_open_for(container) {

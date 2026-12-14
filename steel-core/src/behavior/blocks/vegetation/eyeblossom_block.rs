@@ -4,11 +4,10 @@ use steel_macros::block_behavior;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::{BlockRef, default_surviving_state, survives_on_tag};
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::{LevelReader, World};
-
-use super::{BlockRef, default_surviving_state, survives_on_tag};
 
 #[derive(Clone, Copy)]
 /// Vanilla open/closed eyeblossom type from `classes.json`.
@@ -42,7 +41,7 @@ impl EyeblossomBlock {
 
 impl BlockBehavior for EyeblossomBlock {
     fn can_survive(&self, _state: BlockStateId, world: &dyn LevelReader, pos: BlockPos) -> bool {
-        survives_on_tag(world, pos, &BlockTag::SUPPORTS_VEGETATION)
+        survives_on_tag(world, pos, BlockTag::SUPPORTS_VEGETATION)
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
@@ -63,9 +62,8 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
     use steel_utils::BlockPos;
 
-    use crate::test_support::TestLevel;
-
     use super::*;
+    use crate::test_support::TestLevel;
 
     fn level_with_support(support: BlockRef) -> TestLevel {
         TestLevel::default().with_block(BlockPos::new(0, 63, 0), support.default_state())

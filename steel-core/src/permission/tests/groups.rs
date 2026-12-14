@@ -1,6 +1,6 @@
 use steel_utils::Identifier;
 
-use super::super::{
+use crate::permission::{
     PermissionConfigError, PermissionEntry, PermissionGroupConfig, PermissionGroups,
     PermissionGroupsConfig, PermissionKey, PermissionMetadataEntry, PermissionMetadataRuleConfig,
     PermissionMetadataSet, PermissionMetadataValue, PermissionRuleContext,

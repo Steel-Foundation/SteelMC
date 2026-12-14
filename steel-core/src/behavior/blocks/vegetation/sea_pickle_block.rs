@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use rand::{Rng, RngExt};
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{
@@ -11,6 +12,7 @@ use steel_registry::{REGISTRY, vanilla_blocks};
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::BlockRef;
 use crate::behavior::block::{
     BlockBehavior, default_can_be_replaced, schedule_water_tick_if_waterlogged,
 };
@@ -19,8 +21,6 @@ use crate::behavior::context::BlockPlaceContext;
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::entity::ai::path::PathComputationType;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::BlockRef;
 
 /// Vanilla `SeaPickleBlock` survival.
 #[block_behavior]
@@ -119,7 +119,7 @@ impl Bonemealable for SeaPickleBlock {
             && world
                 .get_block_state(pos.below())
                 .get_block()
-                .has_tag(&BlockTag::CORAL_BLOCKS)
+                .has_tag(BlockTag::CORAL_BLOCKS)
     }
     fn perform_bonemeal(
         &self,
@@ -145,7 +145,7 @@ impl Bonemealable for SeaPickleBlock {
                     {
                         let below_state = world.get_block_state(position.below());
 
-                        if below_state.get_block().has_tag(&BlockTag::CORAL_BLOCKS) {
+                        if below_state.get_block().has_tag(BlockTag::CORAL_BLOCKS) {
                             let sea_pickle_state = vanilla_blocks::SEA_PICKLE
                                 .default_state()
                                 .set_value(PICKLES, rng.random_range(0..MAX_PICKLES) + 1);

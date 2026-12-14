@@ -196,7 +196,7 @@ impl BlockBehavior for NoteBlock {
         inv: &mut InventoryAccess,
     ) -> InteractionResult {
         if hit_result.direction == Direction::Up
-            && inv.with_item(|item| item.item().has_tag(&ItemTag::NOTEBLOCK_TOP_INSTRUMENTS))
+            && inv.with_item(|item| item.item().has_tag(ItemTag::NOTEBLOCK_TOP_INSTRUMENTS))
         {
             InteractionResult::Pass
         } else {

@@ -1,5 +1,8 @@
 use std::sync::Arc;
 
+use steel_utils::SectionPos;
+
+use super::leaf_distance::resolve_generated_leaf_distances;
 use crate::chunk::{
     chunk_generation_task::ChunkHolderCache,
     chunk_holder::ChunkHolder,
@@ -13,9 +16,6 @@ use crate::chunk::{
     status::ChunkStatus,
 };
 use crate::worldgen::generator::context::WorldGenContext;
-use steel_utils::SectionPos;
-
-use super::leaf_distance::resolve_generated_leaf_distances;
 
 pub(crate) fn initialize(
     _context: Arc<WorldGenContext>,

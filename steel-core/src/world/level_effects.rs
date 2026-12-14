@@ -1,5 +1,7 @@
-use crate::loot::LOOT_TABLES;
 use std::{borrow::Cow, ptr};
+
+use steel_registry::sound_event::SoundEventHolder;
+use steel_registry::vanilla_particle_types::{BUBBLE, SPLASH};
 use steel_utils::Identifier;
 
 use super::{
@@ -11,9 +13,7 @@ use super::{
     vanilla_blocks, vanilla_game_events,
 };
 use crate::entity::loot_equipment;
-use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
-use steel_registry::sound_event::SoundEventHolder;
-use steel_registry::vanilla_particle_types::{BUBBLE, SPLASH};
+use crate::loot::LOOT_TABLES;
 
 pub(super) fn sound_is_within_range(
     sound: &SoundEventHolder,
@@ -114,7 +114,7 @@ impl World {
         spread: DVec3,
         speed: f64,
     ) -> i32 {
-        let packet = CLevelParticles {
+        self.broadcast_particles(CLevelParticles {
             override_limiter,
             always_show,
             x: position.x,
@@ -129,7 +129,41 @@ impl World {
             count,
             particle,
             randomization_type: RandomizationType::default(),
-        };
+        })
+    }
+
+    /// `ServerLevel.sendParticles` with a speed per axis and a randomization type.
+    pub fn send_particles_with_motion(
+        &self,
+        particle: ParticleData,
+        position: DVec3,
+        count: i32,
+        spread: DVec3,
+        speed: DVec3,
+        randomization_type: RandomizationType,
+    ) -> i32 {
+        self.broadcast_particles(CLevelParticles {
+            override_limiter: false,
+            always_show: false,
+            x: position.x,
+            y: position.y,
+            z: position.z,
+            x_dist: spread.x as f32,
+            y_dist: spread.y as f32,
+            z_dist: spread.z as f32,
+            x_max_speed: speed.x as f32,
+            y_max_speed: speed.y as f32,
+            z_max_speed: speed.z as f32,
+            count,
+            particle,
+            randomization_type,
+        })
+    }
+
+    /// Sends `packet` to every player in recipient range, returning how many got it.
+    fn broadcast_particles(&self, packet: CLevelParticles) -> i32 {
+        let position = DVec3::new(packet.x, packet.y, packet.z);
+        let override_limiter = packet.override_limiter;
         let Ok(encoded) =
             EncodedPacket::from_bare(packet, self.compression, ConnectionProtocol::Play)
         else {
@@ -339,26 +373,6 @@ impl World {
 
         if drop_items {
             self.drop_resources_with_entity(state, pos, entity);
-            // TODO: This only covers the `drop_items` path. In vanilla, container
-            // content dropping runs unconditionally on any block-entity removal
-            // (BlockEntity.preRemoveSideEffects via LevelChunk.setBlockState) —
-            // independent of drop_items — so explosions, pistons, etc. still need
-            // a similar hook once Steel's block-update pipeline has one.
-            if let Some(block_entity) = self.get_block_entity(pos)
-                && let Some(container_ref) = ContainerRef::from_block_entity(block_entity)
-            {
-                let Ok(mut guard) = ContainerLockGuard::lock_all(&[&container_ref]) else {
-                    return false;
-                };
-                if let Some(container) = guard.get_mut(container_ref.container_id()) {
-                    for slot in 0..container.get_container_size() {
-                        let item = container.remove_item_no_update(slot);
-                        if !item.is_empty() {
-                            self.pop_resource(pos, item);
-                        }
-                    }
-                }
-            }
         }
 
         // Vanilla parity: fluidState.createLegacyBlock() — breaking a waterlogged

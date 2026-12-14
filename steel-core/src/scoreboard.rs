@@ -12,11 +12,12 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use steel_utils::locks::{AsyncMutex, SyncRwLock};
 use thiserror::Error;
 
-use crate::{server::worlds::WorldMap, world::World};
+use steel_utils::locks::{AsyncMutex, SyncRwLock};
 use steel_utils::saved_data::names as saved_data_names;
+
+use crate::{server::worlds::WorldMap, world::World};
 
 /// Score holder name stored by the vanilla scoreboard.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -596,6 +597,7 @@ mod tests {
         env::temp_dir,
         time::{SystemTime, UNIX_EPOCH},
     };
+
     use tokio::fs;
 
     use steel_utils::saved_data::{SavedDataManager, names as saved_data_names};

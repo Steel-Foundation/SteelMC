@@ -5,11 +5,10 @@ use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
-use crate::behavior::{BLOCK_BEHAVIORS, BlockBehavior, BlockPlaceContext, RailBehavior};
-use crate::world::{LevelReader, ScheduledTickAccess, SignalQueryContext, World};
-
 use super::base_rail_block::BaseRailBlock;
 use super::rail_state::RailState;
+use crate::behavior::{BLOCK_BEHAVIORS, BlockBehavior, BlockPlaceContext, RailBehavior};
+use crate::world::{LevelReader, ScheduledTickAccess, SignalQueryContext, World};
 
 /// Vanilla ordinary rail, including ordered curve and junction switching.
 #[block_behavior]

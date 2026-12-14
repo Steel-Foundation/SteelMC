@@ -1,4 +1,5 @@
 use rustc_hash::FxHashMap;
+
 use steel_utils::{
     Identifier,
     codec::VarInt,
@@ -153,4 +154,4 @@ crate::impl_registry!(
     attributes_by_key,
     attributes
 );
-crate::impl_tagged_registry!(AttributeRegistry, attributes_by_key, "attribute");
+crate::impl_tagged_registry!(AttributeRegistry, "attribute");

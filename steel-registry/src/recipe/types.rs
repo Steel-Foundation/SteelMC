@@ -4,6 +4,7 @@ use std::fmt::{self, Debug, Formatter};
 use std::marker::PhantomData;
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::{DowncastType, DowncastTypeKey, ErasedType, Identifier};
 
 use super::RecipeProperties;

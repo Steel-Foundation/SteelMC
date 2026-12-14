@@ -1,6 +1,6 @@
-use super::super::super::prelude::*;
-use super::super::super::runner::FeatureDecorationRunner;
 use super::TreePlacement;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_fallen_tree_feature(

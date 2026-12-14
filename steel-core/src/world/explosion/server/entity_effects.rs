@@ -1,19 +1,24 @@
 //! Entity damage, knockback, and post-explosion callbacks.
 
 use glam::DVec3;
+
 use steel_registry::vanilla_entity_type_tags::EntityTypeTag;
 use steel_registry::{REGISTRY, TaggedRegistryExt as _, vanilla_attributes};
 use steel_utils::types::GameType;
 use steel_utils::{BlockPos, WorldAabb};
 
-use crate::behavior::BlockCollisionContext;
-use crate::entity::Entity;
-use crate::entity::entities::PrimedTntEntity;
-use crate::world::explosion::ExplosionDamageCalculator as _;
-use crate::world::raycast::ExplosionExposureRaycast;
-
 use super::ServerExplosion;
 use super::exposure::EntityExplosionExposure;
+use crate::behavior::BlockCollisionContext;
+use crate::entity::Entity;
+use crate::entity::EntityCast as _;
+use crate::entity::EntityMethods;
+use crate::entity::Living;
+use crate::entity::Projectile;
+use crate::entity::entities::PrimedTntEntity;
+use crate::player::Player;
+use crate::world::explosion::ExplosionDamageCalculator as _;
+use crate::world::raycast::ExplosionExposureRaycast;
 
 const MIN_DAMAGE_RADIUS: f32 = 1.0e-5;
 const DAMAGE_RADIUS_SCALE: f32 = 2.0;
@@ -98,7 +103,7 @@ impl ServerExplosion<'_> {
                 entity.hurt(self.world, &self.damage_source, amount);
             }
 
-            let knockback_resistance = entity.as_living_entity().map_or(0.0, |living| {
+            let knockback_resistance = entity.cast::<Living<'_>>().map_or(0.0, |living| {
                 living
                     .attributes()
                     .lock()
@@ -111,14 +116,14 @@ impl ServerExplosion<'_> {
             let knockback = direction * knockback_power;
             entity.push_impulse(knockback);
 
-            if REGISTRY.entity_types.is_in_tag(
-                entity.entity_type(),
-                &EntityTypeTag::REDIRECTABLE_PROJECTILE,
-            ) {
-                if let Some(projectile) = entity.as_projectile() {
-                    projectile.set_owner_entity(self.damage_source.causing_entity());
+            if REGISTRY
+                .entity_types
+                .is_in_tag(entity.entity_type(), EntityTypeTag::REDIRECTABLE_PROJECTILE)
+            {
+                if let Some(projectile) = entity.cast::<Projectile<'_>>() {
+                    projectile.set_owner(self.damage_source.causing_entity());
                 }
-            } else if let Some(player) = entity.as_player()
+            } else if let Some(player) = entity.cast::<Player>()
                 && !player.is_spectator()
                 && (player.game_mode() != GameType::Creative || !player.abilities.lock().flying)
             {

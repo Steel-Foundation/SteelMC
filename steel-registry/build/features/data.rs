@@ -5,16 +5,18 @@
 //! data in `src/feature/data.rs` can use typed registry refs because this module
 //! owns the extracted JSON decoding step.
 
-use crate::shared_structs::deserialize_tag_identifier;
-pub use crate::shared_structs::{BlockStateData, FluidStateData};
 use serde::{Deserialize, Deserializer, de::Error as _};
 use serde_json::Value;
+
 use steel_utils::{
     Direction, Identifier, Rotation,
     value_providers::{
         FloatProvider, HeightProvider, IntProvider, UniformIntProvider, VerticalAnchor,
     },
 };
+
+use crate::shared_structs::deserialize_tag_identifier;
+pub use crate::shared_structs::{BlockStateData, FluidStateData};
 
 /// A configured feature reference, either a registry key or an inline configured feature.
 #[derive(Debug, Clone, Deserialize)]

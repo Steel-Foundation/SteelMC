@@ -4,8 +4,6 @@ use simdnbt::{
 };
 use uuid::Uuid;
 
-use crate::{UuidExt, java};
-
 use super::{
     error::{SnbtError, SnbtErrorKind},
     number::{
@@ -14,6 +12,7 @@ use super::{
         is_unsuffixed_decimal_integer_token, parse_number_token, scan_number_token,
     },
 };
+use crate::{UuidExt, java};
 
 /// Parses one complete SNBT tag.
 ///
