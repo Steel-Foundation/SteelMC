@@ -67,11 +67,7 @@ struct FluidScanBounds {
     z1: i32,
 }
 
-/// Fluid heights intersecting an entity's current bounding box.
-///
-/// Mirrors the body-height and eye-fluid tracking part of vanilla's
-/// `EntityFluidInteraction`. Current pushing should build on this scan rather
-/// than storing separate water/lava flags on individual entity types.
+/// Water and lava contact, including eye submersion and currents.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct EntityFluidContact {
     water_height: f64,

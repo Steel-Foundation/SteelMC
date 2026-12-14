@@ -7,6 +7,8 @@ use steel_registry::{sound_events, vanilla_game_events};
 use steel_utils::BlockPos;
 
 use crate::behavior::{InteractionResult, ItemBehavior, UseOnContext};
+use crate::entity::EntityCast as _;
+use crate::entity::Leashable;
 use crate::entity::entities::LeashFenceKnotEntity;
 use crate::entity::{RemovalReason, leashables_leashed_to_holder_in_area_near_position};
 use crate::player::Player;
@@ -41,7 +43,7 @@ impl LeadItem {
         let mut any_leashed = false;
 
         for entity in entities_to_leash {
-            if let Some(leashable) = entity.as_leashable()
+            if let Some(leashable) = entity.cast::<dyn Leashable>()
                 && leashable.can_have_a_leash_attached_to(knot.as_ref())
             {
                 leashable.set_leashed_to(&knot);

@@ -11,6 +11,8 @@ use super::{
     ImmutableExplosionBlockCalculator,
 };
 use crate::entity::Entity;
+use crate::entity::EntityCast as _;
+use crate::player::Player;
 use crate::world::World;
 
 const IMMUNE_BLOCK_RESISTANCE: f32 = 3_600_000.0;
@@ -81,7 +83,7 @@ impl ExplosionDamageCalculator for SimpleExplosionDamageCalculator {
     }
 
     fn knockback_multiplier(&self, entity: &dyn Entity) -> f32 {
-        if entity.is_flying_player() {
+        if entity.cast::<Player>().is_some_and(Player::is_flying) {
             return 0.0;
         }
         self.knockback_multiplier

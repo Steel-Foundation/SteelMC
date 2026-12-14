@@ -17,6 +17,7 @@ use crate::command::{
     registration::{CommandRegistration, CommandRegistrationError},
 };
 use crate::entity::Entity;
+use crate::entity::EntityMethods;
 use crate::permission::{
     PermissionContext, PermissionExpr, PermissionKey, PermissionKeyError, PermissionSegment,
 };

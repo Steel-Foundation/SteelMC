@@ -10,8 +10,9 @@ use steel_utils::types::{InteractionHand, SignTextSlot};
 
 use crate::behavior::{InteractionResult, ItemBehavior, SignApplicator};
 use crate::block_entity::{BlockEntity as _, entities::SignBlockEntity};
+use crate::entity::Living;
 use crate::entity::entities::SheepEntity;
-use crate::entity::{Entity, LivingEntity};
+use crate::entity::prelude::*;
 use crate::player::Player;
 use crate::world::World;
 
@@ -32,7 +33,7 @@ impl ItemBehavior for DyeItem {
         &self,
         stack: &mut ItemStack,
         player: &Player,
-        target: &dyn LivingEntity,
+        target: &Living<'_>,
         _hand: InteractionHand,
     ) -> InteractionResult {
         let Some(dye_color) = stack.get(DYE).copied() else {
@@ -41,8 +42,7 @@ impl ItemBehavior for DyeItem {
         let Some(sheep) = target.downcast_ref::<SheepEntity>() else {
             return InteractionResult::Pass;
         };
-
-        if !Entity::is_alive(sheep) || sheep.is_sheared() || sheep.color() == dye_color {
+        if !sheep.is_alive() || sheep.is_sheared() || sheep.color() == dye_color {
             return InteractionResult::Pass;
         }
 
@@ -58,7 +58,6 @@ impl ItemBehavior for DyeItem {
         }
         sheep.set_color(dye_color);
         stack.shrink_one();
-
         InteractionResult::Success
     }
 }
