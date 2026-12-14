@@ -1428,7 +1428,6 @@ mod tests {
             network_writer,
             1,
             IpAddr::V4(Ipv4Addr::LOCALHOST),
-            Arc::new(PlayerSession::new(10, 10)),
             Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
         ));
         let sender = task::spawn({

@@ -7,7 +7,7 @@ use super::super::{
 };
 use crate::command::brigadier::{ArgumentType, CommandSyntaxError};
 use crate::command::execution::{SteelArgumentType, SteelCommandContext, argument};
-use crate::entity::Entity;
+use crate::entity::EntityMethods;
 use crate::player::Player;
 use crate::player::connection::NetworkConnection;
 use std::net::IpAddr;
