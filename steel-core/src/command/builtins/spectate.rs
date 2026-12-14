@@ -1,20 +1,21 @@
 //! Vanilla spectate command.
 
-use super::super::{
-    brigadier::CommandNodeBuilder,
-    execution::{CommandSource, SteelArgumentType, SteelCommandRuntime, argument, literal},
-    registration::CommandRegistration,
-};
-use crate::command::brigadier::CommandSyntaxError;
-use crate::command::execution::SteelCommandContext;
-use crate::entity::{Entity, EntityMethods};
-use crate::player::Player;
 use steel_utils::Identifier;
 use steel_utils::translations::{
     COMMANDS_SPECTATE_CANNOT_SPECTATE, COMMANDS_SPECTATE_NOT_SPECTATOR, COMMANDS_SPECTATE_SELF,
     COMMANDS_SPECTATE_SUCCESS_STARTED, COMMANDS_SPECTATE_SUCCESS_STOPPED,
     PERMISSIONS_REQUIRES_PLAYER,
 };
+
+use crate::command::brigadier::CommandSyntaxError;
+use crate::command::execution::SteelCommandContext;
+use crate::command::{
+    brigadier::CommandNodeBuilder,
+    execution::{CommandSource, SteelArgumentType, SteelCommandRuntime, argument, literal},
+    registration::CommandRegistration,
+};
+use crate::entity::{Entity, EntityMethods};
+use crate::player::Player;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("spectate"), |_| command())
@@ -109,9 +110,9 @@ fn spectate(
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
     use crate::command::brigadier::{CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 
