@@ -1,16 +1,8 @@
 //! Vanilla say command.
 
-use super::super::{
-    brigadier::CommandNodeBuilder,
-    execution::{CommandSource, SteelCommandRuntime, literal},
-    registration::CommandRegistration,
-};
-use crate::command::brigadier::{ArgumentType, CommandSyntaxError, SuggestionsBuilder};
-use crate::command::execution::{
-    SteelArgumentType, SteelCommandContext, SteelSuggestionContext, argument,
-};
-use crate::entity::attribute::{AttributeMap, AttributeModifier};
-use crate::entity::{LivingEntity, SharedEntity};
+use text_components::TextComponent;
+use text_components::translation::Translation;
+
 use steel_registry::attribute::{AttributeModifierOperation, AttributeRef};
 use steel_utils::Identifier;
 use steel_utils::translations::{
@@ -21,8 +13,18 @@ use steel_utils::translations::{
     COMMANDS_ATTRIBUTE_MODIFIER_REMOVE_SUCCESS, COMMANDS_ATTRIBUTE_MODIFIER_VALUE_GET_SUCCESS,
     COMMANDS_ATTRIBUTE_VALUE_GET_SUCCESS,
 };
-use text_components::TextComponent;
-use text_components::translation::Translation;
+
+use crate::command::brigadier::{ArgumentType, CommandSyntaxError, SuggestionsBuilder};
+use crate::command::execution::{
+    SteelArgumentType, SteelCommandContext, SteelSuggestionContext, argument,
+};
+use crate::command::{
+    brigadier::CommandNodeBuilder,
+    execution::{CommandSource, SteelCommandRuntime, literal},
+    registration::CommandRegistration,
+};
+use crate::entity::attribute::{AttributeMap, AttributeModifier};
+use crate::entity::{LivingEntity, SharedEntity};
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("attribute"), |_| command())
@@ -388,9 +390,9 @@ fn get_attribute_description(attribute: AttributeRef) -> TextComponent {
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
     use crate::command::brigadier::{CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 
