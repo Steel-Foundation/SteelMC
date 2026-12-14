@@ -6,6 +6,7 @@ use steel_registry::{vanilla_damage_types, vanilla_entities};
 use steel_utils::WorldAabb;
 
 use crate::enchantment_helper::{self, EnchantmentPostAttackContext};
+use crate::entity::Living;
 use crate::entity::damage::DamageSource;
 use crate::entity::entity;
 use crate::entity::prelude::*;
@@ -91,14 +92,14 @@ fn try_set_position<E: AbstractWindCharge>(
 }
 
 fn can_collide_with<E: AbstractWindCharge>(charge: &E, other: &dyn Entity) -> bool {
-    !other.is_abstract_wind_charge() && entity::can_collide_with(charge, other)
+    !other.is_type::<dyn AbstractWindCharge>() && entity::can_collide_with(charge, other)
 }
 
 fn can_hit_entity<E: AbstractWindCharge + hurting::HurtingProjectile>(
     charge: &E,
     target: &dyn Entity,
 ) -> bool {
-    !target.is_abstract_wind_charge()
+    !target.is_type::<dyn AbstractWindCharge>()
         && target.entity_type() != &vanilla_entities::END_CRYSTAL
         && hurting::can_hit_entity(charge, target)
 }
@@ -118,8 +119,8 @@ fn on_hit_entity<E: AbstractWindCharge + hurting::HurtingProjectile>(
     let owner = charge
         .projectile()
         .owner()
-        .filter(|owner| owner.is_living_entity());
-    if let Some(living_owner) = owner.as_ref().and_then(|owner| owner.as_living_entity()) {
+        .filter(|owner| owner.is_type::<Living<'_>>());
+    if let Some(living_owner) = owner.as_ref().and_then(|owner| owner.cast::<Living<'_>>()) {
         living_owner.set_last_hurt_mob(Some(target));
     }
 
@@ -128,7 +129,7 @@ fn on_hit_entity<E: AbstractWindCharge + hurting::HurtingProjectile>(
     if let Some(owner) = owner {
         source = source.with_causing_entity(owner);
     }
-    if target.hurt(&world, &source, ENTITY_HIT_DAMAGE) && target.is_living_entity() {
+    if target.hurt(&world, &source, ENTITY_HIT_DAMAGE) && target.is_type::<Living<'_>>() {
         let context = EnchantmentPostAttackContext::new(target, &source);
         enchantment_helper::do_post_attack_effects(&world, target.as_ref(), &context);
     }

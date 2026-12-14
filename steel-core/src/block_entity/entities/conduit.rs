@@ -21,6 +21,8 @@ use steel_utils::{
 };
 
 use crate::block_entity::{BlockEntity, BlockEntityBase};
+use crate::entity::Enemy;
+use crate::entity::Living;
 use crate::entity::damage::DamageSource;
 use crate::entity::prelude::*;
 use crate::entity::{Entity as _, EntityReference, MobEffectInstance, SharedEntity};
@@ -185,7 +187,7 @@ impl ConduitBlockEntity {
                 1.0,
                 None,
             );
-            if target.is_living_entity() {
+            if target.is_type::<Living<'_>>() {
                 target.hurt(
                     world,
                     &DamageSource::environment(&vanilla_damage_types::MAGIC),
@@ -230,7 +232,9 @@ impl ConduitBlockEntity {
     fn select_new_target(world: &Arc<World>, pos: BlockPos) -> Option<EntityReference> {
         let aabb = BlockLocalAabb::FULL_BLOCK.at_block(pos).inflate(KILL_RANGE);
         let candidates = world.get_entities_in_aabb_matching(&aabb, |entity| {
-            entity.as_living_entity().is_some() && entity.is_enemy() && entity.is_in_water_or_rain()
+            entity.is_type::<Living<'_>>()
+                && entity.is_type::<dyn Enemy>()
+                && entity.is_in_water_or_rain()
         });
         if candidates.is_empty() {
             return None;
@@ -242,7 +246,7 @@ impl ConduitBlockEntity {
     fn living_entity(reference: &EntityReference, world: &World) -> Option<SharedEntity> {
         reference
             .get_entity(world)
-            .filter(|entity| entity.as_living_entity().is_some())
+            .filter(|entity| entity.is_type::<Living<'_>>())
     }
 }
 

@@ -8,6 +8,8 @@ use steel_utils::random::{Random, RandomSource};
 use steel_utils::{Downcast as _, DowncastType};
 
 use super::SpawnSite;
+use crate::entity::EntityCast as _;
+use crate::entity::Mob;
 use crate::entity::ageable::BABY_START_AGE;
 use crate::entity::{Ageable, AgeableMobGroupData, Entity, MobSpawnState};
 use crate::inventory::equipment::EquipmentSlot;
@@ -194,7 +196,7 @@ pub(crate) fn required_variant<T>(variant: Option<T>) -> T {
 
 impl SpawnData<'_> {
     pub(super) fn apply(&self, entity: &dyn Entity) -> Result<(), SpawnInitError> {
-        let Some(mob) = entity.as_mob() else {
+        let Some(mob) = entity.cast::<Mob<'_>>() else {
             return Err(SpawnInitError::ExpectedMob);
         };
 

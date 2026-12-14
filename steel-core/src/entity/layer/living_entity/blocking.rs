@@ -9,6 +9,7 @@ use super::{
 use crate::behavior::ITEM_BEHAVIORS;
 use crate::entity::blocks_attacks;
 use crate::entity::prelude::*;
+use crate::player::Player;
 
 const PARTIAL_BLOCK_KNOCKBACK: f64 = 0.5;
 
@@ -79,7 +80,7 @@ impl Living<'_> {
             && !source.is(vanilla_damage_type_tags::DamageTypeTag::IS_PROJECTILE)
             && let Some(attacker) = source
                 .direct_entity()
-                .and_then(|entity| entity.as_living_entity())
+                .and_then(|entity| entity.cast::<Living<'_>>())
         {
             self.block_using_item(world, &attacker, source, damage, damage_blocked >= damage);
         }
@@ -98,7 +99,7 @@ impl Living<'_> {
             .filter(|_| self.is_using_item());
         if let Some(active) = active
             && (active.hand() != InteractionHand::MainHand
-                || self.as_player().is_some_and(|player| {
+                || self.cast::<Player>().is_some_and(|player| {
                     !player
                         .inventory
                         .lock()

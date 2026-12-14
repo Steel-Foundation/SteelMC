@@ -3,8 +3,11 @@ use steel_utils::{DowncastTypeKey, WorldAabb};
 
 use super::selector::{Goal, GoalControls};
 use super::target_goal::{TargetGoalBase, follow_distance};
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 use crate::entity::ai::targeting::TargetingConditions;
 use crate::entity::{Mob, SharedEntity};
+use crate::player::Player;
 
 const ALERT_RANGE_Y: f64 = 10.0;
 const UNSEEN_MEMORY_TICKS: i32 = 300;
@@ -81,14 +84,14 @@ impl HurtByTargetGoal {
                 return false;
             }
 
-            let Some(other) = entity.as_mob() else {
+            let Some(other) = entity.cast::<Mob<'_>>() else {
                 return false;
             };
 
             //TODO tamable animal owner check is required here
             other.target().is_none() && !other.is_allied_to(hurt_by_mob.as_ref())
         }) {
-            if let Some(other) = entity.as_mob() {
+            if let Some(other) = entity.cast::<Mob<'_>>() {
                 let _ = other.set_target(Some(hurt_by_mob));
             }
         }
@@ -122,7 +125,7 @@ impl Goal for HurtByTargetGoal {
             return false;
         }
 
-        if hurt_by_mob.as_player().is_some()
+        if hurt_by_mob.is_type::<Player>()
             && mob
                 .level()
                 .is_some_and(|world| world.get_game_rule(&UNIVERSAL_ANGER))
@@ -132,7 +135,7 @@ impl Goal for HurtByTargetGoal {
 
         self.target_goal.can_attack(
             mob,
-            hurt_by_mob.as_living_entity().as_ref(),
+            hurt_by_mob.cast::<Living<'_>>().as_ref(),
             &self.targeting,
         )
     }

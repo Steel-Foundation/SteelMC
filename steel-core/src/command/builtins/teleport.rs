@@ -18,6 +18,7 @@ use crate::command::{
     registration::CommandRegistration,
 };
 use crate::entity::prelude::*;
+use crate::player::Player;
 use crate::{
     entity::{Entity, EntityAnchor, SharedEntity, change_entity_world},
     portal::{TeleportPostTransition, TeleportTransition},
@@ -273,7 +274,7 @@ fn perform_teleport(
     transition: TeleportTransition,
     facing: Option<&TeleportFacing>,
 ) {
-    if let Some(player) = target.as_player() {
+    if let Some(player) = target.cast::<Player>() {
         if player.living().is_sleeping() {
             player.living().stop_sleeping();
         }
@@ -293,7 +294,7 @@ fn perform_teleport(
     }
 
     target.land_after_teleport();
-    if let Some(pathfinder) = target.as_pathfinder_mob() {
+    if let Some(pathfinder) = target.cast::<PathfinderLayer>() {
         pathfinder.mob_base().navigation().lock().stop();
     }
 }
