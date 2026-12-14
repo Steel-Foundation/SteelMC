@@ -341,12 +341,17 @@ fn domain_worlds_share_sequences_and_domains_stay_isolated() {
         assert_eq!(domains.save(&worlds).await.expect("clean save"), 0);
     });
 }
+fn draw_bounded(sequences: &RandomSequences, id: &Identifier) -> i32 {
+    sequences
+        .with_random(id, |rng| Ok(rng.next_i32_bounded(1000)))
+        .expect("sequence draw")
+}
 
 fn draw_three(sequences: &RandomSequences, id: &Identifier) -> [i32; 3] {
     [
-        sequences.with_sequence(id, |rng| rng.next_i32_bounded(1000)),
-        sequences.with_sequence(id, |rng| rng.next_i32_bounded(1000)),
-        sequences.with_sequence(id, |rng| rng.next_i32_bounded(1000)),
+        draw_bounded(sequences, id),
+        draw_bounded(sequences, id),
+        draw_bounded(sequences, id),
     ]
 }
 
@@ -394,8 +399,8 @@ fn reset_all_with_defaults_clears_and_updates_future_sequences() {
     let id_a = Identifier::vanilla_static("a");
     let id_b = Identifier::vanilla_static("b");
 
-    let _ = sequences.with_sequence(&id_a, |rng| rng.next_i32_bounded(1000));
-    let _ = sequences.with_sequence(&id_b, |rng| rng.next_i32_bounded(1000));
+    let _ = draw_bounded(&sequences, &id_a);
+    let _ = draw_bounded(&sequences, &id_b);
 
     sequences.set_seed_defaults(99, false, false);
     let cleared = sequences.reset_all();
@@ -414,11 +419,11 @@ fn persistence_roundtrip_preserves_stream_and_defaults() {
     let id_b = Identifier::vanilla_static("after_reload");
 
     sequences.set_seed_defaults(7, false, false);
-    let _ = sequences.with_sequence(&id_a, |rng| rng.next_i32_bounded(1000));
-    let expected_next = sequences.with_sequence(&id_a, |rng| rng.next_i32_bounded(1000));
+    let _ = draw_bounded(&sequences, &id_a);
+    let expected_next = draw_bounded(&sequences, &id_a);
 
     sequences.reset(&id_a);
-    let _ = sequences.with_sequence(&id_a, |rng| rng.next_i32_bounded(1000));
+    let _ = draw_bounded(&sequences, &id_a);
 
     let (_, persistent) = sequences
         .pending_save()
@@ -428,7 +433,7 @@ fn persistence_roundtrip_preserves_stream_and_defaults() {
     let reloaded =
         RandomSequences::from_persistent(seed, persistent).expect("reload should succeed");
 
-    let actual_next = reloaded.with_sequence(&id_a, |rng| rng.next_i32_bounded(1000));
+    let actual_next = draw_bounded(&reloaded, &id_a);
     assert_eq!(actual_next, expected_next);
 
     reloaded.reset(&id_a);

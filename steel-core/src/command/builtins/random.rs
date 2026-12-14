@@ -1,16 +1,9 @@
 //! Vanilla random command.
 
-use super::super::{
-    brigadier::CommandNodeBuilder,
-    execution::{CommandSource, SteelCommandRuntime, literal},
-    registration::CommandRegistration,
-};
-use crate::command::brigadier::{ArgumentType, CommandSyntaxError, SuggestionsBuilder};
-use crate::command::execution::{
-    SteelArgumentType, SteelCommandContext, SteelSuggestionContext, argument, suggest_list,
-};
-use crate::loot::random_sequences::RandomSequences;
 use std::sync::Arc;
+
+use text_components::TextComponent;
+
 use steel_utils::Identifier;
 use steel_utils::random::Random as _;
 use steel_utils::random::xoroshiro::Xoroshiro;
@@ -19,7 +12,17 @@ use steel_utils::translations::{
     COMMANDS_RANDOM_RESET_ALL_SUCCESS, COMMANDS_RANDOM_RESET_SUCCESS, COMMANDS_RANDOM_ROLL,
     COMMANDS_RANDOM_SAMPLE_SUCCESS,
 };
-use text_components::TextComponent;
+
+use crate::command::brigadier::{ArgumentType, CommandSyntaxError, SuggestionsBuilder};
+use crate::command::execution::{
+    SteelArgumentType, SteelCommandContext, SteelSuggestionContext, argument, suggest_list,
+};
+use crate::command::{
+    brigadier::CommandNodeBuilder,
+    execution::{CommandSource, SteelCommandRuntime, literal},
+    registration::CommandRegistration,
+};
+use crate::loot::random_sequences::RandomSequences;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("random"), |_| command())
@@ -243,9 +246,9 @@ fn random_sequences(source: &CommandSource) -> Result<Arc<RandomSequences>, Comm
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use super::super::create_dispatcher;
     use super::*;
     use crate::command::brigadier::{CommandDispatcher, NodeId};
+    use crate::command::builtins::create_dispatcher;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 
