@@ -120,7 +120,11 @@ fn random_sample(
 
     let value: i32 = if let Ok(identifier) = ctx.identifier("sequence") {
         random_sequences(ctx.source())?
-            .with_sequence(identifier, |random| random.next_i32_bounded(bound) + min)
+            .with_random(
+                identifier,
+                |random| Ok(random.next_i32_bounded(bound) + min),
+            )
+            .map_err(|err| CommandSyntaxError::dynamic(TextComponent::plain(err.to_string())))?
     } else {
         Xoroshiro::from_seed(rand::random()).next_i32_bounded(bound) + min
     };
