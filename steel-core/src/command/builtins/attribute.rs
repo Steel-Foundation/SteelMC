@@ -24,7 +24,7 @@ use crate::command::{
     registration::CommandRegistration,
 };
 use crate::entity::attribute::{AttributeMap, AttributeModifier};
-use crate::entity::{LivingEntity, SharedEntity};
+use crate::entity::{EntityCast, Living, SharedEntity};
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("attribute"), |_| command())
@@ -132,14 +132,16 @@ fn with_attribute_map<R>(
     f(&mut attributes)
 }
 
-fn get_living_entity(entity: &SharedEntity) -> Result<&dyn LivingEntity, CommandSyntaxError> {
-    entity.as_living_entity().ok_or_else(|| {
-        CommandSyntaxError::dynamic(
+fn get_living_entity(entity: &SharedEntity) -> Result<Living, CommandSyntaxError> {
+    if let Some(living) = entity.cast::<Living<'_>>() {
+        Ok(living)
+    } else {
+        Err(CommandSyntaxError::dynamic(
             COMMANDS_ATTRIBUTE_FAILED_ENTITY
                 .message([entity.display_name()])
                 .component(),
-        )
-    })
+        ))
+    }
 }
 
 #[expect(
@@ -372,7 +374,7 @@ fn suggest_attribute_modifiers(
     let Ok(attribute) = c.attribute("attribute") else {
         return;
     };
-    let Some(living) = target.as_living_entity() else {
+    let Some(living) = target.cast::<Living<'_>>() else {
         return;
     };
 
