@@ -1,26 +1,23 @@
 use steel_macros::block_behavior;
 use steel_registry::{
+    TagRef,
     blocks::{
-        BlockRef,
+        Block, BlockRef,
         block_state_ext::BlockStateExt,
         properties::{BlockStateProperties, EnumProperty, IntProperty},
     },
     item_stack::ItemStack,
     items::ItemRef,
 };
-use steel_utils::{BlockPos, BlockStateId, Direction, Identifier};
+use steel_utils::{BlockPos, BlockStateId, Direction};
 
-use crate::{
-    behavior::{
-        BlockBehavior, BlockPlaceContext,
-        blocks::vegetation::{
-            Vegetation, default_surviving_state,
-            vegetation_block::{survival_update_shape, vegetation_can_survive},
-        },
-    },
-    block_entity::SharedBlockEntity,
-    world::{LevelReader, ScheduledTickAccess},
+use crate::behavior::blocks::vegetation::vegetation_block::{
+    survival_update_shape, vegetation_can_survive,
 };
+use crate::behavior::blocks::vegetation::{Vegetation, default_surviving_state};
+use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::block_entity::SharedBlockEntity;
+use crate::world::{LevelReader, ScheduledTickAccess};
 
 const AGE: &IntProperty = &BlockStateProperties::AGE_7;
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACING;
@@ -37,7 +34,7 @@ pub struct AttachedStemBlock {
     #[json_arg(vanilla_items)]
     seed: ItemRef,
     #[json_arg(vanilla_block_tags)]
-    support_blocks: Identifier,
+    support_blocks: TagRef<Block>,
 }
 
 impl AttachedStemBlock {
@@ -48,7 +45,7 @@ impl AttachedStemBlock {
         stem: BlockRef,
         fruit: BlockRef,
         seed: ItemRef,
-        support_blocks: Identifier,
+        support_blocks: TagRef<Block>,
     ) -> Self {
         Self {
             block,
@@ -98,7 +95,7 @@ impl BlockBehavior for AttachedStemBlock {
 
 impl Vegetation for AttachedStemBlock {
     fn may_place_on(&self, state: BlockStateId, _world: &dyn LevelReader, _pos: BlockPos) -> bool {
-        state.get_block().has_tag(&self.support_blocks)
+        state.get_block().has_tag(self.support_blocks)
     }
 }
 
@@ -108,12 +105,11 @@ mod tests {
         init_vanilla_registry, vanilla_block_tags::BlockTag, vanilla_blocks, vanilla_items,
     };
 
+    use super::*;
     use crate::{
         behavior::{BLOCK_BEHAVIORS, init_behaviors},
         test_support::TestLevel,
     };
-
-    use super::*;
 
     fn pumpkin_attached() -> AttachedStemBlock {
         AttachedStemBlock::new(

@@ -2,12 +2,12 @@ use std::sync::{Arc, Weak};
 
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
-use steel_utils::{UuidExt as _, locks::SyncMutex};
 use uuid::Uuid;
 
-use crate::world::World;
+use steel_utils::{UuidExt as _, locks::SyncMutex};
 
 use super::{SharedEntity, WeakEntity};
+use crate::world::World;
 
 /// A UUID reference that re-resolves removed entities within the same domain.
 ///

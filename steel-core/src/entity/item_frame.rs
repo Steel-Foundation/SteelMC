@@ -1,7 +1,8 @@
 //! Shared item-frame entity behavior.
 
-use super::HangingEntity;
 use steel_registry::item_stack::ItemStack;
+
+use super::HangingEntity;
 
 /// Vanilla `ItemFrame` behavior used by comparators.
 pub trait ItemFrame: HangingEntity {

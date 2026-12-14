@@ -14,6 +14,7 @@ use std::{
 use glam::DVec3;
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::mob_effect::MobEffectRef;
 use steel_registry::sound_event::SoundEventRef;
@@ -31,7 +32,8 @@ use crate::behavior::BLOCK_BEHAVIORS;
 use crate::block_entity::{BlockEntity, BlockEntityBase};
 use crate::chunk::heightmap::HeightmapType;
 use crate::chunk::light::MAX_LIGHT_LEVEL;
-use crate::entity::{LivingEntity as _, MobEffectInstance};
+use crate::entity::MobEffectInstance;
+use crate::entity::prelude::*;
 use crate::player::Player;
 use crate::world::World;
 
@@ -256,7 +258,7 @@ impl BeaconBlockEntity {
                     let state = world.get_block_state(BlockPos::new(layer_x, layer_y, layer_z));
                     if !REGISTRY.blocks.is_in_tag(
                         state.get_block(),
-                        &vanilla_block_tags::BlockTag::BEACON_BASE_BLOCKS,
+                        vanilla_block_tags::BlockTag::BEACON_BASE_BLOCKS,
                     ) {
                         valid = false;
                         break 'outer;
@@ -305,7 +307,7 @@ impl BeaconBlockEntity {
             let Some(player) = entity.downcast_ref::<Player>() else {
                 continue;
             };
-            player.add_mob_effect(
+            player.living().add_mob_effect(
                 MobEffectInstance::with_duration(primary, duration, base_amplifier)
                     .with_ambient(true)
                     .with_visible(true),
@@ -314,7 +316,7 @@ impl BeaconBlockEntity {
             if let Some(secondary) =
                 secondary.filter(|s| levels >= MAX_LEVELS && s.key != primary.key)
             {
-                player.add_mob_effect(
+                player.living().add_mob_effect(
                     MobEffectInstance::with_duration(secondary, duration, 0)
                         .with_ambient(true)
                         .with_visible(true),

@@ -7,6 +7,7 @@ use std::{
 };
 
 use rustc_hash::FxHashSet;
+
 use steel_protocol::packets::game::{
     BlockEntityInfo, ChunkPacketData, HeightmapType as ProtocolHeightmapType, Heightmaps,
     LightUpdatePacketData,
@@ -17,11 +18,11 @@ use steel_registry::{
     fluid::FluidRef,
     vanilla_blocks,
 };
+use steel_utils::locks::SyncMutex;
 use steel_utils::{
     BlockPos, BlockStateId, ChunkPos, Direction, PackedChunkLocalXZ, SectionPos, types::UpdateFlags,
 };
-
-use steel_utils::locks::SyncMutex;
+use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockEntityCreation, FLUID_BEHAVIORS};
 use crate::block_entity::{
@@ -48,7 +49,6 @@ use crate::world::tick_scheduler::{
     TickSchedulerError,
 };
 use crate::world::{World, game_event::GameEventListenerCount};
-use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
 /// Borrowed capability for Full-only live world access.
 ///

@@ -135,7 +135,7 @@ pub(super) fn blocks_attacks_component_token(value: &Value) -> TokenStream {
         vanilla_components::BlocksAttacks::from_extracted_shield(
             #block_delay_seconds,
             vanilla_components::ItemDamageFunction::from_extracted(#threshold, #base, #factor),
-            crate::RegistryHolderSet::Tag(#bypassed_by),
+            crate::RegistryHolderSet::from_tag_key(#bypassed_by),
             #block_sound,
             #disabled_sound,
         )

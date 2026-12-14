@@ -11,12 +11,13 @@ use std::io::{Cursor, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+use text_components::TextComponent;
+
 use steel_utils::Identifier;
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::serial::{ReadFrom, WriteTo};
-use text_components::TextComponent;
 
 use crate::attribute::{AttributeModifierOperation, AttributeRef};
 use crate::equipment::{EquipmentSlot, EquipmentSlotGroup};
@@ -384,16 +385,16 @@ mod tests {
     use simdnbt::FromNbtTag;
     use simdnbt::borrow::{NbtTag as BorrowedNbtTag, read_tag};
     use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
     use steel_utils::Identifier;
     use steel_utils::codec::VarInt;
     use steel_utils::serial::{ReadFrom, WriteTo};
 
+    use super::{ItemAttributeModifierDisplay, ItemAttributeModifierEntry, ItemAttributeModifiers};
     use crate::attribute::AttributeModifierOperation;
     use crate::equipment::{EquipmentSlot, EquipmentSlotGroup};
     use crate::item_stack::ItemStack;
     use crate::{RegistryEntry, init_vanilla_registry, vanilla_attributes, vanilla_items};
-
-    use super::{ItemAttributeModifierDisplay, ItemAttributeModifierEntry, ItemAttributeModifiers};
 
     fn with_borrowed_tag<R>(tag: NbtTag, visitor: impl FnOnce(BorrowedNbtTag<'_, '_>) -> R) -> R {
         let mut bytes = Vec::new();

@@ -397,7 +397,7 @@ pub(super) fn holder_set_token(
             Identifier::from_str(tag)
                 .unwrap_or_else(|error| panic!("invalid {component} tag {value:?}: {error}"));
             let tag = identifier_token(tag);
-            quote! { crate::RegistryHolderSet::Tag(#tag) }
+            quote! { crate::RegistryHolderSet::from_tag_key(#tag) }
         }
         Value::String(value) => {
             let entry = direct_ref(value);

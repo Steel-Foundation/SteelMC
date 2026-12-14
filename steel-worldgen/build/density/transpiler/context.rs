@@ -6,10 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rustc_hash::FxHashMap;
-
 use proc_macro2::{Ident, TokenStream};
 use quote::format_ident;
+use rustc_hash::FxHashMap;
 
 use crate::density::BlendedNoise as BlendedNoiseConfig;
 // ── Internal types ──────────────────────────────────────────────────────────

@@ -5,6 +5,7 @@ pub mod set;
 pub mod template_pool;
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::Identifier;
 
 use crate::RegistryTags;
@@ -96,7 +97,7 @@ crate::impl_registry_ext!(
     structures_by_id,
     structures_by_key
 );
-crate::impl_tagged_registry!(StructureRegistry, structures_by_key, "structure");
+crate::impl_tagged_registry!(StructureRegistry, "structure");
 
 crate::impl_registry_entry_eq!(StructureData);
 
@@ -364,9 +365,8 @@ pub enum HeightProviderData {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Registry, TaggedRegistryExt};
-
     use super::*;
+    use crate::{Registry, TaggedRegistryExt};
 
     #[test]
     fn vanilla_structure_tags_are_registered() {

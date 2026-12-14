@@ -4,6 +4,7 @@
 //! item component patch.
 
 use rustc_hash::FxHashSet;
+
 use steel_registry::data_components::{
     Component, ComponentPatchEntry, DataComponentMap, DataComponentType,
     vanilla_components::{BLOCK_ENTITY_DATA, BLOCK_STATE},

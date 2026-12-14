@@ -3,7 +3,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use super::super::{
+use crate::command::brigadier::{
     ArgumentType, CommandDispatcher, CommandNodeBuilder, CommandRedirectTarget, CommandRequirement,
     NodeId, NodeKind, RegistrationError, RegistrationErrorKind, argument, literal,
     node::CommandNode,

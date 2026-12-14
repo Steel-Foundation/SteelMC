@@ -1,11 +1,12 @@
 //! Position helpers shared by commands that move players.
 
 use glam::DVec3;
-use steel_math::wrap_degrees;
-use steel_utils::{BlockPos, translations};
 use text_components::TextComponent;
 
-use super::super::brigadier::CommandSyntaxError;
+use steel_math::wrap_degrees;
+use steel_utils::{BlockPos, translations};
+
+use crate::command::brigadier::CommandSyntaxError;
 use crate::world::World;
 
 pub(super) fn ensure_spawnable_position(position: DVec3) -> Result<(), CommandSyntaxError> {

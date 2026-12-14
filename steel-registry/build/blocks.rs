@@ -10,11 +10,10 @@
 use core::panic;
 use std::{borrow::Cow, fs, path::Path};
 
-use rustc_hash::FxHashMap;
-
 use heck::{ToShoutySnakeCase, ToUpperCamelCase};
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
+use rustc_hash::FxHashMap;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize, Clone)]

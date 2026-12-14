@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::SoundSource;
+use steel_registry::equipment::EquipmentSlotType;
+use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_block_tags::BlockTag};
 use steel_registry::{
     data_components::vanilla_components::MAP_ID, item_stack::ItemStack, sound_events,
     stat::vanilla_stat_types, vanilla_items,
@@ -9,7 +11,9 @@ use steel_registry::{
 use steel_utils::{BlockPos, locks::SyncMutex};
 
 use crate::behavior::UseOnContext;
+use crate::entity::EntityCast as _;
 use crate::inventory::container::Container;
+use crate::player::Player;
 use crate::{
     behavior::{InteractionResult, InventoryTickContext, ItemBehavior, UseItemContext},
     entity::Entity,
@@ -17,8 +21,6 @@ use crate::{
     player::player_inventory::Prediction,
     world::World,
 };
-use steel_registry::equipment::EquipmentSlotType;
-use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_block_tags::BlockTag};
 
 /// Creates a new filled map when an empty map is used.
 #[item_behavior]
@@ -79,6 +81,28 @@ impl MapItem {
         unlimited_tracking: bool,
     ) -> ItemStack {
         let mut stack = ItemStack::new(&vanilla_items::FILLED_MAP);
+        Self::apply_new_saved_data(
+            world,
+            &mut stack,
+            origin_x,
+            origin_z,
+            scale,
+            tracking_position,
+            unlimited_tracking,
+        );
+        stack
+    }
+
+    /// Adds saved map data to the supplied stack without changing its item type.
+    pub fn apply_new_saved_data(
+        world: &World,
+        stack: &mut ItemStack,
+        origin_x: i32,
+        origin_z: i32,
+        scale: i8,
+        tracking_position: bool,
+        unlimited_tracking: bool,
+    ) {
         let data = MapItemSavedData::create_fresh(
             f64::from(origin_x),
             f64::from(origin_z),
@@ -88,7 +112,6 @@ impl MapItem {
             world.key.clone(),
         );
         stack.set(MAP_ID, world.add_map_data(data));
-        stack
     }
 
     /// Resolves this stack's map data in the world's domain.
@@ -111,7 +134,7 @@ impl ItemBehavior for MapItem {
             .world
             .get_block_state(pos)
             .get_block()
-            .has_tag(&BlockTag::BANNERS)
+            .has_tag(BlockTag::BANNERS)
         {
             return super::block_transformer::use_on(context);
         }
@@ -131,7 +154,7 @@ impl ItemBehavior for MapItem {
         let Some(data) = Self::get_saved_data(context.world, &stack) else {
             return;
         };
-        let Some(player) = context.owner.as_player() else {
+        let Some(player) = context.owner.cast::<Player>() else {
             return;
         };
         let Some(player) = context.world.players.get_by_uuid(&player.gameprofile.id()) else {

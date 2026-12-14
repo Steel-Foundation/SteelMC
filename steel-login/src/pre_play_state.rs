@@ -280,9 +280,10 @@ impl PrePlayState {
 
 #[cfg(test)]
 mod tests {
+    use uuid::Uuid;
+
     use steel_core::player::{GameProfile, offline_uuid};
     use steel_protocol::utils::ConnectionProtocol;
-    use uuid::Uuid;
 
     use super::{ConfigurationPhase, LoginPhase, PrePlayPacket, PrePlayPhase, PrePlayState};
 

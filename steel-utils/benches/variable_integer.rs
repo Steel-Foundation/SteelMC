@@ -6,6 +6,7 @@ use std::{
 };
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+
 use steel_utils::{
     FrontVec,
     codec::{VarInt, VarLong},

@@ -8,7 +8,6 @@
 //! - Slots 36-44: Hotbar (9)
 //! - Slot 45: Offhand
 
-use crate::player::player_inventory::Prediction;
 use std::sync::Arc;
 
 use steel_registry::item_stack::ItemStack;
@@ -18,6 +17,7 @@ use crate::inventory::container::{CraftingContainer, ResultContainer};
 use crate::inventory::prelude::*;
 use crate::inventory::slots::{ArmorSlot, CraftingHandler};
 use crate::player::Player;
+use crate::player::player_inventory::Prediction;
 use crate::player::player_inventory::{PlayerInventory, armor_equipment};
 
 /// Container ID for the player inventory (always 0).

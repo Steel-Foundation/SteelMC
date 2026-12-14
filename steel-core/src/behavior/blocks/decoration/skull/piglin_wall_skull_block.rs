@@ -1,14 +1,16 @@
+use std::sync::{Arc, Weak};
+
+use steel_macros::block_behavior;
+use steel_registry::blocks::BlockRef;
+use steel_registry::item_stack::ItemStack;
+use steel_utils::{BlockPos, BlockStateId};
+
 use crate::behavior::blocks::WallSkullBlock;
 use crate::behavior::blocks::decoration::skull::abstract_skull_block::AbstractSkullBlock;
 use crate::behavior::{BlockBehavior, BlockEntityCreation, BlockLootContext, BlockPlaceContext};
 use crate::block_entity::SharedBlockEntity;
 use crate::entity::ai::path::PathComputationType;
 use crate::world::World;
-use std::sync::{Arc, Weak};
-use steel_macros::block_behavior;
-use steel_registry::blocks::BlockRef;
-use steel_registry::item_stack::ItemStack;
-use steel_utils::{BlockPos, BlockStateId};
 
 /// Behavior for piglin wall skull blocks.
 #[block_behavior]

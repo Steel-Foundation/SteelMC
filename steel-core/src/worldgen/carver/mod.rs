@@ -13,6 +13,7 @@ use std::{
 
 use glam::IVec3;
 use smallvec::SmallVec;
+
 use steel_math::lerp2;
 use steel_math::trig;
 use steel_registry::REGISTRY;
@@ -21,14 +22,14 @@ use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_utils::ChunkPos;
 use steel_utils::{BlockPos, BlockStateId, Identifier};
 use steel_worldgen::density::DimensionNoises;
+use steel_worldgen::noise::OreVeinifier;
+use steel_worldgen::noise::{Aquifer, AquiferResult};
 use steel_worldgen::surface::{SurfaceConditionNoiseCache, SurfaceRuleContext};
 
 use crate::chunk::heightmap::Heightmap;
 use crate::worldgen::generator::{GenerationChunk, TerrainPhase};
 use crate::worldgen::material_ore_vein_column_range;
 use crate::worldgen::surface::SurfaceSystem;
-use steel_worldgen::noise::OreVeinifier;
-use steel_worldgen::noise::{Aquifer, AquiferResult};
 
 pub mod canyon;
 pub mod cave;
@@ -547,10 +548,10 @@ pub fn can_reach(
 
 #[cfg(test)]
 mod tests {
-    use crate::chunk::heightmap::{Heightmap, HeightmapType};
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
     use super::steep_material_condition;
+    use crate::chunk::heightmap::{Heightmap, HeightmapType};
 
     fn flat_world_surface(highest_taken: i32) -> Heightmap {
         let mut heightmap = Heightmap::new(

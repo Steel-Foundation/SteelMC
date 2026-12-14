@@ -4,6 +4,7 @@ use std::io::{Cursor, Error, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::nbt::NbtNumeric as _;
@@ -70,6 +71,21 @@ impl KineticWeaponCondition {
     #[must_use]
     pub const fn min_relative_speed(&self) -> f32 {
         self.min_relative_speed
+    }
+
+    /// Returns whether this action applies; speeds are in blocks per second and
+    /// `entity_factor` scales both speed thresholds.
+    #[must_use]
+    pub fn test(
+        &self,
+        ticks_used: i32,
+        attacker_speed: f64,
+        relative_speed: f64,
+        entity_factor: f64,
+    ) -> bool {
+        ticks_used <= self.max_duration_ticks
+            && attacker_speed >= f64::from(self.min_speed) * entity_factor
+            && relative_speed >= f64::from(self.min_relative_speed) * entity_factor
     }
 
     fn to_nbt_tag_ref(&self) -> NbtTag {
@@ -460,6 +476,7 @@ mod tests {
     use std::io::Cursor;
 
     use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+
     use steel_utils::hash::HashComponent as _;
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 

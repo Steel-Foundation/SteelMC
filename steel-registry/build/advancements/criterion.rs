@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
+
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+
 use steel_utils::Identifier;
 
 #[derive(Deserialize)]
