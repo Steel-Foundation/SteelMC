@@ -1,11 +1,12 @@
-use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
-use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::string::String;
 use std::sync::Arc;
 use std::{fs, path::PathBuf};
+
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use serde::Deserialize;
 
 use super::surface_rules::{SurfaceRuleJson, collect_ore_veins, generate_surface_rule_function};
 use super::transpiler::material_ore;
@@ -1419,7 +1420,7 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
 
             #[inline]
             fn compute_noise_column(&self, x: i32, block_ys: &[i32], z: i32, out: &mut [f32]) {
-                self.blended_noise.compute_column(x, block_ys, z, out);
+                self.blended_noise.compute_grid_column::<#settings_struct>(x, block_ys, z, out);
             }
 
             #[inline]

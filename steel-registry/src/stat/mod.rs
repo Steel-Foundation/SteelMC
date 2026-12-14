@@ -3,19 +3,19 @@ mod registry;
 pub mod vanilla_stat_types;
 
 // Re-export some core types
+use std::fmt::{Debug, Display, Formatter};
+use std::hash::{Hash, Hasher};
+use std::io::{Cursor, Write};
+
+use steel_utils::Identifier;
+use steel_utils::codec::VarInt;
+use steel_utils::serial::{ReadFrom, WriteTo};
+
+use crate::{REGISTRY, RegistryEntry, RegistryExt};
 pub use registry::{
     StatType, StatTypeEntry, StatTypeEntryRef, StatTypeRef, StatTypeRegistry, StatValueRegistry,
     StatValueRegistryData, StatValueRegistryEntry,
 };
-
-use std::fmt::{Debug, Display, Formatter};
-use std::hash::{Hash, Hasher};
-
-use crate::{REGISTRY, RegistryEntry, RegistryExt};
-use std::io::{Cursor, Write};
-use steel_utils::Identifier;
-use steel_utils::codec::VarInt;
-use steel_utils::serial::{ReadFrom, WriteTo};
 
 /// Identifies a particular stat whose generic type is erased.
 /// This stat can also be encoded to and decoded from the network.
@@ -170,14 +170,16 @@ impl Hash for Stat {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
+    use steel_utils::Identifier;
+    use steel_utils::codec::VarInt;
+    use steel_utils::serial::{ReadFrom, WriteTo};
+
     use crate::items::ItemRegistry;
     use crate::stat::registry::StatValueRegistry;
     use crate::stat::{Stat, StatType, vanilla_stat_types};
     use crate::{REGISTRY, RegistryEntry, init_vanilla_registry, vanilla_items};
-    use std::io::Cursor;
-    use steel_utils::Identifier;
-    use steel_utils::codec::VarInt;
-    use steel_utils::serial::{ReadFrom, WriteTo};
 
     static UNREGISTERED_STAT_TYPE: StatType<ItemRegistry> =
         StatType::new(Identifier::new_static("test", "unregistered"));

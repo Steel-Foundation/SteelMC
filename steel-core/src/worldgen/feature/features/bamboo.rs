@@ -1,7 +1,7 @@
 use steel_registry::vanilla_block_tags::BlockTag;
 
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_bamboo_feature(
@@ -77,7 +77,7 @@ impl FeatureDecorationRunner {
                 let state = region.block_state(pos);
                 if state
                     .get_block()
-                    .has_tag(&BlockTag::BENEATH_BAMBOO_PODZOL_REPLACEABLE)
+                    .has_tag(BlockTag::BENEATH_BAMBOO_PODZOL_REPLACEABLE)
                 {
                     let _ = region.set_block_state(
                         pos,

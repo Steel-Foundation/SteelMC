@@ -1,4 +1,5 @@
 use super::*;
+use crate::entity::prelude::*;
 use crate::server::Server;
 
 #[derive(Clone, Copy)]
@@ -196,7 +197,7 @@ impl EntitySelector {
         };
         entities.retain(|entity| {
             entity
-                .as_player()
+                .cast::<Player>()
                 .is_none_or(|player| source.server().command_world_for_player(player).is_some())
         });
 
@@ -322,7 +323,7 @@ impl EntitySelector {
             return Ok(false);
         }
         if let Some(level) = self.level {
-            let Some(player) = entity.as_player() else {
+            let Some(player) = entity.cast::<Player>() else {
                 return Ok(false);
             };
             if !level.matches(player.experience.lock().level()) {
@@ -472,7 +473,7 @@ pub(super) fn game_mode_filter_matches(
     inverted: bool,
     entity: &dyn Entity,
 ) -> bool {
-    let Some(player) = entity.as_player() else {
+    let Some(player) = entity.cast::<Player>() else {
         return false;
     };
     (player.game_mode() == value) != inverted

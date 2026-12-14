@@ -20,6 +20,8 @@ use steel_utils::{
 };
 
 use crate::behavior::block::schedule_water_tick_if_waterlogged;
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 use crate::player::Player;
 use crate::{
     behavior::{
@@ -104,7 +106,7 @@ impl CampfireBlock {
     /// Whether `state` is a lit campfire or soul campfire.
     #[must_use]
     pub fn is_lit_campfire(state: BlockStateId) -> bool {
-        state.get_block().has_tag(&BlockTag::CAMPFIRES) && state.try_get_value(LIT) == Some(true)
+        state.get_block().has_tag(BlockTag::CAMPFIRES) && state.try_get_value(LIT) == Some(true)
     }
 
     /// The shared part of putting out a campfire (shovels, water potions,
@@ -160,7 +162,7 @@ impl BlockBehavior for CampfireBlock {
             }
         }
 
-        let douses = inv.with_item(|stack| stack.item().has_tag(&ItemTag::DOUSES_CAMPFIRES));
+        let douses = inv.with_item(|stack| stack.item().has_tag(ItemTag::DOUSES_CAMPFIRES));
         if douses && state.get_value(LIT) {
             world.level_event(level_events::SOUND_EXTINGUISH_FIRE, pos, 0, None);
             Self::douse(Some(player), world, pos);
@@ -198,12 +200,12 @@ impl BlockBehavior for CampfireBlock {
         state: BlockStateId,
         world: &Arc<World>,
         hit: &ClipHitResult,
-        projectile: &dyn Projectile,
+        projectile: &Projectile<'_>,
     ) {
         let Some(lit_state) = Self::projectile_lit_state(
             state,
             projectile.is_on_fire(),
-            projectile.projectile_may_interact(world, hit.block_pos),
+            projectile.may_interact(world, hit.block_pos),
         ) else {
             return;
         };
@@ -219,7 +221,7 @@ impl BlockBehavior for CampfireBlock {
         effect_collector: &mut InsideBlockEffectCollector,
         is_precise: bool,
     ) {
-        if let Some(damage) = self.contact_damage_amount(state, entity.is_living_entity()) {
+        if let Some(damage) = self.contact_damage_amount(state, entity.is_type::<Living<'_>>()) {
             entity.hurt(
                 world,
                 &DamageSource::environment(&vanilla_damage_types::CAMPFIRE),
@@ -292,11 +294,12 @@ impl BlockBehavior for CampfireBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::test_support::TestLevel;
     use steel_registry::{
         blocks::block_state_ext::BlockStateExt, init_vanilla_registry, vanilla_blocks,
     };
+
+    use super::*;
+    use crate::test_support::TestLevel;
 
     #[test]
     fn lit_campfire_damages_living_entities() {

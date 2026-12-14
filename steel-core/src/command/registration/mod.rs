@@ -3,8 +3,9 @@
 use std::{collections::BTreeSet, iter::once};
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use steel_utils::Identifier;
 use thiserror::Error;
+
+use steel_utils::Identifier;
 
 use super::{
     brigadier::{

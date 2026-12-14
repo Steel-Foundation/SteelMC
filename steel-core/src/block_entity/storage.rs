@@ -4,6 +4,7 @@ use std::{fmt, ptr, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
+
 use steel_utils::{BlockPos, BlockStateId, locks::SyncRwLock};
 
 #[cfg(test)]
@@ -568,6 +569,7 @@ mod tests {
     };
 
     use simdnbt::{borrow::BaseNbtCompound as BorrowedNbtCompound, owned::NbtCompound};
+
     use steel_registry::{init_vanilla_registry, vanilla_block_entity_types, vanilla_blocks};
     use steel_utils::{DowncastType, DowncastTypeKey, locks::SyncMutex};
 

@@ -5,6 +5,7 @@ use std::fs;
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
+
 use steel_utils::value_providers::{
     FloatProvider, HeightProvider, IntProvider, UniformIntProvider, VerticalAnchor,
     WeightedIntProvider,
@@ -21,14 +22,25 @@ mod structures;
 
 use common::{
     generate_block_holder_set, generate_block_ref, generate_block_ref_list,
-    generate_block_state_data, generate_block_state_provider_entry_ref, generate_box,
-    generate_configured_feature_entry_ref, generate_direction, generate_fluid_ref_list,
-    generate_fluid_state_data, generate_identifier, generate_offset, generate_option,
-    generate_placed_feature_entry_ref, generate_rotation, generate_vec, generate_vertical_anchor,
-    resource_name, sorted_json_files,
+    generate_block_state_data, generate_block_state_provider_entry_ref, generate_block_tag,
+    generate_box, generate_configured_feature_entry_ref, generate_direction,
+    generate_fluid_ref_list, generate_fluid_state_data, generate_identifier, generate_offset,
+    generate_option, generate_placed_feature_entry_ref, generate_rotation, generate_vec,
+    generate_vertical_anchor, resource_name, sorted_json_files,
 };
 use configured::generate_configured_feature_kind;
 pub(crate) use data::BlockStateProviderKind;
+use data::{
+    AboveRootPlacement, BlobFoliagePlacer, BlockColumnLayer, BlockHolderSet, BlockPredicate,
+    BlockStateData, ConfiguredFeatureKind, ConfiguredFeatureRef, DualNoiseProvider, EndSpike,
+    FeatureHeightmap, FeatureNoiseParameters, FeatureSize, FluidStateData, FoliagePlacer,
+    FoliagePlacerBase, GeodeBlockSettings, GeodeCrackSettings, GeodeLayerSettings,
+    HugeMushroomConfiguration, IdentifierList, MangroveRootPlacement, NoiseProvider,
+    NoiseThresholdProvider, OreTarget, PlacedFeatureData, PlacedFeatureRef, PlacementModifier,
+    RootPlacer, RuleBasedStateProviderRule, TemplateEntry, TreeDecorator, TrunkPlacer,
+    TrunkPlacerBase, VegetationPatchConfiguration, VerticalSurface, WeightedBlockState,
+    WeightedPlacedFeature, WeightedRandomPlacedFeature, WeightedTemplateEntry,
+};
 pub(crate) use nbt::generate_block_state_provider_kind_nbt;
 use placement::{
     generate_block_predicate, generate_placed_feature_data, generate_placed_feature_ref,
@@ -45,18 +57,6 @@ use structures::{
     generate_root_placer, generate_tree_decorator, generate_trunk_placer,
     generate_vertical_surface, generate_weighted_placed_feature,
     generate_weighted_random_placed_feature, generate_weighted_template_entry,
-};
-
-use data::{
-    AboveRootPlacement, BlobFoliagePlacer, BlockColumnLayer, BlockHolderSet, BlockPredicate,
-    BlockStateData, ConfiguredFeatureKind, ConfiguredFeatureRef, DualNoiseProvider, EndSpike,
-    FeatureHeightmap, FeatureNoiseParameters, FeatureSize, FluidStateData, FoliagePlacer,
-    FoliagePlacerBase, GeodeBlockSettings, GeodeCrackSettings, GeodeLayerSettings,
-    HugeMushroomConfiguration, IdentifierList, MangroveRootPlacement, NoiseProvider,
-    NoiseThresholdProvider, OreTarget, PlacedFeatureData, PlacedFeatureRef, PlacementModifier,
-    RootPlacer, RuleBasedStateProviderRule, TemplateEntry, TreeDecorator, TrunkPlacer,
-    TrunkPlacerBase, VegetationPatchConfiguration, VerticalSurface, WeightedBlockState,
-    WeightedPlacedFeature, WeightedRandomPlacedFeature, WeightedTemplateEntry,
 };
 
 pub(crate) fn build_configured() -> TokenStream {

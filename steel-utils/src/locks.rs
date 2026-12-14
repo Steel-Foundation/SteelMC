@@ -2,7 +2,7 @@
     clippy::disallowed_types,
     reason = "this module is the canonical definition of the allowed lock types"
 )]
-//! Lock wrappers for debug checks and deadlock prevention.
+//! The lock types used across Steel.
 
 use std::sync::Arc;
 

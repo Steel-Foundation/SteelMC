@@ -8,6 +8,7 @@ use std::{array, mem, ptr};
 
 use glam::IVec3;
 use rustc_hash::{FxHashMap, FxHashSet};
+
 use steel_registry::structure::{
     JigsawConfig, LiquidSettingsData, PoolAlias, StartHeight, StructureData,
 };
@@ -1413,8 +1414,9 @@ fn try_placing_children<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_registry::structure::DimensionPadding;
+
+    use super::*;
 
     fn bbox(min: IVec3, max: IVec3) -> BoundingBox {
         BoundingBox::new(min, max)

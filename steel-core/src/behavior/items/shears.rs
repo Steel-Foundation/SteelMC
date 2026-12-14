@@ -73,6 +73,8 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+    use text_components::TextComponent;
+
     use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
     use steel_registry::blocks::block_state_ext::BlockStateExt;
     use steel_registry::blocks::properties::BlockStateProperties;
@@ -85,14 +87,13 @@ mod tests {
     use steel_utils::serial::ReadFrom;
     use steel_utils::types::{InteractionHand, UpdateFlags};
     use steel_utils::{BlockPos, ChunkPos, Direction, SectionPos};
-    use text_components::TextComponent;
 
     use super::ShearsItem;
     use crate::behavior::blocks::vegetation::MAX_AGE;
     use crate::behavior::{BlockHitResult, InteractionResult, ItemBehavior, UseOnContext};
     use crate::bootstrap::init_globals;
     use crate::chunk::chunk_holder::ChunkHolder;
-    use crate::entity::Entity;
+    use crate::entity::prelude::*;
     use crate::player::connection::NetworkConnection;
     use crate::player::{Player, PlayerConnection, ResetReason};
     use crate::test_support::{

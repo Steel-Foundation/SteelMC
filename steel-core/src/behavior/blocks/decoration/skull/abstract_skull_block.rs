@@ -1,9 +1,5 @@
-use crate::behavior::{BlockBehavior, BlockEntityCreation, BlockLootContext, BlockPlaceContext};
-use crate::block_entity::entities::SkullBlockEntity;
-use crate::block_entity::{BLOCK_ENTITIES, SharedBlockEntity};
-use crate::entity::ai::path::PathComputationType;
-use crate::world::{SignalGetter, World};
 use std::sync::{Arc, Weak};
+
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty};
@@ -11,6 +7,12 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::{REGISTRY, vanilla_block_entity_types};
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, Downcast};
+
+use crate::behavior::{BlockBehavior, BlockEntityCreation, BlockLootContext, BlockPlaceContext};
+use crate::block_entity::entities::SkullBlockEntity;
+use crate::block_entity::{BLOCK_ENTITIES, SharedBlockEntity};
+use crate::entity::ai::path::PathComputationType;
+use crate::world::{SignalGetter, World};
 
 const POWERED: &BoolProperty = &BlockStateProperties::POWERED;
 

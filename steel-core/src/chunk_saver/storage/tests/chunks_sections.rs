@@ -1,7 +1,7 @@
-use super::*;
-
 use steel_registry::RegistryEntry as _;
 use steel_registry::vanilla_biomes;
+
+use super::*;
 
 #[test]
 #[should_panic(expected = "a chunk persisted as Full must have its Full runtime state initialized")]

@@ -1,8 +1,10 @@
 //! represent the different struct related to the progress of an advancement
-use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::time::SystemTime;
+
+use rustc_hash::FxHashMap;
+use serde::{Deserialize, Serialize};
+
 use steel_registry::advancement::AdvancementRequirement;
 use steel_registry::advancement::registry::{AdvancementIdx, FrozenAdvancementRegistry};
 

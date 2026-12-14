@@ -1,6 +1,7 @@
 use rustc_hash::FxHashMap;
 use simdnbt::ToNbtTag;
 use simdnbt::owned::NbtTag;
+
 use steel_utils::Identifier;
 
 /// Represents a full cat variant definition from a data pack JSON file.

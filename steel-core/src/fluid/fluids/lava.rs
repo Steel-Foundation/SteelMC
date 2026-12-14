@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_registry::REGISTRY;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::Direction;
@@ -19,6 +20,7 @@ use steel_utils::BlockPos;
 use steel_utils::BlockStateId;
 use steel_utils::types::UpdateFlags;
 
+use crate::entity::EntityFireAndFreeze;
 use crate::entity::{Entity, InsideBlockEffectCollector, InsideBlockEffectType};
 use crate::fluid::{FlowingFluid, FluidBehavior, get_flow as flowing_fluid_flow};
 use crate::fluid::{
@@ -155,7 +157,7 @@ impl FluidBehavior for LavaFluid {
         effect_collector.apply(InsideBlockEffectType::LavaIgnite);
         effect_collector.run_after(
             InsideBlockEffectType::LavaIgnite,
-            Box::new(Entity::lava_hurt),
+            Box::new(EntityFireAndFreeze::lava_hurt),
         );
     }
 

@@ -4,10 +4,10 @@
 //! Vanilla reads `EnvironmentAttributes.EYEBLOSSOM_OPEN`, which Steel lacks
 //! (the same gap documented on `EyeblossomBlock`).
 
-use crate::player::player_inventory::Prediction;
 use std::sync::{Arc, LazyLock};
 
 use rustc_hash::FxHashMap;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::item_stack::ItemStack;
@@ -22,6 +22,7 @@ use crate::behavior::{BlockBehavior, BlockPlaceContext, InteractionResult, Inven
 use crate::block_entity::SharedBlockEntity;
 use crate::entity::ai::path::PathComputationType;
 use crate::player::Player;
+use crate::player::player_inventory::Prediction;
 use crate::world::game_event::GameEventContext;
 use crate::world::{ScheduledTickAccess, World};
 
@@ -169,6 +170,7 @@ impl BlockBehavior for FlowerPotBlock {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_registry::blocks::block_state_ext::BlockStateExt as _;
     use steel_registry::{init_vanilla_registry, vanilla_items};
     use steel_utils::{ChunkPos, Direction};

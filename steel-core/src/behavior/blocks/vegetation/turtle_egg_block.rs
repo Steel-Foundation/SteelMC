@@ -25,6 +25,8 @@ use crate::behavior::block::{
 use crate::behavior::context::BlockPlaceContext;
 use crate::block_entity::SharedBlockEntity;
 use crate::entity::Entity;
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 use crate::player::Player;
 use crate::world::World;
 use crate::world::game_event::GameEventContext;
@@ -79,7 +81,7 @@ impl TurtleEggBlock {
         world
             .get_block_state(pos.below())
             .get_block()
-            .has_tag(&BlockTag::SAND)
+            .has_tag(BlockTag::SAND)
     }
 
     /// Rolls whether an egg should advance its cracking stage this random tick.
@@ -123,7 +125,7 @@ impl TurtleEggBlock {
         if entity_type == &vanilla_entities::TURTLE || entity_type == &vanilla_entities::BAT {
             return false;
         }
-        if !entity.is_living_entity() {
+        if !entity.is_type::<Living<'_>>() {
             return false;
         }
         entity_type == &vanilla_entities::PLAYER

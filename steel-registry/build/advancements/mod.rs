@@ -1,15 +1,18 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use heck::ToShoutySnakeCase;
+use proc_macro2::{Ident, Span, TokenStream};
+use quote::{ToTokens, quote};
+use serde::Deserialize;
+
+use steel_utils::Identifier;
+
 use crate::advancements::criterion::{CriterionJson, parse_criteria};
 use crate::advancements::display::{AdvancementDisplayJson, parse_display};
 use crate::generator_functions::{
     ResourceData, generate_identifier, generate_option, generate_vec, read_resources,
 };
-use heck::ToShoutySnakeCase;
-use proc_macro2::{Ident, Span, TokenStream};
-use quote::{ToTokens, quote};
-use serde::Deserialize;
-use std::collections::BTreeMap;
-use std::path::Path;
-use steel_utils::Identifier;
 
 mod criterion;
 mod display;
