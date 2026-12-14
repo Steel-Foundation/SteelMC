@@ -13,6 +13,8 @@ use crate::command::execution::{
     CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument, literal,
 };
 use crate::command::registration::CommandRegistration;
+use crate::entity::{EntityCast, EntityRiding};
+use crate::player::Player;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("ride"), |_| command())
@@ -41,13 +43,13 @@ fn mount(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, CommandSyntaxE
         ));
     }
 
-    if vehicle.as_player().is_some() {
+    if let Some(_player) = vehicle.cast::<Player>() {
         return Err(CommandSyntaxError::dynamic(
             COMMANDS_RIDE_MOUNT_FAILURE_CANT_RIDE_PLAYERS
                 .msg()
                 .component(),
         ));
-    }
+    };
 
     if target.id() == vehicle.id() || target.has_indirect_passenger(vehicle.as_ref()) {
         return Err(CommandSyntaxError::dynamic(
