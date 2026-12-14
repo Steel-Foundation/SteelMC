@@ -1,6 +1,6 @@
 //! Compiles the vanilla context number registries for lookups by item components.
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
@@ -41,24 +41,32 @@ fn entries<N: DeserializeOwned + ToTokens, F: DeserializeOwned>(
     let mut paths = Vec::new();
     collect(&root, &mut paths);
     paths.sort_unstable();
-    paths
-        .iter()
-        .map(|path| {
-            let relative = path
-                .strip_prefix(&root)
-                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-            let key = relative
-                .with_extension("")
-                .to_string_lossy()
-                .replace('\\', "/");
-            let provider = Compiler::read_input(path);
-            match provider {
-                NumberProvider::Constant(value) => quote! { #key => Some(Constant(#value)), },
-                _ => {
-                    let value = compile(compiler, &provider);
-                    quote! { #key => Some(Contextual(|ctx| #value)), }
-                }
-            }
-        })
-        .collect()
+    let mut arms = Vec::new();
+    let mut constants: BTreeMap<String, (TokenStream, Vec<String>)> = BTreeMap::new();
+    for path in &paths {
+        let relative = path
+            .strip_prefix(&root)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let key = relative
+            .with_extension("")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let provider: NumberProvider<N, F> = Compiler::read_input(path);
+        if let NumberProvider::Constant(value) = provider {
+            let value = value.into_token_stream();
+            let (_, keys) = constants
+                .entry(value.to_string())
+                .or_insert_with(|| (value, Vec::new()));
+            keys.push(key);
+        } else {
+            let value = compile(compiler, &provider);
+            arms.push(quote! { #key => Some(Contextual(|ctx| #value)), });
+        }
+    }
+    arms.extend(
+        constants
+            .into_values()
+            .map(|(value, keys)| quote! { #(#keys)|* => Some(Constant(#value)), }),
+    );
+    arms
 }

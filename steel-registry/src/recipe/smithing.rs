@@ -41,7 +41,9 @@ impl SmithingRecipe {
         }
     }
 
-    pub(super) fn ingredients(&self) -> (Option<&Ingredient>, &Ingredient, Option<&Ingredient>) {
+    pub(super) const fn ingredients(
+        &self,
+    ) -> (Option<&Ingredient>, &Ingredient, Option<&Ingredient>) {
         match self {
             Self::Transform(recipe) => (
                 recipe.template.as_ref(),

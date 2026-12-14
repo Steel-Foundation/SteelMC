@@ -62,7 +62,7 @@ impl Ingredient {
         match self {
             Self::Empty => Vec::new(),
             Self::Item(item) => vec![*item],
-            Self::Tag(tag) => tag_items(*tag),
+            Self::Tag(tag) => tag_items(tag),
             Self::Choice(items) => items.to_vec(),
         }
     }

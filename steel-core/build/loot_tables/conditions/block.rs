@@ -1,3 +1,5 @@
+use std::slice;
+
 use serde::Deserialize;
 
 use crate::loot_tables::{
@@ -29,7 +31,7 @@ impl CompileCondition for MatchBlock {
     fn compile(&self, _compiler: &mut Compiler) -> TokenStream {
         let Self { blocks, state, .. } = self;
         let blocks = match blocks {
-            HolderSet::Single(block) => std::slice::from_ref(block),
+            HolderSet::Single(block) => slice::from_ref(block),
             HolderSet::List(blocks) => blocks.as_slice(),
         };
         let blocks = blocks.iter().map(|block| ident(block));
