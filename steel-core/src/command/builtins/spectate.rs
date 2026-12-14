@@ -159,7 +159,7 @@ mod tests {
             dispatcher
                 .node(player)
                 .and_then(|node| node.argument_type()),
-            Some(&SteelArgumentType::entity())
+            Some(&SteelArgumentType::player())
         );
         assert!(matches!(
             dispatcher.node(player),
