@@ -132,7 +132,7 @@ fn with_attribute_map<R>(
     f(&mut attributes)
 }
 
-fn get_living_entity(entity: &SharedEntity) -> Result<Living, CommandSyntaxError> {
+fn get_living_entity(entity: &SharedEntity) -> Result<Living<'_>, CommandSyntaxError> {
     if let Some(living) = entity.cast::<Living<'_>>() {
         Ok(living)
     } else {
