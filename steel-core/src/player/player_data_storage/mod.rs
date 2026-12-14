@@ -43,7 +43,7 @@ use crate::player::player_data_storage::memory_storage::MemoryPlayerDataStorage;
 
 const PLAYER_MAGIC: [u8; 4] = *b"STLP";
 const GLOBAL_MAGIC: [u8; 4] = *b"STLG";
-const PLAYER_STORAGE_VERSION: u16 = 11;
+const PLAYER_STORAGE_VERSION: u16 = 12;
 const GLOBAL_STORAGE_VERSION: u16 = 1;
 const GLOBAL_PLAYER_DATA_VERSION: i32 = 1;
 
