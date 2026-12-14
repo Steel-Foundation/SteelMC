@@ -1,12 +1,9 @@
-//! Eye of ender entity implementation (`EyeOfEnderEntity`).
+//! Vanilla `EyeOfEnder`: a thrown ender eye flying toward a stronghold.
 //!
-//! Thrown by [`EnderEyeItem`](crate::behavior::items::EnderEyeItem) to point
-//! toward the nearest stronghold. Unlike its neighbors in this module, vanilla's
-//! `EyeOfEnderEntity` extends plain `Entity` (not `Projectile`/`ThrowableProjectile`)
-//! and drives its own position/velocity manually toward a stored target each tick,
-//! rather than using inherited projectile physics.
+//! Despite its package, vanilla's eye is a plain entity that steers itself,
+//! not a projectile.
 
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use glam::DVec3;
 use simdnbt::ToNbtTag;
@@ -19,249 +16,155 @@ use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_entity_data::EyeOfEnderEntityData;
 use steel_registry::{level_events, sound_events, vanilla_entities, vanilla_items};
+use steel_utils::BlockPos;
 use steel_utils::locks::SyncMutex;
-use steel_utils::{BlockPos, DowncastType, DowncastTypeKey};
 
+use crate::entity::EntityTable;
 use crate::entity::entities::ItemEntity;
-use crate::entity::{
-    Entity, EntityBase, EntityBaseLoad, EntityBaseState, EntitySyncedData, RemovalReason,
-    SharedEntity, next_entity_id,
-};
-use crate::world::World;
+use crate::entity::entity;
+use crate::entity::prelude::*;
+use crate::entity::{EntityBase, EntityProps, RemovalReason, next_entity_id};
 
-const LIFESPAN_TICKS: u32 = 80;
-
+const LIFE_TICKS: u32 = 80;
+/// One in this many throws shatters instead of dropping as an item.
+const SHATTER_CHANCE: i32 = 5;
+/// Targets further than this horizontally are replaced by a point this far
+/// along the way and [`TOO_FAR_SIGNAL_HEIGHT`] up.
 const TOO_FAR_DISTANCE: f64 = 12.0;
-
 const TOO_FAR_SIGNAL_HEIGHT: f64 = 8.0;
 
-const VELOCITY_LERP_ALPHA: f64 = 0.0025;
-
-const NEAR_TARGET_THRESHOLD: f64 = 1.0;
-
-const NEAR_TARGET_DAMPING: f64 = 0.8;
-
-const VERTICAL_NUDGE: f64 = 0.015;
-
-struct EyeOfEnderState {
-    target_pos: Option<DVec3>,
-
-    lifespan: u32,
-
-    drops_item: bool,
+mod steering {
+    pub const VELOCITY_LERP_ALPHA: f64 = 0.0025;
+    pub const NEAR_TARGET_THRESHOLD: f64 = 1.0;
+    pub const NEAR_TARGET_DAMPING: f64 = 0.8;
+    pub const VERTICAL_NUDGE: f64 = 0.015;
 }
 
-impl EyeOfEnderState {
-    const fn new() -> Self {
-        Self {
-            target_pos: None,
-            lifespan: 0,
-            drops_item: false,
-        }
-    }
+#[derive(Default)]
+struct Flight {
+    target: Option<DVec3>,
+    life: u32,
+    survive_after_death: bool,
 }
 
-/// A thrown eye of ender, seeking the nearest stronghold.
-///
-/// Mirrors vanilla's `EyeOfEnderEntity`:
-/// - Flies toward a target point set by `init_target_pos`
-/// - Despawns after 80 ticks, dropping itself (4/5 chance) or shattering
-/// - Not attackable
+/// A thrown eye of ender.
 #[entity_behavior(class = "EyeOfEnder")]
+#[derive(Entity)]
+#[entity(save = Self::save_item, load = Self::load_item)]
 pub struct EyeOfEnderEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
+    flight: SyncMutex<Flight>,
     entity_data: SyncMutex<EyeOfEnderEntityData>,
-    state: SyncMutex<EyeOfEnderState>,
 }
 
-// SAFETY: This key is owned by Steel and uniquely identifies `EyeOfEnderEntity`.
-unsafe impl DowncastType for EyeOfEnderEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/eye_of_ender");
+impl FromEntityBase for EyeOfEnderEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        let mut entity_data = EyeOfEnderEntityData::new();
+        entity_data.item_stack.set(Self::default_item());
+        Self {
+            base,
+            entity_type,
+            flight: SyncMutex::new(Flight::default()),
+            entity_data: SyncMutex::new(entity_data),
+        }
+    }
+}
+
+impl EntityTable for EyeOfEnderEntity {
+    type Layer = EntityLayer;
+    const ENTITY: EntityProps<Self> = EntityProps {
+        tick: Self::entity_tick,
+        attackable: |_| false,
+        ..EntityProps::new()
+    };
 }
 
 impl EyeOfEnderEntity {
-    /// Creates a new eye of ender with the default (plain ender eye) displayed item.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
-        Self::with_item(entity_type, id, position, Self::default_item(), world)
-    }
-
-    /// Creates a new eye of ender with the specified displayed item.
-    #[must_use]
-    pub fn with_item(
-        entity_type: EntityTypeRef,
-        id: i32,
-        position: DVec3,
-        item: ItemStack,
-        world: Weak<World>,
-    ) -> Self {
-        let mut entity_data = EyeOfEnderEntityData::new();
-        entity_data.item_stack.set(item);
-
-        Self {
-            base: EntityBase::new_with_state(
-                id,
-                EntityBaseState::new(position, entity_type.dimensions),
-                world,
-            ),
-            entity_type,
-            entity_data: SyncMutex::new(entity_data),
-            state: SyncMutex::new(EyeOfEnderState::new()),
-        }
-    }
-
-    /// Creates an eye of ender from saved data with restored base state.
-    #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
-        let mut entity_data = EyeOfEnderEntityData::new();
-        entity_data.item_stack.set(Self::default_item());
-
-        Self {
-            base: EntityBase::from_load(load, entity_type.dimensions),
-            entity_type,
-            entity_data: SyncMutex::new(entity_data),
-            state: SyncMutex::new(EyeOfEnderState::new()),
-        }
-    }
-
-    /// Vanilla `EyeOfEnderEntity.getItem` (private default): a plain ender eye.
     fn default_item() -> ItemStack {
         ItemStack::new(&vanilla_items::ENDER_EYE)
     }
 
-    /// Gets a clone of the displayed item stack.
+    /// The item this eye is shown as.
     #[must_use]
-    pub fn get_item(&self) -> ItemStack {
+    pub fn item(&self) -> ItemStack {
         self.entity_data.lock().item_stack.get().clone()
     }
 
-    /// Sets the displayed item stack.
-    pub fn set_item(&self, item: ItemStack) {
+    /// Shows this eye as a single `item`, or as a plain ender eye when empty.
+    pub fn set_item(&self, item: &ItemStack) {
+        let item = if item.is_empty() {
+            Self::default_item()
+        } else {
+            item.copy_with_count(1)
+        };
         self.entity_data.lock().item_stack.set(item);
     }
 
-    /// Sets the point this eye flies toward, resets its lifespan, and rerolls
-    /// whether it will drop itself when it expires.
-    pub fn init_target_pos(&self, pos: DVec3) {
-        let diff = pos - self.position();
-        let horizontal_dist = DVec3::new(diff.x, 0.0, diff.z).length();
-
-        let target = if horizontal_dist > TOO_FAR_DISTANCE {
-            self.position()
+    /// `EyeOfEnder.signalTo`: flies toward `target`, or toward a point up and
+    /// along the way when it is far, and decides whether to drop on expiry.
+    pub fn signal_to(&self, target: DVec3) {
+        let position = self.position();
+        let delta = target - position;
+        let horizontal_distance = DVec3::new(delta.x, 0.0, delta.z).length();
+        let target = if horizontal_distance > TOO_FAR_DISTANCE {
+            position
                 + DVec3::new(
-                    diff.x / horizontal_dist * TOO_FAR_DISTANCE,
+                    delta.x / horizontal_distance * TOO_FAR_DISTANCE,
                     TOO_FAR_SIGNAL_HEIGHT,
-                    diff.z / horizontal_dist * TOO_FAR_DISTANCE,
+                    delta.z / horizontal_distance * TOO_FAR_DISTANCE,
                 )
         } else {
-            pos
+            target
         };
 
-        let mut state = self.state.lock();
-        state.target_pos = Some(target);
-        state.lifespan = 0;
-        state.drops_item = rand::random_range(0..5) > 0;
+        let mut flight = self.flight.lock();
+        flight.target = Some(target);
+        flight.life = 0;
+        flight.survive_after_death = rand::random_range(0..SHATTER_CHANCE) > 0;
     }
 
-    /// Vanilla `EyeOfEnderEntity.updateVelocity` (static).
-    ///
-    /// Deliberate divergence: vanilla computes `lv.multiply(e / d)` without
-    /// guarding `d`, so an eye sitting exactly on its target's X/Z divides by
-    /// zero and poisons its own position with `NaN`. Steel asserts positions are
-    /// finite, which would turn that into a world-tick panic, so the horizontal
-    /// term is skipped when there is no horizontal distance left to cover. The
-    /// vertical nudge still applies, matching what vanilla does for every
-    /// non-degenerate input.
-    fn update_velocity(velocity: DVec3, current_pos: DVec3, target_pos: DVec3) -> DVec3 {
-        let horizontal = DVec3::new(
-            target_pos.x - current_pos.x,
-            0.0,
-            target_pos.z - current_pos.z,
-        );
-        let d = horizontal.length();
-        let mut e = lerp(
-            VELOCITY_LERP_ALPHA,
-            DVec3::new(velocity.x, 0.0, velocity.z).length(),
-            d,
-        );
-        let mut f = velocity.y;
-        if d < NEAR_TARGET_THRESHOLD {
-            e *= NEAR_TARGET_DAMPING;
-            f *= NEAR_TARGET_DAMPING;
+    /// `EyeOfEnder.tick`: after `super`, flies toward its target and, when its
+    /// life ends, drops as an item or shatters.
+    fn entity_tick(&self) {
+        entity::tick(self);
+        let new_position = self.position() + self.velocity();
+        let target = self.flight.lock().target;
+        if let Some(target) = target {
+            self.set_velocity(Self::update_delta_movement(
+                self.velocity(),
+                new_position,
+                target,
+            ));
         }
-        let g = if current_pos.y - velocity.y < target_pos.y {
-            1.0
-        } else {
-            -1.0
-        };
-
-        let vertical = DVec3::new(0.0, f + (g - f) * VERTICAL_NUDGE, 0.0);
-        if d == 0.0 {
-            return vertical;
-        }
-
-        horizontal * (e / d) + vertical
-    }
-}
-
-impl Entity for EyeOfEnderEntity {
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
-
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn attackable(&self) -> bool {
-        false
-    }
-
-    fn tick(self: Arc<Self>) {
-        let next_pos = self.position() + self.velocity();
-
-        let target_pos = self.state.lock().target_pos;
-        if let Some(target_pos) = target_pos {
-            self.set_velocity(Self::update_velocity(self.velocity(), next_pos, target_pos));
-        }
-
-        if self.base().try_set_position(next_pos).is_err() {
+        // VANILLA CLIENT-LOCAL: the trail particles.
+        if self.try_set_position(new_position).is_err() {
             self.set_removed(RemovalReason::Discarded);
             return;
         }
 
-        let (lifespan, drops_item) = {
-            let mut state = self.state.lock();
-            state.lifespan += 1;
-            (state.lifespan, state.drops_item)
+        let (life, survive_after_death) = {
+            let mut flight = self.flight.lock();
+            flight.life += 1;
+            (flight.life, flight.survive_after_death)
         };
-
-        if lifespan <= LIFESPAN_TICKS {
+        if life <= LIFE_TICKS {
             return;
         }
-
         self.play_sound(&sound_events::ENTITY_ENDER_EYE_DEATH, 1.0, 1.0);
         self.set_removed(RemovalReason::Discarded);
-
         let Some(world) = self.level() else {
             return;
         };
-
-        if drops_item {
+        if survive_after_death {
             let item = ItemEntity::with_item(
                 &vanilla_entities::ITEM,
                 next_entity_id(),
                 self.position(),
-                self.get_item(),
+                self.item(),
                 Arc::downgrade(&world),
             );
-            let entity: SharedEntity = Arc::new(item);
-            if let Err(error) = world.try_add_entity(entity) {
+            if let Err(error) = world.try_add_entity(item) {
                 log::warn!("failed to drop eye of ender item: {error}");
             }
         } else {
@@ -274,18 +177,49 @@ impl Entity for EyeOfEnderEntity {
         }
     }
 
-    fn save_additional(&self, nbt: &mut NbtCompound) {
-        // Only the displayed item persists.
-        nbt.insert("Item", self.get_item().to_nbt_tag());
+    /// `EyeOfEnder.updateDeltaMovement`.
+    ///
+    /// Vanilla divides by the horizontal distance unguarded, which yields NaN
+    /// when the eye is exactly above its target; Steel rejects non-finite
+    /// positions, so only the vertical part applies then.
+    fn update_delta_movement(old_movement: DVec3, position: DVec3, target: DVec3) -> DVec3 {
+        let horizontal_delta = DVec3::new(target.x - position.x, 0.0, target.z - position.z);
+        let horizontal_length = horizontal_delta.length();
+        let mut wanted_speed = lerp(
+            steering::VELOCITY_LERP_ALPHA,
+            DVec3::new(old_movement.x, 0.0, old_movement.z).length(),
+            horizontal_length,
+        );
+        let mut movement_y = old_movement.y;
+        if horizontal_length < steering::NEAR_TARGET_THRESHOLD {
+            wanted_speed *= steering::NEAR_TARGET_DAMPING;
+            movement_y *= steering::NEAR_TARGET_DAMPING;
+        }
+        let wanted_movement_y = if position.y - old_movement.y < target.y {
+            1.0
+        } else {
+            -1.0
+        };
+        let vertical = DVec3::new(
+            0.0,
+            movement_y + (wanted_movement_y - movement_y) * steering::VERTICAL_NUDGE,
+            0.0,
+        );
+        if horizontal_length == 0.0 {
+            return vertical;
+        }
+        horizontal_delta * (wanted_speed / horizontal_length) + vertical
     }
 
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        // Falls back to the current item (a plain ender eye by default) if
-        // the tag is absent or unreadable.
-        if let Some(item_tag) = nbt.compound("Item")
-            && let Some(item) = ItemStack::from_borrowed_compound(&item_tag)
-        {
-            self.set_item(item);
-        }
+    fn save_item(&self, nbt: &mut NbtCompound) {
+        nbt.insert("Item", self.item().to_nbt_tag());
+    }
+
+    fn load_item(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        let item = nbt
+            .compound("Item")
+            .and_then(|tag| ItemStack::from_borrowed_compound(&tag))
+            .unwrap_or_else(Self::default_item);
+        self.set_item(&item);
     }
 }

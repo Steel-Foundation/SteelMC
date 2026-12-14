@@ -41,6 +41,8 @@ use steel_worldgen::structure::{
     ProceduralPieceData, StructureMirror, StructurePiece, StructurePiecePayload,
 };
 
+use crate::entity::Mob;
+use crate::entity::prelude::*;
 use crate::entity::{ENTITIES, SharedEntity};
 use crate::world::World;
 use crate::worldgen::region::WorldGenRegion;
@@ -72,7 +74,7 @@ impl StructurePiecePlacer {
             );
             return None;
         };
-        let Some(mob) = entity.as_mob() else {
+        let Some(mob) = entity.cast::<Mob<'_>>() else {
             log::warn!(
                 "Skipping structure mob spawn for {} at {position:?}: registered implementation is not a mob",
                 entity_type.key
@@ -432,14 +434,14 @@ mod tests {
 
         for persistence_required in [false, true] {
             let Some(entity) = StructurePiecePlacer::create_mob(
-                &vanilla_entities::PIG,
+                &vanilla_entities::CHICKEN,
                 position,
                 Weak::new(),
                 persistence_required,
             ) else {
                 panic!("registered pig should spawn");
             };
-            let Some(mob) = entity.as_mob() else {
+            let Some(mob) = entity.cast::<Mob<'_>>() else {
                 panic!("pig should be a mob");
             };
 

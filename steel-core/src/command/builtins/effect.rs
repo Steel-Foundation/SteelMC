@@ -18,7 +18,10 @@ use crate::command::{
     execution::{CommandSource, SteelArgumentType, SteelCommandRuntime, literal},
     registration::CommandRegistration,
 };
-use crate::entity::{MAX_EFFECT_AMPLIFIER, MIN_EFFECT_AMPLIFIER, MobEffectInstance, SharedEntity};
+use crate::entity::EntityCast as _;
+use crate::entity::{
+    Living, MAX_EFFECT_AMPLIFIER, MIN_EFFECT_AMPLIFIER, MobEffectInstance, SharedEntity,
+};
 
 const BASE_DURATION: i32 = 600;
 const BASE_AMPLIFIER: i32 = 0;
@@ -154,7 +157,7 @@ fn clear(
         let mut target_count = 0;
         for living_entity in entities
             .iter()
-            .filter_map(|entity| entity.as_living_entity())
+            .filter_map(|entity| entity.cast::<Living<'_>>())
         {
             if living_entity.remove_mob_effect(eff) {
                 target_count += 1;
@@ -192,8 +195,8 @@ fn clear(
     } else {
         let target_count = entities
             .iter()
-            .filter_map(|entity| entity.as_living_entity())
-            .filter(|living| living.remove_all_mob_effect())
+            .filter_map(|entity| entity.cast::<Living<'_>>())
+            .filter(Living::remove_all_mob_effect)
             .count() as i32;
 
         if target_count == 0 {
@@ -247,7 +250,7 @@ fn give(
 
     let target_count = entities
         .iter()
-        .filter_map(|entity| entity.as_living_entity())
+        .filter_map(|entity| entity.cast::<Living<'_>>())
         .filter(|living| {
             living.add_mob_effect(
                 MobEffectInstance::with_duration(effect, duration, amplifier)

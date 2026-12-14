@@ -1,4 +1,4 @@
-//! Projectile entity implementations.
+//! Projectile entities.
 
 mod arrow;
 mod ender_pearl;

@@ -8,7 +8,10 @@ use steel_utils::random::{Random, RandomSource};
 use steel_utils::{Downcast as _, DowncastType};
 
 use super::SpawnSite;
-use crate::entity::{AgeableMobGroupData, Entity, MobSpawnState};
+use crate::entity::EntityCast as _;
+use crate::entity::Mob;
+use crate::entity::ageable::BABY_START_AGE;
+use crate::entity::{Ageable, AgeableMobGroupData, Entity, MobSpawnState};
 use crate::inventory::equipment::EquipmentSlot;
 
 pub(crate) const DEFAULT_AGEABLE_GROUP_DATA: AgeableMobGroupData =
@@ -193,21 +196,21 @@ pub(crate) fn required_variant<T>(variant: Option<T>) -> T {
 
 impl SpawnData<'_> {
     pub(super) fn apply(&self, entity: &dyn Entity) -> Result<(), SpawnInitError> {
-        let Some(mob) = entity.as_mob() else {
+        let Some(mob) = entity.cast::<Mob<'_>>() else {
             return Err(SpawnInitError::ExpectedMob);
         };
 
         let overrides = &self.overrides;
 
         if overrides.is_baby {
-            if let Some(ageable) = entity.as_ageable_mob() {
-                ageable.set_age(ageable.get_baby_start_age());
+            if let Some(ageable) = Ageable::of(entity) {
+                ageable.set_age(BABY_START_AGE);
             } else {
                 mob.set_baby(true);
             }
         }
 
-        self.mob.apply(mob);
+        self.mob.apply(&mob);
         if let Some(can_pick_up_loot) = overrides.can_pick_up_loot {
             mob.set_can_pick_up_loot(can_pick_up_loot);
         }

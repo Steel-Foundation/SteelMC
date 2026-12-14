@@ -8,6 +8,8 @@ use steel_registry::vanilla_mob_effects::WEAVING;
 use steel_utils::{BlockPos, BlockStateId};
 
 use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 use crate::entity::{Entity, InsideBlockEffectCollector};
 use crate::world::World;
 
@@ -40,7 +42,7 @@ impl BlockBehavior for WebBlock {
         _is_precise: bool,
     ) {
         // Entities with the Weaving mob effect move faster in a cobweb.
-        let multiplier = if let Some(living) = entity.as_living_entity()
+        let multiplier = if let Some(living) = entity.cast::<Living<'_>>()
             && living.has_mob_effect(WEAVING)
         {
             DVec3::new(0.5, 0.25, 0.5)

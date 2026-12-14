@@ -14,7 +14,8 @@ use steel_utils::TICKS_PER_SECOND;
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::types::InteractionHand;
 
-use crate::entity::{Entity, LivingEntity as _, PartEntity};
+use crate::entity::prelude::*;
+use crate::entity::{Entity, PartEntity};
 use crate::player::Player;
 
 /// Kinetic conditions compare speeds in blocks per second; known speed is per tick.
@@ -25,7 +26,7 @@ const PLAYER_ACTION_FACTOR: f64 = 1.0;
 /// Returns an entity's velocity in blocks per second; non-player passengers move with
 /// their root vehicle.
 fn kinetic_motion(entity: &dyn Entity) -> DVec3 {
-    let known_speed = if entity.as_player().is_none()
+    let known_speed = if !entity.is_type::<Player>()
         && let Some(root_vehicle) = entity.root_vehicle()
     {
         root_vehicle.known_speed()
@@ -55,7 +56,8 @@ impl Player {
         let look = self.look_angle();
         let attacker_speed = look.dot(kinetic_motion(self.as_ref()));
         let base_damage =
-            self.attributes()
+            self.living()
+                .attributes()
                 .lock()
                 .required_base_value(vanilla_attributes::ATTACK_DAMAGE) as f32;
         let world = self.get_world();
@@ -65,11 +67,11 @@ impl Player {
         // Vanilla charges before `aiStep` turns the head, so the ray uses last tick's head yaw.
         let ray_look = self.calculate_view_vector(
             self.rotation().1,
-            self.living_rotation_state().y_head_rot_o(),
+            self.living().living_rotation_state().y_head_rot_o(),
         );
 
         for hit in self.piercing_hit_entities(weapon, &world, ray_look) {
-            let parent = hit.as_part_entity().and_then(PartEntity::parent);
+            let parent = hit.cast::<dyn PartEntity>().and_then(PartEntity::parent);
             let target = parent.unwrap_or(hit);
             if self.living_base.was_recently_stabbed(
                 target.id(),

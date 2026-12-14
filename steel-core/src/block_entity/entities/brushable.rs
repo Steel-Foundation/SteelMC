@@ -22,7 +22,8 @@ use steel_utils::{
 
 use crate::behavior::BLOCK_BEHAVIORS;
 use crate::block_entity::{BlockEntity, BlockEntityBase};
-use crate::entity::{LivingEntity as _, entity_loot_ref, living_loot_equipment};
+use crate::entity::prelude::*;
+use crate::entity::{entity_loot_ref, living_loot_equipment};
 use crate::loot::{LOOT_TABLES, LootContext, OperationError, OperationResult};
 use crate::player::Player;
 use crate::world::World;
@@ -218,11 +219,11 @@ impl BrushableBlockEntity {
         let table = LOOT_TABLES
             .by_key(key)
             .ok_or_else(|| OperationError::MissingTable(key.clone()))?;
-        let equipment = living_loot_equipment(player);
+        let equipment = living_loot_equipment(&player.living());
         let items = world.with_loot_random(Some(table), state.loot_table_seed, |rng| {
             let mut ctx = LootContext::new(rng)
                 .with_world(world)
-                .with_luck(player.get_luck())
+                .with_luck(player.living().luck())
                 .with_tool(brush)
                 .with_origin(self.get_block_pos().get_center())
                 .with_this_entity(entity_loot_ref(player, Some(&equipment)));
@@ -409,12 +410,12 @@ mod tests {
             vanilla_blocks::SUSPICIOUS_SAND.default_state(),
         );
         for seed in [0, 42, 0, -17, 0] {
-            let equipment = living_loot_equipment(player.as_ref());
+            let equipment = living_loot_equipment(&player.living());
             let generate = |random: &mut RandomSource| {
                 let mut context = LootContext::new(random)
                     .with_world(world)
                     .with_origin(entity.get_block_pos().get_center())
-                    .with_luck(player.get_luck())
+                    .with_luck(player.living().luck())
                     .with_tool(&brush)
                     .with_this_entity(entity_loot_ref(player.as_ref(), Some(&equipment)));
                 table.get_random_items(&mut context)
