@@ -40,11 +40,13 @@ use steel_utils::{BlockPos, DowncastType, DowncastTypeKey, Identifier, UuidExt a
 
 use crate::behavior::MOB_EFFECT_BEHAVIORS;
 use crate::enchantment_helper;
+use crate::entity::EntityCast as _;
 use crate::entity::attribute::{AttributeMap, AttributeModifier, AttributeModifierOperation};
 use crate::entity::component::Component;
 use crate::entity::damage::{CombatEntry, CombatTracker, DamageSource, FallLocation};
 use crate::entity::{Entity, EntityReference, Living, SharedEntity, WeakEntity};
 use crate::inventory::equipment::{EntityEquipment, EquipmentSlot, OwnedEntityEquipment};
+use crate::player::Player;
 use crate::world::World;
 
 /// Duration in ticks of the death animation before entity removal.
@@ -1972,7 +1974,7 @@ impl LivingEntityBase {
 
         world
             .get_entity_in_domain_by_uuid(&uuid)
-            .filter(|entity| !entity.is_removed() && entity.as_player().is_some())
+            .filter(|entity| !entity.is_removed() && entity.is_type::<Player>())
     }
 
     /// Returns ticks remaining that this entity will remember the player who last hurt it.
@@ -1993,7 +1995,7 @@ impl LivingEntityBase {
         let reference = self.state.lock().last_hurt_by_mob.clone()?;
         let entity = reference.resolve(world)?;
 
-        entity.is_living_entity().then_some(entity)
+        entity.is_type::<Living<'_>>().then_some(entity)
     }
 
     /// Returns the tick timestamp this entity was last hurt by a mob.
@@ -2006,7 +2008,7 @@ impl LivingEntityBase {
     pub fn set_last_hurt_by_mob(&self, target: Option<&SharedEntity>, tick_count: i32) {
         let mut state = self.state.lock();
         state.last_hurt_by_mob = target
-            .filter(|entity| entity.is_living_entity())
+            .filter(|entity| entity.is_type::<Living<'_>>())
             .map(EntityReference::from_entity);
         state.last_hurt_by_mob_timestamp = tick_count;
     }
@@ -2156,7 +2158,9 @@ impl LivingEntityBase {
 
 fn weak_living_entity(target: Option<&SharedEntity>) -> Option<WeakEntity> {
     let target = target?;
-    target.is_living_entity().then(|| Arc::downgrade(target))
+    target
+        .is_type::<Living<'_>>()
+        .then(|| Arc::downgrade(target))
 }
 
 fn living_entity_from_weak(entity: &mut Option<WeakEntity>) -> Option<SharedEntity> {
@@ -2164,7 +2168,7 @@ fn living_entity_from_weak(entity: &mut Option<WeakEntity>) -> Option<SharedEnti
         *entity = None;
         return None;
     };
-    if !upgraded.is_living_entity() {
+    if !upgraded.is_type::<Living<'_>>() {
         *entity = None;
         return None;
     }
@@ -2173,7 +2177,7 @@ fn living_entity_from_weak(entity: &mut Option<WeakEntity>) -> Option<SharedEnti
 
 fn living_is_dead(entity: &SharedEntity) -> bool {
     entity
-        .as_living_entity()
+        .cast::<Living<'_>>()
         .is_none_or(|living| !living.is_alive())
 }
 

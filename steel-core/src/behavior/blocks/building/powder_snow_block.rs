@@ -13,6 +13,7 @@ use steel_registry::{
 };
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, types::UpdateFlags};
 
+use crate::entity::Living;
 use crate::entity::prelude::*;
 use crate::{
     behavior::block::PickupResult,
@@ -60,7 +61,7 @@ impl PowderSnowBlock {
             return true;
         }
 
-        let Some(living) = entity.as_living_entity() else {
+        let Some(living) = entity.cast::<Living<'_>>() else {
             return false;
         };
         let mut has_leather_boots = false;
@@ -195,7 +196,8 @@ impl BlockBehavior for PowderSnowBlock {
         effect_collector: &mut InsideBlockEffectCollector,
         _is_precise: bool,
     ) {
-        if !entity.is_living_entity() || entity.in_block_state(world).get_block() == self.block {
+        if !entity.is_type::<Living<'_>>() || entity.in_block_state(world).get_block() == self.block
+        {
             entity.make_stuck_in_block(state, IN_BLOCK_SPEED_MULTIPLIER);
         }
 

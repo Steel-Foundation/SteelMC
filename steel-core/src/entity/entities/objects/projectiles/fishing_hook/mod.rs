@@ -22,12 +22,12 @@ use steel_registry::vanilla_particle_types::{BUBBLE, FISHING, SPLASH};
 use steel_registry::{
     sound_events, vanilla_blocks, vanilla_custom_stats, vanilla_entities, vanilla_items,
 };
+use steel_utils::BlockPos;
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
 use steel_utils::random::Random;
 use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::types::InteractionHand;
-use steel_utils::{BlockPos, Downcast as _};
 
 use crate::entity::EntityTable;
 use crate::entity::entities::{ExperienceOrbEntity, ItemEntity};
@@ -164,7 +164,7 @@ impl FishingHookEntity {
     /// Vanilla `FishingHook.remove`: the player stops fishing with it.
     fn entity_on_removal(&self, _: RemovalReason) {
         if let Some(owner) = self.projectile().owner()
-            && let Some(player) = owner.as_player()
+            && let Some(player) = owner.cast::<Player>()
         {
             player.clear_fishing_hook(self);
         }
@@ -217,7 +217,7 @@ impl FishingHookEntity {
     /// `FishingHook.setOwner`: a player owner fishes with this hook.
     pub fn set_owner(self: &Arc<Self>, owner: &SharedEntity) {
         self.projectile().set_owner(Some(owner));
-        if let Some(player) = owner.as_player() {
+        if let Some(player) = owner.cast::<Player>() {
             player.set_fishing_hook(self);
         }
     }
@@ -226,7 +226,7 @@ impl FishingHookEntity {
     fn player_owner(&self) -> Option<SharedEntity> {
         self.projectile()
             .owner()
-            .filter(|owner| owner.as_player().is_some())
+            .filter(|owner| owner.is_type::<Player>())
     }
 
     /// `FishingHook.shouldStopFishing`: discards the hook unless its player
@@ -532,7 +532,7 @@ impl FishingHookEntity {
         let Some(owner) = self.player_owner() else {
             return 0;
         };
-        let Some(player) = owner.as_player() else {
+        let Some(player) = owner.cast::<Player>() else {
             return 0;
         };
         if self.should_stop_fishing(player) {
@@ -545,7 +545,7 @@ impl FishingHookEntity {
             self.pull_entity(&hooked);
             // TODO: trigger FISHING_ROD_HOOKED once advancement criteria exist.
             self.broadcast_entity_event(EntityStatus::FishingRodReelIn);
-            damage = if hooked.is::<ItemEntity>() {
+            damage = if hooked.is_type::<ItemEntity>() {
                 rod_damage::ITEM_ENTITY
             } else {
                 rod_damage::DEFAULT
@@ -765,7 +765,7 @@ impl FishingHookEntity {
             self.set_removed(RemovalReason::Discarded);
             return;
         };
-        let Some(player) = owner.as_player() else {
+        let Some(player) = owner.cast::<Player>() else {
             return;
         };
         if self.should_stop_fishing(player) || self.tick_life() {
@@ -820,7 +820,7 @@ impl ProjectileTable for FishingHookEntity {
     const PROJECTILE: ProjectileProps<Self> = ProjectileProps {
         can_hit_entity: |hook, target| {
             projectile::can_hit_entity(hook, target)
-                || (target.is_alive() && target.is::<ItemEntity>())
+                || (target.is_alive() && target.is_type::<ItemEntity>())
         },
         on_hit_entity: Self::projectile_on_hit_entity,
         on_hit_block: Self::projectile_on_hit_block,

@@ -235,7 +235,7 @@ impl<'a> Projectile<'a> {
     /// Returns `entity` as a projectile, if it is one.
     #[must_use]
     pub fn of(entity: &'a (dyn Entity + 'static)) -> Option<Self> {
-        let methods = entity.as_projectile_methods()?;
+        let methods = entity.cast::<dyn ProjectileMethods>()?;
         Some(Self {
             entity,
             base: methods.layer_component(),
@@ -434,7 +434,7 @@ impl<'a> Projectile<'a> {
         let Some(owner) = self.owner() else {
             return true;
         };
-        if owner.as_player().is_some() {
+        if owner.is_type::<Player>() {
             return owner.may_interact(world, pos);
         }
         world.get_game_rule(&MOB_GRIEFING)
@@ -459,7 +459,7 @@ impl<'a> Projectile<'a> {
         let restricted = (owner.is_some() || world.default_gamemode() == GameType::Adventure)
             && owner
                 .as_ref()
-                .and_then(|owner| owner.as_player())
+                .and_then(|owner| owner.cast::<Player>())
                 .is_none_or(|player| player.game_mode() == GameType::Adventure);
         !restricted || self.can_break_block(world, pos)
     }
@@ -921,7 +921,7 @@ where
         log::debug!("failed to spawn projectile: {error}");
         return None;
     }
-    if let Some(projectile) = entity.as_projectile() {
+    if let Some(projectile) = entity.cast::<Projectile<'_>>() {
         projectile.apply_on_projectile_spawned(world, item_stack);
     }
 
@@ -940,7 +940,7 @@ pub fn spawn_projectile(
     pickup_item_stack: &mut ItemStack,
     shoot: impl FnOnce(Projectile<'_>),
 ) -> Option<SharedEntity> {
-    let Some(projectile_capability) = projectile.as_projectile() else {
+    let Some(projectile_capability) = projectile.cast::<Projectile<'_>>() else {
         log::debug!("spawn_projectile called with a non-projectile entity");
         return None;
     };
@@ -950,7 +950,7 @@ pub fn spawn_projectile(
         log::debug!("failed to spawn projectile: {error}");
         return None;
     }
-    if let Some(projectile_capability) = projectile.as_projectile() {
+    if let Some(projectile_capability) = projectile.cast::<Projectile<'_>>() {
         projectile_capability.apply_on_projectile_spawned(world, pickup_item_stack);
     }
 
@@ -988,7 +988,7 @@ pub fn get_hit_result_on_view_vector(
 ) -> ViewVectorHitResult {
     let (yaw, pitch) = source.base().old_rotation();
     let view_yaw = source
-        .as_living_entity()
+        .cast::<Living<'_>>()
         .map_or(yaw, |living| living.living_rotation_state().y_head_rot_o());
     let delta = source.calculate_view_vector(pitch, view_yaw) * distance;
     let eye = source.position().with_y(source.eye_y());

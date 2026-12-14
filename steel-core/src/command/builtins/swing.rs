@@ -15,6 +15,8 @@ use crate::command::{
     },
     registration::CommandRegistration,
 };
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 use crate::entity::SharedEntity;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
@@ -92,7 +94,7 @@ fn swing_entities(
 ) -> Result<(i32, TextComponent), CommandSyntaxError> {
     let living_targets = targets
         .iter()
-        .filter_map(|target| target.as_living_entity())
+        .filter_map(|target| target.cast::<Living<'_>>())
         .collect::<Vec<_>>();
 
     if living_targets.is_empty() {

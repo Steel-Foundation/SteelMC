@@ -619,7 +619,7 @@ pub(crate) fn finish_consuming_stack(
                 None,
             );
         }
-        if let Some(player) = user.as_player() {
+        if let Some(player) = user.cast::<Player>() {
             player
                 .food_data
                 .lock()
@@ -645,7 +645,7 @@ pub(crate) fn finish_consuming_stack(
         &vanilla_game_events::EAT
     };
     user.game_event(event);
-    if let Some(player) = user.as_player() {
+    if let Some(player) = user.cast::<Player>() {
         player.award_stat(&vanilla_stat_types::ITEM_USED, stack.item());
     }
     // TODO: Spawn item-crumb particles when `has_consume_particles()` is set.

@@ -6,9 +6,13 @@ use steel_math::round_f32;
 use steel_registry::data_components::vanilla_components::BLOCKS_ATTACKS;
 
 use super::*;
+use crate::entity::Living;
+use crate::entity::Mob;
+use crate::entity::Projectile;
 use crate::entity::blocks_attacks;
 use crate::entity::damage::{FallLocation, death_message};
 use crate::loot::{LOOT_TABLES, LootContext, LootTableRef, OperationResult};
+use crate::player::Player;
 
 impl Living<'_> {
     /// Returns whether this entity may attack `target`: never a player on
@@ -61,7 +65,7 @@ impl Living<'_> {
         );
         if source
             .causing_entity()
-            .is_some_and(|entity| entity.is_living_entity())
+            .is_some_and(|entity| entity.is_type::<Living<'_>>())
             && self.is_alive()
             && self.living_base().enter_combat(tick_count)
         {
@@ -196,7 +200,7 @@ impl Living<'_> {
         let Some(entity) = source.causing_entity() else {
             return;
         };
-        if entity.is_living_entity() {
+        if entity.is_type::<Living<'_>>() {
             self.set_last_hurt_by_mob(Some(entity));
         }
     }
@@ -207,7 +211,7 @@ impl Living<'_> {
         let Some(entity) = source.causing_entity() else {
             return;
         };
-        if entity.as_player().is_some() {
+        if entity.is_type::<Player>() {
             self.living_base()
                 .set_last_hurt_by_player_entity(entity, 100);
         }
@@ -333,13 +337,13 @@ impl Living<'_> {
             let damage_resisted = old_damage - damage;
             if (0.0..f32::MAX).contains(&damage_resisted) {
                 let stats_to_award = round_f32(damage_resisted * DAMAGE_STAT_SCALE);
-                if let Some(player) = self.as_player() {
+                if let Some(player) = self.cast::<Player>() {
                     player.award_custom_stat_with_count(
                         &vanilla_custom_stats::DAMAGE_RESISTED,
                         stats_to_award,
                     );
                 } else if let Some(damage_causer) = source.causing_entity()
-                    && let Some(player) = damage_causer.as_player()
+                    && let Some(player) = damage_causer.cast::<Player>()
                 {
                     player.award_custom_stat_with_count(
                         &vanilla_custom_stats::DAMAGE_DEALT_RESISTED,
@@ -380,8 +384,8 @@ impl Living<'_> {
     #[must_use]
     pub fn damage_knockback_direction(&self, source: &DamageSource) -> (f64, f64) {
         if let Some(direct_entity) = source.direct_entity()
-            && let Some(projectile) = direct_entity.as_projectile()
-            && let Some(hurt_entity) = self.as_living_entity()
+            && let Some(projectile) = direct_entity.cast::<Projectile<'_>>()
+            && let Some(hurt_entity) = self.cast::<Living<'_>>()
         {
             let (xd, zd) = projectile.horizontal_hurt_knockback_direction(&hurt_entity, source);
             return (-xd, -zd);
@@ -475,7 +479,7 @@ impl Living<'_> {
             return false;
         };
 
-        if let Some(player) = self.as_player() {
+        if let Some(player) = self.cast::<Player>() {
             player.award_stat(&vanilla_stat_types::ITEM_USED, protection_item.item());
             // TODO: trigger the `used_totem` advancement criterion once advancements exist.
             if protection_item
@@ -487,7 +491,7 @@ impl Living<'_> {
         }
 
         self.set_health(1.0);
-        if let (Some(world), Some(entity)) = (self.level(), self.as_living_entity()) {
+        if let (Some(world), Some(entity)) = (self.level(), self.cast::<Living<'_>>()) {
             for effect in protection.death_effects() {
                 apply_consume_effect(effect, &world, &entity);
             }
@@ -524,7 +528,7 @@ impl Living<'_> {
             let killed_by_player = self.last_hurt_by_player_memory_time() > 0;
             self.drop_from_loot_table(source, killed_by_player);
             self.drop_custom_death_loot(source, killed_by_player);
-            if let Some(mob) = self.as_mob() {
+            if let Some(mob) = self.cast::<Mob<'_>>() {
                 mob.drop_custom_death_loot_mob(source, killed_by_player);
             }
         }
@@ -556,7 +560,7 @@ impl Living<'_> {
     /// set, otherwise the default table for its entity type.
     #[must_use]
     pub fn death_loot_table(&self) -> Option<LootTableRef> {
-        if let Some(mob) = self.as_mob()
+        if let Some(mob) = self.cast::<Mob<'_>>()
             && mob.has_custom_death_loot_table()
         {
             return mob.custom_death_loot_table();
@@ -570,7 +574,8 @@ impl Living<'_> {
     /// Returns the loot-table seed for this entity's death loot, if it's a mob.
     #[must_use]
     pub fn death_loot_table_seed(&self) -> i64 {
-        self.as_mob().map_or(0, |mob| mob.death_loot_table_seed())
+        self.cast::<Mob<'_>>()
+            .map_or(0, |mob| mob.death_loot_table_seed())
     }
 
     /// Rolls and spawns this entity's death-loot drops from its loot table,
@@ -580,10 +585,10 @@ impl Living<'_> {
             return;
         };
         let has_custom_death_loot_table = self
-            .as_mob()
+            .cast::<Mob<'_>>()
             .is_some_and(|mob| mob.has_custom_death_loot_table());
         let Some(loot_table) = self.death_loot_table() else {
-            if has_custom_death_loot_table && let Some(mob) = self.as_mob() {
+            if has_custom_death_loot_table && let Some(mob) = self.cast::<Mob<'_>>() {
                 mob.clear_custom_death_loot_table();
             }
             return;
@@ -600,7 +605,7 @@ impl Living<'_> {
             )
         });
 
-        if has_custom_death_loot_table && let Some(mob) = self.as_mob() {
+        if has_custom_death_loot_table && let Some(mob) = self.cast::<Mob<'_>>() {
             mob.clear_custom_death_loot_table();
         }
 
@@ -780,7 +785,7 @@ pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: 
     if success {
         living.record_last_damage_source(source);
     }
-    if let Some(player) = living.as_player()
+    if let Some(player) = living.cast::<Player>()
         && damage_blocked > 0.0
         && damage_blocked < DAMAGE_STAT_LIMIT
     {
@@ -853,7 +858,7 @@ pub fn actually_hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource,
     let absorbed_damage = original_damage - damage;
     if (0.0..f32::MAX).contains(&absorbed_damage)
         && let Some(damage_causer) = source.causing_entity()
-        && let Some(player) = damage_causer.as_player()
+        && let Some(player) = damage_causer.cast::<Player>()
     {
         player.award_custom_stat_with_count(
             &vanilla_custom_stats::DAMAGE_DEALT_ABSORBED,
@@ -907,7 +912,7 @@ pub fn die<E: Parts>(this: &E, source: &DamageSource) {
     // Can't directly use &living for &Living<'_>, as the compiler doesn't know if it's Sized.
     // Using a function meant for getting &Living<'_> directly works well here.
     if let Some(world) = living.level()
-        && let Some(self_entity) = living.as_living_entity()
+        && let Some(self_entity) = living.cast::<Living<'_>>()
     {
         let source_entity = source.causing_entity();
         if source_entity.is_none_or(|entity| entity.killed_entity(&world, &self_entity, source)) {
@@ -1002,7 +1007,7 @@ fn death_loot_items_with_rng(
     let direct_equipment = direct_entity.and_then(loot_equipment);
     let luck = last_damage_player
         .as_ref()
-        .and_then(|player| player.as_living_entity())
+        .and_then(|player| player.cast::<Living<'_>>())
         .map_or(0.0, |player| player.luck());
     let last_damage_player_equipment = last_damage_player.as_deref().and_then(loot_equipment);
     let this_entity = entity_loot_ref(entity.as_entity(), Some(&this_equipment));

@@ -103,7 +103,7 @@ impl<'a> AbstractMinecart<'a> {
     /// Returns `entity` as a minecart, if it is one.
     #[must_use]
     pub fn of(entity: &'a dyn Entity) -> Option<Self> {
-        let methods = entity.as_abstract_minecart_methods()?;
+        let methods = entity.cast::<dyn AbstractMinecartMethods>()?;
         Some(Self {
             entity,
             base: methods.layer_component(),

@@ -1,5 +1,7 @@
 use super::*;
 use crate::chunk::{Chunk, gameplay_chunk_lookup_cache::LocalFullChunkHolderCache};
+use crate::entity::EntityCast as _;
+use crate::entity::layer::PathfinderLayer;
 
 mod neighbor_updater;
 
@@ -349,7 +351,7 @@ impl World {
                 self.navigating_mobs.untrack(entity_id);
                 continue;
             };
-            let Some(pathfinder) = entity.as_pathfinder_mob() else {
+            let Some(pathfinder) = entity.cast::<PathfinderLayer>() else {
                 self.navigating_mobs.untrack(entity_id);
                 continue;
             };

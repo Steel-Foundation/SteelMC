@@ -20,6 +20,7 @@ use crate::command::{
     },
     registration::CommandRegistration,
 };
+use crate::entity::EntityCast as _;
 use crate::entity::{Living, SharedEntity};
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
@@ -69,7 +70,7 @@ fn enchant(
 
     let mut success = 0usize;
     for target in &targets {
-        let Some(living) = target.as_living_entity() else {
+        let Some(living) = target.cast::<Living<'_>>() else {
             if targets.len() == 1 {
                 return Err(not_living_error(target));
             }

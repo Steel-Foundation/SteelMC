@@ -16,6 +16,7 @@ use crate::block_entity::{
 };
 use crate::entity::prelude::*;
 use crate::entity::{Entity, InsideBlockEffectCollector};
+use crate::player::Player;
 use crate::portal::PortalKind;
 use crate::world::LevelReader;
 use crate::world::World;
@@ -47,7 +48,7 @@ impl EndPortalBlock {
         }
 
         if dimension_type == &vanilla_dimension_types::THE_END
-            && let Some(player) = entity.as_player()
+            && let Some(player) = entity.cast::<Player>()
             && !player.has_seen_credits()
         {
             player.show_end_credits();

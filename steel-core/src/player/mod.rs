@@ -854,14 +854,14 @@ impl Player {
 
         if let Some(causing_entity) = source.causing_entity() {
             if causing_entity
-                .as_player()
+                .cast::<Player>()
                 .is_some_and(|attacker| !self.can_harm_player(attacker))
             {
                 return false;
             }
-            if causing_entity.is_abstract_arrow()
+            if causing_entity.is_type::<AbstractArrowLayer>()
                 && let Some(owner) = causing_entity.projectile_owner()
-                && let Some(attacker) = owner.as_player()
+                && let Some(attacker) = owner.cast::<Player>()
                 && !self.can_harm_player(attacker)
             {
                 return false;
