@@ -386,9 +386,9 @@ mod tests {
         };
         let permissions = registered.permissions;
 
-        assert!(permissions.contains(&Identifier::new_static("steel", "command.invsee")));
-        assert!(permissions.contains(&Identifier::new_static("steel", "command.invsee.modify")));
-        assert!(!permissions.contains(&Identifier::new_static("minecraft", "command.invsee")));
+        assert!(permissions.contains(&Identifier::from_steel("command.invsee")));
+        assert!(permissions.contains(&Identifier::from_steel("command.invsee.modify")));
+        assert!(!permissions.contains(&Identifier::vanilla_static("command.invsee")));
     }
 
     #[test]
