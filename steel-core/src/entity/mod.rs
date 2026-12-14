@@ -784,24 +784,24 @@ pub use layer::{entity, projectile};
 
 /// [`Entity`] and the traits that extend it, for `use crate::entity::prelude::*`.
 pub mod prelude {
-    pub use super::{
-        Entity, EntityBlockContact, EntityBody, EntityCast, EntityCombat, EntityFireAndFreeze,
-        EntityFluids, EntityInteraction, EntityMethods, EntityMotion, EntityPersistence,
-        EntityPortals, EntityRiding, EntitySounds, FromEntityBase,
-    };
-    // The layer markers an entity type names as its `EntityTable::Layer`.
-    pub use super::layer::hierarchy::*;
     // The layers' `Parts` traits give `.living()`, `.mob()`, `.animal()`,
     // `.projectile()`, ... on concrete entity types.
     pub use super::ageable::Parts as _;
     pub use super::animal::Parts as _;
     pub use super::block_attached::BlockAttached as _;
     pub use super::layer::display::Parts as _;
+    // The layer markers an entity type names as its `EntityTable::Layer`.
+    pub use super::layer::hierarchy::*;
     pub use super::living_entity::Parts as _;
     pub use super::mob::Parts as _;
     pub use super::projectile::Parts as _;
     pub use super::projectile::throwable_item::Parts as _;
     pub use super::projectile::thrown_potion::ThrownPotion as _;
+    pub use super::{
+        Entity, EntityBlockContact, EntityBody, EntityCast, EntityCombat, EntityFireAndFreeze,
+        EntityFluids, EntityInteraction, EntityMethods, EntityMotion, EntityPersistence,
+        EntityPortals, EntityRiding, EntitySounds, FromEntityBase,
+    };
 }
 pub use living_entity::{Living, LivingMethods, LivingProps, LivingTable};
 pub(crate) use mob::{Mob, MobBase, MobMethods, MobProps, MobSpawnState, MobTable};
@@ -960,7 +960,7 @@ pub(crate) fn start_riding_entities(
             mob.leashable().drop_leash();
         }
         // TODO: Emit ENTITY_MOUNT game event and riding advancement trigger once those foundations exist.
-        return true
+        return true;
     }
     false
 }
