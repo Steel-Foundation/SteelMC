@@ -223,10 +223,23 @@ impl Player {
             packet.get_x_rot(0.0),
             packet.get_y_rot(0.0),
         ) {
+            tracing::warn!(
+                player = %self.gameprofile.name(),
+                x = packet.get_x(0.0),
+                y = packet.get_y(0.0),
+                z = packet.get_z(0.0),
+                x_rot = packet.get_x_rot(0.0),
+                y_rot = packet.get_y_rot(0.0),
+                "Invalid move position"
+            );
             self.disconnect(translations::MULTIPLAYER_DISCONNECT_INVALID_PLAYER_MOVEMENT.msg());
             return;
         }
         if packet.has_pos && !self.movement.lock().record_position_packet() {
+            tracing::warn!(
+                player = %self.gameprofile.name(),
+                "Exceeded position packet limit"
+            );
             self.disconnect(translations::MULTIPLAYER_DISCONNECT_INVALID_PLAYER_MOVEMENT.msg());
             return;
         }
@@ -497,6 +510,15 @@ impl Player {
             packet.x_rot,
             packet.y_rot,
         ) {
+            tracing::warn!(
+                player = %self.gameprofile.name(),
+                x = packet.pos.x,
+                y = packet.pos.y,
+                z = packet.pos.z,
+                x_rot = packet.x_rot,
+                y_rot = packet.y_rot,
+                "Invalid vehicle position"
+            );
             self.disconnect(translations::MULTIPLAYER_DISCONNECT_INVALID_VEHICLE_MOVEMENT.msg());
             return;
         }
@@ -905,6 +927,14 @@ impl Player {
             && Self::is_invalid_position(packet.x, packet.y, packet.z, packet.x_rot, packet.y_rot)
         {
             drop(tp);
+            tracing::warn!(
+                player = %self.gameprofile.name(),
+                teleport_id = packet.teleport_id,
+                x = packet.x,
+                y = packet.y,
+                z = packet.z,
+                "Teleport acknowledged with invalid position"
+            );
             self.disconnect(translations::MULTIPLAYER_DISCONNECT_INVALID_PLAYER_MOVEMENT.msg());
             return;
         }
@@ -937,6 +967,11 @@ impl Player {
             );
         } else if packet.teleport_id == tp.teleport_id && tp.awaiting_position.is_none() {
             drop(tp);
+            tracing::warn!(
+                player = %self.gameprofile.name(),
+                teleport_id = packet.teleport_id,
+                "Teleport acknowledged that was not awaited"
+            );
             self.disconnect(translations::MULTIPLAYER_DISCONNECT_INVALID_PLAYER_MOVEMENT.msg());
         }
     }
