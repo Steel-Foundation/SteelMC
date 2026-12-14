@@ -2,12 +2,12 @@
 
 use std::array::from_fn;
 
+use steel_registry::data_components::vanilla_components::COOKING_FUEL;
 use steel_registry::recipe::RecipeProperty;
 use steel_registry::{REGISTRY, menu_type::MenuTypeRef, vanilla_menu_types};
 use steel_utils::{DowncastType, DowncastTypeKey, locks::Shared};
 
 use crate::block_entity::entities::{FurnaceContainer, FurnaceKind};
-use crate::inventory::fuel_values::VANILLA_FUEL_VALUES;
 use crate::inventory::menu::builder::SectionKind;
 use crate::inventory::prelude::*;
 use crate::inventory::slots::{FurnaceFuelSlot, FurnaceResultSlot};
@@ -167,7 +167,7 @@ impl MenuKind for FurnaceMenuKind {
                 self.input.end(),
                 FillDirection::Forward,
             )
-        } else if VANILLA_FUEL_VALUES.is_fuel(clicked.item()) {
+        } else if clicked.has(COOKING_FUEL) {
             behavior.move_item_stack_to(
                 guard,
                 slot_index,
