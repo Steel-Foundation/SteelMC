@@ -264,9 +264,10 @@ impl OutgoingChatMessage {
                     drop(chat);
 
                     if pending_count > TRACKED_MESSAGE_DISCONNECT_THRESHOLD {
-                        log::warn!(
-                            "{} has {pending_count} unacknowledged chat messages",
-                            recipient.gameprofile.name()
+                        tracing::warn!(
+                            player = %recipient.gameprofile.name(),
+                            pending_count,
+                            "Too many unacknowledged chat messages"
                         );
                         recipient.disconnect(
                             translations::MULTIPLAYER_DISCONNECT_TOO_MANY_PENDING_CHATS.msg(),

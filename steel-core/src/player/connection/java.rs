@@ -483,12 +483,12 @@ impl JavaConnection {
 
         if now - tracker.alive_time >= 15000 {
             if tracker.alive_pending {
-                log::warn!(
-                    "{} keep-alive timeout: no reply to challenge {} after {} ms (latency {} ms)",
-                    self.log_name(),
-                    tracker.alive_id,
-                    now - tracker.alive_time,
-                    self.latency()
+                tracing::warn!(
+                    player = %self.log_name(),
+                    challenge = tracker.alive_id,
+                    elapsed_ms = now - tracker.alive_time,
+                    latency_ms = self.latency(),
+                    "Keep-alive timeout: no reply to challenge"
                 );
                 self.disconnect(translations::DISCONNECT_TIMEOUT.msg());
             } else {
@@ -519,12 +519,12 @@ impl JavaConnection {
             let mut latency = self.latency.lock();
             *latency = (*latency * 3 + time) / 4;
         } else {
-            log::warn!(
-                "{} sent unexpected keep-alive {} (expected {}, pending {})",
-                self.log_name(),
-                packet.id,
-                tracker.alive_id,
-                tracker.alive_pending
+            tracing::warn!(
+                player = %self.log_name(),
+                received = packet.id,
+                expected = tracker.alive_id,
+                pending = tracker.alive_pending,
+                "Unexpected keep-alive reply"
             );
             drop(tracker);
             self.disconnect(translations::DISCONNECT_TIMEOUT.msg());
@@ -549,10 +549,10 @@ impl JavaConnection {
     pub fn disconnect(&self, reason: impl Into<TextComponent>) {
         let reason = reason.into();
         if !self.closed() {
-            log::info!(
-                "{} lost connection: {}",
-                self.log_name(),
-                reason.to_plain(&DisplayResolutor)
+            tracing::info!(
+                player = %self.log_name(),
+                reason = %reason.to_plain(&DisplayResolutor),
+                "Lost connection"
             );
         }
         let packet = match EncodedPacket::from_bare(
@@ -880,10 +880,10 @@ impl JavaConnection {
                     match packet {
                         Ok(packet) => {
                             let Some(player) = self.session.current_player() else {
-                                log::info!(
-                                    "Dropping packet {} from client {}: no bound player",
-                                    packet.id,
-                                    self.id
+                                tracing::info!(
+                                    client = self.id,
+                                    packet_id = packet.id,
+                                    "Dropping packet: no bound player"
                                 );
                                 continue;
                             };
@@ -895,7 +895,7 @@ impl JavaConnection {
                             }
                         }
                         Err(err) => {
-                            log::info!("{} lost connection: {err}", self.log_name());
+                            tracing::info!(player = %self.log_name(), %err, "Lost connection");
                             self.close();
                         }
                     }
