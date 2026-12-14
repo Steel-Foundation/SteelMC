@@ -49,7 +49,7 @@ fn mount(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, CommandSyntaxE
                 .msg()
                 .component(),
         ));
-    };
+    }
 
     if target.id() == vehicle.id() || target.has_indirect_passenger(vehicle.as_ref()) {
         return Err(CommandSyntaxError::dynamic(
