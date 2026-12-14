@@ -2,6 +2,7 @@ use glam::DVec3;
 
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
+use crate::entity::Living;
 use crate::entity::ai::targeting::TargetingConditions;
 use crate::entity::prelude::*;
 use crate::entity::{Animal, Mob, SharedEntity};
@@ -35,7 +36,7 @@ impl BreedGoal {
             .ignore_line_of_sight();
 
         world.nearest_entity_in_aabb_matching(&search_box, mob.position(), |entity| {
-            let (Some(candidate), Some(living)) = (Animal::of(entity), entity.as_living_entity())
+            let (Some(candidate), Some(living)) = (Animal::of(entity), entity.cast::<Living<'_>>())
             else {
                 return false;
             };
@@ -47,7 +48,7 @@ impl BreedGoal {
             }
 
             !entity
-                .as_pathfinder_mob()
+                .cast::<PathfinderLayer>()
                 .is_some_and(|mob| mob.is_panicking())
         })
     }
@@ -81,7 +82,7 @@ impl Goal for BreedGoal {
             return false;
         }
         if partner
-            .as_pathfinder_mob()
+            .cast::<PathfinderLayer>()
             .is_some_and(|mob| mob.is_panicking())
         {
             return false;

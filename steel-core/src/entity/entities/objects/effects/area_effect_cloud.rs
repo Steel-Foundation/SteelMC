@@ -213,7 +213,7 @@ impl AreaEffectCloudEntity {
     /// Sets the living entity credited for the cloud's effects.
     pub fn set_owner(&self, owner: Option<&SharedEntity>) {
         self.state.lock().owner = owner
-            .filter(|owner| owner.as_living_entity().is_some())
+            .filter(|owner| owner.is_type::<Living<'_>>())
             .map(EntityReference::from_entity);
     }
 
@@ -224,7 +224,7 @@ impl AreaEffectCloudEntity {
         let owner = self.state.lock().owner.clone()?;
         owner
             .get_entity(&world)
-            .filter(|owner| owner.as_living_entity().is_some())
+            .filter(|owner| owner.is_type::<Living<'_>>())
     }
 
     fn server_tick(&self, world: &World) {
@@ -281,7 +281,7 @@ impl AreaEffectCloudEntity {
         };
 
         let entities = world.get_entities_in_aabb_matching(&self.bounding_box(), |entity| {
-            !entity.is_spectator() && entity.as_living_entity().is_some()
+            !entity.is_spectator() && entity.is_type::<Living<'_>>()
         });
         if entities.is_empty() {
             return;
@@ -294,7 +294,7 @@ impl AreaEffectCloudEntity {
         let position = self.position();
 
         for entity in entities {
-            let Some(living) = entity.as_living_entity() else {
+            let Some(living) = entity.cast::<Living<'_>>() else {
                 continue;
             };
             if self.state.lock().victims.contains_key(&entity.id())

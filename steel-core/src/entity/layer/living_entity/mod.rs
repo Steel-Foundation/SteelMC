@@ -24,6 +24,7 @@ use crate::entity::layer::LivingLayer;
 use crate::entity::layer::props::layer_props;
 use crate::entity::pushing::EntityPush;
 use crate::entity::*;
+use crate::player::Player;
 
 mod blocking;
 pub(in crate::entity) mod component;
@@ -241,7 +242,7 @@ impl<'a> Living<'a> {
     /// Returns `entity` as a living entity, if it is one.
     #[must_use]
     pub fn of(entity: &'a (dyn Entity + 'static)) -> Option<Self> {
-        let methods = entity.as_living_methods()?;
+        let methods = entity.cast::<dyn LivingMethods>()?;
         Some(Self {
             entity,
             base: methods.layer_component(),
@@ -653,7 +654,7 @@ impl<'a> Living<'a> {
         let packet = CSwingAnimation::new(self.id(), hand, animation);
         let exclude = if update_self { None } else { Some(self.id()) };
         world.broadcast_to_entity_trackers(self.id(), packet.clone(), exclude);
-        if update_self && let Some(player) = self.as_player() {
+        if update_self && let Some(player) = self.cast::<Player>() {
             player.send_packet(packet);
         }
 
@@ -738,7 +739,7 @@ impl<'a> Living<'a> {
             );
         }
 
-        if self.as_mob().is_none() {
+        if !self.is_type::<Mob<'_>>() {
             self.save_equipment(nbt);
         }
 
@@ -782,7 +783,7 @@ impl<'a> Living<'a> {
             }
             None => self.clear_sleeping_pos(),
         }
-        if self.as_mob().is_none() {
+        if !self.is_type::<Mob<'_>>() {
             self.load_equipment(nbt);
         }
     }
@@ -881,7 +882,7 @@ impl<'a> Living<'a> {
 
     /// Plays this entity's hurt sound and resets its ambient-sound timer if it's a mob.
     pub fn play_hurt_sound(&self, source: &DamageSource) {
-        if let Some(mob) = self.as_mob() {
+        if let Some(mob) = self.cast::<Mob<'_>>() {
             mob.reset_ambient_sound_time();
         }
         self.make_sound(self.hurt_sound(source));
@@ -993,7 +994,7 @@ impl<'a> Living<'a> {
 
     /// Ticks living-entity counters after movement.
     pub fn tick_living_state(&self) {
-        if let Some(mob) = self.as_mob() {
+        if let Some(mob) = self.cast::<Mob<'_>>() {
             mob.tick_body_rotation_control();
         }
         self.living_base()

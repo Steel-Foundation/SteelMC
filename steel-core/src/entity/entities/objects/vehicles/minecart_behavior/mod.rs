@@ -20,6 +20,7 @@ use super::abstract_minecart::{AbstractMinecart, rail_exits};
 use crate::behavior::blocks::BaseRailBlock;
 use crate::entity::prelude::*;
 use crate::physics::MoverType;
+use crate::player::Player;
 use crate::world::{SignalGetter as _, World};
 
 const RAIL_SHAPE: &EnumProperty<RailShape> = &BlockStateProperties::RAIL_SHAPE;
@@ -173,7 +174,7 @@ impl MinecartBehavior {
         minecart.set_velocity(DVec3::new(pow * xd / length, velocity.y, pow * zd / length));
 
         if let Some(passenger) = minecart.first_passenger()
-            && let Some(player) = passenger.as_player()
+            && let Some(player) = passenger.cast::<Player>()
         {
             let move_intent = player.last_client_move_intent();
 

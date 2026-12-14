@@ -1,4 +1,5 @@
 use super::*;
+use crate::entity::Mob;
 use crate::entity::entities::{ChestMinecartEntity, FishingHookEntity, SnowballEntity};
 
 #[test]
@@ -157,7 +158,7 @@ fn remove_after_changing_dimensions_clears_old_mob_leash_and_equipment() {
         DVec3::new(1.0, 0.0, 0.0),
         Weak::new(),
     );
-    let Some(mob) = chicken.as_mob() else {
+    let Some(mob) = chicken.cast::<Mob<'_>>() else {
         panic!("chicken should expose mob behavior");
     };
     assert!(mob.leashable().set_leashed_to(&holder));

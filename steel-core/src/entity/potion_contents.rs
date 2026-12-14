@@ -6,7 +6,9 @@ use steel_registry::MobEffectInstance as RegistryMobEffectInstance;
 use steel_registry::data_components::PotionContents;
 
 use crate::behavior::MOB_EFFECT_BEHAVIORS;
+use crate::entity::EntityCast as _;
 use crate::entity::{LivingEntityRef, MobEffectInstance as RuntimeMobEffectInstance};
+use crate::player::Player;
 use crate::world::World;
 
 pub(crate) fn apply_potion_contents(
@@ -17,7 +19,7 @@ pub(crate) fn apply_potion_contents(
 ) {
     // Vanilla passes the drinker itself as both `source` and `owner` when it
     // is a player (`null` otherwise), attributing instantaneous damage to it.
-    let damage_source_entity = user.living().as_player().map(|_| user.entity());
+    let damage_source_entity = user.living().cast::<Player>().map(|_| user.entity());
     for effect in contents.all_effects() {
         let behavior = MOB_EFFECT_BEHAVIORS.get_behavior(effect.effect());
         if let Some(instantaneous) = behavior.as_instantaneous() {

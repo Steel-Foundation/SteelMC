@@ -6,6 +6,8 @@ use super::{
     vanilla_entities,
 };
 use crate::block_entity::BlockEntity;
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 use crate::entity::SharedEntity;
 use crate::entity::entities::FallingBlockEntity;
 
@@ -405,7 +407,7 @@ impl EntityFallOnFacts {
         let bounding_box = entity.bounding_box();
         Self::new(
             entity.entity_type(),
-            entity.is_living_entity(),
+            entity.is_type::<Living<'_>>(),
             bounding_box.width(),
             bounding_box.height(),
             entity.fall_sounds(),

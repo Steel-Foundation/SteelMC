@@ -47,7 +47,7 @@ impl MeleeAttackGoal {
     }
 
     fn check_and_perform_attack(&mut self, mob: &Mob<'_>, target: &SharedEntity) {
-        let Some(target_living) = target.as_living_entity() else {
+        let Some(target_living) = target.cast::<Living<'_>>() else {
             return;
         };
         if !self.can_perform_attack(mob, &target_living) {
@@ -88,7 +88,7 @@ impl MeleeAttackGoal {
     }
 
     fn should_recalculate_path(&mut self, mob: &Mob<'_>, target: &SharedEntity) -> bool {
-        let Some(target_living) = target.as_living_entity() else {
+        let Some(target_living) = target.cast::<Living<'_>>() else {
             return false;
         };
         if !self.following_target_even_if_not_seen
@@ -148,7 +148,7 @@ impl Goal for MeleeAttackGoal {
         let Some(target) = mob.target() else {
             return false;
         };
-        let Some(target_living) = target.as_living_entity() else {
+        let Some(target_living) = target.cast::<Living<'_>>() else {
             return false;
         };
         if !target_living.is_alive() {

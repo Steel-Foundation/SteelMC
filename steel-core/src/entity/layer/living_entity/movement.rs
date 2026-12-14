@@ -4,6 +4,8 @@ use steel_registry::Tag;
 use steel_registry::fluid::Fluid;
 
 use super::*;
+use crate::entity::layer::PathfinderLayer;
+use crate::player::Player;
 
 impl Living<'_> {
     /// Returns the small or big fall sound based on `damage`.
@@ -511,7 +513,7 @@ impl Living<'_> {
             return false;
         }
 
-        if let Some(pathfinder) = self.as_pathfinder_mob() {
+        if let Some(pathfinder) = self.cast::<PathfinderLayer>() {
             pathfinder.mob_base().navigation().lock().stop();
         }
 
@@ -758,7 +760,7 @@ pub fn ai_step<E: Parts>(entity: &E) -> Option<MoveResult> {
     );
     let result = if living.is_alive()
         && let Some(controller_entity) = living.controlling_passenger()
-        && let Some(controller) = controller_entity.as_player()
+        && let Some(controller) = controller_entity.cast::<Player>()
     {
         living.travel_ridden(controller, input)
     } else if living.can_simulate_movement() && living.is_effective_ai() {

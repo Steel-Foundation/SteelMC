@@ -3,6 +3,8 @@ use std::ptr;
 use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
 
 use super::*;
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 use crate::player::Player;
 
 fn live_chicken(world: &Arc<World>, id: i32) -> Arc<ChickenEntity> {
@@ -65,7 +67,7 @@ fn removed_history_resolves_shooter_after_projectile_is_released_without_rebindi
             recent
                 .causing_entity()
                 .expect("original shooter")
-                .as_player()
+                .cast::<Player>()
                 .expect("player"),
             shooter.as_ref(),
         ));
@@ -122,7 +124,7 @@ fn active_history_retains_removed_attacker_but_not_its_removed_attacker() {
         let attacker = recent.causing_entity().expect("retained first attacker");
         assert!(attacker.is_removed());
         let prior = attacker
-            .as_living_entity()
+            .cast::<Living<'_>>()
             .expect("living attacker")
             .last_damage_source()
             .expect("removed attacker metadata");

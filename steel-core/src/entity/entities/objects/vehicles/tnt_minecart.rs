@@ -25,6 +25,7 @@ use super::abstract_minecart::{
     self, AbstractMinecartBase, AbstractMinecartProps, AbstractMinecartTable,
 };
 use super::vehicle_entity;
+use crate::entity::Projectile;
 use crate::entity::entities::PrimedTntEntity;
 use crate::entity::prelude::*;
 use crate::entity::{
@@ -252,7 +253,7 @@ impl TntMinecartEntity {
 
     fn damage_source_ignites_tnt(source: &DamageSource) -> bool {
         if let Some(direct) = source.direct_entity()
-            && direct.as_projectile().is_some()
+            && direct.is_type::<Projectile<'_>>()
         {
             return direct.is_on_fire();
         }
