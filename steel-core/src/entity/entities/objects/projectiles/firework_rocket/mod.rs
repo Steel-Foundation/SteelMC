@@ -177,7 +177,7 @@ impl FireworkRocketEntity {
         }
         let attached_id = (*self.entity_data.lock().attached_to_target.get())?;
         let attached = world.get_entity_by_id(i32::try_from(attached_id).ok()?)?;
-        attached.as_living_entity()?;
+        attached.cast::<Living<'_>>()?;
         self.flight.lock().attached_to_entity = Some(Arc::downgrade(&attached));
         Some(attached)
     }
@@ -227,7 +227,7 @@ impl FireworkRocketEntity {
 
     fn tick_attached(&self, world: &World) -> Option<ProjectileHit> {
         if let Some(attached) = self.attached_entity(world)
-            && let Some(living) = attached.as_living_entity()
+            && let Some(living) = attached.cast::<Living<'_>>()
         {
             let hand_offset = if living.is_fall_flying() {
                 living.set_velocity(elytra_boosted_velocity(
@@ -304,7 +304,9 @@ impl FireworkRocketEntity {
 
         let rocket_position = self.position();
         let search_box = self.bounding_box().inflate(EXPLOSION_RADIUS);
-        for target in world.get_entities_in_aabb_matching(&search_box, Entity::is_living_entity) {
+        for target in world
+            .get_entities_in_aabb_matching(&search_box, |entity| entity.is_type::<Living<'_>>())
+        {
             if attached
                 .as_ref()
                 .is_some_and(|attached| Arc::ptr_eq(attached, &target))

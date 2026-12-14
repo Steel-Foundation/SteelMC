@@ -23,6 +23,7 @@ use steel_registry::{vanilla_custom_stats, vanilla_entities, vanilla_mob_effects
 use steel_utils::types::GameType;
 use steel_utils::{TICKS_PER_SECOND, translations};
 
+use crate::entity::Living;
 use crate::entity::prelude::*;
 use crate::entity::{
     AcceptedClientMovement, AcceptedClientMovementOutcome, Entity, EntityMoveError,
@@ -570,7 +571,7 @@ impl Player {
         let old_aabb = vehicle.bounding_box();
         let move_delta = target_pos - last_good;
         let vehicle_rests_on_something = vehicle.vertical_collision_below();
-        if vehicle.is_living_entity() && vehicle.on_climbable() {
+        if vehicle.is_type::<Living<'_>>() && vehicle.on_climbable() {
             vehicle.reset_fall_distance();
         }
 

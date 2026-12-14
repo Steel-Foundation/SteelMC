@@ -20,6 +20,7 @@ use crate::entity::damage::DamageSource;
 use crate::entity::prelude::*;
 use crate::entity::{Entity, Living, MobEffectInstance, SharedEntity};
 use crate::inventory::equipment::EquipmentSlot;
+use crate::player::Player;
 use crate::world::World;
 use item_in_use::EnchantedItemInUse;
 
@@ -222,7 +223,7 @@ pub(crate) fn do_post_attack_effects(
     let mut weapon = None;
     if let Some(attacker) = context
         .attacker
-        .filter(|attacker| attacker.as_living_entity().is_some())
+        .filter(|attacker| attacker.is_type::<Living<'_>>())
     {
         attacker.with_weapon_item(&mut |item| {
             weapon = item.map(|stack| stack.copy_with_count(stack.count()));
@@ -237,7 +238,7 @@ pub(crate) fn do_post_attack_effects_with_item_source(
     source: Option<ItemStack>,
     context: &EnchantmentPostAttackContext<'_>,
 ) {
-    if let Some(living_victim) = victim.as_living_entity() {
+    if let Some(living_victim) = victim.cast::<Living<'_>>() {
         for slot in EquipmentSlot::ALL {
             let mut item = EnchantedItemInUse::Equipped {
                 owner: &living_victim,
@@ -262,7 +263,7 @@ pub(crate) fn do_post_attack_effects_with_item_source(
     };
     let Some(attacker) = context
         .attacker
-        .and_then(|entity| entity.as_living_entity())
+        .and_then(|entity| entity.cast::<Living<'_>>())
     else {
         return;
     };
@@ -691,7 +692,7 @@ fn apply_supported_entity_effect(
         EnchantmentEntityEffect::ChangeItemDamage { amount } => {
             let amount = amount.calculate(level) as i32;
             let has_infinite_materials = enchanted_entity
-                .and_then(|entity| entity.as_living_entity())
+                .and_then(|entity| entity.cast::<Living<'_>>())
                 .is_some_and(|living| living.has_infinite_materials());
             enchanted_item.hurt_and_break(amount, has_infinite_materials)
         }
@@ -722,7 +723,7 @@ fn apply_supported_entity_effect(
             min_amplifier,
             max_amplifier,
         } => {
-            let Some(living) = entity.as_living_entity() else {
+            let Some(living) = entity.cast::<Living<'_>>() else {
                 return false;
             };
             let min_duration = min_duration.calculate(level);
@@ -806,7 +807,7 @@ fn apply_supported_post_piercing_entity_effect(
             item_broke
         }
         EnchantmentEntityEffect::ApplyExhaustion { amount } => {
-            if let Some(player) = user.as_player() {
+            if let Some(player) = user.cast::<Player>() {
                 player.cause_food_exhaustion(amount.calculate(level));
             }
             false
@@ -1087,7 +1088,7 @@ fn entity_predicate_matches_entity(
     }
     if let Some(expected) = predicate.flags.is_fall_flying {
         let is_fall_flying = entity
-            .as_living_entity()
+            .cast::<Living<'_>>()
             .is_some_and(|living| living.is_fall_flying());
         if is_fall_flying != expected {
             return Some(false);
@@ -1103,7 +1104,7 @@ fn entity_predicate_matches_entity(
         EntityTypeSpecificPredicate::Any => Some(true),
         EntityTypeSpecificPredicate::Unsupported => None,
         EntityTypeSpecificPredicate::Player(player_predicate) => {
-            let Some(player) = entity.as_player() else {
+            let Some(player) = entity.cast::<Player>() else {
                 return Some(false);
             };
             if player_predicate.unsupported {

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::entity::Leashable;
 use crate::entity::leash::{DELAYED_LEASH_DROP_TICKS, LeashAttachment};
 use crate::entity::next_entity_id;
 
@@ -67,7 +68,7 @@ fn failed_save_restore_drops_leash_but_keeps_home_restriction() {
         .try_add_entity(Arc::clone(&mob) as SharedEntity)
         .expect("test entity should attach to the loaded chunk");
     let leashable = mob
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("pig should expose leashable behavior");
 
     mob.mob().set_home_to(BlockPos::new(8, 65, 8), 5);
@@ -102,7 +103,7 @@ fn mob_start_riding_drops_attached_leash() {
         Weak::new(),
     );
     let mob = passenger
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("pig should expose leashable behavior");
     assert!(mob.set_leashed_to(&leash_holder));
     assert!(mob.is_leashed());
@@ -131,7 +132,7 @@ fn transfer_leashables_to_holder_moves_valid_mobs() {
         Weak::new(),
     );
     let mob = leashable
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("pig should expose leashable behavior");
     assert!(mob.set_leashed_to(&old_holder));
 
@@ -161,7 +162,7 @@ fn transfer_leashables_to_holder_skips_mobs_outside_snap_distance() {
         Weak::new(),
     );
     let mob = leashable
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("pig should expose leashable behavior");
     assert!(mob.set_leashed_to(&old_holder));
 
@@ -187,7 +188,7 @@ fn set_leashed_to_notifies_replaced_holder() {
     let leashable: SharedEntity =
         ChickenEntity::new(&vanilla_entities::CHICKEN, 3, DVec3::ZERO, Weak::new());
     let mob = leashable
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("pig should expose leashable behavior");
 
     assert!(mob.set_leashed_to(&old_holder));
@@ -206,7 +207,7 @@ fn tick_leash_notifies_live_holder() {
     let leashable: SharedEntity =
         ChickenEntity::new(&vanilla_entities::CHICKEN, 3, DVec3::ZERO, Weak::new());
     let mob = leashable
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("pig should expose leashable behavior");
     assert!(mob.set_leashed_to(&holder));
 
@@ -226,7 +227,7 @@ fn tick_leash_snaps_live_holder_past_snap_distance() {
     let leashable: SharedEntity =
         ChickenEntity::new(&vanilla_entities::CHICKEN, 3, DVec3::ZERO, Weak::new());
     let mob = leashable
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("pig should expose leashable behavior");
     assert!(mob.set_leashed_to(&holder));
 

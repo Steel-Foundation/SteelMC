@@ -55,7 +55,7 @@ impl ItemBehavior for BrushItem {
             return;
         }
 
-        let Some(player) = user.entity().as_player() else {
+        let Some(player) = user.entity().cast::<Player>() else {
             return;
         };
         let Some((pos, direction)) = calculate_block_hit(world, player) else {
@@ -112,7 +112,7 @@ fn equipped_brush_slot(player: &Player, _stack: &ItemStack) -> EquipmentSlot {
 }
 
 fn release_player_use(user: LivingEntityRef<'_>) {
-    if let Some(player) = user.living().as_player() {
+    if let Some(player) = user.living().cast::<Player>() {
         player.release_using_item();
     }
 }

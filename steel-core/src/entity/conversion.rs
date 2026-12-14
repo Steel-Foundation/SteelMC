@@ -53,7 +53,7 @@ impl ConversionType {
     }
 
     fn convert(self, from: &Mob<'_>, to: &SharedEntity, params: ConversionParams) {
-        let Some(to_mob) = to.as_mob() else {
+        let Some(to_mob) = to.cast::<Mob<'_>>() else {
             log::error!(
                 "cannot convert {} to {}: created entity is not a mob",
                 from.entity_type().key,
@@ -92,7 +92,7 @@ pub(crate) fn convert_to(
         );
         return None;
     };
-    let Some(to_mob) = to.as_mob() else {
+    let Some(to_mob) = to.cast::<Mob<'_>>() else {
         log::error!(
             "cannot convert {} to {}: created entity is not a mob",
             from.entity_type().key,
@@ -307,7 +307,7 @@ mod tests {
         init_behaviors();
         let world_fixture = conversion_world();
         let pig = add_pig(&world_fixture.world);
-        let pig_mob = pig.as_mob().expect("pig is a mob");
+        let pig_mob = pig.cast::<Mob<'_>>().expect("pig is a mob");
 
         pig_mob.set_rotation((45.0, -10.0));
         pig_mob.set_velocity(DVec3::new(0.5, 0.0, -0.25));
@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(cow.fall_distance(), 2.25);
         assert!(cow.on_ground());
 
-        let cow_mob = cow.as_mob().expect("cow is a mob");
+        let cow_mob = cow.cast::<Mob<'_>>().expect("cow is a mob");
         assert!(cow_mob.is_left_handed());
         assert!(cow_mob.is_no_ai());
         assert!(cow_mob.is_persistence_required());
@@ -460,7 +460,7 @@ mod tests {
         init_entities();
         let world_fixture = conversion_world();
         let pig = add_pig(&world_fixture.world);
-        let pig_mob = pig.as_mob().expect("pig is a mob");
+        let pig_mob = pig.cast::<Mob<'_>>().expect("pig is a mob");
         pig_mob.living_base().equipment().lock().set(
             EquipmentSlot::Head,
             ItemStack::new(&vanilla_items::IRON_HELMET),
@@ -619,7 +619,7 @@ mod tests {
         let world = &world_fixture.world;
         let source = add_pig(world);
         let holder = add_pig(world);
-        let source_mob = source.as_mob().expect("pig is a mob");
+        let source_mob = source.cast::<Mob<'_>>().expect("pig is a mob");
         assert!(
             source_mob.leashable().set_leashed_to(&holder),
             "the test pig should leash to the holder"
@@ -657,7 +657,7 @@ mod tests {
         let world_fixture = conversion_world();
         let world = &world_fixture.world;
         let pig = add_pig(world);
-        let pig_mob = pig.as_mob().expect("pig is a mob");
+        let pig_mob = pig.cast::<Mob<'_>>().expect("pig is a mob");
         pig_mob.living_base().equipment().lock().set(
             EquipmentSlot::Head,
             ItemStack::new(&vanilla_items::IRON_HELMET),
@@ -673,7 +673,7 @@ mod tests {
                 None,
             )
             .expect("pig should convert to cow");
-        let cow_mob = cow.as_mob().expect("cow is a mob");
+        let cow_mob = cow.cast::<Mob<'_>>().expect("cow is a mob");
 
         assert!(
             cow_mob.equipment_in_slot(EquipmentSlot::Head).is_empty(),
@@ -721,7 +721,7 @@ mod tests {
 
         world.set_difficulty(Difficulty::Peaceful);
         let pig = add_pig(world);
-        let pig_mob = pig.as_mob().expect("pig is a mob");
+        let pig_mob = pig.cast::<Mob<'_>>().expect("pig is a mob");
         assert!(
             pig.downcast_ref::<PigEntity>()
                 .expect("pig is concrete")

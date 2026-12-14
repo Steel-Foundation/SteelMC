@@ -589,9 +589,12 @@ fn entity_downcast_uses_concrete_type_key_not_registry_type() {
     let entity = TypedTestEntity::new(1, &vanilla_entities::ITEM);
     let entity_ref: &dyn Entity = &entity;
 
-    assert!(entity_ref.is::<TypedTestEntity>());
-    assert!(entity_ref.downcast_ref::<TypedTestEntity>().is_some());
-    assert!(entity_ref.downcast_ref::<PushableTestEntity>().is_none());
+    assert!(entity_ref.is_type::<TypedTestEntity>());
+    assert!(ptr::eq(
+        entity_ref.cast::<TypedTestEntity>().expect("concrete type"),
+        &raw const entity,
+    ));
+    assert!(!entity_ref.is_type::<PushableTestEntity>());
 }
 
 struct LeashNotificationTestEntity {

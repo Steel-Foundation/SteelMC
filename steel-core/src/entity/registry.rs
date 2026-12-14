@@ -366,6 +366,7 @@ mod tests {
     use steel_registry::vanilla_entities;
 
     use super::*;
+    use crate::entity::Living;
     use crate::entity::entities::ChickenEntity;
     use crate::test_support::TestEntity;
 
@@ -399,7 +400,7 @@ mod tests {
 
         assert_eq!(entity.rotation(), (135.0, -20.0));
         assert_eq!(entity.base().old_rotation(), (135.0, -20.0));
-        let Some(living) = entity.as_living_entity() else {
+        let Some(living) = entity.cast::<Living<'_>>() else {
             panic!("registered pig should expose living behavior");
         };
         let living_rotation = living.living_rotation_state();
