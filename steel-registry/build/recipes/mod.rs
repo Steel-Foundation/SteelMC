@@ -4,6 +4,7 @@ use std::{fs, path::Path};
 
 use proc_macro2::TokenStream;
 use quote::quote;
+use serde::Deserialize;
 use serde_json::Value;
 
 mod cooking;
@@ -21,6 +22,28 @@ type RecipeGenerator = fn(&Value) -> TokenStream;
 struct ParsedRecipe {
     name: String,
     value: Value,
+}
+
+pub(crate) fn slot_display_types() -> TokenStream {
+    #[derive(Deserialize)]
+    struct Entry {
+        id: i32,
+        key: String,
+    }
+
+    const SOURCE: &str = "build_assets/slot_display_types.json";
+    println!("cargo:rerun-if-changed={SOURCE}");
+    let source = fs::read_to_string(SOURCE).unwrap_or_else(|error| panic!("{SOURCE}: {error}"));
+    let entries: Vec<Entry> =
+        serde_json::from_str(&source).unwrap_or_else(|error| panic!("{SOURCE}: {error}"));
+    let Some(item_stack) = entries
+        .iter()
+        .find(|entry| entry.key == "minecraft:item_stack")
+    else {
+        panic!("{SOURCE} is missing the item stack slot display");
+    };
+    let id = item_stack.id;
+    quote! { pub const ITEM_STACK: i32 = #id; }
 }
 
 pub(crate) fn build() -> TokenStream {

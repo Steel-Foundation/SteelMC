@@ -1,5 +1,8 @@
 use std::ptr;
 
+use steel_protocol::packets::game::CUpdateRecipes;
+use steel_registry::REGISTRY;
+
 use super::{
     Arc, CLogin, CSetDefaultSpawnPosition, CommonPlayerSpawnInfo, DVec3, DomainPlayerData,
     DomainPlayerState, DomainResidenceToken, EnderPearlRestoreJob, Entity, IMMEDIATE_RESPAWN,
@@ -421,6 +424,10 @@ impl Server {
             },
             online_mode: self.config.online_mode,
             enforces_secure_chat: self.enforces_secure_chat(),
+        });
+        player.send_packet(CUpdateRecipes {
+            property_sets: &REGISTRY.recipe_property_sets,
+            recipes: &REGISTRY.recipes,
         });
     }
 

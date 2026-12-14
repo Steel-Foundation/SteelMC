@@ -3,10 +3,15 @@
 mod crafting;
 mod ingredient;
 mod properties;
+mod property_sets;
 mod registry;
 mod single_item;
 mod smithing;
 mod types;
+
+#[rustfmt::skip]
+#[path = "../generated/vanilla_slot_display_types.rs"]
+pub mod vanilla_slot_display_types;
 
 pub use crafting::{
     BannerDuplicateRecipe, BookCloningRecipe, CraftingInput, CraftingRecipe, DecoratedPotRecipe,
@@ -20,6 +25,7 @@ pub use properties::{
     RecipeBookCategoryKind, RecipeBookCategoryRef, RecipeBookCategoryRegistry,
     RecipeBookProperties, RecipeProperties, vanilla_recipe_book_categories,
 };
+pub use property_sets::{RecipeProperty, RecipePropertySets};
 pub use registry::{
     CachedRecipeCheck, RecipeRegistry, TypedRecipeRef, TypedRecipeSet, UntypedRecipeRef,
 };

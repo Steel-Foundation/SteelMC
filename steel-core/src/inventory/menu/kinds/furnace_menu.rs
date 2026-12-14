@@ -2,7 +2,7 @@
 
 use std::array::from_fn;
 
-use steel_registry::recipe::SingleItemRecipeInput;
+use steel_registry::recipe::RecipeProperty;
 use steel_registry::{REGISTRY, menu_type::MenuTypeRef, vanilla_menu_types};
 use steel_utils::{DowncastType, DowncastTypeKey, locks::Shared};
 
@@ -90,13 +90,14 @@ impl FurnaceMenuKind {
     }
 
     fn can_smelt(&self, stack: &ItemStack) -> bool {
+        let property = match self.kind {
+            FurnaceKind::Furnace => RecipeProperty::FurnaceInput,
+            FurnaceKind::BlastFurnace => RecipeProperty::BlastFurnaceInput,
+            FurnaceKind::Smoker => RecipeProperty::SmokerInput,
+        };
         REGISTRY
-            .recipes
-            .find_match(
-                self.kind.recipe_type(),
-                &SingleItemRecipeInput::new(stack.clone()),
-            )
-            .is_some()
+            .recipe_property_sets
+            .contains(property, stack.item())
     }
 }
 
@@ -215,6 +216,7 @@ impl MenuKind for FurnaceMenuKind {
 
 #[cfg(test)]
 mod tests {
+    use steel_registry::recipe::SingleItemRecipeInput;
     use steel_registry::{init_vanilla_registry, vanilla_items};
     use steel_utils::locks::IntoShared as _;
 

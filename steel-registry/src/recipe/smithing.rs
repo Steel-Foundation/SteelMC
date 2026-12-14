@@ -40,6 +40,17 @@ impl SmithingRecipe {
             Self::Trim(recipe) => &recipe.properties,
         }
     }
+
+    pub(super) fn ingredients(&self) -> (Option<&Ingredient>, &Ingredient, Option<&Ingredient>) {
+        match self {
+            Self::Transform(recipe) => (
+                recipe.template.as_ref(),
+                &recipe.base,
+                recipe.addition.as_ref(),
+            ),
+            Self::Trim(recipe) => (Some(&recipe.template), &recipe.base, Some(&recipe.addition)),
+        }
+    }
 }
 
 // SAFETY: This Steel-owned key uniquely identifies the unified vanilla smithing data enum.
@@ -84,14 +95,7 @@ impl RecipeInput for SmithingRecipeInput {
 
 impl RecipeMatches<SmithingRecipeInput> for SmithingRecipe {
     fn matches(&self, input: &SmithingRecipeInput) -> bool {
-        let (template, base, addition) = match self {
-            Self::Transform(recipe) => (
-                recipe.template.as_ref(),
-                &recipe.base,
-                recipe.addition.as_ref(),
-            ),
-            Self::Trim(recipe) => (Some(&recipe.template), &recipe.base, Some(&recipe.addition)),
-        };
+        let (template, base, addition) = self.ingredients();
         optional_ingredient_matches(template, &input.template)
             && base.test(&input.base)
             && optional_ingredient_matches(addition, &input.addition)
