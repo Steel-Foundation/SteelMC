@@ -1,4 +1,4 @@
-//! Vanilla say command.
+//! Vanilla spectate command.
 
 use super::super::{
     brigadier::CommandNodeBuilder,
@@ -7,7 +7,7 @@ use super::super::{
 };
 use crate::command::brigadier::CommandSyntaxError;
 use crate::command::execution::SteelCommandContext;
-use crate::entity::Entity;
+use crate::entity::{Entity, EntityMethods};
 use crate::player::Player;
 use steel_utils::Identifier;
 use steel_utils::translations::{
@@ -25,7 +25,7 @@ fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
         argument("target", SteelArgumentType::entity())
             .executes(spectate_target)
             .then(
-                argument("player", SteelArgumentType::entity())
+                argument("player", SteelArgumentType::player())
                     .executes(spectate_target_with_spectator),
             ),
     )
@@ -64,12 +64,8 @@ fn spectate_target(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, Comm
 fn spectate_target_with_spectator(
     ctx: &SteelCommandContext<CommandSource>,
 ) -> Result<i32, CommandSyntaxError> {
-    let spectator = ctx.entity("player")?;
-    if let Some(spectator) = spectator.as_player() {
-        spectate(ctx, spectator)
-    } else {
-        Err(CommandSyntaxError::dynamic(&PERMISSIONS_REQUIRES_PLAYER))
-    }
+    let spectator = ctx.player("player")?;
+    spectate(ctx, &spectator)
 }
 
 fn spectate(
@@ -90,7 +86,7 @@ fn spectate(
         ));
     }
 
-    if !target.is_pickable() {
+    if target.entity_type().client_tracking_range == 0 {
         return Err(CommandSyntaxError::dynamic(
             COMMANDS_SPECTATE_CANNOT_SPECTATE
                 .message([target.display_name()])
