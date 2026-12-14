@@ -37,7 +37,7 @@ use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::packets::play::{
     C_ADD_ENTITY, C_CLEAR_TITLES, C_GAME_EVENT, C_PLAYER_COMBAT_END, C_PLAYER_INFO_UPDATE,
-    C_SET_ACTION_BAR_TEXT, C_SET_SUBTITLE_TEXT, C_SET_TITLES_ANIMATION, C_SET_TITLE_TEXT,
+    C_SET_ACTION_BAR_TEXT, C_SET_SUBTITLE_TEXT, C_SET_TITLE_TEXT, C_SET_TITLES_ANIMATION,
     C_SYSTEM_CHAT, C_UPDATE_ADVANCEMENTS,
 };
 use steel_registry::vanilla_damage_types;
