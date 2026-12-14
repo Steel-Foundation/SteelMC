@@ -3,11 +3,12 @@
 //! Used by the `blocks.rs`, `items.rs` and `entities.rs` build scripts to parse
 //! `#[json_arg]` attributes and generate constructor arguments from `classes.json`.
 
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{env, fs};
+
 use heck::ToPascalCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::{env, fs};
 
 use crate::{to_block_ident, to_item_ident};
 

@@ -342,7 +342,6 @@ mod tests {
     };
 
     use serde::{Deserialize, Serialize};
-
     use wincode::{SchemaRead, SchemaWrite};
 
     use super::{SavedDataManager, SavedDataName, WincodeSavedDataName, sync_fs};

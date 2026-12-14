@@ -3,8 +3,9 @@
 //! Handles authentication with Mojang's session servers for online mode.
 
 use reqwest::{StatusCode, Url};
-use steel_core::player::GameProfile;
 use thiserror::Error;
+
+use steel_core::player::GameProfile;
 
 const DEFAULT_AUTH_SERVER: &str = "https://sessionserver.mojang.com/session/minecraft/hasJoined";
 
@@ -146,8 +147,9 @@ pub fn signed_bytes_be_to_hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use sha2::Digest;
+
+    use super::*;
 
     #[test]
     fn test_positive_simple() {

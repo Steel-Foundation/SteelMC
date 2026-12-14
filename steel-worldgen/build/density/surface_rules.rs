@@ -4,10 +4,11 @@
 //! a `try_apply_surface_rule()` function per dimension that inlines all conditions
 //! and block outputs as Rust code.
 
+use std::slice;
+
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 use serde::Deserialize;
-use std::slice;
 
 use super::functions::DensityFunctionJson;
 

@@ -5,9 +5,8 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::density::{DensityFunction, MappedType, MarkerType, TwoArgType};
-
 use super::graph::collect_interpolated_inners;
+use crate::density::{DensityFunction, MappedType, MarkerType, TwoArgType};
 
 /// How strongly an expression is known to be non-positive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

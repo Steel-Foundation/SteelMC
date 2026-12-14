@@ -1,8 +1,9 @@
 use rustc_hash::FxHashMap;
 use simdnbt::ToNbtTag;
 use simdnbt::owned::NbtTag;
-use steel_utils::Identifier;
 use text_components::{EmbeddedNbtCodec, TextComponent};
+
+use steel_utils::Identifier;
 
 use crate::RegistryTags;
 
@@ -104,4 +105,4 @@ crate::impl_registry!(
     dialogs_by_key,
     dialogs
 );
-crate::impl_tagged_registry!(DialogRegistry, dialogs_by_key, "dialog");
+crate::impl_tagged_registry!(DialogRegistry, "dialog");

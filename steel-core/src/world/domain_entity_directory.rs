@@ -1,11 +1,11 @@
 use std::sync::{Arc, Weak};
 
-use steel_utils::locks::SyncRwLock;
 use uuid::Uuid;
 
-use crate::entity::SharedEntity;
+use steel_utils::locks::SyncRwLock;
 
 use super::World;
+use crate::entity::SharedEntity;
 
 /// Loaded worlds in one domain, without creating world ownership cycles.
 pub(crate) struct DomainEntityDirectory {

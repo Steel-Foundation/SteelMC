@@ -4,6 +4,7 @@ use std::io::{Cursor, Error, Result, Write};
 use std::str::FromStr;
 
 use simdnbt::owned::NbtTag;
+
 use steel_utils::Identifier;
 use steel_utils::hash::{ComponentHasher, HashComponent};
 use steel_utils::serial::{ReadFrom, WriteTo};
@@ -77,6 +78,7 @@ mod tests {
     use std::io::Cursor;
 
     use simdnbt::owned::NbtTag;
+
     use steel_utils::serial::{ReadFrom, WriteTo};
 
     use super::JukeboxPlayable;
@@ -106,10 +108,12 @@ mod tests {
 
     #[test]
     fn direct_holder_round_trips_stream_and_is_not_persistent() {
+        use text_components::TextComponent;
+
+        use steel_utils::Identifier;
+
         use crate::jukebox_song::JukeboxSongValue;
         use crate::sound_event::SoundEventHolder;
-        use steel_utils::Identifier;
-        use text_components::TextComponent;
 
         init_vanilla_registry();
         let component = JukeboxPlayable::direct(JukeboxSongValue {

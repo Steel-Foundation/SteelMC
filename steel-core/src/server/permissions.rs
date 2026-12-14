@@ -1,12 +1,11 @@
 use steel_utils::Identifier;
 
-use crate::permission::PermissionMetadataValue;
-
 use super::{
     Arc, FnServerJob, OP_GROUP, PermissionGroupManager, PermissionGroupManagerError,
     PermissionGroupUpdateError, PermissionGroupsConfig, PermissionSet, PermissionSubjectState,
     Player, PlayerPermissionUpdateError, Server, ServerJobContext, Uuid,
 };
+use crate::permission::PermissionMetadataValue;
 
 const BYPASSES_PLAYER_LIMIT: Identifier =
     Identifier::new_static(Identifier::STEEL_NAMESPACE, "bypasses_player_limit");

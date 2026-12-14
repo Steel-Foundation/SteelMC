@@ -9,8 +9,9 @@ use steel_utils::types::InteractionHand;
 
 use crate::behavior::item::{ItemBehavior, ProjectileWeaponItem};
 use crate::behavior::{InteractionResult, ItemUseAnimation, UseItemContext};
+use crate::entity::prelude::*;
 use crate::entity::projectile::Projectile;
-use crate::entity::{Entity as _, LivingEntity, LivingEntityRef};
+use crate::entity::{Living, LivingEntityRef};
 use crate::player::Player;
 use crate::world::World;
 
@@ -57,7 +58,7 @@ impl ItemBehavior for BowItem {
         ItemUseAnimation::Bow
     }
 
-    fn get_use_duration(&self, _stack: &ItemStack, _user: &dyn LivingEntity) -> i32 {
+    fn get_use_duration(&self, _stack: &ItemStack, _user: &Living<'_>) -> i32 {
         MAX_USE_DURATION
     }
 
@@ -68,14 +69,14 @@ impl ItemBehavior for BowItem {
         user: LivingEntityRef<'_>,
         time_left: i32,
     ) -> bool {
-        let Some(player) = user.entity().as_player() else {
+        let Some(player) = user.entity().cast::<Player>() else {
             return false;
         };
         let Some((projectile, slot)) = player.get_ammo(stack) else {
             return false;
         };
 
-        let time_held = self.get_use_duration(stack, user.living()) - time_left;
+        let time_held = self.get_use_duration(stack, &user.living()) - time_left;
         let power = get_power_for_time(time_held);
         if power < MIN_POWER {
             return false;
@@ -128,7 +129,7 @@ impl ProjectileWeaponItem for BowItem {
     fn shoot_projectile(
         &self,
         shooter: &Player,
-        projectile: &dyn Projectile,
+        projectile: &Projectile<'_>,
         _index: usize,
         power: f32,
         uncertainty: f32,

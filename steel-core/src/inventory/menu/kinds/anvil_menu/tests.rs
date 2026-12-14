@@ -1,19 +1,7 @@
 use std::sync::Arc;
 
-use super::{AnvilKind, anvil};
-use crate::{
-    behavior::init_behaviors,
-    entity::Entity as _,
-    inventory::{
-        click::{Click, MouseButton},
-        container::Container as _,
-        menu::Menu,
-    },
-    player::Player,
-    test_support::{TestPlayerBuilder, TestWorld, fresh_test_world, insert_ready_full_chunk},
-    world::World,
-};
 use glam::DVec3;
+
 use steel_registry::{
     REGISTRY, RegistryExt, RegistryReference,
     data_components::{
@@ -30,6 +18,20 @@ use steel_utils::Downcast as _;
 use steel_utils::{
     BlockPos, ChunkPos, WorldAabb,
     types::{GameType, UpdateFlags},
+};
+
+use super::{AnvilKind, anvil};
+use crate::{
+    behavior::init_behaviors,
+    entity::Entity as _,
+    inventory::{
+        click::{Click, MouseButton},
+        container::Container as _,
+        menu::Menu,
+    },
+    player::Player,
+    test_support::{TestPlayerBuilder, TestWorld, fresh_test_world, insert_ready_full_chunk},
+    world::World,
 };
 
 fn test_player(world: Arc<World>) -> Arc<Player> {

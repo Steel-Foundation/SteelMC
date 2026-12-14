@@ -5,6 +5,7 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use simdnbt::borrow::BaseNbtCompound as BorrowedNbtCompound;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::register_block_entities;
 use steel_registry::block_entity_type::BlockEntityTypeRef;
 use steel_registry::{REGISTRY, RegistryEntry, RegistryExt};

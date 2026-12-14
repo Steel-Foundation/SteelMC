@@ -2,12 +2,11 @@ use steel_macros::block_behavior;
 use steel_registry::blocks::properties::Direction;
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::BlockRef;
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::WaterloggedTransparentBlock;
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::ScheduledTickAccess;
-
-use super::BlockRef;
 
 /// Vanilla mangrove roots behavior.
 #[block_behavior]
