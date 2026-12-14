@@ -1116,7 +1116,7 @@ mod tests {
     #[test]
     fn authorization_context_uses_published_snapshot_instead_of_stale_player_permissions() {
         let world = Identifier::new("lobby", "spawn");
-        let permission = Identifier::new("minecraft", "command.stop");
+        let permission = Identifier::vanilla_static("command.stop");
         let key = PermissionKey::from_identifier(&permission);
         let stale_player_permissions =
             PermissionSet::from_entries([PermissionEntry::allow(key.clone())]);
@@ -1134,7 +1134,7 @@ mod tests {
     fn unrestricted_authorization_allows_console_permissions() {
         let authorization =
             CommandAuthorizationContext::unrestricted(Identifier::new("default", "overworld"));
-        let permission = PermissionExpr::key(Identifier::new("minecraft", "command.stop"));
+        let permission = PermissionExpr::key(Identifier::vanilla_static("command.stop"));
 
         assert_eq!(
             authorization.permission_state(&permission),

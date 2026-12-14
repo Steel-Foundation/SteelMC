@@ -167,7 +167,7 @@ fn keys_validate_segments_and_wildcard_position() {
 
 #[test]
 fn concrete_identifiers_build_exact_keys() {
-    let identifier = Identifier::new("minecraft", "command.give");
+    let identifier = Identifier::vanilla_static("command.give");
     let exact = PermissionKey::from_identifier(&identifier);
     assert_eq!(exact.as_str(), "minecraft:command.give");
     assert!(exact.matches_identifier(&identifier));
@@ -337,9 +337,9 @@ fn rule_context_builds_an_equivalent_active_context_for_admin_checks() {
 
 #[test]
 fn scoped_child_rules_override_parent_fallbacks() {
-    let parent = Identifier::new("minecraft", "command.gamemode");
-    let creative = Identifier::new("minecraft", "command.gamemode.creative");
-    let survival = Identifier::new("minecraft", "command.gamemode.survival");
+    let parent = Identifier::vanilla_static("command.gamemode");
+    let creative = Identifier::vanilla_static("command.gamemode.creative");
+    let survival = Identifier::vanilla_static("command.gamemode.survival");
     let permissions = PermissionSet::from_entries([
         PermissionEntry::allow(PermissionKey::from_identifier(&parent)),
         PermissionEntry::deny(PermissionKey::from_identifier(&creative)),
@@ -350,16 +350,14 @@ fn scoped_child_rules_override_parent_fallbacks() {
         Some(PermissionState::Deny)
     );
     assert!(permissions.allows_scoped_identifier(&parent, &survival));
-    assert!(
-        !permissions.allows_scoped_identifier(&parent, &Identifier::new("steel", "command.fly"))
-    );
+    assert!(!permissions.allows_scoped_identifier(&parent, &Identifier::from_steel("command.fly")));
 }
 
 #[test]
 fn expression_all_and_any_preserve_unset_state() {
-    let allowed = Identifier::new("steel", "allowed");
-    let denied = Identifier::new("steel", "denied");
-    let unset = Identifier::new("steel", "unset");
+    let allowed = Identifier::from_steel("allowed");
+    let denied = Identifier::from_steel("denied");
+    let unset = Identifier::from_steel("unset");
     let permissions = PermissionSet::from_entries([
         PermissionEntry::allow(PermissionKey::from_identifier(&allowed)),
         PermissionEntry::deny(PermissionKey::from_identifier(&denied)),

@@ -352,9 +352,8 @@ mod tests {
         let permissions = permissions
             .load_config()
             .expect("built-in permissions should resolve");
-        let modify = Identifier::new("steel", "command.invsee.modify");
-        let manage_modify =
-            Identifier::new("steel", "permission.manage.steel.command.invsee.modify");
+        let modify = Identifier::from_steel("command.invsee.modify");
+        let manage_modify = Identifier::from_steel("permission.manage.steel.command.invsee.modify");
         let collections = permissions.collections_snapshot();
         let Some(owners) = collections.get(&OWNERS_COLLECTION) else {
             panic!("owners collection should be declared");

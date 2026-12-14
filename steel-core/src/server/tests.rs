@@ -37,7 +37,7 @@ use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::packets::play::{
     C_ADD_ENTITY, C_CLEAR_TITLES, C_GAME_EVENT, C_PLAYER_COMBAT_END, C_PLAYER_INFO_UPDATE,
-    C_SET_ACTION_BAR_TEXT, C_SET_SUBTITLE_TEXT, C_SET_TITLE_TEXT, C_SET_TITLES_ANIMATION,
+    C_SET_ACTION_BAR_TEXT, C_SET_SUBTITLE_TEXT, C_SET_TITLES_ANIMATION, C_SET_TITLE_TEXT,
     C_SYSTEM_CHAT, C_UPDATE_ADVANCEMENTS,
 };
 use steel_registry::vanilla_damage_types;
@@ -1559,8 +1559,8 @@ fn execute_as_entity_transform_uses_receiver_with_initiator_permissions() {
     };
     runtime.block_on(async {
         let initiator_uuid = Uuid::from_u128(31);
-        let invsee = PermissionExpr::key(Identifier::new("steel", "command.invsee"));
-        let modify_key = Identifier::new("steel", "command.invsee.modify");
+        let invsee = PermissionExpr::key(Identifier::from_steel("command.invsee"));
+        let modify_key = Identifier::from_steel("command.invsee.modify");
         let modify = PermissionExpr::key(modify_key.clone());
         let access = PermissionExpr::Any(vec![invsee, modify.clone()]);
         let mut published_states = PermissionSubjectIndex::new();
@@ -3940,7 +3940,7 @@ fn command_source_and_operator_checks_use_published_subject_state() {
         };
         let player = test_player_with_uuid(&server, Arc::clone(world), uuid);
         let op_group = server.permissions.op_group();
-        let permission = Identifier::new("minecraft", "command.stop");
+        let permission = Identifier::vanilla_static("command.stop");
         let stale_player_permissions = PermissionSet::from_entries([PermissionEntry::allow(
             PermissionKey::from_identifier(&permission),
         )]);

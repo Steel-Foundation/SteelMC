@@ -313,8 +313,8 @@ fn groups_config_round_trips_through_toml() {
 fn runtime_declared_collections_reach_inheriting_groups() {
     let mut declared = PermissionCollections::new();
     declared.push(
-        Identifier::new("minecraft", "gamemasters"),
-        PermissionGroupRule::permission(Identifier::new("steel", "command.fly")),
+        Identifier::vanilla_static("gamemasters"),
+        PermissionGroupRule::permission(Identifier::from_steel("command.fly")),
     );
     let collections = PermissionCollections::effective(&declared, &PermissionCollections::new());
 
@@ -325,7 +325,7 @@ fn runtime_declared_collections_reach_inheriting_groups() {
         Err(error) => panic!("test group config should resolve: {error}"),
     };
     let operator = groups.effective_permissions(&[op_group], &PermissionSet::new());
-    assert!(operator.allows_identifier(&Identifier::new("steel", "command.fly")));
+    assert!(operator.allows_identifier(&Identifier::from_steel("command.fly")));
 
     let mut config = PermissionGroupsConfig::default();
     config
@@ -336,7 +336,7 @@ fn runtime_declared_collections_reach_inheriting_groups() {
         Err(error) => panic!("test group config should resolve: {error}"),
     };
     let custom = groups.effective_permissions(&["custom".to_owned()], &PermissionSet::new());
-    assert!(!custom.allows_identifier(&Identifier::new("steel", "command.fly")));
+    assert!(!custom.allows_identifier(&Identifier::from_steel("command.fly")));
 }
 
 #[test]
@@ -357,7 +357,7 @@ fn wildcard_collection_members_apply_through_group_references() {
         Ok(collections) => collections,
         Err(error) => panic!("test collection config should resolve: {error}"),
     };
-    let expressions = collections.expand(&Identifier::new("steel", "build"));
+    let expressions = collections.expand(&Identifier::from_steel("build"));
     assert!(
         expressions
             .iter()
@@ -389,21 +389,21 @@ fn vanilla_management_authorities_are_scoped_to_each_level() {
     let admins = groups.effective_permissions(&["admins".to_owned()], &PermissionSet::new());
     let owners = groups.effective_permissions(&["owners".to_owned()], &PermissionSet::new());
 
-    let manage_give = Identifier::new("steel", "permission.manage.minecraft.command.give");
-    let manage_stop = Identifier::new("steel", "permission.manage.minecraft.command.stop");
-    let group_all = Identifier::new("steel", "permission.group.all");
-    let group_admins = Identifier::new("steel", "permission.group.admins");
-    let group_owners = Identifier::new("steel", "permission.group.owners");
-    let manage_group_all = Identifier::new("steel", "permission.manage.steel.permission.group.all");
+    let manage_give = Identifier::from_steel("permission.manage.minecraft.command.give");
+    let manage_stop = Identifier::from_steel("permission.manage.minecraft.command.stop");
+    let group_all = Identifier::from_steel("permission.group.all");
+    let group_admins = Identifier::from_steel("permission.group.admins");
+    let group_owners = Identifier::from_steel("permission.group.owners");
+    let manage_group_all = Identifier::from_steel("permission.manage.steel.permission.group.all");
     let manage_group_admins =
-        Identifier::new("steel", "permission.manage.steel.permission.group.admins");
+        Identifier::from_steel("permission.manage.steel.permission.group.admins");
     let manage_group_moderators = Identifier::new(
         "steel",
         "permission.manage.steel.permission.group.moderators",
     );
     let manage_group_owners =
-        Identifier::new("steel", "permission.manage.steel.permission.group.owners");
-    let metadata = Identifier::new("steel", "permission.metadata");
+        Identifier::from_steel("permission.manage.steel.permission.group.owners");
+    let metadata = Identifier::from_steel("permission.metadata");
     let manage_wildcard = key("steel:permission.manage.*");
     let group_wildcard = key("steel:permission.group.*");
 
@@ -417,7 +417,7 @@ fn vanilla_management_authorities_are_scoped_to_each_level() {
     // `moderators` has no vanilla commands, but still carries its management authorities.
     let moderators =
         groups.effective_permissions(&["moderators".to_owned()], &PermissionSet::new());
-    assert!(moderators.allows_identifier(&Identifier::new("steel", "permission.group.moderators")));
+    assert!(moderators.allows_identifier(&Identifier::from_steel("permission.group.moderators")));
     assert!(moderators.allows_identifier(&manage_group_moderators));
     assert!(!moderators.allows_identifier(&group_all));
     assert!(!moderators.allows_identifier(&manage_group_all));

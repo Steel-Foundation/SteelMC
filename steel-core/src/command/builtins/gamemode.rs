@@ -179,10 +179,7 @@ fn visible_permission() -> PermissionExpr {
 
 fn game_mode_permission(game_mode: GameType) -> PermissionExpr {
     let root = Identifier::vanilla_static("command.gamemode");
-    let mode = Identifier::new(
-        Identifier::VANILLA_NAMESPACE,
-        format!("command.gamemode.{}", game_mode.name()),
-    );
+    let mode = Identifier::vanilla(format!("command.gamemode.{}", game_mode.name()));
     PermissionExpr::scoped_key(root, mode)
 }
 

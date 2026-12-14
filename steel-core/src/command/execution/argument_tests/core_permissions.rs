@@ -218,11 +218,11 @@ fn permission_collection_member_argument_reads_permissions_and_references() {
     for (input, expected) in [
         (
             "resource steel:build",
-            PermissionGroupRule::permission(Identifier::new("steel", "build")),
+            PermissionGroupRule::permission(Identifier::from_steel("build")),
         ),
         (
             "resource #minecraft:gamemasters",
-            PermissionCollectionMember::Collection(Identifier::new("minecraft", "gamemasters")),
+            PermissionCollectionMember::Collection(Identifier::vanilla_static("gamemasters")),
         ),
     ] {
         let parse = dispatcher.parse(input, TestSource::new());

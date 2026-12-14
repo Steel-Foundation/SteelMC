@@ -175,7 +175,7 @@ fn permission_entry(value: &str, state: PermissionState) -> PermissionEntry {
 #[test]
 fn unique_commands_do_not_pollute_the_root_with_namespaced_variants() {
     let dispatcher = build([
-        command(Identifier::new_static("minecraft", "seed"), "first"),
+        command(Identifier::vanilla_static("seed"), "first"),
         command(Identifier::from_steel("fly"), "second"),
     ]);
 
@@ -185,7 +185,7 @@ fn unique_commands_do_not_pollute_the_root_with_namespaced_variants() {
 #[test]
 fn collisions_keep_the_first_root_and_expose_both_namespaced_commands() {
     let dispatcher = build([
-        command(Identifier::new_static("minecraft", "home"), "vanilla"),
+        command(Identifier::vanilla_static("home"), "vanilla"),
         command(Identifier::new_static("example", "home"), "plugin"),
     ]);
 
@@ -216,7 +216,7 @@ fn alias_collisions_use_the_same_owner_policy() {
 #[test]
 fn symbolic_command_root_redirects_follow_each_registered_clone() {
     let dispatcher = build([
-        self_redirecting_command(Identifier::new_static("minecraft", "execute")).alias("perform"),
+        self_redirecting_command(Identifier::vanilla_static("execute")).alias("perform"),
         self_redirecting_command(Identifier::new_static("example", "execute")),
     ]);
 
@@ -327,10 +327,7 @@ fn factories_receive_the_built_dispatcher_root_for_redirects() {
 
 #[test]
 fn required_root_permissions_are_derived_from_stable_command_ids() {
-    let dispatcher = build([command(
-        Identifier::new_static("minecraft", "seed"),
-        "child",
-    )]);
+    let dispatcher = build([command(Identifier::vanilla_static("seed"), "child")]);
     let seed = child(&dispatcher, dispatcher.root(), "seed");
     let Some(seed) = dispatcher.node(seed) else {
         panic!("seed root should exist");
@@ -354,7 +351,7 @@ fn dispatcher_build_retains_derived_permission_keys() {
     assert!(
         builder
             .register(
-                command(Identifier::new_static("minecraft", "tick"), "freeze")
+                command(Identifier::vanilla_static("tick"), "freeze")
                     .subcommand_permission(["freeze"]),
             )
             .is_ok()
@@ -366,8 +363,8 @@ fn dispatcher_build_retains_derived_permission_keys() {
     assert_eq!(
         registered.permissions,
         [
-            Identifier::new_static("minecraft", "command.tick"),
-            Identifier::new_static("minecraft", "command.tick.freeze"),
+            Identifier::vanilla_static("command.tick"),
+            Identifier::vanilla_static("command.tick.freeze"),
         ]
     );
 }
@@ -513,15 +510,14 @@ fn registration_composes_authorization_with_existing_context_requirements() {
 
 #[test]
 fn derived_subcommand_permissions_only_allow_their_routes() {
-    let registration =
-        CommandRegistration::new(Identifier::new_static("minecraft", "tick"), |_| {
-            literal("tick")
-                .then(literal("query").executes(|_| Ok(1)))
-                .then(literal("rate").executes(|_| Ok(1)))
-                .then(literal("freeze").executes(|_| Ok(1)))
-        })
-        .subcommand_permission(["rate"])
-        .subcommand_permission(["freeze"]);
+    let registration = CommandRegistration::new(Identifier::vanilla_static("tick"), |_| {
+        literal("tick")
+            .then(literal("query").executes(|_| Ok(1)))
+            .then(literal("rate").executes(|_| Ok(1)))
+            .then(literal("freeze").executes(|_| Ok(1)))
+    })
+    .subcommand_permission(["rate"])
+    .subcommand_permission(["freeze"]);
     let dispatcher = build([registration]);
     let tick = child(&dispatcher, dispatcher.root(), "tick");
     let query = child(&dispatcher, tick, "query");
@@ -674,21 +670,21 @@ fn derived_subcommand_permissions_follow_literals_through_arguments() {
 #[test]
 fn missing_subcommand_permission_paths_fail_the_build() {
     let mut builder = CommandDispatcherBuilder::new();
-    let registration = command(Identifier::new_static("minecraft", "tick"), "query")
-        .subcommand_permission(["freeze"]);
+    let registration =
+        command(Identifier::vanilla_static("tick"), "query").subcommand_permission(["freeze"]);
     assert!(builder.register(registration).is_ok());
 
     let collections = declared_collections();
     assert!(matches!(
         builder.build(&collections),
         Err(CommandRegistrationError::MissingSubcommandPermissionPath { id, path })
-            if id == Identifier::new_static("minecraft", "tick") && path == "freeze"
+            if id == Identifier::vanilla_static( "tick") && path == "freeze"
     ));
 }
 
 #[test]
 fn explicit_root_permissions_cannot_mix_with_derived_subcommands() {
-    let registration = command(Identifier::new_static("minecraft", "tick"), "freeze")
+    let registration = command(Identifier::vanilla_static("tick"), "freeze")
         .permission(PermissionExpr::key(Identifier::new_static(
             "steel",
             "command.tick",
@@ -699,6 +695,6 @@ fn explicit_root_permissions_cannot_mix_with_derived_subcommands() {
     assert!(matches!(
         builder.register(registration),
         Err(CommandRegistrationError::SubcommandPermissionsRequireDerivedRoot { id })
-            if id == Identifier::new_static("minecraft", "tick")
+            if id == Identifier::vanilla_static( "tick")
     ));
 }

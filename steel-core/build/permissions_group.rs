@@ -123,7 +123,7 @@ fn collection_identifier_constants(group_names: &[String]) -> TokenStream {
         tokens.extend(quote! {
             #[doc = #name]
             #[doc = "vanilla permission collection identifier."]
-            pub const #collection: Identifier = Identifier::new_static("minecraft", #name);
+            pub const #collection: Identifier = Identifier::vanilla_static(#name);
         });
     }
     tokens

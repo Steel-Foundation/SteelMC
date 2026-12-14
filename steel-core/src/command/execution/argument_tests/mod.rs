@@ -171,7 +171,7 @@ impl CommandArgumentSource for TestSource {
     }
 
     fn permission_collection_namespaces(&self) -> Vec<Identifier> {
-        vec![Identifier::new("minecraft", "gamemasters")]
+        vec![Identifier::vanilla_static("gamemasters")]
     }
 
     fn permission_collection_member_suggestions(&self, _collection: &Identifier) -> Vec<String> {

@@ -494,7 +494,7 @@ mod tests {
     #[test]
     fn set_collection_members_replaces_the_configured_snapshot() {
         let mut config = PermissionCollectionsConfig::default();
-        let collection = Identifier::new("minecraft", "gamemasters");
+        let collection = Identifier::vanilla_static("gamemasters");
         config
             .collections
             .entry("minecraft".to_owned())

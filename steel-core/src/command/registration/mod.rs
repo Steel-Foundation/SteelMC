@@ -489,7 +489,7 @@ where
 }
 
 fn derived_command_permission_key(id: &Identifier) -> Result<Identifier, CommandRegistrationError> {
-    let value = format!("{}.command.{}", id.namespace, id.path);
+    let value = format!("command.{}", id.path);
     PermissionKey::parse(value).map_err(|source| {
         CommandRegistrationError::InvalidDerivedPermission {
             id: id.clone(),

@@ -296,7 +296,7 @@ async fn manager_reload_preserves_code_declared_collections() {
     manager
         .create_collection(declared_id.clone())
         .expect("declaring manager should accept collections")
-        .push_managed_permission(Identifier::new("steel", "test.permission"));
+        .push_managed_permission(Identifier::from_steel("test.permission"));
     let manager = manager
         .load_config()
         .expect("declared collections should resolve");

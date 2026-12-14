@@ -988,7 +988,7 @@ mod tests {
     #[test]
     fn declared_collection_can_reference_another_collection() {
         let collection = Identifier::new("steel_test", "commands");
-        let target = Identifier::new("minecraft", "moderators");
+        let target = Identifier::vanilla_static("moderators");
 
         let mut manager = PermissionManager::transient(
             PermissionGroupsConfig::default(),
@@ -1018,7 +1018,7 @@ mod tests {
 
     #[test]
     fn managed_permission_adds_the_permission_directly() {
-        let target = Identifier::new("minecraft", "gamemasters");
+        let target = Identifier::vanilla_static("gamemasters");
         let key = PermissionKey::parse("steel_test:fly").expect("Could not parse permission key");
 
         let mut manager = PermissionManager::transient(
@@ -1056,7 +1056,7 @@ mod tests {
                 CommandRegistration::new(Identifier::new("steel_test", "dash"), || {
                     CommandNode::literal("dash")
                 })
-                .permission_collection(Identifier::new("minecraft", "moderators")),
+                .permission_collection(Identifier::vanilla_static("moderators")),
             )
             .expect("Could not register command");
 
@@ -1068,7 +1068,7 @@ mod tests {
             .declare_permission(Identifier::new("steel_test", "fly"))
             .expect("Could not declare permission");
         manager
-            .collection_mut(&Identifier::new("minecraft", "moderators"))
+            .collection_mut(&Identifier::vanilla_static("moderators"))
             .expect("declaring manager should expose vanilla collections")
             .expect("moderators collection should exist")
             .push_managed_permission(Identifier::new("steel_test", "fly"));

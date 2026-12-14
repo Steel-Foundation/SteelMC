@@ -32,8 +32,7 @@ use crate::permission::{
 pub(super) const MANAGE_ALL_PERMISSION: &str = "steel:permission.manage.*";
 #[cfg(test)]
 pub(super) const GROUP_ALL_PERMISSION: &str = "steel:permission.group.*";
-pub(super) const METADATA_PERMISSION: Identifier =
-    Identifier::new_static(Identifier::STEEL_NAMESPACE, "permission.metadata");
+pub(super) const METADATA_PERMISSION: Identifier = Identifier::steel_static("permission.metadata");
 
 /// Collection that receives `steel:command.perms` by default.
 ///

@@ -258,13 +258,10 @@ pub fn management_authority(permission: &Identifier) -> Identifier {
     if is_manage_authority(Some(&permission.namespace), &permission.path) {
         return permission.clone();
     }
-    Identifier::new(
-        Identifier::STEEL_NAMESPACE.to_owned(),
-        format!(
-            "{MANAGEMENT_PERMISSION_PREFIX}.{}.{}",
-            permission.namespace, permission.path
-        ),
-    )
+    Identifier::from_steel(format!(
+        "{MANAGEMENT_PERMISSION_PREFIX}.{}.{}",
+        permission.namespace, permission.path
+    ))
 }
 
 impl fmt::Display for PermissionKey {
