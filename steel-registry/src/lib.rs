@@ -78,6 +78,8 @@ pub use registry::holder;
 pub use registry::holder_set;
 pub use registry::reference as registry_reference;
 pub use registry::*;
+mod resolvable_number;
+pub use resolvable_number::{ResolvableFloat, ResolvableInt};
 pub mod resolvable_profile;
 pub mod sound_event;
 pub mod stat;
