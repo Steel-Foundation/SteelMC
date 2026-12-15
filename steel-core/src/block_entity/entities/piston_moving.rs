@@ -23,8 +23,10 @@ use steel_utils::{
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionBoxes, BlockCollisionContext};
 use crate::block_entity::block_state_nbt;
 use crate::block_entity::{BlockEntity, BlockEntityBase, BlockEntityLifecycleExt as _};
+use crate::entity::prelude::*;
 use crate::entity::{Entity, SharedEntity};
 use crate::physics::MoverType;
+use crate::player::Player;
 use crate::world::{LevelReader, World};
 
 const PUSH_OFFSET: f64 = 0.01;
@@ -195,7 +197,7 @@ impl PistonMovingState {
     fn can_move_collided_entity(entity: &dyn Entity, cause_bounce: bool) -> bool {
         !entity.is_spectator()
             && entity.piston_push_reaction() != PushReaction::IgnoreEntity
-            && (!cause_bounce || entity.as_player().is_none())
+            && (!cause_bounce || !entity.is_type::<Player>())
     }
 
     const fn movement_direction(self) -> Direction {

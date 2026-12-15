@@ -12,6 +12,7 @@ use crate::command::{
         literal,
     },
 };
+use crate::entity::prelude::*;
 use crate::entity::{EntityAnchor, SharedEntity};
 
 type Builder = CommandNodeBuilder<CommandSource, SteelCommandRuntime>;

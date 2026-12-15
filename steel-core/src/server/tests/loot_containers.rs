@@ -23,7 +23,7 @@ use super::{
 };
 use crate::{
     bootstrap::init_globals,
-    entity::{Entity, entities::ItemEntity},
+    entity::{EntityMethods as _, entities::ItemEntity},
     inventory::lock::ContainerLockGuard,
     loot::{LOOT_TABLES, OperationError},
     permission::PermissionSubjectIndex,
@@ -200,7 +200,7 @@ fn setblock_destroy_delivers_pending_contents_before_a_save_can_snapshot_entitie
                     .get_entities_in_aabb_matching(&bounds, |entity| {
                         entity
                             .downcast_ref::<ItemEntity>()
-                            .is_some_and(|item| !item.get_item().is(&vanilla_items::BARREL))
+                            .is_some_and(|item| !item.item().is(&vanilla_items::BARREL))
                     })
                     .is_empty()
             };

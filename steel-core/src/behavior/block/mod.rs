@@ -35,6 +35,7 @@ use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
 use crate::behavior::context::{BlockHitResult, BlockPlaceContext, InteractionResult};
 use crate::behavior::{InventoryAccess, PlacementSource};
 use crate::block_entity::{BlockEntity, BlockEntityTicker, SharedBlockEntity};
+use crate::entity::EntityCast;
 use crate::entity::ai::path::PathComputationType;
 use crate::entity::projectile::Projectile;
 use crate::entity::{
@@ -463,7 +464,7 @@ pub trait BlockBehavior: Send + Sync {
             };
             let drop_experience = explosion
                 .indirect_source_entity()
-                .is_some_and(|entity| entity.as_player().is_some());
+                .is_some_and(EntityCast::is_type::<Player>);
             self.spawn_after_break(state, world, pos, &empty_tool, drop_experience);
             for stack in World::block_drops(state, &context) {
                 on_hit(stack, pos);
@@ -996,7 +997,7 @@ pub trait BlockBehavior: Send + Sync {
         _state: BlockStateId,
         _world: &Arc<World>,
         _hit: &ClipHitResult,
-        _projectile: &dyn Projectile,
+        _projectile: &Projectile<'_>,
     ) {
     }
 
@@ -1132,7 +1133,7 @@ pub trait BlockBehavior: Send + Sync {
     ///
     /// Vanilla mutates the entity in `Block.updateEntityMovementAfterFallOn`.
     /// Steel returns the velocity to apply so movement resolution keeps entity
-    /// state changes centralized in [`Entity::move_entity`].
+    /// state changes centralized in [`crate::entity::EntityMethods::move_entity`].
     fn update_entity_movement_after_fall_on(
         &self,
         state: BlockStateId,
@@ -1140,13 +1141,12 @@ pub trait BlockBehavior: Send + Sync {
         pos: BlockPos,
         context: EntityLandingContext,
     ) -> (DVec3, bool) {
-        let restitution = state.get_block().config.bounce_restitution;
-        if context.velocity.y >= 0.0
-            || restitution <= 0.0
-            || context.suppresses_bounce
-            || state.get_block().has_tag(BlockTag::SUPPRESSES_BOUNCE)
-            || -context.velocity.y <= context.gravity
-        {
+        let block = state.get_block();
+        let restitution = context.restitution(
+            block.config.bounce_restitution,
+            block.has_tag(BlockTag::SUPPRESSES_BOUNCE),
+        );
+        if restitution == 0.0 {
             (
                 self.default_update_entity_movement_after_fall_on(state, world, pos, context),
                 false,

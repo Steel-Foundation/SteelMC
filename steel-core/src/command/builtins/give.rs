@@ -16,7 +16,8 @@ use crate::command::{
     },
     registration::CommandRegistration,
 };
-use crate::{entity::Entity as _, player::Player};
+use crate::entity::EntityMethods;
+use crate::player::Player;
 
 const MAX_ALLOWED_ITEM_STACKS: i32 = 100;
 

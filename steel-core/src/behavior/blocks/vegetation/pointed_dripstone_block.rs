@@ -23,6 +23,7 @@ use crate::behavior::block::{
 use crate::behavior::context::BlockPlaceContext;
 use crate::entity::damage::DamageSource;
 use crate::entity::entities::FallingBlockEntity;
+use crate::entity::prelude::*;
 use crate::entity::projectile::Projectile;
 use crate::fluid::FluidStateExt as _;
 use crate::world::game_event::GameEventContext;
@@ -120,7 +121,7 @@ impl BlockBehavior for PointedDripstoneBlock {
         _state: BlockStateId,
         world: &Arc<World>,
         hit: &ClipHitResult,
-        projectile: &dyn Projectile,
+        projectile: &Projectile<'_>,
     ) {
         SpeleothemBlockBehavior::on_projectile_hit(world, hit.block_pos, projectile);
     }
@@ -182,7 +183,7 @@ impl BlockBehavior for SulfurSpikeBlock {
         _state: BlockStateId,
         world: &Arc<World>,
         hit: &ClipHitResult,
-        projectile: &dyn Projectile,
+        projectile: &Projectile<'_>,
     ) {
         SpeleothemBlockBehavior::on_projectile_hit(world, hit.block_pos, projectile);
     }
@@ -218,14 +219,14 @@ struct FluidInfo {
 }
 
 impl SpeleothemBlockBehavior {
-    fn projectile_can_break(projectile: &dyn Projectile, world: &World, pos: BlockPos) -> bool {
-        projectile.projectile_may_interact(world, pos)
+    fn projectile_can_break(projectile: &Projectile<'_>, world: &World, pos: BlockPos) -> bool {
+        projectile.may_interact(world, pos)
             && projectile.may_break(world, pos)
             && projectile.entity_type() == &vanilla_entities::TRIDENT
             && projectile.velocity().length() > 0.6
     }
 
-    fn on_projectile_hit(world: &Arc<World>, pos: BlockPos, projectile: &dyn Projectile) {
+    fn on_projectile_hit(world: &Arc<World>, pos: BlockPos, projectile: &Projectile<'_>) {
         if Self::projectile_can_break(projectile, world, pos) {
             world.destroy_block(pos, true);
         }
@@ -906,6 +907,7 @@ pub fn get_cauldron_fill_fluid_type(
 
 #[cfg(test)]
 mod tests {
+
     use std::sync::Weak;
 
     use glam::DVec3;
@@ -916,10 +918,15 @@ mod tests {
     use steel_utils::ChunkPos;
 
     use super::*;
+    use crate::entity::WeakSelf;
+    use crate::entity::projectile::{self, ProjectileTable};
+    use crate::entity::{EntityProps, EntityTable};
     use crate::test_support::advance_test_game_time_to;
     use crate::{
         behavior::init_behaviors,
-        entity::{Entity, EntityBase, projectile::ProjectileBase},
+        entity::component::Has,
+        entity::projectile::{ProjectileBase, ProjectileProps},
+        entity::{Entity, EntityBase},
         test_support::{fresh_test_world, insert_ready_full_chunk, test_world},
     };
 
@@ -932,13 +939,23 @@ mod tests {
     impl TestProjectile {
         fn new(entity_type: EntityTypeRef, velocity: DVec3) -> Self {
             let projectile = Self {
-                base: EntityBase::new(1, DVec3::ZERO, entity_type.dimensions, Weak::new()),
+                base: EntityBase::new(
+                    1,
+                    DVec3::ZERO,
+                    entity_type.dimensions,
+                    Weak::new(),
+                    WeakSelf::detached(),
+                ),
                 projectile_base: ProjectileBase::new(),
                 entity_type,
             };
             projectile.set_velocity(velocity);
             projectile
         }
+    }
+
+    impl ProjectileTable for TestProjectile {
+        const PROJECTILE: ProjectileProps<Self> = ProjectileProps::new();
     }
 
     crate::entity::impl_test_downcast_type!(TestProjectile);
@@ -953,8 +970,13 @@ mod tests {
         }
     }
 
-    impl Projectile for TestProjectile {
-        fn projectile_base(&self) -> &ProjectileBase {
+    impl EntityTable for TestProjectile {
+        type Layer = ProjectileLayer;
+        const ENTITY: EntityProps<Self> = projectile::entity_props();
+    }
+
+    impl Has<ProjectileBase> for TestProjectile {
+        fn component(&self) -> &ProjectileBase {
             &self.projectile_base
         }
     }
@@ -1007,17 +1029,17 @@ mod tests {
         let firework = TestProjectile::new(&vanilla_entities::FIREWORK_ROCKET, DVec3::X);
 
         assert!(SpeleothemBlockBehavior::projectile_can_break(
-            &fast_trident,
+            &Projectile::new(&fast_trident),
             test_world(),
             pos,
         ));
         assert!(!SpeleothemBlockBehavior::projectile_can_break(
-            &threshold_trident,
+            &Projectile::new(&threshold_trident),
             test_world(),
             pos,
         ));
         assert!(!SpeleothemBlockBehavior::projectile_can_break(
-            &firework,
+            &Projectile::new(&firework),
             test_world(),
             pos,
         ));
