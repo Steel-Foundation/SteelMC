@@ -3,7 +3,6 @@
 //! This module implements the logic from Java's `ServerPlayerGameMode`, particularly
 //! the `useItemOn` method that handles block placement and block interactions.
 
-use std::mem::swap;
 use std::sync::Arc;
 
 use glam::DVec3;
@@ -42,7 +41,7 @@ use crate::command::player_can_change_difficulty;
 use crate::enchantment_helper::{self, EnchantmentDamageContext, EnchantmentPostAttackContext};
 use crate::entity::attribute::{AttributeModifier, AttributeModifierOperation};
 use crate::entity::damage::DamageSource;
-use crate::entity::{Entity, LivingEntity, SharedEntity};
+use crate::entity::{Entity, SharedEntity};
 use crate::physics::collision::{CollisionWorld, WorldCollisionProvider};
 use crate::physics::shapes;
 use crate::player::Player;
@@ -54,6 +53,7 @@ pub mod block_breaking;
 mod block_interaction;
 mod entity_interaction;
 mod item_interaction;
+mod kinetic_attack;
 mod player_methods;
 mod raycast;
 mod swing;
@@ -104,7 +104,7 @@ impl PlayerGameModeState {
     }
 }
 
-use raycast::piercing_ray_hit_t;
+use raycast::piercing_ray_hits;
 
 const CREATIVE_BLOCK_RANGE_MODIFIER_AMOUNT: f64 = 0.5;
 const CREATIVE_ENTITY_RANGE_MODIFIER_AMOUNT: f64 = 2.0;

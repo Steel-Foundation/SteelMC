@@ -7,8 +7,9 @@ use steel_registry::vanilla_attributes;
 
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
-use crate::entity::ai::targeting::TargetingConditions;
-use crate::entity::{Entity, LivingEntity, PathfinderMob, SharedEntity};
+use crate::entity::ai::targeting::{TargetingConditions, UNBOUNDED_PLAYER_SEARCH_DISTANCE};
+use crate::entity::prelude::*;
+use crate::entity::{Entity, Living, Mob};
 use crate::player::Player;
 
 const DEFAULT_STOP_DISTANCE: f64 = 2.5;
@@ -64,7 +65,7 @@ impl TemptGoal {
         self.is_running
     }
 
-    fn should_follow(&self, player: &dyn LivingEntity) -> bool {
+    fn should_follow(&self, player: &Living<'_>) -> bool {
         player.is_holding(&mut |item_stack| (self.items)(item_stack))
     }
 
@@ -78,7 +79,7 @@ impl TemptGoal {
             .range(range)
     }
 
-    fn update_player_scare_state(&mut self, mob: &dyn PathfinderMob) -> bool {
+    fn update_player_scare_state(&mut self, mob: &Mob<'_>) -> bool {
         let Some(player) = &self.player else {
             return false;
         };
@@ -108,7 +109,7 @@ impl Goal for TemptGoal {
         GoalControls::MOVE | GoalControls::LOOK
     }
 
-    fn can_use(&mut self, mob: &dyn PathfinderMob) -> bool {
+    fn can_use(&mut self, mob: &Mob<'_>) -> bool {
         if self.calm_down > 0 {
             self.calm_down -= 1;
             return false;
@@ -121,15 +122,18 @@ impl Goal for TemptGoal {
             .attributes()
             .lock()
             .required_value(vanilla_attributes::TEMPT_RANGE);
+
         let targeting_conditions = Self::targeting_conditions(range);
-        self.player = world.nearest_player(mob.position(), range, |player| {
-            targeting_conditions.test(world.as_ref(), Some(mob), player)
-                && self.should_follow(player)
-        });
+        self.player =
+            world.nearest_player(mob.position(), UNBOUNDED_PLAYER_SEARCH_DISTANCE, |player| {
+                targeting_conditions.test(world.as_ref(), Some(&mob.living()), &player.living())
+                    && self.should_follow(&player.living())
+            });
+
         self.player.is_some()
     }
 
-    fn can_continue_to_use(&mut self, mob: &dyn PathfinderMob) -> bool {
+    fn can_continue_to_use(&mut self, mob: &Mob<'_>) -> bool {
         if self.can_scare() && !self.update_player_scare_state(mob) {
             return false;
         }
@@ -137,28 +141,28 @@ impl Goal for TemptGoal {
         self.can_use(mob)
     }
 
-    fn start(&mut self, _mob: &dyn PathfinderMob) {
+    fn start(&mut self, _mob: &Mob<'_>) {
         if let Some(player) = &self.player {
             self.player_position = player.position();
         }
         self.is_running = true;
     }
 
-    fn stop(&mut self, mob: &dyn PathfinderMob) {
+    fn stop(&mut self, mob: &Mob<'_>) {
         self.player = None;
         mob.mob_base().navigation().lock().stop();
         self.calm_down = reduced_tick_delay(100);
         self.is_running = false;
     }
 
-    fn tick(&mut self, mob: &dyn PathfinderMob, _entity: &SharedEntity) {
+    fn tick(&mut self, mob: &Mob<'_>) {
         let Some(player) = &self.player else {
             return;
         };
 
         let player_position = player.position();
         mob.mob_base().controls().lock().look_control.set_look_at(
-            DVec3::new(player_position.x, player.get_eye_y(), player_position.z),
+            DVec3::new(player_position.x, player.eye_y(), player_position.z),
             mob.max_head_y_rot() + 20.0,
             mob.max_head_x_rot(),
         );
@@ -181,7 +185,7 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_entities, vanilla_items};
 
     use super::*;
-    use crate::entity::entities::PigEntity;
+    use crate::entity::entities::ChickenEntity;
     use crate::inventory::equipment::EquipmentSlot;
 
     #[test]
@@ -200,14 +204,16 @@ mod tests {
             |item_stack| item_stack.is(&vanilla_items::CARROT),
             false,
         );
-        let pig = PigEntity::new(&vanilla_entities::PIG, 1, DVec3::ZERO, Weak::new());
+        let chicken = ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
 
-        assert!(!goal.should_follow(&pig));
+        assert!(!goal.should_follow(&chicken.living()));
 
-        pig.with_equipment_slot_mut(EquipmentSlot::OffHand, &mut |item_stack| {
-            *item_stack = ItemStack::new(&vanilla_items::CARROT);
-        });
+        chicken
+            .living()
+            .with_equipment_slot_mut(EquipmentSlot::OffHand, &mut |item_stack| {
+                *item_stack = ItemStack::new(&vanilla_items::CARROT);
+            });
 
-        assert!(goal.should_follow(&pig));
+        assert!(goal.should_follow(&chicken.living()));
     }
 }
