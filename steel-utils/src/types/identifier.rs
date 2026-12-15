@@ -58,6 +58,7 @@ impl Identifier {
         Self::new(Self::STEEL_NAMESPACE, path)
     }
 
+    #[must_use]
     pub const fn steel_static(path: &'static str) -> Self {
         Self::new_static(Self::STEEL_NAMESPACE, path)
     }
