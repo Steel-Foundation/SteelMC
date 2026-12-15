@@ -44,12 +44,12 @@ flate2.workspace = true
 replace_with.workspace = true
 text_components.workspace = true
 
+[[bench]]
+name = "packet_codec"
+harness = false
+
 [lints]
 workspace = true
 
 [dev-dependencies]
 criterion = { workspace = true, features = ["async_tokio"] }
-
-[[bench]]
-name = "packet_codec"
-harness = false
