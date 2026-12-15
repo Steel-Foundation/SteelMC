@@ -408,9 +408,6 @@ impl JavaTcpClient {
                         let has_disconnect = batch
                             .iter()
                             .any(|outbound| matches!(outbound, OutboundPacket::Disconnect(_)));
-                        // Bundles stay contiguous, and everything up to (and including)
-                        // a disconnect is written under a single writer lock, in order. The
-                        // batch is drained by value, so it is empty once written.
                         let result = select! {
                             biased;
                             () = cancel_token.cancelled() => {

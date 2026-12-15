@@ -918,9 +918,6 @@ impl JavaConnection {
                     let has_disconnect = batch
                         .iter()
                         .any(|outbound| matches!(outbound, OutboundPacket::Disconnect(_)));
-                    // Bundles stay contiguous, and everything up to (and including) a
-                    // disconnect is written under a single writer lock, in order. The batch
-                    // is drained by value, so it is empty once written.
                     let result = select! {
                         biased;
                         () = self.wait_for_close() => {
@@ -1132,7 +1129,7 @@ mod tests {
             None,
             network_writer,
             7,
-            Arc::new(PlayerSession::new(10, 10)),
+            Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
         );
 
         let delimiter = || {
@@ -1556,7 +1553,7 @@ mod tests {
             None,
             Arc::clone(&network_writer),
             1,
-            Arc::new(PlayerSession::new(10, 10)),
+            Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
         );
         let Ok(packet) =
             EncodedPacket::from_bare(CKeepAlive { id: 7 }, None, ConnectionProtocol::Play)

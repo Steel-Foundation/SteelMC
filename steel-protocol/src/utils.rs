@@ -208,7 +208,6 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for StreamEncryptor<W> {
             return Poll::Ready(Ok(0));
         }
 
-        this.output.clear();
         this.output.extend_from_slice(buf);
         let cipher = &mut this.cipher;
         for chunk in this.output.as_chunks_mut::<1>().0 {
@@ -218,10 +217,8 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for StreamEncryptor<W> {
             cipher.encrypt_block_b2b(in_block, out_block);
             chunk[0] = out[0];
         }
-        this.write_offset = 0;
 
-        // The caller can discard input beyond the returned count, so report every
-        // byte whose ciphertext we retain.
+        // Pending ciphertext is already accepted, even when the socket stalls.
         match Self::poll_drain(this, cx) {
             Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
             Poll::Ready(Ok(())) | Poll::Pending => {}

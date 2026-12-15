@@ -28,28 +28,16 @@ pub use java::{
 };
 pub(crate) use java::{ScheduledPacketExecution, ScheduledPlayPacket};
 
-/// Maximum number of outbound packets drained from the channel per write batch.
+/// Packet limit per batch. Tokio's `recv_many` takes a reusable `Vec`.
 pub const OUTBOUND_BATCH_SIZE: usize = 128;
 
-/// Maximum time an outbound batch write may stay pending on the socket before the
-/// encoder is discarded and the connection is treated as failed.
-///
-/// A client that stops reading fills its socket buffer and leaves the write pending
-/// indefinitely; without a deadline the sender task would hold the encoder and the
-/// writer lock until the connection dies, wedging kicks, keepalive timeouts, and
-/// shutdown. Healthy clients drain a batch in microseconds, so only a stalled peer
-/// ever hits this; 30 s matches vanilla's disconnect-timeout scale.
+/// Bound the time a stalled client can hold the writer lock.
 pub const OUTBOUND_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Writes a drained batch of outbound packets under a single writer lock, keeping
-/// bundles contiguous and stopping at a disconnect. Returns whether a disconnect was
-/// written, in which case the connection should close afterwards.
+/// Writes bundles contiguously and returns true if a disconnect ended the batch.
 ///
-/// The encoder is taken out of the shared writer slot and only restored on success:
-/// a batch that fails, stalls, or is cancelled partway can leave the stream mid-packet,
-/// so the encoder is dropped instead of being reused for later packets. The write is
-/// bounded by [`OUTBOUND_WRITE_TIMEOUT`] so a client that stops reading cannot wedge
-/// the sender task.
+/// Only restore the encoder after a successful flush. Failure or cancellation
+/// can leave the stream partway through a packet.
 pub async fn write_outbound_batch<W: AsyncWrite + Unpin>(
     network_writer: &AsyncMutex<Option<TCPNetworkEncoder<W>>>,
     batch: &mut Vec<OutboundPacket>,
