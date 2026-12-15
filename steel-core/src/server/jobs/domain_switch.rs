@@ -531,6 +531,10 @@ impl ServerJob for DomainSwitchJob {
         self.abort_async_task();
         if self.source_data.is_some() {
             if !self.player.connection.closed() {
+                tracing::warn!(
+                    player = %self.player.gameprofile.name(),
+                    "Closing connection: domain switch job cancelled"
+                );
                 self.player.connection.close();
             }
             let _ = self.finish_source_disconnect(None);

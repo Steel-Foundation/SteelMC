@@ -334,6 +334,11 @@ impl World {
             return false;
         }
         if !self.players.insert(Arc::clone(&player)) {
+            tracing::error!(
+                player = %player.gameprofile.name(),
+                world = %self.key,
+                "Closing connection: player already registered in world player set"
+            );
             player.connection.close();
             return false;
         }
