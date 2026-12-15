@@ -49,14 +49,12 @@ pub type JavaTransportRead = Box<dyn AsyncRead + Send + Unpin>;
 pub type JavaTransportWrite = Box<dyn AsyncWrite + Send + Unpin>;
 /// Packet decoder over the read half of a Java client transport.
 pub type JavaNetworkReader = TCPNetworkDecoder<BufReader<JavaTransportRead>>;
-
-/// Maximum encoded bytes allowed to sit in a connection's outbound queue before the
-/// client is kicked; 8x the inbound `MAX_PACKET_DATA_SIZE` (8 MiB) admission limit.
-const MAX_OUTBOUND_QUEUED_BYTES: usize = 64 * 1024 * 1024;
-
 /// Shared Java socket writer.
 pub type JavaNetworkWriter =
     Arc<AsyncMutex<Option<TCPNetworkEncoder<BufWriter<JavaTransportWrite>>>>>;
+
+/// Play queue budget per connection, excluding the batch being written.
+const MAX_OUTBOUND_QUEUED_BYTES: usize = 64 * 1024 * 1024;
 
 const DISCONNECT_FLUSH_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -69,6 +67,17 @@ pub enum OutboundPacket {
     Bundle(Vec<EncodedPacket>),
     /// Final disconnect packet that is flushed on a bounded best-effort basis.
     Disconnect(EncodedPacket),
+}
+
+impl OutboundPacket {
+    fn queued_bytes(&self) -> usize {
+        match self {
+            Self::Packet(packet) => packet.encoded_data.len(),
+            Self::Bundle(bundle) => bundle.iter().map(|packet| packet.encoded_data.len()).sum(),
+            // The final disconnect must fit even when the queue is full.
+            Self::Disconnect(_) => 0,
+        }
+    }
 }
 
 /// A decoded play packet whose handler runs in the server's inter-tick packet phase.
@@ -573,8 +582,6 @@ impl JavaConnection {
                 return;
             }
         };
-        // The disconnect packet is intentionally not byte-tracked: it is a single
-        // bounded message per connection, and `release_dequeued_bytes` excludes it.
         if self
             .outgoing_packets
             .send(OutboundPacket::Disconnect(packet))
@@ -586,48 +593,38 @@ impl JavaConnection {
         self.close();
     }
 
-    /// Tracks encoded bytes queued for the client and kicks it when the outbound buffer
-    /// budget is exceeded.
-    fn track_outbound_bytes(&self, bytes: usize) {
-        let queued = self
+    fn queue_outbound(&self, outbound: OutboundPacket) {
+        if self.closed() {
+            return;
+        }
+
+        let bytes = outbound.queued_bytes();
+        if self
             .outbound_queued_bytes
-            .fetch_add(bytes, Ordering::Relaxed)
-            + bytes;
-        if queued > MAX_OUTBOUND_QUEUED_BYTES && !self.closed() {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |queued| {
+                queued
+                    .checked_add(bytes)
+                    .filter(|&total| total <= MAX_OUTBOUND_QUEUED_BYTES)
+            })
+            .is_err()
+        {
             log::warn!(
                 "Disconnecting client {} exceeding outbound buffer limit",
                 self.id
             );
             self.disconnect(translations::DISCONNECT_TIMEOUT.msg());
+            return;
         }
-    }
 
-    /// Queues an already encoded packet for the sender task.
-    fn queue_encoded_packet(&self, packet: EncodedPacket) {
-        self.track_outbound_bytes(packet.encoded_data.len());
-        if self
-            .outgoing_packets
-            .send(OutboundPacket::Packet(packet))
-            .is_err()
-        {
+        if self.outgoing_packets.send(outbound).is_err() {
+            self.outbound_queued_bytes
+                .fetch_sub(bytes, Ordering::Relaxed);
             self.close();
         }
     }
 
-    /// Releases the tracked bytes of messages drained from the channel. `Disconnect`
-    /// messages were never tracked, so they contribute zero and the counter can never
-    /// underflow.
     fn release_dequeued_bytes(&self, batch: &[OutboundPacket]) {
-        let dequeued: usize = batch
-            .iter()
-            .map(|outbound| match outbound {
-                OutboundPacket::Packet(packet) => packet.encoded_data.len(),
-                OutboundPacket::Bundle(bundle) => {
-                    bundle.iter().map(|packet| packet.encoded_data.len()).sum()
-                }
-                OutboundPacket::Disconnect(_) => 0,
-            })
-            .sum();
+        let dequeued = batch.iter().map(OutboundPacket::queued_bytes).sum();
         self.outbound_queued_bytes
             .fetch_sub(dequeued, Ordering::Relaxed);
     }
@@ -636,19 +633,15 @@ impl JavaConnection {
     ///
     /// # Panics
     /// - If the packet fails to be encoded.
-    /// - If the packet fails to be sent through the channel.
     pub fn send_packet<P: ClientPacket>(&self, packet: P) {
         let packet = EncodedPacket::from_bare(packet, self.compression, ConnectionProtocol::Play)
             .expect("Failed to encode packet");
-        self.queue_encoded_packet(packet);
+        self.send_encoded_packet(packet);
     }
 
     /// Sends an encoded packet to the client.
-    ///
-    /// # Panics
-    /// - If the packet fails to be sent through the channel.
     pub fn send_encoded_packet(&self, packet: EncodedPacket) {
-        self.queue_encoded_packet(packet);
+        self.queue_outbound(OutboundPacket::Packet(packet));
     }
 
     /// Closes the connection.
@@ -959,7 +952,6 @@ impl JavaConnection {
                         continue;
                     }
 
-                    // The messages have left the channel; release their tracked bytes.
                     self.release_dequeued_bytes(&batch);
 
                     let has_disconnect = batch
@@ -1003,8 +995,7 @@ impl JavaConnection {
         batch: &mut Vec<OutboundPacket>,
         sender_recv: &mut UnboundedReceiver<OutboundPacket>,
     ) -> Option<EncodedPacket> {
-        // Only runs at close; tracked bytes of discarded messages are not released,
-        // which is fine because the counter dies with the connection.
+        // The queue budget is no longer used after shutdown.
         let mut disconnect_packet = None;
         for outbound in batch.drain(..) {
             if let OutboundPacket::Disconnect(packet) = outbound {
@@ -1056,14 +1047,7 @@ impl NetworkConnection for JavaConnection {
             EncodedPacket::from_bare(CBundleDelimiter, self.compression, ConnectionProtocol::Play)
                 .expect("Failed to encode bundle delimiter"),
         );
-        self.track_outbound_bytes(bundle.iter().map(|packet| packet.encoded_data.len()).sum());
-        if self
-            .outgoing_packets
-            .send(OutboundPacket::Bundle(bundle))
-            .is_err()
-        {
-            self.close();
-        }
+        self.queue_outbound(OutboundPacket::Bundle(bundle));
     }
 
     fn disconnect_with_reason(&self, reason: TextComponent) {
@@ -1216,25 +1200,31 @@ mod tests {
             None,
             network_writer,
             8,
-            Arc::new(PlayerSession::new(10, 10)),
+            Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
         );
 
-        connection.track_outbound_bytes(1024);
-        assert!(
-            !connection.closed(),
-            "queued bytes below the budget must not kick"
+        let packet = EncodedPacket::from_bare(CKeepAlive::new(1), None, ConnectionProtocol::Play)
+            .expect("keep alive should encode");
+        connection.outbound_queued_bytes.store(
+            MAX_OUTBOUND_QUEUED_BYTES - packet.encoded_data.len(),
+            Ordering::Relaxed,
         );
+        connection.send_encoded_packet(packet);
+        assert!(!connection.closed());
+        assert!(matches!(receiver.try_recv(), Ok(OutboundPacket::Packet(_))));
 
-        connection.track_outbound_bytes(MAX_OUTBOUND_QUEUED_BYTES);
-        assert!(
-            connection.closed(),
-            "exceeding the outbound budget must kick the client"
-        );
-        // The disconnect packet is still queued so the kick reason reaches the client.
+        connection.send_packet(CKeepAlive::new(2));
+        assert!(connection.closed());
         assert!(matches!(
             receiver.try_recv(),
             Ok(OutboundPacket::Disconnect(_))
         ));
+        connection.send_packet(CKeepAlive::new(3));
+        assert!(receiver.try_recv().is_err());
+        assert_eq!(
+            connection.outbound_queued_bytes.load(Ordering::Relaxed),
+            MAX_OUTBOUND_QUEUED_BYTES
+        );
     }
 
     #[test]
@@ -1247,20 +1237,36 @@ mod tests {
             None,
             network_writer,
             9,
-            Arc::new(PlayerSession::new(10, 10)),
+            Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
         );
 
         connection.send_encoded_packet(
             EncodedPacket::from_bare(CKeepAlive::new(1), None, ConnectionProtocol::Play)
                 .expect("keep alive should encode"),
         );
-        // The disconnect packet is queued untracked.
+        connection.send_encoded_bundle(vec![
+            EncodedPacket::from_bare(CKeepAlive::new(2), None, ConnectionProtocol::Play)
+                .expect("keep alive should encode"),
+        ]);
         connection.disconnect(translations::DISCONNECT_TIMEOUT.msg());
 
         let mut batch = Vec::new();
         while let Ok(outbound) = receiver.try_recv() {
             batch.push(outbound);
         }
+        let [
+            OutboundPacket::Packet(packet),
+            OutboundPacket::Bundle(bundle),
+            OutboundPacket::Disconnect(_),
+        ] = batch.as_slice()
+        else {
+            panic!("expected a packet, a bundle and a disconnect");
+        };
+        let bundle_bytes: usize = bundle.iter().map(|packet| packet.encoded_data.len()).sum();
+        assert_eq!(
+            connection.outbound_queued_bytes.load(Ordering::Relaxed),
+            packet.encoded_data.len() + bundle_bytes
+        );
         connection.release_dequeued_bytes(&batch);
 
         assert_eq!(
