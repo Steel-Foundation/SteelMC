@@ -1097,6 +1097,11 @@ mod tests {
     use crate::player::ClientInformation;
     use crate::test_support::{TestPlayerBuilder, fresh_test_world};
 
+    fn test_session() -> Arc<PlayerSession> {
+        steel_registry::init_vanilla_registry();
+        Arc::new(PlayerSession::new(10, 10, ClientInformation::default()))
+    }
+
     fn decode(packet: RawPacket) -> DecodedPlayPacket {
         let Ok(decoded) = JavaConnection::decode_play_packet(packet) else {
             panic!("test play packet should decode");
@@ -1163,7 +1168,7 @@ mod tests {
             None,
             network_writer,
             7,
-            Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
+            test_session(),
         );
 
         let delimiter = || {
@@ -1200,7 +1205,7 @@ mod tests {
             None,
             network_writer,
             8,
-            Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
+            test_session(),
         );
 
         let packet = EncodedPacket::from_bare(CKeepAlive::new(1), None, ConnectionProtocol::Play)
@@ -1237,7 +1242,7 @@ mod tests {
             None,
             network_writer,
             9,
-            Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
+            test_session(),
         );
 
         connection.send_encoded_packet(
@@ -1632,7 +1637,7 @@ mod tests {
             None,
             network_writer,
             1,
-            Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
+            test_session(),
         ));
         let sender = task::spawn({
             let connection = Arc::clone(&connection);
@@ -1673,7 +1678,7 @@ mod tests {
             None,
             Arc::clone(&network_writer),
             1,
-            Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
+            test_session(),
         );
         let Ok(packet) =
             EncodedPacket::from_bare(CKeepAlive { id: 7 }, None, ConnectionProtocol::Play)
