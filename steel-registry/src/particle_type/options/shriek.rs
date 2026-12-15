@@ -1,4 +1,4 @@
-use std::io::Cursor;
+use std::io::{Cursor, Result as IoResult};
 
 use simdnbt::owned::NbtCompound;
 
@@ -33,11 +33,11 @@ unsafe impl DowncastType for ShriekParticleOption {
 }
 
 impl ParticleOptions for ShriekParticleOption {
-    fn read_network(data: &mut Cursor<&[u8]>) -> std::io::Result<Self> {
+    fn read_network(data: &mut Cursor<&[u8]>) -> IoResult<Self> {
         Ok(Self::new(VarInt::read(data)?.0))
     }
 
-    fn write_network(&self, writer: &mut Vec<u8>) -> std::io::Result<()> {
+    fn write_network(&self, writer: &mut Vec<u8>) -> IoResult<()> {
         VarInt(self.delay).write(writer)
     }
 

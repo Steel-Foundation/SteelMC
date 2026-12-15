@@ -1,4 +1,4 @@
-use std::io::Cursor;
+use std::io::{Cursor, Result as IoResult};
 
 use simdnbt::owned::NbtCompound;
 
@@ -49,7 +49,7 @@ unsafe impl DowncastType for DustColorTransitionOptions {
 }
 
 impl ParticleOptions for DustColorTransitionOptions {
-    fn read_network(data: &mut Cursor<&[u8]>) -> std::io::Result<Self> {
+    fn read_network(data: &mut Cursor<&[u8]>) -> IoResult<Self> {
         Ok(Self::new(
             RgbColor::read(data)?,
             RgbColor::read(data)?,
@@ -57,7 +57,7 @@ impl ParticleOptions for DustColorTransitionOptions {
         ))
     }
 
-    fn write_network(&self, writer: &mut Vec<u8>) -> std::io::Result<()> {
+    fn write_network(&self, writer: &mut Vec<u8>) -> IoResult<()> {
         self.from_color.write(writer)?;
         self.to_color.write(writer)?;
         self.scale.write(writer)

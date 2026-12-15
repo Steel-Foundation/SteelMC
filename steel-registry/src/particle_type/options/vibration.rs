@@ -1,4 +1,4 @@
-use std::io::Cursor;
+use std::io::{Cursor, Result as IoResult};
 
 use simdnbt::owned::NbtCompound;
 
@@ -44,14 +44,14 @@ unsafe impl DowncastType for VibrationParticleOption {
 }
 
 impl ParticleOptions for VibrationParticleOption {
-    fn read_network(data: &mut Cursor<&[u8]>) -> std::io::Result<Self> {
+    fn read_network(data: &mut Cursor<&[u8]>) -> IoResult<Self> {
         Ok(Self::new(
             PositionSource::read(data)?,
             VarInt::read(data)?.0,
         ))
     }
 
-    fn write_network(&self, writer: &mut Vec<u8>) -> std::io::Result<()> {
+    fn write_network(&self, writer: &mut Vec<u8>) -> IoResult<()> {
         self.destination.write(writer)?;
         VarInt(self.arrival_in_ticks).write(writer)
     }

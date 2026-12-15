@@ -1,4 +1,4 @@
-use std::io::{Cursor, Error};
+use std::io::{Cursor, Error, Result as IoResult};
 
 use simdnbt::owned::NbtCompound;
 
@@ -33,7 +33,7 @@ unsafe impl DowncastType for BlockParticleOption {
 }
 
 impl ParticleOptions for BlockParticleOption {
-    fn read_network(data: &mut Cursor<&[u8]>) -> std::io::Result<Self> {
+    fn read_network(data: &mut Cursor<&[u8]>) -> IoResult<Self> {
         let id = VarInt::read(data)?.0;
         let id = u16::try_from(id)
             .map_err(|_| Error::other(format!("Block state id out of range: {id}")))?;
@@ -44,7 +44,7 @@ impl ParticleOptions for BlockParticleOption {
         Ok(Self::new(state))
     }
 
-    fn write_network(&self, writer: &mut Vec<u8>) -> std::io::Result<()> {
+    fn write_network(&self, writer: &mut Vec<u8>) -> IoResult<()> {
         if REGISTRY.blocks.by_state_id(self.state).is_none() {
             return Err(Error::other(format!(
                 "Unknown block state id: {}",

@@ -52,6 +52,7 @@ fn send_particle_force(
 ) -> Result<i32, CommandSyntaxError> {
     send_particle(ctx, true)
 }
+
 fn send_particle_normal(
     ctx: &SteelCommandContext<CommandSource>,
 ) -> Result<i32, CommandSyntaxError> {

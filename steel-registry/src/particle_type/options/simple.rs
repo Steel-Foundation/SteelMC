@@ -1,4 +1,4 @@
-use std::io::Cursor;
+use std::io::{Cursor, Result as IoResult};
 
 use simdnbt::owned::NbtCompound;
 
@@ -15,11 +15,11 @@ unsafe impl DowncastType for SimpleParticleOptions {
 }
 
 impl ParticleOptions for SimpleParticleOptions {
-    fn read_network(_data: &mut Cursor<&[u8]>) -> std::io::Result<Self> {
+    fn read_network(_data: &mut Cursor<&[u8]>) -> IoResult<Self> {
         Ok(Self)
     }
 
-    fn write_network(&self, _writer: &mut Vec<u8>) -> std::io::Result<()> {
+    fn write_network(&self, _writer: &mut Vec<u8>) -> IoResult<()> {
         Ok(())
     }
 

@@ -1,4 +1,4 @@
-use std::io::Cursor;
+use std::io::{Cursor, Result as IoResult};
 
 use simdnbt::FromNbtTag;
 use simdnbt::owned::NbtCompound;
@@ -35,11 +35,11 @@ unsafe impl DowncastType for ItemParticleOption {
 }
 
 impl ParticleOptions for ItemParticleOption {
-    fn read_network(data: &mut Cursor<&[u8]>) -> std::io::Result<Self> {
+    fn read_network(data: &mut Cursor<&[u8]>) -> IoResult<Self> {
         Ok(Self::new(ItemStackTemplate::read(data)?))
     }
 
-    fn write_network(&self, writer: &mut Vec<u8>) -> std::io::Result<()> {
+    fn write_network(&self, writer: &mut Vec<u8>) -> IoResult<()> {
         self.item.write(writer)
     }
 
