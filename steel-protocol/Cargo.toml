@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[[bench]]
+name = "packet_reader_framing"
+harness = false
+
 [dependencies]
 # Internal crates
 steel-math.workspace = true
@@ -49,7 +53,3 @@ workspace = true
 
 [dev-dependencies]
 criterion = { workspace = true, features = ["async_tokio"] }
-
-[[bench]]
-name = "packet_reader_framing"
-harness = false
