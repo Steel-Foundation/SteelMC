@@ -231,6 +231,17 @@ mod payload_tests {
     }
 
     #[tokio::test]
+    async fn accepts_largest_three_byte_frame() {
+        const MAX_FRAME_LENGTH: usize = (1 << 21) - 1;
+        let data = vec![0; MAX_FRAME_LENGTH];
+        let wire = frame(&data);
+        let mut decoder = TCPNetworkDecoder::new(wire.as_slice());
+
+        let packet = decoder.get_raw_packet().await.expect("valid 21-bit length");
+        assert_eq!(packet.payload().len(), MAX_FRAME_LENGTH - 1);
+    }
+
+    #[tokio::test]
     async fn payload_slice_starts_after_framing_and_packet_id() {
         let packet_id = 300;
         let payload = b"payload bytes";
@@ -625,10 +636,8 @@ mod compression_security_tests {
     }
 
     #[tokio::test]
-    async fn rejects_length_varint_wider_than_21_bits() {
-        // Four-byte length VarInt: three continuation bytes then a terminator, like
-        // vanilla `Varint21FrameDecoder`'s "length wider than 21-bit" case.
-        let wire = [0x80, 0x80, 0x80, 0x01];
+    async fn rejects_length_varint_without_waiting_for_a_fourth_byte() {
+        let wire = [0x80, 0x80, 0x80];
         let mut decoder = TCPNetworkDecoder::new(wire.as_slice());
 
         assert!(matches!(
