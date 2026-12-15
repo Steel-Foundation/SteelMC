@@ -7,7 +7,7 @@ use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, DowncastTypeKey, RgbColor};
 
 use crate::particle_type::ParticleOptions;
-use crate::particle_type::options::{get_tag, parse_rgb_color};
+use crate::particle_type::options::{MAX_SCALE, MIN_SCALE, get_tag, parse_rgb_color};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DustParticleOptions {
@@ -56,9 +56,9 @@ impl ParticleOptions for DustParticleOptions {
         let scale = scale_tag
             .codec_f32()
             .ok_or_else(|| "'scale' value is not a number".to_owned())?;
-        if !scale.is_finite() || !(0.01..=4.0).contains(&scale) {
+        if !scale.is_finite() || !(MIN_SCALE..=MAX_SCALE).contains(&scale) {
             return Err(format!(
-                "'scale' value must be within range [0.01:4.0]: {scale}"
+                "'scale' value must be within range [{MIN_SCALE};{MAX_SCALE}]: {scale}"
             ));
         }
         Ok(Self::new(RgbColor::new(color), scale))

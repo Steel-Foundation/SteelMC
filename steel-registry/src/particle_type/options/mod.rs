@@ -35,6 +35,12 @@ pub use spell::SpellParticleOption;
 pub use trail::TrailParticleOption;
 pub use vibration::VibrationParticleOption;
 
+const MIN_SCALE: f32 = 0.01;
+const MAX_SCALE: f32 = 4.0;
+const COLOR_CHANNEL_SCALE: f32 = 255.0;
+const MIN_COLOR_CHANNEL: i32 = 0;
+const MAX_COLOR_CHANNEL: i32 = 255;
+
 fn get_tag<'a>(nbt: &'a NbtCompound, key: &str) -> Result<&'a NbtTag, String> {
     let Some(tag) = nbt.get(key) else {
         return Err(format!("No key {} in MapLike[{}]", key, nbt.to_snbt()));
@@ -63,7 +69,7 @@ fn parse_packed_color(tag: &NbtTag, has_alpha: bool) -> Result<i32, String> {
         let v = values[index]
             .codec_f32()
             .ok_or_else(|| format!("Index {index} is not a number"))?;
-        Ok(((v * 255.0).floor() as i32).clamp(0, 255))
+        Ok(((v * COLOR_CHANNEL_SCALE).floor() as i32).clamp(MIN_COLOR_CHANNEL, MAX_COLOR_CHANNEL))
     };
 
     let r = read_channel(0)?;
