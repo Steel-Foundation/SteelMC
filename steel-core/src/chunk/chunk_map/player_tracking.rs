@@ -35,7 +35,6 @@ impl ChunkMap {
 
                 // We lock here to ensure we have unique access for the duration of the diff
                 let mut chunk_sender = player.chunk_sender().lock();
-                let connection = &*player.connection;
                 PlayerChunkView::difference(
                     last_view,
                     &new_view,
@@ -44,7 +43,7 @@ impl ChunkMap {
                         ctx.1.push(pos);
                     },
                     |pos, ctx: &mut (&mut _, &mut Vec<_>, &mut Vec<_>)| {
-                        ctx.0.drop_chunk(connection, pos);
+                        ctx.0.drop_chunk(player, pos);
                         ctx.2.push(pos);
                     },
                     &mut (&mut chunk_sender, &mut added_chunks, &mut removed_chunks),

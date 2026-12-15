@@ -165,16 +165,15 @@ mod tests {
     use steel_utils::{BlockPos, ChunkPos, SectionPos};
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
-    use crate::{
-        behavior::init_behaviors,
-        chunk::section::{ChunkSection, Sections},
-    };
-
     use super::{
         ChunkLightData, ChunkSkyLightSources, DATA_LAYER_SIZE, DataLayer, LightLayer, LightSection,
         LightSectionData, LightSectionRange, MAX_LIGHT_LEVEL, build_chunk_light_update_packet,
         build_chunk_light_update_packet_for_sections, get_light_opacity,
         has_different_light_properties,
+    };
+    use crate::{
+        behavior::init_behaviors,
+        chunk::section::{ChunkSection, Sections},
     };
 
     fn init_light_tests() {

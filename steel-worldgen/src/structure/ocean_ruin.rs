@@ -3,6 +3,7 @@
 //! Warm uses one piece; cold stacks three (brick + cracked + mossy) from the same index.
 
 use glam::IVec3;
+
 use steel_registry::structure::{
     LiquidSettingsData, OceanRuinBiomeTempData, StructureConfigData, StructureData,
 };

@@ -1,6 +1,5 @@
 //! Furnace, blast-furnace, and smoker menus.
 
-use crate::player::player_inventory::Prediction;
 use std::array::from_fn;
 
 use steel_registry::recipe::SingleItemRecipeInput;
@@ -13,6 +12,7 @@ use crate::inventory::menu::builder::SectionKind;
 use crate::inventory::prelude::*;
 use crate::inventory::slots::{FurnaceFuelSlot, FurnaceResultSlot};
 use crate::player::player_inventory::PlayerInventory;
+use crate::player::player_inventory::Prediction;
 
 /// Builds the three-slot Vanilla menu for one furnace-family block entity.
 #[must_use]
@@ -210,10 +210,6 @@ impl MenuKind for FurnaceMenuKind {
             player.add_item_or_drop_with_guard(guard, remainder, Prediction::Predicted);
         }
         Some(clicked)
-    }
-
-    fn can_take_item_for_pick_all(&self, _carried: &ItemStack, slot_index: usize) -> bool {
-        !self.result.contains(slot_index)
     }
 }
 

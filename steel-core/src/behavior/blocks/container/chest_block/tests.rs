@@ -1,3 +1,14 @@
+use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
+use steel_registry::{
+    data_components::vanilla_components::SeededContainerLoot, init_vanilla_registry,
+    item_stack::ItemStack, vanilla_blocks, vanilla_items,
+};
+use steel_utils::{
+    ChunkPos,
+    types::{GameType, InteractionHand, UpdateFlags},
+};
+
 use super::*;
 use crate::{
     behavior::{PlacementOrientation, PlacementSource, init_behaviors},
@@ -6,15 +17,6 @@ use crate::{
     test_support::{
         TestPlayerBuilder, TestWorld, fresh_test_world, insert_ready_full_chunk, use_block,
     },
-};
-use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
-use steel_registry::{
-    data_components::vanilla_components::SeededContainerLoot, init_vanilla_registry,
-    item_stack::ItemStack, vanilla_blocks, vanilla_items,
-};
-use steel_utils::{
-    ChunkPos,
-    types::{GameType, InteractionHand, UpdateFlags},
 };
 
 fn fixture(name: &'static str) -> TestWorld {
@@ -64,12 +66,14 @@ fn access(world: &Arc<World>, pos: BlockPos, ignore_blocked: bool) -> Option<Che
 }
 
 fn signal(world: &Arc<World>, pos: BlockPos) -> i32 {
-    behavior().get_analog_output_signal(
-        world.get_block_state(pos),
-        world.as_ref(),
-        pos,
-        Direction::North,
-    )
+    behavior()
+        .get_analog_output_signal(
+            world.get_block_state(pos),
+            world.as_ref(),
+            pos,
+            Direction::North,
+        )
+        .expect("analog output")
 }
 
 fn set_item(container: &ContainerRef, slot: usize, item: ItemStack) {
@@ -263,6 +267,7 @@ fn double_chest_menu_maps_real_slots_and_merges_stacks_across_both_halves() {
         1,
         chest.owners,
         chest.containers,
+        CHEST_SLOTS,
     );
     assert_eq!(menu.behavior().slot_count(), 90);
     menu.clicked(Click::QuickMove { slot: 54 }, &player);
@@ -408,8 +413,9 @@ fn lock_on_either_half_protects_the_whole_menu_and_custom_names_persist() {
 
 #[test]
 fn chest_block_drop_copies_the_custom_name() {
-    use crate::behavior::BlockLootContext;
     use steel_registry::data_components::vanilla_components::CUSTOM_NAME;
+
+    use crate::behavior::BlockLootContext;
     let fixture = fixture("named_chest_drop");
     let world = &fixture.world;
     let pos = BlockPos::new(5, 64, 5);
@@ -437,6 +443,7 @@ fn chest_block_drop_copies_the_custom_name() {
 #[test]
 fn storage_honors_component_stack_limits_and_vanilla_slot_number_decoding() {
     use simdnbt::ToNbtTag as _;
+
     use steel_registry::data_components::{DataComponentPatch, vanilla_components::MAX_STACK_SIZE};
     let fixture = fixture("chest_storage_codecs");
     let world = &fixture.world;

@@ -3,12 +3,17 @@
 use std::collections::VecDeque;
 use std::env;
 use std::sync::Arc;
+#[cfg(feature = "slow_chunk_gen")]
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use steel_utils::{ChunkPos, Identifier, SectionPos};
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
+use steel_utils::{ChunkPos, Identifier, SectionPos};
+
+#[cfg(feature = "slow_chunk_gen")]
+use crate::chunk::chunk_holder::SLOW_CHUNK_GEN;
 use crate::chunk::chunk_pyramid::GENERATION_PYRAMID;
 use crate::chunk::chunk_request::{
     ChunkRequest, ChunkRequestHandle, ChunkRequestState, ChunkTicketKind,
@@ -16,11 +21,6 @@ use crate::chunk::chunk_request::{
 use crate::chunk::status::ChunkStatus;
 use crate::server::Server;
 use crate::world::World;
-
-#[cfg(feature = "slow_chunk_gen")]
-use crate::chunk::chunk_holder::SLOW_CHUNK_GEN;
-#[cfg(feature = "slow_chunk_gen")]
-use std::sync::atomic::Ordering;
 
 const PREGEN_SIZE_ENV: &str = "PREGEN_SIZE";
 const WORLD_IDENTIFIER_ENV: &str = "WORLD_IDENTIFIER";
@@ -118,7 +118,12 @@ impl ActivePregenWindow {
     }
 
     fn poll(&mut self, world: &Arc<World>) {
-        match self.handle.poll() {
+        // A ready request keeps its chunks loaded until this window releases the handle.
+        if self.ready {
+            return;
+        }
+
+        match self.handle.poll_incrementally() {
             ChunkRequestState::Ready => {
                 self.ready_chunks = self.window.chunk_count();
                 self.ready = true;

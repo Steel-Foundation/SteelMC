@@ -1,4 +1,11 @@
+use std::sync::Arc;
+
+use simdnbt::owned::NbtTag;
+
+use steel_registry::data_components::vanilla_components::CONTAINER_LOOT;
 use steel_registry::{init_vanilla_registry, item_stack::ItemStack, vanilla_blocks, vanilla_items};
+use steel_utils::random::{Random as _, RandomSource, legacy_random::LegacyRandom};
+use steel_utils::{ChunkPos, Direction, Identifier, types::UpdateFlags};
 
 use super::*;
 use crate::inventory::container::Container as _;
@@ -8,11 +15,6 @@ use crate::{
     inventory::lock::ContainerLockGuard,
     test_support::{fresh_test_world, insert_ready_full_chunk},
 };
-use simdnbt::owned::NbtTag;
-use std::sync::Arc;
-use steel_registry::data_components::vanilla_components::CONTAINER_LOOT;
-use steel_utils::random::{Random as _, RandomSource, legacy_random::LegacyRandom};
-use steel_utils::{ChunkPos, Direction, Identifier, types::UpdateFlags};
 
 fn pending(seed: i64) -> SeededContainerLoot {
     SeededContainerLoot::new(Identifier::vanilla_static("chests/spawn_bonus_chest"), seed)
@@ -48,10 +50,8 @@ fn locked_barrel_preserves_custom_name_and_lock_on_reload() {
 
 #[test]
 fn placed_name_and_lock_survive_reload_and_control_opening() {
-    use crate::{
-        behavior::BlockLootContext,
-        test_support::{TestPlayerBuilder, use_block},
-    };
+    use text_components::TextComponent;
+
     use steel_registry::{
         RegistryHolderSet,
         data_component_predicate::DataComponentMatchers,
@@ -61,7 +61,11 @@ fn placed_name_and_lock_survive_reload_and_control_opening() {
         },
         item_predicate::{IntBounds, ItemPredicate, LockCode},
     };
-    use text_components::TextComponent;
+
+    use crate::{
+        behavior::BlockLootContext,
+        test_support::{TestPlayerBuilder, use_block},
+    };
 
     init_vanilla_registry();
     init_behaviors();
@@ -247,7 +251,13 @@ fn missing_loot_table_fills_as_empty_once_and_preserves_existing_items() {
             .container
             .lock()
             .set_item(0, ItemStack::with_count(&vanilla_items::STONE, 3));
-        *fixture.world.loot_random.lock() = RandomSource::Legacy(LegacyRandom::from_seed(42));
+        fixture
+            .world
+            .with_loot_random(None, 0, |random| {
+                *random = RandomSource::Legacy(LegacyRandom::from_seed(42));
+                Ok(())
+            })
+            .expect("reset world random");
         let mut expected_random = LegacyRandom::from_seed(42);
         if seed == 0 {
             // Vanilla fill shuffles empty slots even when the table has no pools.
@@ -273,7 +283,10 @@ fn missing_loot_table_fills_as_empty_once_and_preserves_existing_items() {
         assert!(saved.get("LootTable").is_none());
         assert!(saved.get("Items").is_some());
         assert_eq!(
-            fixture.world.loot_random.lock().next_i64(),
+            fixture
+                .world
+                .with_loot_random(None, 0, |random| Ok(random.next_i64()))
+                .expect("world random"),
             expected_random.next_i64()
         );
 
@@ -307,15 +320,17 @@ fn comparator_access_unpacks_pending_loot_without_recursive_locking() {
             world.as_ref(),
             pos,
             Direction::North,
-        );
+        )
+        .expect("analog output");
     assert!(signal > 0);
     assert!(loot.loot_table().is_none());
 }
 
 #[test]
 fn opening_generates_loot_but_spectators_leave_pending_barrels_closed() {
-    use crate::test_support::{TestPlayerBuilder, use_block};
     use steel_utils::types::GameType;
+
+    use crate::test_support::{TestPlayerBuilder, use_block};
 
     init_vanilla_registry();
     init_behaviors();
@@ -343,6 +358,105 @@ fn opening_generates_loot_but_spectators_leave_pending_barrels_closed() {
     use_block(world, pos, &player);
     assert!(randomizable.loot_table().is_none());
     assert!(player.has_container_open());
+}
+
+#[test]
+fn barrel_tracks_viewers_and_rechecks_open_state() {
+    use steel_registry::blocks::block_state_ext::BlockStateExt as _;
+    use steel_utils::types::GameType;
+
+    use crate::player::ResetReason;
+    use crate::test_support::{TestPlayerBuilder, tick_test_world, use_block};
+
+    init_vanilla_registry();
+    init_behaviors();
+    init_block_entities();
+
+    let fixture = fresh_test_world("barrel_openers");
+    let world = &fixture.world;
+    let pos = BlockPos::new(5, 64, 5);
+    let center = ChunkPos::from_block_pos(pos);
+
+    // Block ticking requires the center chunk and its eight neighbors to be Full.
+    insert_ready_full_chunk(world, center);
+    for neighbor in center.neighbors() {
+        insert_ready_full_chunk(world, neighbor);
+    }
+
+    assert!(world.set_block(
+        pos,
+        vanilla_blocks::BARREL.default_state(),
+        UpdateFlags::UPDATE_NONE,
+    ));
+
+    let is_open = || {
+        world
+            .get_block_state(pos)
+            .get_value(&BlockStateProperties::OPEN)
+    };
+
+    let first = TestPlayerBuilder::new(Arc::clone(world), "First", 1).build();
+    let second = TestPlayerBuilder::new(Arc::clone(world), "Second", 2).build();
+
+    for player in [&first, &second] {
+        player.set_client_loaded(true);
+        player
+            .base()
+            .set_position_local(pos.above().get_bottom_center());
+        assert!(world.add_player(Arc::clone(player), ResetReason::InitialJoin));
+    }
+
+    world.chunk_map.advance_scheduling();
+    assert!(
+        world
+            .chunk_map
+            .is_block_ticking_full_chunk_simulated(center)
+    );
+
+    use_block(world, pos, &first);
+    assert!(is_open(), "the first viewer opens the barrel immediately");
+
+    use_block(world, pos, &second);
+    first.do_close_container();
+    assert!(is_open(), "the second viewer still has the barrel open");
+
+    for tick in 1..=5 {
+        tick_test_world(world, tick, true);
+    }
+    assert!(is_open(), "the recheck must count the remaining viewer");
+    assert!(
+        world.has_scheduled_block_tick(pos, &vanilla_blocks::BARREL),
+        "a live viewer schedules the next recheck",
+    );
+
+    second.restore_game_modes(GameType::Spectator, None);
+    for tick in 6..10 {
+        tick_test_world(world, tick, true);
+        assert!(is_open(), "the next recheck is due on tick ten");
+    }
+
+    tick_test_world(world, 10, true);
+    assert!(
+        second.has_container_open(),
+        "the spectator still has the menu open",
+    );
+    assert!(!is_open(), "spectators do not count as barrel viewers");
+    assert!(!world.has_scheduled_block_tick(pos, &vanilla_blocks::BARREL));
+    second.do_close_container();
+
+    use_block(world, pos, &first);
+    assert!(is_open());
+    first.do_close_container();
+    assert!(!is_open(), "the last close updates the barrel immediately");
+
+    world.remove_player_for_world_change(&first);
+    world.remove_player_for_world_change(&second);
+    let chunk_map = &world.chunk_map;
+    chunk_map.stop_generation_refill_loop();
+    chunk_map.task_tracker.close();
+    chunk_map
+        .chunk_runtime
+        .block_on(chunk_map.task_tracker.wait());
 }
 
 #[test]

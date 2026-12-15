@@ -3,6 +3,7 @@
 use std::mem;
 
 use glam::DVec3;
+
 use steel_protocol::packets::game::{
     CEntityPositionSync, CMoveEntityPos, CMoveEntityPosRot, CMoveEntityRot, CProjectilePower,
     CRotateHead, CSetEntityMotion, DeltaStep, PackedEntityDelta, PositionPath, PositionStep,
@@ -713,6 +714,11 @@ impl ServerEntityMovementSyncState {
         }
     }
 
+    /// Number of completed movement synchronization passes.
+    pub(crate) const fn tick_count(&self) -> i32 {
+        self.tick_count
+    }
+
     /// Selects packets for a vanilla `ServerEntity.sendChanges` movement pass.
     #[must_use]
     pub fn record_send_changes(
@@ -1044,6 +1050,7 @@ impl EntityMovementSyncState {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_protocol::packets::game::{
         DeltaStep, PackedEntityDelta, PositionStep, VecDelta, calc_delta, to_angle_byte,
     };
@@ -1392,6 +1399,29 @@ mod tests {
         assert_eq!(packets.len(), 2);
         assert!(matches!(packets[0], EntityMovementSyncPacket::Velocity(_)));
         assert!(matches!(packets[1], EntityMovementSyncPacket::Position(_)));
+    }
+
+    #[test]
+    fn bounce_starts_a_new_tracking_interval() {
+        let mut state = ServerEntityMovementSyncState::new(
+            DVec3::ZERO,
+            DVec3::ZERO,
+            false,
+            (0.0, 0.0),
+            0.0,
+            3,
+            false,
+        );
+        let mut update = server_update(DVec3::ZERO, DVec3::ZERO);
+        let _ = state.record_send_changes(update);
+        update.sync_position = true;
+        update.position.x = 1.0;
+        assert_eq!(collect_server_packets(&mut state, update).len(), 1);
+        update.sync_position = false;
+        update.position.x = 2.0;
+        assert!(collect_server_packets(&mut state, update).is_empty());
+        assert!(collect_server_packets(&mut state, update).is_empty());
+        assert_eq!(collect_server_packets(&mut state, update).len(), 1);
     }
 
     #[test]

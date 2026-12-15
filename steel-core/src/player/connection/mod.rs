@@ -5,15 +5,13 @@
 
 mod java;
 
-pub use java::{
-    BundleBuilder, JavaConnection, JavaNetworkReader, JavaNetworkWriter, JavaTransportRead,
-    JavaTransportWrite, OutboundPacket,
-};
-pub(crate) use java::{ScheduledPacketExecution, ScheduledPlayPacket};
-
 use std::time::Duration;
 
 use enum_dispatch::enum_dispatch;
+use text_components::TextComponent;
+use tokio::io::AsyncWrite;
+use tokio::time::timeout;
+
 use steel_protocol::packet_traits::{ClientPacket, CompressionInfo, EncodedPacket};
 use steel_protocol::packet_writer::TCPNetworkEncoder;
 use steel_protocol::packets::common::{
@@ -22,34 +20,24 @@ use steel_protocol::packets::common::{
 use steel_protocol::packets::game::CPlayerInfoUpdate;
 use steel_protocol::utils::{ConnectionProtocol, PacketError};
 use steel_utils::locks::AsyncMutex;
-use text_components::TextComponent;
-use tokio::io::AsyncWrite;
-use tokio::time::timeout;
 
 use crate::player::Player;
+pub use java::{
+    BundleBuilder, JavaConnection, JavaNetworkReader, JavaNetworkWriter, JavaTransportRead,
+    JavaTransportWrite, OutboundPacket,
+};
+pub(crate) use java::{ScheduledPacketExecution, ScheduledPlayPacket};
 
-/// Maximum number of outbound packets drained from the channel per write batch.
+/// Packet limit per batch. Tokio's `recv_many` takes a reusable `Vec`.
 pub const OUTBOUND_BATCH_SIZE: usize = 128;
 
-/// Maximum time an outbound batch write may stay pending on the socket before the
-/// encoder is discarded and the connection is treated as failed.
-///
-/// A client that stops reading fills its socket buffer and leaves the write pending
-/// indefinitely; without a deadline the sender task would hold the encoder and the
-/// writer lock until the connection dies, wedging kicks, keepalive timeouts, and
-/// shutdown. Healthy clients drain a batch in microseconds, so only a stalled peer
-/// ever hits this; 30 s matches vanilla's disconnect-timeout scale.
+/// Bound the time a stalled client can hold the writer lock.
 pub const OUTBOUND_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Writes a drained batch of outbound packets under a single writer lock, keeping
-/// bundles contiguous and stopping at a disconnect. Returns whether a disconnect was
-/// written, in which case the connection should close afterwards.
+/// Writes bundles contiguously and returns true if a disconnect ended the batch.
 ///
-/// The encoder is taken out of the shared writer slot and only restored on success:
-/// a batch that fails, stalls, or is cancelled partway can leave the stream mid-packet,
-/// so the encoder is dropped instead of being reused for later packets. The write is
-/// bounded by [`OUTBOUND_WRITE_TIMEOUT`] so a client that stops reading cannot wedge
-/// the sender task.
+/// Only restore the encoder after a successful flush. Failure or cancellation
+/// can leave the stream partway through a packet.
 pub async fn write_outbound_batch<W: AsyncWrite + Unpin>(
     network_writer: &AsyncMutex<Option<TCPNetworkEncoder<W>>>,
     batch: &mut Vec<OutboundPacket>,
@@ -325,13 +313,13 @@ impl Player {
     /// Returns the player's client information settings.
     #[must_use]
     pub fn client_information(&self) -> ClientInformation {
-        self.client_information.lock().clone()
+        self.session.client_information.lock().clone()
     }
 
     /// Updates the player's client information settings.
     pub fn set_client_information(&self, info: ClientInformation) {
         Self::apply_client_information_to_entity_data(&mut self.entity_data.lock(), &info);
-        *self.client_information.lock() = info;
+        *self.session.client_information.lock() = info;
     }
 
     /// Returns the effective view distance for this player.
@@ -340,7 +328,7 @@ impl Player {
     /// the server's configured maximum view distance.
     #[must_use]
     pub fn view_distance(&self) -> u8 {
-        let client_view_distance = self.client_information.lock().view_distance;
+        let client_view_distance = self.session.client_information.lock().view_distance;
         client_view_distance.min(self.world.load().view_distance)
     }
 }
@@ -351,8 +339,9 @@ mod tests {
     use std::pin::Pin;
     use std::task::{Context, Poll};
 
-    use steel_protocol::packets::common::CKeepAlive;
     use tokio::io::AsyncWrite;
+
+    use steel_protocol::packets::common::CKeepAlive;
 
     use super::*;
 

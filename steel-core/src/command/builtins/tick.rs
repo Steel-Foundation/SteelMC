@@ -1,4 +1,9 @@
-use super::super::{
+use text_components::TextComponent;
+
+use steel_utils::{Identifier, TICKS_PER_SECOND, translations};
+
+use crate::command::execution::FixedSuggestionProvider;
+use crate::command::{
     brigadier::{
         ArgumentSuggestionContext, ArgumentType, CommandNodeBuilder, CommandSyntaxError,
         SuggestionsBuilder,
@@ -9,9 +14,6 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
-use crate::command::execution::FixedSuggestionProvider;
-use steel_utils::{Identifier, TICKS_PER_SECOND, translations};
-use text_components::TextComponent;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("tick"), |_| command())
@@ -330,12 +332,13 @@ fn stop_sprint(context: &SteelCommandContext<CommandSource>) -> Result<i32, Comm
 
 #[cfg(test)]
 mod tests {
-    use super::super::create_dispatcher;
+    use steel_registry::init_vanilla_registry;
+
+    use crate::command::builtins::create_dispatcher;
     use crate::command::{
         brigadier::{ArgumentType, CommandDispatcher, NodeId},
         execution::{CommandSource, SteelArgumentType, SteelCommandRuntime},
     };
-    use steel_registry::init_vanilla_registry;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

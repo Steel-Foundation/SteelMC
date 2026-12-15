@@ -1,4 +1,4 @@
-use super::super::*;
+use crate::world::*;
 
 impl World {
     /// Schedules a block tick at the given position.

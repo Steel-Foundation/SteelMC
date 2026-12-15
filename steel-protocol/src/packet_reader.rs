@@ -14,9 +14,10 @@ use std::{
 
 use aes::cipher::KeyIvInit;
 use flate2::read::ZlibDecoder;
+use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
+
 use steel_utils::codec::VarInt;
 use steel_utils::serial::ReadFrom;
-use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 
 use crate::utils::{
     Aes128Cfb8Dec, MAX_PACKET_DATA_SIZE, MAX_PACKET_SIZE, PacketError, RawPacket, StreamDecryptor,
@@ -533,6 +534,7 @@ mod compression_security_tests {
     use std::io::Write;
 
     use flate2::{Compression, write::ZlibEncoder};
+
     use steel_utils::serial::WriteTo;
 
     use super::*;

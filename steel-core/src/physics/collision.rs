@@ -4,16 +4,18 @@ use std::{ops::ControlFlow, sync::Arc};
 
 use glam::DVec3;
 use smallvec::SmallVec;
+
 use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_blocks, vanilla_entities};
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, WorldAabb};
 
 use crate::behavior::{
     BLOCK_BEHAVIORS, BlockCollisionBoxes, BlockCollisionContext, blocks::PowderSnowBlock,
 };
+use crate::entity::prelude::*;
 use crate::entity::{Entity, EntityCollisionCandidates};
 use crate::physics::shapes::join_is_not_empty;
 use crate::physics::{COLLISION_EPSILON, block_state_may_expand_collision_cursor};
-use crate::world::{BlockRegionBounds, World};
+use crate::world::{BlockRegionBounds, LevelReader, World};
 
 const BLOCK_COLLISION_EPSILON: f64 = 1.0e-7;
 const ENTITY_COLLISION_EPSILON: f64 = 1.0e-7;
@@ -284,6 +286,71 @@ fn translate_collision_shape(shape: &BlockLocalAabb, block_pos: BlockPos) -> Wor
     shape.at_block(block_pos)
 }
 
+fn level_collision_shape(
+    level: &dyn LevelReader,
+    block_state: BlockStateId,
+    block_pos: BlockPos,
+    context: BlockCollisionContext,
+) -> CollisionShape {
+    let behavior = BLOCK_BEHAVIORS.get_behavior(block_state.get_block());
+    let boxes = behavior.get_collision_boxes(block_state, level, block_pos, context);
+
+    CollisionShape { boxes }
+}
+
+/// Checks the block portion of a spawn collision query with an empty collision context.
+pub(crate) fn has_spawn_block_collision(level: &dyn LevelReader, aabb: WorldAabb) -> bool {
+    let mut last_face_state = None;
+    BlockCollisionSearchBounds::from_aabb(&aabb)
+        .try_for_each_candidate(|pos, cursor_type| {
+            let state = level.get_block_state(pos);
+            if state.is_air() {
+                return ControlFlow::Continue(());
+            }
+
+            let resolve = if cursor_type == CollisionCursorType::Face {
+                if let Some((cached_state, resolve)) = last_face_state
+                    && cached_state == state
+                {
+                    resolve
+                } else {
+                    let resolve = block_state_may_expand_collision_cursor(state);
+                    last_face_state = Some((state, resolve));
+
+                    resolve
+                }
+            } else {
+                should_resolve_collision_shape(state, cursor_type)
+            };
+
+            if !resolve {
+                return ControlFlow::Continue(());
+            }
+
+            let shape = level_collision_shape(level, state, pos, BlockCollisionContext::empty());
+            let full_block = shape.boxes.as_slice() == [BlockLocalAabb::FULL_BLOCK];
+
+            if shape.boxes.iter().any(|part| {
+                let bounds = translate_collision_shape(part, pos);
+                if full_block {
+                    return aabb.intersects(bounds);
+                }
+
+                aabb.max_x().min(bounds.max_x()) - aabb.min_x().max(bounds.min_x())
+                    > BLOCK_COLLISION_EPSILON
+                    && aabb.max_y().min(bounds.max_y()) - aabb.min_y().max(bounds.min_y())
+                        > BLOCK_COLLISION_EPSILON
+                    && aabb.max_z().min(bounds.max_z()) - aabb.min_z().max(bounds.min_z())
+                        > BLOCK_COLLISION_EPSILON
+            }) {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .is_break()
+}
+
 impl<'a> WorldCollisionProvider<'a> {
     /// Creates a new collision provider for the given world.
     pub const fn new(world: &'a Arc<World>) -> Self {
@@ -371,19 +438,6 @@ impl<'a> WorldCollisionProvider<'a> {
         })
     }
 
-    fn get_collision_shape(
-        &self,
-        block_state: BlockStateId,
-        block_pos: BlockPos,
-        context: BlockCollisionContext,
-    ) -> CollisionShape {
-        let behavior = BLOCK_BEHAVIORS.get_behavior(block_state.get_block());
-        let boxes =
-            behavior.get_collision_boxes(block_state, self.world.as_ref(), block_pos, context);
-
-        CollisionShape { boxes }
-    }
-
     fn visit_block_collision_shapes<R>(
         &self,
         bounds: BlockCollisionSearchBounds,
@@ -399,7 +453,10 @@ impl<'a> WorldCollisionProvider<'a> {
             if !should_resolve_collision_shape(block_state, cursor_type) {
                 return ControlFlow::Continue(());
             }
-            let collision_shape = self.get_collision_shape(block_state, block_pos, context);
+
+            let collision_shape =
+                level_collision_shape(self.world.as_ref(), block_state, block_pos, context);
+
             visit(block_pos, block_state, cursor_type, &collision_shape)
         })
     }
@@ -426,6 +483,16 @@ impl<'a> WorldCollisionProvider<'a> {
         } else {
             context
         }
+    }
+
+    /// Vanilla `CollisionContext.of(source)`: the source entity's normal
+    /// collision context, or an empty one without a source.
+    #[must_use]
+    pub fn source_collision_context(&self) -> BlockCollisionContext {
+        self.source
+            .map_or(BlockCollisionContext::empty(), |source| {
+                self.entity_collision_context(source.position().y, source.is_descending(), false)
+            })
     }
 
     /// Returns whether an entity-context collision query intersects anything.
@@ -876,18 +943,16 @@ impl CollisionWorld for WorldCollisionProvider<'_> {
 mod tests {
     use std::iter;
 
-    use super::*;
     use steel_registry::{
         blocks::{Block, behavior::BlockConfig},
         init_vanilla_registry,
     };
     use steel_utils::{ChunkPos, Identifier, types::UpdateFlags};
 
+    use super::*;
     use crate::physics::block_may_expand_collision_cursor;
-    use crate::{
-        behavior::init_behaviors,
-        test_support::{fresh_test_world, insert_ready_full_chunk},
-    };
+    use crate::test_support::fresh_loaded_test_world;
+    use crate::{behavior::init_behaviors, test_support::insert_ready_full_chunk};
 
     struct TestCollisionWorld {
         block_collisions: Vec<WorldAabb>,
@@ -1024,9 +1089,8 @@ mod tests {
     fn live_block_collisions_use_bounded_region_reads() {
         init_vanilla_registry();
         init_behaviors();
-        let world_fixture = fresh_test_world("bounded_collision_reads");
+        let world_fixture = fresh_loaded_test_world("bounded_collision_reads");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let block_pos = BlockPos::new(0, 64, 0);
         assert!(world.set_block(
             block_pos,
@@ -1048,9 +1112,8 @@ mod tests {
     fn prefetched_candidates_use_full_cursor_only_for_special_sections() {
         init_vanilla_registry();
         init_behaviors();
-        let fixture = fresh_test_world("special_collision_section_scan");
+        let fixture = fresh_loaded_test_world("special_collision_section_scan");
         let world = &fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let bounds = BlockCollisionSearchBounds {
             min_x: 1,
             min_y: 64,
@@ -1172,9 +1235,8 @@ mod tests {
     fn prefetched_callbacks_match_full_cursor_across_chunk_section_and_missing_data() {
         init_vanilla_registry();
         init_behaviors();
-        let fixture = fresh_test_world("cross_boundary_collision_reads");
+        let fixture = fresh_loaded_test_world("cross_boundary_collision_reads");
         let world = &fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         insert_ready_full_chunk(world, ChunkPos::new(1, 0));
 
         let bounds = BlockCollisionSearchBounds {

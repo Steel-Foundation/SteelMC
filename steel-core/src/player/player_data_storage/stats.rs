@@ -1,10 +1,13 @@
-use crate::player::player_data::PersistentStat;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use tokio::io;
+
 use steel_registry::stat::Stat;
 use steel_registry::{REGISTRY, RegistryExt};
 use steel_utils::Identifier;
-use tokio::io;
+
+use crate::player::player_data::PersistentStat;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]

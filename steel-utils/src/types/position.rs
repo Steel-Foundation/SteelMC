@@ -7,15 +7,14 @@ use std::{
 use glam::{DVec3, IVec2, IVec3};
 use rustc_hash::FxHashSet;
 
+use super::{
+    identifier::Identifier,
+    packed_position::{PackedBlockPos, PackedChunkPos, PackedSectionBlockPos, PackedSectionPos},
+};
 use crate::{
     axis::Axis,
     direction::Direction,
     serial::{ReadFrom, WriteTo},
-};
-
-use super::{
-    identifier::Identifier,
-    packed_position::{PackedBlockPos, PackedChunkPos, PackedSectionBlockPos, PackedSectionPos},
 };
 
 /// A chunk position.

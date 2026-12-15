@@ -3,18 +3,20 @@
     reason = "build script must fail immediately on invalid extracted biome data"
 )]
 
-use rustc_hash::FxHashMap;
 use std::fs;
+
+use heck::ToShoutySnakeCase;
+use proc_macro2::{Ident, Span, TokenStream};
+use quote::quote;
+use rustc_hash::FxHashMap;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use steel_utils::Identifier;
 
 use crate::generator_functions::{
     generate_identifier, generate_option, generate_sound_event_ref, generate_vec,
 };
-use heck::ToShoutySnakeCase;
-use proc_macro2::{Ident, Span, TokenStream};
-use quote::quote;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use steel_utils::Identifier;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(untagged)]
@@ -531,8 +533,8 @@ pub(crate) fn build() -> TokenStream {
     stream.extend(quote! {
         use crate::biome::{
             Biome, BiomeEffects, BiomeRegistry, TemperatureModifier, GrassColorModifier,
-            SpawnerData, SpawnCost, WeightedMusic, Music, AdditionsSound, MoodSound,
-            Particle, ParticleOptions,
+            SpawnerData, SpawnCost, WeightedMusic,
+            Music, AdditionsSound, MoodSound, Particle, ParticleOptions,
         };
         use steel_utils::Identifier;
         use std::borrow::Cow;
@@ -553,6 +555,20 @@ pub(crate) fn build() -> TokenStream {
         let temperature_modifier = generate_temperature_modifier(&biome.temperature_modifier);
         let effects = generate_biome_effects(&biome.effects);
         let creature_spawn_probability = biome.creature_spawn_probability;
+        let creature_world_gen_spawn_probability = biome
+            .attributes
+            .get("minecraft:gameplay/creature_world_gen_spawn_probability")
+            .map(|value| {
+                f32::deserialize(value).unwrap_or_else(|e| {
+                    panic!("Invalid creature worldgen probability in {biome_name}: {e}")
+                })
+            });
+
+        let creature_world_gen_spawn_probability = generate_option(
+            &creature_world_gen_spawn_probability,
+            |probability| quote! { #probability },
+        );
+
         let spawners =
             generate_hashmap_string(&biome.spawners, |v| generate_vec(v, generate_spawner_data));
         let spawn_costs = generate_hashmap_resource(&biome.spawn_costs, generate_spawn_cost);
@@ -570,6 +586,7 @@ pub(crate) fn build() -> TokenStream {
                 temperature_modifier: #temperature_modifier,
                 effects: #effects,
                 creature_spawn_probability: #creature_spawn_probability,
+                creature_world_gen_spawn_probability: #creature_world_gen_spawn_probability,
                 spawners: #spawners,
                 spawn_costs: #spawn_costs,
                 carvers: #carvers,

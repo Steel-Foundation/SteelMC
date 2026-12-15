@@ -1,11 +1,13 @@
 //! Per-menu behavior hooks.
 
 use smallvec::SmallVec;
+
 use steel_registry::blocks::{BlockRef, block_state_ext::BlockStateExt as _};
 use steel_registry::item_stack::ItemStack;
 use steel_registry::mob_effect::MobEffectRef;
 use steel_utils::{BlockPos, ErasedType};
 
+use crate::inventory::click::{Click, ClickOutcome, QuickCraft};
 use crate::inventory::container::DEFAULT_DISTANCE_BUFFER;
 use crate::inventory::menu::behavior::MenuBehavior;
 use crate::world::World;
@@ -13,8 +15,6 @@ use crate::{
     inventory::lock::{ContainerId, ContainerLockGuard},
     player::Player,
 };
-
-use crate::inventory::click::{Click, ClickOutcome, QuickCraft};
 
 /// Per-menu behavior that isn't shared: recompute-on-change, validity, close
 /// cleanup, and the optional shift-click override.
@@ -57,6 +57,10 @@ pub trait MenuKind: ErasedType + Send + Sync {
     ) -> bool {
         false
     }
+
+    /// Starts the backing container's opener lifecycle before the screen packet is sent.
+    /// Called without inventory locks after the menu is accepted.
+    fn start_open(&mut self, _player: &Player) {}
 
     /// Runs after initial contents are built but before they're sent, so
     /// anything populated here appears in the first render.

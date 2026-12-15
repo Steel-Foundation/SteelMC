@@ -14,6 +14,23 @@ use std::{
 };
 
 use crossbeam::atomic::AtomicCell;
+use text_components::{
+    TextComponent, content::Resolvable, custom::CustomData, resolving::TextResolutor,
+};
+use tokio::{
+    io::{BufReader, BufWriter},
+    net::TcpStream,
+    select,
+    sync::{
+        Notify,
+        broadcast::{self, Sender, error::RecvError},
+        mpsc::{self, UnboundedReceiver, UnboundedSender, error::TryRecvError},
+    },
+    time::timeout,
+};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
+use uuid::Uuid;
+
 use steel_core::player::{
     ClientInformation, PlayerConnection,
     connection::{
@@ -42,22 +59,6 @@ use steel_utils::{
     locks::{AsyncMutex, SyncMutex},
     translations,
 };
-use text_components::{
-    TextComponent, content::Resolvable, custom::CustomData, resolving::TextResolutor,
-};
-use tokio::{
-    io::{BufReader, BufWriter},
-    net::TcpStream,
-    select,
-    sync::{
-        Notify,
-        broadcast::{self, Sender, error::RecvError},
-        mpsc::{self, UnboundedReceiver, UnboundedSender, error::TryRecvError},
-    },
-    time::timeout,
-};
-use tokio_util::{sync::CancellationToken, task::TaskTracker};
-use uuid::Uuid;
 
 use crate::pre_play_state::{PacketSequenceError, PrePlayPacket, PrePlayState};
 
@@ -70,7 +71,7 @@ pub(crate) struct LoginDeadline {
 }
 
 impl LoginDeadline {
-    const fn from_start_tick(start_tick: u64) -> Self {
+    pub(crate) const fn from_start_tick(start_tick: u64) -> Self {
         Self {
             // Vanilla initializes its counter to zero and checks `tick++ == 600`.
             expires_at_tick: start_tick.saturating_add(MAX_TICKS_BEFORE_LOGIN + 1),
@@ -407,9 +408,6 @@ impl JavaTcpClient {
                         let has_disconnect = batch
                             .iter()
                             .any(|outbound| matches!(outbound, OutboundPacket::Disconnect(_)));
-                        // Bundles stay contiguous, and everything up to (and including)
-                        // a disconnect is written under a single writer lock, in order. The
-                        // batch is drained by value, so it is empty once written.
                         let result = select! {
                             biased;
                             () = cancel_token.cancelled() => {

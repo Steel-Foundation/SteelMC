@@ -4,6 +4,7 @@ use std::{slice, vec::IntoIter};
 
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
+
 use steel_utils::WorldAabb;
 
 use super::{EntityEntry, EntityQueryOrder, EntitySlot, ManagerState};

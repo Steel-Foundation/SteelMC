@@ -2,12 +2,11 @@ use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use text_components::TextComponent;
 use uuid::Uuid;
 
-use crate::{UuidExt, translations};
-
 use super::{
     SnbtErrorKind, SnbtNumberType, parse_snbt, parse_snbt_argument, parse_snbt_compound,
     to_canonical_snbt,
 };
+use crate::{UuidExt, translations};
 
 fn compound_tag(input: &str) -> NbtCompound {
     parse_snbt_compound(input).expect("compound parses")

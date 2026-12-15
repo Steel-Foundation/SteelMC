@@ -1,13 +1,11 @@
 //! Primed TNT entity behavior.
 
-use std::{
-    f32::consts::TAU,
-    sync::{Arc, Weak},
-};
+use std::{f32::consts::TAU, sync::Arc};
 
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
+
 use steel_macros::entity_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::entity_type::EntityTypeRef;
@@ -17,13 +15,15 @@ use steel_registry::vanilla_entity_data::PrimedTntEntityData;
 use steel_registry::vanilla_game_rules::TNT_EXPLODES;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
-use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
+use steel_utils::{BlockPos, BlockStateId};
 
 use crate::block_entity::block_state_nbt;
-use crate::entity::damage::DamageSource;
+use crate::entity::EntityProps;
+use crate::entity::EntityTable;
+use crate::entity::Living;
+use crate::entity::prelude::*;
 use crate::entity::{
-    Entity, EntityBase, EntityBaseLoad, EntityMovementEmission, EntityReference, EntitySyncedData,
-    RemovalReason, SharedEntity,
+    Entity, EntityBase, EntityMovementEmission, EntityReference, RemovalReason, SharedEntity,
 };
 use crate::physics::MoverType;
 use crate::world::{
@@ -33,11 +33,10 @@ use crate::world::{
 
 const DEFAULT_EXPLOSION_POWER: f32 = 4.0;
 const MAX_EXPLOSION_POWER: f32 = 128.0;
+const EXPLOSION_HEIGHT_FRACTION: f64 = 0.0625;
 const GRAVITY: f64 = 0.04;
-const AIR_DRAG: f32 = 0.98;
 const INITIAL_HORIZONTAL_SPEED: f64 = 0.02;
 const INITIAL_VERTICAL_SPEED: f32 = 0.2;
-const EXPLOSION_HEIGHT_FRACTION: f32 = 0.0625;
 const GROUND_HORIZONTAL_DRAG: f64 = 0.7;
 const GROUND_VERTICAL_BOUNCE: f64 = -0.5;
 
@@ -131,6 +130,8 @@ static USED_PORTAL_DAMAGE_CALCULATOR: NetherPortalPreservingExplosionDamageCalcu
 
 /// Vanilla primed TNT entity.
 #[entity_behavior(class = "PrimedTnt")]
+#[derive(Entity)]
+#[entity(save = Self::save_tnt, load = Self::load_tnt)]
 pub struct PrimedTntEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
@@ -138,25 +139,20 @@ pub struct PrimedTntEntity {
     state: SyncMutex<PrimedTntState>,
 }
 
-// SAFETY: This key is owned by Steel and uniquely identifies `PrimedTntEntity`.
-unsafe impl DowncastType for PrimedTntEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/primed_tnt");
-}
-
-impl PrimedTntEntity {
-    /// Default fuse duration in ticks.
-    pub const DEFAULT_FUSE_TIME: i32 = 80;
-
-    /// Creates an unprimed TNT entity for the entity factory.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
+impl FromEntityBase for PrimedTntEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
         Self {
-            base: EntityBase::new(id, position, entity_type.dimensions, world),
+            base,
             entity_type,
             entity_data: SyncMutex::new(PrimedTntEntityData::new()),
             state: SyncMutex::new(PrimedTntState::new()),
         }
     }
+}
+
+impl PrimedTntEntity {
+    /// Default fuse duration in ticks.
+    pub const DEFAULT_FUSE_TIME: i32 = 80;
 
     /// Creates a normally primed TNT entity with Vanilla's randomized launch motion.
     #[must_use]
@@ -166,7 +162,7 @@ impl PrimedTntEntity {
         position: DVec3,
         world: &Arc<World>,
         owner: Option<&dyn Entity>,
-    ) -> Self {
+    ) -> Arc<Self> {
         let entity = Self::new(entity_type, id, position, Arc::downgrade(world));
         entity.set_velocity(Self::initial_velocity(rand::random()));
         entity.state.lock().owner = owner.map(|owner| EntityReference::from_uuid(owner.uuid()));
@@ -181,17 +177,6 @@ impl PrimedTntEntity {
             f64::from(INITIAL_VERTICAL_SPEED),
             -angle.cos() * INITIAL_HORIZONTAL_SPEED,
         )
-    }
-
-    /// Creates a primed TNT entity from saved data.
-    #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
-        Self {
-            base: EntityBase::from_load(load, entity_type.dimensions),
-            entity_type,
-            entity_data: SyncMutex::new(PrimedTntEntityData::new()),
-            state: SyncMutex::new(PrimedTntState::new()),
-        }
     }
 
     /// Returns the remaining fuse time in ticks.
@@ -227,7 +212,7 @@ impl PrimedTntEntity {
     /// Adds one eighth of the fuse to a random duration below one quarter,
     /// with a minimum random bound of one tick.
     #[must_use]
-    pub fn get_random_short_fuse(fuse: i32) -> i32 {
+    pub fn random_short_fuse(fuse: i32) -> i32 {
         rand::random_range(0..(fuse / 4).max(1)) + fuse / 8
     }
 
@@ -239,19 +224,21 @@ impl PrimedTntEntity {
         let world = self.level()?;
         self.owner_reference()?
             .get_entity(&world)
-            .filter(|owner| owner.is_living_entity())
+            .filter(|owner| owner.is_type::<Living<'_>>())
     }
 
-    fn explode(self: &Arc<Self>, world: &Arc<World>) {
+    fn explode(&self, world: &Arc<World>) {
         if !world.get_game_rule(&TNT_EXPLODES) {
             return;
         }
+        let Some(this) = self.shared() else {
+            return;
+        };
 
         let position = self.position();
         let center = DVec3::new(
             position.x,
-            position.y
-                + f64::from(self.base.dimensions().height) * f64::from(EXPLOSION_HEIGHT_FRACTION),
+            position.y + f64::from(self.base.dimensions().height) * EXPLOSION_HEIGHT_FRACTION,
             position.z,
         );
         let (explosion_power, used_portal) = {
@@ -259,7 +246,7 @@ impl PrimedTntEntity {
             (state.explosion_power, state.used_portal)
         };
         let mut options = ExplosionOptions::new(center, explosion_power, ExplosionInteraction::Tnt);
-        options.source = Some(Arc::clone(self) as SharedEntity);
+        options.source = Some(this);
         if used_portal {
             options.damage_calculator = Some(&USED_PORTAL_DAMAGE_CALCULATOR);
             options.immutable_block_calculator = Some(&USED_PORTAL_DAMAGE_CALCULATOR);
@@ -268,23 +255,13 @@ impl PrimedTntEntity {
         }
         world.explode(options);
     }
-}
 
-impl Entity for PrimedTntEntity {
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
-
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
-    }
-
-    fn tick(self: Arc<Self>) {
+    fn entity_tick(&self) {
         self.handle_portal();
         self.apply_gravity();
-        Arc::clone(&self).move_entity(MoverType::SelfMovement, self.velocity());
+        self.move_entity(MoverType::SelfMovement, self.velocity());
         self.apply_effects_from_blocks();
-        let mut velocity = self.velocity() * f64::from(AIR_DRAG);
+        let mut velocity = self.velocity() * f64::from(self.air_drag());
         if self.on_ground() {
             velocity = DVec3::new(
                 velocity.x * GROUND_HORIZONTAL_DRAG,
@@ -309,43 +286,11 @@ impl Entity for PrimedTntEntity {
         );
     }
 
-    fn blocks_building(&self) -> bool {
-        true
-    }
-
-    fn is_pickable(&self) -> bool {
-        !self.is_removed()
-    }
-
-    fn is_hard_collision_relevant(&self) -> bool {
-        false
-    }
-
-    fn movement_emission(&self) -> EntityMovementEmission {
-        EntityMovementEmission::None
-    }
-
-    fn get_default_gravity(&self) -> f64 {
-        GRAVITY
-    }
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn explosion_indirect_source(&self) -> Option<SharedEntity> {
-        self.owner()
-    }
-
-    fn explosion_damage_origin(&self) -> DVec3 {
-        self.position()
-    }
-
-    fn on_teleported(&self) {
+    fn entity_on_teleported(&self) {
         self.state.lock().used_portal = true;
     }
 
-    fn save_additional(&self, nbt: &mut NbtCompound) {
+    fn save_tnt(&self, nbt: &mut NbtCompound) {
         nbt.insert("fuse", self.fuse() as i16);
         nbt.insert("block_state", block_state_nbt::save(self.block_state()));
         let state = self.state.lock();
@@ -357,13 +302,13 @@ impl Entity for PrimedTntEntity {
         }
     }
 
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+    fn load_tnt(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
         self.set_fuse(i32::from(
             nbt.short_value("fuse")
                 .unwrap_or(Self::DEFAULT_FUSE_TIME as i16),
         ));
         self.set_block_state(
-            nbt.compound("block_state")
+            nbt.get("block_state")
                 .and_then(block_state_nbt::load)
                 .unwrap_or_else(|| vanilla_blocks::TNT.default_state()),
         );
@@ -374,10 +319,23 @@ impl Entity for PrimedTntEntity {
             .clamp(0.0, MAX_EXPLOSION_POWER);
         state.owner = EntityReference::read(&nbt, "owner");
     }
+}
 
-    fn hurt(&self, _world: &World, _source: &DamageSource, _amount: f32) -> bool {
-        false
-    }
+impl EntityTable for PrimedTntEntity {
+    type Layer = EntityLayer;
+    const ENTITY: EntityProps<Self> = EntityProps {
+        // `PrimedTnt.tick` never calls `super`.
+        tick: Self::entity_tick,
+        blocks_building: |_| true,
+        is_pickable: |entity| !entity.is_removed(),
+        is_hard_collision_relevant: |_| false,
+        movement_emission: |_| EntityMovementEmission::None,
+        default_gravity: |_| GRAVITY,
+        explosion_indirect_source: |entity| entity.owner(),
+        explosion_damage_origin: |entity| entity.position(),
+        on_teleported: Self::entity_on_teleported,
+        ..EntityProps::new()
+    };
 }
 
 #[cfg(test)]

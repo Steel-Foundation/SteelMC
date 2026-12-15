@@ -10,8 +10,9 @@ use steel_utils::types::{InteractionHand, SignTextSlot};
 
 use crate::behavior::{InteractionResult, ItemBehavior, SignApplicator};
 use crate::block_entity::{BlockEntity as _, entities::SignBlockEntity};
+use crate::entity::Living;
 use crate::entity::entities::SheepEntity;
-use crate::entity::{Entity, LivingEntity};
+use crate::entity::prelude::*;
 use crate::player::Player;
 use crate::world::World;
 
@@ -31,8 +32,8 @@ impl ItemBehavior for DyeItem {
     fn interact_living_entity(
         &self,
         stack: &mut ItemStack,
-        _player: &Player,
-        target: &dyn LivingEntity,
+        player: &Player,
+        target: &Living<'_>,
         _hand: InteractionHand,
     ) -> InteractionResult {
         let Some(dye_color) = stack.get(DYE).copied() else {
@@ -41,15 +42,22 @@ impl ItemBehavior for DyeItem {
         let Some(sheep) = target.downcast_ref::<SheepEntity>() else {
             return InteractionResult::Pass;
         };
-
-        if !Entity::is_alive(sheep) || sheep.is_sheared() || sheep.color() == dye_color {
+        if !sheep.is_alive() || sheep.is_sheared() || sheep.color() == dye_color {
             return InteractionResult::Pass;
         }
 
-        sheep.play_sound(&ITEM_DYE_USE, 1.0, 1.0);
+        if let Some(world) = sheep.level() {
+            world.play_sound_at(
+                &ITEM_DYE_USE,
+                SoundSource::Players,
+                sheep.position(),
+                1.0,
+                1.0,
+                Some(player.id()),
+            );
+        }
         sheep.set_color(dye_color);
         stack.shrink_one();
-
         InteractionResult::Success
     }
 }
@@ -87,9 +95,10 @@ impl SignApplicator for DyeItem {
 mod tests {
     use std::sync::Arc;
 
+    use text_components::TextComponent;
+
     use steel_registry::{DyeColor, init_vanilla_registry, vanilla_blocks, vanilla_items};
     use steel_utils::BlockPos;
-    use text_components::TextComponent;
 
     use super::*;
     use crate::block_entity::entities::SignText;

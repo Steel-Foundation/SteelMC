@@ -3,11 +3,12 @@
 use std::{error::Error, fmt, sync::Arc};
 
 use glam::DVec3;
+use text_components::TextComponent;
+
 use steel_protocol::packets::game::{
     ArgumentType as ProtocolArgumentType, SuggestionType as ProtocolSuggestionType,
 };
 use steel_utils::{DowncastType, Identifier};
-use text_components::TextComponent;
 
 use super::{
     brigadier::{

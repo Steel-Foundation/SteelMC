@@ -1,10 +1,7 @@
-use crate::behavior::BlockPlaceContext;
-use crate::behavior::blocks::vegetation::segmentable_block::{
-    segmentable_can_be_replaced, segmentable_get_state_for_placement,
-};
-use crate::world::{ScheduledTickAccess, World};
-use rand::prelude::Rng;
 use std::sync::Arc;
+
+use rand::prelude::Rng;
+
 use steel_macros::block_behavior;
 use steel_registry::REGISTRY;
 use steel_registry::blocks::{
@@ -15,11 +12,15 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::{BlockPos, BlockStateId, Direction, types::UpdateFlags};
 
+use super::{BlockRef, survives_on_tag, vegetation_block::survival_update_shape};
+use crate::behavior::BlockPlaceContext;
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
+use crate::behavior::blocks::vegetation::segmentable_block::{
+    segmentable_can_be_replaced, segmentable_get_state_for_placement,
+};
 use crate::world::LevelReader;
-
-use super::{BlockRef, survives_on_tag, vegetation_block::survival_update_shape};
+use crate::world::{ScheduledTickAccess, World};
 
 const SEGMENT_PROPERTY: &IntProperty = &BlockStateProperties::FLOWER_AMOUNT;
 
@@ -39,7 +40,7 @@ impl FlowerBedBlock {
 
 impl BlockBehavior for FlowerBedBlock {
     fn can_survive(&self, _state: BlockStateId, world: &dyn LevelReader, pos: BlockPos) -> bool {
-        survives_on_tag(world, pos, &BlockTag::SUPPORTS_VEGETATION)
+        survives_on_tag(world, pos, BlockTag::SUPPORTS_VEGETATION)
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {

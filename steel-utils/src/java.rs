@@ -1,4 +1,16 @@
-//! Java standard-library behavior used by vanilla parsing.
+//! Java standard-library behavior used by vanilla.
+
+/// Returns Java's `Math.signum`, preserving signed zero and NaN.
+#[must_use]
+pub fn signum(value: f64) -> f64 {
+    if value == 0.0 || value.is_nan() {
+        value
+    } else if value > 0.0 {
+        1.0
+    } else {
+        -1.0
+    }
+}
 
 /// Returns whether Java's `Character.isWhitespace` recognizes `character`.
 #[must_use]

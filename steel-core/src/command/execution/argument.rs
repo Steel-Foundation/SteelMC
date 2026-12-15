@@ -1,8 +1,33 @@
 use std::{fmt, sync::Arc};
 
+use glam::DVec3;
+use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
+
+use steel_math::round_f32;
+use steel_protocol::packets::game::{
+    ArgumentStringTypeBehavior, ArgumentType as ProtocolArgumentType,
+    SuggestionType as ProtocolSuggestionType,
+};
+use steel_registry::advancement::Advancement;
+use steel_registry::damage_type::DamageTypeRef;
+use steel_registry::mob_effect::MobEffectRef;
+use steel_registry::{
+    DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY, ENTITY_TYPE_REGISTRY, MOB_EFFECT_REGISTRY,
+    REGISTRY, RegistryExt as _, TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY,
+    enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
+    timeline::TimelineRef, world_clock::WorldClockRef,
+};
+use steel_utils::{
+    Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier,
+    nbt::{NbtPath, parse_snbt_argument},
+    translations,
+    types::GameType,
+};
+
 use super::{
     BiomeOrTag, BlockInput, BlockPredicate, CommandArgumentSource, Coordinates, IntRange,
-    ItemPredicate, ScoreHolderArgument, StructureOrTagKey, WorldArgument,
+    ItemPredicate, PoiOrTag, ScoreHolderArgument, StructureOrTagKey, WorldArgument,
     biome::{parse_biome_or_tag, suggest_biomes},
     block::{parse_block_input, parse_block_predicate, suggest_block_inputs, suggest_blocks},
     coordinates::{
@@ -13,6 +38,7 @@ use super::{
     message::Message,
     nbt::parse_nbt_path,
     permission::{PermissionGroupParser, PermissionMetadataParser, PermissionRuleParser},
+    poi::{parse_poi_or_tag, suggest_pois},
     profile::{GameProfileParser, GameProfileSuggestionMode},
     score::{parse_int_range, parse_score_holder, suggest_score_holders},
     selector::{EntitySelector, parse_entity_selector, suggest_entity_selector},
@@ -28,30 +54,10 @@ use crate::command::brigadier::{
     CommandSyntaxErrorKind, ContainsPrimitiveArgumentValue, PrimitiveArgumentValue, StringReader,
     SuggestionsBuilder,
 };
+use crate::command::execution::compound_tag::parse_compound_tag;
 use crate::command::incorrectly_typed_argument;
 use crate::command::protocol::protocol_argument_type;
 use crate::entity::{ENTITIES, EntityAnchor};
-use glam::DVec3;
-use steel_math::round_f32;
-use steel_protocol::packets::game::{
-    ArgumentStringTypeBehavior, ArgumentType as ProtocolArgumentType,
-    SuggestionType as ProtocolSuggestionType,
-};
-use steel_registry::advancement::Advancement;
-use steel_registry::damage_type::DamageTypeRef;
-use steel_registry::{
-    DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY, ENTITY_TYPE_REGISTRY, REGISTRY, RegistryExt as _,
-    TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY, enchantment::EnchantmentRef,
-    entity_type::EntityTypeRef, item_stack::ItemStack, timeline::TimelineRef,
-    world_clock::WorldClockRef,
-};
-use steel_utils::{
-    Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier,
-    nbt::{NbtPath, parse_snbt_argument},
-    translations,
-    types::GameType,
-};
-use text_components::TextComponent;
 
 /// Axes selected by vanilla's coordinate swizzle argument.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -312,6 +318,10 @@ impl SteelArgumentType {
         Self::new(BiomeOrTagParser)
     }
 
+    pub(crate) fn poi_or_tag() -> Self {
+        Self::new(PoiOrTagParser)
+    }
+
     pub(crate) fn structure_or_tag_key() -> Self {
         Self::new(StructureOrTagKeyParser)
     }
@@ -347,6 +357,9 @@ impl SteelArgumentType {
     pub(crate) fn damage_type() -> Self {
         Self::new(DamageTypeParser)
     }
+    pub(crate) fn mob_effect() -> Self {
+        Self::new(MobEffectParser)
+    }
 
     pub(crate) fn item_stack() -> Self {
         Self::new(ItemStackParser)
@@ -358,6 +371,10 @@ impl SteelArgumentType {
 
     pub(crate) fn component() -> Self {
         Self::new(ComponentParser)
+    }
+
+    pub(crate) fn compound_tag() -> Self {
+        Self::new(CompoundTagParser)
     }
 
     pub(crate) fn nbt_path() -> Self {
@@ -533,6 +550,7 @@ impl_downcast_type!(EntitySelector, "steel:command/value/entity_selector");
 impl_downcast_type!(ScoreHolderArgument, "steel:command/value/score_holder");
 impl_downcast_type!(IntRange, "steel:command/value/int_range");
 impl_downcast_type!(BiomeOrTag, "steel:command/value/biome_or_tag");
+impl_downcast_type!(PoiOrTag, "steel:command/value/poi_or_tag");
 impl_downcast_type!(
     StructureOrTagKey,
     "steel:command/value/structure_or_tag_key"
@@ -571,12 +589,20 @@ argument_value_wrapper!(
     DamageTypeValue(DamageTypeRef),
     "steel:command/value/damage_type"
 );
+argument_value_wrapper!(
+    MobEffectValue(MobEffectRef),
+    "steel:command/value/mob_effect"
+);
 argument_value_wrapper!(ItemStackValue(ItemStack), "steel:command/value/item_stack");
 argument_value_wrapper!(
     ComponentValue(TextComponent),
     "steel:command/value/component"
 );
 argument_value_wrapper!(NbtPathValue(NbtPath), "steel:command/value/nbt_path");
+argument_value_wrapper!(
+    CompoundTagValue(NbtCompound),
+    "steel:command/value/compound_tag"
+);
 argument_value_wrapper!(
     IdentifierValue(Identifier),
     "steel:command/value/identifier"
@@ -1006,6 +1032,23 @@ unit_argument_parser!(
     )
 );
 unit_argument_parser!(
+    PoiOrTagParser,
+    "steel:command/parser/poi_or_tag",
+    PoiOrTag,
+    parse | reader,
+    _source | { parse_poi_or_tag(reader) },
+    suggest | _context,
+    builder | {
+        suggest_pois(builder);
+    },
+    protocol(
+        ProtocolArgumentType::ResourceOrTag {
+            identifier: "minecraft:point_of_interest_type",
+        },
+        Some(ProtocolSuggestionType::AskServer),
+    )
+);
+unit_argument_parser!(
     StructureOrTagKeyParser,
     "steel:command/parser/structure_or_tag_key",
     StructureOrTagKey,
@@ -1179,6 +1222,35 @@ unit_argument_parser!(
     )
 );
 unit_argument_parser!(
+    MobEffectParser,
+    "steel:command/parser/mob_effect",
+    MobEffectValue,
+    parse | reader,
+    _source | {
+        let key = parse_identifier(reader)?;
+        REGISTRY.mob_effects.by_key(&key).map_or_else(
+            || Err(unknown_resource(reader, &key, &MOB_EFFECT_REGISTRY)),
+            |mob_effect| Ok(MobEffectValue(mob_effect)),
+        )
+    },
+    suggest | _context,
+    builder | {
+        suggest_resources(
+            REGISTRY
+                .mob_effects
+                .iter()
+                .map(|(_, mob_effect)| &mob_effect.key),
+            builder,
+        );
+    },
+    protocol(
+        ProtocolArgumentType::Resource {
+            identifier: "minecraft:mob_effect",
+        },
+        None,
+    )
+);
+unit_argument_parser!(
     AdvancementParser,
     "steel:command/parser/advancement",
     AdvancementValue,
@@ -1233,6 +1305,16 @@ unit_argument_parser!(
     suggest | _context,
     _builder | {},
     protocol(ProtocolArgumentType::Component, None)
+);
+unit_argument_parser!(
+    CompoundTagParser,
+    "steel:command/parser/compound_tag",
+    CompoundTagValue,
+    parse | reader,
+    _source | { parse_compound_tag(reader).map(CompoundTagValue) },
+    suggest | _context,
+    _builder | {},
+    protocol(ProtocolArgumentType::Nbt, None)
 );
 unit_argument_parser!(
     NbtPathParser,

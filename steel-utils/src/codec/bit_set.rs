@@ -1,8 +1,7 @@
 use std::io::{Cursor, Result, Write};
 
-use crate::serial::{PrefixedRead, PrefixedWrite, ReadFrom, WriteTo};
-
 use super::VarInt;
+use crate::serial::{PrefixedRead, PrefixedWrite, ReadFrom, WriteTo};
 
 /// A simple bit set implementation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,9 +54,8 @@ impl WriteTo for BitSet {
 
 #[cfg(test)]
 mod tests {
-    use crate::serial::WriteTo;
-
     use super::BitSet;
+    use crate::serial::WriteTo;
 
     #[test]
     fn write_trims_empty_bit_set_to_zero_bytes() {

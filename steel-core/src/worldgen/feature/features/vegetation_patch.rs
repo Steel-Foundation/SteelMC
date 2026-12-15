@@ -1,6 +1,6 @@
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
 use crate::java_block_pos_set::JavaBlockPosSet;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_vegetation_patch_feature(
@@ -160,7 +160,7 @@ impl FeatureDecorationRunner {
             if state_to_place.get_block() != current_state.get_block() {
                 if !registry
                     .blocks
-                    .is_in_tag(current_state.get_block(), &config.replaceable)
+                    .is_in_tag(current_state.get_block(), config.replaceable)
                 {
                     return i != 0;
                 }

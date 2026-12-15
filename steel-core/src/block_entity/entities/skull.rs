@@ -1,18 +1,21 @@
-use crate::behavior::blocks::{SkullData, SkullType};
-use crate::behavior::skull_types;
-use crate::block_entity::{BlockEntity, BlockEntityBase};
-use crate::world::World;
+use std::sync::Weak;
+
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::NbtCompound;
 use simdnbt::{FromNbtTag, ToNbtTag};
-use std::sync::Weak;
+use text_components::TextComponent;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::data_components::DataComponentPatch;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::{REGISTRY, ResolvableProfile, vanilla_block_entity_types};
 use steel_utils::locks::SyncMutex;
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, Identifier};
-use text_components::TextComponent;
+
+use crate::behavior::blocks::{SkullData, SkullType};
+use crate::behavior::skull_types;
+use crate::block_entity::{BlockEntity, BlockEntityBase};
+use crate::world::World;
 
 const PROFILE_NBT_KEY: &str = "profile";
 const NOTE_BLOCK_SOUND_NBT_KEY: &str = "note_block_sound";

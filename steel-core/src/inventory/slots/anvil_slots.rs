@@ -113,7 +113,7 @@ impl ResultHandler for AnvilResultHandler {
         if !player.has_infinite_materials()
             && REGISTRY
                 .blocks
-                .is_in_tag(state.get_block(), &BlockTag::ANVIL)
+                .is_in_tag(state.get_block(), BlockTag::ANVIL)
             && rand::random_bool(0.12)
         {
             self.damage_anvil(state);

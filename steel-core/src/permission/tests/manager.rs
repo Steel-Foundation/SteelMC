@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
+
 use steel_utils::locks::SyncMutex;
 
-use super::super::{
+use crate::permission::{
     PermissionGroupConfig, PermissionGroupManager, PermissionGroupManagerError,
     PermissionGroupStore, PermissionGroupStoreError, PermissionGroupUpdateError,
     PermissionGroupsConfig,

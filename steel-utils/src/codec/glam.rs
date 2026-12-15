@@ -1,6 +1,8 @@
-use crate::serial::{ReadFrom, WriteTo};
-use glam::{DVec3, IVec2, IVec3, Vec3};
 use std::io::{Cursor, Result, Write};
+
+use glam::{DVec3, IVec2, IVec3, Vec3};
+
+use crate::serial::{ReadFrom, WriteTo};
 
 impl WriteTo for IVec2 {
     fn write(&self, writer: &mut impl Write) -> Result<()> {

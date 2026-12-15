@@ -6,6 +6,7 @@
 use std::{collections::hash_map::Entry, fmt, mem};
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::locks::SyncRwLock;
 
 use super::{RemovalReason, SharedEntity};
@@ -100,6 +101,14 @@ impl EntityStorage {
         entities.into_values().collect()
     }
 
+    #[cfg(feature = "benchmark-support")]
+    pub(crate) fn clear_for_benchmark(&self) {
+        let mut state = self.state.write();
+        if let EntityStorageState::Open(entities) = &mut *state {
+            *entities = FxHashMap::default();
+        }
+    }
+
     /// Returns all staged entities.
     #[must_use]
     pub(crate) fn get_all(&self) -> Vec<SharedEntity> {
@@ -153,6 +162,7 @@ mod tests {
     };
 
     use glam::DVec3;
+
     use steel_registry::vanilla_entities;
 
     use super::*;

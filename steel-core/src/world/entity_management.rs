@@ -7,7 +7,7 @@ use super::{
     SharedGameEventListener, SyncMutex, World, WorldAabb, WorldChangeRequest, block_entity_ticker,
     mem, vanilla_entities,
 };
-
+use crate::entity::prelude::*;
 use crate::entity::{EntityCollisionCandidates, selector::EntitySelector};
 
 pub(super) struct NavigatingMobTracker {
@@ -22,7 +22,7 @@ impl NavigatingMobTracker {
     }
 
     pub(super) fn track(&self, entity: &SharedEntity) {
-        if entity.as_pathfinder_mob().is_some() {
+        if entity.is_type::<PathfinderLayer>() {
             self.ids.lock().insert(entity.id());
         }
     }
@@ -79,16 +79,23 @@ impl World {
             |chunk| self.get_packet_tracking_players(chunk),
             |id| self.players.get_by_entity_id(id),
         );
-        self.track_navigating_mob(entity);
+        self.navigating_mobs.track(entity);
     }
 
     /// Stops tracking an entity, as in vanilla `ServerLevel.EntityCallbacks.onTrackingEnd`.
-    pub(crate) fn remove_entity_from_tracker(&self, entity_id: i32) {
-        self.unregister_entity_parts(entity_id);
+    pub(crate) fn remove_entity_from_tracker(&self, entity: &dyn Entity) {
+        let entity_id = entity.id();
+        let parts = entity.parts();
+        if !parts.is_empty() {
+            let mut entity_parts = self.entity_parts.lock();
+            for part in parts {
+                entity_parts.remove(&part.id());
+            }
+        }
         self.entity_tracker.remove(entity_id, |player_id| {
             self.players.get_by_entity_id(player_id)
         });
-        self.untrack_navigating_mob(entity_id);
+        self.navigating_mobs.untrack(entity_id);
     }
 
     pub(crate) fn apply_entity_lifecycle_changes(
@@ -96,7 +103,7 @@ impl World {
         changes: EntityLifecycleChanges,
     ) {
         for entity in changes.tracking_stopped {
-            self.remove_entity_from_tracker(entity.id());
+            self.remove_entity_from_tracker(entity.as_ref());
         }
         for entity in changes.tracking_started {
             self.add_entity_to_tracker(&entity);
@@ -115,21 +122,6 @@ impl World {
             part.part_base().bind_parent(entity);
             entity_parts.insert(part.id(), Arc::clone(part));
         }
-    }
-
-    /// Removes the parts of the entity with `parent_id`, and any whose parent is gone.
-    fn unregister_entity_parts(&self, parent_id: i32) {
-        self.entity_parts
-            .lock()
-            .retain(|_, part| part.parent().is_some_and(|parent| parent.id() != parent_id));
-    }
-
-    pub(super) fn track_navigating_mob(&self, entity: &SharedEntity) {
-        self.navigating_mobs.track(entity);
-    }
-
-    pub(super) fn untrack_navigating_mob(&self, entity_id: i32) {
-        self.navigating_mobs.untrack(entity_id);
     }
 
     pub(crate) fn register_loaded_entity(
@@ -276,6 +268,30 @@ impl World {
         Ok(())
     }
 
+    /// Adds a runtime entity, deferring it when its chunk is not loaded yet.
+    ///
+    /// Matches vanilla `Level.addFreshEntity`, which registers the entity in
+    /// section storage even before its chunk is ready; the entity becomes live
+    /// when the chunk loads.
+    pub fn try_add_entity_or_defer(
+        self: &Arc<Self>,
+        entity: SharedEntity,
+    ) -> Result<(), AddEntityError> {
+        let chunk_pos = ChunkPos::from_entity_pos(entity.position());
+        if self.has_full_chunk(chunk_pos) {
+            return self.try_add_entity(entity);
+        }
+        // Runtime entity ownership starts at Empty status, so a retained chunk
+        // can already be live for entities without being a full chunk.
+        if self.entity_manager.is_chunk_loaded(chunk_pos) {
+            self.register_loaded_entity(entity)?;
+            self.mark_chunk_dirty(chunk_pos);
+            return Ok(());
+        }
+        self.entity_manager
+            .add_deferred_entity(entity, EntityOwnership::ManagerOwned)
+    }
+
     /// Adds a fresh vehicle/passenger tree only after every member has passed
     /// chunk and identity validation.
     pub(crate) fn try_add_fresh_entity_with_passengers(
@@ -394,14 +410,14 @@ impl World {
         }
 
         let entity_id = next_entity_id();
-        let entity = Arc::new(ItemEntity::with_item_and_velocity(
+        let entity = ItemEntity::with_item_and_velocity(
             &vanilla_entities::ITEM,
             entity_id,
             pos,
             item,
             velocity,
             Arc::downgrade(self),
-        ));
+        );
         if let Err(error) = self.try_add_entity(Arc::<ItemEntity>::clone(&entity)) {
             log::warn!("Failed to spawn item entity: {error}");
             return None;
@@ -858,7 +874,7 @@ impl World {
         pusher: &dyn Entity,
         aabb: &WorldAabb,
     ) -> Vec<SharedEntity> {
-        Self::filter_pushable_entities(pusher, self.get_entities_in_aabb(aabb))
+        self.get_entities_in_aabb_excluding(aabb, pusher, EntitySelector::pushable_by(pusher))
     }
 
     pub(crate) fn filter_pushable_entities(

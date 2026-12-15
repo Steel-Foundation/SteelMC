@@ -5,6 +5,7 @@ use std::io::{Cursor, Result as IoResult, Write};
 use rustc_hash::FxHashMap;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::Identifier;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry};
 use steel_utils::serial::{ReadFrom, WriteTo};
@@ -142,6 +143,7 @@ mod tests {
 
     use simdnbt::borrow::read_tag;
     use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+
     use steel_utils::hash::HashComponent as _;
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 

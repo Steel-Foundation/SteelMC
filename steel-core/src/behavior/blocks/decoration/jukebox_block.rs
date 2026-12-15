@@ -20,6 +20,7 @@ use crate::behavior::{
 use crate::block_entity::entities::JukeboxBlockEntity;
 use crate::block_entity::{BLOCK_ENTITIES, BlockEntityTicker};
 use crate::entity::Entity;
+use crate::loot::OperationResult;
 use crate::player::Player;
 use crate::world::game_event::GameEventContext;
 use crate::world::{LevelReader, SignalQueryContext, World};
@@ -187,14 +188,14 @@ impl BlockBehavior for JukeboxBlock {
         world: &World,
         pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
+    ) -> OperationResult<i32> {
         let Some(block_entity) = world.get_block_entity(pos) else {
-            return MIN_REDSTONE_SIGNAL;
+            return Ok(MIN_REDSTONE_SIGNAL);
         };
         let Some(jukebox) = block_entity.downcast_ref::<JukeboxBlockEntity>() else {
-            return MIN_REDSTONE_SIGNAL;
+            return Ok(MIN_REDSTONE_SIGNAL);
         };
-        jukebox.analog_output_signal()
+        Ok(jukebox.analog_output_signal())
     }
 
     fn new_block_entity(

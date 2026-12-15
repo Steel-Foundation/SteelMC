@@ -5,6 +5,7 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{BlockStateProperties, PotentSulfurState};
 use steel_registry::vanilla_block_entity_types;
@@ -23,8 +24,11 @@ use steel_utils::{
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::block_entity::{BlockEntity, BlockEntityBase, BlockEntityLifecycleExt as _};
+use crate::entity::Living;
 use crate::entity::MobEffectInstance;
+use crate::entity::prelude::*;
 use crate::fluid::FluidStateExt as _;
+use crate::player::Player;
 use crate::world::{LevelReader, World};
 
 const GEYSER_SALT: i64 = -904_011_478;
@@ -226,16 +230,16 @@ impl PotentSulfurBlockEntity {
             if !entity.can_simulate_movement() {
                 continue;
             }
-            if entity.is_flying_player() {
+            if entity.cast::<Player>().is_some_and(Player::is_flying) {
                 continue;
             }
             if entity.is_passenger() {
                 continue;
             }
-            if REGISTRY.entity_types.is_in_tag(
-                entity.entity_type(),
-                &EntityTypeTag::NOT_AFFECTED_BY_GEYSERS,
-            ) {
+            if REGISTRY
+                .entity_types
+                .is_in_tag(entity.entity_type(), EntityTypeTag::NOT_AFFECTED_BY_GEYSERS)
+            {
                 continue;
             }
             if vel.y >= velocity_threshold {
@@ -260,11 +264,11 @@ impl PotentSulfurBlockEntity {
             if !entity.is_alive() || entity.is_spectator() {
                 continue;
             }
-            let Some(e) = entity.as_living_entity() else {
+            let Some(e) = entity.cast::<Living<'_>>() else {
                 continue;
             };
             let feet = e.position();
-            let eye = DVec3::new(feet.x, e.get_eye_y(), feet.z);
+            let eye = DVec3::new(feet.x, e.eye_y(), feet.z);
             if !Self::can_get_nausea(world, source, eye) {
                 continue;
             }

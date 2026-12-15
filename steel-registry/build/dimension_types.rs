@@ -5,12 +5,14 @@
 
 use std::fs;
 
-use crate::generator_functions::{generate_option, generate_sound_event_ref};
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 use serde::Deserialize;
+
 use steel_utils::Identifier;
+
+use crate::generator_functions::{generate_option, generate_sound_event_ref};
 
 #[derive(Deserialize, Debug)]
 pub struct DimensionTypeJson {
