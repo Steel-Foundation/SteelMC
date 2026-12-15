@@ -26,7 +26,7 @@ pub use java::{
     BundleBuilder, JavaConnection, JavaNetworkReader, JavaNetworkWriter, JavaTransportRead,
     JavaTransportWrite, OutboundPacket,
 };
-pub(crate) use java::{ScheduledPacketExecution, ScheduledPlayPacket};
+pub(crate) use java::{OutboundPacketKind, ScheduledPacketExecution, ScheduledPlayPacket};
 
 /// Packet limit per batch. Tokio's `recv_many` takes a reusable `Vec`.
 pub const OUTBOUND_BATCH_SIZE: usize = 128;
@@ -59,14 +59,14 @@ async fn write_outbound_batch_within<W: AsyncWrite + Unpin>(
 
         let mut close_after_write = false;
         for outbound in batch.drain(..) {
-            match outbound {
-                OutboundPacket::Packet(packet) => writer.write_packet_buffered(&packet).await?,
-                OutboundPacket::Bundle(bundle) => {
+            match outbound.kind {
+                OutboundPacketKind::Packet(packet) => writer.write_packet_buffered(&packet).await?,
+                OutboundPacketKind::Bundle(bundle) => {
                     for packet in bundle {
                         writer.write_packet_buffered(&packet).await?;
                     }
                 }
-                OutboundPacket::Disconnect(packet) => {
+                OutboundPacketKind::Disconnect(packet) => {
                     writer.write_packet_buffered(&packet).await?;
                     close_after_write = true;
                     break;
@@ -392,8 +392,8 @@ mod tests {
             .set_encryption(&[0x42; 16]);
 
         let mut batch = vec![
-            OutboundPacket::Packet(encoded_keep_alive(1)),
-            OutboundPacket::Packet(encoded_keep_alive(2)),
+            OutboundPacket::packet(encoded_keep_alive(1)),
+            OutboundPacket::packet(encoded_keep_alive(2)),
         ];
 
         assert!(
@@ -410,8 +410,8 @@ mod tests {
         let network_writer = AsyncMutex::new(Some(TCPNetworkEncoder::new(Vec::new())));
 
         let mut batch = vec![
-            OutboundPacket::Packet(encoded_keep_alive(1)),
-            OutboundPacket::Disconnect(encoded_keep_alive(2)),
+            OutboundPacket::packet(encoded_keep_alive(1)),
+            OutboundPacket::disconnect(encoded_keep_alive(2)),
         ];
         assert!(matches!(
             write_outbound_batch(&network_writer, &mut batch).await,
@@ -451,7 +451,7 @@ mod tests {
             .expect("encoder present")
             .set_encryption(&[0x42; 16]);
 
-        let mut batch = vec![OutboundPacket::Packet(encoded_keep_alive(1))];
+        let mut batch = vec![OutboundPacket::packet(encoded_keep_alive(1))];
         let result =
             write_outbound_batch_within(&network_writer, &mut batch, Duration::from_millis(10))
                 .await;

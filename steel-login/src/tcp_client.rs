@@ -24,7 +24,7 @@ use tokio::{
     sync::{
         Notify,
         broadcast::{self, Sender, error::RecvError},
-        mpsc::{self, UnboundedReceiver, UnboundedSender, error::TryRecvError},
+        mpsc::{self, UnboundedReceiver, UnboundedSender},
     },
     time::timeout,
 };
@@ -367,7 +367,7 @@ impl JavaTcpClient {
     /// Queues an already encoded packet to be sent.
     pub fn send_packet(&self, packet: EncodedPacket) -> Result<(), PacketError> {
         self.outgoing_queue
-            .send(OutboundPacket::Packet(packet))
+            .send(OutboundPacket::packet(packet))
             .map_err(|e| {
                 PacketError::SendError(format!(
                     "Failed to send packet to client {}: {}",
@@ -405,9 +405,7 @@ impl JavaTcpClient {
                             continue;
                         }
 
-                        let has_disconnect = batch
-                            .iter()
-                            .any(|outbound| matches!(outbound, OutboundPacket::Disconnect(_)));
+                        let has_disconnect = batch.iter().any(OutboundPacket::is_disconnect);
                         let result = select! {
                             biased;
                             () = cancel_token.cancelled() => {
@@ -491,15 +489,13 @@ impl JavaTcpClient {
     ) {
         let mut disconnect_packet = None;
         for outbound in batch.drain(..) {
-            if let OutboundPacket::Disconnect(packet) = outbound {
+            if let Some(packet) = outbound.into_disconnect() {
                 disconnect_packet = Some(packet);
             }
         }
-        loop {
-            match sender_recv.try_recv() {
-                Ok(OutboundPacket::Packet(_) | OutboundPacket::Bundle(_)) => {}
-                Ok(OutboundPacket::Disconnect(packet)) => disconnect_packet = Some(packet),
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+        while let Ok(outbound) = sender_recv.try_recv() {
+            if let Some(packet) = outbound.into_disconnect() {
+                disconnect_packet = Some(packet);
             }
         }
 

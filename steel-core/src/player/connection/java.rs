@@ -10,7 +10,7 @@ use text_components::custom::CustomData;
 use text_components::resolving::TextResolutor;
 use tokio::io::{AsyncRead, AsyncWrite, BufReader, BufWriter};
 use tokio::select;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, error::TryRecvError};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
@@ -58,8 +58,8 @@ const MAX_OUTBOUND_QUEUED_BYTES: usize = 64 * 1024 * 1024;
 
 const DISCONNECT_FLUSH_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// Outbound packet queue message for Java connections.
-pub enum OutboundPacket {
+/// Payload of an outbound queue message for Java connections.
+pub(crate) enum OutboundPacketKind {
     /// Normal packet write that may be interrupted by connection shutdown.
     Packet(EncodedPacket),
     /// An atomic bundle: delimiters and sub-packets written consecutively, without
@@ -69,14 +69,66 @@ pub enum OutboundPacket {
     Disconnect(EncodedPacket),
 }
 
+/// Outbound packet queue message for Java connections.
+pub struct OutboundPacket {
+    pub(crate) kind: OutboundPacketKind,
+    tracked_bytes: usize,
+}
+
 impl OutboundPacket {
-    fn queued_bytes(&self) -> usize {
-        match self {
-            Self::Packet(packet) => packet.encoded_data.len(),
-            Self::Bundle(bundle) => bundle.iter().map(|packet| packet.encoded_data.len()).sum(),
-            // The final disconnect must fit even when the queue is full.
-            Self::Disconnect(_) => 0,
+    /// Creates an untracked single-packet message (e.g. for pre-play phases).
+    #[must_use]
+    pub const fn packet(packet: EncodedPacket) -> Self {
+        Self {
+            kind: OutboundPacketKind::Packet(packet),
+            tracked_bytes: 0,
         }
+    }
+
+    #[must_use]
+    pub(crate) const fn bundle(bundle: Vec<EncodedPacket>) -> Self {
+        Self {
+            kind: OutboundPacketKind::Bundle(bundle),
+            tracked_bytes: 0,
+        }
+    }
+
+    #[must_use]
+    pub(crate) const fn disconnect(packet: EncodedPacket) -> Self {
+        Self {
+            kind: OutboundPacketKind::Disconnect(packet),
+            tracked_bytes: 0,
+        }
+    }
+
+    /// Returns whether this message is a disconnect packet.
+    #[must_use]
+    pub const fn is_disconnect(&self) -> bool {
+        matches!(self.kind, OutboundPacketKind::Disconnect(_))
+    }
+
+    /// Consumes the message and returns the encoded disconnect packet if it is one.
+    #[must_use]
+    pub fn into_disconnect(self) -> Option<EncodedPacket> {
+        match self.kind {
+            OutboundPacketKind::Disconnect(packet) => Some(packet),
+            OutboundPacketKind::Packet(_) | OutboundPacketKind::Bundle(_) => None,
+        }
+    }
+
+    fn encoded_bytes(&self) -> usize {
+        match &self.kind {
+            OutboundPacketKind::Packet(packet) => packet.encoded_data.len(),
+            OutboundPacketKind::Bundle(bundle) => {
+                bundle.iter().map(|packet| packet.encoded_data.len()).sum()
+            }
+            // The final disconnect must fit even when the queue is full.
+            OutboundPacketKind::Disconnect(_) => 0,
+        }
+    }
+
+    const fn tracked_bytes(&self) -> usize {
+        self.tracked_bytes
     }
 }
 
@@ -584,7 +636,7 @@ impl JavaConnection {
         };
         if self
             .outgoing_packets
-            .send(OutboundPacket::Disconnect(packet))
+            .send(OutboundPacket::disconnect(packet))
             .is_err()
         {
             self.close();
@@ -593,12 +645,12 @@ impl JavaConnection {
         self.close();
     }
 
-    fn queue_outbound(&self, outbound: OutboundPacket) {
+    fn queue_outbound(&self, mut outbound: OutboundPacket) {
         if self.closed() {
             return;
         }
 
-        let bytes = outbound.queued_bytes();
+        let bytes = outbound.encoded_bytes();
         if self
             .outbound_queued_bytes
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |queued| {
@@ -616,6 +668,7 @@ impl JavaConnection {
             return;
         }
 
+        outbound.tracked_bytes = bytes;
         if self.outgoing_packets.send(outbound).is_err() {
             self.outbound_queued_bytes
                 .fetch_sub(bytes, Ordering::Relaxed);
@@ -624,9 +677,11 @@ impl JavaConnection {
     }
 
     fn release_dequeued_bytes(&self, batch: &[OutboundPacket]) {
-        let dequeued = batch.iter().map(OutboundPacket::queued_bytes).sum();
-        self.outbound_queued_bytes
-            .fetch_sub(dequeued, Ordering::Relaxed);
+        let dequeued: usize = batch.iter().map(OutboundPacket::tracked_bytes).sum();
+        if dequeued > 0 {
+            self.outbound_queued_bytes
+                .fetch_sub(dequeued, Ordering::Relaxed);
+        }
     }
 
     /// Sends a packet to the client.
@@ -641,7 +696,7 @@ impl JavaConnection {
 
     /// Sends an encoded packet to the client.
     pub fn send_encoded_packet(&self, packet: EncodedPacket) {
-        self.queue_outbound(OutboundPacket::Packet(packet));
+        self.queue_outbound(OutboundPacket::packet(packet));
     }
 
     /// Closes the connection.
@@ -954,9 +1009,7 @@ impl JavaConnection {
 
                     self.release_dequeued_bytes(&batch);
 
-                    let has_disconnect = batch
-                        .iter()
-                        .any(|outbound| matches!(outbound, OutboundPacket::Disconnect(_)));
+                    let has_disconnect = batch.iter().any(OutboundPacket::is_disconnect);
                     let result = select! {
                         biased;
                         () = self.wait_for_close() => {
@@ -998,15 +1051,13 @@ impl JavaConnection {
         // The queue budget is no longer used after shutdown.
         let mut disconnect_packet = None;
         for outbound in batch.drain(..) {
-            if let OutboundPacket::Disconnect(packet) = outbound {
+            if let Some(packet) = outbound.into_disconnect() {
                 disconnect_packet = Some(packet);
             }
         }
-        loop {
-            match sender_recv.try_recv() {
-                Ok(OutboundPacket::Packet(_) | OutboundPacket::Bundle(_)) => {}
-                Ok(OutboundPacket::Disconnect(packet)) => disconnect_packet = Some(packet),
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+        while let Ok(outbound) = sender_recv.try_recv() {
+            if let Some(packet) = outbound.into_disconnect() {
+                disconnect_packet = Some(packet);
             }
         }
         disconnect_packet
@@ -1047,7 +1098,7 @@ impl NetworkConnection for JavaConnection {
             EncodedPacket::from_bare(CBundleDelimiter, self.compression, ConnectionProtocol::Play)
                 .expect("Failed to encode bundle delimiter"),
         );
-        self.queue_outbound(OutboundPacket::Bundle(bundle));
+        self.queue_outbound(OutboundPacket::bundle(bundle));
     }
 
     fn disconnect_with_reason(&self, reason: TextComponent) {
@@ -1181,7 +1232,11 @@ mod tests {
         let keep_alive_bytes = Arc::clone(&keep_alive.encoded_data);
 
         connection.send_encoded_bundle(vec![keep_alive]);
-        let Ok(OutboundPacket::Bundle(bundle)) = receiver.try_recv() else {
+        let Ok(OutboundPacket {
+            kind: OutboundPacketKind::Bundle(bundle),
+            ..
+        }) = receiver.try_recv()
+        else {
             panic!("bundle must arrive as a single atomic channel message");
         };
         assert!(
@@ -1216,13 +1271,22 @@ mod tests {
         );
         connection.send_encoded_packet(packet);
         assert!(!connection.closed());
-        assert!(matches!(receiver.try_recv(), Ok(OutboundPacket::Packet(_))));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(OutboundPacket {
+                kind: OutboundPacketKind::Packet(_),
+                ..
+            })
+        ));
 
         connection.send_packet(CKeepAlive::new(2));
         assert!(connection.closed());
         assert!(matches!(
             receiver.try_recv(),
-            Ok(OutboundPacket::Disconnect(_))
+            Ok(OutboundPacket {
+                kind: OutboundPacketKind::Disconnect(_),
+                ..
+            })
         ));
         connection.send_packet(CKeepAlive::new(3));
         assert!(receiver.try_recv().is_err());
@@ -1260,9 +1324,18 @@ mod tests {
             batch.push(outbound);
         }
         let [
-            OutboundPacket::Packet(packet),
-            OutboundPacket::Bundle(bundle),
-            OutboundPacket::Disconnect(_),
+            OutboundPacket {
+                kind: OutboundPacketKind::Packet(packet),
+                ..
+            },
+            OutboundPacket {
+                kind: OutboundPacketKind::Bundle(bundle),
+                ..
+            },
+            OutboundPacket {
+                kind: OutboundPacketKind::Disconnect(_),
+                ..
+            },
         ] = batch.as_slice()
         else {
             panic!("expected a packet, a bundle and a disconnect");
@@ -1279,6 +1352,49 @@ mod tests {
             0,
             "dequeue must release exactly the tracked bytes"
         );
+    }
+
+    #[test]
+    fn untracked_pre_play_packets_do_not_underflow_budget() {
+        let (sender, mut receiver) = unbounded_channel();
+        let network_writer: JavaNetworkWriter = Arc::new(AsyncMutex::new(None));
+        let pre_play_packet =
+            EncodedPacket::from_bare(CKeepAlive::new(1), None, ConnectionProtocol::Play)
+                .expect("keep alive should encode");
+        sender
+            .send(OutboundPacket::packet(pre_play_packet))
+            .expect("pre-play packet should enqueue");
+
+        let connection = JavaConnection::new(
+            sender,
+            CancellationToken::new(),
+            None,
+            network_writer,
+            10,
+            test_session(),
+        );
+
+        let batch = vec![receiver.try_recv().expect("pre-play packet should arrive")];
+        connection.release_dequeued_bytes(&batch);
+        assert_eq!(connection.outbound_queued_bytes.load(Ordering::Relaxed), 0);
+
+        let first_play_packet =
+            EncodedPacket::from_bare(CKeepAlive::new(2), None, ConnectionProtocol::Play)
+                .expect("keep alive should encode");
+        let expected_bytes = first_play_packet.encoded_data.len();
+        connection.send_encoded_packet(first_play_packet);
+        assert!(!connection.closed());
+        assert_eq!(
+            connection.outbound_queued_bytes.load(Ordering::Relaxed),
+            expected_bytes
+        );
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(OutboundPacket {
+                kind: OutboundPacketKind::Packet(_),
+                ..
+            })
+        ));
     }
 
     #[test]
