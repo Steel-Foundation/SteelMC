@@ -14,7 +14,7 @@ use crate::behavior::block::{BlockBehavior, BlockEntityCreation};
 use crate::behavior::{BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess};
 use crate::block_entity::entities::BrewingStandBlockEntity;
 use crate::block_entity::{BLOCK_ENTITIES, BlockEntityTicker};
-use crate::entity::Entity as _;
+use crate::entity::EntityMethods as _;
 use crate::entity::ai::path::PathComputationType;
 use crate::inventory::container::calculate_redstone_signal_from_containers;
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
