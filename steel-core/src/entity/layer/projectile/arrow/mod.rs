@@ -557,7 +557,7 @@ pub fn on_hit_entity<E: AbstractArrow>(arrow: &E, entity: &SharedEntity, _locati
     }
 
     if let Some(owner) = owner.as_ref()
-        && let Some(living_owner) = owner.as_living_entity()
+        && let Some(living_owner) = owner.cast::<Living<'_>>()
     {
         living_owner.set_last_hurt_mob(Some(entity));
     }
@@ -568,7 +568,7 @@ pub fn on_hit_entity<E: AbstractArrow>(arrow: &E, entity: &SharedEntity, _locati
     }
 
     if entity.hurt(&world, &damage_source, damage as f32) {
-        if let Some(mob) = entity.as_living_entity() {
+        if let Some(mob) = entity.cast::<Living<'_>>() {
             if arrow.pierce_level() <= 0 {
                 mob.set_arrow_count(mob.arrow_count() + 1);
             }
@@ -584,10 +584,10 @@ pub fn on_hit_entity<E: AbstractArrow>(arrow: &E, entity: &SharedEntity, _locati
             );
 
             arrow.do_post_hurt_effects(&mob);
-            if entity.as_player().is_some()
+            if entity.is_type::<Player>()
                 && !arrow.is_silent()
                 && let Some(owner) = owner.as_ref()
-                && let Some(owner_player) = owner.as_player()
+                && let Some(owner_player) = owner.cast::<Player>()
                 && !Arc::ptr_eq(entity, owner)
             {
                 owner_player.send_packet(CGameEvent {
@@ -709,9 +709,9 @@ fn find_hit_entities<E: AbstractArrow>(arrow: &E, from: DVec3, to: DVec3) -> Vec
 /// `AbstractArrow`'s [`ProjectileProps::can_hit_entity`].
 pub fn can_hit_entity<E: AbstractArrow>(arrow: &E, entity: &dyn Entity) -> bool {
     // TODO: respect team friendly fire once scoreboard teams are supported
-    if entity.as_player().is_some()
+    if entity.is_type::<Player>()
         && let Some(owner) = arrow.projectile().owner()
-        && let Some(owner_player) = owner.as_player()
+        && let Some(owner_player) = owner.cast::<Player>()
         && !owner_player.get_world().get_game_rule(&PVP)
     {
         return false;
@@ -814,7 +814,7 @@ pub fn set_no_physics<E: AbstractArrow>(arrow: &E, no_physics: bool) {
 pub fn set_owner<E: AbstractArrow>(arrow: &E, owner: Option<&SharedEntity>) {
     projectile::set_owner(arrow, owner);
     if arrow.arrow_base().pickup() == ArrowPickup::Disallowed
-        && owner.is_some_and(|owner| owner.as_player().is_some())
+        && owner.is_some_and(|owner| owner.is_type::<Player>())
     {
         arrow.arrow_base().set_pickup(ArrowPickup::Allowed);
     }

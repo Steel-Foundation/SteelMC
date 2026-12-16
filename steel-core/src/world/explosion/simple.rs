@@ -11,6 +11,7 @@ use super::{
     ImmutableExplosionBlockCalculator,
 };
 use crate::entity::Entity;
+use crate::entity::EntityCast as _;
 use crate::player::Player;
 use crate::world::World;
 
@@ -82,7 +83,7 @@ impl ExplosionDamageCalculator for SimpleExplosionDamageCalculator {
     }
 
     fn knockback_multiplier(&self, entity: &dyn Entity) -> f32 {
-        if entity.as_player().is_some_and(Player::is_flying) {
+        if entity.cast::<Player>().is_some_and(Player::is_flying) {
             return 0.0;
         }
         self.knockback_multiplier

@@ -216,7 +216,7 @@ impl<'a> Animal<'a> {
     /// Returns `entity` as an animal, if it is one.
     #[must_use]
     pub fn of(entity: &'a dyn Entity) -> Option<Self> {
-        let methods = entity.as_animal_methods()?;
+        let methods = entity.cast::<dyn AnimalMethods>()?;
         Some(Self {
             ageable: Ageable::of(entity)?,
             breeding: methods.layer_component(),

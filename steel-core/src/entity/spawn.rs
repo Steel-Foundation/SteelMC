@@ -17,6 +17,7 @@ use steel_utils::nbt::{NbtNumeric, merge_nbt_compounds, nbt_collection_values};
 use steel_utils::{BlockPos, Identifier, UuidExt, WorldAabb, axis::Axis, types::Difficulty};
 
 use super::{AddEntityError, ENTITIES, SharedEntity};
+use crate::entity::Mob;
 use crate::entity::entity::{read_nbt_dvec3, read_nbt_rotation, sanitize_nbt_motion};
 use crate::entity::prelude::*;
 use crate::entity::{EntityBaseSaveData, EntityFireFreezeState, EntityLoadRequest};
@@ -401,7 +402,7 @@ pub(crate) fn spawn_entity(
     entity.base().set_old_rotation_to_current();
 
     if request.finalize_spawn
-        && let Some(mob) = entity.as_mob()
+        && let Some(mob) = entity.cast::<Mob<'_>>()
     {
         mob.set_y_head_rot(rotation.0);
         mob.set_y_body_rot(rotation.0);
@@ -416,7 +417,7 @@ pub(crate) fn spawn_entity(
     add_spawned_entity(world, Arc::clone(&entity)).map_err(|_| EntitySpawnError::AddEntity)?;
 
     if request.play_ambient_sound
-        && let Some(mob) = entity.as_mob()
+        && let Some(mob) = entity.cast::<Mob<'_>>()
     {
         mob.play_ambient_sound();
     }

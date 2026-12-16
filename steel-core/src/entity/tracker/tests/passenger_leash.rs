@@ -1,4 +1,6 @@
 use super::*;
+use crate::entity::EntityCast as _;
+use crate::entity::Mob;
 
 #[test]
 fn spawn_pairing_omits_untracked_passenger_for_vehicle() {
@@ -95,7 +97,7 @@ fn send_changes_broadcasts_leash_link_changes_once() {
         ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
     let holder: SharedEntity = PairingTestEntity::new(2, Vec::new());
     track_entity_for_player(&tracker, &chicken, 99);
-    let Some(chicken_mob) = chicken.as_mob() else {
+    let Some(chicken_mob) = chicken.cast::<Mob<'_>>() else {
         panic!("chicken should expose mob behavior");
     };
 

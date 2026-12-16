@@ -12,6 +12,8 @@ use crate::behavior::{
     BlockHitResult, ITEM_BEHAVIORS, InteractionResult, UseOnContext, items::MapItem,
 };
 use crate::entity::ActiveMobEffect;
+use crate::entity::ItemFrame;
+use crate::entity::Living;
 use crate::entity::entities::{EndCrystalEntity, PigEntity};
 use crate::entity::next_entity_id;
 use crate::entity::prelude::*;
@@ -662,7 +664,9 @@ fn placed_glow_item_frame_keeps_its_map_through_chunk_save_and_load() {
         panic!("glow item frame should survive chunk load");
     };
     assert_eq!(entity.entity_type(), &vanilla_entities::GLOW_ITEM_FRAME);
-    let loaded_frame = entity.as_item_frame().expect("loaded item frame behavior");
+    let loaded_frame = entity
+        .cast::<dyn ItemFrame>()
+        .expect("loaded item frame behavior");
     assert_eq!(loaded_frame.block_position(), attachment);
     assert_eq!(loaded_frame.direction(), direction);
     let item = loaded_frame.item();
@@ -797,7 +801,7 @@ fn living_mob_health_and_effects_roundtrip_with_chunk_entities() {
     let pig: SharedEntity =
         PigEntity::new(&vanilla_entities::PIG, next_entity_id(), pos, Weak::new());
     let living = pig
-        .as_living_entity()
+        .cast::<Living<'_>>()
         .expect("pig should be a living entity");
     living.set_health(7.5);
     living.add_mob_effect(ActiveMobEffect::with_duration(
@@ -815,7 +819,7 @@ fn living_mob_health_and_effects_roundtrip_with_chunk_entities() {
         ChunkStorage::persistent_to_entity_at_level(&persistent[0], ChunkPos::new(0, 0), &level)
             .expect("saved pig should load");
     let living = loaded
-        .as_living_entity()
+        .cast::<Living<'_>>()
         .expect("loaded pig should be a living entity");
 
     assert_eq!(living.health(), 7.5);

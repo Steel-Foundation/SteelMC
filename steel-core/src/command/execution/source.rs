@@ -389,7 +389,7 @@ impl CommandSource {
             .map(|player| player.domain_residence_token());
         let effective_player_residence = entity
             .as_ref()
-            .and_then(|entity| entity.as_player())
+            .and_then(|entity| entity.cast::<Player>())
             .map(Player::domain_residence_token);
         let authorization = match &sender {
             CommandSender::Player(player) => CommandAuthorizationContext::for_player(
@@ -461,13 +461,14 @@ impl CommandSource {
 
     pub(crate) fn with_entity(&self, entity: SharedEntity) -> Self {
         let mut source = self.clone();
-        source.player = entity.as_player().and_then(|entity_player| {
+        source.player = entity.cast::<Player>().and_then(|entity_player| {
             self.server
                 .get_players()
                 .into_iter()
                 .find(|player| ptr::eq(player.as_ref(), entity_player))
         });
-        source.effective_player_residence = entity.as_player().map(Player::domain_residence_token);
+        source.effective_player_residence =
+            entity.cast::<Player>().map(Player::domain_residence_token);
         source.entity = Some(entity);
         source
     }
@@ -650,7 +651,7 @@ impl ExecutionCommandSource for CommandSource {
 
         self.entity
             .as_ref()
-            .and_then(|entity| entity.as_player())
+            .and_then(|entity| entity.cast::<Player>())
             .is_none_or(|player| {
                 self.effective_player_residence.is_some_and(|residence| {
                     self.server.command_world_for_player(player).is_some()

@@ -6,6 +6,7 @@
 
 mod groups;
 mod logging;
+mod proxy;
 mod server;
 
 use std::{
@@ -31,6 +32,7 @@ use self::{
 };
 pub use groups::FilePermissionGroupStore;
 pub use logging::{LogConfig, LogLevel, LogTimeFormat, RotationTimeFormat};
+pub use proxy::{PlayerInfoForwardingMode, ProxySettings};
 pub use server::{ServerConfig, ThreadConfig};
 
 #[cfg(feature = "stand-alone")]
