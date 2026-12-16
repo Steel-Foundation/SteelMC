@@ -1,6 +1,7 @@
 //! Velocity, gravity, collisions, ground contact and moving.
 
 use super::*;
+use crate::entity::Living;
 
 /// Velocity, gravity, collisions, ground contact and moving.
 ///
@@ -29,7 +30,7 @@ pub trait EntityMotion: Entity {
     /// Returns whether this entity's velocity should sync every tick because
     /// it's currently fall-flying with an elytra.
     fn forces_fall_flying_velocity_sync(&self) -> bool {
-        self.as_living_entity()
+        self.cast::<Living<'_>>()
             .is_some_and(|living| living.is_fall_flying())
     }
 
@@ -232,7 +233,7 @@ pub trait EntityMotion: Entity {
     /// on the ground without vertical motion.
     fn land_after_teleport(&self) {
         if self
-            .as_living_entity()
+            .cast::<Living<'_>>()
             .is_none_or(|living| !living.is_fall_flying())
         {
             let velocity = self.velocity();
@@ -750,7 +751,7 @@ fn restitute_movement_after_collisions(
     let entity_restitution = if suppresses_bounce {
         0.0
     } else {
-        entity.as_living_entity().map_or(0.0, |living| {
+        entity.cast::<Living<'_>>().map_or(0.0, |living| {
             living
                 .attributes()
                 .lock()
@@ -776,7 +777,7 @@ fn restitute_movement_after_collisions(
             let context = EntityLandingContext {
                 velocity,
                 achieved_movement_y: result.actual_movement.y,
-                is_living_entity: entity.is_living_entity(),
+                is_living_entity: entity.is_type::<Living<'_>>(),
                 vertical_collision_below: result.on_ground,
                 entity_restitution,
                 suppresses_bounce,

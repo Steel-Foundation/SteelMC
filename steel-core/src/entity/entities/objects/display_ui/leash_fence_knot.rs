@@ -15,6 +15,7 @@ use steel_utils::{BlockPos, Downcast as _, WorldAabb};
 
 use crate::behavior::InteractionResult;
 use crate::entity::EntityTable;
+use crate::entity::Leashable;
 use crate::entity::block_attached::{self, BlockAttachment};
 use crate::entity::entity;
 use crate::entity::prelude::*;
@@ -196,7 +197,7 @@ impl LeashFenceKnotEntity {
         };
         let mut attached_mob = false;
         for entity in player.leashables_leashed_to() {
-            if let Some(leashable) = entity.as_leashable()
+            if let Some(leashable) = entity.cast::<dyn Leashable>()
                 && leashable.can_have_a_leash_attached_to(self)
             {
                 leashable.set_leashed_to(&knot);
@@ -210,7 +211,7 @@ impl LeashFenceKnotEntity {
                 return InteractionResult::Pass;
             };
             for entity in self.leashables_leashed_to() {
-                if let Some(leashable) = entity.as_leashable()
+                if let Some(leashable) = entity.cast::<dyn Leashable>()
                     && leashable.can_have_a_leash_attached_to(player)
                 {
                     leashable.set_leashed_to(&player_entity);

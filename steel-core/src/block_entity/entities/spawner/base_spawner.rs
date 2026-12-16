@@ -464,7 +464,7 @@ impl BaseSpawner {
 
             let yaw = random.random::<f32>() * DEGREE_360;
             entity.snap_to(entity.position(), yaw, 0.0);
-            if let Some(mob) = entity.as_mob() {
+            if let Some(mob) = entity.cast::<Mob<'_>>() {
                 if (next_spawn_data.custom_spawn_rules.is_none()
                     && !mob.check_spawn_rules(world, EntitySpawnReason::Spawner))
                     || !mob.check_spawn_obstruction(world)
@@ -496,7 +496,7 @@ impl BaseSpawner {
                 spawn_block_pos,
                 &crate::world::game_event::GameEventContext::new(Some(entity.as_ref()), None),
             );
-            if entity.as_mob().is_some() {
+            if entity.is_type::<Mob<'_>>() {
                 entity.broadcast_entity_event(EntityStatus::SilverfishMergeAnim);
             }
             spawned_any = true;

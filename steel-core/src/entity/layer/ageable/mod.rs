@@ -119,7 +119,7 @@ impl<'a> Ageable<'a> {
     /// Returns `entity` as an ageable mob, if it is one.
     #[must_use]
     pub fn of(entity: &'a dyn Entity) -> Option<Self> {
-        let methods = entity.as_ageable_methods()?;
+        let methods = entity.cast::<dyn AgeableMethods>()?;
         Some(Self {
             mob: Mob::of(entity)?,
             age: methods.layer_component(),

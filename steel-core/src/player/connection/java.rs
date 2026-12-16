@@ -34,6 +34,7 @@ use steel_protocol::packets::game::{
 use steel_protocol::utils::{ConnectionProtocol, PacketError, RawPacket};
 use steel_registry::packets::play;
 use steel_utils::locks::{AsyncMutex, SyncMutex};
+use steel_utils::text::DisplayResolutor;
 use steel_utils::translations;
 
 use crate::command::handle_client_request;
@@ -482,6 +483,13 @@ impl JavaConnection {
 
         if now - tracker.alive_time >= 15000 {
             if tracker.alive_pending {
+                tracing::warn!(
+                    player = %self.log_name(),
+                    challenge = tracker.alive_id,
+                    elapsed_ms = now - tracker.alive_time,
+                    latency_ms = self.latency(),
+                    "Keep-alive timeout: no reply to challenge"
+                );
                 self.disconnect(translations::DISCONNECT_TIMEOUT.msg());
             } else {
                 tracker.alive_pending = true;
@@ -511,8 +519,23 @@ impl JavaConnection {
             let mut latency = self.latency.lock();
             *latency = (*latency * 3 + time) / 4;
         } else {
+            tracing::warn!(
+                player = %self.log_name(),
+                received = packet.id,
+                expected = tracker.alive_id,
+                pending = tracker.alive_pending,
+                "Unexpected keep-alive reply"
+            );
+            drop(tracker);
             self.disconnect(translations::DISCONNECT_TIMEOUT.msg());
         }
+    }
+
+    fn log_name(&self) -> String {
+        self.session.current_player().map_or_else(
+            || format!("client {}", self.id),
+            |player| player.gameprofile.name().to_owned(),
+        )
     }
 
     /// Returns the current latency in milliseconds.
@@ -524,8 +547,16 @@ impl JavaConnection {
 
     /// Disconnects the client.
     pub fn disconnect(&self, reason: impl Into<TextComponent>) {
+        let reason = reason.into();
+        if !self.closed() {
+            tracing::info!(
+                player = %self.log_name(),
+                reason = %reason.to_plain(&DisplayResolutor),
+                "Lost connection"
+            );
+        }
         let packet = match EncodedPacket::from_bare(
-            CDisconnect::new(&reason.into(), self),
+            CDisconnect::new(&reason, self),
             self.compression,
             ConnectionProtocol::Play,
         ) {
@@ -848,8 +879,15 @@ impl JavaConnection {
                 packet = reader.get_raw_packet() => {
                     match packet {
                         Ok(packet) => {
-                            if let Some(player) = self.session.current_player()
-                                && let Err(err) = self.process_packet(packet, player, &server) {
+                            let Some(player) = self.session.current_player() else {
+                                tracing::info!(
+                                    client = self.id,
+                                    packet_id = packet.id,
+                                    "Dropping packet: no bound player"
+                                );
+                                continue;
+                            };
+                            if let Err(err) = self.process_packet(packet, player, &server) {
                                 log::warn!(
                                     "Failed to get packet from client {}: {err}",
                                     self.id
@@ -857,7 +895,7 @@ impl JavaConnection {
                             }
                         }
                         Err(err) => {
-                            log::debug!("Failed to get raw packet from client {}: {err}", self.id);
+                            tracing::info!(player = %self.log_name(), %err, "Lost connection");
                             self.close();
                         }
                     }

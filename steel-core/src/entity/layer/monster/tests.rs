@@ -9,6 +9,8 @@ use steel_utils::ChunkPos;
 use steel_utils::types::{GameType, UpdateFlags};
 
 use crate::behavior::init_behaviors;
+use crate::entity::Enemy;
+use crate::entity::Leashable;
 use crate::entity::entities::{ChickenEntity, EndermiteEntity};
 use crate::entity::prelude::*;
 use crate::entity::{EntityBase, RemovalReason, SharedEntity, next_entity_id};
@@ -170,20 +172,23 @@ fn enemy_monsters_cannot_be_leashed() {
         Arc::downgrade(world),
     );
 
-    assert!(hostile.is_enemy(), "monsters are vanilla `Enemy`s");
     assert!(
-        !chicken.is_enemy(),
+        hostile.is_type::<dyn Enemy>(),
+        "monsters are vanilla `Enemy`s"
+    );
+    assert!(
+        !chicken.is_type::<dyn Enemy>(),
         "a passive animal is not a vanilla `Enemy`"
     );
     let hostile_leashable = hostile
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("a hostile mob implements Leashable");
     assert!(
         !hostile_leashable.can_be_leashed(),
         "enemy mobs must not be leashable"
     );
     let chicken_leashable = chicken
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("a chicken implements Leashable");
     assert!(
         chicken_leashable.can_be_leashed(),

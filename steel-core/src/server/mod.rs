@@ -372,7 +372,7 @@ fn can_entity_return_from_end_to_overworld(
 fn direct_passengers_allow_end_return(entity: &dyn Entity) -> bool {
     for passenger in entity.passengers() {
         if passenger
-            .as_player()
+            .cast::<Player>()
             .is_some_and(|player| !player.has_seen_credits())
         {
             return false;

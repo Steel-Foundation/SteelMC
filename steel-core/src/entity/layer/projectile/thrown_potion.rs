@@ -148,7 +148,7 @@ fn affect_entities_around(
     let potion_pos = potion.position();
 
     for target in world.get_entities_in_aabb(&aabb) {
-        if target.as_living_entity().is_none() {
+        if !target.is_type::<Living<'_>>() {
             continue;
         }
         let sensitive_to_water = target.entity_type().flags.is_sensitive_to_water;

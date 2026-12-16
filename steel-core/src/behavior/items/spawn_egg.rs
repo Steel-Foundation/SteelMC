@@ -122,7 +122,7 @@ impl SpawnEggItem {
             }
         };
 
-        let mob = offspring.as_mob()?;
+        let mob = offspring.cast::<Mob<'_>>()?;
         mob.set_baby(true);
         if !mob.is_baby() {
             return None;

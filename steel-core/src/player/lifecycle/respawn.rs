@@ -592,6 +592,10 @@ impl Player {
         if kind == RespawnRequestKind::Death
             && !source_world.detach_player_for_respawn(self, same_world)
         {
+            tracing::error!(
+                player = %self.gameprofile.name(),
+                "Closing connection: failed to detach player from source world for respawn"
+            );
             self.connection.close();
             return RespawnFinish::Failed;
         }
@@ -609,11 +613,19 @@ impl Player {
         let expected_world_player =
             (kind == RespawnRequestKind::Death && same_world).then_some(self);
         if !target_world.install_respawned_player(Arc::clone(&replacement), expected_world_player) {
+            tracing::error!(
+                player = %self.gameprofile.name(),
+                "Closing connection: failed to install respawned player in target world"
+            );
             self.connection.close();
             return RespawnFinish::Failed;
         }
 
         if !server.replace_online_player(self, Arc::clone(&replacement)) {
+            tracing::error!(
+                player = %self.gameprofile.name(),
+                "Closing connection: failed to replace online player with respawn replacement"
+            );
             self.connection.close();
             if !target_world.remove_respawned_player(&replacement) {
                 tracing::error!(
@@ -627,6 +639,10 @@ impl Player {
 
         let _ = replacement.mark_joined_world();
         if !self.session.replace_player(self, &replacement) {
+            tracing::error!(
+                player = %self.gameprofile.name(),
+                "Closing connection: failed to rebind session to respawn replacement"
+            );
             self.connection.close();
             if !server.rollback_respawn_online_player(&replacement, Arc::clone(self))
                 && server.remove_online_player_sync(&replacement).is_none()

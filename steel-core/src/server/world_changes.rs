@@ -153,7 +153,7 @@ impl Server {
             return;
         }
 
-        if entity.as_player().is_some() {
+        if entity.is_type::<Player>() {
             self.queue_end_portal_player_return_change(
                 entity,
                 source_world,
@@ -338,7 +338,7 @@ impl Server {
             .find_map(|world| {
                 world
                     .get_entity_by_uuid(uuid)
-                    .and_then(|entity| entity.as_player().map(Player::has_seen_credits))
+                    .and_then(|entity| entity.cast::<Player>().map(Player::has_seen_credits))
             })
     }
 
@@ -603,7 +603,7 @@ impl Server {
         if !entity.is_world_change_token_pending(pending_token) {
             return;
         }
-        let Some(player) = entity.as_player() else {
+        let Some(player) = entity.cast::<Player>() else {
             tracing::error!("world selection request does not belong to a player");
             clear_pending_world_change(&entity, pending_token);
             return;

@@ -8,6 +8,7 @@ use steel_registry::{sound_events, vanilla_damage_types, vanilla_entities};
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId};
 
+use crate::entity::Living;
 use crate::entity::prelude::*;
 use crate::{
     behavior::{
@@ -106,7 +107,7 @@ impl HoneyBlock {
 
     #[must_use]
     fn does_entity_do_slide_effects(entity: &dyn Entity) -> bool {
-        if entity.is_living_entity()
+        if entity.is_type::<Living<'_>>()
             || entity.entity_type().is_abstract_boat
             || entity.entity_type().is_abstract_minecart
         {

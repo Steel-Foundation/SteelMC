@@ -10,6 +10,7 @@ use super::ProjectileDeflection;
 use crate::entity::entities::{ChickenEntity, EnderPearlEntity};
 use crate::entity::prelude::*;
 use crate::entity::{EntityReference, RemovalReason, SharedEntity};
+use crate::player::Player;
 use crate::server::worlds::WorldMap;
 use crate::test_support::load_additional;
 use crate::test_support::{TestPlayerBuilder, insert_ready_full_chunk, test_domain};
@@ -39,7 +40,11 @@ fn cached_dead_owner_takes_precedence_until_cache_expires() {
         .try_add_entity(Arc::clone(&duplicate))
         .expect("register duplicate UUID");
 
-    owner.as_player().expect("player").living().set_health(0.0);
+    owner
+        .cast::<Player>()
+        .expect("player")
+        .living()
+        .set_health(0.0);
     assert!(Arc::ptr_eq(
         &pearl.projectile().owner().expect("cached dead player"),
         &owner

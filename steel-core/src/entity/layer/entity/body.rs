@@ -1,6 +1,8 @@
 //! Pose, dimensions, eyes and look direction.
 
 use super::*;
+use crate::entity::PartEntity;
+use crate::player::Player;
 
 /// Pose, dimensions, eyes and look direction.
 ///
@@ -95,7 +97,7 @@ pub trait EntityBody: Entity {
     /// chooses the main hand; otherwise an offhand-only item uses the opposite
     /// arm from the player's configured main arm.
     fn hand_holding_item_angle(&self, item: ItemRef) -> DVec3 {
-        let Some(player) = self.as_player() else {
+        let Some(player) = self.cast::<Player>() else {
             return DVec3::ZERO;
         };
         let item_only_in_offhand = {
@@ -260,7 +262,7 @@ pub fn is_in_wall<E: Entity + ?Sized>(entity: &E) -> bool {
 
 /// `Entity`'s [`EntityProps::dimensions_for_pose`].
 pub fn dimensions_for_pose<E: Entity + ?Sized>(entity: &E, _pose: EntityPose) -> EntityDimensions {
-    entity.as_part_entity().map_or_else(
+    entity.cast::<dyn PartEntity>().map_or_else(
         || entity.entity_type().dimensions,
         |part| part.part_base().size(),
     )
@@ -281,7 +283,7 @@ pub fn refresh_dimensions<E: Entity + ?Sized>(entity: &E) {
         && is_small
         && (new_dimensions.width > old_dimensions.width
             || new_dimensions.height > old_dimensions.height)
-        && entity.as_player().is_none()
+        && !entity.is_type::<Player>()
     {
         entity.fudge_position_after_size_change(old_dimensions);
     }
