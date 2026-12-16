@@ -6,6 +6,7 @@
 
 mod groups;
 mod logging;
+mod proxy;
 mod server;
 
 use std::{
@@ -25,6 +26,7 @@ use steel_core::{
 use self::{groups::load_or_create_groups, server::validate};
 pub use groups::FilePermissionGroupStore;
 pub use logging::{LogConfig, LogLevel, LogTimeFormat, RotationTimeFormat};
+pub use proxy::{PlayerInfoForwardingMode, ProxySettings};
 pub use server::{ServerConfig, ThreadConfig};
 
 #[cfg(feature = "stand-alone")]
