@@ -1,10 +1,11 @@
 //! Team presentation and rules stored by the scoreboard.
 
 use serde::{Deserialize, Serialize};
+use text_components::TextComponent;
+
 use steel_protocol::packets::game::{
     PlayerTeamOptions, PlayerTeamParameters, TeamCollisionRule, TeamColor, TeamVisibility,
 };
-use text_components::TextComponent;
 
 /// Mutable properties of a vanilla `PlayerTeam`, excluding its name and members.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

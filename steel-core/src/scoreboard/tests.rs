@@ -2,11 +2,12 @@ use std::{
     env::temp_dir,
     time::{SystemTime, UNIX_EPOCH},
 };
+
+use text_components::{Modifier as _, TextComponent, format::Color};
 use tokio::fs;
 
 use steel_protocol::packets::game::{TeamColor, TeamVisibility};
 use steel_utils::saved_data::{SavedDataManager, names as saved_data_names};
-use text_components::{Modifier as _, TextComponent, format::Color};
 
 use super::{
     AsyncMutex, DomainScoreboards, PersistentScoreboard, ScoreHolder, Scoreboard, ScoreboardError,

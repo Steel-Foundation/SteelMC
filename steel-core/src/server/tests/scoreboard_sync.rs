@@ -1,5 +1,7 @@
 use std::{io::Cursor, sync::Arc};
 
+use uuid::Uuid;
+
 use steel_protocol::packet_traits::EncodedPacket;
 use steel_registry::packets::play::C_SET_PLAYER_TEAM;
 use steel_utils::{
@@ -7,12 +9,10 @@ use steel_utils::{
     locks::SyncMutex,
     serial::{PrefixedRead as _, ReadFrom as _},
 };
-use uuid::Uuid;
-
-use crate::entity::next_entity_id;
-use crate::player::ResetReason;
 
 use super::{TwoDomains, packet_payloads, test_player_with_uuid_and_packets};
+use crate::entity::next_entity_id;
+use crate::player::ResetReason;
 
 /// Vanilla `ClientboundSetPlayerTeamPacket` method ids.
 const METHOD_ADD: i8 = 0;

@@ -3,11 +3,12 @@
 use std::io::{Result, Write};
 
 use serde::{Deserialize, Serialize};
+use text_components::TextComponent;
+
 use steel_macros::{ClientPacket, WriteTo};
 use steel_registry::packets::play::C_SET_PLAYER_TEAM;
 use steel_utils::codec::VarInt;
 use steel_utils::serial::{PrefixedWrite, WriteTo as WriteToTrait};
-use text_components::TextComponent;
 
 const METHOD_ADD: i8 = 0;
 const METHOD_REMOVE: i8 = 1;
