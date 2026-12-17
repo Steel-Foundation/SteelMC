@@ -1,12 +1,10 @@
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
-use steel_registry::entity_type::EntityTypeRef;
-use steel_utils::{BlockPos, BlockStateId};
+use steel_utils::BlockStateId;
 
 use crate::{
     behavior::{BlockBehavior, BlockPlaceContext},
     entity::ai::path::PathComputationType,
-    world::LevelReader,
 };
 
 /// Soul sand. Mobs will not pathfind through this block.
@@ -28,16 +26,6 @@ impl BlockBehavior for SoulSandBlock {
         Some(self.block.default_state())
     }
 
-    fn is_valid_spawn(
-        &self,
-        _state: BlockStateId,
-        _world: &dyn LevelReader,
-        _pos: BlockPos,
-        _entity_type: EntityTypeRef,
-    ) -> bool {
-        true
-    }
-
     fn is_pathfindable(
         &self,
         _state: BlockStateId,
@@ -52,10 +40,9 @@ mod tests {
     use steel_registry::init_vanilla_registry;
     use steel_registry::vanilla_blocks;
 
+    use super::SoulSandBlock;
     use crate::behavior::block::BlockBehavior;
     use crate::entity::ai::path::PathComputationType;
-
-    use super::SoulSandBlock;
 
     #[test]
     fn is_pathfindable_returns_false_for_all_types() {

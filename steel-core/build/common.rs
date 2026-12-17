@@ -3,11 +3,12 @@
 //! Used by the `blocks.rs`, `items.rs` and `entities.rs` build scripts to parse
 //! `#[json_arg]` attributes and generate constructor arguments from `classes.json`.
 
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{env, fs};
+
 use heck::ToPascalCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::{env, fs};
 
 use crate::{to_block_ident, to_item_ident};
 
@@ -116,14 +117,11 @@ pub(crate) struct DiscoveredObject {
     pub(crate) part_count: u32,
 }
 
-pub(crate) fn parse_object_behavior(
+fn parse_object_behavior(
     s: &syn::ItemStruct,
+    attr: &syn::Attribute,
     attribute_name: &str,
-) -> Option<DiscoveredObject> {
-    let attr = s
-        .attrs
-        .iter()
-        .find(|a| path_ends_with(a.path(), attribute_name))?;
+) -> DiscoveredObject {
     let args = parse_behavior_args(attr, attribute_name);
     let class_name = args.class_name.unwrap_or(s.ident.to_string());
 
@@ -136,13 +134,13 @@ pub(crate) fn parse_object_behavior(
         }
     }
 
-    Some(DiscoveredObject {
+    DiscoveredObject {
         struct_name: s.ident.to_string(),
         class_name,
         fields,
         spawn_rule: args.spawn_rule,
         part_count: args.part_count,
-    })
+    }
 }
 
 const KNOWN_REGISTRIES: &[&str] = &[
@@ -469,9 +467,15 @@ pub(crate) fn scan_object_behaviors_with_pattern(
             .unwrap_or_else(|e| panic!("Failed to parse {}: {e}", path.display()));
 
         for item in &file.items {
-            if let syn::Item::Struct(s) = item
-                && let Some(info) = parse_object_behavior(s, attribute_name)
+            let syn::Item::Struct(s) = item else {
+                continue;
+            };
+            for attr in s
+                .attrs
+                .iter()
+                .filter(|attr| path_ends_with(attr.path(), attribute_name))
             {
+                let info = parse_object_behavior(s, attr, attribute_name);
                 let class_name = info.class_name.clone();
                 discovered.insert(class_name, info);
             }

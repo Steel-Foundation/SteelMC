@@ -3,10 +3,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use uuid::Uuid;
+
 use steel_macros::ServerPacket;
 use steel_utils::codec::VarInt;
 use steel_utils::serial::PrefixedRead;
-use uuid::Uuid;
 
 const MAX_PUBLIC_KEY_SIZE: usize = 512;
 const MAX_KEY_SIGNATURE_SIZE: usize = 4096;
@@ -112,8 +113,9 @@ impl steel_utils::serial::ReadFrom for SChatSessionUpdate {
 mod tests {
     use std::io::{Cursor, ErrorKind};
 
-    use steel_utils::serial::{ReadFrom as _, WriteTo as _};
     use uuid::Uuid;
+
+    use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 
     use super::{MAX_KEY_SIGNATURE_SIZE, MAX_PUBLIC_KEY_SIZE, SChatSessionUpdate, VarInt};
 

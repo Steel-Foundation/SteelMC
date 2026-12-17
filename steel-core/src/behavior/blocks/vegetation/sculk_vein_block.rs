@@ -2,12 +2,11 @@ use steel_macros::block_behavior;
 use steel_registry::blocks::properties::Direction;
 use steel_utils::{BlockPos, BlockStateId};
 
+use super::BlockRef;
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::MultifaceBlock;
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::{LevelReader, ScheduledTickAccess};
-
-use super::BlockRef;
 
 /// Vanilla `SculkVeinBlock` survival.
 ///
@@ -22,7 +21,7 @@ pub struct SculkVeinBlock {
 impl SculkVeinBlock {
     /// Creates a new sculk vein block behavior.
     #[must_use]
-    pub const fn new(block: BlockRef) -> Self {
+    pub fn new(block: BlockRef) -> Self {
         Self {
             multiface: MultifaceBlock::new(block),
         }

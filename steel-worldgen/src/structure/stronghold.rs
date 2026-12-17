@@ -2,6 +2,7 @@
 //! produces bounding boxes only (no blocks).
 
 use glam::IVec3;
+
 use steel_registry::structure::StructureData;
 use steel_utils::random::Random;
 use steel_utils::random::legacy_random::LegacyRandom;

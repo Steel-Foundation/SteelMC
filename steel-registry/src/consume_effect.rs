@@ -6,6 +6,7 @@ use std::io::{Cursor, Error, Result, Write};
 use rustc_hash::FxHashMap;
 use simdnbt::ToNbtTag as _;
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::nbt::NbtNumeric as _;
@@ -535,12 +536,13 @@ impl ConsumeEffectCodec for PlaySoundConsumeEffect {
 }
 
 pub mod vanilla_consume_effect_types {
+    use steel_utils::Identifier;
+
     use super::{
         ApplyStatusEffectsConsumeEffect, ClearAllStatusEffectsConsumeEffect, ConsumeEffectType,
         ConsumeEffectTypeRegistry, PlaySoundConsumeEffect, RemoveStatusEffectsConsumeEffect,
         TeleportRandomlyConsumeEffect,
     };
-    use steel_utils::Identifier;
 
     pub static APPLY_EFFECTS: ConsumeEffectType =
         ConsumeEffectType::of::<ApplyStatusEffectsConsumeEffect>(Identifier::vanilla_static(

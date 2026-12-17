@@ -1,5 +1,7 @@
 //! Vanilla item-predicate command argument parsing.
 use simdnbt::owned::{NbtCompound, NbtTag};
+use text_components::TextComponent;
+
 use steel_registry::{
     REGISTRY, RegistryExt as _, TaggedRegistryExt as _,
     data_component_predicate::DataComponentPredicateData,
@@ -9,16 +11,14 @@ use steel_registry::{
     items::ItemRef,
 };
 use steel_utils::{Identifier, nbt::parse_snbt_argument};
-use text_components::TextComponent;
-
-use crate::command::brigadier::{
-    CommandSyntaxError, CommandSyntaxErrorKind, ReaderCursor, StringReader, SuggestionsBuilder,
-};
 
 use super::{
     argument::parse_identifier,
     item::{component_value_is_valid, numeric_i32, read_component_value},
     suggestions::matches_substring,
+};
+use crate::command::brigadier::{
+    CommandSyntaxError, CommandSyntaxErrorKind, ReaderCursor, StringReader, SuggestionsBuilder,
 };
 
 /// A fully decoded item predicate retained until command execution.

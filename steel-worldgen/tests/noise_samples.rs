@@ -1,6 +1,7 @@
 //! Bit-exact noise comparisons against `SteelExtractor` output.
 
 use serde::Deserialize;
+
 use steel_worldgen::noise::{BlendedNoise, NormalNoise, PerlinSimplexNoise};
 use steel_worldgen::random::{RandomSource, legacy_random::LegacyRandom};
 

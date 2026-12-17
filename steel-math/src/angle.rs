@@ -25,6 +25,11 @@ pub const RAD_TO_DEG: f32 = DEGREE_180 / PI_F32;
 pub const DEG_TO_RAD_F64: f64 = PI_F64 / DEGREE_180 as f64;
 /// Multiplier for converting `f64` radians to degrees.
 pub const RAD_TO_DEG_F64: f64 = DEGREE_180 as f64 / PI_F64;
+/// Radians to degrees with vanilla's widened f32 pi.
+///
+/// - atan2 call sites use this
+/// - minecart yaw keeps [`RAD_TO_DEG_F64`]
+pub const RAD_TO_DEG_F32_PI: f64 = RAD_TO_DEG as f64;
 
 /// Wraps an angle in degrees to vanilla's `[-180, 180)` range.
 #[must_use]

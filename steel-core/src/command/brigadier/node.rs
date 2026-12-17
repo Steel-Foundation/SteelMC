@@ -1,11 +1,13 @@
 //! Command graph nodes and registration errors.
 
+use std::{fmt, sync::Arc};
+
+use thiserror::Error;
+
 use super::{
     ArgumentSuggestionContext, BrigadierRuntime, CommandArgumentParser, CommandRuntime,
     SuggestionProvider, SuggestionsBuilder,
 };
-use std::{fmt, sync::Arc};
-use thiserror::Error;
 
 type RequirementPredicate<S> = Arc<dyn Fn(&S) -> bool + Send + Sync>;
 type SyncSuggestionProvider<S, A> = Arc<dyn SuggestionProvider<S, A>>;

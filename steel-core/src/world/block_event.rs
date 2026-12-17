@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
+
 use steel_protocol::packet_traits::EncodedPacket;
 use steel_protocol::packets::game::CBlockEvent;
 use steel_protocol::utils::ConnectionProtocol;

@@ -1,7 +1,9 @@
+use std::time::Duration;
+
+use tokio::{task::yield_now, time::timeout};
+
 use super::*;
 use crate::test_support::tick_test_world;
-use std::time::Duration;
-use tokio::{task::yield_now, time::timeout};
 
 #[test]
 fn timed_simulation_expiration_follows_its_final_scheduled_tick() {

@@ -1,10 +1,11 @@
 //! Build-only input types. Executable loot remains generated Rust.
 
+use std::{collections::BTreeMap, fmt, marker::PhantomData};
+
 use serde::{
     Deserialize, Deserializer,
     de::{self, MapAccess, Visitor},
 };
-use std::{collections::BTreeMap, fmt, marker::PhantomData};
 
 pub(super) use super::{conditions::*, entries::*, modifiers::*, numbers::*, predicates::*};
 

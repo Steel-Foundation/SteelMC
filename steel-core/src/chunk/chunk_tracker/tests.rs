@@ -34,7 +34,9 @@ fn has_change(
     pos: ChunkPos,
     new_level: Option<ChunkTicketLevel>,
 ) -> bool {
-    changes.contains(&ChunkLevelChange { pos, new_level })
+    changes
+        .iter()
+        .any(|change| change.pos == pos && change.new_level == new_level)
 }
 
 fn add_reference_source<const MAX_LEVEL: u8>(
@@ -85,14 +87,16 @@ fn reference_changes(
         if old_levels.get(&pos) != Some(&new_level) {
             changes.push(ChunkLevelChange {
                 pos,
+                old_level: old_levels.get(&pos).copied(),
                 new_level: Some(new_level),
             });
         }
     }
-    for &pos in old_levels.keys() {
+    for (&pos, &old_level) in old_levels {
         if !new_levels.contains_key(&pos) {
             changes.push(ChunkLevelChange {
                 pos,
+                old_level: Some(old_level),
                 new_level: None,
             });
         }
@@ -322,10 +326,11 @@ fn loading_updates_match_reference_across_generation_levels() {
 
 #[test]
 fn moving_player_loading_coverage_preserves_overlaps_and_generation_moat() {
+    use uuid::Uuid;
+
     use crate::chunk::chunk_ticket_manager::LoadTicketManager;
     use crate::chunk::chunk_ticket_storage::ChunkTicketStorage;
     use crate::chunk::player_ticket_tracker::PlayerTicketTracker;
-    use uuid::Uuid;
 
     let mut storage = ChunkTicketStorage::new();
     let mut players = PlayerTicketTracker::new(2, 2);

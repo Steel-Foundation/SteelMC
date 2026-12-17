@@ -1,11 +1,13 @@
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
+use smallvec::SmallVec;
+
+use steel_registry::vanilla_block_tags::BlockTag;
+
 use crate::behavior::blocks::multiface_face_property;
 use crate::behavior::blocks::vegetation::{
     MultifaceSpreadPos, MultifaceSpreadType, multiface_spread_pos,
 };
-use smallvec::SmallVec;
-use steel_registry::vanilla_block_tags::BlockTag;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 struct ResolvedMultifaceGrowth<'a> {
     raw: &'a MultifaceGrowthConfiguration,
@@ -300,7 +302,7 @@ impl FeatureDecorationRunner {
             return false;
         }
 
-        if existing_state.get_block().has_tag(&BlockTag::FIRE) {
+        if existing_state.get_block().has_tag(BlockTag::FIRE) {
             return false;
         }
 

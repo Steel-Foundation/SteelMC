@@ -5,8 +5,7 @@ use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, IntProperty};
 use steel_registry::blocks::{BlockRef, shapes};
 use steel_registry::vanilla_block_tags::BlockTag;
-use steel_registry::{REGISTRY, vanilla_blocks};
-use steel_utils::types::UpdateFlags;
+use steel_registry::{REGISTRY, vanilla_blocks, vanilla_game_events};
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
 use crate::behavior::block::BlockBehavior;
@@ -14,7 +13,7 @@ use crate::behavior::blocks::building::ice_block::BASE_MELT_LIGHT_LEVEL;
 use crate::behavior::context::BlockPlaceContext;
 use crate::chunk::light::LightLayer;
 use crate::entity::ai::path::PathComputationType;
-use crate::fluid::fluid_state_to_block;
+use crate::world::game_event::GameEventContext;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
 
 /// Vanilla `SnowLayerBlock` survival.
@@ -44,11 +43,11 @@ impl BlockBehavior for SnowLayerBlock {
         let below = world.get_block_state(pos.below());
         let below_block = below.get_block();
 
-        if below_block.has_tag(&BlockTag::CANNOT_SUPPORT_SNOW_LAYER) {
+        if below_block.has_tag(BlockTag::CANNOT_SUPPORT_SNOW_LAYER) {
             return false;
         }
 
-        if below_block.has_tag(&BlockTag::SUPPORT_OVERRIDE_SNOW_LAYER) {
+        if below_block.has_tag(BlockTag::SUPPORT_OVERRIDE_SNOW_LAYER) {
             return true;
         }
 
@@ -79,10 +78,11 @@ impl BlockBehavior for SnowLayerBlock {
     fn random_tick(&self, state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
         if world.light_value_at(LightLayer::Block, pos) > BASE_MELT_LIGHT_LEVEL {
             world.drop_resources(state, pos);
-            world.set_block(
+            world.remove_block(pos, false);
+            world.game_event(
+                &vanilla_game_events::BLOCK_DESTROY,
                 pos,
-                fluid_state_to_block(state.get_fluid_state()),
-                UpdateFlags::UPDATE_ALL,
+                &GameEventContext::new(None, Some(state)),
             );
         }
     }

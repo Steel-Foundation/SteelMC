@@ -2,10 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use steel_utils::{Identifier, translations};
 use text_components::{Modifier, TextComponent, format::Color};
 
-use super::super::{
+use steel_utils::{Identifier, translations};
+
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,

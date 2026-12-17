@@ -1,9 +1,10 @@
 //! Player helpers for sending client-side title displays.
 
+use text_components::TextComponent;
+
 use steel_protocol::packets::game::{
     CClearTitles, CSetActionBarText, CSetSubtitleText, CSetTitleText, CSetTitlesAnimation,
 };
-use text_components::TextComponent;
 
 use crate::player::Player;
 

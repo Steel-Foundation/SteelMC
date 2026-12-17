@@ -1,8 +1,9 @@
 use rustc_hash::FxHashMap;
 use simdnbt::ToNbtTag;
 use simdnbt::owned::NbtTag;
-use steel_utils::Identifier;
 use text_components::TextComponent;
+
+use steel_utils::Identifier;
 
 use crate::sound_event::SoundEventRef;
 use crate::world_clock::WorldClockRef;

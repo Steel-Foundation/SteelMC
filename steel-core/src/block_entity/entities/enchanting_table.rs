@@ -6,12 +6,13 @@ use simdnbt::borrow::{
     BaseNbtCompound as BorrowedNbtCompound, NbtCompound as BorrowedNbtCompoundView,
 };
 use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
+
 use steel_registry::data_components::{DataComponentMap, vanilla_components::CUSTOM_NAME};
 use steel_registry::vanilla_block_entity_types;
 use steel_utils::{
     BlockPos, BlockStateId, DowncastType, DowncastTypeKey, locks::SyncMutex, translations,
 };
-use text_components::TextComponent;
 
 use crate::block_entity::{BlockEntity, BlockEntityBase, ImplicitComponentGetter};
 use crate::world::World;
@@ -93,6 +94,7 @@ impl BlockEntity for EnchantingTableBlockEntity {
 #[cfg(test)]
 mod tests {
     use simdnbt::owned::NbtCompound;
+
     use steel_registry::data_components::components::{BlockEntityData, CustomData};
     use steel_registry::data_components::vanilla_components::{
         BLOCK_ENTITY_DATA, CUSTOM_NAME, REPAIR_COST,
