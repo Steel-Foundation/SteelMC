@@ -1,14 +1,13 @@
 //! Recipe item sets and stonecutter options synchronized on join.
 
-use std::io::{Error, ErrorKind, Result, Write};
+use std::io::{Result, Write};
 
 use steel_macros::ClientPacket;
+use steel_registry::RegistryEntry as _;
 use steel_registry::packets::play::C_UPDATE_RECIPES;
 use steel_registry::recipe::{
-    Ingredient, RecipeProperty, RecipePropertySets, RecipeRegistry, vanilla_recipe_types,
-    vanilla_slot_display_types,
+    RecipeProperty, RecipePropertySets, StonecutterRecipeSet, vanilla_slot_display_types,
 };
-use steel_registry::{RegistryEntry as _, RegistryHolderSet};
 use steel_utils::codec::VarInt;
 use steel_utils::serial::WriteTo;
 
@@ -16,7 +15,7 @@ use steel_utils::serial::WriteTo;
 #[packet_id(Play = C_UPDATE_RECIPES)]
 pub struct CUpdateRecipes {
     pub property_sets: &'static RecipePropertySets,
-    pub recipes: &'static RecipeRegistry,
+    pub stonecutter_recipes: &'static StonecutterRecipeSet,
 }
 
 impl WriteTo for CUpdateRecipes {
@@ -31,24 +30,12 @@ impl WriteTo for CUpdateRecipes {
             }
         }
 
-        let stonecutting = self.recipes.by_type(&vanilla_recipe_types::STONECUTTING);
+        let stonecutting = self.stonecutter_recipes.entries();
         VarInt::from(stonecutting.len()).write(writer)?;
-        for recipe in stonecutting.iter() {
-            let recipe = recipe.data();
-            let input = match &recipe.ingredient {
-                Ingredient::Item(item) => RegistryHolderSet::Direct(vec![*item]),
-                Ingredient::Choice(items) => RegistryHolderSet::Direct(items.to_vec()),
-                Ingredient::Tag(tag) => RegistryHolderSet::from_tag(*tag),
-                Ingredient::Empty => {
-                    return Err(Error::new(
-                        ErrorKind::InvalidData,
-                        "Empty stonecutter ingredient",
-                    ));
-                }
-            };
-            input.write(writer)?;
+        for entry in stonecutting {
+            entry.input.write(writer)?;
             VarInt(vanilla_slot_display_types::ITEM_STACK).write(writer)?;
-            recipe.result.write(writer)?;
+            entry.recipe.data().result.write(writer)?;
         }
         Ok(())
     }
@@ -60,7 +47,7 @@ mod tests {
 
     use steel_registry::item_stack_template::ItemStackTemplate;
     use steel_registry::items::Item;
-    use steel_registry::{REGISTRY, init_vanilla_registry, vanilla_items};
+    use steel_registry::{REGISTRY, RegistryHolderSet, init_vanilla_registry, vanilla_items};
     use steel_utils::Identifier;
     use steel_utils::serial::ReadFrom;
 
@@ -71,7 +58,7 @@ mod tests {
         init_vanilla_registry();
         let packet = CUpdateRecipes {
             property_sets: &REGISTRY.recipe_property_sets,
-            recipes: &REGISTRY.recipes,
+            stonecutter_recipes: &REGISTRY.stonecutter_recipes,
         };
         let mut bytes = Vec::new();
         packet

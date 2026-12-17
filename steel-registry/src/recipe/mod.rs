@@ -7,6 +7,7 @@ mod property_sets;
 mod registry;
 mod single_item;
 mod smithing;
+mod stonecutter_recipes;
 mod types;
 
 #[rustfmt::skip]
@@ -33,6 +34,7 @@ pub use single_item::{CookingRecipe, SingleItemRecipeInput, StonecuttingRecipe};
 pub use smithing::{
     SmithingRecipe, SmithingRecipeInput, SmithingTransformRecipe, SmithingTrimRecipe,
 };
+pub use stonecutter_recipes::{StonecutterRecipeEntry, StonecutterRecipeSet};
 pub(crate) use types::ErasedRecipe;
 pub use types::{
     Recipe, RecipeData, RecipeInput, RecipeMatches, RecipeType, RecipeTypeEntry,

@@ -2,7 +2,7 @@
 
 use steel_utils::Identifier;
 
-use super::{Ingredient, RecipeProperties, RecipeRegistry, vanilla_recipe_types};
+use super::{Ingredient, RecipeRegistry, vanilla_recipe_types};
 use crate::RegistryEntry as _;
 use crate::items::{ItemRef, ItemRegistry};
 
@@ -68,7 +68,7 @@ impl RecipePropertySets {
         ] {
             for recipe in recipes.by_type(recipe_type).iter() {
                 let recipe = recipe.data();
-                if Self::collectable(&recipe.properties) {
+                if recipe.properties.is_collectable() {
                     sets.extend(property, &recipe.ingredient, items);
                 }
             }
@@ -76,7 +76,7 @@ impl RecipePropertySets {
 
         for recipe in recipes.by_type(&vanilla_recipe_types::SMITHING).iter() {
             let recipe = recipe.data();
-            if !Self::collectable(recipe.properties()) {
+            if !recipe.properties().is_collectable() {
                 continue;
             }
             let (template, base, addition) = recipe.ingredients();
@@ -94,14 +94,6 @@ impl RecipePropertySets {
             set.dedup_by_key(|item| item.id());
         }
         sets
-    }
-
-    fn collectable(properties: &RecipeProperties) -> bool {
-        properties.special
-            || properties
-                .placement
-                .as_ref()
-                .is_some_and(|placement| !placement.is_impossible_to_place())
     }
 
     fn extend(&mut self, property: RecipeProperty, ingredient: &Ingredient, items: &ItemRegistry) {

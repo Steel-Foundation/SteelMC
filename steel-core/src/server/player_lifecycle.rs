@@ -428,7 +428,7 @@ impl Server {
         });
         player.send_packet(CUpdateRecipes {
             property_sets: &REGISTRY.recipe_property_sets,
-            recipes: &REGISTRY.recipes,
+            stonecutter_recipes: &REGISTRY.stonecutter_recipes,
         });
     }
 
