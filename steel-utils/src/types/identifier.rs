@@ -1,5 +1,3 @@
-use serde::{Deserialize, Serialize, de::Error as _};
-use simdnbt::owned::NbtTag;
 use std::cmp::Ordering;
 use std::{
     borrow::Cow,
@@ -7,6 +5,9 @@ use std::{
     mem::MaybeUninit,
     str::FromStr,
 };
+
+use serde::{Deserialize, Serialize, de::Error as _};
+use simdnbt::owned::NbtTag;
 use wincode::{SchemaRead, SchemaWrite, config::Config, io::Reader, io::Writer};
 
 use crate::hash::{ComponentHasher, HashComponent};
@@ -55,6 +56,11 @@ impl Identifier {
     #[must_use]
     pub fn from_steel(path: impl Into<Cow<'static, str>>) -> Self {
         Self::new(Self::STEEL_NAMESPACE, path)
+    }
+
+    #[must_use]
+    pub const fn steel_static(path: &'static str) -> Self {
+        Self::new_static(Self::STEEL_NAMESPACE, path)
     }
 
     /// Creates a new `Identifier` with the vanilla namespace.

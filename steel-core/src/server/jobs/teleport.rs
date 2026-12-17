@@ -1,4 +1,7 @@
-use super::super::{
+use super::{JobPoll, ServerJob, ServerJobContext};
+use crate::entity::RiderMove;
+use crate::entity::prelude::*;
+use crate::server::{
     Arc, BlockPos, ChunkPos, ChunkRequest, ChunkRequestHandle, ChunkRequestState, ChunkStatus,
     ChunkStorage, ChunkTicketKind, DVec3, DomainResidenceToken, EntityBase, NetworkConnection,
     PendingWorldChangeToken, PersistentEntity, PersistentRootVehicle, Player, PlayerSpawnSearch,
@@ -7,8 +10,6 @@ use super::super::{
     change_entity_world, end_gateway, end_portal, is_allowed_to_enter_portal, nether_portal,
     vanilla_entities,
 };
-use super::{JobPoll, ServerJob, ServerJobContext};
-use crate::entity::{LivingEntity as _, RiderMove};
 use crate::world::player_spawn_finder::POLL_TIME_BUDGET;
 
 pub(in crate::server) struct RootVehicleRestoreJob {
@@ -105,35 +106,10 @@ pub(in crate::server) fn clear_pending_world_change(
     pending_token: PendingWorldChangeToken,
 ) {
     if entity.finish_pending_world_change(pending_token)
-        && let Some(player) = entity.as_player()
+        && let Some(player) = entity.cast::<Player>()
     {
         player.retry_deferred_death_respawn();
     }
-}
-
-fn finish_pending_world_change_after_transition(
-    entity: &SharedEntity,
-    pending_token: PendingWorldChangeToken,
-    changed_entity: Option<SharedEntity>,
-) {
-    match changed_entity {
-        Some(changed_entity) if Arc::ptr_eq(entity, &changed_entity) => {
-            clear_pending_world_change(&changed_entity, pending_token);
-        }
-        Some(_) => {}
-        None => {
-            clear_pending_world_change(entity, pending_token);
-        }
-    }
-}
-
-fn finish_portal_world_change(
-    entity: &SharedEntity,
-    pending_token: PendingWorldChangeToken,
-    changed_entity: Option<SharedEntity>,
-) -> JobPoll {
-    finish_pending_world_change_after_transition(entity, pending_token, changed_entity);
-    JobPoll::Finished
 }
 
 pub(in crate::server) fn portal_entity_still_valid(
@@ -149,7 +125,7 @@ pub(in crate::server) fn portal_entity_still_valid(
             .is_some_and(|world| Arc::ptr_eq(&world, source_world))
         && source_world.contains_live_or_unloading_entity(entity)
         && !entity
-            .as_player()
+            .cast::<Player>()
             .is_some_and(|player| player.connection.closed())
 }
 
@@ -201,7 +177,7 @@ impl WorldSpawnTeleportJob {
         prefetch: Option<ChunkRequestHandle>,
         entry: WorldEntry,
     ) -> Result<Self, String> {
-        if entity.as_player().is_none() {
+        if !entity.is_type::<Player>() {
             return Err("world spawn selection does not belong to a player".to_owned());
         }
         let (spawn_suggestion, spawn_rotation) = {
@@ -242,12 +218,12 @@ impl WorldSpawnTeleportJob {
     }
 
     fn still_valid(&self, server: &Server) -> bool {
-        let Some(player) = self.entity.as_player() else {
+        let Some(player) = self.entity.cast::<Player>() else {
             return false;
         };
         !self.entity.is_removed()
             && !player.connection.closed()
-            && player.get_health() > 0.0
+            && player.living().health() > 0.0
             && !player.has_won_game()
             && self
                 .entity
@@ -329,11 +305,8 @@ impl ServerJob for WorldSpawnTeleportJob {
                         {
                             entity.land_after_teleport();
                         }
-                        return finish_portal_world_change(
-                            &self.entity,
-                            self.pending_token,
-                            changed_entity,
-                        );
+                        self.finish_pending();
+                        return JobPoll::Finished;
                     }
                 },
             }
@@ -394,14 +367,6 @@ impl NetherPortalTeleportJob {
     fn clear_pending(&self) {
         clear_pending_world_change(&self.entity, self.pending_token);
     }
-
-    fn finish_transition(&self, changed_entity: Option<SharedEntity>) {
-        finish_pending_world_change_after_transition(
-            &self.entity,
-            self.pending_token,
-            changed_entity,
-        );
-    }
 }
 
 impl ServerJob for NetherPortalTeleportJob {
@@ -442,8 +407,8 @@ impl ServerJob for NetherPortalTeleportJob {
             self.clear_pending();
             return JobPoll::Finished;
         };
-        let changed_entity = change_entity_world(Arc::clone(&self.entity), &transition);
-        self.finish_transition(changed_entity);
+        change_entity_world(Arc::clone(&self.entity), &transition);
+        self.clear_pending();
         JobPoll::Finished
     }
 
@@ -594,8 +559,9 @@ impl ServerJob for EndPortalTeleportJob {
                         clear_pending_world_change(&entity, pending_token);
                         return JobPoll::Finished;
                     };
-                    let changed_entity = change_entity_world(Arc::clone(&entity), &transition);
-                    return finish_portal_world_change(&entity, pending_token, changed_entity);
+                    change_entity_world(Arc::clone(&entity), &transition);
+                    clear_pending_world_change(&entity, pending_token);
+                    return JobPoll::Finished;
                 }
                 EndPortalTeleportPhase::ReturningEntity {
                     target_world,
@@ -612,8 +578,9 @@ impl ServerJob for EndPortalTeleportJob {
                         entity.as_ref(),
                         respawn_data,
                     );
-                    let changed_entity = change_entity_world(Arc::clone(&entity), &transition);
-                    return finish_portal_world_change(&entity, pending_token, changed_entity);
+                    change_entity_world(Arc::clone(&entity), &transition);
+                    clear_pending_world_change(&entity, pending_token);
+                    return JobPoll::Finished;
                 }
                 EndPortalTeleportPhase::SearchingPlayerRespawn {
                     target_world,
@@ -654,8 +621,9 @@ impl ServerJob for EndPortalTeleportJob {
                         spawn.position,
                         spawn.rotation,
                     );
-                    let changed_entity = change_entity_world(Arc::clone(&entity), &transition);
-                    return finish_portal_world_change(&entity, pending_token, changed_entity);
+                    change_entity_world(Arc::clone(&entity), &transition);
+                    clear_pending_world_change(&entity, pending_token);
+                    return JobPoll::Finished;
                 }
             }
         }
@@ -759,12 +727,8 @@ impl ServerJob for EndGatewayTeleportJob {
                             clear_pending_world_change(&entity, pending_token);
                             return JobPoll::Finished;
                         };
-                        let changed_entity = change_entity_world(Arc::clone(&entity), &transition);
-                        finish_pending_world_change_after_transition(
-                            &entity,
-                            pending_token,
-                            changed_entity,
-                        );
+                        change_entity_world(Arc::clone(&entity), &transition);
+                        clear_pending_world_change(&entity, pending_token);
                         return JobPoll::Finished;
                     }
                 },

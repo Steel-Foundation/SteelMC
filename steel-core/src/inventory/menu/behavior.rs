@@ -1,7 +1,5 @@
 //! Slots, client-sync state, and click handling shared by every menu.
 
-use crate::loot::LootResult;
-use crate::player::player_inventory::Prediction;
 use std::fmt;
 use std::{mem, sync::Arc};
 
@@ -18,6 +16,8 @@ use steel_registry::{
     item_stack::ItemStack, menu_type::MenuTypeRef,
 };
 
+use crate::loot::OperationResult;
+use crate::player::player_inventory::Prediction;
 use crate::{
     inventory::{
         click::{DragKind, MouseButton, QuickCraft, can_item_quick_replace},
@@ -109,7 +109,7 @@ impl MenuBehavior {
     /// # Errors
     /// Returns a loot preparation error if an access callback fails; the group's
     /// inventory locks have not yet been acquired.
-    pub fn lock_all_containers(&self) -> LootResult<ContainerLockGuard> {
+    pub fn lock_all_containers(&self) -> OperationResult<ContainerLockGuard> {
         ContainerLockGuard::lock_all(&self.container_refs)
     }
 
@@ -122,7 +122,7 @@ impl MenuBehavior {
     pub(crate) fn lock_all_containers_with(
         &self,
         additional: ContainerRef,
-    ) -> LootResult<ContainerLockGuard> {
+    ) -> OperationResult<ContainerLockGuard> {
         let mut container_refs = self.container_refs.clone();
         container_refs.push(additional);
         ContainerLockGuard::lock_all(&container_refs)
@@ -974,6 +974,7 @@ fn hashed_stack_matches(hash: &HashedStack, item: &ItemStack) -> bool {
 /// Validates that the hashed component patch matches the local patch.
 fn validate_component_hashes(hashed: &HashedPatchMap, patch: &DataComponentPatch) -> bool {
     use rustc_hash::FxHashSet;
+
     use steel_registry::data_components::ComponentPatchEntry;
 
     // Removed components must match.

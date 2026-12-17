@@ -1,5 +1,6 @@
 use glam::DVec3;
 use smallvec::{SmallVec, smallvec};
+
 use steel_utils::{BlockLocalAabb, axis::Axis};
 
 /// Vanilla shape boolean operation.

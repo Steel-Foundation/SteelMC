@@ -18,11 +18,56 @@ mod world_tick_workers;
 /// Domain-aware loaded world map.
 pub mod worlds;
 
+use std::sync::atomic::AtomicI32;
+use std::{
+    collections::BTreeSet,
+    io, mem,
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
+
+use crossbeam::queue::SegQueue;
+use glam::DVec3;
+use rayon::{ThreadPool, ThreadPoolBuilder};
+use rustc_hash::FxHashMap;
+use text_components::{Modifier, TextComponent, format::Color};
+use tokio::{
+    runtime::Runtime,
+    sync::Notify,
+    task::{JoinSet, spawn_blocking},
+    time::sleep,
+};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+use steel_crypto::{key_store::KeyStore, signature::ProfileKeyValidator};
+use steel_protocol::packet_traits::{ClientPacket, EncodedPacket};
+use steel_protocol::packets::game::{
+    CCommandSuggestions, CEntityEvent, CLogin, CPlayerInfoUpdate, CRemovePlayerInfo,
+    CSetDefaultSpawnPosition, CSystemChat, CTabList, CTickingState, CTickingStep,
+    CommonPlayerSpawnInfo, PLAYER_INFO_INIT_ACTIONS, PlayerInfoEntry, RelativeMovement,
+};
+use steel_protocol::utils::ConnectionProtocol;
+use steel_registry::vanilla_game_rules::{
+    ALLOW_ENTERING_NETHER_USING_PORTALS, IMMEDIATE_RESPAWN, LIMITED_CRAFTING, REDUCED_DEBUG_INFO,
+};
+use steel_registry::{
+    RegistryEntry, dimension_type::DimensionTypeRef, vanilla_dimension_types, vanilla_entities,
+};
+use steel_utils::{
+    BlockPos, ChunkPos, Identifier,
+    locks::{AsyncMutex, SyncMutex, SyncRwLock},
+    text::DisplayResolutor,
+    threading::{DEBUG_STACK_SIZE, available_worker_threads},
+    translations,
+};
+
 use crate::bootstrap::init_globals;
 use crate::chunk::{
     chunk_request::{ChunkRequest, ChunkRequestHandle, ChunkRequestState, ChunkTicketKind},
     status::ChunkStatus,
 };
+use crate::chunk_saver::{ChunkStorage, PersistentEntity, registry::WorldStorageRegistry};
 use crate::command::brigadier::{StringReader, SuggestionError, Suggestions};
 use crate::command::execution::{
     CommandExecutionContext, CommandResultCallback, CommandSource, ExecutionCommandSource,
@@ -40,17 +85,16 @@ use crate::command::{
 use crate::config::ResolvedDomainConfig;
 use crate::config::{ResolvedWorldConfig, RuntimeConfig, WorldsConfig, validate_login_security};
 use crate::entity::damage::DamageHistory;
+use crate::entity::prelude::*;
 use crate::entity::{
     Entity, EntityBase, PendingWorldChangeToken, RemovalReason, SharedEntity, change_entity_world,
 };
+use crate::level_data::{GameTimeSource, LevelDataManager, RespawnData, WorldGenerationSettings};
 use crate::loot::random_sequences::DomainRandomSequences;
 use crate::maps::DomainMaps;
-
-use crate::chunk_saver::{ChunkStorage, PersistentEntity, registry::WorldStorageRegistry};
-use crate::level_data::{GameTimeSource, LevelDataManager, RespawnData, WorldGenerationSettings};
 use crate::permission::{
-    OP_GROUP, PermissionGroupManager, PermissionGroupManagerError, PermissionGroupUpdateError,
-    PermissionGroupsConfig, PermissionMetadataExpression, PermissionRuleExpression, PermissionSet,
+    PermissionGroupManagerError, PermissionGroupUpdateError, PermissionGroupsConfig,
+    PermissionManager, PermissionMetadataExpression, PermissionRuleExpression, PermissionSet,
     PermissionSubjectIndex, PermissionSubjectState,
 };
 use crate::player::chat::{OutgoingChatMessage, profile_key::RemoteChatSession};
@@ -82,49 +126,8 @@ use crate::world::player_spawn_finder::{PlayerSpawnSearch, PlayerSpawnSearchPoll
 use crate::world::{PlayerMap, World, WorldConfig};
 use crate::worldgen::WorldGeneratorRegistry;
 use crate::worldgen::registry::GeneratorOutput;
-use crossbeam::queue::SegQueue;
-use glam::DVec3;
 use perf::PerfRecorder;
-use rayon::{ThreadPool, ThreadPoolBuilder};
-use rustc_hash::FxHashMap;
-use std::sync::atomic::AtomicI32;
-use std::{
-    collections::BTreeSet,
-    io, mem,
-    sync::{Arc, mpsc},
-    time::{Duration, Instant},
-};
-use steel_crypto::{key_store::KeyStore, signature::ProfileKeyValidator};
-use steel_protocol::packet_traits::{ClientPacket, EncodedPacket};
-use steel_protocol::packets::game::{
-    CCommandSuggestions, CEntityEvent, CLogin, CPlayerInfoUpdate, CRemovePlayerInfo,
-    CSetDefaultSpawnPosition, CSystemChat, CTabList, CTickingState, CTickingStep,
-    CommonPlayerSpawnInfo, PLAYER_INFO_INIT_ACTIONS, PlayerInfoEntry, RelativeMovement,
-};
-use steel_protocol::utils::ConnectionProtocol;
-use steel_registry::vanilla_game_rules::{
-    ALLOW_ENTERING_NETHER_USING_PORTALS, IMMEDIATE_RESPAWN, LIMITED_CRAFTING, REDUCED_DEBUG_INFO,
-};
-use steel_registry::{
-    RegistryEntry, dimension_type::DimensionTypeRef, vanilla_dimension_types, vanilla_entities,
-};
-use steel_utils::{
-    BlockPos, ChunkPos, Identifier,
-    locks::{AsyncMutex, SyncMutex, SyncRwLock},
-    text::DisplayResolutor,
-    threading::{DEBUG_STACK_SIZE, available_worker_threads},
-    translations,
-};
-use text_components::{Modifier, TextComponent, format::Color};
 use tick_rate_manager::{SprintReport, TickRateManager};
-use tokio::{
-    runtime::Runtime,
-    sync::Notify,
-    task::{JoinSet, spawn_blocking},
-    time::sleep,
-};
-use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 
 /// Interval in ticks between tab list updates (20 ticks = 1 second).
 const TAB_LIST_UPDATE_INTERVAL: u64 = 20;
@@ -205,6 +208,7 @@ pub async fn test_server_with_worlds_and_config(
     player_permission_states: PermissionSubjectIndex,
     config: Arc<RuntimeConfig>,
 ) -> Result<Arc<Server>, String> {
+    use crate::permission::PermissionCollectionsConfig;
     let mut worlds = WorldMap::new(default_domain, domains, &[]);
     for world in loaded_worlds {
         worlds.insert(world.key.clone(), Arc::clone(world));
@@ -223,15 +227,21 @@ pub async fn test_server_with_worlds_and_config(
         .await
         .map_err(|error| format!("test map data should load: {error}"))?;
     let player_data_storage = PlayerDataStorage::in_memory();
-    let registered_commands = create_registered_dispatcher(CommandRegistry::new())
-        .map_err(|error| format!("test commands should register: {error}"))?;
-    let command_permission_keys = registered_commands
-        .permissions
-        .iter()
-        .map(|permission| permission.as_str().to_owned())
-        .collect();
-    let permission_groups = PermissionGroupManager::transient(PermissionGroupsConfig::default())
+    let mut permission_groups = PermissionManager::transient(
+        PermissionGroupsConfig::default(),
+        PermissionCollectionsConfig::default(),
+    );
+    let registered_commands =
+        create_registered_dispatcher(CommandRegistry::new(), &mut permission_groups)
+            .map_err(|error| format!("test commands should register: {error}"))?;
+    let permission_groups = permission_groups
+        .load_config()
         .map_err(|error| format!("test permission groups should resolve: {error}"))?;
+    let command_permission_keys = permission_groups
+        .declared_permissions()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     let registry_cache = RegistryCache::new(config.compression);
     let chunk_encoding_pool = ThreadPoolBuilder::new()
         .num_threads(1)
@@ -255,10 +265,13 @@ pub async fn test_server_with_worlds_and_config(
 
     let jobs = Arc::new(ServerJobQueue::new());
     maps.bind_jobs(&jobs);
+    for world in worlds.values() {
+        *world.loot_jobs.write() = Arc::downgrade(&jobs);
+    }
     Ok(Arc::new(Server {
         damage_history,
         config,
-        permission_groups,
+        permissions: permission_groups,
         cancel_token: CancellationToken::new(),
         key_store: KeyStore::create(),
         registry_cache,
@@ -366,7 +379,7 @@ fn can_entity_return_from_end_to_overworld(
 fn direct_passengers_allow_end_return(entity: &dyn Entity) -> bool {
     for passenger in entity.passengers() {
         if passenger
-            .as_player()
+            .cast::<Player>()
             .is_some_and(|player| !player.has_seen_credits())
         {
             return false;
@@ -489,7 +502,7 @@ pub struct Server {
     /// Runtime configuration (view distance, compression, etc.).
     pub config: Arc<RuntimeConfig>,
     /// Runtime permission groups and their persistence boundary.
-    pub permission_groups: PermissionGroupManager,
+    pub permissions: PermissionManager,
     /// The cancellation token for graceful shutdown.
     pub cancel_token: CancellationToken,
     /// The key store for the server.
@@ -603,7 +616,7 @@ impl Server {
             .iter()
             .cloned()
             .collect::<BTreeSet<_>>();
-        let config = self.permission_groups.config_snapshot();
+        let config = self.permissions.group_config_snapshot();
         for group in config.groups.values() {
             suggestions.extend(group.allow.iter().cloned());
             suggestions.extend(group.deny.iter().cloned());
@@ -619,7 +632,7 @@ impl Server {
 
     pub(crate) fn permission_metadata_suggestions(&self) -> Vec<String> {
         let mut suggestions = BTreeSet::new();
-        let config = self.permission_groups.config_snapshot();
+        let config = self.permissions.group_config_snapshot();
         for group in config.groups.values() {
             suggestions.extend(group.metadata.iter().map(|rule| rule.key.clone()));
         }
@@ -638,14 +651,14 @@ impl Server {
         cancel_token: CancellationToken,
         config: RuntimeConfig,
         worlds_config: WorldsConfig,
-        permission_groups: PermissionGroupManager,
+        permissions: PermissionManager,
     ) -> Result<Self, String> {
         Self::new_with_commands(
             chunk_runtime,
             cancel_token,
             config,
             worlds_config,
-            permission_groups,
+            permissions,
             CommandRegistry::new(),
         )
         .await
@@ -661,10 +674,15 @@ impl Server {
         cancel_token: CancellationToken,
         config: RuntimeConfig,
         worlds_config: WorldsConfig,
-        permission_groups: PermissionGroupManager,
+        mut permissions: PermissionManager,
         command_registry: CommandRegistry,
     ) -> Result<Self, String> {
-        validate_login_security(config.online_mode, config.encryption).map_err(str::to_owned)?;
+        validate_login_security(
+            config.online_mode,
+            config.encryption,
+            config.proxy.is_forwarding(),
+        )
+        .map_err(str::to_owned)?;
         let config = Arc::new(config);
         init_globals();
         log::info!(
@@ -840,30 +858,36 @@ impl Server {
                 format!("failed to initialize spawn for {}: {error}", world.key)
             })?;
         }
-        let registered_commands = create_registered_dispatcher(command_registry)
+        let registered_commands = create_registered_dispatcher(command_registry, &mut permissions)
             .map_err(|error| format!("failed to register commands: {error}"))?;
-        let command_permission_keys = registered_commands
-            .permissions
-            .into_iter()
-            .map(|permission| permission.as_str().to_owned())
-            .collect();
+        let permissions = permissions
+            .load_config()
+            .map_err(|error| format!("failed to apply permission config: {error}"))?;
+        let command_permission_keys = permissions
+            .declared_permissions()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
 
         let maps = DomainMaps::load(&worlds)
             .await
             .map_err(|error| format!("Failed to load map data: {error}"))?;
         let jobs = Arc::new(ServerJobQueue::new());
         maps.bind_jobs(&jobs);
+        for world in worlds.values() {
+            *world.loot_jobs.write() = Arc::downgrade(&jobs);
+        }
 
         // Steel finishes the initial attempt before opening its listener, except offline,
         // where `enforces_secure_chat` needs online mode so nothing acts on the result.
-        if config.online_mode && service_keys_ready.await.is_err() {
+        if config.uses_authentication() && service_keys_ready.await.is_err() {
             log::error!("Minecraft services key fetch task stopped before its initial attempt");
         }
 
         Ok(Server {
             damage_history,
             config,
-            permission_groups,
+            permissions,
             cancel_token,
             key_store: KeyStore::create(),
             worlds,
@@ -908,7 +932,7 @@ impl Server {
     #[must_use]
     pub fn enforces_secure_chat(&self) -> bool {
         self.config.enforce_secure_chat
-            && self.config.online_mode
+            && self.config.uses_authentication()
             && self.profile_key_signature_validator().is_some()
     }
 

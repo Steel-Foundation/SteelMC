@@ -9,11 +9,10 @@ use steel_registry::blocks::shapes::SupportType;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::rail_state::RailState;
 use crate::behavior::block::schedule_water_tick_if_waterlogged;
 use crate::behavior::{BLOCK_BEHAVIORS, BlockPlaceContext};
 use crate::world::{LevelReader, ScheduledTickAccess, SignalGetter as _, World};
-
-use super::rail_state::RailState;
 
 /// Shared server behavior inherited from vanilla's `BaseRailBlock`.
 pub(crate) struct BaseRailBlock {
@@ -38,7 +37,7 @@ impl BaseRailBlock {
     #[must_use]
     pub(crate) fn is_rail_state(state: BlockStateId) -> bool {
         let block = state.get_block();
-        block.has_tag(&BlockTag::RAILS) && BLOCK_BEHAVIORS.get_behavior(block).as_rail().is_some()
+        block.has_tag(BlockTag::RAILS) && BLOCK_BEHAVIORS.get_behavior(block).as_rail().is_some()
     }
 
     fn can_support_rigid_block(level: &(impl LevelReader + ?Sized), pos: BlockPos) -> bool {

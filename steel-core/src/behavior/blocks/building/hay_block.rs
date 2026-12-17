@@ -5,6 +5,7 @@ use steel_registry::blocks::BlockRef;
 use steel_registry::vanilla_damage_types;
 use steel_utils::{BlockPos, BlockStateId};
 
+use crate::entity::damage::DamageSource;
 use crate::{
     behavior::{
         BlockBehavior, BlockPlaceContext, EntityFallDamage, EntityFallOnContext,
@@ -12,8 +13,6 @@ use crate::{
     },
     world::World,
 };
-
-use crate::entity::damage::DamageSource;
 
 /// Behavior for hay blocks.
 #[block_behavior]

@@ -2,13 +2,24 @@
 
 use std::{mem, ops::Range, sync::Arc};
 
+use text_components::TextComponent;
+
 use steel_registry::{
     data_components::vanilla_components::{CUSTOM_NAME, ENCHANTMENT_GLINT_OVERRIDE},
     vanilla_dimension_types, vanilla_items, vanilla_menu_types,
 };
 use steel_utils::Identifier;
-use text_components::TextComponent;
 
+use super::position::{ensure_spawnable_position, finite_rotation, wrap_rotation};
+use crate::command::{
+    brigadier::{CommandNodeBuilder, CommandSyntaxError},
+    execution::{
+        CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
+        literal,
+    },
+    registration::CommandRegistration,
+};
+use crate::permission::GAMEMASTERS_COLLECTION;
 use crate::{
     entity::Entity as _,
     inventory::{menu::GRID_WIDTH, prelude::*},
@@ -17,18 +28,9 @@ use crate::{
     world::World,
 };
 
-use super::super::{
-    brigadier::{CommandNodeBuilder, CommandSyntaxError},
-    execution::{
-        CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
-        literal,
-    },
-    registration::CommandRegistration,
-};
-use super::position::{ensure_spawnable_position, finite_rotation, wrap_rotation};
-
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::from_steel("domain"), |_| command())
+        .permission_collection(GAMEMASTERS_COLLECTION)
 }
 
 fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
@@ -467,11 +469,13 @@ impl MenuKind for DomainMenuKind {
 mod tests {
     use super::super::create_dispatcher;
     use super::{DOMAINS_PER_PAGE, WORLDS_PER_PAGE, page_range};
+    use steel_registry::init_vanilla_registry;
+
+    use crate::command::builtins::create_dispatcher;
     use crate::command::{
         brigadier::{CommandDispatcher, NodeId},
         execution::{CommandSource, SteelArgumentType, SteelCommandRuntime},
     };
-    use steel_registry::init_vanilla_registry;
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

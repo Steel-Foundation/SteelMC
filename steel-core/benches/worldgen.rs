@@ -3,10 +3,6 @@
 #![recursion_limit = "256"]
 #![expect(missing_docs, clippy::similar_names, reason = "benchmarks")]
 
-use criterion::measurement::WallTime;
-use criterion::{BenchmarkGroup, Criterion, Throughput, criterion_group, criterion_main};
-use futures::future::join_all;
-use glam::IVec3;
 use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::env;
@@ -17,6 +13,14 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
+
+use criterion::measurement::WallTime;
+use criterion::{BenchmarkGroup, Criterion, Throughput, criterion_group, criterion_main};
+use futures::future::join_all;
+use glam::IVec3;
+use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
+use toml::map::Map;
+
 use steel_core::bootstrap::init_globals;
 use steel_core::chunk::Chunk;
 use steel_core::chunk::chunk_generation_task::ChunkHolderCache;
@@ -45,8 +49,6 @@ use steel_utils::{BlockStateId, ChunkPos, Identifier};
 use steel_worldgen::biomes::{BiomeSourceKind, ChunkBiomeSampler};
 use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 use steel_worldgen::noise::Beardifier;
-use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
-use toml::map::Map;
 
 static FEATURE_BATCH_PROFILE_LOGS: AtomicU64 = AtomicU64::new(0);
 static FEATURE_BATCH_PROFILE_LOG_LIMIT: LazyLock<u64> = LazyLock::new(|| {
@@ -1926,6 +1928,7 @@ fn bench_end_full(c: &mut Criterion) {
 /// the same 8 Y samples per column across a fixed set of columns.
 fn bench_noise_kernel(c: &mut Criterion) {
     use std::simd::{f32x4, f32x8, f64x4, f64x8};
+
     use steel_utils::random::xoroshiro::Xoroshiro;
     use steel_worldgen::noise::ImprovedNoise;
 

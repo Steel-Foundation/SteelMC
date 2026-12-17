@@ -11,7 +11,7 @@ use crate::world::ScheduledTickAccess;
 
 #[must_use]
 pub(super) fn is_snowy_setting(above_state: BlockStateId) -> bool {
-    above_state.get_block().has_tag(&BlockTag::SNOW)
+    above_state.get_block().has_tag(BlockTag::SNOW)
 }
 
 #[must_use]

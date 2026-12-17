@@ -1,9 +1,10 @@
+use tokio::runtime::Builder;
+
 use steel_registry::dimension_type::DimensionTypeRef;
 use steel_registry::{
     init_vanilla_registry, vanilla_blocks, vanilla_dimension_types, vanilla_game_rules,
 };
 use steel_utils::types::UpdateFlags;
-use tokio::runtime::Builder;
 
 use super::*;
 use crate::behavior::init_behaviors;

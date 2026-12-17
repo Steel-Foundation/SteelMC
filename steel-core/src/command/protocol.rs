@@ -1,10 +1,11 @@
 use rustc_hash::FxHashMap;
+use thiserror::Error;
+
 use steel_protocol::packets::game::{
     ArgumentStringTypeBehavior, ArgumentType as ProtocolArgumentType, CCommandSuggestions,
     CCommands, CommandNode as ProtocolCommandNode, CommandNodeInfo, SuggestionEntry,
     SuggestionType,
 };
-use thiserror::Error;
 
 use super::brigadier::{
     ArgumentType, CommandDispatcher, CommandRuntime, NodeId, NodeKind, StringType, Suggestions,
@@ -205,6 +206,14 @@ pub(super) fn protocol_argument_type(argument: &ArgumentType) -> ProtocolArgumen
 
 #[cfg(test)]
 mod tests {
+    use text_components::TextComponent;
+
+    use steel_protocol::packets::game::{
+        ArgumentStringTypeBehavior, ArgumentType as ProtocolArgumentType,
+        CommandNode as ProtocolCommandNode, SuggestionType,
+    };
+    use steel_utils::serial::WriteTo;
+
     use super::{
         CommandTreeProjectionError, MAX_COMMAND_SUGGESTIONS, command_suggestions_packet,
         command_tree_packet, protocol_argument_type,
@@ -218,12 +227,6 @@ mod tests {
         CommandArgumentSource, CommandResultCallback, ExecutionCommandSource, SteelArgumentType,
         SteelCommandRuntime, argument as steel_argument, literal as steel_literal,
     };
-    use steel_protocol::packets::game::{
-        ArgumentStringTypeBehavior, ArgumentType as ProtocolArgumentType,
-        CommandNode as ProtocolCommandNode, SuggestionType,
-    };
-    use steel_utils::serial::WriteTo;
-    use text_components::TextComponent;
 
     #[derive(Clone, Copy)]
     struct TestSource {

@@ -1,7 +1,9 @@
 use std::ptr;
+
 use steel_utils::{Direction, WorldAabb};
 
 use super::{Entity, physics_state_for_move};
+use crate::entity::EntityCast as _;
 use crate::physics::{CollisionWorld, WorldCollisionProvider};
 
 /// Attachment geometry shared by item frames and paintings.
@@ -17,11 +19,11 @@ pub trait HangingEntity: Entity {
         let Some(world) = self.level() else {
             return false;
         };
-        let collisions = WorldCollisionProvider::for_entity(&world, self.as_entity_event_source());
+        let collisions = WorldCollisionProvider::for_entity(&world, self.as_entity());
         let bounds = self.pop_box();
         collisions.has_block_collision_with_context(
             &bounds,
-            physics_state_for_move(self.as_entity_event_source()).block_collision_context(),
+            physics_state_for_move(self.as_entity()).block_collision_context(),
         ) || collisions.has_world_border_collision(&bounds)
     }
 
@@ -31,8 +33,8 @@ pub trait HangingEntity: Entity {
             return true;
         };
         !world.has_entity_in_aabb_matching(&self.pop_box(), |entity| {
-            entity.as_hanging_entity().is_some_and(|other| {
-                !ptr::eq(entity, self.as_entity_event_source())
+            entity.cast::<dyn HangingEntity>().is_some_and(|other| {
+                !ptr::eq(entity, self.as_entity())
                     && ((!allow_intersecting_same_type
                         && entity.entity_type() == self.entity_type())
                         || other.direction() == self.direction())

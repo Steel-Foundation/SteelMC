@@ -6,11 +6,10 @@ use steel_registry::blocks::{BlockRef, block_state_ext::BlockStateExt as _};
 use steel_registry::fluid::FluidStateExt as _;
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
+use super::FallingBlock;
 use crate::behavior::{BlockBehavior, BlockPlaceContext, Fallable};
 use crate::entity::entities::FallingBlockEntity;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::FallingBlock;
 
 /// Concrete powder block behavior.
 #[block_behavior]

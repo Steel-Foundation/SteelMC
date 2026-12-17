@@ -3,14 +3,13 @@
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_utils::{BlockPos, BlockStateId, PackedBlockPos};
 
-use crate::world::BlockRegionBounds;
-use crate::world::explosion::{ExplosionBlockReader, ImmutableExplosionBlockCalculator};
-
-use super::super::ServerExplosion;
 use super::{
     EqualHashOrder, ExplosionRay, ExplosionRayContext, ExplosionWorldBounds, JavaBlockPosSet,
     RAY_POWER_DECAY, RAY_STEPS, ray_power_loss_from_resistance,
 };
+use crate::world::BlockRegionBounds;
+use crate::world::explosion::server::ServerExplosion;
+use crate::world::explosion::{ExplosionBlockReader, ImmutableExplosionBlockCalculator};
 
 const BLOCK_CACHE_BITS: u32 = 9;
 const BLOCK_CACHE_SIZE: usize = 1 << BLOCK_CACHE_BITS;

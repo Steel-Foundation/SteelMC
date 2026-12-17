@@ -8,18 +8,19 @@ mod player;
 mod test_connection;
 mod world;
 
-pub use adapter::SteelAdapter;
-pub use player::SteelTestPlayer;
-pub use world::SteelTestWorld;
+use std::sync::{Arc, LazyLock};
 
 pub use flint_core::{TestLoader, TestRunner};
+use tokio::runtime::{Builder, Runtime};
 
-use std::sync::{Arc, LazyLock};
 use steel_core::behavior::init_behaviors;
 use steel_core::block_entity::init_block_entities;
 use steel_core::entity::init_entities;
 use steel_registry::init_vanilla_registry;
-use tokio::runtime::{Builder, Runtime};
+
+pub use adapter::SteelAdapter;
+pub use player::SteelTestPlayer;
+pub use world::SteelTestWorld;
 
 /// Shared Tokio runtime for flint tests.
 static RUNTIME: LazyLock<Arc<Runtime>> = LazyLock::new(|| {

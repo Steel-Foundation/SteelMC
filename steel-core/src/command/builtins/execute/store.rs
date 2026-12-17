@@ -6,21 +6,22 @@ use simdnbt::{
     borrow::read_compound as read_borrowed_compound,
     owned::{NbtCompound, NbtTag},
 };
+
 use steel_utils::{
     Identifier,
     nbt::{NbtPath, NbtPathMutationError},
 };
 
-use super::super::super::{
+use super::{
+    condition::{invalid_block_data_source, loaded_block_position},
+    objective, source_command_storage, source_scoreboard,
+};
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandRedirectTarget, CommandSyntaxError},
     execution::{
         CommandResultCallback, CommandSource, ExecutionCommandSource as _, ScoreHolderWildcard,
         SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument, literal,
     },
-};
-use super::{
-    condition::{invalid_block_data_source, loaded_block_position},
-    objective, source_command_storage, source_scoreboard,
 };
 use crate::scoreboard::{ScoreHolder, Scoreboard, ScoreboardError, ScoreboardObjective};
 use crate::{block_entity::SharedBlockEntity, command::storage::CommandStorage};

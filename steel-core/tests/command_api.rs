@@ -1,15 +1,19 @@
 //! Verifies the command extension surface from outside the `steel-core` crate.
 
+use text_components::TextComponent;
+
 use steel_core::command::{
     CommandArgument, CommandArgumentParser, CommandError, CommandParserSource, CommandReader,
     CommandRegistration, CommandRegistry, CommandSuggestionContext, CommandSuggestions,
     SuspendedCommand, SuspendedCommandPoll, argument, literal,
 };
+use steel_core::permission::{
+    GAMEMASTERS_COLLECTION, PermissionCollectionsConfig, PermissionGroupsConfig, PermissionManager,
+};
 use steel_protocol::packets::game::{
     ArgumentType as ProtocolArgumentType, SuggestionType as ProtocolSuggestionType,
 };
 use steel_utils::{DowncastType, DowncastTypeKey, Identifier};
-use text_components::TextComponent;
 
 #[derive(Debug, PartialEq, Eq)]
 struct NegatedBooleanParser;
@@ -88,9 +92,24 @@ fn downstream_commands_can_register_primitive_keyed_and_suspended_nodes() {
             .then(literal("wait").executes_suspended(|_| Ok(ReadySuspension)))
     })
     .alias("extension_alias")
+    .permission_collection(GAMEMASTERS_COLLECTION)
     .subcommand_permission(["wait"]);
 
+    let mut permissions = PermissionManager::transient(
+        PermissionGroupsConfig::default(),
+        PermissionCollectionsConfig::default(),
+    );
+    assert!(
+        permissions
+            .declare_permission(Identifier::new("steel_test", "extra"))
+            .is_ok()
+    );
+    permissions
+        .collection_mut(&GAMEMASTERS_COLLECTION)
+        .expect("declaring manager should expose vanilla collections")
+        .expect("gamemasters collection should be declared")
+        .push_managed_permission(Identifier::new("steel_test", "extra"));
+
     let mut registry = CommandRegistry::new();
-    assert!(registry.declare_permission("steel_test.extra").is_ok());
     assert!(registry.register(command).is_ok());
 }

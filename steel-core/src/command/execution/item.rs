@@ -2,6 +2,7 @@
 
 use rustc_hash::FxHashSet;
 use simdnbt::owned::NbtTag;
+
 use steel_registry::{
     REGISTRY, RegistryExt as _,
     data_components::{ComponentData, ComponentEntry, DataComponentPatch, vanilla_components},
@@ -14,12 +15,11 @@ use steel_utils::{
     translations,
 };
 
+use super::argument::parse_identifier;
+use super::suggestions::matches_substring;
 use crate::command::brigadier::{
     CommandSyntaxError, CommandSyntaxErrorKind, StringReader, SuggestionsBuilder,
 };
-
-use super::argument::parse_identifier;
-use super::suggestions::matches_substring;
 
 pub(super) fn parse_item_stack(
     reader: &mut StringReader<'_>,

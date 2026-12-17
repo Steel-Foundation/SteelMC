@@ -1,7 +1,9 @@
-use crate::player::LastSeen;
 use rustc_hash::FxHashMap;
-use steel_protocol::packets::game::MessageSignature;
 use uuid::Uuid;
+
+use steel_protocol::packets::game::MessageSignature;
+
+use crate::player::LastSeen;
 
 /// Individual signature and sequence index for a signed command argument.
 #[derive(Clone, Debug)]

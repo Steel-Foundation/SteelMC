@@ -2,15 +2,15 @@ use std::sync::Arc;
 
 use parking_lot::RwLockReadGuard;
 use smallvec::SmallVec;
+
 use steel_registry::{REGISTRY, vanilla_blocks};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, SectionPos};
 
+use super::World;
 use crate::chunk::{
     chunk_holder::ChunkHolder, paletted_container::BlockPalette, section::ChunkSection,
     status::ChunkStatus,
 };
-
-use super::World;
 
 /// Maximum combined chunk-holder and section slots acquired by one bulk region read.
 pub(crate) const MAX_BLOCK_REGION_WORKSET_SLOTS: usize = 64;
@@ -383,12 +383,11 @@ mod tests {
     use steel_registry::vanilla_blocks;
     use steel_utils::{BlockPos, ChunkPos, SectionPos, WorldAabb, types::UpdateFlags};
 
+    use super::{BlockRegionBounds, BlockRegionWorkset, SECTION_EDGE_BLOCKS};
     use crate::{
         behavior::init_behaviors,
         test_support::{fresh_test_world, insert_ready_full_chunk},
     };
-
-    use super::{BlockRegionBounds, BlockRegionWorkset, SECTION_EDGE_BLOCKS};
 
     #[test]
     #[expect(

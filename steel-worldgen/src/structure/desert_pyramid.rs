@@ -111,9 +111,11 @@ impl Structure for DesertPyramidStructure {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use glam::IVec3;
+
     use steel_utils::BoundingBox;
+
+    use super::*;
 
     #[test]
     fn desert_pyramid_piece_uses_full_procedural_payload() {

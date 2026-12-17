@@ -3,12 +3,8 @@
 //! Chains are oriented blocks with an axis property that determines their direction.
 //! They can also be waterlogged.
 
-use crate::behavior::block::schedule_water_tick_if_waterlogged;
-use crate::behavior::blocks::{WeatherState, WeatheringCopper};
-use crate::behavior::{BlockBehavior, BlockPlaceContext};
-use crate::entity::ai::path::PathComputationType;
-use crate::world::{ScheduledTickAccess, World};
 use std::sync::Arc;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -16,6 +12,12 @@ use steel_registry::blocks::properties::{
     Axis, BlockStateProperties, BoolProperty, Direction, EnumProperty,
 };
 use steel_utils::{BlockPos, BlockStateId};
+
+use crate::behavior::block::schedule_water_tick_if_waterlogged;
+use crate::behavior::blocks::{WeatherState, WeatheringCopper};
+use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::entity::ai::path::PathComputationType;
+use crate::world::{ScheduledTickAccess, World};
 
 /// Behavior for chain blocks (iron chain, waxed copper chains).
 ///
