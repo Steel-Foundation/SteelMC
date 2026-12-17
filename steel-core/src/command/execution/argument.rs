@@ -1,5 +1,6 @@
 use std::{fmt, sync::Arc};
 
+use chrono::{DateTime, Utc};
 use glam::DVec3;
 use simdnbt::owned::NbtCompound;
 use text_components::TextComponent;
@@ -38,7 +39,10 @@ use super::{
     item_predicate::{parse_item_predicate, suggest_item_predicate},
     message::Message,
     nbt::parse_nbt_path,
-    permission::{PermissionGroupParser, PermissionMetadataParser, PermissionRuleParser},
+    permission::{
+        PermissionCollectionMemberParser, PermissionCollectionParser, PermissionGroupParser,
+        PermissionGroupRuleParser, PermissionMetadataParser, PermissionRuleParser,
+    },
     poi::{parse_poi_or_tag, suggest_pois},
     profile::{GameProfileParser, GameProfileSuggestionMode},
     score::{parse_int_range, parse_score_holder, suggest_score_holders},
@@ -56,6 +60,7 @@ use crate::command::brigadier::{
     SuggestionsBuilder,
 };
 use crate::command::execution::compound_tag::parse_compound_tag;
+use crate::command::execution::duration::{parse_duration, suggest_duration_units};
 use crate::command::execution::particle_type::parse_particle;
 use crate::command::incorrectly_typed_argument;
 use crate::command::protocol::protocol_argument_type;
@@ -194,6 +199,10 @@ impl SteelArgumentType {
         Self::new(TimeParser { minimum })
     }
 
+    pub(crate) fn duration() -> Self {
+        Self::new(DurationParser)
+    }
+
     pub(crate) fn swing_animation() -> Self {
         Self::new(SwingAnimationParser)
     }
@@ -284,8 +293,12 @@ impl SteelArgumentType {
         Self::new(PermissionRuleParser::user_owned())
     }
 
-    pub(crate) fn group_permission_rule() -> Self {
-        Self::new(PermissionRuleParser::group_owned())
+    pub(crate) fn add_group_rule() -> Self {
+        Self::new(PermissionGroupRuleParser::for_add())
+    }
+
+    pub(crate) fn remove_group_rule() -> Self {
+        Self::new(PermissionGroupRuleParser::for_remove())
     }
 
     pub(crate) fn permission_metadata() -> Self {
@@ -301,7 +314,39 @@ impl SteelArgumentType {
     }
 
     pub(crate) fn permission_group(require_existing: bool) -> Self {
-        Self::new(PermissionGroupParser { require_existing })
+        Self::new(PermissionGroupParser::new(require_existing))
+    }
+
+    pub(crate) fn default_group_add() -> Self {
+        Self::new(PermissionGroupParser::for_default_add())
+    }
+
+    pub(crate) fn default_group_remove() -> Self {
+        Self::new(PermissionGroupParser::for_default_remove())
+    }
+
+    pub(crate) fn command_block_group_add() -> Self {
+        Self::new(PermissionGroupParser::for_command_block_add())
+    }
+
+    pub(crate) fn command_block_group_remove() -> Self {
+        Self::new(PermissionGroupParser::for_command_block_remove())
+    }
+
+    pub(crate) fn op_group_set() -> Self {
+        Self::new(PermissionGroupParser::for_op())
+    }
+
+    pub(crate) fn permission_collection() -> Self {
+        Self::new(PermissionCollectionParser)
+    }
+
+    pub(crate) fn add_permission_collection_member() -> Self {
+        Self::new(PermissionCollectionMemberParser::for_add())
+    }
+
+    pub(crate) fn remove_permission_collection_member() -> Self {
+        Self::new(PermissionCollectionMemberParser::for_remove())
     }
 
     pub(crate) fn score_holders() -> Self {
@@ -576,6 +621,7 @@ macro_rules! argument_value_wrapper {
 }
 
 argument_value_wrapper!(TimeValue(i32), "steel:command/value/time");
+argument_value_wrapper!(DurationValue(DateTime<Utc>), "steel:command/value/duration");
 argument_value_wrapper!(ObjectiveValue(Box<str>), "steel:command/value/objective");
 argument_value_wrapper!(GameModeValue(GameType), "steel:command/value/game_mode");
 argument_value_wrapper!(DomainValue(Box<str>), "steel:command/value/domain");
@@ -746,6 +792,24 @@ impl SteelArgumentParser for TimeParser {
         (ProtocolArgumentType::Time { min: self.minimum }, None)
     }
 }
+
+unit_argument_parser!(
+    DurationParser,
+    "steel:command/parser/duration",
+    DurationValue,
+    parse | reader,
+    _source | { parse_duration(reader).map(DurationValue) },
+    suggest | _context,
+    builder | {
+        suggest_duration_units(builder);
+    },
+    protocol(
+        ProtocolArgumentType::String {
+            behavior: ArgumentStringTypeBehavior::SingleWord
+        },
+        Some(ProtocolSuggestionType::AskServer)
+    )
+);
 
 unit_argument_parser!(
     BlockPosParser,

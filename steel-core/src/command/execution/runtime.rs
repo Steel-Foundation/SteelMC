@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use simdnbt::owned::NbtCompound;
 use text_components::TextComponent;
 
@@ -24,8 +25,8 @@ use steel_utils::{DowncastType, Identifier, nbt::NbtPath, translations, types::G
 use super::{
     BiomeOrTag, BlockInput, BlockPredicate, ChainModifiers, CommandResultSuspension, CommandSource,
     Coordinates, ExecutionCommandSource, ExecutionControl, GameProfileArgument, IntRange,
-    ItemPredicate, PermissionGroupName, PoiOrTag, ScoreHolderArgument, ScoreHolderWildcard,
-    SteelArgumentType, StructureOrTagKey, WorldArgument,
+    ItemPredicate, PermissionCollectionName, PermissionGroupName, PoiOrTag, ScoreHolderArgument,
+    ScoreHolderWildcard, SteelArgumentType, StructureOrTagKey, WorldArgument,
     argument::{
         AdvancementValue, ComponentValue, CoordinateAxes, DamageTypeValue, DomainValue,
         EnchantmentValue, EntityTypeValue, GameModeValue, IdentifierValue, ItemStackValue,
@@ -39,15 +40,19 @@ use crate::command::brigadier::{
     ArgumentSuggestionContext, CommandContext, CommandNodeBuilder, CommandRedirectTarget,
     CommandRuntime, CommandSyntaxError, ContextChain,
 };
-use crate::command::execution::argument::{CompoundTagValue, MobEffectValue, ParticleDataValue};
+use crate::command::execution::argument::{CompoundTagValue, DurationValue, MobEffectValue, ParticleDataValue};
 use crate::command::incorrectly_typed_argument;
 use crate::{
     chunk::heightmap::HeightmapType,
     entity::{EntityAnchor, SharedEntity},
-    permission::{PermissionMetadataExpression, PermissionRuleExpression},
+    permission::{
+        PermissionCollectionMember, PermissionGroupRule, PermissionMetadataExpression,
+        PermissionRuleExpression,
+    },
     player::Player,
     scoreboard::ScoreHolder,
 };
+
 /// Runtime model interpreted by Steel's tick-owned command scheduler.
 pub(crate) struct SteelCommandRuntime;
 
@@ -246,6 +251,12 @@ where
         self.typed_argument::<TimeValue>(name).map(|value| value.0)
     }
 
+    /// Returns a parsed duration
+    pub(crate) fn duration(&self, name: &str) -> Result<DateTime<Utc>, CommandSyntaxError> {
+        self.typed_argument::<DurationValue>(name)
+            .map(|value| value.0)
+    }
+
     pub(crate) fn swing_animation(
         &self,
         name: &str,
@@ -431,6 +442,27 @@ where
         &self,
         name: &str,
     ) -> Result<&PermissionGroupName, CommandSyntaxError> {
+        self.typed_argument(name)
+    }
+
+    pub(crate) fn permission_group_rule(
+        &self,
+        name: &str,
+    ) -> Result<&PermissionGroupRule, CommandSyntaxError> {
+        self.typed_argument(name)
+    }
+
+    pub(crate) fn permission_collection(
+        &self,
+        name: &str,
+    ) -> Result<&PermissionCollectionName, CommandSyntaxError> {
+        self.typed_argument(name)
+    }
+
+    pub(crate) fn permission_collection_member(
+        &self,
+        name: &str,
+    ) -> Result<&PermissionCollectionMember, CommandSyntaxError> {
         self.typed_argument(name)
     }
 
