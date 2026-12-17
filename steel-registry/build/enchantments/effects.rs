@@ -3,14 +3,15 @@ use std::sync::OnceLock;
 use super::{
     AttributeEffectJson, ConditionalDamageImmunityEffectJson, ConditionalEntityEffectJson,
     ConditionalValueEffectJson, CrossbowChargingSoundsJson, DamageSourcePredicateJson,
-    DoubleBoundsJson, EnchantmentTargetJson, EntityEffectJson, EntityFlagsPredicateJson,
-    EntityPredicateJson, EntityTargetJson, EntityTypePredicateJson,
+    DoubleBoundsJson, EnchantmentTargetJson, EntityEffectJson, EntityEffectKindJson,
+    EntityFlagsPredicateJson, EntityPredicateJson, EntityTargetJson, EntityTypePredicateJson,
     EntityTypeSpecificPredicateJson, EntityVehiclePredicateJson, ExplodeEffectJson,
     ExplosionInteractionJson, GameType, Ident, Identifier, ItemHolderSetJson, LevelBasedValueJson,
-    LevelBasedValueTypedJson, MobEffectSelectionJson, MovementPredicateJson, RequirementsJson,
-    Span, TargetedConditionalEntityEffectJson, TargetedConditionalValueEffectJson,
-    ToShoutySnakeCase, TokenStream, ValueEffectJson, damage_type_ref_token,
-    generate_sound_event_ref, identifier_token, quote,
+    LevelBasedValueTypedJson, MatchToolJson, MatchToolPredicateJson, MobEffectSelectionJson,
+    MovementPredicateJson, RandomChanceJson, RequirementsJson, RequirementsKindJson, Span,
+    TargetedConditionalEntityEffectJson, TargetedConditionalValueEffectJson, ToShoutySnakeCase,
+    TokenStream, ValueEffectJson, damage_type_ref_token, generate_sound_event_ref,
+    identifier_token, quote,
 };
 use crate::particle_types::{self, ParticleOptionsType};
 
@@ -370,22 +371,22 @@ pub(super) fn generate_entity_effect(
     statics: &mut TokenStream,
     counter: &mut usize,
 ) -> TokenStream {
-    match effect {
-        EntityEffectJson::AllOf(effects) => {
+    match &effect.value {
+        EntityEffectKindJson::AllOf { effects } => {
             let effects = effects
                 .iter()
                 .map(|effect| generate_entity_effect_ref(prefix, effect, statics, counter));
             quote! { EnchantmentEntityEffect::AllOf(&[#(#effects),*]) }
         }
-        EntityEffectJson::ChangeItemDamage { amount } => {
+        EntityEffectKindJson::ChangeItemDamage { amount } => {
             let amount = generate_level_based_value_ref(prefix, amount, statics, counter);
             quote! { EnchantmentEntityEffect::ChangeItemDamage { amount: #amount } }
         }
-        EntityEffectJson::ApplyExhaustion { amount } => {
+        EntityEffectKindJson::ApplyExhaustion { amount } => {
             let amount = generate_level_based_value_ref(prefix, amount, statics, counter);
             quote! { EnchantmentEntityEffect::ApplyExhaustion { amount: #amount } }
         }
-        EntityEffectJson::ApplyImpulse {
+        EntityEffectKindJson::ApplyImpulse {
             direction,
             coordinate_scale,
             magnitude,
@@ -401,7 +402,7 @@ pub(super) fn generate_entity_effect(
                 }
             }
         }
-        EntityEffectJson::PlaySound {
+        EntityEffectKindJson::PlaySound {
             sounds,
             volume,
             pitch,
@@ -415,7 +416,7 @@ pub(super) fn generate_entity_effect(
                 }
             }
         }
-        EntityEffectJson::DamageEntity {
+        EntityEffectKindJson::DamageEntity {
             min_damage,
             max_damage,
             damage_type,
@@ -431,11 +432,11 @@ pub(super) fn generate_entity_effect(
                 }
             }
         }
-        EntityEffectJson::Ignite { duration } => {
+        EntityEffectKindJson::Ignite { duration } => {
             let duration = generate_level_based_value_ref(prefix, duration, statics, counter);
             quote! { EnchantmentEntityEffect::Ignite { duration: #duration } }
         }
-        EntityEffectJson::ApplyMobEffect {
+        EntityEffectKindJson::ApplyMobEffect {
             to_apply,
             min_duration,
             max_duration,
@@ -461,12 +462,12 @@ pub(super) fn generate_entity_effect(
                 }
             }
         }
-        EntityEffectJson::Explode(explode) => {
+        EntityEffectKindJson::Explode(explode) => {
             let explode = generate_explode_effect(prefix, explode, statics, counter);
             quote! { EnchantmentEntityEffect::Explode(#explode) }
         }
-        EntityEffectJson::Unsupported { effect_type } => {
-            let effect_type = identifier_token(effect_type);
+        EntityEffectKindJson::Unsupported => {
+            let effect_type = identifier_token(&effect.kind);
             quote! { EnchantmentEntityEffect::Unsupported { effect_type: #effect_type } }
         }
     }
@@ -578,24 +579,24 @@ pub(super) fn generate_requirements_value(
     statics: &mut TokenStream,
     counter: &mut usize,
 ) -> TokenStream {
-    match requirements {
-        RequirementsJson::AllOf(terms) => {
+    match &requirements.value {
+        RequirementsKindJson::AllOf { terms } => {
             let terms = terms
                 .iter()
                 .map(|term| generate_requirements_ref(prefix, term, statics, counter));
             quote! { EnchantmentEffectRequirements::AllOf(&[#(#terms),*]) }
         }
-        RequirementsJson::AnyOf(terms) => {
+        RequirementsKindJson::AnyOf { terms } => {
             let terms = terms
                 .iter()
                 .map(|term| generate_requirements_ref(prefix, term, statics, counter));
             quote! { EnchantmentEffectRequirements::AnyOf(&[#(#terms),*]) }
         }
-        RequirementsJson::Inverted(term) => {
+        RequirementsKindJson::Inverted { term } => {
             let term = generate_requirements_ref(prefix, term, statics, counter);
             quote! { EnchantmentEffectRequirements::Inverted(#term) }
         }
-        RequirementsJson::EntityProperties { entity, predicate } => {
+        RequirementsKindJson::EntityProperties { entity, predicate } => {
             let entity = entity_target_token(entity);
             let predicate = entity_predicate_token(prefix, predicate, statics, counter);
             quote! {
@@ -605,15 +606,17 @@ pub(super) fn generate_requirements_value(
                 }
             }
         }
-        RequirementsJson::DamageSourceProperties(predicate) => {
+        RequirementsKindJson::DamageSourceProperties { predicate } => {
             let predicate = damage_source_predicate_token(predicate);
             quote! { EnchantmentEffectRequirements::DamageSourceProperties(#predicate) }
         }
-        RequirementsJson::RandomChance { chance } => {
+        RequirementsKindJson::RandomChance(RandomChanceJson { chance }) => {
             let chance = generate_level_based_value_ref(prefix, chance, statics, counter);
             quote! { EnchantmentEffectRequirements::RandomChance { chance: #chance } }
         }
-        RequirementsJson::MatchTool { items } => {
+        RequirementsKindJson::MatchTool(MatchToolJson {
+            predicate: MatchToolPredicateJson { items },
+        }) => {
             let items = if let Some(items) = items {
                 let items = match items {
                     ItemHolderSetJson::Tag(tag) => {
@@ -631,8 +634,8 @@ pub(super) fn generate_requirements_value(
             };
             quote! { EnchantmentEffectRequirements::MatchTool { items: #items } }
         }
-        RequirementsJson::Unsupported { condition } => {
-            let condition = identifier_token(condition);
+        RequirementsKindJson::Unsupported => {
+            let condition = identifier_token(&requirements.kind);
             quote! { EnchantmentEffectRequirements::Unsupported { condition: #condition } }
         }
     }

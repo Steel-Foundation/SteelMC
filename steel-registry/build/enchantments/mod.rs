@@ -3,7 +3,7 @@ use std::fs;
 use heck::{ToShoutySnakeCase, ToSnakeCase};
 use proc_macro2::{Ident, Literal, Span, TokenStream};
 use quote::quote;
-use serde::{Deserialize, de};
+use serde::Deserialize;
 
 use steel_utils::Identifier;
 use steel_utils::types::GameType;
@@ -24,8 +24,7 @@ use effects::{
 use generation::generate_enchantment_effects;
 use nbt::{NbtValueHint, generate_nbt_compound};
 use parsing::{
-    damage_type_ref_token, identifier_token, parse_enchantment_target, parse_entity_effect_json,
-    parse_required_tag, parse_requirements_json, slot_to_tokens,
+    TypedJson, damage_type_ref_token, identifier_token, parse_required_tag, slot_to_tokens,
 };
 
 #[derive(Deserialize, Debug)]
@@ -175,33 +174,40 @@ enum EnchantmentTargetJson {
     Victim,
 }
 
-#[derive(Debug)]
-enum EntityEffectJson {
-    AllOf(Vec<EntityEffectJson>),
-    ChangeItemDamage {
-        amount: LevelBasedValueJson,
-    },
-    ApplyExhaustion {
-        amount: LevelBasedValueJson,
-    },
+/// An enchantment entity effect; `kind` names the effect when it is unsupported.
+type EntityEffectJson = TypedJson<EntityEffectKindJson>;
+
+#[derive(Deserialize, Debug)]
+#[serde(tag = "type", deny_unknown_fields)]
+enum EntityEffectKindJson {
+    #[serde(rename = "minecraft:all_of")]
+    AllOf { effects: Vec<EntityEffectJson> },
+    #[serde(rename = "minecraft:change_item_damage")]
+    ChangeItemDamage { amount: LevelBasedValueJson },
+    #[serde(rename = "minecraft:apply_exhaustion")]
+    ApplyExhaustion { amount: LevelBasedValueJson },
+    #[serde(rename = "minecraft:apply_impulse")]
     ApplyImpulse {
         direction: [f64; 3],
         coordinate_scale: [f64; 3],
         magnitude: LevelBasedValueJson,
     },
+    #[serde(rename = "minecraft:play_sound")]
     PlaySound {
+        #[serde(rename = "sound", deserialize_with = "parsing::deserialize_sound_list")]
         sounds: Vec<Identifier>,
         volume: f32,
         pitch: f32,
     },
+    #[serde(rename = "minecraft:damage_entity")]
     DamageEntity {
         min_damage: LevelBasedValueJson,
         max_damage: LevelBasedValueJson,
         damage_type: Identifier,
     },
-    Ignite {
-        duration: LevelBasedValueJson,
-    },
+    #[serde(rename = "minecraft:ignite")]
+    Ignite { duration: LevelBasedValueJson },
+    #[serde(rename = "minecraft:apply_mob_effect")]
     ApplyMobEffect {
         to_apply: MobEffectSelectionJson,
         min_duration: LevelBasedValueJson,
@@ -209,28 +215,44 @@ enum EntityEffectJson {
         min_amplifier: LevelBasedValueJson,
         max_amplifier: LevelBasedValueJson,
     },
+    #[serde(rename = "minecraft:explode")]
     Explode(Box<ExplodeEffectJson>),
-    Unsupported {
-        effect_type: Identifier,
-    },
+    #[serde(other)]
+    Unsupported,
 }
 
-#[derive(Debug)]
+/// Unknown fields include `block_particles`: Steel only supports vanilla's empty default.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
 struct ExplodeEffectJson {
+    #[serde(default)]
     attribute_to_user: bool,
+    #[serde(default, deserialize_with = "deserialize_present")]
     damage_type: Option<Identifier>,
+    #[serde(default, deserialize_with = "deserialize_present")]
     knockback_multiplier: Option<LevelBasedValueJson>,
+    #[serde(
+        rename = "immune_blocks",
+        default,
+        deserialize_with = "parsing::deserialize_immune_blocks_tag"
+    )]
     immune_blocks_tag: Option<Identifier>,
+    #[serde(default)]
     offset: [f64; 3],
     radius: LevelBasedValueJson,
+    #[serde(default)]
     create_fire: bool,
     block_interaction: ExplosionInteractionJson,
+    #[serde(deserialize_with = "parsing::deserialize_simple_particle")]
     small_particle: Identifier,
+    #[serde(deserialize_with = "parsing::deserialize_simple_particle")]
     large_particle: Identifier,
+    /// Inline sound events are unsupported; only a sound event id.
     sound: Identifier,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Deserialize, Debug, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
 enum ExplosionInteractionJson {
     None,
     Block,
@@ -239,67 +261,79 @@ enum ExplosionInteractionJson {
     Trigger,
 }
 
-impl<'de> Deserialize<'de> for EntityEffectJson {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        parse_entity_effect_json(&value).map_err(de::Error::custom)
-    }
-}
-
-#[derive(Debug)]
+#[derive(Deserialize, Debug)]
+#[serde(try_from = "String")]
 enum MobEffectSelectionJson {
     Single(Identifier),
     UnsupportedTag(Identifier),
 }
 
-#[derive(Debug)]
-enum RequirementsJson {
-    AllOf(Vec<RequirementsJson>),
-    AnyOf(Vec<RequirementsJson>),
-    Inverted(Box<RequirementsJson>),
+/// An effect requirement condition; `kind` names the condition when it is unsupported.
+type RequirementsJson = TypedJson<RequirementsKindJson>;
+
+#[derive(Deserialize, Debug)]
+#[serde(tag = "type")]
+enum RequirementsKindJson {
+    #[serde(rename = "minecraft:all_of")]
+    AllOf { terms: Vec<RequirementsJson> },
+    #[serde(rename = "minecraft:any_of")]
+    AnyOf { terms: Vec<RequirementsJson> },
+    #[serde(rename = "minecraft:inverted")]
+    Inverted { term: Box<RequirementsJson> },
+    #[serde(rename = "minecraft:entity_properties")]
     EntityProperties {
         entity: EntityTargetJson,
         predicate: EntityPredicateJson,
     },
-    DamageSourceProperties(DamageSourcePredicateJson),
-    RandomChance {
-        chance: LevelBasedValueJson,
+    #[serde(rename = "minecraft:damage_source_properties")]
+    DamageSourceProperties {
+        predicate: DamageSourcePredicateJson,
     },
-    MatchTool {
-        items: Option<ItemHolderSetJson>,
-    },
-    Unsupported {
-        condition: Identifier,
-    },
+    #[serde(rename = "minecraft:random_chance")]
+    RandomChance(RandomChanceJson),
+    #[serde(rename = "minecraft:match_tool")]
+    MatchTool(MatchToolJson),
+    #[serde(other)]
+    Unsupported,
 }
 
-#[derive(Debug)]
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct RandomChanceJson {
+    #[serde(deserialize_with = "parsing::deserialize_random_chance")]
+    chance: LevelBasedValueJson,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct MatchToolJson {
+    predicate: MatchToolPredicateJson,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct MatchToolPredicateJson {
+    #[serde(default, deserialize_with = "deserialize_present")]
+    items: Option<ItemHolderSetJson>,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(try_from = "parsing::ItemHolderSetInput")]
 enum ItemHolderSetJson {
     Tag(Identifier),
     Direct(Vec<Identifier>),
 }
 
-impl<'de> Deserialize<'de> for RequirementsJson {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        parse_requirements_json(&value).map_err(de::Error::custom)
-    }
-}
-
-#[derive(Debug)]
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "snake_case")]
 enum EntityTargetJson {
     This,
     Attacker,
     DirectAttacker,
 }
 
-#[derive(Debug)]
+#[derive(Deserialize, Debug)]
+#[serde(try_from = "parsing::EntityPredicateInput")]
 struct EntityPredicateJson {
     entity_type: EntityTypePredicateJson,
     vehicle: EntityVehiclePredicateJson,
@@ -309,7 +343,8 @@ struct EntityPredicateJson {
     unsupported: bool,
 }
 
-#[derive(Debug)]
+#[derive(Deserialize, Debug)]
+#[serde(try_from = "String")]
 enum EntityTypePredicateJson {
     Any,
     Type(Identifier),
@@ -324,13 +359,15 @@ enum EntityVehiclePredicateJson {
 }
 
 /// One vanilla `MinMaxBounds.Doubles`; `None` sides are unbounded.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Deserialize, Debug, Clone, Copy, Default)]
+#[serde(try_from = "parsing::DoubleBoundsInput")]
 struct DoubleBoundsJson {
     min: Option<f64>,
     max: Option<f64>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Deserialize, Debug, Default)]
+#[serde(default, deny_unknown_fields)]
 struct MovementPredicateJson {
     x: DoubleBoundsJson,
     y: DoubleBoundsJson,
@@ -374,14 +411,19 @@ struct PlayerPredicateJson {
     unsupported: bool,
 }
 
-#[derive(Debug)]
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
 struct DamageSourcePredicateJson {
+    #[serde(default)]
     tags: Vec<DamageSourceTagPredicateJson>,
+    #[serde(default, deserialize_with = "deserialize_present")]
     is_direct: Option<bool>,
 }
 
-#[derive(Debug)]
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
 struct DamageSourceTagPredicateJson {
+    #[serde(rename = "id", deserialize_with = "parsing::deserialize_required_tag")]
     tag: Identifier,
     expected: bool,
 }
