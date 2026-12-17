@@ -3,15 +3,18 @@ mod item_in_use;
 use std::sync::Arc;
 
 use steel_math::round_f32;
+use steel_protocol::packets::game::ExplosionParticlePalette;
 use steel_registry::attribute::AttributeRef;
 use steel_registry::enchantment_effect::{
     DamageSourcePredicate, EnchantmentAttributeEffect, EnchantmentEffectComponent,
     EnchantmentEffectRequirements, EnchantmentEntityEffect, EnchantmentEntityTarget,
-    EnchantmentTarget, EntityPredicate, EntityTypePredicate, EntityTypeSpecificPredicate,
-    EntityVehiclePredicate, MobEffectSelection,
+    EnchantmentExplodeEffect, EnchantmentTarget, EntityPredicate, EntityTypePredicate,
+    EntityTypeSpecificPredicate, EntityVehiclePredicate, MobEffectSelection,
 };
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::particle_type::ParticleData;
+use steel_registry::sound_event::SoundEventHolder;
 use steel_registry::{REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_entities, vanilla_items};
 use steel_utils::{Identifier, TICKS_PER_SECOND};
 
@@ -21,10 +24,15 @@ use crate::entity::prelude::*;
 use crate::entity::{Entity, Living, MobEffectInstance, SharedEntity};
 use crate::inventory::equipment::EquipmentSlot;
 use crate::player::Player;
-use crate::world::World;
+use crate::world::{
+    ExplosionInteraction, ExplosionOptions, SimpleExplosionDamageCalculator, World,
+};
 use item_in_use::EnchantedItemInUse;
 
 mod selection;
+
+#[cfg(test)]
+mod explode_tests;
 
 pub(crate) use selection::{EnchantmentInstance, get_enchantment_cost, select_enchantment};
 
@@ -98,13 +106,13 @@ impl<'a> EnchantmentPostAttackContext<'a> {
         }
     }
 
-    fn damage_context(&self) -> EnchantmentDamageContext<'a> {
-        EnchantmentDamageContext::new(
-            self.victim.entity_type(),
-            self.attacker.map(|entity| entity.entity_type()),
-            self.direct_attacker.map(|entity| entity.entity_type()),
-            self.damage_source,
-        )
+    /// Resolves vanilla's `ENCHANTED_DAMAGE` loot context entities.
+    const fn entity(&self, target: EnchantmentEntityTarget) -> Option<&'a SharedEntity> {
+        match target {
+            EnchantmentEntityTarget::This => Some(self.victim),
+            EnchantmentEntityTarget::Attacker => self.attacker,
+            EnchantmentEntityTarget::DirectAttacker => self.direct_attacker,
+        }
     }
 
     fn affected_entity(&self, target: EnchantmentTarget) -> Option<&'a SharedEntity> {
@@ -513,7 +521,6 @@ fn apply_post_attack_effects(
     let Some(enchantments) = enchantments else {
         return false;
     };
-    let damage_context = context.damage_context();
     let mut enchanted_item_broke = false;
 
     for (key, level) in enchantments.iter() {
@@ -532,9 +539,7 @@ fn apply_post_attack_effects(
             let Some(enchanted_entity) = context.affected_entity(enchanted_target) else {
                 continue;
             };
-            let requirements_match =
-                post_attack_requirements_match(effect.requirements, &damage_context, level);
-            if !requirements_match {
+            if !post_attack_requirements_match(effect.requirements, context, level) {
                 continue;
             }
             let Some(affected_entity) = context.affected_entity(effect.affected) else {
@@ -659,7 +664,8 @@ fn entity_effect_is_supported(effect: &EnchantmentEntityEffect) -> bool {
         | EnchantmentEntityEffect::Unsupported { .. } => false,
         EnchantmentEntityEffect::ChangeItemDamage { .. }
         | EnchantmentEntityEffect::DamageEntity { .. }
-        | EnchantmentEntityEffect::Ignite { .. } => true,
+        | EnchantmentEntityEffect::Ignite { .. }
+        | EnchantmentEntityEffect::Explode(_) => true,
         EnchantmentEntityEffect::ApplyMobEffect { to_apply, .. } => {
             matches!(to_apply, MobEffectSelection::Single(_))
         }
@@ -741,6 +747,10 @@ fn apply_supported_entity_effect(
             ));
             false
         }
+        EnchantmentEntityEffect::Explode(explode) => {
+            explode_at(explode, level, entity);
+            false
+        }
         EnchantmentEntityEffect::ApplyMobEffect { .. }
         | EnchantmentEntityEffect::ApplyExhaustion { .. }
         | EnchantmentEntityEffect::ApplyImpulse { .. }
@@ -778,6 +788,7 @@ fn post_piercing_entity_effect_is_supported(effect: &EnchantmentEntityEffect) ->
             matches!(to_apply, MobEffectSelection::Single(_))
         }
         EnchantmentEntityEffect::DamageEntity { .. }
+        | EnchantmentEntityEffect::Explode(_)
         | EnchantmentEntityEffect::Unsupported { .. } => false,
     }
 }
@@ -845,8 +856,52 @@ fn apply_supported_post_piercing_entity_effect(
             )
         }
         EnchantmentEntityEffect::DamageEntity { .. }
+        | EnchantmentEntityEffect::Explode(_)
         | EnchantmentEntityEffect::Unsupported { .. } => false,
     }
+}
+
+fn explode_at(effect: &EnchantmentExplodeEffect, level: i32, entity: &dyn Entity) {
+    let Some(world) = entity.level() else {
+        return;
+    };
+    let source = if effect.attribute_to_user {
+        let Some(source) = entity.shared() else {
+            return;
+        };
+        Some(source)
+    } else {
+        None
+    };
+    let position = entity.position() + effect.offset;
+    let damage_source = effect.damage_type.map(|damage_type| match &source {
+        Some(source) => DamageSource::direct(damage_type, Arc::clone(source)),
+        None => DamageSource::environment(damage_type).with_source_position(position),
+    });
+    let calculator = SimpleExplosionDamageCalculator::new(
+        effect.block_interaction != ExplosionInteraction::None,
+        effect.damage_type.is_some(),
+        effect
+            .knockback_multiplier
+            .map(|multiplier| multiplier.calculate(level)),
+        effect.immune_blocks,
+    );
+
+    let mut options = ExplosionOptions::new(
+        position,
+        effect.radius.calculate(level).max(0.0),
+        effect.block_interaction,
+    );
+    options.source = source;
+    options.damage_source = damage_source;
+    options.damage_calculator = Some(&calculator);
+    options.immutable_block_calculator = Some(&calculator);
+    options.fire = effect.create_fire;
+    options.small_explosion_particle = ParticleData::simple(effect.small_particle);
+    options.large_explosion_particle = ParticleData::simple(effect.large_particle);
+    options.block_particles = ExplosionParticlePalette::empty();
+    options.explosion_sound = SoundEventHolder::registry(effect.sound);
+    world.explode(options);
 }
 
 fn random_between(min: f32, max: f32) -> f32 {
@@ -866,7 +921,7 @@ fn requirements_match(
 
 fn post_attack_requirements_match(
     requirements: Option<&'static EnchantmentEffectRequirements>,
-    context: &EnchantmentDamageContext<'_>,
+    context: &EnchantmentPostAttackContext<'_>,
     level: i32,
 ) -> bool {
     let Some(requirements) = requirements else {
@@ -874,7 +929,7 @@ fn post_attack_requirements_match(
     };
 
     matches!(
-        requirements_state_with_random(requirements, context, level),
+        post_attack_requirements_state(requirements, context, level),
         Some(true)
     )
 }
@@ -921,16 +976,16 @@ fn requirements_state(
     }
 }
 
-fn requirements_state_with_random(
+fn post_attack_requirements_state(
     requirements: &'static EnchantmentEffectRequirements,
-    context: &EnchantmentDamageContext<'_>,
+    context: &EnchantmentPostAttackContext<'_>,
     level: i32,
 ) -> Option<bool> {
     match requirements {
         EnchantmentEffectRequirements::AllOf(terms) => {
             let mut has_unknown = false;
             for term in *terms {
-                match requirements_state_with_random(term, context, level) {
+                match post_attack_requirements_state(term, context, level) {
                     Some(true) => {}
                     Some(false) => return Some(false),
                     None => has_unknown = true,
@@ -941,7 +996,7 @@ fn requirements_state_with_random(
         EnchantmentEffectRequirements::AnyOf(terms) => {
             let mut has_unknown = false;
             for term in *terms {
-                match requirements_state_with_random(term, context, level) {
+                match post_attack_requirements_state(term, context, level) {
                     Some(true) => return Some(true),
                     Some(false) => {}
                     None => has_unknown = true,
@@ -950,11 +1005,14 @@ fn requirements_state_with_random(
             if has_unknown { None } else { Some(false) }
         }
         EnchantmentEffectRequirements::Inverted(term) => {
-            requirements_state_with_random(term, context, level).map(|matched| !matched)
+            post_attack_requirements_state(term, context, level).map(|matched| !matched)
         }
-        EnchantmentEffectRequirements::EntityProperties { entity, predicate } => context
-            .entity_type(*entity)
-            .and_then(|entity_type| entity_predicate_matches_type(predicate, entity_type)),
+        EnchantmentEffectRequirements::EntityProperties { entity, predicate } => {
+            let Some(entity) = context.entity(*entity) else {
+                return Some(false);
+            };
+            entity_predicate_matches_entity(predicate, entity.as_ref())
+        }
         EnchantmentEffectRequirements::DamageSourceProperties(predicate) => Some(
             damage_source_predicate_matches(predicate, context.damage_source),
         ),
@@ -1033,6 +1091,7 @@ fn entity_predicate_matches_type(
     if predicate.unsupported
         || !matches!(predicate.vehicle, EntityVehiclePredicate::Any)
         || predicate.flags.has_constraints()
+        || predicate.movement.is_some()
     {
         return None;
     }
@@ -1086,18 +1145,31 @@ fn entity_predicate_matches_entity(
     if predicate.flags.unsupported {
         return None;
     }
-    if let Some(expected) = predicate.flags.is_fall_flying {
-        let is_fall_flying = entity
-            .cast::<Living<'_>>()
-            .is_some_and(|living| living.is_fall_flying());
-        if is_fall_flying != expected {
-            return Some(false);
-        }
+    let is_fall_flying = entity
+        .cast::<Living<'_>>()
+        .map(|living| living.is_fall_flying());
+    if let Some(expected) = predicate.flags.is_flying
+        && (is_fall_flying == Some(true) || entity.cast::<Player>().is_some_and(Player::is_flying))
+            != expected
+    {
+        return Some(false);
+    }
+    // Non-living entities pass `is_fall_flying` regardless of the expected value.
+    if let Some(expected) = predicate.flags.is_fall_flying
+        && is_fall_flying.is_some_and(|is_fall_flying| is_fall_flying != expected)
+    {
+        return Some(false);
     }
     if let Some(expected) = predicate.flags.is_in_water
         && entity.is_in_water() != expected
     {
         return Some(false);
+    }
+    if let Some(movement) = &predicate.movement {
+        let velocity = entity.known_movement() * f64::from(TICKS_PER_SECOND);
+        if !movement.matches(velocity, entity.fall_distance()) {
+            return Some(false);
+        }
     }
 
     match &predicate.type_specific {

@@ -5,6 +5,7 @@
 
 mod java;
 
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
 use enum_dispatch::enum_dispatch;
@@ -172,6 +173,11 @@ pub trait NetworkConnection: Send + Sync {
 
     /// Returns whether the connection is closed.
     fn closed(&self) -> bool;
+
+    /// Returns the remote socket address of the connection.
+    fn ip_address(&self) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    }
 }
 
 /// Concrete player connection type using `enum_dispatch` for zero-cost dispatch.
@@ -217,6 +223,10 @@ impl NetworkConnection for Box<dyn NetworkConnection> {
 
     fn closed(&self) -> bool {
         (**self).closed()
+    }
+
+    fn ip_address(&self) -> IpAddr {
+        (**self).ip_address()
     }
 }
 
