@@ -757,7 +757,7 @@ impl JavaTcpClient {
                                 return Ok(());
                             }
                             if let Err(denial) =
-                                self.server.access_control.check_ip(&self.address.ip())
+                                self.server.access_control.check_ip(&self.address().ip())
                             {
                                 self.kick(*denial).await;
                                 return Ok(());

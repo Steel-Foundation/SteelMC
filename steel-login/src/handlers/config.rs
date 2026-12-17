@@ -128,7 +128,7 @@ impl JavaTcpClient {
             self.compression.load(),
             Arc::clone(&self.network_writer),
             self.id,
-            self.address.ip(),
+            self.address().ip(),
             Arc::clone(&session),
         );
         let connection = Arc::new(PlayerConnection::Java(java_connection));
