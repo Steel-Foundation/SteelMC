@@ -94,8 +94,8 @@ use crate::level_data::{GameTimeSource, LevelDataManager, RespawnData, WorldGene
 use crate::loot::random_sequences::DomainRandomSequences;
 use crate::maps::DomainMaps;
 use crate::permission::{
-    OP_GROUP, PermissionGroupManager, PermissionGroupManagerError, PermissionGroupUpdateError,
-    PermissionGroupsConfig, PermissionMetadataExpression, PermissionRuleExpression, PermissionSet,
+    PermissionGroupManagerError, PermissionGroupUpdateError, PermissionGroupsConfig,
+    PermissionManager, PermissionMetadataExpression, PermissionRuleExpression, PermissionSet,
     PermissionSubjectIndex, PermissionSubjectState,
 };
 use crate::player::chat::{OutgoingChatMessage, profile_key::RemoteChatSession};
@@ -209,6 +209,7 @@ pub async fn test_server_with_worlds_and_config(
     player_permission_states: PermissionSubjectIndex,
     config: Arc<RuntimeConfig>,
 ) -> Result<Arc<Server>, String> {
+    use crate::permission::PermissionCollectionsConfig;
     let mut worlds = WorldMap::new(default_domain, domains, &[]);
     for world in loaded_worlds {
         worlds.insert(world.key.clone(), Arc::clone(world));
@@ -227,15 +228,21 @@ pub async fn test_server_with_worlds_and_config(
         .await
         .map_err(|error| format!("test map data should load: {error}"))?;
     let player_data_storage = PlayerDataStorage::in_memory();
-    let registered_commands = create_registered_dispatcher(CommandRegistry::new())
-        .map_err(|error| format!("test commands should register: {error}"))?;
-    let command_permission_keys = registered_commands
-        .permissions
-        .iter()
-        .map(|permission| permission.as_str().to_owned())
-        .collect();
-    let permission_groups = PermissionGroupManager::transient(PermissionGroupsConfig::default())
+    let mut permission_groups = PermissionManager::transient(
+        PermissionGroupsConfig::default(),
+        PermissionCollectionsConfig::default(),
+    );
+    let registered_commands =
+        create_registered_dispatcher(CommandRegistry::new(), &mut permission_groups)
+            .map_err(|error| format!("test commands should register: {error}"))?;
+    let permission_groups = permission_groups
+        .load_config()
         .map_err(|error| format!("test permission groups should resolve: {error}"))?;
+    let command_permission_keys = permission_groups
+        .declared_permissions()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     let registry_cache = RegistryCache::new(config.compression);
     let chunk_encoding_pool = ThreadPoolBuilder::new()
         .num_threads(1)
@@ -265,7 +272,7 @@ pub async fn test_server_with_worlds_and_config(
     Ok(Arc::new(Server {
         damage_history,
         config,
-        permission_groups,
+        permissions: permission_groups,
         cancel_token: CancellationToken::new(),
         key_store: KeyStore::create(),
         registry_cache,
@@ -498,7 +505,7 @@ pub struct Server {
     /// Runtime configuration (view distance, compression, etc.).
     pub config: Arc<RuntimeConfig>,
     /// Runtime permission groups and their persistence boundary.
-    pub permission_groups: PermissionGroupManager,
+    pub permissions: PermissionManager,
     /// The cancellation token for graceful shutdown.
     pub cancel_token: CancellationToken,
     /// The key store for the server.
@@ -614,7 +621,7 @@ impl Server {
             .iter()
             .cloned()
             .collect::<BTreeSet<_>>();
-        let config = self.permission_groups.config_snapshot();
+        let config = self.permissions.group_config_snapshot();
         for group in config.groups.values() {
             suggestions.extend(group.allow.iter().cloned());
             suggestions.extend(group.deny.iter().cloned());
@@ -630,7 +637,7 @@ impl Server {
 
     pub(crate) fn permission_metadata_suggestions(&self) -> Vec<String> {
         let mut suggestions = BTreeSet::new();
-        let config = self.permission_groups.config_snapshot();
+        let config = self.permissions.group_config_snapshot();
         for group in config.groups.values() {
             suggestions.extend(group.metadata.iter().map(|rule| rule.key.clone()));
         }
@@ -649,14 +656,14 @@ impl Server {
         cancel_token: CancellationToken,
         config: RuntimeConfig,
         worlds_config: WorldsConfig,
-        permission_groups: PermissionGroupManager,
+        permissions: PermissionManager,
     ) -> Result<Self, String> {
         Self::new_with_commands(
             chunk_runtime,
             cancel_token,
             config,
             worlds_config,
-            permission_groups,
+            permissions,
             CommandRegistry::new(),
         )
         .await
@@ -672,10 +679,15 @@ impl Server {
         cancel_token: CancellationToken,
         config: RuntimeConfig,
         worlds_config: WorldsConfig,
-        permission_groups: PermissionGroupManager,
+        mut permissions: PermissionManager,
         command_registry: CommandRegistry,
     ) -> Result<Self, String> {
-        validate_login_security(config.online_mode, config.encryption).map_err(str::to_owned)?;
+        validate_login_security(
+            config.online_mode,
+            config.encryption,
+            config.proxy.is_forwarding(),
+        )
+        .map_err(str::to_owned)?;
         let config = Arc::new(config);
         init_globals();
         log::info!(
@@ -851,13 +863,16 @@ impl Server {
                 format!("failed to initialize spawn for {}: {error}", world.key)
             })?;
         }
-        let registered_commands = create_registered_dispatcher(command_registry)
+        let registered_commands = create_registered_dispatcher(command_registry, &mut permissions)
             .map_err(|error| format!("failed to register commands: {error}"))?;
-        let command_permission_keys = registered_commands
-            .permissions
-            .into_iter()
-            .map(|permission| permission.as_str().to_owned())
-            .collect();
+        let permissions = permissions
+            .load_config()
+            .map_err(|error| format!("failed to apply permission config: {error}"))?;
+        let command_permission_keys = permissions
+            .declared_permissions()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
 
         let maps = DomainMaps::load(&worlds)
             .await
@@ -873,14 +888,14 @@ impl Server {
 
         // Steel finishes the initial attempt before opening its listener, except offline,
         // where `enforces_secure_chat` needs online mode so nothing acts on the result.
-        if config.online_mode && service_keys_ready.await.is_err() {
+        if config.uses_authentication() && service_keys_ready.await.is_err() {
             log::error!("Minecraft services key fetch task stopped before its initial attempt");
         }
 
         Ok(Server {
             damage_history,
             config,
-            permission_groups,
+            permissions,
             cancel_token,
             key_store: KeyStore::create(),
             worlds,
@@ -926,7 +941,7 @@ impl Server {
     #[must_use]
     pub fn enforces_secure_chat(&self) -> bool {
         self.config.enforce_secure_chat
-            && self.config.online_mode
+            && self.config.uses_authentication()
             && self.profile_key_signature_validator().is_some()
     }
 
