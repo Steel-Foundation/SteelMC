@@ -281,14 +281,14 @@ impl Player {
         )
     }
 
-    fn entity_start_riding(&self, entity_to_ride: &SharedEntity) -> bool {
+    fn entity_start_riding(&self, entity_to_ride: &SharedEntity, force: bool) -> bool {
         let Some(world) = self.level() else {
             return false;
         };
         let Some(passenger) = world.get_entity_by_id(self.id()) else {
             return false;
         };
-        if !start_riding_entities(&passenger, entity_to_ride) {
+        if !start_riding_entities(&passenger, entity_to_ride, force) {
             return false;
         }
 
