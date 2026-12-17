@@ -20,7 +20,6 @@ pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("msg"), |_| command())
         .alias("tell")
         .alias("w")
-        .default_access()
 }
 
 fn command() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
