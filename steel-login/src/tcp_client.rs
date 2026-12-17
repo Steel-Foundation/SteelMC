@@ -748,12 +748,18 @@ impl JavaTcpClient {
                 } else {
                     let reason = match packet.protocol_version.cmp(&CURRENT_MC_PROTOCOL) {
                         Ordering::Equal => {
+                            self.protocol.store(intent);
                             if let Some(forwarder) = forwarder
                                 && let Err(reason) =
                                     self.accept_handshake_forwarding(forwarder, &packet.hostname)
                             {
-                                self.protocol.store(intent);
                                 self.kick(*reason).await;
+                                return Ok(());
+                            }
+                            if let Err(denial) =
+                                self.server.access_control.check_ip(&self.address().ip())
+                            {
+                                self.kick(*denial).await;
                                 return Ok(());
                             }
                             let tick_manager = self.server.tick_rate_manager.read();
@@ -761,7 +767,6 @@ impl JavaTcpClient {
                                 .store(Some(LoginDeadline::from_start_tick(
                                     tick_manager.tick_count,
                                 )));
-                            self.protocol.store(intent);
                             return Ok(());
                         }
                         Ordering::Less => TextComponent::translated(

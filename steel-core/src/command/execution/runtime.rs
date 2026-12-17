@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use simdnbt::owned::NbtCompound;
 use text_components::TextComponent;
 
@@ -38,7 +39,7 @@ use crate::command::brigadier::{
     ArgumentSuggestionContext, CommandContext, CommandNodeBuilder, CommandRedirectTarget,
     CommandRuntime, CommandSyntaxError, ContextChain,
 };
-use crate::command::execution::argument::{CompoundTagValue, MobEffectValue};
+use crate::command::execution::argument::{CompoundTagValue, DurationValue, MobEffectValue};
 use crate::command::incorrectly_typed_argument;
 use crate::{
     chunk::heightmap::HeightmapType,
@@ -247,6 +248,12 @@ where
     /// Returns a parsed Minecraft time argument in ticks.
     pub(crate) fn time(&self, name: &str) -> Result<i32, CommandSyntaxError> {
         self.typed_argument::<TimeValue>(name).map(|value| value.0)
+    }
+
+    /// Returns a parsed duration
+    pub(crate) fn duration(&self, name: &str) -> Result<DateTime<Utc>, CommandSyntaxError> {
+        self.typed_argument::<DurationValue>(name)
+            .map(|value| value.0)
     }
 
     pub(crate) fn swing_animation(

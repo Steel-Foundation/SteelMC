@@ -5,6 +5,7 @@ mod biome;
 mod block;
 mod compound_tag;
 mod coordinates;
+mod duration;
 mod item;
 mod item_predicate;
 mod message;
