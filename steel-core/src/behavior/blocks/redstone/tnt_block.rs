@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use text_components::TextComponent;
+
 use steel_macros::block_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::BlockRef;
@@ -14,11 +16,12 @@ use steel_registry::{
 };
 use steel_utils::types::{GameType, InteractionHand, UpdateFlags};
 use steel_utils::{BlockPos, BlockStateId, translations};
-use text_components::TextComponent;
 
 use crate::behavior::{
     BlockBehavior, BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess,
 };
+use crate::entity::EntityCast;
+use crate::entity::Living;
 use crate::entity::projectile::Projectile;
 use crate::entity::{Entity, entities::PrimedTntEntity, next_entity_id};
 use crate::player::Player;
@@ -44,13 +47,13 @@ impl TntBlock {
         pos: BlockPos,
         owner: Option<&dyn Entity>,
     ) -> Arc<PrimedTntEntity> {
-        Arc::new(PrimedTntEntity::primed(
+        PrimedTntEntity::primed(
             &vanilla_entities::TNT,
             next_entity_id(),
             pos.get_bottom_center(),
             world,
             owner,
-        ))
+        )
     }
 
     /// Primes TNT at `pos` without a source, returning whether a primed entity was added.
@@ -73,7 +76,7 @@ impl TntBlock {
             return false;
         }
         if owner
-            .and_then(|owner| owner.as_player())
+            .and_then(EntityCast::cast::<Player>)
             .is_some_and(|player| player.game_mode() == GameType::Adventure)
             && !can_break_in_adventure()
         {
@@ -168,7 +171,7 @@ impl BlockBehavior for TntBlock {
         }
 
         let entity = Self::primed_entity(world, pos, explosion.indirect_source_entity());
-        entity.set_fuse(PrimedTntEntity::get_random_short_fuse(entity.fuse()));
+        entity.set_fuse(PrimedTntEntity::random_short_fuse(entity.fuse()));
         if let Err(error) = world.try_add_entity(entity) {
             log::debug!("failed to add primed TNT: {error}");
         }
@@ -228,17 +231,19 @@ impl BlockBehavior for TntBlock {
         _state: BlockStateId,
         world: &Arc<World>,
         hit: &ClipHitResult,
-        projectile: &dyn Projectile,
+        projectile: &Projectile<'_>,
     ) {
-        if !projectile.is_on_fire() || !projectile.projectile_may_interact(world, hit.block_pos) {
+        if !projectile.is_on_fire() || !projectile.may_interact(world, hit.block_pos) {
             return;
         }
 
-        let owner = projectile.get_owner();
-        let living_owner = owner.as_deref().filter(|owner| owner.is_living_entity());
-        // TODO: Check an arrow's pickup stack once arrows exist. Other projectiles use an empty
-        // stack, which never permits Adventure-mode breaking.
-        if Self::prime_with_source(world, hit.block_pos, living_owner, || false) {
+        let owner = projectile.owner();
+        let living_owner = owner
+            .as_deref()
+            .filter(|owner| owner.is_type::<Living<'_>>());
+        if Self::prime_with_source(world, hit.block_pos, living_owner, || {
+            projectile.can_break_block(world, hit.block_pos)
+        }) {
             world.remove_block(hit.block_pos, false);
         }
     }

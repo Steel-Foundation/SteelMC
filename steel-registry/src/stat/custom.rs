@@ -1,4 +1,5 @@
 use rustc_hash::FxHashMap;
+
 use steel_utils::{DowncastType, DowncastTypeKey, Identifier};
 
 /// A custom stat definition, which represents a particular stat in the *General* tab in

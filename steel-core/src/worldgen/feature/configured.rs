@@ -1,12 +1,14 @@
+use glam::IVec3;
+
+use steel_registry::structure::LiquidSettingsData;
+use steel_utils::BoundingBox;
+use steel_worldgen::structure::{StructureBlockIgnore, StructureMirror};
+
 use super::prelude::*;
 use super::runner::FeatureDecorationRunner;
 use crate::worldgen::template::{
     StructurePlaceSettings, StructureProcessorRandom, StructureTemplate,
 };
-use glam::IVec3;
-use steel_registry::structure::LiquidSettingsData;
-use steel_utils::BoundingBox;
-use steel_worldgen::structure::{StructureBlockIgnore, StructureMirror};
 
 struct ConfiguredFeaturePlaceContext<'a, 'region> {
     region: &'a mut WorldGenRegion<'region>,

@@ -134,7 +134,10 @@ fn cancelled_generation_task_keeps_cached_holders_pinned_for_in_flight_steps() {
         .chunks
         .read_sync(&center_pos, |_, holder| Arc::clone(holder))
         .expect("the center holder should be cached");
-    assert!(center.schedule_chunk_generation_task_b(target_status, &world.chunk_map));
+    let mut generation_batch = GenerationTaskBatch::new(&world.chunk_map);
+    assert!(center.schedule_chunk_generation_task_b(target_status, &mut generation_batch));
+    assert!(world.chunk_map.pending_generation_tasks.lock().is_empty());
+    generation_batch.enqueue();
     let in_flight_cache = {
         let pending = world.chunk_map.pending_generation_tasks.lock();
         assert_eq!(pending.len(), 1);
@@ -365,6 +368,7 @@ fn full_publications_drive_block_and_entity_readiness_incrementally() {
         .chunk_map
         .prepare_ticking_readiness_demotions(&[LoadLevelChange {
             pos: ChunkPos::new(-2, -2),
+            old_level: Some(ChunkTicketLevel::FULL_CHUNK),
             new_level: None,
         }])
         .expect("removing an indexed outer contributor should reconcile");
@@ -379,6 +383,7 @@ fn full_publications_drive_block_and_entity_readiness_incrementally() {
         .chunk_map
         .prepare_ticking_readiness_demotions(&[LoadLevelChange {
             pos: ChunkPos::new(-1, -1),
+            old_level: Some(ChunkTicketLevel::FULL_CHUNK),
             new_level: None,
         }])
         .expect("removing an indexed inner contributor should reconcile");
@@ -524,4 +529,51 @@ fn full_load_activation_uses_packed_chunk_position_order() {
         world.block_entity_tickers().active_positions(),
         [first_sign, second_sign]
     );
+}
+
+#[test]
+fn postprocessing_preserves_a_face_supported_across_a_chunk_boundary() {
+    use steel_registry::blocks::block_state_ext::BlockStateExt;
+    use steel_registry::blocks::properties::BlockStateProperties;
+
+    init_vanilla_registry();
+    init_behaviors();
+    let fixture = fresh_test_world("postprocessing_cross_chunk_face");
+    let world = &fixture.world;
+    let pos = BlockPos::new(15, 64, 7);
+    let chunk_pos = ChunkPos::from_block_pos(pos);
+    let relative_y = (pos.y() - world.get_min_y()) as usize;
+    let mut offsets = vec![Vec::new(); (world.get_height() / 16) as usize];
+    offsets[relative_y / 16].push(Chunk::pack_postprocessing_offset(pos));
+    let holder = insert_active_full_holder(world, chunk_pos, ChunkTicketLevel::FULL_CHUNK, offsets);
+    let chunk = holder
+        .try_full_chunk()
+        .expect("post-processing fixture should be Full");
+    let support = insert_ready_full_chunk(world, ChunkPos::from_block_pos(pos.east()));
+    let support_chunk = support
+        .try_full_chunk()
+        .expect("support fixture should be Full");
+    support_chunk.common().sections.set_relative_block(
+        0,
+        relative_y,
+        7,
+        vanilla_blocks::STONE.default_state(),
+    );
+
+    let east_face = vanilla_blocks::GLOW_LICHEN
+        .default_state()
+        .set_value(&BlockStateProperties::EAST, true);
+    let two_faces = east_face.set_value(&BlockStateProperties::WEST, true);
+    chunk
+        .common()
+        .sections
+        .set_relative_block(15, relative_y, 7, two_faces);
+
+    assert_eq!(
+        holder
+            .post_process_generation()
+            .expect("post-processing should finish"),
+        1
+    );
+    assert_eq!(world.get_block_state(pos), east_face);
 }

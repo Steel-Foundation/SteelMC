@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
+
 use steel_utils::{BlockPos, SectionPos, locks::SyncMutex};
 
 use crate::block_entity::SharedBlockEntity;

@@ -6,20 +6,14 @@
 use std::sync::Arc;
 
 use steel_macros::block_behavior;
-use steel_registry::{
-    blocks::{
-        BlockRef,
-        block_state_ext::BlockStateExt as _,
-        properties::{
-            BlockStateProperties, BoolProperty, Direction, DoorHingeSide, DoubleBlockHalf,
-            EnumProperty,
-        },
-        shapes,
-    },
-    item_stack::ItemStack,
-    sound_event::SoundEventRef,
-    vanilla_blocks, vanilla_game_events,
+use steel_registry::blocks::block_state_ext::BlockStateExt as _;
+use steel_registry::blocks::properties::{
+    BlockStateProperties, BoolProperty, Direction, DoorHingeSide, DoubleBlockHalf, EnumProperty,
 };
+use steel_registry::blocks::{BlockRef, shapes};
+use steel_registry::item_stack::ItemStack;
+use steel_registry::sound_event::SoundEventRef;
+use steel_registry::{vanilla_blocks, vanilla_game_events};
 use steel_utils::{
     BlockPos, BlockStateId,
     axis::Axis,
@@ -186,7 +180,9 @@ impl DoorBlock {
         } else {
             self.sound_close
         };
-        world.play_block_sound(sound, pos, 1.0, 1.0, exclude);
+
+        let pitch = rand::random_range(0.9..1.0);
+        world.play_block_sound(sound, pos, 1.0, pitch, exclude);
     }
 }
 
@@ -560,9 +556,8 @@ mod tests {
     use steel_registry::{init_vanilla_registry, sound_events, vanilla_blocks};
     use steel_utils::BlockPos;
 
-    use crate::test_support::TestLevel;
-
     use super::*;
+    use crate::test_support::TestLevel;
 
     #[test]
     fn lower_half_copies_transformed_upper_half_state() {

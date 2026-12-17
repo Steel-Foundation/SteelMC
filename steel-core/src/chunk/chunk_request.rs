@@ -1,8 +1,9 @@
 //! Ticket-owned chunk availability requests.
 
-use std::sync::Arc;
+use std::{io, sync::Arc};
 
 use rustc_hash::FxHashSet;
+
 use steel_utils::ChunkPos;
 
 use crate::chunk::{
@@ -27,6 +28,8 @@ pub enum ChunkTicketKind {
     SpawnSearch,
     /// Candidate chunks loaded by structure location queries.
     StructureLocate,
+    /// Terrain or biome data sampled by a map item.
+    Map,
     /// Chunks loaded by startup pregeneration.
     Pregen,
     /// Generic command-owned chunk request.
@@ -114,6 +117,14 @@ impl ChunkRequestInner {
             .submission_receipt
             .is_none_or(|receipt| self.lease.chunk_map.is_ticket_receipt_committed(receipt))
     }
+
+    fn position_is_ready(&self, pos: ChunkPos) -> bool {
+        self.lease
+            .chunk_map
+            .chunks
+            .read_sync(&pos, |_, holder| holder.try_chunk(self.status).is_some())
+            .unwrap_or(false)
+    }
 }
 
 /// Handle for a ticketed chunk request.
@@ -123,6 +134,7 @@ impl ChunkRequestInner {
 /// game-tick boundary.
 pub struct ChunkRequestHandle {
     inner: Option<ChunkRequestInner>,
+    pending_positions: Option<Vec<ChunkPos>>,
 }
 
 impl ChunkRequestHandle {
@@ -137,6 +149,7 @@ impl ChunkRequestHandle {
                 status: request.status,
                 ticket_kind: request.ticket_kind,
             }),
+            pending_positions: None,
         }
     }
 
@@ -183,18 +196,7 @@ impl ChunkRequestHandle {
         let tickets_committed = inner.tickets_committed();
         let mut ready = 0;
         for &pos in &inner.lease.positions {
-            let Some(holder) = inner
-                .lease
-                .chunk_map
-                .chunks
-                .read_sync(&pos, |_, holder| Arc::clone(holder))
-            else {
-                continue;
-            };
-
-            if holder.try_chunk(inner.status).is_some() {
-                ready += 1;
-            }
+            ready += usize::from(inner.position_is_ready(pos));
         }
 
         if tickets_committed && ready == inner.lease.positions.len() {
@@ -205,6 +207,52 @@ impl ChunkRequestHandle {
                 total: inner.lease.positions.len(),
             }
         }
+    }
+
+    /// Rechecks only unresolved positions once the request's tickets keep ready chunks loaded.
+    pub(crate) fn poll_incrementally(&mut self) -> ChunkRequestState {
+        let Some(inner) = &self.inner else {
+            return ChunkRequestState::Cancelled;
+        };
+        if !inner.tickets_committed() {
+            return self.poll();
+        }
+
+        let pending = self
+            .pending_positions
+            .get_or_insert_with(|| inner.lease.positions.to_vec());
+        pending.retain(|&pos| !inner.position_is_ready(pos));
+
+        if pending.is_empty() {
+            ChunkRequestState::Ready
+        } else {
+            let total = inner.lease.positions.len();
+            ChunkRequestState::Pending {
+                ready: total - pending.len(),
+                total,
+            }
+        }
+    }
+
+    /// Waits for a single-chunk request using ticket and holder notifications.
+    pub(crate) async fn wait_for_single_chunk(&self) -> io::Result<Arc<ChunkHolder>> {
+        let inner = self.inner.as_ref().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::Interrupted, "chunk request was cancelled")
+        })?;
+        let [pos] = inner.lease.positions.as_ref() else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a request for one chunk",
+            ));
+        };
+        let receipt = inner.lease.submission_receipt.ok_or_else(|| {
+            io::Error::other("single-chunk ticket request has no submission receipt")
+        })?;
+        inner
+            .lease
+            .chunk_map
+            .wait_for_requested_chunk(receipt, *pos, inner.status)
+            .await
     }
 
     /// Returns holders once every requested chunk is at the target status.
@@ -236,6 +284,7 @@ impl ChunkRequestHandle {
 
     /// Cancels the request and releases its tickets.
     pub fn cancel(&mut self) {
+        self.pending_positions = None;
         drop(self.inner.take());
     }
 }
@@ -306,9 +355,36 @@ fn dedupe_positions(positions: Vec<ChunkPos>) -> Box<[ChunkPos]> {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        future::Future,
+        pin::pin,
+        sync::atomic::{AtomicUsize, Ordering},
+        task::{Context, Poll},
+        thread,
+        time::Duration,
+    };
+
+    use futures::task::{ArcWake, waker_ref};
+
+    use steel_utils::SectionPos;
+
     use super::*;
-    use crate::test_support::fresh_test_world;
-    use std::{thread, time::Duration};
+    use crate::{
+        chunk::{
+            Chunk,
+            section::{ChunkSection, Sections},
+        },
+        test_support::fresh_test_world,
+    };
+
+    #[derive(Default)]
+    struct WakeCount(AtomicUsize);
+
+    impl ArcWake for WakeCount {
+        fn wake_by_ref(arc_self: &Arc<Self>) {
+            arc_self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 
     fn drive_request_until_ready(chunk_map: &Arc<ChunkMap>, request: &ChunkRequestHandle) {
         for _ in 0..10_000 {
@@ -342,7 +418,7 @@ mod tests {
                 .request_chunk(pos, ChunkStatus::Empty, ChunkTicketKind::Command);
         drive_request_until_ready(&world.chunk_map, &first);
 
-        let second =
+        let mut second =
             world
                 .chunk_map
                 .request_chunk(pos, ChunkStatus::Empty, ChunkTicketKind::Command);
@@ -351,12 +427,59 @@ mod tests {
             second.poll(),
             ChunkRequestState::Pending { ready: 1, total: 1 }
         );
+        assert_eq!(second.poll_incrementally(), second.poll());
+        assert!(second.pending_positions.is_none());
         assert!(second.ready_chunks().is_none());
         assert!(!second.tickets_committed());
 
         drive_request_until_ready(&world.chunk_map, &second);
         assert!(second.ready_chunks().is_some());
         assert!(second.tickets_committed());
+        assert_eq!(second.poll_incrementally(), ChunkRequestState::Ready);
+        assert_eq!(second.pending_positions.as_deref(), Some([].as_slice()));
+    }
+
+    #[test]
+    fn single_chunk_wait_wakes_on_ticket_commit_and_status_publication() {
+        let fixture = fresh_test_world("chunk_request_notification");
+        let world = &fixture.world;
+        let chunk_map = &world.chunk_map;
+        chunk_map.stop_generation_refill_loop();
+        let pos = ChunkPos::new(4, -7);
+        let request =
+            chunk_map.request_chunk(pos, ChunkStatus::StructureStarts, ChunkTicketKind::Map);
+        let notifications = Arc::new(WakeCount::default());
+        let waker = waker_ref(&notifications);
+        let mut context = Context::from_waker(&waker);
+        let mut wait = pin!(request.wait_for_single_chunk());
+        assert!(wait.as_mut().poll(&mut context).is_pending());
+
+        chunk_map.advance_scheduling();
+        assert!(notifications.0.swap(0, Ordering::Relaxed) > 0);
+        assert!(wait.as_mut().poll(&mut context).is_pending());
+
+        let holder = chunk_map
+            .chunks
+            .read_sync(&pos, |_, holder| Arc::clone(holder))
+            .expect("committed chunk holder");
+        let sections = (0..SectionPos::block_to_section_coord(world.get_height()))
+            .map(|_| ChunkSection::new_empty())
+            .collect();
+        holder.insert_chunk(
+            Chunk::new(
+                Sections::from_owned(sections),
+                pos,
+                world.get_min_y(),
+                world.get_height(),
+                Arc::downgrade(world),
+            ),
+            ChunkStatus::StructureStarts,
+        );
+        assert!(notifications.0.load(Ordering::Relaxed) > 0);
+        let Poll::Ready(Ok(ready)) = wait.as_mut().poll(&mut context) else {
+            panic!("publication must complete the request");
+        };
+        assert!(Arc::ptr_eq(&holder, &ready));
     }
 
     #[test]

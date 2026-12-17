@@ -13,11 +13,12 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use steel_utils::locks::{AsyncMutex, SyncMutex, SyncRwLock};
 use thiserror::Error;
 
-use crate::{server::worlds::WorldMap, world::World};
+use steel_utils::locks::{AsyncMutex, SyncMutex, SyncRwLock};
 use steel_utils::saved_data::names as saved_data_names;
+
+use crate::{server::worlds::WorldMap, world::World};
 
 mod sync;
 mod team;

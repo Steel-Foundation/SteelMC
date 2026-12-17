@@ -3,11 +3,15 @@ use std::{cmp::Ordering, collections::BTreeMap, str::FromStr};
 use serde::{Deserialize, Deserializer, de::Error as _};
 use simdnbt::ToNbtTag;
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+use smallvec::SmallVec;
+
 use steel_utils::Identifier;
 use steel_utils::random::Random;
 
-use crate::biome::BiomeRef;
-use crate::{REGISTRY, TaggedRegistryExt};
+use crate::biome::{Biome, BiomeRef};
+use crate::{REGISTRY, TagRef, TaggedRegistryExt};
+
+const INLINE_MAX_PRIORITY_MATCHES: usize = 8;
 
 /// Block state data as encoded by vanilla registry JSON.
 #[derive(Debug, Clone, Deserialize)]
@@ -102,7 +106,7 @@ impl BiomeCondition {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BiomeConditionTarget {
     /// A biome tag target encoded as `#namespace:path` in registry data.
-    Tag(Identifier),
+    Tag(TagRef<Biome>),
     /// A direct biome target encoded as `namespace:path` in registry data.
     Direct(Identifier),
 }
@@ -111,14 +115,14 @@ impl BiomeConditionTarget {
     #[must_use]
     pub fn matches_biome(&self, biome: BiomeRef) -> bool {
         match self {
-            Self::Tag(tag) => REGISTRY.biomes.is_in_tag(biome, tag),
+            Self::Tag(tag) => REGISTRY.biomes.is_in_tag(biome, *tag),
             Self::Direct(key) => &biome.key == key,
         }
     }
 
     fn to_vanilla_string(&self) -> String {
         match self {
-            Self::Tag(tag) => format!("#{tag}"),
+            Self::Tag(tag) => format!("#{}", tag.key()),
             Self::Direct(key) => key.to_string(),
         }
     }
@@ -140,7 +144,7 @@ pub fn pick_spawn_conditioned_entry<T: Copy>(
     biome: BiomeRef,
     random: &mut impl Random,
 ) -> Option<T> {
-    let mut selected = Vec::new();
+    let mut selected = SmallVec::<[T; INLINE_MAX_PRIORITY_MATCHES]>::new();
     let mut highest_priority = i32::MIN;
 
     for entry in entries {
@@ -191,9 +195,8 @@ pub fn insert_spawn_conditions(compound: &mut NbtCompound, entries: &[SpawnCondi
 mod tests {
     use steel_utils::random::{Random, RandomSplitter};
 
-    use crate::{init_vanilla_registry, vanilla_biomes};
-
     use super::{SpawnConditionEntry, pick_spawn_conditioned_entry};
+    use crate::{init_vanilla_registry, vanilla_biomes};
 
     static HIGH_DUPLICATE_SELECTORS: [SpawnConditionEntry; 2] = [
         SpawnConditionEntry {

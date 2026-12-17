@@ -1,8 +1,7 @@
 use serde::{Deserialize, Deserializer, de::Error as _};
 
-use crate::random::Random;
-
 use super::VerticalAnchor;
+use crate::random::Random;
 
 /// An `int`-valued provider parameterised by world-generation bounds
 /// (`min_y`, `height`, `sea_level`).

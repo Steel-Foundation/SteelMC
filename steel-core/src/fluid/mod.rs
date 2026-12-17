@@ -22,7 +22,6 @@ pub use steel_registry::fluid::{
 pub use flowing_fluid::FlowingFluid;
 pub use fluid_behavior::FluidBehavior;
 pub use fluids::{EmptyFluid, LavaFluid, WaterFluid};
-
 // Re-export utility functions from their respective modules
 pub use collision::{
     can_hold_any_fluid_state, can_hold_fluid, can_hold_specific_fluid, can_pass_through_wall,

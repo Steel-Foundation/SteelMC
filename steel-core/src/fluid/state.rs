@@ -6,6 +6,8 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
+use steel_math::vector;
 use steel_registry::REGISTRY;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -13,15 +15,14 @@ use steel_registry::blocks::properties::BlockStateProperties;
 use steel_registry::fluid::{FluidRef, FluidState};
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_blocks;
+use steel_registry::vanilla_fluids;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
 use crate::behavior::FLUID_BEHAVIORS;
 use crate::world::{LevelReader, World};
-use steel_registry::vanilla_fluids;
 
 const FLOW_BELOW_HEIGHT_OFFSET: f32 = 0.888_888_9;
 const FALLING_FLOW_DOWNWARD: f64 = -6.0;
-const MIN_NORMALIZABLE_CURRENT_LENGTH: f32 = 1.0e-5;
 
 /// Gets the fluid state at a given position.
 ///
@@ -191,7 +192,7 @@ where
         if neighbor_height == 0.0 {
             if !block_at(neighbor_pos)
                 .get_block()
-                .has_tag(&BlockTag::BLOCKS_FLUID_FLOW)
+                .has_tag(BlockTag::BLOCKS_FLUID_FLOW)
             {
                 let below_fluid = fluid_at(neighbor_pos.below());
                 if affects_flow_with(below_fluid, &same_fluid) {
@@ -230,23 +231,13 @@ where
                 &mut block_at,
                 &mut face_sturdy_at,
             ) {
-                flow = normalize_current(flow) + DVec3::new(0.0, FALLING_FLOW_DOWNWARD, 0.0);
+                flow = vector::normalize(flow) + DVec3::new(0.0, FALLING_FLOW_DOWNWARD, 0.0);
                 break;
             }
         }
     }
 
-    normalize_current(flow)
-}
-
-pub(crate) fn normalize_current(current: DVec3) -> DVec3 {
-    let length = current.length();
-
-    if length < f64::from(MIN_NORMALIZABLE_CURRENT_LENGTH) {
-        DVec3::ZERO
-    } else {
-        current / length
-    }
+    vector::normalize(flow)
 }
 
 fn affects_flow_with<S>(neighbor_fluid: FluidState, same_fluid: &S) -> bool
@@ -286,11 +277,11 @@ where
 
 #[cfg(test)]
 mod tests {
-    use crate::behavior::init_behaviors;
     use steel_registry::fluid::FluidStateExt as _;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
 
     use super::*;
+    use crate::behavior::init_behaviors;
 
     fn same_water(candidate: FluidState) -> bool {
         candidate.is_water()

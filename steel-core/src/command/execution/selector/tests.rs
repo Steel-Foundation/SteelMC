@@ -2,20 +2,11 @@ use std::{ptr, sync::Weak};
 
 use glam::DVec3;
 use simdnbt::owned::{NbtCompound, NbtTag};
+use text_components::{TextComponent, content::Content};
+
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::{init_vanilla_registry, vanilla_entities};
 use steel_utils::types::GameType;
-use text_components::{TextComponent, content::Content};
-
-use crate::{
-    command::{
-        brigadier::{CommandSyntaxError, StringReader, Suggestion, SuggestionsBuilder},
-        execution::{CommandArgumentSource, CommandResultCallback, ExecutionCommandSource},
-    },
-    entity::{Entity, EntityBase},
-    scoreboard::{ScoreHolder, Scoreboard, ServerScoreboard},
-    server::worlds::WorldMap,
-};
 
 use super::model::{
     entity_name_filter_matches, entity_nbt_filter_matches, game_mode_filter_matches,
@@ -25,6 +16,18 @@ use super::parser::{parse_selector_plan, read_selector_argument};
 use super::{
     EntitySelector, IntRange, SelectorFilter, SelectorKind, SelectorParseErrorKind, SelectorType,
     parse_entity_selector, suggest_entity_selector,
+};
+use crate::entity::WeakSelf;
+use crate::entity::layer::EntityLayer;
+use crate::entity::{EntityProps, EntityTable};
+use crate::{
+    command::{
+        brigadier::{CommandSyntaxError, StringReader, Suggestion, SuggestionsBuilder},
+        execution::{CommandArgumentSource, CommandResultCallback, ExecutionCommandSource},
+    },
+    entity::{Entity, EntityBase},
+    scoreboard::{ScoreHolder, Scoreboard, ServerScoreboard},
+    server::worlds::WorldMap,
 };
 
 struct SelectorTestEntity {
@@ -39,6 +42,7 @@ impl SelectorTestEntity {
                 DVec3::ZERO,
                 vanilla_entities::ITEM.dimensions,
                 Weak::new(),
+                WeakSelf::detached(),
             ),
         }
     }
@@ -54,6 +58,11 @@ impl Entity for SelectorTestEntity {
     fn entity_type(&self) -> EntityTypeRef {
         &vanilla_entities::ITEM
     }
+}
+
+impl EntityTable for SelectorTestEntity {
+    type Layer = EntityLayer;
+    const ENTITY: EntityProps<Self> = EntityProps::new();
 }
 
 struct TestSource {
@@ -142,7 +151,7 @@ fn selector_argument_shapes_enforce_cardinality_and_player_only_rules() {
 fn selector_parses_core_filters_and_nested_snbt() {
     init_vanilla_registry();
     let Ok(selector) = parse_selector_plan(
-        "@e[type=pig,nbt={Tags:[\"foo\"]},scores={kills=1..},team=!red]",
+        "@e[type=chicken,nbt={Tags:[\"foo\"]},scores={kills=1..},team=!red]",
         true,
     ) else {
         panic!("selector should parse");
@@ -155,7 +164,7 @@ fn selector_parses_core_filters_and_nested_snbt() {
     assert!(selector.filters.iter().any(|filter| matches!(
         filter,
         SelectorFilter::EntityType { value, inverted: false }
-            if ptr::eq(*value, &raw const vanilla_entities::PIG)
+            if ptr::eq(*value, &raw const vanilla_entities::CHICKEN)
     )));
     assert!(selector.filters.iter().any(|filter| matches!(
         filter,

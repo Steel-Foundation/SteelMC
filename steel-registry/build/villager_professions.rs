@@ -1,13 +1,16 @@
-use crate::generator_functions::{
-    generate_identifier, generate_option, generate_sound_event_ref, read_json_asset,
-    sort_contiguous_registry_entries,
-};
+use std::collections::BTreeSet;
+
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 use serde::Deserialize;
-use std::collections::BTreeSet;
+
 use steel_utils::Identifier;
+
+use crate::generator_functions::{
+    generate_identifier, generate_option, generate_sound_event_ref, read_json_asset,
+    sort_contiguous_registry_entries,
+};
 
 #[derive(Deserialize)]
 struct VillagerProfessionEntry {

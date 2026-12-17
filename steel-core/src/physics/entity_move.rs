@@ -6,13 +6,14 @@
 //! - Proper collision detection and resolution
 
 use glam::DVec3;
+
 use steel_utils::WorldAabb;
+use steel_utils::axis::Axis;
 
 use crate::behavior::BlockCollisionContext;
 use crate::physics::{
     collision::CollisionWorld, physics_state::EntityPhysicsState, shapes::collide,
 };
-use steel_utils::axis::Axis;
 
 const EDGE_STEP: f64 = 0.05;
 const EDGE_COLLISION_EPSILON: f64 = 1.0e-7;
@@ -496,12 +497,13 @@ fn collect_candidate_step_up_heights(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::physics::collision::CollisionWorld;
     use steel_registry::REGISTRY;
     use steel_registry::vanilla_blocks;
     use steel_registry::vanilla_entities;
     use steel_utils::BlockPos;
+
+    use super::*;
+    use crate::physics::collision::CollisionWorld;
 
     /// Mock collision world for testing
     struct MockWorld {
@@ -732,6 +734,7 @@ mod tests {
             "sneak edge should trim movement instead of fully allowing or fully blocking it: {:?}",
             result.actual_movement
         );
+
         assert!(result.actual_movement.y.abs() < EDGE_COLLISION_EPSILON);
     }
 

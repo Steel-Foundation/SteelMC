@@ -182,9 +182,10 @@ pub type LoadTicketManager = ChunkTracker<{ ChunkTicketLevel::MAX.raw() }>;
 
 #[cfg(test)]
 mod tests {
+    use steel_utils::ChunkPos;
+
     use super::*;
     use crate::chunk::chunk_ticket_storage::SourceLevelUpdate;
-    use steel_utils::ChunkPos;
 
     fn source(pos: ChunkPos, level: Option<ChunkTicketLevel>) -> SourceLevelUpdate {
         SourceLevelUpdate { pos, level }
@@ -305,6 +306,7 @@ mod tests {
             manager.take_changes(),
             vec![LoadLevelChange {
                 pos: center,
+                old_level: Some(ChunkTicketLevel::MAX),
                 new_level: None,
             }]
         );

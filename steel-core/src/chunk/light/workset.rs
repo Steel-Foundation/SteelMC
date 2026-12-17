@@ -1,16 +1,16 @@
 use std::{mem, sync::Arc};
 
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
+
 use steel_registry::{REGISTRY, vanilla_blocks};
 use steel_utils::{BlockStateId, ChunkPos, SectionPos};
-
-use crate::chunk::{Chunk, chunk_holder::ChunkHolder, section::ChunkSection, status::ChunkStatus};
 
 use super::{
     CachedLightBlock, CachedLightChunk, ChunkLightData, ChunkLightLayerStorage,
     LightCacheChunkScope, LightCacheLayout, LightCacheSetupRadius, LightChunkSlotArray, LightLayer,
     LightSection, LightSectionData, LightSectionSlotArray, LightUpdateNotificationCache,
 };
+use crate::chunk::{Chunk, chunk_holder::ChunkHolder, section::ChunkSection, status::ChunkStatus};
 
 /// Error returned when a scoped light workset cannot acquire required chunks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -3,8 +3,8 @@
     reason = "desert well placement is kept linear to mirror vanilla"
 )]
 
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 const DESERT_WELL_ARCHAEOLOGY: &str = "minecraft:archaeology/desert_well";
 

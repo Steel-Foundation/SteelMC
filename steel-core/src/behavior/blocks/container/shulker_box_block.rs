@@ -1,5 +1,7 @@
 use std::sync::{Arc, Weak};
 
+use text_components::TextComponent;
+
 use steel_macros::block_behavior;
 use steel_registry::{
     block_entity_type::BlockEntityTypeRef,
@@ -14,8 +16,8 @@ use steel_registry::{
     vanilla_block_entity_types, vanilla_custom_stats,
 };
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, Direction, Downcast, translations};
-use text_components::TextComponent;
 
+use crate::loot::OperationResult;
 use crate::{
     behavior::{
         BlockBehavior, BlockCollisionBoxes, BlockCollisionContext, BlockEntityCreation,
@@ -258,19 +260,17 @@ impl BlockBehavior for ShulkerBoxBlock {
         world: &World,
         pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
+    ) -> OperationResult<i32> {
         let Some(container_ref) = world
             .get_block_entity(pos)
             .and_then(ContainerRef::from_block_entity)
         else {
-            return 0;
+            return Ok(0);
         };
-        let Ok(guard) = ContainerLockGuard::lock_all(&[&container_ref]) else {
-            // TODO: Handle preparation failures without reporting an empty
-            // inventory if lazy access is added to shulker-box storage.
-            return 0;
-        };
-        calculate_redstone_signal_from_containers(guard.get(container_ref.container_id()))
+        let guard = ContainerLockGuard::lock_all(&[&container_ref])?;
+        Ok(calculate_redstone_signal_from_containers(
+            guard.get(container_ref.container_id()),
+        ))
     }
 
     fn fits_inside_container_items(&self) -> bool {

@@ -1,16 +1,28 @@
-use super::*;
-use crate::entity::ActiveMobEffect;
-use crate::entity::entities::PigEntity;
-use crate::entity::{ENTITY_LOAD_MAX_HORIZONTAL_POSITION, ENTITY_LOAD_MAX_VERTICAL_POSITION};
+use std::slice;
+
 use steel_registry::RegistryEntry as _;
-use steel_registry::data_components::vanilla_components::{CUSTOM_NAME, REPAIR_COST};
+use steel_registry::data_components::vanilla_components::{CUSTOM_NAME, MAP_ID, REPAIR_COST};
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_items;
 use steel_registry::vanilla_mob_effects;
+use steel_utils::{Direction, WorldAabb, types::InteractionHand};
 
-fn test_persistent_end_crystal(pos: DVec3) -> PersistentEntity {
+use super::*;
+use crate::behavior::{
+    BlockHitResult, ITEM_BEHAVIORS, InteractionResult, UseOnContext, items::MapItem,
+};
+use crate::entity::ActiveMobEffect;
+use crate::entity::ItemFrame;
+use crate::entity::Living;
+use crate::entity::entities::{EndCrystalEntity, PigEntity};
+use crate::entity::next_entity_id;
+use crate::entity::prelude::*;
+use crate::entity::{ENTITY_LOAD_MAX_HORIZONTAL_POSITION, ENTITY_LOAD_MAX_VERTICAL_POSITION};
+use crate::test_support::{TestEntity, TestPlayerBuilder};
+
+fn test_persistent_chicken(pos: DVec3) -> PersistentEntity {
     PersistentEntity {
-        entity_type: vanilla_entities::END_CRYSTAL.key.clone(),
+        entity_type: vanilla_entities::CHICKEN.key.clone(),
         uuid: [9; 16],
         pos: [pos.x, pos.y, pos.z],
         motion: [0.0, 0.0, 0.0],
@@ -42,7 +54,7 @@ fn persistent_entity_load_clamps_position_like_vanilla() {
     init_globals();
 
     let persistent =
-        test_persistent_end_crystal(DVec3::new(100_000_000.0, -100_000_000.0, -100_000_000.0));
+        test_persistent_chicken(DVec3::new(100_000_000.0, -100_000_000.0, -100_000_000.0));
     let Some(entity) =
         ChunkStorage::persistent_to_entity_at_level(&persistent, ChunkPos::new(0, 0), &Weak::new())
     else {
@@ -65,7 +77,7 @@ fn persistent_entity_load_clamps_position_like_vanilla() {
 fn persistent_entity_load_rejects_non_finite_rotation_like_vanilla() {
     init_globals();
 
-    let mut persistent = test_persistent_end_crystal(DVec3::new(1.0, 2.0, 3.0));
+    let mut persistent = test_persistent_chicken(DVec3::new(1.0, 2.0, 3.0));
     persistent.rotation = [f32::NAN, 0.0];
 
     assert!(
@@ -311,18 +323,122 @@ fn persistent_block_entity_with_malformed_nbt_is_dropped() {
 }
 
 #[test]
+fn unsupported_persistent_entity_is_dropped_after_load_and_resave() {
+    init_globals();
+
+    let pos = ChunkPos::new(0, 0);
+    let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
+    let Some(mut prepared) =
+        ChunkStorage::prepare_chunk_save(&proto, ChunkStatus::Features, &[], true)
+    else {
+        panic!("forced proto chunk save should prepare");
+    };
+    let mut unsupported = test_persistent_chicken(DVec3::new(5.5, 6.0, 7.5));
+    unsupported.entity_type = vanilla_entities::VILLAGER.key.clone();
+    prepared.persistent.entities.push(unsupported);
+
+    let loaded = ChunkStorage::persistent_to_chunk(
+        &prepared.persistent,
+        pos,
+        ChunkStatus::Features,
+        0,
+        16,
+        Weak::new(),
+    );
+    assert!(loaded.pending_entities.is_empty());
+    assert!(loaded.chunk.get_entities().is_empty());
+
+    let Some(resaved) =
+        ChunkStorage::prepare_chunk_save(&loaded.chunk, ChunkStatus::Features, &[], true)
+    else {
+        panic!("forced loaded chunk save should prepare");
+    };
+    assert!(resaved.persistent.entities.is_empty());
+}
+
+#[test]
+fn unimplemented_block_entities_preserve_nbt_through_proto_save_load() {
+    init_globals();
+    assert!(
+        !BLOCK_ENTITIES.has_factory(&vanilla_block_entity_types::DISPENSER),
+        "this test requires a block entity type without a registered factory"
+    );
+
+    let pos = ChunkPos::new(0, 0);
+    let block_pos = BlockPos::new(4, 4, 6);
+    let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
+    let dispenser = vanilla_blocks::DISPENSER.default_state();
+    proto.set_block_state_for_generation(
+        ChunkStatus::Features,
+        block_pos,
+        dispenser,
+        UpdateFlags::UPDATE_NONE,
+    );
+
+    let mut nbt = NbtCompound::new();
+    nbt.insert("LootTable", "minecraft:chests/simple_dungeon");
+    nbt.insert("LootTableSeed", 42_i64);
+    let mut components = NbtCompound::new();
+    components.insert("minecraft:repair_cost", 3_i32);
+    nbt.insert("components", components);
+    let entity = BLOCK_ENTITIES.create_and_load_owned_or_unimplemented(
+        &vanilla_block_entity_types::DISPENSER,
+        proto.level_weak(),
+        block_pos,
+        dispenser,
+        nbt,
+    );
+    assert!(proto.set_block_entity(entity));
+
+    let chunk = proto;
+    let Some(prepared) =
+        ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Features, &[], false)
+    else {
+        panic!("dirty proto chunk should prepare for saving");
+    };
+    assert_eq!(prepared.persistent.block_entities.len(), 1);
+
+    let loaded = ChunkStorage::persistent_to_chunk(
+        &prepared.persistent,
+        pos,
+        ChunkStatus::Features,
+        0,
+        16,
+        Weak::new(),
+    );
+    let loaded_proto = loaded.chunk;
+    let Some(loaded_entity) = loaded_proto.get_block_entity(block_pos) else {
+        panic!("unimplemented block entity should survive chunk load");
+    };
+
+    let mut saved = NbtCompound::new();
+    assert_eq!(
+        loaded_entity.get_type().id(),
+        vanilla_block_entity_types::DISPENSER.id()
+    );
+    loaded_entity.save_additional(&mut saved);
+
+    assert_eq!(
+        saved.string("LootTable").map(ToString::to_string),
+        Some("minecraft:chests/simple_dungeon".to_owned())
+    );
+    assert_eq!(saved.long("LootTableSeed"), Some(42));
+    assert_eq!(loaded_entity.collect_components().get(REPAIR_COST), Some(3));
+}
+
+#[test]
 fn proto_entities_roundtrip_and_promote_to_full_chunk() {
     init_globals();
 
     let pos = ChunkPos::new(0, 0);
     let entity_pos = DVec3::new(5.5, 6.0, 7.5);
     let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
-    let crystal = Arc::new(EndCrystalEntity::new(
+    let crystal = EndCrystalEntity::new(
         &vanilla_entities::END_CRYSTAL,
         next_entity_id(),
         entity_pos,
         Weak::new(),
-    ));
+    );
     crystal.set_beam_target(Some(BlockPos::new(0, 64, 0)));
     crystal.set_invulnerable(true);
     crystal.set_fall_distance(3.75);
@@ -411,52 +527,18 @@ fn proto_entities_roundtrip_and_promote_to_full_chunk() {
 }
 
 #[test]
-fn unsupported_persistent_entity_is_dropped_after_load_and_resave() {
-    init_globals();
-
-    let pos = ChunkPos::new(0, 0);
-    let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
-    let Some(mut prepared) =
-        ChunkStorage::prepare_chunk_save(&proto, ChunkStatus::Features, &[], true)
-    else {
-        panic!("forced proto chunk save should prepare");
-    };
-    let mut unsupported = test_persistent_end_crystal(DVec3::new(5.5, 6.0, 7.5));
-    unsupported.entity_type = vanilla_entities::VILLAGER.key.clone();
-    prepared.persistent.entities.push(unsupported);
-
-    let loaded = ChunkStorage::persistent_to_chunk(
-        &prepared.persistent,
-        pos,
-        ChunkStatus::Features,
-        0,
-        16,
-        Weak::new(),
-    );
-    assert!(loaded.pending_entities.is_empty());
-    assert!(loaded.chunk.get_entities().is_empty());
-
-    let Some(resaved) =
-        ChunkStorage::prepare_chunk_save(&loaded.chunk, ChunkStatus::Features, &[], true)
-    else {
-        panic!("forced loaded chunk save should prepare");
-    };
-    assert!(resaved.persistent.entities.is_empty());
-}
-
-#[test]
 fn prepared_save_reports_handled_runtime_entity_ids() {
     init_globals();
 
     let pos = ChunkPos::new(0, 0);
     let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
     let chunk = proto;
-    let entity: SharedEntity = Arc::new(EndCrystalEntity::new(
+    let entity: SharedEntity = EndCrystalEntity::new(
         &vanilla_entities::END_CRYSTAL,
         next_entity_id(),
         DVec3::new(5.5, 6.0, 7.5),
         Weak::new(),
-    ));
+    );
 
     let Some(prepared) = ChunkStorage::prepare_chunk_save(
         &chunk,
@@ -478,12 +560,12 @@ fn full_chunk_load_defers_entities_to_world_registration() {
     let pos = ChunkPos::new(0, 0);
     let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
     let chunk = proto;
-    let entity: SharedEntity = Arc::new(EndCrystalEntity::new(
+    let entity: SharedEntity = EndCrystalEntity::new(
         &vanilla_entities::END_CRYSTAL,
         next_entity_id(),
         DVec3::new(5.5, 6.0, 7.5),
         Weak::new(),
-    ));
+    );
 
     let Some(prepared) = ChunkStorage::prepare_chunk_save(
         &chunk,
@@ -509,24 +591,108 @@ fn full_chunk_load_defers_entities_to_world_registration() {
 }
 
 #[test]
+fn placed_glow_item_frame_keeps_its_map_through_chunk_save_and_load() {
+    init_globals();
+
+    let fixture = fresh_test_world("glow_frame_reload");
+    let world = &fixture.world;
+    let support = BlockPos::new(8, 64, 8);
+    let direction = Direction::East;
+    let attachment = support.relative(direction);
+    let pos = ChunkPos::from_block_pos(attachment);
+    let holder = insert_ready_full_chunk(world, pos);
+    assert!(world.set_block(
+        support,
+        vanilla_blocks::STONE.default_state(),
+        UpdateFlags::UPDATE_NONE,
+    ));
+
+    let player = TestPlayerBuilder::new(Arc::clone(world), "FrameTester", next_entity_id()).build();
+    let hand = InteractionHand::MainHand;
+    let frame_item = &*vanilla_items::GLOW_ITEM_FRAME;
+    player
+        .inventory
+        .lock()
+        .set_item_in_hand(hand, ItemStack::new(frame_item));
+    let mut context = UseOnContext::new(
+        &player,
+        hand,
+        BlockHitResult {
+            location: support.get_center(),
+            direction,
+            block_pos: support,
+            miss: false,
+            inside: false,
+            world_border_hit: false,
+        },
+        world,
+        Arc::clone(&player.inventory),
+    );
+    assert_eq!(
+        ITEM_BEHAVIORS.get_behavior(frame_item).use_on(&mut context),
+        InteractionResult::Success
+    );
+    assert!(player.inventory.lock().get_item_in_hand(hand).is_empty());
+    let frames = world.get_entities_in_aabb_matching(
+        &WorldAabb::of_size(attachment.get_center(), 1.0, 1.0, 1.0),
+        |entity| entity.entity_type() == &vanilla_entities::GLOW_ITEM_FRAME,
+    );
+    let [placed_frame] = frames.as_slice() else {
+        panic!("using the item should place one glow frame");
+    };
+    let map = MapItem::create(world, support.x(), support.z(), 0, true, false);
+    let map_id = *map.get(MAP_ID).expect("filled map ID");
+    player.inventory.lock().set_item_in_hand(hand, map);
+    assert_eq!(
+        placed_frame.interact(&player, hand, DVec3::ZERO),
+        InteractionResult::Success
+    );
+
+    let chunk = holder.try_chunk(ChunkStatus::Full).expect("ready chunk");
+    let prepared = ChunkStorage::prepare_chunk_save(chunk, ChunkStatus::Full, &frames, true)
+        .expect("full chunk should prepare for saving");
+    assert_eq!(prepared.persistent.entities.len(), 1);
+    let loaded = ChunkStorage::persistent_to_chunk(
+        &prepared.persistent,
+        pos,
+        ChunkStatus::Full,
+        holder.min_y(),
+        holder.height(),
+        Weak::new(),
+    );
+    let [entity] = loaded.pending_entities.as_slice() else {
+        panic!("glow item frame should survive chunk load");
+    };
+    assert_eq!(entity.entity_type(), &vanilla_entities::GLOW_ITEM_FRAME);
+    let loaded_frame = entity
+        .cast::<dyn ItemFrame>()
+        .expect("loaded item frame behavior");
+    assert_eq!(loaded_frame.block_position(), attachment);
+    assert_eq!(loaded_frame.direction(), direction);
+    let item = loaded_frame.item();
+    assert!(item.is(&vanilla_items::FILLED_MAP));
+    assert_eq!(item.get(MAP_ID), Some(&map_id));
+}
+
+#[test]
 fn runtime_entity_passengers_save_nested_and_load_flattened_for_registration() {
     init_globals();
 
     let pos = ChunkPos::new(0, 0);
     let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
     let chunk = proto;
-    let vehicle: SharedEntity = Arc::new(EndCrystalEntity::new(
+    let vehicle: SharedEntity = EndCrystalEntity::new(
         &vanilla_entities::END_CRYSTAL,
         next_entity_id(),
         DVec3::new(5.5, 6.0, 7.5),
         Weak::new(),
-    ));
-    let passenger: SharedEntity = Arc::new(EndCrystalEntity::new(
+    );
+    let passenger: SharedEntity = EndCrystalEntity::new(
         &vanilla_entities::END_CRYSTAL,
         next_entity_id(),
         DVec3::new(5.5, 8.0, 7.5),
         Weak::new(),
-    ));
+    );
     EntityBase::restore_passenger_relationship(&vehicle, &passenger);
     let vehicle_uuid = vehicle.uuid();
     let passenger_uuid = passenger.uuid();
@@ -581,12 +747,12 @@ fn runtime_entity_passengers_skip_non_serializable_entities_like_vanilla() {
     let pos = ChunkPos::new(0, 0);
     let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
     let chunk = proto;
-    let vehicle: SharedEntity = Arc::new(EndCrystalEntity::new(
+    let vehicle: SharedEntity = EndCrystalEntity::new(
         &vanilla_entities::END_CRYSTAL,
         next_entity_id(),
         DVec3::new(5.5, 6.0, 7.5),
         Weak::new(),
-    ));
+    );
     let passenger: SharedEntity = TestEntity::shared(
         next_entity_id(),
         DVec3::new(5.5, 8.0, 7.5),
@@ -627,87 +793,15 @@ fn runtime_entity_passengers_skip_non_serializable_entities_like_vanilla() {
 }
 
 #[test]
-fn unimplemented_block_entities_preserve_nbt_through_proto_save_load() {
-    init_globals();
-
-    let pos = ChunkPos::new(0, 0);
-    let block_pos = BlockPos::new(4, 4, 6);
-    let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
-    let banner = REGISTRY
-        .blocks
-        .get_default_state_id(&vanilla_blocks::WHITE_BANNER);
-    proto.set_block_state_for_generation(
-        ChunkStatus::Features,
-        block_pos,
-        banner,
-        UpdateFlags::UPDATE_NONE,
-    );
-
-    let mut nbt = NbtCompound::new();
-    nbt.insert("LootTable", "minecraft:chests/simple_dungeon");
-    nbt.insert("LootTableSeed", 42_i64);
-    let mut components = NbtCompound::new();
-    components.insert("minecraft:repair_cost", 3_i32);
-    nbt.insert("components", components);
-    let entity = BLOCK_ENTITIES.create_and_load_owned_or_unimplemented(
-        &vanilla_block_entity_types::BANNER,
-        proto.level_weak(),
-        block_pos,
-        banner,
-        nbt,
-    );
-    assert!(proto.set_block_entity(entity));
-
-    let chunk = proto;
-    let Some(prepared) =
-        ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Features, &[], false)
-    else {
-        panic!("dirty proto chunk should prepare for saving");
-    };
-    assert_eq!(prepared.persistent.block_entities.len(), 1);
-
-    let loaded = ChunkStorage::persistent_to_chunk(
-        &prepared.persistent,
-        pos,
-        ChunkStatus::Features,
-        0,
-        16,
-        Weak::new(),
-    );
-    let loaded_proto = loaded.chunk;
-    let Some(loaded_entity) = loaded_proto.get_block_entity(block_pos) else {
-        panic!("unimplemented block entity should survive chunk load");
-    };
-
-    let mut saved = NbtCompound::new();
-    assert_eq!(
-        loaded_entity.get_type().id(),
-        vanilla_block_entity_types::BANNER.id()
-    );
-    loaded_entity.save_additional(&mut saved);
-
-    assert_eq!(
-        saved.string("LootTable").map(ToString::to_string),
-        Some("minecraft:chests/simple_dungeon".to_owned())
-    );
-    assert_eq!(saved.long("LootTableSeed"), Some(42));
-    assert_eq!(loaded_entity.collect_components().get(REPAIR_COST), Some(3));
-}
-
-#[test]
 fn living_mob_health_and_effects_roundtrip_with_chunk_entities() {
     init_globals();
 
     let world_fixture = fresh_test_world("living_entity_persistence");
     let pos = DVec3::new(1.5, 64.0, 1.5);
-    let pig: SharedEntity = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
-        next_entity_id(),
-        pos,
-        Weak::new(),
-    ));
+    let pig: SharedEntity =
+        PigEntity::new(&vanilla_entities::PIG, next_entity_id(), pos, Weak::new());
     let living = pig
-        .as_living_entity()
+        .cast::<Living<'_>>()
         .expect("pig should be a living entity");
     living.set_health(7.5);
     living.add_mob_effect(ActiveMobEffect::with_duration(
@@ -716,7 +810,7 @@ fn living_mob_health_and_effects_roundtrip_with_chunk_entities() {
         1,
     ));
 
-    let persistent = ChunkStorage::entities_to_persistent(&[pig]);
+    let persistent = ChunkStorage::entities_to_persistent(slice::from_ref(&pig));
     assert_eq!(persistent.len(), 1);
     assert!(!persistent[0].nbt_data.is_empty());
 
@@ -725,10 +819,10 @@ fn living_mob_health_and_effects_roundtrip_with_chunk_entities() {
         ChunkStorage::persistent_to_entity_at_level(&persistent[0], ChunkPos::new(0, 0), &level)
             .expect("saved pig should load");
     let living = loaded
-        .as_living_entity()
+        .cast::<Living<'_>>()
         .expect("loaded pig should be a living entity");
 
-    assert_eq!(living.get_health(), 7.5);
+    assert_eq!(living.health(), 7.5);
     let effect = living
         .living_base()
         .mob_effect(vanilla_mob_effects::HASTE)

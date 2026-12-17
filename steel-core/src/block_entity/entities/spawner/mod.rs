@@ -7,9 +7,9 @@ mod tests;
 
 use std::sync::{Arc, Weak};
 
-use base_spawner::EVENT_SPAWN;
 use simdnbt::borrow::BaseNbtCompound as BorrowedNbtCompound;
 use simdnbt::owned::NbtCompound;
+
 use steel_registry::data_components::components::EntityData;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::{vanilla_block_entity_types, vanilla_blocks};
@@ -17,7 +17,7 @@ use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
 
 use crate::block_entity::{BlockEntity, BlockEntityBase};
 use crate::world::World;
-
+use base_spawner::EVENT_SPAWN;
 pub use base_spawner::{BaseSpawner, BaseSpawnerConfig};
 pub use spawn_data::{CustomSpawnRules, EquipmentTable, LightRange, SpawnData, WeightedSpawnData};
 

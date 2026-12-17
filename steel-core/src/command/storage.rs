@@ -9,13 +9,14 @@ use std::{
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use simdnbt::owned::{NbtCompound, read_compound};
+
+use steel_utils::saved_data::names as saved_data_names;
 use steel_utils::{
     Identifier,
     locks::{AsyncMutex, SyncRwLock},
 };
 
 use crate::{server::worlds::WorldMap, world::World};
-use steel_utils::saved_data::names as saved_data_names;
 
 #[derive(Default, Deserialize, Serialize)]
 struct PersistentCommandStorage {
@@ -223,9 +224,9 @@ mod tests {
     };
 
     use simdnbt::owned::{NbtCompound, NbtTag};
-    use steel_utils::Identifier;
     use tokio::fs;
 
+    use steel_utils::Identifier;
     use steel_utils::saved_data::SavedDataManager;
 
     use super::*;

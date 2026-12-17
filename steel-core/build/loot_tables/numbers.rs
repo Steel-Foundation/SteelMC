@@ -1,10 +1,12 @@
-use super::{Compiler, TokenStream, quote};
+use std::{fmt, marker::PhantomData};
+
 use enum_dispatch::enum_dispatch;
 use serde::{
     Deserialize, Deserializer,
     de::{self, MapAccess, Visitor},
 };
-use std::{fmt, marker::PhantomData};
+
+use super::{Compiler, TokenStream, quote};
 
 impl Compiler {
     pub(super) fn int_provider(&mut self, provider: &ContextIntProvider) -> TokenStream {
