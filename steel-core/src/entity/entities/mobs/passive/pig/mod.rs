@@ -192,7 +192,7 @@ impl PigEntity {
             .level()
             .and_then(|world| world.get_entity_by_id(self.id()))
         {
-            player.start_riding(&pig);
+            player.start_riding(&pig, false);
         }
         Some(InteractionResult::Success)
     }
