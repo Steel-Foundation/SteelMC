@@ -1,5 +1,6 @@
 use std::{fmt, sync::Arc};
 
+use chrono::{DateTime, Utc};
 use glam::DVec3;
 use simdnbt::owned::NbtCompound;
 use text_components::TextComponent;
@@ -58,6 +59,7 @@ use crate::command::brigadier::{
     SuggestionsBuilder,
 };
 use crate::command::execution::compound_tag::parse_compound_tag;
+use crate::command::execution::duration::{parse_duration, suggest_duration_units};
 use crate::command::incorrectly_typed_argument;
 use crate::command::protocol::protocol_argument_type;
 use crate::entity::{ENTITIES, EntityAnchor};
@@ -193,6 +195,10 @@ impl SteelArgumentType {
 
     pub(crate) fn time(minimum: i32) -> Self {
         Self::new(TimeParser { minimum })
+    }
+
+    pub(crate) fn duration() -> Self {
+        Self::new(DurationParser)
     }
 
     pub(crate) fn swing_animation() -> Self {
@@ -609,6 +615,7 @@ macro_rules! argument_value_wrapper {
 }
 
 argument_value_wrapper!(TimeValue(i32), "steel:command/value/time");
+argument_value_wrapper!(DurationValue(DateTime<Utc>), "steel:command/value/duration");
 argument_value_wrapper!(ObjectiveValue(Box<str>), "steel:command/value/objective");
 argument_value_wrapper!(GameModeValue(GameType), "steel:command/value/game_mode");
 argument_value_wrapper!(DomainValue(Box<str>), "steel:command/value/domain");
@@ -775,6 +782,24 @@ impl SteelArgumentParser for TimeParser {
         (ProtocolArgumentType::Time { min: self.minimum }, None)
     }
 }
+
+unit_argument_parser!(
+    DurationParser,
+    "steel:command/parser/duration",
+    DurationValue,
+    parse | reader,
+    _source | { parse_duration(reader).map(DurationValue) },
+    suggest | _context,
+    builder | {
+        suggest_duration_units(builder);
+    },
+    protocol(
+        ProtocolArgumentType::String {
+            behavior: ArgumentStringTypeBehavior::SingleWord
+        },
+        Some(ProtocolSuggestionType::AskServer)
+    )
+);
 
 unit_argument_parser!(
     BlockPosParser,

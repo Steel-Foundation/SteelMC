@@ -1,6 +1,9 @@
 //! Steel-owned built-in command declarations.
 
 pub mod advancement;
+mod ban;
+mod ban_ip;
+mod banlist;
 mod clear;
 mod damage;
 mod defaultgamemode;
@@ -23,6 +26,8 @@ mod locate;
 mod me;
 mod msg;
 mod operator;
+mod pardon;
+mod pardon_ip;
 mod perf;
 mod perms;
 mod playsound;
@@ -92,6 +97,9 @@ pub(crate) fn create_registered_dispatcher(
     // Administrative wildcards stay valid at runtime but are not autocomplete candidates.
     permissions.declare_permission(perms::METADATA_PERMISSION)?;
     builder.register(advancement::registration())?;
+    builder.register(ban::registration())?;
+    builder.register(ban_ip::registration())?;
+    builder.register(banlist::registration())?;
     builder.register(clear::registration())?;
     builder.register(operator::deop_registration())?;
     builder.register(damage::registration())?;
@@ -114,6 +122,8 @@ pub(crate) fn create_registered_dispatcher(
     builder.register(me::registration())?;
     builder.register(msg::registration())?;
     builder.register(operator::op_registration())?;
+    builder.register(pardon::registration())?;
+    builder.register(pardon_ip::registration())?;
     builder.register(perf::registration())?;
     builder.register(perms::registration())?;
     builder.register(playsound::registration())?;
@@ -196,6 +206,9 @@ mod tests {
             names,
             [
                 "advancement",
+                "ban",
+                "ban-ip",
+                "banlist",
                 "clear",
                 "deop",
                 "damage",
@@ -221,6 +234,8 @@ mod tests {
                 "tell",
                 "w",
                 "op",
+                "pardon",
+                "pardon-ip",
                 "perf",
                 "perms",
                 "playsound",
