@@ -27,7 +27,7 @@ use steel_utils::{
 
 use super::{
     BiomeOrTag, BlockInput, BlockPredicate, CommandArgumentSource, Coordinates, IntRange,
-    ItemPredicate, ScoreHolderArgument, StructureOrTagKey, WorldArgument,
+    ItemPredicate, PoiOrTag, ScoreHolderArgument, StructureOrTagKey, WorldArgument,
     biome::{parse_biome_or_tag, suggest_biomes},
     block::{parse_block_input, parse_block_predicate, suggest_block_inputs, suggest_blocks},
     coordinates::{
@@ -37,7 +37,11 @@ use super::{
     item_predicate::{parse_item_predicate, suggest_item_predicate},
     message::Message,
     nbt::parse_nbt_path,
-    permission::{PermissionGroupParser, PermissionMetadataParser, PermissionRuleParser},
+    permission::{
+        PermissionCollectionMemberParser, PermissionCollectionParser, PermissionGroupParser,
+        PermissionGroupRuleParser, PermissionMetadataParser, PermissionRuleParser,
+    },
+    poi::{parse_poi_or_tag, suggest_pois},
     profile::{GameProfileParser, GameProfileSuggestionMode},
     score::{parse_int_range, parse_score_holder, suggest_score_holders},
     selector::{EntitySelector, parse_entity_selector, suggest_entity_selector},
@@ -281,8 +285,12 @@ impl SteelArgumentType {
         Self::new(PermissionRuleParser::user_owned())
     }
 
-    pub(crate) fn group_permission_rule() -> Self {
-        Self::new(PermissionRuleParser::group_owned())
+    pub(crate) fn add_group_rule() -> Self {
+        Self::new(PermissionGroupRuleParser::for_add())
+    }
+
+    pub(crate) fn remove_group_rule() -> Self {
+        Self::new(PermissionGroupRuleParser::for_remove())
     }
 
     pub(crate) fn permission_metadata() -> Self {
@@ -298,7 +306,39 @@ impl SteelArgumentType {
     }
 
     pub(crate) fn permission_group(require_existing: bool) -> Self {
-        Self::new(PermissionGroupParser { require_existing })
+        Self::new(PermissionGroupParser::new(require_existing))
+    }
+
+    pub(crate) fn default_group_add() -> Self {
+        Self::new(PermissionGroupParser::for_default_add())
+    }
+
+    pub(crate) fn default_group_remove() -> Self {
+        Self::new(PermissionGroupParser::for_default_remove())
+    }
+
+    pub(crate) fn command_block_group_add() -> Self {
+        Self::new(PermissionGroupParser::for_command_block_add())
+    }
+
+    pub(crate) fn command_block_group_remove() -> Self {
+        Self::new(PermissionGroupParser::for_command_block_remove())
+    }
+
+    pub(crate) fn op_group_set() -> Self {
+        Self::new(PermissionGroupParser::for_op())
+    }
+
+    pub(crate) fn permission_collection() -> Self {
+        Self::new(PermissionCollectionParser)
+    }
+
+    pub(crate) fn add_permission_collection_member() -> Self {
+        Self::new(PermissionCollectionMemberParser::for_add())
+    }
+
+    pub(crate) fn remove_permission_collection_member() -> Self {
+        Self::new(PermissionCollectionMemberParser::for_remove())
     }
 
     pub(crate) fn score_holders() -> Self {
@@ -315,6 +355,10 @@ impl SteelArgumentType {
 
     pub(crate) fn biome_or_tag() -> Self {
         Self::new(BiomeOrTagParser)
+    }
+
+    pub(crate) fn poi_or_tag() -> Self {
+        Self::new(PoiOrTagParser)
     }
 
     pub(crate) fn structure_or_tag_key() -> Self {
@@ -545,6 +589,7 @@ impl_downcast_type!(EntitySelector, "steel:command/value/entity_selector");
 impl_downcast_type!(ScoreHolderArgument, "steel:command/value/score_holder");
 impl_downcast_type!(IntRange, "steel:command/value/int_range");
 impl_downcast_type!(BiomeOrTag, "steel:command/value/biome_or_tag");
+impl_downcast_type!(PoiOrTag, "steel:command/value/poi_or_tag");
 impl_downcast_type!(
     StructureOrTagKey,
     "steel:command/value/structure_or_tag_key"
@@ -1021,6 +1066,23 @@ unit_argument_parser!(
     protocol(
         ProtocolArgumentType::ResourceOrTag {
             identifier: "minecraft:worldgen/biome",
+        },
+        Some(ProtocolSuggestionType::AskServer),
+    )
+);
+unit_argument_parser!(
+    PoiOrTagParser,
+    "steel:command/parser/poi_or_tag",
+    PoiOrTag,
+    parse | reader,
+    _source | { parse_poi_or_tag(reader) },
+    suggest | _context,
+    builder | {
+        suggest_pois(builder);
+    },
+    protocol(
+        ProtocolArgumentType::ResourceOrTag {
+            identifier: "minecraft:point_of_interest_type",
         },
         Some(ProtocolSuggestionType::AskServer),
     )

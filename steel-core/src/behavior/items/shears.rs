@@ -4,7 +4,10 @@
 //! vanilla `ShearsItem.useOn`.
 
 use steel_macros::item_behavior;
-use steel_registry::{blocks::block_state_ext::BlockStateExt, sound_events, vanilla_game_events};
+use steel_registry::blocks::block_state_ext::BlockStateExt;
+use steel_registry::item_stack::ItemStack;
+use steel_registry::vanilla_block_tags::BlockTag;
+use steel_registry::{sound_events, vanilla_game_events};
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
 use crate::behavior::blocks::vegetation::GrowingPlantHeadBehavior;
@@ -37,6 +40,16 @@ impl ShearsItem {
 }
 
 impl ItemBehavior for ShearsItem {
+    fn item_damage_per_block(&self, stack: &ItemStack, state: BlockStateId) -> Option<i32> {
+        let tool = stack.get_tool()?;
+        let damage = if state.get_block().has_tag(BlockTag::FIRE) {
+            0
+        } else {
+            tool.damage_per_block
+        };
+        Some(damage)
+    }
+
     fn use_on(&self, context: &mut UseOnContext) -> InteractionResult {
         let pos = context.hit_result.block_pos;
         let state = context.world.get_block_state(pos);
