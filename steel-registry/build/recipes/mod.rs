@@ -32,10 +32,7 @@ pub(crate) fn slot_display_types() -> TokenStream {
     }
 
     const SOURCE: &str = "build_assets/slot_display_types.json";
-    println!("cargo:rerun-if-changed={SOURCE}");
-    let source = fs::read_to_string(SOURCE).unwrap_or_else(|error| panic!("{SOURCE}: {error}"));
-    let entries: Vec<Entry> =
-        serde_json::from_str(&source).unwrap_or_else(|error| panic!("{SOURCE}: {error}"));
+    let entries: Vec<Entry> = crate::generator_functions::read_json_asset(SOURCE);
     let Some(item_stack) = entries
         .iter()
         .find(|entry| entry.key == "minecraft:item_stack")

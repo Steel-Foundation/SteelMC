@@ -171,7 +171,7 @@ impl FurnaceContainer {
     fn consume_fuel(&mut self) -> Option<ItemStack> {
         let fuel = &mut self.items[SLOT_FUEL];
         let remainder = fuel.item().get_crafting_remainder();
-        fuel.shrink(1);
+        fuel.shrink_one();
         if remainder.is_empty() {
             return None;
         }

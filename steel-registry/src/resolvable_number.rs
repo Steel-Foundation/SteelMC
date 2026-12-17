@@ -98,10 +98,22 @@ impl HashComponent for ResolvableInt {
 }
 
 /// A literal value or a reference to a registered `minecraft:context_float_provider`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum ResolvableFloat {
     Constant(f32),
     Reference(Identifier),
+}
+
+impl PartialEq for ResolvableFloat {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Constant(left), Self::Constant(right)) => {
+                (left.is_nan() && right.is_nan()) || left.to_bits() == right.to_bits()
+            }
+            (Self::Reference(left), Self::Reference(right)) => left == right,
+            _ => false,
+        }
+    }
 }
 
 impl ResolvableFloat {
