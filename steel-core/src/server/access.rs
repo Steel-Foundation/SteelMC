@@ -109,46 +109,46 @@ mod reason_json_string_format {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
 /// A [`BanEntry`] represent a ban. It can be a Banned Player (by `UUID`) or a Banned IP (by `IpAddr`)
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct BanEntry<K> {
     /// The ban target (a `UUID` or an `IpAddr`)
     pub target: K,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     /// Used only when banning a player.
     ///
     /// When banning a player, this attribute is the player username
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(with = "local_datetime_format")]
     /// When was the ban created
+    #[serde(with = "local_datetime_format")]
     pub created: DateTime<Utc>,
     /// Who created the ban
     pub source: String,
-    #[serde(with = "local_datetime_or_forever_format")]
     /// When the ban expire if he does expire
+    #[serde(with = "local_datetime_or_forever_format")]
     pub expires: Option<DateTime<Utc>>,
-    #[serde(with = "reason_json_string_format")]
     /// The ban reason.
     ///
     /// If `None`, the player will see `You are banned from this server`,
     /// and in the banned file, it will be `Banned by an operator.`
+    #[serde(with = "reason_json_string_format")]
     pub reason: Option<TextComponent>,
 }
 
 impl<K> BanEntry<K> {
-    #[must_use]
     /// Check if the ban is expired
+    #[must_use]
     pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
         self.expires.is_some_and(|exp| exp <= now)
     }
 }
 
+/// Represent the ban file, where all the bans are saved on disk.
 #[derive(Serialize, Deserialize)]
 #[serde(bound(serialize = "K: Serialize", deserialize = "K: Deserialize<'de>"))]
-/// Represent the ban file, where all the bans are saved on disk.
 struct BanListFile<K> {
-    #[serde(default)]
     /// All the bans
+    #[serde(default)]
     entries: Vec<BanEntry<K>>,
 }
 
@@ -210,9 +210,9 @@ impl<K: Eq + Hash + Clone> BanList<K> {
         }
     }
 
-    #[must_use]
     /// Return a [`BanEntry<K>`] if target is in [`Self::entries`].
     /// Else, return `None`
+    #[must_use]
     pub fn get(&self, target: &K) -> Option<&BanEntry<K>> {
         let entry = self.entries.get(target)?;
         if entry.is_expired(Utc::now()) {
@@ -222,8 +222,8 @@ impl<K: Eq + Hash + Clone> BanList<K> {
         }
     }
 
-    #[must_use]
     /// Get all the [`BanEntry<K>`], except the one who are expired.
+    #[must_use]
     pub fn values(&self) -> Vec<BanEntry<K>> {
         let now = Utc::now();
         self.entries
@@ -259,8 +259,8 @@ impl Default for AccessControl {
 }
 
 impl AccessControl {
-    #[must_use]
     /// Create a new [`AccessControl`], by instantiating [`Self::player_bans`] and [`Self::ip_bans`] with Default.
+    #[must_use]
     pub fn new() -> Self {
         Self {
             state: SyncRwLock::new(AccessControlState {

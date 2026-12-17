@@ -7,6 +7,15 @@ use crate::command::brigadier::{
     CommandSyntaxError, CommandSyntaxErrorKind, StringReader, SuggestionsBuilder,
 };
 
+const SECONDS_PER_MINUTE: i64 = 60;
+const SECONDS_PER_HOUR: i64 = 60 * SECONDS_PER_MINUTE;
+const SECONDS_PER_DAY: i64 = 24 * SECONDS_PER_HOUR;
+const SECONDS_PER_WEEK: i64 = 7 * SECONDS_PER_DAY;
+/// Calendar months are approximated as 30 days.
+const SECONDS_PER_MONTH: i64 = 30 * SECONDS_PER_DAY;
+/// Leap years are ignored.
+const SECONDS_PER_YEAR: i64 = 365 * SECONDS_PER_DAY;
+
 pub fn parse_duration(reader: &mut StringReader<'_>) -> Result<DateTime<Utc>, CommandSyntaxError> {
     let value = reader.read_int()?;
     if value < 0 {
@@ -17,12 +26,12 @@ pub fn parse_duration(reader: &mut StringReader<'_>) -> Result<DateTime<Utc>, Co
     let unit = reader.read_unquoted_string();
     let seconds_per_unit: i64 = match unit {
         "s" => 1,
-        "min" => 60,
-        "h" => 60 * 60,
-        "d" => 60 * 60 * 24,
-        "w" => 60 * 60 * 24 * 7,
-        "mo" => 60 * 60 * 24 * 30,
-        "y" => 60 * 60 * 24 * 365,
+        "min" => SECONDS_PER_MINUTE,
+        "h" => SECONDS_PER_HOUR,
+        "d" => SECONDS_PER_DAY,
+        "w" => SECONDS_PER_WEEK,
+        "mo" => SECONDS_PER_MONTH,
+        "y" => SECONDS_PER_YEAR,
         _ => {
             return Err(reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(
                 TextComponent::from(&translations::ARGUMENT_TIME_INVALID_UNIT),
