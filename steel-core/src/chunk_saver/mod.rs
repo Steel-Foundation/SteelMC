@@ -30,6 +30,8 @@
 //! - **Homogeneous section optimization** (single block type = no bit array)
 //! - **zstd compression** per-chunk for good compression ratios
 
+#[cfg(feature = "benchmark-support")]
+pub mod benchmark_support;
 mod bit_pack;
 mod format;
 mod ram_only;
