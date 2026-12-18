@@ -279,7 +279,7 @@ impl ChunkNode {
 }
 
 pub(super) struct RegionTile {
-    pub(super) nodes: Box<[Option<ChunkNode>]>,
+    nodes: Option<Box<[Option<ChunkNode>]>>,
     ss_r8: [u16; TILE_LEN],
     biomes_r1: [u8; TILE_LEN],
     terrain_r1: [u8; TILE_LEN],
@@ -290,9 +290,8 @@ pub(super) struct RegionTile {
 
 impl RegionTile {
     pub(super) fn new_boxed() -> Box<Self> {
-        let nodes = iter::repeat_with(|| None).take(TILE_LEN).collect();
         Box::new(Self {
-            nodes,
+            nodes: None,
             ss_r8: [0; TILE_LEN],
             biomes_r1: [0; TILE_LEN],
             terrain_r1: [0; TILE_LEN],
@@ -300,6 +299,49 @@ impl RegionTile {
             active_count: 0,
             ring_refcount: 0,
         })
+    }
+
+    #[inline]
+    pub(super) fn node(&self, idx: usize) -> Option<&ChunkNode> {
+        self.nodes.as_deref().and_then(|nodes| nodes[idx].as_ref())
+    }
+
+    #[inline]
+    pub(super) fn node_mut(&mut self, idx: usize) -> Option<&mut ChunkNode> {
+        self.nodes
+            .as_deref_mut()
+            .and_then(|nodes| nodes[idx].as_mut())
+    }
+
+    pub(super) fn insert_node(&mut self, idx: usize, node: ChunkNode) {
+        let nodes = self
+            .nodes
+            .get_or_insert_with(|| iter::repeat_with(|| None).take(TILE_LEN).collect());
+        debug_assert!(nodes[idx].is_none());
+        nodes[idx] = Some(node);
+        self.active_count += 1;
+    }
+
+    pub(super) fn take_node(&mut self, idx: usize) -> Option<ChunkNode> {
+        let node = self.nodes.as_deref_mut()?.get_mut(idx)?.take()?;
+        self.active_count = self.active_count.saturating_sub(1);
+        if self.active_count == 0 {
+            self.nodes = None;
+        }
+        Some(node)
+    }
+
+    pub(super) fn for_each_node_mut(&mut self, mut f: impl FnMut(&mut ChunkNode)) {
+        if let Some(nodes) = self.nodes.as_deref_mut() {
+            for node in nodes.iter_mut().flatten() {
+                f(node);
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) const fn has_nodes(&self) -> bool {
+        self.nodes.is_some()
     }
 
     #[inline]
@@ -339,7 +381,8 @@ impl RegionTile {
             Ring::StructureStarts => {
                 for_each_slice_cell(slice, |idx, pos| {
                     self.ss_r8[idx] += 1;
-                    if self.ss_r8[idx] == SS_R8_THRESHOLD && self.nodes[idx].is_some() {
+                    debug_assert!(self.ss_r8[idx] <= SS_R8_THRESHOLD);
+                    if self.ss_r8[idx] == SS_R8_THRESHOLD && self.node(idx).is_some() {
                         on_threshold(self, idx, pos);
                     }
                 });
@@ -347,7 +390,8 @@ impl RegionTile {
             Ring::Biomes => {
                 for_each_slice_cell(slice, |idx, pos| {
                     self.biomes_r1[idx] += 1;
-                    if self.biomes_r1[idx] == RING_R1_THRESHOLD && self.nodes[idx].is_some() {
+                    debug_assert!(self.biomes_r1[idx] <= RING_R1_THRESHOLD);
+                    if self.biomes_r1[idx] == RING_R1_THRESHOLD && self.node(idx).is_some() {
                         on_threshold(self, idx, pos);
                     }
                 });
@@ -355,7 +399,8 @@ impl RegionTile {
             Ring::Terrain => {
                 for_each_slice_cell(slice, |idx, pos| {
                     self.terrain_r1[idx] += 1;
-                    if self.terrain_r1[idx] == RING_R1_THRESHOLD && self.nodes[idx].is_some() {
+                    debug_assert!(self.terrain_r1[idx] <= RING_R1_THRESHOLD);
+                    if self.terrain_r1[idx] == RING_R1_THRESHOLD && self.node(idx).is_some() {
                         on_threshold(self, idx, pos);
                     }
                 });
@@ -363,7 +408,8 @@ impl RegionTile {
             Ring::InitializeLight => {
                 for_each_slice_cell(slice, |idx, pos| {
                     self.init_light_r1[idx] += 1;
-                    if self.init_light_r1[idx] == RING_R1_THRESHOLD && self.nodes[idx].is_some() {
+                    debug_assert!(self.init_light_r1[idx] <= RING_R1_THRESHOLD);
+                    if self.init_light_r1[idx] == RING_R1_THRESHOLD && self.node(idx).is_some() {
                         on_threshold(self, idx, pos);
                     }
                 });
@@ -386,7 +432,7 @@ impl RegionTile {
                 for_each_slice_cell(slice, |idx, _| {
                     let was_full = self.ss_r8[idx] == SS_R8_THRESHOLD;
                     self.ss_r8[idx] = self.ss_r8[idx].saturating_sub(1);
-                    if was_full && let Some(node) = self.nodes[idx].as_mut() {
+                    if was_full && let Some(node) = self.node_mut(idx) {
                         on_dropped_below(node);
                     }
                 });
@@ -395,7 +441,7 @@ impl RegionTile {
                 for_each_slice_cell(slice, |idx, _| {
                     let was_full = self.biomes_r1[idx] == RING_R1_THRESHOLD;
                     self.biomes_r1[idx] = self.biomes_r1[idx].saturating_sub(1);
-                    if was_full && let Some(node) = self.nodes[idx].as_mut() {
+                    if was_full && let Some(node) = self.node_mut(idx) {
                         on_dropped_below(node);
                     }
                 });
@@ -404,7 +450,7 @@ impl RegionTile {
                 for_each_slice_cell(slice, |idx, _| {
                     let was_full = self.terrain_r1[idx] == RING_R1_THRESHOLD;
                     self.terrain_r1[idx] = self.terrain_r1[idx].saturating_sub(1);
-                    if was_full && let Some(node) = self.nodes[idx].as_mut() {
+                    if was_full && let Some(node) = self.node_mut(idx) {
                         on_dropped_below(node);
                     }
                 });
@@ -413,7 +459,7 @@ impl RegionTile {
                 for_each_slice_cell(slice, |idx, _| {
                     let was_full = self.init_light_r1[idx] == RING_R1_THRESHOLD;
                     self.init_light_r1[idx] = self.init_light_r1[idx].saturating_sub(1);
-                    if was_full && let Some(node) = self.nodes[idx].as_mut() {
+                    if was_full && let Some(node) = self.node_mut(idx) {
                         on_dropped_below(node);
                     }
                 });

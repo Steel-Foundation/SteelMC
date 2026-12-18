@@ -1530,13 +1530,18 @@ mod tests {
         ];
 
         // Cover bits = 1 (2 states, both air-first and solid-first), 2 (4 states), 4 (8 states),
-        // and 8 (20 states, multiple air variants).
+        // 8 (20 states, multiple air variants), and 16 (>256 states).
+        let many_solids: Vec<BlockStateId> = (1_u16..=260)
+            .map(BlockStateId)
+            .filter(|&state| !is_stable_vanilla_air(state))
+            .collect();
         let cases: &[(&[BlockStateId], &[BlockStateId])] = &[
             (&[air], &solids[..1]),
             (&[solids[0]], &[air]),
             (&[air, cave_air], &solids[..2]),
             (&[air, cave_air, void_air], &solids[..5]),
             (&[air, cave_air, void_air], &solids[..17]),
+            (&[air, cave_air, void_air], &many_solids),
         ];
 
         for &(first_group, second_group) in cases {

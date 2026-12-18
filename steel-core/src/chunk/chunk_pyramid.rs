@@ -206,7 +206,7 @@ const fn const_max_status(a: Option<ChunkStatus>, b: Option<ChunkStatus>) -> Opt
 
 /// A task that generates a chunk.
 pub type ChunkStatusTask =
-    fn(Arc<WorldGenContext>, &ChunkStep, &Arc<ChunkHolderCache>, Arc<ChunkHolder>);
+    fn(&WorldGenContext, &ChunkStep, &Arc<ChunkHolderCache>, &Arc<ChunkHolder>);
 
 /// A chunk step (const-compatible).
 #[derive(Clone, Copy)]
@@ -244,11 +244,11 @@ impl ChunkStep {
     }
 }
 
-fn noop_task(
-    _context: Arc<WorldGenContext>,
+const fn noop_task(
+    _context: &WorldGenContext,
     _step: &ChunkStep,
     _cache: &Arc<ChunkHolderCache>,
-    _holder: Arc<ChunkHolder>,
+    _holder: &Arc<ChunkHolder>,
 ) {
 }
 

@@ -205,15 +205,17 @@ impl ChunkRequestHandle {
     ///
     /// Resolves `Arc<ChunkHolder>` once after commit so subsequent polls avoid map lookups
     /// and drop each holder reference as soon as it reaches the requested status.
-    pub(crate) fn poll_incrementally(&mut self) -> ChunkRequestState {
+    ///
+    /// Returns `Err` if any unresolved chunk holder recorded a fatal generation load error.
+    pub(crate) fn poll_incrementally(&mut self) -> Result<ChunkRequestState, Arc<io::Error>> {
         let Some(inner) = &self.inner else {
-            return ChunkRequestState::Cancelled;
+            return Ok(ChunkRequestState::Cancelled);
         };
         if inner.lease.positions.is_empty() {
-            return ChunkRequestState::Ready;
+            return Ok(ChunkRequestState::Ready);
         }
         if !inner.tickets_committed() {
-            return self.poll();
+            return Ok(self.poll());
         }
 
         let status = inner.status;
@@ -230,7 +232,7 @@ impl ChunkRequestHandle {
                     .chunks
                     .read_sync(&pos, |_, holder| Arc::clone(holder))
                 else {
-                    return self.poll();
+                    return Ok(self.poll());
                 };
                 if holder.try_chunk(status).is_none() {
                     unresolved.push(holder);
@@ -239,13 +241,19 @@ impl ChunkRequestHandle {
             self.pending_holders.insert(unresolved)
         };
 
+        for holder in pending.iter() {
+            if let Some(error) = holder.generation_load_error() {
+                return Err(error);
+            }
+        }
+
         if pending.is_empty() {
-            ChunkRequestState::Ready
+            Ok(ChunkRequestState::Ready)
         } else {
-            ChunkRequestState::Pending {
+            Ok(ChunkRequestState::Pending {
                 ready: total - pending.len(),
                 total,
-            }
+            })
         }
     }
 
@@ -441,7 +449,10 @@ mod tests {
             second.poll(),
             ChunkRequestState::Pending { ready: 1, total: 1 }
         );
-        assert_eq!(second.poll_incrementally(), second.poll());
+        assert_eq!(
+            second.poll_incrementally().expect("no load error"),
+            second.poll()
+        );
         assert!(second.pending_holders.is_none());
         assert!(second.ready_chunks().is_none());
         assert!(!second.tickets_committed());
@@ -449,7 +460,10 @@ mod tests {
         drive_request_until_ready(&world.chunk_map, &second);
         assert!(second.ready_chunks().is_some());
         assert!(second.tickets_committed());
-        assert_eq!(second.poll_incrementally(), ChunkRequestState::Ready);
+        assert_eq!(
+            second.poll_incrementally().expect("no load error"),
+            ChunkRequestState::Ready
+        );
         assert!(
             second
                 .pending_holders
@@ -463,7 +477,7 @@ mod tests {
         let fixture = fresh_test_world("chunk_request_notification");
         let world = &fixture.world;
         let chunk_map = &world.chunk_map;
-        chunk_map.stop_generation_refill_loop();
+        chunk_map.stop_generation_scheduler();
         let pos = ChunkPos::new(4, -7);
         let request =
             chunk_map.request_chunk(pos, ChunkStatus::StructureStarts, ChunkTicketKind::Map);

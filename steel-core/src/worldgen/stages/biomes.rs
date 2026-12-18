@@ -8,10 +8,10 @@ use crate::worldgen::generator::ChunkGenerator;
 use crate::worldgen::generator::context::WorldGenContext;
 
 pub(crate) fn generate(
-    context: Arc<WorldGenContext>,
+    context: &WorldGenContext,
     _step: &ChunkStep,
     _cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let chunk = holder
         .try_chunk(ChunkStatus::StructureReferences)

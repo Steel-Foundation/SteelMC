@@ -9,10 +9,10 @@ use crate::worldgen::generator::context::WorldGenContext;
 use crate::worldgen::region::WorldGenRegion;
 
 pub(crate) fn generate(
-    context: Arc<WorldGenContext>,
+    context: &WorldGenContext,
     step: &ChunkStep,
     cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let center = holder.get_pos();
 
@@ -25,6 +25,6 @@ pub(crate) fn generate(
     let region_random = context
         .generator
         .create_worldgen_region_random(world_seed, center);
-    let mut region = WorldGenRegion::new(context.as_ref(), step, cache, center, region_random);
+    let mut region = WorldGenRegion::new(context, step, cache, center, region_random);
     context.generator.apply_biome_decorations(&mut region);
 }

@@ -15,109 +15,109 @@ pub struct ChunkStatusTasks;
 /// All these functions are blocking.
 impl ChunkStatusTasks {
     pub fn empty(
-        context: Arc<WorldGenContext>,
+        context: &WorldGenContext,
         step: &ChunkStep,
         cache: &Arc<ChunkHolderCache>,
-        holder: Arc<ChunkHolder>,
+        holder: &Arc<ChunkHolder>,
     ) {
         stages::empty::generate(context, step, cache, holder);
     }
 
     pub fn generate_structure_starts(
-        context: Arc<WorldGenContext>,
+        context: &WorldGenContext,
         step: &ChunkStep,
         cache: &Arc<ChunkHolderCache>,
-        holder: Arc<ChunkHolder>,
+        holder: &Arc<ChunkHolder>,
     ) {
         stages::structures::generate_starts(context, step, cache, holder);
     }
 
     pub fn generate_structure_references(
-        context: Arc<WorldGenContext>,
+        context: &WorldGenContext,
         step: &ChunkStep,
         cache: &Arc<ChunkHolderCache>,
-        holder: Arc<ChunkHolder>,
+        holder: &Arc<ChunkHolder>,
     ) {
         stages::structures::generate_references(context, step, cache, holder);
     }
 
-    pub fn load_structure_starts(
-        context: Arc<WorldGenContext>,
+    pub const fn load_structure_starts(
+        context: &WorldGenContext,
         step: &ChunkStep,
         cache: &Arc<ChunkHolderCache>,
-        holder: Arc<ChunkHolder>,
+        holder: &Arc<ChunkHolder>,
     ) {
         stages::structures::load_starts(context, step, cache, holder);
     }
 
     pub fn generate_biomes(
-        context: Arc<WorldGenContext>,
+        context: &WorldGenContext,
         step: &ChunkStep,
         cache: &Arc<ChunkHolderCache>,
-        holder: Arc<ChunkHolder>,
+        holder: &Arc<ChunkHolder>,
     ) {
         stages::biomes::generate(context, step, cache, holder);
     }
 
     pub fn build_terrain(
-        context: Arc<WorldGenContext>,
+        context: &WorldGenContext,
         step: &ChunkStep,
         cache: &Arc<ChunkHolderCache>,
-        holder: Arc<ChunkHolder>,
+        holder: &Arc<ChunkHolder>,
     ) {
         stages::terrain::generate(context, step, cache, holder);
     }
 
     pub fn generate_features(
-        context: Arc<WorldGenContext>,
+        context: &WorldGenContext,
         step: &ChunkStep,
         cache: &Arc<ChunkHolderCache>,
-        holder: Arc<ChunkHolder>,
+        holder: &Arc<ChunkHolder>,
     ) {
         stages::features::generate(context, step, cache, holder);
     }
 
     pub fn initialize_light(
-        context: Arc<WorldGenContext>,
+        context: &WorldGenContext,
         step: &ChunkStep,
         cache: &Arc<ChunkHolderCache>,
-        holder: Arc<ChunkHolder>,
+        holder: &Arc<ChunkHolder>,
     ) {
         stages::light::initialize(context, step, cache, holder);
     }
 
     pub fn light(
-        context: Arc<WorldGenContext>,
+        context: &WorldGenContext,
         step: &ChunkStep,
         cache: &Arc<ChunkHolderCache>,
-        holder: Arc<ChunkHolder>,
+        holder: &Arc<ChunkHolder>,
     ) {
         stages::light::generate(context, step, cache, holder);
     }
 
     pub fn load_light(
-        context: Arc<WorldGenContext>,
+        context: &WorldGenContext,
         step: &ChunkStep,
         cache: &Arc<ChunkHolderCache>,
-        holder: Arc<ChunkHolder>,
+        holder: &Arc<ChunkHolder>,
     ) {
         stages::light::load(context, step, cache, holder);
     }
 
     pub fn generate_spawn(
-        context: Arc<WorldGenContext>,
+        context: &WorldGenContext,
         step: &ChunkStep,
         cache: &Arc<ChunkHolderCache>,
-        holder: Arc<ChunkHolder>,
+        holder: &Arc<ChunkHolder>,
     ) {
         stages::spawn::generate(context, step, cache, holder);
     }
 
     pub fn full(
-        context: Arc<WorldGenContext>,
+        context: &WorldGenContext,
         step: &ChunkStep,
         cache: &Arc<ChunkHolderCache>,
-        holder: Arc<ChunkHolder>,
+        holder: &Arc<ChunkHolder>,
     ) {
         stages::full::generate(context, step, cache, holder);
     }

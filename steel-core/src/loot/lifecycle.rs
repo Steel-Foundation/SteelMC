@@ -156,3 +156,57 @@ impl LootLifecycle {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::task::Poll;
+
+    use futures::poll;
+
+    use super::LootLifecycle;
+
+    #[tokio::test]
+    async fn save_barriers_overlap_while_excluding_loot() {
+        let lifecycle = LootLifecycle::default();
+
+        let barrier_a = lifecycle
+            .try_save_barrier()
+            .expect("idle lifecycle should grant save barrier");
+        let barrier_b = lifecycle
+            .try_save_barrier()
+            .expect("concurrent save barriers should be allowed");
+
+        let mut loot_fut = Box::pin(lifecycle.enter());
+        assert!(matches!(poll!(&mut loot_fut), Poll::Pending));
+
+        drop(barrier_a);
+        assert!(matches!(poll!(&mut loot_fut), Poll::Pending));
+
+        drop(barrier_b);
+        let _permit = loot_fut.await;
+        assert!(
+            lifecycle.try_save_barrier().is_none(),
+            "save barrier must not enter while loot permit is active"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelled_waiting_save_wakes_blocked_loot() {
+        let lifecycle = LootLifecycle::default();
+        let active_loot = lifecycle.enter().await;
+
+        let mut waiting_save = Box::pin(lifecycle.save_barrier());
+        assert!(matches!(poll!(&mut waiting_save), Poll::Pending));
+
+        let mut blocked_loot = Box::pin(lifecycle.enter());
+        assert!(
+            matches!(poll!(&mut blocked_loot), Poll::Pending),
+            "new loot should wait while a save barrier is waiting"
+        );
+
+        // Dropping the waiting save must release waiting_saves and wake blocked loot.
+        drop(waiting_save);
+        let _second_loot = blocked_loot.await;
+        drop(active_loot);
+    }
+}

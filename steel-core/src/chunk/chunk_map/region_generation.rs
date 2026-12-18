@@ -26,8 +26,8 @@ type RegionTask = Shared<BoxFuture<'static, Result<(), RegionGenerationError>>>;
 /// Why [`ChunkMap::generate_region`] could not generate a region.
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum RegionGenerationError {
-    /// The map has active or unloading holders, or its generation refill loop is running.
-    #[error("region generation needs an empty chunk map with its refill loop stopped")]
+    /// The map has active or unloading holders, or its generation scheduler is running.
+    #[error("region generation needs an empty chunk map with its generation scheduler stopped")]
     MapInUse,
     /// `min` exceeds `max` on an axis, or the region's dependency halo leaves the valid chunk range.
     #[error("invalid region bounds {min:?}..={max:?}")]
@@ -55,8 +55,8 @@ impl ChunkMap {
     /// whose steps may touch the same data run in a fixed order and the rest in parallel, so the
     /// result equals generating one chunk at a time and does not depend on thread scheduling.
     ///
-    /// The map must be empty with its refill loop stopped, and nothing else may drive it until
-    /// this returns. The holders have no tickets, so the map never unloads them.
+    /// The map must be empty with its generation scheduler stopped, and nothing else may drive
+    /// it until this returns. The holders have no tickets, so the map never unloads them.
     pub async fn generate_region(
         self: &Arc<Self>,
         min: ChunkPos,

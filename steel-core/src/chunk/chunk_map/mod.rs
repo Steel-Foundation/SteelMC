@@ -425,14 +425,14 @@ impl ChunkMap {
     }
 
     /// Starts (or resumes) background chunk generation worker dispatch.
-    pub fn start_generation_refill_loop(self: &Arc<Self>) {
+    pub fn start_generation_scheduler(self: &Arc<Self>) {
         self.install_light_gate_wake_callback();
         self.generation_scheduler.start(self);
     }
 
     /// Stops new chunk generation work from starting.
     /// In-flight generation steps finish and release their `task_tracker` tokens.
-    pub fn stop_generation_refill_loop(&self) {
+    pub fn stop_generation_scheduler(&self) {
         self.generation_scheduler.stop();
     }
 
@@ -583,14 +583,15 @@ impl ChunkMap {
         self.scheduling.is_receipt_committed(receipt)
     }
 
-    /// Schedules work for a worker's existing holder while its generation
-    /// dependencies are protected against chunk-source lifecycle changes.
+    /// Wakes generation workers for an existing active holder if it still permits `status`.
+    ///
+    /// Active holders are registered with the DAG scheduler by the chunk-source phase on the
+    /// tick thread, so async callers do not acquire `source_phase_guard`.
     pub(crate) fn schedule_existing_chunk_generation(
         self: &Arc<Self>,
         holder: &Arc<ChunkHolder>,
         status: ChunkStatus,
     ) -> bool {
-        let _source_phase_guard = self.source_phase_guard.lock();
         let active = self
             .chunks
             .read_sync(&holder.get_pos(), |_, active| Arc::ptr_eq(holder, active))
@@ -598,11 +599,6 @@ impl ChunkMap {
         if !active || holder.is_status_disallowed(status) {
             return false;
         }
-        let target = generation_status(holder.load_level())
-            .unwrap_or(status)
-            .max(status);
-        self.generation_scheduler
-            .register_or_update_chunk(holder.get_pos(), holder, target);
         self.install_light_gate_wake_callback();
         self.generation_scheduler.wake_workers(self);
         true

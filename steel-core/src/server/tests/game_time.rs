@@ -357,7 +357,7 @@ fn next_simulation_gate(server: &Server) -> bool {
 
 async fn stop_game_time_test_worlds(server: &Server) {
     for world in server.worlds.values() {
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
         world.chunk_map.task_tracker.close();
         world.chunk_map.task_tracker.wait().await;
     }

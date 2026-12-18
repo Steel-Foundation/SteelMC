@@ -103,7 +103,7 @@ fn advance_until_receipt(chunk_map: &Arc<ChunkMap>, receipt: ChunkTicketReceipt)
 }
 
 fn stop_chunk_tasks(world: &Arc<World>) {
-    world.chunk_map.stop_generation_refill_loop();
+    world.chunk_map.stop_generation_scheduler();
     world.chunk_map.task_tracker.close();
     world
         .chunk_map

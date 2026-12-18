@@ -481,6 +481,8 @@ impl SurfaceRuleTranspiler {
                 let Some(index) = self.block_state_names.iter().position(|n| n == name) else {
                     panic!("surface rule block {name} was not transpiled");
                 };
+                let index =
+                    u16::try_from(index).expect("surface rule block state index must fit in u16");
                 quote! { #path::Block(#index) }
             }
             SurfaceRuleJson::Sequence { sequence } => {

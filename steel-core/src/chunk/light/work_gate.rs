@@ -42,9 +42,18 @@ pub(crate) struct LightWorkWindowReservation {
     gate: Arc<LightWorkWindowGate>,
     center: ChunkPos,
     active: bool,
+    notify_on_drop: bool,
 }
 
 impl LightWorkWindowReservation {
+    /// Arms the gate's `on_release` callback on drop.
+    ///
+    /// Reservations created via [`LightWorkWindowGate::try_reserve_first`] start disarmed so
+    /// dropping or unwinding while a scheduler lock is still held cannot re-enter the lock.
+    pub(crate) const fn enable_on_release(&mut self) {
+        self.notify_on_drop = true;
+    }
+
     /// Releases the window without invoking `on_release`, for reservations
     /// aborted before work starts while holding a scheduler lock.
     pub(crate) fn abort(mut self) {
@@ -114,6 +123,7 @@ impl LightWorkWindowGate {
                 gate: Arc::clone(self),
                 center,
                 active: true,
+                notify_on_drop: false,
             },
             payload,
         ))
@@ -153,6 +163,7 @@ impl LightWorkWindowGate {
             gate: Arc::clone(self),
             center,
             active: true,
+            notify_on_drop: true,
         })
     }
 
@@ -174,7 +185,7 @@ impl Drop for LightWorkWindowReservation {
     fn drop(&mut self) {
         if self.active {
             self.active = false;
-            self.release_inner(true);
+            self.release_inner(self.notify_on_drop);
         }
     }
 }

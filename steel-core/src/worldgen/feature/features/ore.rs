@@ -251,6 +251,7 @@ impl FeatureDecorationRunner {
         let mut placed = 0_u64;
         let mut y_distances_squared = SmallVec::<[f64; 16]>::new();
         let mut z_distances_squared = SmallVec::<[f64; 16]>::new();
+        let mut active_section: Option<(PendingOreSectionKey, usize)> = None;
 
         for node in vein_nodes {
             let radius = node[3];
@@ -297,7 +298,6 @@ impl FeatureDecorationRunner {
                 tested.ensure_index_capacity(max_index);
             }
             let z_step = size_xz_y_usize.unwrap_or(0);
-            let mut active_section: Option<(PendingOreSectionKey, usize)> = None;
 
             if !PROFILE && batch_no_air_exposure && direct_tested {
                 collect_batched_ore_node_candidates(

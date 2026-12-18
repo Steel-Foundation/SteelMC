@@ -14,10 +14,10 @@ use crate::worldgen::generator::context::WorldGenContext;
 /// # Panics
 /// Panics if the chunk is not at `ChunkStatus::Empty` or higher.
 pub(crate) fn generate_starts(
-    context: Arc<WorldGenContext>,
+    context: &WorldGenContext,
     _step: &ChunkStep,
     _cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let chunk = holder
         .try_chunk(ChunkStatus::Empty)
@@ -31,10 +31,10 @@ pub(crate) fn generate_starts(
 /// # Panics
 /// Panics if the chunk is not at `ChunkStatus::StructureStarts` or higher.
 pub(crate) fn generate_references(
-    _context: Arc<WorldGenContext>,
+    _context: &WorldGenContext,
     _step: &ChunkStep,
     cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let Some(chunk) = holder.try_chunk(ChunkStatus::StructureStarts) else {
         panic!("Chunk not found at status StructureStarts");
@@ -104,10 +104,10 @@ pub(crate) fn generate_references(
     }
 }
 
-pub(crate) fn load_starts(
-    _context: Arc<WorldGenContext>,
+pub(crate) const fn load_starts(
+    _context: &WorldGenContext,
     _step: &ChunkStep,
     _cache: &Arc<ChunkHolderCache>,
-    _holder: Arc<ChunkHolder>,
+    _holder: &Arc<ChunkHolder>,
 ) {
 }

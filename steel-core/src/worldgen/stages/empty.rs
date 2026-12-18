@@ -10,10 +10,10 @@ use crate::chunk::{
 use crate::worldgen::generator::context::WorldGenContext;
 
 pub(crate) fn generate(
-    context: Arc<WorldGenContext>,
+    context: &WorldGenContext,
     _step: &ChunkStep,
     _cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let sections = (0..context.section_count())
         .map(|_| ChunkSection::new_empty())

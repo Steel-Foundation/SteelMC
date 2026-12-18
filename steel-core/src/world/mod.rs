@@ -459,7 +459,7 @@ impl World {
                 config.simulation_distance,
                 ticket_storage,
             ));
-            chunk_map.start_generation_refill_loop();
+            chunk_map.start_generation_scheduler();
 
             Self {
                 damage_history: Arc::downgrade(&config.damage_history),

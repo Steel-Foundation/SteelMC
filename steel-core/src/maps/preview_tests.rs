@@ -115,7 +115,7 @@ fn existing_biome_work_resumes_on_readiness_or_demotion_without_expanding_the_lo
     ] {
         let fixture = fresh_test_world(key);
         let world = &fixture.world;
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
         let pos = ChunkPos::new(0, 0);
         let request = world
             .chunk_map
@@ -157,7 +157,7 @@ fn existing_biome_work_resumes_on_readiness_or_demotion_without_expanding_the_lo
             ));
         }
         assert_eq!(world.chunk_map.chunks.len(), count);
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
         drop(request);
     }
 }

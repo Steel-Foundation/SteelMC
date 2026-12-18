@@ -58,11 +58,9 @@ pub struct ChunkMapSchedulingTimings {
     pub rebuilt_ticking_chunk_count: usize,
     /// Scoped holder-cache activity during readiness reconciliation.
     pub lookup_cache: GameplayChunkLookupCacheStats,
-    /// Time spent creating or updating chunk-generation tasks.
-    pub schedule_generation: Duration,
     /// Number of holders scheduled for generation.
     pub scheduled_count: usize,
-    /// Time spent refilling generation worker slots.
+    /// Time spent waking DAG generation workers.
     pub run_generation: Duration,
     /// Time spent processing physical chunk unloads.
     pub process_unloads: Duration,

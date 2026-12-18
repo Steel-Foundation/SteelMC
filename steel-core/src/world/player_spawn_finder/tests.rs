@@ -26,7 +26,7 @@ fn with_search_world<R>(
     let world = &fixture.world;
     let result = test(world);
 
-    world.chunk_map.stop_generation_refill_loop();
+    world.chunk_map.stop_generation_scheduler();
     world.chunk_map.task_tracker.close();
     runtime.block_on(world.chunk_map.task_tracker.wait());
     result

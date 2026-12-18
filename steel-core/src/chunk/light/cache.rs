@@ -19,6 +19,9 @@ const LIGHT_CACHE_SECTION_RADIUS_I64: i64 = LIGHT_CACHE_SECTION_RADIUS as i64;
 const LIGHT_LOCAL_BLOCK_MASK: usize = 15;
 const LIGHT_LOCAL_BLOCK_Z_SHIFT: usize = 4;
 const LIGHT_LOCAL_BLOCK_Y_SHIFT: usize = 8;
+const LIGHT_LOCAL_Z_STRIDE: usize = 1 << LIGHT_LOCAL_BLOCK_Z_SHIFT;
+const LIGHT_LOCAL_Y_STRIDE: usize = 1 << LIGHT_LOCAL_BLOCK_Y_SHIFT;
+const LIGHT_LOCAL_TOP_LAYER_START: usize = LIGHT_LOCAL_BLOCK_MASK * LIGHT_LOCAL_Y_STRIDE;
 const LIGHT_ENCODED_HORIZONTAL_BITS: i64 = 6;
 const LIGHT_ENCODED_VERTICAL_BITS: i64 = 16;
 const LIGHT_ENCODED_HORIZONTAL_MASK: i64 = (1 << LIGHT_ENCODED_HORIZONTAL_BITS) - 1;
@@ -768,16 +771,31 @@ impl LightCacheLayout {
         let local = cached_block.local_index;
         let pos = cached_block.block_pos;
         let intra_section = match direction {
-            LightAxisDirection::PositiveX if (local & 15) != 15 => Some((1, 0, 0, local + 1)),
-            LightAxisDirection::NegativeX if (local & 15) != 0 => Some((-1, 0, 0, local - 1)),
-            LightAxisDirection::PositiveZ if ((local >> 4) & 15) != 15 => {
-                Some((0, 0, 1, local + 16))
+            LightAxisDirection::PositiveX
+                if (local & LIGHT_LOCAL_BLOCK_MASK) != LIGHT_LOCAL_BLOCK_MASK =>
+            {
+                Some((1, 0, 0, local + 1))
             }
-            LightAxisDirection::NegativeZ if ((local >> 4) & 15) != 0 => {
-                Some((0, 0, -1, local - 16))
+            LightAxisDirection::NegativeX if (local & LIGHT_LOCAL_BLOCK_MASK) != 0 => {
+                Some((-1, 0, 0, local - 1))
             }
-            LightAxisDirection::PositiveY if local < 3840 => Some((0, 1, 0, local + 256)),
-            LightAxisDirection::NegativeY if local >= 256 => Some((0, -1, 0, local - 256)),
+            LightAxisDirection::PositiveZ
+                if ((local >> LIGHT_LOCAL_BLOCK_Z_SHIFT) & LIGHT_LOCAL_BLOCK_MASK)
+                    != LIGHT_LOCAL_BLOCK_MASK =>
+            {
+                Some((0, 0, 1, local + LIGHT_LOCAL_Z_STRIDE))
+            }
+            LightAxisDirection::NegativeZ
+                if ((local >> LIGHT_LOCAL_BLOCK_Z_SHIFT) & LIGHT_LOCAL_BLOCK_MASK) != 0 =>
+            {
+                Some((0, 0, -1, local - LIGHT_LOCAL_Z_STRIDE))
+            }
+            LightAxisDirection::PositiveY if local < LIGHT_LOCAL_TOP_LAYER_START => {
+                Some((0, 1, 0, local + LIGHT_LOCAL_Y_STRIDE))
+            }
+            LightAxisDirection::NegativeY if local >= LIGHT_LOCAL_Y_STRIDE => {
+                Some((0, -1, 0, local - LIGHT_LOCAL_Y_STRIDE))
+            }
             _ => None,
         };
         if let Some((dx, dy, dz, local_index)) = intra_section {

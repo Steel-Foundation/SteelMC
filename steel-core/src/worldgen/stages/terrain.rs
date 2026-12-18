@@ -18,14 +18,14 @@ use crate::worldgen::generator::{ChunkGenerator, GenerationChunk, TerrainPhase};
 type StructureReferencesForTerrain = Vec<(Identifier, Vec<ChunkPos>)>;
 
 pub(crate) fn generate(
-    context: Arc<WorldGenContext>,
+    context: &WorldGenContext,
     _step: &ChunkStep,
     cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let (chunk_x, chunk_z, references) = collect_structure_references(holder.as_ref());
     let beardifier = build_beardifier(cache, &references, chunk_x, chunk_z);
-    let chunk = GenerationChunk::<TerrainPhase>::acquire(&holder);
+    let chunk = GenerationChunk::<TerrainPhase>::acquire(holder);
 
     let min_quart_y = chunk.min_y() >> 2;
     let quart_height = (chunk.section_count() * 4) as i32;

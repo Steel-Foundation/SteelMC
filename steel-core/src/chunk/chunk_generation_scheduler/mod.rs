@@ -32,6 +32,34 @@ use crate::chunk::{
     status::ChunkStatus,
 };
 
+struct InFlightJobGuard<'a> {
+    scheduler: &'a ChunkGenerationScheduler,
+    pos: ChunkPos,
+    job_id: u64,
+    holder: Arc<ChunkHolder>,
+    armed: bool,
+}
+
+impl InFlightJobGuard<'_> {
+    const fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for InFlightJobGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let mut state = self.scheduler.state.lock();
+            state.record_cancelled(
+                self.pos,
+                self.job_id,
+                &self.holder,
+                self.scheduler.is_stopped(),
+            );
+        }
+    }
+}
+
 struct WorkerExitGuard<'a> {
     scheduler: &'a ChunkGenerationScheduler,
     armed: bool,
@@ -89,8 +117,8 @@ impl ChunkGenerationScheduler {
         let desired_mask = Ring::mask_for_status(published);
         let detached_job = state.take_detached_in_flight(pos, holder);
 
-        let (added_mask, needs_work, check_neighbor_error) = {
-            let stopped = state.stopped;
+        let (added_mask, needs_work, check_neighbor_error, cleared_own_error) = {
+            let stopped = self.is_stopped();
             let DagState {
                 tiles,
                 ready,
@@ -100,10 +128,19 @@ impl ChunkGenerationScheduler {
             } = &mut *state;
             let tile = tiles.entry(tc).or_insert_with(RegionTile::new_boxed);
 
-            if let Some(node) = tile.nodes[idx].as_mut() {
-                let raised_target = target_status > node.target_status;
-                if raised_target && node.load_error.take().is_some() {
+            if let Some(node) = tile.node_mut(idx) {
+                debug_assert!(
+                    Arc::ptr_eq(&node.holder, holder),
+                    "active DAG node replaced without unregistering previous holder"
+                );
+                let target_changed = target_status != node.target_status;
+                let mut cleared_own_error = false;
+                if target_status > node.target_status && node.load_error.take().is_some() {
                     *failed_empty_count = failed_empty_count.saturating_sub(1);
+                    cleared_own_error = true;
+                }
+                if target_changed && node.load_error.is_none() {
+                    // Re-evaluate propagated neighbor errors for the new target radius.
                     node.holder.clear_generation_load_error();
                 }
                 node.target_status = target_status;
@@ -115,7 +152,12 @@ impl ChunkGenerationScheduler {
                 node.sync_pending_save_dependency(stopped);
                 DagState::remove_queued_step(ready, ready_light, node);
                 let needs_work = node.has_unfinished_work();
-                (added, needs_work, raised_target && needs_work)
+                (
+                    added,
+                    needs_work,
+                    target_changed && needs_work,
+                    cleared_own_error,
+                )
             } else {
                 let mut node = ChunkNode {
                     holder: Arc::clone(holder),
@@ -129,11 +171,14 @@ impl ChunkGenerationScheduler {
                 };
                 node.sync_pending_save_dependency(stopped);
                 let needs_work = node.has_unfinished_work();
-                tile.nodes[idx] = Some(node);
-                tile.active_count += 1;
-                (desired_mask, needs_work, needs_work)
+                tile.insert_node(idx, node);
+                (desired_mask, needs_work, needs_work, false)
             }
         };
+
+        if cleared_own_error {
+            state.refresh_dependent_load_errors(pos);
+        }
 
         if added_mask != 0 {
             state.add_ring_contributions(pos, added_mask);
@@ -176,7 +221,7 @@ impl ChunkGenerationScheduler {
         let Some(tile) = tiles.get_mut(&tc) else {
             return;
         };
-        if let Some(node) = tile.nodes[idx].as_mut()
+        if let Some(node) = tile.node_mut(idx)
             && node.queued.is_some()
         {
             DagState::remove_queued_step(ready, ready_light, node);
@@ -201,10 +246,9 @@ impl ChunkGenerationScheduler {
             let Some(tile) = tiles.get_mut(&tc) else {
                 return;
             };
-            let Some(mut node) = tile.nodes[idx].take() else {
+            let Some(mut node) = tile.take_node(idx) else {
                 return;
             };
-            tile.active_count = tile.active_count.saturating_sub(1);
             DagState::remove_queued_step(ready, ready_light, &mut node);
             if node.load_error.is_some() {
                 *failed_empty_count = failed_empty_count.saturating_sub(1);
@@ -215,6 +259,7 @@ impl ChunkGenerationScheduler {
             node
         };
 
+        let had_load_error = removed_node.load_error.is_some();
         let contributed = removed_node.contributed_rings;
         if let Some(job_id) = removed_node.in_flight_job {
             state
@@ -226,17 +271,19 @@ impl ChunkGenerationScheduler {
         if contributed != 0 {
             state.remove_ring_contributions(pos, contributed);
         }
+        if had_load_error {
+            state.refresh_dependent_load_errors(pos);
+        }
     }
 
     /// Pauses background worker dispatch and releases pending (non-in-flight) save dependencies.
     pub(crate) fn stop(&self) {
         let mut state = self.state.lock();
-        state.stopped = true;
         self.stopped.store(true, Ordering::Release);
         for tile in state.tiles.values_mut() {
-            for node in tile.nodes.iter_mut().flatten() {
+            tile.for_each_node_mut(|node| {
                 node.pending_save_dependency = None;
-            }
+            });
         }
     }
 
@@ -244,15 +291,15 @@ impl ChunkGenerationScheduler {
     pub(crate) fn start(&self, chunk_map: &Arc<ChunkMap>) {
         let spawn_count = {
             let mut state = self.state.lock();
-            state.stopped = false;
             self.stopped.store(false, Ordering::Release);
+            state.light_blocked = false;
             for tile in state.tiles.values_mut() {
-                for node in tile.nodes.iter_mut().flatten() {
+                tile.for_each_node_mut(|node| {
                     node.sync_pending_save_dependency(false);
-                }
+                });
             }
             let max_workers = chunk_map.generation_pool.current_num_threads().max(1);
-            state.workers_to_spawn(max_workers)
+            state.workers_to_spawn(max_workers, false)
         };
         Self::spawn_workers(chunk_map, spawn_count);
     }
@@ -263,23 +310,24 @@ impl ChunkGenerationScheduler {
             return;
         }
         let max_workers = chunk_map.generation_pool.current_num_threads().max(1);
-        let spawn_count = self.state.lock().workers_to_spawn(max_workers);
+        let spawn_count = self
+            .state
+            .lock()
+            .workers_to_spawn(max_workers, self.is_stopped());
         Self::spawn_workers(chunk_map, spawn_count);
     }
 
     /// Clears light-gate contention state and wakes workers if Light jobs are waiting.
     pub(crate) fn on_light_window_released(&self, chunk_map: &Arc<ChunkMap>) {
-        if self.is_stopped() || chunk_map.cancel_token.is_cancelled() {
-            return;
-        }
         let max_workers = chunk_map.generation_pool.current_num_threads().max(1);
         let spawn_count = {
             let mut state = self.state.lock();
             state.light_blocked = false;
-            if state.ready_light.is_empty() {
+            let stopped = self.is_stopped();
+            if stopped || chunk_map.cancel_token.is_cancelled() || state.ready_light.is_empty() {
                 0
             } else {
-                state.workers_to_spawn(max_workers)
+                state.workers_to_spawn(max_workers, stopped)
             }
         };
         Self::spawn_workers(chunk_map, spawn_count);
@@ -318,7 +366,15 @@ impl ChunkGenerationScheduler {
                 continue;
             }
 
+            let mut job_guard = InFlightJobGuard {
+                scheduler: self,
+                pos: job.pos,
+                job_id: job.job_id,
+                holder: Arc::clone(&job.holder),
+                armed: true,
+            };
             let outcome = self.execute_job(chunk_map, job);
+            job_guard.disarm();
             current = self.complete_job_and_pop_next(chunk_map, outcome, &mut guard);
         }
     }
@@ -329,17 +385,24 @@ impl ChunkGenerationScheduler {
         guard: &mut WorkerExitGuard<'_>,
     ) -> Option<DispatchedJob> {
         let light_gate = chunk_map.light_work_window_gate();
-        let mut state = self.state.lock();
-        let job = if state.stopped || chunk_map.cancel_token.is_cancelled() {
-            None
-        } else {
-            state.pop_next_job(&light_gate)
+        let mut job = {
+            let mut state = self.state.lock();
+            let stopped = self.is_stopped();
+            let job = if stopped || chunk_map.cancel_token.is_cancelled() {
+                None
+            } else {
+                state.pop_next_job(&light_gate, stopped)
+            };
+            if job.is_none() {
+                // Decrement under the same lock that observed an empty queue so a concurrent
+                // `wake_workers` cannot miss this worker's exit.
+                state.active_workers = state.active_workers.saturating_sub(1);
+                guard.disarm();
+            }
+            job
         };
-        if job.is_none() {
-            // Decrement under the same lock that observed an empty queue so a concurrent
-            // `wake_workers` cannot miss this worker's exit.
-            state.active_workers = state.active_workers.saturating_sub(1);
-            guard.disarm();
+        if let Some(reservation) = job.as_mut().and_then(|job| job.light_reservation.as_mut()) {
+            reservation.enable_on_release();
         }
         job
     }
@@ -401,6 +464,7 @@ impl ChunkGenerationScheduler {
         // intermediate scheduler lock acquisitions for stages that contribute no new rings.
         let fused_next = match completed_status {
             ChunkStatus::Empty => Some(ChunkStatus::StructureStarts),
+            ChunkStatus::StructureReferences => Some(ChunkStatus::Biomes),
             ChunkStatus::Features => Some(ChunkStatus::InitializeLight),
             ChunkStatus::Spawn => Some(ChunkStatus::Full),
             _ => None,
@@ -444,28 +508,25 @@ impl ChunkGenerationScheduler {
         let max_workers = chunk_map.generation_pool.current_num_threads().max(1);
         let cancelled = chunk_map.cancel_token.is_cancelled();
 
-        let (next_job, spawn_count) = {
+        let (mut next_job, spawn_count) = {
             let mut state = self.state.lock();
-            let fused_job = match kind {
+            let stopped = self.is_stopped();
+            match kind {
                 JobOutcomeKind::Published(completed_status) => {
-                    state.record_published(pos, job_id, &holder, completed_status, !cancelled)
+                    state.record_published(pos, job_id, &holder, completed_status, stopped);
                 }
                 JobOutcomeKind::LoadError(error) => {
                     state.record_load_error(pos, job_id, &holder, &error);
-                    None
                 }
                 JobOutcomeKind::Cancelled => {
-                    state.record_cancelled(pos, job_id, &holder);
-                    None
+                    state.record_cancelled(pos, job_id, &holder, stopped);
                 }
-            };
+            }
 
-            let next_job = if fused_job.is_some() {
-                fused_job
-            } else if cancelled {
+            let next_job = if cancelled {
                 None
             } else {
-                state.pop_next_job(&light_gate)
+                state.pop_next_job(&light_gate, stopped)
             };
 
             let spawn_count = if next_job.is_none() || cancelled {
@@ -475,12 +536,18 @@ impl ChunkGenerationScheduler {
                 }
                 0
             } else {
-                state.workers_to_spawn(max_workers)
+                state.workers_to_spawn(max_workers, stopped)
             };
 
             (next_job, spawn_count)
         };
 
+        if let Some(reservation) = next_job
+            .as_mut()
+            .and_then(|job| job.light_reservation.as_mut())
+        {
+            reservation.enable_on_release();
+        }
         drop(center_save_dependency);
         Self::spawn_workers(chunk_map, spawn_count);
         next_job
@@ -491,11 +558,13 @@ impl ChunkGenerationScheduler {
         &self,
         light_gate: &Arc<LightWorkWindowGate>,
     ) -> Option<DispatchedJob> {
-        let mut state = self.state.lock();
-        let was_stopped = state.stopped;
-        state.stopped = false;
-        let job = state.pop_next_job(light_gate);
-        state.stopped = was_stopped;
+        let mut job = {
+            let mut state = self.state.lock();
+            state.pop_next_job(light_gate, false)
+        };
+        if let Some(reservation) = job.as_mut().and_then(|job| job.light_reservation.as_mut()) {
+            reservation.enable_on_release();
+        }
         job
     }
 

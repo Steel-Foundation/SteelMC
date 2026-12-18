@@ -506,7 +506,7 @@ fn set_block_matches_vanilla_update_limit_and_client_publication_gates() {
     // Stop background generation and wait for in-flight setup work before
     // measuring client-visible revisions. Chunk lighting can publish
     // independently of the block updates exercised below.
-    world.chunk_map.stop_generation_refill_loop();
+    world.chunk_map.stop_generation_scheduler();
     world.chunk_map.task_tracker.close();
     world
         .chunk_map

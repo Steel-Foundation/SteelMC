@@ -685,10 +685,10 @@ fn bench_features(c: &mut Criterion, name: &str, generator_key: Identifier) {
             },
             |fixture| {
                 ChunkStatusTasks::generate_features(
-                    fixture.context,
+                    &fixture.context,
                     step,
                     &fixture.cache,
-                    fixture.target,
+                    &fixture.target,
                 );
             },
             criterion::BatchSize::SmallInput,
@@ -1151,7 +1151,9 @@ fn bench_overworld_features_concurrent_overlap(c: &mut Criterion) {
                             let cache = Arc::clone(&fixture.cache);
                             let target = Arc::clone(target);
                             scope.spawn(move |_| {
-                                ChunkStatusTasks::generate_features(context, step, &cache, target);
+                                ChunkStatusTasks::generate_features(
+                                    &context, step, &cache, &target,
+                                );
                             });
                         }
                     });
@@ -1311,10 +1313,10 @@ fn prepare_spawn_stage(seed: i64, expect_materialized: bool) -> ConcurrentLightF
 
 fn run_spawn_stage(fixture: &ConcurrentLightFixture) {
     ChunkStatusTasks::generate_spawn(
-        Arc::clone(&fixture.chunk_map.world_gen_context),
+        &fixture.chunk_map.world_gen_context,
         GENERATION_PYRAMID.get_step_to(ChunkStatus::Spawn),
         &fixture.cache,
-        Arc::clone(&fixture.targets[0]),
+        &fixture.targets[0],
     );
 }
 
@@ -1371,7 +1373,7 @@ fn run_concurrent_feature_batch_profiled(fixture: ConcurrentFeatureFixture, step
             scope.spawn(move |_| {
                 let pos = target.get_pos();
                 let started_at = Instant::now();
-                ChunkStatusTasks::generate_features(context, step, &cache, target);
+                ChunkStatusTasks::generate_features(&context, step, &cache, &target);
                 task_times.lock().push(FeatureTaskWallTime {
                     pos,
                     elapsed: started_at.elapsed(),
@@ -1676,11 +1678,11 @@ fn bench_end_structure_starts(c: &mut Criterion) {
 }
 
 /// No-op filler for `ChunkStep::task`; `generate_structure_references` never dispatches through it.
-fn noop_task(
-    _ctx: Arc<WorldGenContext>,
+const fn noop_task(
+    _ctx: &WorldGenContext,
     _step: &ChunkStep,
     _cache: &Arc<ChunkHolderCache>,
-    _holder: Arc<ChunkHolder>,
+    _holder: &Arc<ChunkHolder>,
 ) {
 }
 
@@ -1757,12 +1759,7 @@ fn bench_references(c: &mut Criterion, name: &str, context_fixture: ReferencesFi
                 chunk.structure_references_mut().clear();
             },
             |()| {
-                ChunkStatusTasks::generate_structure_references(
-                    Arc::clone(&context),
-                    &step,
-                    &cache,
-                    Arc::clone(&target),
-                );
+                ChunkStatusTasks::generate_structure_references(&context, &step, &cache, &target);
             },
             criterion::BatchSize::SmallInput,
         );

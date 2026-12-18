@@ -36,7 +36,7 @@ pub(super) struct DagState {
     pub(super) detached_in_flight: FxHashMap<ChunkPos, Vec<(Arc<ChunkHolder>, u64)>>,
     pub(super) next_job_id: u64,
     pub(super) active_workers: usize,
-    pub(super) stopped: bool,
+    pub(super) in_flight_jobs: usize,
     pub(super) light_blocked: bool,
     pub(super) failed_empty_count: usize,
 }
@@ -50,7 +50,7 @@ impl DagState {
             detached_in_flight: FxHashMap::default(),
             next_job_id: 1,
             active_workers: 0,
-            stopped: false,
+            in_flight_jobs: 0,
             light_blocked: false,
             failed_empty_count: 0,
         }
@@ -106,16 +106,13 @@ impl DagState {
         ready_light: &mut BTreeSet<ReadyStep>,
         light_blocked: &mut bool,
     ) {
-        let Some(next_status) = tile.nodes[idx]
-            .as_ref()
-            .and_then(ChunkNode::next_runnable_status)
-        else {
+        let Some(next_status) = tile.node(idx).and_then(ChunkNode::next_runnable_status) else {
             return;
         };
         if !tile.dependencies_satisfied(idx, next_status) {
             return;
         }
-        let Some(node) = tile.nodes[idx].as_mut() else {
+        let Some(node) = tile.node_mut(idx) else {
             return;
         };
         if node.queued.is_some() {
@@ -212,7 +209,10 @@ impl DagState {
             let mut x_tiles: [Option<(Option<&RegionTile>, usize, usize)>; 2] = [None, None];
             let mut x_tile_count = 0usize;
             for rx in min_x.div_euclid(TILE_SIZE)..=max_x.div_euclid(TILE_SIZE) {
-                let tile = tiles.get(&(rx, rz)).map(Box::as_ref);
+                let tile = tiles
+                    .get(&(rx, rz))
+                    .map(Box::as_ref)
+                    .filter(|tile| tile.has_nodes());
                 if !allow_missing && tile.is_none() {
                     return None;
                 }
@@ -231,7 +231,7 @@ impl DagState {
                     };
                     if let Some(tile) = tile {
                         for lx in lx0..=lx1 {
-                            match tile.nodes[row + lx].as_ref() {
+                            match tile.node(row + lx) {
                                 Some(node) => entries.push(Some(node.holder.add_save_dependency())),
                                 None if allow_missing => entries.push(None),
                                 None => return None,
@@ -261,10 +261,10 @@ impl DagState {
             | ChunkStatus::Biomes
             | ChunkStatus::InitializeLight
             | ChunkStatus::Full => Some(ChunkHolderCache::empty()),
-            ChunkStatus::StructureReferences => {
+            ChunkStatus::StructureReferences | ChunkStatus::Features => {
                 Self::build_pinned_cache(tiles, pos, SS_R8_RADIUS, false)
             }
-            ChunkStatus::Terrain | ChunkStatus::Features => {
+            ChunkStatus::Terrain => {
                 let ref_radius =
                     holder
                         .try_chunk(ChunkStatus::StructureReferences)
@@ -299,13 +299,13 @@ impl DagState {
             if found.is_some() {
                 return;
             }
-            let Some(tile) = self.tiles.get(&slice.coord) else {
+            let Some(tile) = self.tiles.get(&slice.coord).filter(|tile| tile.has_nodes()) else {
                 return;
             };
             for lz in slice.lz0..=slice.lz1 {
                 let row = lz * (TILE_SIZE as usize);
                 for lx in slice.lx0..=slice.lx1 {
-                    if let Some(node) = tile.nodes[row + lx].as_ref()
+                    if let Some(node) = tile.node(row + lx)
                         && let Some(error) = node.load_error.as_ref()
                     {
                         found = Some(Arc::clone(error));
@@ -323,14 +323,14 @@ impl DagState {
         error: &Arc<io::Error>,
     ) {
         for_each_tile_slice(failed_pos, MAX_LOAD_ERROR_RADIUS, |slice| {
-            let Some(tile) = self.tiles.get(&slice.coord) else {
+            let Some(tile) = self.tiles.get(&slice.coord).filter(|tile| tile.has_nodes()) else {
                 return;
             };
             for lz in slice.lz0..=slice.lz1 {
                 let row = lz * (TILE_SIZE as usize);
                 let world_z = slice.origin_z + lz as i32;
                 for lx in slice.lx0..=slice.lx1 {
-                    let Some(node) = tile.nodes[row + lx].as_ref() else {
+                    let Some(node) = tile.node(row + lx) else {
                         continue;
                     };
                     if !node.has_unfinished_work() {
@@ -353,16 +353,59 @@ impl DagState {
         });
     }
 
+    /// Clears stale propagated `generation_load_error` on dependents when a previously
+    /// failed chunk is removed or recovers, re-applying any remaining neighbor error.
+    pub(super) fn refresh_dependent_load_errors(&self, cleared_pos: ChunkPos) {
+        for_each_tile_slice(cleared_pos, MAX_LOAD_ERROR_RADIUS, |slice| {
+            let Some(tile) = self.tiles.get(&slice.coord).filter(|tile| tile.has_nodes()) else {
+                return;
+            };
+            for lz in slice.lz0..=slice.lz1 {
+                let row = lz * (TILE_SIZE as usize);
+                let world_z = slice.origin_z + lz as i32;
+                for lx in slice.lx0..=slice.lx1 {
+                    let Some(node) = tile.node(row + lx) else {
+                        continue;
+                    };
+                    if node.load_error.is_some() {
+                        continue;
+                    }
+                    let world_x = slice.origin_x + lx as i32;
+                    let distance = (world_x - cleared_pos.0.x)
+                        .abs()
+                        .max((world_z - cleared_pos.0.y).abs());
+                    let required_radius = GENERATION_PYRAMID
+                        .get_step_to(node.target_status)
+                        .accumulated_dependencies
+                        .get_radius_of(ChunkStatus::Empty)
+                        as i32;
+                    if distance <= required_radius {
+                        node.holder.clear_generation_load_error();
+                        if node.has_unfinished_work()
+                            && let Some(error) = self.find_neighbor_load_error(
+                                ChunkPos::new(world_x, world_z),
+                                node.target_status,
+                            )
+                        {
+                            node.holder.record_generation_load_error(error);
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     pub(super) fn pop_next_job(
         &mut self,
         light_gate: &Arc<LightWorkWindowGate>,
+        stopped: bool,
     ) -> Option<DispatchedJob> {
-        if self.stopped {
+        if stopped {
             return None;
         }
 
         // Prefer the highest-priority non-overlapping Light job in one gate lock.
-        while !self.ready_light.is_empty() {
+        while !self.light_blocked && !self.ready_light.is_empty() {
             let mut stale_light = Vec::new();
             let reserved = light_gate.try_reserve_first(|active_centers| {
                 for &candidate in &self.ready_light {
@@ -376,7 +419,7 @@ impl DagState {
                     let tc = tile_coord(pos.0.x, pos.0.y);
                     let idx = local_index(pos.0.x, pos.0.y);
                     let is_valid = self.tiles.get(&tc).is_some_and(|tile| {
-                        tile.nodes[idx].as_ref().is_some_and(|node| {
+                        tile.node(idx).is_some_and(|node| {
                             node.next_runnable_status() == Some(ChunkStatus::Light)
                                 && tile.dependencies_satisfied(idx, ChunkStatus::Light)
                         })
@@ -395,7 +438,7 @@ impl DagState {
                 if let Some(node) = self
                     .tiles
                     .get_mut(&tile_coord(pos.0.x, pos.0.y))
-                    .and_then(|tile| tile.nodes[local_index(pos.0.x, pos.0.y)].as_mut())
+                    .and_then(|tile| tile.node_mut(local_index(pos.0.x, pos.0.y)))
                     && node.queued == Some(stale)
                 {
                     node.queued = None;
@@ -449,7 +492,7 @@ impl DagState {
                 return Err(light_reservation);
             };
             let satisfied = tile.dependencies_satisfied(idx, status);
-            let Some(node) = tile.nodes[idx].as_mut() else {
+            let Some(node) = tile.node_mut(idx) else {
                 return Err(light_reservation);
             };
             node.queued = None;
@@ -465,13 +508,10 @@ impl DagState {
         let center_save_dependency = holder.add_save_dependency();
         let job_id = self.next_job_id;
         self.next_job_id = self.next_job_id.wrapping_add(1).max(1);
-        if let Some(node) = self
-            .tiles
-            .get_mut(&tc)
-            .and_then(|tile| tile.nodes[idx].as_mut())
-        {
+        if let Some(node) = self.tiles.get_mut(&tc).and_then(|tile| tile.node_mut(idx)) {
             node.in_flight_job = Some(job_id);
         }
+        self.in_flight_jobs += 1;
 
         Ok(DispatchedJob {
             pos,
@@ -491,16 +531,13 @@ impl DagState {
         job_id: u64,
         holder: &Arc<ChunkHolder>,
         completed_status: ChunkStatus,
-        allow_fusion: bool,
-    ) -> Option<DispatchedJob> {
+        stopped: bool,
+    ) {
+        self.in_flight_jobs = self.in_flight_jobs.saturating_sub(1);
         let tc = tile_coord(pos.0.x, pos.0.y);
         let idx = local_index(pos.0.x, pos.0.y);
         let (matched, added_mask) = {
-            let stopped = self.stopped;
-            if let Some(node) = self
-                .tiles
-                .get_mut(&tc)
-                .and_then(|tile| tile.nodes[idx].as_mut())
+            if let Some(node) = self.tiles.get_mut(&tc).and_then(|tile| tile.node_mut(idx))
                 && Arc::ptr_eq(&node.holder, holder)
                 && node.in_flight_job == Some(job_id)
             {
@@ -521,20 +558,11 @@ impl DagState {
 
         if !matched {
             self.remove_detached_in_flight(pos, job_id);
-            return None;
+            return;
         }
 
         if added_mask != 0 {
             self.add_ring_contributions(pos, added_mask);
-        }
-
-        // Fuse StructureReferences -> Biomes immediately on the same worker.
-        if completed_status == ChunkStatus::StructureReferences
-            && allow_fusion
-            && !self.stopped
-            && let Ok(job) = self.claim_node_job(tc, idx, pos, ChunkStatus::Biomes, None)
-        {
-            return Some(job);
         }
 
         let Self {
@@ -547,7 +575,6 @@ impl DagState {
         if let Some(tile) = tiles.get_mut(&tc) {
             Self::enqueue_node_if_ready(tile, idx, pos, ready, ready_light, light_blocked);
         }
-        None
     }
 
     pub(super) fn record_load_error(
@@ -557,6 +584,7 @@ impl DagState {
         holder: &Arc<ChunkHolder>,
         error: &Arc<io::Error>,
     ) {
+        self.in_flight_jobs = self.in_flight_jobs.saturating_sub(1);
         let tc = tile_coord(pos.0.x, pos.0.y);
         let idx = local_index(pos.0.x, pos.0.y);
         let matched = {
@@ -565,7 +593,7 @@ impl DagState {
                 failed_empty_count,
                 ..
             } = self;
-            if let Some(node) = tiles.get_mut(&tc).and_then(|tile| tile.nodes[idx].as_mut())
+            if let Some(node) = tiles.get_mut(&tc).and_then(|tile| tile.node_mut(idx))
                 && Arc::ptr_eq(&node.holder, holder)
                 && node.in_flight_job == Some(job_id)
             {
@@ -593,38 +621,52 @@ impl DagState {
         pos: ChunkPos,
         job_id: u64,
         holder: &Arc<ChunkHolder>,
+        stopped: bool,
     ) {
+        self.in_flight_jobs = self.in_flight_jobs.saturating_sub(1);
         let tc = tile_coord(pos.0.x, pos.0.y);
         let idx = local_index(pos.0.x, pos.0.y);
-        let stopped = self.stopped;
-        let matched = {
-            let Self {
-                tiles,
-                ready,
-                ready_light,
-                light_blocked,
-                ..
-            } = self;
-            if let Some(tile) = tiles.get_mut(&tc)
-                && let Some(node) = tile.nodes[idx].as_mut()
+        let (matched, added_mask) = {
+            if let Some(tile) = self.tiles.get_mut(&tc)
+                && let Some(node) = tile.node_mut(idx)
                 && Arc::ptr_eq(&node.holder, holder)
                 && node.in_flight_job == Some(job_id)
             {
                 node.in_flight_job = None;
+                let actual_published = node.holder.published_status();
+                if actual_published > node.published_status {
+                    node.published_status = actual_published;
+                }
+                let desired_mask = Ring::mask_for_status(node.published_status);
+                let added = desired_mask & !node.contributed_rings;
+                node.contributed_rings |= added;
                 node.sync_pending_save_dependency(stopped);
-                Self::enqueue_node_if_ready(tile, idx, pos, ready, ready_light, light_blocked);
-                true
+                (true, added)
             } else {
-                false
+                (false, 0)
             }
         };
         if !matched {
             self.remove_detached_in_flight(pos, job_id);
+            return;
+        }
+        if added_mask != 0 {
+            self.add_ring_contributions(pos, added_mask);
+        }
+        let Self {
+            tiles,
+            ready,
+            ready_light,
+            light_blocked,
+            ..
+        } = self;
+        if let Some(tile) = tiles.get_mut(&tc) {
+            Self::enqueue_node_if_ready(tile, idx, pos, ready, ready_light, light_blocked);
         }
     }
 
-    pub(super) fn workers_to_spawn(&mut self, max_workers: usize) -> usize {
-        if self.stopped {
+    pub(super) fn workers_to_spawn(&mut self, max_workers: usize, stopped: bool) -> usize {
+        if stopped {
             return 0;
         }
         let light_work = if self.light_blocked {
@@ -636,7 +678,7 @@ impl DagState {
         if available_work == 0 || self.active_workers >= max_workers {
             return 0;
         }
-        let target_workers = available_work.min(max_workers);
+        let target_workers = (self.in_flight_jobs + available_work).min(max_workers);
         let to_spawn = target_workers.saturating_sub(self.active_workers);
         self.active_workers += to_spawn;
         to_spawn

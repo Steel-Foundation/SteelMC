@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::env;
+use std::io;
 use std::sync::Arc;
 #[cfg(feature = "slow_chunk_gen")]
 use std::sync::atomic::Ordering;
@@ -121,32 +122,25 @@ impl ActivePregenWindow {
         self.window.chunk_count().saturating_sub(self.ready_chunks)
     }
 
-    /// Polls progress and returns `true` on the transition to ready.
-    fn poll(&mut self, world: &Arc<World>) -> bool {
+    /// Polls progress and returns `Ok(true)` on the transition to ready, or `Err` on a
+    /// persistent chunk load error.
+    fn poll(&mut self) -> Result<bool, Arc<io::Error>> {
         // A ready request keeps its chunks loaded until this window releases the handle.
         if self.ready {
-            return false;
+            return Ok(false);
         }
 
-        match self.handle.poll_incrementally() {
+        match self.handle.poll_incrementally()? {
             ChunkRequestState::Ready => {
                 self.ready_chunks = self.window.chunk_count();
                 self.ready = true;
-                true
+                Ok(true)
             }
             ChunkRequestState::Pending { ready, .. } => {
                 self.ready_chunks = ready;
-                false
+                Ok(false)
             }
-            ChunkRequestState::Cancelled => {
-                self.handle = world.chunk_map.request_chunks(ChunkRequest {
-                    status: ChunkStatus::Full,
-                    positions: self.window.positions(),
-                    ticket_kind: ChunkTicketKind::Pregen,
-                });
-                self.ready_chunks = 0;
-                false
-            }
+            ChunkRequestState::Cancelled => Ok(false),
         }
     }
 }
@@ -442,8 +436,14 @@ async fn generate_pregen(
         step_pregen_scheduling(world, &mut unload_backpressure, &mut peak_unloading_chunks);
 
         for active in &mut active_windows {
-            if active.poll(world) {
-                completed += active.window.chunk_count();
+            match active.poll() {
+                Ok(true) => completed += active.window.chunk_count(),
+                Ok(false) => {}
+                Err(error) => {
+                    log::error!("Pregeneration aborted due to chunk load error: {error}");
+                    release_all_windows(world, &mut active_windows);
+                    return false;
+                }
             }
         }
 

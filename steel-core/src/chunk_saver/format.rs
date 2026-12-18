@@ -98,8 +98,8 @@ pub const TOTAL_HEADER_SIZE: usize = FILE_HEADER_SIZE + CHUNK_TABLE_SIZE;
 /// Header takes `ceil(TOTAL_HEADER_SIZE` / `SECTOR_SIZE`) = 3 sectors (8 + 8192 = 8200 bytes).
 pub const FIRST_DATA_SECTOR: u32 = 3;
 
-/// Maximum chunk size in bytes (16MB - should be plenty).
-pub const MAX_CHUNK_SIZE: usize = 16 * 1024 * 1024;
+/// Maximum chunk size in bytes (u24 max: 16 MiB - 1).
+pub const MAX_CHUNK_SIZE: usize = (1 << 24) - 1;
 
 /// Entry in the chunk location table.
 ///
@@ -254,10 +254,8 @@ impl RegionHeader {
     }
 
     /// Finds a contiguous range of free sectors for allocation.
-    ///
-    /// Returns the starting sector offset, or `None` if no suitable range exists.
     #[must_use]
-    pub fn find_free_sectors(&self, sectors_needed: u32, file_sectors: u32) -> u32 {
+    pub fn find_free_sectors(&self, sectors_needed: u32, _file_sectors: u32) -> u32 {
         if sectors_needed == 0 {
             return FIRST_DATA_SECTOR;
         }
@@ -274,15 +272,18 @@ impl RegionHeader {
         // Try to find a gap between used ranges
         let mut current_sector = FIRST_DATA_SECTOR;
         for (start, end) in used_ranges {
-            if start >= current_sector + sectors_needed {
+            if current_sector
+                .checked_add(sectors_needed)
+                .is_some_and(|needed_end| start >= needed_end)
+            {
                 // Found a gap
                 return current_sector;
             }
             current_sector = current_sector.max(end);
         }
 
-        // No gap found, append at the end
-        current_sector.max(file_sectors)
+        // Reuse trailing freed sectors instead of skipping past EOF.
+        current_sector
     }
 }
 

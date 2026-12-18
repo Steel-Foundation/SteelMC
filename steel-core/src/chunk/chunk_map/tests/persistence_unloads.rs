@@ -60,7 +60,7 @@ fn unload_saves_loot_completed_after_the_chunk_leaves_the_active_map() {
             let jobs = Arc::new(ServerJobQueue::new());
             *world.loot_jobs.write() = Arc::downgrade(&jobs);
             let map = &world.chunk_map;
-            map.stop_generation_refill_loop();
+            map.stop_generation_scheduler();
             let pos = ChunkPos::from_block_pos(BARREL_POS);
             let holder = insert_ready_full_chunk(world, pos);
             assert!(world.set_block(

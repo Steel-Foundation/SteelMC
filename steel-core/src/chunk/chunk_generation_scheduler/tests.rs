@@ -1,6 +1,7 @@
 use std::{
+    io,
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicUsize, Ordering},
     },
     thread,
@@ -14,10 +15,12 @@ use super::{
     tile::{ReadyStep, spatial_color},
 };
 use crate::chunk::{
+    Chunk,
     chunk_holder::ChunkHolder,
     chunk_request::{ChunkRequestState, ChunkTicketKind},
     chunk_ticket_manager::ChunkTicketLevel,
     light::LightWorkWindowGate,
+    section::{ChunkSection, Sections},
     status::ChunkStatus,
 };
 use crate::test_support::fresh_test_world;
@@ -97,7 +100,11 @@ fn full_generation_request_drives_all_stages_and_reclaims_tiles_on_unload() {
     let mut ready = false;
     for _ in 0..10_000 {
         map.advance_scheduling();
-        if request.poll_incrementally() == ChunkRequestState::Ready {
+        if request
+            .poll_incrementally()
+            .expect("full generation must not fail with load error")
+            == ChunkRequestState::Ready
+        {
             ready = true;
             break;
         }
@@ -114,7 +121,7 @@ fn full_generation_request_drives_all_stages_and_reclaims_tiles_on_unload() {
         "unloading all requested chunks must reclaim every RegionTile"
     );
 
-    map.stop_generation_refill_loop();
+    map.stop_generation_scheduler();
     map.task_tracker.close();
     map.chunk_runtime.block_on(map.task_tracker.wait());
 }
@@ -204,4 +211,137 @@ fn revived_holder_keeps_in_flight_job_and_stale_completion_ignores_replacement()
     let popped_job = popped.expect("replacement holder must still run its own Empty step");
     assert!(Arc::ptr_eq(&popped_job.holder, &holder_b));
     assert_eq!(popped_job.status, ChunkStatus::Empty);
+}
+
+#[test]
+fn workers_to_spawn_accounts_for_in_flight_jobs_alongside_queued_work() {
+    let scheduler = ChunkGenerationScheduler::new();
+    let gate = Arc::new(LightWorkWindowGate::new());
+
+    for x in 0..4 {
+        let pos = ChunkPos::new(x, 0);
+        let holder = Arc::new(ChunkHolder::new(
+            pos,
+            ChunkTicketLevel::FULL_CHUNK,
+            None,
+            0,
+            16,
+        ));
+        scheduler.register_or_update_chunk(pos, &holder, ChunkStatus::Full);
+    }
+
+    // Simulate 2 busy workers already popped and running.
+    let _job_0 = scheduler.pop_next_job_for_test(&gate).expect("job 0");
+    let _job_1 = scheduler.pop_next_job_for_test(&gate).expect("job 1");
+    let to_spawn = {
+        let mut state = scheduler.state.lock();
+        state.active_workers = 2;
+        // 2 in-flight + 2 ready = 4 total needed on an 8-thread pool -> must spawn 2 more.
+        state.workers_to_spawn(8, false)
+    };
+    assert_eq!(to_spawn, 2);
+}
+
+#[test]
+fn light_blocked_clears_across_stop_and_start() {
+    let fixture = fresh_test_world("dag_light_blocked_resume");
+    let map = &fixture.world.chunk_map;
+    let scheduler = ChunkGenerationScheduler::new();
+    let gate = Arc::new(LightWorkWindowGate::new());
+
+    // Populate a 3x3 of InitializeLight chunks so center (0, 0) is Light-ready.
+    for dx in -1..=1 {
+        for dz in -1..=1 {
+            let pos = ChunkPos::new(dx, dz);
+            let holder = Arc::new(ChunkHolder::new(
+                pos,
+                ChunkTicketLevel::FULL_CHUNK,
+                None,
+                0,
+                16,
+            ));
+            let sections = Sections::from_owned(vec![ChunkSection::new_empty()].into_boxed_slice());
+            let chunk = Chunk::new(sections, pos, 0, 16, Weak::new());
+            holder.insert_chunk(chunk, ChunkStatus::InitializeLight);
+            scheduler.register_or_update_chunk(pos, &holder, ChunkStatus::Full);
+        }
+    }
+
+    // Hold overlapping light reservation so popping marks light_blocked = true.
+    let blocker = gate
+        .try_reserve_centered(ChunkPos::new(1, 0))
+        .expect("blocker window should reserve");
+    assert!(scheduler.pop_next_job_for_test(&gate).is_none());
+    assert!(scheduler.state.lock().light_blocked);
+
+    // Stop scheduler, release window while stopped, then resume.
+    scheduler.stop();
+    drop(blocker);
+    scheduler.on_light_window_released(map);
+    assert!(
+        !scheduler.state.lock().light_blocked,
+        "releasing light window while stopped must clear light_blocked"
+    );
+
+    // Also verify start() itself clears light_blocked if it remained set.
+    scheduler.state.lock().light_blocked = true;
+    scheduler.start(map);
+    assert!(!scheduler.state.lock().light_blocked);
+    scheduler.stop();
+}
+
+#[test]
+fn dependent_load_error_clears_when_failed_neighbor_unregisters() {
+    let fixture = fresh_test_world("dag_dependent_load_error_clears");
+    let map = &fixture.world.chunk_map;
+    let scheduler = ChunkGenerationScheduler::new();
+    let gate = Arc::new(LightWorkWindowGate::new());
+
+    let failed_pos = ChunkPos::new(0, 0);
+    let dependent_pos = ChunkPos::new(1, 0);
+    let failed_holder = Arc::new(ChunkHolder::new(
+        failed_pos,
+        ChunkTicketLevel::FULL_CHUNK,
+        None,
+        0,
+        16,
+    ));
+    let dependent_holder = Arc::new(ChunkHolder::new(
+        dependent_pos,
+        ChunkTicketLevel::FULL_CHUNK,
+        None,
+        0,
+        16,
+    ));
+    scheduler.register_or_update_chunk(failed_pos, &failed_holder, ChunkStatus::Empty);
+    scheduler.register_or_update_chunk(dependent_pos, &dependent_holder, ChunkStatus::Full);
+
+    let job = scheduler
+        .pop_next_job_for_test(&gate)
+        .expect("failed chunk Empty job should pop");
+    assert_eq!(job.pos, failed_pos);
+
+    let outcome = JobOutcome {
+        pos: failed_pos,
+        job_id: job.job_id,
+        holder: job.holder,
+        center_save_dependency: job.center_save_dependency,
+        kind: JobOutcomeKind::LoadError(Arc::new(io::Error::other("disk failure"))),
+    };
+    let mut guard = WorkerExitGuard {
+        scheduler: &scheduler,
+        armed: false,
+        _token: map.task_tracker.token(),
+    };
+    let _ = scheduler.complete_job_and_pop_next(map, outcome, &mut guard);
+    assert!(
+        dependent_holder.generation_load_error().is_some(),
+        "dependent holder must receive propagated neighbor load error"
+    );
+
+    scheduler.unregister_chunk(failed_pos);
+    assert!(
+        dependent_holder.generation_load_error().is_none(),
+        "unregistering failed neighbor must clear stale propagated error on dependents"
+    );
 }

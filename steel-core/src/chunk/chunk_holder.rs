@@ -743,7 +743,7 @@ impl ChunkHolder {
         let step = GENERATION_PYRAMID.get_step_to(ChunkStatus::Empty);
         let empty_cache = ChunkHolderCache::empty();
         let world = context.world();
-        (step.task)(Arc::clone(context), step, &empty_cache, Arc::clone(self));
+        (step.task)(context.as_ref(), step, &empty_cache, self);
         self.finish_generation_status(target_status);
         world.on_entity_chunk_loaded(self.pos);
 
@@ -842,12 +842,7 @@ impl ChunkHolder {
             .is_some_and(|status| parent_status <= status);
         assert!(has_parent, "Parent chunk missing");
 
-        (step.task)(
-            Arc::clone(&chunk_map.world_gen_context),
-            step,
-            cache,
-            Arc::clone(self),
-        );
+        (step.task)(chunk_map.world_gen_context.as_ref(), step, cache, self);
         self.finish_generation_status(target_status);
 
         #[cfg(feature = "slow_chunk_gen")]

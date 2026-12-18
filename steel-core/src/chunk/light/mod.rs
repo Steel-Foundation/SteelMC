@@ -135,8 +135,6 @@ pub(crate) fn compute_propagated_light(
 
     let target_level = if saturating {
         propagated_level.saturating_sub(opacity)
-    } else if opacity >= propagated_level {
-        return None;
     } else {
         propagated_level - opacity
     };

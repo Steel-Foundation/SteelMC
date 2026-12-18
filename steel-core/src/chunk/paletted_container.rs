@@ -359,6 +359,9 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
         let repeating_index = u64::MAX / ((1u64 << bits) - 1);
 
         for &(run_start, run_end, run_index) in runs.as_slice() {
+            if run_index == 0 {
+                continue;
+            }
             let start = usize::from(run_start);
             let end = usize::from(run_end);
             let index = u64::from(run_index);

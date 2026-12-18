@@ -11,10 +11,10 @@ use crate::worldgen::region::WorldGenRegion;
 use crate::worldgen::spawn::spawn_original_mobs;
 
 pub(crate) fn generate(
-    context: Arc<WorldGenContext>,
+    context: &WorldGenContext,
     step: &ChunkStep,
     cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let Some(biome_zoom_seed) = context.generator.original_mob_spawn_biome_seed() else {
         return;
@@ -34,6 +34,6 @@ pub(crate) fn generate(
         .generator
         .create_worldgen_region_random(world_seed, center);
 
-    let mut region = WorldGenRegion::new(&context, step, cache, center, region_random);
+    let mut region = WorldGenRegion::new(context, step, cache, center, region_random);
     spawn_original_mobs(&mut region, &world, world_seed, biome_zoom_seed);
 }

@@ -5,7 +5,7 @@
 #[derive(Debug)]
 pub enum PartialSurfaceRule {
     /// Place the rule's block state at this index.
-    Block(usize),
+    Block(u16),
     /// Children in order; the first that places a block wins.
     Sequence(&'static [Self]),
     /// Run the rule when the condition holds.
@@ -52,15 +52,10 @@ impl PartialSurfaceRule {
     /// Resolves below the preliminary surface using Y and biome memberships.
     ///
     /// First placing child wins; unknown conditions matter only if their body can place.
-    ///
-    /// # Panics
-    /// Panics if a rule block-state index exceeds `u16::MAX`.
     #[must_use]
     pub fn resolve(&self, block_y: i32, biome_set_mask: u64) -> PartialSurfaceOutcome {
         match self {
-            Self::Block(index) => PartialSurfaceOutcome::Place(
-                u16::try_from(*index).expect("surface rule block state index fits in u16"),
-            ),
+            Self::Block(index) => PartialSurfaceOutcome::Place(*index),
             Self::Sequence(rules) => rules
                 .iter()
                 .map(|rule| rule.resolve(block_y, biome_set_mask))

@@ -6,10 +6,10 @@ use crate::chunk::{
 use crate::worldgen::generator::context::WorldGenContext;
 
 pub(crate) fn generate(
-    _context: Arc<WorldGenContext>,
+    _context: &WorldGenContext,
     _step: &ChunkStep,
     _cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     holder.upgrade_to_full();
 }

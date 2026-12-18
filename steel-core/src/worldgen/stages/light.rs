@@ -18,10 +18,10 @@ use crate::chunk::{
 use crate::worldgen::generator::context::WorldGenContext;
 
 pub(crate) fn initialize(
-    _context: Arc<WorldGenContext>,
+    _context: &WorldGenContext,
     _step: &ChunkStep,
     _cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let Some(chunk) = holder.try_chunk(ChunkStatus::Features) else {
         panic!("Chunk not found at status Features");
@@ -31,33 +31,33 @@ pub(crate) fn initialize(
 }
 
 pub(crate) fn generate(
-    context: Arc<WorldGenContext>,
+    context: &WorldGenContext,
     _step: &ChunkStep,
     cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let (sky_updates, block_updates) = run_light_stage(
         cache,
         holder.as_ref(),
         context.world().dimension_type.has_skylight,
     );
-    publish_light_updates(&context, LightLayer::Sky, sky_updates);
-    publish_light_updates(&context, LightLayer::Block, block_updates);
+    publish_light_updates(context, LightLayer::Sky, sky_updates);
+    publish_light_updates(context, LightLayer::Block, block_updates);
 }
 
 pub(crate) fn load(
-    context: Arc<WorldGenContext>,
+    context: &WorldGenContext,
     _step: &ChunkStep,
     cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let (sky_updates, block_updates) = run_loaded_light_stage(
         cache,
         holder.as_ref(),
         context.world().dimension_type.has_skylight,
     );
-    publish_light_updates(&context, LightLayer::Sky, sky_updates);
-    publish_light_updates(&context, LightLayer::Block, block_updates);
+    publish_light_updates(context, LightLayer::Sky, sky_updates);
+    publish_light_updates(context, LightLayer::Block, block_updates);
 }
 
 fn run_light_stage(

@@ -233,8 +233,7 @@ impl ChunkMap {
                     world.entity_manager().has_save_pending_for_chunk(*pos);
 
                 if is_dirty || has_save_pending_entities {
-                    let save_dependency = holder.add_save_dependency();
-                    dirty_batch.push((Arc::clone(holder), save_dependency));
+                    dirty_batch.push(holder.add_save_dependency());
                     return true;
                 }
 
@@ -250,25 +249,25 @@ impl ChunkMap {
             let token = self.task_tracker.token();
             self.chunk_encoding_pool.spawn(move || {
                 let _token = token;
-                dirty_batch
-                    .into_par_iter()
-                    .for_each(|(holder_clone, save_dependency)| {
-                        if !map_clone.try_save_chunk_sync(&holder_clone, &save_world) {
-                            let fallback_map = Arc::clone(&map_clone);
-                            let fallback_world = Arc::clone(&save_world);
-                            map_clone.task_tracker.spawn_on(
-                                async move {
-                                    fallback_map
-                                        .save_chunk(&holder_clone, save_dependency, fallback_world)
-                                        .await;
-                                },
-                                map_clone.chunk_runtime.handle(),
-                            );
-                        }
-                    });
+                dirty_batch.into_par_iter().for_each(|save_dependency| {
+                    let holder_clone = Arc::clone(save_dependency.holder());
+                    if !map_clone.try_save_chunk_sync(&holder_clone, &save_world) {
+                        let fallback_map = Arc::clone(&map_clone);
+                        let fallback_world = Arc::clone(&save_world);
+                        map_clone.task_tracker.spawn_on(
+                            async move {
+                                fallback_map
+                                    .save_chunk(&holder_clone, save_dependency, fallback_world)
+                                    .await;
+                            },
+                            map_clone.chunk_runtime.handle(),
+                        );
+                    }
+                });
             });
         }
 
+        let mut to_release = Vec::new();
         for (pos, holder, has_chunk) in finalized {
             let cleared = if let Some(full) = holder.try_full_chunk() {
                 full.clear_all_block_entities_staged()
@@ -288,9 +287,22 @@ impl ChunkMap {
 
             world.unregister_full_chunk_ticks(pos);
             world.on_entity_chunk_unload_finalized(pos);
-            if has_chunk && let Err(e) = self.storage.release_chunk_sync(pos) {
-                tracing::error!(?pos, "Error releasing chunk: {e}");
+            if has_chunk {
+                to_release.push(pos);
             }
+        }
+
+        if !to_release.is_empty() && matches!(self.storage.as_ref(), ChunkStorage::Disk(_)) {
+            let map_clone = Arc::clone(self);
+            let token = self.task_tracker.token();
+            self.chunk_encoding_pool.spawn(move || {
+                let _token = token;
+                for pos in to_release {
+                    if let Err(e) = map_clone.storage.release_chunk_sync(pos) {
+                        tracing::error!(?pos, "Error releasing chunk: {e}");
+                    }
+                }
+            });
         }
     }
 
@@ -334,13 +346,18 @@ impl ChunkMap {
         self.flush_queued_light_changes_for_save().await;
 
         let all_chunks: Vec<Arc<ChunkHolder>> = {
+            let mut seen = rustc_hash::FxHashSet::default();
             let mut chunks = Vec::new();
-            self.chunks.iter_sync(|_, holder| {
-                chunks.push(Arc::clone(holder));
+            self.chunks.iter_sync(|&pos, holder| {
+                if seen.insert(pos) {
+                    chunks.push(Arc::clone(holder));
+                }
                 true
             });
-            self.unloading_chunks.iter_sync(|_, holder| {
-                chunks.push(Arc::clone(holder));
+            self.unloading_chunks.iter_sync(|&pos, holder| {
+                if seen.insert(pos) {
+                    chunks.push(Arc::clone(holder));
+                }
                 true
             });
             chunks

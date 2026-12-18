@@ -125,7 +125,7 @@ fn stopping_scheduler_keeps_cached_holders_pinned_for_in_flight_steps() {
     let world_fixture = fresh_test_world("pending_generation_save_dependency");
     let world = &world_fixture.world;
     let map = &world.chunk_map;
-    map.stop_generation_refill_loop();
+    map.stop_generation_scheduler();
 
     let center_pos = ChunkPos::new(0, 0);
     let cache_radius = 8;
@@ -183,7 +183,7 @@ fn stopping_scheduler_keeps_cached_holders_pinned_for_in_flight_steps() {
     assert_eq!(map.scheduling.timed_ticket_expirations().len(), 1);
     assert!(map.eligible_timed_ticket_expirations().is_empty());
 
-    map.stop_generation_refill_loop();
+    map.stop_generation_scheduler();
     assert!(cached_holders.iter().all(|h| !h.is_ready_for_saving()));
     assert!(map.eligible_timed_ticket_expirations().is_empty());
 
