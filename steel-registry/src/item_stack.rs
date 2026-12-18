@@ -5,7 +5,6 @@ use std::{
     io::{Cursor, Result, Write},
 };
 
-use rand::RngExt;
 use text_components::TextComponent;
 
 use steel_utils::{
@@ -20,15 +19,16 @@ use crate::damage_type::DamageTypeRef;
 use crate::data_components::vanilla_components::{
     ATTACK_RANGE, ATTRIBUTE_MODIFIERS, AttackRange, BUNDLE_CONTENTS, CHARGED_PROJECTILES,
     CONTAINER, CUSTOM_DATA, CUSTOM_NAME, DAMAGE, DAMAGE_RESISTANT, DAMAGE_TYPE, ENCHANTABLE,
-    ENCHANTMENTS, EQUIPPABLE, Equippable, ITEM_NAME, ItemAttributeModifiers, ItemEnchantments,
-    MAX_DAMAGE, MAX_STACK_SIZE, MINIMUM_ATTACK_CHARGE, OMINOUS_BOTTLE_AMPLIFIER,
-    OminousBottleAmplifier, PIERCING_WEAPON, PiercingWeapon, REPAIRABLE, STORED_ENCHANTMENTS, TOOL,
-    Tool, UNBREAKABLE, WEAPON, WRITTEN_BOOK_CONTENT, Weapon,
+    ENCHANTMENT_GLINT_OVERRIDE, ENCHANTMENTS, EQUIPPABLE, Equippable, ITEM_NAME,
+    ItemAttributeModifiers, ItemEnchantments, MAX_DAMAGE, MAX_STACK_SIZE, MINIMUM_ATTACK_CHARGE,
+    OMINOUS_BOTTLE_AMPLIFIER, OminousBottleAmplifier, PIERCING_WEAPON, PiercingWeapon, REPAIRABLE,
+    STORED_ENCHANTMENTS, TOOL, Tool, UNBREAKABLE, WEAPON, WRITTEN_BOOK_CONTENT, Weapon,
 };
 use crate::data_components::{
     Component, ComponentData, ComponentPatchEntry, CustomData, DataComponentMap,
     DataComponentPatch, DataComponentType,
 };
+use crate::enchantment::effect::EnchantmentValueEffect;
 use crate::enchantment_effect::EnchantmentEffectComponent;
 use crate::equipment::EquipmentSlot;
 use crate::item_stack_template::ItemStackTemplate;
@@ -251,7 +251,7 @@ impl ItemStack {
     ///
     /// Returns `true` if the item broke and should be removed/replaced.
     pub fn hurt_and_break(&mut self, amount: i32, has_infinite_materials: bool) -> bool {
-        let mut random = Xoroshiro::from_seed_unmixed(rand::rng().random());
+        let mut random = Xoroshiro::from_entropy();
         self.hurt_and_break_with_random(amount, has_infinite_materials, &mut random)
     }
 
@@ -265,24 +265,10 @@ impl ItemStack {
         has_infinite_materials: bool,
         random: &mut impl Random,
     ) -> bool {
-        if !self.is_damageable_item() {
+        let Some(new_damage) = self.damage_after_hurt(amount, has_infinite_materials, random)
+        else {
             return false;
-        }
-
-        if has_infinite_materials {
-            return false;
-        }
-
-        let effective_amount = self.process_durability_change(amount, random);
-
-        if effective_amount == 0 {
-            return false;
-        }
-
-        let new_damage = self.get_damage_value() + effective_amount;
-
-        // TODO: Trigger ITEM_DURABILITY_CHANGED advancement criteria
-
+        };
         self.set_damage_value(new_damage);
 
         if self.is_broken() {
@@ -294,6 +280,35 @@ impl ItemStack {
         }
 
         false
+    }
+
+    /// Damages the item without ever breaking it.
+    pub fn hurt_without_breaking(&mut self, amount: i32, has_infinite_materials: bool) {
+        let mut random = Xoroshiro::from_entropy();
+        let Some(new_damage) = self.damage_after_hurt(amount, has_infinite_materials, &mut random)
+        else {
+            return;
+        };
+        self.set_damage_value(new_damage.min(self.get_max_damage() - 1));
+    }
+
+    fn damage_after_hurt(
+        &self,
+        amount: i32,
+        has_infinite_materials: bool,
+        random: &mut impl Random,
+    ) -> Option<i32> {
+        if !self.is_damageable_item() || has_infinite_materials {
+            return None;
+        }
+
+        let effective_amount = self.process_durability_change(amount, random);
+        if effective_amount == 0 {
+            return None;
+        }
+
+        // TODO: Trigger ITEM_DURABILITY_CHANGED advancement criteria
+        Some(self.get_damage_value() + effective_amount)
     }
 
     fn process_durability_change(&self, amount: i32, random: &mut impl Random) -> i32 {
@@ -597,6 +612,14 @@ impl ItemStack {
         self.get(ENCHANTMENTS)
     }
 
+    /// Whether the item renders with the enchantment glint.
+    #[must_use]
+    pub fn has_foil(&self) -> bool {
+        self.get(ENCHANTMENT_GLINT_OVERRIDE)
+            .copied()
+            .unwrap_or_else(|| self.is_enchanted())
+    }
+
     /// Vanilla `EnchantmentHelper.getEnchantmentsForCrafting`: enchanted books
     /// expose `STORED_ENCHANTMENTS` to crafting operations, while every other
     /// item exposes `ENCHANTMENTS`.
@@ -656,6 +679,30 @@ impl ItemStack {
         component: EnchantmentEffectComponent,
         input: f32,
     ) -> f32 {
+        self.apply_unconditional_value_effects_with(component, input, |effect, level, value| {
+            effect.process_without_random(level, value)
+        })
+    }
+
+    /// Applies value effects, including random ones.
+    #[must_use]
+    pub fn apply_unconditional_enchantment_value_effects_with_random(
+        &self,
+        component: EnchantmentEffectComponent,
+        input: f32,
+        random: &mut impl Random,
+    ) -> f32 {
+        self.apply_unconditional_value_effects_with(component, input, |effect, level, value| {
+            Some(effect.process_with_random(level, random, value))
+        })
+    }
+
+    fn apply_unconditional_value_effects_with(
+        &self,
+        component: EnchantmentEffectComponent,
+        input: f32,
+        mut process: impl FnMut(&EnchantmentValueEffect, i32, f32) -> Option<f32>,
+    ) -> f32 {
         let Some(enchantments) = self.get_enchantments() else {
             return input;
         };
@@ -674,7 +721,7 @@ impl ItemStack {
                 if !effect.is_unconditional() {
                     continue;
                 }
-                if let Some(updated) = effect.effect.process_without_random(level, value) {
+                if let Some(updated) = process(&effect.effect, level, value) {
                     value = updated;
                 }
             }
@@ -682,7 +729,7 @@ impl ItemStack {
             let Some(effect) = enchantment.effects.single_value_effect(component) else {
                 continue;
             };
-            if let Some(updated) = effect.process_without_random(level, value) {
+            if let Some(updated) = process(effect, level, value) {
                 value = updated;
             }
         }

@@ -90,8 +90,8 @@ const HIT_DEFLECTION_POWER: f64 = 0.2;
 /// Spread applied per axis when an unsupported arrow starts falling.
 const FALL_SPREAD: f32 = 0.2;
 
-/// Offset applied when dropping a stopped arrow as an item.
-const PICKUP_SPAWN_OFFSET: DVec3 = DVec3::new(0.0, 0.1, 0.0);
+/// Offset applied when dropping a projectile as an item.
+pub(crate) const PICKUP_SPAWN_OFFSET: DVec3 = DVec3::new(0.0, 0.1, 0.0);
 
 /// Entity search box inflation.
 const ENTITY_SEARCH_INFLATE: f64 = 1.0;
@@ -175,6 +175,31 @@ pub trait AbstractArrow:
     fn effect_source(&self) -> Option<SharedEntity> {
         self.projectile().owner().or_else(|| self.shared())
     }
+
+    /// First entity hit.
+    fn find_hit_entity(&self, from: DVec3, to: DVec3) -> Option<EntityHitResult> {
+        find_hit_entity(self, from, to)
+    }
+
+    /// Every entity hit.
+    fn find_hit_entities(&self, from: DVec3, to: DVec3) -> Vec<EntityHitResult> {
+        find_hit_entities(self, from, to)
+    }
+
+    /// Ticks despawn rules while stuck.
+    fn tick_despawn(&self) {
+        tick_despawn(self);
+    }
+
+    /// Pickup attempt.
+    fn try_pickup(&self, player: &Arc<Player>) -> bool {
+        try_pickup(self, player)
+    }
+
+    /// Weapon item for enchantment effects.
+    fn get_weapon_item(&self) -> Option<ItemStack> {
+        self.arrow_base().weapon()
+    }
 }
 
 /// Property overrides shared by arrow-like projectiles.
@@ -253,7 +278,7 @@ pub fn tick<E: AbstractArrow>(arrow: &E) {
         if arrow.arrow_base().last_state() != Some(block_state) && should_fall(arrow) {
             start_falling(arrow);
         } else {
-            tick_despawn(arrow);
+            arrow.tick_despawn();
         }
 
         arrow.arrow_base().increment_in_ground_time();
@@ -337,7 +362,7 @@ pub fn apply_on_projectile_spawned<E: AbstractArrow>(
 ) {
     projectile::apply_on_projectile_spawned(arrow, world, pickup_item_stack);
 
-    let Some(mut weapon) = arrow.arrow_base().weapon() else {
+    let Some(mut weapon) = arrow.get_weapon_item() else {
         return;
     };
     if weapon.is_empty() || pickup_item_stack.item == weapon.item {
@@ -356,7 +381,7 @@ pub fn apply_on_projectile_spawned<E: AbstractArrow>(
 fn step_move_and_hit<E: AbstractArrow>(arrow: &E, block_hit: ClipHitResult) {
     while arrow.is_alive() {
         let initial_position = arrow.position();
-        let mut entities_hit = find_hit_entities(arrow, initial_position, block_hit.location);
+        let mut entities_hit = arrow.find_hit_entities(initial_position, block_hit.location);
         entities_hit.sort_by(|a, b| {
             let a_distance = initial_position.distance_squared(a.entity.position());
             let b_distance = initial_position.distance_squared(b.entity.position());
@@ -490,7 +515,7 @@ pub fn on_inside_bubble_column<E: AbstractArrow>(arrow: &E, drag_down: bool) {
     }
 }
 
-fn tick_despawn<E: AbstractArrow>(arrow: &E) {
+pub(crate) fn tick_despawn<E: AbstractArrow>(arrow: &E) {
     if arrow.arrow_base().increment_life() >= ARROW_LIFETIME_TICKS {
         arrow.set_removed(RemovalReason::Discarded);
     }
@@ -523,7 +548,7 @@ pub fn on_hit_entity<E: AbstractArrow>(arrow: &E, entity: &SharedEntity, _locati
         .with_direct_entity(direct_entity)
         .with_causing_entity(causing_entity);
 
-    let weapon_item = arrow.arrow_base().weapon();
+    let weapon_item = arrow.get_weapon_item();
     if let Some(weapon_item) = weapon_item.as_ref() {
         let context = EnchantmentDamageContext::new(
             entity.entity_type(),
@@ -626,8 +651,12 @@ pub fn on_hit_entity<E: AbstractArrow>(arrow: &E, entity: &SharedEntity, _locati
     }
 }
 
-fn do_knockback<E: AbstractArrow>(arrow: &E, mob: &Living<'_>, damage_source: &DamageSource) {
-    let Some(weapon_item) = arrow.arrow_base().weapon() else {
+pub(crate) fn do_knockback<E: AbstractArrow>(
+    arrow: &E,
+    mob: &Living<'_>,
+    damage_source: &DamageSource,
+) {
+    let Some(weapon_item) = arrow.get_weapon_item() else {
         return;
     };
     let owner = arrow.projectile().owner();
@@ -706,6 +735,22 @@ fn find_hit_entities<E: AbstractArrow>(arrow: &E, from: DVec3, to: DVec3) -> Vec
     )
 }
 
+pub(crate) fn find_hit_entity<E: AbstractArrow>(
+    arrow: &E,
+    from: DVec3,
+    to: DVec3,
+) -> Option<EntityHitResult> {
+    find_hit_entities(arrow, from, to)
+        .into_iter()
+        .min_by(|a, b| {
+            let a_distance = from.distance_squared(a.location);
+            let b_distance = from.distance_squared(b.location);
+            a_distance
+                .partial_cmp(&b_distance)
+                .unwrap_or(Ordering::Equal)
+        })
+}
+
 /// `AbstractArrow`'s [`ProjectileProps::can_hit_entity`].
 pub fn can_hit_entity<E: AbstractArrow>(arrow: &E, entity: &dyn Entity) -> bool {
     // TODO: respect team friendly fire once scoreboard teams are supported
@@ -779,14 +824,14 @@ pub fn load<E: AbstractArrow>(arrow: &E, nbt: BorrowedNbtCompoundView<'_, '_>) {
 pub fn player_touch<E: AbstractArrow>(arrow: &E, player: &Arc<Player>) {
     if (arrow.in_ground() || arrow.no_physics())
         && arrow.arrow_base().shake_time() <= 0
-        && try_pickup(arrow, player)
+        && arrow.try_pickup(player)
     {
         player.take(arrow, 1);
         arrow.set_removed(RemovalReason::Discarded);
     }
 }
 
-fn try_pickup<E: AbstractArrow>(arrow: &E, player: &Arc<Player>) -> bool {
+pub(crate) fn try_pickup<E: AbstractArrow>(arrow: &E, player: &Arc<Player>) -> bool {
     match arrow.arrow_base().pickup() {
         ArrowPickup::Disallowed => false,
         ArrowPickup::Allowed => {
@@ -828,7 +873,7 @@ pub fn is_pickable<E: AbstractArrow>(arrow: &E) -> bool {
 
 /// `AbstractArrow`'s [`EntityProps::with_weapon_item`].
 pub fn with_weapon_item<E: AbstractArrow>(arrow: &E, visitor: &mut dyn FnMut(Option<&ItemStack>)) {
-    let weapon = arrow.arrow_base().weapon();
+    let weapon = arrow.get_weapon_item();
     visitor(weapon.as_ref());
 }
 

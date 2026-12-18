@@ -80,6 +80,7 @@ impl EntityTable for Player {
         movement_emission: Self::entity_movement_emission,
         killed_entity: Self::entity_killed_entity,
         award_kill_score: Self::entity_award_kill_score,
+        with_weapon_item: Self::entity_with_weapon_item,
         ..living_entity::entity_props()
     };
 }
@@ -142,6 +143,16 @@ impl Player {
             .is_some_and(|source| source.entity_type() == &vanilla_entities::WIND_CHARGE);
         self.living()
             .set_ignore_fall_damage_from_current_impulse(from_wind_charge, self.position());
+    }
+
+    fn entity_with_weapon_item(&self, visitor: &mut dyn FnMut(Option<&ItemStack>)) {
+        if self.living().is_auto_spin_attack()
+            && let Some(stack) = self.living_base.auto_spin_attack_item_stack()
+        {
+            visitor(Some(&stack));
+            return;
+        }
+        living_entity::with_weapon_item(self, visitor);
     }
 }
 
