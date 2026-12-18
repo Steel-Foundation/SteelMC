@@ -58,6 +58,7 @@ pub use block_item::{BlockItem, DoubleHighBlockItem};
 pub use bonemeal::BoneMealItem;
 pub use bottle::BottleItem;
 pub use bow::BowItem;
+pub(crate) use bow::get_power_for_time;
 pub use brush::BrushItem;
 pub use bucket::BucketItem;
 pub use compass::CompassItem;

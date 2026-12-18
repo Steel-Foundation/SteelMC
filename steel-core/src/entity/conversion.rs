@@ -1,11 +1,17 @@
 use std::sync::Arc;
 
+use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
+use simdnbt::owned::NbtCompound;
+
 use steel_registry::entity_type::EntityTypeRef;
+use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::types::Difficulty;
 
 use crate::entity::prelude::*;
 use crate::entity::registry::ENTITIES;
-use crate::entity::{Ageable, Entity, Mob, RemovalReason, SharedEntity, start_riding_entities};
+use crate::entity::{
+    Ageable, Entity, EntitySpawnReason, Mob, RemovalReason, SharedEntity, start_riding_entities,
+};
 use crate::inventory::equipment::EquipmentSlot;
 
 /// Finalizes a freshly converted mob.
@@ -68,6 +74,114 @@ impl ConversionType {
     }
 }
 
+/// Progress reported by [`ConversionTracker::tick`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConversionStatus {
+    /// Not afflicted long enough to start converting.
+    Idle,
+    /// Currently counting down the conversion timer.
+    Converting,
+    /// The conversion timer elapsed; the caller must convert the mob this tick.
+    Converted,
+}
+
+/// Affliction and conversion timers for a mob that changes type after prolonged exposure.
+///
+/// The caller owns the synced flag and performs the conversion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConversionTracker {
+    total_affliction_time: i32,
+    total_conversion_time: i32,
+    affliction_time: i32,
+    conversion_time: i32,
+    converting: bool,
+}
+
+impl ConversionTracker {
+    /// Creates a tracker with the given affliction and conversion durations.
+    #[must_use]
+    pub const fn new(total_affliction_time: i32, total_conversion_time: i32) -> Self {
+        Self {
+            total_affliction_time,
+            total_conversion_time,
+            affliction_time: 0,
+            conversion_time: 0,
+            converting: false,
+        }
+    }
+
+    /// Whether the mob is currently converting.
+    #[must_use]
+    pub const fn is_converting(&self) -> bool {
+        self.converting
+    }
+
+    /// Advances the timers; liveness and side checks stay with the caller.
+    pub const fn tick(&mut self, afflicted: bool) -> ConversionStatus {
+        if !afflicted {
+            self.affliction_time = -1;
+            self.converting = false;
+            return ConversionStatus::Idle;
+        }
+
+        if !self.converting {
+            self.affliction_time += 1;
+            if self.affliction_time < self.total_affliction_time {
+                return ConversionStatus::Idle;
+            }
+            self.start_conversion(self.total_conversion_time);
+            return ConversionStatus::Converting;
+        }
+
+        self.conversion_time -= 1;
+        if self.conversion_time < 0 {
+            return ConversionStatus::Converted;
+        }
+        ConversionStatus::Converting
+    }
+
+    const fn start_conversion(&mut self, conversion_time: i32) {
+        self.conversion_time = conversion_time;
+        self.converting = true;
+    }
+
+    /// Writes the timer tags, storing inactive timers as `-1`.
+    pub fn save(
+        &self,
+        nbt: &mut NbtCompound,
+        afflicted: bool,
+        affliction_tag: &str,
+        conversion_tag: &str,
+    ) {
+        nbt.insert(
+            conversion_tag,
+            if self.converting {
+                self.conversion_time
+            } else {
+                -1
+            },
+        );
+        nbt.insert(
+            affliction_tag,
+            if afflicted { self.affliction_time } else { -1 },
+        );
+    }
+
+    /// Restores the timer tags.
+    pub fn load(
+        &mut self,
+        nbt: &BorrowedNbtCompoundView<'_, '_>,
+        affliction_tag: &str,
+        conversion_tag: &str,
+    ) {
+        self.affliction_time = nbt.int_value(affliction_tag).unwrap_or(0);
+        match nbt.int_value(conversion_tag).unwrap_or(-1) {
+            -1 => self.converting = false,
+            conversion_time => self.start_conversion(conversion_time),
+        }
+    }
+}
+
 /// Unlike vanilla, inserts the new mob before transferring state so
 /// rejected insertions leave the source, passengers, and leash untouched.
 pub(crate) fn convert_to(
@@ -100,6 +214,8 @@ pub(crate) fn convert_to(
         );
         return None;
     };
+    let difficulty = world.get_current_difficulty_at(to.block_position());
+    let _ = to_mob.finalize_spawn(&world, difficulty, EntitySpawnReason::Conversion, None);
 
     if let Err(error) = world.try_add_entity(Arc::clone(&to)) {
         log::error!(

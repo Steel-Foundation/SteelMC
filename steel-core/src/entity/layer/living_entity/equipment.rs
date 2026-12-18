@@ -6,8 +6,14 @@ use super::{
     InteractionResult, InventoryTickContext, ItemRef, ItemStack, Living, Player, SoundEventRef,
     equipment_items_to_packet_items, vanilla_game_events,
 };
-use crate::entity::Mob;
+use crate::behavior::ITEM_BEHAVIORS;
 use crate::entity::prelude::*;
+use crate::entity::{LivingEntityRef, Mob};
+
+/// Vanilla `LivingEntity` using-item flag.
+const USING_ITEM_FLAG: i8 = 1;
+/// Vanilla `LivingEntity` off-hand active-item flag.
+const OFF_HAND_ACTIVE_ITEM_FLAG: i8 = 1 << 1;
 
 impl Living<'_> {
     /// Returns whether the item in this entity's main hand matches `predicate`.
@@ -98,6 +104,93 @@ impl Living<'_> {
         }
     }
 
+    /// Writes the using-item metadata flags.
+    pub fn set_using_item_flags(&self, using: bool, off_hand: bool) {
+        self.with_synced(|data| {
+            let mut flags = *data.living_entity_flags.get();
+            if using {
+                flags |= USING_ITEM_FLAG;
+                if off_hand {
+                    flags |= OFF_HAND_ACTIVE_ITEM_FLAG;
+                } else {
+                    flags &= !OFF_HAND_ACTIVE_ITEM_FLAG;
+                }
+            } else {
+                flags &= !USING_ITEM_FLAG;
+            }
+            data.living_entity_flags.set(flags);
+        });
+    }
+
+    /// Starts using the held item and syncs the using-item flags.
+    pub fn start_using_item(&self, hand: InteractionHand) {
+        let mut item = ItemStack::empty();
+        self.with_equipment_slot(hand.into(), &mut |stack| {
+            item = stack.copy_with_count(stack.count());
+        });
+        let duration = ITEM_BEHAVIORS
+            .get_behavior(item.item())
+            .get_use_duration(&item, self);
+        if self.living_base().start_using_item(hand, &item, duration) {
+            self.set_using_item_flags(true, hand == InteractionHand::OffHand);
+            self.game_event(&vanilla_game_events::ITEM_INTERACT_START);
+        }
+    }
+
+    /// Ticks the active item has been in use.
+    #[must_use]
+    pub fn get_ticks_using_item(&self) -> i32 {
+        self.living_base()
+            .active_item_use()
+            .map_or(0, |active| active.duration() - active.remaining_ticks())
+    }
+
+    /// Advances active item use by one tick.
+    pub fn update_using_item(&self) {
+        let Some(active) = self.living_base().active_item_use() else {
+            return;
+        };
+
+        let mut hand_item = ItemStack::empty();
+        self.with_equipment_slot(active.hand().into(), &mut |stack| {
+            hand_item = stack.copy_with_count(stack.count());
+        });
+        if hand_item.item() != active.item() {
+            self.stop_using_item();
+            return;
+        }
+
+        let remaining_before_tick = active.remaining_ticks();
+        let Some(active) = self.living_base().decrement_active_item_use() else {
+            return;
+        };
+        let Some(world) = self.level() else {
+            return;
+        };
+        let Some(shared) = self.shared() else {
+            return;
+        };
+        let Some(user) = LivingEntityRef::new(&shared) else {
+            return;
+        };
+
+        let behavior = ITEM_BEHAVIORS.get_behavior(active.item());
+        let mut use_item = hand_item;
+        behavior.on_use_tick(&world, user, &mut use_item, remaining_before_tick);
+        if active.remaining_ticks() != 0 || behavior.use_on_release(&use_item) {
+            return;
+        }
+
+        let result = behavior.finish_using(&mut use_item, &world, user);
+        let mut replacement = Some(result);
+        self.with_equipment_slot_mut(active.hand().into(), &mut |slot| {
+            if let Some(result) = replacement.take() {
+                *slot = result;
+            }
+        });
+        self.stop_using_item();
+    }
+
     /// Refreshes transient item and enchantment attribute modifiers for one equipment slot.
     pub fn refresh_equipment_attribute_modifiers(&self, slot: EquipmentSlot) {
         self.with_equipment_slot(slot, &mut |item_stack| {
@@ -171,13 +264,18 @@ impl Living<'_> {
 ///
 /// Checks if the entity is currently using an item.
 #[must_use]
-pub const fn is_using_item<E: Parts>(_entity: &E) -> bool {
-    false
+pub fn is_using_item<E: Parts>(entity: &E) -> bool {
+    entity.living().living_base().is_using_item()
 }
 
-/// Clears the active item-use state shared by living entities.
+/// Clears active item use and its synced flags.
 pub fn stop_using_item<E: Parts>(entity: &E) {
-    entity.living().living_base().stop_using_item();
+    let living = entity.living();
+    let was_using_item = living.living_base().stop_using_item().is_some();
+    living.set_using_item_flags(false, false);
+    if was_using_item {
+        living.game_event(&vanilla_game_events::ITEM_INTERACT_FINISH);
+    }
 }
 
 /// `LivingEntity`'s [`LivingProps::is_blocking`].

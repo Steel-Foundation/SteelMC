@@ -9,7 +9,8 @@ use crate::entity::layer::{AbstractArrowLayer, PathfinderLayer};
 use crate::entity::{
     AbstractMinecartMethods, AbstractWindCharge, Ageable, AgeableMethods, Animal, AnimalMethods,
     ContainerUser, Enemy, Entity, HangingEntity, ItemFrame, ItemSteerable, Leashable, Living,
-    LivingMethods, Mob, MobMethods, PartEntity, Projectile, ProjectileMethods, Shearable,
+    LivingMethods, Mob, MobMethods, PartEntity, Projectile, ProjectileMethods, RangedAttackMob,
+    Shearable, SkeletonMethods,
 };
 
 /// Type and capability queries for any entity, including `dyn Entity`.
@@ -93,7 +94,9 @@ capabilities! {
     MobMethods,
     PartEntity,
     ProjectileMethods,
+    RangedAttackMob,
     Shearable,
+    SkeletonMethods,
 }
 
 macro_rules! layer_views {

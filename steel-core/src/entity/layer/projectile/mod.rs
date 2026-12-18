@@ -30,10 +30,11 @@ use steel_math::{trig, vector};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::data_components::vanilla_components::CAN_BREAK;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::items::ItemRef;
 use steel_registry::vanilla_entity_type_tags::EntityTypeTag;
 use steel_registry::vanilla_game_rules::{MOB_GRIEFING, PROJECTILES_CAN_BREAK_BLOCKS};
 use steel_registry::{REGISTRY, TaggedRegistryExt as _, vanilla_damage_types, vanilla_game_events};
-use steel_utils::types::GameType;
+use steel_utils::types::{GameType, InteractionHand};
 use steel_utils::{BlockPos, WorldAabb};
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
@@ -48,6 +49,7 @@ use crate::entity::{
     BUBBLE_COLUMN_INSIDE_UP_ACCELERATION,
 };
 use crate::entity::{Entity, EntityProps, EntityReference, EntityTable, Living, SharedEntity};
+use crate::inventory::equipment::EquipmentSlot;
 use crate::player::Player;
 use crate::player::game_mode::predicate_matches;
 use crate::world::game_event::GameEventContext;
@@ -82,6 +84,19 @@ mod reverse_deflection {
 #[must_use]
 pub fn triangle_random(mode: f64, deviation: f64) -> f64 {
     mode + deviation * (rand::random::<f64>() - rand::random::<f64>())
+}
+
+/// Returns the hand holding `weapon_item`, preferring the main hand.
+pub fn get_weapon_holding_hand(living: &Living<'_>, weapon_item: ItemRef) -> InteractionHand {
+    let mut main_hand_holds = false;
+    living.with_equipment_slot(EquipmentSlot::MainHand, &mut |stack| {
+        main_hand_holds = stack.item() == weapon_item;
+    });
+    if main_hand_holds {
+        InteractionHand::MainHand
+    } else {
+        InteractionHand::OffHand
+    }
 }
 
 /// Result of a projectile move-vector raycast (vanilla `HitResult`).
@@ -206,6 +221,8 @@ layer_props! {
         fn set_owner(owner: Option<&SharedEntity>);
         /// `Projectile.shoot`.
         fn shoot(direction: DVec3, power: f32, uncertainty: f32);
+        /// Sets arrow base damage from draw power; no-op for other projectiles.
+        fn set_base_damage_from_mob(power: f32);
         /// `Projectile.applyOnProjectileSpawned`.
         fn apply_on_projectile_spawned(world: &World, pickup_item_stack: &mut ItemStack);
         /// `Projectile.onItemBreak`.
@@ -827,6 +844,10 @@ pub fn shoot<E: Parts>(entity: &E, direction: DVec3, power: f32, uncertainty: f3
     projectile.set_rotation((yaw, pitch));
     projectile.base().set_old_rotation_to_current();
 }
+
+/// `Projectile`'s [`ProjectileProps::set_base_damage_from_mob`]: no-op for
+/// projectiles that do not carry arrow damage.
+pub const fn set_base_damage_from_mob<E: Parts>(_entity: &E, _power: f32) {}
 
 /// `Projectile`'s [`ProjectileProps::apply_on_projectile_spawned`].
 pub fn apply_on_projectile_spawned<E: Parts>(

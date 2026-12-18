@@ -141,7 +141,7 @@ impl ProjectileWeaponItem for BowItem {
 }
 
 #[must_use]
-pub fn get_power_for_time(time_held: i32) -> f32 {
+pub(crate) fn get_power_for_time(time_held: i32) -> f32 {
     let mut power = time_held as f32 / MAX_DRAW_DURATION as f32;
     power = (power * power + power * 2.0) / 3.0;
     power.min(MAX_POWER)

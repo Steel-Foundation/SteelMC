@@ -13,6 +13,7 @@ use steel_registry::data_components::vanilla_components::{
 };
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::mob_effect_instance::MobEffectInstance;
 use steel_registry::vanilla_entity_data::{AbstractArrowEntityData, ArrowEntityData};
 use steel_registry::{sound_events, vanilla_entities, vanilla_items};
 use steel_utils::entity_events::EntityStatus;
@@ -192,6 +193,14 @@ impl ArrowEntity {
             contents.get_color()
         };
         self.entity_data.lock().id_effect_color.set(color);
+    }
+
+    /// Adds an effect to the arrow's pickup stack.
+    pub fn add_effect(&self, effect: MobEffectInstance) {
+        let mut stack = self.arrow_base().pickup_item_stack();
+        let contents = stack.get(POTION_CONTENTS).cloned().unwrap_or_default();
+        stack.set(POTION_CONTENTS, contents.with_effect_added(effect));
+        self.set_pickup_item_stack(stack);
     }
 
     /// Returns this arrow's synced effect color (`ID_EFFECT_COLOR`).
