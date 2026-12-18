@@ -2796,17 +2796,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "simdnbt"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10a1229c6b5d76cc50414366f77dc7cc33cc667b4658243c6a1eb75f1b498391"
-dependencies = [
- "byteorder",
- "simd_cesu8",
- "thiserror",
-]
-
-[[package]]
 name = "simdnbt-derive"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2939,7 +2928,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
- "simdnbt 0.11.0",
+ "simdnbt",
  "small-map",
  "smallvec",
  "steel-crypto",
@@ -2984,7 +2973,7 @@ dependencies = [
  "rustc-hash 2.1.5",
  "serde",
  "serde_json",
- "simdnbt 0.11.0",
+ "simdnbt",
  "steel-core",
  "steel-protocol",
  "steel-registry",
@@ -3054,7 +3043,7 @@ dependencies = [
  "rustc-hash 2.1.5",
  "serde",
  "serde_json",
- "simdnbt 0.11.0",
+ "simdnbt",
  "steel-macros",
  "steel-math",
  "steel-registry",
@@ -3082,7 +3071,7 @@ dependencies = [
  "rustc-hash 2.1.5",
  "serde",
  "serde_json",
- "simdnbt 0.11.0",
+ "simdnbt",
  "smallvec",
  "steel-math",
  "steel-utils",
@@ -3117,7 +3106,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
- "simdnbt 0.11.0",
+ "simdnbt",
  "steel-macros",
  "steel-math",
  "syn 3.0.10",
@@ -3248,7 +3237,7 @@ dependencies = [
  "rustc-hash 2.1.5",
  "serde",
  "serde_json",
- "simdnbt 0.10.0",
+ "simdnbt",
  "supports-hyperlinks",
  "uuid",
 ]
