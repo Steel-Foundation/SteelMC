@@ -74,6 +74,7 @@ use crate::entity::{
     ENTITIES, Entity, EntityBase, EntityBaseSaveData, EntityFireFreezeState, EntityLoadRequest,
     MAX_ENTITY_TAGS, RemovalReason, SharedEntity,
 };
+use crate::save::SaveDurability;
 use crate::world::World;
 use crate::world::tick_scheduler::{BlockTickList, FluidTickList, SavedTick, TickPriority};
 
@@ -548,10 +549,10 @@ impl ChunkStorage {
         }
     }
 
-    /// Flushes dirty headers and syncs open storage handles without closing them.
-    pub async fn flush_all(&self) -> io::Result<()> {
+    /// Writes dirty headers, syncing open files for [`SaveDurability::Synced`]. Handles stay open.
+    pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
         match self {
-            Self::Disk(rm) => rm.flush_all().await,
+            Self::Disk(rm) => rm.flush_all(durability).await,
             Self::RamOnly(_) => Ok(()),
         }
     }

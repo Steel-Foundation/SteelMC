@@ -2,9 +2,9 @@ use steel_utils::translations;
 
 use super::{
     Arc, CPlayerInfoUpdate, CRemovePlayerInfo, CancellationToken, ClientPacket, ConnectionProtocol,
-    DomainPlayerState, EncodedPacket, Entity, GlobalPlayerData, Instant, JoinSet,
-    NetworkConnection, PLAYER_INFO_INIT_ACTIONS, PendingWorldChangeToken, PersistentPlayerData,
-    Player, PlayerInfoEntry, ResetReason, SegQueue, Server, SyncMutex, Uuid, mpsc,
+    DomainPlayerState, EncodedPacket, Entity, Instant, JoinSet, NetworkConnection,
+    PLAYER_INFO_INIT_ACTIONS, PendingWorldChangeToken, PersistentPlayerData, Player,
+    PlayerInfoEntry, PlayerSaveTicket, ResetReason, SegQueue, Server, SyncMutex, Uuid, mpsc,
 };
 use crate::entity::prelude::*;
 
@@ -17,6 +17,7 @@ pub(super) struct PendingPlayerDisconnect {
     player: Arc<Player>,
     domain: String,
     player_data: Arc<PersistentPlayerData>,
+    save_ticket: PlayerSaveTicket,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -552,6 +553,7 @@ impl Server {
             return;
         }
 
+        let save_ticket = self.player_data_storage.reserve_player_save(uuid);
         self.broadcast_player_leave_message(&player);
         let _ = self.remove_online_player_sync(&player);
         self.broadcast_to_online(CRemovePlayerInfo { uuids: vec![uuid] });
@@ -560,6 +562,7 @@ impl Server {
                 player,
                 domain,
                 player_data,
+                save_ticket,
             });
     }
 
@@ -612,10 +615,12 @@ impl Server {
             return None;
         };
 
+        let save_ticket = self.player_data_storage.reserve_player_save(uuid);
         Some(PendingPlayerDisconnect {
             player,
             domain,
             player_data: Arc::new(player_data),
+            save_ticket,
         })
     }
 
@@ -624,28 +629,17 @@ impl Server {
             player,
             domain,
             player_data,
+            save_ticket,
         } = pending;
         let uuid = player.gameprofile.id();
         let start = Instant::now();
 
         if let Err(e) = self
             .player_data_storage
-            .save_domain_data(&domain, uuid, player_data.as_ref())
+            .save_domain_and_global_if_current(&domain, save_ticket, player_data.as_ref())
             .await
         {
-            log::error!("Failed to save player domain data for {uuid}: {e}");
-        }
-        if let Err(e) = self
-            .player_data_storage
-            .save_global(
-                uuid,
-                &GlobalPlayerData {
-                    last_active_domain: domain,
-                },
-            )
-            .await
-        {
-            log::error!("Failed to save global player data for {uuid}: {e}");
+            log::error!("Failed to save player data for {uuid} on disconnect: {e}");
         }
 
         player.cleanup();

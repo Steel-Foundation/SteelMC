@@ -13,8 +13,11 @@ use std::{
 #[cfg(not(target_family = "wasm"))]
 use serde::{Serialize, de::DeserializeOwned};
 #[cfg(not(target_family = "wasm"))]
-use tokio::{fs, io::AsyncWriteExt};
+use tokio::fs;
 use wincode::{SchemaRead, SchemaWrite, config::DefaultConfig};
+
+#[cfg(not(target_family = "wasm"))]
+use crate::atomic_file;
 
 /// Built-in saved data entry names.
 pub mod names {
@@ -159,7 +162,7 @@ impl SavedDataManager {
         bytes.extend_from_slice(&name.magic);
         bytes.extend_from_slice(&name.version.to_le_bytes());
         bytes.extend_from_slice(&payload);
-        Self::write_atomic(&path, &bytes).await
+        Self::write_entry(&path, &bytes).await
     }
 
     /// Creates saved-data storage rooted at `world_dir/data`.
@@ -275,40 +278,15 @@ impl SavedDataManager {
         };
         let content = toml::to_string_pretty(data)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        Self::write_atomic(&path, content.as_bytes()).await
+        Self::write_entry(&path, content.as_bytes()).await
     }
 
     #[cfg(not(target_family = "wasm"))]
-    async fn write_atomic(path: &Path, content: &[u8]) -> io::Result<()> {
+    async fn write_entry(path: &Path, content: &[u8]) -> io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).await?;
         }
-        let temp_path = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-        let mut file = fs::File::create_new(&temp_path).await?;
-        let result = async {
-            file.write_all(content).await?;
-            file.sync_all().await?;
-            drop(file);
-            fs::rename(&temp_path, &path).await?;
-            if cfg!(unix)
-                && let Some(parent) = path.parent()
-            {
-                fs::File::open(parent).await?.sync_all().await?;
-            }
-            Ok(())
-        }
-        .await;
-        if result.is_err()
-            && let Err(error) = fs::remove_file(&temp_path).await
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            tracing::warn!(
-                %error,
-                path = %temp_path.display(),
-                "Failed to remove an uncommitted saved-data temporary file"
-            );
-        }
-        result
+        atomic_file::write(path, content).await
     }
 
     #[cfg(not(target_family = "wasm"))]

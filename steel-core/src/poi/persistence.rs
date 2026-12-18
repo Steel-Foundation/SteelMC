@@ -7,6 +7,7 @@ use wincode::{SchemaRead, SchemaWrite};
 use steel_utils::{ChunkPos, Identifier};
 
 use crate::chunk_saver::ColumnStorage;
+use crate::save::SaveDurability;
 
 /// Magic bytes for POI region files: "STLP" (Steel POI).
 const POI_REGION_MAGIC: [u8; 4] = *b"STLP";
@@ -81,9 +82,9 @@ impl PoiStorage {
         self.backend.save_column(pos, data).await
     }
 
-    /// Flushes all open backend handles without closing them.
-    pub async fn flush_all(&self) -> io::Result<()> {
-        self.backend.flush_all().await
+    /// Syncs open region files for [`SaveDurability::Synced`]. Handles stay open.
+    pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
+        self.backend.flush_all(durability).await
     }
 
     /// Flushes and closes all backend handles.

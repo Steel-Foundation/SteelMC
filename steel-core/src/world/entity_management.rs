@@ -9,6 +9,7 @@ use super::{
 };
 use crate::entity::prelude::*;
 use crate::entity::{EntityCollisionCandidates, selector::EntitySelector};
+use crate::save::SaveDurability;
 
 pub(super) struct NavigatingMobTracker {
     ids: SyncMutex<FxHashSet<i32>>,
@@ -415,76 +416,82 @@ impl World {
 
     /// Saves all loaded and populated entity columns, unloading hidden ones.
     ///
-    /// When `flush` is true, waits for all queued writes to hit disk and syncs
-    /// open entity region files. Returns the number of columns written or cleared.
-    pub async fn save_all_entities(self: &Arc<Self>, flush: bool) -> io::Result<usize> {
-        self.process_pending_entity_loads();
-
-        let mut remaining: FxHashSet<ChunkPos> =
-            self.entity_manager.chunks_to_save().into_iter().collect();
-        let mut saved = 0usize;
-
-        while !remaining.is_empty() {
-            let mut still_pending = FxHashSet::default();
-            let mut needs_load = Vec::new();
-
-            for pos in remaining {
-                match self.entity_manager.prepare_chunk_save(pos) {
-                    EntityChunkSaveAction::Store {
-                        saveable_roots,
-                        unloaded_entities,
-                        tracking_stopped,
-                    } => {
-                        if self.persist_and_detach_entity_column(
-                            pos,
-                            &saveable_roots,
-                            unloaded_entities,
-                            tracking_stopped,
-                            !flush,
-                        ) {
-                            saved += 1;
-                        }
-                    }
-                    EntityChunkSaveAction::RequestLoad => {
-                        needs_load.push(pos);
-                        still_pending.insert(pos);
-                    }
-                    EntityChunkSaveAction::PendingLoad => {
-                        still_pending.insert(pos);
-                    }
-                    EntityChunkSaveAction::NoOp => {}
-                }
-            }
-
-            if still_pending.is_empty() {
-                break;
-            }
-
-            for pos in needs_load {
-                let loaded = self.entity_store.load_column(pos).await?;
-                self.finish_entity_chunk_load(pos, loaded);
-            }
-
-            if still_pending
-                .iter()
-                .any(|pos| !self.entity_manager.is_chunk_loaded(*pos))
-            {
-                let notified = self.entity_load_notify.notified();
-                tokio::pin!(notified);
-                notified.as_mut().enable();
-                if self.pending_entity_loads.lock().is_empty() {
-                    notified.await;
-                }
-            }
+    /// Waits until every queued column is written. Returns the number of columns written or cleared.
+    pub async fn save_all_entities(
+        self: &Arc<Self>,
+        durability: SaveDurability,
+    ) -> io::Result<usize> {
+        let saved = {
+            let lifecycle = Arc::clone(&self.loot_lifecycle.read());
+            let _barrier = lifecycle.save_barrier().await;
 
             self.process_pending_entity_loads();
-            remaining = still_pending;
-        }
 
-        if flush {
-            self.entity_store.flush_all().await?;
-        }
+            let mut remaining: FxHashSet<ChunkPos> =
+                self.entity_manager.chunks_to_save().into_iter().collect();
+            let mut saved = 0usize;
 
+            while !remaining.is_empty() {
+                let mut still_pending = FxHashSet::default();
+                let mut needs_load = Vec::new();
+
+                for pos in remaining {
+                    match self.entity_manager.prepare_chunk_save(pos) {
+                        EntityChunkSaveAction::Store {
+                            saveable_roots,
+                            unloaded_entities,
+                            tracking_stopped,
+                        } => {
+                            if self.persist_and_detach_entity_column(
+                                pos,
+                                &saveable_roots,
+                                unloaded_entities,
+                                tracking_stopped,
+                                false,
+                            ) {
+                                saved += 1;
+                            }
+                        }
+                        EntityChunkSaveAction::RequestLoad => {
+                            needs_load.push(pos);
+                            still_pending.insert(pos);
+                        }
+                        EntityChunkSaveAction::PendingLoad => {
+                            still_pending.insert(pos);
+                        }
+                        EntityChunkSaveAction::NoOp => {}
+                    }
+                }
+
+                if still_pending.is_empty() {
+                    break;
+                }
+
+                for pos in needs_load {
+                    let loaded = self.entity_store.load_column(pos).await?;
+                    self.finish_entity_chunk_load(pos, loaded);
+                }
+
+                if still_pending
+                    .iter()
+                    .any(|pos| !self.entity_manager.is_chunk_loaded(*pos))
+                {
+                    let notified = self.entity_load_notify.notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
+                    if self.pending_entity_loads.lock().is_empty() {
+                        notified.await;
+                    }
+                }
+
+                self.process_pending_entity_loads();
+                remaining = still_pending;
+            }
+
+            saved
+        };
+
+        self.entity_store.flush_all(durability).await?;
         Ok(saved)
     }
 

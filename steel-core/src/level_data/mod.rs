@@ -20,7 +20,7 @@ use steel_math::{DEGREE_90, wrap_degrees};
 use steel_registry::REGISTRY;
 use steel_registry::game_rules::GameRuleValues;
 use steel_utils::types::Difficulty;
-use steel_utils::{BlockPos, GlobalPos, Identifier};
+use steel_utils::{BlockPos, GlobalPos, Identifier, atomic_file};
 
 use crate::world::{MAX_SIZE, clock::WorldClockManager};
 
@@ -545,31 +545,47 @@ impl LevelDataManager {
         self.dirty = true;
     }
 
-    /// Saves the level data to disk if it has been modified.
-    pub async fn save(&mut self) -> io::Result<()> {
+    /// Snapshots dirty level data into serialized TOML without holding any lock across I/O.
+    ///
+    /// Clears the dirty flag; callers should call [`Self::mark_dirty`] if writing fails.
+    pub fn take_save_snapshot(&mut self) -> io::Result<Option<(PathBuf, String)>> {
         if !self.dirty {
-            return Ok(());
+            return Ok(None);
         }
 
-        let Some(world_path) = &self.path else {
+        let Some(world_path) = self.path.clone() else {
             self.dirty = false;
-            return Ok(());
+            return Ok(None);
         };
-        if let Some(parent) = world_path.parent() {
-            fs::create_dir_all(parent).await?;
-        }
 
         self.data.game_time = self.primary_game_time.as_ref().map(|clock| clock.ticks());
-
-        // Export runtime game rules to serializable format before saving
         self.data.save_game_rules();
 
         let content = toml::to_string_pretty(&self.data)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        fs::write(world_path, content).await?;
         self.dirty = false;
+        Ok(Some((world_path, content)))
+    }
 
-        log::debug!("Saved level data to {}", world_path.display());
+    /// Atomically replaces the level-data file with a snapshot from [`Self::take_save_snapshot`].
+    pub async fn write_save_snapshot(path: &Path, content: &str) -> io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).await?;
+        }
+        atomic_file::write(path, content.as_bytes()).await?;
+        log::debug!("Saved level data to {}", path.display());
+        Ok(())
+    }
+
+    /// Saves the level data to disk if it has been modified.
+    pub async fn save(&mut self) -> io::Result<()> {
+        let Some((path, content)) = self.take_save_snapshot()? else {
+            return Ok(());
+        };
+        if let Err(error) = Self::write_save_snapshot(&path, &content).await {
+            self.dirty = true;
+            return Err(error);
+        }
         Ok(())
     }
 

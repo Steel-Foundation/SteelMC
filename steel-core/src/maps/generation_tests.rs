@@ -36,6 +36,7 @@ use steel_utils::{
 
 use super::MapStorage;
 use crate::maps::MapItemSavedData;
+use crate::save::SaveDurability;
 use crate::{
     bootstrap::init_globals,
     chunk::status::ChunkStatus,
@@ -314,7 +315,7 @@ impl MapWorld {
         self.stop_generation().await;
         self.world
             .chunk_map
-            .save_all_chunks()
+            .save_all_chunks(SaveDurability::Synced)
             .await
             .expect("save generated starts");
         let maps = Arc::clone(&self.world.maps.read());

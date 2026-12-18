@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use text_components::{Modifier, TextComponent};
 use uuid::Uuid;
 
+use steel_utils::atomic_file;
 use steel_utils::locks::SyncRwLock;
 use steel_utils::translations::{
     MULTIPLAYER_DISCONNECT_BANNED, MULTIPLAYER_DISCONNECT_BANNED_EXPIRATION,
@@ -222,6 +223,22 @@ impl<K: Eq + Hash + Clone> BanList<K> {
         }
     }
 
+    /// Serializes the list and marks it clean when it has unsaved changes.
+    fn take_dirty_toml(&mut self) -> io::Result<Option<String>>
+    where
+        BanListFile<K>: Serialize,
+    {
+        if !self.dirty {
+            return Ok(None);
+        }
+        let content = toml::to_string_pretty(&BanListFile {
+            entries: self.values(),
+        })
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        self.dirty = false;
+        Ok(Some(content))
+    }
+
     /// Get all the [`BanEntry<K>`], except the one who are expired.
     #[must_use]
     pub fn values(&self) -> Vec<BanEntry<K>> {
@@ -278,27 +295,40 @@ impl AccessControl {
         state.ip_bans = Self::load_ban_list(BANNED_IPS_FILE);
     }
 
-    /// Saves only modified lists to disk. Intended for `/save-all` and server shutdown.
-    pub fn save_dirty(&self) {
-        let mut state = self.state.write();
+    /// Writes modified ban lists without holding the state lock across I/O.
+    ///
+    /// Each list saves independently; a failed write leaves that list dirty for the next save.
+    pub async fn save_dirty(&self) -> io::Result<()> {
+        let player_bans = self
+            .save_list(BANNED_PLAYERS_FILE, |state| &mut state.player_bans)
+            .await;
+        let ip_bans = self
+            .save_list(BANNED_IPS_FILE, |state| &mut state.ip_bans)
+            .await;
+        player_bans.and(ip_bans)
+    }
 
-        if state.player_bans.dirty {
-            let file = BanListFile {
-                entries: state.player_bans.values(),
-            };
-            if Self::write_toml(BANNED_PLAYERS_FILE, &file) {
-                state.player_bans.dirty = false;
-            }
+    async fn save_list<K>(
+        &self,
+        path: &str,
+        list: impl Fn(&mut AccessControlState) -> &mut BanList<K>,
+    ) -> io::Result<()>
+    where
+        K: Eq + Hash + Clone,
+        BanListFile<K>: Serialize,
+    {
+        let content = {
+            let mut state = self.state.write();
+            list(&mut state).take_dirty_toml()?
+        };
+        let Some(content) = content else {
+            return Ok(());
+        };
+        let result = atomic_file::write(Path::new(path), content.as_bytes()).await;
+        if result.is_err() {
+            list(&mut self.state.write()).dirty = true;
         }
-
-        if state.ip_bans.dirty {
-            let file = BanListFile {
-                entries: state.ip_bans.values(),
-            };
-            if Self::write_toml(BANNED_IPS_FILE, &file) {
-                state.ip_bans.dirty = false;
-            }
-        }
+        result.map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))
     }
 
     /// Checks IP ban early (during handshake / login start before profile resolution).
@@ -468,26 +498,6 @@ impl AccessControl {
             Err(e) => {
                 tracing::error!("Failed to read {path:?}: {e}");
                 BanList::default()
-            }
-        }
-    }
-
-    /// Serializes `data` as pretty-printed TOML and writes it to `path`.
-    ///
-    /// Logs an error and returns `false` if serialization or disk I/O fails.
-    fn write_toml<T: Serialize>(path: impl AsRef<Path> + Debug, data: &T) -> bool {
-        let path = path.as_ref();
-        match toml::to_string_pretty(data) {
-            Ok(content) => match fs::write(path, content) {
-                Ok(()) => true,
-                Err(e) => {
-                    tracing::error!("Failed to write {path:?}: {e}");
-                    false
-                }
-            },
-            Err(e) => {
-                tracing::error!("Failed to serialize data for {path:?}: {e}");
-                false
             }
         }
     }

@@ -19,6 +19,7 @@ use super::{
     CHUNKS_PER_REGION, FILE_HEADER_SIZE, FIRST_DATA_SECTOR, MAX_CHUNK_SIZE, REGION_SIZE, RegionPos,
     SECTOR_SIZE,
 };
+use crate::save::SaveDurability;
 
 const COLUMN_ENTRY_SIZE: usize = 8;
 const COLUMN_TABLE_SIZE: usize = CHUNKS_PER_REGION * COLUMN_ENTRY_SIZE;
@@ -156,10 +157,10 @@ impl ColumnStorage {
         }
     }
 
-    /// Flushes all open region handles without closing them.
-    pub async fn flush_all(&self) -> io::Result<()> {
+    /// Syncs open region files for [`SaveDurability::Synced`]. Handles stay open.
+    pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
         match self {
-            Self::Disk(store) => store.flush_all().await,
+            Self::Disk(store) => store.flush_all(durability).await,
             Self::RamOnly(_) => Ok(()),
         }
     }
@@ -458,10 +459,15 @@ impl ColumnRegionStore {
         result
     }
 
-    /// Flushes all open region files without closing handles.
-    pub async fn flush_all(&self) -> io::Result<()> {
+    /// Syncs open region files for [`SaveDurability::Synced`]. Handles stay open.
+    ///
+    /// Column headers are written with each column, so [`SaveDurability::Written`] has nothing to do.
+    pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
+        if !durability.syncs() {
+            return Ok(());
+        }
         let inner = Arc::clone(&self.inner);
-        run_blocking_io(move || inner.flush_all_sync()).await
+        run_blocking_io(move || inner.sync_all_sync()).await
     }
 
     /// Flushes and closes all open region handles.
@@ -787,7 +793,7 @@ impl ColumnRegionStoreInner {
         Self::write_header(&mut handle.file, &handle.header)
     }
 
-    fn flush_all_sync(&self) -> io::Result<()> {
+    fn sync_all_sync(&self) -> io::Result<()> {
         let mut slots = Vec::new();
         self.regions.iter_sync(|_, slot| {
             slots.push(Arc::clone(slot));
@@ -796,9 +802,9 @@ impl ColumnRegionStoreInner {
 
         let mut first_error = None;
         for slot in slots {
-            let mut guard = slot.lock();
-            if let Some(handle) = guard.as_mut()
-                && let Err(error) = handle.file.flush()
+            let guard = slot.lock();
+            if let Some(handle) = guard.as_ref()
+                && let Err(error) = handle.file.sync_all()
                 && first_error.is_none()
             {
                 first_error = Some(error);
@@ -818,8 +824,8 @@ impl ColumnRegionStoreInner {
         for (region_pos, slot) in entries {
             {
                 let mut guard = slot.lock();
-                if let Some(mut handle) = guard.take()
-                    && let Err(error) = handle.file.flush()
+                if let Some(handle) = guard.take()
+                    && let Err(error) = handle.file.sync_all()
                     && first_error.is_none()
                 {
                     first_error = Some(error);
