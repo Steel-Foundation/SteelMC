@@ -62,7 +62,8 @@ pub const REGION_MAGIC: [u8; 4] = *b"STLR";
 /// v23: Replaced Noise, Surface, and Carvers with Terrain status; removed persisted carving masks.
 /// v24: Added chunk inhabited-time persistence.
 /// v25: Moved POI persistence to a dedicated column store.
-pub const FORMAT_VERSION: u16 = 25;
+/// v26: Moved Full-chunk runtime entity persistence to a dedicated entity column store.
+pub const FORMAT_VERSION: u16 = 26;
 
 /// Number of chunks per region side (32×32 = 1024 chunks per region).
 pub const REGION_SIZE: usize = 32;
@@ -377,7 +378,7 @@ pub struct PersistentChunk<'a> {
     pub sections: Vec<PersistentSection>,
     /// Block entities (chests, signs, etc.).
     pub block_entities: Vec<PersistentBlockEntity>,
-    /// Entities in this chunk (excludes players and non-serializable types).
+    /// Proto-chunk worldgen entities (empty for Full chunks; runtime entities live in `entities/`).
     pub entities: Vec<PersistentEntity>,
     /// Scheduled block ticks pending in this chunk.
     pub block_ticks: Vec<PersistentTick>,
@@ -456,10 +457,8 @@ pub struct PersistentBlockEntity {
     pub nbt_data: Vec<u8>,
 }
 
-/// An entity stored with a chunk.
+/// A serialized entity record used by entity columns, proto chunks, and player payloads.
 ///
-/// Unlike vanilla which stores entities in separate region files,
-/// Steel stores entities inline with chunk data for simplicity.
 /// Base entity fields are stored directly; type-specific data is in `nbt_data`.
 #[derive(Debug, Clone, SchemaWrite, SchemaRead)]
 pub struct PersistentEntity {

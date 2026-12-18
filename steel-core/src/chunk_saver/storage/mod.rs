@@ -1,7 +1,7 @@
 use std::{
     cmp::Ordering as CmpOrdering,
     io::{self, Cursor},
-    sync::{Arc, Weak, atomic::Ordering},
+    sync::{Weak, atomic::Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -455,8 +455,6 @@ pub struct LoadedChunk {
     pub chunk: Chunk,
     /// The highest persisted status for the chunk.
     pub status: ChunkStatus,
-    /// Full-chunk entities waiting for lifecycle-approved world registration.
-    pub pending_entities: Vec<SharedEntity>,
 }
 
 impl ChunkStorage {
@@ -550,6 +548,14 @@ impl ChunkStorage {
         }
     }
 
+    /// Flushes dirty headers and syncs open storage handles without closing them.
+    pub async fn flush_all(&self) -> io::Result<()> {
+        match self {
+            Self::Disk(rm) => rm.flush_all().await,
+            Self::RamOnly(_) => Ok(()),
+        }
+    }
+
     /// Closes all storage handles and flushes pending data.
     pub async fn close_all(&self) -> io::Result<()> {
         match self {
@@ -567,14 +573,9 @@ impl ChunkStorage {
     ///
     /// Panics if `status` is Full but the chunk has no Full runtime state.
     #[must_use]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "chunk save preparation keeps related serialization setup in one pass"
-    )]
     pub(crate) fn prepare_chunk_save(
         chunk: &Chunk,
         status: ChunkStatus,
-        runtime_entities: &[SharedEntity],
         force: bool,
     ) -> Option<PreparedChunkSave> {
         let has_full_runtime = chunk.full_runtime().is_some();
@@ -605,43 +606,25 @@ impl ChunkStorage {
                 .save_snapshot_without_lifecycle_filter()
         };
 
-        let mut seen_entity_ids = FxHashSet::default();
-        let mut seen_entity_uuids = FxHashSet::default();
+        // Only proto chunks store entities inline; Full-chunk runtime entities live in `entities/`.
         let mut entities = Vec::new();
-        for entity in if full.is_some() {
-            Vec::new()
-        } else {
-            chunk.get_saveable_entities()
-        } {
-            if !Self::entity_position_is_finite(entity.as_ref()) {
-                Self::warn_skipping_non_finite_entity(entity.as_ref());
-                continue;
-            }
-            if seen_entity_ids.insert(entity.id()) {
-                Self::assert_unique_save_uuid(
-                    &mut seen_entity_uuids,
-                    entity.uuid(),
-                    entity.id(),
-                    pos,
-                );
-                entities.push(entity);
-            }
-        }
-        let mut handled_runtime_entity_ids = Vec::new();
-        for entity in runtime_entities {
-            handled_runtime_entity_ids.push(entity.id());
-            if !Self::entity_position_is_finite(entity.as_ref()) {
-                Self::warn_skipping_non_finite_entity(entity.as_ref());
-                continue;
-            }
-            if seen_entity_ids.insert(entity.id()) {
-                Self::assert_unique_save_uuid(
-                    &mut seen_entity_uuids,
-                    entity.uuid(),
-                    entity.id(),
-                    pos,
-                );
-                entities.push(Arc::clone(entity));
+        if full.is_none() {
+            let mut seen_entity_ids = FxHashSet::default();
+            let mut seen_entity_uuids = FxHashSet::default();
+            for entity in chunk.get_saveable_entities() {
+                if !Self::entity_position_is_finite(entity.as_ref()) {
+                    Self::warn_skipping_non_finite_entity(entity.as_ref());
+                    continue;
+                }
+                if seen_entity_ids.insert(entity.id()) {
+                    Self::assert_unique_save_uuid(
+                        &mut seen_entity_uuids,
+                        entity.uuid(),
+                        entity.id(),
+                        pos,
+                    );
+                    entities.push(entity);
+                }
             }
         }
 
@@ -709,7 +692,6 @@ impl ChunkStorage {
             pos,
             status,
             persistent,
-            handled_runtime_entity_ids,
         })
     }
 

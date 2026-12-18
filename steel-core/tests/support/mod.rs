@@ -235,7 +235,6 @@ pub(crate) fn insert_full_chunk(
         );
     }
     let _ = world.chunk_map.chunks.insert_sync(pos, Arc::clone(&holder));
-    world.on_entity_chunk_loaded(pos);
     world.update_entity_chunk_visibility(pos, holder.entity_visibility());
     world
         .chunk_map

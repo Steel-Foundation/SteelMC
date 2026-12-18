@@ -126,10 +126,11 @@ fn aabb_matching_query_filters_accessible_entities() {
             .add_live_entity(Arc::clone(&second), EntityOwnership::ManagerOwned)
             .is_ok()
     );
-    assert!(matches!(
-        manager.add_live_entity(outside, EntityOwnership::ManagerOwned),
-        Err(AddEntityError::ChunkNotLoaded { .. })
-    ));
+    assert!(
+        manager
+            .add_live_entity(outside, EntityOwnership::ManagerOwned)
+            .is_ok()
+    );
 
     let aabb = WorldAabb::new(0.0, 63.0, 0.0, 5.0, 66.0, 3.0);
     let result = manager.get_entities_in_aabb_matching(&aabb, |entity| entity.id() == 2);
@@ -315,25 +316,19 @@ fn hard_collision_index_tracks_move_bounds_unload_restore_and_remove() {
         vec![1]
     );
 
-    let unload = manager.begin_chunk_unload(second_chunk);
-    assert_eq!(unload.retained.len(), 1);
+    let hide = manager.update_chunk_visibility(second_chunk, EntityVisibility::Hidden);
+    assert_eq!(hide.lifecycle.tracking_stopped.len(), 1);
     assert_eq!(
         hard_collision_candidate_ids(&manager, &moved_bounds),
         Vec::<i32>::new()
     );
-    let restored = manager.on_chunk_loaded(second_chunk);
-    assert_eq!(restored.restored.len(), 1);
     let _ = manager.update_chunk_visibility(second_chunk, EntityVisibility::Ticking);
     assert_eq!(
         hard_collision_candidate_ids(&manager, &moved_bounds),
         vec![1]
     );
 
-    assert!(
-        manager
-            .remove_live_entity(hard.id(), RemovalReason::Discarded)
-            .is_some()
-    );
+    assert!(manager.remove_live_entity(hard.id()).is_some());
     assert_eq!(
         hard_collision_candidate_ids(&manager, &moved_bounds),
         Vec::<i32>::new()
@@ -344,16 +339,12 @@ fn hard_collision_index_tracks_move_bounds_unload_restore_and_remove() {
 fn visibility_transitions_separate_tracking_and_ticking() {
     let manager = WorldEntityManager::new();
     let chunk = ChunkPos::new(0, 0);
-    let result = manager.on_chunk_loaded(chunk);
-    assert!(result.restored.is_empty());
-    assert!(result.tracking_started.is_empty());
-    assert!(result.ticking_started.is_empty());
 
     let entity = entity(1, 1, DVec3::new(1.0, 64.0, 1.0));
     let changes = match manager.add_live_entity(Arc::clone(&entity), EntityOwnership::ManagerOwned)
     {
         Ok(changes) => changes,
-        Err(error) => panic!("entity should register in active hidden chunk: {error}"),
+        Err(error) => panic!("entity should register in hidden chunk: {error}"),
     };
     assert_empty_lifecycle(changes);
     assert!(
@@ -362,31 +353,33 @@ fn visibility_transitions_separate_tracking_and_ticking() {
             .is_empty()
     );
 
-    let changes = manager.update_chunk_visibility(chunk, EntityVisibility::Tracked);
-    assert_eq!(changes.tracking_started.len(), 1);
-    assert!(Arc::ptr_eq(&changes.tracking_started[0], &entity));
-    assert!(changes.ticking_started.is_empty());
+    let update = manager.update_chunk_visibility(chunk, EntityVisibility::Tracked);
+    assert!(update.request_load);
+    assert_eq!(update.lifecycle.tracking_started.len(), 1);
+    assert!(Arc::ptr_eq(&update.lifecycle.tracking_started[0], &entity));
+    assert!(update.lifecycle.ticking_started.is_empty());
     manager.tick_entities(0, true);
     assert_eq!(entity.tick_count(), 0);
 
-    let changes = manager.update_chunk_visibility(chunk, EntityVisibility::Ticking);
-    assert!(changes.tracking_started.is_empty());
-    assert_eq!(changes.ticking_started.len(), 1);
-    assert!(Arc::ptr_eq(&changes.ticking_started[0], &entity));
+    let update = manager.update_chunk_visibility(chunk, EntityVisibility::Ticking);
+    assert!(!update.request_load);
+    assert!(update.lifecycle.tracking_started.is_empty());
+    assert_eq!(update.lifecycle.ticking_started.len(), 1);
+    assert!(Arc::ptr_eq(&update.lifecycle.ticking_started[0], &entity));
     manager.tick_entities(1, true);
     assert_eq!(entity.tick_count(), 1);
 
-    let changes = manager.update_chunk_visibility(chunk, EntityVisibility::Tracked);
-    assert!(changes.tracking_stopped.is_empty());
-    assert_eq!(changes.ticking_stopped.len(), 1);
-    assert!(Arc::ptr_eq(&changes.ticking_stopped[0], &entity));
+    let update = manager.update_chunk_visibility(chunk, EntityVisibility::Tracked);
+    assert!(update.lifecycle.tracking_stopped.is_empty());
+    assert_eq!(update.lifecycle.ticking_stopped.len(), 1);
+    assert!(Arc::ptr_eq(&update.lifecycle.ticking_stopped[0], &entity));
     manager.tick_entities(2, true);
     assert_eq!(entity.tick_count(), 1);
 
-    let changes = manager.update_chunk_visibility(chunk, EntityVisibility::Hidden);
-    assert_eq!(changes.tracking_stopped.len(), 1);
-    assert!(Arc::ptr_eq(&changes.tracking_stopped[0], &entity));
-    assert!(changes.ticking_stopped.is_empty());
+    let update = manager.update_chunk_visibility(chunk, EntityVisibility::Hidden);
+    assert_eq!(update.lifecycle.tracking_stopped.len(), 1);
+    assert!(Arc::ptr_eq(&update.lifecycle.tracking_stopped[0], &entity));
+    assert!(update.lifecycle.ticking_stopped.is_empty());
     assert!(
         manager
             .get_entities_in_aabb(&entity.bounding_box())
@@ -417,7 +410,7 @@ fn has_aabb_matching_query_respects_bounds_accessibility_and_predicate() {
     assert!(manager.has_entity_in_aabb_matching(&loaded_aabb, |entity| entity.id() == 2));
     assert!(!manager.has_entity_in_aabb_matching(&loaded_aabb, |entity| entity.id() == 3));
 
-    manager.begin_chunk_unload(hidden_chunk);
+    let _ = manager.update_chunk_visibility(hidden_chunk, EntityVisibility::Hidden);
     let hidden_aabb = WorldAabb::new(16.0, 63.0, 0.0, 18.0, 66.0, 3.0);
     assert!(!manager.has_entity_in_aabb_matching(&hidden_aabb, |entity| entity.id() == 3));
 }
@@ -502,10 +495,10 @@ fn accessible_entities_keep_tracking_start_order() {
         .collect::<Vec<_>>();
     assert_eq!(entity_ids, vec![30, 10, 20]);
 
-    let changes = manager.update_chunk_visibility(first_chunk, EntityVisibility::Hidden);
-    assert_eq!(changes.tracking_stopped.len(), 2);
-    let changes = manager.update_chunk_visibility(first_chunk, EntityVisibility::Tracked);
-    assert_eq!(changes.tracking_started.len(), 2);
+    let update = manager.update_chunk_visibility(first_chunk, EntityVisibility::Hidden);
+    assert_eq!(update.lifecycle.tracking_stopped.len(), 2);
+    let update = manager.update_chunk_visibility(first_chunk, EntityVisibility::Tracked);
+    assert_eq!(update.lifecycle.tracking_started.len(), 2);
 
     let entity_ids = manager
         .get_accessible_entities()

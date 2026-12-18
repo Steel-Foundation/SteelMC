@@ -115,7 +115,7 @@ fn damage_reductions_use_the_retained_attacker_after_removal() {
 
     let removed = attached_world
         .entity_manager()
-        .remove_live_entity(attacker_id, RemovalReason::Discarded);
+        .remove_live_entity(attacker_id);
     assert!(removed.is_some());
     attacker.set_removed(RemovalReason::Discarded);
     let damage_applied = victim.hurt(explicit_world, &source, 10.0);

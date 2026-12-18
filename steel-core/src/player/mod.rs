@@ -1342,16 +1342,11 @@ impl Player {
         }
     }
 
-    /// Marks live ender pearls as stored with this player so chunk saves remove
+    /// Marks live ender pearls as stored with this player so entity saves remove
     /// them from world storage and player data remains the sole owner.
     pub fn store_ender_pearls_with_player(&self) {
         for pearl in self.ender_pearls() {
-            let world = pearl.level();
-            let chunk = ChunkPos::from_entity_pos(pearl.position());
             pearl.set_removed(RemovalReason::StoredWithPlayer);
-            if let Some(world) = world {
-                world.mark_chunk_dirty(chunk);
-            }
         }
     }
 

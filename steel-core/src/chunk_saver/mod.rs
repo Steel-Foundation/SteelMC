@@ -31,6 +31,7 @@
 //! - **zstd compression** per-chunk for good compression ratios
 
 mod bit_pack;
+pub mod column_region;
 mod format;
 mod ram_only;
 mod region_manager;
@@ -38,6 +39,7 @@ pub mod registry;
 mod storage;
 mod structure_info;
 
+pub use column_region::{ColumnRegionStore, ColumnStorage};
 pub use format::*;
 pub use ram_only::*;
 pub use region_manager::*;

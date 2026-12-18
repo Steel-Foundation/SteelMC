@@ -735,6 +735,7 @@ mod manager;
 pub mod mob_effect;
 mod movement_sync;
 mod part;
+pub mod persistence;
 mod potion_contents;
 pub(crate) mod pushing;
 mod reference;
@@ -772,8 +773,8 @@ pub use base::{
     PendingWorldChangeToken, WeakSelf,
 };
 pub use callback::{
-    EntityChunkCallback, EntityLevelCallback, InactiveEntityCallback, NullEntityCallback,
-    PlayerEntityCallback, RemovalReason,
+    EntityChunkCallback, EntityLevelCallback, NullEntityCallback, PlayerEntityCallback,
+    RemovalReason,
 };
 #[doc(hidden)]
 pub use cast::EntityCapabilityQuery;
@@ -834,13 +835,13 @@ pub use layer::living_entity::component::{
     MobEffectSyncPacket,
 };
 pub use leash::Leashable;
-pub(crate) use manager::EntityCollisionCandidates;
 #[cfg(feature = "benchmark-support")]
 pub use manager::benchmark_support as entity_manager_benchmark_support;
 pub use manager::{
-    AddEntityError, ChunkEntityLoadResult, EntityLifecycleChanges, EntityMoveError,
+    AddEntityError, ChunkVisibilityUpdate, EntityLifecycleChanges, EntityMoveError,
     EntityMoveUpdate, EntityOwnership, EntityVisibility, WorldEntityManager,
 };
+pub(crate) use manager::{EntityChunkSaveAction, EntityCollisionCandidates};
 pub use movement_sync::{
     EntityMovementSyncPacket, EntityMovementSyncPackets, EntityMovementSyncState,
     EntityMovementSyncUpdate, EntityPositionRotSyncPacket, EntityPositionSyncDecision,

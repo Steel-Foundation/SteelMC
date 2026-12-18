@@ -9,7 +9,7 @@ use crate::entity::clamp_loaded_entity_position;
 use crate::entity::prelude::*;
 
 impl ChunkStorage {
-    pub(super) fn entities_to_persistent(entities: &[SharedEntity]) -> Vec<PersistentEntity> {
+    pub(crate) fn entities_to_persistent(entities: &[SharedEntity]) -> Vec<PersistentEntity> {
         let mut visited = FxHashSet::default();
         entities
             .iter()

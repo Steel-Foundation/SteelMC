@@ -437,22 +437,10 @@ impl ChunkStorage {
                 }
             }
 
-            let mut pending_entities = Vec::with_capacity(persistent.entities.len());
-            let level_weak = full.level_weak();
-            for persistent_entity in &persistent.entities {
-                let mut loaded_entities =
-                    Self::persistent_to_entity_tree_at_level(persistent_entity, pos, &level_weak);
-                pending_entities.append(&mut loaded_entities);
-            }
-
             // Clear dirty flag since we just loaded (add_and_register marks dirty)
             full.common().dirty.store(false, Ordering::Release);
 
-            Ok(LoadedChunk {
-                chunk,
-                status,
-                pending_entities,
-            })
+            Ok(LoadedChunk { chunk, status })
         } else {
             let block_ticks = BlockTickList::from_proto_saved_ticks(
                 Self::persistent_to_block_saved_ticks(&persistent.block_ticks, pos),
@@ -504,11 +492,7 @@ impl ChunkStorage {
 
             chunk.dirty.store(false, Ordering::Release);
 
-            Ok(LoadedChunk {
-                chunk,
-                status,
-                pending_entities: Vec::new(),
-            })
+            Ok(LoadedChunk { chunk, status })
         }
     }
 
