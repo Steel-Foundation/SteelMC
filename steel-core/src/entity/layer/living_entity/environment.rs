@@ -214,33 +214,36 @@ impl Living<'_> {
     }
 }
 
-/// `LivingEntity`'s [`EntityProps::can_freeze`].
-///
-/// Freeze-immune armor blocks freezing; otherwise `super` decides.
-#[must_use]
-pub fn can_freeze<E: Parts>(entity: &E) -> bool {
-    let living = &entity.living();
-    for slot in EquipmentSlot::ALL {
-        if !slot.is_armor() {
-            continue;
-        }
-        let mut is_freeze_immune = false;
-        living.with_equipment_slot(slot, &mut |item_stack| {
-            is_freeze_immune = REGISTRY
-                .items
-                .is_in_tag(item_stack.item(), ItemTag::FREEZE_IMMUNE_WEARABLES);
-        });
+impl Living<'_> {
+    /// Returns whether freeze immune armor is worn.
+    #[must_use]
+    pub fn is_wearing_freeze_immune_wearables(&self) -> bool {
+        for slot in EquipmentSlot::ALL {
+            if !slot.is_armor() {
+                continue;
+            }
+            let mut is_freeze_immune = false;
+            self.with_equipment_slot(slot, &mut |item_stack| {
+                is_freeze_immune = REGISTRY
+                    .items
+                    .is_in_tag(item_stack.item(), ItemTag::FREEZE_IMMUNE_WEARABLES);
+            });
 
-        if is_freeze_immune {
-            return false;
+            if is_freeze_immune {
+                return true;
+            }
         }
+
+        false
     }
-
-    entity::can_freeze(entity)
 }
 
-/// `LivingEntity`'s [`EntityProps::scaled_ignite_ticks`].
-///
+/// Freeze immune armor blocks freezing. Otherwise `super` decides.
+#[must_use]
+pub fn can_freeze<E: Parts>(entity: &E) -> bool {
+    !entity.living().is_wearing_freeze_immune_wearables() && entity::can_freeze(entity)
+}
+
 /// Scales an ignite duration by `BURNING_TIME`, matching vanilla's
 /// `LivingEntity.igniteForTicks` override.
 #[must_use]
@@ -253,24 +256,18 @@ pub fn scaled_ignite_ticks<E: Parts>(entity: &E, number_of_ticks: i32) -> i32 {
     (f64::from(number_of_ticks) * burning_time).ceil() as i32
 }
 
-/// `LivingEntity`'s [`LivingProps::is_affected_by_fluids`].
-///
 /// Returns whether this entity is affected by fluid physics; true by default.
 #[must_use]
 pub const fn is_affected_by_fluids<E: Parts>(_entity: &E) -> bool {
     true
 }
 
-/// `LivingEntity`'s [`LivingProps::can_stand_on_fluid`].
-///
 /// Returns whether this entity can stand on the given fluid's surface; false by default.
 #[must_use]
 pub const fn can_stand_on_fluid<E: Parts>(_entity: &E, _fluid_state: FluidState) -> bool {
     false
 }
 
-/// `LivingEntity`'s [`LivingProps::is_on_non_air_block_for_frost`].
-///
 /// Returns whether the block this entity is standing on is non-air,
 /// required for the powder-snow speed penalty to apply.
 #[must_use]

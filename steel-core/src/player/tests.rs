@@ -1857,9 +1857,9 @@ fn drinking_honey_bottle_from_full_inventory_drops_the_remainder_through_the_tic
         inventory.set_selected_item(ItemStack::with_count(&vanilla_items::HONEY_BOTTLE, 5));
     }
 
-    player.start_using_item(InteractionHand::MainHand);
+    player.living().start_using_item(InteractionHand::MainHand);
     for _ in 0..40 {
-        player.tick_active_item_use();
+        player.living().updating_using_item();
     }
 
     let hand_item = player

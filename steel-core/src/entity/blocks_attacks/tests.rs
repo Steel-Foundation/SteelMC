@@ -33,13 +33,13 @@ fn raise_shield(world: &Arc<World>) -> Arc<Player> {
         .inventory
         .lock()
         .set_offhand_item(ItemStack::new(&vanilla_items::SHIELD));
-    defender.start_using_item(InteractionHand::OffHand);
+    defender.living().start_using_item(InteractionHand::OffHand);
     defender
 }
 
 fn wait_for_block_delay(player: &Player) {
     for _ in 0..SHIELD_BLOCK_DELAY_TICKS {
-        player.living().living_base().decrement_active_item_use();
+        player.living().living_base().decrement_use_item_remaining();
     }
 }
 
@@ -66,7 +66,10 @@ fn shield_blocks_frontal_hits_only_after_block_delay() {
     let defender = raise_shield(world);
     let front = player_at(world, 2, DVec3::new(0.5, 64.0, 2.5), 180.0);
 
-    defender.living().living_base().decrement_active_item_use();
+    defender
+        .living()
+        .living_base()
+        .decrement_use_item_remaining();
     assert!(!defender.living().is_blocking());
     wait_for_block_delay(&defender);
     assert!(defender.living().is_blocking());

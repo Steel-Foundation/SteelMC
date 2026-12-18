@@ -143,7 +143,7 @@ impl Player {
                 self.drop_from_selected(false);
             }
             PlayerAction::ReleaseUseItem => {
-                self.release_using_item();
+                self.living().release_using_item();
             }
             PlayerAction::SwapItemWithOffhand => {
                 if self.game_mode() == GameType::Spectator {
@@ -151,7 +151,7 @@ impl Player {
                 }
 
                 let changed = self.inventory.lock().swap_hands();
-                self.stop_using_item();
+                self.living().stop_using_item();
                 if changed {
                     self.broadcast_inventory_changes();
                 }

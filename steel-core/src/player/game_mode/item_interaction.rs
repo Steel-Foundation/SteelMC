@@ -277,6 +277,7 @@ mod tests {
     use super::use_item_on;
     use crate::behavior::{InteractionResult, init_behaviors};
     use crate::entity::Entity as _;
+    use crate::entity::living_entity::Parts as _;
     use crate::player::connection::NetworkConnection as _;
     use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 
@@ -391,7 +392,7 @@ mod tests {
         let result = use_item(&player, world, InteractionHand::MainHand);
 
         assert_eq!(result, InteractionResult::Fail);
-        assert_eq!(player.active_item_use_hand(), None);
+        assert_eq!(player.living().active_item_use_hand(), None);
     }
 
     /// An always-edible food item (e.g. golden apple) can still be eaten at
@@ -412,7 +413,7 @@ mod tests {
 
         assert_eq!(result, InteractionResult::Consume);
         assert_eq!(
-            player.active_item_use_hand(),
+            player.living().active_item_use_hand(),
             Some(InteractionHand::MainHand)
         );
     }

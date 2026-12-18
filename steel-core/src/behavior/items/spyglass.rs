@@ -9,6 +9,7 @@ use steel_registry::stat::vanilla_stat_types;
 
 use crate::behavior::{InteractionResult, ItemBehavior, ItemUseAnimation, UseItemContext};
 use crate::entity::EntityMethods;
+use crate::entity::living_entity::Parts as _;
 use crate::entity::{Living, LivingEntityRef};
 use crate::world::World;
 
@@ -34,7 +35,7 @@ impl ItemBehavior for SpyglassItem {
                 .player
                 .award_stat(&vanilla_stat_types::ITEM_USED, item.item());
         });
-        context.player.start_using_item(context.hand);
+        context.player.living().start_using_item(context.hand);
         InteractionResult::Consume
     }
 

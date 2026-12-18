@@ -1,19 +1,24 @@
 use std::sync::Arc;
 
+use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
+use simdnbt::owned::NbtCompound;
+
 use steel_registry::entity_type::EntityTypeRef;
+use steel_registry::vanilla_entity_data::VanillaEntityData;
+use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::types::Difficulty;
 
 use crate::entity::prelude::*;
 use crate::entity::registry::ENTITIES;
 use crate::entity::{Ageable, Entity, Mob, RemovalReason, SharedEntity, start_riding_entities};
 use crate::inventory::equipment::EquipmentSlot;
+use crate::world::World;
 
 /// Finalizes a freshly converted mob.
 pub type AfterConversion<'a> = dyn Fn(&Mob<'_>) + 'a;
 
 /// Controls which state a converted mob inherits.
-///
-/// Team membership is not transferred yet.
+/// Team membership is not transferred yet. Steel entities have no scoreboard team.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConversionParams {
     /// Whether to replace or split the source mob.
@@ -65,6 +70,195 @@ impl ConversionType {
             Self::Single => convert_single(from, &to_mob, to, params),
             Self::SplitOnDeath => convert_split_on_death(from, &to_mob, params),
         }
+    }
+}
+
+/// Sentinel for an inactive conversion or affliction timer.
+const INACTIVE_TIME: i32 = -1;
+/// Vanilla default restored when a saved affliction timer is missing.
+const DEFAULT_AFFLICTION_TIME: i32 = 0;
+
+/// A synchronized conversion flag addressed through an entity data layer.
+#[derive(Clone, Copy)]
+pub struct ConversionId {
+    get: fn(&dyn VanillaEntityData) -> bool,
+    set: fn(&mut dyn VanillaEntityData, bool),
+}
+
+impl ConversionId {
+    /// Builds a conversion flag from a layer getter and setter.
+    #[must_use]
+    pub const fn new(
+        get: fn(&dyn VanillaEntityData) -> bool,
+        set: fn(&mut dyn VanillaEntityData, bool),
+    ) -> Self {
+        Self { get, set }
+    }
+}
+
+/// Affliction and conversion timers for a mob that changes type.
+pub struct ConversionTracker {
+    conversion_id: ConversionId,
+    converts_to: EntityTypeRef,
+    conversion_sound: i32,
+    is_afflicted: fn(&Mob<'_>) -> bool,
+    affliction_time_tag: &'static str,
+    total_affliction_time: i32,
+    conversion_time_tag: &'static str,
+    total_conversion_time: i32,
+    post_conversion_step: Option<fn(&Mob<'_>, &Arc<World>)>,
+    affliction_time: i32,
+    conversion_time: i32,
+}
+
+impl ConversionTracker {
+    /// Creates a tracker from vanilla configuration arguments.
+    #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the vanilla ConversionTracker constructor"
+    )]
+    pub const fn new(
+        conversion_id: ConversionId,
+        converts_to: EntityTypeRef,
+        conversion_sound: i32,
+        is_afflicted: fn(&Mob<'_>) -> bool,
+        affliction_time_tag: &'static str,
+        total_affliction_time: i32,
+        conversion_time_tag: &'static str,
+        total_conversion_time: i32,
+        post_conversion_step: Option<fn(&Mob<'_>, &Arc<World>)>,
+    ) -> Self {
+        Self {
+            conversion_id,
+            converts_to,
+            conversion_sound,
+            is_afflicted,
+            affliction_time_tag,
+            total_affliction_time,
+            conversion_time_tag,
+            total_conversion_time,
+            post_conversion_step,
+            affliction_time: 0,
+            conversion_time: 0,
+        }
+    }
+
+    /// Ticks both timers, converting when the conversion timer elapses.
+    pub fn tick(&mut self, mob: &Mob<'_>) {
+        let Some(world) = mob.level() else {
+            return;
+        };
+        if !mob.is_alive() || mob.is_no_ai() {
+            return;
+        }
+
+        if (self.is_afflicted)(mob) {
+            if self.is_converting(mob) {
+                self.conversion_time -= 1;
+                if self.conversion_time < 0 {
+                    self.do_conversion(mob, &world);
+                }
+            } else {
+                self.affliction_time += 1;
+                if self.affliction_time >= self.total_affliction_time {
+                    self.start_conversion(mob, self.total_conversion_time);
+                }
+            }
+        } else {
+            self.affliction_time = INACTIVE_TIME;
+            self.set_converting(mob, false);
+        }
+    }
+
+    /// Returns the synced conversion flag.
+    #[must_use]
+    pub fn is_converting(&self, mob: &Mob<'_>) -> bool {
+        let Some(synced) = mob.synced_data() else {
+            return false;
+        };
+        let data = synced.lock_data();
+        (self.conversion_id.get)(&*data)
+    }
+
+    fn set_converting(&self, mob: &Mob<'_>, converting: bool) {
+        let Some(synced) = mob.synced_data() else {
+            return;
+        };
+        let mut data = synced.lock_data();
+        (self.conversion_id.set)(&mut *data, converting);
+    }
+
+    /// Saves both timer tags.
+    pub fn add_additional_save_data(&self, mob: &Mob<'_>, nbt: &mut NbtCompound) {
+        nbt.insert(
+            self.conversion_time_tag,
+            if self.is_converting(mob) {
+                self.conversion_time
+            } else {
+                INACTIVE_TIME
+            },
+        );
+        nbt.insert(
+            self.affliction_time_tag,
+            if (self.is_afflicted)(mob) {
+                self.affliction_time
+            } else {
+                INACTIVE_TIME
+            },
+        );
+    }
+
+    /// Restores both timer tags and the synced flag.
+    pub fn read_additional_save_data(
+        &mut self,
+        mob: &Mob<'_>,
+        nbt: &BorrowedNbtCompoundView<'_, '_>,
+    ) {
+        self.affliction_time = nbt
+            .int_value(self.affliction_time_tag)
+            .unwrap_or(DEFAULT_AFFLICTION_TIME);
+        match nbt
+            .int_value(self.conversion_time_tag)
+            .unwrap_or(INACTIVE_TIME)
+        {
+            INACTIVE_TIME => self.set_converting(mob, false),
+            conversion_time => self.start_conversion(mob, conversion_time),
+        }
+    }
+
+    fn do_conversion(&self, mob: &Mob<'_>, world: &Arc<World>) {
+        let post_conversion_step = self.post_conversion_step;
+        let conversion_sound = self.conversion_sound;
+        let after_conversion = move |converted: &Mob<'_>| {
+            if let Some(post_conversion_step) = post_conversion_step {
+                post_conversion_step(converted, world);
+            }
+            if !converted.is_silent() {
+                world.level_event(conversion_sound, converted.block_position(), 0, None);
+            }
+        };
+        mob.convert_to(
+            self.converts_to,
+            ConversionParams::single(true, true),
+            Some(&after_conversion),
+        );
+    }
+
+    /// Starts the conversion countdown and sets the synced flag.
+    pub fn start_conversion(&mut self, mob: &Mob<'_>, conversion_time: i32) {
+        self.conversion_time = conversion_time;
+        self.set_converting(mob, true);
+    }
+
+    /// Sets the affliction timer, as used by tests and commands.
+    pub const fn set_affliction_time(&mut self, affliction_time: i32) {
+        self.affliction_time = affliction_time;
+    }
+
+    /// Sets the conversion timer, as used by tests and commands.
+    pub const fn set_conversion_time(&mut self, conversion_time: i32) {
+        self.conversion_time = conversion_time;
     }
 }
 

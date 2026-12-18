@@ -424,7 +424,7 @@ impl Player {
             enchantment_helper::modify_damage(&weapon, &enchantment_context, base_damage)
                 - base_damage;
         // A charge with the actively used item is not scaled by attack strength.
-        if self.active_item_use_hand() != Some(hand) {
+        if self.living().active_item_use_hand() != Some(hand) {
             let attack_strength_scale = self.attack_strength_scale(0.5);
             magic_boost *= attack_strength_scale;
             base_damage *= Self::base_damage_scale_factor(attack_strength_scale);

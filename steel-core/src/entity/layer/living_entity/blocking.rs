@@ -9,6 +9,7 @@ use super::{
 use crate::behavior::ITEM_BEHAVIORS;
 use crate::entity::blocks_attacks;
 use crate::entity::prelude::*;
+use crate::inventory::equipment::EntityEquipment as _;
 use crate::player::Player;
 
 const PARTIAL_BLOCK_KNOCKBACK: f64 = 0.5;
@@ -20,20 +21,14 @@ impl Living<'_> {
         if !self.is_using_item() {
             return None;
         }
-        let active = self.living_base().active_item_use()?;
-        let mut blocking_item = None;
-        self.with_equipment_slot(active.hand().into(), &mut |item| {
-            if item.item() == active.item()
-                && let Some(blocks_attacks) = item.get(BLOCKS_ATTACKS)
-            {
-                blocking_item = Some((item.clone(), blocks_attacks.block_delay_ticks()));
-            }
-        });
-        let (item, block_delay_ticks) = blocking_item?;
+        let use_item = self.living_base().use_item();
+        let blocks_attacks = use_item.get(BLOCKS_ATTACKS)?;
         let duration = ITEM_BEHAVIORS
-            .get_behavior(item.item())
-            .get_use_duration(&item, self);
-        (duration - active.remaining_ticks() >= block_delay_ticks).then_some((active.hand(), item))
+            .get_behavior(use_item.item())
+            .get_use_duration(&use_item, self);
+        let elapsed_ticks = duration - self.living_base().use_item_remaining();
+        (elapsed_ticks >= blocks_attacks.block_delay_ticks())
+            .then_some((self.get_used_item_hand(), use_item))
     }
 
     /// Reduces incoming damage with the active blocking item.
@@ -93,12 +88,8 @@ impl Living<'_> {
         if self.is_spectator() {
             return 0.0;
         }
-        let active = self
-            .living_base()
-            .active_item_use()
-            .filter(|_| self.is_using_item());
-        if let Some(active) = active
-            && (active.hand() != InteractionHand::MainHand
+        if self.is_using_item()
+            && (self.get_used_item_hand() != InteractionHand::MainHand
                 || self.cast::<Player>().is_some_and(|player| {
                     !player
                         .inventory
@@ -108,10 +99,11 @@ impl Living<'_> {
         {
             return 0.0;
         }
+        let use_item = self.living_base().use_item();
         let mut seconds = 0.0;
         self.with_weapon_item(&mut |item| {
             seconds = item
-                .filter(|item| active.is_none_or(|active| active.item() == item.item()))
+                .filter(|item| !self.is_using_item() || ItemStack::is_same_item(item, &use_item))
                 .and_then(ItemStack::get_weapon)
                 .map_or(0.0, |weapon| weapon.disable_blocking_for_seconds);
         });

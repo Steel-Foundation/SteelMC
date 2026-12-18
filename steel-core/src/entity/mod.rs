@@ -779,7 +779,9 @@ pub use callback::{
 #[doc(hidden)]
 pub use cast::EntityCapabilityQuery;
 pub use cast::{EntityCast, EntityCastTarget};
-pub use conversion::{AfterConversion, ConversionParams, ConversionType};
+pub use conversion::{
+    AfterConversion, ConversionId, ConversionParams, ConversionTracker, ConversionType,
+};
 pub(crate) use layer::{ageable, animal, block_attached, living_entity, mob, monster};
 pub use layer::{entity, projectile};
 
@@ -829,10 +831,9 @@ pub(crate) use item_based_steering::ItemSteerable;
 pub use item_frame::ItemFrame;
 pub(crate) use layer::abstract_minecart::AbstractMinecartMethods;
 pub use layer::living_entity::component::{
-    ActiveItemUseState, ActiveMobEffect, DEATH_DURATION, DEFAULT_SWING_DURATION,
-    HURT_DURATION_TICKS, LivingEntityBase, LivingRotationState, LivingSwingState,
-    LivingTravelInput, MobEffectAddResult, MobEffectInstance, MobEffectSyncChange,
-    MobEffectSyncPacket,
+    ActiveMobEffect, DEATH_DURATION, DEFAULT_SWING_DURATION, HURT_DURATION_TICKS, LivingEntityBase,
+    LivingRotationState, LivingSwingState, LivingTravelInput, MobEffectAddResult,
+    MobEffectInstance, MobEffectSyncChange, MobEffectSyncPacket,
 };
 pub use leash::Leashable;
 pub(crate) use manager::EntityCollisionCandidates;

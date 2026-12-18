@@ -1,7 +1,9 @@
-//! Shared behavior for arrow-like projectiles (`AbstractArrow`).
-//!
-//! State lives in [`ArrowBase`]; concrete arrow types implement [`AbstractArrow`] and
-//! build their tables on [`entity_props`] and [`projectile_props`].
+//! Shared behavior for arrow like projectiles (`AbstractArrow`).
+
+#![expect(
+    missing_docs,
+    reason = "internal arrow layer. Function names mirror their vanilla methods"
+)]
 
 mod component;
 
@@ -28,7 +30,7 @@ use steel_utils::{BlockPos, WorldAabb};
 
 use super::{
     self as projectile, ProjectileDeflection, ProjectileHit, ProjectileProps, compute_margin,
-    get_many_entity_hits, lerp_rotation,
+    get_many_entity_hits, lerp_rotation, triangle_random,
 };
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::block_entity::block_state_nbt;
@@ -203,6 +205,7 @@ pub const fn entity_props<E: AbstractArrow>() -> EntityProps<E, AbstractArrowLay
 pub const fn projectile_props<E: AbstractArrow>() -> ProjectileProps<E, AbstractArrowLayer> {
     ProjectileProps {
         shoot: shoot::<E>,
+        set_base_damage_from_mob: set_base_damage_from_mob::<E>,
         set_owner: set_owner::<E>,
         apply_on_projectile_spawned: apply_on_projectile_spawned::<E>,
         can_hit_entity: can_hit_entity::<E>,
@@ -213,7 +216,16 @@ pub const fn projectile_props<E: AbstractArrow>() -> ProjectileProps<E, Abstract
     }
 }
 
-/// `AbstractArrow`'s [`EntityProps::tick`].
+/// Sets arrow base damage from draw power and difficulty.
+pub fn set_base_damage_from_mob<E: AbstractArrow>(arrow: &E, power: f32) {
+    let difficulty_id = arrow
+        .level()
+        .map_or(0, |world| i32::from(world.difficulty() as u8));
+    let damage =
+        f64::from(power * 2.0_f32) + triangle_random(f64::from(difficulty_id) * 0.11, 0.574_25);
+    arrow.arrow_base().set_base_damage(damage);
+}
+
 pub fn tick<E: AbstractArrow>(arrow: &E) {
     let physics_enabled = !arrow.no_physics();
     let movement = arrow.velocity();
@@ -322,7 +334,6 @@ pub fn tick<E: AbstractArrow>(arrow: &E) {
     projectile::tick(arrow);
 }
 
-/// `AbstractArrow`'s [`ProjectileProps::shoot`].
 pub fn shoot<E: AbstractArrow>(arrow: &E, direction: DVec3, power: f32, uncertainty: f32) {
     projectile::shoot(arrow, direction, power, uncertainty);
     arrow.arrow_base().set_life(0);
@@ -502,7 +513,6 @@ fn reset_pierced_entities<E: AbstractArrow>(arrow: &E) {
     arrow.arrow_base().clear_ignored();
 }
 
-/// `AbstractArrow`'s [`ProjectileProps::on_hit_entity`].
 #[expect(
     clippy::too_many_lines,
     reason = "mirrors vanilla AbstractArrow.onHitEntity"
@@ -652,7 +662,6 @@ fn do_knockback<E: AbstractArrow>(arrow: &E, mob: &Living<'_>, damage_source: &D
     }
 }
 
-/// `AbstractArrow`'s [`ProjectileProps::on_hit_block`].
 pub fn on_hit_block<E: AbstractArrow>(arrow: &E, hit: &ClipHitResult) {
     if let Some(world) = arrow.level() {
         arrow
@@ -706,7 +715,6 @@ fn find_hit_entities<E: AbstractArrow>(arrow: &E, from: DVec3, to: DVec3) -> Vec
     )
 }
 
-/// `AbstractArrow`'s [`ProjectileProps::can_hit_entity`].
 pub fn can_hit_entity<E: AbstractArrow>(arrow: &E, entity: &dyn Entity) -> bool {
     // TODO: respect team friendly fire once scoreboard teams are supported
     if entity.is_type::<Player>()
@@ -775,7 +783,6 @@ pub fn load<E: AbstractArrow>(arrow: &E, nbt: BorrowedNbtCompoundView<'_, '_>) {
     arrow_base.set_life(i32::from(nbt.short_value("life").unwrap_or(0)));
 }
 
-/// `AbstractArrow`'s [`EntityProps::player_touch`].
 pub fn player_touch<E: AbstractArrow>(arrow: &E, player: &Arc<Player>) {
     if (arrow.in_ground() || arrow.no_physics())
         && arrow.arrow_base().shake_time() <= 0
@@ -798,19 +805,17 @@ fn try_pickup<E: AbstractArrow>(arrow: &E, player: &Arc<Player>) -> bool {
     }
 }
 
-/// `AbstractArrow`'s [`EntityProps::is_pushed_by_fluid`].
 pub fn is_pushed_by_fluid<E: AbstractArrow>(arrow: &E) -> bool {
     !arrow.in_ground()
 }
 
-/// `AbstractArrow`'s [`EntityProps::set_no_physics`]: mirrors the flag into synced data.
+/// Also mirrors the flag into synced data.
 pub fn set_no_physics<E: AbstractArrow>(arrow: &E, no_physics: bool) {
     entity::set_no_physics(arrow, no_physics);
     set_flag(arrow, NO_PHYSICS_FLAG, no_physics);
 }
 
-/// `AbstractArrow`'s [`ProjectileProps::set_owner`]: a player owner makes an
-/// otherwise disallowed arrow pickable.
+/// A player owner makes an otherwise disallowed arrow pickable.
 pub fn set_owner<E: AbstractArrow>(arrow: &E, owner: Option<&SharedEntity>) {
     projectile::set_owner(arrow, owner);
     if arrow.arrow_base().pickup() == ArrowPickup::Disallowed
@@ -820,19 +825,16 @@ pub fn set_owner<E: AbstractArrow>(arrow: &E, owner: Option<&SharedEntity>) {
     }
 }
 
-/// `AbstractArrow`'s [`EntityProps::is_pickable`]: inherits redirectable-only
-/// and refuses while in ground.
+/// Redirectable only, and never while in ground.
 pub fn is_pickable<E: AbstractArrow>(arrow: &E) -> bool {
     attackable(arrow) && !arrow.in_ground()
 }
 
-/// `AbstractArrow`'s [`EntityProps::with_weapon_item`].
 pub fn with_weapon_item<E: AbstractArrow>(arrow: &E, visitor: &mut dyn FnMut(Option<&ItemStack>)) {
     let weapon = arrow.arrow_base().weapon();
     visitor(weapon.as_ref());
 }
 
-/// `AbstractArrow`'s [`EntityProps::attackable`].
 pub fn attackable<E: AbstractArrow>(arrow: &E) -> bool {
     REGISTRY
         .entity_types
