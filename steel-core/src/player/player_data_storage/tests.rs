@@ -1002,3 +1002,37 @@ async fn in_memory_permission_subjects_round_trip() {
         subjects
     );
 }
+
+#[tokio::test]
+async fn stale_save_ticket_stays_rejected_after_its_slot_is_dropped() {
+    let storage = PlayerDataStorage::in_memory();
+    let uuid = Uuid::from_u128(1);
+    let data = GlobalPlayerData {
+        last_active_domain: "minecraft".to_owned(),
+    };
+
+    let stale = storage.reserve_player_save(uuid);
+    let latest = storage.reserve_player_save(uuid);
+    assert!(
+        storage
+            .save_global_if_current(latest, &data)
+            .await
+            .expect("latest save should succeed")
+    );
+
+    // The latest write dropped the player's slot; a fresh reservation must not
+    // revive the stale ticket's sequence.
+    let fresh = storage.reserve_player_save(uuid);
+    assert!(
+        !storage
+            .save_global_if_current(stale, &data)
+            .await
+            .expect("stale save check should succeed")
+    );
+    assert!(
+        storage
+            .save_global_if_current(fresh, &data)
+            .await
+            .expect("fresh save should succeed")
+    );
+}

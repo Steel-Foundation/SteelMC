@@ -11,6 +11,7 @@ pub mod registry_cache;
 /// Reloadable server resources.
 pub mod resources;
 mod run_loop;
+mod save;
 mod service_keys;
 mod tick_overload;
 /// The tick rate manager for the server.
@@ -105,7 +106,7 @@ use crate::player::connection::ScheduledPlayPacket;
 use crate::player::player_data::{
     PersistentEnderPearl, PersistentPlayerData, PersistentRootVehicle,
 };
-use crate::player::player_data_storage::{GlobalPlayerData, PlayerDataStorage};
+use crate::player::player_data_storage::{PlayerDataStorage, PlayerSaveTicket};
 use crate::player::player_inventory::MenuRemovalStatus;
 use crate::player::{
     DomainResidenceToken, GameProfile, KnownPlayer, KnownPlayerNameLookup, KnownPlayers, Player,
@@ -155,18 +156,6 @@ impl TabListTickStats {
             p95_mspt: tick_manager.get_p95(),
         }
     }
-}
-
-/// Results from saving domain persistent data, including loot random sequences.
-pub struct CommandDataSaveResults {
-    /// Number of dirty domain scoreboards written, or the save error.
-    pub scoreboards: io::Result<usize>,
-    /// Number of dirty domain command-storage values written, or the save error.
-    pub storage: io::Result<usize>,
-    /// Number of dirty domain random-sequence collections written, or the save error.
-    pub random_sequences: io::Result<usize>,
-    /// Number of dirty map images written, or the save error.
-    pub maps: io::Result<usize>,
 }
 
 mod known_players;
@@ -319,6 +308,7 @@ pub async fn test_server_with_worlds_and_config(
         pending_domain_switches: SyncMutex::new(Vec::new()),
         player_idle_timeout: AtomicI32::new(0),
         access_control: AccessControl::new(),
+        save_lock: AsyncMutex::new(()),
     }))
 }
 
@@ -584,6 +574,8 @@ pub struct Server {
     pending_domain_switches: SyncMutex<Vec<DomainSwitchRequest>>,
     /// Control the connections of player with a whitelist / ban system.
     pub access_control: AccessControl,
+    /// Allows one full server save at a time; shutdown holds it while closing storage.
+    save_lock: AsyncMutex<()>,
 }
 
 struct GameTickTaskGuard {
@@ -939,6 +931,7 @@ impl Server {
             pending_world_changes: SyncMutex::new(vec![]),
             pending_domain_switches: SyncMutex::new(vec![]),
             access_control,
+            save_lock: AsyncMutex::new(()),
         })
     }
 
@@ -953,21 +946,6 @@ impl Server {
         self.config.enforce_secure_chat
             && self.config.uses_authentication()
             && self.profile_key_signature_validator().is_some()
-    }
-
-    /// Saves all dirty domain command storage through domain default worlds.
-    pub async fn save_command_storage(&self) -> io::Result<usize> {
-        self.command_storage.save(&self.worlds).await
-    }
-
-    /// Saves domain command data and loot streams, allowing each data set to fail independently.
-    pub async fn save_command_data(&self) -> CommandDataSaveResults {
-        CommandDataSaveResults {
-            scoreboards: self.scoreboards.save(&self.worlds).await,
-            storage: self.save_command_storage().await,
-            random_sequences: self.random_sequences.save(&self.worlds).await,
-            maps: self.maps.save(&self.worlds).await,
-        }
     }
 
     /// Queues a command for execution at the start of the next game tick.

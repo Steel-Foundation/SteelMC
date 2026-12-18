@@ -8,6 +8,7 @@ use super::*;
 use crate::chunk::chunk_holder::ChunkSavePreparationGuard;
 use crate::chunk::chunk_pyramid::GENERATION_PYRAMID;
 use crate::chunk::chunk_request::{ChunkRequest, ChunkTicketKind};
+use crate::save::SaveDurability;
 use crate::{
     bootstrap::init_globals,
     inventory::lock::ContainerLockGuard,
@@ -72,7 +73,9 @@ fn unload_saves_loot_completed_after_the_chunk_leaves_the_active_map() {
             let loot = owner.as_randomizable_container().expect("loot capability");
             let table = &vanilla_loot_tables::CHESTS_SPAWN_BONUS_CHEST;
             loot.set_loot_table(Some(SeededContainerLoot::new(table.key.clone(), 0)));
-            map.save_all_chunks().await.expect("save unopened barrel");
+            map.save_all_chunks(SaveDurability::Synced)
+                .await
+                .expect("save unopened barrel");
             assert!(
                 !holder
                     .try_chunk(ChunkStatus::Full)

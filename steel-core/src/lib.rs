@@ -29,6 +29,7 @@ pub mod physics;
 pub mod player;
 pub mod poi;
 pub(crate) mod portal;
+pub mod save;
 pub mod scoreboard;
 pub mod server;
 pub mod special_dates;

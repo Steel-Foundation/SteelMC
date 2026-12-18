@@ -35,6 +35,7 @@ mod position;
 mod reload;
 mod return_command;
 mod ride;
+mod save_all;
 mod say;
 mod seed;
 mod setblock;
@@ -130,6 +131,7 @@ pub(crate) fn create_registered_dispatcher(
     builder.register(reload::registration())?;
     builder.register(return_command::registration())?;
     builder.register(ride::registration())?;
+    builder.register(save_all::registration())?;
     builder.register(say::registration())?;
     builder.register(seed::registration())?;
     builder.register(setblock::registration())?;
@@ -242,6 +244,7 @@ mod tests {
                 "reload",
                 "return",
                 "ride",
+                "save-all",
                 "say",
                 "seed",
                 "setblock",

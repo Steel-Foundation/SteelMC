@@ -44,6 +44,7 @@ use crate::entity::{Entity, EntityBase, SharedEntity};
 use crate::entity::{EntityProps, EntityTable};
 use crate::level_data::{GameTimeSource, WorldGenerationSettings};
 use crate::player::Player;
+use crate::save::SaveDurability;
 use crate::server::worlds::WorldMap;
 use crate::world::game_event::GameEventContext;
 use crate::world::{
@@ -191,6 +192,16 @@ pub(crate) fn load_additional(entity: &dyn Entity, nbt: &NbtCompound) {
     let borrowed = read_compound(&mut Cursor::new(&bytes))
         .unwrap_or_else(|error| panic!("test NBT should reborrow: {error}"));
     entity.load_additional((&borrowed).into());
+}
+
+/// Saves `world` durably and closes its region files, as shutdown does.
+pub(crate) async fn save_and_close_world(world: &Arc<World>) {
+    let saved = world.save_all(SaveDurability::Synced).await;
+    let closed = world.close_storage().await;
+    assert!(
+        saved.succeeded() && closed.succeeded(),
+        "world save and close should succeed"
+    );
 }
 
 pub(crate) fn insert_ready_full_chunk(world: &Arc<World>, pos: ChunkPos) -> Arc<ChunkHolder> {

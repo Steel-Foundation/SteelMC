@@ -10,14 +10,15 @@ use super::{
     COMMAND_REQUESTS_PER_TICK, COMMAND_RESUMPTIONS_PER_TICK, CancellationToken, ChunkPos,
     ChunkSender, CommandExecutionContext, CommandExecutionOwner, CommandRequest,
     CommandResultCallback, CommandSender, CommandSource, Duration, EncodedChunk,
-    ExecutionCommandSource, ExecutionStop, GameTickTaskGuard, GlobalPlayerData, Instant, JoinSet,
-    MenuRemovalStatus, NetworkConnection, PendingCommandExecutionQueue, PersistentPlayerData,
-    Player, SEND_PLAYER_INFO_INTERVAL, SLOW_CHUNK_TICK_THRESHOLD, Server, StringReader,
-    SuggestionError, Suggestions, TAB_LIST_UPDATE_INTERVAL, TabListTickStats, ThreadPool, World,
-    command_suggestions_packet, sleep, spawn_blocking,
+    ExecutionCommandSource, ExecutionStop, GameTickTaskGuard, Instant, JoinSet, MenuRemovalStatus,
+    NetworkConnection, PendingCommandExecutionQueue, Player, SEND_PLAYER_INFO_INTERVAL,
+    SLOW_CHUNK_TICK_THRESHOLD, Server, StringReader, SuggestionError, Suggestions,
+    TAB_LIST_UPDATE_INTERVAL, TabListTickStats, ThreadPool, World, command_suggestions_packet,
+    sleep, spawn_blocking,
 };
 use crate::command::signing_context::CommandSigningContext;
 use crate::entity::EntityMethods as _;
+use crate::save::SaveDurability;
 use crate::world::WorldGameTickTimings;
 
 impl Server {
@@ -116,71 +117,32 @@ impl Server {
             world.chunk_map.task_tracker.wait().await;
         }
 
-        let mut players_to_save = Vec::new();
-        for player in players {
-            let domain = player.get_world().domain().to_owned();
-            player.award_custom_stat(&vanilla_custom_stats::LEAVE_GAME);
-            let data = PersistentPlayerData::from_player(&player);
-            player.store_ender_pearls_with_player();
-            players_to_save.push((player, domain, data));
-        }
+        // Waits for an in-flight `/save-all` and keeps later saves out while storage closes.
+        let save_guard = self.save_lock.lock().await;
 
+        let players = players
+            .iter()
+            .map(|player| {
+                player.award_custom_stat(&vanilla_custom_stats::LEAVE_GAME);
+                let save = self.prepare_player_save(player);
+                player.store_ender_pearls_with_player();
+                save
+            })
+            .collect();
         self.damage_history.clear();
-        log::info!("Saving world data...");
-        let command_data = self.save_command_data().await;
-        match command_data.scoreboards {
-            Ok(saved) => log::info!("Saved {saved} domain scoreboards"),
-            Err(error) => log::error!("Failed to save domain scoreboards: {error}"),
-        }
-        match command_data.storage {
-            Ok(saved) => log::info!("Saved {saved} domain command storages"),
-            Err(error) => log::error!("Failed to save domain command storage: {error}"),
-        }
-        match command_data.random_sequences {
-            Ok(saved) => log::info!("Saved {saved} domain random-sequence collections"),
-            Err(error) => log::error!("Failed to save domain random sequences: {error}"),
-        }
-        match command_data.maps {
-            Ok(saved) => log::info!("Saved {saved} maps"),
-            Err(error) => log::error!("Failed to save maps: {error}"),
-        }
-        let mut total_saved = 0;
-        for world in self.worlds.values() {
-            world.cleanup(&mut total_saved).await;
-        }
-        log::info!("Saved {total_saved} chunks");
 
-        log::info!("Saving player data...");
-        let mut saved = 0;
-        for (player, domain, data) in players_to_save {
-            let uuid = player.gameprofile.id();
-            match self
-                .player_data_storage
-                .save_domain_data(&domain, uuid, &data)
-                .await
-            {
-                Ok(()) => {
-                    saved += 1;
-                }
-                Err(e) => {
-                    log::error!("Failed to save player {uuid} domain data during shutdown: {e}");
-                }
-            }
-            if let Err(e) = self
-                .player_data_storage
-                .save_global(
-                    uuid,
-                    &GlobalPlayerData {
-                        last_active_domain: domain,
-                    },
-                )
-                .await
-            {
-                log::error!("Failed to save player {uuid} global data during shutdown: {e}");
-            }
+        log::info!("Saving everything before shutdown...");
+        let mut outcome = self
+            .save_everything_locked(&save_guard, players, SaveDurability::Synced)
+            .await;
+        for world in self.worlds.values() {
+            outcome.merge(world.close_storage().await);
         }
-        log::info!("Saved {saved} players");
-        self.access_control.save_dirty();
+        if outcome.succeeded() {
+            log::info!("Saved everything");
+        } else {
+            log::error!("Shutdown save finished with errors; see the failures above");
+        }
     }
 
     /// The main game tick loop (20 TPS, governed by tick rate manager).
@@ -370,23 +332,8 @@ impl Server {
 
     async fn autosave_command_data(&self) {
         tracing::debug!("Command data autosave started");
-        let results = self.save_command_data().await;
-        match results.scoreboards {
-            Ok(saved) => tracing::debug!(saved, "Domain scoreboard autosave completed"),
-            Err(error) => tracing::error!(%error, "Domain scoreboard autosave failed"),
-        }
-        match results.storage {
-            Ok(saved) => tracing::debug!(saved, "Domain command-storage autosave completed"),
-            Err(error) => tracing::error!(%error, "Domain command-storage autosave failed"),
-        }
-        match results.random_sequences {
-            Ok(saved) => tracing::debug!(saved, "Domain random-sequence autosave completed"),
-            Err(error) => tracing::error!(%error, "Domain random-sequence autosave failed"),
-        }
-        match results.maps {
-            Ok(saved) => tracing::debug!(saved, "Domain map autosave completed"),
-            Err(error) => tracing::error!(%error, "Domain map autosave failed"),
-        }
+        // Failures are logged; the next autosave retries the still-dirty data.
+        let _ = self.save_command_data().await;
     }
 
     fn tick_command_data_autosave(
@@ -413,7 +360,7 @@ impl Server {
         *next_autosave = Instant::now() + COMMAND_DATA_AUTOSAVE_INTERVAL;
     }
 
-    fn tick_pending_command_executions(
+    pub(super) fn tick_pending_command_executions(
         &self,
         pending: &mut PendingCommandExecutionQueue<CommandSource>,
     ) {

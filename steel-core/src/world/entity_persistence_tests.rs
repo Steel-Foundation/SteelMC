@@ -19,8 +19,10 @@ use super::{ChunkStatus, EntityVisibility, RemovalReason, SharedEntity, World};
 use crate::behavior::init_behaviors;
 use crate::entity::prelude::*;
 use crate::entity::{entities::PigEntity, init_entities, next_entity_id};
+use crate::save::SaveDurability;
 use crate::test_support::{
-    fresh_disk_test_world, fresh_loaded_test_world, insert_ready_full_chunk, tick_test_world,
+    fresh_disk_test_world, fresh_loaded_test_world, insert_ready_full_chunk, save_and_close_world,
+    tick_test_world,
 };
 
 static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(0);
@@ -121,11 +123,10 @@ fn full_chunk_entities_round_trip_through_dedicated_entity_store() {
 
         let chunk = holder.try_chunk(ChunkStatus::Full).expect("full chunk");
         chunk.mark_dirty();
-        let mut total_saved = 0;
         world
             .chunk_map
             .chunk_runtime
-            .block_on(world.cleanup(&mut total_saved));
+            .block_on(save_and_close_world(&world));
         uuid
     };
 
@@ -143,11 +144,10 @@ fn full_chunk_entities_round_trip_through_dedicated_entity_store() {
         .expect("saved pig should reload from dedicated entity region storage");
     assert_eq!(restored.position(), DVec3::new(3.5, 64.0, 5.5));
 
-    let mut total_saved = 0;
     reopened
         .chunk_map
         .chunk_runtime
-        .block_on(reopened.cleanup(&mut total_saved));
+        .block_on(save_and_close_world(&reopened));
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -181,11 +181,10 @@ fn unload_and_immediate_reload_reads_queued_entity_snapshot() {
         .expect("reloading immediately after unload must observe queued write");
     assert_eq!(reloaded.position(), DVec3::new(19.5, 64.0, -28.5));
 
-    let mut total_saved = 0;
     world
         .chunk_map
         .chunk_runtime
-        .block_on(world.cleanup(&mut total_saved));
+        .block_on(save_and_close_world(&world));
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -202,11 +201,10 @@ fn removing_last_entity_clears_persisted_entity_column() {
         wait_for_entity_chunk_loaded(&world, pos);
         let pig = spawn_pig(&world, DVec3::new(35.5, 64.0, 2.5));
         let uuid = pig.uuid();
-        let mut total_saved = 0;
         world
             .chunk_map
             .chunk_runtime
-            .block_on(world.cleanup(&mut total_saved));
+            .block_on(save_and_close_world(&world));
         uuid
     };
 
@@ -219,11 +217,10 @@ fn removing_last_entity_clears_persisted_entity_column() {
             .expect("pig should be present before removal");
         pig.set_removed(RemovalReason::Killed);
 
-        let mut total_saved = 0;
         world
             .chunk_map
             .chunk_runtime
-            .block_on(world.cleanup(&mut total_saved));
+            .block_on(save_and_close_world(&world));
     }
 
     let reopened = fresh_disk_test_world("entity_clear_3", path);
@@ -237,11 +234,10 @@ fn removing_last_entity_clears_persisted_entity_column() {
             .is_empty()
     );
 
-    let mut total_saved = 0;
     reopened
         .chunk_map
         .chunk_runtime
-        .block_on(reopened.cleanup(&mut total_saved));
+        .block_on(save_and_close_world(&reopened));
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -258,11 +254,10 @@ fn dormant_entity_in_hidden_chunk_merges_with_unread_disk_entities_on_save() {
         wait_for_entity_chunk_loaded(&world, pos);
         let pig = spawn_pig(&world, DVec3::new(4.5, 64.0, 52.5));
         let uuid = pig.uuid();
-        let mut total_saved = 0;
         world
             .chunk_map
             .chunk_runtime
-            .block_on(world.cleanup(&mut total_saved));
+            .block_on(save_and_close_world(&world));
         uuid
     };
 
@@ -277,7 +272,7 @@ fn dormant_entity_in_hidden_chunk_merges_with_unread_disk_entities_on_save() {
         world
             .chunk_map
             .chunk_runtime
-            .block_on(world.save_all_entities(true))
+            .block_on(world.save_all_entities(SaveDurability::Synced))
             .expect("save_all_entities should merge unread disk entities");
         world
             .chunk_map
@@ -300,10 +295,9 @@ fn dormant_entity_in_hidden_chunk_merges_with_unread_disk_entities_on_save() {
         "dormant entity added to hidden chunk must also persist"
     );
 
-    let mut total_saved = 0;
     reopened
         .chunk_map
         .chunk_runtime
-        .block_on(reopened.cleanup(&mut total_saved));
+        .block_on(save_and_close_world(&reopened));
     let _ = fs::remove_dir_all(&dir);
 }

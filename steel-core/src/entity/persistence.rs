@@ -9,6 +9,7 @@ use wincode::{SchemaRead, SchemaWrite};
 use steel_utils::{ChunkPos, locks::SyncMutex};
 
 use crate::chunk_saver::{ColumnStorage, PersistentEntity};
+use crate::save::SaveDurability;
 
 /// Magic bytes for entity region files: "STLE" (Steel Entities).
 const ENTITY_REGION_MAGIC: [u8; 4] = *b"STLE";
@@ -169,10 +170,12 @@ impl EntityColumnStorage {
         self.flush_queued_write(pos, seq).await
     }
 
-    /// Flushes all queued entity writes and open region files without closing them.
-    pub async fn flush_all(&self) -> io::Result<()> {
+    /// Writes all queued entity columns, syncing region files for [`SaveDurability::Synced`].
+    ///
+    /// Handles stay open.
+    pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
         self.flush_pending_writes().await?;
-        self.inner.backend.flush_all().await
+        self.inner.backend.flush_all(durability).await
     }
 
     /// Flushes all queued entity writes and closes all open region files.

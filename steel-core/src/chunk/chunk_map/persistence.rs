@@ -6,12 +6,19 @@ use super::{
     ClearedBlockEntities, FinalizedBlockEntityUnload, instrument, io,
 };
 use crate::chunk_saver::PreparedChunkSave;
+use crate::save::SaveDurability;
 use crate::world::World;
 
 enum SaveSnapshot {
     Prepared(Box<PreparedChunkSave>),
     Clean,
     Unavailable,
+}
+
+enum ChunkSaveOutcome {
+    Saved,
+    Failed,
+    Skipped,
 }
 
 impl ChunkMap {
@@ -259,60 +266,83 @@ impl ChunkMap {
         }
     }
 
-    fn save_holder_sync(&self, holder: &Arc<ChunkHolder>) -> bool {
-        match Self::prepare_chunk_save_snapshot(holder, false) {
+    fn save_holder_sync(
+        &self,
+        holder: &Arc<ChunkHolder>,
+        guard_unloading: bool,
+    ) -> ChunkSaveOutcome {
+        match Self::prepare_chunk_save_snapshot(holder, guard_unloading) {
             SaveSnapshot::Prepared(prepared) => {
                 let _save_dependency = holder.add_save_dependency();
                 let result = self.storage.save_chunk_data_sync(*prepared);
-                Self::finish_chunk_save_result(holder, result)
+                if Self::finish_chunk_save_result(holder, result) {
+                    ChunkSaveOutcome::Saved
+                } else {
+                    ChunkSaveOutcome::Failed
+                }
             }
-            SaveSnapshot::Clean | SaveSnapshot::Unavailable => false,
+            SaveSnapshot::Clean | SaveSnapshot::Unavailable => ChunkSaveOutcome::Skipped,
         }
     }
 
-    /// Saves all dirty active and unloading chunks and flushes open region handles.
+    /// Saves all dirty active and unloading chunks and writes open region headers.
     ///
     /// Keeps region handles open so this is safe for both live `/save-all` and shutdown.
     /// Returns the number of chunks saved.
     #[instrument(level = "info", skip(self), name = "save_all_chunks")]
-    pub async fn save_all_chunks(self: &Arc<Self>) -> io::Result<usize> {
+    pub async fn save_all_chunks(
+        self: &Arc<Self>,
+        durability: SaveDurability,
+    ) -> io::Result<usize> {
         let world = self.world_gen_context.world();
         let lifecycle = Arc::clone(&world.loot_lifecycle.read());
         let _barrier = lifecycle.save_barrier().await;
 
         self.flush_queued_light_changes_for_save().await;
 
-        let all_chunks: Vec<Arc<ChunkHolder>> = {
+        let all_chunks: Vec<(Arc<ChunkHolder>, bool)> = {
             let mut chunks = Vec::new();
             self.chunks.iter_sync(|_, holder| {
-                chunks.push(Arc::clone(holder));
+                chunks.push((Arc::clone(holder), false));
                 true
             });
             self.unloading_chunks.iter_sync(|_, holder| {
-                chunks.push(Arc::clone(holder));
+                chunks.push((Arc::clone(holder), true));
                 true
             });
             chunks
         };
         let total_checked = all_chunks.len();
 
-        tracing::info!(chunk_count = total_checked, "Saving chunks");
+        tracing::info!(chunk_count = total_checked, ?durability, "Saving chunks");
 
         let (sender, receiver) = oneshot::channel();
         let map_for_save = Arc::clone(self);
         self.chunk_encoding_pool.spawn(move || {
-            let saved_count: usize = all_chunks
+            let (saved_count, failed_count) = all_chunks
                 .par_iter()
-                .map(|holder| usize::from(map_for_save.save_holder_sync(holder)))
-                .sum();
-            let _ = sender.send(saved_count);
+                .map(|(holder, guard_unloading)| {
+                    match map_for_save.save_holder_sync(holder, *guard_unloading) {
+                        ChunkSaveOutcome::Saved => (1, 0),
+                        ChunkSaveOutcome::Failed => (0, 1),
+                        ChunkSaveOutcome::Skipped => (0, 0),
+                    }
+                })
+                .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+            let _ = sender.send((saved_count, failed_count));
         });
 
-        let saved_count = receiver
+        let (saved_count, failed_count) = receiver
             .await
             .map_err(|_| io::Error::other("chunk save task ended unexpectedly"))?;
 
-        self.storage.flush_all().await?;
+        self.storage.flush_all(durability).await?;
+
+        if failed_count > 0 {
+            return Err(io::Error::other(format!(
+                "failed to save {failed_count} chunk(s)"
+            )));
+        }
 
         tracing::info!(saved_count, total_checked, "Chunk save complete");
 

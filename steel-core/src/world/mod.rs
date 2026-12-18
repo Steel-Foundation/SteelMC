@@ -82,6 +82,7 @@ use crate::loot::{LootContext, LootLifecycle, RandomStream, random_sequences::Ra
 use crate::maps::MapStorage;
 use crate::poi::{OccupationStatus, poi_storage::distance_sq};
 use crate::portal::WorldChangeRequest;
+use crate::save::{SaveDurability, SaveOutcome};
 use crate::server::jobs::ServerJobQueue;
 use crate::world::game_event::{
     GameEventContext, GameEventDispatcher, GameEventListenerCount, GameEventListenerStorage,
@@ -537,51 +538,64 @@ impl World {
         }))
     }
 
-    /// Cleans up the world by saving all chunks.
-    #[expect(
-        clippy::await_holding_lock,
-        reason = "holding the write lock across await is safe here because it only happens during shutdown"
-    )]
-    pub async fn cleanup(self: &Arc<Self>, total_saved: &mut usize) {
+    /// Persists level data without holding the level-data lock across disk I/O.
+    pub async fn save_level_data(&self) -> io::Result<()> {
         self.sync_world_border_to_level_data();
-        match self.level_data.write().save().await {
-            Ok(()) => log::info!("World {} level data saved successfully", self.key),
-            Err(e) => log::error!("Failed to save world level data: {e}"),
+        let snapshot = self.level_data.write().take_save_snapshot()?;
+        let Some((path, content)) = snapshot else {
+            return Ok(());
+        };
+        if let Err(error) = LevelDataManager::write_save_snapshot(&path, &content).await {
+            self.level_data.write().mark_dirty();
+            return Err(error);
         }
+        Ok(())
+    }
+
+    /// Saves all persistent state for this world while keeping region handles open.
+    ///
+    /// Safe to run alongside live ticks (`/save-all`) as well as during shutdown.
+    pub async fn save_all(self: &Arc<Self>, durability: SaveDurability) -> SaveOutcome {
+        let key = &self.key;
+        let mut outcome = SaveOutcome::default();
+
+        let level_data = self.save_level_data().await;
+        outcome.record(format_args!("world {key} level data"), level_data);
 
         let chunk_tickets = self.chunk_map.persistent_chunk_tickets();
-        match self
+        let chunk_tickets = self
             .saved_data
             .save(saved_data_names::CHUNK_TICKETS, &chunk_tickets)
-            .await
-        {
-            Ok(()) => log::info!("World {} saved chunk ticket data successfully", self.key),
-            Err(e) => log::error!("Failed to save world chunk ticket data: {e}"),
+            .await;
+        outcome.record(format_args!("world {key} chunk tickets"), chunk_tickets);
+
+        let chunks = self.chunk_map.save_all_chunks(durability).await;
+        outcome.record(format_args!("world {key} chunks"), chunks);
+
+        let entities = self.save_all_entities(durability).await;
+        if let Some(count) = outcome.record(format_args!("world {key} entity columns"), entities) {
+            log::debug!("World {key} saved {count} entity columns");
         }
 
-        match self.save_all_chunks().await {
-            Ok(count) => *total_saved += count,
-            Err(e) => log::error!("Failed to save world chunks: {e}"),
-        }
-        if let Err(e) = self.chunk_map.close_storage().await {
-            log::error!("Failed to close world chunk storage: {e}");
+        let poi = self.save_all_poi_columns(durability).await;
+        if let Some(count) = outcome.record(format_args!("world {key} POI columns"), poi) {
+            log::debug!("World {key} saved {count} POI columns");
         }
 
-        match self.save_all_entities(true).await {
-            Ok(count) => log::info!("World {} saved {count} entity columns", self.key),
-            Err(e) => log::error!("Failed to save world entity columns: {e}"),
-        }
-        if let Err(e) = self.entity_store.close_all().await {
-            log::error!("Failed to close world entity storage: {e}");
-        }
+        outcome
+    }
 
-        match self.save_all_poi_columns().await {
-            Ok(count) => log::info!("World {} saved {count} POI columns", self.key),
-            Err(e) => log::error!("Failed to save world POI columns: {e}"),
-        }
-        if let Err(e) = self.poi_store.close_all().await {
-            log::error!("Failed to close world POI storage: {e}");
-        }
+    /// Closes every region file handle. Call only after the final [`Self::save_all`].
+    pub async fn close_storage(&self) -> SaveOutcome {
+        let key = &self.key;
+        let mut outcome = SaveOutcome::default();
+        let chunks = self.chunk_map.close_storage().await;
+        outcome.record(format_args!("world {key} chunk storage"), chunks);
+        let entities = self.entity_store.close_all().await;
+        outcome.record(format_args!("world {key} entity storage"), entities);
+        let poi = self.poi_store.close_all().await;
+        outcome.record(format_args!("world {key} POI storage"), poi);
+        outcome
     }
 
     /// Returns the domain this loaded world belongs to.
@@ -779,14 +793,6 @@ impl World {
         }
     }
 
-    /// Saves all dirty chunks in this world to disk.
-    ///
-    /// This should be called during graceful shutdown.
-    /// Returns the number of chunks saved.
-    pub async fn save_all_chunks(&self) -> io::Result<usize> {
-        self.chunk_map.save_all_chunks().await
-    }
-
     fn is_poi_column_resolved(&self, pos: ChunkPos) -> bool {
         let storage = self.poi_storage.lock();
         storage.is_column_loaded(pos) || storage.is_store_missing(pos)
@@ -850,21 +856,26 @@ impl World {
     }
 
     /// Persists every dirty POI column. Returns the number of columns saved.
-    pub async fn save_all_poi_columns(&self) -> io::Result<usize> {
+    pub async fn save_all_poi_columns(&self, durability: SaveDurability) -> io::Result<usize> {
         let _guard = self.poi_save_lock.lock().await;
         let snapshots = self.poi_storage.lock().take_dirty_snapshots();
         let mut saved = 0;
+        let mut first_error = None;
         for (pos, column) in snapshots {
             match self.poi_store.save_column(pos, &column).await {
                 Ok(()) => saved += 1,
                 Err(error) => {
                     tracing::error!(chunk = ?pos, "Failed to save POI column: {error}");
                     self.poi_storage.lock().mark_column_dirty(pos);
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
                 }
             }
         }
-        if saved > 0 {
-            self.poi_store.flush_all().await?;
+        self.poi_store.flush_all(durability).await?;
+        if let Some(error) = first_error {
+            return Err(error);
         }
         Ok(saved)
     }

@@ -26,6 +26,7 @@ use super::{
     },
 };
 use crate::chunk::status::ChunkStatus;
+use crate::save::SaveDurability;
 use crate::world::World;
 
 mod structure_info;
@@ -562,7 +563,7 @@ impl RegionManagerInner {
         result
     }
 
-    fn flush_all_sync(&self) -> io::Result<()> {
+    fn flush_all_sync(&self, durability: SaveDurability) -> io::Result<()> {
         let mut slots = Vec::new();
         self.regions.iter_sync(|_, slot| {
             slots.push(Arc::clone(slot));
@@ -582,7 +583,8 @@ impl RegionManagerInner {
                     }
                     handle.header_dirty = false;
                 }
-                if let Err(error) = handle.file.sync_all()
+                if durability.syncs()
+                    && let Err(error) = handle.file.sync_all()
                     && first_error.is_none()
                 {
                     first_error = Some(error);
@@ -854,10 +856,12 @@ impl RegionManager {
         run_blocking_io(move || inner.chunk_exists_sync(pos)).await
     }
 
-    /// Flushes all dirty headers and syncs open region files without closing them.
-    pub async fn flush_all(&self) -> io::Result<()> {
+    /// Writes all dirty headers, syncing open region files for [`SaveDurability::Synced`].
+    ///
+    /// Handles stay open.
+    pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
         let inner = Arc::clone(&self.inner);
-        run_blocking_io(move || inner.flush_all_sync()).await
+        run_blocking_io(move || inner.flush_all_sync(durability)).await
     }
 
     /// Flushes all dirty headers and closes all region file handles.
