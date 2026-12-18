@@ -38,6 +38,7 @@ use steel_utils::{BlockPos, ChunkPos, Downcast as _, Identifier, WorldAabb, axis
 use crate::behavior::items::SpawnEggItem;
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext, ITEM_BEHAVIORS, InteractionResult};
 use crate::enchantment_helper::{self, EnchantmentDamageContext, EnchantmentPostAttackContext};
+use crate::entity::Enemy;
 use crate::entity::ai::control::{
     BodyRotationInput, MoveControlOperation, rotate_if_necessary, rotate_towards,
 };
@@ -232,10 +233,10 @@ impl<'a> Mob<'a> {
     /// Returns `entity` as a mob, if it is one.
     #[must_use]
     pub fn of(entity: &'a (dyn Entity + 'static)) -> Option<Self> {
-        let methods = entity.as_mob_methods()?;
+        let methods = entity.cast::<dyn MobMethods>()?;
         Some(Self {
             living: Living::of(entity)?,
-            leashable: entity.as_leashable()?,
+            leashable: entity.cast::<dyn Leashable>()?,
             base: methods.layer_component(),
             methods,
         })
@@ -395,7 +396,10 @@ pub fn interact<E: Parts>(
 pub fn controlling_passenger<E: Parts>(entity: &E) -> Option<SharedEntity> {
     let mob = &entity.mob();
     let first_passenger = mob.first_passenger()?;
-    if mob.is_no_ai() || !first_passenger.is_mob() || !first_passenger.can_control_vehicle() {
+    if mob.is_no_ai()
+        || !first_passenger.is_type::<Mob<'_>>()
+        || !first_passenger.can_control_vehicle()
+    {
         return None;
     }
 
@@ -473,7 +477,7 @@ pub fn ate<E: Parts>(entity: &E) {
 /// `Mob`'s [`MobProps::mob_can_be_leashed`].
 pub fn mob_can_be_leashed<E: Parts>(entity: &E) -> bool {
     let mob = &entity.mob();
-    !mob.is_enemy()
+    !mob.is_type::<dyn Enemy>()
 }
 
 /// `Mob`'s [`MobProps::preferred_weapon_type`].
@@ -642,7 +646,7 @@ impl<'a> Mob<'a> {
 
     pub fn is_valid_target(&self, target: &Living<'_>) -> bool {
         if target
-            .as_player()
+            .cast::<Player>()
             .is_some_and(|player| player.has_infinite_materials() || player.is_spectator())
         {
             return false;
@@ -735,7 +739,7 @@ impl<'a> Mob<'a> {
         player: &Player,
         hand: InteractionHand,
     ) -> InteractionResult {
-        let Some(living_entity) = self.as_living_entity() else {
+        let Some(living_entity) = self.cast::<Living<'_>>() else {
             return InteractionResult::Pass;
         };
 
@@ -1438,7 +1442,7 @@ impl<'a> Mob<'a> {
         if knockback_amount <= 0.0 {
             return;
         }
-        let Some(living_target) = target.as_living_entity() else {
+        let Some(living_target) = target.cast::<Living<'_>>() else {
             return;
         };
 
@@ -1504,13 +1508,13 @@ impl<'a> Mob<'a> {
         {
             return None;
         }
-        vehicle.as_mob()?;
+        vehicle.cast::<Mob<'_>>()?;
         Some(vehicle)
     }
 
     pub fn set_wanted_position(&self, position: DVec3, speed_modifier: f64) {
         if let Some(vehicle) = self.controlled_mob_vehicle()
-            && let Some(mob) = vehicle.as_mob()
+            && let Some(mob) = vehicle.cast::<Mob<'_>>()
         {
             mob.set_wanted_position(position, speed_modifier);
             return;
@@ -1803,7 +1807,7 @@ impl<'a> Mob<'a> {
     pub fn update_control_flags(&self) {
         let no_controller = self
             .controlling_passenger()
-            .is_none_or(|passenger| !passenger.is_mob());
+            .is_none_or(|passenger| !passenger.is_type::<Mob<'_>>());
         let not_in_boat = self
             .vehicle()
             .is_none_or(|vehicle| !vehicle.entity_type().is_abstract_boat);
@@ -1821,7 +1825,7 @@ impl<'a> Mob<'a> {
         };
         let carrying_mob_passenger = self
             .first_passenger()
-            .is_some_and(|passenger| passenger.is_mob());
+            .is_some_and(|passenger| passenger.is_type::<Mob<'_>>());
         let input = BodyRotationInput::new(
             moving,
             carrying_mob_passenger,
@@ -1848,7 +1852,7 @@ pub const fn custom_server_ai_step<E: Parts>(_entity: &E) {}
 #[must_use]
 pub fn do_hurt_target<E: Parts>(entity: &E, world: &World, target: &SharedEntity) -> bool {
     let mob = entity.mob();
-    let Some(attacker) = mob.as_entity().as_living_entity() else {
+    let Some(attacker) = mob.as_entity().cast::<Living<'_>>() else {
         return false;
     };
     let Some(this) = mob.shared() else {
@@ -1890,7 +1894,7 @@ pub fn do_hurt_target<E: Parts>(entity: &E, world: &World, target: &SharedEntity
             if stack.is_empty() {
                 return;
             }
-            if let Some(living_target) = target.as_living_entity() {
+            if let Some(living_target) = target.cast::<Living<'_>>() {
                 ITEM_BEHAVIORS.get_behavior(stack.item()).hurt_enemy(
                     stack,
                     &living_target,
@@ -1908,7 +1912,7 @@ pub fn do_hurt_target<E: Parts>(entity: &E, world: &World, target: &SharedEntity
         mob.play_attack_sound();
     }
 
-    if let Some(user) = mob.as_entity().as_living_entity() {
+    if let Some(user) = mob.as_entity().cast::<Living<'_>>() {
         enchantment_helper::do_post_piercing_attack_effects(world, &user);
     }
     was_hurt

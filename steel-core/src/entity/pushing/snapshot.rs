@@ -2,6 +2,8 @@ use glam::DVec3;
 
 use super::EntityPush;
 use crate::entity::Entity;
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 
 /// Saved inputs for one push contact.
 #[derive(Clone, Copy, Debug)]
@@ -23,7 +25,7 @@ impl EntityPushSnapshot {
             no_physics: state.no_physics,
             receives_impulse: !state.is_vehicle && (known_pushable || entity.is_pushable()),
             sleeping: entity
-                .as_living_entity()
+                .cast::<Living<'_>>()
                 .is_some_and(|living| living.is_sleeping()),
         })
     }

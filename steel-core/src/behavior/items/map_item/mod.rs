@@ -11,7 +11,9 @@ use steel_registry::{
 use steel_utils::{BlockPos, locks::SyncMutex};
 
 use crate::behavior::UseOnContext;
+use crate::entity::EntityCast as _;
 use crate::inventory::container::Container;
+use crate::player::Player;
 use crate::{
     behavior::{InteractionResult, InventoryTickContext, ItemBehavior, UseItemContext},
     entity::Entity,
@@ -152,7 +154,7 @@ impl ItemBehavior for MapItem {
         let Some(data) = Self::get_saved_data(context.world, &stack) else {
             return;
         };
-        let Some(player) = context.owner.as_player() else {
+        let Some(player) = context.owner.cast::<Player>() else {
             return;
         };
         let Some(player) = context.world.players.get_by_uuid(&player.gameprofile.id()) else {

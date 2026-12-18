@@ -28,6 +28,7 @@ use steel_utils::{BlockPos, BlockStateId};
 use crate::entity::EntityProps;
 use crate::entity::EntitySpawnReason;
 use crate::entity::EntityTable;
+use crate::entity::Living;
 use crate::entity::LivingTable;
 use crate::entity::SpawnGroupData;
 use crate::entity::ageable;
@@ -342,7 +343,7 @@ impl ChickenEntity {
     /// `Chicken.positionRider` after `super`: the rider faces the chicken's way.
     fn entity_position_rider(&self, passenger: &dyn Entity, move_behavior: RiderMove) {
         entity::position_rider(self, passenger, move_behavior);
-        if let Some(living) = passenger.as_living_entity() {
+        if let Some(living) = passenger.cast::<Living<'_>>() {
             living.set_y_body_rot(self.living().y_body_rot());
         }
     }

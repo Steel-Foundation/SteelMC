@@ -6,6 +6,7 @@ use super::{
     InteractionResult, InventoryTickContext, ItemRef, ItemStack, Living, Player, SoundEventRef,
     equipment_items_to_packet_items, vanilla_game_events,
 };
+use crate::entity::Mob;
 use crate::entity::prelude::*;
 
 impl Living<'_> {
@@ -205,7 +206,7 @@ pub fn with_equipment_slot<E: Parts>(
 /// Ticks every equipped item.
 pub fn tick_equipment<E: Parts>(entity: &E) {
     let living = &entity.living();
-    let (Some(world), Some(owner)) = (living.level(), living.as_living_entity()) else {
+    let (Some(world), Some(owner)) = (living.level(), living.cast::<Living<'_>>()) else {
         return;
     };
     InventoryTickContext::tick_equipment(&world, &owner, EquipmentSlot::ALL);
@@ -294,7 +295,7 @@ pub fn interact_living_entity_with_equippable<E: Parts>(
     };
 
     living.on_equip_item(slot, &ItemStack::empty(), &equipped);
-    if let Some(mob) = living.as_mob() {
+    if let Some(mob) = living.cast::<Mob<'_>>() {
         mob.set_guaranteed_drop(slot);
     }
     // TODO: Emit EQUIP game event once game-event dispatch is implemented.

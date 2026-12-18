@@ -4,7 +4,6 @@ mod container_user;
 use std::ptr;
 use std::sync::Weak;
 use std::{
-    any::try_as_dyn,
     borrow::Cow,
     sync::{Arc, LazyLock},
 };
@@ -235,7 +234,7 @@ fn leash_scan_area(center: DVec3) -> WorldAabb {
 fn transfer_leashables_to_holder(leashables: Vec<SharedEntity>, new_holder: &SharedEntity) -> bool {
     let mut transferred = false;
     for leashable in leashables {
-        let Some(mob) = leashable.as_leashable() else {
+        let Some(mob) = leashable.cast::<dyn Leashable>() else {
             continue;
         };
         if mob.can_have_a_leash_attached_to(new_holder.as_ref()) {
@@ -710,6 +709,7 @@ mod base;
 mod block_effects;
 pub(crate) mod blocks_attacks;
 mod callback;
+mod cast;
 mod combat_rules;
 pub mod component;
 pub mod consume_effect;
@@ -775,30 +775,33 @@ pub use callback::{
     EntityChunkCallback, EntityLevelCallback, InactiveEntityCallback, NullEntityCallback,
     PlayerEntityCallback, RemovalReason,
 };
+#[doc(hidden)]
+pub use cast::EntityCapabilityQuery;
+pub use cast::{EntityCast, EntityCastTarget};
 pub use conversion::{AfterConversion, ConversionParams, ConversionType};
 pub(crate) use layer::{ageable, animal, block_attached, living_entity, mob, monster};
 pub use layer::{entity, projectile};
 
 /// [`Entity`] and the traits that extend it, for `use crate::entity::prelude::*`.
 pub mod prelude {
-    pub use super::{
-        Entity, EntityBlockContact, EntityBody, EntityCombat, EntityFireAndFreeze, EntityFluids,
-        EntityInteraction, EntityMethods, EntityMotion, EntityPersistence, EntityPortals,
-        EntityRiding, EntitySounds, FromEntityBase,
-    };
-    // The layer markers an entity type names as its `EntityTable::Layer`.
-    pub use super::layer::hierarchy::*;
     // The layers' `Parts` traits give `.living()`, `.mob()`, `.animal()`,
     // `.projectile()`, ... on concrete entity types.
     pub use super::ageable::Parts as _;
     pub use super::animal::Parts as _;
     pub use super::block_attached::BlockAttached as _;
     pub use super::layer::display::Parts as _;
+    // The layer markers an entity type names as its `EntityTable::Layer`.
+    pub use super::layer::hierarchy::*;
     pub use super::living_entity::Parts as _;
     pub use super::mob::Parts as _;
     pub use super::projectile::Parts as _;
     pub use super::projectile::throwable_item::Parts as _;
     pub use super::projectile::thrown_potion::ThrownPotion as _;
+    pub use super::{
+        Entity, EntityBlockContact, EntityBody, EntityCast, EntityCombat, EntityFireAndFreeze,
+        EntityFluids, EntityInteraction, EntityMethods, EntityMotion, EntityPersistence,
+        EntityPortals, EntityRiding, EntitySounds, FromEntityBase,
+    };
 }
 pub use living_entity::{Living, LivingMethods, LivingProps, LivingTable};
 pub(crate) use mob::{Mob, MobBase, MobMethods, MobProps, MobSpawnState, MobTable};
@@ -912,7 +915,15 @@ impl EntityAnchor {
 pub(crate) fn start_riding_entities(
     passenger: &SharedEntity,
     entity_to_ride: &SharedEntity,
+    force: bool,
 ) -> bool {
+    if entity_to_ride
+        .id()
+        .eq(&passenger.vehicle().map_or(-1, |v| v.id()))
+    {
+        return false;
+    }
+
     if !entity_to_ride.could_accept_passenger() {
         return false;
     }
@@ -933,25 +944,25 @@ pub(crate) fn start_riding_entities(
         vehicle_entity = vehicle.vehicle();
     }
 
-    if !passenger.can_ride(entity_to_ride.as_ref())
-        || !entity_to_ride.can_add_passenger(passenger.as_ref())
+    if force
+        || passenger.can_ride(entity_to_ride.as_ref())
+            && entity_to_ride.can_add_passenger(passenger.as_ref())
     {
-        return false;
-    }
+        if passenger.is_passenger() {
+            passenger.stop_riding();
+        }
 
-    if passenger.is_passenger() {
-        passenger.stop_riding();
+        passenger.set_pose(EntityPose::Standing);
+        EntityBase::start_riding_relationship(entity_to_ride, passenger);
+        if let Some(mob) = passenger.cast::<Mob<'_>>()
+            && mob.leashable().is_leashed()
+        {
+            mob.leashable().drop_leash();
+        }
+        // TODO: Emit ENTITY_MOUNT game event and riding advancement trigger once those foundations exist.
+        return true;
     }
-
-    passenger.set_pose(EntityPose::Standing);
-    EntityBase::start_riding_relationship(entity_to_ride, passenger);
-    if let Some(mob) = passenger.as_mob()
-        && mob.leashable().is_leashed()
-    {
-        mob.leashable().drop_leash();
-    }
-    // TODO: Emit ENTITY_MOUNT game event and riding advancement trigger once those foundations exist.
-    true
+    false
 }
 
 pub(crate) fn change_entity_world(
@@ -973,7 +984,7 @@ pub(crate) fn change_entity_world(
         return None;
     }
 
-    let changed = if let Some(expected) = entity.as_player() {
+    let changed = if let Some(expected) = entity.cast::<Player>() {
         let Some(player) = source_world
             .players
             .get_by_entity_id(entity.id())
@@ -1073,7 +1084,7 @@ fn send_teleport_transition_to_riding_players(
         .controlling_passenger()
         .map(|controller| controller.id());
     for passenger in indirect_passengers(entity) {
-        let Some(player) = passenger.as_player() else {
+        let Some(player) = passenger.cast::<Player>() else {
             continue;
         };
         let packet = if Some(passenger.id()) == controller_id {
@@ -1212,7 +1223,7 @@ fn teleport_entity_cross_world(
     }
     if new_entity.entity_type() == &vanilla_entities::ENDER_PEARL
         && let Some(owner) = &projectile_owner
-        && let Some(player) = owner.as_player()
+        && let Some(player) = owner.cast::<Player>()
     {
         player.register_ender_pearl(&new_entity);
     }
@@ -1360,7 +1371,7 @@ fn apply_post_teleport_transition(entity: &dyn Entity, teleport_transition: &Tel
 }
 
 fn remove_after_changing_dimensions(entity: &dyn Entity) {
-    let Some(mob) = entity.as_mob() else {
+    let Some(mob) = entity.cast::<Mob<'_>>() else {
         return;
     };
 
@@ -1384,7 +1395,7 @@ pub(crate) fn living_loot_equipment(entity: &Living<'_>) -> EntityEquipmentSlots
 /// [`living_loot_equipment`] for any entity; `None` for non-living entities.
 pub(crate) fn loot_equipment(entity: &dyn Entity) -> Option<EntityEquipmentSlots> {
     entity
-        .as_living_entity()
+        .cast::<Living<'_>>()
         .map(|living| living_loot_equipment(&living))
 }
 
@@ -1392,7 +1403,7 @@ pub(crate) fn entity_loot_ref<'a>(
     entity: &'a dyn Entity,
     equipment: Option<&'a EntityEquipmentSlots>,
 ) -> EntityRef<'a> {
-    let living_entity = entity.as_living_entity();
+    let living_entity = entity.cast::<Living<'_>>();
     let sheep = living_entity.and_then(|living| living.sheep_loot_state());
     EntityRef {
         entity: Some(entity),
@@ -1426,7 +1437,7 @@ pub fn leashables_leashed_to_holder_in_area_near_position(
     let holder_id = holder.id();
     let scan_area = leash_scan_area(pos);
     world.get_entities_in_aabb_matching(&scan_area, |entity| {
-        entity.as_leashable().is_some_and(|mob| {
+        entity.cast::<dyn Leashable>().is_some_and(|mob| {
             mob.leash_holder()
                 .is_some_and(|holder| holder.id() == holder_id)
         })

@@ -31,6 +31,7 @@ use steel_utils::nbt::NbtValueInput as _;
 use crate::behavior::ITEM_BEHAVIORS;
 use crate::entity::EntityProps;
 use crate::entity::EntityTable;
+use crate::entity::Mob;
 use crate::entity::damage::DamageSource;
 use crate::entity::entity;
 use crate::entity::prelude::*;
@@ -687,7 +688,7 @@ impl ItemEntity {
         if !world.get_game_rule(&MOB_GRIEFING)
             && source
                 .causing_entity()
-                .is_some_and(|entity| entity.as_mob().is_some())
+                .is_some_and(|entity| entity.is_type::<Mob<'_>>())
         {
             return false;
         }

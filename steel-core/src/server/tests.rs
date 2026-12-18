@@ -48,7 +48,7 @@ use steel_registry::{
 use steel_registry::{stat::vanilla_stat_types, vanilla_custom_stats};
 use steel_registry::{vanilla_attributes, vanilla_mob_effects};
 use steel_utils::{
-    BlockPos, ChunkPos, UuidExt as _, translations,
+    BlockPos, ChunkPos, Identifier, UuidExt as _, translations,
     types::{InteractionHand, UpdateFlags},
 };
 use steel_utils::{codec::VarInt, serial::ReadFrom, text::DisplayResolutor};
@@ -85,8 +85,8 @@ use crate::entity::{
 };
 use crate::level_data::RespawnData;
 use crate::permission::{
-    OP_GROUP, PermissionEntry, PermissionExpr, PermissionGroupConfig, PermissionGroupManager,
-    PermissionGroupsConfig, PermissionKey, PermissionMetadataSet, PermissionSet,
+    PermissionCollectionsConfig, PermissionEntry, PermissionExpr, PermissionGroupConfig,
+    PermissionGroupsConfig, PermissionKey, PermissionManager, PermissionMetadataSet, PermissionSet,
     PermissionSubjectIndex, PermissionSubjectState,
 };
 use crate::player::connection::NetworkConnection;
@@ -1559,8 +1559,8 @@ fn execute_as_entity_transform_uses_receiver_with_initiator_permissions() {
     };
     runtime.block_on(async {
         let initiator_uuid = Uuid::from_u128(31);
-        let invsee = PermissionExpr::key(permission_key("steel.command.invsee"));
-        let modify_key = permission_key("steel.command.invsee.modify");
+        let invsee = PermissionExpr::key(Identifier::from_steel("command.invsee"));
+        let modify_key = Identifier::from_steel("command.invsee.modify");
         let modify = PermissionExpr::key(modify_key.clone());
         let access = PermissionExpr::Any(vec![invsee, modify.clone()]);
         let mut published_states = PermissionSubjectIndex::new();
@@ -1568,7 +1568,9 @@ fn execute_as_entity_transform_uses_receiver_with_initiator_permissions() {
             initiator_uuid,
             PermissionSubjectState::new(
                 Vec::new(),
-                PermissionSet::from_entries([PermissionEntry::allow(modify_key)]),
+                PermissionSet::from_entries([PermissionEntry::allow(
+                    PermissionKey::from_identifier(&modify_key),
+                )]),
             ),
         );
         let server = test_server(Arc::clone(world), published_states).await;
@@ -2355,12 +2357,13 @@ impl TwoDomains<'_> {
 
     /// Makes `player` an operator and returns a command source for it.
     fn operator_source(&self, player: &Arc<Player>) -> CommandSource {
+        let op_group = self.server.permissions.op_group();
         self.server.player_permission_states.write().set(
             player.gameprofile.id(),
-            PermissionSubjectState::new(vec![OP_GROUP.to_owned()], PermissionSet::new()),
+            PermissionSubjectState::new(vec![op_group.clone()], PermissionSet::new()),
         );
         player.set_permission_state(
-            vec![OP_GROUP.to_owned()],
+            vec![op_group],
             PermissionSet::new(),
             PermissionMetadataSet::new(),
             PermissionSet::new(),
@@ -3740,7 +3743,7 @@ fn death_respawn_replaces_the_live_player_incarnation() {
         assert!(old_player.living().last_damage_source().is_some());
         let retained = source.causing_entity().expect("retained old player");
         assert!(ptr::eq(
-            retained.as_player().expect("player"),
+            retained.cast::<Player>().expect("player"),
             old_player.as_ref()
         ));
         assert!(!replacement.experience.lock().dirty);
@@ -3893,13 +3896,17 @@ fn known_player_cache_closes_only_after_the_worker_is_idle() {
 
 #[test]
 fn permission_updates_reject_only_new_unknown_group_assignments() {
-    let manager = PermissionGroupManager::transient(PermissionGroupsConfig::default());
-    let Ok(manager) = manager else {
-        panic!("default permission groups should resolve");
-    };
+    let manager = PermissionManager::transient(
+        PermissionGroupsConfig::default(),
+        PermissionCollectionsConfig::default(),
+    )
+    .load_config()
+    .expect("default permission groups should resolve");
 
+    let op_group = manager.op_group();
     assert!(
-        validate_player_permission_group_update::<()>(&manager, &[], &["op".to_owned()]).is_ok()
+        validate_player_permission_group_update::<()>(&manager, &[], slice::from_ref(&op_group))
+            .is_ok()
     );
     assert!(
         validate_player_permission_group_update::<()>(
@@ -3932,11 +3939,13 @@ fn command_source_and_operator_checks_use_published_subject_state() {
             panic!("test server should initialize");
         };
         let player = test_player_with_uuid(&server, Arc::clone(world), uuid);
-        let permission = permission_key("minecraft.command.stop");
-        let stale_player_permissions =
-            PermissionSet::from_entries([PermissionEntry::allow(permission.clone())]);
+        let op_group = server.permissions.op_group();
+        let permission = Identifier::vanilla_static("command.stop");
+        let stale_player_permissions = PermissionSet::from_entries([PermissionEntry::allow(
+            PermissionKey::from_identifier(&permission),
+        )]);
         player.set_permission_state(
-            vec![OP_GROUP.to_owned()],
+            vec![op_group.clone()],
             PermissionSet::new(),
             PermissionMetadataSet::new(),
             stale_player_permissions,
@@ -3955,7 +3964,7 @@ fn command_source_and_operator_checks_use_published_subject_state() {
 
         server.player_permission_states.write().set(
             uuid,
-            PermissionSubjectState::new(vec![OP_GROUP.to_owned()], PermissionSet::new()),
+            PermissionSubjectState::new(vec![op_group], PermissionSet::new()),
         );
         player.set_permission_state(
             Vec::new(),
@@ -4026,21 +4035,20 @@ async fn effective_permissions_reflect_published_group_revocation() {
     config.groups.insert(
         "staff".to_owned(),
         PermissionGroupConfig {
-            allow: vec!["minecraft.command.stop".to_owned()],
+            allow: vec!["minecraft:command.stop".to_owned()],
             ..PermissionGroupConfig::default()
         },
     );
-    let manager = PermissionGroupManager::transient(config);
-    let Ok(manager) = manager else {
-        panic!("test permission groups should resolve");
-    };
+    let manager = PermissionManager::transient(config, PermissionCollectionsConfig::default())
+        .load_config()
+        .expect("test permission groups should resolve");
     let subject = PermissionSubjectState::new(vec!["staff".to_owned()], PermissionSet::new());
-    let permission = permission_key("minecraft.command.stop");
+    let permission = permission_key("minecraft:command.stop");
     let stale_player_snapshot =
         manager.effective_permissions(subject.groups(), subject.overrides());
     assert!(stale_player_snapshot.allows_key(&permission));
 
-    let mut revoked = manager.config_snapshot();
+    let mut revoked = manager.group_config_snapshot();
     let Some(staff) = revoked.groups.get_mut("staff") else {
         panic!("test staff group should exist");
     };
@@ -4401,8 +4409,10 @@ default = true
         CancellationToken::new(),
         config,
         worlds_config,
-        PermissionGroupManager::transient(PermissionGroupsConfig::default())
-            .expect("default permission groups should resolve"),
+        PermissionManager::transient(
+            PermissionGroupsConfig::default(),
+            PermissionCollectionsConfig::default(),
+        ),
     )
     .await
 }
@@ -4555,6 +4565,7 @@ fn save_and_shutdown_disconnects_players_and_claims_their_removal() {
 mod damage_history;
 mod game_time;
 mod projectile_owners;
+mod scoreboard_sync;
 
 #[test]
 #[expect(

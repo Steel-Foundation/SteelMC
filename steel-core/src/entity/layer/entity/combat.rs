@@ -1,6 +1,7 @@
 //! Explosions, damage, kills and projectile hits.
 
 use super::*;
+use crate::entity::Living;
 
 /// Explosions, damage, kills and projectile hits.
 ///
@@ -48,7 +49,7 @@ pub fn skip_attack_interaction<E: Entity + ?Sized>(_entity: &E, _source: &Shared
 pub fn explosion_indirect_source<E: Entity + ?Sized>(entity: &E) -> Option<SharedEntity> {
     entity
         .projectile_owner()
-        .filter(|owner| owner.as_living_entity().is_some())
+        .filter(|owner| owner.is_type::<Living<'_>>())
 }
 
 /// `Entity`'s [`EntityProps::explosion_damage_origin`].

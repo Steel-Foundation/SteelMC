@@ -9,6 +9,7 @@ use steel_utils::ChunkPos;
 use super::EntityPush;
 use super::test_fixtures::{DEFAULT_ENTITIES, Factory, Fixture, LIVING_FIXTURES, player};
 use crate::bootstrap::init_globals;
+use crate::entity::Living;
 use crate::entity::next_entity_id;
 use crate::entity::prelude::*;
 use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
@@ -45,7 +46,7 @@ fn mixed_species_pushes_match_sequential_contacts_and_custom_callbacks() {
                         .world
                         .get_pushable_entities(target.as_ref(), &target.bounding_box());
                     target
-                        .as_living_entity()
+                        .cast::<Living<'_>>()
                         .expect("reference target")
                         .apply_entity_cramming_damage(&reference.world.world, &contacts);
 
@@ -54,7 +55,7 @@ fn mixed_species_pushes_match_sequential_contacts_and_custom_callbacks() {
                     }
 
                     optimized.entities[0]
-                        .as_living_entity()
+                        .cast::<Living<'_>>()
                         .expect("optimized target")
                         .push_entities();
 
@@ -111,7 +112,7 @@ fn pushes_match_sequential_contacts_at_the_cramming_boundary() {
                 .get_pushable_entities(target.as_ref(), &target.bounding_box());
             assert_eq!(contacts.len(), count as usize - 1);
             target
-                .as_living_entity()
+                .cast::<Living<'_>>()
                 .expect("reference target")
                 .apply_entity_cramming_damage(&reference.world, &contacts);
 
@@ -120,7 +121,7 @@ fn pushes_match_sequential_contacts_at_the_cramming_boundary() {
             }
 
             groups[1][0]
-                .as_living_entity()
+                .cast::<Living<'_>>()
                 .expect("optimized target")
                 .push_entities();
 
@@ -137,12 +138,12 @@ fn pushes_match_sequential_contacts_at_the_cramming_boundary() {
                 );
                 assert_eq!(
                     actual
-                        .as_living_entity()
+                        .cast::<Living<'_>>()
                         .expect("actual living")
                         .health()
                         .to_bits(),
                     expected
-                        .as_living_entity()
+                        .cast::<Living<'_>>()
                         .expect("reference living")
                         .health()
                         .to_bits()
@@ -274,7 +275,7 @@ fn bat_keeps_its_empty_push_entities_override() {
     actual.reset(0);
 
     actual.entities[0]
-        .as_living_entity()
+        .cast::<Living<'_>>()
         .expect("bat")
         .push_entities();
 

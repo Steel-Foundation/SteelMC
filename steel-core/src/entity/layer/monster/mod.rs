@@ -11,6 +11,8 @@ use steel_registry::vanilla_game_rules::MOB_DROPS;
 use steel_utils::BlockPos;
 
 use crate::entity::DamageSource;
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 use crate::entity::layer::MonsterLayer;
 use crate::entity::mob::{self, LIGHT_MAGIC_VALUE_BRIGHTNESS_GATE, Parts};
 use crate::entity::{Entity, EntityProps, EntitySpawnReason, LivingProps, Mob, MobBase, MobProps};
@@ -140,7 +142,7 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E, MonsterLayer> {
 /// `Monster.updateNoActionTime`: bright light makes monsters idle faster,
 /// so they despawn sooner.
 fn update_no_action_time(monster: &dyn Entity) {
-    let Some(living) = monster.as_living_entity() else {
+    let Some(living) = monster.cast::<Living<'_>>() else {
         return;
     };
     if monster.light_level_dependent_magic_value() > LIGHT_MAGIC_VALUE_BRIGHTNESS_GATE {

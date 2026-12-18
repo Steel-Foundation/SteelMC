@@ -2,6 +2,7 @@ use steel_utils::BlockPos;
 
 use super::random_pos::default_random_pos_away;
 use super::selector::{Goal, GoalControls};
+use crate::entity::EntityCast as _;
 use crate::entity::ai::path::Path;
 use crate::entity::ai::targeting::TargetingConditions;
 use crate::entity::entity_selector;
@@ -63,7 +64,7 @@ impl Goal for AvoidEntityGoal {
                 .inflate_xyz(f64::from(self.max_dist), 3.0, f64::from(self.max_dist));
         let Some(to_avoid) =
             world.nearest_entity_in_aabb_matching(&search_box, mob.position(), |entity| {
-                entity.as_living_entity().is_some_and(|living| {
+                entity.cast::<Living<'_>>().is_some_and(|living| {
                     self.avoid_entity_targeting
                         .test(world.as_ref(), Some(&mob.living()), &living)
                 })

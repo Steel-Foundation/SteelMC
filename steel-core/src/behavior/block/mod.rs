@@ -35,6 +35,7 @@ use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
 use crate::behavior::context::{BlockHitResult, BlockPlaceContext, InteractionResult};
 use crate::behavior::{InventoryAccess, PlacementSource};
 use crate::block_entity::{BlockEntity, BlockEntityTicker, SharedBlockEntity};
+use crate::entity::EntityCast;
 use crate::entity::ai::path::PathComputationType;
 use crate::entity::projectile::Projectile;
 use crate::entity::{
@@ -464,7 +465,7 @@ pub trait BlockBehavior: Send + Sync {
             };
             let drop_experience = explosion
                 .indirect_source_entity()
-                .is_some_and(|entity| entity.as_player().is_some());
+                .is_some_and(EntityCast::is_type::<Player>);
             self.spawn_after_break(state, world, pos, &empty_tool, drop_experience);
             for stack in context.get_drops(state) {
                 on_hit(stack, pos);

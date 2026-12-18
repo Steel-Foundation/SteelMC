@@ -8,6 +8,9 @@ use steel_utils::{BlockStateId, Identifier, random::Random};
 
 use super::visitation::LootVisitation;
 use super::{DynamicDrops, LootTableBehaviorRegistry, OperationError, OperationResult};
+use super::{LootTableBehaviorRegistry, OperationError, OperationResult};
+use crate::entity::EntityCast;
+use crate::entity::Living;
 use crate::{block_entity::BlockEntity, entity::Entity, world::World};
 
 /// Entity target for loot context lookups.
@@ -366,7 +369,7 @@ impl LootContext<'_> {
         let Some(entity) = self
             .killer_entity
             .and_then(|entity| entity.entity)
-            .and_then(Entity::as_living_entity)
+            .and_then(EntityCast::cast::<Living<'_>>)
         else {
             return 0;
         };

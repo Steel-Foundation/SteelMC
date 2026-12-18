@@ -106,7 +106,7 @@ pub(in crate::server) fn clear_pending_world_change(
     pending_token: PendingWorldChangeToken,
 ) {
     if entity.finish_pending_world_change(pending_token)
-        && let Some(player) = entity.as_player()
+        && let Some(player) = entity.cast::<Player>()
     {
         player.retry_deferred_death_respawn();
     }
@@ -125,7 +125,7 @@ pub(in crate::server) fn portal_entity_still_valid(
             .is_some_and(|world| Arc::ptr_eq(&world, source_world))
         && source_world.contains_live_or_unloading_entity(entity)
         && !entity
-            .as_player()
+            .cast::<Player>()
             .is_some_and(|player| player.connection.closed())
 }
 
@@ -177,7 +177,7 @@ impl WorldSpawnTeleportJob {
         prefetch: Option<ChunkRequestHandle>,
         entry: WorldEntry,
     ) -> Result<Self, String> {
-        if entity.as_player().is_none() {
+        if !entity.is_type::<Player>() {
             return Err("world spawn selection does not belong to a player".to_owned());
         }
         let (spawn_suggestion, spawn_rotation) = {
@@ -218,7 +218,7 @@ impl WorldSpawnTeleportJob {
     }
 
     fn still_valid(&self, server: &Server) -> bool {
-        let Some(player) = self.entity.as_player() else {
+        let Some(player) = self.entity.cast::<Player>() else {
             return false;
         };
         !self.entity.is_removed()
