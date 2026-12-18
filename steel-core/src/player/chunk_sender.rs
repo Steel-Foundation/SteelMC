@@ -23,6 +23,7 @@ use steel_utils::{ChunkPos, PackedChunkPos};
 
 use crate::{
     chunk::{
+        chunk_encode_cache::{ChunkEncodeCache, PendingChunkEncode},
         chunk_holder::{ChunkHolder, TickingReadinessSnapshot},
         status::ChunkStatus,
     },
@@ -150,6 +151,8 @@ pub struct EncodedChunk {
     pos: ChunkPos,
     packet: EncodedPacket,
     content_revision: u64,
+    /// Complete packet-content revision used by the persistent cache, when present.
+    dedicated_content_revision: Option<u64>,
     holder: Weak<ChunkHolder>,
     readiness: TickingReadinessSnapshot,
 }
@@ -166,6 +169,12 @@ impl EncodedChunk {
             && prepared.readiness.is_block_ticking()
             && prepared.holder.ticking_readiness_snapshot() == prepared.readiness
             && prepared.holder.packet_content_revision() == self.content_revision
+            && self.dedicated_content_revision.is_none_or(|revision| {
+                prepared
+                    .holder
+                    .try_full_chunk()
+                    .is_some_and(|chunk| chunk.common().content_revision() == revision)
+            })
     }
 }
 
@@ -258,8 +267,33 @@ impl ChunkSender {
         compression: Option<CompressionInfo>,
         encoding_pool: &ThreadPool,
     ) -> Vec<EncodedChunk> {
+        Self::encode_batch_impl(batch, cache, None, compression, encoding_pool)
+    }
+
+    /// Phase 2 with the world's persistent encode cache, so unchanged packets are
+    /// reused across ticks and connections instead of only within one tick.
+    ///
+    /// # Panics
+    /// Panics if a chunk packet fails to encode.
+    pub(crate) fn encode_batch_with_persistent(
+        batch: &PreparedBatch,
+        cache: &mut FxHashMap<ChunkPos, EncodedChunk>,
+        persistent: &ChunkEncodeCache,
+        compression: Option<CompressionInfo>,
+        encoding_pool: &ThreadPool,
+    ) -> Vec<EncodedChunk> {
+        Self::encode_batch_impl(batch, cache, Some(persistent), compression, encoding_pool)
+    }
+
+    fn encode_batch_impl(
+        batch: &PreparedBatch,
+        cache: &mut FxHashMap<ChunkPos, EncodedChunk>,
+        persistent: Option<&ChunkEncodeCache>,
+        compression: Option<CompressionInfo>,
+        encoding_pool: &ThreadPool,
+    ) -> Vec<EncodedChunk> {
         let cached_chunks = &*cache;
-        let encoded_chunks = encoding_pool.install(|| {
+        let computed = encoding_pool.install(|| {
             batch
                 .chunks
                 .par_iter()
@@ -270,16 +304,43 @@ impl ChunkSender {
                     if let Some(cached) = cached_chunks.get(&pos)
                         && cached.is_current_for(prepared)
                     {
-                        return Some(cached.clone());
+                        return (Some(cached.clone()), None);
                     }
 
                     if !prepared.readiness.is_block_ticking()
                         || holder.ticking_readiness_snapshot() != prepared.readiness
                     {
-                        return None;
+                        return (None, None);
                     }
                     let revision_before = holder.packet_content_revision();
-                    let chunk = holder.try_full_chunk()?;
+                    let Some(chunk) = holder.try_full_chunk() else {
+                        return (None, None);
+                    };
+                    // The dedicated content revision is only read when a persistent cache
+                    // is present, keeping the per-tick-only path's work unchanged.
+                    let dedicated_before = persistent.map(|_| chunk.common().content_revision());
+
+                    if let (Some(persistent), Some(revision)) = (persistent, dedicated_before)
+                        && let Some(packet) = persistent.lookup(
+                            pos,
+                            holder,
+                            prepared.readiness,
+                            revision,
+                            compression,
+                        )
+                    {
+                        return (
+                            Some(EncodedChunk {
+                                pos,
+                                packet,
+                                content_revision: revision_before,
+                                dedicated_content_revision: dedicated_before,
+                                holder: Arc::downgrade(holder),
+                                readiness: prepared.readiness,
+                            }),
+                            None,
+                        );
+                    }
 
                     let packet = EncodedPacket::from_bare(
                         CLevelChunkWithLight {
@@ -293,23 +354,54 @@ impl ChunkSender {
                     )
                     .expect("Failed to encode chunk packet");
                     let revision_after = holder.packet_content_revision();
+                    let dedicated_after = persistent.map(|_| chunk.common().content_revision());
+
+                    // The dedicated-revision double-read catches mutations that skip client
+                    // publication (for example UPDATE_NONE), which packet_content_revision
+                    // alone would miss.
+                    let dedicated_changed = match (dedicated_before, dedicated_after) {
+                        (Some(before), Some(after)) => before != after,
+                        _ => false,
+                    };
                     if revision_before != revision_after
+                        || dedicated_changed
                         || holder.ticking_readiness_snapshot() != prepared.readiness
                     {
-                        return None;
+                        return (None, None);
                     }
 
-                    Some(EncodedChunk {
+                    let pending = match (persistent, dedicated_after) {
+                        (Some(_), Some(after)) => Some(PendingChunkEncode::new(
+                            pos,
+                            holder,
+                            prepared.readiness,
+                            after,
+                            compression,
+                            packet.clone(),
+                        )),
+                        _ => None,
+                    };
+                    let encoded = EncodedChunk {
                         pos,
                         packet,
                         content_revision: revision_after,
+                        dedicated_content_revision: dedicated_after,
                         holder: Arc::downgrade(holder),
                         readiness: prepared.readiness,
-                    })
+                    };
+                    (Some(encoded), pending)
                 })
                 .collect::<Vec<_>>()
         });
+        let (encoded_chunks, pending): (Vec<_>, Vec<_>) = computed.into_iter().unzip();
         let encoded_chunks = encoded_chunks.into_iter().flatten().collect::<Vec<_>>();
+
+        if let Some(persistent) = persistent {
+            // Insert after parallel encoding under one lock instead of contending
+            // once per chunk. Every key keeps the revision and readiness sampled
+            // after its own encode, so a later mutation cannot alias an older packet.
+            persistent.insert_batch(pending.into_iter().flatten());
+        }
 
         for encoded in &encoded_chunks {
             cache.insert(encoded.pos, encoded.clone());
@@ -477,14 +569,16 @@ impl ChunkSender {
 pub mod benchmark_support {
     use std::sync::{Arc, Weak};
 
-    use rustc_hash::FxHashSet;
+    use rustc_hash::{FxHashMap, FxHashSet};
 
+    use steel_protocol::packet_traits::CompressionInfo;
     use steel_utils::ChunkPos;
     use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
-    use super::{ChunkSender, EncodedChunk, PreparedChunk};
+    use super::{ChunkSender, EncodedChunk, PreparedBatch, PreparedChunk};
     use crate::chunk::{
         Chunk,
+        chunk_encode_cache::{CHUNK_ENCODE_CACHE_MAX_BYTES, ChunkEncodeCache},
         chunk_holder::{ChunkHolder, TickingReadiness},
         chunk_ticket_manager::ChunkTicketLevel,
         heightmap::ChunkHeightmaps,
@@ -493,6 +587,41 @@ pub mod benchmark_support {
         status::ChunkStatus,
     };
     use crate::world::tick_scheduler::{BlockTickList, FluidTickList};
+
+    /// Benchmark-only owner that keeps the production cache type crate-private.
+    pub struct PersistentEncodeCache(ChunkEncodeCache);
+
+    impl PersistentEncodeCache {
+        /// Creates an empty cache with the production byte budget.
+        #[must_use]
+        pub fn production() -> Self {
+            Self(ChunkEncodeCache::new(CHUNK_ENCODE_CACHE_MAX_BYTES))
+        }
+
+        /// Returns the number of retained entries so benchmarks can prove warm fitness.
+        #[must_use]
+        pub fn entry_count(&self) -> usize {
+            self.0.len()
+        }
+
+        /// Encodes a batch through the production persistent-cache path.
+        pub fn encode_batch(
+            &self,
+            batch: &PreparedBatch,
+            cache: &mut FxHashMap<ChunkPos, EncodedChunk>,
+            compression: Option<CompressionInfo>,
+            encoding_pool: &rayon::ThreadPool,
+        ) -> Vec<EncodedChunk> {
+            ChunkSender::encode_batch_with_persistent(
+                batch,
+                cache,
+                &self.0,
+                compression,
+                encoding_pool,
+            )
+        }
+    }
+
     /// Builds a block-ticking prepared chunk backed by a real empty full chunk.
     ///
     /// The holder is the same shape the prepare phase produces, so an encoded

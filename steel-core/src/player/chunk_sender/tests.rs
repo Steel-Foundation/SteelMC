@@ -1,7 +1,7 @@
 use text_components::TextComponent;
 
-use steel_registry::init_vanilla_registry;
-use steel_utils::locks::SyncMutex;
+use steel_registry::{init_vanilla_registry, vanilla_blocks};
+use steel_utils::{BlockPos, locks::SyncMutex, types::UpdateFlags};
 
 use super::benchmark_support::prepared_full_chunk;
 use super::*;
@@ -274,6 +274,61 @@ fn encoding_cache_requires_holder_identity_and_exact_readiness_generation() {
         &replacement[0].packet.encoded_data,
         &rebound[0].packet.encoded_data
     ));
+}
+
+#[test]
+fn persistent_cache_hit_rechecks_dedicated_revision_at_commit() {
+    init_vanilla_registry();
+    init_behaviors();
+    let pos = ChunkPos::new(2, -3);
+    let batch = PreparedBatch {
+        chunks: vec![prepared_full_chunk(pos)],
+        has_skylight: true,
+        epoch_snapshot: 0,
+    };
+    let encoding_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("test chunk encoding pool should initialize");
+    let persistent = ChunkEncodeCache::new(1024 * 1024);
+
+    let first = ChunkSender::encode_batch_with_persistent(
+        &batch,
+        &mut FxHashMap::default(),
+        &persistent,
+        None,
+        &encoding_pool,
+    );
+    let second = ChunkSender::encode_batch_with_persistent(
+        &batch,
+        &mut FxHashMap::default(),
+        &persistent,
+        None,
+        &encoding_pool,
+    );
+    assert_eq!(first.len(), 1);
+    assert_eq!(second.len(), 1);
+    assert!(Arc::ptr_eq(
+        &first[0].packet.encoded_data,
+        &second[0].packet.encoded_data
+    ));
+    assert!(second[0].is_current_for(&batch.chunks[0]));
+
+    let holder = &batch.chunks[0].holder;
+    let packet_revision = holder.packet_content_revision();
+    let full = holder
+        .try_full_chunk()
+        .expect("full chunk should be loaded");
+    assert!(
+        full.set_block_state(
+            BlockPos::new(0, 0, 0),
+            vanilla_blocks::STONE.default_state(),
+            UpdateFlags::UPDATE_NONE,
+        )
+        .is_some()
+    );
+    assert_eq!(holder.packet_content_revision(), packet_revision);
+    assert!(!second[0].is_current_for(&batch.chunks[0]));
 }
 
 #[test]
