@@ -15,6 +15,12 @@ pub struct ChunkStructureInfo {
 }
 
 impl ChunkStructureInfo {
+    pub(super) fn empty() -> Self {
+        Self {
+            starts: FxHashMap::default(),
+        }
+    }
+
     pub(super) fn from_persistent(data: &PersistentChunk<'_>, status: ChunkStatus) -> Option<Self> {
         (status >= ChunkStatus::StructureStarts).then(|| Self {
             starts: data

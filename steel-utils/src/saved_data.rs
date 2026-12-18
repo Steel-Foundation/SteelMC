@@ -27,7 +27,7 @@ pub mod names {
     pub const CHUNK_TICKETS: SavedDataName = SavedDataName::trusted("chunk_tickets");
     /// Cached concentric-ring positions, persisted as `data/structure_rings.bin`.
     pub const STRUCTURE_RINGS: WincodeSavedDataName =
-        WincodeSavedDataName::trusted("structure_rings", *b"STLR", 2);
+        WincodeSavedDataName::trusted("structure_rings", *b"STSR", 2);
     /// Domain command scoreboard, persisted through the domain default world.
     pub const SCOREBOARD: SavedDataName = SavedDataName::trusted("scoreboard");
     /// Domain command storage, persisted through the domain default world.
@@ -184,11 +184,11 @@ impl SavedDataManager {
         let Some(path) = self.wincode_path_for(name) else {
             return Ok(None);
         };
-        if !path.exists() {
-            return Ok(None);
-        }
-
-        let bytes = sync_fs::read(&path)?;
+        let bytes = match sync_fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
         Self::decode_wincode(&path, &bytes, name).map(Some)
     }
 
@@ -233,11 +233,11 @@ impl SavedDataManager {
         let Some(path) = self.path_for(name) else {
             return Ok(T::default());
         };
-        if !path.exists() {
-            return Ok(T::default());
-        }
-
-        let content = fs::read_to_string(&path).await?;
+        let content = match fs::read_to_string(&path).await {
+            Ok(content) => content,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
+            Err(error) => return Err(error),
+        };
         toml::from_str(&content).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -264,7 +264,14 @@ impl SavedDataManager {
         bytes.extend_from_slice(&name.magic);
         bytes.extend_from_slice(&name.version.to_le_bytes());
         bytes.extend_from_slice(&payload);
-        sync_fs::write(path, bytes)
+        #[cfg(not(target_family = "wasm"))]
+        {
+            atomic_file::write_sync(&path, &bytes)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            sync_fs::write(path, bytes)
+        }
     }
 
     /// Saves a typed value by syncing a new file before replacing the saved file.

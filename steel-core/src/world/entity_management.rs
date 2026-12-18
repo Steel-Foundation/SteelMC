@@ -11,6 +11,20 @@ use crate::entity::prelude::*;
 use crate::entity::{EntityCollisionCandidates, selector::EntitySelector};
 use crate::save::SaveDurability;
 
+/// Outcome of one tick-thread entity snapshot pass.
+pub(crate) struct EntitySavePass {
+    pub(crate) saved: usize,
+    pub(crate) still_pending: FxHashSet<ChunkPos>,
+    pub(crate) needs_load: Vec<ChunkPos>,
+}
+
+/// Outcome of loading pending entity columns off the tick thread during a save.
+pub(crate) struct EntityColumnLoadOutcome {
+    /// Columns whose disk read failed and must be skipped rather than overwritten.
+    pub(crate) failed_chunks: FxHashSet<ChunkPos>,
+    pub(crate) first_error: Option<io::Error>,
+}
+
 pub(super) struct NavigatingMobTracker {
     ids: SyncMutex<FxHashSet<i32>>,
 }
@@ -335,6 +349,7 @@ impl World {
             }
         }
         self.entity_manager.mark_chunk_loaded(pos);
+        self.entity_load_notify.notify_waiters();
     }
 
     /// Drains completed async entity column loads onto the world.
@@ -361,6 +376,7 @@ impl World {
                         tracking_stopped,
                         true,
                     );
+                    self.entity_load_notify.notify_waiters();
                 }
                 EntityChunkSaveAction::RequestLoad => {
                     self.request_entity_chunk_load(pos);
@@ -414,84 +430,173 @@ impl World {
         queued_seq.is_some()
     }
 
+    /// Runs one tick-thread entity save pass without blocking on in-flight loot.
+    ///
+    /// Returns `None` if a loot operation currently holds a permit (leaving `remaining` untouched)
+    /// so callers can retry on the next tick.
+    pub(crate) fn try_run_entity_save_pass(
+        self: &Arc<Self>,
+        remaining: &mut Option<FxHashSet<ChunkPos>>,
+    ) -> Option<EntitySavePass> {
+        let lifecycle = Arc::clone(&self.loot_lifecycle.read());
+        let _barrier = lifecycle.try_save_barrier()?;
+        Some(self.run_entity_save_pass_locked(remaining.take()))
+    }
+
+    fn run_entity_save_pass_locked(
+        self: &Arc<Self>,
+        remaining: Option<FxHashSet<ChunkPos>>,
+    ) -> EntitySavePass {
+        self.process_pending_entity_loads();
+
+        let chunks =
+            remaining.unwrap_or_else(|| self.entity_manager.chunks_to_save().into_iter().collect());
+        let mut saved = 0usize;
+        let mut still_pending = FxHashSet::default();
+        let mut needs_load = Vec::new();
+
+        for pos in chunks {
+            match self.entity_manager.prepare_chunk_save(pos) {
+                EntityChunkSaveAction::Store {
+                    saveable_roots,
+                    unloaded_entities,
+                    tracking_stopped,
+                } => {
+                    if self.persist_and_detach_entity_column(
+                        pos,
+                        &saveable_roots,
+                        unloaded_entities,
+                        tracking_stopped,
+                        false,
+                    ) {
+                        saved += 1;
+                    }
+                }
+                EntityChunkSaveAction::RequestLoad => {
+                    needs_load.push(pos);
+                    still_pending.insert(pos);
+                }
+                EntityChunkSaveAction::PendingLoad => {
+                    still_pending.insert(pos);
+                }
+                EntityChunkSaveAction::NoOp => {}
+            }
+        }
+
+        EntitySavePass {
+            saved,
+            still_pending,
+            needs_load,
+        }
+    }
+
+    /// Loads `needs_load` columns off-tick and waits for any other pending loads in
+    /// `still_pending` to push their results into `pending_entity_loads`.
+    ///
+    /// On a disk read error, clears the chunk's `Pending` state back to absent and records it
+    /// in [`EntityColumnLoadOutcome::failed_chunks`] instead of marking it `Loaded` as empty,
+    /// preventing the next pass from overwriting unreadable disk entities.
+    pub(crate) async fn load_pending_entity_columns(
+        self: &Arc<Self>,
+        needs_load: Vec<ChunkPos>,
+        still_pending: &FxHashSet<ChunkPos>,
+    ) -> EntityColumnLoadOutcome {
+        let mut first_error = None;
+        let mut failed_chunks = FxHashSet::default();
+        for pos in needs_load {
+            match self.entity_store.load_column(pos).await {
+                Ok(entities) => {
+                    self.pending_entity_loads.lock().push((pos, entities));
+                    self.entity_load_notify.notify_waiters();
+                }
+                Err(error) => {
+                    tracing::error!(
+                        chunk = ?pos,
+                        "Failed to load entity column during save; skipping column to avoid overwriting disk data: {error}"
+                    );
+                    self.entity_manager.clear_pending_chunk_load(pos);
+                    self.entity_load_notify.notify_waiters();
+                    failed_chunks.insert(pos);
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
+        }
+
+        let notified = self.entity_load_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let waiting_on_in_flight = still_pending
+            .iter()
+            .any(|pos| !failed_chunks.contains(pos) && self.entity_manager.is_chunk_pending(*pos))
+            && self.pending_entity_loads.lock().is_empty();
+        if waiting_on_in_flight {
+            notified.await;
+        }
+
+        EntityColumnLoadOutcome {
+            failed_chunks,
+            first_error,
+        }
+    }
+
+    /// Flushes entity column writes already queued on the tick thread.
+    pub(crate) async fn flush_prepared_entities(
+        &self,
+        durability: SaveDurability,
+    ) -> io::Result<()> {
+        self.entity_store.flush_all(durability).await
+    }
+
     /// Saves all loaded and populated entity columns, unloading hidden ones.
     ///
-    /// Waits until every queued column is written. Returns the number of columns written or cleared.
+    /// Intended for shutdown and direct tests where the game tick loop is not concurrently
+    /// mutating entities. Live `/save-all` coordinates snapshots on the tick thread via
+    /// [`Self::try_run_entity_save_pass`] before flushing off-tick.
     pub async fn save_all_entities(
         self: &Arc<Self>,
         durability: SaveDurability,
     ) -> io::Result<usize> {
-        let saved = {
-            let lifecycle = Arc::clone(&self.loot_lifecycle.read());
-            let _barrier = lifecycle.save_barrier().await;
+        let mut remaining: Option<FxHashSet<ChunkPos>> = None;
+        let mut saved = 0usize;
+        let mut first_load_error = None;
 
-            self.process_pending_entity_loads();
+        loop {
+            let pass = {
+                let lifecycle = Arc::clone(&self.loot_lifecycle.read());
+                let _barrier = lifecycle.save_barrier().await;
+                self.run_entity_save_pass_locked(remaining)
+            };
+            saved += pass.saved;
 
-            let mut remaining: FxHashSet<ChunkPos> =
-                self.entity_manager.chunks_to_save().into_iter().collect();
-            let mut saved = 0usize;
-
-            while !remaining.is_empty() {
-                let mut still_pending = FxHashSet::default();
-                let mut needs_load = Vec::new();
-
-                for pos in remaining {
-                    match self.entity_manager.prepare_chunk_save(pos) {
-                        EntityChunkSaveAction::Store {
-                            saveable_roots,
-                            unloaded_entities,
-                            tracking_stopped,
-                        } => {
-                            if self.persist_and_detach_entity_column(
-                                pos,
-                                &saveable_roots,
-                                unloaded_entities,
-                                tracking_stopped,
-                                false,
-                            ) {
-                                saved += 1;
-                            }
-                        }
-                        EntityChunkSaveAction::RequestLoad => {
-                            needs_load.push(pos);
-                            still_pending.insert(pos);
-                        }
-                        EntityChunkSaveAction::PendingLoad => {
-                            still_pending.insert(pos);
-                        }
-                        EntityChunkSaveAction::NoOp => {}
-                    }
-                }
-
-                if still_pending.is_empty() {
-                    break;
-                }
-
-                for pos in needs_load {
-                    let loaded = self.entity_store.load_column(pos).await?;
-                    self.finish_entity_chunk_load(pos, loaded);
-                }
-
-                if still_pending
-                    .iter()
-                    .any(|pos| !self.entity_manager.is_chunk_loaded(*pos))
-                {
-                    let notified = self.entity_load_notify.notified();
-                    tokio::pin!(notified);
-                    notified.as_mut().enable();
-                    if self.pending_entity_loads.lock().is_empty() {
-                        notified.await;
-                    }
-                }
-
-                self.process_pending_entity_loads();
-                remaining = still_pending;
+            if pass.still_pending.is_empty() {
+                break;
             }
 
-            saved
-        };
+            let load_outcome = self
+                .load_pending_entity_columns(pass.needs_load, &pass.still_pending)
+                .await;
+            if let Some(error) = load_outcome.first_error
+                && first_load_error.is_none()
+            {
+                first_load_error = Some(error);
+            }
+            let mut next_remaining = pass.still_pending;
+            for failed in load_outcome.failed_chunks {
+                next_remaining.remove(&failed);
+            }
+            if next_remaining.is_empty() {
+                break;
+            }
+            remaining = Some(next_remaining);
+        }
 
-        self.entity_store.flush_all(durability).await?;
+        let flush_result = self.entity_store.flush_all(durability).await;
+        if let Some(error) = first_load_error {
+            return Err(error);
+        }
+        flush_result?;
         Ok(saved)
     }
 

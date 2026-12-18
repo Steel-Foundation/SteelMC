@@ -17,7 +17,7 @@ use super::{
     sleep, spawn_blocking,
 };
 use crate::command::signing_context::CommandSigningContext;
-use crate::entity::EntityMethods as _;
+use crate::entity::{EntityMethods as _, layer::living_entity::Parts as _};
 use crate::save::SaveDurability;
 use crate::world::WorldGameTickTimings;
 
@@ -98,18 +98,22 @@ impl Server {
             log::error!("Failed to flush known player cache during shutdown: {error}");
         }
 
-        let players = self.get_players();
-        for player in &players {
-            // Claim the removal first so a later tick cannot run the ordinary disconnect
-            // path for the same player and award the leave-game stat twice.
-            let _ = self.reserve_player_disconnect(player);
-            player.disconnect(translations::MULTIPLAYER_DISCONNECT_SERVER_SHUTDOWN.msg());
-            assert_eq!(
-                player.remove_all_menus(),
-                MenuRemovalStatus::Complete,
-                "shutdown menu removal must run after packet processing stops"
-            );
-        }
+        let players: Vec<_> = self
+            .get_players()
+            .into_iter()
+            .filter(|player| {
+                // Claim the removal first so a later tick cannot run the ordinary disconnect
+                // path for the same player and award the leave-game stat twice.
+                let claimed = self.reserve_player_disconnect(player);
+                player.disconnect(translations::MULTIPLAYER_DISCONNECT_SERVER_SHUTDOWN.msg());
+                assert_eq!(
+                    player.remove_all_menus(),
+                    MenuRemovalStatus::Complete,
+                    "shutdown menu removal must run after packet processing stops"
+                );
+                claimed
+            })
+            .collect();
 
         for world in self.worlds.values() {
             world.chunk_map.stop_generation_scheduler();
@@ -118,13 +122,17 @@ impl Server {
         }
 
         // Waits for an in-flight `/save-all` and keeps later saves out while storage closes.
-        let save_guard = self.save_lock.lock().await;
+        let mut storage_closed = self.save_lock.lock().await;
 
         let players = players
             .iter()
             .map(|player| {
                 player.award_custom_stat(&vanilla_custom_stats::LEAVE_GAME);
+                if player.living().is_sleeping() {
+                    player.stop_sleep_in_bed(true, false);
+                }
                 let save = self.prepare_player_save(player);
+                World::unride_player_for_removal(player, true);
                 player.store_ender_pearls_with_player();
                 save
             })
@@ -133,11 +141,13 @@ impl Server {
 
         log::info!("Saving everything before shutdown...");
         let mut outcome = self
-            .save_everything_locked(&save_guard, players, SaveDurability::Synced)
+            .save_everything_locked(&storage_closed, players, SaveDurability::Synced)
             .await;
         for world in self.worlds.values() {
             outcome.merge(world.close_storage().await);
         }
+        *storage_closed = true;
+        drop(storage_closed);
         if outcome.succeeded() {
             log::info!("Saved everything");
         } else {
@@ -331,6 +341,13 @@ impl Server {
     }
 
     async fn autosave_command_data(&self) {
+        let Ok(storage_closed) = self.save_lock.try_lock() else {
+            tracing::debug!("Skipping command data autosave while a full save is running");
+            return;
+        };
+        if *storage_closed {
+            return;
+        }
         tracing::debug!("Command data autosave started");
         // Failures are logged; the next autosave retries the still-dirty data.
         let _ = self.save_command_data().await;

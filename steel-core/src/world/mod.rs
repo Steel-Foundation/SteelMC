@@ -554,8 +554,28 @@ impl World {
 
     /// Saves all persistent state for this world while keeping region handles open.
     ///
-    /// Safe to run alongside live ticks (`/save-all`) as well as during shutdown.
+    /// Intended for shutdown and direct tests where the game tick loop is not concurrently
+    /// mutating entities.
     pub async fn save_all(self: &Arc<Self>, durability: SaveDurability) -> SaveOutcome {
+        self.save_all_inner(durability, None).await
+    }
+
+    /// Saves all persistent state for this world using entity columns already snapshotted on
+    /// the tick thread.
+    pub(crate) async fn save_all_with_prepared_entities(
+        self: &Arc<Self>,
+        durability: SaveDurability,
+        entity_snapshot_ok: bool,
+    ) -> SaveOutcome {
+        self.save_all_inner(durability, Some(entity_snapshot_ok))
+            .await
+    }
+
+    async fn save_all_inner(
+        self: &Arc<Self>,
+        durability: SaveDurability,
+        prepared_entities_ok: Option<bool>,
+    ) -> SaveOutcome {
         let key = &self.key;
         let mut outcome = SaveOutcome::default();
 
@@ -572,9 +592,19 @@ impl World {
         let chunks = self.chunk_map.save_all_chunks(durability).await;
         outcome.record(format_args!("world {key} chunks"), chunks);
 
-        let entities = self.save_all_entities(durability).await;
-        if let Some(count) = outcome.record(format_args!("world {key} entity columns"), entities) {
-            log::debug!("World {key} saved {count} entity columns");
+        if let Some(snapshot_ok) = prepared_entities_ok {
+            if !snapshot_ok {
+                outcome.mark_failed();
+            }
+            let entities = self.flush_prepared_entities(durability).await;
+            outcome.record(format_args!("world {key} entity columns"), entities);
+        } else {
+            let entities = self.save_all_entities(durability).await;
+            if let Some(count) =
+                outcome.record(format_args!("world {key} entity columns"), entities)
+            {
+                log::debug!("World {key} saved {count} entity columns");
+            }
         }
 
         let poi = self.save_all_poi_columns(durability).await;

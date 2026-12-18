@@ -17,6 +17,7 @@ use steel_utils::ChunkPos;
 
 use super::{ChunkStatus, EntityVisibility, RemovalReason, SharedEntity, World};
 use crate::behavior::init_behaviors;
+use crate::chunk_saver::RegionPos;
 use crate::entity::prelude::*;
 use crate::entity::{entities::PigEntity, init_entities, next_entity_id};
 use crate::save::SaveDurability;
@@ -299,5 +300,46 @@ fn dormant_entity_in_hidden_chunk_merges_with_unread_disk_entities_on_save() {
         .chunk_map
         .chunk_runtime
         .block_on(save_and_close_world(&reopened));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn failed_entity_column_load_during_save_does_not_overwrite_disk_or_strand_pending() {
+    let dir = temp_world_dir("entity_load_fail_preserves_disk");
+    let path = dir.to_string_lossy().into_owned();
+    let pos = ChunkPos::new(0, 3);
+    let entities_dir = dir.join("entities");
+    let region_path = entities_dir.join(RegionPos::from_chunk(0, 3).filename());
+
+    fs::create_dir_all(&entities_dir).expect("entities dir should create");
+    let sentinel = b"corrupt-region-must-not-be-clobbered";
+    fs::write(&region_path, sentinel).expect("corrupt region sentinel should write");
+
+    let world = fresh_disk_test_world("entity_load_fail_1", path);
+    let _ = spawn_pig(&world, DVec3::new(4.5, 64.0, 52.5));
+
+    let save_result = world
+        .chunk_map
+        .chunk_runtime
+        .block_on(world.save_all_entities(SaveDurability::Synced));
+    assert!(
+        save_result.is_err(),
+        "save_all_entities must report the unreadable entity region"
+    );
+    assert!(
+        !world.entity_manager().is_chunk_pending(pos),
+        "failed load must not leave the chunk stuck in Pending"
+    );
+    assert_eq!(
+        fs::read(&region_path).expect("region sentinel should still be readable"),
+        sentinel,
+        "failed load must not overwrite or truncate the unreadable region file"
+    );
+
+    world
+        .chunk_map
+        .chunk_runtime
+        .block_on(world.entity_store.close_all())
+        .expect("entity store should close");
     let _ = fs::remove_dir_all(&dir);
 }

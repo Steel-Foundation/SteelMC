@@ -30,40 +30,72 @@ impl Server {
     /// saves a newer snapshot.
     pub(crate) fn snapshot_online_players(&self) -> Vec<PreparedPlayerSave> {
         let players = self.get_players();
-        let admissions = self.player_admissions.lock();
+        let excluded_ids: rustc_hash::FxHashSet<uuid::Uuid> =
+            self.player_admissions.lock().keys().copied().collect();
         players
             .iter()
             .filter(|player| {
-                !admissions.contains_key(&player.gameprofile.id()) && !player.connection.closed()
+                !excluded_ids.contains(&player.gameprofile.id()) && !player.connection.closed()
             })
             .map(|player| self.prepare_player_save(player))
             .collect()
     }
 
-    /// Saves players, command data, every world, and ban lists while holding the server save lock.
-    pub(crate) async fn save_everything(
+    /// Saves players, command data, every world (using entity columns already snapshotted on the
+    /// tick thread), and ban lists while holding the server save lock.
+    pub(crate) async fn save_everything_with_prepared_entities(
         &self,
         players: Vec<PreparedPlayerSave>,
         durability: SaveDurability,
+        entity_snapshot_ok: bool,
     ) -> SaveOutcome {
         let save_guard = self.save_lock.lock().await;
-        self.save_everything_locked(&save_guard, players, durability)
+        if *save_guard {
+            tracing::warn!("Skipping live save because server storage is already closed");
+            let mut outcome = SaveOutcome::default();
+            outcome.mark_failed();
+            return outcome;
+        }
+        self.save_everything_inner(&save_guard, players, durability, Some(entity_snapshot_ok))
             .await
     }
 
-    /// [`Self::save_everything`] for callers that must keep the save lock afterwards.
+    /// [`Self::save_everything_with_prepared_entities`] for shutdown callers that snapshot
+    /// entities directly after ticking has stopped and must keep the save lock afterwards.
     pub(super) async fn save_everything_locked(
         &self,
-        _save_guard: &MutexGuard<'_, ()>,
+        save_guard: &MutexGuard<'_, bool>,
         players: Vec<PreparedPlayerSave>,
         durability: SaveDurability,
+    ) -> SaveOutcome {
+        self.save_everything_inner(save_guard, players, durability, None)
+            .await
+    }
+
+    async fn save_everything_inner(
+        &self,
+        _save_guard: &MutexGuard<'_, bool>,
+        players: Vec<PreparedPlayerSave>,
+        durability: SaveDurability,
+        prepared_entities_ok: Option<bool>,
     ) -> SaveOutcome {
         let mut outcome = self.save_players(players).await;
         outcome.merge(self.save_command_data().await);
         for world in self.worlds.values() {
-            outcome.merge(world.save_all(durability).await);
+            match prepared_entities_ok {
+                Some(snapshot_ok) => {
+                    outcome.merge(
+                        world
+                            .save_all_with_prepared_entities(durability, snapshot_ok)
+                            .await,
+                    );
+                }
+                None => {
+                    outcome.merge(world.save_all(durability).await);
+                }
+            }
         }
-        outcome.record("ban lists", self.access_control.save_dirty().await);
+        outcome.merge(self.access_control.save_dirty_outcome().await);
         outcome
     }
 
@@ -80,7 +112,11 @@ impl Server {
                 saved += 1;
             }
         }
-        log::info!("Saved {saved} players");
+        if saved > 0 {
+            log::info!("Saved {saved} players");
+        } else {
+            log::debug!("Saved 0 players");
+        }
         outcome
     }
 

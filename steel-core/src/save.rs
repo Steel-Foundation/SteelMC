@@ -50,6 +50,11 @@ impl SaveOutcome {
         self.failed |= other.failed;
     }
 
+    /// Marks this save outcome as failed when the error was already logged upstream.
+    pub const fn mark_failed(&mut self) {
+        self.failed = true;
+    }
+
     /// Returns whether every recorded part succeeded.
     #[must_use]
     pub const fn succeeded(&self) -> bool {

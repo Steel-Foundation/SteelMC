@@ -16,6 +16,7 @@ use rustc_hash::FxHashMap;
 use serde::de::Error as DeError;
 use serde::{Deserialize, Serialize};
 use text_components::{Modifier, TextComponent};
+use tokio::fs as async_fs;
 use uuid::Uuid;
 
 use steel_utils::atomic_file;
@@ -25,6 +26,8 @@ use steel_utils::translations::{
     MULTIPLAYER_DISCONNECT_BANNED_IP_EXPIRATION, MULTIPLAYER_DISCONNECT_BANNED_IP_REASON,
     MULTIPLAYER_DISCONNECT_BANNED_REASON, MULTIPLAYER_DISCONNECT_IP_BANNED,
 };
+
+use crate::save::SaveOutcome;
 
 const DATETIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S %z";
 const DISPLAY_DATETIME_FORMAT: &str = "%Y-%m-%d %H:%M %Z";
@@ -308,6 +311,20 @@ impl AccessControl {
         player_bans.and(ip_bans)
     }
 
+    /// Writes modified ban lists and records each list independently in [`SaveOutcome`].
+    pub(crate) async fn save_dirty_outcome(&self) -> SaveOutcome {
+        let mut outcome = SaveOutcome::default();
+        let player_bans = self
+            .save_list(BANNED_PLAYERS_FILE, |state| &mut state.player_bans)
+            .await;
+        outcome.record("player ban list", player_bans);
+        let ip_bans = self
+            .save_list(BANNED_IPS_FILE, |state| &mut state.ip_bans)
+            .await;
+        outcome.record("IP ban list", ip_bans);
+        outcome
+    }
+
     async fn save_list<K>(
         &self,
         path: &str,
@@ -324,7 +341,14 @@ impl AccessControl {
         let Some(content) = content else {
             return Ok(());
         };
-        let result = atomic_file::write(Path::new(path), content.as_bytes()).await;
+        let file_path = Path::new(path);
+        if let Some(parent) = file_path.parent().filter(|p| !p.as_os_str().is_empty())
+            && let Err(error) = async_fs::create_dir_all(parent).await
+        {
+            list(&mut self.state.write()).dirty = true;
+            return Err(io::Error::new(error.kind(), format!("{path}: {error}")));
+        }
+        let result = atomic_file::write(file_path, content.as_bytes()).await;
         if result.is_err() {
             list(&mut self.state.write()).dirty = true;
         }

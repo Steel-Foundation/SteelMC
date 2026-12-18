@@ -1,14 +1,20 @@
 //! Entity columns live in their own region files, decoupled from terrain chunk saves.
 
-use std::{io, path::PathBuf, sync::Arc};
+use std::{
+    io,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use tokio::task::spawn_blocking;
 use wincode::{SchemaRead, SchemaWrite};
 
 use steel_utils::{ChunkPos, locks::SyncMutex};
 
-use crate::chunk_saver::{ColumnStorage, PersistentEntity};
+use crate::chunk_saver::{ColumnStorage, PersistentEntity, region_file::run_blocking_io};
 use crate::save::SaveDurability;
 
 /// Magic bytes for entity region files: "STLE" (Steel Entities).
@@ -16,6 +22,9 @@ const ENTITY_REGION_MAGIC: [u8; 4] = *b"STLE";
 
 /// Entity region format version, independent from the terrain chunk format.
 const ENTITY_FORMAT_VERSION: u16 = 1;
+
+/// Upper bound on cached empty entity columns to prevent unbounded growth on long-lived worlds.
+const MAX_EMPTY_CHUNK_CACHE: usize = 65_536;
 
 /// All saved root entities belonging to one chunk column.
 #[derive(Debug, Clone, SchemaWrite, SchemaRead)]
@@ -33,6 +42,27 @@ struct PendingEntityWrites {
     next_seq: u64,
     writes: FxHashMap<ChunkPos, PendingWrite>,
     empty_chunks: FxHashSet<ChunkPos>,
+    /// Transient in-flight disk reads; invalidated per-chunk by `queue_save` so unrelated
+    /// chunk saves never cause false-conflict disk re-reads.
+    active_reads: Vec<(ChunkPos, Arc<AtomicBool>)>,
+}
+
+struct ActiveReadGuard<'a> {
+    state: &'a SyncMutex<PendingEntityWrites>,
+    invalidated: Arc<AtomicBool>,
+}
+
+impl Drop for ActiveReadGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.state.lock();
+        if let Some(index) = state
+            .active_reads
+            .iter()
+            .position(|(_, flag)| Arc::ptr_eq(flag, &self.invalidated))
+        {
+            state.active_reads.swap_remove(index);
+        }
+    }
 }
 
 struct EntityColumnStorageInner {
@@ -128,9 +158,17 @@ impl EntityColumnStorage {
         state.next_seq += 1;
 
         if entities.is_empty() {
-            state.empty_chunks.insert(pos);
+            if state.empty_chunks.len() < MAX_EMPTY_CHUNK_CACHE {
+                state.empty_chunks.insert(pos);
+            }
         } else {
             state.empty_chunks.remove(&pos);
+        }
+
+        for (read_pos, invalidated) in &state.active_reads {
+            if *read_pos == pos {
+                invalidated.store(true, Ordering::Release);
+            }
         }
 
         state.writes.insert(
@@ -172,26 +210,26 @@ impl EntityColumnStorage {
 
     /// Writes all queued entity columns, syncing region files for [`SaveDurability::Synced`].
     ///
-    /// Handles stay open.
+    /// Handles stay open. All columns and regions are attempted even if one fails.
     pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
-        self.flush_pending_writes().await?;
-        self.inner.backend.flush_all(durability).await
+        let write_result = self.flush_pending_writes().await;
+        let sync_result = self.inner.backend.flush_all(durability).await;
+        write_result.and(sync_result)
     }
 
     /// Flushes all queued entity writes and closes all open region files.
+    ///
+    /// All columns and handles are processed even if one fails.
     pub async fn close_all(&self) -> io::Result<()> {
-        self.flush_pending_writes().await?;
-        self.inner.backend.close_all().await
+        let write_result = self.flush_pending_writes().await;
+        let close_result = self.inner.backend.close_all().await;
+        write_result.and(close_result)
     }
 
     async fn flush_pending_writes(&self) -> io::Result<()> {
-        let pending: Vec<(ChunkPos, u64)> = {
+        let pending: Vec<ChunkPos> = {
             let state = self.inner.state.lock();
-            state
-                .writes
-                .iter()
-                .map(|(&pos, write)| (pos, write.seq))
-                .collect()
+            state.writes.keys().copied().collect()
         };
 
         if pending.is_empty() {
@@ -199,18 +237,28 @@ impl EntityColumnStorage {
         }
 
         if self.inner.backend.is_ram_only() {
-            for (pos, seq) in pending {
-                self.inner.flush_queued_write_sync(pos, seq)?;
+            let mut first_error = None;
+            for pos in pending {
+                if let Err(error) = self.inner.flush_latest_write_sync(pos)
+                    && first_error.is_none()
+                {
+                    first_error = Some(error);
+                }
             }
-            return Ok(());
+            return first_error.map_or(Ok(()), Err);
         }
 
         let inner = Arc::clone(&self.inner);
         run_blocking_io(move || {
-            for (pos, seq) in pending {
-                inner.flush_queued_write_sync(pos, seq)?;
+            let mut first_error = None;
+            for pos in pending {
+                if let Err(error) = inner.flush_latest_write_sync(pos)
+                    && first_error.is_none()
+                {
+                    first_error = Some(error);
+                }
             }
-            Ok(())
+            first_error.map_or(Ok(()), Err)
         })
         .await
     }
@@ -236,20 +284,45 @@ impl EntityColumnStorageInner {
     }
 
     fn load_from_backend_sync(&self, pos: ChunkPos) -> io::Result<Vec<PersistentEntity>> {
-        let loaded = match self.backend.load_column_sync(pos)? {
-            Some(data) => decode_column(&data)?.entities,
-            None => Vec::new(),
-        };
+        loop {
+            let invalidated = {
+                let mut state = self.state.lock();
+                if let Some(pending) = state.writes.get(&pos) {
+                    return Ok(pending.column.entities.clone());
+                }
+                if state.empty_chunks.contains(&pos) {
+                    return Ok(Vec::new());
+                }
+                let flag = Arc::new(AtomicBool::new(false));
+                state.active_reads.push((pos, Arc::clone(&flag)));
+                flag
+            };
+            let guard = ActiveReadGuard {
+                state: &self.state,
+                invalidated: Arc::clone(&invalidated),
+            };
 
-        // Re-check pending writes in case a save was queued during the disk read.
-        let mut state = self.state.lock();
-        if let Some(pending) = state.writes.get(&pos) {
-            return Ok(pending.column.entities.clone());
+            let loaded = match self.backend.load_column_sync(pos)? {
+                Some(data) => decode_column(&data)?.entities,
+                None => Vec::new(),
+            };
+
+            drop(guard);
+
+            // Re-check pending writes and per-chunk invalidation in case a save for this
+            // exact column was queued (and possibly already flushed) during the disk read.
+            let mut state = self.state.lock();
+            if let Some(pending) = state.writes.get(&pos) {
+                return Ok(pending.column.entities.clone());
+            }
+            if invalidated.load(Ordering::Acquire) {
+                continue;
+            }
+            if loaded.is_empty() && state.empty_chunks.len() < MAX_EMPTY_CHUNK_CACHE {
+                state.empty_chunks.insert(pos);
+            }
+            return Ok(loaded);
         }
-        if loaded.is_empty() {
-            state.empty_chunks.insert(pos);
-        }
-        Ok(loaded)
     }
 
     fn flush_queued_write_sync(&self, pos: ChunkPos, expected_seq: u64) -> io::Result<()> {
@@ -280,6 +353,35 @@ impl EntityColumnStorageInner {
             Ok(())
         })
     }
+
+    fn flush_latest_write_sync(&self, pos: ChunkPos) -> io::Result<()> {
+        self.backend.with_region_write_sync(pos, |handle| {
+            let (seq, column) = {
+                let state = self.state.lock();
+                match state.writes.get(&pos) {
+                    Some(pending) => (pending.seq, Arc::clone(&pending.column)),
+                    None => return Ok(()),
+                }
+            };
+
+            if column.entities.is_empty() {
+                handle.delete_column()?;
+            } else {
+                let encoded = encode_column(&column)?;
+                handle.save_column(&encoded)?;
+            }
+
+            let mut state = self.state.lock();
+            if state
+                .writes
+                .get(&pos)
+                .is_some_and(|pending| pending.seq == seq)
+            {
+                state.writes.remove(&pos);
+            }
+            Ok(())
+        })
+    }
 }
 
 fn encode_column(column: &PersistentEntityColumn) -> io::Result<Vec<u8>> {
@@ -290,16 +392,6 @@ fn encode_column(column: &PersistentEntityColumn) -> io::Result<Vec<u8>> {
 fn decode_column(data: &[u8]) -> io::Result<PersistentEntityColumn> {
     wincode::deserialize_exact(data)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))
-}
-
-async fn run_blocking_io<T, F>(f: F) -> io::Result<T>
-where
-    T: Send + 'static,
-    F: FnOnce() -> io::Result<T> + Send + 'static,
-{
-    spawn_blocking(f)
-        .await
-        .map_err(|error| io::Error::other(format!("Entity I/O task failed: {error}")))?
 }
 
 #[cfg(test)]

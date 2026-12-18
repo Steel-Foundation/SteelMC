@@ -307,7 +307,7 @@ pub async fn test_server_with_worlds_and_config(
         pending_domain_switches: SyncMutex::new(Vec::new()),
         player_idle_timeout: AtomicI32::new(0),
         access_control: AccessControl::new(),
-        save_lock: AsyncMutex::new(()),
+        save_lock: AsyncMutex::new(false),
     }))
 }
 
@@ -573,8 +573,9 @@ pub struct Server {
     pending_domain_switches: SyncMutex<Vec<DomainSwitchRequest>>,
     /// Control the connections of player with a whitelist / ban system.
     pub access_control: AccessControl,
-    /// Allows one full server save at a time; shutdown holds it while closing storage.
-    save_lock: AsyncMutex<()>,
+    /// Allows one full server save at a time; stores `true` once shutdown closes storage so
+    /// late async save tasks cannot reopen closed stores.
+    save_lock: AsyncMutex<bool>,
 }
 
 struct GameTickTaskGuard {
@@ -922,7 +923,7 @@ impl Server {
             pending_world_changes: SyncMutex::new(vec![]),
             pending_domain_switches: SyncMutex::new(vec![]),
             access_control,
-            save_lock: AsyncMutex::new(()),
+            save_lock: AsyncMutex::new(false),
         })
     }
 

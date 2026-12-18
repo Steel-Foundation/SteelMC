@@ -765,12 +765,27 @@ impl WorldEntityManager {
         self.state.read().chunk_load_status.get(&pos) == Some(&EntityChunkLoadStatus::Loaded)
     }
 
+    /// Returns whether `pos` currently has an entity column load in flight.
+    #[must_use]
+    pub(crate) fn is_chunk_pending(&self, pos: ChunkPos) -> bool {
+        self.state.read().chunk_load_status.get(&pos) == Some(&EntityChunkLoadStatus::Pending)
+    }
+
     /// Marks `pos` as having finished loading its persisted entity column.
     pub fn mark_chunk_loaded(&self, pos: ChunkPos) {
         self.state
             .write()
             .chunk_load_status
             .insert(pos, EntityChunkLoadStatus::Loaded);
+    }
+
+    /// Clears a `Pending` load marker back to absent after a failed disk read so the chunk
+    /// is neither stuck in `Pending` nor falsely marked `Loaded`.
+    pub(crate) fn clear_pending_chunk_load(&self, pos: ChunkPos) {
+        let mut state = self.state.write();
+        if state.chunk_load_status.get(&pos) == Some(&EntityChunkLoadStatus::Pending) {
+            state.chunk_load_status.remove(&pos);
+        }
     }
 
     /// Updates the entity visibility for a chunk column.

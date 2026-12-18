@@ -308,7 +308,7 @@ impl ChunkMap {
     ) -> io::Result<usize> {
         let world = self.world_gen_context.world();
         let lifecycle = Arc::clone(&world.loot_lifecycle.read());
-        let _barrier = lifecycle.save_barrier().await;
+        let barrier = lifecycle.save_barrier().await;
 
         self.flush_queued_light_changes_for_save().await;
 
@@ -338,11 +338,13 @@ impl ChunkMap {
         self.chunk_encoding_pool.spawn(move || {
             let (saved_count, failed_count) = all_chunks
                 .par_iter()
-                .map(|holder| match map_for_save.save_holder_sync(holder, false) {
-                    ChunkSaveOutcome::Saved => (1, 0),
-                    ChunkSaveOutcome::Failed => (0, 1),
-                    ChunkSaveOutcome::Skipped => (0, 0),
-                })
+                .map(
+                    |holder| match map_for_save.save_holder_sync(holder, false) {
+                        ChunkSaveOutcome::Saved => (1, 0),
+                        ChunkSaveOutcome::Failed => (0, 1),
+                        ChunkSaveOutcome::Skipped => (0, 0),
+                    },
+                )
                 .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
             let _ = sender.send((saved_count, failed_count));
         });
@@ -351,7 +353,7 @@ impl ChunkMap {
             .await
             .map_err(|_| io::Error::other("chunk save task ended unexpectedly"))?;
 
-        drop(_barrier);
+        drop(barrier);
         self.storage.flush_all(durability).await?;
 
         if failed_count > 0 {

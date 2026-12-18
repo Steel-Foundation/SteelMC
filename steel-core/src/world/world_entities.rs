@@ -100,7 +100,7 @@ impl World {
         }
     }
 
-    fn unride_player_for_removal(player: &Player, store_root_vehicle: bool) {
+    pub(crate) fn unride_player_for_removal(player: &Player, store_root_vehicle: bool) {
         for passenger in player.passengers() {
             passenger.stop_riding();
         }

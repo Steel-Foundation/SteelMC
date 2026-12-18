@@ -1,28 +1,25 @@
 //! Region file manager with seek-based chunk access.
 //!
-//! Uses a sector-based format where only the header (8KB) is kept in memory.
-//! Chunk data is read on-demand from disk and converted directly to runtime
-//! format, avoiding memory duplication.
+//! Uses the shared sector-based `.srg` engine where only the 16KB location table is kept in
+//! memory. Chunk data is read on-demand from disk and converted directly to runtime format,
+//! avoiding memory duplication.
 
 use std::{
-    cell::RefCell,
-    fs::{self as std_fs, File as StdFile, OpenOptions as StdOpenOptions},
-    io::{self, Read, Seek, Write},
+    io,
     path::PathBuf,
     sync::{Arc, Weak},
 };
 
-use rustc_hash::FxBuildHasher;
-use tokio::{sync::oneshot, task::spawn_blocking};
-use zstd::bulk::Compressor;
+use tokio::sync::oneshot;
 
-use steel_utils::{ChunkPos, locks::SyncMutex};
+use steel_utils::ChunkPos;
 
 use super::{
     ChunkStorage, LoadedChunk, PersistentChunk,
-    format::{
-        CHUNK_TABLE_SIZE, ChunkEntry, FILE_HEADER_SIZE, FIRST_DATA_SECTOR, FORMAT_VERSION,
-        MAX_CHUNK_SIZE, REGION_MAGIC, RegionHeader, RegionPos, SECTOR_SIZE,
+    format::{CHUNK_SECTOR_SIZE, FORMAT_VERSION, REGION_MAGIC, RegionEntry, RegionPos},
+    region_file::{
+        RegionStoreConfig, RegionStoreCore, compress_payload, decompress_payload, region_location,
+        run_blocking_io,
     },
 };
 use crate::chunk::status::ChunkStatus;
@@ -31,51 +28,14 @@ use crate::world::World;
 
 mod structure_info;
 
-const ZSTD_COMPRESSION_LEVEL: i32 = 3;
-static ZERO_SECTOR: [u8; SECTOR_SIZE] = [0u8; SECTOR_SIZE];
-
-thread_local! {
-    static ZSTD_COMPRESSOR: RefCell<Option<Compressor<'static>>> = const { RefCell::new(None) };
-}
-
-fn compress_chunk_payload(data: &[u8]) -> io::Result<Vec<u8>> {
-    ZSTD_COMPRESSOR.with(|cell| {
-        let mut compressor = cell.borrow_mut();
-        let compressor = match compressor.as_mut() {
-            Some(existing) => existing,
-            None => compressor.insert(Compressor::new(ZSTD_COMPRESSION_LEVEL)?),
-        };
-        compressor.compress(data)
-    })
-}
-
-async fn run_blocking_io<T, F>(f: F) -> io::Result<T>
-where
-    T: Send + 'static,
-    F: FnOnce() -> io::Result<T> + Send + 'static,
-{
-    spawn_blocking(f)
-        .await
-        .map_err(|error| io::Error::other(format!("region I/O task failed: {error}")))?
-}
-
-#[derive(Debug, thiserror::Error)]
-enum RegionReadError {
-    #[error("unsupported region file version {0} (expected {FORMAT_VERSION})")]
-    UnsupportedVersion(u16),
-    #[error(transparent)]
-    Io(#[from] io::Error),
-}
-
-impl From<RegionReadError> for io::Error {
-    fn from(error: RegionReadError) -> Self {
-        match error {
-            RegionReadError::Io(error) => error,
-            error @ RegionReadError::UnsupportedVersion(_) => {
-                Self::new(io::ErrorKind::InvalidData, error)
-            }
-        }
+fn validate_chunk_flags(index: usize, entry: RegionEntry) -> io::Result<()> {
+    if entry.chunk_status().is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("region chunk table entry {index} has invalid chunk flags"),
+        ));
     }
+    Ok(())
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -88,18 +48,9 @@ enum CorruptChunkData {
     Materialization(#[source] io::Error),
 }
 
-type RegionSlot = Arc<SyncMutex<Option<RegionHandle>>>;
-
-struct RegionManagerInner {
-    /// Base directory for region files (e.g., "world/region").
-    base_path: PathBuf,
-    /// Open region file handles with per-region locks.
-    regions: scc::HashMap<RegionPos, RegionSlot, FxBuildHasher>,
-}
-
-/// Manages region files with seek-based chunk access.
+/// Manages terrain region files with seek-based chunk access.
 pub struct RegionManager {
-    inner: Arc<RegionManagerInner>,
+    core: Arc<RegionStoreCore>,
 }
 
 /// Prepared chunk data ready to be saved asynchronously.
@@ -113,544 +64,33 @@ pub struct PreparedChunkSave {
     pub persistent: PersistentChunk<'static>,
 }
 
-struct RegionHandle {
-    file: StdFile,
-    header: RegionHeader,
-    loaded_chunk_count: usize,
-    header_dirty: bool,
-    file_sectors: u32,
-    /// Whether any freed sector gap may exist before `file_sectors`.
-    has_free_gaps: bool,
-}
-
-#[inline]
-const fn chunk_location(pos: ChunkPos) -> (RegionPos, usize) {
-    let region_pos = RegionPos::from_chunk(pos.0.x, pos.0.y);
-    let (local_x, local_z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
-    (region_pos, RegionHeader::chunk_index(local_x, local_z))
-}
-
-impl RegionManagerInner {
-    fn region_path(&self, pos: RegionPos) -> PathBuf {
-        self.base_path.join(pos.filename())
-    }
-
-    fn get_or_insert_region_slot(&self, region_pos: RegionPos) -> RegionSlot {
-        if let Some(slot) = self
-            .regions
-            .read_sync(&region_pos, |_, slot| Arc::clone(slot))
-        {
-            return slot;
-        }
-        Arc::clone(
-            self.regions
-                .entry_sync(region_pos)
-                .or_insert_with(|| Arc::new(SyncMutex::new(None)))
-                .get(),
-        )
-    }
-
-    fn try_prune_empty_slot(&self, region_pos: RegionPos, slot: &RegionSlot) {
-        // Removing only when strong_count == 2 (map + caller) guarantees no other thread
-        // holds a clone of this slot that could reopen the file outside the map.
-        let _ = self.regions.remove_if_sync(&region_pos, |existing| {
-            Arc::ptr_eq(existing, slot)
-                && Arc::strong_count(existing) == 2
-                && existing.try_lock().is_some_and(|guard| guard.is_none())
-        });
-    }
-
-    fn open_region_sync(&self, pos: RegionPos) -> io::Result<RegionHandle> {
-        let path = self.region_path(pos);
-
-        let file = match StdOpenOptions::new().read(true).write(true).open(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return self.create_region_sync(pos);
-            }
-            Err(error) => return Err(error),
-        };
-
-        match Self::read_region_file_sync(file) {
-            Ok(handle) => Ok(handle),
-            Err(RegionReadError::UnsupportedVersion(version)) => {
-                let backup_path = path.with_extension(format!("srg.v{version}.bak"));
-                tracing::warn!(
-                    "Region file {} has version {version} (expected {FORMAT_VERSION}), backing up to {} and recreating",
-                    path.display(),
-                    backup_path.display()
-                );
-                std_fs::rename(&path, &backup_path)?;
-                self.create_region_sync(pos)
-            }
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    fn read_region_file_sync(mut file: StdFile) -> Result<RegionHandle, RegionReadError> {
-        let mut header_bytes = [0u8; FILE_HEADER_SIZE];
-        file.read_exact(&mut header_bytes)?;
-
-        if header_bytes[..4] != REGION_MAGIC {
-            return Err(
-                io::Error::new(io::ErrorKind::InvalidData, "Invalid region file magic").into(),
-            );
-        }
-
-        let version = u16::from_le_bytes([header_bytes[4], header_bytes[5]]);
-        if version != FORMAT_VERSION {
-            return Err(RegionReadError::UnsupportedVersion(version));
-        }
-
-        let mut table_bytes = vec![0u8; CHUNK_TABLE_SIZE];
-        file.read_exact(&mut table_bytes)?;
-        let header = RegionHeader::from_bytes(&table_bytes).map_err(|index| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("region chunk table entry {index} has an invalid status byte"),
-            )
-        })?;
-
-        let file_size = file.metadata()?.len();
-        let file_sectors = u32::try_from(file_size.div_ceil(SECTOR_SIZE as u64)).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "region file exceeds sector range",
-            )
-        })?;
-        let has_free_gaps = Self::validate_region_entries(&header, file_sectors)?;
-
-        Ok(RegionHandle {
-            file,
-            header,
-            loaded_chunk_count: 0,
-            header_dirty: false,
-            file_sectors,
-            has_free_gaps,
-        })
-    }
-
-    fn create_region_sync(&self, pos: RegionPos) -> io::Result<RegionHandle> {
-        std_fs::create_dir_all(&self.base_path)?;
-
-        let path = self.region_path(pos);
-        let mut file = StdOpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&path)?;
-
-        let mut header_bytes = [0u8; FILE_HEADER_SIZE];
-        header_bytes[0..4].copy_from_slice(&REGION_MAGIC);
-        header_bytes[4..6].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
-        file.write_all(&header_bytes)?;
-
-        let header = RegionHeader::new();
-        file.write_all(&header.to_bytes())?;
-
-        Ok(RegionHandle {
-            file,
-            header,
-            loaded_chunk_count: 0,
-            header_dirty: false,
-            file_sectors: FIRST_DATA_SECTOR,
-            has_free_gaps: false,
-        })
-    }
-
-    fn write_header_sync(file: &mut StdFile, header: &RegionHeader) -> io::Result<()> {
-        file.seek(io::SeekFrom::Start(FILE_HEADER_SIZE as u64))?;
-        file.write_all(&header.to_bytes())?;
-        Ok(())
-    }
-
-    fn read_chunk_data_sync(handle: &mut RegionHandle, entry: ChunkEntry) -> io::Result<Vec<u8>> {
-        Self::validate_chunk_entry(entry, handle.file_sectors)?;
-        let byte_offset = u64::from(entry.sector_offset) * SECTOR_SIZE as u64;
-        handle.file.seek(io::SeekFrom::Start(byte_offset))?;
-
-        let mut compressed = vec![0u8; entry.size_bytes as usize];
-        handle.file.read_exact(&mut compressed)?;
-        Ok(compressed)
-    }
-
-    fn validate_chunk_entry(entry: ChunkEntry, file_sectors: u32) -> io::Result<()> {
-        if entry.sector_offset < FIRST_DATA_SECTOR {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "chunk table entry points into the region header at sector {}",
-                    entry.sector_offset
-                ),
-            ));
-        }
-        if entry.size_bytes == 0 || entry.size_bytes as usize > MAX_CHUNK_SIZE {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("invalid chunk table entry size {}", entry.size_bytes),
-            ));
-        }
-        let Some(end_sector) = entry.sector_offset.checked_add(entry.sector_count()) else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "chunk table entry sector range overflowed",
-            ));
-        };
-        if end_sector > file_sectors {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "chunk table entry ends at sector {end_sector}, past region end {file_sectors}"
-                ),
-            ));
-        }
-        Ok(())
-    }
-
-    fn validate_region_entries(header: &RegionHeader, file_sectors: u32) -> io::Result<bool> {
-        let mut occupied = vec![false; file_sectors as usize];
-        for sector in occupied.iter_mut().take(FIRST_DATA_SECTOR as usize) {
-            *sector = true;
-        }
-        for (index, &entry) in header.entries.iter().enumerate() {
-            if !entry.exists() {
-                continue;
-            }
-            Self::validate_chunk_entry(entry, file_sectors)?;
-            let start = entry.sector_offset as usize;
-            let end = start + entry.sector_count() as usize;
-            if occupied[start..end].iter().any(|is_occupied| *is_occupied) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("chunk table entry {index} overlaps another region allocation"),
-                ));
-            }
-            occupied[start..end].fill(true);
-        }
-        Ok(occupied.iter().any(|is_occupied| !*is_occupied))
-    }
-
-    fn clear_corrupt_chunk_if_unchanged_sync(
-        &self,
-        region_pos: RegionPos,
-        index: usize,
-        expected_entry: ChunkEntry,
-    ) -> io::Result<bool> {
-        let Some(slot) = self
-            .regions
-            .read_sync(&region_pos, |_, slot| Arc::clone(slot))
-        else {
-            return Err(io::Error::other(
-                "region was released while clearing corrupt chunk data",
-            ));
-        };
-        let mut guard = slot.lock();
-        let Some(handle) = guard.as_mut() else {
-            return Err(io::Error::other(
-                "region was released while clearing corrupt chunk data",
-            ));
-        };
-        if handle.header.entries[index] != expected_entry {
-            return Ok(false);
-        }
-
-        handle.header.entries[index] = ChunkEntry::empty();
-        if let Err(error) = Self::write_header_sync(&mut handle.file, &handle.header) {
-            handle.header.entries[index] = expected_entry;
-            return Err(error);
-        }
-        handle.header_dirty = false;
-        handle.has_free_gaps = true;
-        Ok(true)
-    }
-
-    fn write_chunk_data_sync(
-        file: &mut StdFile,
-        sector_offset: u32,
-        data: &[u8],
-        file_sectors: &mut u32,
-    ) -> io::Result<()> {
-        let byte_offset = u64::from(sector_offset) * SECTOR_SIZE as u64;
-        file.seek(io::SeekFrom::Start(byte_offset))?;
-        file.write_all(data)?;
-
-        let padding_needed = (SECTOR_SIZE - (data.len() % SECTOR_SIZE)) % SECTOR_SIZE;
-        if padding_needed > 0 {
-            file.write_all(&ZERO_SECTOR[..padding_needed])?;
-        }
-
-        let sectors_used = data.len().div_ceil(SECTOR_SIZE) as u32;
-        let end_sector = sector_offset + sectors_used;
-        if end_sector > *file_sectors {
-            *file_sectors = end_sector;
-        }
-
-        Ok(())
-    }
-
-    fn write_encoded_chunk_sync(
-        &self,
-        pos: ChunkPos,
-        status: ChunkStatus,
-        compressed: &[u8],
-    ) -> io::Result<()> {
-        let (region_pos, index) = chunk_location(pos);
-        let slot = self.get_or_insert_region_slot(region_pos);
-
-        let mut should_prune = false;
-        let result = (|| -> io::Result<()> {
-            let mut guard = slot.lock();
-            let mut uncached_handle;
-            let (handle, is_uncached) = if let Some(handle) = guard.as_mut() {
-                (handle, false)
-            } else {
-                // Keep newly opened handles local so a write or header error never leaves
-                // an unacquired handle cached in `slot`.
-                should_prune = true;
-                uncached_handle = self.open_region_sync(region_pos)?;
-                (&mut uncached_handle, true)
-            };
-
-            let sectors_needed = compressed.len().div_ceil(SECTOR_SIZE) as u32;
-            let old_entry = handle.header.entries[index];
-            let sector_offset = if old_entry.exists() {
-                let old_sectors = old_entry.sector_count();
-                if old_sectors >= sectors_needed {
-                    if old_sectors > sectors_needed {
-                        handle.has_free_gaps = true;
-                    }
-                    old_entry.sector_offset
-                } else {
-                    handle.has_free_gaps = true;
-                    handle
-                        .header
-                        .find_free_sectors(sectors_needed, handle.file_sectors)
-                }
-            } else if !handle.has_free_gaps {
-                handle.file_sectors.max(FIRST_DATA_SECTOR)
-            } else {
-                handle
-                    .header
-                    .find_free_sectors(sectors_needed, handle.file_sectors)
-            };
-
-            Self::write_chunk_data_sync(
-                &mut handle.file,
-                sector_offset,
-                compressed,
-                &mut handle.file_sectors,
-            )?;
-
-            handle.header.entries[index] =
-                ChunkEntry::new(sector_offset, compressed.len() as u32, status);
-
-            if is_uncached {
-                Self::write_header_sync(&mut handle.file, &handle.header)?;
-            } else {
-                handle.header_dirty = true;
-            }
-            Ok(())
-        })();
-
-        if should_prune {
-            self.try_prune_empty_slot(region_pos, &slot);
-        }
-
-        result
-    }
-
-    fn read_chunk_payload_sync(&self, pos: ChunkPos) -> io::Result<Option<(Vec<u8>, ChunkEntry)>> {
-        let (region_pos, index) = chunk_location(pos);
-
-        let Some(slot) = self
-            .regions
-            .read_sync(&region_pos, |_, slot| Arc::clone(slot))
-        else {
-            tracing::warn!(?region_pos, "chunk load called without acquiring region");
-            return Ok(None);
-        };
-        let mut guard = slot.lock();
-        let Some(handle) = guard.as_mut() else {
-            tracing::warn!(?region_pos, "chunk load called without acquiring region");
-            return Ok(None);
-        };
-
-        let entry = handle.header.entries[index];
-        if !entry.exists() {
-            return Ok(None);
-        }
-
-        let compressed = Self::read_chunk_data_sync(handle, entry)?;
-        Ok(Some((compressed, entry)))
-    }
-
-    fn acquire_chunk_sync(&self, pos: ChunkPos) -> io::Result<bool> {
-        let (region_pos, index) = chunk_location(pos);
-        let slot = self.get_or_insert_region_slot(region_pos);
-
-        let mut guard = slot.lock();
-        let handle = match guard.as_mut() {
-            Some(handle) => handle,
-            None => match self.open_region_sync(region_pos) {
-                Ok(handle) => guard.insert(handle),
-                Err(error) => {
-                    drop(guard);
-                    self.try_prune_empty_slot(region_pos, &slot);
-                    return Err(error);
-                }
-            },
-        };
-
-        let exists = handle.header.entries[index].exists();
-        handle.loaded_chunk_count += 1;
-        Ok(exists)
-    }
-
-    fn release_chunk_sync(&self, pos: ChunkPos) -> io::Result<()> {
-        let region_pos = RegionPos::from_chunk(pos.0.x, pos.0.y);
-        let Some(slot) = self
-            .regions
-            .read_sync(&region_pos, |_, slot| Arc::clone(slot))
-        else {
-            return Ok(());
-        };
-
-        let mut closed = false;
-        let mut write_result = Ok(());
-        {
-            let mut guard = slot.lock();
-            if let Some(handle) = guard.as_mut() {
-                handle.loaded_chunk_count = handle.loaded_chunk_count.saturating_sub(1);
-                if handle.loaded_chunk_count == 0 {
-                    if handle.header_dirty {
-                        write_result = Self::write_header_sync(&mut handle.file, &handle.header);
-                    }
-                    *guard = None;
-                    closed = true;
-                }
-            }
-        }
-
-        if closed {
-            self.try_prune_empty_slot(region_pos, &slot);
-        }
-        write_result
-    }
-
-    #[cfg(test)]
-    fn chunk_exists_sync(&self, pos: ChunkPos) -> io::Result<bool> {
-        let (region_pos, index) = chunk_location(pos);
-        let slot = self.get_or_insert_region_slot(region_pos);
-        let mut should_prune = false;
-        let result = (|| -> io::Result<bool> {
-            let guard = slot.lock();
-            if let Some(handle) = guard.as_ref() {
-                return Ok(handle.header.entries[index].exists());
-            }
-            should_prune = true;
-            let file = match StdFile::open(self.region_path(region_pos)) {
-                Ok(file) => file,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-                Err(error) => return Err(error),
-            };
-            let handle = Self::read_region_file_sync(file)?;
-            Ok(handle.header.entries[index].exists())
-        })();
-        if should_prune {
-            self.try_prune_empty_slot(region_pos, &slot);
-        }
-        result
-    }
-
-    fn flush_all_sync(&self, durability: SaveDurability) -> io::Result<()> {
-        let mut slots = Vec::new();
-        self.regions.iter_sync(|_, slot| {
-            slots.push(Arc::clone(slot));
-            true
-        });
-
-        let mut first_error = None;
-        for slot in slots {
-            let mut guard = slot.lock();
-            if let Some(handle) = guard.as_mut() {
-                if handle.header_dirty {
-                    if let Err(error) = Self::write_header_sync(&mut handle.file, &handle.header) {
-                        if first_error.is_none() {
-                            first_error = Some(error);
-                        }
-                        continue;
-                    }
-                    handle.header_dirty = false;
-                }
-                if durability.syncs()
-                    && let Err(error) = handle.file.sync_all()
-                    && first_error.is_none()
-                {
-                    first_error = Some(error);
-                }
-            }
-        }
-
-        first_error.map_or(Ok(()), Err)
-    }
-
-    fn close_all_sync(&self) -> io::Result<()> {
-        let mut entries = Vec::new();
-        self.regions.iter_sync(|&pos, slot| {
-            entries.push((pos, Arc::clone(slot)));
-            true
-        });
-
-        let mut first_error = None;
-        for (region_pos, slot) in entries {
-            {
-                let mut guard = slot.lock();
-                if let Some(mut handle) = guard.take() {
-                    if handle.header_dirty
-                        && let Err(error) =
-                            Self::write_header_sync(&mut handle.file, &handle.header)
-                        && first_error.is_none()
-                    {
-                        first_error = Some(error);
-                    }
-                    if let Err(error) = handle.file.sync_all()
-                        && first_error.is_none()
-                    {
-                        first_error = Some(error);
-                    }
-                }
-            }
-            self.try_prune_empty_slot(region_pos, &slot);
-        }
-
-        first_error.map_or(Ok(()), Err)
-    }
-}
-
 impl RegionManager {
-    /// Creates a new region manager.
+    /// Creates a new region manager rooted at `base_path`.
     pub fn new(base_path: impl Into<PathBuf>) -> Self {
         Self {
-            inner: Arc::new(RegionManagerInner {
-                base_path: base_path.into(),
-                regions: scc::HashMap::default(),
-            }),
+            core: Arc::new(RegionStoreCore::new(
+                base_path,
+                RegionStoreConfig {
+                    magic: REGION_MAGIC,
+                    format_version: FORMAT_VERSION,
+                    sector_size: CHUNK_SECTOR_SIZE as u16,
+                    max_open_handles: None,
+                    validate_flags: validate_chunk_flags,
+                },
+            )),
         }
     }
 
     #[cfg(test)]
     fn region_path(&self, pos: RegionPos) -> PathBuf {
-        self.inner.region_path(pos)
+        self.core.region_path(pos)
     }
 
     /// Saves prepared chunk data synchronously on the caller's thread.
     pub fn save_chunk_data_sync(&self, prepared: PreparedChunkSave) -> io::Result<()> {
         let pos = prepared.pos;
-        let status = prepared.status;
-        let compressed = Self::encode_chunk(prepared)?;
-        self.inner
-            .write_encoded_chunk_sync(pos, status, &compressed)
+        let (compressed, last_modified, flags) = Self::encode_chunk(prepared)?;
+        write_encoded_chunk_sync(&self.core, pos, last_modified, flags, &compressed)
     }
 
     /// Saves prepared chunk data to disk after the snapshot-preparation phase has ended.
@@ -660,7 +100,6 @@ impl RegionManager {
         thread_pool: &rayon::ThreadPool,
     ) -> io::Result<()> {
         let pos = prepared.pos;
-        let status = prepared.status;
 
         let (sender, receiver) = oneshot::channel();
         thread_pool.spawn(move || {
@@ -672,31 +111,29 @@ impl RegionManager {
                 );
             }
         });
-        let compressed = receiver.await.map_err(|_| {
+        let (compressed, last_modified, flags) = receiver.await.map_err(|_| {
             io::Error::other("chunk encode task ended without returning a result")
         })??;
 
-        let inner = Arc::clone(&self.inner);
-        run_blocking_io(move || inner.write_encoded_chunk_sync(pos, status, &compressed)).await
+        let core = Arc::clone(&self.core);
+        run_blocking_io(move || {
+            write_encoded_chunk_sync(&core, pos, last_modified, flags, &compressed)
+        })
+        .await
     }
 
-    fn encode_chunk(prepared: PreparedChunkSave) -> io::Result<Vec<u8>> {
+    fn encode_chunk(prepared: PreparedChunkSave) -> io::Result<(Vec<u8>, u32, u32)> {
+        let has_structures = prepared
+            .persistent
+            .structure_starts
+            .iter()
+            .any(|start| !start.pieces.is_empty());
+        let last_modified = prepared.persistent.last_modified;
+        let flags = RegionEntry::chunk_flags(prepared.status, has_structures);
         let data = wincode::serialize(&prepared.persistent)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-        let compressed = compress_chunk_payload(&data)?;
-
-        if compressed.len() > MAX_CHUNK_SIZE {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "Chunk too large: {} bytes (max {})",
-                    compressed.len(),
-                    MAX_CHUNK_SIZE
-                ),
-            ));
-        }
-
-        Ok(compressed)
+        let compressed = compress_payload(&data)?;
+        Ok((compressed, last_modified, flags))
     }
 
     fn finish_corrupt_chunk_discard(
@@ -728,17 +165,19 @@ impl RegionManager {
         level: Weak<World>,
     ) -> io::Result<Option<LoadedChunk>> {
         Self::validate_world_geometry(min_y, height)?;
-        let Some((compressed, entry)) = self.inner.read_chunk_payload_sync(pos)? else {
+        let Some((compressed, entry)) = read_chunk_payload_sync(&self.core, pos)? else {
             return Ok(None);
         };
+        let status = entry.chunk_status().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "invalid chunk status flags")
+        })?;
 
-        match Self::decode_chunk(compressed, pos, entry.status, min_y, height, level) {
+        match Self::decode_chunk(&compressed, pos, status, min_y, height, level) {
             Ok(loaded) => Ok(Some(loaded)),
             Err(error) => {
-                let (region_pos, index) = chunk_location(pos);
-                let cleared = self
-                    .inner
-                    .clear_corrupt_chunk_if_unchanged_sync(region_pos, index, entry)?;
+                let (region_pos, index) = region_location(pos);
+                let cleared =
+                    clear_corrupt_chunk_if_unchanged_sync(&self.core, region_pos, index, entry)?;
                 Self::finish_corrupt_chunk_discard(pos, &error, cleared)
             }
         }
@@ -757,16 +196,19 @@ impl RegionManager {
     ) -> io::Result<Option<LoadedChunk>> {
         Self::validate_world_geometry(min_y, height)?;
 
-        let inner = Arc::clone(&self.inner);
+        let core = Arc::clone(&self.core);
         let Some((compressed, entry)) =
-            run_blocking_io(move || inner.read_chunk_payload_sync(pos)).await?
+            run_blocking_io(move || read_chunk_payload_sync(&core, pos)).await?
         else {
             return Ok(None);
         };
+        let status = entry.chunk_status().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "invalid chunk status flags")
+        })?;
 
         let (sender, receiver) = oneshot::channel();
         thread_pool.spawn(move || {
-            let result = Self::decode_chunk(compressed, pos, entry.status, min_y, height, level);
+            let result = Self::decode_chunk(&compressed, pos, status, min_y, height, level);
             if sender.send(result).is_err() {
                 tracing::trace!(
                     chunk = ?pos,
@@ -781,10 +223,10 @@ impl RegionManager {
         match decoded {
             Ok(loaded) => Ok(Some(loaded)),
             Err(error) => {
-                let (region_pos, index) = chunk_location(pos);
-                let inner = Arc::clone(&self.inner);
+                let (region_pos, index) = region_location(pos);
+                let core = Arc::clone(&self.core);
                 let cleared = run_blocking_io(move || {
-                    inner.clear_corrupt_chunk_if_unchanged_sync(region_pos, index, entry)
+                    clear_corrupt_chunk_if_unchanged_sync(&core, region_pos, index, entry)
                 })
                 .await?;
                 Self::finish_corrupt_chunk_discard(pos, &error, cleared)
@@ -805,14 +247,14 @@ impl RegionManager {
     }
 
     fn decode_chunk(
-        compressed: Vec<u8>,
+        compressed: &[u8],
         pos: ChunkPos,
         status: ChunkStatus,
         min_y: i32,
         height: i32,
         level: Weak<World>,
     ) -> Result<LoadedChunk, CorruptChunkData> {
-        Self::with_persistent_chunk(&compressed, |persistent| {
+        Self::with_persistent_chunk(compressed, |persistent| {
             ChunkStorage::try_persistent_to_chunk(persistent, pos, status, min_y, height, level)
                 .map_err(CorruptChunkData::Materialization)
         })
@@ -822,59 +264,236 @@ impl RegionManager {
         compressed: &[u8],
         read: impl FnOnce(&PersistentChunk<'_>) -> Result<T, CorruptChunkData>,
     ) -> Result<T, CorruptChunkData> {
-        let data = zstd::decode_all(compressed).map_err(CorruptChunkData::Decompression)?;
-        let persistent = wincode::deserialize(&data).map_err(CorruptChunkData::Deserialization)?;
+        let data = decompress_payload(compressed).map_err(CorruptChunkData::Decompression)?;
+        let persistent =
+            wincode::deserialize_exact(&data).map_err(CorruptChunkData::Deserialization)?;
         read(&persistent)
     }
 
     /// Acquires a chunk synchronously, incrementing the region's reference count.
     pub fn acquire_chunk_sync(&self, pos: ChunkPos) -> io::Result<bool> {
-        self.inner.acquire_chunk_sync(pos)
+        acquire_chunk_sync_core(&self.core, pos)
     }
 
     /// Acquires a chunk, incrementing the region's reference count.
     pub async fn acquire_chunk(&self, pos: ChunkPos) -> io::Result<bool> {
-        let inner = Arc::clone(&self.inner);
-        run_blocking_io(move || inner.acquire_chunk_sync(pos)).await
+        let core = Arc::clone(&self.core);
+        run_blocking_io(move || acquire_chunk_sync_core(&core, pos)).await
     }
 
     /// Releases a loaded chunk synchronously, closing the region handle if refcount hits 0.
     pub fn release_chunk_sync(&self, pos: ChunkPos) -> io::Result<()> {
-        self.inner.release_chunk_sync(pos)
+        release_chunk_sync_core(&self.core, pos)
     }
 
     /// Releases a loaded chunk, decrementing the region's reference count.
     pub async fn release_chunk(&self, pos: ChunkPos) -> io::Result<()> {
-        let inner = Arc::clone(&self.inner);
-        run_blocking_io(move || inner.release_chunk_sync(pos)).await
+        let core = Arc::clone(&self.core);
+        run_blocking_io(move || release_chunk_sync_core(&core, pos)).await
     }
 
     /// Checks if a chunk exists on disk without loading it.
     #[cfg(test)]
     pub(crate) async fn chunk_exists(&self, pos: ChunkPos) -> io::Result<bool> {
-        let inner = Arc::clone(&self.inner);
-        run_blocking_io(move || inner.chunk_exists_sync(pos)).await
+        let core = Arc::clone(&self.core);
+        run_blocking_io(move || chunk_exists_sync_core(&core, pos)).await
     }
 
-    /// Writes all dirty headers, syncing open region files for [`SaveDurability::Synced`].
-    ///
-    /// Handles stay open.
+    /// Writes all dirty headers, syncing open and recently closed region files for
+    /// [`SaveDurability::Synced`]. Handles stay open.
     pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
-        let inner = Arc::clone(&self.inner);
-        run_blocking_io(move || inner.flush_all_sync(durability)).await
+        let core = Arc::clone(&self.core);
+        run_blocking_io(move || core.flush_all_sync(durability)).await
     }
 
-    /// Flushes all dirty headers and closes all region file handles.
+    /// Flushes all dirty headers, truncates trailing free sectors, fsyncs, and closes all
+    /// region file handles.
     pub async fn close_all(&self) -> io::Result<()> {
-        let inner = Arc::clone(&self.inner);
-        run_blocking_io(move || inner.close_all_sync()).await
+        let core = Arc::clone(&self.core);
+        run_blocking_io(move || core.close_all_sync()).await
     }
+}
+
+fn write_encoded_chunk_sync(
+    core: &RegionStoreCore,
+    pos: ChunkPos,
+    last_modified: u32,
+    flags: u32,
+    compressed: &[u8],
+) -> io::Result<()> {
+    let (region_pos, index) = region_location(pos);
+    let slot = core.get_or_insert_slot(region_pos);
+
+    let mut should_prune = false;
+    let result = (|| -> io::Result<()> {
+        let mut guard = slot.lock();
+        if let Some(handle) = guard.as_mut() {
+            core.write_entry_locked(handle, index, compressed, last_modified, flags, false)
+        } else {
+            // Keep newly opened handles local so a write or header error never leaves
+            // an unacquired handle cached in `slot`.
+            should_prune = true;
+            let Some(mut uncached_handle) = core.open_region_sync(region_pos, true)? else {
+                return Err(io::Error::other(
+                    "creating a chunk region returned no handle",
+                ));
+            };
+            core.write_entry_locked(
+                &mut uncached_handle,
+                index,
+                compressed,
+                last_modified,
+                flags,
+                true,
+            )?;
+            core.mark_closed_region_unsynced(region_pos);
+            Ok(())
+        }
+    })();
+
+    if should_prune {
+        core.try_prune_empty_slot(region_pos, &slot);
+    }
+
+    result
+}
+
+fn read_chunk_payload_sync(
+    core: &RegionStoreCore,
+    pos: ChunkPos,
+) -> io::Result<Option<(Vec<u8>, RegionEntry)>> {
+    let (region_pos, index) = region_location(pos);
+
+    let Some(slot) = core
+        .regions
+        .read_sync(&region_pos, |_, slot| Arc::clone(slot))
+    else {
+        tracing::warn!(?region_pos, "chunk load called without acquiring region");
+        return Ok(None);
+    };
+    let mut guard = slot.lock();
+    let Some(handle) = guard.as_mut() else {
+        tracing::warn!(?region_pos, "chunk load called without acquiring region");
+        return Ok(None);
+    };
+
+    let entry = handle.table.entries[index];
+    if !entry.exists() {
+        return Ok(None);
+    }
+
+    let compressed = core.read_entry_bytes_sync(handle, entry)?;
+    Ok(Some((compressed, entry)))
+}
+
+fn clear_corrupt_chunk_if_unchanged_sync(
+    core: &RegionStoreCore,
+    region_pos: RegionPos,
+    index: usize,
+    expected_entry: RegionEntry,
+) -> io::Result<bool> {
+    let Some(slot) = core
+        .regions
+        .read_sync(&region_pos, |_, slot| Arc::clone(slot))
+    else {
+        return Ok(false);
+    };
+    let mut guard = slot.lock();
+    let Some(handle) = guard.as_mut() else {
+        return Ok(false);
+    };
+    if handle.table.entries[index] != expected_entry {
+        return Ok(false);
+    }
+
+    core.delete_entry_locked(handle, index, true)?;
+    Ok(true)
+}
+
+fn acquire_chunk_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<bool> {
+    let (region_pos, index) = region_location(pos);
+    let slot = core.get_or_insert_slot(region_pos);
+
+    let mut guard = slot.lock();
+    let handle = if let Some(handle) = guard.as_mut() {
+        handle
+    } else {
+        match core.open_region_sync(region_pos, true) {
+            Ok(Some(opened)) => core.cache_handle(region_pos, &mut guard, opened),
+            Ok(None) => {
+                drop(guard);
+                core.try_prune_empty_slot(region_pos, &slot);
+                return Err(io::Error::other(
+                    "creating a chunk region returned no handle",
+                ));
+            }
+            Err(error) => {
+                drop(guard);
+                core.try_prune_empty_slot(region_pos, &slot);
+                return Err(error);
+            }
+        }
+    };
+
+    let exists = handle.table.entries[index].exists();
+    handle.loaded_chunk_count += 1;
+    Ok(exists)
+}
+
+fn release_chunk_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<()> {
+    let region_pos = RegionPos::from_chunk(pos.0.x, pos.0.y);
+    let Some(slot) = core
+        .regions
+        .read_sync(&region_pos, |_, slot| Arc::clone(slot))
+    else {
+        return Ok(());
+    };
+
+    let mut closed = false;
+    let mut close_result = Ok(());
+    {
+        let mut guard = slot.lock();
+        if let Some(handle) = guard.as_mut() {
+            handle.loaded_chunk_count = handle.loaded_chunk_count.saturating_sub(1);
+            if handle.loaded_chunk_count == 0 {
+                close_result = core.close_cached_handle(region_pos, &mut guard, false);
+                closed = true;
+            }
+        }
+    }
+
+    if closed {
+        core.try_prune_empty_slot(region_pos, &slot);
+    }
+    close_result
+}
+
+#[cfg(test)]
+fn chunk_exists_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<bool> {
+    let (region_pos, index) = region_location(pos);
+    let slot = core.get_or_insert_slot(region_pos);
+    let mut should_prune = false;
+    let result = (|| -> io::Result<bool> {
+        let guard = slot.lock();
+        if let Some(handle) = guard.as_ref() {
+            return Ok(handle.table.entries[index].exists());
+        }
+        should_prune = true;
+        let Some(handle) = core.open_existing_readonly_sync(region_pos)? else {
+            return Ok(false);
+        };
+        Ok(handle.table.entries[index].exists())
+    })();
+    if should_prune {
+        core.try_prune_empty_slot(region_pos, &slot);
+    }
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use std::{
-        env,
+        env, fs as std_fs,
         path::Path,
         process,
         sync::{
@@ -889,7 +508,10 @@ mod tests {
     };
 
     use super::*;
-    use crate::chunk_saver::{PersistentChunk, PersistentLightData};
+    use crate::chunk_saver::{
+        FIRST_DATA_SECTOR, PersistentChunk, PersistentLightData, REGION_ENTRY_SIZE,
+        REGION_FILE_HEADER_SIZE, REGION_TABLE_OFFSET, RegionTable,
+    };
 
     static NEXT_TEST_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
@@ -911,19 +533,24 @@ mod tests {
         let region_pos = RegionPos::from_chunk(pos.0.x, pos.0.y);
         let path = directory.join(region_pos.filename());
         let mut file = File::create(path).await?;
-        let mut file_header = [0u8; FILE_HEADER_SIZE];
+        let mut file_header = vec![0u8; REGION_FILE_HEADER_SIZE];
         file_header[0..4].copy_from_slice(&REGION_MAGIC);
         file_header[4..6].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
+        file_header[6..8].copy_from_slice(&(CHUNK_SECTOR_SIZE as u16).to_le_bytes());
         file.write_all(&file_header).await?;
 
         let (local_x, local_z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
-        let index = RegionHeader::chunk_index(local_x, local_z);
-        let mut header = RegionHeader::new();
-        header.entries[index] =
-            ChunkEntry::new(FIRST_DATA_SECTOR, declared_size, ChunkStatus::Empty);
-        file.write_all(&header.to_bytes()).await?;
+        let index = RegionTable::chunk_index(local_x, local_z);
+        let mut table = RegionTable::new();
+        table.entries[index] = RegionEntry::new(
+            FIRST_DATA_SECTOR,
+            declared_size,
+            0,
+            RegionEntry::chunk_flags(ChunkStatus::Empty, false),
+        );
+        file.write_all(&table.to_bytes()).await?;
         file.seek(io::SeekFrom::Start(
-            u64::from(FIRST_DATA_SECTOR) * SECTOR_SIZE as u64,
+            u64::from(FIRST_DATA_SECTOR) * CHUNK_SECTOR_SIZE as u64,
         ))
         .await?;
         file.write_all(payload).await?;
@@ -944,17 +571,17 @@ mod tests {
             .await
             .expect("test region should remain readable");
         let (local_x, local_z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
-        let index = RegionHeader::chunk_index(local_x, local_z);
+        let index = RegionTable::chunk_index(local_x, local_z);
         file.seek(io::SeekFrom::Start(
-            FILE_HEADER_SIZE as u64 + (index * 8) as u64,
+            REGION_TABLE_OFFSET as u64 + (index * REGION_ENTRY_SIZE) as u64,
         ))
         .await
         .expect("chunk table entry should be seekable");
-        let mut bytes = [0; 8];
+        let mut bytes = [0; REGION_ENTRY_SIZE];
         file.read_exact(&mut bytes)
             .await
             .expect("chunk table entry should be readable");
-        assert!(ChunkEntry::from_bytes(bytes).is_some_and(|entry| entry.exists()));
+        assert!(RegionEntry::from_bytes(bytes).exists());
     }
 
     #[tokio::test]
@@ -969,10 +596,13 @@ mod tests {
         fs::create_dir_all(&directory)
             .await
             .expect("test directory");
-        let mut old_header = [0; FILE_HEADER_SIZE];
+        let mut old_header = vec![0; REGION_FILE_HEADER_SIZE];
         old_header[..4].copy_from_slice(&REGION_MAGIC);
         old_header[4..6].copy_from_slice(&old_version.to_le_bytes());
-        fs::write(&path, old_header).await.expect("old region file");
+        old_header[6..8].copy_from_slice(&(CHUNK_SECTOR_SIZE as u16).to_le_bytes());
+        fs::write(&path, &old_header)
+            .await
+            .expect("old region file");
 
         let error = manager
             .read_structure_info(pos, &test_thread_pool())
@@ -1169,7 +799,8 @@ mod tests {
             .open(&path)
             .await
             .expect("test region should reopen for corruption");
-        file.seek(io::SeekFrom::Start(FILE_HEADER_SIZE as u64 + 7))
+        // Flags start at byte 12 of the 16-byte entry.
+        file.seek(io::SeekFrom::Start(REGION_TABLE_OFFSET as u64 + 12))
             .await
             .expect("status byte should be seekable");
         file.write_all(&[u8::MAX])
@@ -1187,7 +818,7 @@ mod tests {
         let mut file = File::open(path)
             .await
             .expect("rejected region should remain readable");
-        file.seek(io::SeekFrom::Start(FILE_HEADER_SIZE as u64 + 7))
+        file.seek(io::SeekFrom::Start(REGION_TABLE_OFFSET as u64 + 12))
             .await
             .expect("status byte should remain seekable");
         let mut status = [0];
@@ -1236,7 +867,7 @@ mod tests {
         }
 
         assert!(
-            manager.inner.regions.is_empty(),
+            manager.core.regions.is_empty(),
             "all empty region slots should be pruned after balanced releases"
         );
         std_fs::remove_dir_all(directory).expect("test directory should be removable");
@@ -1251,12 +882,16 @@ mod tests {
         // Create a directory at the region file path so opening the file for writing fails.
         std_fs::create_dir_all(&region_path).expect("blocking directory should be created");
 
-        let result = manager
-            .inner
-            .write_encoded_chunk_sync(pos, ChunkStatus::Empty, b"payload");
+        let result = write_encoded_chunk_sync(
+            &manager.core,
+            pos,
+            0,
+            RegionEntry::chunk_flags(ChunkStatus::Empty, false),
+            b"payload",
+        );
         assert!(result.is_err());
         assert!(
-            manager.inner.regions.is_empty(),
+            manager.core.regions.is_empty(),
             "failed uncached write must prune its empty region slot"
         );
 

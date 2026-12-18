@@ -13,7 +13,8 @@ use crate::save::SaveDurability;
 const POI_REGION_MAGIC: [u8; 4] = *b"STLP";
 
 /// POI region format version, independent from the chunk format.
-const POI_FORMAT_VERSION: u16 = 1;
+/// v2: Page-aligned 16-byte unified region table and 512-byte sidecar sectors.
+const POI_FORMAT_VERSION: u16 = 2;
 
 /// Every POI saved for one chunk column.
 #[derive(Debug, Clone, SchemaWrite, SchemaRead)]
@@ -76,8 +77,11 @@ impl PoiStorage {
             .transpose()
     }
 
-    /// Writes a POI column.
+    /// Writes a POI column, deleting the on-disk entry when the column is empty.
     pub async fn save_column(&self, pos: ChunkPos, column: &PersistentPoiColumn) -> io::Result<()> {
+        if column.records.is_empty() {
+            return self.backend.delete_column(pos).await;
+        }
         let data = encode_column(column)?;
         self.backend.save_column(pos, data).await
     }
@@ -99,8 +103,20 @@ fn encode_column(column: &PersistentPoiColumn) -> io::Result<Vec<u8>> {
 }
 
 fn decode_column(data: &[u8]) -> io::Result<PersistentPoiColumn> {
-    wincode::deserialize_exact(data)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))
+    let column: PersistentPoiColumn = wincode::deserialize_exact(data)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    for record in &column.records {
+        if record.x >= 16 || record.z >= 16 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "POI record has out-of-range chunk-local coordinates ({}, {})",
+                    record.x, record.z
+                ),
+            ));
+        }
+    }
+    Ok(column)
 }
 
 #[cfg(test)]

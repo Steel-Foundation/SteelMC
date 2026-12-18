@@ -192,6 +192,10 @@ impl ChunkMap {
         // stabilizes this load-only cross-chunk tie by packed chunk position while
         // retaining each chunk's native block-entity map order.
         activation_holders.sort_unstable_by_key(|holder| PackedChunkPos::from(holder.get_pos()));
+        let world = self.world_gen_context.world();
+        for holder in &activation_holders {
+            world.update_entity_chunk_visibility(holder.get_pos(), holder.entity_visibility());
+        }
         self.activate_block_entities(&activation_holders);
         Ok(self.apply_final_readiness(dirty))
     }
@@ -477,6 +481,12 @@ impl ChunkMap {
         *self.full_neighborhood.lock() = rebuilt;
         let mut activation_holders = active.iter().map(|(_, holder)| holder).collect::<Vec<_>>();
         activation_holders.sort_unstable_by_key(|holder| PackedChunkPos::from(holder.get_pos()));
+        let world = self.world_gen_context.world();
+        for holder in &activation_holders {
+            if holder.try_full_chunk().is_some() {
+                world.update_entity_chunk_visibility(holder.get_pos(), holder.entity_visibility());
+            }
+        }
         self.activate_block_entities(activation_holders);
         Ok(self.apply_final_readiness(dirty))
     }

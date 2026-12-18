@@ -1032,11 +1032,8 @@ impl ChunkHolder {
     }
 
     fn publish_full(self: &Arc<Self>) {
-        let Some(full) = self.try_full_chunk() else {
+        if self.try_full_chunk().is_none() {
             return;
-        };
-        if let Some(world) = full.get_level() {
-            world.update_entity_chunk_visibility(self.pos, self.entity_visibility());
         }
         self.full_status_initialized.store(true, Ordering::Release);
         if let Some(publications) = self.full_publications.upgrade() {
