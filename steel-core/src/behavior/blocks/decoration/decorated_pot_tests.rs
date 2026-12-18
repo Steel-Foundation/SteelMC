@@ -2,6 +2,7 @@ use std::io::Cursor;
 use std::sync::{Arc, Weak};
 
 use simdnbt::borrow::read_compound;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::BlockStateProperties;
 use steel_registry::data_components::vanilla_components::{

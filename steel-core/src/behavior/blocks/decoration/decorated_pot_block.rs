@@ -3,6 +3,7 @@
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
+
 use steel_macros::block_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::BlockRef;
@@ -32,7 +33,7 @@ use crate::entity::ai::path::PathComputationType;
 use crate::entity::projectile::Projectile;
 use crate::inventory::container::calculate_redstone_signal_from_containers;
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
-use crate::loot::DynamicDrop;
+use crate::loot::{DynamicDrop, OperationResult};
 use crate::player::Player;
 use crate::world::game_event::GameEventContext;
 use crate::world::{ClipHitResult, ScheduledTickAccess, World};
@@ -305,10 +306,10 @@ impl BlockBehavior for DecoratedPotBlock {
             let destroyed_with = inventory.get_selected_item();
             destroyed_with
                 .item()
-                .has_tag(&ItemTag::BREAKS_DECORATED_POTS)
+                .has_tag(ItemTag::BREAKS_DECORATED_POTS)
                 && !enchantment_helper::has_tag(
                     destroyed_with,
-                    &EnchantmentTag::PREVENTS_DECORATED_POT_SHATTERING,
+                    EnchantmentTag::PREVENTS_DECORATED_POT_SHATTERING,
                 )
         };
         if !shatters {
@@ -324,16 +325,16 @@ impl BlockBehavior for DecoratedPotBlock {
         state: BlockStateId,
         world: &Arc<World>,
         hit: &ClipHitResult,
-        projectile: &dyn Projectile,
+        projectile: &Projectile<'_>,
     ) {
         let pos = hit.block_pos;
-        if projectile.projectile_may_interact(world, pos) && projectile.may_break(world, pos) {
+        if projectile.may_interact(world, pos) && projectile.may_break(world, pos) {
             world.set_block(
                 pos,
                 state.set_value(CRACKED, true),
                 UpdateFlags::UPDATE_NONE,
             );
-            world.destroy_block_by_entity(pos, true, projectile);
+            world.destroy_block_by_entity(pos, true, projectile.as_entity());
         }
     }
 
@@ -360,16 +361,16 @@ impl BlockBehavior for DecoratedPotBlock {
         world: &World,
         pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
+    ) -> OperationResult<i32> {
         let Some(container_ref) = world
             .get_block_entity(pos)
             .and_then(ContainerRef::from_block_entity)
         else {
-            return 0;
+            return Ok(0);
         };
-        let Ok(guard) = ContainerLockGuard::lock_all(&[&container_ref]) else {
-            return 0;
-        };
-        calculate_redstone_signal_from_containers(guard.get(container_ref.container_id()))
+        let guard = ContainerLockGuard::lock_all(&[&container_ref])?;
+        Ok(calculate_redstone_signal_from_containers(
+            guard.get(container_ref.container_id()),
+        ))
     }
 }

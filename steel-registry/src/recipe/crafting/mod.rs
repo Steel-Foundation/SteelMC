@@ -4,6 +4,7 @@ mod matching;
 
 use steel_utils::{DowncastType, DowncastTypeKey};
 
+use super::{Ingredient, RecipeData, RecipeInput, RecipeMatches, RecipeProperties};
 use crate::data_components::vanilla_components::{
     BANNER_PATTERNS, BASE_COLOR, DYE, DYED_COLOR, DyedItemColor, ENCHANTMENTS, FIREWORK_EXPLOSION,
     FIREWORKS, FireworkExplosion, FireworkExplosionShape, Fireworks, ItemEnchantments,
@@ -14,8 +15,6 @@ use crate::item_stack::ItemStack;
 use crate::item_stack_template::ItemStackTemplate;
 use crate::registry::RegistryExt as _;
 use crate::{DyeColor, REGISTRY, TaggedRegistryExt as _, vanilla_enchantment_tags, vanilla_items};
-
-use super::{Ingredient, RecipeData, RecipeInput, RecipeMatches, RecipeProperties};
 
 /// A shaped recipe pattern.
 #[derive(Debug)]
@@ -529,10 +528,10 @@ fn assemble_repair(input: &CraftingInput) -> ItemStack {
             let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
                 continue;
             };
-            if REGISTRY.enchantments.is_in_tag(
-                enchantment,
-                &vanilla_enchantment_tags::EnchantmentTag::CURSE,
-            ) {
+            if REGISTRY
+                .enchantments
+                .is_in_tag(enchantment, vanilla_enchantment_tags::EnchantmentTag::CURSE)
+            {
                 curses.upgrade(key.clone(), *level);
             }
         }

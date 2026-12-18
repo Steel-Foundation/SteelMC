@@ -1,8 +1,9 @@
+use rustc_hash::FxBuildHasher;
+
 use super::{
     Component, ComponentData, DataComponentMap, DataComponentType, Debug, DowncastType, FxHashMap,
     Identifier,
 };
-use rustc_hash::FxBuildHasher;
 
 static EMPTY: DataComponentPatch = DataComponentPatch {
     entries: FxHashMap::with_hasher(FxBuildHasher),

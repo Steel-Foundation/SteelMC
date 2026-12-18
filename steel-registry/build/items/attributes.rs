@@ -49,7 +49,7 @@ pub(super) fn generate_allowed_entities(value: &Value) -> TokenStream {
     match value.get("allowed_entities") {
         Some(Value::String(s)) if s.starts_with('#') => {
             let tag = identifier_token(s.trim_start_matches('#'));
-            quote! { Some(vanilla_components::EquippableAllowedEntities::Tag(#tag)) }
+            quote! { Some(vanilla_components::EquippableAllowedEntities::from_tag_key(#tag)) }
         }
         Some(Value::String(s)) => {
             if let Some(entity_type) = entity_type_ref_token(s) {

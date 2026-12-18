@@ -3,9 +3,12 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_protocol::packets::game::RelativeMovement;
 use steel_utils::{BlockPos, ChunkPos, Direction, SectionPos};
 
+use crate::entity::EntityCast as _;
+use crate::player::Player;
 use crate::{
     entity::Entity,
     level_data::RespawnData,
@@ -51,7 +54,7 @@ pub(crate) fn calculate_entry_transition(
 
     Some(TeleportTransition {
         target_world: Arc::clone(target_world),
-        position: end_entry_position(entity.as_player().is_some()),
+        position: end_entry_position(entity.is_type::<Player>()),
         rotation: (Direction::West.to_yaw(), 0.0),
         velocity: DVec3::ZERO,
         relatives: RelativeMovement::DELTA.union(RelativeMovement::new(RelativeMovement::X_ROT)),
@@ -130,12 +133,14 @@ fn portal_sound_then_destination_ticket() -> TeleportPostTransition {
 
 #[cfg(test)]
 mod tests {
+    use glam::DVec3;
+
+    use steel_utils::{BlockPos, ChunkPos};
+
     use super::{
         END_SPAWN_POINT, end_entry_position, end_platform_origin, end_platform_prewarm_center,
         end_platform_prewarm_chunk_radius,
     };
-    use glam::DVec3;
-    use steel_utils::{BlockPos, ChunkPos};
 
     #[test]
     fn end_platform_origin_is_below_vanilla_end_spawn() {

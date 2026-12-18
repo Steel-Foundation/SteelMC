@@ -5,6 +5,7 @@ use std::sync::Weak;
 use simdnbt::borrow::{BaseNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::NbtCompound;
 use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::data_components::DataComponentMap;
 use steel_registry::data_components::vanilla_components::{
@@ -21,7 +22,7 @@ use crate::block_entity::{
 };
 use crate::inventory::container::Container as _;
 use crate::inventory::lock::ContainerRef;
-use crate::loot::LootResult;
+use crate::loot::OperationResult;
 use crate::player::Player;
 use crate::world::World;
 
@@ -186,7 +187,7 @@ impl RandomizableContainer for DecoratedPotBlockEntity {
         self.storage.set_loot_table(loot);
     }
 
-    fn unpack_loot_table(&self, player: Option<&Player>) -> LootResult<()> {
+    fn unpack_loot_table(&self, player: Option<&Player>) -> OperationResult<()> {
         self.storage.unpack_loot_table(player)
     }
 }

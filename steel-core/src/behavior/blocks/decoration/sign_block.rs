@@ -873,12 +873,13 @@ impl BlockBehavior for WallHangingSignBlock {
 
 #[cfg(test)]
 mod tests {
+    use text_components::TextComponent;
+
     use steel_registry::data_components::vanilla_components::DYE;
     use steel_registry::item_stack::ItemStack;
     use steel_registry::{DyeColor, init_vanilla_registry, vanilla_items};
     use steel_utils::ChunkPos;
     use steel_utils::types::UpdateFlags;
-    use text_components::TextComponent;
 
     use super::*;
     use crate::behavior::init_behaviors;

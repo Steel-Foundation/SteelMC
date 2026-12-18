@@ -1,5 +1,3 @@
-use crate::chunk::{chunk_generation_task::GenerationTaskBatch, chunk_ticket_manager::full_status};
-
 use super::{
     Arc, ChunkGenerationTask, ChunkHolder, ChunkMap, ChunkPos, ChunkStatus, ChunkTicketLevel,
     FullNeighborhoodCounts, FullNeighborhoodError, FullNeighborhoodIndex, FullPublication,
@@ -8,6 +6,7 @@ use super::{
     RunningGenerationTaskPermit, TickableChunk, TickingChunkSnapshot, TickingReadiness,
     TickingReadinessCandidate, instrument, is_block_ticking, is_entity_ticking, is_full,
 };
+use crate::chunk::{chunk_generation_task::GenerationTaskBatch, chunk_ticket_manager::full_status};
 
 impl ChunkMap {
     /// Schedules a new generation task.
@@ -92,7 +91,7 @@ impl ChunkMap {
         }
     }
 
-    pub(super) fn max_running_generation_tasks(&self) -> usize {
+    pub(crate) fn max_running_generation_tasks(&self) -> usize {
         self.generation_pool.current_num_threads().max(1) * GENERATION_THREAD_MULTIPLE
     }
 
@@ -176,10 +175,10 @@ impl ChunkMap {
         // this chunk can detect the status is disallowed and exit.
         chunk_holder.wake_all_watchers();
 
-        // Clean up POI data for this chunk column
+        // Save dirty POIs, but leave the columns loaded (as vanilla does).
         let world = self.world_gen_context.world();
         world.on_entity_chunk_unload_start(pos);
-        world.poi_storage.lock().remove_chunk(pos);
+        world.flush_poi_column(pos);
 
         if let Some(chunk) = chunk_holder.try_full_chunk() {
             chunk.suspend_block_entities(chunk_holder);

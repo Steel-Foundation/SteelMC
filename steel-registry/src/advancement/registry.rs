@@ -1,15 +1,18 @@
-use crate::advancement::{Advancement, positioner};
-use arc_swap::ArcSwap;
-use rustc_hash::FxHashMap;
 use std::cmp::PartialEq;
 use std::fmt::{Debug, Display};
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::ops::{Deref, Index};
 use std::sync::Arc;
+
+use arc_swap::ArcSwap;
+use rustc_hash::FxHashMap;
+
 use steel_utils::Identifier;
 use steel_utils::locks::SyncMutex;
 use steel_utils::serial::WriteTo;
+
+use crate::advancement::{Advancement, positioner};
 
 pub type AdvancementRef<'a> = &'a Advancement;
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -485,10 +488,9 @@ impl AdvancementRegistry {
 mod tests {
     use std::{collections::BTreeMap, sync::Arc};
 
+    use super::*;
     use crate::advancement::{AdvancementRequirement, AdvancementRewards};
     use crate::vanilla_advancements::STORY_ROOT;
-
-    use super::*;
 
     fn advancement(key: &'static str, parent: Option<&'static str>) -> AdvancementHolder {
         AdvancementHolder::Dynamic(Arc::new(Advancement {

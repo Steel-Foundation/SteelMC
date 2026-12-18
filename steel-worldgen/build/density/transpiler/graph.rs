@@ -6,9 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::density::{Axis, CubicSpline, DensityFunction, MarkerType, SplineValue};
-
 use super::fingerprint::fingerprint;
+use crate::density::{Axis, CubicSpline, DensityFunction, MarkerType, SplineValue};
 
 /// Check if a density function subtree directly uses the `y` coordinate.
 /// Does NOT recurse into References (those are handled by the flat inference loop).

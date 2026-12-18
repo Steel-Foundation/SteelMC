@@ -8,6 +8,7 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::NbtCompound;
+
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::{
@@ -20,10 +21,11 @@ use steel_utils::{
 };
 
 use crate::block_entity::{BlockEntity, BlockEntityBase};
+use crate::entity::Enemy;
+use crate::entity::Living;
 use crate::entity::damage::DamageSource;
-use crate::entity::{
-    Entity as _, EntityReference, LivingEntity as _, MobEffectInstance, SharedEntity,
-};
+use crate::entity::prelude::*;
+use crate::entity::{Entity as _, EntityReference, MobEffectInstance, SharedEntity};
 use crate::fluid::{FluidStateExt as _, get_fluid_state};
 use crate::player::Player;
 use crate::world::World;
@@ -132,7 +134,7 @@ impl ConduitBlockEntity {
                 let state = world.get_block_state(pos.offset(ox, oy, oz));
                 REGISTRY.blocks.is_in_tag(
                     state.get_block(),
-                    &vanilla_block_tags::BlockTag::CONDUIT_EFFECT_BLOCK,
+                    vanilla_block_tags::BlockTag::CONDUIT_EFFECT_BLOCK,
                 )
             })
             .count()
@@ -156,7 +158,7 @@ impl ConduitBlockEntity {
             {
                 continue;
             }
-            player.add_mob_effect(
+            player.living().add_mob_effect(
                 MobEffectInstance::with_duration(
                     vanilla_mob_effects::CONDUIT_POWER,
                     EFFECT_DURATION,
@@ -185,8 +187,8 @@ impl ConduitBlockEntity {
                 1.0,
                 None,
             );
-            if let Some(living) = target.as_living_entity() {
-                living.hurt_server(
+            if target.is_type::<Living<'_>>() {
+                target.hurt(
                     world,
                     &DamageSource::environment(&vanilla_damage_types::MAGIC),
                     ATTACK_DAMAGE,
@@ -230,7 +232,9 @@ impl ConduitBlockEntity {
     fn select_new_target(world: &Arc<World>, pos: BlockPos) -> Option<EntityReference> {
         let aabb = BlockLocalAabb::FULL_BLOCK.at_block(pos).inflate(KILL_RANGE);
         let candidates = world.get_entities_in_aabb_matching(&aabb, |entity| {
-            entity.as_living_entity().is_some() && entity.is_enemy() && entity.is_in_water_or_rain()
+            entity.is_type::<Living<'_>>()
+                && entity.is_type::<dyn Enemy>()
+                && entity.is_in_water_or_rain()
         });
         if candidates.is_empty() {
             return None;
@@ -242,7 +246,7 @@ impl ConduitBlockEntity {
     fn living_entity(reference: &EntityReference, world: &World) -> Option<SharedEntity> {
         reference
             .get_entity(world)
-            .filter(|entity| entity.as_living_entity().is_some())
+            .filter(|entity| entity.is_type::<Living<'_>>())
     }
 }
 

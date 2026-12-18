@@ -1,7 +1,19 @@
 //! This module contains the `JavaConnection` struct, which is used to represent a connection to a Java client.
 use std::io::Cursor;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use text_components::TextComponent;
+use text_components::content::Resolvable;
+use text_components::custom::CustomData;
+use text_components::resolving::TextResolutor;
+use tokio::io::{AsyncRead, AsyncWrite, BufReader, BufWriter};
+use tokio::select;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, error::TryRecvError};
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
+
 use steel_protocol::packet_reader::TCPNetworkDecoder;
 use steel_protocol::packet_traits::{ClientPacket, CompressionInfo, EncodedPacket, ServerPacket};
 use steel_protocol::packet_writer::TCPNetworkEncoder;
@@ -20,24 +32,16 @@ use steel_protocol::packets::game::{
     SSeenAdvancement, SSetBeacon, SSetCarriedItem, SSetCreativeModeSlot, SSignUpdate,
     SSpectatorAction, SUseItem, SUseItemOn,
 };
+use steel_protocol::utils::{ConnectionProtocol, PacketError, RawPacket};
+use steel_registry::packets::play;
+use steel_utils::locks::{AsyncMutex, SyncMutex};
+use steel_utils::text::DisplayResolutor;
+use steel_utils::translations;
 
 use crate::command::handle_client_request;
 use crate::player::connection::NetworkConnection;
 use crate::player::{Player, PlayerSession};
 use crate::server::Server;
-use steel_protocol::utils::{ConnectionProtocol, PacketError, RawPacket};
-use steel_registry::packets::play;
-use steel_utils::locks::{AsyncMutex, SyncMutex};
-use steel_utils::translations;
-use text_components::TextComponent;
-use text_components::content::Resolvable;
-use text_components::custom::CustomData;
-use text_components::resolving::TextResolutor;
-use tokio::io::{AsyncRead, AsyncWrite, BufReader, BufWriter};
-use tokio::select;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, error::TryRecvError};
-use tokio::time::timeout;
-use tokio_util::sync::CancellationToken;
 
 /// Boxed read half of a Java client transport (a TCP socket or an in-memory pipe).
 pub type JavaTransportRead = Box<dyn AsyncRead + Send + Unpin>;
@@ -402,6 +406,7 @@ pub struct JavaConnection {
     compression: Option<CompressionInfo>,
     network_writer: JavaNetworkWriter,
     id: u64,
+    remote_address: IpAddr,
 
     session: Arc<PlayerSession>,
     keep_alive_tracker: SyncMutex<KeepAliveTracker>,
@@ -416,6 +421,7 @@ impl JavaConnection {
         compression: Option<CompressionInfo>,
         network_writer: JavaNetworkWriter,
         id: u64,
+        remote_address: IpAddr,
         session: Arc<PlayerSession>,
     ) -> Self {
         Self {
@@ -425,6 +431,7 @@ impl JavaConnection {
             network_writer,
             id,
             session,
+            remote_address,
             keep_alive_tracker: SyncMutex::new(KeepAliveTracker {
                 alive_time: 0,
                 alive_pending: false,
@@ -480,6 +487,13 @@ impl JavaConnection {
 
         if now - tracker.alive_time >= 15000 {
             if tracker.alive_pending {
+                tracing::warn!(
+                    player = %self.log_name(),
+                    challenge = tracker.alive_id,
+                    elapsed_ms = now - tracker.alive_time,
+                    latency_ms = self.latency(),
+                    "Keep-alive timeout: no reply to challenge"
+                );
                 self.disconnect(translations::DISCONNECT_TIMEOUT.msg());
             } else {
                 tracker.alive_pending = true;
@@ -509,8 +523,23 @@ impl JavaConnection {
             let mut latency = self.latency.lock();
             *latency = (*latency * 3 + time) / 4;
         } else {
+            tracing::warn!(
+                player = %self.log_name(),
+                received = packet.id,
+                expected = tracker.alive_id,
+                pending = tracker.alive_pending,
+                "Unexpected keep-alive reply"
+            );
+            drop(tracker);
             self.disconnect(translations::DISCONNECT_TIMEOUT.msg());
         }
+    }
+
+    fn log_name(&self) -> String {
+        self.session.current_player().map_or_else(
+            || format!("client {}", self.id),
+            |player| player.gameprofile.name().to_owned(),
+        )
     }
 
     /// Returns the current latency in milliseconds.
@@ -522,8 +551,16 @@ impl JavaConnection {
 
     /// Disconnects the client.
     pub fn disconnect(&self, reason: impl Into<TextComponent>) {
+        let reason = reason.into();
+        if !self.closed() {
+            tracing::info!(
+                player = %self.log_name(),
+                reason = %reason.to_plain(&DisplayResolutor),
+                "Lost connection"
+            );
+        }
         let packet = match EncodedPacket::from_bare(
-            CDisconnect::new(&reason.into(), self),
+            CDisconnect::new(&reason, self),
             self.compression,
             ConnectionProtocol::Play,
         ) {
@@ -828,7 +865,7 @@ impl JavaConnection {
             }
             ImmediatePlayPacket::ChunkBatchReceived(packet) => {
                 self.session
-                    .chunk_sender()
+                    .chunk_sender
                     .lock()
                     .on_chunk_batch_received_by_client(packet.desired_chunks_per_tick);
             }
@@ -846,8 +883,15 @@ impl JavaConnection {
                 packet = reader.get_raw_packet() => {
                     match packet {
                         Ok(packet) => {
-                            if let Some(player) = self.session.current_player()
-                                && let Err(err) = self.process_packet(packet, player, &server) {
+                            let Some(player) = self.session.current_player() else {
+                                tracing::info!(
+                                    client = self.id,
+                                    packet_id = packet.id,
+                                    "Dropping packet: no bound player"
+                                );
+                                continue;
+                            };
+                            if let Err(err) = self.process_packet(packet, player, &server) {
                                 log::warn!(
                                     "Failed to get packet from client {}: {err}",
                                     self.id
@@ -855,7 +899,7 @@ impl JavaConnection {
                             }
                         }
                         Err(err) => {
-                            log::debug!("Failed to get raw packet from client {}: {err}", self.id);
+                            tracing::info!(player = %self.log_name(), %err, "Lost connection");
                             self.close();
                         }
                     }
@@ -979,23 +1023,17 @@ impl NetworkConnection for JavaConnection {
     fn closed(&self) -> bool {
         self.cancel_token.is_cancelled()
     }
+    fn ip_address(&self) -> IpAddr {
+        self.remote_address
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::array;
+    use std::net::Ipv4Addr;
 
-    use crate::{
-        entity::{Entity as _, LivingEntity as _},
-        test_support::{TestPlayerBuilder, fresh_test_world},
-    };
     use rustc_hash::FxHashMap;
-    use steel_protocol::packets::common::{ChatVisibility, HumanoidArm, ParticleStatus};
-    use steel_protocol::packets::game::{
-        ClickType, ClientCommandAction, HashedStack, LastSeenMessagesUpdate,
-    };
-    use steel_registry::{blocks::properties::Direction, item_stack::ItemStack};
-    use steel_utils::{BlockPos, codec::VarInt, types::SignTextSlot};
     use tokio::{
         io::{AsyncReadExt as _, duplex},
         sync::mpsc,
@@ -1003,7 +1041,17 @@ mod tests {
     };
     use uuid::Uuid;
 
+    use steel_protocol::packets::common::{ChatVisibility, HumanoidArm, ParticleStatus};
+    use steel_protocol::packets::game::{
+        ClickType, ClientCommandAction, HashedStack, LastSeenMessagesUpdate,
+    };
+    use steel_registry::{blocks::properties::Direction, item_stack::ItemStack};
+    use steel_utils::{BlockPos, codec::VarInt, types::SignTextSlot};
+
     use super::*;
+    use crate::entity::prelude::*;
+    use crate::player::ClientInformation;
+    use crate::test_support::{TestPlayerBuilder, fresh_test_world};
 
     fn decode(packet: RawPacket) -> DecodedPlayPacket {
         let Ok(decoded) = JavaConnection::decode_play_packet(packet) else {
@@ -1035,7 +1083,7 @@ mod tests {
             panic!("test player should acquire a world-change token");
         };
         assert!(player.begin_domain_switch(token));
-        player.set_health(0.0);
+        player.living().set_health(0.0);
 
         let request_stats = JavaConnection::decode_domain_gated_packet(
             RawPacket::new(
@@ -1417,7 +1465,8 @@ mod tests {
             None,
             network_writer,
             1,
-            Arc::new(PlayerSession::new(10, 10)),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
         ));
         let sender = task::spawn({
             let connection = Arc::clone(&connection);

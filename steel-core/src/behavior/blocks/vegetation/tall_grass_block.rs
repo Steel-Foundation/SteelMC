@@ -11,21 +11,14 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, BlockStateId, Direction, types::UpdateFlags};
 
-use crate::{
-    behavior::{
-        BlockBehavior, BlockPlaceContext,
-        blocks::{
-            DoublePlantBlock,
-            vegetation::{
-                Vegetation,
-                bonemealable::Bonemealable,
-                default_surviving_state,
-                vegetation_block::{survival_update_shape, vegetation_can_survive},
-            },
-        },
-    },
-    world::{LevelReader, ScheduledTickAccess, World},
+use crate::behavior::blocks::DoublePlantBlock;
+use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
+use crate::behavior::blocks::vegetation::vegetation_block::{
+    survival_update_shape, vegetation_can_survive,
 };
+use crate::behavior::blocks::vegetation::{Vegetation, default_surviving_state};
+use crate::behavior::{BlockBehavior, BlockPlaceContext};
+use crate::world::{LevelReader, ScheduledTickAccess, World};
 
 /// Behavior for short grass and fern blocks.
 #[block_behavior]
@@ -117,9 +110,8 @@ impl Bonemealable for TallGrassBlock {
 mod tests {
     use steel_registry::init_vanilla_registry;
 
-    use crate::test_support::TestLevel;
-
     use super::*;
+    use crate::test_support::TestLevel;
 
     #[test]
     fn tall_grass_bonemeal_rejects_top_build_height() {

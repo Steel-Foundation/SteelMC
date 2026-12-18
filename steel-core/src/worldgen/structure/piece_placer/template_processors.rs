@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use steel_registry::shared_structs::BlockStateData;
 use steel_registry::structure::{OceanRuinBiomeTempData, RuinedPortalPlacementData};
@@ -10,7 +10,6 @@ use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::{Registry, RegistryExt};
 use steel_utils::Identifier;
 use steel_utils::value_providers::IntProvider;
-
 use steel_worldgen::structure::{RuinedPortalProperties, TemplateProcessorList};
 
 use super::StructurePiecePlacer;
@@ -102,7 +101,7 @@ impl StructurePiecePlacer {
                 mossiness: properties.mossiness,
             },
             StructureProcessorKind::ProtectedBlocks {
-                cannot_replace: BlockTag::FEATURES_CANNOT_REPLACE,
+                cannot_replace: Cow::Borrowed(BlockTag::FEATURES_CANNOT_REPLACE.key()),
             },
             StructureProcessorKind::LavaSubmergedBlock,
         ];

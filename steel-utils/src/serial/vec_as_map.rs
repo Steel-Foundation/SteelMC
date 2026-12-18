@@ -1,10 +1,11 @@
 //! Serde helpers that encode a `Vec<(K, V)>` as a map.
 
+use std::fmt;
+use std::marker::PhantomData;
+
 use serde::de::{MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::fmt;
-use std::marker::PhantomData;
 
 /// Serializes items as map entries, preserving their order.
 pub fn serialize<S, K, V>(items: &[(K, V)], serializer: S) -> Result<S::Ok, S::Error>

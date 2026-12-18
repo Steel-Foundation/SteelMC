@@ -11,6 +11,7 @@ use std::str::FromStr;
 use rustc_hash::FxHashMap;
 use simdnbt::ToNbtTag;
 use simdnbt::owned::{NbtList, NbtTag};
+
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent};
 use steel_utils::serial::{ReadFrom, WriteTo};
@@ -22,8 +23,8 @@ use crate::{REGISTRY, RegistryEntry, RegistryExt};
 
 /// Item block transforms, e.g. shovel flattening dirt into a path.
 ///
-/// `PartialEq`/`Eq` come from [`crate::impl_registry_entry!`] (identity by key).
-#[derive(Debug, Clone)]
+/// `PartialEq`/`Eq` come from [`crate::impl_registry_entry!`] (identity by address).
+#[derive(Debug)]
 pub struct BlockTransformer {
     pub key: Identifier,
     pub transforms: Vec<BlockTransformData>,

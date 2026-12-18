@@ -5,6 +5,7 @@ use std::fs;
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
+
 use steel_utils::{Identifier, value_providers::IntProvider};
 
 use crate::shared_structs::BlockStateData;
@@ -299,8 +300,12 @@ fn generate_processor_kind(data: &StructureProcessorKind) -> TokenStream {
             }
         }
         StructureProcessorKind::ProtectedBlocks { cannot_replace } => {
-            let cannot_replace = generate_identifier(cannot_replace);
-            quote! { StructureProcessorKind::ProtectedBlocks { cannot_replace: #cannot_replace } }
+            let tag = crate::tags::const_path("block", cannot_replace);
+            quote! {
+                StructureProcessorKind::ProtectedBlocks {
+                    cannot_replace: std::borrow::Cow::Borrowed(#tag.key()),
+                }
+            }
         }
         StructureProcessorKind::Rule { rules } => {
             let rules = generate_vec(rules, generate_processor_rule);

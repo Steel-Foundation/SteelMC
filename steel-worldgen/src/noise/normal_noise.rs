@@ -376,9 +376,10 @@ fn parity_base_amplitude(first_octave: i32, amplitudes: &[f64]) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use std::simd::{f64x4, f64x8};
+
     use super::*;
     use crate::random::{RandomSource, legacy_random::LegacyRandom};
-    use std::simd::{f64x4, f64x8};
 
     #[test]
     fn zero_axis_helpers_match_full_noise() {

@@ -13,8 +13,9 @@ use std::{
 
 use rayon::ThreadPool;
 use rustc_hash::FxHashMap;
-use steel_utils::{ChunkPos, locks::SyncMutex};
 use tokio_util::sync::CancellationToken;
+
+use steel_utils::{ChunkPos, locks::SyncMutex};
 
 use crate::chunk::{
     chunk_holder::{ChunkHolder, ChunkSaveDependency},

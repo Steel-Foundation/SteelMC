@@ -11,6 +11,7 @@ use steel_utils::{BlockPos, BlockStateId};
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::redstone::{MAX_REDSTONE_SIGNAL, MIN_REDSTONE_SIGNAL};
 use crate::behavior::context::BlockPlaceContext;
+use crate::loot::OperationResult;
 use crate::world::World;
 
 /// Behavior for end portal frame blocks.
@@ -57,8 +58,8 @@ impl BlockBehavior for EndPortalFrameBlock {
         _world: &World,
         _pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
-        Self::analog_output_signal(state.get_value(EYE))
+    ) -> OperationResult<i32> {
+        Ok(Self::analog_output_signal(state.get_value(EYE)))
     }
 }
 

@@ -3,12 +3,11 @@ use steel_registry::DyeColor;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::{BlockRef, default_surviving_state};
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::vegetation::vegetation_block::survival_update_shape;
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::{LevelReader, ScheduledTickAccess};
-
-use super::{BlockRef, default_surviving_state};
 
 /// Vanilla `CarpetBlock` survival and shape updates.
 #[block_behavior]

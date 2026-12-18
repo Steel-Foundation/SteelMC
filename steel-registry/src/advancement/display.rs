@@ -1,16 +1,19 @@
-use crate::ItemStackTemplate;
-use crate::advancement::registry::AdvancementRef;
-use serde::{Deserialize, Serialize};
 use std::io::Write;
+
+use serde::{Deserialize, Serialize};
+use text_components::TextComponent;
+use text_components::format::Color;
+use text_components::translation::Translation;
+
 use steel_utils::Identifier;
 use steel_utils::codec::VarInt;
 use steel_utils::serial::WriteTo;
 use steel_utils::translations::{
     CHAT_TYPE_ADVANCEMENT_CHALLENGE, CHAT_TYPE_ADVANCEMENT_GOAL, CHAT_TYPE_ADVANCEMENT_TASK,
 };
-use text_components::TextComponent;
-use text_components::format::Color;
-use text_components::translation::Translation;
+
+use crate::ItemStackTemplate;
+use crate::advancement::registry::AdvancementRef;
 
 #[derive(Debug, Default, Clone)]
 pub struct DisplayInfo {
