@@ -3,13 +3,13 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_stepped_column_cluster_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &SteppedColumnClusterConfiguration,
         origin: BlockPos,
     ) -> bool {
-        if !Self::can_place_stepped_column_at(region, registry, config, origin) {
+        if !Self::can_place_stepped_column_at(level, registry, config, origin) {
             return false;
         }
 
@@ -28,7 +28,7 @@ impl FeatureDecorationRunner {
             if blocks_to_place >= 0 {
                 let column_reach = config.column_reach.sample(random);
                 placed |= Self::place_stepped_column(
-                    region,
+                    level,
                     registry,
                     random,
                     config,
@@ -43,7 +43,7 @@ impl FeatureDecorationRunner {
     }
 
     fn place_stepped_column(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &SteppedColumnClusterConfiguration,
@@ -58,14 +58,14 @@ impl FeatureDecorationRunner {
         for pos in BlockPos::between_closed(min, max) {
             let step_limit = Self::manhattan_distance(pos, origin);
             let column_pos = if BlockStateProviderEvaluator::test_block_predicate(
-                region,
+                level,
                 registry,
                 &config.can_replace,
                 pos,
             ) {
-                Self::find_stepped_column_surface(region, registry, config, pos, step_limit)
+                Self::find_stepped_column_surface(level, registry, config, pos, step_limit)
             } else {
-                Self::find_stepped_column_air(region, config, pos, step_limit)
+                Self::find_stepped_column_air(level, config, pos, step_limit)
             };
             let Some(mut cursor) = column_pos else {
                 continue;
@@ -74,24 +74,24 @@ impl FeatureDecorationRunner {
             let mut blocks_left = column_height - step_limit / 2;
             while blocks_left >= 0 {
                 if BlockStateProviderEvaluator::test_block_predicate(
-                    region,
+                    level,
                     registry,
                     &config.can_replace,
                     cursor,
                 ) {
                     let state = BlockStateProviderEvaluator::sample_block_state_provider(
-                        region,
+                        level,
                         registry,
                         random,
                         &config.block,
                         cursor,
                     );
-                    let _ = region.set_block_state(cursor, state, UpdateFlags::UPDATE_ALL);
+                    let _ = level.set_block_state(cursor, state, UpdateFlags::UPDATE_ALL);
                     cursor = cursor.above();
                     placed_any = true;
                 } else {
                     if !BlockStateProviderEvaluator::test_block_predicate(
-                        region,
+                        level,
                         registry,
                         &config.continue_through,
                         cursor,
@@ -109,15 +109,15 @@ impl FeatureDecorationRunner {
     }
 
     fn find_stepped_column_surface(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         config: &SteppedColumnClusterConfiguration,
         mut cursor: BlockPos,
         mut limit: i32,
     ) -> Option<BlockPos> {
-        while cursor.y() > region.min_y() + 1 && limit > 0 {
+        while cursor.y() > level.min_y() + 1 && limit > 0 {
             limit -= 1;
-            if Self::can_place_stepped_column_at(region, registry, config, cursor) {
+            if Self::can_place_stepped_column_at(level, registry, config, cursor) {
                 return Some(cursor);
             }
             cursor = cursor.below();
@@ -127,13 +127,13 @@ impl FeatureDecorationRunner {
     }
 
     fn can_place_stepped_column_at(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         config: &SteppedColumnClusterConfiguration,
         pos: BlockPos,
     ) -> bool {
         if !BlockStateProviderEvaluator::test_block_predicate(
-            region,
+            level,
             registry,
             &config.can_replace,
             pos,
@@ -141,20 +141,20 @@ impl FeatureDecorationRunner {
             return false;
         }
 
-        let below = region.block_state(pos.below());
+        let below = level.get_block_state(pos.below());
         !below.is_air()
             && !Self::block_matches_holder_set(below.get_block(), &config.cannot_place_on)
     }
 
     fn find_stepped_column_air(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         config: &SteppedColumnClusterConfiguration,
         mut cursor: BlockPos,
         mut limit: i32,
     ) -> Option<BlockPos> {
-        while cursor.y() < region.max_y_exclusive() && limit > 0 {
+        while cursor.y() < level.max_y_exclusive() && limit > 0 {
             limit -= 1;
-            let state = region.block_state(cursor);
+            let state = level.get_block_state(cursor);
             if Self::block_matches_holder_set(state.get_block(), &config.cannot_place_on) {
                 return None;
             }

@@ -332,7 +332,7 @@ impl FeatureDecorationRunner {
     }
 
     pub(in crate::worldgen::feature) fn place_scattered_ore_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &OreConfiguration,
@@ -354,7 +354,7 @@ impl FeatureDecorationRunner {
                 Self::random_scattered_ore_offset(random, max_distance),
             );
             let _ =
-                Self::try_place_resolved_ore_block(region, registry, random, config, &targets, pos);
+                Self::try_place_resolved_ore_block(level, registry, random, config, &targets, pos);
         }
 
         true
@@ -368,19 +368,19 @@ impl FeatureDecorationRunner {
     }
 
     fn try_place_resolved_ore_block(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &OreConfiguration,
         targets: &ResolvedOreTargets,
         pos: BlockPos,
     ) -> bool {
-        let block_state = region.block_state(pos);
+        let block_state = level.get_block_state(pos);
         let block_id = ResolvedOreTargets::block_id_for_state(registry, block_state);
         for target in targets.iter() {
-            if Self::can_place_resolved_ore(region, registry, random, config, target, pos, block_id)
+            if Self::can_place_resolved_ore(level, registry, random, config, target, pos, block_id)
             {
-                return region.set_block_state(pos, target.state, UpdateFlags::UPDATE_CLIENTS);
+                return level.set_block_state(pos, target.state, UpdateFlags::UPDATE_CLIENTS);
             }
         }
 
@@ -415,7 +415,7 @@ impl FeatureDecorationRunner {
     }
 
     fn can_place_resolved_ore(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &OreConfiguration,
@@ -431,7 +431,7 @@ impl FeatureDecorationRunner {
             return true;
         }
 
-        !Self::is_adjacent_to_air(region, registry, pos)
+        !Self::is_adjacent_to_air(level, registry, pos)
     }
 
     fn can_place_resolved_ore_in_bulk(
@@ -468,12 +468,12 @@ impl FeatureDecorationRunner {
     }
 
     pub(in crate::worldgen::feature) fn is_adjacent_to_air(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         pos: BlockPos,
     ) -> bool {
         Direction::ALL.into_iter().any(|direction| {
-            let neighbor = region.block_state(pos.relative(direction));
+            let neighbor = level.get_block_state(pos.relative(direction));
             Self::is_air_block_state(registry, neighbor)
         })
     }

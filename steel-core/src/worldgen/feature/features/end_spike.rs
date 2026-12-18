@@ -90,7 +90,7 @@ impl FeatureDecorationRunner {
         Self::place_end_spike_crystal(region, random, config, spike);
     }
 
-    fn place_end_spike_body(region: &mut WorldGenRegion<'_>, spike: &EndSpike) {
+    fn place_end_spike_body(level: &impl LevelAccessor, spike: &EndSpike) {
         let radius_squared_plus_one = spike.radius * spike.radius + 1;
         let obsidian = REGISTRY
             .blocks
@@ -98,15 +98,15 @@ impl FeatureDecorationRunner {
         let air = REGISTRY.blocks.get_default_state_id(&vanilla_blocks::AIR);
 
         for x in (spike.center_x - spike.radius)..=(spike.center_x + spike.radius) {
-            for y in region.min_y()..=(spike.height + 10) {
+            for y in level.min_y()..=(spike.height + 10) {
                 for z in (spike.center_z - spike.radius)..=(spike.center_z + spike.radius) {
                     let pos = BlockPos::new(x, y, z);
                     if Self::end_spike_inside_radius(spike, pos, radius_squared_plus_one)
                         && y < spike.height
                     {
-                        let _ = region.set_block_state(pos, obsidian, UpdateFlags::UPDATE_ALL);
+                        let _ = level.set_block_state(pos, obsidian, UpdateFlags::UPDATE_ALL);
                     } else if y > END_SPIKE_CLEAR_AIR_MIN_Y {
-                        let _ = region.set_block_state(pos, air, UpdateFlags::UPDATE_ALL);
+                        let _ = level.set_block_state(pos, air, UpdateFlags::UPDATE_ALL);
                     }
                 }
             }
@@ -123,7 +123,7 @@ impl FeatureDecorationRunner {
         dx * dx + dz * dz <= f64::from(radius_squared_plus_one)
     }
 
-    fn place_end_spike_cage(region: &mut WorldGenRegion<'_>, spike: &EndSpike) {
+    fn place_end_spike_cage(level: &impl LevelAccessor, spike: &EndSpike) {
         for dx in -END_SPIKE_CAGE_RADIUS..=END_SPIKE_CAGE_RADIUS {
             for dz in -END_SPIKE_CAGE_RADIUS..=END_SPIKE_CAGE_RADIUS {
                 for dy in 0..=END_SPIKE_CAGE_HEIGHT {
@@ -139,7 +139,7 @@ impl FeatureDecorationRunner {
                     let state = Self::end_spike_iron_bars_state(x_edge, z_edge, dx, dz);
                     let pos =
                         BlockPos::new(spike.center_x + dx, spike.height + dy, spike.center_z + dz);
-                    let _ = region.set_block_state(pos, state, UpdateFlags::UPDATE_ALL);
+                    let _ = level.set_block_state(pos, state, UpdateFlags::UPDATE_ALL);
                 }
             }
         }

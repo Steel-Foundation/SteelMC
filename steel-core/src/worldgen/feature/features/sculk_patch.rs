@@ -144,8 +144,8 @@ impl FeatureDecorationRunner {
         true
     }
 
-    fn can_sculk_spread_from(region: &WorldGenRegion<'_>, origin: BlockPos) -> bool {
-        let start = region.block_state(origin);
+    fn can_sculk_spread_from(level: &impl LevelAccessor, origin: BlockPos) -> bool {
+        let start = level.get_block_state(origin);
         if !matches!(Self::sculk_behavior(start), SculkBehaviorKind::Default) {
             return true;
         }
@@ -159,7 +159,7 @@ impl FeatureDecorationRunner {
 
         Self::VANILLA_DIRECTION_VALUES.iter().any(|direction| {
             let pos = origin.relative(*direction);
-            let state = region.block_state(pos);
+            let state = level.get_block_state(pos);
             shapes::is_offset_shape_full_block(state.get_collision_shape_at(pos))
         })
     }
@@ -493,7 +493,7 @@ impl FeatureDecorationRunner {
     }
 
     fn sculk_vein_get_spread_from_face_toward_direction(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
 
         state: BlockStateId,
         pos: BlockPos,
@@ -520,7 +520,7 @@ impl FeatureDecorationRunner {
         for spread_type in spread_types {
             let spread_pos =
                 Self::sculk_vein_spread_pos(pos, spread_direction, starting_face, *spread_type);
-            if Self::sculk_vein_can_spread_into(region, pos, &spread_pos) {
+            if Self::sculk_vein_can_spread_into(level, pos, &spread_pos) {
                 return Some(spread_pos);
             }
         }
@@ -551,19 +551,19 @@ impl FeatureDecorationRunner {
     }
 
     fn sculk_vein_can_spread_into(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         source_pos: BlockPos,
         spread_pos: &SculkSpreadPos,
     ) -> bool {
-        let existing_state = region.block_state(spread_pos.pos);
+        let existing_state = level.get_block_state(spread_pos.pos);
         Self::sculk_patch_vein_state_can_be_replaced(
-            region,
+            level,
             source_pos,
             spread_pos.pos,
             spread_pos.face,
             existing_state,
         ) && Self::sculk_vein_is_valid_state_for_placement(
-            region,
+            level,
             existing_state,
             spread_pos.pos,
             spread_pos.face,
@@ -571,13 +571,13 @@ impl FeatureDecorationRunner {
     }
 
     fn sculk_patch_vein_state_can_be_replaced(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         source_pos: BlockPos,
         placement_pos: BlockPos,
         placement_direction: Direction,
         existing_state: BlockStateId,
     ) -> bool {
-        let against_state = region.block_state(placement_pos.relative(placement_direction));
+        let against_state = level.get_block_state(placement_pos.relative(placement_direction));
         if against_state.get_block() == &vanilla_blocks::SCULK
             || against_state.get_block() == &vanilla_blocks::SCULK_CATALYST
             || against_state.get_block() == &vanilla_blocks::MOVING_PISTON
@@ -587,8 +587,8 @@ impl FeatureDecorationRunner {
 
         if Self::manhattan_distance(source_pos, placement_pos) == 2 {
             let neighbor_pos = source_pos.relative(placement_direction.opposite());
-            if region
-                .block_state(neighbor_pos)
+            if level
+                .get_block_state(neighbor_pos)
                 .is_face_sturdy_at(neighbor_pos, placement_direction)
             {
                 return false;
@@ -618,13 +618,13 @@ impl FeatureDecorationRunner {
     }
 
     fn sculk_vein_state_for_placement(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         old_state: BlockStateId,
         placement_pos: BlockPos,
         placement_direction: Direction,
     ) -> Option<BlockStateId> {
         if !Self::sculk_vein_is_valid_state_for_placement(
-            region,
+            level,
             old_state,
             placement_pos,
             placement_direction,
@@ -648,7 +648,7 @@ impl FeatureDecorationRunner {
     }
 
     fn sculk_vein_is_valid_state_for_placement(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         old_state: BlockStateId,
         placement_pos: BlockPos,
         placement_direction: Direction,
@@ -659,11 +659,11 @@ impl FeatureDecorationRunner {
             return false;
         }
 
-        Self::can_attach_to_multiface(region, placement_pos, placement_direction)
+        Self::can_attach_to_multiface(level, placement_pos, placement_direction)
     }
 
     fn sculk_vein_regrow(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         pos: BlockPos,
         existing_state: BlockStateId,
         faces: &[Direction],
@@ -672,7 +672,7 @@ impl FeatureDecorationRunner {
         let mut new_state = vanilla_blocks::SCULK_VEIN.default_state();
 
         for &face in faces {
-            if Self::can_attach_to_multiface(region, pos, face) {
+            if Self::can_attach_to_multiface(level, pos, face) {
                 new_state = new_state.set_value(multiface_face_property(face), true);
                 has_face = true;
             }
@@ -686,21 +686,18 @@ impl FeatureDecorationRunner {
             new_state = new_state.set_value(&BlockStateProperties::WATERLOGGED, true);
         }
 
-        region.set_block_state(pos, new_state, UpdateFlags::UPDATE_ALL)
+        level.set_block_state(pos, new_state, UpdateFlags::UPDATE_ALL)
     }
 
-    fn sculk_on_discharged(
-        region: &mut WorldGenRegion<'_>,
-        mut state: BlockStateId,
-        pos: BlockPos,
-    ) {
+    fn sculk_on_discharged(level: &impl LevelAccessor, mut state: BlockStateId, pos: BlockPos) {
         if state.get_block() != &vanilla_blocks::SCULK_VEIN {
             return;
         }
 
         for direction in Self::VANILLA_DIRECTION_VALUES {
             if Self::sculk_vein_has_face(state, direction)
-                && region.block_state(pos.relative(direction)).get_block() == &vanilla_blocks::SCULK
+                && level.get_block_state(pos.relative(direction)).get_block()
+                    == &vanilla_blocks::SCULK
             {
                 state = state.set_value(multiface_face_property(direction), false);
             }
@@ -714,11 +711,11 @@ impl FeatureDecorationRunner {
             };
         }
 
-        let _ = region.set_block_state(pos, state, UpdateFlags::UPDATE_ALL);
+        let _ = level.set_block_state(pos, state, UpdateFlags::UPDATE_ALL);
     }
 
     fn sculk_get_valid_movement_pos(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         pos: BlockPos,
         random: &mut WorldgenRandom,
         origin: BlockPos,
@@ -735,15 +732,15 @@ impl FeatureDecorationRunner {
                     continue;
                 }
             }
-            let transferee = region.block_state(neighbor);
+            let transferee = level.get_block_state(neighbor);
             if matches!(Self::sculk_behavior(transferee), SculkBehaviorKind::Default)
-                || !Self::sculk_is_movement_unobstructed(region, pos, neighbor)
+                || !Self::sculk_is_movement_unobstructed(level, pos, neighbor)
             {
                 continue;
             }
 
             sculk_position = neighbor;
-            if Self::sculk_vein_has_substrate_access(region, transferee, neighbor) {
+            if Self::sculk_vein_has_substrate_access(level, transferee, neighbor) {
                 break;
             }
         }
@@ -778,7 +775,7 @@ impl FeatureDecorationRunner {
     }
 
     fn sculk_is_movement_unobstructed(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         from: BlockPos,
         to: BlockPos,
     ) -> bool {
@@ -793,25 +790,25 @@ impl FeatureDecorationRunner {
         let direction_y = Self::sculk_direction_from_axis_delta(Axis::Y, dy);
         let direction_z = Self::sculk_direction_from_axis_delta(Axis::Z, dz);
         if dx == 0 {
-            Self::sculk_is_unobstructed(region, from, direction_y)
-                || Self::sculk_is_unobstructed(region, from, direction_z)
+            Self::sculk_is_unobstructed(level, from, direction_y)
+                || Self::sculk_is_unobstructed(level, from, direction_z)
         } else if dy == 0 {
-            Self::sculk_is_unobstructed(region, from, direction_x)
-                || Self::sculk_is_unobstructed(region, from, direction_z)
+            Self::sculk_is_unobstructed(level, from, direction_x)
+                || Self::sculk_is_unobstructed(level, from, direction_z)
         } else {
-            Self::sculk_is_unobstructed(region, from, direction_x)
-                || Self::sculk_is_unobstructed(region, from, direction_y)
+            Self::sculk_is_unobstructed(level, from, direction_x)
+                || Self::sculk_is_unobstructed(level, from, direction_y)
         }
     }
 
     fn sculk_is_unobstructed(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         from: BlockPos,
         direction: Direction,
     ) -> bool {
         let test_pos = from.relative(direction);
-        !region
-            .block_state(test_pos)
+        !level
+            .get_block_state(test_pos)
             .is_face_sturdy_at(test_pos, direction.opposite())
     }
 
@@ -827,7 +824,7 @@ impl FeatureDecorationRunner {
     }
 
     fn sculk_vein_has_substrate_access(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
 
         state: BlockStateId,
         pos: BlockPos,
@@ -838,16 +835,16 @@ impl FeatureDecorationRunner {
 
         Self::VANILLA_DIRECTION_VALUES.iter().any(|&direction| {
             Self::sculk_vein_has_face(state, direction)
-                && region
-                    .block_state(pos.relative(direction))
+                && level
+                    .get_block_state(pos.relative(direction))
                     .get_block()
                     .has_tag(BlockTag::SCULK_REPLACEABLE)
         })
     }
 
-    fn sculk_can_place_growth(region: &WorldGenRegion<'_>, pos: BlockPos) -> bool {
+    fn sculk_can_place_growth(level: &impl LevelAccessor, pos: BlockPos) -> bool {
         let above = pos.above();
-        let state_above = region.block_state(above);
+        let state_above = level.get_block_state(above);
         if !state_above.is_air()
             && (state_above.get_block() != &vanilla_blocks::WATER
                 || !get_fluid_state_from_block(state_above).is_water())
@@ -859,7 +856,7 @@ impl FeatureDecorationRunner {
         for z in -4..=4 {
             for y in 0..=2 {
                 for x in -4..=4 {
-                    let state = region.block_state(pos.offset(x, y, z));
+                    let state = level.get_block_state(pos.offset(x, y, z));
                     if state.get_block() == &vanilla_blocks::SCULK_SENSOR
                         || state.get_block() == &vanilla_blocks::SCULK_SHRIEKER
                     {
@@ -877,7 +874,7 @@ impl FeatureDecorationRunner {
     }
 
     fn sculk_random_growth_state(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         pos: BlockPos,
         is_world_generation: bool,
@@ -893,7 +890,7 @@ impl FeatureDecorationRunner {
         if state
             .try_get_value(&BlockStateProperties::WATERLOGGED)
             .is_some()
-            && !get_fluid_state_from_block(region.block_state(pos)).is_empty()
+            && !get_fluid_state_from_block(level.get_block_state(pos)).is_empty()
         {
             state.set_value(&BlockStateProperties::WATERLOGGED, true)
         } else {

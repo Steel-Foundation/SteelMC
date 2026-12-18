@@ -142,7 +142,7 @@ impl FeatureDecorationRunner {
     }
 
     fn lowest_fossil_surface_y(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         low_corner: BlockPos,
         size_x: i32,
         size_z: i32,
@@ -151,7 +151,7 @@ impl FeatureDecorationRunner {
         let mut lowest = initial_y;
         for dx in 0..size_x {
             for dz in 0..size_z {
-                let y = region.height_at(
+                let y = level.height_at(
                     HeightmapType::OceanFloorWg,
                     low_corner.x() + dx,
                     low_corner.z() + dz,
@@ -177,12 +177,12 @@ impl FeatureDecorationRunner {
         )
     }
 
-    fn count_empty_corners(region: &WorldGenRegion<'_>, bounding_box: BoundingBox) -> i32 {
+    fn count_empty_corners(level: &impl LevelAccessor, bounding_box: BoundingBox) -> i32 {
         let mut count = 0;
         for x in [bounding_box.min_x(), bounding_box.max_x()] {
             for y in [bounding_box.min_y(), bounding_box.max_y()] {
                 for z in [bounding_box.min_z(), bounding_box.max_z()] {
-                    let state = region.block_state(BlockPos::new(x, y, z));
+                    let state = level.get_block_state(BlockPos::new(x, y, z));
                     let block = state.get_block();
                     if state.is_air()
                         || block == &vanilla_blocks::LAVA

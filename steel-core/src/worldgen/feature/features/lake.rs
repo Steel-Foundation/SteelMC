@@ -64,7 +64,7 @@ impl FeatureDecorationRunner {
     }
 
     fn lake_boundary_valid(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         config: &LakeConfiguration,
         grid: &[bool],
@@ -78,7 +78,7 @@ impl FeatureDecorationRunner {
                         continue;
                     }
 
-                    let state = region.block_state(origin.offset(x, y, z));
+                    let state = level.get_block_state(origin.offset(x, y, z));
                     if y >= 4 && !get_fluid_state_from_block(state).is_empty() {
                         return false;
                     }
@@ -88,7 +88,7 @@ impl FeatureDecorationRunner {
                     }
 
                     if !BlockStateProviderEvaluator::test_block_predicate(
-                        region,
+                        level,
                         registry,
                         &config.can_place_feature,
                         origin.offset(x, y, z),

@@ -101,15 +101,15 @@ impl FeatureDecorationRunner {
             .can_survive(snow, region, pos)
     }
 
-    fn is_water_at(region: &WorldGenRegion<'_>, pos: BlockPos) -> bool {
-        get_fluid_state_from_block(region.block_state(pos)).is_water()
+    fn is_water_at(level: &impl LevelAccessor, pos: BlockPos) -> bool {
+        get_fluid_state_from_block(level.get_block_state(pos)).is_water()
     }
 
-    fn warm_enough_to_rain(region: &WorldGenRegion<'_>, biome: BiomeRef, pos: BlockPos) -> bool {
-        Self::biome_temperature(region, biome, pos) >= 0.15
+    fn warm_enough_to_rain(level: &impl LevelAccessor, biome: BiomeRef, pos: BlockPos) -> bool {
+        Self::biome_temperature(level, biome, pos) >= 0.15
     }
 
-    fn biome_temperature(region: &WorldGenRegion<'_>, biome: BiomeRef, pos: BlockPos) -> f32 {
+    fn biome_temperature(level: &impl LevelAccessor, biome: BiomeRef, pos: BlockPos) -> f32 {
         let base_temp = biome.temperature;
         let modified_temp = match biome.temperature_modifier {
             TemperatureModifier::None => base_temp,
@@ -134,7 +134,7 @@ impl FeatureDecorationRunner {
             }
         };
 
-        let snow_level = region.sea_level() + 17;
+        let snow_level = level.sea_level() + 17;
         if pos.y() <= snow_level {
             return modified_temp;
         }

@@ -6,37 +6,37 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_chorus_plant_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         origin: BlockPos,
     ) -> bool {
-        if !region.block_state(origin).is_air()
-            || !region
-                .block_state(origin.below())
+        if !level.get_block_state(origin).is_air()
+            || !level
+                .get_block_state(origin.below())
                 .get_block()
                 .has_tag(BlockTag::SUPPORTS_CHORUS_PLANT)
         {
             return false;
         }
 
-        Self::generate_chorus_plant(region, random, origin, 8);
+        Self::generate_chorus_plant(level, random, origin, 8);
         true
     }
 
     fn generate_chorus_plant(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         target: BlockPos,
         max_horizontal_spread: i32,
     ) {
         let plant = vanilla_blocks::CHORUS_PLANT.default_state();
-        let state = ChorusPlantBlock::state_with_connections(region, target, plant);
-        let _ = region.set_block_state(target, state, UpdateFlags::UPDATE_CLIENTS);
-        Self::grow_chorus_tree_recursive(region, random, target, target, max_horizontal_spread, 0);
+        let state = ChorusPlantBlock::state_with_connections(level, target, plant);
+        let _ = level.set_block_state(target, state, UpdateFlags::UPDATE_CLIENTS);
+        Self::grow_chorus_tree_recursive(level, random, target, target, max_horizontal_spread, 0);
     }
 
     fn grow_chorus_tree_recursive(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         current: BlockPos,
         start_pos: BlockPos,
@@ -51,16 +51,16 @@ impl FeatureDecorationRunner {
 
         for i in 0..height {
             let target = current.above_n(i + 1);
-            if !Self::chorus_all_neighbors_empty(region, target, None) {
+            if !Self::chorus_all_neighbors_empty(level, target, None) {
                 return;
             }
 
-            let target_state = ChorusPlantBlock::state_with_connections(region, target, plant);
-            let _ = region.set_block_state(target, target_state, UpdateFlags::UPDATE_CLIENTS);
+            let target_state = ChorusPlantBlock::state_with_connections(level, target, plant);
+            let _ = level.set_block_state(target, target_state, UpdateFlags::UPDATE_CLIENTS);
 
             let below = target.below();
-            let below_state = ChorusPlantBlock::state_with_connections(region, below, plant);
-            let _ = region.set_block_state(below, below_state, UpdateFlags::UPDATE_CLIENTS);
+            let below_state = ChorusPlantBlock::state_with_connections(level, below, plant);
+            let _ = level.set_block_state(below, below_state, UpdateFlags::UPDATE_CLIENTS);
         }
 
         let mut placed_stem = false;
@@ -75,23 +75,23 @@ impl FeatureDecorationRunner {
                 let target = current.above_n(height).relative(direction);
                 if (target.x() - start_pos.x()).abs() >= max_horizontal_spread
                     || (target.z() - start_pos.z()).abs() >= max_horizontal_spread
-                    || !region.block_state(target).is_air()
-                    || !region.block_state(target.below()).is_air()
-                    || !Self::chorus_all_neighbors_empty(region, target, Some(direction.opposite()))
+                    || !level.get_block_state(target).is_air()
+                    || !level.get_block_state(target.below()).is_air()
+                    || !Self::chorus_all_neighbors_empty(level, target, Some(direction.opposite()))
                 {
                     continue;
                 }
 
                 placed_stem = true;
-                let target_state = ChorusPlantBlock::state_with_connections(region, target, plant);
-                let _ = region.set_block_state(target, target_state, UpdateFlags::UPDATE_CLIENTS);
+                let target_state = ChorusPlantBlock::state_with_connections(level, target, plant);
+                let _ = level.set_block_state(target, target_state, UpdateFlags::UPDATE_CLIENTS);
 
                 let back = target.relative(direction.opposite());
-                let back_state = ChorusPlantBlock::state_with_connections(region, back, plant);
-                let _ = region.set_block_state(back, back_state, UpdateFlags::UPDATE_CLIENTS);
+                let back_state = ChorusPlantBlock::state_with_connections(level, back, plant);
+                let _ = level.set_block_state(back, back_state, UpdateFlags::UPDATE_CLIENTS);
 
                 Self::grow_chorus_tree_recursive(
-                    region,
+                    level,
                     random,
                     target,
                     start_pos,
@@ -105,21 +105,19 @@ impl FeatureDecorationRunner {
             let flower = vanilla_blocks::CHORUS_FLOWER
                 .default_state()
                 .set_value(&BlockStateProperties::AGE_5, 5);
-            let _ = region.set_block_state(
-                current.above_n(height),
-                flower,
-                UpdateFlags::UPDATE_CLIENTS,
-            );
+            let _ =
+                level.set_block_state(current.above_n(height), flower, UpdateFlags::UPDATE_CLIENTS);
         }
     }
 
     fn chorus_all_neighbors_empty(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         pos: BlockPos,
         ignore: Option<Direction>,
     ) -> bool {
         for direction in Self::VANILLA_HORIZONTAL_DIRECTIONS {
-            if Some(direction) != ignore && !region.block_state(pos.relative(direction)).is_air() {
+            if Some(direction) != ignore && !level.get_block_state(pos.relative(direction)).is_air()
+            {
                 return false;
             }
         }

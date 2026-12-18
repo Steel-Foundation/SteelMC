@@ -3,7 +3,7 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_delta_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &DeltaFeatureConfiguration,
@@ -34,16 +34,16 @@ impl FeatureDecorationRunner {
                 return false;
             }
 
-            if Self::delta_is_clear(region, pos, contents) {
+            if Self::delta_is_clear(level, pos, contents) {
                 if has_rim {
-                    let _ = region.set_block_state(pos, rim, UpdateFlags::UPDATE_CLIENTS);
+                    let _ = level.set_block_state(pos, rim, UpdateFlags::UPDATE_CLIENTS);
                     any_placed = true;
                 }
 
                 let offset_pos = pos.offset(rim_x, 0, rim_z);
-                if Self::delta_is_clear(region, offset_pos, contents) {
+                if Self::delta_is_clear(level, offset_pos, contents) {
                     let _ =
-                        region.set_block_state(offset_pos, contents, UpdateFlags::UPDATE_CLIENTS);
+                        level.set_block_state(offset_pos, contents, UpdateFlags::UPDATE_CLIENTS);
                     any_placed = true;
                 }
             }
@@ -54,8 +54,8 @@ impl FeatureDecorationRunner {
         any_placed
     }
 
-    fn delta_is_clear(region: &WorldGenRegion<'_>, pos: BlockPos, contents: BlockStateId) -> bool {
-        let state = region.block_state(pos);
+    fn delta_is_clear(level: &impl LevelAccessor, pos: BlockPos, contents: BlockStateId) -> bool {
+        let state = level.get_block_state(pos);
         if state.get_block() == contents.get_block() {
             return false;
         }
@@ -65,7 +65,7 @@ impl FeatureDecorationRunner {
         }
 
         for direction in Self::VANILLA_DIRECTION_VALUES {
-            let is_air = region.block_state(pos.relative(direction)).is_air();
+            let is_air = level.get_block_state(pos.relative(direction)).is_air();
             if (is_air && direction != Direction::Up) || (!is_air && direction == Direction::Up) {
                 return false;
             }

@@ -145,7 +145,7 @@ impl FeatureDecorationRunner {
     }
 
     fn reorient_chest(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         pos: BlockPos,
         state: BlockStateId,
     ) -> BlockStateId {
@@ -153,7 +153,7 @@ impl FeatureDecorationRunner {
 
         for direction in Self::VANILLA_HORIZONTAL_DIRECTIONS {
             let relative_pos = pos.relative(direction);
-            let neighbor = region.block_state(relative_pos);
+            let neighbor = level.get_block_state(relative_pos);
             if neighbor.get_block() == &vanilla_blocks::CHEST {
                 return state;
             }
@@ -175,15 +175,15 @@ impl FeatureDecorationRunner {
         } else {
             let mut lock_dir = state.get_value(&BlockStateProperties::HORIZONTAL_FACING);
             let mut relative_pos = pos.relative(lock_dir);
-            if region.block_state(relative_pos).is_solid_render() {
+            if level.get_block_state(relative_pos).is_solid_render() {
                 lock_dir = lock_dir.opposite();
                 relative_pos = pos.relative(lock_dir);
             }
-            if region.block_state(relative_pos).is_solid_render() {
+            if level.get_block_state(relative_pos).is_solid_render() {
                 lock_dir = lock_dir.rotate_y_clockwise();
                 relative_pos = pos.relative(lock_dir);
             }
-            if region.block_state(relative_pos).is_solid_render() {
+            if level.get_block_state(relative_pos).is_solid_render() {
                 lock_dir = lock_dir.opposite();
             }
             state.set_value(&BlockStateProperties::HORIZONTAL_FACING, lock_dir)

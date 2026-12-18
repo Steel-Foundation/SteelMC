@@ -3,12 +3,12 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_twisting_vines_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         config: &TwistingVinesConfiguration,
         origin: BlockPos,
     ) -> bool {
-        if Self::twisting_vines_invalid_placement_location(region, origin) {
+        if Self::twisting_vines_invalid_placement_location(level, origin) {
             return false;
         }
 
@@ -19,8 +19,8 @@ impl FeatureDecorationRunner {
                 random.next_i32_between(-config.spread_width, config.spread_width),
             );
 
-            if Self::find_first_air_block_above_ground(region, &mut place_pos)
-                && !Self::twisting_vines_invalid_placement_location(region, place_pos)
+            if Self::find_first_air_block_above_ground(level, &mut place_pos)
+                && !Self::twisting_vines_invalid_placement_location(level, place_pos)
             {
                 let mut vine_height = random.next_i32_between(1, config.max_height);
                 if random.next_i32_bounded(6) == 0 {
@@ -31,7 +31,7 @@ impl FeatureDecorationRunner {
                     vine_height = 1;
                 }
 
-                Self::place_twisting_vines_column(region, random, place_pos, vine_height, 17, 25);
+                Self::place_twisting_vines_column(level, random, place_pos, vine_height, 17, 25);
             }
         }
 
@@ -39,16 +39,16 @@ impl FeatureDecorationRunner {
     }
 
     fn find_first_air_block_above_ground(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         place_pos: &mut BlockPos,
     ) -> bool {
         loop {
             *place_pos = place_pos.below();
-            if region.is_outside_build_height(place_pos.y()) {
+            if level.is_outside_build_height(place_pos.y()) {
                 return false;
             }
 
-            if !region.block_state(*place_pos).is_air() {
+            if !level.get_block_state(*place_pos).is_air() {
                 *place_pos = place_pos.above();
                 return true;
             }
@@ -56,7 +56,7 @@ impl FeatureDecorationRunner {
     }
 
     fn place_twisting_vines_column(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         mut place_pos: BlockPos,
         total_height: i32,
@@ -64,17 +64,17 @@ impl FeatureDecorationRunner {
         max_age: u8,
     ) {
         for height in 1..=total_height {
-            if region.block_state(place_pos).is_air() {
-                if height == total_height || !region.block_state(place_pos.above()).is_air() {
+            if level.get_block_state(place_pos).is_air() {
+                if height == total_height || !level.get_block_state(place_pos.above()).is_air() {
                     let state = vanilla_blocks::TWISTING_VINES.default_state().set_value(
                         &BlockStateProperties::AGE_25,
                         random.next_i32_between(i32::from(min_age), i32::from(max_age)) as u8,
                     );
-                    let _ = region.set_block_state(place_pos, state, UpdateFlags::UPDATE_CLIENTS);
+                    let _ = level.set_block_state(place_pos, state, UpdateFlags::UPDATE_CLIENTS);
                     break;
                 }
 
-                let _ = region.set_block_state(
+                let _ = level.set_block_state(
                     place_pos,
                     vanilla_blocks::TWISTING_VINES_PLANT.default_state(),
                     UpdateFlags::UPDATE_CLIENTS,
@@ -86,14 +86,14 @@ impl FeatureDecorationRunner {
     }
 
     fn twisting_vines_invalid_placement_location(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         pos: BlockPos,
     ) -> bool {
-        if !region.block_state(pos).is_air() {
+        if !level.get_block_state(pos).is_air() {
             return true;
         }
 
-        let below_block = region.block_state(pos.below()).get_block();
+        let below_block = level.get_block_state(pos.below()).get_block();
         below_block != &vanilla_blocks::NETHERRACK
             && below_block != &vanilla_blocks::WARPED_NYLIUM
             && below_block != &vanilla_blocks::WARPED_WART_BLOCK

@@ -3,7 +3,7 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_block_column_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &BlockColumnConfiguration,
@@ -22,7 +22,7 @@ impl FeatureDecorationRunner {
         let mut next_pos = origin.relative(config.direction);
         for height in 0..total_height {
             if !BlockStateProviderEvaluator::test_block_predicate(
-                region,
+                level,
                 registry,
                 &config.allowed_placement,
                 next_pos,
@@ -42,13 +42,13 @@ impl FeatureDecorationRunner {
         for (layer_index, layer) in config.layers.iter().enumerate() {
             for _ in 0..layer_heights[layer_index] {
                 let state = BlockStateProviderEvaluator::sample_block_state_provider(
-                    region,
+                    level,
                     registry,
                     random,
                     &layer.provider,
                     place_pos,
                 );
-                let _ = region.set_block_state(place_pos, state, UpdateFlags::UPDATE_CLIENTS);
+                let _ = level.set_block_state(place_pos, state, UpdateFlags::UPDATE_CLIENTS);
                 place_pos = place_pos.relative(config.direction);
             }
         }

@@ -3,16 +3,16 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_blue_ice_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         origin: BlockPos,
     ) -> bool {
-        if origin.y() > region.sea_level() - 1 {
+        if origin.y() > level.sea_level() - 1 {
             return false;
         }
 
-        if !Self::is_water(region.block_state(origin))
-            && !Self::is_water(region.block_state(origin.below()))
+        if !Self::is_water(level.get_block_state(origin))
+            && !Self::is_water(level.get_block_state(origin.below()))
         {
             return false;
         }
@@ -20,7 +20,9 @@ impl FeatureDecorationRunner {
         let mut found_packed_ice = false;
         for direction in Self::VANILLA_DIRECTION_VALUES {
             if direction != Direction::Down
-                && region.block_state(origin.relative(direction)).get_block()
+                && level
+                    .get_block_state(origin.relative(direction))
+                    .get_block()
                     == &vanilla_blocks::PACKED_ICE
             {
                 found_packed_ice = true;
@@ -33,7 +35,7 @@ impl FeatureDecorationRunner {
         }
 
         let blue_ice = vanilla_blocks::BLUE_ICE.default_state();
-        let _ = region.set_block_state(origin, blue_ice, UpdateFlags::UPDATE_CLIENTS);
+        let _ = level.set_block_state(origin, blue_ice, UpdateFlags::UPDATE_CLIENTS);
 
         for _ in 0..200 {
             let y_offset = random.next_i32_bounded(5) - random.next_i32_bounded(6);
@@ -48,7 +50,7 @@ impl FeatureDecorationRunner {
                 y_offset,
                 random.next_i32_bounded(xz_diff) - random.next_i32_bounded(xz_diff),
             );
-            let place_state = region.block_state(place_pos);
+            let place_state = level.get_block_state(place_pos);
             if !place_state.is_air()
                 && !Self::is_water(place_state)
                 && place_state.get_block() != &vanilla_blocks::PACKED_ICE
@@ -58,13 +60,12 @@ impl FeatureDecorationRunner {
             }
 
             for direction in Self::VANILLA_DIRECTION_VALUES {
-                if region
-                    .block_state(place_pos.relative(direction))
+                if level
+                    .get_block_state(place_pos.relative(direction))
                     .get_block()
                     == &vanilla_blocks::BLUE_ICE
                 {
-                    let _ =
-                        region.set_block_state(place_pos, blue_ice, UpdateFlags::UPDATE_CLIENTS);
+                    let _ = level.set_block_state(place_pos, blue_ice, UpdateFlags::UPDATE_CLIENTS);
                     break;
                 }
             }

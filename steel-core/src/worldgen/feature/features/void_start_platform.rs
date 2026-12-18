@@ -9,7 +9,7 @@ const PLATFORM_RADIUS_CHUNKS: i32 = 1;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_void_start_platform_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         origin: BlockPos,
     ) -> bool {
         let chunk_x = SectionPos::block_to_section_coord(origin.x());
@@ -48,7 +48,7 @@ impl FeatureDecorationRunner {
                     } else {
                         stone
                     };
-                    let _ = region.set_block_state(pos, state, UpdateFlags::UPDATE_CLIENTS);
+                    let _ = level.set_block_state(pos, state, UpdateFlags::UPDATE_CLIENTS);
                 }
             }
         }

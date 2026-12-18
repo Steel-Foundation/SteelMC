@@ -3,7 +3,7 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_sea_pickle_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         config: &SeaPickleConfiguration,
         origin: BlockPos,
@@ -14,7 +14,7 @@ impl FeatureDecorationRunner {
         for _ in 0..count {
             let x = random.next_i32_bounded(8) - random.next_i32_bounded(8);
             let z = random.next_i32_bounded(8) - random.next_i32_bounded(8);
-            let y = region.height_at(HeightmapType::OceanFloor, origin.x() + x, origin.z() + z);
+            let y = level.height_at(HeightmapType::OceanFloor, origin.x() + x, origin.z() + z);
             let pickle_pos = BlockPos::new(origin.x() + x, y, origin.z() + z);
             let pickle_count = (random.next_i32_bounded(4) + 1) as u8;
             let pickle_state = vanilla_blocks::SEA_PICKLE
@@ -22,11 +22,11 @@ impl FeatureDecorationRunner {
                 .set_value(&BlockStateProperties::PICKLES, pickle_count);
             let behavior = BLOCK_BEHAVIORS.get_behavior(&vanilla_blocks::SEA_PICKLE);
 
-            if region.block_state(pickle_pos).get_block() == &vanilla_blocks::WATER
-                && behavior.can_survive(pickle_state, region, pickle_pos)
+            if level.get_block_state(pickle_pos).get_block() == &vanilla_blocks::WATER
+                && behavior.can_survive(pickle_state, level, pickle_pos)
             {
                 let _ =
-                    region.set_block_state(pickle_pos, pickle_state, UpdateFlags::UPDATE_CLIENTS);
+                    level.set_block_state(pickle_pos, pickle_state, UpdateFlags::UPDATE_CLIENTS);
                 placed += 1;
             }
         }

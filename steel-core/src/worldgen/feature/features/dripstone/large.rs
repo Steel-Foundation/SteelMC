@@ -23,17 +23,17 @@ struct WindOffsetter {
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_large_dripstone_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         config: &LargeDripstoneConfiguration,
         origin: BlockPos,
     ) -> bool {
-        if !Self::is_empty_or_water(region.block_state(origin)) {
+        if !Self::is_empty_or_water(level.get_block_state(origin)) {
             return false;
         }
 
         let Some(column) = Self::scan_dripstone_column(
-            region,
+            level,
             origin,
             config.floor_to_ceiling_search_range,
             Self::is_empty_or_water,
@@ -85,15 +85,15 @@ impl FeatureDecorationRunner {
             };
 
         let stalactite_base_embedded =
-            stalactite.move_back_until_base_is_inside_stone(region, &wind);
+            stalactite.move_back_until_base_is_inside_stone(level, &wind);
         let stalagmite_base_embedded =
-            stalagmite.move_back_until_base_is_inside_stone(region, &wind);
+            stalagmite.move_back_until_base_is_inside_stone(level, &wind);
         if stalactite_base_embedded {
-            stalactite.place_blocks(region, random, &wind);
+            stalactite.place_blocks(level, random, &wind);
         }
 
         if stalagmite_base_embedded {
-            stalagmite.place_blocks(region, random, &wind);
+            stalagmite.place_blocks(level, random, &wind);
         }
 
         true
@@ -119,11 +119,11 @@ impl FeatureDecorationRunner {
     }
 
     fn is_circle_mostly_embedded_in_stone(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         center: BlockPos,
         xz_radius: i32,
     ) -> bool {
-        if Self::is_empty_or_water_or_lava(region.block_state(center)) {
+        if Self::is_empty_or_water_or_lava(level.get_block_state(center)) {
             return false;
         }
 
@@ -132,7 +132,7 @@ impl FeatureDecorationRunner {
         while angle < TAU {
             let dx = (trig::cos(angle) * xz_radius as f32) as i32;
             let dz = (trig::sin(angle) * xz_radius as f32) as i32;
-            if Self::is_empty_or_water_or_lava(region.block_state(center.offset(dx, 0, dz))) {
+            if Self::is_empty_or_water_or_lava(level.get_block_state(center.offset(dx, 0, dz))) {
                 return false;
             }
             angle += angle_increment;
@@ -170,7 +170,7 @@ impl LargeDripstone {
 
     fn move_back_until_base_is_inside_stone(
         &mut self,
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         wind: &WindOffsetter,
     ) -> bool {
         while self.radius > 1 {
@@ -178,12 +178,12 @@ impl LargeDripstone {
             let max_tries = 10.min(self.height());
 
             for _ in 0..max_tries {
-                if FeatureDecorationRunner::is_lava(region, new_root) {
+                if FeatureDecorationRunner::is_lava(level, new_root) {
                     return false;
                 }
 
                 if FeatureDecorationRunner::is_circle_mostly_embedded_in_stone(
-                    region,
+                    level,
                     wind.offset(new_root),
                     self.radius,
                 ) {
@@ -215,7 +215,7 @@ impl LargeDripstone {
 
     fn place_blocks(
         &self,
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         wind: &WindOffsetter,
     ) {
@@ -240,7 +240,7 @@ impl LargeDripstone {
                 let mut pos = self.root.offset(dx, 0, dz);
                 let mut has_been_out_of_stone = false;
                 let max_y = if self.pointing_up {
-                    region.height_at(HeightmapType::WorldSurfaceWg, pos.x(), pos.z())
+                    level.height_at(HeightmapType::WorldSurfaceWg, pos.x(), pos.z())
                 } else {
                     i32::MAX
                 };
@@ -251,10 +251,10 @@ impl LargeDripstone {
                     }
 
                     let wind_adjusted_pos = wind.offset(pos);
-                    let state = region.block_state(wind_adjusted_pos);
+                    let state = level.get_block_state(wind_adjusted_pos);
                     if FeatureDecorationRunner::is_empty_or_water_or_lava(state) {
                         has_been_out_of_stone = true;
-                        let _ = region.set_block_state(
+                        let _ = level.set_block_state(
                             wind_adjusted_pos,
                             vanilla_blocks::DRIPSTONE_BLOCK.default_state(),
                             UpdateFlags::UPDATE_CLIENTS,

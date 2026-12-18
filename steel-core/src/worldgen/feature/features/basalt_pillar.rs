@@ -3,11 +3,12 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_basalt_pillar_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         origin: BlockPos,
     ) -> bool {
-        if !region.block_state(origin).is_air() || region.block_state(origin.above()).is_air() {
+        if !level.get_block_state(origin).is_air() || level.get_block_state(origin.above()).is_air()
+        {
             return false;
         }
 
@@ -18,37 +19,37 @@ impl FeatureDecorationRunner {
         let mut place_west_hangoff = true;
         let mut place_east_hangoff = true;
 
-        while region.block_state(pos).is_air() {
-            if region.is_outside_build_height(pos.y()) {
+        while level.get_block_state(pos).is_air() {
+            if level.is_outside_build_height(pos.y()) {
                 return true;
             }
 
-            let _ = region.set_block_state(pos, basalt, UpdateFlags::UPDATE_CLIENTS);
+            let _ = level.set_block_state(pos, basalt, UpdateFlags::UPDATE_CLIENTS);
             if place_north_hangoff {
                 place_north_hangoff =
-                    Self::place_basalt_pillar_hangoff(region, random, basalt, pos.north());
+                    Self::place_basalt_pillar_hangoff(level, random, basalt, pos.north());
             }
             if place_south_hangoff {
                 place_south_hangoff =
-                    Self::place_basalt_pillar_hangoff(region, random, basalt, pos.south());
+                    Self::place_basalt_pillar_hangoff(level, random, basalt, pos.south());
             }
             if place_west_hangoff {
                 place_west_hangoff =
-                    Self::place_basalt_pillar_hangoff(region, random, basalt, pos.west());
+                    Self::place_basalt_pillar_hangoff(level, random, basalt, pos.west());
             }
             if place_east_hangoff {
                 place_east_hangoff =
-                    Self::place_basalt_pillar_hangoff(region, random, basalt, pos.east());
+                    Self::place_basalt_pillar_hangoff(level, random, basalt, pos.east());
             }
 
             pos = pos.below();
         }
 
         pos = pos.above();
-        Self::place_basalt_pillar_base_hangoff(region, random, basalt, pos.north());
-        Self::place_basalt_pillar_base_hangoff(region, random, basalt, pos.south());
-        Self::place_basalt_pillar_base_hangoff(region, random, basalt, pos.west());
-        Self::place_basalt_pillar_base_hangoff(region, random, basalt, pos.east());
+        Self::place_basalt_pillar_base_hangoff(level, random, basalt, pos.north());
+        Self::place_basalt_pillar_base_hangoff(level, random, basalt, pos.south());
+        Self::place_basalt_pillar_base_hangoff(level, random, basalt, pos.west());
+        Self::place_basalt_pillar_base_hangoff(level, random, basalt, pos.east());
         pos = pos.below();
 
         for dx in -3i32..4 {
@@ -58,7 +59,7 @@ impl FeatureDecorationRunner {
                     let mut base_pos = pos.offset(dx, 0, dz);
                     let mut max_drop = 3;
 
-                    while region.block_state(base_pos.below()).is_air() {
+                    while level.get_block_state(base_pos.below()).is_air() {
                         base_pos = base_pos.below();
                         max_drop -= 1;
                         if max_drop <= 0 {
@@ -66,9 +67,9 @@ impl FeatureDecorationRunner {
                         }
                     }
 
-                    if !region.block_state(base_pos.below()).is_air() {
+                    if !level.get_block_state(base_pos.below()).is_air() {
                         let _ =
-                            region.set_block_state(base_pos, basalt, UpdateFlags::UPDATE_CLIENTS);
+                            level.set_block_state(base_pos, basalt, UpdateFlags::UPDATE_CLIENTS);
                     }
                 }
             }
@@ -78,18 +79,18 @@ impl FeatureDecorationRunner {
     }
 
     pub(in crate::worldgen::feature) fn place_basalt_pillar_base_hangoff(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         basalt: BlockStateId,
         pos: BlockPos,
     ) {
         if random.next_bool() {
-            let _ = region.set_block_state(pos, basalt, UpdateFlags::UPDATE_CLIENTS);
+            let _ = level.set_block_state(pos, basalt, UpdateFlags::UPDATE_CLIENTS);
         }
     }
 
     pub(in crate::worldgen::feature) fn place_basalt_pillar_hangoff(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         basalt: BlockStateId,
         pos: BlockPos,
@@ -98,7 +99,7 @@ impl FeatureDecorationRunner {
             return false;
         }
 
-        let _ = region.set_block_state(pos, basalt, UpdateFlags::UPDATE_CLIENTS);
+        let _ = level.set_block_state(pos, basalt, UpdateFlags::UPDATE_CLIENTS);
         true
     }
 }

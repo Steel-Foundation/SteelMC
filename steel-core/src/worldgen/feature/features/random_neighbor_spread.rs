@@ -3,20 +3,20 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_random_neighbor_spread_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &RandomNeighborSpreadConfiguration,
         origin: BlockPos,
     ) -> bool {
         let origin_state = BlockStateProviderEvaluator::sample_block_state_provider(
-            region,
+            level,
             registry,
             random,
             &config.block,
             origin,
         );
-        let _ = region.set_block_state(origin, origin_state, UpdateFlags::UPDATE_CLIENTS);
+        let _ = level.set_block_state(origin, origin_state, UpdateFlags::UPDATE_CLIENTS);
 
         let attempts = config.attempts.sample(random);
         for _ in 0..attempts {
@@ -26,7 +26,7 @@ impl FeatureDecorationRunner {
                 config.xz_offset.sample(random),
             );
             if !BlockStateProviderEvaluator::test_block_predicate(
-                region,
+                level,
                 registry,
                 &config.can_replace,
                 place_pos,
@@ -36,8 +36,8 @@ impl FeatureDecorationRunner {
 
             let mut neighbors = 0;
             for direction in Self::VANILLA_DIRECTION_VALUES {
-                let block = region
-                    .block_state(place_pos.relative(direction))
+                let block = level
+                    .get_block_state(place_pos.relative(direction))
                     .get_block();
                 if Self::block_matches_holder_set(block, &config.accepted_neighbors) {
                     neighbors += 1;
@@ -49,13 +49,13 @@ impl FeatureDecorationRunner {
 
             if neighbors == 1 {
                 let state = BlockStateProviderEvaluator::sample_block_state_provider(
-                    region,
+                    level,
                     registry,
                     random,
                     &config.block,
                     place_pos,
                 );
-                let _ = region.set_block_state(place_pos, state, UpdateFlags::UPDATE_CLIENTS);
+                let _ = level.set_block_state(place_pos, state, UpdateFlags::UPDATE_CLIENTS);
             }
         }
 

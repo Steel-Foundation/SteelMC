@@ -3,7 +3,7 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_netherrack_replace_blobs_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &NetherrackReplaceBlobsConfiguration,
@@ -16,10 +16,10 @@ impl FeatureDecorationRunner {
             origin.x(),
             origin
                 .y()
-                .clamp(region.min_y() + 1, region.max_y_exclusive() - 1),
+                .clamp(level.min_y() + 1, level.max_y_exclusive() - 1),
             origin.z(),
         );
-        let Some(center) = Self::find_replace_blobs_target(region, clamped_origin, target) else {
+        let Some(center) = Self::find_replace_blobs_target(level, clamped_origin, target) else {
             return false;
         };
 
@@ -35,8 +35,8 @@ impl FeatureDecorationRunner {
                 return false;
             }
 
-            if region.block_state(pos).get_block() == target_block {
-                let _ = region.set_block_state(pos, replacement, UpdateFlags::UPDATE_CLIENTS);
+            if level.get_block_state(pos).get_block() == target_block {
+                let _ = level.set_block_state(pos, replacement, UpdateFlags::UPDATE_CLIENTS);
                 replaced_any = true;
             }
 
@@ -47,13 +47,13 @@ impl FeatureDecorationRunner {
     }
 
     fn find_replace_blobs_target(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         mut cursor: BlockPos,
         target: BlockStateId,
     ) -> Option<BlockPos> {
         let target_block = target.get_block();
-        while cursor.y() > region.min_y() + 1 {
-            if region.block_state(cursor).get_block() == target_block {
+        while cursor.y() > level.min_y() + 1 {
+            if level.get_block_state(cursor).get_block() == target_block {
                 return Some(cursor);
             }
             cursor = cursor.below();

@@ -3,7 +3,7 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_projected_random_patchy_square_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &ProjectedRandomPatchySquareConfiguration,
@@ -22,7 +22,7 @@ impl FeatureDecorationRunner {
                 let mut base = origin.offset(dx, 0, dz);
                 let mut drop = config.max_projection_height;
                 while BlockStateProviderEvaluator::test_block_predicate(
-                    region,
+                    level,
                     registry,
                     &config.project_through,
                     base.below(),
@@ -35,7 +35,7 @@ impl FeatureDecorationRunner {
                 }
 
                 let Some(state) = BlockStateProviderEvaluator::sample_block_state_provider_optional(
-                    region,
+                    level,
                     registry,
                     random,
                     &config.block,
@@ -43,7 +43,7 @@ impl FeatureDecorationRunner {
                 ) else {
                     continue;
                 };
-                let _ = region.set_block_state(base, state, UpdateFlags::UPDATE_CLIENTS);
+                let _ = level.set_block_state(base, state, UpdateFlags::UPDATE_CLIENTS);
             }
         }
 

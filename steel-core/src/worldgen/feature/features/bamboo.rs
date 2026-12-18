@@ -5,7 +5,7 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_bamboo_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         config: &BambooConfiguration,
         origin: BlockPos,
@@ -13,38 +13,38 @@ impl FeatureDecorationRunner {
         let mut placed = 0;
         let mut bamboo_pos = origin;
 
-        if region.block_state(bamboo_pos).is_air() {
+        if level.get_block_state(bamboo_pos).is_air() {
             let bamboo = vanilla_blocks::BAMBOO.default_state();
             let behavior = BLOCK_BEHAVIORS.get_behavior(&vanilla_blocks::BAMBOO);
-            if behavior.can_survive(bamboo, region, bamboo_pos) {
+            if behavior.can_survive(bamboo, level, bamboo_pos) {
                 let height = random.next_i32_bounded(12) + 5;
                 if random.next_f32() < config.probability {
-                    Self::place_bamboo_podzol_disc(region, random, origin);
+                    Self::place_bamboo_podzol_disc(level, random, origin);
                 }
 
                 let trunk = Self::bamboo_trunk_state();
                 for _ in 0..height {
-                    if !region.block_state(bamboo_pos).is_air() {
+                    if !level.get_block_state(bamboo_pos).is_air() {
                         break;
                     }
-                    let _ = region.set_block_state(bamboo_pos, trunk, UpdateFlags::UPDATE_CLIENTS);
+                    let _ = level.set_block_state(bamboo_pos, trunk, UpdateFlags::UPDATE_CLIENTS);
                     bamboo_pos = bamboo_pos.above();
                 }
 
                 if bamboo_pos.y() - origin.y() >= 3 {
-                    let _ = region.set_block_state(
+                    let _ = level.set_block_state(
                         bamboo_pos,
                         Self::bamboo_final_large_state(),
                         UpdateFlags::UPDATE_CLIENTS,
                     );
                     bamboo_pos = bamboo_pos.below();
-                    let _ = region.set_block_state(
+                    let _ = level.set_block_state(
                         bamboo_pos,
                         Self::bamboo_top_large_state(),
                         UpdateFlags::UPDATE_CLIENTS,
                     );
                     bamboo_pos = bamboo_pos.below();
-                    let _ = region.set_block_state(
+                    let _ = level.set_block_state(
                         bamboo_pos,
                         Self::bamboo_top_small_state(),
                         UpdateFlags::UPDATE_CLIENTS,
@@ -59,7 +59,7 @@ impl FeatureDecorationRunner {
     }
 
     fn place_bamboo_podzol_disc(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         origin: BlockPos,
     ) {
@@ -72,14 +72,14 @@ impl FeatureDecorationRunner {
                     continue;
                 }
 
-                let y = region.height_at(HeightmapType::WorldSurface, x, z) - 1;
+                let y = level.height_at(HeightmapType::WorldSurface, x, z) - 1;
                 let pos = BlockPos::new(x, y, z);
-                let state = region.block_state(pos);
+                let state = level.get_block_state(pos);
                 if state
                     .get_block()
                     .has_tag(BlockTag::BENEATH_BAMBOO_PODZOL_REPLACEABLE)
                 {
-                    let _ = region.set_block_state(
+                    let _ = level.set_block_state(
                         pos,
                         vanilla_blocks::PODZOL.default_state(),
                         UpdateFlags::UPDATE_CLIENTS,
