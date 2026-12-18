@@ -1,5 +1,8 @@
-//! Vanilla Sheep entity with wool color, shearing, and breeding parity.
-use std::sync::{Arc, Weak};
+//! Vanilla Sheep entity: wool color, shearing and eating grass.
+
+mod color_spawn_rules;
+
+use std::sync::Arc;
 
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
@@ -8,163 +11,129 @@ use simdnbt::owned::NbtCompound;
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::data_components::vanilla_components::SHEEP_COLOR;
-use steel_registry::entity_type::{
-    EntityAttachmentPoint, EntityAttachments, EntityDimensions, EntityTypeRef,
-};
+use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
-use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_entity_data::SheepEntityData;
-use steel_registry::vanilla_game_events;
 use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::{DyeColor, REGISTRY, TaggedRegistryExt, sound_events, vanilla_items};
+use steel_utils::BlockPos;
+use steel_utils::BlockStateId;
+use steel_utils::Downcast as _;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::types::InteractionHand;
-use steel_utils::{BlockPos, BlockStateId, Downcast as _, DowncastType, DowncastTypeKey};
 
 use crate::behavior::InteractionResult;
+use crate::entity::EntitySpawnReason;
+use crate::entity::EntityTable;
+use crate::entity::LivingTable;
+use crate::entity::MobTable;
+use crate::entity::SpawnGroupData;
+use crate::entity::ageable;
+use crate::entity::ageable::{Age, Ageable, AgeableProps, AgeableTable};
 use crate::entity::ai::goal::{
     BreedGoal, EatBlockGoal, FloatGoal, FollowParentGoal, LookAtPlayerGoal, PanicGoal,
     RandomLookAroundGoal, TemptGoal, WaterAvoidingRandomStrollGoal,
 };
-use crate::entity::damage::DamageSource;
-use crate::entity::living_entity::shearing_loot_items;
+use crate::entity::animal::{self, AnimalProps, AnimalTable, Breeding};
+use crate::entity::mob;
+use crate::entity::prelude::*;
+use crate::entity::shearable::{self, Shearable};
 use crate::entity::{
-    AgeableMob, AgeableMobBase, Animal, AnimalBase, DefaultEntityPush, Entity, EntityBase,
-    EntityBaseLoad, EntityPose, EntitySpawnReason, EntitySyncedData, LivingEntity,
-    LivingEntityBase, Mob, MobBase, PathfinderMob, SharedEntity, SpawnGroupData, SpawnRule,
-    sync_dirty_mob_effects,
+    EntityBase, EntityProps, LivingEntityBase, LivingProps, MobBase, MobProps, SharedEntity,
+    SpawnRule,
 };
 use crate::loot::vanilla_loot_tables;
-use crate::physics::MoveResult;
 use crate::player::Player;
 use crate::world::{DifficultyInstance, World};
 use crate::worldgen::spawn::finalize::{
     DEFAULT_AGEABLE_GROUP_DATA, Sample, SpawnGroupFactory, typed_initializer, with_ageable_group,
 };
 use crate::worldgen::spawn::rules::WorldgenSpawnRule;
-use color_spawn_rules::TEMPERATE_SPAWN_CONFIGURATION;
-mod color_spawn_rules;
 
-const SHEEP_BABY_PASSENGER_ATTACHMENTS: [EntityAttachmentPoint; 1] =
-    [EntityAttachmentPoint::new(0.0, 0.5625, 0.0)];
-const SHEEP_BABY_DIMENSIONS: EntityDimensions = EntityDimensions::new_with_attachments(
-    0.45,
-    0.65,
-    0.65625,
-    EntityAttachments::new(&SHEEP_BABY_PASSENGER_ATTACHMENTS, &[], &[], &[]),
-);
-
-/// Low 4 bits of the synced wool byte hold the wool color id.
+/// Low 4 bits of the synced wool byte: the wool color id.
 const COLOR_ID_MASK: i8 = 0x0F;
-/// Bit 5 of the synced wool byte marks the sheep as sheared.
+/// Bit 5 of the synced wool byte: sheared.
 const SHEARED_BIT: i8 = 0x10;
-/// Vanilla `Sheep.ate` ages babies up by this many seconds (`ageUp(60)`).
 const ATE_AGE_UP_SECONDS: i32 = 60;
 
 /// Vanilla sheep entity.
 #[entity_behavior(class = "Sheep", spawn_rule)]
+#[derive(Entity)]
+#[entity(save = Self::save_sheep, load = Self::load_sheep)]
 pub struct SheepEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
+    #[entity(component)]
     living_base: LivingEntityBase,
+    #[entity(component)]
     mob_base: MobBase,
-    ageable_base: AgeableMobBase,
-    animal_base: AnimalBase,
+    #[entity(component)]
+    age: Age,
+    #[entity(component)]
+    breeding: Breeding,
     entity_data: SyncMutex<SheepEntityData>,
 }
 
-// SAFETY: This key is owned by Steel and uniquely identifies `SheepEntity`.
-unsafe impl DowncastType for SheepEntity {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/sheep");
+impl FromEntityBase for SheepEntity {
+    fn from_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
+        let mut entity_data = SheepEntityData::new();
+        let living_base = LivingEntityBase::new(entity_type, &mut entity_data);
+        Self {
+            base,
+            entity_type,
+            living_base,
+            mob_base: MobBase::new(Self::construct),
+            age: Age::new(),
+            breeding: Breeding::new(),
+            entity_data: SyncMutex::new(entity_data),
+        }
+    }
+}
+
+impl AgeableTable for SheepEntity {
+    const AGEABLE: AgeableProps<Self> = AgeableProps {
+        breed_offspring: Self::ageable_breed_offspring,
+        ..animal::ageable_props()
+    };
+}
+
+impl AnimalTable for SheepEntity {
+    const ANIMAL: AnimalProps<Self> = AnimalProps {
+        is_food: |_, item_stack| Self::is_food(item_stack),
+        ..AnimalProps::new()
+    };
 }
 
 impl SheepEntity {
     /// Vanilla `SpawnPlacements` predicate: `Animal.checkAnimalSpawnRules`.
     pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, random| {
-        <Self as Animal>::check_animal_spawn_rules(entity_type, level, spawn_reason, pos, random)
+        animal::check_animal_spawn_rules(entity_type, level, spawn_reason, pos, random)
     };
 
     pub(crate) const WORLDGEN_SPAWN_RULE: WorldgenSpawnRule =
         WorldgenSpawnRule::new(|level, spawn_reason, pos| {
-            <Self as Animal>::check_animal_spawn_placement(level, spawn_reason, pos)
+            animal::check_animal_spawn_placement(level, spawn_reason, pos)
         });
 
     pub(crate) const WORLDGEN_SPAWN_GROUP: SpawnGroupFactory = |run| {
         with_ageable_group(run, DEFAULT_AGEABLE_GROUP_DATA, (), |(), _, context| {
-            let color = Self::random_sheep_color(context.biome, context.random);
+            let color = color_spawn_rules::sheep_color(Some(context.biome), context.random);
             Sample::typed(typed_initializer(move |sheep: &Self| {
                 sheep.set_color(color);
             }))
         });
     };
 
-    /// Creates a new sheep entity.
-    #[must_use]
-    pub fn new(entity_type: EntityTypeRef, id: i32, position: DVec3, world: Weak<World>) -> Self {
-        Self::new_with_base(
-            EntityBase::new(id, position, entity_type.dimensions, world),
-            entity_type,
-        )
+    /// `Mob`'s constructor registers goals before `Animal`'s sets its malus.
+    fn construct(mob_base: &MobBase) {
+        Self::register_goals(mob_base);
+        animal::construct(mob_base);
     }
 
-    /// Creates a sheep entity from saved base data.
-    #[must_use]
-    pub fn from_saved(entity_type: EntityTypeRef, load: EntityBaseLoad) -> Self {
-        Self::new_with_base(
-            EntityBase::from_load(load, entity_type.dimensions),
-            entity_type,
-        )
-    }
-
-    fn new_with_base(base: EntityBase, entity_type: EntityTypeRef) -> Self {
-        let living_base = LivingEntityBase::new(entity_type);
-        let mob_base = MobBase::new();
-        let ageable_base = AgeableMobBase::new();
-        let animal_base = AnimalBase::new();
-        AnimalBase::initialize_pathfinding_malus(&mob_base);
-        let mut entity_data = SheepEntityData::new();
-        living_base.initialize_synced_data(&mut entity_data);
-
-        {
-            // Keep vanilla Sheep goal priorities and speeds in the same order.
-            let mut goal_selector = mob_base.goal_selector().lock();
-            goal_selector.add_goal(0, FloatGoal::new(&mob_base));
-            goal_selector.add_goal(1, PanicGoal::new(1.25));
-            goal_selector.add_goal(2, BreedGoal::new(1.0));
-            goal_selector.add_goal(
-                3,
-                TemptGoal::new(
-                    1.1,
-                    |item_stack| {
-                        REGISTRY
-                            .items
-                            .is_in_tag(item_stack.item(), ItemTag::SHEEP_FOOD)
-                    },
-                    false,
-                ),
-            );
-            goal_selector.add_goal(4, FollowParentGoal::new(1.1));
-            goal_selector.add_goal(5, EatBlockGoal::new());
-            goal_selector.add_goal(6, WaterAvoidingRandomStrollGoal::new(1.0));
-            goal_selector.add_goal(7, LookAtPlayerGoal::new(6.0));
-            goal_selector.add_goal(8, RandomLookAroundGoal::new());
-        }
-
-        Self {
-            base,
-            entity_type,
-            living_base,
-            mob_base,
-            ageable_base,
-            animal_base,
-            entity_data: SyncMutex::new(entity_data),
-        }
-    }
-
-    /// Returns whether the stack is vanilla sheep food.
+    /// `Sheep.isFood`.
     #[must_use]
     pub fn is_food(item_stack: &ItemStack) -> bool {
         REGISTRY
@@ -172,15 +141,15 @@ impl SheepEntity {
             .is_in_tag(item_stack.item(), ItemTag::SHEEP_FOOD)
     }
 
-    /// Returns the current wool color (vanilla `Sheep.getColor`).
+    /// The wool color.
     #[must_use]
     pub fn color(&self) -> DyeColor {
         DyeColor::by_id(i32::from(
-            self.entity_data.lock().wool.get() & COLOR_ID_MASK,
+            *self.entity_data.lock().wool.get() & COLOR_ID_MASK,
         ))
     }
 
-    /// Sets the wool color, preserving the sheared bit (vanilla `Sheep.setColor`).
+    /// Sets the wool color, keeping the sheared bit.
     pub fn set_color(&self, color: DyeColor) {
         let mut entity_data = self.entity_data.lock();
         let current = *entity_data.wool.get();
@@ -189,13 +158,13 @@ impl SheepEntity {
             .set((current & !COLOR_ID_MASK) | ((color.id() & 15) as i8));
     }
 
-    /// Returns whether this sheep has been sheared (vanilla `Sheep.isSheared`).
+    /// Whether the wool has been sheared off.
     #[must_use]
     pub fn is_sheared(&self) -> bool {
         (*self.entity_data.lock().wool.get() & SHEARED_BIT) != 0
     }
 
-    /// Sets the sheared state, preserving the color bits (vanilla `Sheep.setSheared`).
+    /// Sets the sheared state, keeping the color bits.
     pub fn set_sheared(&self, sheared: bool) {
         let mut entity_data = self.entity_data.lock();
         let current = *entity_data.wool.get();
@@ -207,117 +176,109 @@ impl SheepEntity {
         entity_data.wool.set(next);
     }
 
-    /// Returns whether this sheep can currently be sheared: not already
-    /// sheared and not a baby.
-    #[must_use]
-    pub fn ready_for_shearing(&self) -> bool {
-        !self.is_sheared() && !AgeableMob::is_baby(self)
+    /// `Sheep.registerGoals`.
+    fn register_goals(mob_base: &MobBase) {
+        let goal_selector = mob_base.goal_selector();
+        goal_selector.add_goal(0, FloatGoal::new(mob_base));
+        goal_selector.add_goal(1, PanicGoal::new(1.25));
+        goal_selector.add_goal(2, BreedGoal::new(1.0));
+        goal_selector.add_goal(3, TemptGoal::new(1.1, Self::is_food, false));
+        goal_selector.add_goal(4, FollowParentGoal::new(1.1));
+        goal_selector.add_goal(5, EatBlockGoal::new());
+        goal_selector.add_goal(6, WaterAvoidingRandomStrollGoal::new(1.0));
+        goal_selector.add_goal(7, LookAtPlayerGoal::new(6.0));
+        goal_selector.add_goal(8, RandomLookAroundGoal::new());
     }
 
-    /// Runs vanilla `Sheep.shear`: plays the shear sound, drops the shearing loot
-    /// one item at a time with the vanilla jitter, and marks the sheep as sheared.
-    pub fn shear(&self, world: &World, tool: &ItemStack) {
-        world.play_sound_at(
-            &sound_events::ENTITY_SHEEP_SHEAR,
-            SoundSource::Players,
-            self.position(),
-            1.0,
-            1.0,
-            None,
-        );
-
-        for drop in shearing_loot_items(self, &vanilla_loot_tables::SHEARING_SHEEP, world, tool) {
-            self.spawn_shearing_drop(&drop);
+    /// `Sheep.mobInteract` before `super`: shears always end the interaction.
+    fn shear_by_player(&self, player: &Player, hand: InteractionHand) -> Option<InteractionResult> {
+        let holds_shears = player
+            .inventory
+            .lock()
+            .get_item_in_hand(hand)
+            .is(&vanilla_items::SHEARS);
+        if !holds_shears {
+            return None;
         }
-
-        self.set_sheared(true);
+        Some(if self.ready_for_shearing() {
+            shearable::shear_by_player(self, player, hand);
+            InteractionResult::SuccessServer
+        } else {
+            InteractionResult::Consume
+        })
     }
 
-    /// Drops one stack from shearing, spawning a count-1 item entity per count
-    /// unit with the vanilla jitter (vanilla `Sheep.shear`'s spawn lambda).
-    fn spawn_shearing_drop(&self, drop: &ItemStack) {
-        for _ in 0..drop.count() {
-            let Some(item_entity) = self.spawn_at_location(drop.copy_with_count(1), 1.0) else {
-                continue;
-            };
-            let jitter = DVec3::new(
-                (rand::random::<f64>() - rand::random::<f64>()) * 0.1,
-                rand::random_range(0.0..0.05),
-                (rand::random::<f64>() - rand::random::<f64>()) * 0.1,
-            );
-            item_entity.set_velocity(item_entity.velocity() + jitter);
+    /// `Sheep.ate`: after `super`, eating grass regrows the wool and speeds up
+    /// a lamb's growth.
+    fn mob_ate(&self) {
+        mob::ate(self);
+        self.set_sheared(false);
+        let ageable = self.ageable();
+        if ageable.can_age_up() {
+            ageable.age_up(ATE_AGE_UP_SECONDS, false);
         }
     }
-}
 
-impl DefaultEntityPush for SheepEntity {}
-
-impl Entity for SheepEntity {
-    fn is_hard_collision_relevant(&self) -> bool {
-        false
+    /// `Sheep.finalizeSpawn` before `super`: the wool color for the biome.
+    fn pick_spawn_color(&self, world: &World) {
+        let biome = world.biome_at(self.block_position());
+        let mut random = LegacyRandom::from_seed(rand::random());
+        self.set_color(color_spawn_rules::sheep_color(biome, &mut random));
     }
 
-    fn as_default_entity_push(&self) -> Option<&dyn DefaultEntityPush> {
-        Some(self)
+    /// `Sheep.getBreedOffspring`: a lamb with the parents' colors mixed.
+    fn ageable_breed_offspring(
+        &self,
+        world: &Arc<World>,
+        partner: &Ageable<'_>,
+    ) -> Option<SharedEntity> {
+        let offspring = self.ageable().create_offspring(world)?;
+        if let (Some(mate_color), Some(lamb)) = (
+            partner.entity().downcast_ref::<Self>().map(Self::color),
+            offspring.downcast_ref::<Self>(),
+        ) {
+            lamb.set_color(DyeColor::get_mixed_color(self.color(), mate_color));
+        }
+        Some(offspring)
     }
 
-    fn base(&self) -> &EntityBase {
-        &self.base
+    /// `Sheep.mobInteract`: shearing comes before `super`.
+    fn mob_interact(&self, player: &Player, hand: InteractionHand) -> InteractionResult {
+        if let Some(result) = self.shear_by_player(player, hand) {
+            return result;
+        }
+        animal::mob_interact(self, player, hand)
     }
 
-    fn entity_type(&self) -> EntityTypeRef {
-        self.entity_type
+    /// `Sheep.finalizeSpawn` picks the wool color before `super`.
+    fn mob_finalize_spawn(
+        &self,
+        world: &Arc<World>,
+        difficulty: DifficultyInstance,
+        reason: EntitySpawnReason,
+        group_data: Option<SpawnGroupData>,
+    ) -> Option<SpawnGroupData> {
+        self.pick_spawn_color(world);
+        ageable::finalize_spawn(self, world, difficulty, reason, group_data)
     }
 
-    fn apply_implicit_item_components(&self, item_stack: &ItemStack) {
+    fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
         if let Some(color) = item_stack.get(SHEEP_COLOR) {
             self.set_color(*color);
         }
     }
 
-    fn base_tick(&self) {
-        Mob::base_tick_mob(self);
-    }
-
-    fn dimensions_for_pose(&self, _pose: EntityPose) -> EntityDimensions {
-        let scale = LivingEntity::get_scale(self);
-        if AgeableMob::is_baby(self) {
-            SHEEP_BABY_DIMENSIONS.scale(scale)
-        } else if self.entity_type.fixed {
-            self.entity_type.dimensions
-        } else {
-            self.entity_type.dimensions.scale(scale)
-        }
-    }
-
-    fn synced_data(&self) -> Option<&dyn EntitySyncedData> {
-        Some(&self.entity_data)
-    }
-
-    fn update_data_before_sync(&self) {
-        if let Some(display) = sync_dirty_mob_effects(&self.living_base, &self.entity_data) {
-            self.entity_data
-                .set_base_glowing_flag(self.has_glowing_tag() || display.glowing);
-        }
-    }
-
-    fn play_step_sound(&self, _pos: BlockPos, _block_state: BlockStateId) {
+    fn entity_play_step_sound(&self, _: BlockPos, _: BlockStateId) {
         self.play_sound(&sound_events::ENTITY_SHEEP_STEP, 0.15, 1.0);
     }
 
-    fn save_additional(&self, nbt: &mut NbtCompound) {
-        self.save_mob(nbt);
-        self.save_ageable_mob(nbt);
-        self.save_animal(nbt);
+    fn save_sheep(&self, nbt: &mut NbtCompound) {
         nbt.insert("Sheared", i8::from(self.is_sheared()));
-        // Vanilla stores `Color` through `DyeColor.LEGACY_ID_CODEC` (a byte).
+        // `DyeColor.LEGACY_ID_CODEC`: the color id as a byte.
         nbt.insert("Color", self.color().id() as i8);
     }
 
-    fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.load_mob(nbt);
-        self.load_ageable_mob(nbt);
-        self.load_animal(nbt);
+    fn load_sheep(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
         self.set_sheared(nbt.byte_value("Sheared").is_some_and(|value| value != 0));
         self.set_color(DyeColor::by_id(i32::from(
             nbt.get("Color").and_then(|tag| tag.codec_i8()).unwrap_or(0),
@@ -325,185 +286,68 @@ impl Entity for SheepEntity {
     }
 }
 
-impl LivingEntity for SheepEntity {
-    fn living_base(&self) -> &LivingEntityBase {
-        &self.living_base
-    }
-
-    fn get_health(&self) -> f32 {
-        *self.entity_data.lock().living_entity().health.get()
-    }
-
-    fn set_health(&self, health: f32) {
-        let max_health = self.get_max_health();
-        let clamped = health.clamp(0.0, max_health);
-        self.entity_data
-            .lock()
-            .living_entity_mut()
-            .health
-            .set(clamped);
-    }
-
-    fn sound_volume(&self) -> f32 {
-        0.4
-    }
-
-    fn hurt_sound(&self, _source: &DamageSource) -> Option<SoundEventRef> {
-        Some(&sound_events::ENTITY_SHEEP_HURT)
-    }
-
-    fn death_sound(&self) -> Option<SoundEventRef> {
-        Some(&sound_events::ENTITY_SHEEP_DEATH)
-    }
-
-    fn sheep_loot_state(&self) -> Option<(DyeColor, bool)> {
-        Some((self.color(), self.is_sheared()))
-    }
-
-    fn server_ai_step(&self, entity: &SharedEntity) {
-        Mob::mob_server_ai_step(self, entity);
-    }
-
-    fn ai_step(&self, entity: &SharedEntity) -> Option<MoveResult> {
-        let result = Mob::mob_ai_step(self, entity);
-
-        AgeableMob::tick_ageable_mob(self);
-        Animal::tick_animal_love(self);
-        result
-    }
+impl MobTable for SheepEntity {
+    const MOB: MobProps<Self> = MobProps {
+        ambient_sound: |_| Some(&sound_events::ENTITY_SHEEP_AMBIENT),
+        mob_interact: Self::mob_interact,
+        finalize_spawn: Self::mob_finalize_spawn,
+        ate: Self::mob_ate,
+        ..animal::mob_props()
+    };
 }
 
-impl AgeableMob for SheepEntity {
-    fn ageable_base(&self) -> &AgeableMobBase {
-        &self.ageable_base
-    }
-
-    fn is_age_locked(&self) -> bool {
-        *self.entity_data.lock().ageable_mob().age_locked.get()
-    }
-
-    fn set_age_locked(&self, age_locked: bool) {
-        self.entity_data
-            .lock()
-            .ageable_mob_mut()
-            .age_locked
-            .set(age_locked);
-    }
-
-    fn set_synced_baby(&self, baby: bool) {
-        self.entity_data.lock().ageable_mob_mut().baby.set(baby);
-    }
-
-    fn age_boundary_changed(&self, _baby: bool) {
-        self.refresh_dimensions();
-    }
-
-    fn initialize_breed_offspring(&self, partner: &dyn AgeableMob, offspring: &dyn AgeableMob) {
-        let parent1_color = self.color();
-        let parent2_color = partner
-            .downcast_ref::<SheepEntity>()
-            .map_or(parent1_color, SheepEntity::color);
-        let mixed_color = DyeColor::get_mixed_color(parent1_color, parent2_color);
-        if let Some(offspring) = offspring.downcast_ref::<SheepEntity>() {
-            offspring.set_color(mixed_color);
-        }
-    }
+impl LivingTable for SheepEntity {
+    const LIVING: LivingProps<Self> = LivingProps {
+        hurt_sound: |_, _| Some(&sound_events::ENTITY_SHEEP_HURT),
+        death_sound: |_| Some(&sound_events::ENTITY_SHEEP_DEATH),
+        sheep_loot_state: |sheep| Some((sheep.color(), sheep.is_sheared())),
+        ..animal::living_props()
+    };
 }
 
-impl Animal for SheepEntity {
-    fn animal_base(&self) -> &AnimalBase {
-        &self.animal_base
-    }
-
-    fn is_food(&self, item_stack: &ItemStack) -> bool {
-        SheepEntity::is_food(item_stack)
-    }
-}
-
-impl Mob for SheepEntity {
-    fn mob_base(&self) -> &MobBase {
-        &self.mob_base
-    }
-
-    fn tick_goal_selectors(&self, entity: &SharedEntity) {
-        PathfinderMob::tick_pathfinder_goal_selectors(self, entity);
-    }
-
-    fn tick_path_navigation(&self) {
-        PathfinderMob::tick_pathfinder_path_navigation(self);
-    }
-
-    fn custom_server_ai_step(&self) {
-        Animal::custom_server_ai_step_animal(self);
-    }
-
-    fn ambient_sound(&self) -> Option<SoundEventRef> {
-        Some(&sound_events::ENTITY_SHEEP_AMBIENT)
-    }
-
-    fn ate(&self) {
-        // VANILLA CLIENT-LOCAL: `LivingEntity.ate` only spawns the eating particles.
-        self.set_sheared(false);
-        if self.can_age_up() {
-            self.age_up(ATE_AGE_UP_SECONDS, false);
-        }
-    }
-
-    fn finalize_spawn(
-        &self,
-        world: &Arc<World>,
-        difficulty: DifficultyInstance,
-        spawn_reason: EntitySpawnReason,
-        group_data: Option<SpawnGroupData>,
-    ) -> Option<SpawnGroupData> {
-        let mut random = LegacyRandom::from_seed(rand::random());
-        let color = match world.biome_at(self.block_position()) {
-            Some(biome) => SheepEntity::random_sheep_color(biome, &mut random),
-            None => TEMPERATE_SPAWN_CONFIGURATION.get(&mut random),
-        };
-
-        self.set_color(color);
-
-        self.finalize_spawn_ageable_mob(world, difficulty, spawn_reason, group_data)
-    }
-
-    fn mob_interact(&self, player: &Player, hand: InteractionHand) -> InteractionResult {
-        let item_stack = {
-            let inventory = player.inventory.lock();
-            let item_stack = inventory.get_item_in_hand(hand);
-            item_stack.copy_with_count(item_stack.count())
-        };
-
-        if item_stack.is(&vanilla_items::SHEARS) {
-            if !self.ready_for_shearing() {
-                return InteractionResult::Consume;
+impl Shearable for SheepEntity {
+    /// `Sheep.shear`: drops each sheared item one at a time with a small random push.
+    fn shear(&self, world: &World, sound_source: SoundSource, tool: &ItemStack) {
+        world.play_sound_at(
+            &sound_events::ENTITY_SHEEP_SHEAR,
+            sound_source,
+            self.position(),
+            1.0,
+            1.0,
+            None,
+        );
+        for drop in self
+            .living()
+            .shearing_loot(&vanilla_loot_tables::SHEARING_SHEEP, tool)
+        {
+            for _ in 0..drop.count() {
+                let Some(item) = self.spawn_at_location(drop.copy_with_count(1), 1.0) else {
+                    continue;
+                };
+                let jitter = DVec3::new(
+                    f64::from((rand::random::<f32>() - rand::random::<f32>()) * 0.1),
+                    f64::from(rand::random::<f32>() * 0.05),
+                    f64::from((rand::random::<f32>() - rand::random::<f32>()) * 0.1),
+                );
+                item.set_velocity(item.velocity() + jitter);
             }
-            let Some(world) = self.level() else {
-                return InteractionResult::Consume;
-            };
-            self.shear(world.as_ref(), &item_stack);
-            // Vanilla `Sheep.mobInteract` sources the shear game event to the player.
-            self.game_event_with_source_entity(&vanilla_game_events::SHEAR, Some(player));
-            player
-                .inventory
-                .lock()
-                .hurt_item_in_hand(hand, 1, player.has_infinite_materials());
-            return InteractionResult::SuccessServer;
         }
-
-        Animal::mob_interact_animal(self, player, hand)
+        self.set_sheared(true);
     }
 
-    fn mob_flags(&self) -> i8 {
-        *self.entity_data.lock().mob().mob_flags.get()
-    }
-
-    fn set_mob_flags(&self, flags: i8) {
-        self.entity_data.lock().mob_mut().mob_flags.set(flags);
+    fn ready_for_shearing(&self) -> bool {
+        !self.is_sheared() && !self.animal().is_baby()
     }
 }
 
-impl PathfinderMob for SheepEntity {}
+impl EntityTable for SheepEntity {
+    type Layer = AnimalLayer;
+    const ENTITY: EntityProps<Self> = EntityProps {
+        apply_implicit_item_components: Self::entity_apply_implicit_item_components,
+        play_step_sound: Self::entity_play_step_sound,
+        ..animal::entity_props()
+    };
+}
 
 #[cfg(test)]
 mod tests;

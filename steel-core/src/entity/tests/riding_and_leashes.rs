@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::entity::Leashable;
 use crate::entity::leash::{DELAYED_LEASH_DROP_TICKS, LeashAttachment};
-use crate::entity::mob::Mob;
 use crate::entity::next_entity_id;
 
 #[test]
@@ -42,7 +42,7 @@ fn start_riding_entities_links_passenger_and_vehicle() {
     let passenger = PushableTestEntity::shared(1, DVec3::ZERO);
     let vehicle = PushableTestEntity::shared(2, DVec3::ZERO);
 
-    assert!(start_riding_entities(&passenger, &vehicle));
+    assert!(start_riding_entities(&passenger, &vehicle, false));
 
     assert!(passenger.is_passenger());
     assert_eq!(passenger.vehicle().map(|entity| entity.id()), Some(2));
@@ -55,24 +55,23 @@ fn start_riding_entities_links_passenger_and_vehicle() {
 fn failed_save_restore_drops_leash_but_keeps_home_restriction() {
     // Failed save restoration bypasses `onLeashRemoved`, preserving home state.
     init_vanilla_registry();
-    let world_fixture = fresh_test_world("leash_save_restore_failure");
+    let world_fixture = fresh_loaded_test_world("leash_save_restore_failure");
     let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
 
-    let mob = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
+    let mob = ChickenEntity::new(
+        &vanilla_entities::CHICKEN,
         next_entity_id(),
         DVec3::new(8.0, 65.0, 8.0),
         Arc::downgrade(world),
-    ));
+    );
     world
         .try_add_entity(Arc::clone(&mob) as SharedEntity)
         .expect("test entity should attach to the loaded chunk");
     let leashable = mob
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("pig should expose leashable behavior");
 
-    mob.set_home_to(BlockPos::new(8, 65, 8), 5);
+    mob.mob().set_home_to(BlockPos::new(8, 65, 8), 5);
     leashable.set_delayed_leash_attachment(LeashAttachment::Entity(Uuid::nil()));
     for _ in 0..=DELAYED_LEASH_DROP_TICKS {
         mob.advance_tick_count();
@@ -85,7 +84,7 @@ fn failed_save_restore_drops_leash_but_keeps_home_restriction() {
         "an unresolvable save-leash is dropped after 100 ticks"
     );
     assert!(
-        mob.has_home(),
+        mob.mob().has_home(),
         "the failed restore must keep the saved home restriction"
     );
 }
@@ -94,26 +93,22 @@ fn failed_save_restore_drops_leash_but_keeps_home_restriction() {
 fn mob_start_riding_drops_attached_leash() {
     init_vanilla_registry();
 
-    let passenger: SharedEntity = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
-        1,
-        DVec3::ZERO,
-        Weak::new(),
-    ));
+    let passenger: SharedEntity =
+        ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
     let vehicle = PushableTestEntity::shared(2, DVec3::ZERO);
-    let leash_holder: SharedEntity = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
+    let leash_holder: SharedEntity = ChickenEntity::new(
+        &vanilla_entities::CHICKEN,
         3,
         DVec3::new(5.0, 0.0, 0.0),
         Weak::new(),
-    ));
+    );
     let mob = passenger
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("pig should expose leashable behavior");
     assert!(mob.set_leashed_to(&leash_holder));
     assert!(mob.is_leashed());
 
-    assert!(start_riding_entities(&passenger, &vehicle));
+    assert!(start_riding_entities(&passenger, &vehicle, false));
 
     assert!(passenger.is_passenger());
     assert!(
@@ -126,26 +121,18 @@ fn mob_start_riding_drops_attached_leash() {
 fn transfer_leashables_to_holder_moves_valid_mobs() {
     init_vanilla_registry();
 
-    let old_holder: SharedEntity = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
-        1,
-        DVec3::ZERO,
-        Weak::new(),
-    ));
-    let new_holder: SharedEntity = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
-        2,
-        DVec3::ZERO,
-        Weak::new(),
-    ));
-    let leashable: SharedEntity = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
+    let old_holder: SharedEntity =
+        ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
+    let new_holder: SharedEntity =
+        ChickenEntity::new(&vanilla_entities::CHICKEN, 2, DVec3::ZERO, Weak::new());
+    let leashable: SharedEntity = ChickenEntity::new(
+        &vanilla_entities::CHICKEN,
         3,
         DVec3::new(1.0, 0.0, 0.0),
         Weak::new(),
-    ));
+    );
     let mob = leashable
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("pig should expose leashable behavior");
     assert!(mob.set_leashed_to(&old_holder));
 
@@ -164,26 +151,18 @@ fn transfer_leashables_to_holder_moves_valid_mobs() {
 fn transfer_leashables_to_holder_skips_mobs_outside_snap_distance() {
     init_vanilla_registry();
 
-    let old_holder: SharedEntity = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
-        1,
-        DVec3::ZERO,
-        Weak::new(),
-    ));
-    let new_holder: SharedEntity = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
-        2,
-        DVec3::ZERO,
-        Weak::new(),
-    ));
-    let leashable: SharedEntity = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
+    let old_holder: SharedEntity =
+        ChickenEntity::new(&vanilla_entities::CHICKEN, 1, DVec3::ZERO, Weak::new());
+    let new_holder: SharedEntity =
+        ChickenEntity::new(&vanilla_entities::CHICKEN, 2, DVec3::ZERO, Weak::new());
+    let leashable: SharedEntity = ChickenEntity::new(
+        &vanilla_entities::CHICKEN,
         3,
         DVec3::new(20.0, 0.0, 0.0),
         Weak::new(),
-    ));
+    );
     let mob = leashable
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("pig should expose leashable behavior");
     assert!(mob.set_leashed_to(&old_holder));
 
@@ -206,14 +185,10 @@ fn set_leashed_to_notifies_replaced_holder() {
     let old_holder: SharedEntity = Arc::<LeashNotificationTestEntity>::clone(&old_holder_typed);
     let new_holder_typed = LeashNotificationTestEntity::new(2);
     let new_holder: SharedEntity = Arc::<LeashNotificationTestEntity>::clone(&new_holder_typed);
-    let leashable: SharedEntity = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
-        3,
-        DVec3::ZERO,
-        Weak::new(),
-    ));
+    let leashable: SharedEntity =
+        ChickenEntity::new(&vanilla_entities::CHICKEN, 3, DVec3::ZERO, Weak::new());
     let mob = leashable
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("pig should expose leashable behavior");
 
     assert!(mob.set_leashed_to(&old_holder));
@@ -229,14 +204,10 @@ fn tick_leash_notifies_live_holder() {
 
     let holder_typed = LeashNotificationTestEntity::new(1);
     let holder: SharedEntity = Arc::<LeashNotificationTestEntity>::clone(&holder_typed);
-    let leashable: SharedEntity = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
-        3,
-        DVec3::ZERO,
-        Weak::new(),
-    ));
+    let leashable: SharedEntity =
+        ChickenEntity::new(&vanilla_entities::CHICKEN, 3, DVec3::ZERO, Weak::new());
     let mob = leashable
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("pig should expose leashable behavior");
     assert!(mob.set_leashed_to(&holder));
 
@@ -253,14 +224,10 @@ fn tick_leash_snaps_live_holder_past_snap_distance() {
 
     let holder_typed = LeashNotificationTestEntity::with_position(1, DVec3::new(13.0, 0.0, 0.0));
     let holder: SharedEntity = Arc::<LeashNotificationTestEntity>::clone(&holder_typed);
-    let leashable: SharedEntity = Arc::new(PigEntity::new(
-        &vanilla_entities::PIG,
-        3,
-        DVec3::ZERO,
-        Weak::new(),
-    ));
+    let leashable: SharedEntity =
+        ChickenEntity::new(&vanilla_entities::CHICKEN, 3, DVec3::ZERO, Weak::new());
     let mob = leashable
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .expect("pig should expose leashable behavior");
     assert!(mob.set_leashed_to(&holder));
 
@@ -279,7 +246,7 @@ fn start_riding_entities_respects_boarding_cooldown() {
     let vehicle = PushableTestEntity::shared(2, DVec3::ZERO);
     passenger.base().set_boarding_cooldown(2);
 
-    assert!(!start_riding_entities(&passenger, &vehicle));
+    assert!(!start_riding_entities(&passenger, &vehicle, false));
     assert!(!passenger.is_passenger());
     assert!(!vehicle.is_vehicle());
 }
@@ -292,7 +259,7 @@ fn start_riding_entities_rejects_vehicle_cycles() {
     let child = PushableTestEntity::shared(2, DVec3::ZERO);
     EntityBase::restore_passenger_relationship(&root, &child);
 
-    assert!(!start_riding_entities(&root, &child));
+    assert!(!start_riding_entities(&root, &child, false));
     assert_eq!(child.vehicle().map(|entity| entity.id()), Some(1));
     assert_eq!(root.first_passenger().map(|entity| entity.id()), Some(2));
 }
@@ -306,8 +273,8 @@ fn start_riding_entities_inserts_player_passenger_first() {
     let player_passenger =
         KnownMovementTestEntity::shared(3, &vanilla_entities::PLAYER, DVec3::ZERO, DVec3::ZERO);
 
-    assert!(start_riding_entities(&mob_passenger, &vehicle));
-    assert!(start_riding_entities(&player_passenger, &vehicle));
+    assert!(start_riding_entities(&mob_passenger, &vehicle, false));
+    assert!(start_riding_entities(&player_passenger, &vehicle, false));
 
     let passenger_ids = vehicle
         .passengers()
@@ -358,8 +325,8 @@ fn controlled_vehicle_returns_direct_controlled_vehicle_not_root_vehicle() {
     let vehicle = ControlledVehicleTestEntity::shared(2, Some(Arc::clone(&passenger)));
     let root_vehicle = ControlledVehicleTestEntity::shared(3, None);
 
-    assert!(start_riding_entities(&passenger, &vehicle));
-    assert!(start_riding_entities(&vehicle, &root_vehicle));
+    assert!(start_riding_entities(&passenger, &vehicle, false));
+    assert!(start_riding_entities(&vehicle, &root_vehicle, false));
 
     let controlled_vehicle = passenger
         .controlled_vehicle()

@@ -1,3 +1,4 @@
+use std::net::{IpAddr, Ipv4Addr};
 use std::{
     sync::{
         Arc,
@@ -17,7 +18,10 @@ use steel_utils::{
     translations,
 };
 
-use super::{PlayerAdmissionState, Server, fresh_test_world, test_server};
+use crate::server::Server;
+use crate::server::player_admission::PlayerAdmissionState;
+use crate::server::tests::test_server;
+use crate::test_support::fresh_test_world;
 use crate::{
     player::connection::{JavaConnection, JavaNetworkWriter, NetworkConnection, OutboundPacket},
     player::{ClientInformation, GameProfile, Player, PlayerConnection, PlayerSession},
@@ -37,16 +41,17 @@ fn java_test_player(
     let (outgoing_packets, receiver) = mpsc::unbounded_channel();
     let cancel_token = CancellationToken::new();
     let network_writer = Arc::new(AsyncMutex::new(None));
-    let session = Arc::new(PlayerSession::new(10, 10));
+    let session = Arc::new(PlayerSession::new(10, 10, ClientInformation::default()));
     let connection = Arc::new(PlayerConnection::Java(JavaConnection::new(
         outgoing_packets,
         cancel_token,
         None,
         Arc::clone(&network_writer),
         1,
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
         Arc::clone(&session),
     )));
-    let player = Arc::new(Player::new(
+    let player = Player::new(
         GameProfile::new(uuid, "TestPlayer".to_owned(), Vec::new()).expect("valid test profile"),
         connection,
         Arc::clone(&session),
@@ -54,8 +59,7 @@ fn java_test_player(
         Arc::downgrade(server),
         Arc::clone(&server.config),
         1,
-        ClientInformation::default(),
-    ));
+    );
     assert!(session.bind_initial_player(&player));
     (player, receiver, network_writer)
 }
@@ -176,8 +180,8 @@ fn duplicate_login_evicts_relocating_player_and_waits_for_disconnect_admission_r
                 closed: AtomicBool::new(false),
             },
         )));
-        let session = Arc::new(PlayerSession::new(10, 10));
-        let player = Arc::new(Player::new(
+        let session = Arc::new(PlayerSession::new(10, 10, ClientInformation::default()));
+        let player = Player::new(
             GameProfile::new(uuid, "TestPlayer".to_owned(), Vec::new())
                 .expect("valid test profile"),
             connection,
@@ -186,8 +190,7 @@ fn duplicate_login_evicts_relocating_player_and_waits_for_disconnect_admission_r
             Arc::downgrade(&server),
             Arc::clone(&server.config),
             1,
-            ClientInformation::default(),
-        ));
+        );
         assert!(session.bind_initial_player(&player));
 
         assert!(server.online_players.insert(Arc::clone(&player)));

@@ -5,6 +5,8 @@
 
 mod java;
 
+use std::net::{IpAddr, Ipv4Addr};
+
 use enum_dispatch::enum_dispatch;
 use text_components::TextComponent;
 
@@ -107,6 +109,11 @@ pub trait NetworkConnection: Send + Sync {
 
     /// Returns whether the connection is closed.
     fn closed(&self) -> bool;
+
+    /// Returns the remote socket address of the connection.
+    fn ip_address(&self) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    }
 }
 
 /// Concrete player connection type using `enum_dispatch` for zero-cost dispatch.
@@ -152,6 +159,10 @@ impl NetworkConnection for Box<dyn NetworkConnection> {
 
     fn closed(&self) -> bool {
         (**self).closed()
+    }
+
+    fn ip_address(&self) -> IpAddr {
+        (**self).ip_address()
     }
 }
 
@@ -248,13 +259,13 @@ impl Player {
     /// Returns the player's client information settings.
     #[must_use]
     pub fn client_information(&self) -> ClientInformation {
-        self.client_information.lock().clone()
+        self.session.client_information.lock().clone()
     }
 
     /// Updates the player's client information settings.
     pub fn set_client_information(&self, info: ClientInformation) {
         Self::apply_client_information_to_entity_data(&mut self.entity_data.lock(), &info);
-        *self.client_information.lock() = info;
+        *self.session.client_information.lock() = info;
     }
 
     /// Returns the effective view distance for this player.
@@ -263,7 +274,7 @@ impl Player {
     /// the server's configured maximum view distance.
     #[must_use]
     pub fn view_distance(&self) -> u8 {
-        let client_view_distance = self.client_information.lock().view_distance;
+        let client_view_distance = self.session.client_information.lock().view_distance;
         client_view_distance.min(self.world.load().view_distance)
     }
 }

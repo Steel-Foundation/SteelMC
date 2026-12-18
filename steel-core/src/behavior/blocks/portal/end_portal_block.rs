@@ -14,7 +14,9 @@ use crate::block_entity::{
     BlockEntityTicker,
     entities::{EndGatewayBlockEntity, EndPortalBlockEntity},
 };
+use crate::entity::prelude::*;
 use crate::entity::{Entity, InsideBlockEffectCollector};
+use crate::player::Player;
 use crate::portal::PortalKind;
 use crate::world::LevelReader;
 use crate::world::World;
@@ -46,7 +48,7 @@ impl EndPortalBlock {
         }
 
         if dimension_type == &vanilla_dimension_types::THE_END
-            && let Some(player) = entity.as_player()
+            && let Some(player) = entity.cast::<Player>()
             && !player.has_seen_credits()
         {
             player.show_end_credits();
@@ -221,7 +223,10 @@ mod tests {
     use crate::behavior::block::BlockBehavior;
     use crate::behavior::{BlockStateBehaviorExt, init_behaviors};
     use crate::block_entity::entities::{EndGatewayBlockEntity, EndPortalBlockEntity};
+    use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
     use crate::entity::{Entity, EntityBase};
+    use crate::entity::{EntityProps, EntityTable};
     use crate::portal::PortalKind;
     use crate::test_support::{TestLevel, fresh_test_world};
 
@@ -260,6 +265,7 @@ mod tests {
                     DVec3::ZERO,
                     vanilla_entities::ITEM.dimensions,
                     Weak::new(),
+                    WeakSelf::detached(),
                 ),
             }
         }
@@ -275,6 +281,11 @@ mod tests {
         fn entity_type(&self) -> EntityTypeRef {
             &vanilla_entities::ITEM
         }
+    }
+
+    impl EntityTable for TestEntity {
+        type Layer = EntityLayer;
+        const ENTITY: EntityProps<Self> = EntityProps::new();
     }
 
     #[test]

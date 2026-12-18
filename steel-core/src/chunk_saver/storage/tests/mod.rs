@@ -1,6 +1,3 @@
-use std::slice;
-use std::sync::Arc;
-
 use glam::DVec3;
 use rustc_hash::FxHashMap;
 use text_components::TextComponent;
@@ -16,10 +13,8 @@ use steel_worldgen::structure::StructureReferenceSet;
 
 use super::*;
 use crate::bootstrap::init_globals;
-use crate::entity::{
-    DEFAULT_MAX_AIR_SUPPLY, Entity, SharedEntity, entities::EndCrystalEntity, next_entity_id,
-};
-use crate::test_support::{TestEntity, fresh_test_world, insert_ready_full_chunk};
+use crate::entity::DEFAULT_MAX_AIR_SUPPLY;
+use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 
 fn test_structure_piece() -> StructurePiece {
     StructurePiece {

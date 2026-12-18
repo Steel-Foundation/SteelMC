@@ -1057,6 +1057,13 @@ impl ChunkHolder {
         context: &Arc<WorldGenContext>,
         storage: &ChunkStorage,
     ) -> Result<Option<ChunkStatus>, Option<Arc<io::Error>>> {
+        if let Err(error) = context.world().load_poi_column_sync(self.pos) {
+            tracing::error!(
+                chunk = ?self.pos,
+                "Failed to load POI column before chunk load: {error}"
+            );
+        }
+
         let loaded = match storage.load_chunk_sync(
             self.pos,
             self.min_y(),
@@ -1178,6 +1185,13 @@ impl ChunkHolder {
         storage: &Arc<ChunkStorage>,
         thread_pool: &rayon::ThreadPool,
     ) -> Result<bool, ChunkStepError> {
+        if let Err(error) = context.world().load_poi_column(holder.pos).await {
+            tracing::error!(
+                chunk = ?holder.pos,
+                "Failed to load POI column before chunk load: {error}"
+            );
+        }
+
         let loaded = match storage
             .load_chunk(
                 holder.pos,

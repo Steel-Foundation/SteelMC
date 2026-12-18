@@ -17,7 +17,7 @@ use super::{
     command_suggestions_packet, sleep, spawn_blocking,
 };
 use crate::command::signing_context::CommandSigningContext;
-use crate::entity::Entity;
+use crate::entity::EntityMethods as _;
 use crate::world::WorldGameTickTimings;
 
 impl Server {
@@ -180,6 +180,7 @@ impl Server {
             }
         }
         log::info!("Saved {saved} players");
+        self.access_control.save_dirty();
     }
 
     /// The main game tick loop (20 TPS, governed by tick rate manager).

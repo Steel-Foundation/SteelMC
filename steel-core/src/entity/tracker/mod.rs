@@ -20,9 +20,13 @@ use steel_utils::locks::{SyncMutex, SyncRwLock};
 use steel_utils::{ChunkPos, SectionPos};
 
 use crate::chunk::player_chunk_view::PlayerChunkView;
+use crate::entity::Living;
+use crate::entity::PartEntity;
+use crate::entity::component::Components as _;
 use crate::entity::leash::Leashable;
+use crate::entity::prelude::*;
 use crate::entity::{
-    AbstractHurtingProjectile, Entity, EntityMovementSyncPacket, ItemFrame, MobEffectSyncPacket,
+    Entity, EntityMovementSyncPacket, HurtingProjectileBase, ItemFrame, MobEffectSyncPacket,
     ServerEntityMovementSyncState, ServerEntityMovementSyncUpdate, SharedEntity, WeakEntity,
 };
 use crate::maps::MapItemSavedData;
@@ -157,7 +161,7 @@ impl EntityTracker {
     ) {
         // A part reports its parent's type and would get a live tracking range, so skip it
         // as vanilla's `ChunkMap.addEntity` does.
-        if entity.as_part_entity().is_some() {
+        if entity.is_type::<dyn PartEntity>() {
             return;
         }
 
@@ -195,7 +199,7 @@ impl EntityTracker {
                 entity.velocity(),
                 entity.on_ground(),
                 entity.rotation(),
-                entity.head_yaw(),
+                entity.y_head_rot(),
                 entity.entity_type().update_interval,
                 entity.entity_type().track_deltas,
             )),
@@ -377,7 +381,7 @@ impl EntityTracker {
                 return true;
             }
 
-            let frame = entity.as_item_frame();
+            let frame = entity.cast::<dyn ItemFrame>();
             if frame.is_some_and(|frame| !tracked.should_sync_frame(frame)) {
                 return true;
             }
@@ -422,40 +426,39 @@ impl EntityTracker {
 
             let dirty_entity_data = entity.pack_dirty_entity_data();
             let has_dirty_entity_data = dirty_entity_data.is_some();
-            let (predicted_movement, sync_position) = entity.base().take_movement_interpolation();
-
+            let base = entity.base().take_tracker_snapshot();
             let result =
                 tracked
                     .server_entity
                     .lock()
                     .record_send_changes(ServerEntityMovementSyncUpdate {
                         entity_type: entity.entity_type(),
-                        vertical_collision: entity.vertical_collision(),
-                        horizontal_collision: entity.horizontal_collision(),
-                        requires_precise_position: entity.base().requires_precise_position(),
+                        vertical_collision: base.movement_flags.vertical_collision(),
+                        horizontal_collision: base.movement_flags.horizontal_collision(),
+                        requires_precise_position: base.requires_precise_position,
                         entity_id,
                         is_passenger: entity.is_passenger(),
-                        position: entity.position(),
-                        velocity: entity.velocity(),
-                        body_rotation: entity.rotation(),
-                        head_yaw: entity.head_yaw(),
-                        on_ground: entity.on_ground(),
+                        position: base.position,
+                        velocity: base.velocity,
+                        body_rotation: base.rotation,
+                        head_yaw: entity.y_head_rot(),
+                        on_ground: base.movement_flags.on_ground(),
                         uses_stepped_interpolation: entity.uses_stepped_interpolation(),
-                        predicted_movement,
-                        sync_position,
-                        needs_velocity_sync: entity.needs_velocity_sync(),
+                        predicted_movement: base.predicted_movement,
+                        sync_position: base.sync_position,
+                        needs_velocity_sync: base.needs_velocity_sync,
                         has_dirty_entity_data,
                         force_velocity_sync: entity.forces_fall_flying_velocity_sync(),
                         projectile_acceleration_power: entity
-                            .as_hurting_projectile()
-                            .map(AbstractHurtingProjectile::acceleration_power),
+                            .query::<HurtingProjectileBase>()
+                            .map(HurtingProjectileBase::acceleration_power),
                     });
             if result.should_clear_velocity_sync() {
                 entity.clear_velocity_sync();
             }
             result.for_each_packet(|packet| packets_to_broadcast.push((entity_id, packet)));
-            if entity.hurt_marked() {
-                let velocity = entity.velocity();
+            if base.hurt_marked {
+                let velocity = base.velocity;
                 packets_to_broadcast.push((
                     entity_id,
                     EntityMovementSyncPacket::from(CSetEntityMotion::new(entity_id, velocity)),
@@ -471,7 +474,7 @@ impl EntityTracker {
             if let Some(dirty_entity_data) = dirty_entity_data {
                 entity_data_to_broadcast.push((entity_id, dirty_entity_data));
             }
-            if let Some(living) = entity.as_living_entity() {
+            if let Some(living) = entity.cast::<Living<'_>>() {
                 let dirty_attributes = living.drain_dirty_syncable_attributes();
                 if !dirty_attributes.is_empty() {
                     attributes_to_broadcast.push((entity_id, dirty_attributes));
@@ -857,7 +860,7 @@ impl EntityTracker {
 
 fn leash_holder_id(entity: &dyn Entity) -> Option<i32> {
     entity
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .and_then(Leashable::leash_holder)
         .map(|holder| holder.id())
 }
@@ -918,7 +921,7 @@ impl EntitySpawnPairing {
         let pos = entity.spawn_position();
         let vel = entity.velocity();
         let (yaw, pitch) = entity.rotation();
-        let head_yaw = entity.head_yaw();
+        let head_yaw = entity.y_head_rot();
         let entity_type_id = entity.entity_type().id() as i32;
 
         // Convert rotation from degrees to protocol byte format (256th of a full rotation)
@@ -927,7 +930,7 @@ impl EntitySpawnPairing {
         let y_rot = to_angle_byte(yaw);
         let head_y_rot = to_angle_byte(head_yaw);
 
-        let (attributes, equipment) = entity.as_living_entity().map_or_else(
+        let (attributes, equipment) = entity.cast::<Living<'_>>().map_or_else(
             || (Vec::new(), Vec::new()),
             |living| {
                 (

@@ -7,7 +7,7 @@ use super::{
     is_allowed_to_enter_portal, is_nether_dimension_type, mem, nether_portal,
     portal_entity_still_valid,
 };
-use crate::entity::LivingEntity as _;
+use crate::entity::prelude::*;
 use crate::world::player_spawn_finder::PlayerSpawnSearch;
 
 impl Server {
@@ -153,7 +153,7 @@ impl Server {
             return;
         }
 
-        if entity.as_player().is_some() {
+        if entity.is_type::<Player>() {
             self.queue_end_portal_player_return_change(
                 entity,
                 source_world,
@@ -338,7 +338,7 @@ impl Server {
             .find_map(|world| {
                 world
                     .get_entity_by_uuid(uuid)
-                    .and_then(|entity| entity.as_player().map(Player::has_seen_credits))
+                    .and_then(|entity| entity.cast::<Player>().map(Player::has_seen_credits))
             })
     }
 
@@ -379,7 +379,7 @@ impl Server {
         if player.connection.closed() {
             return Err("player is disconnecting".to_owned());
         }
-        if player.get_health() <= 0.0 {
+        if player.living().health() <= 0.0 {
             return Err("cannot change worlds while dead".to_owned());
         }
         if player.has_won_game() {
@@ -534,7 +534,7 @@ impl Server {
         if current_domain == target_domain {
             return Err(format!("already in domain {target_domain}"));
         }
-        if player.get_health() <= 0.0 {
+        if player.living().health() <= 0.0 {
             return Err("player died before the domain switch started".to_owned());
         }
         if player.has_won_game() {
@@ -572,6 +572,11 @@ impl Server {
             );
             return Err("player is not present in the current world".to_owned());
         };
+        // The client keeps its scoreboard across respawns. Clear the source teams while
+        // the player is detached, so later source changes cannot leave stale teams behind.
+        if let Some(scoreboard) = self.scoreboard(&current_domain) {
+            scoreboard.send_team_removals_to(&player);
+        }
         self.jobs.spawn(DomainSwitchJob::new(
             self,
             player,
@@ -603,7 +608,7 @@ impl Server {
         if !entity.is_world_change_token_pending(pending_token) {
             return;
         }
-        let Some(player) = entity.as_player() else {
+        let Some(player) = entity.cast::<Player>() else {
             tracing::error!("world selection request does not belong to a player");
             clear_pending_world_change(&entity, pending_token);
             return;

@@ -21,7 +21,7 @@ pub fn get_total_weight<T>(items: &[T], weight: impl Fn(&T) -> i32) -> i32 {
 ///
 /// # Panics
 /// Panics if the total weight is negative.
-pub fn get_random_item<'a, T, R: Random>(
+pub fn get_random_item<'a, T, R: Random + ?Sized>(
     random: &mut R,
     items: &'a [T],
     weight: impl Fn(&T) -> i32,

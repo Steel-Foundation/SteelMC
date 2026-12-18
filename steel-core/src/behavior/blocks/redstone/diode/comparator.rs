@@ -19,6 +19,7 @@ use crate::behavior::{
     InteractionResult, InventoryAccess, PlacementSource,
 };
 use crate::block_entity::entities::ComparatorBlockEntity;
+use crate::entity::EntityCast as _;
 use crate::entity::{Entity, ItemFrame};
 use crate::loot::{OperationError, OperationResult};
 use crate::player::Player;
@@ -87,7 +88,7 @@ impl ComparatorBlock {
         );
         let frames = world.get_entities_in_aabb_matching(&bounds, |entity| {
             entity
-                .as_item_frame()
+                .cast::<dyn ItemFrame>()
                 .is_some_and(|frame| frame.direction() == direction)
         });
         if frames.len() != 1 {
@@ -95,7 +96,7 @@ impl ComparatorBlock {
         }
         frames[0]
             .as_ref()
-            .as_item_frame()
+            .cast::<dyn ItemFrame>()
             .map(ItemFrame::analog_output)
     }
 
@@ -464,7 +465,10 @@ mod tests {
 
     use super::*;
     use crate::entity::HangingEntity;
+    use crate::entity::WeakSelf;
+    use crate::entity::layer::EntityLayer;
     use crate::entity::{EntityBase, SharedEntity};
+    use crate::entity::{EntityProps, EntityTable};
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 
     struct TestItemFrame {
@@ -483,6 +487,11 @@ mod tests {
         fn entity_type(&self) -> EntityTypeRef {
             &vanilla_entities::ITEM_FRAME
         }
+    }
+
+    impl EntityTable for TestItemFrame {
+        type Layer = EntityLayer;
+        const ENTITY: EntityProps<Self> = EntityProps::new();
     }
 
     impl HangingEntity for TestItemFrame {
@@ -573,6 +582,7 @@ mod tests {
                 DVec3::new(8.5, 64.25, 8.5),
                 vanilla_entities::ITEM_FRAME.dimensions,
                 Arc::downgrade(world),
+                WeakSelf::detached(),
             ),
             direction: Direction::North,
             analog_output: 6,
