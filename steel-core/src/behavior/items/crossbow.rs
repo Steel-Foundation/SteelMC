@@ -147,7 +147,6 @@ impl CrossbowItem {
         }
 
         let shooter: SharedEntity = Arc::<Player>::clone(player);
-        let weapon_item = weapon.item();
         self.shoot(
             world,
             player,
@@ -160,7 +159,8 @@ impl CrossbowItem {
             true,
         );
         // TODO: Trigger SHOT_CROSSBOW once advancement criteria exist.
-        player.award_stat(&vanilla_stat_types::ITEM_USED, weapon_item);
+        // Read after shooting: a crossbow broken by this shot awards the stat to air.
+        player.award_stat(&vanilla_stat_types::ITEM_USED, weapon.item());
     }
 
     fn get_shot_pitch(index: usize) -> f32 {
@@ -236,23 +236,26 @@ impl ItemBehavior for CrossbowItem {
         let progress = (self.get_use_duration(stack, &user.living()) - ticks_remaining) as f32
             / charge_duration as f32;
 
+        // Separate comparisons: a zero charge duration yields NaN progress, which
+        // must fail every check.
         if progress < START_SOUND_PROGRESS {
             self.reset_loading_sounds();
-        } else {
+        }
+        if progress >= START_SOUND_PROGRESS {
             play_loading_sound_once(
                 &self.start_sound_played,
                 world,
                 entity,
                 charging_sounds.start,
             );
-            if progress >= MID_SOUND_PROGRESS {
-                play_loading_sound_once(
-                    &self.mid_load_sound_played,
-                    world,
-                    entity,
-                    charging_sounds.mid,
-                );
-            }
+        }
+        if progress >= MID_SOUND_PROGRESS {
+            play_loading_sound_once(
+                &self.mid_load_sound_played,
+                world,
+                entity,
+                charging_sounds.mid,
+            );
         }
 
         if progress >= FULL_CHARGE_PROGRESS
@@ -381,7 +384,8 @@ fn random_pitch(range: f32, base: f32, offset: f32) -> f32 {
 
 fn get_power_for_time(time_held: i32, crossbow: &ItemStack) -> f32 {
     let power = time_held as f32 / get_charge_duration(crossbow) as f32;
-    power.min(MAX_POWER)
+    // Not `f32::min`: NaN (zero charge duration) must stay NaN.
+    if power > MAX_POWER { MAX_POWER } else { power }
 }
 
 fn is_charged(stack: &ItemStack) -> bool {

@@ -176,19 +176,15 @@ pub trait ProjectileWeaponItem: Send + Sync {
             direction = -direction;
 
             let mut projectile = projectile.clone();
-            let Some(entity) =
+            if let Some(entity) =
                 self.create_projectile(world, shooter_ref, weapon, &mut projectile, is_crit)
-            else {
-                continue;
-            };
-            // Skip durability loss when nothing was fired.
-            if spawn_projectile(world, entity, &mut projectile, |entity| {
-                self.shoot_projectile(shooter, &entity, index, power, uncertainty, angle);
-            })
-            .is_none()
             {
-                continue;
+                let _ = spawn_projectile(world, entity, &mut projectile, |entity| {
+                    self.shoot_projectile(shooter, &entity, index, power, uncertainty, angle);
+                });
             }
+
+            // Damage the weapon even when the projectile could not be spawned.
 
             let durability = self.get_durability_use(&projectile);
             let weapon_item = weapon.item();
