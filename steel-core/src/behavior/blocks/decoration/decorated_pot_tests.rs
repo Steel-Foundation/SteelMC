@@ -9,9 +9,9 @@ use steel_registry::data_components::vanilla_components::{
     ItemStackTemplate, POT_DECORATIONS, PotDecorations,
 };
 use steel_registry::item_stack::ItemStack;
-use steel_registry::{vanilla_blocks, vanilla_items};
+use steel_registry::{vanilla_blocks, vanilla_enchantments, vanilla_items};
 use steel_utils::types::{InteractionHand, UpdateFlags};
-use steel_utils::{BlockPos, ChunkPos, Direction};
+use steel_utils::{BlockPos, ChunkPos, Direction, Downcast as _};
 
 use super::DecoratedPotBlock;
 use crate::behavior::{
@@ -20,9 +20,13 @@ use crate::behavior::{
 use crate::block_entity::entities::DecoratedPotBlockEntity;
 use crate::block_entity::{BlockEntity as _, SharedBlockEntity};
 use crate::bootstrap::init_globals;
+use crate::entity::entities::ItemEntity;
+use crate::entity::{Entity as _, next_entity_id};
 use crate::inventory::lock::ContainerLockGuard;
+use crate::player::game_mode::block_breaking::BlockBreakAction;
 use crate::test_support::{
-    TestPlayerBuilder, TestWorld, fresh_test_world, insert_ready_full_chunk,
+    TestPlayerBuilder, TestWorld, dropped_items, enchanted_item, fresh_test_world,
+    insert_ready_full_chunk,
 };
 
 const POT_POS: BlockPos = BlockPos::new(8, 64, 8);
@@ -129,6 +133,66 @@ fn inserts_one_item_per_use_and_only_the_stored_item() {
     let stored = pot_item(&pot_entity(&fixture));
     assert!(stored.is(&vanilla_items::STONE));
     assert_eq!(stored.count(), 2);
+}
+
+fn break_decorated_pot(key: &'static str, tool: ItemStack) -> Vec<ItemStack> {
+    let fixture = pot_world(key);
+    let world = &fixture.world;
+    decorate(&pot_entity(&fixture));
+    let player = TestPlayerBuilder::new(Arc::clone(world), "PotMiner", next_entity_id()).build();
+    player
+        .base()
+        .set_position_local(POT_POS.west().get_bottom_center());
+    player.inventory.lock().set_selected_item(tool);
+
+    player.block_breaking.lock().handle_block_break_action(
+        &player,
+        world,
+        POT_POS,
+        BlockBreakAction::Start,
+        Direction::Up,
+    );
+
+    assert!(world.get_block_entity(POT_POS).is_none());
+    dropped_items(world, POT_POS.get_center())
+        .iter()
+        .map(|drop| {
+            drop.downcast_ref::<ItemEntity>()
+                .expect("dropped item")
+                .item()
+        })
+        .collect()
+}
+
+#[test]
+fn breaking_a_pot_by_hand_or_with_silk_touch_preserves_its_decorations() {
+    init_globals();
+    let silk_touch = enchanted_item(
+        &vanilla_items::DIAMOND_PICKAXE,
+        vanilla_enchantments::SILK_TOUCH.key.clone(),
+        1,
+    );
+    for (key, tool) in [
+        ("decorated_pot_player_break", ItemStack::empty()),
+        ("decorated_pot_silk_touch", silk_touch),
+    ] {
+        let drops = break_decorated_pot(key, tool);
+        assert_eq!(drops.len(), 1);
+        assert!(drops[0].is(&vanilla_items::DECORATED_POT));
+        assert_eq!(drops[0].get(POT_DECORATIONS), Some(&decorations()));
+    }
+}
+
+#[test]
+fn breaking_a_pot_with_a_plain_pickaxe_drops_the_sherds() {
+    init_globals();
+    let drops = break_decorated_pot(
+        "decorated_pot_pickaxe",
+        ItemStack::new(&vanilla_items::DIAMOND_PICKAXE),
+    );
+    assert_eq!(drops.len(), 2);
+    assert!(drops.contains(&ItemStack::new(&vanilla_items::ANGLER_POTTERY_SHERD)));
+    assert!(drops.contains(&ItemStack::new(&vanilla_items::BRICK)));
 }
 
 #[test]

@@ -265,12 +265,8 @@ impl BlockBehavior for DecoratedPotBlock {
         state: BlockStateId,
         context: &BlockLootContext<'_>,
     ) -> Option<Vec<ItemStack>> {
-        // Non-player breaks leave the block entity off the context; the loot table
-        // reads it from the world as well.
-        let live_block_entity = context.world().get_block_entity(context.pos());
         let decorations = context
-            .block_entity()
-            .or(live_block_entity.as_deref())?
+            .block_entity()?
             .downcast_ref::<DecoratedPotBlockEntity>()?
             .decorations();
         let sherds = [

@@ -421,6 +421,15 @@ impl World {
         state: BlockStateId,
         context: &BlockLootContext<'_>,
     ) -> Vec<ItemStack> {
+        // Player breaks retain the entity across removal. For live blocks, resolve
+        // it once so the behavior and loot table see the same entity.
+        let live_block_entity;
+        let context = if state.has_block_entity() && context.block_entity().is_none() {
+            live_block_entity = context.world().get_block_entity(context.pos());
+            &context.with_block_entity(live_block_entity.as_deref())
+        } else {
+            context
+        };
         let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
         behavior
             .get_drops(state, context)
@@ -444,7 +453,6 @@ impl World {
             .world()
             .with_loot_random(Some(loot_table), 0, |rng| {
                 let empty_tool = ItemStack::empty();
-                let block_entity = context.world().get_block_entity(context.pos());
                 let mut ctx = LootContext::new(rng)
                     .with_world(context.world())
                     .with_tool(context.tool().unwrap_or(&empty_tool))
@@ -452,8 +460,8 @@ impl World {
                     .with_block_state(state)
                     .with_origin(context.pos().get_center())
                     .with_dynamic_drops(context.dynamic_drops());
-                if let Some(block_entity) = &block_entity {
-                    ctx = ctx.with_block_entity(block_entity.as_ref());
+                if let Some(block_entity) = context.block_entity() {
+                    ctx = ctx.with_block_entity(block_entity);
                 }
                 let entity_equipment = context.entity().and_then(loot_equipment);
                 if let Some(entity) = context.entity() {
