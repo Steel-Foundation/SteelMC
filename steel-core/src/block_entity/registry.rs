@@ -190,6 +190,7 @@ pub fn init_block_entities() {
             HANGING_SIGN => SignBlockEntity::new_hanging,
             CHEST => ChestBlockEntity::new,
             BARREL => BarrelBlockEntity::new,
+            BREWING_STAND => BrewingStandBlockEntity::new,
             BEACON => BeaconBlockEntity::new,
             CONDUIT => ConduitBlockEntity::new,
             FURNACE => FurnaceBlockEntity::new,

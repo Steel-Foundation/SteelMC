@@ -105,6 +105,7 @@ mod generator_functions;
 mod shared_structs;
 mod tags;
 
+const DATAPACK_ROOT: &str = "../steel-utils/build_assets/builtin_datapacks/minecraft";
 const ADVANCEMENTS: &str = "advancements";
 const ATTRIBUTES: &str = "attributes";
 const BLOCKS: &str = "blocks";
