@@ -40,6 +40,7 @@ use crate::entity::Entity;
 pub use crate::entity::layer::abstract_minecart::AbstractMinecartBase;
 pub use crate::entity::layer::display::DisplayBase;
 pub use crate::entity::layer::living_entity::component::LivingEntityBase;
+pub use crate::entity::layer::neutral_mob::NeutralMobBase;
 pub use crate::entity::layer::projectile::ProjectileBase;
 pub use crate::entity::layer::projectile::arrow::ArrowBase;
 pub use crate::entity::layer::projectile::fireball::FireballItem;

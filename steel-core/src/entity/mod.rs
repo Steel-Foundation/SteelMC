@@ -779,7 +779,7 @@ pub use callback::{
 pub use cast::EntityCapabilityQuery;
 pub use cast::{EntityCast, EntityCastTarget};
 pub use conversion::{AfterConversion, ConversionParams, ConversionType};
-pub(crate) use layer::{ageable, animal, block_attached, living_entity, mob, monster};
+pub(crate) use layer::{ageable, animal, block_attached, living_entity, mob, monster, neutral_mob};
 pub use layer::{entity, projectile};
 
 /// [`Entity`] and the traits that extend it, for `use crate::entity::prelude::*`.
@@ -794,6 +794,7 @@ pub mod prelude {
     pub use super::layer::hierarchy::*;
     pub use super::living_entity::Parts as _;
     pub use super::mob::Parts as _;
+    pub use super::neutral_mob::Parts as _;
     pub use super::projectile::Parts as _;
     pub use super::projectile::throwable_item::Parts as _;
     pub use super::projectile::thrown_potion::ThrownPotion as _;
@@ -833,6 +834,7 @@ pub use layer::living_entity::component::{
     LivingTravelInput, MobEffectAddResult, MobEffectInstance, MobEffectSyncChange,
     MobEffectSyncPacket,
 };
+pub use layer::neutral_mob::{NeutralMob, NeutralMobBase};
 pub use leash::Leashable;
 pub(crate) use manager::EntityCollisionCandidates;
 #[cfg(feature = "benchmark-support")]

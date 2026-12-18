@@ -9,7 +9,8 @@ use crate::entity::layer::{AbstractArrowLayer, PathfinderLayer};
 use crate::entity::{
     AbstractMinecartMethods, AbstractWindCharge, Ageable, AgeableMethods, Animal, AnimalMethods,
     ContainerUser, Enemy, Entity, HangingEntity, ItemFrame, ItemSteerable, Leashable, Living,
-    LivingMethods, Mob, MobMethods, PartEntity, Projectile, ProjectileMethods, Shearable,
+    LivingMethods, Mob, MobMethods, NeutralMob, PartEntity, Projectile, ProjectileMethods,
+    Shearable,
 };
 
 /// Type and capability queries for any entity, including `dyn Entity`.
@@ -108,7 +109,15 @@ macro_rules! layer_views {
     };
 }
 
-layer_views!(AbstractMinecart, Ageable, Animal, Living, Mob, Projectile);
+layer_views!(
+    AbstractMinecart,
+    Ageable,
+    Animal,
+    Living,
+    Mob,
+    NeutralMob,
+    Projectile
+);
 
 impl<'a> EntityCastTarget<'a> for PathfinderLayer {
     type Output = Mob<'a>;
