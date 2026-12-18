@@ -46,6 +46,13 @@ impl PlayerChunkView {
         self.center.0.y + i32::from(self.view_distance) + 1
     }
 
+    /// Returns the number of chunk positions in the bounding square of this view.
+    #[must_use]
+    pub const fn bounding_box_len(&self) -> usize {
+        let side = (self.view_distance as usize) * 2 + 3;
+        side * side
+    }
+
     /// Checks if the given chunk position is within the view.
     #[must_use]
     pub fn contains(&self, pos: ChunkPos) -> bool {

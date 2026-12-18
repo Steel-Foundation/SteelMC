@@ -656,19 +656,19 @@ impl Server {
         if !world.contains_player(player) {
             return;
         }
-        let sent_chunks = {
+        let newly_sent_chunks = {
             let mut sender = player.chunk_sender().lock();
             sender.commit_batch(&batch, encoded, connection, &player.chunk_send_epoch)
         };
 
-        if sent_chunks.is_empty() {
+        if newly_sent_chunks.is_empty() {
             return;
         }
 
         let sent_chunks = player.chunk_sender().lock().sent_chunks_snapshot();
         world
             .entity_tracker()
-            .update_player(player, &view, |chunk| sent_chunks.contains(&chunk));
+            .update_player_with_sent_chunks(player, &view, &sent_chunks);
     }
 
     #[tracing::instrument(level = "trace", skip(self, workers), name = "tick_worlds")]

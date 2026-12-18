@@ -89,7 +89,7 @@ impl ChunkMap {
         let sent_chunks = player.chunk_sender().lock().sent_chunks_snapshot();
         world
             .entity_tracker()
-            .update_player(player, &new_view, |chunk| sent_chunks.contains(&chunk));
+            .update_player_with_sent_chunks(player, &new_view, &sent_chunks);
     }
 
     /// Removes a player from the chunk map.

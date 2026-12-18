@@ -7,7 +7,8 @@
 use std::{mem, sync::Arc};
 
 use glam::DVec3;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
+use scc::hash_map::Entry;
 
 use steel_protocol::packets::game::{
     AttributeSnapshot, CAddEntity, CRemoveEntities, CSetEntityData, CSetEntityLink,
@@ -36,9 +37,18 @@ const BLOCKS_PER_CHUNK: f64 = 16.0;
 const FRAMED_MAP_SYNC_INTERVAL_TICKS: i32 = 10;
 
 /// World-level entity tracker.
+///
+/// Lock hierarchy (never reversed, leaf locks never nest or invoke callbacks):
+/// 1. `entities` entry/read/update
+/// 2. `TrackedEntity::seen_by`
+/// 3. `entities_by_chunk` or `player_seen_entities` (leaf locks)
 pub struct EntityTracker {
     /// Maps entity ID to its tracking data.
     entities: scc::HashMap<i32, TrackedEntity>,
+    /// Spatial index mapping each chunk to the entity IDs currently registered in it.
+    entities_by_chunk: SyncRwLock<FxHashMap<ChunkPos, FxHashSet<i32>>>,
+    /// Reverse index mapping each player entity ID to the entity IDs currently tracking them.
+    player_seen_entities: SyncRwLock<FxHashMap<i32, FxHashSet<i32>>>,
 }
 
 /// Packet sinks used by [`EntityTracker::send_changes`].
@@ -139,6 +149,8 @@ impl EntityTracker {
     pub fn new() -> Self {
         Self {
             entities: scc::HashMap::new(),
+            entities_by_chunk: SyncRwLock::new(FxHashMap::default()),
+            player_seen_entities: SyncRwLock::new(FxHashMap::default()),
         }
     }
 
@@ -211,10 +223,15 @@ impl EntityTracker {
             seen_by: SyncRwLock::new(players_to_notify),
         };
 
-        assert!(
-            self.entities.insert_sync(entity_id, tracked_entity).is_ok(),
-            "entity {entity_id} is already tracked"
-        );
+        match self.entities.entry_sync(entity_id) {
+            Entry::Vacant(vacant) => {
+                let occupied = vacant.insert_entry(tracked_entity);
+                self.index_entity_chunk(registered_chunk, entity_id);
+                self.index_players_seen(&player_ids_to_notify, entity_id);
+                drop(occupied);
+            }
+            Entry::Occupied(_) => panic!("entity {entity_id} is already tracked"),
+        }
 
         // Send spawn packets to all nearby players
         for player_id in player_ids_to_notify {
@@ -226,14 +243,29 @@ impl EntityTracker {
 
     /// Stops tracking an entity and sends despawn to all tracking players.
     pub fn remove(&self, entity_id: i32, get_player: impl Fn(i32) -> Option<Arc<Player>>) {
-        if let Some((_, tracked)) = self.entities.remove_sync(&entity_id) {
+        let removed = match self.entities.entry_sync(entity_id) {
+            Entry::Occupied(entry) => {
+                let registered_chunk = entry.get().registered_chunk;
+                self.unindex_entity_chunk(registered_chunk, entity_id);
+                let seen_by_players: Vec<i32> = {
+                    let seen_by = entry.get().seen_by.read();
+                    self.unindex_players_seen(&seen_by, entity_id);
+                    seen_by.iter().copied().collect()
+                };
+                let (_, tracked) = entry.remove_entry();
+                Some((tracked, seen_by_players))
+            }
+            Entry::Vacant(_) => None,
+        };
+
+        if let Some((tracked, seen_by_players)) = removed {
             let entity = tracked.entity.upgrade();
             // Send despawn to all tracking players
-            for player_id in tracked.seen_by.read().iter() {
-                if let Some(player) = get_player(*player_id) {
+            for player_id in seen_by_players {
+                if let Some(player) = get_player(player_id) {
                     if let Some(entity) = &entity
                         && let Some(packet) =
-                            self.vehicle_passenger_packet_for_player(entity.as_ref(), *player_id)
+                            self.vehicle_passenger_packet_for_player(entity.as_ref(), player_id)
                     {
                         player.send_packet(packet);
                     }
@@ -243,16 +275,68 @@ impl EntityTracker {
         }
     }
 
-    /// Refreshes the tracked-entity set for one player.
+    /// Refreshes the tracked-entity set for one player using a known sent-chunk set.
     ///
-    /// Mirrors vanilla `TrackedEntity.updatePlayer`: each tracked entity checks
-    /// whether the player tracks the entity chunk, passes the entity-specific
-    /// broadcast predicate, and is inside the effective horizontal range.
-    pub fn update_player(
+    /// Chooses the smallest iteration domain among the player's sent chunks,
+    /// chunks containing tracked entities, and the player's chunk view.
+    pub fn update_player_with_sent_chunks(
+        &self,
+        player: &Player,
+        view: &PlayerChunkView,
+        sent_chunks: &FxHashSet<ChunkPos>,
+    ) {
+        let player_id = player.id();
+        let mut candidates = self.player_seen_snapshot(player_id);
+
+        {
+            let by_chunk = self.entities_by_chunk.read();
+            let indexed_len = by_chunk.len();
+            let sent_len = sent_chunks.len();
+            let view_len = view.bounding_box_len();
+
+            if sent_len <= indexed_len && sent_len <= view_len {
+                for &chunk in sent_chunks {
+                    if view.contains(chunk)
+                        && let Some(ids) = by_chunk.get(&chunk)
+                    {
+                        candidates.extend(ids.iter().copied());
+                    }
+                }
+            } else if indexed_len <= view_len {
+                for (&chunk, ids) in by_chunk.iter() {
+                    if view.contains(chunk) && sent_chunks.contains(&chunk) {
+                        candidates.extend(ids.iter().copied());
+                    }
+                }
+            } else {
+                view.for_each(|chunk| {
+                    if sent_chunks.contains(&chunk)
+                        && let Some(ids) = by_chunk.get(&chunk)
+                    {
+                        candidates.extend(ids.iter().copied());
+                    }
+                });
+            }
+        }
+
+        if candidates.is_empty() {
+            return;
+        }
+
+        self.evaluate_candidates_for_player(
+            player,
+            view,
+            |chunk| sent_chunks.contains(&chunk),
+            candidates,
+        );
+    }
+
+    fn evaluate_candidates_for_player(
         &self,
         player: &Player,
         view: &PlayerChunkView,
         is_chunk_sent: impl Fn(ChunkPos) -> bool,
+        candidates: FxHashSet<i32>,
     ) {
         let player_id = player.id();
         let player_pos = player.position();
@@ -262,45 +346,51 @@ impl EntityTracker {
         let mut entities_to_spawn = Vec::new();
         let mut dead_entities = Vec::new();
 
-        self.entities.iter_sync(|entity_id, tracked| {
-            let entity_id = *entity_id;
-            let Some(entity) = tracked.entity.upgrade() else {
-                dead_entities.push(entity_id);
-                return true;
-            };
+        for entity_id in candidates {
+            let despawned_entity = self.entities.read_sync(&entity_id, |_, tracked| {
+                let Some(entity) = tracked.entity.upgrade() else {
+                    dead_entities.push(entity_id);
+                    return None;
+                };
 
-            let visible = !entity.is_removed()
-                && entity_id != player_id
-                && view.contains(tracked.registered_chunk)
-                && is_chunk_sent(tracked.registered_chunk)
-                && entity.broadcast_to_player(player)
-                && is_within_tracking_distance(
-                    entity.position(),
-                    player_pos,
-                    effective_tracking_range(entity.as_ref(), tracked.tracking_range),
-                    player_view_distance,
-                );
+                let visible = !entity.is_removed()
+                    && entity_id != player_id
+                    && view.contains(tracked.registered_chunk)
+                    && is_chunk_sent(tracked.registered_chunk)
+                    && entity.broadcast_to_player(player)
+                    && is_within_tracking_distance(
+                        entity.position(),
+                        player_pos,
+                        effective_tracking_range(entity.as_ref(), tracked.tracking_range),
+                        player_view_distance,
+                    );
 
-            let mut despawn = false;
-            {
+                // Steady-state movement rarely changes visibility; avoid taking a write lock.
+                if tracked.seen_by.read().contains(&player_id) == visible {
+                    return None;
+                }
+
                 let mut seen_by = tracked.seen_by.write();
                 if visible {
                     if seen_by.insert(player_id) {
+                        self.index_player_seen(player_id, entity_id);
                         entities_to_spawn.push(Arc::clone(&entity));
                     }
+                    None
                 } else if seen_by.remove(&player_id) {
-                    despawn = true;
+                    self.unindex_player_seen(player_id, entity_id);
+                    Some(entity)
+                } else {
+                    None
                 }
-            }
+            });
 
-            if despawn {
+            if let Some(Some(entity)) = despawned_entity {
                 let vehicle_packet =
                     self.vehicle_passenger_packet_for_player(entity.as_ref(), player_id);
                 entities_to_despawn.push((entity_id, vehicle_packet));
             }
-
-            true
-        });
+        }
 
         for (entity_id, vehicle_packet) in entities_to_despawn {
             if let Some(packet) = vehicle_packet {
@@ -573,20 +663,29 @@ impl EntityTracker {
     ///
     /// Mirrors vanilla `ChunkMap.removeEntity` calling `TrackedEntity.removePlayer` for each
     /// tracked entity before the player leaves the world.
+    ///
+    /// A player with no seen entity returns early via the reverse index without scanning
+    /// tracked entities. Dead entities are still pruned by [`EntityTracker::send_changes`]
+    /// on its regular full pass, so this early return does not reintroduce a global scan.
     pub fn on_player_leave(&self, player: &Player) {
         let player_id = player.id();
-        let mut entities_to_despawn = Vec::new();
+        let Some(seen_entities) = self.player_seen_entities.write().remove(&player_id) else {
+            return;
+        };
+
+        let mut entities_to_despawn = Vec::with_capacity(seen_entities.len());
         let mut dead_entities = Vec::new();
 
-        self.entities.iter_sync(|entity_id, tracked| {
-            if tracked.seen_by.write().remove(&player_id) {
-                entities_to_despawn.push(*entity_id);
-            }
-            if tracked.entity.strong_count() == 0 {
-                dead_entities.push(*entity_id);
-            }
-            true
-        });
+        for entity_id in seen_entities {
+            self.entities.read_sync(&entity_id, |_, tracked| {
+                if tracked.seen_by.write().remove(&player_id) {
+                    entities_to_despawn.push(entity_id);
+                }
+                if tracked.entity.strong_count() == 0 {
+                    dead_entities.push(entity_id);
+                }
+            });
+        }
 
         for entity_id in entities_to_despawn {
             player.send_packet(CRemoveEntities::single(entity_id));
@@ -604,7 +703,6 @@ impl EntityTracker {
     pub fn on_entity_section_change(
         &self,
         entity_id: i32,
-        old_chunk: ChunkPos,
         new_chunk: ChunkPos,
         get_players_in_chunk: impl Fn(ChunkPos) -> Vec<i32>,
         get_player: impl Fn(i32) -> Option<Arc<Player>>,
@@ -614,8 +712,10 @@ impl EntityTracker {
         let mut entity_to_spawn = None;
 
         self.entities.update_sync(&entity_id, |_, tracked| {
-            if old_chunk != new_chunk {
+            let prev_chunk = tracked.registered_chunk;
+            if prev_chunk != new_chunk {
                 tracked.registered_chunk = new_chunk;
+                self.move_entity_chunk(prev_chunk, new_chunk, entity_id);
             }
 
             let Some(entity) = tracked.entity.upgrade() else {
@@ -634,6 +734,7 @@ impl EntityTracker {
             let mut seen_by = tracked.seen_by.write();
             players_to_remove.extend(seen_by.difference(&new_seen_by).copied());
             players_to_add.extend(new_seen_by.difference(&seen_by).copied());
+            self.update_players_seen(&players_to_remove, &players_to_add, entity_id);
             *seen_by = new_seen_by;
             entity_to_spawn = Some(entity);
         });
@@ -687,6 +788,7 @@ impl EntityTracker {
             let mut seen_by = tracked.seen_by.write();
             players_to_remove.extend(seen_by.difference(&new_seen_by).copied());
             players_to_add.extend(new_seen_by.difference(&seen_by).copied());
+            self.update_players_seen(&players_to_remove, &players_to_add, entity_id);
             *seen_by = new_seen_by;
             entity_to_spawn = Some(entity);
         });
@@ -732,7 +834,115 @@ impl EntityTracker {
     fn remove_dead_entity(&self, entity_id: i32) {
         // Note: We don't send despawn packets here because the players
         // will get updated via player view changes or explicit removals.
-        let _ = self.entities.remove_sync(&entity_id);
+        if let Entry::Occupied(entry) = self.entities.entry_sync(entity_id)
+            && entry.get().entity.strong_count() == 0
+        {
+            let registered_chunk = entry.get().registered_chunk;
+            self.unindex_entity_chunk(registered_chunk, entity_id);
+            {
+                let seen_by = entry.get().seen_by.read();
+                self.unindex_players_seen(&seen_by, entity_id);
+            }
+            let _ = entry.remove_entry();
+        }
+    }
+
+    fn index_entity_chunk(&self, chunk: ChunkPos, entity_id: i32) {
+        self.entities_by_chunk
+            .write()
+            .entry(chunk)
+            .or_default()
+            .insert(entity_id);
+    }
+
+    fn unindex_entity_chunk(&self, chunk: ChunkPos, entity_id: i32) {
+        let mut by_chunk = self.entities_by_chunk.write();
+        if let Some(ids) = by_chunk.get_mut(&chunk) {
+            ids.remove(&entity_id);
+            if ids.is_empty() {
+                by_chunk.remove(&chunk);
+            }
+        }
+    }
+
+    fn move_entity_chunk(&self, old_chunk: ChunkPos, new_chunk: ChunkPos, entity_id: i32) {
+        let mut by_chunk = self.entities_by_chunk.write();
+        if let Some(ids) = by_chunk.get_mut(&old_chunk) {
+            ids.remove(&entity_id);
+            if ids.is_empty() {
+                by_chunk.remove(&old_chunk);
+            }
+        }
+        by_chunk.entry(new_chunk).or_default().insert(entity_id);
+    }
+
+    fn player_seen_snapshot(&self, player_id: i32) -> FxHashSet<i32> {
+        self.player_seen_entities
+            .read()
+            .get(&player_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn index_player_seen(&self, player_id: i32, entity_id: i32) {
+        self.player_seen_entities
+            .write()
+            .entry(player_id)
+            .or_default()
+            .insert(entity_id);
+    }
+
+    fn unindex_player_seen(&self, player_id: i32, entity_id: i32) {
+        let mut seen = self.player_seen_entities.write();
+        if let Some(ids) = seen.get_mut(&player_id) {
+            ids.remove(&entity_id);
+            if ids.is_empty() {
+                seen.remove(&player_id);
+            }
+        }
+    }
+
+    fn index_players_seen(&self, player_ids: &[i32], entity_id: i32) {
+        if player_ids.is_empty() {
+            return;
+        }
+        let mut seen = self.player_seen_entities.write();
+        for &player_id in player_ids {
+            seen.entry(player_id).or_default().insert(entity_id);
+        }
+    }
+
+    fn unindex_players_seen(&self, player_ids: &FxHashSet<i32>, entity_id: i32) {
+        if player_ids.is_empty() {
+            return;
+        }
+        let mut seen = self.player_seen_entities.write();
+        for &player_id in player_ids {
+            if let Some(ids) = seen.get_mut(&player_id) {
+                ids.remove(&entity_id);
+                if ids.is_empty() {
+                    seen.remove(&player_id);
+                }
+            }
+        }
+    }
+
+    fn update_players_seen(&self, removed: &[i32], added: &[i32], entity_id: i32) {
+        if removed.is_empty() && added.is_empty() {
+            return;
+        }
+        let mut seen = self.player_seen_entities.write();
+        for &player_id in removed {
+            if let Some(ids) = seen.get_mut(&player_id) {
+                ids.remove(&entity_id);
+                if ids.is_empty() {
+                    seen.remove(&player_id);
+                }
+            }
+        }
+        for &player_id in added {
+            seen.entry(player_id).or_default().insert(entity_id);
+        }
     }
 
     fn visible_players_for_entity(
@@ -1001,6 +1211,9 @@ fn direct_player_passenger_delta(
         .filter(|entity_id| get_player(*entity_id).is_some())
         .collect()
 }
+
+#[cfg(feature = "benchmark-support")]
+pub mod benchmark_support;
 
 #[cfg(test)]
 mod tests;
