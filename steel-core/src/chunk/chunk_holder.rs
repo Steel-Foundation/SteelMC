@@ -739,10 +739,8 @@ impl ChunkHolder {
 
         let step = GENERATION_PYRAMID.get_step_to(ChunkStatus::Empty);
         let empty_cache = ChunkHolderCache::empty();
-        let world = context.world();
         (step.task)(context.as_ref(), step, &empty_cache, self);
         self.finish_generation_status(target_status);
-        world.on_entity_chunk_loaded(self.pos);
 
         #[cfg(feature = "slow_chunk_gen")]
         maybe_sleep_for_slow_chunk_gen();
@@ -795,12 +793,6 @@ impl ChunkHolder {
         self.abort_if_empty_disallowed(storage)?;
 
         self.store_and_publish_chunk_status(loaded.chunk, loaded_status);
-        let world = context.world();
-        world.on_entity_chunk_loaded(self.pos);
-        world.update_entity_chunk_visibility(self.pos, self.entity_visibility());
-        if !loaded.pending_entities.is_empty() {
-            world.register_loaded_chunk_entities(self.pos, loaded_status, loaded.pending_entities);
-        }
         if loaded_status == ChunkStatus::Full {
             self.publish_full();
         }

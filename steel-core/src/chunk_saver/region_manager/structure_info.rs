@@ -126,9 +126,8 @@ mod tests {
             16,
             Weak::new(),
         );
-        let prepared =
-            ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::StructureStarts, &[], true)
-                .expect("snapshot");
+        let prepared = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::StructureStarts, true)
+            .expect("snapshot");
         manager
             .save_chunk_data(prepared, &pool)
             .await

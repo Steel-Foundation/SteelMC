@@ -2,8 +2,8 @@ use rayon::prelude::*;
 use tokio::sync::oneshot;
 
 use super::{
-    Arc, Chunk, ChunkHolder, ChunkMap, ChunkPos, ChunkSaveDependency, ChunkStatus, ChunkStorage,
-    ClearedBlockEntities, FinalizedBlockEntityUnload, FxHashSet, instrument, io, mem,
+    Arc, Chunk, ChunkHolder, ChunkMap, ChunkSaveDependency, ChunkStatus, ChunkStorage,
+    ClearedBlockEntities, FinalizedBlockEntityUnload, instrument, io,
 };
 use crate::chunk_saver::PreparedChunkSave;
 use crate::world::World;
@@ -21,7 +21,6 @@ impl ChunkMap {
     /// so a concurrent unload revival discards any in-flight snapshot.
     fn prepare_chunk_save_snapshot(
         holder: &Arc<ChunkHolder>,
-        world: &World,
         guard_unloading: bool,
     ) -> SaveSnapshot {
         let save_preparation = if guard_unloading {
@@ -41,14 +40,9 @@ impl ChunkMap {
             return SaveSnapshot::Unavailable;
         };
 
-        let chunk_pos = holder.get_pos();
-        let runtime_entities = world
-            .entity_manager()
-            .get_saveable_entities_for_chunk(chunk_pos);
-        let force = world.entity_manager().has_save_pending_for_chunk(chunk_pos);
         let dirty = chunk.take_dirty();
-        let prepared = if dirty || force {
-            ChunkStorage::prepare_chunk_save(chunk, status, &runtime_entities, true)
+        let prepared = if dirty {
+            ChunkStorage::prepare_chunk_save(chunk, status, true)
         } else {
             None
         };
@@ -60,29 +54,17 @@ impl ChunkMap {
 
         if let Some(prepared) = prepared {
             SaveSnapshot::Prepared(Box::new(prepared))
-        } else if dirty || force {
-            if dirty {
-                chunk.mark_dirty();
-            }
+        } else if dirty {
+            chunk.mark_dirty();
             SaveSnapshot::Unavailable
         } else {
             SaveSnapshot::Clean
         }
     }
 
-    fn finish_chunk_save_result(
-        holder: &ChunkHolder,
-        world: &World,
-        handled_runtime_entity_ids: &[i32],
-        result: io::Result<()>,
-    ) -> bool {
+    fn finish_chunk_save_result(holder: &ChunkHolder, result: io::Result<()>) -> bool {
         match result {
-            Ok(()) => {
-                world
-                    .entity_manager()
-                    .on_chunk_saved(holder.get_pos(), handled_runtime_entity_ids);
-                true
-            }
+            Ok(()) => true,
             Err(error) => {
                 tracing::error!(chunk = ?holder.get_pos(), "Failed to save chunk: {error}");
                 Self::mark_chunk_dirty_for_save_retry(holder);
@@ -101,18 +83,12 @@ impl ChunkMap {
             if self.light_updates.lock().touches_chunk(chunk_pos) {
                 return false;
             }
-            Self::prepare_chunk_save_snapshot(chunk_holder, world, true)
+            Self::prepare_chunk_save_snapshot(chunk_holder, true)
         };
 
-        if let SaveSnapshot::Prepared(mut prepared) = snapshot {
-            let handled_runtime_entity_ids = mem::take(&mut prepared.handled_runtime_entity_ids);
+        if let SaveSnapshot::Prepared(prepared) = snapshot {
             let result = self.storage.save_chunk_data_sync(*prepared);
-            Self::finish_chunk_save_result(
-                chunk_holder,
-                world,
-                &handled_runtime_entity_ids,
-                result,
-            );
+            Self::finish_chunk_save_result(chunk_holder, result);
         }
         true
     }
@@ -120,14 +96,12 @@ impl ChunkMap {
     async fn prepare_chunk_save_on_pool(
         self: &Arc<Self>,
         chunk_holder: &Arc<ChunkHolder>,
-        world: &Arc<World>,
     ) -> Option<PreparedChunkSave> {
         let (sender, receiver) = oneshot::channel();
-        let world = Arc::clone(world);
         let holder = Arc::clone(chunk_holder);
         self.chunk_encoding_pool.spawn(move || {
             let chunk_pos = holder.get_pos();
-            let prepared = match Self::prepare_chunk_save_snapshot(&holder, &world, true) {
+            let prepared = match Self::prepare_chunk_save_snapshot(&holder, true) {
                 SaveSnapshot::Prepared(prepared) => Some(*prepared),
                 SaveSnapshot::Clean | SaveSnapshot::Unavailable => None,
             };
@@ -173,21 +147,15 @@ impl ChunkMap {
             // Snapshot locking and persistence conversion run on the shared chunk encoding
             // pool so Tokio workers never block, and the loot barrier drops once the snapshot
             // is immutable.
-            self.prepare_chunk_save_on_pool(chunk_holder, &world).await
+            self.prepare_chunk_save_on_pool(chunk_holder).await
         };
 
-        if let Some(mut prepared) = prepared {
-            let handled_runtime_entity_ids = mem::take(&mut prepared.handled_runtime_entity_ids);
+        if let Some(prepared) = prepared {
             let result = self
                 .storage
                 .save_chunk_data(prepared, self.chunk_encoding_pool.as_ref())
                 .await;
-            Self::finish_chunk_save_result(
-                chunk_holder,
-                &world,
-                &handled_runtime_entity_ids,
-                result,
-            );
+            Self::finish_chunk_save_result(chunk_holder, result);
         }
     }
 
@@ -229,10 +197,8 @@ impl ChunkMap {
                 let is_dirty = holder
                     .try_chunk(ChunkStatus::StructureStarts)
                     .is_some_and(Chunk::is_dirty);
-                let has_save_pending_entities =
-                    world.entity_manager().has_save_pending_for_chunk(*pos);
 
-                if is_dirty || has_save_pending_entities {
+                if is_dirty {
                     dirty_batch.push(holder.add_save_dependency());
                     return true;
                 }
@@ -286,7 +252,6 @@ impl ChunkMap {
                 });
 
             world.unregister_full_chunk_ticks(pos);
-            world.on_entity_chunk_unload_finalized(pos);
             if has_chunk {
                 to_release.push(pos);
             }
@@ -306,36 +271,20 @@ impl ChunkMap {
         }
     }
 
-    fn save_holder_for_shutdown(
-        &self,
-        holder: &Arc<ChunkHolder>,
-        world: &World,
-    ) -> (Option<ChunkPos>, bool) {
-        let chunk_pos = holder.get_pos();
-        match Self::prepare_chunk_save_snapshot(holder, world, false) {
-            SaveSnapshot::Prepared(mut prepared) => {
-                let handled_runtime_entity_ids =
-                    mem::take(&mut prepared.handled_runtime_entity_ids);
+    fn save_holder_sync(&self, holder: &Arc<ChunkHolder>) -> bool {
+        match Self::prepare_chunk_save_snapshot(holder, false) {
+            SaveSnapshot::Prepared(prepared) => {
                 let _save_dependency = holder.add_save_dependency();
                 let result = self.storage.save_chunk_data_sync(*prepared);
-                if Self::finish_chunk_save_result(
-                    holder,
-                    world,
-                    &handled_runtime_entity_ids,
-                    result,
-                ) {
-                    (Some(chunk_pos), true)
-                } else {
-                    (None, false)
-                }
+                Self::finish_chunk_save_result(holder, result)
             }
-            SaveSnapshot::Clean => (Some(chunk_pos), false),
-            SaveSnapshot::Unavailable => (None, false),
+            SaveSnapshot::Clean | SaveSnapshot::Unavailable => false,
         }
     }
 
-    /// Saves all dirty active and unloading chunks to disk and closes region handles.
+    /// Saves all dirty active and unloading chunks and flushes open region handles.
     ///
+    /// Keeps region handles open so this is safe for both live `/save-all` and shutdown.
     /// Returns the number of chunks saved.
     #[instrument(level = "info", skip(self), name = "save_all_chunks")]
     pub async fn save_all_chunks(self: &Arc<Self>) -> io::Result<usize> {
@@ -368,57 +317,27 @@ impl ChunkMap {
 
         let (sender, receiver) = oneshot::channel();
         let map_for_save = Arc::clone(self);
-        let world_for_save = Arc::clone(&world);
         self.chunk_encoding_pool.spawn(move || {
-            let results: Vec<(Option<ChunkPos>, bool)> = all_chunks
+            let saved_count: usize = all_chunks
                 .par_iter()
-                .map(|holder| map_for_save.save_holder_for_shutdown(holder, &world_for_save))
-                .collect();
-            let _ = sender.send(results);
+                .map(|holder| usize::from(map_for_save.save_holder_sync(holder)))
+                .sum();
+            let _ = sender.send(saved_count);
         });
 
-        let results = receiver
+        let saved_count = receiver
             .await
-            .map_err(|_| io::Error::other("shutdown chunk save task ended unexpectedly"))?;
+            .map_err(|_| io::Error::other("chunk save task ended unexpectedly"))?;
 
-        let mut saved_count = 0usize;
-        let mut covered_chunk_positions = Vec::with_capacity(results.len());
-        for (covered, saved) in results {
-            if let Some(pos) = covered {
-                covered_chunk_positions.push(pos);
-            }
-            saved_count += usize::from(saved);
-        }
-
-        let unsaved_entities = world
-            .entity_manager()
-            .saveable_entities_outside_chunks(&covered_chunk_positions);
-        if !unsaved_entities.is_empty() {
-            let chunk_count = unsaved_entities
-                .iter()
-                .map(|entity| entity.chunk)
-                .collect::<FxHashSet<_>>()
-                .len();
-            let sample = unsaved_entities
-                .iter()
-                .take(16)
-                .map(|entity| format!("{}:{}@{:?}", entity.entity_id, entity.uuid, entity.chunk))
-                .collect::<Vec<_>>()
-                .join(", ");
-            tracing::warn!(
-                entity_count = unsaved_entities.len(),
-                chunk_count,
-                sample = %sample,
-                "Saveable runtime entities remain in chunks without save holders after chunk save"
-            );
-        }
-
-        if let Err(e) = self.storage.close_all().await {
-            tracing::error!("Failed to close region files: {e}");
-        }
+        self.storage.flush_all().await?;
 
         tracing::info!(saved_count, total_checked, "Chunk save complete");
 
         Ok(saved_count)
+    }
+
+    /// Flushes and closes all underlying chunk region handles.
+    pub async fn close_storage(&self) -> io::Result<()> {
+        self.storage.close_all().await
     }
 }

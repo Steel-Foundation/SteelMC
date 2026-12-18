@@ -946,7 +946,7 @@ pub fn spawn_projectile(
     };
     shoot(projectile_capability);
 
-    if let Err(error) = world.try_add_entity_or_defer(Arc::clone(&projectile)) {
+    if let Err(error) = world.try_add_entity(Arc::clone(&projectile)) {
         log::debug!("failed to spawn projectile: {error}");
         return None;
     }

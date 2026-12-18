@@ -15,7 +15,7 @@ fn chunk_save_rejects_full_status_for_proto_data() {
         16,
         Weak::new(),
     );
-    let _ = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Full, &[], true);
+    let _ = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Full, true);
 }
 
 #[test]
@@ -32,7 +32,7 @@ fn chunk_save_abandons_a_proto_status_snapshot_of_a_promoted_chunk() {
     let _ = chunk.promote_to_full();
 
     assert!(
-        ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Biomes, &[], true).is_none(),
+        ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Biomes, true).is_none(),
         "a proto-status snapshot of a promoted chunk must be abandoned"
     );
 }
@@ -43,8 +43,7 @@ fn unknown_referenced_block_state_is_corruption_instead_of_air_recovery() {
 
     let pos = ChunkPos::new(0, 0);
     let chunk = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
-    let Some(mut prepared) =
-        ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Empty, &[], true)
+    let Some(mut prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Empty, true)
     else {
         panic!("forced chunk save should produce a payload");
     };
@@ -72,8 +71,7 @@ fn unknown_referenced_biome_is_corruption_instead_of_plains_recovery() {
 
     let pos = ChunkPos::new(0, 0);
     let chunk = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
-    let Some(mut prepared) =
-        ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Empty, &[], true)
+    let Some(mut prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Empty, true)
     else {
         panic!("forced chunk save should produce a payload");
     };
@@ -109,7 +107,7 @@ fn proto_heightmap_save_preserves_existing_maps_and_load_primes_missing_maps() {
     );
     let chunk = proto;
 
-    let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Biomes, &[], false)
+    let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Biomes, false)
     else {
         panic!("dirty proto chunk should prepare for saving");
     };
@@ -151,7 +149,7 @@ fn terrain_heightmap_save_excludes_stale_worldgen_maps() {
     }
     let chunk = proto;
 
-    let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Terrain, &[], false)
+    let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Terrain, false)
     else {
         panic!("dirty proto chunk should prepare for saving");
     };
@@ -169,7 +167,7 @@ async fn ram_only_storage_restores_the_status_bundled_with_the_prepared_save() {
     let pos = ChunkPos::new(3, -4);
     let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
     let chunk = proto;
-    let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Terrain, &[], false)
+    let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Terrain, false)
     else {
         panic!("dirty proto chunk should prepare for saving");
     };
@@ -194,7 +192,7 @@ fn proto_postprocessing_roundtrips_through_persistent_chunk() {
     let packed = Chunk::pack_postprocessing_offset(marked);
     let chunk = proto;
 
-    let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Terrain, &[], false)
+    let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Terrain, false)
     else {
         panic!("dirty proto chunk should prepare for saving");
     };
@@ -253,8 +251,7 @@ fn full_chunk_postprocessing_roundtrips_through_persistent_chunk() {
     );
 
     chunk.mark_dirty();
-    let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Full, &[], false)
-    else {
+    let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Full, false) else {
         panic!("dirty full chunk should prepare for saving");
     };
 
@@ -283,8 +280,7 @@ fn heterogeneous_biome_section_roundtrips_through_persistent_chunk() {
     let expected = chunk.sections.read_all_biomes();
     assert!(expected.contains(&desert));
 
-    let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Empty, &[], true)
-    else {
+    let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Empty, true) else {
         panic!("forced chunk save should produce a payload");
     };
     let Some(section) = prepared.persistent.sections.first() else {
@@ -333,5 +329,5 @@ fn chunk_save_refuses_a_section_palette_that_lost_a_block() {
     let sections = Sections::from_owned(vec![section].into_boxed_slice());
     let chunk = Chunk::new(sections, pos, 0, 16, Weak::new());
 
-    let _ = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Empty, &[], true);
+    let _ = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Empty, true);
 }

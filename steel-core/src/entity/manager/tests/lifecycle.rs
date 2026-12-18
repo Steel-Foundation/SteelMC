@@ -1,19 +1,24 @@
 use super::*;
 
 #[test]
-fn add_live_entity_rejects_manager_owned_unloaded_chunk() {
+fn add_live_entity_in_hidden_chunk_stays_dormant_until_visible() {
     let manager = WorldEntityManager::new();
+    let chunk = ChunkPos::new(0, 0);
     let entity = entity(1, 1, DVec3::new(1.0, 64.0, 1.0));
 
-    assert!(matches!(
-        manager.add_live_entity(Arc::clone(&entity), EntityOwnership::ManagerOwned),
-        Err(AddEntityError::ChunkNotLoaded {
-            entity_id: 1,
-            chunk,
-        }) if chunk == ChunkPos::new(0, 0)
-    ));
-    assert_eq!(manager.count(), 0);
-    assert!(manager.get_by_id(entity.id()).is_none());
+    let lifecycle = manager
+        .add_live_entity(Arc::clone(&entity), EntityOwnership::ManagerOwned)
+        .expect("manager should accept entity in hidden chunk");
+    assert_empty_lifecycle(lifecycle);
+    assert_eq!(manager.count(), 1);
+    assert!(manager.get_by_id(entity.id()).is_some());
+    assert!(manager.get_accessible_by_id(entity.id()).is_none());
+
+    let update = manager.update_chunk_visibility(chunk, EntityVisibility::Ticking);
+    assert!(update.request_load);
+    assert_eq!(update.lifecycle.tracking_started.len(), 1);
+    assert_eq!(update.lifecycle.ticking_started.len(), 1);
+    assert!(manager.get_accessible_by_id(entity.id()).is_some());
 }
 
 #[test]
@@ -114,52 +119,4 @@ fn duplicate_entity_id_is_a_loud_invariant_failure() {
         entity(1, 2, DVec3::new(2.0, 64.0, 1.0)),
         EntityOwnership::ManagerOwned,
     );
-}
-
-#[test]
-fn add_deferred_entity_waits_for_chunk_load() {
-    let manager = WorldEntityManager::new();
-    let entity = entity(1, 1, DVec3::new(1.0, 64.0, 1.0));
-
-    assert!(
-        manager
-            .add_deferred_entity(Arc::clone(&entity), EntityOwnership::ManagerOwned)
-            .is_ok()
-    );
-    assert!(manager.get_by_id(entity.id()).is_none());
-    assert_eq!(manager.count(), 0);
-
-    let chunk = ChunkPos::new(0, 0);
-    let result = manager.on_chunk_loaded(chunk);
-    assert_eq!(result.restored.len(), 1);
-    assert!(Arc::ptr_eq(&result.restored[0], &entity));
-    assert!(result.needs_save);
-    assert_eq!(manager.count(), 1);
-    let Some(live) = manager.get_by_id(entity.id()) else {
-        panic!("deferred entity should become live when its chunk loads");
-    };
-    assert!(Arc::ptr_eq(&live, &entity));
-}
-
-#[test]
-fn add_deferred_entity_rejects_duplicate_uuid_of_live_entity() {
-    let manager = WorldEntityManager::new();
-    load_chunk(&manager, ChunkPos::new(0, 0));
-
-    let uuid = Uuid::from_u128(9);
-    let live = ManagerTestEntity::shared(1, uuid, DVec3::new(1.0, 64.0, 1.0));
-    assert!(
-        manager
-            .add_live_entity(Arc::clone(&live), EntityOwnership::ManagerOwned)
-            .is_ok()
-    );
-    let deferred = ManagerTestEntity::shared(2, uuid, DVec3::new(200.0, 64.0, 1.0));
-
-    assert!(matches!(
-        manager.add_deferred_entity(deferred, EntityOwnership::ManagerOwned),
-        Err(AddEntityError::DuplicateUuid {
-            entity_id: 2,
-            uuid: duplicate,
-        }) if duplicate == uuid
-    ));
 }

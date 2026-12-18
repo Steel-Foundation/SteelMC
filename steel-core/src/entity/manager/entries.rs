@@ -52,10 +52,6 @@ impl EntityEntries {
         self.by_id.len()
     }
 
-    pub(super) fn values(&self) -> impl Iterator<Item = &EntityEntry> {
-        self.slots.iter().filter_map(Option::as_ref)
-    }
-
     pub(super) fn insert(&mut self, id: i32, entry: EntityEntry) -> EntitySlot {
         let slot = if let Some(slot) = self.free.pop() {
             self.slots[slot.0] = Some(entry);

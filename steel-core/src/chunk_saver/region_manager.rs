@@ -110,8 +110,6 @@ pub struct PreparedChunkSave {
     pub status: ChunkStatus,
     /// The serialized chunk data.
     pub persistent: PersistentChunk<'static>,
-    /// Runtime manager entity IDs that were either serialized or explicitly skipped.
-    pub handled_runtime_entity_ids: Vec<i32>,
 }
 
 struct RegionHandle {
@@ -564,6 +562,37 @@ impl RegionManagerInner {
         result
     }
 
+    fn flush_all_sync(&self) -> io::Result<()> {
+        let mut slots = Vec::new();
+        self.regions.iter_sync(|_, slot| {
+            slots.push(Arc::clone(slot));
+            true
+        });
+
+        let mut first_error = None;
+        for slot in slots {
+            let mut guard = slot.lock();
+            if let Some(handle) = guard.as_mut() {
+                if handle.header_dirty {
+                    if let Err(error) = Self::write_header_sync(&mut handle.file, &handle.header) {
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                        }
+                        continue;
+                    }
+                    handle.header_dirty = false;
+                }
+                if let Err(error) = handle.file.sync_all()
+                    && first_error.is_none()
+                {
+                    first_error = Some(error);
+                }
+            }
+        }
+
+        first_error.map_or(Ok(()), Err)
+    }
+
     fn close_all_sync(&self) -> io::Result<()> {
         let mut entries = Vec::new();
         self.regions.iter_sync(|&pos, slot| {
@@ -575,12 +604,19 @@ impl RegionManagerInner {
         for (region_pos, slot) in entries {
             {
                 let mut guard = slot.lock();
-                if let Some(mut handle) = guard.take()
-                    && handle.header_dirty
-                    && let Err(error) = Self::write_header_sync(&mut handle.file, &handle.header)
-                    && first_error.is_none()
-                {
-                    first_error = Some(error);
+                if let Some(mut handle) = guard.take() {
+                    if handle.header_dirty
+                        && let Err(error) =
+                            Self::write_header_sync(&mut handle.file, &handle.header)
+                        && first_error.is_none()
+                    {
+                        first_error = Some(error);
+                    }
+                    if let Err(error) = handle.file.sync_all()
+                        && first_error.is_none()
+                    {
+                        first_error = Some(error);
+                    }
                 }
             }
             self.try_prune_empty_slot(region_pos, &slot);
@@ -816,6 +852,12 @@ impl RegionManager {
     pub(crate) async fn chunk_exists(&self, pos: ChunkPos) -> io::Result<bool> {
         let inner = Arc::clone(&self.inner);
         run_blocking_io(move || inner.chunk_exists_sync(pos)).await
+    }
+
+    /// Flushes all dirty headers and syncs open region files without closing them.
+    pub async fn flush_all(&self) -> io::Result<()> {
+        let inner = Arc::clone(&self.inner);
+        run_blocking_io(move || inner.flush_all_sync()).await
     }
 
     /// Flushes all dirty headers and closes all region file handles.

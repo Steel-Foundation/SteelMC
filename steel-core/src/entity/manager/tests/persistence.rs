@@ -1,315 +1,188 @@
 use super::*;
 
 #[test]
-fn final_chunk_unload_marks_stale_arc_removed_and_allows_same_identity_to_reload() {
+fn prepare_chunk_unload_removes_loaded_entities_and_resets_load_status() {
     let manager = WorldEntityManager::new();
     let chunk = ChunkPos::new(0, 0);
     let uuid = Uuid::from_u128(9);
     load_chunk(&manager, chunk);
 
-    let stale = ManagerTestEntity::shared(1, uuid, DVec3::new(1.0, 64.0, 1.0));
+    let original = ManagerTestEntity::shared(1, uuid, DVec3::new(1.0, 64.0, 1.0));
     assert!(
         manager
-            .add_live_entity(Arc::clone(&stale), EntityOwnership::ManagerOwned)
+            .add_live_entity(Arc::clone(&original), EntityOwnership::ManagerOwned)
             .is_ok()
     );
 
-    let unload = manager.begin_chunk_unload(chunk);
-    assert_eq!(unload.retained.len(), 1);
-    manager.finalize_chunk_unload(chunk);
+    let hide = manager.update_chunk_visibility(chunk, EntityVisibility::Hidden);
+    assert!(!hide.request_load);
+    assert_eq!(hide.lifecycle.tracking_stopped.len(), 1);
+    assert_eq!(hide.lifecycle.ticking_stopped.len(), 1);
+    assert!(manager.chunks_to_unload().contains(&chunk));
 
-    assert!(stale.is_removed());
-    assert_eq!(stale.removal_reason(), Some(RemovalReason::UnloadedToChunk));
-    assert!(manager.get_by_id(stale.id()).is_none());
+    match manager.prepare_chunk_unload(chunk) {
+        EntityChunkSaveAction::Store {
+            saveable_roots,
+            unloaded_entities,
+            tracking_stopped,
+        } => {
+            assert_eq!(saveable_roots.len(), 1);
+            assert!(Arc::ptr_eq(&saveable_roots[0], &original));
+            assert_eq!(unloaded_entities.len(), 1);
+            assert!(Arc::ptr_eq(&unloaded_entities[0], &original));
+            assert!(tracking_stopped.is_empty());
+        }
+        _ => panic!("loaded hidden chunk should produce a Store unload action"),
+    }
 
-    load_chunk(&manager, chunk);
+    assert!(!manager.is_chunk_loaded(chunk));
+    assert!(manager.chunks_to_unload().is_empty());
+    assert!(manager.get_by_id(original.id()).is_none());
+
+    // Re-showing the chunk requests a fresh load and allows the same UUID to reload.
+    let show = manager.update_chunk_visibility(chunk, EntityVisibility::Ticking);
+    assert!(show.request_load);
+    manager.mark_chunk_loaded(chunk);
     let reloaded = ManagerTestEntity::shared(1, uuid, DVec3::new(1.0, 64.0, 1.0));
     assert!(
         manager
             .add_live_entity(Arc::clone(&reloaded), EntityOwnership::ManagerOwned)
             .is_ok()
     );
-
-    let Some(live_entity) = manager.get_by_id(reloaded.id()) else {
-        panic!("reloaded entity should be live");
-    };
-    assert!(Arc::ptr_eq(&reloaded, &live_entity));
-    assert!(!reloaded.is_removed());
+    assert!(manager.contains_live_entity(&reloaded));
 }
 
 #[test]
-fn saveable_entities_include_manager_owned_live_unloading_and_pending_entities() {
+fn prepare_chunk_save_requests_load_for_fresh_chunk_with_dormant_entities() {
+    let manager = WorldEntityManager::new();
+    let chunk = ChunkPos::new(3, -1);
+
+    let dormant = entity(1, 1, DVec3::new(49.0, 64.0, -15.0));
+    assert!(
+        manager
+            .add_live_entity(Arc::clone(&dormant), EntityOwnership::ManagerOwned)
+            .is_ok()
+    );
+    assert!(manager.chunks_to_save().contains(&chunk));
+
+    // Must load unread disk entities before persisting to avoid overwriting them.
+    assert!(matches!(
+        manager.prepare_chunk_save(chunk),
+        EntityChunkSaveAction::RequestLoad
+    ));
+    assert!(matches!(
+        manager.prepare_chunk_save(chunk),
+        EntityChunkSaveAction::PendingLoad
+    ));
+
+    // Once disk entities are merged and chunk is marked loaded, hidden save stores & unloads.
+    let from_disk = entity(2, 2, DVec3::new(50.0, 64.0, -15.0));
+    assert!(
+        manager
+            .add_live_entity(Arc::clone(&from_disk), EntityOwnership::ManagerOwned)
+            .is_ok()
+    );
+    manager.mark_chunk_loaded(chunk);
+
+    match manager.prepare_chunk_save(chunk) {
+        EntityChunkSaveAction::Store {
+            saveable_roots,
+            unloaded_entities,
+            ..
+        } => {
+            let mut ids: Vec<i32> = saveable_roots.iter().map(|e| e.id()).collect();
+            ids.sort_unstable();
+            assert_eq!(ids, vec![1, 2]);
+            assert_eq!(unloaded_entities.len(), 2);
+        }
+        _ => panic!("loaded hidden chunk should store merged entities and unload"),
+    }
+    assert_eq!(manager.count(), 0);
+}
+
+#[test]
+fn saveable_entities_exclude_external_and_passengers() {
+    let manager = WorldEntityManager::new();
+    let chunk = ChunkPos::new(0, 0);
+    load_chunk(&manager, chunk);
+
+    let root = entity(1, 1, DVec3::new(1.0, 64.0, 1.0));
+    let passenger = entity(2, 2, DVec3::new(1.0, 65.0, 1.0));
+    let external = entity(3, 3, DVec3::new(2.0, 64.0, 1.0));
+    EntityBase::restore_passenger_relationship(&root, &passenger);
+
+    assert!(
+        manager
+            .add_live_entity(Arc::clone(&root), EntityOwnership::ManagerOwned)
+            .is_ok()
+    );
+    assert!(
+        manager
+            .add_live_entity(passenger, EntityOwnership::ManagerOwned)
+            .is_ok()
+    );
+    assert!(
+        manager
+            .add_live_entity(external, EntityOwnership::External)
+            .is_ok()
+    );
+
+    let saveable = manager.get_saveable_entities_for_chunk(chunk);
+    assert_eq!(saveable.len(), 1);
+    assert!(Arc::ptr_eq(&root, &saveable[0]));
+}
+
+#[test]
+fn live_save_of_visible_chunk_stores_without_unloading() {
     let manager = WorldEntityManager::new();
     let chunk = ChunkPos::new(0, 0);
     load_chunk(&manager, chunk);
 
     let live = entity(1, 1, DVec3::new(1.0, 64.0, 1.0));
-    let external = entity(2, 2, DVec3::new(2.0, 64.0, 1.0));
     assert!(
         manager
             .add_live_entity(Arc::clone(&live), EntityOwnership::ManagerOwned)
             .is_ok()
     );
-    assert!(
-        manager
-            .add_live_entity(external, EntityOwnership::External)
-            .is_ok()
-    );
 
-    let live_saveable = manager.get_saveable_entities_for_chunk(chunk);
-    assert_eq!(live_saveable.len(), 1);
-    assert!(Arc::ptr_eq(&live, &live_saveable[0]));
+    match manager.prepare_chunk_save(chunk) {
+        EntityChunkSaveAction::Store {
+            saveable_roots,
+            unloaded_entities,
+            tracking_stopped,
+        } => {
+            assert_eq!(saveable_roots.len(), 1);
+            assert!(Arc::ptr_eq(&saveable_roots[0], &live));
+            assert!(unloaded_entities.is_empty());
+            assert!(tracking_stopped.is_empty());
+        }
+        _ => panic!("visible loaded chunk should store without unloading"),
+    }
 
-    let unload = manager.begin_chunk_unload(chunk);
-    assert_eq!(unload.retained.len(), 1);
-    let unloading_saveable = manager.get_saveable_entities_for_chunk(chunk);
-    assert_eq!(unloading_saveable.len(), 1);
-    assert!(Arc::ptr_eq(&live, &unloading_saveable[0]));
-
-    manager.finalize_chunk_unload(chunk);
-    load_chunk(&manager, chunk);
-
-    let pending = entity(3, 3, DVec3::new(3.0, 64.0, 1.0));
-    assert!(
-        manager
-            .add_live_entity(Arc::clone(&pending), EntityOwnership::ManagerOwned)
-            .is_ok()
-    );
-    let removed = manager.remove_live_entity(pending.id(), RemovalReason::UnloadedToChunk);
-    assert!(removed.is_some());
-
-    let pending_saveable = manager.get_saveable_entities_for_chunk(chunk);
-    assert_eq!(pending_saveable.len(), 1);
-    assert!(Arc::ptr_eq(&pending, &pending_saveable[0]));
+    assert!(manager.is_chunk_loaded(chunk));
+    assert!(manager.contains_live_entity(&live));
 }
 
 #[test]
-fn save_pending_acknowledgement_clears_only_persisted_entities() {
+fn unloading_empty_loaded_chunk_stores_empty_to_clear_disk_column() {
     let manager = WorldEntityManager::new();
     let chunk = ChunkPos::new(0, 0);
     load_chunk(&manager, chunk);
 
-    let saved = entity(1, 1, DVec3::new(1.0, 64.0, 1.0));
-    let later = entity(2, 2, DVec3::new(2.0, 64.0, 1.0));
-    assert!(
-        manager
-            .add_live_entity(Arc::clone(&saved), EntityOwnership::ManagerOwned)
-            .is_ok()
-    );
-    assert!(
-        manager
-            .add_live_entity(Arc::clone(&later), EntityOwnership::ManagerOwned)
-            .is_ok()
-    );
-    assert!(
-        manager
-            .remove_live_entity(saved.id(), RemovalReason::UnloadedToChunk)
-            .is_some()
-    );
-    assert!(
-        manager
-            .remove_live_entity(later.id(), RemovalReason::UnloadedToChunk)
-            .is_some()
-    );
-    assert_eq!(manager.get_saveable_entities_for_chunk(chunk).len(), 2);
+    let _ = manager.update_chunk_visibility(chunk, EntityVisibility::Hidden);
+    match manager.prepare_chunk_unload(chunk) {
+        EntityChunkSaveAction::Store {
+            saveable_roots,
+            unloaded_entities,
+            tracking_stopped,
+        } => {
+            assert!(saveable_roots.is_empty());
+            assert!(unloaded_entities.is_empty());
+            assert!(tracking_stopped.is_empty());
+        }
+        _ => panic!("empty loaded chunk must still emit Store([]) to clear disk column"),
+    }
 
-    manager.on_chunk_saved(chunk, &[saved.id()]);
-
-    let saveable = manager.get_saveable_entities_for_chunk(chunk);
-    assert_eq!(saveable.len(), 1);
-    assert!(Arc::ptr_eq(&later, &saveable[0]));
-
-    manager.on_chunk_saved(chunk, &[later.id()]);
-
-    assert!(manager.get_saveable_entities_for_chunk(chunk).is_empty());
-    assert!(!manager.has_save_pending_for_chunk(chunk));
-}
-
-#[test]
-fn add_live_entity_rejects_duplicate_uuid_in_save_pending_entities() {
-    let manager = WorldEntityManager::new();
-    let chunk = ChunkPos::new(0, 0);
-    load_chunk(&manager, chunk);
-
-    let uuid = Uuid::from_u128(44);
-    let pending = ManagerTestEntity::shared(1, uuid, DVec3::new(1.0, 64.0, 1.0));
-    assert!(
-        manager
-            .add_live_entity(pending, EntityOwnership::ManagerOwned)
-            .is_ok()
-    );
-    assert!(
-        manager
-            .remove_live_entity(1, RemovalReason::UnloadedToChunk)
-            .is_some()
-    );
-
-    let duplicate = ManagerTestEntity::shared(2, uuid, DVec3::new(2.0, 64.0, 1.0));
-
-    assert!(matches!(
-        manager.add_live_entity(duplicate, EntityOwnership::ManagerOwned),
-        Err(AddEntityError::DuplicateUuid {
-            entity_id: 2,
-            uuid: duplicate_uuid,
-        }) if duplicate_uuid == uuid
-    ));
-}
-
-#[test]
-#[should_panic(expected = "entity id 1 is already registered in the world entity manager")]
-fn add_live_entity_panics_on_duplicate_id_in_save_pending_entities() {
-    let manager = WorldEntityManager::new();
-    let chunk = ChunkPos::new(0, 0);
-    load_chunk(&manager, chunk);
-
-    let pending = entity(1, 46, DVec3::new(1.0, 64.0, 1.0));
-    assert!(
-        manager
-            .add_live_entity(pending, EntityOwnership::ManagerOwned)
-            .is_ok()
-    );
-    assert!(
-        manager
-            .remove_live_entity(1, RemovalReason::UnloadedToChunk)
-            .is_some()
-    );
-
-    let duplicate = entity(1, 47, DVec3::new(2.0, 64.0, 1.0));
-    let _ = manager.add_live_entity(duplicate, EntityOwnership::ManagerOwned);
-}
-
-#[test]
-fn add_live_entity_rejects_duplicate_uuid_in_unloading_entities() {
-    let manager = WorldEntityManager::new();
-    let chunk = ChunkPos::new(0, 0);
-    load_chunk(&manager, chunk);
-
-    let uuid = Uuid::from_u128(45);
-    let unloading = ManagerTestEntity::shared(1, uuid, DVec3::new(1.0, 64.0, 1.0));
-    assert!(
-        manager
-            .add_live_entity(unloading, EntityOwnership::ManagerOwned)
-            .is_ok()
-    );
-    assert_eq!(manager.begin_chunk_unload(chunk).retained.len(), 1);
-
-    let duplicate = ManagerTestEntity::shared(2, uuid, DVec3::new(2.0, 64.0, 1.0));
-
-    assert!(matches!(
-        manager.add_live_entity(duplicate, EntityOwnership::ManagerOwned),
-        Err(AddEntityError::DuplicateUuid {
-            entity_id: 2,
-            uuid: duplicate_uuid,
-        }) if duplicate_uuid == uuid
-    ));
-}
-
-#[test]
-#[should_panic(expected = "entity id 1 is already registered in the world entity manager")]
-fn add_live_entity_panics_on_duplicate_id_in_unloading_entities() {
-    let manager = WorldEntityManager::new();
-    let chunk = ChunkPos::new(0, 0);
-    load_chunk(&manager, chunk);
-
-    let unloading = entity(1, 48, DVec3::new(1.0, 64.0, 1.0));
-    assert!(
-        manager
-            .add_live_entity(unloading, EntityOwnership::ManagerOwned)
-            .is_ok()
-    );
-    assert_eq!(manager.begin_chunk_unload(chunk).retained.len(), 1);
-
-    let duplicate = entity(1, 49, DVec3::new(2.0, 64.0, 1.0));
-    let _ = manager.add_live_entity(duplicate, EntityOwnership::ManagerOwned);
-}
-
-#[test]
-fn chunk_recovery_does_not_restore_removed_retained_entities() {
-    let manager = WorldEntityManager::new();
-    let chunk = ChunkPos::new(0, 0);
-    load_chunk(&manager, chunk);
-
-    let removed = entity(1, 1, DVec3::new(1.0, 64.0, 1.0));
-    assert!(
-        manager
-            .add_live_entity(Arc::clone(&removed), EntityOwnership::ManagerOwned)
-            .is_ok()
-    );
-
-    let unload = manager.begin_chunk_unload(chunk);
-    assert_eq!(unload.retained.len(), 1);
-    removed.set_removed(RemovalReason::Discarded);
-
-    let result = manager.on_chunk_loaded(chunk);
-
-    assert!(result.restored.is_empty());
-    assert!(!result.needs_save);
-    assert!(manager.get_by_id(removed.id()).is_none());
-    assert!(manager.get_saveable_entities_for_chunk(chunk).is_empty());
-}
-
-#[test]
-fn chunk_recovery_keeps_saveable_removed_retained_entities_pending() {
-    let manager = WorldEntityManager::new();
-    let chunk = ChunkPos::new(0, 0);
-    load_chunk(&manager, chunk);
-
-    let pending = entity(1, 1, DVec3::new(1.0, 64.0, 1.0));
-    assert!(
-        manager
-            .add_live_entity(Arc::clone(&pending), EntityOwnership::ManagerOwned)
-            .is_ok()
-    );
-
-    let unload = manager.begin_chunk_unload(chunk);
-    assert_eq!(unload.retained.len(), 1);
-    pending.set_removed(RemovalReason::UnloadedToChunk);
-
-    let result = manager.on_chunk_loaded(chunk);
-
-    assert!(result.restored.is_empty());
-    assert!(result.needs_save);
-    assert!(manager.get_by_id(pending.id()).is_none());
-    assert!(manager.has_save_pending_for_chunk(chunk));
-    let saveable = manager.get_saveable_entities_for_chunk(chunk);
-    assert_eq!(saveable.len(), 1);
-    assert!(Arc::ptr_eq(&pending, &saveable[0]));
-}
-
-#[test]
-fn saveable_entities_outside_saved_chunks_reports_only_manager_owned_entities() {
-    let manager = WorldEntityManager::new();
-    let saved_chunk = ChunkPos::new(0, 0);
-    let unsaved_chunk = ChunkPos::new(1, 0);
-    load_chunk(&manager, saved_chunk);
-    load_chunk(&manager, unsaved_chunk);
-
-    let saved = entity(1, 1, DVec3::new(1.0, 64.0, 1.0));
-    let unsaved = entity(2, 2, DVec3::new(17.0, 64.0, 1.0));
-    let external = entity(3, 3, DVec3::new(18.0, 64.0, 1.0));
-    assert!(
-        manager
-            .add_live_entity(saved, EntityOwnership::ManagerOwned)
-            .is_ok()
-    );
-    assert!(
-        manager
-            .add_live_entity(Arc::clone(&unsaved), EntityOwnership::ManagerOwned)
-            .is_ok()
-    );
-    assert!(
-        manager
-            .add_live_entity(external, EntityOwnership::External)
-            .is_ok()
-    );
-
-    let reports = manager.saveable_entities_outside_chunks(&[saved_chunk]);
-    assert_eq!(
-        reports,
-        vec![UnsavedEntityReport {
-            entity_id: unsaved.id(),
-            uuid: unsaved.uuid(),
-            chunk: unsaved_chunk,
-        }]
-    );
+    assert!(!manager.is_chunk_loaded(chunk));
+    assert!(manager.chunks_to_unload().is_empty());
 }

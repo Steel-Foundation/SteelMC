@@ -14,7 +14,7 @@ use std::{
 use glam::DVec3;
 use rustc_hash::{FxHashMap, FxHashSet};
 use simdnbt::owned::NbtCompound;
-use tokio::{runtime::Runtime, time::Instant};
+use tokio::{runtime::Runtime, sync::Notify, time::Instant};
 
 use steel_protocol::packets::game::{
     CBlockDestruction, CChangeDifficulty, CGameEvent, CInitializeBorder, CLevelEvent,
@@ -92,14 +92,15 @@ use crate::{
     behavior::{BLOCK_BEHAVIORS, BlockCollisionContext, BlockLootContext, FLUID_BEHAVIORS},
     block_entity::{BlockEntity, SharedBlockEntity, entities::EndGatewayBlockEntity},
     chunk::{heightmap::HeightmapType, player_chunk_view::PlayerChunkView},
-    chunk_saver::{ChunkStorage, RamOnlyStorage, RegionManager},
+    chunk_saver::{ChunkStorage, PersistentEntity, RamOnlyStorage, RegionManager},
     entity::{
-        AddEntityError, Entity, EntityChangeSenders, EntityChunkCallback, EntityLifecycleChanges,
-        EntityMovementSyncPacket, EntityOwnership, EntityTracker, EntityVisibility,
-        InactiveEntityCallback, MobEffectSyncPacket, PartEntity, RemovalReason, SharedEntity,
-        WorldEntityManager,
+        AddEntityError, Entity, EntityChangeSenders, EntityChunkCallback, EntityChunkSaveAction,
+        EntityLifecycleChanges, EntityMovementSyncPacket, EntityOwnership, EntityTracker,
+        EntityVisibility, Living, MobEffectSyncPacket, NullEntityCallback, PartEntity,
+        RemovalReason, SharedEntity, WorldEntityManager,
         entities::{ExperienceOrbEntity, ItemEntity},
         entity_loot_ref,
+        persistence::EntityColumnStorage,
     },
     fluid::{FluidStateExt as _, fluid_state_to_block},
     level_data::{
@@ -141,6 +142,8 @@ pub mod tick_scheduler;
 mod weather;
 mod world_entities;
 
+#[cfg(test)]
+mod entity_persistence_tests;
 #[cfg(test)]
 mod tests;
 
@@ -304,6 +307,12 @@ pub struct World {
     neighbor_updater: CollectingNeighborUpdater,
     /// Central runtime entity ownership and lookup.
     entity_manager: WorldEntityManager,
+    /// Dedicated region store for runtime entity columns.
+    pub entity_store: Arc<EntityColumnStorage>,
+    /// Completed async entity column loads waiting to be drained on the tick thread.
+    pending_entity_loads: SyncMutex<Vec<(ChunkPos, Vec<PersistentEntity>)>>,
+    /// Signals `save_all_entities` whenever an async entity load pushes to `pending_entity_loads`.
+    entity_load_notify: Notify,
     domain_entity_directory: SyncRwLock<Option<Arc<DomainEntityDirectory>>>,
     /// World-global ordered block-entity ticker phase.
     block_entity_tickers: block_entity_ticker::WorldBlockEntityTickers,
@@ -340,7 +349,9 @@ pub struct World {
     entity_parts: SyncMutex<FxHashMap<i32, Arc<dyn PartEntity>>>,
 }
 
-fn create_world_storage(config: &WorldConfig) -> io::Result<(Arc<ChunkStorage>, PoiStorage)> {
+fn create_world_storage(
+    config: &WorldConfig,
+) -> io::Result<(Arc<ChunkStorage>, PoiStorage, Arc<EntityColumnStorage>)> {
     let storage = match &config.storage {
         WorldStorageConfig::Disk { path } => {
             Arc::new(ChunkStorage::Disk(RegionManager::new(path.clone())))
@@ -349,19 +360,26 @@ fn create_world_storage(config: &WorldConfig) -> io::Result<(Arc<ChunkStorage>, 
             Arc::new(ChunkStorage::RamOnly(RamOnlyStorage::empty_world()))
         }
     };
-    let poi_store = match &config.storage {
+    let (poi_store, entity_store) = match &config.storage {
         WorldStorageConfig::Disk { .. } => {
             let Some(level_data_path) = config.level_data_path.as_deref() else {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "disk-backed worlds require a level data directory for POI storage",
+                    "disk-backed worlds require a level data directory for POI and entity storage",
                 ));
             };
-            PoiStorage::disk(Path::new(level_data_path).join("poi"))
+            let base = Path::new(level_data_path);
+            (
+                PoiStorage::disk(base.join("poi")),
+                Arc::new(EntityColumnStorage::disk(base.join("entities"))),
+            )
         }
-        WorldStorageConfig::RamOnly => PoiStorage::ram_only(),
+        WorldStorageConfig::RamOnly => (
+            PoiStorage::ram_only(),
+            Arc::new(EntityColumnStorage::ram_only()),
+        ),
     };
-    Ok((storage, poi_store))
+    Ok((storage, poi_store, entity_store))
 }
 
 impl World {
@@ -407,7 +425,7 @@ impl World {
         chunk_encoding_pool: Arc<rayon::ThreadPool>,
     ) -> io::Result<Arc<Self>> {
         // Create storage backend based on config
-        let (storage, poi_store) = create_world_storage(&config)?;
+        let (storage, poi_store, entity_store) = create_world_storage(&config)?;
 
         // Create or skip level data based on config
 
@@ -494,6 +512,9 @@ impl World {
                     config.max_chained_neighbor_updates,
                 ),
                 entity_manager: WorldEntityManager::new(),
+                entity_store,
+                pending_entity_loads: SyncMutex::new(Vec::new()),
+                entity_load_notify: Notify::new(),
                 domain_entity_directory: SyncRwLock::new(None),
                 block_entity_tickers: block_entity_ticker::WorldBlockEntityTickers::new(),
                 game_event_listener_count: GameEventListenerCount::shared(),
@@ -521,7 +542,7 @@ impl World {
         clippy::await_holding_lock,
         reason = "holding the write lock across await is safe here because it only happens during shutdown"
     )]
-    pub async fn cleanup(&self, total_saved: &mut usize) {
+    pub async fn cleanup(self: &Arc<Self>, total_saved: &mut usize) {
         self.sync_world_border_to_level_data();
         match self.level_data.write().save().await {
             Ok(()) => log::info!("World {} level data saved successfully", self.key),
@@ -541,6 +562,17 @@ impl World {
         match self.save_all_chunks().await {
             Ok(count) => *total_saved += count,
             Err(e) => log::error!("Failed to save world chunks: {e}"),
+        }
+        if let Err(e) = self.chunk_map.close_storage().await {
+            log::error!("Failed to close world chunk storage: {e}");
+        }
+
+        match self.save_all_entities(true).await {
+            Ok(count) => log::info!("World {} saved {count} entity columns", self.key),
+            Err(e) => log::error!("Failed to save world entity columns: {e}"),
+        }
+        if let Err(e) = self.entity_store.close_all().await {
+            log::error!("Failed to close world entity storage: {e}");
         }
 
         match self.save_all_poi_columns().await {
@@ -633,17 +665,16 @@ impl World {
         // Vanilla clears this before ticking entities and block entities.
         self.handling_tick.store(false, Ordering::Relaxed);
 
+        self.process_pending_entity_loads();
+        self.process_entity_unloads();
+
         self.tick_removed_players();
 
         let entity_tick = {
             let _span = tracing::trace_span!("entity_tick").entered();
             let start = Instant::now();
-            let dirty_chunks = self
-                .entity_manager
+            self.entity_manager
                 .tick_entities(tick_count as i32, runs_normally);
-            for chunk in dirty_chunks {
-                self.mark_chunk_dirty(chunk);
-            }
             start.elapsed()
         };
 
@@ -831,6 +862,9 @@ impl World {
                     self.poi_storage.lock().mark_column_dirty(pos);
                 }
             }
+        }
+        if saved > 0 {
+            self.poi_store.flush_all().await?;
         }
         Ok(saved)
     }
