@@ -354,29 +354,22 @@ impl Player {
             .get_use_duration(&item, &self.living());
         if self.living_base.start_using_item(hand, &item, duration) {
             self.inventory.lock().adopt_use_item(hand);
-            let mut entity_data = self.entity_data.lock();
-            let flags = entity_data.living_entity().living_entity_flags.get();
-            let mut flags = *flags | Self::USING_ITEM_FLAG;
-            if hand == InteractionHand::OffHand {
-                flags |= Self::OFF_HAND_ACTIVE_ITEM_FLAG;
-            } else {
-                flags &= !Self::OFF_HAND_ACTIVE_ITEM_FLAG;
-            }
-            entity_data
-                .living_entity_mut()
-                .living_entity_flags
-                .set(flags);
+            self.living().update_living_entity_flags(|flags| {
+                let mut flags = flags | Self::USING_ITEM_FLAG;
+                if hand == InteractionHand::OffHand {
+                    flags |= Self::OFF_HAND_ACTIVE_ITEM_FLAG;
+                } else {
+                    flags &= !Self::OFF_HAND_ACTIVE_ITEM_FLAG;
+                }
+                flags
+            });
         }
     }
 
     fn stop_using_item(&self) {
         self.living_base.stop_using_item();
-        let mut entity_data = self.entity_data.lock();
-        let flags = *entity_data.living_entity().living_entity_flags.get();
-        entity_data
-            .living_entity_mut()
-            .living_entity_flags
-            .set(flags & !Self::USING_ITEM_FLAG);
+        self.living()
+            .update_living_entity_flags(|flags| flags & !Self::USING_ITEM_FLAG);
     }
 
     /// Releases the currently used item and invokes its release hook.

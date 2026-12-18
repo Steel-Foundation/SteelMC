@@ -46,6 +46,7 @@ mod standing_and_wall_block_item;
 mod throw_projectile;
 mod throwable_potion;
 mod tipped_arrow;
+mod trident;
 mod wind_charge;
 
 mod fishing_rod;
@@ -94,4 +95,5 @@ pub use spyglass::SpyglassItem;
 pub use standing_and_wall_block_item::StandingAndWallBlockItem;
 pub use throwable_potion::{LingeringPotionItem, SplashPotionItem};
 pub use tipped_arrow::TippedArrowItem;
+pub use trident::TridentItem;
 pub use wind_charge::WindChargeItem;

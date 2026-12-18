@@ -42,6 +42,9 @@ use crate::player::player_inventory::Prediction;
 use crate::player::{Player, player_inventory::EquipmentSwapResult};
 use crate::world::World;
 
+/// Active use duration for held items.
+pub(crate) const MAX_USE_DURATION: i32 = 72_000;
+
 /// Attributes weapon durability loss to the hand that fired the projectile.
 const fn equipment_slot(hand: InteractionHand) -> EquipmentSlot {
     match hand {
@@ -425,7 +428,7 @@ pub trait ItemBehavior: Send + Sync {
         if let Some(consumable) = stack.get(CONSUMABLE) {
             consumable.consume_ticks()
         } else if stack.has(BLOCKS_ATTACKS) || stack.has(KINETIC_WEAPON) {
-            72000
+            MAX_USE_DURATION
         } else {
             0
         }

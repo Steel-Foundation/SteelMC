@@ -7,7 +7,7 @@ use steel_registry::sound_events;
 use steel_registry::stat::vanilla_stat_types;
 use steel_utils::types::InteractionHand;
 
-use crate::behavior::item::{ItemBehavior, ProjectileWeaponItem};
+use crate::behavior::item::{ItemBehavior, MAX_USE_DURATION, ProjectileWeaponItem};
 use crate::behavior::{InteractionResult, ItemUseAnimation, UseItemContext};
 use crate::entity::prelude::*;
 use crate::entity::projectile::Projectile;
@@ -20,8 +20,6 @@ const MAX_DRAW_DURATION: i32 = 20;
 
 /// Maximum projectile range.
 const DEFAULT_RANGE: i32 = 15;
-
-const MAX_USE_DURATION: i32 = 72_000;
 
 /// Shots below this draw power are rejected.
 const MIN_POWER: f32 = 0.1;

@@ -23,6 +23,14 @@ impl Player {
         });
     }
 
+    fn living_do_auto_attack_on_touch(&self, target: &SharedEntity) {
+        // `attack` needs the canonical `Arc<Player>`.
+        let Some(player) = self.get_world().players.get_by_entity_id(self.id()) else {
+            return;
+        };
+        let _ = player.attack(target);
+    }
+
     pub(super) fn tick_player(&self) {
         self.advance_tick();
         self.tick_item_cooldowns();
@@ -471,6 +479,7 @@ impl LivingTable for Player {
         jump_from_ground: Self::living_jump_from_ground,
         ai_step: Self::living_ai_step,
         travel: Self::living_travel,
+        do_auto_attack_on_touch: Self::living_do_auto_attack_on_touch,
         default_dimensions: |_, pose| Player::dimensions_for_pose(pose),
         hurt_sound: |_, source| Some(source.damage_type.effects.sound()),
         does_emit_equip_event: |_, slot| slot.slot_type() == EquipmentSlotType::HumanoidArmor,
