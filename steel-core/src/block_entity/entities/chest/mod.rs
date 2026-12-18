@@ -155,34 +155,43 @@ impl BlockEntity for ChestBlockEntity {
     fn base(&self) -> &BlockEntityBase {
         &self.storage.base
     }
+
     fn load_additional(&self, nbt: &BaseNbtCompound<'_>) {
         self.properties.load(nbt);
         self.storage.load_additional(nbt);
     }
+
     fn save_additional(&self, nbt: &mut NbtCompound) {
         self.properties.save(nbt);
         self.storage.save_additional(nbt);
     }
+
     fn apply_implicit_components(&self, components: &mut ImplicitComponentGetter<'_>) {
         self.properties.apply_components(components);
         self.storage.apply_implicit_components(components);
     }
+
     fn collect_implicit_components(&self, components: &mut DataComponentMap) {
         self.properties.collect_components(components);
         self.storage.collect_implicit_components(components);
     }
+
     fn pre_remove_side_effects(&self, pos: BlockPos, _state: BlockStateId) {
         self.storage.pre_remove_side_effects(pos);
     }
+
     fn container_ref(&self) -> Option<ContainerRef> {
         Some(self.storage.container_ref.clone())
     }
+
     fn as_nameable(&self) -> Option<&dyn Nameable> {
         Some(self)
     }
+
     fn as_randomizable_container(&self) -> Option<&dyn RandomizableContainer> {
         Some(self)
     }
+
     fn start_open(&self, user: &dyn ContainerUser) {
         if self.is_removed() || user.is_spectator() {
             return;
@@ -197,6 +206,7 @@ impl BlockEntity for ChestBlockEntity {
             self.schedule_recheck(&world);
         }
     }
+
     fn stop_open(&self, user: &dyn ContainerUser) {
         if self.is_removed() || user.is_spectator() {
             return;
@@ -206,6 +216,7 @@ impl BlockEntity for ChestBlockEntity {
         };
         self.publish_openers_change(&world, self.openers.decrement(), Some(user));
     }
+
     fn trigger_event(&self, param_a: i32, _param_b: i32) -> bool {
         // Lid interpolation is client-side; the server publishes the open-count event.
         param_a == EVENT_SET_OPEN_COUNT
@@ -216,9 +227,11 @@ impl RandomizableContainer for ChestBlockEntity {
     fn loot_table(&self) -> Option<SeededContainerLoot> {
         self.storage.loot_table()
     }
+
     fn set_loot_table(&self, loot: Option<SeededContainerLoot>) {
         self.storage.set_loot_table(loot);
     }
+
     fn unpack_loot_table(&self, player: Option<&Player>) -> OperationResult<()> {
         self.storage.unpack_loot_table(player)
     }
@@ -228,6 +241,7 @@ impl Nameable for ChestBlockEntity {
     fn custom_name(&self) -> Option<TextComponent> {
         self.properties.custom_name()
     }
+
     fn name(&self) -> TextComponent {
         self.properties
             .custom_name()
