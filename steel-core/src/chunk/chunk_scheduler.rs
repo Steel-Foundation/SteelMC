@@ -54,8 +54,9 @@ pub struct ChunkMapSchedulingTimings {
     pub readiness_candidate_count: usize,
     /// Time spent rebuilding the published ticking-chunk snapshot.
     pub ticking_snapshot_rebuild: Duration,
-    /// Number of block-ticking chunks in a snapshot rebuilt during this phase.
-    pub rebuilt_ticking_chunk_count: usize,
+    /// Number of block-ticking chunks in the snapshot published during this
+    /// phase — the total after publication, not a per-publish delta.
+    pub ticking_chunk_count: usize,
     /// Scoped holder-cache activity during readiness reconciliation.
     pub lookup_cache: GameplayChunkLookupCacheStats,
     /// Time spent creating or updating chunk-generation tasks.

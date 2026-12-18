@@ -704,7 +704,7 @@ impl Server {
                 post_process_position_count = scheduling.post_process_position_count,
                 readiness_candidate_count = scheduling.readiness_candidate_count,
                 ticking_snapshot_rebuild = ?scheduling.ticking_snapshot_rebuild,
-                rebuilt_ticking_chunk_count = scheduling.rebuilt_ticking_chunk_count,
+                ticking_chunk_count = scheduling.ticking_chunk_count,
                 schedule_generation = ?scheduling.schedule_generation,
                 scheduled_count = scheduling.scheduled_count,
                 run_generation = ?scheduling.run_generation,

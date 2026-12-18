@@ -159,13 +159,14 @@ fn simulation_changes_do_not_create_holders() {
     let world = &world_fixture.world;
     let pos = ChunkPos::new(11, -3);
 
-    let _ = world
-        .chunk_map
-        .apply_simulation_changes(&[SimulationLevelChange {
+    let _ = world.chunk_map.apply_simulation_changes(
+        &[SimulationLevelChange {
             pos,
             old_level: None,
             new_level: Some(ChunkTicketLevel::ENTITY_TICKING_CHUNK),
-        }]);
+        }],
+        &mut Vec::new(),
+    );
 
     assert!(!world.chunk_map.chunks.contains_sync(&pos));
     assert!(!world.chunk_map.unloading_chunks.contains_sync(&pos));

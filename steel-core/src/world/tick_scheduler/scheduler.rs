@@ -361,6 +361,122 @@ impl WorldTickScheduler {
         Ok(())
     }
 
+    /// Incrementally updates the active sparse deadline index after a ticking
+    /// snapshot publish.
+    ///
+    /// `removed` positions leave the active set, `shifted` positions keep their
+    /// membership with a new snapshot rank, and `added` positions enter with
+    /// their snapshot rank. Untouched positions keep their ranks and deadline
+    /// indexes, so the active generation is not advanced. All three lists are
+    /// validated before any mutation, so a missing container returns an error
+    /// and leaves the published index untouched; lookups after validation are
+    /// expected to succeed and panic on violation, matching the collector's
+    /// invariant checks.
+    pub(crate) fn update_active_chunks(
+        &self,
+        removed: &[ChunkPos],
+        shifted: &[(ChunkPos, usize)],
+        added: &[(ChunkPos, usize)],
+    ) -> Result<(), TickSchedulerError> {
+        let _phase = self.phase.write();
+        let mut state = self.state.lock();
+        for pos in removed
+            .iter()
+            .chain(shifted.iter().map(|(pos, _)| pos))
+            .chain(added.iter().map(|(pos, _)| pos))
+        {
+            if !state.chunks.contains_key(pos) {
+                return Err(TickSchedulerError::MissingContainer(*pos));
+            }
+        }
+        let generation = state.active_generation;
+        for pos in removed {
+            let (block_head, fluid_head, was_active) = {
+                let Some(registered) = state.chunks.get(pos) else {
+                    panic!(
+                        "validated scheduled-tick chunk lost its registered container during update"
+                    );
+                };
+                (
+                    registered.block_head,
+                    registered.fluid_head,
+                    registered.active_rank(generation).is_some(),
+                )
+            };
+            if !was_active {
+                continue;
+            }
+            let packed = PackedChunkPos::from(*pos);
+            if let Some(head) = block_head {
+                assert!(
+                    state.active_block_deadlines.remove(&(head, packed)),
+                    "active scheduled-tick head was absent from its deadline index"
+                );
+            }
+            if let Some(head) = fluid_head {
+                assert!(
+                    state.active_fluid_deadlines.remove(&(head, packed)),
+                    "active scheduled-tick head was absent from its deadline index"
+                );
+            }
+            let Some(registered) = state.chunks.get_mut(pos) else {
+                panic!(
+                    "validated scheduled-tick chunk lost its registered container during update"
+                );
+            };
+            registered.active = None;
+        }
+        for (pos, rank) in shifted {
+            let Some(registered) = state.chunks.get_mut(pos) else {
+                panic!(
+                    "validated scheduled-tick chunk lost its registered container during update"
+                );
+            };
+            let Some(active) = registered.active.as_mut() else {
+                panic!("shifted scheduled-tick chunk lost its active rank during update");
+            };
+            assert_eq!(
+                active.generation, generation,
+                "shifted scheduled-tick chunk retained a stale active generation"
+            );
+            active.rank = *rank;
+        }
+        for (pos, rank) in added {
+            let (block_head, fluid_head) = {
+                let Some(registered) = state.chunks.get_mut(pos) else {
+                    panic!(
+                        "validated scheduled-tick chunk lost its registered container during update"
+                    );
+                };
+                assert!(
+                    registered
+                        .active
+                        .is_none_or(|active| active.generation != generation),
+                    "active scheduled-tick chunk appeared twice during update"
+                );
+                registered.active = Some(ActiveChunkRank {
+                    generation,
+                    rank: *rank,
+                });
+                (registered.block_head, registered.fluid_head)
+            };
+            let packed = PackedChunkPos::from(*pos);
+            if let Some(block_head) = block_head {
+                assert!(
+                    state.active_block_deadlines.insert((block_head, packed)),
+                    "active block-tick chunk appeared twice during update"
+                );
+            }
+            if let Some(fluid_head) = fluid_head {
+                assert!(
+                    state.active_fluid_deadlines.insert((fluid_head, packed)),
+                    "active fluid-tick chunk appeared twice during update"
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn schedule_block(
         &self,
         chunk: FullChunkRef<'_>,
