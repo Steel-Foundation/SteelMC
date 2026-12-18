@@ -4,24 +4,16 @@ use tokio::sync::oneshot;
 
 use steel_utils::ChunkPos;
 
-use super::{CorruptChunkData, RegionManager, RegionManagerInner, run_blocking_io};
-use crate::{
-    chunk::status::ChunkStatus,
-    chunk_saver::{
-        ChunkStructureInfo,
-        format::{RegionHeader, RegionPos},
-    },
-};
+use super::{CorruptChunkData, RegionManager, RegionManagerInner, chunk_location, run_blocking_io};
+use crate::{chunk::status::ChunkStatus, chunk_saver::ChunkStructureInfo};
 
 impl RegionManagerInner {
     fn structure_payload_sync(&self, pos: ChunkPos) -> io::Result<Option<(Vec<u8>, ChunkStatus)>> {
-        let region = RegionPos::from_chunk(pos.0.x, pos.0.y);
-        let (x, z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
-        let index = RegionHeader::chunk_index(x, z);
+        let (region, index) = chunk_location(pos);
         // Serializes the read with writes to this region even when the file is not cached.
         let slot = self.get_or_insert_region_slot(region);
         let mut should_prune = false;
-        let result = {
+        let result = (|| -> io::Result<Option<(Vec<u8>, ChunkStatus)>> {
             let mut guard = slot.lock();
             let mut uncached_handle;
             let handle = if let Some(handle) = guard.as_mut() {
@@ -30,25 +22,10 @@ impl RegionManagerInner {
                 should_prune = true;
                 let file = match StdFile::open(self.region_path(region)) {
                     Ok(file) => file,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        drop(guard);
-                        self.try_prune_empty_slot(region, &slot);
-                        return Ok(None);
-                    }
-                    Err(error) => {
-                        drop(guard);
-                        self.try_prune_empty_slot(region, &slot);
-                        return Err(error);
-                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                    Err(error) => return Err(error),
                 };
-                uncached_handle = match Self::read_region_file_sync(file) {
-                    Ok(handle) => handle,
-                    Err(error) => {
-                        drop(guard);
-                        self.try_prune_empty_slot(region, &slot);
-                        return Err(error.into());
-                    }
-                };
+                uncached_handle = Self::read_region_file_sync(file)?;
                 &mut uncached_handle
             };
             let entry = handle.header.entries[index];
@@ -58,7 +35,7 @@ impl RegionManagerInner {
                 let bytes = Self::read_chunk_data_sync(handle, entry)?;
                 Ok(Some((bytes, entry.status)))
             }
-        };
+        })();
         if should_prune {
             self.try_prune_empty_slot(region, &slot);
         }
@@ -123,7 +100,10 @@ mod tests {
         Chunk,
         section::{ChunkSection, Sections},
     };
-    use crate::chunk_saver::{ChunkStorage, format::SECTOR_SIZE};
+    use crate::chunk_saver::{
+        ChunkStorage,
+        format::{RegionPos, SECTOR_SIZE},
+    };
 
     #[tokio::test]
     async fn a_failed_structure_scan_leaves_corrupt_payloads_for_normal_chunk_recovery() {

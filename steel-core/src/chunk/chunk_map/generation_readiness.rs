@@ -2,27 +2,37 @@ use super::{
     Arc, ChunkHolder, ChunkMap, ChunkPos, ChunkStatus, ChunkTicketLevel, FullNeighborhoodCounts,
     FullNeighborhoodError, FullNeighborhoodIndex, FullPublication, FxHashMap, Instant,
     LoadLevelChange, PackedChunkPos, PostProcessGenerationError, ReadinessReconcileResult,
-    TickableChunk, TickingChunkSnapshot, TickingReadiness, TickingReadinessCandidate,
-    generation_status, is_block_ticking, is_entity_ticking, is_full,
+    TickableChunk, TickingChunkSnapshot, TickingReadiness, generation_status, is_block_ticking,
+    is_entity_ticking, is_full,
 };
 use crate::chunk::chunk_ticket_manager::full_status;
+use crate::world::World;
+
+struct TickingReadinessCandidate {
+    pos: ChunkPos,
+    holder: Arc<ChunkHolder>,
+    desired: TickingReadiness,
+    target: TickingReadiness,
+}
 
 impl ChunkMap {
     /// Updates scheduling for a chunk based on its new level.
     ///
-    /// Returns the holder for every loaded level and `None` only when unloading.
+    /// Returns `true` if the chunk still has unfinished generation work toward its target status.
     #[inline]
     pub(super) fn update_chunk_level(
         self: &Arc<Self>,
         pos: ChunkPos,
         new_level: Option<ChunkTicketLevel>,
-    ) -> Option<Arc<ChunkHolder>> {
+    ) -> bool {
         // Recover from unloading if possible, else create new holder.
         let (chunk_holder, initialize_simulation) =
             if let Some(holder) = self.chunks.read_sync(&pos, |_, holder| Arc::clone(holder)) {
                 (holder, false)
             } else {
-                let level = new_level?;
+                let Some(level) = new_level else {
+                    return false;
+                };
 
                 if let Some(entry) = self.unloading_chunks.remove_sync(&pos) {
                     let holder = entry.1;
@@ -45,7 +55,7 @@ impl ChunkMap {
 
         let Some(level) = new_level else {
             self.begin_chunk_unload(pos, &chunk_holder);
-            return None;
+            return false;
         };
 
         let old = chunk_holder.swap_load_level(level);
@@ -60,19 +70,13 @@ impl ChunkMap {
             world.on_entity_chunk_loaded(pos);
             world.update_entity_chunk_visibility(pos, chunk_holder.entity_visibility());
         }
-        if is_full(level)
-            && !old.is_some_and(is_full)
-            && chunk_holder.is_full_status_initialized()
-            && chunk_holder.published_status() == Some(ChunkStatus::Full)
-            && chunk_holder.try_chunk(ChunkStatus::Full).is_some()
-        {
+        if is_full(level) && !old.is_some_and(is_full) && chunk_holder.is_full_ready() {
             self.full_publications.publish(&chunk_holder);
         }
-        if let Some(status) = generation_status(Some(level)) {
+        generation_status(Some(level)).is_some_and(|status| {
             self.generation_scheduler
-                .register_or_update_chunk(pos, &chunk_holder, status);
-        }
-        Some(chunk_holder)
+                .register_or_update_chunk(pos, &chunk_holder, status)
+        })
     }
 
     /// Tears an active holder down and moves it to `unloading_chunks` for deferred unload.
@@ -83,9 +87,6 @@ impl ChunkMap {
         chunk_holder.clear_load_level();
         chunk_holder.set_simulation_level(None);
         chunk_holder.update_highest_allowed_status(None);
-        // Wake any await_chunk futures so waiters holding refs to this chunk
-        // can detect the status is disallowed and exit.
-        chunk_holder.wake_all_watchers();
 
         // Save dirty POIs, but leave the columns loaded (as vanilla does).
         let world = self.world_gen_context.world();
@@ -266,40 +267,23 @@ impl ChunkMap {
 
     // Readiness bookkeeping scans candidates once. Keep these lookups uncached so the
     // four-entry gameplay cache remains focused on repeated callback locality.
-    pub(super) fn current_full_contributor(&self, pos: ChunkPos) -> Option<Arc<ChunkHolder>> {
+    fn current_full_contributor(&self, pos: ChunkPos) -> Option<Arc<ChunkHolder>> {
         let holder = self
             .chunks
             .read_sync(&pos, |_, holder| Arc::clone(holder))?;
-        if !holder.load_level().is_some_and(is_full)
-            || !holder.is_full_status_initialized()
-            || holder.published_status() != Some(ChunkStatus::Full)
-            || holder.try_chunk(ChunkStatus::Full).is_none()
-        {
-            return None;
-        }
-        Some(holder)
+        holder.is_full_contributor().then_some(holder)
     }
 
-    pub(super) fn validate_full_publication(
-        &self,
-        publication: &FullPublication,
-    ) -> Option<Arc<ChunkHolder>> {
+    fn validate_full_publication(&self, publication: &FullPublication) -> Option<Arc<ChunkHolder>> {
         let published_holder = publication.holder.upgrade()?;
         let active_holder = self
             .chunks
             .read_sync(&publication.pos, |_, holder| Arc::clone(holder))?;
-        if !Arc::ptr_eq(&published_holder, &active_holder)
-            || !active_holder.load_level().is_some_and(is_full)
-            || !active_holder.is_full_status_initialized()
-            || active_holder.published_status() != Some(ChunkStatus::Full)
-            || active_holder.try_chunk(ChunkStatus::Full).is_none()
-        {
-            return None;
-        }
-        Some(active_holder)
+        (Arc::ptr_eq(&published_holder, &active_holder) && active_holder.is_full_contributor())
+            .then_some(active_holder)
     }
 
-    pub(super) fn readiness_candidates(
+    fn readiness_candidates(
         &self,
         dirty: &[(ChunkPos, FullNeighborhoodCounts)],
         new_levels: Option<&FxHashMap<ChunkPos, Option<ChunkTicketLevel>>>,
@@ -334,15 +318,12 @@ impl ChunkMap {
         }
     }
 
-    pub(super) fn target_ticking_readiness(
+    fn target_ticking_readiness(
         holder: &ChunkHolder,
         level: Option<ChunkTicketLevel>,
         counts: FullNeighborhoodCounts,
     ) -> TickingReadiness {
-        if !holder.is_full_status_initialized()
-            || holder.published_status() != Some(ChunkStatus::Full)
-            || holder.try_chunk(ChunkStatus::Full).is_none()
-        {
+        if !holder.is_full_ready() {
             return TickingReadiness::Unready;
         }
         if is_entity_ticking(level) && counts.entity_ticking_ready() {
@@ -354,35 +335,35 @@ impl ChunkMap {
         }
     }
 
-    pub(super) fn apply_readiness_demotions(
-        &self,
-        candidates: &[TickingReadinessCandidate],
+    fn transition_candidate_readiness(
+        candidate: &TickingReadinessCandidate,
+        world: &Arc<World>,
     ) -> bool {
+        let Some(previous) = candidate
+            .holder
+            .transition_ticking_readiness(candidate.target)
+        else {
+            return false;
+        };
+        let simulation_level = candidate.holder.simulation_level();
+        world.update_entity_chunk_visibility(candidate.pos, candidate.holder.entity_visibility());
+        Self::ticking_snapshot_membership(previous, simulation_level)
+            != Self::ticking_snapshot_membership(candidate.target, simulation_level)
+    }
+
+    fn apply_readiness_demotions(&self, candidates: &[TickingReadinessCandidate]) -> bool {
         let world = self.world_gen_context.world();
         let mut snapshot_changed = false;
         for candidate in candidates {
             let current = candidate.holder.ticking_readiness_snapshot().readiness();
-            if current <= candidate.target {
-                continue;
+            if current > candidate.target {
+                snapshot_changed |= Self::transition_candidate_readiness(candidate, &world);
             }
-            let Some(previous) = candidate
-                .holder
-                .transition_ticking_readiness(candidate.target)
-            else {
-                continue;
-            };
-            let simulation_level = candidate.holder.simulation_level();
-            snapshot_changed |= Self::ticking_snapshot_membership(previous, simulation_level)
-                != Self::ticking_snapshot_membership(candidate.target, simulation_level);
-            world.update_entity_chunk_visibility(
-                candidate.pos,
-                candidate.holder.entity_visibility(),
-            );
         }
         snapshot_changed
     }
 
-    pub(super) fn apply_final_readiness(
+    fn apply_final_readiness(
         &self,
         dirty: Vec<(ChunkPos, FullNeighborhoodCounts)>,
     ) -> ReadinessReconcileResult {
@@ -399,6 +380,7 @@ impl ChunkMap {
         self.update_pending_readiness(&candidates);
 
         let world = self.world_gen_context.world();
+        let mut any_promoted = false;
         for candidate in &candidates {
             let current = candidate.holder.ticking_readiness_snapshot().readiness();
             if current >= candidate.target {
@@ -418,37 +400,25 @@ impl ChunkMap {
                 };
                 result.post_process_chunk_count += 1;
                 result.post_process_position_count += post_process_position_count;
+
+                if let Err(error) = world.unpack_scheduled_ticks(candidate.pos) {
+                    panic!(
+                        "Full chunk scheduled-tick ownership invariant failed during readiness activation: {error:?}"
+                    );
+                }
             }
 
-            if current == TickingReadiness::Unready
-                && let Err(error) = world.unpack_scheduled_ticks(candidate.pos)
-            {
-                panic!(
-                    "Full chunk scheduled-tick ownership invariant failed during readiness activation: {error:?}"
-                );
-            }
-
-            let Some(previous) = candidate
-                .holder
-                .transition_ticking_readiness(candidate.target)
-            else {
-                continue;
-            };
-            let simulation_level = candidate.holder.simulation_level();
-            result.snapshot_changed |=
-                Self::ticking_snapshot_membership(previous, simulation_level)
-                    != Self::ticking_snapshot_membership(candidate.target, simulation_level);
-            world.update_entity_chunk_visibility(
-                candidate.pos,
-                candidate.holder.entity_visibility(),
-            );
+            result.snapshot_changed |= Self::transition_candidate_readiness(candidate, &world);
+            any_promoted = true;
         }
 
-        self.update_pending_readiness(&candidates);
+        if any_promoted {
+            self.update_pending_readiness(&candidates);
+        }
         result
     }
 
-    pub(super) fn update_pending_readiness(&self, candidates: &[TickingReadinessCandidate]) {
+    fn update_pending_readiness(&self, candidates: &[TickingReadinessCandidate]) {
         let mut neighborhood = self.full_neighborhood.lock();
         for candidate in candidates {
             let confirmed = candidate.holder.ticking_readiness_snapshot().readiness();
@@ -460,7 +430,7 @@ impl ChunkMap {
         }
     }
 
-    pub(super) fn log_postprocessing_failure(
+    fn log_postprocessing_failure(
         candidate: &TickingReadinessCandidate,
         error: PostProcessGenerationError,
     ) {
@@ -500,15 +470,7 @@ impl ChunkMap {
         let mut rebuilt = FullNeighborhoodIndex::default();
         for (pos, holder) in &active {
             rebuilt.mark_dirty(*pos);
-            let contributor = if holder.load_level().is_some_and(is_full)
-                && holder.is_full_status_initialized()
-                && holder.published_status() == Some(ChunkStatus::Full)
-                && holder.try_chunk(ChunkStatus::Full).is_some()
-            {
-                Some(holder)
-            } else {
-                None
-            };
+            let contributor = holder.is_full_contributor().then_some(holder);
             rebuilt.reconcile_contributor(*pos, contributor)?;
         }
         let dirty = rebuilt.take_dirty_counts();

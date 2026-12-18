@@ -43,6 +43,23 @@ use steel_worldgen::structure::{
     TemplatePlacementClip, TemplatePostProcess, TemplateProcessorList,
 };
 
+use super::ram_only::RamOnlyStorage;
+use super::region_manager::RegionManager;
+use super::{
+    PersistentBiomeData, PersistentBlockEntity, PersistentBlockState, PersistentBoundingBox,
+    PersistentChunk, PersistentDesertPyramidPieceData, PersistentEntity, PersistentHeightmap,
+    PersistentJigsawJunction, PersistentJigsawPieceData, PersistentJungleTemplePieceData,
+    PersistentLightData, PersistentLightSection, PersistentMineshaftPieceData,
+    PersistentMineshaftPieceKind, PersistentNetherFortressPieceData,
+    PersistentOceanMonumentChildPiece, PersistentOceanMonumentChildPieceKind,
+    PersistentOceanMonumentPieceData, PersistentOceanMonumentRoomData, PersistentPoolElement,
+    PersistentProceduralPieceData, PersistentProcessorList, PersistentSection,
+    PersistentStrongholdPieceData, PersistentStrongholdSmallDoorType, PersistentStructurePiece,
+    PersistentStructurePiecePayload, PersistentStructureReference, PersistentStructureStart,
+    PersistentSwampHutPieceData, PersistentTemplatePieceData,
+    PersistentTemplatePlacementAdjustment, PersistentTemplateProcessorList, PersistentTick,
+    PreparedChunkSave,
+};
 use crate::block_entity::{BLOCK_ENTITIES, SharedBlockEntity};
 use crate::chunk::full_chunk::FullChunkRef;
 use crate::chunk::heightmap::{ChunkHeightmaps, Heightmap, HeightmapType};
@@ -361,24 +378,6 @@ enum EntityPersistenceMode {
     DimensionTransition,
 }
 
-use super::ram_only::RamOnlyStorage;
-use super::region_manager::RegionManager;
-use super::{
-    PersistentBiomeData, PersistentBlockEntity, PersistentBlockState, PersistentBoundingBox,
-    PersistentChunk, PersistentDesertPyramidPieceData, PersistentEntity, PersistentHeightmap,
-    PersistentJigsawJunction, PersistentJigsawPieceData, PersistentJungleTemplePieceData,
-    PersistentLightData, PersistentLightSection, PersistentMineshaftPieceData,
-    PersistentMineshaftPieceKind, PersistentNetherFortressPieceData,
-    PersistentOceanMonumentChildPiece, PersistentOceanMonumentChildPieceKind,
-    PersistentOceanMonumentPieceData, PersistentOceanMonumentRoomData, PersistentPoolElement,
-    PersistentProceduralPieceData, PersistentProcessorList, PersistentSection,
-    PersistentStrongholdPieceData, PersistentStrongholdSmallDoorType, PersistentStructurePiece,
-    PersistentStructurePiecePayload, PersistentStructureReference, PersistentStructureStart,
-    PersistentSwampHutPieceData, PersistentTemplatePieceData,
-    PersistentTemplatePlacementAdjustment, PersistentTemplateProcessorList, PersistentTick,
-    PreparedChunkSave,
-};
-
 /// Builder for creating a persistent chunk with its own palettes.
 struct ChunkBuilder<'a> {
     block_states: Vec<PersistentBlockState<'static>>,
@@ -475,11 +474,7 @@ impl ChunkStorage {
         }
     }
 
-    /// Loads a chunk from storage.
-    ///
-    /// Returns `Ok(None)` if the chunk doesn't exist in storage.
-    /// For `RamOnly` with `create_empty_on_miss=true`, this always
-    /// returns an empty chunk (never `None`).
+    /// Loads a chunk from storage, returning `Ok(None)` if absent.
     pub async fn load_chunk(
         &self,
         pos: ChunkPos,
@@ -490,45 +485,33 @@ impl ChunkStorage {
     ) -> io::Result<Option<LoadedChunk>> {
         match self {
             Self::Disk(rm) => rm.load_chunk(pos, min_y, height, level, thread_pool).await,
-            Self::RamOnly(ram) => ram.load_chunk(pos, min_y, height, level).await,
+            Self::RamOnly(ram) => ram.load_chunk_sync(pos, min_y, height, level),
         }
     }
 
     /// Saves prepared chunk data synchronously on the caller's thread.
-    pub fn save_chunk_data_sync(&self, prepared: PreparedChunkSave) -> io::Result<bool> {
+    pub fn save_chunk_data_sync(&self, prepared: PreparedChunkSave) -> io::Result<()> {
         match self {
             Self::Disk(rm) => rm.save_chunk_data_sync(prepared),
-            Self::RamOnly(ram) => Ok(ram.save_chunk_data_sync(prepared)),
+            Self::RamOnly(ram) => {
+                ram.save_chunk_data_sync(prepared);
+                Ok(())
+            }
         }
     }
 
     /// Saves prepared chunk data to storage.
-    ///
-    /// Returns `Ok(true)` if the chunk was saved, `Ok(false)` if it was a no-op.
     pub async fn save_chunk_data(
         &self,
         prepared: PreparedChunkSave,
         thread_pool: &rayon::ThreadPool,
-    ) -> io::Result<bool> {
+    ) -> io::Result<()> {
         match self {
             Self::Disk(rm) => rm.save_chunk_data(prepared, thread_pool).await,
-            Self::RamOnly(ram) => ram.save_chunk_data(prepared).await,
-        }
-    }
-
-    /// Checks synchronously if a chunk exists in storage.
-    pub fn chunk_exists_sync(&self, pos: ChunkPos) -> io::Result<bool> {
-        match self {
-            Self::Disk(rm) => rm.chunk_exists_sync(pos),
-            Self::RamOnly(ram) => Ok(ram.chunk_exists_sync(pos)),
-        }
-    }
-
-    /// Checks if a chunk exists in storage.
-    pub async fn chunk_exists(&self, pos: ChunkPos) -> io::Result<bool> {
-        match self {
-            Self::Disk(rm) => rm.chunk_exists(pos).await,
-            Self::RamOnly(ram) => ram.chunk_exists(pos).await,
+            Self::RamOnly(ram) => {
+                ram.save_chunk_data_sync(prepared);
+                Ok(())
+            }
         }
     }
 
@@ -547,7 +530,7 @@ impl ChunkStorage {
     pub async fn acquire_chunk(&self, pos: ChunkPos) -> io::Result<bool> {
         match self {
             Self::Disk(rm) => rm.acquire_chunk(pos).await,
-            Self::RamOnly(ram) => ram.chunk_exists(pos).await,
+            Self::RamOnly(ram) => Ok(ram.chunk_exists_sync(pos)),
         }
     }
 
@@ -563,15 +546,7 @@ impl ChunkStorage {
     pub async fn release_chunk(&self, pos: ChunkPos) -> io::Result<()> {
         match self {
             Self::Disk(rm) => rm.release_chunk(pos).await,
-            Self::RamOnly(_) => Ok(()), // No-op for RAM storage
-        }
-    }
-
-    /// Flushes all dirty data to storage.
-    pub async fn flush_all(&self) -> io::Result<()> {
-        match self {
-            Self::Disk(rm) => rm.flush_all().await,
-            Self::RamOnly(_) => Ok(()), // No-op for RAM storage
+            Self::RamOnly(_) => Ok(()),
         }
     }
 
@@ -579,7 +554,7 @@ impl ChunkStorage {
     pub async fn close_all(&self) -> io::Result<()> {
         match self {
             Self::Disk(rm) => rm.close_all().await,
-            Self::RamOnly(_) => Ok(()), // No-op for RAM storage
+            Self::RamOnly(_) => Ok(()),
         }
     }
 

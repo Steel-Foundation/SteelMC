@@ -1,10 +1,11 @@
 //! Stage-ordered generation of a chunk rectangle into an unused chunk map.
 
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::Arc;
 
 use futures::future::{BoxFuture, FutureExt, Shared, join_all};
 use rustc_hash::FxHashMap;
 use thiserror::Error;
+use tokio::sync::oneshot;
 
 use steel_utils::ChunkPos;
 
@@ -94,7 +95,7 @@ impl ChunkMap {
         halo: i32,
     ) -> Result<(), RegionGenerationError> {
         let _source_phase_guard = self.source_phase_guard.lock();
-        if !self.generation_refill_stopped.load(Ordering::Acquire)
+        if !self.generation_scheduler.is_stopped()
             || !self.chunks.is_empty()
             || !self.unloading_chunks.is_empty()
         {
@@ -167,7 +168,7 @@ impl ChunkMap {
         join_all(tasks).await.into_iter().collect()
     }
 
-    /// Runs one step on one chunk through the same path as ticket-driven generation.
+    /// Runs one step on one chunk through the same synchronous path as ticket-driven generation.
     async fn apply_region_step(
         self: Arc<Self>,
         step: &'static ChunkStep,
@@ -181,15 +182,25 @@ impl ChunkMap {
             cache_radius,
             move |x, z| chunk_map.region_holder(ChunkPos::new(x, z)),
         ));
-        let holder = cache.get(pos.0.x, pos.0.y);
-        let ready = holder.apply_step(step, &self, &cache, Arc::clone(&self.generation_pool));
+        let holder = Arc::clone(cache.get(pos.0.x, pos.0.y));
+        let (sender, receiver) = oneshot::channel();
+        let map_for_worker = Arc::clone(&self);
+        self.generation_pool.spawn(move || {
+            let ok = if step.target_status == ChunkStatus::Empty {
+                holder.execute_empty_step_sync(&map_for_worker).is_ok()
+            } else {
+                holder.execute_generated_step_sync(step, &map_for_worker, &cache)
+            };
+            let _ = sender.send(ok);
+        });
+
         let failed = RegionGenerationError::StepFailed {
             status: step.target_status,
             pos,
         };
-        match ready {
-            Some(ready) => ready.await.map_err(|_| failed),
-            None => Err(failed),
+        match receiver.await {
+            Ok(true) => Ok(()),
+            Ok(false) | Err(_) => Err(failed),
         }
     }
 

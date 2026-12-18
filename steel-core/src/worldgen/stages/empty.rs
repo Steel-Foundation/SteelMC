@@ -28,6 +28,5 @@ pub(crate) fn generate(
         context.weak_world(),
     );
 
-    // Use no_notify variant so apply_step can notify through the completion channel.
     holder.insert_chunk_no_notify(proto_chunk);
 }

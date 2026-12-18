@@ -13,17 +13,14 @@ use super::LIGHT_CACHE_RADIUS;
 
 const LIGHT_WORK_CENTER_EXCLUSION_RADIUS: i32 = LIGHT_CACHE_RADIUS * 2;
 
-/// Shared gate used to exclude overlapping light-engine cache windows.
+/// Shared gate excluding overlapping light-engine cache windows.
 ///
-/// Light worksets can write light data across a full 5x5 cache window. Two
-/// worksets whose windows overlap must therefore not run at the same time:
-/// chunk-light status work must publish `ChunkStatus::Light` before overlapping
-/// work builds its light cache, and queued light updates must not interleave
-/// with either operation.
+/// Light worksets write across a `(2 * LIGHT_CACHE_RADIUS + 1)` square, so two
+/// worksets whose windows overlap must not run concurrently.
 pub(crate) struct LightWorkWindowGate {
     active_centers: SyncMutex<Vec<ChunkPos>>,
     released: Notify,
-    on_release: OnceLock<Arc<dyn Fn() + Send + Sync>>,
+    on_release: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl fmt::Debug for LightWorkWindowGate {
@@ -36,14 +33,52 @@ impl fmt::Debug for LightWorkWindowGate {
 }
 
 /// Reservation for one light-engine cache window.
+///
+/// Dropping an active reservation releases the window and synchronously runs the
+/// gate's `on_release` callback; callers must not drop it while holding a lock
+/// that `on_release` acquires.
 #[derive(Debug)]
 pub(crate) struct LightWorkWindowReservation {
     gate: Arc<LightWorkWindowGate>,
     center: ChunkPos,
+    active: bool,
+}
+
+impl LightWorkWindowReservation {
+    /// Releases the window without invoking `on_release`, for reservations
+    /// aborted before work starts while holding a scheduler lock.
+    pub(crate) fn abort(mut self) {
+        if self.active {
+            self.active = false;
+            self.release_inner(false);
+        }
+    }
+
+    fn release_inner(&self, run_callback: bool) {
+        let removed = {
+            let mut active_centers = self.gate.active_centers.lock();
+            if let Some(index) = active_centers
+                .iter()
+                .position(|&center| center == self.center)
+            {
+                active_centers.swap_remove(index);
+                true
+            } else {
+                false
+            }
+        };
+
+        debug_assert!(removed, "light work reservation missing active center");
+        if removed {
+            self.gate.released.notify_waiters();
+            if run_callback && let Some(callback) = self.gate.on_release.get() {
+                callback();
+            }
+        }
+    }
 }
 
 impl LightWorkWindowGate {
-    /// Creates an empty light work gate.
     #[must_use]
     pub(crate) fn new() -> Self {
         Self {
@@ -53,9 +88,10 @@ impl LightWorkWindowGate {
         }
     }
 
-    /// Registers a callback invoked after any reservation releases its window.
-    pub(crate) fn set_on_release(&self, callback: Arc<dyn Fn() + Send + Sync>) {
-        let _ = self.on_release.set(callback);
+    /// Registers a one-time callback invoked synchronously inside
+    /// [`LightWorkWindowReservation::drop`] when a window is released.
+    pub(crate) fn init_on_release(&self, make: impl FnOnce() -> Box<dyn Fn() + Send + Sync>) {
+        let _ = self.on_release.get_or_init(make);
     }
 
     /// Acquires `active_centers` once, asks `pick` to select a non-overlapping candidate,
@@ -77,18 +113,21 @@ impl LightWorkWindowGate {
             LightWorkWindowReservation {
                 gate: Arc::clone(self),
                 center,
+                active: true,
             },
             payload,
         ))
     }
 
-    /// Reserves the radius-2 light cache window centered on `center`.
+    /// Reserves the `LIGHT_CACHE_RADIUS` window centered on `center`.
     pub(crate) async fn reserve_centered(
         self: &Arc<Self>,
         center: ChunkPos,
     ) -> LightWorkWindowReservation {
         loop {
             let released = self.released.notified();
+            tokio::pin!(released);
+            released.as_mut().enable();
             if let Some(reservation) = self.try_reserve_centered(center) {
                 return reservation;
             }
@@ -96,7 +135,7 @@ impl LightWorkWindowGate {
         }
     }
 
-    /// Attempts to reserve the radius-2 light cache window centered on `center`.
+    /// Attempts to reserve the `LIGHT_CACHE_RADIUS` window centered on `center`.
     pub(crate) fn try_reserve_centered(
         self: &Arc<Self>,
         center: ChunkPos,
@@ -113,6 +152,7 @@ impl LightWorkWindowGate {
         Some(LightWorkWindowReservation {
             gate: Arc::clone(self),
             center,
+            active: true,
         })
     }
 
@@ -132,25 +172,9 @@ impl Default for LightWorkWindowGate {
 
 impl Drop for LightWorkWindowReservation {
     fn drop(&mut self) {
-        let removed = {
-            let mut active_centers = self.gate.active_centers.lock();
-            if let Some(index) = active_centers
-                .iter()
-                .position(|&center| center == self.center)
-            {
-                active_centers.swap_remove(index);
-                true
-            } else {
-                false
-            }
-        };
-
-        debug_assert!(removed, "light work reservation missing active center");
-        if removed {
-            self.gate.released.notify_waiters();
-            if let Some(callback) = self.gate.on_release.get() {
-                callback();
-            }
+        if self.active {
+            self.active = false;
+            self.release_inner(true);
         }
     }
 }

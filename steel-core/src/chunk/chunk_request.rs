@@ -108,7 +108,6 @@ impl Drop for ChunkRequestLease {
 struct ChunkRequestInner {
     lease: ChunkRequestLease,
     status: ChunkStatus,
-    ticket_kind: ChunkTicketKind,
 }
 
 impl ChunkRequestInner {
@@ -141,29 +140,21 @@ pub struct ChunkRequestHandle {
 impl ChunkRequestHandle {
     pub(crate) fn new(chunk_map: Arc<ChunkMap>, request: ChunkRequest) -> Self {
         let positions = dedupe_positions(request.positions);
-        let ticket_level = ticket_level_for_status(request.status);
+        Self::from_unique_positions(chunk_map, positions, request.status)
+    }
+
+    fn from_unique_positions(
+        chunk_map: Arc<ChunkMap>,
+        positions: Box<[ChunkPos]>,
+        status: ChunkStatus,
+    ) -> Self {
+        let ticket_level = ticket_level_for_status(status);
         let lease = ChunkRequestLease::new(chunk_map, positions, ticket_level);
 
         Self {
-            inner: Some(ChunkRequestInner {
-                lease,
-                status: request.status,
-                ticket_kind: request.ticket_kind,
-            }),
+            inner: Some(ChunkRequestInner { lease, status }),
             pending_holders: None,
         }
-    }
-
-    /// Returns the requested status, if this handle is still active.
-    #[must_use]
-    pub fn status(&self) -> Option<ChunkStatus> {
-        self.inner.as_ref().map(|inner| inner.status)
-    }
-
-    /// Returns the ticket kind, if this handle is still active.
-    #[must_use]
-    pub fn ticket_kind(&self) -> Option<ChunkTicketKind> {
-        self.inner.as_ref().map(|inner| inner.ticket_kind)
     }
 
     /// Returns requested positions after deduplication.
@@ -231,7 +222,7 @@ impl ChunkRequestHandle {
             pending.retain(|holder| holder.try_chunk(status).is_none());
             pending
         } else {
-            let mut unresolved = Vec::with_capacity(total);
+            let mut unresolved = Vec::new();
             for &pos in &inner.lease.positions {
                 let Some(holder) = inner
                     .lease
@@ -329,13 +320,9 @@ impl ChunkMap {
         self: &Arc<Self>,
         pos: ChunkPos,
         status: ChunkStatus,
-        ticket_kind: ChunkTicketKind,
+        _ticket_kind: ChunkTicketKind,
     ) -> ChunkRequestHandle {
-        self.request_chunks(ChunkRequest {
-            status,
-            positions: vec![pos],
-            ticket_kind,
-        })
+        ChunkRequestHandle::from_unique_positions(Arc::clone(self), Box::new([pos]), status)
     }
 
     /// Requests a square of chunks centered on `center`.
@@ -345,7 +332,7 @@ impl ChunkMap {
         center: ChunkPos,
         radius: u8,
         status: ChunkStatus,
-        ticket_kind: ChunkTicketKind,
+        _ticket_kind: ChunkTicketKind,
     ) -> ChunkRequestHandle {
         let radius = i32::from(radius);
         let diameter = radius * 2 + 1;
@@ -358,15 +345,18 @@ impl ChunkMap {
             }
         }
 
-        self.request_chunks(ChunkRequest {
+        ChunkRequestHandle::from_unique_positions(
+            Arc::clone(self),
+            positions.into_boxed_slice(),
             status,
-            positions,
-            ticket_kind,
-        })
+        )
     }
 }
 
 fn dedupe_positions(positions: Vec<ChunkPos>) -> Box<[ChunkPos]> {
+    if positions.len() <= 1 {
+        return positions.into_boxed_slice();
+    }
     let mut seen = FxHashSet::default();
     let mut deduped = Vec::with_capacity(positions.len());
     for pos in positions {

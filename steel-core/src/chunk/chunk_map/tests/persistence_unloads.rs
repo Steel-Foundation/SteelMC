@@ -31,7 +31,11 @@ fn unloading_holder_with_save_preparation(
 fn revive_at_full(world: &Arc<World>, pos: ChunkPos) -> Arc<ChunkHolder> {
     world
         .chunk_map
-        .update_chunk_level(pos, Some(ChunkTicketLevel::FULL_CHUNK))
+        .update_chunk_level(pos, Some(ChunkTicketLevel::FULL_CHUNK));
+    world
+        .chunk_map
+        .chunks
+        .read_sync(&pos, |_, holder| Arc::clone(holder))
         .expect("revival must win the race against an in-flight save preparation")
 }
 
@@ -332,9 +336,13 @@ fn unloading_full_chunk_revival_keeps_chunk_owned_tick_queues() {
 
     world.chunk_map.update_chunk_level(chunk_pos, None);
     assert!(world.has_registered_full_chunk_ticks(chunk_pos));
+    world
+        .chunk_map
+        .update_chunk_level(chunk_pos, Some(ChunkTicketLevel::BLOCK_TICKING_CHUNK));
     let Some(revived) = world
         .chunk_map
-        .update_chunk_level(chunk_pos, Some(ChunkTicketLevel::BLOCK_TICKING_CHUNK))
+        .chunks
+        .read_sync(&chunk_pos, |_, holder| Arc::clone(holder))
     else {
         panic!("restored ticket level must revive the unloading holder");
     };
@@ -364,9 +372,13 @@ fn weak_revival_stays_dormant_until_the_same_holder_returns_to_full() {
     let original = insert_ready_full_chunk(world, chunk_pos);
 
     world.chunk_map.update_chunk_level(chunk_pos, None);
+    world
+        .chunk_map
+        .update_chunk_level(chunk_pos, Some(ChunkTicketLevel::MAX));
     let Some(revived) = world
         .chunk_map
-        .update_chunk_level(chunk_pos, Some(ChunkTicketLevel::MAX))
+        .chunks
+        .read_sync(&chunk_pos, |_, holder| Arc::clone(holder))
     else {
         panic!("a weak load level should revive the unloading holder");
     };

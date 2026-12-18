@@ -16,9 +16,8 @@ use std::time::{Duration, Instant};
 
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput, criterion_group, criterion_main};
-use futures::future::join_all;
 use glam::IVec3;
-use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
+use tokio::runtime::Builder as RuntimeBuilder;
 use toml::map::Map;
 
 use steel_core::bootstrap::init_globals;
@@ -648,7 +647,6 @@ struct FullPipelineStage {
 }
 
 struct ConcurrentFullPipelineFixture {
-    chunk_runtime: Arc<Runtime>,
     chunk_map: Arc<ChunkMap>,
     cache: Arc<ChunkHolderCache>,
     stages: Vec<FullPipelineStage>,
@@ -659,7 +657,6 @@ struct ConcurrentFullPipelineFixture {
 }
 
 struct ConcurrentLightFixture {
-    chunk_runtime: Arc<Runtime>,
     chunk_map: Arc<ChunkMap>,
     cache: Arc<ChunkHolderCache>,
     setup_stages: Vec<FullPipelineStage>,
@@ -1030,7 +1027,6 @@ fn build_concurrent_full_pipeline_fixture(
         .collect();
 
     ConcurrentFullPipelineFixture {
-        chunk_runtime,
         chunk_map,
         cache,
         stages,
@@ -1122,7 +1118,6 @@ fn build_concurrent_light_fixture(
         .collect();
 
     ConcurrentLightFixture {
-        chunk_runtime,
         chunk_map,
         cache,
         setup_stages,
@@ -1483,7 +1478,6 @@ fn run_concurrent_full_pipeline_batch(fixture: ConcurrentFullPipelineFixture) {
 
 fn run_full_pipeline_stage(fixture: &ConcurrentFullPipelineFixture, stage: &FullPipelineStage) {
     run_pipeline_stage(
-        &fixture.chunk_runtime,
         &fixture.chunk_map,
         &fixture.cache,
         &fixture.generation_pool,
@@ -1530,7 +1524,6 @@ fn run_concurrent_light_batch(fixture: ConcurrentLightFixture) {
 
 fn run_light_fixture_stage(fixture: &ConcurrentLightFixture, stage: &FullPipelineStage) {
     run_pipeline_stage(
-        &fixture.chunk_runtime,
         &fixture.chunk_map,
         &fixture.cache,
         &fixture.generation_pool,
@@ -1539,28 +1532,16 @@ fn run_light_fixture_stage(fixture: &ConcurrentLightFixture, stage: &FullPipelin
 }
 
 fn run_pipeline_stage(
-    chunk_runtime: &Arc<Runtime>,
     chunk_map: &Arc<ChunkMap>,
     cache: &Arc<ChunkHolderCache>,
     generation_pool: &Arc<rayon::ThreadPool>,
     stage: &FullPipelineStage,
 ) {
-    chunk_runtime.block_on(async {
-        let futures = stage
-            .holders
-            .iter()
-            .filter_map(|holder| {
-                holder.apply_step(stage.step, chunk_map, cache, Arc::clone(generation_pool))
-            })
-            .collect::<Vec<_>>();
-
-        let results = join_all(futures).await;
-        assert!(
-            results.iter().all(Result::is_ok),
-            "pipeline stage {:?} did not complete",
-            stage.step.target_status
-        );
-    });
+    assert!(
+        chunk_map.run_stage_batch_for_bench(stage.step, &stage.holders, cache, generation_pool),
+        "pipeline stage {:?} did not complete",
+        stage.step.target_status
+    );
 }
 
 fn log_full_pipeline_profile(batch_elapsed: Duration, stage_times: &[FullPipelineStageWallTime]) {

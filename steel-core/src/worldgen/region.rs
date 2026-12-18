@@ -357,7 +357,7 @@ impl<'a> WorldGenRegion<'a> {
             return None;
         }
 
-        let holder = self.cache.get(chunk_x, chunk_z);
+        let holder = self.cache.try_get(chunk_x, chunk_z)?;
         let chunk = holder.try_chunk(available_status)?;
         let published_status = holder.published_status()?;
         Some(WorldGenChunkRef {

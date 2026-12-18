@@ -8,39 +8,92 @@ use super::{
 use crate::chunk_saver::PreparedChunkSave;
 use crate::world::World;
 
+enum SaveSnapshot {
+    Prepared(Box<PreparedChunkSave>),
+    Clean,
+    Unavailable,
+}
+
 impl ChunkMap {
-    fn prepare_chunk_save_sync(
+    /// Builds a persistent snapshot from `holder`, clearing and restoring the dirty flag as needed.
+    ///
+    /// When `guard_unloading` is true, coordinates with `ChunkHolder::try_begin_save_preparation`
+    /// so a concurrent unload revival discards any in-flight snapshot.
+    fn prepare_chunk_save_snapshot(
         holder: &Arc<ChunkHolder>,
         world: &World,
-    ) -> Option<PreparedChunkSave> {
-        let chunk_pos = holder.get_pos();
-        let save_preparation = holder.try_begin_save_preparation()?;
-        let chunk_guard = holder.try_chunk(ChunkStatus::StructureStarts)?;
-        let status = holder.published_status()?;
-
-        let runtime_entities = world
-            .entity_manager()
-            .get_saveable_entities_for_chunk(chunk_pos);
-        let force = world.entity_manager().has_save_pending_for_chunk(chunk_pos);
-        let dirty = chunk_guard.take_dirty();
-        let prepared = if dirty || force {
-            ChunkStorage::prepare_chunk_save(chunk_guard, status, &runtime_entities, true)
+        guard_unloading: bool,
+    ) -> SaveSnapshot {
+        let save_preparation = if guard_unloading {
+            let Some(guard) = holder.try_begin_save_preparation() else {
+                return SaveSnapshot::Unavailable;
+            };
+            Some(guard)
         } else {
             None
         };
 
-        let prepared = save_preparation.finish(prepared).flatten();
+        // StructureStarts is the first persisted status; lower-status chunks hold no durable data.
+        let Some(chunk) = holder.try_chunk(ChunkStatus::StructureStarts) else {
+            return SaveSnapshot::Unavailable;
+        };
+        let Some(status) = holder.published_status() else {
+            return SaveSnapshot::Unavailable;
+        };
 
-        if prepared.is_none() && dirty {
-            chunk_guard.mark_dirty();
+        let chunk_pos = holder.get_pos();
+        let runtime_entities = world
+            .entity_manager()
+            .get_saveable_entities_for_chunk(chunk_pos);
+        let force = world.entity_manager().has_save_pending_for_chunk(chunk_pos);
+        let dirty = chunk.take_dirty();
+        let prepared = if dirty || force {
+            ChunkStorage::prepare_chunk_save(chunk, status, &runtime_entities, true)
+        } else {
+            None
+        };
+
+        let prepared = match save_preparation {
+            Some(guard) => guard.finish(prepared).flatten(),
+            None => prepared,
+        };
+
+        if let Some(prepared) = prepared {
+            SaveSnapshot::Prepared(Box::new(prepared))
+        } else if dirty || force {
+            if dirty {
+                chunk.mark_dirty();
+            }
+            SaveSnapshot::Unavailable
+        } else {
+            SaveSnapshot::Clean
         }
+    }
 
-        prepared
+    fn finish_chunk_save_result(
+        holder: &ChunkHolder,
+        world: &World,
+        handled_runtime_entity_ids: &[i32],
+        result: io::Result<()>,
+    ) -> bool {
+        match result {
+            Ok(()) => {
+                world
+                    .entity_manager()
+                    .on_chunk_saved(holder.get_pos(), handled_runtime_entity_ids);
+                true
+            }
+            Err(error) => {
+                tracing::error!(chunk = ?holder.get_pos(), "Failed to save chunk: {error}");
+                Self::mark_chunk_dirty_for_save_retry(holder);
+                false
+            }
+        }
     }
 
     fn try_save_chunk_sync(&self, chunk_holder: &Arc<ChunkHolder>, world: &World) -> bool {
         let chunk_pos = chunk_holder.get_pos();
-        let prepared = {
+        let snapshot = {
             let lifecycle = Arc::clone(&world.loot_lifecycle.read());
             let Some(_barrier) = lifecycle.try_save_barrier() else {
                 return false;
@@ -48,21 +101,18 @@ impl ChunkMap {
             if self.light_updates.lock().touches_chunk(chunk_pos) {
                 return false;
             }
-            Self::prepare_chunk_save_sync(chunk_holder, world)
+            Self::prepare_chunk_save_snapshot(chunk_holder, world, true)
         };
 
-        if let Some(mut prepared) = prepared {
+        if let SaveSnapshot::Prepared(mut prepared) = snapshot {
             let handled_runtime_entity_ids = mem::take(&mut prepared.handled_runtime_entity_ids);
-            match self.storage.save_chunk_data_sync(prepared) {
-                Ok(true) => world
-                    .entity_manager()
-                    .on_chunk_saved(chunk_pos, &handled_runtime_entity_ids),
-                Ok(false) => Self::mark_chunk_dirty_for_save_retry(chunk_holder),
-                Err(e) => {
-                    tracing::error!("Error saving chunk: {e}");
-                    Self::mark_chunk_dirty_for_save_retry(chunk_holder);
-                }
-            }
+            let result = self.storage.save_chunk_data_sync(*prepared);
+            Self::finish_chunk_save_result(
+                chunk_holder,
+                world,
+                &handled_runtime_entity_ids,
+                result,
+            );
         }
         true
     }
@@ -77,7 +127,10 @@ impl ChunkMap {
         let holder = Arc::clone(chunk_holder);
         self.chunk_encoding_pool.spawn(move || {
             let chunk_pos = holder.get_pos();
-            let prepared = Self::prepare_chunk_save_sync(&holder, &world);
+            let prepared = match Self::prepare_chunk_save_snapshot(&holder, &world, true) {
+                SaveSnapshot::Prepared(prepared) => Some(*prepared),
+                SaveSnapshot::Clean | SaveSnapshot::Unavailable => None,
+            };
 
             if let Err(unsent) = sender.send(prepared) {
                 if unsent.is_some() {
@@ -102,9 +155,9 @@ impl ChunkMap {
         }
     }
 
-    /// Saves a chunk to disk. Does not remove from `unloading_chunks`.
+    /// Saves a chunk to disk without removing it from `unloading_chunks`.
     #[instrument(level = "trace", skip(self, chunk_holder, _save_dependency, world), fields(chunk = ?chunk_holder.get_pos()))]
-    pub(super) async fn save_chunk(
+    async fn save_chunk(
         self: &Arc<Self>,
         chunk_holder: &Arc<ChunkHolder>,
         _save_dependency: ChunkSaveDependency,
@@ -125,20 +178,16 @@ impl ChunkMap {
 
         if let Some(mut prepared) = prepared {
             let handled_runtime_entity_ids = mem::take(&mut prepared.handled_runtime_entity_ids);
-            match self
+            let result = self
                 .storage
                 .save_chunk_data(prepared, self.chunk_encoding_pool.as_ref())
-                .await
-            {
-                Ok(true) => world
-                    .entity_manager()
-                    .on_chunk_saved(chunk_pos, &handled_runtime_entity_ids),
-                Ok(false) => Self::mark_chunk_dirty_for_save_retry(chunk_holder),
-                Err(e) => {
-                    tracing::error!("Error saving chunk: {e}");
-                    Self::mark_chunk_dirty_for_save_retry(chunk_holder);
-                }
-            }
+                .await;
+            Self::finish_chunk_save_result(
+                chunk_holder,
+                &world,
+                &handled_runtime_entity_ids,
+                result,
+            );
         }
     }
 
@@ -149,11 +198,12 @@ impl ChunkMap {
         chunk.mark_dirty();
     }
 
-    /// Processes chunks that are pending unload.
+    /// Processes chunks pending unload.
     ///
-    /// Iterates over `unloading_chunks`. For each chunk with `strong_count == 1`:
-    /// - If dirty: spawn save task (keep until saved and clean)
-    /// - If not dirty: release region handle and remove
+    /// For each unloading holder with `strong_count == 1`:
+    /// - Dirty chunks are batched onto `chunk_encoding_pool` for parallel sync save
+    ///   (falling back to async `save_chunk` if a loot barrier or queued light update blocks).
+    /// - Clean chunks finalize block entities, release storage, and leave `unloading_chunks`.
     #[instrument(level = "trace", skip(self))]
     pub(super) fn process_unloads(self: &Arc<Self>) {
         let world = self.world_gen_context.world();
@@ -220,18 +270,11 @@ impl ChunkMap {
         }
 
         for (pos, holder, has_chunk) in finalized {
-            let cleared = if has_chunk {
-                holder.try_chunk(ChunkStatus::Empty).map_or_else(
-                    ClearedBlockEntities::default,
-                    |chunk| {
-                        if let Some(full) = holder.try_full_chunk() {
-                            full.clear_all_block_entities_staged()
-                        } else {
-                            chunk.clear_all_block_entities();
-                            ClearedBlockEntities::default()
-                        }
-                    },
-                )
+            let cleared = if let Some(full) = holder.try_full_chunk() {
+                full.clear_all_block_entities_staged()
+            } else if let Some(chunk) = holder.try_chunk(ChunkStatus::Empty) {
+                chunk.clear_all_block_entities();
+                ClearedBlockEntities::default()
             } else {
                 ClearedBlockEntities::default()
             };
@@ -257,61 +300,29 @@ impl ChunkMap {
         world: &World,
     ) -> (Option<ChunkPos>, bool) {
         let chunk_pos = holder.get_pos();
-        let Some(chunk) = holder.try_chunk(ChunkStatus::StructureStarts) else {
-            // Matches save_chunk: StructureStarts is the first persisted
-            // chunk status, so lower-status chunks do not own durable
-            // runtime entity data.
-            return (None, false);
-        };
-        let Some(status) = holder.published_status() else {
-            return (None, false);
-        };
-        let runtime_entities = world
-            .entity_manager()
-            .get_saveable_entities_for_chunk(chunk_pos);
-        let force = world.entity_manager().has_save_pending_for_chunk(chunk_pos);
-        let dirty = chunk.take_dirty();
-        let prepared = if dirty || force {
-            ChunkStorage::prepare_chunk_save(chunk, status, &runtime_entities, true)
-        } else {
-            None
-        };
-        let Some(mut prepared) = prepared else {
-            if dirty {
-                chunk.mark_dirty();
-                return (None, false);
+        match Self::prepare_chunk_save_snapshot(holder, world, false) {
+            SaveSnapshot::Prepared(mut prepared) => {
+                let handled_runtime_entity_ids =
+                    mem::take(&mut prepared.handled_runtime_entity_ids);
+                let _save_dependency = holder.add_save_dependency();
+                let result = self.storage.save_chunk_data_sync(*prepared);
+                if Self::finish_chunk_save_result(
+                    holder,
+                    world,
+                    &handled_runtime_entity_ids,
+                    result,
+                ) {
+                    (Some(chunk_pos), true)
+                } else {
+                    (None, false)
+                }
             }
-            return ((!force).then_some(chunk_pos), false);
-        };
-
-        let handled_runtime_entity_ids = mem::take(&mut prepared.handled_runtime_entity_ids);
-        let _save_dependency = holder.add_save_dependency();
-        match self.storage.save_chunk_data_sync(prepared) {
-            Ok(true) => {
-                world
-                    .entity_manager()
-                    .on_chunk_saved(chunk_pos, &handled_runtime_entity_ids);
-                (Some(chunk_pos), true)
-            }
-            Ok(false) => {
-                Self::mark_chunk_dirty_for_save_retry(holder);
-                (None, false)
-            }
-            Err(e) => {
-                tracing::error!(chunk = ?holder.get_pos(), "Failed to save chunk: {e}");
-                Self::mark_chunk_dirty_for_save_retry(holder);
-                (None, false)
-            }
+            SaveSnapshot::Clean => (Some(chunk_pos), false),
+            SaveSnapshot::Unavailable => (None, false),
         }
     }
 
-    /// Saves all dirty chunks to disk.
-    ///
-    /// This method should be called during graceful shutdown to ensure all
-    /// modified chunks are persisted. It saves:
-    /// 1. All dirty chunks in the active `chunks` map
-    /// 2. All chunks pending unload in the `unloading_chunks` map
-    /// 3. Closes all region file handles (flushing headers)
+    /// Saves all dirty active and unloading chunks to disk and closes region handles.
     ///
     /// Returns the number of chunks saved.
     #[instrument(level = "info", skip(self), name = "save_all_chunks")]
@@ -322,7 +333,6 @@ impl ChunkMap {
 
         self.flush_queued_light_changes_for_save().await;
 
-        // Collect all chunks from both maps
         let all_chunks: Vec<Arc<ChunkHolder>> = {
             let mut chunks = Vec::new();
             self.chunks.iter_sync(|_, holder| {
@@ -363,7 +373,6 @@ impl ChunkMap {
             saved_count += usize::from(saved);
         }
 
-        let world = self.world_gen_context.world();
         let unsaved_entities = world
             .entity_manager()
             .saveable_entities_outside_chunks(&covered_chunk_positions);
@@ -387,7 +396,6 @@ impl ChunkMap {
             );
         }
 
-        // Close all region files (flushes headers and releases file handles)
         if let Err(e) = self.storage.close_all().await {
             tracing::error!("Failed to close region files: {e}");
         }

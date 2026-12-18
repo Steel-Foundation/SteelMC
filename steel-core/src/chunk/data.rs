@@ -420,11 +420,8 @@ impl Chunk {
         local_z: usize,
         relative_writes: &[(usize, BlockStateId)],
     ) {
-        if relative_writes.is_empty() {
-            return;
-        }
-        self.update_status_heightmaps_after_column_block_changes(
-            status,
+        self.update_heightmaps_after_column_block_changes(
+            status.heightmaps_after(),
             local_x,
             local_z,
             relative_writes,
@@ -611,7 +608,7 @@ impl Chunk {
         self.transient_generation_state.lock().value = None;
     }
 
-    /// Vanilla `ProtoChunk.packOffsetCoordinates` for postprocessing offsets.
+    /// Packs chunk-relative block coordinates `(x, y, z)` into a 12-bit postprocessing offset.
     #[must_use]
     pub const fn pack_postprocessing_offset(pos: BlockPos) -> u16 {
         let x = (pos.0.x & 15) as u16;
@@ -620,7 +617,7 @@ impl Chunk {
         x | (y << 4) | (z << 8)
     }
 
-    /// Vanilla `ProtoChunk.unpackOffsetCoordinates` for postprocessing offsets.
+    /// Unpacks a 12-bit postprocessing offset into a world block position.
     #[must_use]
     pub fn unpack_postprocessing_offset(
         packed: u16,
@@ -643,20 +640,14 @@ impl Chunk {
         let section_index = self.get_section_index(y);
         let packed = Self::pack_postprocessing_offset(pos);
         self.postprocessing.lock()[section_index].push(packed);
-        self.mark_unsaved();
+        self.mark_dirty();
     }
 
-    /// Gets the section index for a given Y coordinate.
     #[inline]
     #[must_use]
     const fn get_section_index(&self, y: i32) -> usize {
         debug_assert!(y >= self.min_y);
         ((y - self.min_y) as usize) >> 4
-    }
-
-    /// Marks the chunk as unsaved.
-    fn mark_unsaved(&self) {
-        self.dirty.store(true, Ordering::Release);
     }
 
     /// Returns the weak reference to the world.
@@ -740,7 +731,7 @@ impl Chunk {
             if !committed {
                 continue;
             }
-            self.mark_unsaved();
+            self.mark_dirty();
             return true;
         }
     }
@@ -755,7 +746,7 @@ impl Chunk {
             return;
         }
         if self.block_entities.set_pending(pos) {
-            self.mark_unsaved();
+            self.mark_dirty();
         }
     }
 
@@ -772,7 +763,7 @@ impl Chunk {
             live_state == expected_state && self.block_entities.set_pending(pos)
         });
         if inserted {
-            self.mark_unsaved();
+            self.mark_dirty();
         }
         inserted
     }
@@ -851,7 +842,7 @@ impl Chunk {
     /// Removes a block entity at the given position.
     pub(crate) fn remove_block_entity(&self, pos: BlockPos) {
         self.block_entities.remove_without_lifecycle(pos);
-        self.mark_unsaved();
+        self.mark_dirty();
     }
 
     /// Removes an entity or marker only while `expected_state` is still live.
@@ -867,7 +858,7 @@ impl Chunk {
             live_state == expected_state && self.block_entities.remove_without_lifecycle(pos)
         });
         if removed {
-            self.mark_unsaved();
+            self.mark_dirty();
         }
         removed
     }
@@ -887,7 +878,7 @@ impl Chunk {
     pub(crate) fn add_entity(&self, entity: SharedEntity) -> bool {
         match self.entities.add(entity) {
             EntityStorageAddResult::Staged => {
-                self.mark_unsaved();
+                self.mark_dirty();
                 true
             }
             EntityStorageAddResult::Closed(entity) => {
@@ -935,7 +926,7 @@ impl Chunk {
             .schedule_pending_block(block, pos, priority)
             == Some(true)
         {
-            self.mark_unsaved();
+            self.mark_dirty();
         }
     }
 
@@ -953,7 +944,7 @@ impl Chunk {
             .schedule_pending_fluid(fluid, pos, priority)
             == Some(true)
         {
-            self.mark_unsaved();
+            self.mark_dirty();
         }
     }
 
@@ -1035,7 +1026,7 @@ impl Chunk {
 
         self.update_status_heightmaps_after_block_change(status, local_x, y, local_z, state);
 
-        self.mark_unsaved();
+        self.mark_dirty();
         Some(old_state)
     }
 
@@ -1062,48 +1053,12 @@ impl Chunk {
         self.light
             .write()
             .refresh_emptiness_maps_from_sections(&self.sections)
-            .expect("invalid proto chunk light emptiness map length");
+            .expect("invalid chunk light emptiness map length");
     }
 
-    /// Applies the heightmap side effect for an optimized direct section write.
-    ///
-    /// Use this only for generation paths that intentionally bypass
-    /// [`Self::set_block_state`] but still need vanilla heightmap maintenance.
-    pub(crate) fn update_status_heightmaps_after_block_change(
+    fn update_status_heightmaps_after_block_change(
         &self,
         status: ChunkStatus,
-        local_x: usize,
-        y: i32,
-        local_z: usize,
-        state: BlockStateId,
-    ) {
-        self.update_heightmaps_after_block_change(
-            status.heightmaps_after(),
-            local_x,
-            y,
-            local_z,
-            state,
-        );
-    }
-
-    pub(crate) fn update_status_heightmaps_after_column_block_changes(
-        &self,
-        status: ChunkStatus,
-        local_x: usize,
-        local_z: usize,
-        relative_writes: &[(usize, BlockStateId)],
-    ) {
-        self.update_heightmaps_after_column_block_changes(
-            status.heightmaps_after(),
-            local_x,
-            local_z,
-            relative_writes,
-        );
-    }
-
-    fn update_heightmaps_after_block_change(
-        &self,
-        heightmap_types: &[HeightmapType],
         local_x: usize,
         y: i32,
         local_z: usize,
@@ -1111,11 +1066,12 @@ impl Chunk {
     ) {
         let min_y = self.min_y;
         let height = self.height;
+        let heightmap_types = status.heightmaps_after();
         let sections = &self.sections;
 
         let get_block = |lx: usize, scan_y: i32, lz: usize| {
-            let scan_section_index = ((scan_y - min_y) / 16) as usize;
-            let scan_local_y = ((scan_y - min_y) % 16) as usize;
+            let scan_section_index = ((scan_y - min_y) as usize) >> 4;
+            let scan_local_y = (scan_y & 15) as usize;
             sections.sections[scan_section_index]
                 .read()
                 .states()
@@ -1149,8 +1105,8 @@ impl Chunk {
         let sections = &self.sections;
 
         let get_block = |lx: usize, scan_y: i32, lz: usize| {
-            let scan_section_index = ((scan_y - min_y) / 16) as usize;
-            let scan_local_y = ((scan_y - min_y) % 16) as usize;
+            let scan_section_index = ((scan_y - min_y) as usize) >> 4;
+            let scan_local_y = (scan_y & 15) as usize;
             sections.sections[scan_section_index]
                 .read()
                 .states()
@@ -1182,10 +1138,7 @@ impl Chunk {
     #[must_use]
     pub fn get_block_state(&self, pos: BlockPos) -> BlockStateId {
         let y = pos.0.y;
-
-        // Check bounds
         if y < self.min_y || y >= self.min_y + self.height {
-            // Out of bounds - return default air
             return REGISTRY.blocks.get_default_state_id(&vanilla_blocks::AIR);
         }
 

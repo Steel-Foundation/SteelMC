@@ -230,17 +230,18 @@ impl SpawnTestWorld {
         Self { world, cache }
     }
 
-    async fn apply(&self, status: ChunkStatus, positions: impl IntoIterator<Item = Position>) {
+    fn apply(&self, status: ChunkStatus, positions: impl IntoIterator<Item = Position>) {
         let map = &self.world.chunk_map;
         let step = GENERATION_PYRAMID.get_step_to(status);
 
         for (x, z) in positions {
             let holder = self.cache.get(x, z);
-            if let Some(ready) =
-                holder.apply_step(step, map, &self.cache, Arc::clone(&map.generation_pool))
-                && let Err(error) = ready.await
-            {
-                panic!("failed to generate {status:?} at ({x}, {z}): {error}");
+            if status == ChunkStatus::Empty {
+                if let Err(error) = holder.execute_empty_step_sync(map) {
+                    panic!("failed to generate {status:?} at ({x}, {z}): {error:?}");
+                }
+            } else if !holder.execute_generated_step_sync(step, map, &self.cache) {
+                panic!("failed to generate {status:?} at ({x}, {z})");
             }
             assert!(
                 holder.try_chunk(status).is_some(),
@@ -249,25 +250,20 @@ impl SpawnTestWorld {
         }
     }
 
-    async fn prepare(&self, tracked: &BTreeSet<Position>) {
+    fn prepare(&self, tracked: &BTreeSet<Position>) {
         for index in ChunkStatus::Empty.get_index()..ChunkStatus::Features.get_index() {
             let status = ChunkStatus::from_index(index).unwrap();
-            self.apply(status, expanded(tracked, preparation_radius(status)))
-                .await;
+            self.apply(status, expanded(tracked, preparation_radius(status)));
         }
 
         let features = expanded(tracked, preparation_radius(ChunkStatus::Features));
-        self.apply(ChunkStatus::Features, tracked.iter().copied())
-            .await;
-        self.apply(ChunkStatus::Features, features.difference(tracked).copied())
-            .await;
+        self.apply(ChunkStatus::Features, tracked.iter().copied());
+        self.apply(ChunkStatus::Features, features.difference(tracked).copied());
 
         let init = preparation_radius(ChunkStatus::InitializeLight);
-        self.apply(ChunkStatus::InitializeLight, expanded(tracked, init))
-            .await;
+        self.apply(ChunkStatus::InitializeLight, expanded(tracked, init));
         let light = preparation_radius(ChunkStatus::Light);
-        self.apply(ChunkStatus::Light, expanded(tracked, light))
-            .await;
+        self.apply(ChunkStatus::Light, expanded(tracked, light));
     }
 
     async fn verify_chunk(&self, expected: &ChunkTrace) -> bool {
@@ -288,7 +284,7 @@ impl SpawnTestWorld {
     }
 
     async fn materialize_and_reload(&self, pos: ChunkPos, before: &FxHashSet<i32>) -> bool {
-        self.apply(ChunkStatus::Spawn, [(pos.0.x, pos.0.y)]).await;
+        self.apply(ChunkStatus::Spawn, [(pos.0.x, pos.0.y)]);
         let holder = self.cache.get(pos.0.x, pos.0.y);
         let chunk = holder.try_chunk(ChunkStatus::Spawn).unwrap();
         let entities = chunk.get_saveable_entities();
@@ -309,12 +305,10 @@ impl SpawnTestWorld {
         let storage = &map.storage;
         let prepared =
             ChunkStorage::prepare_chunk_save(chunk, ChunkStatus::Spawn, &[], true).unwrap();
-        assert!(
-            storage
-                .save_chunk_data(prepared, &map.generation_pool)
-                .await
-                .unwrap()
-        );
+        storage
+            .save_chunk_data(prepared, &map.generation_pool)
+            .await
+            .expect("spawn test chunk should save");
         let loaded = storage
             .load_chunk(
                 pos,
@@ -497,7 +491,7 @@ fn verify_chunk_spawn_save_reload() {
                 .collect::<BTreeSet<_>>();
             let setup = SpawnTestWorld::new(dimension, fixture.seed, origin, size);
             runtime.block_on(async {
-                setup.prepare(&tracked).await;
+                setup.prepare(&tracked);
                 for pos in tracked {
                     let expected = chunks
                         .get(&pos)

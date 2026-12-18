@@ -1,29 +1,10 @@
-//! Neighborhood chunk holder cache and step-error types used by chunk generation stages.
+//! Neighborhood chunk holder cache used by chunk generation stages.
 
-use std::{
-    future::Future,
-    io,
-    pin::Pin,
-    sync::{Arc, OnceLock},
-};
+use std::sync::{Arc, OnceLock};
 
 use crate::chunk::chunk_holder::{ChunkHolder, ChunkSaveDependency};
 
 static EMPTY_CACHE: OnceLock<Arc<ChunkHolderCache>> = OnceLock::new();
-
-/// Why a scheduled chunk step did not complete.
-#[derive(Debug, thiserror::Error)]
-pub enum ChunkStepError {
-    /// The step was cancelled or its status could not be reached.
-    #[error("chunk step unavailable")]
-    Unavailable,
-    /// Loading the chunk from storage failed.
-    #[error(transparent)]
-    Load(Arc<io::Error>),
-}
-
-/// A pinned future representing a neighbor's readiness (used by region generation and tests).
-pub type NeighborReady = Pin<Box<dyn Future<Output = Result<(), ChunkStepError>> + Send + Sync>>;
 
 /// A pre-filled, row-major cache of neighboring chunk holders.
 pub struct ChunkHolderCache {
@@ -32,12 +13,9 @@ pub struct ChunkHolderCache {
 }
 
 enum ChunkHolderCacheEntries {
-    Empty,
     Scoped(Vec<Arc<ChunkHolder>>),
-    /// Each guard owns the holder reference and keeps it pinned until the step finishes.
-    Pinned(Vec<ChunkSaveDependency>),
-    /// Sparse pinned window (used by Light's radius-2 cache when distance-2 chunks are optional).
-    PinnedSparse(Vec<Option<ChunkSaveDependency>>),
+    /// Each entry owns a save dependency that keeps the holder pinned until the step finishes.
+    Pinned(Vec<Option<ChunkSaveDependency>>),
 }
 
 impl ChunkHolderCache {
@@ -51,12 +29,12 @@ impl ChunkHolderCache {
                     min_z: 0,
                     size: 0,
                 },
-                entries: ChunkHolderCacheEntries::Empty,
+                entries: ChunkHolderCacheEntries::Scoped(Vec::new()),
             })
         }))
     }
 
-    /// Creates a cache for work whose callers already own the holder lifecycle.
+    /// Creates a cache for callers that already own the holder lifecycle.
     #[must_use]
     pub fn create(
         center_x: i32,
@@ -72,25 +50,9 @@ impl ChunkHolderCache {
         }
     }
 
-    /// Creates a dense pinned cache from pre-collected row-major save dependencies.
+    /// Creates a pinned cache from pre-collected row-major optional save dependencies.
     #[must_use]
     pub(crate) fn from_pinned(
-        center_x: i32,
-        center_z: i32,
-        radius: i32,
-        entries: Vec<ChunkSaveDependency>,
-    ) -> Self {
-        let bounds = CacheBounds::new(center_x, center_z, radius);
-        debug_assert_eq!(entries.len(), (bounds.size * bounds.size) as usize);
-        Self {
-            bounds,
-            entries: ChunkHolderCacheEntries::Pinned(entries),
-        }
-    }
-
-    /// Creates a sparse pinned cache from pre-collected row-major optional save dependencies.
-    #[must_use]
-    pub(crate) fn from_pinned_sparse(
         center_x: i32,
         center_z: i32,
         radius: i32,
@@ -100,14 +62,14 @@ impl ChunkHolderCache {
         debug_assert_eq!(entries.len(), (bounds.size * bounds.size) as usize);
         Self {
             bounds,
-            entries: ChunkHolderCacheEntries::PinnedSparse(entries),
+            entries: ChunkHolderCacheEntries::Pinned(entries),
         }
     }
 
     /// Gets a reference to a holder by chunk coordinates.
     ///
     /// # Panics
-    /// Panics if coordinates are out of bounds.
+    /// Panics if coordinates are out of bounds or absent from a sparse cache.
     #[must_use]
     pub fn get(&self, x: i32, z: i32) -> &Arc<ChunkHolder> {
         let Some(holder) = self.try_get(x, z) else {
@@ -133,12 +95,8 @@ impl ChunkHolderCache {
 
         let index = (rel_z * self.bounds.size + rel_x) as usize;
         match &self.entries {
-            ChunkHolderCacheEntries::Empty => None,
             ChunkHolderCacheEntries::Scoped(holders) => holders.get(index),
-            ChunkHolderCacheEntries::Pinned(dependencies) => {
-                dependencies.get(index).map(ChunkSaveDependency::holder)
-            }
-            ChunkHolderCacheEntries::PinnedSparse(dependencies) => dependencies
+            ChunkHolderCacheEntries::Pinned(dependencies) => dependencies
                 .get(index)
                 .and_then(|entry| entry.as_ref().map(ChunkSaveDependency::holder)),
         }
@@ -153,6 +111,7 @@ struct CacheBounds {
 
 impl CacheBounds {
     const fn new(center_x: i32, center_z: i32, radius: i32) -> Self {
+        debug_assert!(radius >= 0, "ChunkHolderCache radius must be non-negative");
         Self {
             min_x: center_x - radius,
             min_z: center_z - radius,
