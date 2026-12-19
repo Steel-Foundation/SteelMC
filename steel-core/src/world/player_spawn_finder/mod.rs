@@ -2,18 +2,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use glam::DVec3;
+use tokio::time::sleep;
+
 use steel_registry::vanilla_entities;
 use steel_registry::vanilla_game_rules::RESPAWN_RADIUS;
 use steel_utils::{BlockPos, ChunkPos, WorldAabb, types::GameType};
-use tokio::time::sleep;
 
 use crate::behavior::BlockCollisionContext;
 use crate::chunk::chunk_request::{ChunkRequestHandle, ChunkRequestState, ChunkTicketKind};
 use crate::chunk::status::ChunkStatus;
-use crate::fluid::get_fluid_state;
 use crate::physics::{CollisionWorld as _, WorldCollisionProvider};
-use crate::world::World;
-
+use crate::world::{LevelReader as _, World};
 use candidates::CandidateSequence;
 use chunk_load::{ChunkLoad, ChunkLoadState, PollBudget};
 use fallback::{FallbackPass, FallbackPoll};
@@ -137,7 +136,7 @@ impl PlayerSpawnSearch {
         if radius.is_some_and(|radius| radius > BLOCKS_PER_CHUNK) {
             return None;
         }
-        Some(world.request_player_spawn_chunks(block_bottom_center(spawn_suggestion)))
+        Some(world.request_player_spawn_chunks(spawn_suggestion.get_bottom_center()))
     }
 
     /// Adopts a request made by [`Self::prefetch_spawn_area`].
@@ -195,7 +194,7 @@ impl PlayerSpawnSearch {
             }
             self.pending = None;
             if let Some(pos) = spot {
-                return PlayerSpawnSearchPoll::Ready(block_bottom_center(pos));
+                return PlayerSpawnSearchPoll::Ready(pos.get_bottom_center());
             }
         }
     }
@@ -214,7 +213,7 @@ impl PlayerSpawnSearch {
         {
             match self.poll_fallback_pass(world, budget) {
                 FallbackPoll::Found(pos) => {
-                    return PlayerSpawnSearchPoll::Ready(block_bottom_center(pos));
+                    return PlayerSpawnSearchPoll::Ready(pos.get_bottom_center());
                 }
                 FallbackPoll::Waiting => return PlayerSpawnSearchPoll::Pending,
                 FallbackPoll::Cancelled => return PlayerSpawnSearchPoll::Cancelled,
@@ -235,7 +234,7 @@ impl PlayerSpawnSearch {
             .flatten();
         PlayerSpawnSearchPoll::Ready(safe_pos.map_or_else(
             || world.fixup_spawn_height(self.spawn_suggestion),
-            block_bottom_center,
+            |pos| pos.get_bottom_center(),
         ))
     }
 
@@ -385,7 +384,7 @@ impl World {
             pos = pos.below();
         }
 
-        block_bottom_center(pos.above())
+        pos.above().get_bottom_center()
     }
 
     fn no_collision_no_liquid(self: &Arc<Self>, pos: BlockPos) -> bool {
@@ -402,32 +401,6 @@ impl World {
         !collision_world.has_entity_collision(&aabb)
             && !collision_world
                 .has_block_collision_with_context(&aabb, BlockCollisionContext::empty())
-            && !aabb_contains_any_liquid(self, aabb)
+            && !self.contains_any_liquid(aabb)
     }
-}
-
-pub(crate) fn aabb_contains_any_liquid(world: &Arc<World>, aabb: WorldAabb) -> bool {
-    let min_x = aabb.min_x().floor() as i32;
-    let max_x = aabb.max_x().ceil() as i32;
-    let min_y = aabb.min_y().floor() as i32;
-    let max_y = aabb.max_y().ceil() as i32;
-    let min_z = aabb.min_z().floor() as i32;
-    let max_z = aabb.max_z().ceil() as i32;
-
-    for x in min_x..max_x {
-        for y in min_y..max_y {
-            for z in min_z..max_z {
-                if !get_fluid_state(world, BlockPos::new(x, y, z)).is_empty() {
-                    return true;
-                }
-            }
-        }
-    }
-
-    false
-}
-
-fn block_bottom_center(pos: BlockPos) -> DVec3 {
-    let (x, y, z) = pos.get_bottom_center();
-    DVec3::new(x, y, z)
 }

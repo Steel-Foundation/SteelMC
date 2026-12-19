@@ -6,6 +6,8 @@ use std::{
     },
 };
 
+use text_components::TextComponent;
+
 use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
 use steel_registry::packets::play::C_SET_PLAYER_INVENTORY;
 use steel_registry::{item_stack::ItemStack, vanilla_items, vanilla_menu_types};
@@ -13,17 +15,18 @@ use steel_utils::codec::VarInt;
 use steel_utils::locks::{IntoShared as _, Shared, SyncMutex};
 use steel_utils::serial::ReadFrom as _;
 use steel_utils::types::GameType;
-use text_components::TextComponent;
 
 use super::*;
+use crate::entity::prelude::*;
 use crate::{
+    behavior::init_behaviors,
     entity::PendingWorldChangeToken,
     inventory::{
         container::{Container as _, SimpleContainer},
         menu::kinds::BasicKind,
         prelude::{Click, DragKind, MenuBuilder, MouseButton, QuickCraft, SectionKind},
     },
-    permission::{PermissionEntry, PermissionMetadataSet, PermissionSet},
+    permission::{PermissionEntry, PermissionKey, PermissionMetadataSet, PermissionSet},
     player::{PlayerConnection, player_inventory::PlayerInventory},
     test_support::{
         TestPlayerBuilder, fresh_test_world_in_domain, test_runtime_config, test_world,
@@ -85,6 +88,8 @@ struct RecordingPlayer {
 }
 
 fn recording_player(name: &str, entity_id: i32) -> RecordingPlayer {
+    let world = Arc::clone(test_world());
+    init_behaviors();
     let packets = Arc::new(SyncMutex::new(Vec::new()));
     let inventories = Arc::new(SyncMutex::new(Vec::new()));
     let callbacks_saw_unlocked_inventories = Arc::new(AtomicBool::new(true));
@@ -93,7 +98,7 @@ fn recording_player(name: &str, entity_id: i32) -> RecordingPlayer {
         inventories: Arc::clone(&inventories),
         callbacks_saw_unlocked_inventories: Arc::clone(&callbacks_saw_unlocked_inventories),
     })));
-    let player = TestPlayerBuilder::new(Arc::clone(test_world()), name, entity_id)
+    let player = TestPlayerBuilder::new(world, name, entity_id)
         .detached_config(test_runtime_config(2))
         .connection(connection)
         .build();
@@ -139,11 +144,8 @@ fn test_player(name: &str, entity_id: i32) -> Arc<Player> {
         .build()
 }
 
-fn permission_key(value: &str) -> PermissionKey {
-    match PermissionKey::parse(value) {
-        Ok(key) => key,
-        Err(error) => panic!("test permission key should parse: {error}"),
-    }
+fn permission_key(value: &Identifier) -> PermissionKey {
+    PermissionKey::from_identifier(value)
 }
 
 fn set_permissions(player: &Player, effective: PermissionSet) {
@@ -171,19 +173,17 @@ fn finish_domain_switch(player: &Player, token: PendingWorldChangeToken) {
 
 #[test]
 fn base_and_modify_permissions_grant_the_expected_access() {
-    let Ok((access, modify)) = invsee_permissions() else {
-        panic!("built-in invsee permissions should parse");
-    };
+    let (access, modify) = invsee_permissions();
     let readonly = PermissionSet::from_entries([
-        PermissionEntry::allow(permission_key(INVSEE_PERMISSION)),
-        PermissionEntry::deny(permission_key(MODIFY_PERMISSION)),
+        PermissionEntry::allow(permission_key(&INVSEE_PERMISSION)),
+        PermissionEntry::deny(permission_key(&MODIFY_PERMISSION)),
     ]);
     assert!(readonly.allows(&access));
     assert!(!readonly.allows(&modify));
 
     let modifier = PermissionSet::from_entries([
-        PermissionEntry::deny(permission_key(INVSEE_PERMISSION)),
-        PermissionEntry::allow(permission_key(MODIFY_PERMISSION)),
+        PermissionEntry::deny(permission_key(&INVSEE_PERMISSION)),
+        PermissionEntry::allow(permission_key(&MODIFY_PERMISSION)),
     ]);
     assert!(modifier.allows(&access));
     assert!(modifier.allows(&modify));
@@ -608,7 +608,10 @@ fn modify_view_extracts_but_cannot_insert_crafting_items() {
     menu.on_open(&source);
 
     {
-        let guard = menu.behavior().lock_all_containers();
+        let guard = menu
+            .behavior()
+            .lock_all_containers()
+            .expect("container access should succeed");
         let result = guard
             .get(handler.result_id())
             .expect("result container is registered with the menu");
@@ -625,7 +628,10 @@ fn modify_view_extracts_but_cannot_insert_crafting_items() {
     );
     assert!(handler.crafting_container().lock().get_item(0).is_empty());
     {
-        let guard = menu.behavior().lock_all_containers();
+        let guard = menu
+            .behavior()
+            .lock_all_containers()
+            .expect("container access should succeed");
         let result = guard
             .get(handler.result_id())
             .expect("result container is registered with the menu");
@@ -681,7 +687,7 @@ fn open_menu_keeps_captured_access_and_tracks_target_lifecycle() {
 
     set_permissions(
         &source,
-        PermissionSet::from_entries([PermissionEntry::allow(permission_key(MODIFY_PERMISSION))]),
+        PermissionSet::from_entries([PermissionEntry::allow(permission_key(&MODIFY_PERMISSION))]),
     );
     let modify_menu = invsee(1, &source, &target, true);
     assert!(modify_menu.still_valid(&source));

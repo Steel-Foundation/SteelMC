@@ -1,17 +1,19 @@
-use std::ptr;
+use std::{borrow::Cow, ptr};
+
+use steel_registry::sound_event::SoundEventHolder;
+use steel_registry::vanilla_particle_types::{BUBBLE, SPLASH};
+use steel_utils::Identifier;
 
 use super::{
     Arc, BLOCK_BEHAVIORS, BlockLootContext, BlockPos, BlockStateExt, BlockStateId, CLevelEvent,
     CLevelParticles, CSound, ChunkPos, ConnectionProtocol, DVec3, EncodedPacket, Entity,
     GLOBAL_SOUND_EVENTS, GameEventContext, ItemStack, LevelReader, LootContext, NetworkConnection,
-    ParticleData, Player, REGISTRY, RandomizationType, RegistryExt, SectionPos, SoundEventRef,
-    SoundSource, UpdateFlags, World, WorldEntityManager, entity_loot_ref, fluid_state_to_block,
-    level_events, vanilla_blocks, vanilla_game_events,
+    ParticleData, Player, RandomizationType, RegistryExt, SectionPos, SoundEventRef, SoundSource,
+    UpdateFlags, World, WorldEntityManager, entity_loot_ref, fluid_state_to_block, level_events,
+    vanilla_blocks, vanilla_game_events,
 };
 use crate::entity::loot_equipment;
-use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
-use steel_registry::sound_event::SoundEventHolder;
-use steel_registry::vanilla_particle_types::{BUBBLE, SPLASH};
+use crate::loot::{DynamicDrops, LOOT_TABLES};
 
 pub(super) fn sound_is_within_range(
     sound: &SoundEventHolder,
@@ -112,7 +114,7 @@ impl World {
         spread: DVec3,
         speed: f64,
     ) -> i32 {
-        let packet = CLevelParticles {
+        self.broadcast_particles(CLevelParticles {
             override_limiter,
             always_show,
             x: position.x,
@@ -127,7 +129,41 @@ impl World {
             count,
             particle,
             randomization_type: RandomizationType::default(),
-        };
+        })
+    }
+
+    /// `ServerLevel.sendParticles` with a speed per axis and a randomization type.
+    pub fn send_particles_with_motion(
+        &self,
+        particle: ParticleData,
+        position: DVec3,
+        count: i32,
+        spread: DVec3,
+        speed: DVec3,
+        randomization_type: RandomizationType,
+    ) -> i32 {
+        self.broadcast_particles(CLevelParticles {
+            override_limiter: false,
+            always_show: false,
+            x: position.x,
+            y: position.y,
+            z: position.z,
+            x_dist: spread.x as f32,
+            y_dist: spread.y as f32,
+            z_dist: spread.z as f32,
+            x_max_speed: speed.x as f32,
+            y_max_speed: speed.y as f32,
+            z_max_speed: speed.z as f32,
+            count,
+            particle,
+            randomization_type,
+        })
+    }
+
+    /// Sends `packet` to every player in recipient range, returning how many got it.
+    fn broadcast_particles(&self, packet: CLevelParticles) -> i32 {
+        let position = DVec3::new(packet.x, packet.y, packet.z);
+        let override_limiter = packet.override_limiter;
         let Ok(encoded) =
             EncodedPacket::from_bare(packet, self.compression, ConnectionProtocol::Play)
         else {
@@ -207,9 +243,8 @@ impl World {
         particle_pos: DVec3,
         override_limiter: bool,
     ) -> bool {
-        let (x, y, z) = player_block_pos.get_center();
         let radius = if override_limiter { 512.0 } else { 32.0 };
-        DVec3::new(x, y, z).distance_squared(particle_pos) < radius * radius
+        player_block_pos.get_center().distance_squared(particle_pos) < radius * radius
     }
 
     /// Sends bubble column particles at the position
@@ -338,24 +373,6 @@ impl World {
 
         if drop_items {
             self.drop_resources_with_entity(state, pos, entity);
-            // TODO: This only covers the `drop_items` path. In vanilla, container
-            // content dropping runs unconditionally on any block-entity removal
-            // (BlockEntity.preRemoveSideEffects via LevelChunk.setBlockState) —
-            // independent of drop_items — so explosions, pistons, etc. still need
-            // a similar hook once Steel's block-update pipeline has one.
-            if let Some(block_entity) = self.get_block_entity(pos)
-                && let Some(container_ref) = ContainerRef::from_block_entity(block_entity)
-            {
-                let mut guard = ContainerLockGuard::lock_all(&[&container_ref]);
-                if let Some(container) = guard.get_mut(container_ref.container_id()) {
-                    for slot in 0..container.get_container_size() {
-                        let item = container.remove_item_no_update(slot);
-                        if !item.is_empty() {
-                            self.pop_resource(pos, item);
-                        }
-                    }
-                }
-            }
         }
 
         // Vanilla parity: fluidState.createLegacyBlock() — breaking a waterlogged
@@ -400,52 +417,56 @@ impl World {
             .spawn_after_break(state, self, pos, &ItemStack::empty(), true);
     }
 
-    pub(crate) fn block_drops(
+    pub(crate) fn block_drops<'a>(
         state: BlockStateId,
-        context: &BlockLootContext<'_>,
-    ) -> Vec<ItemStack> {
-        let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
-        behavior
-            .get_drops(state, context)
-            .unwrap_or_else(|| Self::default_block_drops(state, context))
-    }
-
-    pub(super) fn default_block_drops(
-        state: BlockStateId,
-        context: &BlockLootContext<'_>,
+        context: &BlockLootContext<'a>,
+        dynamic_drops: &mut DynamicDrops<'a>,
     ) -> Vec<ItemStack> {
         let block = state.get_block();
-        let loot_table = if let Some(loot_table) = block.config.loot_table {
-            loot_table
-        } else {
-            let loot_key = steel_utils::Identifier::vanilla(format!("blocks/{}", block.key.path));
-            let Some(loot_table) = REGISTRY.loot_tables.by_key(&loot_key) else {
-                return Vec::new();
-            };
-            loot_table
+        if let Some(items) =
+            BLOCK_BEHAVIORS
+                .get_behavior(block)
+                .get_drops(state, context, dynamic_drops)
+        {
+            return items;
+        }
+
+        let loot_key = block.config.loot_table.map_or_else(
+            || Cow::Owned(Identifier::vanilla(format!("blocks/{}", block.key.path))),
+            Cow::Borrowed,
+        );
+        let Some(loot_table) = LOOT_TABLES.by_key(&loot_key) else {
+            return Vec::new();
         };
 
-        let mut rng = rand::rng();
-        let mut ctx = LootContext::new(&mut rng)
-            .with_luck(context.luck())
-            .with_block_state(state)
-            .with_origin(
-                f64::from(context.pos().x()),
-                f64::from(context.pos().y()),
-                f64::from(context.pos().z()),
-            );
-        if let Some(tool) = context.tool() {
-            ctx = ctx.with_tool(tool);
-        }
-        let entity_equipment = context.entity().and_then(loot_equipment);
-        if let Some(entity) = context.entity() {
-            ctx = ctx.with_this_entity(entity_loot_ref(entity, entity_equipment.as_ref()));
-        }
-        if let Some(radius) = context.explosion_radius() {
-            ctx = ctx.with_explosion(radius);
-        }
+        context
+            .world()
+            .with_loot_random(Some(loot_table), 0, |rng| {
+                let empty_tool = ItemStack::empty();
+                let mut ctx = LootContext::new(rng)
+                    .with_world(context.world())
+                    .with_tool(context.tool().unwrap_or(&empty_tool))
+                    .with_luck(context.luck())
+                    .with_block_state(state)
+                    .with_origin(context.origin())
+                    .with_dynamic_drops(dynamic_drops);
+                if let Some(block_entity) = context.block_entity() {
+                    ctx = ctx.with_block_entity(block_entity);
+                }
+                let entity_equipment = context.entity().and_then(loot_equipment);
+                if let Some(entity) = context.entity() {
+                    ctx = ctx.with_this_entity(entity_loot_ref(entity, entity_equipment.as_ref()));
+                }
+                if let Some(radius) = context.explosion_radius() {
+                    ctx = ctx.with_explosion(radius);
+                }
 
-        loot_table.get_random_items(&mut ctx)
+                loot_table.get_random_items(&mut ctx)
+            })
+            .unwrap_or_else(|error| {
+                log::error!("Failed to generate block loot {}: {error}", loot_table.key);
+                Vec::new()
+            })
     }
 
     /// Plays a sound at a specific position, broadcasting to nearby players.

@@ -147,14 +147,15 @@ mod tests {
     use std::slice;
     use std::sync::Arc;
 
-    use super::RestrictedSlot;
-    use crate::inventory::container::{Container, SimpleContainer};
-    use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
-    use crate::inventory::slots::Slot as _;
     use steel_registry::data_components::vanilla_components::MAX_STACK_SIZE;
     use steel_registry::{init_vanilla_registry, item_stack::ItemStack, vanilla_items};
     use steel_utils::locks::{IntoShared as _, SyncMutex};
     use steel_utils::{DowncastType, DowncastTypeKey};
+
+    use super::RestrictedSlot;
+    use crate::inventory::container::{Container, SimpleContainer};
+    use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
+    use crate::inventory::slots::Slot as _;
 
     struct SingleItemContainer {
         item: ItemStack,
@@ -192,7 +193,8 @@ mod tests {
         }));
         let capped_ref = ContainerRef::from(capped);
         let capped_slot = RestrictedSlot::new(capped_ref.clone(), 0, |_, _| true);
-        let mut capped_guard = ContainerLockGuard::lock_all(&[capped_ref]);
+        let mut capped_guard =
+            ContainerLockGuard::lock_all(&[capped_ref]).expect("container access should succeed");
         let capped_remainder = capped_slot.safe_insert(
             &mut capped_guard,
             ItemStack::with_count(&vanilla_items::STONE, 64),
@@ -204,7 +206,8 @@ mod tests {
         let default = SimpleContainer::new(1).into_shared();
         let default_ref = ContainerRef::from(default);
         let default_slot = RestrictedSlot::new(default_ref.clone(), 0, |_, _| true);
-        let mut default_guard = ContainerLockGuard::lock_all(&[default_ref]);
+        let mut default_guard =
+            ContainerLockGuard::lock_all(&[default_ref]).expect("container access should succeed");
         let mut stack = ItemStack::new(&vanilla_items::STONE);
         stack.set(MAX_STACK_SIZE, 99);
         stack.set_count(99);

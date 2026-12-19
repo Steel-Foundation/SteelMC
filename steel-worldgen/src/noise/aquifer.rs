@@ -10,13 +10,14 @@
 use std::simd::i32x4;
 use std::sync::Arc;
 
-use crate::density::{ColumnCache, DimensionNoises, NoiseSettings};
-use crate::noise::PreliminarySurfaceStore;
 use steel_math::{clamp, map, map_clamped};
 use steel_registry::{REGISTRY, vanilla_blocks};
 use steel_utils::BlockStateId;
 use steel_utils::random::name_hash::NameHash;
 use steel_utils::random::{PositionalRandom, Random, RandomSplitter};
+
+use crate::density::{ColumnCache, DimensionNoises, NoiseSettings};
+use crate::noise::PreliminarySurfaceStore;
 
 /// Deferred [`Aquifer`]. Used by `create_structures` so chunks where no structure
 /// queries the aquifer skip its (expensive) `max_preliminary_surface_level` scan.
@@ -579,6 +580,7 @@ impl<N: DimensionNoises> Aquifer<N> {
     }
 
     /// Compute what block to place at this position given the interpolated density.
+    #[inline]
     pub fn compute_substance(
         &mut self,
         noises: &N,
@@ -593,6 +595,17 @@ impl<N: DimensionNoises> Aquifer<N> {
             return AquiferResult::Solid;
         }
 
+        self.compute_substance_in_cavity(noises, world_x, world_y, world_z, density)
+    }
+
+    fn compute_substance_in_cavity(
+        &mut self,
+        noises: &N,
+        world_x: i32,
+        world_y: i32,
+        world_z: i32,
+        density: f64,
+    ) -> AquiferResult {
         // Disabled aquifers (nether/end): use global fluid picker directly,
         // matching vanilla's `Aquifer.createDisabled`.
         if !N::Settings::AQUIFERS_ENABLED {

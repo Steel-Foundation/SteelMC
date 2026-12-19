@@ -4,10 +4,11 @@
 //! entity tracking range as client chunks, multiplies it by 16, caps it by the
 //! player's view distance, and then checks horizontal squared distance.
 
-use std::sync::Arc;
+use std::{mem, sync::Arc};
 
 use glam::DVec3;
 use rustc_hash::FxHashSet;
+
 use steel_protocol::packets::game::{
     AttributeSnapshot, CAddEntity, CRemoveEntities, CSetEntityData, CSetEntityLink,
     CSetEntityMotion, CSetEquipment, CSetPassengers, CUpdateAttributes, EquipmentSlotItem,
@@ -15,18 +16,24 @@ use steel_protocol::packets::game::{
 };
 use steel_registry::entity_data::DataValue;
 use steel_registry::{RegistryEntry, vanilla_entities};
-use steel_utils::ChunkPos;
 use steel_utils::locks::{SyncMutex, SyncRwLock};
+use steel_utils::{ChunkPos, SectionPos};
 
 use crate::chunk::player_chunk_view::PlayerChunkView;
+use crate::entity::Living;
+use crate::entity::PartEntity;
+use crate::entity::component::Components as _;
 use crate::entity::leash::Leashable;
+use crate::entity::prelude::*;
 use crate::entity::{
-    Entity, EntityMovementSyncPacket, MobEffectSyncPacket, ServerEntityMovementSyncState,
-    ServerEntityMovementSyncUpdate, SharedEntity, WeakEntity,
+    Entity, EntityMovementSyncPacket, HurtingProjectileBase, ItemFrame, MobEffectSyncPacket,
+    ServerEntityMovementSyncState, ServerEntityMovementSyncUpdate, SharedEntity, WeakEntity,
 };
+use crate::maps::MapItemSavedData;
 use crate::player::Player;
 
 const BLOCKS_PER_CHUNK: f64 = 16.0;
+const FRAMED_MAP_SYNC_INTERVAL_TICKS: i32 = 10;
 
 /// World-level entity tracker.
 pub struct EntityTracker {
@@ -77,8 +84,25 @@ struct TrackedEntity {
     tracking_range: EntityTrackingRange,
     /// Current chunk used by the player-view predicate.
     registered_chunk: ChunkPos,
+    /// The section seen by the previous tracker pass for an item frame.
+    last_frame_section: SyncMutex<SectionPos>,
     /// Players currently tracking this entity (interior mutable for concurrent access).
     seen_by: SyncRwLock<FxHashSet<i32>>,
+}
+
+impl TrackedEntity {
+    fn should_sync_frame(&self, frame: &dyn ItemFrame) -> bool {
+        let section = SectionPos::from_entity_pos(frame.position());
+        let section_changed =
+            mem::replace(&mut *self.last_frame_section.lock(), section) != section;
+        section_changed
+            || frame.needs_velocity_sync()
+            || frame.level().is_some_and(|world| {
+                world
+                    .chunk_map
+                    .in_entity_ticking_range(ChunkPos::new(section.x(), section.z()))
+            })
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -135,6 +159,12 @@ impl EntityTracker {
         get_players_in_chunk: impl Fn(ChunkPos) -> Vec<i32>,
         get_player: impl Fn(i32) -> Option<Arc<Player>>,
     ) {
+        // A part reports its parent's type and would get a live tracking range, so skip it
+        // as vanilla's `ChunkMap.addEntity` does.
+        if entity.is_type::<dyn PartEntity>() {
+            return;
+        }
+
         assert!(
             !entity.is_removed(),
             "cannot add removed entity {} to tracker",
@@ -169,7 +199,7 @@ impl EntityTracker {
                 entity.velocity(),
                 entity.on_ground(),
                 entity.rotation(),
-                entity.head_yaw(),
+                entity.y_head_rot(),
                 entity.entity_type().update_interval,
                 entity.entity_type().track_deltas,
             )),
@@ -177,6 +207,7 @@ impl EntityTracker {
             last_leash_holder_id: SyncMutex::new(leash_holder_id(entity.as_ref())),
             tracking_range,
             registered_chunk,
+            last_frame_section: SyncMutex::new(SectionPos::from_entity_pos(pos)),
             seen_by: SyncRwLock::new(players_to_notify),
         };
 
@@ -350,7 +381,18 @@ impl EntityTracker {
                 return true;
             }
 
+            let frame = entity.cast::<dyn ItemFrame>();
+            if frame.is_some_and(|frame| !tracked.should_sync_frame(frame)) {
+                return true;
+            }
+
             entity.update_data_before_sync();
+
+            if let Some(frame) = frame
+                && tracked.server_entity.lock().tick_count() % FRAMED_MAP_SYNC_INTERVAL_TICKS == 0
+            {
+                MapItemSavedData::synchronize_frame(frame);
+            }
 
             let passenger_ids = self.direct_tracked_passenger_ids(entity.as_ref());
             {
@@ -384,32 +426,39 @@ impl EntityTracker {
 
             let dirty_entity_data = entity.pack_dirty_entity_data();
             let has_dirty_entity_data = dirty_entity_data.is_some();
+            let base = entity.base().take_tracker_snapshot();
             let result =
                 tracked
                     .server_entity
                     .lock()
                     .record_send_changes(ServerEntityMovementSyncUpdate {
                         entity_type: entity.entity_type(),
-                        vertical_collision: entity.vertical_collision(),
-                        horizontal_collision: entity.horizontal_collision(),
-                        requires_precise_position: entity.base().requires_precise_position(),
+                        vertical_collision: base.movement_flags.vertical_collision(),
+                        horizontal_collision: base.movement_flags.horizontal_collision(),
+                        requires_precise_position: base.requires_precise_position,
                         entity_id,
                         is_passenger: entity.is_passenger(),
-                        position: entity.position(),
-                        velocity: entity.velocity(),
-                        body_rotation: entity.rotation(),
-                        head_yaw: entity.head_yaw(),
-                        on_ground: entity.on_ground(),
-                        needs_velocity_sync: entity.needs_velocity_sync(),
+                        position: base.position,
+                        velocity: base.velocity,
+                        body_rotation: base.rotation,
+                        head_yaw: entity.y_head_rot(),
+                        on_ground: base.movement_flags.on_ground(),
+                        uses_stepped_interpolation: entity.uses_stepped_interpolation(),
+                        predicted_movement: base.predicted_movement,
+                        sync_position: base.sync_position,
+                        needs_velocity_sync: base.needs_velocity_sync,
                         has_dirty_entity_data,
                         force_velocity_sync: entity.forces_fall_flying_velocity_sync(),
+                        projectile_acceleration_power: entity
+                            .query::<HurtingProjectileBase>()
+                            .map(HurtingProjectileBase::acceleration_power),
                     });
             if result.should_clear_velocity_sync() {
                 entity.clear_velocity_sync();
             }
             result.for_each_packet(|packet| packets_to_broadcast.push((entity_id, packet)));
-            if entity.hurt_marked() {
-                let velocity = entity.velocity();
+            if base.hurt_marked {
+                let velocity = base.velocity;
                 packets_to_broadcast.push((
                     entity_id,
                     EntityMovementSyncPacket::from(CSetEntityMotion::new(entity_id, velocity)),
@@ -425,7 +474,7 @@ impl EntityTracker {
             if let Some(dirty_entity_data) = dirty_entity_data {
                 entity_data_to_broadcast.push((entity_id, dirty_entity_data));
             }
-            if let Some(living) = entity.as_living_entity() {
+            if let Some(living) = entity.cast::<Living<'_>>() {
                 let dirty_attributes = living.drain_dirty_syncable_attributes();
                 if !dirty_attributes.is_empty() {
                     attributes_to_broadcast.push((entity_id, dirty_attributes));
@@ -496,12 +545,15 @@ impl EntityTracker {
             (senders.self_movement)(player_id, packet);
         }
 
-        for (entity_id, dirty_entity_data) in entity_data_to_broadcast {
-            (senders.entity_data)(entity_id, dirty_entity_data);
-        }
-
+        // Vanilla sends equipment packets from `LivingEntity.tick` before
+        // `ServerEntity.sendChanges` packs dirty entity data, so observers must
+        // see a newly held item before flags such as `USING_ITEM`.
         for (entity_id, dirty_equipment) in equipment_to_broadcast {
             (senders.equipment)(entity_id, CSetEquipment::new(entity_id, dirty_equipment));
+        }
+
+        for (entity_id, dirty_entity_data) in entity_data_to_broadcast {
+            (senders.entity_data)(entity_id, dirty_entity_data);
         }
 
         for (entity_id, dirty_attributes) in attributes_to_broadcast {
@@ -808,7 +860,7 @@ impl EntityTracker {
 
 fn leash_holder_id(entity: &dyn Entity) -> Option<i32> {
     entity
-        .as_leashable()
+        .cast::<dyn Leashable>()
         .and_then(Leashable::leash_holder)
         .map(|holder| holder.id())
 }
@@ -869,7 +921,7 @@ impl EntitySpawnPairing {
         let pos = entity.spawn_position();
         let vel = entity.velocity();
         let (yaw, pitch) = entity.rotation();
-        let head_yaw = entity.head_yaw();
+        let head_yaw = entity.y_head_rot();
         let entity_type_id = entity.entity_type().id() as i32;
 
         // Convert rotation from degrees to protocol byte format (256th of a full rotation)
@@ -878,7 +930,7 @@ impl EntitySpawnPairing {
         let y_rot = to_angle_byte(yaw);
         let head_y_rot = to_angle_byte(head_yaw);
 
-        let (attributes, equipment) = entity.as_living_entity().map_or_else(
+        let (attributes, equipment) = entity.cast::<Living<'_>>().map_or_else(
             || (Vec::new(), Vec::new()),
             |living| {
                 (

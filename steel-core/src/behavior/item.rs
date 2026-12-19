@@ -1,33 +1,261 @@
 //! Item behavior trait and registry.
 
-use crate::player::player_inventory::Prediction;
+use std::borrow::Cow;
 use std::sync::Arc;
 
-use std::borrow::Cow;
-use steel_protocol::packets::game::SoundSource;
-use steel_registry::data_components::Consumable;
-use steel_registry::data_components::vanilla_components::{
-    BLOCKS_ATTACKS, CONSUMABLE, FOOD, KINETIC_WEAPON, USE_REMAINDER,
-};
+use text_components::{Modifier as _, TextComponent};
 
-use steel_registry::data_components::vanilla_components::ITEM_NAME;
+use steel_protocol::packets::game::SoundSource;
+use steel_registry::blocks::block_state_ext::BlockStateExt;
+use steel_registry::data_components::Consumable;
+pub use steel_registry::data_components::vanilla_components::ItemUseAnimation;
+use steel_registry::data_components::vanilla_components::{
+    BLOCKS_ATTACKS, CONSUMABLE, CUSTOM_NAME, FOOD, KINETIC_WEAPON, RARITY, USE_REMAINDER,
+};
+use steel_registry::data_components::vanilla_components::{INTANGIBLE_PROJECTILE, ITEM_NAME};
+use steel_registry::equipment::EquipmentSlot;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
 use steel_registry::stat::vanilla_stat_types;
-use steel_registry::{REGISTRY, RegistryEntry, RegistryExt, sound_events, vanilla_game_events};
+use steel_registry::vanilla_item_tags::ItemTag;
+use steel_registry::{
+    ItemStackTemplate, REGISTRY, RegistryEntry, RegistryExt, sound_events, vanilla_game_events,
+    vanilla_items,
+};
+use steel_utils::BlockStateId;
+use steel_utils::translations::CHAT_SQUARE_BRACKETS;
 use steel_utils::types::{InteractionHand, SignTextSlot};
-use text_components::TextComponent;
 
 use crate::behavior::items::{DefaultItemBehavior, SpawnEggItem, block_transformer};
-use crate::behavior::{InteractionResult, InventoryTickContext, UseItemContext, UseOnContext};
+use crate::behavior::{
+    ITEM_BEHAVIORS, InteractionResult, InventoryTickContext, UseItemContext, UseOnContext,
+};
 use crate::block_entity::entities::{SignBlockEntity, SignText};
+use crate::enchantment_helper;
 use crate::entity::consume_effect::apply_consume_effect;
 use crate::entity::damage::DamageSource;
-use crate::entity::{Entity, LivingEntity, LivingEntityRef, SharedEntity};
+use crate::entity::prelude::*;
+use crate::entity::projectile::{Projectile, spawn_projectile};
+use crate::entity::{Entity, Living, LivingEntityRef, SharedEntity};
+use crate::inventory::container::Container as _;
+use crate::player::player_inventory::Prediction;
 use crate::player::{Player, player_inventory::EquipmentSwapResult};
 use crate::world::World;
 
-pub use steel_registry::data_components::vanilla_components::ItemUseAnimation;
+/// Attributes weapon durability loss to the hand that fired the projectile.
+const fn equipment_slot(hand: InteractionHand) -> EquipmentSlot {
+    match hand {
+        InteractionHand::MainHand => EquipmentSlot::MainHand,
+        InteractionHand::OffHand => EquipmentSlot::OffHand,
+    }
+}
+
+/// Creates the concrete arrow entity a projectile weapon fires with this item
+/// as ammo.
+pub trait ArrowItemBehavior: Send + Sync {
+    /// `is_crit` folds the weapon's crit flag into construction because
+    /// `AbstractArrow` is not object-safe.
+    fn create_arrow(
+        &self,
+        world: &Arc<World>,
+        pickup_item_stack: &mut ItemStack,
+        shooter: LivingEntityRef<'_>,
+        weapon: Option<&ItemStack>,
+        is_crit: bool,
+    ) -> Option<SharedEntity>;
+}
+
+/// A weapon that draws ammo from the holder's inventory and fires projectiles.
+pub trait ProjectileWeaponItem: Send + Sync {
+    fn is_supported_held_ammo(&self, stack: &ItemStack) -> bool {
+        self.is_supported_ammo(stack)
+    }
+
+    fn is_supported_ammo(&self, stack: &ItemStack) -> bool {
+        stack.item().has_tag(ItemTag::ARROWS)
+    }
+
+    fn get_default_projectile_range(&self) -> i32;
+
+    fn get_durability_use(&self, _projectile: &ItemStack) -> i32 {
+        1
+    }
+
+    fn shoot_projectile(
+        &self,
+        shooter: &Player,
+        projectile: &Projectile<'_>,
+        index: usize,
+        power: f32,
+        uncertainty: f32,
+        angle: f32,
+    );
+
+    /// Vanilla `createProjectile` for arrow ammo.
+    ///
+    /// Split out so weapons that spawn a non-arrow projectile can still fall
+    /// back to the standard arrow path without recursing through their
+    /// [`ProjectileWeaponItem::create_projectile`] override.
+    fn create_arrow_projectile(
+        &self,
+        world: &Arc<World>,
+        shooter: LivingEntityRef<'_>,
+        weapon: &ItemStack,
+        projectile: &mut ItemStack,
+        is_crit: bool,
+    ) -> Option<SharedEntity> {
+        let arrow_item = ITEM_BEHAVIORS
+            .get_behavior(projectile.item())
+            .as_arrow_item()
+            .or_else(|| {
+                ITEM_BEHAVIORS
+                    .get_behavior(&vanilla_items::ARROW)
+                    .as_arrow_item()
+            });
+        let Some(arrow_item) = arrow_item else {
+            log::debug!(
+                "no arrow item behavior for {} or minecraft:arrow",
+                projectile.item().key
+            );
+            return None;
+        };
+        arrow_item.create_arrow(world, projectile, shooter, Some(weapon), is_crit)
+    }
+
+    fn create_projectile(
+        &self,
+        world: &Arc<World>,
+        shooter: LivingEntityRef<'_>,
+        weapon: &ItemStack,
+        projectile: &mut ItemStack,
+        is_crit: bool,
+    ) -> Option<SharedEntity> {
+        self.create_arrow_projectile(world, shooter, weapon, projectile, is_crit)
+    }
+
+    /// Spawns each drawn projectile with its spread angle, then damages the
+    /// weapon once per shot.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors vanilla ProjectileWeaponItem.shoot"
+    )]
+    fn shoot(
+        &self,
+        world: &Arc<World>,
+        shooter: &Player,
+        shooter_entity: &SharedEntity,
+        hand: InteractionHand,
+        weapon: &mut ItemStack,
+        projectiles: &[ItemStack],
+        power: f32,
+        uncertainty: f32,
+        is_crit: bool,
+    ) {
+        let Some(shooter_ref) = LivingEntityRef::new(shooter_entity) else {
+            return;
+        };
+        let max_angle = enchantment_helper::process_projectile_spread(weapon, shooter, 0.0);
+        // Spread spans -max_angle..=+max_angle, hence 2.0.
+        let angle_step = if projectiles.len() > 1 {
+            2.0 * max_angle / (projectiles.len() - 1) as f32
+        } else {
+            0.0
+        };
+        let angle_offset = ((projectiles.len() - 1) % 2) as f32 * angle_step / 2.0;
+        let mut direction = 1.0_f32;
+        let slot = equipment_slot(hand);
+
+        for (index, projectile) in projectiles.iter().enumerate() {
+            if projectile.is_empty() {
+                continue;
+            }
+            let angle = angle_offset + direction * index.div_ceil(2) as f32 * angle_step;
+            direction = -direction;
+
+            let mut projectile = projectile.clone();
+            if let Some(entity) =
+                self.create_projectile(world, shooter_ref, weapon, &mut projectile, is_crit)
+            {
+                let _ = spawn_projectile(world, entity, &mut projectile, |entity| {
+                    self.shoot_projectile(shooter, &entity, index, power, uncertainty, angle);
+                });
+            }
+
+            // Damage the weapon even when the projectile could not be spawned.
+            let durability = self.get_durability_use(&projectile);
+            let weapon_item = weapon.item();
+            if weapon.hurt_and_break(durability, shooter.has_infinite_materials()) {
+                shooter.living().on_equipped_item_broken(weapon_item, slot);
+            }
+            if weapon.is_empty() {
+                break;
+            }
+        }
+    }
+
+    /// Splits the ammo stack into `process_projectile_count` projectiles.
+    fn draw(
+        &self,
+        weapon: &ItemStack,
+        projectile: &ItemStack,
+        slot: Option<usize>,
+        shooter: &Player,
+    ) -> Vec<ItemStack> {
+        if projectile.is_empty() {
+            return Vec::new();
+        }
+
+        let count = enchantment_helper::process_projectile_count(weapon, shooter, 1) as usize;
+        let mut drawn = Vec::with_capacity(count);
+        let mut first = projectile.clone();
+        let mut extra = projectile.clone();
+        for index in 0..count {
+            let drawn_stack = if index == 0 {
+                self.use_ammo(weapon, &mut first, slot, shooter, false)
+            } else {
+                self.use_ammo(weapon, &mut extra, None, shooter, true)
+            };
+            if !drawn_stack.is_empty() {
+                drawn.push(drawn_stack);
+            }
+        }
+
+        drawn
+    }
+
+    /// `slot` is the inventory slot the ammo came from; the split remainder is
+    /// written back there because Steel hands out a stack copy where vanilla
+    /// mutates the live inventory stack.
+    fn use_ammo(
+        &self,
+        weapon: &ItemStack,
+        projectile: &mut ItemStack,
+        slot: Option<usize>,
+        holder: &Player,
+        force_infinite: bool,
+    ) -> ItemStack {
+        let ammo_to_use = if force_infinite || holder.has_infinite_materials() {
+            0
+        } else {
+            enchantment_helper::process_ammo_use(weapon, projectile, 1)
+        };
+        if ammo_to_use > projectile.count() {
+            return ItemStack::empty();
+        }
+
+        if ammo_to_use == 0 {
+            let mut copy = projectile.copy_with_count(1);
+            copy.set(INTANGIBLE_PROJECTILE, ());
+            return copy;
+        }
+
+        let used = projectile.split(ammo_to_use);
+        if let Some(slot) = slot {
+            holder.inventory.lock().set_item(slot, projectile.clone());
+        }
+        used
+    }
+}
 
 /// Item capability applied by a sign before its editor fallback.
 pub trait SignApplicator: Send + Sync {
@@ -54,6 +282,10 @@ pub trait SignApplicator: Send + Sync {
 /// - Use in air
 /// - etc.
 pub trait ItemBehavior: Send + Sync {
+    /// Whether this item has filled-map behavior when displayed in a frame.
+    fn is_map_item(&self) -> bool {
+        false
+    }
     /// Returns the Rust type name of the concrete behavior implementation.
     #[cfg(feature = "test-framework")]
     #[must_use]
@@ -83,8 +315,6 @@ pub trait ItemBehavior: Send + Sync {
 
     /// Called when this item is used (e.g. right click in air).
     fn use_item(&self, context: &mut UseItemContext) -> InteractionResult {
-        // TODO: Mirror Item.use for BLOCKS_ATTACKS and KINETIC_WEAPON so
-        // specialized behaviors inherit the complete Vanilla base path.
         let (consume_ticks, can_eat) = context.inv.with_item(|item| {
             let can_eat = item
                 .get(FOOD)
@@ -104,17 +334,47 @@ pub trait ItemBehavior: Send + Sync {
                 context.player.start_using_item(context.hand);
             } else {
                 let stack = context.inv.with_item(|item| item.clone());
-                let result = finish_consuming_stack(&stack, context.world, context.player.as_ref());
+                let result =
+                    finish_consuming_stack(&stack, context.world, &context.player.living());
                 context.inv.with_item(|item| *item = result);
             }
             return InteractionResult::Consume;
         }
 
-        let Some(equippable) = context.inv.with_item(|item| item.get_equippable().cloned()) else {
+        let (equippable, blocks_attacks, kinetic_sound) = context.inv.with_item(|item| {
+            (
+                item.get_equippable()
+                    .filter(|equippable| equippable.swappable)
+                    .cloned(),
+                item.has(BLOCKS_ATTACKS),
+                item.get(KINETIC_WEAPON)
+                    .map(|kinetic| kinetic.sound().cloned()),
+            )
+        });
+        let Some(equippable) = equippable else {
+            if blocks_attacks {
+                context.player.start_using_item(context.hand);
+                return InteractionResult::Consume;
+            }
+            if let Some(start_sound) = kinetic_sound {
+                context.player.start_using_item(context.hand);
+                if let Some(sound) = start_sound {
+                    let player = context.player.as_ref();
+                    context.world.play_sound_holder_at(
+                        &sound,
+                        player.sound_source(),
+                        player.position(),
+                        1.0,
+                        1.0,
+                        Some(player.id()),
+                    );
+                }
+                return InteractionResult::Consume;
+            }
             return InteractionResult::Pass;
         };
 
-        if !equippable.swappable || !equippable.can_be_equipped_by(context.player.entity_type()) {
+        if !equippable.can_be_equipped_by(context.player.entity_type()) {
             return InteractionResult::Pass;
         }
 
@@ -137,6 +397,7 @@ pub trait ItemBehavior: Send + Sync {
                 }
                 context
                     .player
+                    .living()
                     .on_equip_item(slot, &ItemStack::empty(), &equipped);
                 InteractionResult::Success
             }
@@ -160,7 +421,7 @@ pub trait ItemBehavior: Send + Sync {
 
     /// Returns how many ticks this item can be held in active use before it
     /// finishes automatically.
-    fn get_use_duration(&self, stack: &ItemStack, _user: &dyn LivingEntity) -> i32 {
+    fn get_use_duration(&self, stack: &ItemStack, _user: &Living<'_>) -> i32 {
         if let Some(consumable) = stack.get(CONSUMABLE) {
             consumable.consume_ticks()
         } else if stack.has(BLOCKS_ATTACKS) || stack.has(KINETIC_WEAPON) {
@@ -171,18 +432,15 @@ pub trait ItemBehavior: Send + Sync {
     }
 
     /// Called every tick while a living entity is actively using this item.
+    ///
+    /// Consumable sounds and kinetic-weapon charges are stack-level and run separately.
     fn on_use_tick(
         &self,
         _world: &Arc<World>,
-        user: LivingEntityRef<'_>,
-        stack: &mut ItemStack,
-        ticks_remaining: i32,
+        _user: LivingEntityRef<'_>,
+        _stack: &mut ItemStack,
+        _ticks_remaining: i32,
     ) {
-        if let Some(consumable) = stack.get(CONSUMABLE)
-            && should_emit_consume_particles_and_sounds(consumable, ticks_remaining)
-        {
-            emit_consume_particles_and_sounds(consumable, user.living());
-        }
     }
 
     /// Called when active use is released before completion.
@@ -192,7 +450,7 @@ pub trait ItemBehavior: Send + Sync {
         &self,
         _stack: &mut ItemStack,
         _world: &Arc<World>,
-        _user: &dyn LivingEntity,
+        _user: LivingEntityRef<'_>,
         _time_left: i32,
     ) -> bool {
         false
@@ -210,7 +468,7 @@ pub trait ItemBehavior: Send + Sync {
         world: &Arc<World>,
         user: LivingEntityRef<'_>,
     ) -> ItemStack {
-        finish_consuming_stack(stack, world, user.living())
+        finish_consuming_stack(stack, world, &user.living())
     }
 
     /// Called when this item is used to interact with a living entity
@@ -219,7 +477,7 @@ pub trait ItemBehavior: Send + Sync {
         &self,
         _stack: &mut ItemStack,
         _player: &Player,
-        _target: &dyn LivingEntity,
+        _target: &Living<'_>,
         _hand: InteractionHand,
     ) -> InteractionResult {
         InteractionResult::Pass
@@ -234,7 +492,7 @@ pub trait ItemBehavior: Send + Sync {
     /// Returns item-specific attack damage added by `Item.getAttackDamageBonus`.
     fn get_attack_damage_bonus(
         &self,
-        _attacker: &dyn LivingEntity,
+        _attacker: &Living<'_>,
         _victim: &dyn Entity,
         _base_damage: f32,
         _damage_source: &DamageSource,
@@ -244,21 +502,15 @@ pub trait ItemBehavior: Send + Sync {
 
     /// Called immediately when this item's wielder deals a successful melee
     /// hit, before post-attack enchantment effects and durability loss.
-    fn hurt_enemy(
-        &self,
-        _stack: &mut ItemStack,
-        _target: &dyn LivingEntity,
-        _attacker: &dyn LivingEntity,
-    ) {
-    }
+    fn hurt_enemy(&self, _stack: &mut ItemStack, _target: &Living<'_>, _attacker: &Living<'_>) {}
 
     /// Called after `hurt_enemy` and post-attack enchantment effects, right
     /// before the item takes durability damage from the hit.
     fn post_hurt_enemy(
         &self,
         _stack: &mut ItemStack,
-        _target: &dyn LivingEntity,
-        _attacker: &dyn LivingEntity,
+        _target: &Living<'_>,
+        _attacker: &Living<'_>,
     ) {
     }
 
@@ -270,6 +522,17 @@ pub trait ItemBehavior: Send + Sync {
         stack
             .get_weapon()
             .map(|weapon| weapon.item_damage_per_attack)
+    }
+
+    /// Returns how much durability this tool consumes after mining this block.
+    fn item_damage_per_block(&self, stack: &ItemStack, state: BlockStateId) -> Option<i32> {
+        let tool = stack.get_tool()?;
+        let damage = if state.get_block().config.destroy_time == 0.0 {
+            0
+        } else {
+            tool.damage_per_block
+        };
+        Some(damage)
     }
 
     /// Whether this item may be stored inside container items such as shulker
@@ -288,6 +551,25 @@ pub trait ItemBehavior: Send + Sync {
     fn as_sign_applicator(&self) -> Option<&dyn SignApplicator> {
         None
     }
+
+    /// Returns the projectile-weapon capability.
+    fn as_projectile_weapon(&self) -> Option<&dyn ProjectileWeaponItem> {
+        None
+    }
+
+    /// Returns the ammo capability used by projectile weapons.
+    fn as_arrow_item(&self) -> Option<&dyn ArrowItemBehavior> {
+        None
+    }
+}
+
+/// Emits the timed eating/drinking sounds of a stack's `CONSUMABLE` component during active use.
+pub(crate) fn tick_consumable_use(stack: &ItemStack, user: &Living<'_>, ticks_remaining: i32) {
+    if let Some(consumable) = stack.get(CONSUMABLE)
+        && should_emit_consume_particles_and_sounds(consumable, ticks_remaining)
+    {
+        emit_consume_particles_and_sounds(consumable, user);
+    }
 }
 
 fn should_emit_consume_particles_and_sounds(consumable: &Consumable, ticks_remaining: i32) -> bool {
@@ -297,10 +579,10 @@ fn should_emit_consume_particles_and_sounds(consumable: &Consumable, ticks_remai
     ticks_used > wait_ticks && ticks_remaining % 4 == 0
 }
 
-fn emit_consume_particles_and_sounds(consumable: &Consumable, user: &dyn LivingEntity) {
+fn emit_consume_particles_and_sounds(consumable: &Consumable, user: &Living<'_>) {
     // TODO: spawn item-crumb particles when `has_consume_particles()` is set.
     let (volume, pitch) = if consumable.animation() == ItemUseAnimation::Drink {
-        (0.5, 0.9 + rand::random::<f32>() * 0.1)
+        (0.5, rand::random_range(0.9..1.0))
     } else {
         let volume = if rand::random::<bool>() { 0.5 } else { 1.0 };
         let pitch = 1.0 + 0.2 * (rand::random::<f32>() - rand::random::<f32>());
@@ -317,7 +599,7 @@ fn emit_consume_particles_and_sounds(consumable: &Consumable, user: &dyn LivingE
 pub(crate) fn finish_consuming_stack(
     stack: &ItemStack,
     world: &Arc<World>,
-    user: &dyn LivingEntity,
+    user: &Living<'_>,
 ) -> ItemStack {
     let Some(consumable) = stack.get(CONSUMABLE) else {
         return apply_use_remainder(stack, stack.copy_with_count(stack.count()), user);
@@ -337,7 +619,7 @@ pub(crate) fn finish_consuming_stack(
                 None,
             );
         }
-        if let Some(player) = user.as_player() {
+        if let Some(player) = user.cast::<Player>() {
             player
                 .food_data
                 .lock()
@@ -347,8 +629,7 @@ pub(crate) fn finish_consuming_stack(
                 SoundSource::Players,
                 player.position(),
                 0.5,
-                // Java `Mth.randomBetween(random, 0.9, 1.0)`.
-                0.9 + rand::random::<f32>() * 0.1,
+                rand::random_range(0.9..1.0),
                 None,
             );
         }
@@ -364,7 +645,7 @@ pub(crate) fn finish_consuming_stack(
         &vanilla_game_events::EAT
     };
     user.game_event(event);
-    if let Some(player) = user.as_player() {
+    if let Some(player) = user.cast::<Player>() {
         player.award_stat(&vanilla_stat_types::ITEM_USED, stack.item());
     }
     // TODO: Spawn item-crumb particles when `has_consume_particles()` is set.
@@ -386,7 +667,7 @@ pub(crate) fn finish_consuming_stack(
 pub(crate) fn apply_use_remainder(
     original_stack: &ItemStack,
     mut used_stack: ItemStack,
-    user: &dyn LivingEntity,
+    user: &Living<'_>,
 ) -> ItemStack {
     let Some(remainder) = original_stack.get(USE_REMAINDER) else {
         return used_stack;
@@ -452,6 +733,33 @@ impl ItemBehaviorRegistry {
             .unwrap_or_else(|| self.get_behavior(stack.item()).get_name(stack))
     }
 
+    /// Returns the bracketed hover name, colored by rarity and carrying an item
+    /// hover event.
+    #[must_use]
+    pub fn display_name(&self, stack: &ItemStack) -> TextComponent {
+        let mut hover_name = TextComponent {
+            children: vec![self.hover_name(stack).into_owned()],
+            ..TextComponent::new()
+        };
+        if stack.has(CUSTOM_NAME) {
+            hover_name = hover_name.italic(true);
+        }
+
+        let mut result = TextComponent::translated(CHAT_SQUARE_BRACKETS.message([hover_name]));
+
+        if !stack.is_empty() {
+            let rarity = stack.get(RARITY).copied().unwrap_or_default();
+            result = result.color(rarity.color());
+            if let Ok(template) = ItemStackTemplate::from_stack(stack)
+                && let Ok(hover) = template.to_hover_event()
+            {
+                result = result.hover_event(hover);
+            }
+        }
+
+        result
+    }
+
     /// Get all behaviors.
     #[cfg(feature = "test-framework")]
     #[must_use]
@@ -470,18 +778,24 @@ impl Default for ItemBehaviorRegistry {
 mod tests {
     use std::sync::Arc;
 
+    use text_components::TextComponent;
+    use text_components::content::Content;
+    use text_components::format::Color;
+    use text_components::interactivity::HoverEvent;
+
     use steel_registry::data_components::{Consumable, vanilla_components};
     use steel_registry::item_stack::ItemStack;
     use steel_registry::stat::vanilla_stat_types;
     use steel_registry::{init_vanilla_registry, vanilla_entities, vanilla_items, vanilla_potions};
     use steel_utils::types::InteractionHand;
-    use steel_utils::{ChunkPos, Downcast as _, WorldAabb};
+    use steel_utils::{Downcast as _, WorldAabb};
 
     use super::finish_consuming_stack;
     use crate::behavior::{ITEM_BEHAVIORS, InteractionResult, UseItemContext, init_behaviors};
     use crate::entity::entities::ItemEntity;
+    use crate::entity::prelude::*;
     use crate::inventory::container::Container as _;
-    use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
+    use crate::test_support::{TestPlayerBuilder, fresh_loaded_test_world};
 
     #[test]
     fn potion_items_default_to_their_vanilla_base_potion() {
@@ -518,6 +832,45 @@ mod tests {
         assert_eq!(stack, ItemStack::new(&vanilla_items::STONE));
     }
 
+    #[test]
+    fn display_name_matches_vanilla_brackets_styles_and_item_hover() {
+        init_vanilla_registry();
+        init_behaviors();
+
+        let mut stack = ItemStack::new(&vanilla_items::HEAVY_CORE);
+        stack.set(
+            vanilla_components::CUSTOM_NAME,
+            TextComponent::plain("Doom".to_owned()),
+        );
+
+        let display = ITEM_BEHAVIORS.display_name(&stack);
+        let Content::Translate(brackets) = &display.content else {
+            panic!("display name should be wrapped in square brackets");
+        };
+        assert_eq!(brackets.key.as_ref(), "chat.square_brackets");
+        let args = brackets
+            .args
+            .as_ref()
+            .expect("square brackets should have one argument");
+        assert_eq!(args.len(), 1);
+        assert_eq!(args[0].format.italic, Some(true));
+
+        let Content::Text { text } = &args[0].children[0].content else {
+            panic!("custom name should be plain text");
+        };
+        assert_eq!(text.as_ref(), "Doom");
+        assert_eq!(display.format.color, Some(Color::LightPurple));
+
+        let Some(HoverEvent::ShowItem { id, components, .. }) = &display.interactions.hover else {
+            panic!("display name should show the item on hover");
+        };
+        assert_eq!(id.as_ref(), "minecraft:heavy_core");
+        assert!(
+            components.is_some(),
+            "the custom name component should be part of the item hover"
+        );
+    }
+
     /// Drinking one honey bottle out of a stack must only consume one item:
     /// the leftover bottles stay in hand, and the empty glass bottle it
     /// produces is handed off separately rather than replacing the whole
@@ -526,9 +879,8 @@ mod tests {
     fn honey_bottle_stack_keeps_remaining_bottles_and_hands_off_the_remainder() {
         init_vanilla_registry();
         init_behaviors();
-        let world_fixture = fresh_test_world("finish_consuming_honey_bottle_stack");
+        let world_fixture = fresh_loaded_test_world("finish_consuming_honey_bottle_stack");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let player = TestPlayerBuilder::new(Arc::clone(world), "Test", 1).build();
         player.set_client_loaded(true);
 
@@ -543,7 +895,7 @@ mod tests {
         }
 
         let stack = ItemStack::with_count(&vanilla_items::HONEY_BOTTLE, 5);
-        let result = finish_consuming_stack(&stack, world, player.as_ref());
+        let result = finish_consuming_stack(&stack, world, &player.living());
 
         assert!(result.is(&vanilla_items::HONEY_BOTTLE));
         assert_eq!(result.count(), 4);
@@ -556,7 +908,7 @@ mod tests {
         let Some(item) = dropped[0].as_ref().downcast_ref::<ItemEntity>() else {
             panic!("dropped entity should retain its concrete item type");
         };
-        assert!(item.get_item().is(&vanilla_items::GLASS_BOTTLE));
+        assert!(item.item().is(&vanilla_items::GLASS_BOTTLE));
     }
 
     /// Regression test for a deadlock: `use_item` on a `consume_seconds:
@@ -570,9 +922,8 @@ mod tests {
     fn instant_consumable_with_use_remainder_finishes_without_deadlocking() {
         init_vanilla_registry();
         init_behaviors();
-        let world_fixture = fresh_test_world("instant_consumable_no_deadlock");
+        let world_fixture = fresh_loaded_test_world("instant_consumable_no_deadlock");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let player = TestPlayerBuilder::new(Arc::clone(world), "Test", 1).build();
         player.set_client_loaded(true);
 
@@ -637,9 +988,8 @@ mod tests {
     #[test]
     fn eating_food_applies_its_nutrition_and_saturation() {
         init_vanilla_registry();
-        let world_fixture = fresh_test_world("finish_consuming_food_applies_nutrition");
+        let world_fixture = fresh_loaded_test_world("finish_consuming_food_applies_nutrition");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let player = TestPlayerBuilder::new(Arc::clone(world), "Test", 1).build();
         player.set_client_loaded(true);
         {
@@ -649,7 +999,7 @@ mod tests {
         }
 
         let stack = ItemStack::new(&vanilla_items::APPLE);
-        let _ = finish_consuming_stack(&stack, world, player.as_ref());
+        let _ = finish_consuming_stack(&stack, world, &player.living());
 
         let food = player.food_data.lock();
         // Vanilla apple: nutrition 4, saturation 2.4.
@@ -662,14 +1012,13 @@ mod tests {
     #[test]
     fn consuming_an_item_awards_the_item_used_stat() {
         init_vanilla_registry();
-        let world_fixture = fresh_test_world("finish_consuming_awards_item_used_stat");
+        let world_fixture = fresh_loaded_test_world("finish_consuming_awards_item_used_stat");
         let world = &world_fixture.world;
-        insert_ready_full_chunk(world, ChunkPos::new(0, 0));
         let player = TestPlayerBuilder::new(Arc::clone(world), "Test", 1).build();
         player.set_client_loaded(true);
 
         let stack = ItemStack::new(&vanilla_items::APPLE);
-        let _ = finish_consuming_stack(&stack, world, player.as_ref());
+        let _ = finish_consuming_stack(&stack, world, &player.living());
 
         let apple_used = vanilla_stat_types::ITEM_USED.get(&vanilla_items::APPLE);
         assert_eq!(

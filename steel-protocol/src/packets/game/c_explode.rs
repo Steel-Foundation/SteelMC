@@ -1,9 +1,10 @@
 use glam::DVec3;
+use thiserror::Error;
+
 use steel_macros::{ClientPacket, WriteTo};
 use steel_registry::{
     packets::play::C_EXPLODE, particle_type::ParticleData, sound_event::SoundEventHolder,
 };
-use thiserror::Error;
 
 /// A block-debris particle and the client-side scaling applied to it.
 #[derive(WriteTo, Clone, Debug)]
@@ -26,6 +27,12 @@ struct WeightedExplosionParticleInfo {
 pub struct ExplosionParticlePalette(Vec<WeightedExplosionParticleInfo>);
 
 impl ExplosionParticlePalette {
+    /// Returns a palette without block particles.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+
     /// Validates Vanilla's non-negative weights and signed 32-bit list limits.
     pub fn try_new(
         entries: Vec<(ExplosionParticleInfo, i32)>,
@@ -80,6 +87,7 @@ pub struct CExplode {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_registry::{
         RegistryEntry, init_vanilla_registry, particle_type::ParticleData,
         sound_event::SoundEventHolder, sound_events, vanilla_particle_types,

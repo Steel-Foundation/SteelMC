@@ -1,5 +1,6 @@
-use crossterm::cursor::{MoveRight, SetCursorStyle::BlinkingBar};
 use std::io::{Result, Stdout, Write, stdout};
+
+use crossterm::cursor::{MoveRight, SetCursorStyle::BlinkingBar};
 
 /// Prefix rendered before the input line.
 pub const PROMPT: &str = "> ";
@@ -29,9 +30,11 @@ impl Write for Output {
 
 /// Constructor
 impl Output {
-    pub fn new() -> Self {
+    pub fn new(interactive: bool) -> Self {
         let mut out = stdout();
-        let _ = write!(out, "{BlinkingBar}");
+        if interactive {
+            let _ = write!(out, "{BlinkingBar}");
+        }
 
         Self {
             text: String::new(),

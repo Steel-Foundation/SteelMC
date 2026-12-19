@@ -524,6 +524,30 @@ impl<I: Space> Aabb<DVec3, I> {
         }
     }
 
+    /// Creates the unit-cube box covering the block at `pos`.
+    ///
+    /// Vanilla equivalent: `new AABB(BlockPos)`.
+    #[must_use]
+    pub fn single(pos: IVec3) -> Self {
+        Self {
+            min: pos.as_dvec3(),
+            max: (pos + IVec3::ONE).as_dvec3(),
+            p: PhantomData,
+        }
+    }
+
+    /// Creates the unit-cube box whose minimum corner is `corner`.
+    ///
+    /// Vanilla equivalent: `AABB.unitCubeFromLowerCorner`.
+    #[must_use]
+    pub fn unit_cube_from_lower_corner(corner: DVec3) -> Self {
+        Self {
+            min: corner,
+            max: corner + DVec3::ONE,
+            p: PhantomData,
+        }
+    }
+
     /// Creates a box centered at `center` with the supplied side lengths.
     ///
     /// Vanilla equivalent: `AABB.ofSize(center, sizeX, sizeY, sizeZ)`.

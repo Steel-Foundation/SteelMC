@@ -168,8 +168,8 @@ fn serializer_info(serializer: &str) -> Option<(&'static str, &'static str)> {
         "armadillo_state" => ("ArmadilloState", "ArmadilloState"),
         "copper_golem_state" => ("i32", "CopperGolemState"),
         "weathering_copper_state" => ("i32", "WeatheringCopperState"),
-        "vector3" => ("Vector3f", "Vector3"),
-        "quaternion" => ("Quaternionf", "Quaternion"),
+        "vector3" => ("Vec3", "Vector3"),
+        "quaternion" => ("Quat", "Quaternion"),
         "resolvable_profile" => ("ResolvableProfile", "ResolvableProfile"),
         "humanoid_arm" => ("HumanoidArm", "HumanoidArm"),
         _ => return None,
@@ -521,7 +521,7 @@ fn default_value_expr(serializer: &str, default: &Value) -> TokenStream {
             let x_lit = Literal::f32_suffixed(x);
             let y_lit = Literal::f32_suffixed(y);
             let z_lit = Literal::f32_suffixed(z);
-            quote! { Vector3f::new(#x_lit, #y_lit, #z_lit) }
+            quote! { Vec3::new(#x_lit, #y_lit, #z_lit) }
         }
         "quaternion" => {
             let obj = required_object(default, serializer);
@@ -533,7 +533,7 @@ fn default_value_expr(serializer: &str, default: &Value) -> TokenStream {
             let y_lit = Literal::f32_suffixed(y);
             let z_lit = Literal::f32_suffixed(z);
             let w_lit = Literal::f32_suffixed(w);
-            quote! { Quaternionf::new(#x_lit, #y_lit, #z_lit, #w_lit) }
+            quote! { Quat::from_xyzw(#x_lit, #y_lit, #z_lit, #w_lit) }
         }
         "villager_data" => {
             let obj = required_object(default, serializer);
@@ -753,19 +753,97 @@ fn parent_field_ident(simple_name: &str) -> Ident {
     Ident::new(&field_name, Span::call_site())
 }
 
-fn layer_accessor_methods(
-    root_layer: &LayerDefinition,
+/// Layers from the most derived layer to its root.
+fn layer_chain<'a>(
+    root_layer: &'a LayerDefinition,
     layer_indices: &FxHashMap<&str, usize>,
-    layers: &[LayerDefinition],
-    root_expr: TokenStream,
+    layers: &'a [LayerDefinition],
+) -> Vec<&'a LayerDefinition> {
+    let mut chain = vec![root_layer];
+    let mut current_layer = root_layer;
+    while let Some(parent_java_class) = current_layer.parent_java_class.as_ref() {
+        let parent_index = layer_indices
+            .get(parent_java_class.as_str())
+            .unwrap_or_else(|| panic!("Missing parent entity data layer: {parent_java_class}"));
+        current_layer = &layers[*parent_index];
+        chain.push(current_layer);
+    }
+    chain
+}
+
+/// Optional per-layer accessors on `VanillaEntityData`, so code that only
+/// knows a layer (a mob, an ageable mob, ...) can reach its fields through any
+/// concrete entity-data struct without naming that struct.
+fn optional_layer_accessor_idents(simple_name: &str) -> (Ident, Ident) {
+    let field = parent_field_ident(simple_name);
+    (
+        Ident::new(&format!("{field}_layer"), Span::call_site()),
+        Ident::new(&format!("{field}_layer_mut"), Span::call_site()),
+    )
+}
+
+fn optional_layer_accessor_declarations(layers: &[LayerDefinition]) -> Vec<TokenStream> {
+    layers
+        .iter()
+        .filter(|layer| layer.simple_name != "Entity")
+        .map(|layer| {
+            let (accessor, accessor_mut) = optional_layer_accessor_idents(&layer.simple_name);
+            let struct_ident = data_struct_ident(&layer.simple_name);
+            let doc = format!(
+                "Returns the `{}` layer when this entity data contains it.",
+                data_struct_name(&layer.simple_name)
+            );
+            let doc_mut = format!(
+                "Returns the mutable `{}` layer when this entity data contains it.",
+                data_struct_name(&layer.simple_name)
+            );
+            quote! {
+                #[doc = #doc]
+                fn #accessor(&self) -> Option<&#struct_ident> {
+                    None
+                }
+
+                #[doc = #doc_mut]
+                fn #accessor_mut(&mut self) -> Option<&mut #struct_ident> {
+                    None
+                }
+            }
+        })
+        .collect()
+}
+
+fn optional_layer_accessor_overrides(
+    chain: &[&LayerDefinition],
+    concrete: &Ident,
+) -> Vec<TokenStream> {
+    chain
+        .iter()
+        .filter(|layer| layer.simple_name != "Entity")
+        .map(|layer| {
+            let (accessor, accessor_mut) = optional_layer_accessor_idents(&layer.simple_name);
+            let inherent = parent_field_ident(&layer.simple_name);
+            let inherent_mut = Ident::new(&format!("{inherent}_mut"), Span::call_site());
+            let struct_ident = data_struct_ident(&layer.simple_name);
+            quote! {
+                fn #accessor(&self) -> Option<&#struct_ident> {
+                    Some(#concrete::#inherent(self))
+                }
+
+                fn #accessor_mut(&mut self) -> Option<&mut #struct_ident> {
+                    Some(#concrete::#inherent_mut(self))
+                }
+            }
+        })
+        .collect()
+}
+
+fn layer_accessor_methods(
+    chain: &[&LayerDefinition],
+    mut path: TokenStream,
     root_is_self: bool,
 ) -> Vec<TokenStream> {
     let mut methods = Vec::new();
-    let mut current_layer = root_layer;
-    let mut path = root_expr;
-    let mut is_self_path = root_is_self;
-
-    loop {
+    for (depth, current_layer) in chain.iter().enumerate() {
         let accessor_ident = parent_field_ident(&current_layer.simple_name);
         let accessor_mut_ident = Ident::new(&format!("{accessor_ident}_mut"), Span::call_site());
         let struct_ident = data_struct_ident(&current_layer.simple_name);
@@ -777,17 +855,19 @@ fn layer_accessor_methods(
             "Returns the mutable `{}` layer.",
             data_struct_name(&current_layer.simple_name)
         );
-        let ref_path = path.clone();
-        let mut_path = path.clone();
+        if depth > 0 {
+            path = quote! { #path.#accessor_ident };
+        }
+        let is_self_path = depth == 0 && root_is_self;
         let ref_body = if is_self_path {
             quote! { self }
         } else {
-            quote! { &#ref_path }
+            quote! { &#path }
         };
         let mut_body = if is_self_path {
             quote! { self }
         } else {
-            quote! { &mut #mut_path }
+            quote! { &mut #path }
         };
 
         methods.push(quote! {
@@ -801,18 +881,6 @@ fn layer_accessor_methods(
                 #mut_body
             }
         });
-
-        let Some(parent_java_class) = current_layer.parent_java_class.as_ref() else {
-            break;
-        };
-        let parent_index = layer_indices
-            .get(parent_java_class.as_str())
-            .unwrap_or_else(|| panic!("Missing parent entity data layer: {parent_java_class}"));
-        let parent_layer = &layers[*parent_index];
-        let parent_field_ident = parent_field_ident(&parent_layer.simple_name);
-        path = quote! { #path.#parent_field_ident };
-        is_self_path = false;
-        current_layer = parent_layer;
     }
 
     methods
@@ -923,33 +991,10 @@ fn concrete_default_overrides(
     overrides
 }
 
-fn layer_has_living_entity_data(
-    layer: &LayerDefinition,
-    layer_indices: &FxHashMap<&str, usize>,
-    layers: &[LayerDefinition],
-) -> bool {
-    let mut current_layer = layer;
-    loop {
-        if current_layer.simple_name == "LivingEntity" {
-            return true;
-        }
-
-        let Some(parent_java_class) = current_layer.parent_java_class.as_ref() else {
-            return false;
-        };
-        let Some(parent_index) = layer_indices.get(parent_java_class.as_str()) else {
-            return false;
-        };
-        current_layer = &layers[*parent_index];
-    }
-}
-
-fn entity_has_living_entity_data(entity: &EntityEntry) -> bool {
-    entity
-        .synched_data
-        .layers
+fn has_living_entity_layer(chain: &[&LayerDefinition]) -> bool {
+    chain
         .iter()
-        .any(|layer| !layer.fields.is_empty() && layer.simple_name == "LivingEntity")
+        .any(|layer| layer.simple_name == "LivingEntity")
 }
 
 fn validate_serializer_ids(layers: &[LayerDefinition]) {
@@ -1017,19 +1062,21 @@ pub(crate) fn build() -> TokenStream {
     }
 
     let mut stream = TokenStream::new();
+    let optional_layer_declarations = optional_layer_accessor_declarations(&layers);
 
     // Imports
     stream.extend(quote! {
         use crate::entity_data::{
             ArmadilloState, BlockPos, DataValue, Direction, EntityData, EntityPose,
-            ColorParticleOption, GlobalPos, HumanoidArm, ParticleData, ParticleList, Quaternionf,
-            ResolvableProfile, Rotations, SnifferState, SyncedValue, Vector3f,
+            ColorParticleOption, GlobalPos, HumanoidArm, ParticleData, ParticleList,
+            ResolvableProfile, Rotations, SnifferState, SyncedValue,
             VillagerData,
         };
         use crate::item_stack::ItemStack;
         use steel_utils::{ArgbColor, BlockStateId, random::Random};
         use text_components::TextComponent;
         use uuid::Uuid;
+        use glam::{Vec3, Quat};
         use crate::{RegistryEntry, RegistryExt, RegistryReference};
 
         /// Common access to the vanilla synchronized entity data root layer.
@@ -1048,6 +1095,8 @@ pub(crate) fn build() -> TokenStream {
 
             /// Returns `true` if any field has been modified.
             fn is_dirty(&self) -> bool;
+
+            #(#optional_layer_declarations)*
         }
 
         /// Common access to vanilla synchronized data declared by `LivingEntity`.
@@ -1184,24 +1233,24 @@ pub(crate) fn build() -> TokenStream {
                 data
             }
         };
-        let layer_accessors =
-            layer_accessor_methods(layer, &layer_indices, &layers, quote! { self }, true);
-        let living_entity_data_impl =
-            if layer_has_living_entity_data(layer, &layer_indices, &layers) {
-                quote! {
-                    impl VanillaLivingEntityData for #struct_ident {
-                        fn living_entity(&self) -> &LivingEntityData {
-                            #struct_ident::living_entity(self)
-                        }
+        let chain = layer_chain(layer, &layer_indices, &layers);
+        let layer_accessors = layer_accessor_methods(&chain, quote! { self }, true);
+        let optional_layer_overrides = optional_layer_accessor_overrides(&chain, &struct_ident);
+        let living_entity_data_impl = if has_living_entity_layer(&chain) {
+            quote! {
+                impl VanillaLivingEntityData for #struct_ident {
+                    fn living_entity(&self) -> &LivingEntityData {
+                        #struct_ident::living_entity(self)
+                    }
 
-                        fn living_entity_mut(&mut self) -> &mut LivingEntityData {
-                            #struct_ident::living_entity_mut(self)
-                        }
+                    fn living_entity_mut(&mut self) -> &mut LivingEntityData {
+                        #struct_ident::living_entity_mut(self)
                     }
                 }
-            } else {
-                quote! {}
-            };
+            }
+        } else {
+            quote! {}
+        };
 
         let constructor = if has_runtime_initializer {
             quote! {
@@ -1294,6 +1343,8 @@ pub(crate) fn build() -> TokenStream {
                 fn is_dirty(&self) -> bool {
                     #struct_ident::is_dirty(self)
                 }
+
+                #(#optional_layer_overrides)*
             }
 
             #living_entity_data_impl
@@ -1328,18 +1379,13 @@ pub(crate) fn build() -> TokenStream {
         );
         let root_field_ident = parent_field_ident(&last_layer.simple_name);
         let overrides = concrete_default_overrides(entity, &layer_indices, &layers);
-        let layer_accessors = {
-            let root_expr = quote! { self.#root_field_ident };
-            layer_accessor_methods(
-                &layers[*layer_indices
-                    .get(last_layer.java_class.as_str())
-                    .unwrap_or_else(|| panic!("Missing layer {}", last_layer.java_class))],
-                &layer_indices,
-                &layers,
-                root_expr,
-                false,
-            )
-        };
+        let root_layer = &layers[*layer_indices
+            .get(last_layer.java_class.as_str())
+            .unwrap_or_else(|| panic!("Missing layer {}", last_layer.java_class))];
+        let chain = layer_chain(root_layer, &layer_indices, &layers);
+        let layer_accessors =
+            layer_accessor_methods(&chain, quote! { self.#root_field_ident }, false);
+        let optional_layer_overrides = optional_layer_accessor_overrides(&chain, &concrete_ident);
         let doc = format!(
             "Concrete synchronized entity data for vanilla entity `{}`.",
             entity.name
@@ -1359,7 +1405,7 @@ pub(crate) fn build() -> TokenStream {
                 }
             }
         };
-        let living_entity_data_impl = if entity_has_living_entity_data(entity) {
+        let living_entity_data_impl = if has_living_entity_layer(&chain) {
             quote! {
                 impl VanillaLivingEntityData for #concrete_ident {
                     fn living_entity(&self) -> &LivingEntityData {
@@ -1433,6 +1479,8 @@ pub(crate) fn build() -> TokenStream {
                 fn is_dirty(&self) -> bool {
                     #concrete_ident::is_dirty(self)
                 }
+
+                #(#optional_layer_overrides)*
             }
 
             #living_entity_data_impl

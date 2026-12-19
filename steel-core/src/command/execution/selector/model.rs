@@ -1,4 +1,5 @@
 use super::*;
+use crate::entity::prelude::*;
 use crate::server::Server;
 
 #[derive(Clone, Copy)]
@@ -196,7 +197,7 @@ impl EntitySelector {
         };
         entities.retain(|entity| {
             entity
-                .as_player()
+                .cast::<Player>()
                 .is_none_or(|player| source.server().command_world_for_player(player).is_some())
         });
 
@@ -322,7 +323,7 @@ impl EntitySelector {
             return Ok(false);
         }
         if let Some(level) = self.level {
-            let Some(player) = entity.as_player() else {
+            let Some(player) = entity.cast::<Player>() else {
                 return Ok(false);
             };
             if !level.matches(player.experience.lock().level()) {
@@ -472,7 +473,7 @@ pub(super) fn game_mode_filter_matches(
     inverted: bool,
     entity: &dyn Entity,
 ) -> bool {
-    let Some(player) = entity.as_player() else {
+    let Some(player) = entity.cast::<Player>() else {
         return false;
     };
     (player.game_mode() == value) != inverted
@@ -523,9 +524,10 @@ fn source_scoreboard(source: &CommandSource) -> Result<&Scoreboard, CommandSynta
 }
 
 fn world_candidates(world: &World, aabb: Option<WorldAabb>) -> Vec<SharedEntity> {
+    // As in vanilla `EntitySelector`, only the bounded lookup includes multipart parts.
     aabb.map_or_else(
         || world.entity_manager().get_accessible_entities(),
-        |aabb| world.entity_manager().get_entities_in_aabb(&aabb),
+        |aabb| world.get_entities_of_class_matching(&aabb, |_| true),
     )
 }
 

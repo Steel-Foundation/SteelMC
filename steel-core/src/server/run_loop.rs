@@ -1,3 +1,8 @@
+use steel_protocol::packets::game::ChatTypeBound;
+use steel_registry::{RegistryEntry, vanilla_chat_types, vanilla_custom_stats};
+use steel_utils::threading::{available_worker_threads, worker_threads_for_available};
+use steel_utils::translations;
+
 use super::tick_overload::TickOverloadGuard;
 use super::world_tick_workers::{WorldTickWorkerError, WorldTickWorkers};
 use super::{
@@ -11,10 +16,9 @@ use super::{
     SuggestionError, Suggestions, TAB_LIST_UPDATE_INTERVAL, TabListTickStats, ThreadPool, World,
     command_suggestions_packet, sleep, spawn_blocking,
 };
-
-use steel_registry::vanilla_custom_stats;
-use steel_utils::threading::{available_worker_threads, worker_threads_for_available};
-use steel_utils::translations;
+use crate::command::signing_context::CommandSigningContext;
+use crate::entity::EntityMethods as _;
+use crate::world::WorldGameTickTimings;
 
 impl Server {
     pub(super) fn advance_server_tick(&self) -> (u64, bool) {
@@ -87,7 +91,8 @@ impl Server {
     /// Panics if a player's menus cannot be removed, which means packets are still being
     /// processed. Callers must stop packet processing before calling this; the standalone
     /// server does so by closing its task tracker and awaiting the drain.
-    pub async fn save_and_shutdown(&self) {
+    pub async fn save_and_shutdown(self: &Arc<Self>) {
+        self.finish_required_jobs().await;
         if let Err(error) = self.flush_known_players().await {
             log::error!("Failed to flush known player cache during shutdown: {error}");
         }
@@ -131,6 +136,14 @@ impl Server {
             Ok(saved) => log::info!("Saved {saved} domain command storages"),
             Err(error) => log::error!("Failed to save domain command storage: {error}"),
         }
+        match command_data.random_sequences {
+            Ok(saved) => log::info!("Saved {saved} domain random-sequence collections"),
+            Err(error) => log::error!("Failed to save domain random sequences: {error}"),
+        }
+        match command_data.maps {
+            Ok(saved) => log::info!("Saved {saved} maps"),
+            Err(error) => log::error!("Failed to save maps: {error}"),
+        }
         let mut total_saved = 0;
         for world in self.worlds.values() {
             world.cleanup(&mut total_saved).await;
@@ -167,6 +180,7 @@ impl Server {
             }
         }
         log::info!("Saved {saved} players");
+        self.access_control.save_dirty();
     }
 
     /// The main game tick loop (20 TPS, governed by tick rate manager).
@@ -242,14 +256,17 @@ impl Server {
 
             self.tick_pending_command_executions(&mut pending_command_executions);
             self.tick_command_requests(&mut pending_command_executions);
-            if let Err(error) = self
+            let world_timings = match self
                 .tick_worlds_game(&world_tick_workers, tick_count, runs_normally)
                 .await
             {
-                log::error!("World game tick failed: {error}");
-                cancel_token.cancel();
-                break;
-            }
+                Ok(timings) => timings,
+                Err(error) => {
+                    log::error!("World game tick failed: {error}");
+                    cancel_token.cancel();
+                    break;
+                }
+            };
             player_info_ticks += 1;
             if player_info_ticks > SEND_PLAYER_INFO_INTERVAL {
                 let _span = tracing::trace_span!("broadcast_latency").entered();
@@ -273,10 +290,18 @@ impl Server {
                 &mut command_data_autosaves,
             );
 
-            let tab_list_tick_stats = self.record_tick_and_capture_tab_stats(
-                tick_count,
-                tick_start.elapsed().as_nanos() as u64,
-            );
+            let tick_elapsed = tick_start.elapsed();
+            let tab_list_tick_stats =
+                self.record_tick_and_capture_tab_stats(tick_count, tick_elapsed.as_nanos() as u64);
+            if let Some(completed) = self.perf.record_tick(
+                tick_elapsed,
+                self.worlds
+                    .values()
+                    .map(|world| &world.key)
+                    .zip(world_timings),
+            ) {
+                completed.finish(&self);
+            }
 
             if let Some(tick_stats) = tab_list_tick_stats {
                 self.broadcast_tab_list(tick_stats);
@@ -293,10 +318,12 @@ impl Server {
             }
         }
 
-        self.jobs.cancel_all();
         pending_command_executions.cancel_all();
         self.command_requests.clear();
+        self.packet_processor.close_for_tick().await;
         self.packet_processor.stop();
+        self.finish_required_jobs().await;
+        self.jobs.cancel_all();
         self.start_player_disconnect_saves(&mut player_disconnect_saves);
         self.pending_player_disconnects.clear();
         while let Some(result) = player_disconnect_saves.join_next().await {
@@ -307,6 +334,24 @@ impl Server {
         while let Some(result) = command_data_autosaves.join_next().await {
             if let Err(error) = result {
                 log::error!("Command data autosave task failed during shutdown: {error}");
+            }
+        }
+    }
+
+    /// Shutdown maintenance keeps chunk I/O and required jobs progressing
+    /// before generation workers or affected data are saved and torn down.
+    async fn finish_required_jobs(self: &Arc<Self>) {
+        self.jobs.cancel_optional();
+        let interval = Duration::from_nanos(self.tick_rate_manager.read().nanoseconds_per_tick);
+        while self.jobs.has_required_shutdown_work() {
+            for world in self.worlds.values() {
+                world.chunk_map.advance_scheduling();
+            }
+            let tick_count = self.tick_rate_manager.read().tick_count;
+            self.tick_jobs(tick_count, false);
+            if self.jobs.has_required_shutdown_work() {
+                // This is outside the game tick; chunk workers remain live.
+                sleep(interval).await;
             }
         }
     }
@@ -333,6 +378,14 @@ impl Server {
         match results.storage {
             Ok(saved) => tracing::debug!(saved, "Domain command-storage autosave completed"),
             Err(error) => tracing::error!(%error, "Domain command-storage autosave failed"),
+        }
+        match results.random_sequences {
+            Ok(saved) => tracing::debug!(saved, "Domain random-sequence autosave completed"),
+            Err(error) => tracing::error!(%error, "Domain random-sequence autosave failed"),
+        }
+        match results.maps {
+            Ok(saved) => tracing::debug!(saved, "Domain map autosave completed"),
+            Err(error) => tracing::error!(%error, "Domain map autosave failed"),
         }
     }
 
@@ -375,7 +428,7 @@ impl Server {
         }
     }
 
-    fn tick_command_requests(
+    pub(super) fn tick_command_requests(
         self: &Arc<Self>,
         pending: &mut PendingCommandExecutionQueue<CommandSource>,
     ) {
@@ -390,11 +443,41 @@ impl Server {
             handled += 1;
 
             match request {
-                CommandRequest::Execute { owner, command } => {
+                CommandRequest::Execute {
+                    owner,
+                    command,
+                    signing_context,
+                } => {
                     if !owner.is_current(self) {
                         continue;
                     }
-                    self.execute_command_request(pending, owner, &command);
+                    self.execute_command_request(pending, owner, &command, signing_context);
+                }
+                CommandRequest::Chat { owner, message } => {
+                    if owner.is_current(self)
+                        && let Some(player) = owner.sender().get_player()
+                    {
+                        let chat_type = ChatTypeBound::new(
+                            vanilla_chat_types::CHAT.id() as i32,
+                            player.display_name(),
+                        );
+                        self.broadcast_chat(&message, &chat_type);
+                        player.detect_chat_rate_spam();
+                    }
+                }
+                CommandRequest::ChatSessionUpdate {
+                    owner,
+                    session,
+                    transition,
+                } => {
+                    if let Some(player) = owner.sender().get_player()
+                        && let Some(current_player) = player.session.current_player()
+                        && !current_player.connection.closed()
+                    {
+                        current_player.set_chat_session(*session);
+                    }
+
+                    self.finish_player_packet_transition(transition);
                 }
                 CommandRequest::Suggestions {
                     owner,
@@ -423,9 +506,10 @@ impl Server {
         pending: &mut PendingCommandExecutionQueue<CommandSource>,
         owner: CommandExecutionOwner,
         command: &str,
+        signing_context: Option<CommandSigningContext>,
     ) {
-        let source = CommandSource::new(owner.sender().clone(), Arc::clone(self));
-        let command = command.strip_prefix('/').unwrap_or(command);
+        let source = CommandSource::new(owner.sender().clone(), Arc::clone(self))
+            .with_signing_context(signing_context);
         let chain = {
             let dispatcher = self.command_dispatcher.read();
             let parse = dispatcher.parse(command, source.clone());
@@ -593,7 +677,7 @@ impl Server {
         workers: &WorldTickWorkers,
         tick_count: u64,
         runs_normally: bool,
-    ) -> Result<(), WorldTickWorkerError> {
+    ) -> Result<Vec<WorldGameTickTimings>, WorldTickWorkerError> {
         if runs_normally {
             self.worlds.advance_domain_game_times();
         }
@@ -639,7 +723,7 @@ impl Server {
                 "Game tick slow"
             );
         }
-        Ok(())
+        Ok(all_timings)
     }
 
     pub(super) fn tick_jobs(self: &Arc<Self>, tick_count: u64, runs_normally: bool) {
@@ -661,14 +745,15 @@ impl Server {
 mod tests {
     use std::sync::Arc;
 
-    use super::Server;
+    use rustc_hash::FxHashMap;
 
+    use steel_utils::ChunkPos;
+
+    use super::Server;
     use crate::{
         player::ResetReason,
         test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk},
     };
-    use rustc_hash::FxHashMap;
-    use steel_utils::ChunkPos;
 
     #[test]
     fn chunk_send_commit_rechecks_live_world_membership() {

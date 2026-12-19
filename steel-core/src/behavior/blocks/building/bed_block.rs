@@ -1,15 +1,7 @@
 use std::sync::Arc;
 
-use crate::{
-    behavior::{
-        BlockBehavior, BlockHitResult, BlockPlaceContext, BlockStateBehaviorExt as _,
-        InteractionResult, InventoryAccess, PlacementSource,
-    },
-    entity::{Entity, ai::path::PathComputationType, damage::DamageSource, dismount_helper},
-    player::Player,
-    world::{ExplosionInteraction, ExplosionOptions, LevelReader, ScheduledTickAccess, World},
-};
 use glam::DVec3;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::properties::{BedPart, BoolProperty, EnumProperty};
 use steel_registry::blocks::{
@@ -18,6 +10,16 @@ use steel_registry::blocks::{
 use steel_registry::{vanilla_blocks, vanilla_custom_stats, vanilla_damage_types};
 use steel_utils::{
     BlockPos, BlockStateId, Direction, axis::Axis, translations, types::UpdateFlags,
+};
+
+use crate::{
+    behavior::{
+        BlockBehavior, BlockHitResult, BlockPlaceContext, BlockStateBehaviorExt as _,
+        InteractionResult, InventoryAccess, PlacementSource,
+    },
+    entity::{Entity, ai::path::PathComputationType, damage::DamageSource, dismount_helper},
+    player::Player,
+    world::{ExplosionInteraction, ExplosionOptions, LevelReader, ScheduledTickAccess, World},
 };
 
 const BED_PART: &EnumProperty<BedPart> = &BlockStateProperties::BED_PART;
@@ -68,8 +70,7 @@ impl BedBlock {
             world.remove_block(foot_pos, false);
         }
 
-        let (x, y, z) = head_pos.get_center();
-        let center = DVec3::new(x, y, z);
+        let center = head_pos.get_center();
         let mut options =
             ExplosionOptions::new(center, EXPLOSION_RADIUS, ExplosionInteraction::Block);
         options.damage_source = Some(

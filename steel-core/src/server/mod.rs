@@ -1,11 +1,15 @@
 //! This module contains the `Server` struct, which is the main entry point for the server.
+pub mod access;
 mod broadcasting;
 /// Tick-polled server jobs.
 pub mod jobs;
 mod packet_processor;
+mod perf;
 mod pregen;
 /// The registry cache for the server.
 pub mod registry_cache;
+/// Reloadable server resources.
+pub mod resources;
 mod run_loop;
 mod service_keys;
 mod tick_overload;
@@ -15,11 +19,56 @@ mod world_tick_workers;
 /// Domain-aware loaded world map.
 pub mod worlds;
 
+use std::sync::atomic::AtomicI32;
+use std::{
+    collections::BTreeSet,
+    io, mem,
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
+
+use crossbeam::queue::SegQueue;
+use glam::DVec3;
+use rayon::{ThreadPool, ThreadPoolBuilder};
+use rustc_hash::FxHashMap;
+use text_components::{Modifier, TextComponent, format::Color};
+use tokio::{
+    runtime::Runtime,
+    sync::Notify,
+    task::{JoinSet, spawn_blocking},
+    time::sleep,
+};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+use steel_crypto::{key_store::KeyStore, signature::ProfileKeyValidator};
+use steel_protocol::packet_traits::{ClientPacket, EncodedPacket};
+use steel_protocol::packets::game::{
+    CCommandSuggestions, CEntityEvent, CLogin, CPlayerInfoUpdate, CRemovePlayerInfo,
+    CSetDefaultSpawnPosition, CSystemChat, CTabList, CTickingState, CTickingStep,
+    CommonPlayerSpawnInfo, PLAYER_INFO_INIT_ACTIONS, PlayerInfoEntry, RelativeMovement,
+};
+use steel_protocol::utils::ConnectionProtocol;
+use steel_registry::vanilla_game_rules::{
+    ALLOW_ENTERING_NETHER_USING_PORTALS, IMMEDIATE_RESPAWN, LIMITED_CRAFTING, REDUCED_DEBUG_INFO,
+};
+use steel_registry::{
+    RegistryEntry, dimension_type::DimensionTypeRef, vanilla_dimension_types, vanilla_entities,
+};
+use steel_utils::{
+    BlockPos, ChunkPos, Identifier,
+    locks::{AsyncMutex, SyncMutex, SyncRwLock},
+    text::DisplayResolutor,
+    threading::{DEBUG_STACK_SIZE, available_worker_threads},
+    translations,
+};
+
 use crate::bootstrap::init_globals;
 use crate::chunk::{
     chunk_request::{ChunkRequest, ChunkRequestHandle, ChunkRequestState, ChunkTicketKind},
     status::ChunkStatus,
 };
+use crate::chunk_saver::{ChunkStorage, PersistentEntity, registry::WorldStorageRegistry};
 use crate::command::brigadier::{StringReader, SuggestionError, Suggestions};
 use crate::command::execution::{
     CommandExecutionContext, CommandResultCallback, CommandSource, ExecutionCommandSource,
@@ -37,17 +86,19 @@ use crate::command::{
 use crate::config::ResolvedDomainConfig;
 use crate::config::{ResolvedWorldConfig, RuntimeConfig, WorldsConfig, validate_login_security};
 use crate::entity::damage::DamageHistory;
+use crate::entity::prelude::*;
 use crate::entity::{
     Entity, EntityBase, PendingWorldChangeToken, RemovalReason, SharedEntity, change_entity_world,
 };
-
-use crate::chunk_saver::{ChunkStorage, PersistentEntity, registry::WorldStorageRegistry};
 use crate::level_data::{GameTimeSource, LevelDataManager, RespawnData, WorldGenerationSettings};
+use crate::loot::random_sequences::DomainRandomSequences;
+use crate::maps::DomainMaps;
 use crate::permission::{
-    OP_GROUP, PermissionGroupManager, PermissionGroupManagerError, PermissionGroupUpdateError,
-    PermissionGroupsConfig, PermissionMetadataExpression, PermissionRuleExpression, PermissionSet,
+    PermissionGroupManagerError, PermissionGroupUpdateError, PermissionGroupsConfig,
+    PermissionManager, PermissionMetadataExpression, PermissionRuleExpression, PermissionSet,
     PermissionSubjectIndex, PermissionSubjectState,
 };
+use crate::player::chat::{OutgoingChatMessage, profile_key::RemoteChatSession};
 use crate::player::chunk_sender::{ChunkSender, EncodedChunk};
 use crate::player::connection::NetworkConnection;
 use crate::player::connection::ScheduledPlayPacket;
@@ -76,54 +127,14 @@ use crate::world::player_spawn_finder::{PlayerSpawnSearch, PlayerSpawnSearchPoll
 use crate::world::{PlayerMap, World, WorldConfig};
 use crate::worldgen::WorldGeneratorRegistry;
 use crate::worldgen::registry::GeneratorOutput;
-use crossbeam::queue::SegQueue;
-use glam::DVec3;
-use rayon::{ThreadPool, ThreadPoolBuilder};
-use rustc_hash::FxHashMap;
-use std::sync::atomic::AtomicI32;
-use std::{
-    collections::BTreeSet,
-    io, mem,
-    sync::{Arc, mpsc},
-    time::{Duration, Instant},
-};
-use steel_crypto::{key_store::KeyStore, signature::ProfileKeyValidator};
-use steel_protocol::packet_traits::{ClientPacket, EncodedPacket};
-use steel_protocol::packets::game::{
-    CCommandSuggestions, CEntityEvent, CLogin, CPlayerInfoUpdate, CRemovePlayerInfo,
-    CSetDefaultSpawnPosition, CSystemChat, CTabList, CTickingState, CTickingStep,
-    CommonPlayerSpawnInfo, PLAYER_INFO_INIT_ACTIONS, PlayerInfoEntry, RelativeMovement,
-};
-use steel_protocol::utils::ConnectionProtocol;
-use steel_registry::vanilla_game_rules::{
-    ALLOW_ENTERING_NETHER_USING_PORTALS, IMMEDIATE_RESPAWN, LIMITED_CRAFTING, REDUCED_DEBUG_INFO,
-};
-use steel_registry::{
-    RegistryEntry, dimension_type::DimensionTypeRef, vanilla_dimension_types, vanilla_entities,
-};
-use steel_utils::{
-    BlockPos, ChunkPos, Identifier,
-    locks::{AsyncMutex, SyncMutex, SyncRwLock},
-    text::DisplayResolutor,
-    threading::{DEBUG_STACK_SIZE, available_worker_threads},
-    translations,
-};
-use text_components::{Modifier, TextComponent, format::Color};
+use perf::PerfRecorder;
 use tick_rate_manager::{SprintReport, TickRateManager};
-use tokio::{
-    runtime::Runtime,
-    sync::Notify,
-    task::{JoinSet, spawn_blocking},
-    time::sleep,
-};
-use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 
 /// Interval in ticks between tab list updates (20 ticks = 1 second).
 const TAB_LIST_UPDATE_INTERVAL: u64 = 20;
 /// Interval in ticks between player info broadcasts (600 ticks = 30 seconds).
 const SEND_PLAYER_INFO_INTERVAL: u64 = 600;
-/// Wall-clock interval between saves of command-owned persistent server data.
+/// Wall-clock interval between saves of domain persistent server data.
 /// Matches vanilla's intended five-minute autosave cadence.
 const COMMAND_DATA_AUTOSAVE_INTERVAL: Duration = Duration::from_secs(300);
 
@@ -146,12 +157,16 @@ impl TabListTickStats {
     }
 }
 
-/// Results from saving every command-owned persistent data set.
+/// Results from saving domain persistent data, including loot random sequences.
 pub struct CommandDataSaveResults {
     /// Number of dirty domain scoreboards written, or the save error.
     pub scoreboards: io::Result<usize>,
     /// Number of dirty domain command-storage values written, or the save error.
     pub storage: io::Result<usize>,
+    /// Number of dirty domain random-sequence collections written, or the save error.
+    pub random_sequences: io::Result<usize>,
+    /// Number of dirty map images written, or the save error.
+    pub maps: io::Result<usize>,
 }
 
 mod known_players;
@@ -194,6 +209,7 @@ pub async fn test_server_with_worlds_and_config(
     player_permission_states: PermissionSubjectIndex,
     config: Arc<RuntimeConfig>,
 ) -> Result<Arc<Server>, String> {
+    use crate::permission::PermissionCollectionsConfig;
     let mut worlds = WorldMap::new(default_domain, domains, &[]);
     for world in loaded_worlds {
         worlds.insert(world.key.clone(), Arc::clone(world));
@@ -205,16 +221,28 @@ pub async fn test_server_with_worlds_and_config(
     let command_storage = DomainCommandStorage::load(&worlds)
         .await
         .map_err(|error| format!("test command storage should load: {error}"))?;
+    let random_sequences = DomainRandomSequences::load(&worlds)
+        .await
+        .map_err(|error| format!("test random sequences should load: {error}"))?;
+    let maps = DomainMaps::load(&worlds)
+        .await
+        .map_err(|error| format!("test map data should load: {error}"))?;
     let player_data_storage = PlayerDataStorage::in_memory();
-    let registered_commands = create_registered_dispatcher(CommandRegistry::new())
-        .map_err(|error| format!("test commands should register: {error}"))?;
-    let command_permission_keys = registered_commands
-        .permissions
-        .iter()
-        .map(|permission| permission.as_str().to_owned())
-        .collect();
-    let permission_groups = PermissionGroupManager::transient(PermissionGroupsConfig::default())
+    let mut permission_groups = PermissionManager::transient(
+        PermissionGroupsConfig::default(),
+        PermissionCollectionsConfig::default(),
+    );
+    let registered_commands =
+        create_registered_dispatcher(CommandRegistry::new(), &mut permission_groups)
+            .map_err(|error| format!("test commands should register: {error}"))?;
+    let permission_groups = permission_groups
+        .load_config()
         .map_err(|error| format!("test permission groups should resolve: {error}"))?;
+    let command_permission_keys = permission_groups
+        .declared_permissions()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     let registry_cache = RegistryCache::new(config.compression);
     let chunk_encoding_pool = ThreadPoolBuilder::new()
         .num_threads(1)
@@ -236,10 +264,15 @@ pub async fn test_server_with_worlds_and_config(
         return Err("test worlds must share the server's history owner".to_owned());
     }
 
+    let jobs = Arc::new(ServerJobQueue::new());
+    maps.bind_jobs(&jobs);
+    for world in worlds.values() {
+        *world.loot_jobs.write() = Arc::downgrade(&jobs);
+    }
     Ok(Arc::new(Server {
         damage_history,
         config,
-        permission_groups,
+        permissions: permission_groups,
         cancel_token: CancellationToken::new(),
         key_store: KeyStore::create(),
         registry_cache,
@@ -249,14 +282,17 @@ pub async fn test_server_with_worlds_and_config(
         player_admission_changed: Notify::new(),
         server_tick_changed: Notify::new(),
         tick_rate_manager: SyncRwLock::new(TickRateManager::new()),
+        perf: PerfRecorder::new(),
         scoreboards,
         command_storage,
+        random_sequences,
+        maps,
         command_dispatcher: SyncRwLock::new(registered_commands.dispatcher),
         command_permission_keys,
         command_requests: CommandRequestQueue::new(),
         packet_processor: PacketProcessor::new(),
         chunk_encoding_pool: Arc::new(chunk_encoding_pool),
-        jobs: ServerJobQueue::new(),
+        jobs,
         player_data_storage,
         player_permission_states: SyncRwLock::new(player_permission_states),
         player_permission_updates: AsyncMutex::new(()),
@@ -269,6 +305,7 @@ pub async fn test_server_with_worlds_and_config(
         pending_world_changes: SyncMutex::new(Vec::new()),
         pending_domain_switches: SyncMutex::new(Vec::new()),
         player_idle_timeout: AtomicI32::new(0),
+        access_control: AccessControl::new(),
     }))
 }
 
@@ -344,7 +381,7 @@ fn can_entity_return_from_end_to_overworld(
 fn direct_passengers_allow_end_return(entity: &dyn Entity) -> bool {
     for passenger in entity.passengers() {
         if passenger
-            .as_player()
+            .cast::<Player>()
             .is_some_and(|player| !player.has_seen_credits())
         {
             return false;
@@ -453,6 +490,8 @@ use player_admission::{PlayerAdmissionState, PlayerDisconnectQueue, PlayerJoinQu
 
 mod world_changes;
 
+use crate::command::signing_context::CommandSigningContext;
+use crate::server::access::AccessControl;
 use jobs::domain_switch::DomainSwitchJob;
 use jobs::teleport::{
     EndGatewayTeleportJob, EndPortalTeleportJob, EnderPearlRestoreJob, NetherPortalTeleportJob,
@@ -466,7 +505,7 @@ pub struct Server {
     /// Runtime configuration (view distance, compression, etc.).
     pub config: Arc<RuntimeConfig>,
     /// Runtime permission groups and their persistence boundary.
-    pub permission_groups: PermissionGroupManager,
+    pub permissions: PermissionManager,
     /// The cancellation token for graceful shutdown.
     pub cancel_token: CancellationToken,
     /// The key store for the server.
@@ -485,6 +524,8 @@ pub struct Server {
     server_tick_changed: Notify,
     /// The tick rate manager for the server.
     pub tick_rate_manager: SyncRwLock<TickRateManager>,
+    /// Tick-phase recorder behind `/perf`.
+    pub(crate) perf: PerfRecorder,
     /// The number of minutes required for a player to be idle for them to be kicked (timed out) from the server.
     /// If this is equal to 0, no kicking will happen.
     pub player_idle_timeout: AtomicI32,
@@ -492,6 +533,8 @@ pub struct Server {
     pub scoreboards: DomainScoreboards,
     /// Command NBT storage isolated by Steel domain.
     pub(crate) command_storage: DomainCommandStorage,
+    random_sequences: DomainRandomSequences,
+    maps: DomainMaps,
     /// Saves and dispatches commands to appropriate handlers.
     command_dispatcher: SyncRwLock<CommandDispatcher>,
     /// Steel-owned permission keys exposed for command autocomplete.
@@ -503,7 +546,7 @@ pub struct Server {
     /// Dedicated worker pool for CPU-heavy chunk persistence and packet encoding.
     chunk_encoding_pool: Arc<ThreadPool>,
     /// Jobs resumed from a known point in the server game tick.
-    pub jobs: ServerJobQueue,
+    pub jobs: Arc<ServerJobQueue>,
     /// Player data storage for saving/loading player state.
     pub player_data_storage: PlayerDataStorage,
     /// Persisted permission state indexed by player UUID.
@@ -526,6 +569,8 @@ pub struct Server {
     pub pending_world_changes: SyncMutex<Vec<(SharedEntity, WorldChangeRequest)>>,
     /// Queued domain switches to process after world ticks.
     pending_domain_switches: SyncMutex<Vec<DomainSwitchRequest>>,
+    /// Control the connections of player with a whitelist / ban system.
+    pub access_control: AccessControl,
 }
 
 struct GameTickTaskGuard {
@@ -576,7 +621,7 @@ impl Server {
             .iter()
             .cloned()
             .collect::<BTreeSet<_>>();
-        let config = self.permission_groups.config_snapshot();
+        let config = self.permissions.group_config_snapshot();
         for group in config.groups.values() {
             suggestions.extend(group.allow.iter().cloned());
             suggestions.extend(group.deny.iter().cloned());
@@ -592,7 +637,7 @@ impl Server {
 
     pub(crate) fn permission_metadata_suggestions(&self) -> Vec<String> {
         let mut suggestions = BTreeSet::new();
-        let config = self.permission_groups.config_snapshot();
+        let config = self.permissions.group_config_snapshot();
         for group in config.groups.values() {
             suggestions.extend(group.metadata.iter().map(|rule| rule.key.clone()));
         }
@@ -611,14 +656,14 @@ impl Server {
         cancel_token: CancellationToken,
         config: RuntimeConfig,
         worlds_config: WorldsConfig,
-        permission_groups: PermissionGroupManager,
+        permissions: PermissionManager,
     ) -> Result<Self, String> {
         Self::new_with_commands(
             chunk_runtime,
             cancel_token,
             config,
             worlds_config,
-            permission_groups,
+            permissions,
             CommandRegistry::new(),
         )
         .await
@@ -634,10 +679,15 @@ impl Server {
         cancel_token: CancellationToken,
         config: RuntimeConfig,
         worlds_config: WorldsConfig,
-        permission_groups: PermissionGroupManager,
+        mut permissions: PermissionManager,
         command_registry: CommandRegistry,
     ) -> Result<Self, String> {
-        validate_login_security(config.online_mode, config.encryption).map_err(str::to_owned)?;
+        validate_login_security(
+            config.online_mode,
+            config.encryption,
+            config.proxy.is_forwarding(),
+        )
+        .map_err(str::to_owned)?;
         let config = Arc::new(config);
         init_globals();
         log::info!(
@@ -765,12 +815,9 @@ impl Server {
             )
             .await
             .map_err(|e| format!("failed to create world {}: {e}", world_entry.key))?;
-            world
-                .initialize_spawn_if_needed()
-                .await
-                .map_err(|e| format!("failed to initialize spawn for {}: {e}", world_entry.key))?;
             Ok(world)
         };
+        let mut spawn_worlds = Vec::with_capacity(resolved_worlds.worlds.len());
         for domain in &resolved_worlds.domains {
             let primary_config = resolved_worlds
                 .worlds
@@ -784,6 +831,7 @@ impl Server {
                 })?;
             let primary = construct_world(primary_config, GameTimeSource::Primary).await?;
             let clock = Arc::clone(&primary.game_time);
+            spawn_worlds.push(Arc::clone(&primary));
             worlds.insert(primary_config.key.clone(), primary);
             for world_entry in resolved_worlds
                 .worlds
@@ -793,6 +841,7 @@ impl Server {
                 let world =
                     construct_world(world_entry, GameTimeSource::Derived(Arc::clone(&clock)))
                         .await?;
+                spawn_worlds.push(Arc::clone(&world));
                 worlds.insert(world_entry.key.clone(), world);
             }
         }
@@ -804,24 +853,49 @@ impl Server {
         let command_storage = DomainCommandStorage::load(&worlds)
             .await
             .map_err(|error| format!("failed to load domain command storage: {error}"))?;
-        let registered_commands = create_registered_dispatcher(command_registry)
+        let random_sequences = DomainRandomSequences::load(&worlds)
+            .await
+            .map_err(|error| format!("failed to load domain random sequences: {error}"))?;
+        // Spawn chunk postprocessing can evaluate loot. Bind domain services first,
+        // then initialize spawns in primary-first construction order.
+        for world in spawn_worlds {
+            world.initialize_spawn_if_needed().await.map_err(|error| {
+                format!("failed to initialize spawn for {}: {error}", world.key)
+            })?;
+        }
+        let registered_commands = create_registered_dispatcher(command_registry, &mut permissions)
             .map_err(|error| format!("failed to register commands: {error}"))?;
-        let command_permission_keys = registered_commands
-            .permissions
-            .into_iter()
-            .map(|permission| permission.as_str().to_owned())
-            .collect();
+        let permissions = permissions
+            .load_config()
+            .map_err(|error| format!("failed to apply permission config: {error}"))?;
+        let command_permission_keys = permissions
+            .declared_permissions()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
+
+        let maps = DomainMaps::load(&worlds)
+            .await
+            .map_err(|error| format!("Failed to load map data: {error}"))?;
+        let jobs = Arc::new(ServerJobQueue::new());
+        maps.bind_jobs(&jobs);
+        for world in worlds.values() {
+            *world.loot_jobs.write() = Arc::downgrade(&jobs);
+        }
+
+        let access_control = AccessControl::new();
+        access_control.load_all();
 
         // Steel finishes the initial attempt before opening its listener, except offline,
         // where `enforces_secure_chat` needs online mode so nothing acts on the result.
-        if config.online_mode && service_keys_ready.await.is_err() {
+        if config.uses_authentication() && service_keys_ready.await.is_err() {
             log::error!("Minecraft services key fetch task stopped before its initial attempt");
         }
 
         Ok(Server {
             damage_history,
             config,
-            permission_groups,
+            permissions,
             cancel_token,
             key_store: KeyStore::create(),
             worlds,
@@ -831,15 +905,18 @@ impl Server {
             server_tick_changed: Notify::new(),
             registry_cache,
             tick_rate_manager: SyncRwLock::new(TickRateManager::new()),
+            perf: PerfRecorder::new(),
             player_idle_timeout: AtomicI32::new(0),
             scoreboards,
             command_storage,
+            random_sequences,
+            maps,
             command_dispatcher: SyncRwLock::new(registered_commands.dispatcher),
             command_permission_keys,
             command_requests: CommandRequestQueue::new(),
             packet_processor: PacketProcessor::new(),
             chunk_encoding_pool,
-            jobs: ServerJobQueue::new(),
+            jobs,
             player_data_storage,
             player_permission_states: SyncRwLock::new(player_permission_states),
             player_permission_updates: AsyncMutex::new(()),
@@ -851,6 +928,7 @@ impl Server {
             pending_player_disconnects: PlayerDisconnectQueue::new(),
             pending_world_changes: SyncMutex::new(vec![]),
             pending_domain_switches: SyncMutex::new(vec![]),
+            access_control,
         })
     }
 
@@ -863,7 +941,7 @@ impl Server {
     #[must_use]
     pub fn enforces_secure_chat(&self) -> bool {
         self.config.enforce_secure_chat
-            && self.config.online_mode
+            && self.config.uses_authentication()
             && self.profile_key_signature_validator().is_some()
     }
 
@@ -872,11 +950,13 @@ impl Server {
         self.command_storage.save(&self.worlds).await
     }
 
-    /// Saves all command-owned persistent data while allowing each data set to fail independently.
+    /// Saves domain command data and loot streams, allowing each data set to fail independently.
     pub async fn save_command_data(&self) -> CommandDataSaveResults {
         CommandDataSaveResults {
             scoreboards: self.scoreboards.save(&self.worlds).await,
             storage: self.save_command_storage().await,
+            random_sequences: self.random_sequences.save(&self.worlds).await,
+            maps: self.maps.save(&self.worlds).await,
         }
     }
 
@@ -884,12 +964,63 @@ impl Server {
     pub fn submit_command(
         &self,
         sender: CommandSender,
+        mut command: String,
+        signing_context: Option<CommandSigningContext>,
+    ) -> Result<(), CommandQueueFull> {
+        if command.starts_with('/') {
+            command.remove(0);
+        }
+
+        self.queue_command(sender, command, signing_context)
+    }
+
+    pub(crate) fn queue_command(
+        &self,
+        sender: CommandSender,
         command: String,
+        signing_context: Option<CommandSigningContext>,
     ) -> Result<(), CommandQueueFull> {
         self.command_requests.submit(CommandRequest::Execute {
             owner: CommandExecutionOwner::capture(sender, self),
             command,
+            signing_context,
         })
+    }
+
+    /// publishes chat through the same queue as signed cmds and session announcement
+    pub(crate) fn queue_player_chat(
+        &self,
+        player: &Arc<Player>,
+        message: OutgoingChatMessage,
+    ) -> Result<(), CommandQueueFull> {
+        self.command_requests.submit(CommandRequest::Chat {
+            owner: CommandExecutionOwner::capture(CommandSender::Player(Arc::clone(player)), self),
+            message,
+        })
+    }
+
+    pub(crate) fn queue_chat_session_update(
+        &self,
+        player: &Arc<Player>,
+        session: RemoteChatSession,
+    ) {
+        let Some(transition) = self.begin_player_packet_transition(player) else {
+            return;
+        };
+
+        let owner = CommandExecutionOwner::capture(CommandSender::Player(Arc::clone(player)), self);
+        if self
+            .command_requests
+            .submit(CommandRequest::ChatSessionUpdate {
+                owner,
+                session: Box::new(session),
+                transition,
+            })
+            .is_err()
+        {
+            self.finish_player_packet_transition(transition);
+            tracing::error!("failed to queue chat session update");
+        }
     }
 
     pub(crate) fn submit_command_suggestions(
@@ -916,7 +1047,7 @@ impl Server {
             .schedule(player, packet, payload_bytes);
     }
 
-    /// Pauses later packets while `player` is replaced by a new incarnation.
+    /// pauses later packets until the current playersession transition is complete
     pub(crate) fn begin_player_packet_transition(
         &self,
         player: &Arc<Player>,
@@ -927,7 +1058,7 @@ impl Server {
         self.packet_processor.pause_player_session(&player.session)
     }
 
-    /// Resumes packets retained by an exact player-replacement transition.
+    /// resumes packets retained by this playersession transition
     pub(crate) fn finish_player_packet_transition(
         &self,
         transition: PlayerPacketTransition,
@@ -970,5 +1101,31 @@ impl Server {
                 Vec::new()
             }
         }
+    }
+
+    /// Returns whether a command requires signed arguments when parsed for the given sender.
+    pub fn command_requires_signed_arguments(
+        self: &Arc<Self>,
+        command: &str,
+        sender: CommandSender,
+    ) -> bool {
+        let source = CommandSource::new(sender, Arc::clone(self));
+        let dispatcher = self.command_dispatcher.read();
+        let parse = dispatcher.parse(command, source);
+        dispatcher.has_signed_arguments(&parse)
+    }
+
+    /// Inspects the parsed command nodes and collects the names and text slices
+    /// of all arguments requiring cryptographic signatures (e.g. `minecraft:message`).
+    pub fn collect_signable_arguments<'a>(
+        self: &Arc<Self>,
+        command: &'a str,
+        sender: CommandSender,
+    ) -> Vec<(String, &'a str)> {
+        let source = CommandSource::new(sender, Arc::clone(self));
+        let dispatcher = self.command_dispatcher.read();
+        let parse = dispatcher.parse(command, source);
+
+        dispatcher.collect_signable_arguments(&parse, command)
     }
 }

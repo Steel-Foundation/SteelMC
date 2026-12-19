@@ -2,6 +2,8 @@
 
 use std::sync::{Arc, Weak};
 
+use text_components::TextComponent;
+
 use steel_macros::block_behavior;
 use steel_registry::block_entity_type::BlockEntityTypeRef;
 use steel_registry::blocks::BlockRef;
@@ -10,15 +12,15 @@ use steel_registry::blocks::properties::{BlockStateProperties, Direction, EnumPr
 use steel_registry::stat::custom::CustomStatRef;
 use steel_registry::{vanilla_block_entity_types, vanilla_custom_stats};
 use steel_utils::{BlockPos, BlockStateId, translations};
-use text_components::TextComponent;
 
 use crate::behavior::block::{BlockBehavior, BlockEntityCreation};
 use crate::behavior::{BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess};
 use crate::block_entity::entities::FurnaceKind;
 use crate::block_entity::{BLOCK_ENTITIES, BlockEntityTicker};
-use crate::inventory::container::calculate_redstone_signal_from_container;
+use crate::inventory::container::calculate_redstone_signal_from_containers;
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
 use crate::inventory::menu::kinds::furnace_menu;
+use crate::loot::OperationResult;
 use crate::player::Player;
 use crate::world::{LevelReader, World};
 
@@ -81,10 +83,13 @@ fn analog_output(world: &(impl LevelReader + ?Sized), pos: BlockPos) -> i32 {
     else {
         return 0;
     };
-    let guard = ContainerLockGuard::lock_all(&[&container]);
-    guard
-        .get(container.container_id())
-        .map_or(0, calculate_redstone_signal_from_container)
+    let Ok(guard) = ContainerLockGuard::lock_all(&[&container]) else {
+        // TODO: Handle preparation failures without reporting an empty inventory.
+        // Current furnace storage has no preparation callback; ordinary mutex
+        // contention waits instead of reaching this fallback.
+        return 0;
+    };
+    calculate_redstone_signal_from_containers(guard.get(container.container_id()))
 }
 
 macro_rules! impl_furnace_block {
@@ -171,8 +176,8 @@ macro_rules! impl_furnace_block {
                 world: &World,
                 pos: BlockPos,
                 _direction: Direction,
-            ) -> i32 {
-                analog_output(world, pos)
+            ) -> OperationResult<i32> {
+                Ok(analog_output(world, pos))
             }
         }
     };

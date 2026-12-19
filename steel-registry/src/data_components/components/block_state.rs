@@ -5,6 +5,7 @@ use std::io::{Cursor, Error, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::serial::{PrefixedRead, PrefixedWrite, ReadFrom, WriteTo};
@@ -39,7 +40,7 @@ impl BlockItemStateProperties {
     }
 
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.properties.is_empty()
     }
 }
@@ -127,6 +128,7 @@ mod tests {
 
     use simdnbt::owned::{NbtCompound, NbtTag};
     use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+
     use steel_utils::hash::HashComponent as _;
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 

@@ -1,11 +1,12 @@
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
 use steel_registry::block_entity_type::BlockEntityTypeRef;
 use steel_registry::vanilla_block_entity_types;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::PackedBlockPos;
 
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn set_loot_table_block_entity(
@@ -107,16 +108,11 @@ impl FeatureDecorationRunner {
         pos: BlockPos,
         state: BlockStateId,
     ) -> bool {
-        if Self::feature_can_replace(region.block_state(pos)) {
-            region.set_block_state(pos, state, UpdateFlags::UPDATE_CLIENTS)
-        } else {
-            false
-        }
+        Self::feature_can_replace(region.block_state(pos))
+            && region.set_block_state(pos, state, UpdateFlags::UPDATE_CLIENTS)
     }
 
     pub(in crate::worldgen::feature) fn feature_can_replace(state: BlockStateId) -> bool {
-        !state
-            .get_block()
-            .has_tag(&BlockTag::FEATURES_CANNOT_REPLACE)
+        !state.get_block().has_tag(BlockTag::FEATURES_CANNOT_REPLACE)
     }
 }

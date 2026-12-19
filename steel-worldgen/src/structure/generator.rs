@@ -3,8 +3,9 @@
 use std::{iter, path::Path};
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use wincode::{SchemaRead, SchemaWrite};
+
 use steel_registry::REGISTRY;
-use steel_registry::biome::BiomeRef;
 use steel_registry::structure::StructureRef;
 use steel_registry::template_pool::{TemplateData, TemplatePoolData};
 use steel_registry::vanilla_template_pools::{vanilla_template_pools, vanilla_templates};
@@ -12,7 +13,6 @@ use steel_utils::random::Random;
 use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::saved_data::{SavedDataManager, names as saved_data_names};
 use steel_utils::{BlockPos, ChunkPos, Identifier, PackedChunkPos};
-use wincode::{SchemaRead, SchemaWrite};
 
 use crate::biomes::BiomeSourceKind;
 use crate::structure::desert_pyramid::DesertPyramidStructure;
@@ -117,6 +117,7 @@ impl StructureBiomeProvider for BiomeSourceKind {
                 format!("multi_noise/minecraft:the_nether/{}", source.seed())
             }
             Self::End(source) => format!("minecraft:the_end/{}", source.seed()),
+            Self::Fixed(source) => format!("minecraft:fixed/{}", source.biome().key),
         };
         Some(key)
     }
@@ -137,57 +138,6 @@ impl StructureBiomeProvider for BiomeSourceKind {
             &|biome| allowed(&biome.key),
             rng,
         )
-    }
-}
-
-/// Fixed-biome provider used by flat generation settings.
-pub struct FixedStructureBiomeProvider {
-    biome: BiomeRef,
-}
-
-impl FixedStructureBiomeProvider {
-    /// Creates a fixed-biome provider.
-    #[must_use]
-    pub const fn new(biome: BiomeRef) -> Self {
-        Self { biome }
-    }
-}
-
-impl StructureBiomeProvider for FixedStructureBiomeProvider {
-    fn possible_biomes(&self) -> FxHashSet<Identifier> {
-        FxHashSet::from_iter([self.biome.key.clone()])
-    }
-
-    fn ring_position_cache_key(&self) -> Option<String> {
-        Some(format!("fixed/{}", self.biome.key))
-    }
-
-    fn find_biome_horizontal(
-        &self,
-        origin_x: i32,
-        origin_z: i32,
-        search_radius: i32,
-        allowed: &dyn Fn(&Identifier) -> bool,
-        rng: &mut LegacyRandom,
-    ) -> Option<(i32, i32)> {
-        if !allowed(&self.biome.key) {
-            return None;
-        }
-
-        let noise_center_x = origin_x >> 2;
-        let noise_center_z = origin_z >> 2;
-        let noise_radius = search_radius >> 2;
-        let mut result = None;
-        let mut found = 0;
-        for z in -noise_radius..=noise_radius {
-            for x in -noise_radius..=noise_radius {
-                if result.is_none() || rng.next_i32_bounded(found + 1) == 0 {
-                    result = Some(((noise_center_x + x) << 2, (noise_center_z + z) << 2));
-                }
-                found += 1;
-            }
-        }
-        result
     }
 }
 
@@ -259,6 +209,7 @@ pub struct StructureLocatePlan {
 /// A structure placement that can produce the requested structure.
 #[derive(Debug, Clone)]
 pub struct StructureLocatePlacement {
+    structure_set: Identifier,
     placement: StructurePlacement,
     ring_positions: Option<Vec<ChunkPos>>,
     structures: Vec<Identifier>,
@@ -267,7 +218,7 @@ pub struct StructureLocatePlacement {
 /// Candidate chunk and locate position for a structure search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StructureLocateCandidate {
-    /// Chunk that must be generated through `StructureStarts`.
+    /// Chunk whose structure starts are queried.
     pub chunk_pos: ChunkPos,
     /// Position reported if the structure is present.
     pub locate_pos: BlockPos,
@@ -307,6 +258,15 @@ impl StructureLocatePlan {
     /// Ring-placement candidates ordered by vanilla's stronghold distance pre-check.
     #[must_use]
     pub fn ring_candidates(&self, origin: BlockPos) -> Vec<StructureLocateCandidate> {
+        let mut candidates = self.ring_candidates_in_placement_order();
+        candidates.sort_by_key(|candidate| candidate.ring_distance_squared(origin));
+        candidates
+    }
+
+    /// Preserves each ring placement's original position order. Reference-creating
+    /// searches must retain every successively closer claim made by vanilla.
+    #[must_use]
+    pub fn ring_candidates_in_placement_order(&self) -> Vec<StructureLocateCandidate> {
         let mut candidates = Vec::new();
         for (scan_id, placement) in self.placements.iter().enumerate() {
             let Some(ring_positions) = &placement.ring_positions else {
@@ -320,7 +280,6 @@ impl StructureLocatePlan {
                 ));
             }
         }
-        candidates.sort_by_key(|candidate| candidate.ring_distance_squared(origin));
         candidates
     }
 
@@ -411,7 +370,9 @@ impl StructureLocateCandidate {
         self.scan_id
     }
 
-    fn ring_distance_squared(&self, origin: BlockPos) -> i64 {
+    /// Distance pre-check used by vanilla's ring-placement search.
+    #[must_use]
+    pub fn ring_distance_squared(&self, origin: BlockPos) -> i64 {
         squared_distance(self.ring_distance_pos, origin)
     }
 }
@@ -831,6 +792,7 @@ impl StructureGenerator {
             }
 
             placements.push(StructureLocatePlacement {
+                structure_set: set_key.clone(),
                 placement: set.placement.clone(),
                 ring_positions: self.ring_positions.get(set_key).cloned(),
                 structures: matching_structures,
@@ -841,6 +803,23 @@ impl StructureGenerator {
             seed: self.seed,
             placements,
         })
+    }
+
+    /// Tests the candidate's own placement, including frequency and exclusion
+    /// restrictions, without creating any structure starts or gameplay chunks.
+    #[must_use]
+    pub fn locate_candidate_is_structure_chunk(
+        &self,
+        plan: &StructureLocatePlan,
+        candidate: StructureLocateCandidate,
+    ) -> Option<bool> {
+        let placement = plan.placements.get(candidate.scan_id)?;
+        Some(self.is_structure_chunk_for_set(
+            &placement.structure_set,
+            candidate.chunk_pos.0.x,
+            candidate.chunk_pos.0.y,
+            &mut Vec::new(),
+        ))
     }
 
     /// Generates structure starts for one chunk.
@@ -1044,18 +1023,19 @@ mod tests {
     };
 
     use glam::IVec3;
+
     use steel_registry::{init_vanilla_registry, vanilla_biomes};
 
+    use super::*;
     use crate::structure::placement::{
         ExclusionZone, FrequencyReductionMethod, PlacementKind, SpreadType,
     };
-
-    use super::*;
 
     fn random_spread_plan(locate_offset: IVec3) -> StructureLocatePlan {
         StructureLocatePlan {
             seed: 0,
             placements: vec![StructureLocatePlacement {
+                structure_set: Identifier::new("test", "placement"),
                 placement: StructurePlacement {
                     salt: 10_387_312,
                     frequency: 1.0,
@@ -1157,7 +1137,7 @@ mod tests {
 
     fn vanilla_assets_cover_vanilla_structure_sets_inner() {
         init_vanilla_registry();
-        let biome_provider = FixedStructureBiomeProvider::new(&vanilla_biomes::PLAINS);
+        let biome_provider = BiomeSourceKind::fixed(&vanilla_biomes::PLAINS);
         let thread_pool = rayon::ThreadPoolBuilder::default()
             .build()
             .expect("Couldn't create a new thread pool.");
@@ -1192,7 +1172,7 @@ mod tests {
     fn ring_cache_keys_entries_by_placement_inputs_inner() {
         init_vanilla_registry();
         let world_dir = temp_world_dir("placement-inputs");
-        let biome_provider = FixedStructureBiomeProvider::new(&vanilla_biomes::PLAINS);
+        let biome_provider = BiomeSourceKind::fixed(&vanilla_biomes::PLAINS);
         let thread_pool = rayon::ThreadPoolBuilder::new()
             .num_threads(2)
             .build()
@@ -1280,7 +1260,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "non-positive spacing")]
     fn constructor_rejects_invalid_random_spread_spacing() {
-        let biome_provider = FixedStructureBiomeProvider::new(&vanilla_biomes::PLAINS);
+        let biome_provider = BiomeSourceKind::fixed(&vanilla_biomes::PLAINS);
         let sets = vec![(
             Identifier::new("test", "invalid"),
             StructureSet {
@@ -1448,10 +1428,38 @@ mod tests {
     }
 
     #[test]
+    fn locate_preflight_tests_each_placement_even_when_another_set_can_generate() {
+        let structure = Identifier::new("test", "structure");
+        let mut rejected = test_structure_set(every_chunk_placement(None));
+        rejected.structures[0].structure = structure.clone();
+        rejected.placement.frequency = 0.0;
+        let mut allowed = test_structure_set(every_chunk_placement(None));
+        allowed.structures[0].structure = structure.clone();
+        let generator = generator_with_sets(vec![
+            (Identifier::new("test", "rejected"), rejected),
+            (Identifier::new("test", "allowed"), allowed),
+        ]);
+        let plan = generator
+            .locate_plan_for_structures(&[structure])
+            .expect("placements");
+        let candidates = plan.random_spread_candidates_at_radius(BlockPos::new(0, 0, 0), 0);
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(
+            generator.locate_candidate_is_structure_chunk(&plan, candidates[0]),
+            Some(false)
+        );
+        assert_eq!(
+            generator.locate_candidate_is_structure_chunk(&plan, candidates[1]),
+            Some(true)
+        );
+    }
+
+    #[test]
     fn ring_candidates_are_ordered_by_vanilla_distance_probe() {
         let plan = StructureLocatePlan {
             seed: 0,
             placements: vec![StructureLocatePlacement {
+                structure_set: Identifier::new("test", "placement"),
                 placement: StructurePlacement {
                     salt: 0,
                     frequency: 1.0,

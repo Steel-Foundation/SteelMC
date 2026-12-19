@@ -1,12 +1,17 @@
+use std::collections::BTreeMap;
+
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+
 use steel_utils::Identifier;
 
 #[derive(Deserialize)]
-#[expect(dead_code)]
+#[expect(
+    dead_code,
+    reason = "criterion inputs are deserialized ahead of trigger-specific code generation"
+)]
 pub(crate) struct CriterionJson {
     trigger: Identifier,
     #[serde(default)]

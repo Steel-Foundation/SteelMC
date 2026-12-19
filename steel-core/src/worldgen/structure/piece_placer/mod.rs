@@ -18,11 +18,13 @@ mod stronghold;
 mod swamp_hut;
 mod template_piece;
 mod template_processors;
+mod woodland_mansion;
 
 use std::sync::Weak;
 
 use glam::DVec3;
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
 use steel_registry::block_entity_type::BlockEntityTypeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::BlockStateProperties;
@@ -35,13 +37,15 @@ use steel_utils::{
     BlockPos, BlockStateId, BoundingBox, Direction, Identifier, PackedBlockPos, Rotation,
     types::UpdateFlags,
 };
-
-use crate::entity::{ENTITIES, SharedEntity, next_entity_id};
-use crate::world::World;
-use crate::worldgen::region::WorldGenRegion;
 use steel_worldgen::structure::{
     ProceduralPieceData, StructureMirror, StructurePiece, StructurePiecePayload,
 };
+
+use crate::entity::Mob;
+use crate::entity::prelude::*;
+use crate::entity::{ENTITIES, SharedEntity};
+use crate::world::World;
+use crate::worldgen::region::WorldGenRegion;
 
 pub(crate) struct StructurePiecePlacer;
 
@@ -63,14 +67,14 @@ impl StructurePiecePlacer {
         world: Weak<World>,
         persistence_required: bool,
     ) -> Option<SharedEntity> {
-        let Some(entity) = ENTITIES.create(entity_type, next_entity_id(), position, world) else {
+        let Some(entity) = ENTITIES.create(entity_type, position, world) else {
             log::warn!(
                 "Skipping unsupported structure entity spawn for {} at {position:?}",
                 entity_type.key
             );
             return None;
         };
-        let Some(mob) = entity.as_mob() else {
+        let Some(mob) = entity.cast::<Mob<'_>>() else {
             log::warn!(
                 "Skipping structure mob spawn for {} at {position:?}: registered implementation is not a mob",
                 entity_type.key
@@ -222,6 +226,10 @@ impl StructurePiecePlacer {
     ) {
         if structure.structure_type == Identifier::new_static("minecraft", "desert_pyramid") {
             Self::after_place_desert_pyramid(region, pieces, clip);
+        } else if structure.structure_type
+            == Identifier::new_static("minecraft", "woodland_mansion")
+        {
+            Self::after_place_woodland_mansion(region, pieces, clip);
         }
     }
 
@@ -426,14 +434,14 @@ mod tests {
 
         for persistence_required in [false, true] {
             let Some(entity) = StructurePiecePlacer::create_mob(
-                &vanilla_entities::PIG,
+                &vanilla_entities::CHICKEN,
                 position,
                 Weak::new(),
                 persistence_required,
             ) else {
                 panic!("registered pig should spawn");
             };
-            let Some(mob) = entity.as_mob() else {
+            let Some(mob) = entity.cast::<Mob<'_>>() else {
                 panic!("pig should be a mob");
             };
 

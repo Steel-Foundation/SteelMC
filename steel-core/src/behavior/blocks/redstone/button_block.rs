@@ -11,6 +11,7 @@ use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, Direction};
+use steel_registry::item_stack::ItemStack;
 use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_game_events;
 use steel_utils::types::UpdateFlags;
@@ -21,8 +22,11 @@ use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::face_attached_horizontal_directional_block::FaceAttachedHorizontalDirectionalBlock;
 use crate::behavior::blocks::redstone::{MAX_REDSTONE_SIGNAL, MIN_REDSTONE_SIGNAL};
 use crate::behavior::context::{BlockHitResult, BlockPlaceContext, InteractionResult};
+use crate::entity::EntityCast as _;
+use crate::entity::layer::AbstractArrowLayer;
 use crate::entity::{Entity, InsideBlockEffectCollector, SharedEntity};
 use crate::player::Player;
+use crate::world::explosion::Explosion;
 use crate::world::{
     LevelReader, ScheduledTickAccess, SignalQueryContext, World, game_event::GameEventContext,
 };
@@ -114,7 +118,7 @@ impl ButtonBlock {
         }
         let bounds = state.get_outline_shape_at(pos).bounds()?.at_block(pos);
         world
-            .get_entities_in_aabb_matching(&bounds, Entity::is_abstract_arrow)
+            .get_entities_in_aabb_matching(&bounds, |entity| entity.is_type::<AbstractArrowLayer>())
             .into_iter()
             .next()
     }
@@ -201,6 +205,21 @@ impl BlockBehavior for ButtonBlock {
         InteractionResult::Success
     }
 
+    fn on_explosion_hit(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        explosion: &dyn Explosion,
+        on_hit: &mut dyn FnMut(ItemStack, BlockPos),
+    ) {
+        if explosion.can_trigger_blocks() && !state.get_value(POWERED) {
+            self.press(state, world, pos, None);
+        }
+
+        self.default_on_explosion_hit(state, world, pos, explosion, on_hit);
+    }
+
     fn tick(&self, state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
         let powered: bool = state.get_value(POWERED);
         if !powered {
@@ -281,6 +300,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+
     use steel_registry::init_vanilla_registry;
     use steel_registry::{vanilla_blocks, vanilla_entities};
     use steel_utils::ChunkPos;

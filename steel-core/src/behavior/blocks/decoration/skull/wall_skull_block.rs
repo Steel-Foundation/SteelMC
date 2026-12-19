@@ -1,17 +1,19 @@
-use crate::behavior::blocks::decoration::skull::abstract_skull_block::AbstractSkullBlock;
-use crate::behavior::{
-    BlockBehavior, BlockEntityCreation, BlockLootContext, BlockPlaceContext, BlockStateBehaviorExt,
-};
-use crate::block_entity::SharedBlockEntity;
-use crate::entity::ai::path::PathComputationType;
-use crate::world::{LevelReader, World};
 use std::sync::{Arc, Weak};
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, EnumProperty};
 use steel_registry::item_stack::ItemStack;
 use steel_utils::{BlockPos, BlockStateId, Direction};
+
+use crate::behavior::blocks::decoration::skull::abstract_skull_block::AbstractSkullBlock;
+use crate::behavior::{
+    BlockBehavior, BlockEntityCreation, BlockPlaceContext, BlockStateBehaviorExt,
+};
+use crate::block_entity::SharedBlockEntity;
+use crate::entity::ai::path::PathComputationType;
+use crate::world::{LevelReader, World};
 
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACING;
 
@@ -65,14 +67,6 @@ impl BlockBehavior for WallSkullBlock {
         include_data: bool,
     ) -> Option<ItemStack> {
         self.default_get_clone_item_stack(block, state, block_entity, include_data)
-    }
-
-    fn get_drops(
-        &self,
-        state: BlockStateId,
-        context: &BlockLootContext<'_>,
-    ) -> Option<Vec<ItemStack>> {
-        self.default_get_drops(state, context)
     }
 }
 

@@ -1,15 +1,19 @@
-use crate::behavior::{InteractionResult, ItemBehavior, UseOnContext};
-use crate::entity::entities::LeashFenceKnotEntity;
-use crate::entity::{RemovalReason, leashables_leashed_to_holder_in_area_near_position};
-use crate::player::Player;
-use crate::world::World;
-use crate::world::game_event::GameEventContext;
 use std::sync::Arc;
+
 use steel_macros::item_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::{sound_events, vanilla_game_events};
 use steel_utils::BlockPos;
+
+use crate::behavior::{InteractionResult, ItemBehavior, UseOnContext};
+use crate::entity::EntityCast as _;
+use crate::entity::Leashable;
+use crate::entity::entities::LeashFenceKnotEntity;
+use crate::entity::{RemovalReason, leashables_leashed_to_holder_in_area_near_position};
+use crate::player::Player;
+use crate::world::World;
+use crate::world::game_event::GameEventContext;
 
 /// Vanilla lead item behavior.
 ///
@@ -26,11 +30,8 @@ impl LeadItem {
         world: &Arc<World>,
         pos: BlockPos,
     ) -> InteractionResult {
-        let entities_to_leash = leashables_leashed_to_holder_in_area_near_position(
-            world,
-            pos.get_center().into(),
-            player,
-        );
+        let entities_to_leash =
+            leashables_leashed_to_holder_in_area_near_position(world, pos.get_center(), player);
         if entities_to_leash.is_empty() {
             return InteractionResult::Pass;
         }
@@ -42,7 +43,7 @@ impl LeadItem {
         let mut any_leashed = false;
 
         for entity in entities_to_leash {
-            if let Some(leashable) = entity.as_leashable()
+            if let Some(leashable) = entity.cast::<dyn Leashable>()
                 && leashable.can_have_a_leash_attached_to(knot.as_ref())
             {
                 leashable.set_leashed_to(&knot);
@@ -71,7 +72,7 @@ impl ItemBehavior for LeadItem {
     fn use_on(&self, context: &mut UseOnContext) -> InteractionResult {
         let pos = context.hit_result.block_pos;
         let state = context.world.get_block_state(pos);
-        if state.get_block().has_tag(&BlockTag::FENCES) {
+        if state.get_block().has_tag(BlockTag::FENCES) {
             Self::bind_player_mobs(context.player, context.world, pos)
         } else {
             InteractionResult::Pass

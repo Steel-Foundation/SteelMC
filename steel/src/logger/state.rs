@@ -1,3 +1,17 @@
+use std::{
+    borrow::Cow,
+    fmt::Write as _,
+    fs::create_dir_all,
+    io::{Result, Write},
+    path::PathBuf,
+};
+
+use crossterm::{
+    style::{Attribute, Color, ResetColor, SetAttribute, SetForegroundColor},
+    terminal::{Clear, ClearType},
+};
+use tokio_util::sync::CancellationToken;
+
 use crate::config::RotationTimeFormat;
 use crate::logger::file::LogFile;
 use crate::logger::history::History;
@@ -6,18 +20,6 @@ use crate::logger::search::ReverseSearch;
 use crate::logger::selection::Selection;
 use crate::logger::suggestions::Completer;
 use crate::{config::LogConfig, logger::Move};
-use crossterm::{
-    style::{Attribute, Color, ResetColor, SetAttribute, SetForegroundColor},
-    terminal::{Clear, ClearType},
-};
-use std::{
-    borrow::Cow,
-    fmt::Write as _,
-    fs::create_dir_all,
-    io::{Result, Write},
-    path::PathBuf,
-};
-use tokio_util::sync::CancellationToken;
 
 pub struct LogState {
     pub out: Output,
@@ -33,6 +35,7 @@ impl LogState {
     pub async fn new(
         log_config: Option<&LogConfig>,
         cancel_token: CancellationToken,
+        interactive: bool,
     ) -> Result<Self> {
         let path = log_config.map_or_else(
             || PathBuf::from("./.tmp"),
@@ -45,7 +48,7 @@ impl LogState {
         create_dir_all(&path)?;
 
         Ok(LogState {
-            out: Output::new(),
+            out: Output::new(interactive),
             completion: Completer::new(),
             history: History::new(path.clone(), max_history).await,
             selection: Selection::new(),

@@ -1,6 +1,3 @@
-use arc_swap::ArcSwap;
-use rayon::ThreadPool;
-use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use std::{
     io, mem,
     sync::{
@@ -9,6 +6,17 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+use arc_swap::ArcSwap;
+use rayon::ThreadPool;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+use tokio::runtime::Runtime;
+use tokio::sync::Notify;
+use tokio::time::sleep;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+use tracing::instrument;
+
 use steel_protocol::packet_traits::EncodedPacket;
 use steel_protocol::packets::game::{
     BlockChange, CBlockUpdate, CLightUpdate, CSectionBlocksUpdate, CSetChunkCenter,
@@ -20,12 +28,6 @@ use steel_registry::{
     fluid::FluidRef,
 };
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, PackedChunkPos, SectionPos, locks::SyncMutex};
-use tokio::runtime::Runtime;
-use tokio::sync::Notify;
-use tokio::time::sleep;
-use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
-use tracing::instrument;
 
 use crate::behavior::{BLOCK_BEHAVIORS, FLUID_BEHAVIORS};
 use crate::block_entity::{BlockEntityLifecycleExt as _, ClearedBlockEntities, SharedBlockEntity};
@@ -51,7 +53,7 @@ use crate::chunk::full_chunk_readiness::{
 };
 pub use crate::chunk::gameplay_chunk_lookup_cache::GameplayChunkLookupCacheStats;
 use crate::chunk::gameplay_chunk_lookup_cache::{
-    GameplayChunkLookupCacheScope, lookup_or_insert_with,
+    GameplayChunkLookupCacheScope, full_block_state_or_insert_with, lookup_or_insert_with,
 };
 use crate::chunk::light::{
     LIGHT_CACHE_RADIUS, LightCacheLayout, LightCacheSetupRadius, LightLayer,
@@ -64,12 +66,13 @@ use crate::chunk::player_chunk_view::PlayerChunkView;
 use crate::chunk::simulation_ticket_manager::SimulationLevelChange;
 use crate::chunk::{
     Chunk,
-    chunk_generation_task::ChunkGenerationTask,
+    chunk_generation_task::{ChunkGenerationTask, GenerationTaskBatch},
     full_chunk::{BlockRandomPositionGenerator, FullChunkRef},
     section::RandomTickSectionBits,
     status::ChunkStatus,
 };
 use crate::chunk_saver::ChunkStorage;
+use crate::entity::EntityMethods as _;
 use crate::player::connection::NetworkConnection;
 use crate::world::World;
 use crate::world::tick_scheduler::{BlockTick, FluidTick, ScheduledTickRunBatch};
@@ -81,15 +84,24 @@ mod light_update_state;
 mod light_updates;
 mod persistence;
 mod player_tracking;
+#[cfg(feature = "region-generation")]
+mod region_generation;
 mod scheduled_ticks;
 
 #[cfg(test)]
 use light_update_state::PendingLightUpdates;
 use light_update_state::{InFlightLightUpdates, LightUpdateState, PendingChunkLightUpdates};
+#[cfg(feature = "region-generation")]
+pub use region_generation::RegionGenerationError;
 
 const GENERATION_THREAD_MULTIPLE: usize = 2;
 // Vanilla applies this limit independently to block ticks and fluid ticks.
 const MAX_SCHEDULED_TICKS_PER_TICK: usize = 65_536;
+/// Squared block distance from a chunk center within which a non-spectator
+/// player makes that chunk a natural-spawn candidate.
+const SPAWN_CANDIDATE_PLAYER_DISTANCE_SQUARED: f64 = 16_384.0;
+/// Chunk radius around a player tracked by vanilla's natural-spawn counter.
+const NATURAL_SPAWN_CHUNK_RADIUS: i32 = 8;
 
 /// Lifetime, in ticks, of a thrown ender pearl's chunk ticket (vanilla
 /// `TicketType.ENDER_PEARL` timeout). The pearl refreshes it every
@@ -464,6 +476,12 @@ impl ChunkMap {
         }
     }
 
+    /// Whether an active holder permits Full status, including pending generation.
+    pub(crate) fn has_chunk(&self, pos: ChunkPos) -> bool {
+        self.lookup_active_holder(pos)
+            .is_some_and(|holder| !holder.is_status_disallowed(ChunkStatus::Full))
+    }
+
     /// Executes a function with access to a fully loaded chunk.
     /// Returns `None` if the chunk is not loaded or not at Full status.
     pub fn with_full_chunk<F, R>(&self, pos: ChunkPos, f: F) -> Option<R>
@@ -475,6 +493,13 @@ impl ChunkMap {
             return None;
         }
         holder.try_full_chunk().map(f)
+    }
+
+    /// Reads a live block state from a fully loaded chunk.
+    /// Returns `None` if the chunk is not loaded or not at Full status.
+    #[inline]
+    pub(crate) fn full_chunk_block_state(&self, pos: BlockPos) -> Option<BlockStateId> {
+        full_block_state_or_insert_with(self, pos, |chunk_pos| self.load_active_holder(chunk_pos))
     }
 
     /// Returns the active holder for a fully loaded chunk.
@@ -502,9 +527,13 @@ impl ChunkMap {
 
     #[inline]
     fn lookup_active_holder(&self, pos: ChunkPos) -> Option<Arc<ChunkHolder>> {
-        lookup_or_insert_with(self, pos, || {
-            self.chunks.read_sync(&pos, |_, holder| Arc::clone(holder))
-        })
+        lookup_or_insert_with(self, pos, || self.load_active_holder(pos))
+    }
+
+    /// Resolves a holder from the active map, bypassing the gameplay lookup cache.
+    #[inline]
+    fn load_active_holder(&self, pos: ChunkPos) -> Option<Arc<ChunkHolder>> {
+        self.chunks.read_sync(&pos, |_, holder| Arc::clone(holder))
     }
 
     /// Returns whether an active full chunk is currently block ticking.
@@ -523,6 +552,12 @@ impl ChunkMap {
             is_block_ticking(holder.simulation_level())
                 && holder.ticking_readiness_snapshot().is_block_ticking()
         })
+    }
+
+    /// Returns whether the simulation tickets put this chunk in entity-ticking range.
+    #[must_use]
+    pub(crate) fn in_entity_ticking_range(&self, pos: ChunkPos) -> bool {
+        is_entity_ticking(self.scheduling.simulation_level(pos))
     }
 
     /// Executes a function with access to a chunk at the requested generation status or later.
@@ -586,6 +621,59 @@ impl ChunkMap {
 
     pub(crate) fn is_ticket_receipt_committed(&self, receipt: ChunkTicketReceipt) -> bool {
         self.scheduling.is_receipt_committed(receipt)
+    }
+
+    /// Schedules work for a worker's existing holder while its generation
+    /// dependencies are protected against chunk-source lifecycle changes.
+    pub(crate) fn schedule_existing_chunk_generation(
+        self: &Arc<Self>,
+        holder: &Arc<ChunkHolder>,
+        status: ChunkStatus,
+    ) -> bool {
+        let _source_phase_guard = self.source_phase_guard.lock();
+        let active = self
+            .chunks
+            .read_sync(&holder.get_pos(), |_, active| Arc::ptr_eq(holder, active))
+            .unwrap_or(false);
+        if !active || holder.is_status_disallowed(status) {
+            return false;
+        }
+        let mut generation_batch = GenerationTaskBatch::new(self);
+        if holder.schedule_chunk_generation_task_b(status, &mut generation_batch) {
+            generation_batch.enqueue();
+            self.notify_generation_refill();
+        }
+        true
+    }
+
+    /// Waits for the chunk-source phase to install a request's ticket, then for
+    /// the holder to publish the requested status.
+    pub(crate) async fn wait_for_requested_chunk(
+        &self,
+        receipt: ChunkTicketReceipt,
+        pos: ChunkPos,
+        status: ChunkStatus,
+    ) -> io::Result<Arc<ChunkHolder>> {
+        let ready = async {
+            self.scheduling.wait_for_receipt(receipt).await;
+            let holder = self
+                .chunks
+                .read_sync(&pos, |_, holder| Arc::clone(holder))
+                .ok_or_else(|| io::Error::other(format!("committed request lost chunk {pos:?}")))?;
+            if holder.await_chunk_or_load_error(status).await?.is_none() {
+                return Err(io::Error::other(format!(
+                    "chunk {pos:?} cannot reach requested status {status:?}"
+                )));
+            }
+            Ok(holder)
+        };
+        tokio::select! {
+            result = ready => result,
+            () = self.cancel_token.cancelled() => Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "chunk generation was cancelled",
+            )),
+        }
     }
 
     /// Drives startup scheduling until a full square is ready, runs `f`, then
@@ -855,6 +943,57 @@ impl ChunkMap {
         }
     }
 
+    /// Advances inhabited time for loaded Full chunks that are natural-spawn candidates.
+    ///
+    /// Vanilla's spawn-candidate tracker only retains chunks near a non-spectator
+    /// player, and `collectSpawningChunks` still requires the chunk center to be
+    /// within 128 blocks of that player.
+    fn tick_spawning_chunks(&self, world: &World) {
+        let mut player_positions = Vec::new();
+        world.players.iter_players(|_, player| {
+            if !player.is_spectator() {
+                player_positions.push(player.position());
+            }
+            true
+        });
+        // The radius square bounds every chunk within spawn distance, so checking
+        // distance against the producing player yields the full spawning set.
+        // The set dedups chunks near several players so each ticks once.
+        let mut spawning_chunks = FxHashSet::default();
+        for &position in &player_positions {
+            let ChunkPos(center) = ChunkPos::from_entity_pos(position);
+            for x in center.x - NATURAL_SPAWN_CHUNK_RADIUS..=center.x + NATURAL_SPAWN_CHUNK_RADIUS {
+                for z in
+                    center.y - NATURAL_SPAWN_CHUNK_RADIUS..=center.y + NATURAL_SPAWN_CHUNK_RADIUS
+                {
+                    let pos = ChunkPos::new(x, z);
+                    let delta_x = f64::from(pos.middle_block_x()) - position.x;
+                    let delta_z = f64::from(pos.middle_block_z()) - position.z;
+                    if delta_x * delta_x + delta_z * delta_z
+                        < SPAWN_CANDIDATE_PLAYER_DISTANCE_SQUARED
+                        && spawning_chunks.insert(pos)
+                    {
+                        self.tick_spawning_chunk(pos);
+                    }
+                }
+            }
+        }
+    }
+
+    fn tick_spawning_chunk(&self, pos: ChunkPos) {
+        let Some(holder) = self.chunks.read_sync(&pos, |_, holder| Arc::clone(holder)) else {
+            return;
+        };
+        if !is_block_ticking(holder.load_level())
+            || !holder.ticking_readiness_snapshot().is_block_ticking()
+        {
+            return;
+        }
+        if let Some(chunk) = holder.try_full_chunk() {
+            chunk.common().increment_inhabited_time();
+        }
+    }
+
     /// Processes chunk updates, ticks chunks, and executes ready scheduled ticks.
     ///
     /// # Arguments
@@ -924,6 +1063,10 @@ impl ChunkMap {
             timings.collect_tickable += start.elapsed();
             timings.total_chunks = self.chunks.len();
             timings.tickable_count = tickable_chunks.block.len();
+
+            if runs_normally {
+                self.tick_spawning_chunks(world);
+            }
 
             if runs_normally && random_tick_speed > 0 && !tickable_chunks.block.is_empty() {
                 let _span = tracing::trace_span!(
@@ -1061,6 +1204,9 @@ impl ChunkMap {
             let changed_positions = batch
                 .load_changes
                 .iter()
+                .filter(|change| {
+                    change.old_level.is_some_and(is_full) || change.new_level.is_some_and(is_full)
+                })
                 .map(|change| change.pos)
                 .collect::<Vec<_>>();
             let mut rebuild_ticking_snapshot = simulation_snapshot_changed;
@@ -1145,15 +1291,20 @@ impl ChunkMap {
         {
             let _span = tracing::trace_span!("schedule_generation").entered();
             let start = Instant::now();
-            timings.scheduled_count = holders_to_schedule
-                .iter()
-                .filter(|(holder, level)| {
-                    let Some(status) = generation_status(Some(*level)) else {
-                        return false;
-                    };
-                    holder.schedule_chunk_generation_task_b(status, self)
-                })
-                .count();
+            timings.scheduled_count = {
+                let mut generation_batch = GenerationTaskBatch::new(self);
+                let requested = holders_to_schedule
+                    .iter()
+                    .filter(|(holder, level)| {
+                        let Some(status) = generation_status(Some(*level)) else {
+                            return false;
+                        };
+                        holder.schedule_chunk_generation_task_b(status, &mut generation_batch)
+                    })
+                    .count();
+                generation_batch.enqueue();
+                requested
+            };
             timings.schedule_generation = start.elapsed();
         }
 

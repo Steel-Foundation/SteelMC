@@ -2,18 +2,25 @@
 
 use sha1::Sha1;
 use sha2::Digest;
+use text_components::TextComponent;
+
 use steel_core::{player::GameProfile, server::DuplicatePlayerWaitError};
 use steel_crypto::key_store::{DecryptError, KeyStore};
 use steel_protocol::{
-    packets::login::{CHello, CLoginCompression, CLoginFinished, SHello, SKey},
+    packets::login::{
+        CCustomQuery, CHello, CLoginCompression, CLoginFinished, SCustomQueryAnswer, SHello, SKey,
+    },
     utils::ConnectionProtocol,
 };
 use steel_utils::translations;
-use text_components::TextComponent;
 
 use crate::{
-    AuthError, is_valid_player_name, mojang_authenticate, offline_uuid, signed_bytes_be_to_hex,
-    tcp_client::{ConnectionAction, ConnectionUpdate, JavaTcpClient},
+    AuthError,
+    forwarding::{
+        ForwardedPlayer, ForwardedProfile, ForwardingRejection, ForwardingStep, LoginQuery,
+    },
+    is_valid_player_name, mojang_authenticate, offline_uuid, signed_bytes_be_to_hex,
+    tcp_client::{ConnectionAction, ConnectionUpdate, JavaTcpClient, LoginDeadline},
 };
 
 impl JavaTcpClient {
@@ -50,6 +57,11 @@ impl JavaTcpClient {
         profile: GameProfile,
         reader_encryption: Option<[u8; 16]>,
     ) -> ConnectionAction {
+        if let Err(denial) = self.server.access_control.check_player(&profile.id()) {
+            self.kick(*denial).await;
+            return ConnectionAction::none();
+        }
+
         // Reject full-server logins before evicting an existing session.
         if self.server.is_player_limit_reached(profile.id()) {
             self.kick(TextComponent::translated(
@@ -82,6 +94,27 @@ impl JavaTcpClient {
             return ConnectionAction::none();
         }
 
+        if let Some(forwarder) = self.connection_session.player_info_forwarder() {
+            let handshake = self.pre_play_state.lock().take_handshake_forwarding();
+            let handshake = match handshake {
+                Ok(handshake) => handshake,
+                Err(error) => return self.reject_unexpected_packet(error).await,
+            };
+            return match forwarder.on_hello(handshake) {
+                Ok(ForwardingStep::Query(query)) => {
+                    self.send_forwarding_query(query, requested_username).await
+                }
+                Ok(ForwardingStep::Complete(player)) => {
+                    self.finish_forwarded_login(Ok(player), requested_username)
+                        .await
+                }
+                Err(rejection) => {
+                    self.finish_forwarded_login(Err(rejection), requested_username)
+                        .await
+                }
+            };
+        }
+
         if self.server.config.encryption {
             let sequence_result = self.pre_play_state.lock().wait_for_key(requested_username);
             if let Err(error) = sequence_result {
@@ -109,6 +142,90 @@ impl JavaTcpClient {
             self.kick("Invalid player name".into()).await;
             return ConnectionAction::none();
         };
+        self.finish_verified_login(profile, None).await
+    }
+
+    /// Sends the forwarder's login query to the proxy, with a fresh transaction id.
+    async fn send_forwarding_query(
+        &self,
+        query: LoginQuery,
+        requested_username: String,
+    ) -> ConnectionAction {
+        let transaction_id: i32 = rand::random();
+        let sequence_result = self
+            .pre_play_state
+            .lock()
+            .wait_for_forwarding(transaction_id, requested_username);
+        if let Err(error) = sequence_result {
+            return self.reject_unexpected_packet(error).await;
+        }
+        self.send_bare_packet_now(CCustomQuery::new(
+            transaction_id,
+            query.channel,
+            &query.payload,
+        ))
+        .await;
+        ConnectionAction::none()
+    }
+
+    /// Handles the proxy's answer to the forwarder's login query.
+    pub(crate) async fn handle_custom_query_answer(
+        &self,
+        packet: SCustomQueryAnswer,
+    ) -> ConnectionAction {
+        let Some(forwarder) = self.connection_session.player_info_forwarder() else {
+            return self.reject_unexpected_query_answer().await;
+        };
+        let sequence_result = self
+            .pre_play_state
+            .lock()
+            .begin_forwarded_authentication(packet.transaction_id);
+        let Ok(requested_username) = sequence_result else {
+            return self.reject_unexpected_query_answer().await;
+        };
+        let result = forwarder.on_query_answer(packet.payload.as_deref());
+        self.finish_forwarded_login(result, requested_username)
+            .await
+    }
+
+    /// Vanilla rejects every login query answer it did not expect.
+    pub(crate) async fn reject_unexpected_query_answer(&self) -> ConnectionAction {
+        self.kick(TextComponent::translated(
+            translations::MULTIPLAYER_DISCONNECT_UNEXPECTED_QUERY_RESPONSE.msg(),
+        ))
+        .await;
+        ConnectionAction::none()
+    }
+
+    /// Completes login with the identity the proxy forwarded, or kicks with its rejection.
+    async fn finish_forwarded_login(
+        &self,
+        result: Result<ForwardedPlayer, ForwardingRejection>,
+        requested_username: String,
+    ) -> ConnectionAction {
+        let result = result.and_then(|player| {
+            let profile = match player.profile {
+                ForwardedProfile::Complete(profile) => profile,
+                ForwardedProfile::NameFromHello { id, properties } => {
+                    GameProfile::new(id, requested_username, properties).map_err(|error| {
+                        ForwardingRejection::new(
+                            format!("invalid forwarded player profile: {error}"),
+                            "Invalid forwarded player profile",
+                        )
+                    })?
+                }
+            };
+            Ok((player.address, profile))
+        });
+        let (address, profile) = match result {
+            Ok(accepted) => accepted,
+            Err(rejection) => {
+                self.log_forwarding_rejection(&rejection.log_reason);
+                self.kick(*rejection.disconnect).await;
+                return ConnectionAction::none();
+            }
+        };
+        self.set_forwarded_ip(address);
         self.finish_verified_login(profile, None).await
     }
 
@@ -250,7 +367,10 @@ impl JavaTcpClient {
         if let Err(error) = sequence_result {
             return self.reject_unexpected_packet(error).await;
         }
-        self.login_deadline.store(None);
+        self.login_deadline
+            .store(Some(LoginDeadline::from_start_tick(
+                self.server.current_tick(),
+            )));
         self.protocol.store(ConnectionProtocol::Config);
 
         self.start_configuration().await;
@@ -287,28 +407,38 @@ mod tests {
         assert_eq!(secret, SECRET);
     }
 
-    /// A bad padding and a wrong challenge must be indistinguishable to the caller,
-    /// otherwise `handle_key` can report them differently and reopen the padding oracle.
+    // Implicit rejection can return synthetic plaintext for invalid padding.
+    // Use invalid ciphertext lengths to exercise the RSA error path.
     #[test]
     fn decrypt_shared_secret_rejects_all_failures_alike() {
         let key_store = KeyStore::create();
         let cases = [
-            (vec![0; 128], encrypt(&key_store, &CHALLENGE)),
-            (encrypt(&key_store, &SECRET), vec![0; 128]),
             (
+                "invalid secret ciphertext length",
+                Vec::new(),
+                encrypt(&key_store, &CHALLENGE),
+            ),
+            (
+                "invalid challenge ciphertext length",
+                encrypt(&key_store, &SECRET),
+                Vec::new(),
+            ),
+            (
+                "wrong challenge",
                 encrypt(&key_store, &SECRET),
                 encrypt(&key_store, &[9, 9, 9, 9]),
             ),
             (
+                "wrong secret length",
                 encrypt(&key_store, &[7; 8]),
                 encrypt(&key_store, &CHALLENGE),
             ),
         ];
 
-        for (key, challenge) in cases {
+        for (case, key, challenge) in cases {
             let packet = SKey { key, challenge };
             let result = JavaTcpClient::decrypt_shared_secret(&key_store, &packet, CHALLENGE);
-            assert!(matches!(result, Err(DecryptError)));
+            assert!(matches!(result, Err(DecryptError)), "{case}");
         }
     }
 }

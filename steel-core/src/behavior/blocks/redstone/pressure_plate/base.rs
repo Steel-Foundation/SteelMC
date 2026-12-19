@@ -91,7 +91,7 @@ impl BasePressurePlateBlock {
             f64::from(pos.z() + 1) - TOUCH_INSET,
         );
         world
-            .get_entities_in_aabb_matching(&bounds, |entity| {
+            .get_entities_of_class_matching(&bounds, |entity| {
                 !entity.is_spectator()
                     && !entity.is_ignoring_block_triggers()
                     && class_filter(entity)
@@ -176,6 +176,7 @@ mod tests {
     use std::sync::Weak;
 
     use glam::DVec3;
+
     use steel_registry::{
         init_vanilla_registry, sound_events, vanilla_entities, vanilla_game_events,
     };

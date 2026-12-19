@@ -1,3 +1,20 @@
+use std::io::Cursor;
+
+use text_components::TextComponent;
+
+use steel_protocol::packet_traits::CompressionInfo;
+use steel_registry::{
+    init_vanilla_registry,
+    packets::play::{C_BLOCK_CHANGED_ACK, C_BLOCK_UPDATE},
+    vanilla_blocks,
+    vanilla_dimension_types::OVERWORLD,
+    vanilla_fluids,
+};
+use steel_utils::codec::VarInt;
+use steel_utils::serial::ReadFrom;
+use steel_utils::types::UpdateFlags;
+use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
+
 use super::*;
 use crate::behavior::init_behaviors;
 use crate::block_entity::{
@@ -12,23 +29,11 @@ use crate::chunk::section::{ChunkSection, Sections};
 use crate::chunk_saver::RamOnlyStorage;
 use crate::player::connection::NetworkConnection;
 use crate::player::{PlayerConnection, ResetReason};
-use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
+use crate::test_support::{
+    TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk, insert_unready_full_chunk,
+};
 use crate::world::tick_scheduler::{BlockTickList, FluidTickList, SavedTick, TickPriority};
 use crate::worldgen::EmptyChunkGenerator;
-use std::io::Cursor;
-use steel_protocol::packet_traits::CompressionInfo;
-use steel_registry::{
-    init_vanilla_registry,
-    packets::play::{C_BLOCK_CHANGED_ACK, C_BLOCK_UPDATE},
-    vanilla_blocks,
-    vanilla_dimension_types::OVERWORLD,
-    vanilla_fluids,
-};
-use steel_utils::codec::VarInt;
-use steel_utils::serial::ReadFrom;
-use steel_utils::types::UpdateFlags;
-use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
-use text_components::TextComponent;
 
 const TEST_SIMULATION_DISTANCE_CHUNKS: u8 = 0;
 const TEST_VIEW_DISTANCE_CHUNKS: u8 = 0;
@@ -176,6 +181,7 @@ fn insert_active_full_holder_with_ticks(
         Arc::downgrade(world),
         block_ticks,
         FluidTickList::new(),
+        0,
         ChunkHeightmaps::new(min_y, height),
         postprocessing,
         StructureStartMap::default(),
@@ -243,6 +249,7 @@ fn unloaded_light_holder(pos: ChunkPos) -> Arc<ChunkHolder> {
         Vec::new(),
         BlockTickList::new(),
         FluidTickList::new(),
+        0,
         Weak::new(),
         ChunkLightData::for_valid_world_height(0, 16),
     );
@@ -266,6 +273,7 @@ fn unloaded_full_holder(pos: ChunkPos) -> Arc<ChunkHolder> {
         Weak::new(),
         BlockTickList::new(),
         FluidTickList::new(),
+        0,
         ChunkHeightmaps::new(0, 16),
         Vec::new(),
         StructureStartMap::default(),
@@ -286,6 +294,8 @@ fn unloaded_full_holder(pos: ChunkPos) -> Arc<ChunkHolder> {
 mod light_updates;
 mod persistence_unloads;
 mod player_tracking;
+#[cfg(feature = "region-generation")]
+mod region_generation;
 mod request_cleanup;
 mod scheduled_ticks;
 mod simulation_tickets;

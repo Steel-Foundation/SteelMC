@@ -10,6 +10,7 @@ use std::thread;
 
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
+
 use steel_registry::biome::BiomeRef;
 use steel_worldgen::biomes::{BiomeSourceKind, ChunkBiomeSampler};
 

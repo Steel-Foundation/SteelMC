@@ -3,11 +3,12 @@
 use std::{error::Error, fmt, sync::Arc};
 
 use glam::DVec3;
+use text_components::TextComponent;
+
 use steel_protocol::packets::game::{
     ArgumentType as ProtocolArgumentType, SuggestionType as ProtocolSuggestionType,
 };
 use steel_utils::{DowncastType, Identifier};
-use text_components::TextComponent;
 
 use super::{
     brigadier::{
@@ -28,6 +29,7 @@ use super::{
     },
 };
 use crate::command::brigadier::ArgumentSuggestionContext;
+use crate::command::signing_context::CommandSigningContext;
 use crate::{
     entity::SharedEntity,
     permission::{PermissionExpr, PermissionState},
@@ -56,10 +58,15 @@ impl CommandRegistration {
         self
     }
 
-    /// Allows an unset root permission while still respecting an explicit deny.
+    /// Declares the permission collection that grants this command's derived permission.
+    ///
+    /// Commands that do not declare a collection fall back to
+    /// [`OWNERS_COLLECTION`](crate::permission::OWNERS_COLLECTION). Permissions that
+    /// are not derived from a command are declared on
+    /// [`PermissionManager`](crate::permission::PermissionManager).
     #[must_use]
-    pub fn default_access(mut self) -> Self {
-        self.inner = self.inner.default_access();
+    pub fn permission_collection(mut self, collection: Identifier) -> Self {
+        self.inner = self.inner.permission_collection(collection);
         self
     }
 
@@ -94,17 +101,6 @@ impl CommandRegistry {
         Self {
             inner: CommandDispatcherBuilder::new(),
         }
-    }
-
-    /// Declares a non-command permission for discovery and autocomplete.
-    pub fn declare_permission(
-        &mut self,
-        permission: impl Into<String>,
-    ) -> Result<&mut Self, CommandRegistrationError> {
-        self.inner
-            .declare_permission(permission)
-            .map_err(CommandRegistrationError::from)?;
-        Ok(self)
     }
 
     /// Adds one command declaration to this startup registry.
@@ -449,6 +445,12 @@ impl<'source> CommandSource<'source> {
     pub fn send_failure(self, message: TextComponent) {
         self.inner.send_failure(message);
     }
+
+    /// Return the signing context (salt, timestamp, ...) of this command source (if it exists)
+    #[must_use]
+    pub fn signing_context(self) -> Option<&'source CommandSigningContext> {
+        self.inner.signing_context()
+    }
 }
 
 /// A command parsing or execution error with vanilla-style feedback.
@@ -651,6 +653,11 @@ pub trait CommandArgumentParser:
 
     /// Returns the vanilla command-tree parser and optional server suggestion provider.
     fn protocol_argument(&self) -> (ProtocolArgumentType, Option<ProtocolSuggestionType>);
+
+    /// Returns whether this argument type requires cryptographic signatures.
+    fn is_signed(&self) -> bool {
+        false
+    }
 }
 
 impl<P> SteelArgumentParser for P
@@ -686,6 +693,10 @@ where
 
     fn protocol_argument(&self) -> (ProtocolArgumentType, Option<ProtocolSuggestionType>) {
         CommandArgumentParser::protocol_argument(self)
+    }
+
+    fn is_signed(&self) -> bool {
+        CommandArgumentParser::is_signed(self)
     }
 }
 
@@ -927,8 +938,174 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::CommandReader;
+    use steel_utils::Identifier;
+
+    use super::{CommandNode, CommandReader, CommandRegistration, CommandRegistry};
     use crate::command::brigadier::StringReader;
+    use crate::permission::{
+        PermissionCollectionsConfig, PermissionGroupRule, PermissionGroupsConfig, PermissionKey,
+        PermissionManager, PermissionSet,
+    };
+
+    #[test]
+    fn declared_permission_becomes_discoverable_and_managed_member() {
+        let collection = Identifier::new("steel_test", "commands");
+        let permission = Identifier::new("steel_test", "build");
+        let key = PermissionKey::parse("steel_test:build").expect("Could not parse permission key");
+
+        let mut manager = PermissionManager::transient(
+            PermissionGroupsConfig::default(),
+            PermissionCollectionsConfig::default(),
+        );
+        manager
+            .create_collection(collection.clone())
+            .expect("declaring manager should accept collections")
+            .push_managed_permission(permission.clone());
+        manager
+            .declare_permission(permission.clone())
+            .expect("Could not declare permission");
+        let manager = manager
+            .load_config()
+            .expect("Could not load permission config");
+
+        assert!(manager.declared_permissions().contains(&permission));
+
+        let members = manager
+            .collections_snapshot()
+            .get(&collection)
+            .expect("Could not find permissions for collection")
+            .members()
+            .to_vec();
+        let authority = key.manage_authority();
+        for expected in [&key, &authority] {
+            assert!(members.iter().any(|member| match member {
+                PermissionGroupRule::Expression(expression) => expression.key() == expected,
+                PermissionGroupRule::Collection(_) => false,
+            }));
+        }
+    }
+
+    #[test]
+    fn declared_collection_can_reference_another_collection() {
+        let collection = Identifier::new("steel_test", "commands");
+        let target = Identifier::vanilla_static("moderators");
+
+        let mut manager = PermissionManager::transient(
+            PermissionGroupsConfig::default(),
+            PermissionCollectionsConfig::default(),
+        );
+        manager
+            .create_collection(collection.clone())
+            .expect("declaring manager should accept collections");
+        manager
+            .collection_mut(&target)
+            .expect("declaring manager should expose vanilla collections")
+            .expect("moderators collection should exist")
+            .push_managed(PermissionGroupRule::Collection(collection.clone()));
+        let manager = manager
+            .load_config()
+            .expect("Could not load permission config");
+
+        assert!(
+            manager
+                .collections_snapshot()
+                .get(&target)
+                .expect("Could not find permissions for target")
+                .members()
+                .contains(&PermissionGroupRule::Collection(collection))
+        );
+    }
+
+    #[test]
+    fn managed_permission_adds_the_permission_directly() {
+        let target = Identifier::vanilla_static("gamemasters");
+        let key = PermissionKey::parse("steel_test:fly").expect("Could not parse permission key");
+
+        let mut manager = PermissionManager::transient(
+            PermissionGroupsConfig::default(),
+            PermissionCollectionsConfig::default(),
+        );
+        manager
+            .collection_mut(&target)
+            .expect("declaring manager should expose vanilla collections")
+            .expect("gamemasters collection should exist")
+            .push_managed_permission(Identifier::new("steel_test", "fly"));
+        let manager = manager
+            .load_config()
+            .expect("Could not load permission config");
+
+        assert!(
+            manager
+                .collections_snapshot()
+                .get(&target)
+                .expect("Could not find permissions for target")
+                .members()
+                .iter()
+                .any(|member| match member {
+                    PermissionGroupRule::Expression(expression) => expression.key() == &key,
+                    PermissionGroupRule::Collection(_) => false,
+                })
+        );
+    }
+
+    #[test]
+    fn declared_permissions_reach_effective_group_sets() {
+        let mut registry = CommandRegistry::new();
+        registry
+            .register(
+                CommandRegistration::new(Identifier::new("steel_test", "dash"), || {
+                    CommandNode::literal("dash")
+                })
+                .permission_collection(Identifier::vanilla_static("moderators")),
+            )
+            .expect("Could not register command");
+
+        let mut manager = PermissionManager::transient(
+            PermissionGroupsConfig::default(),
+            PermissionCollectionsConfig::default(),
+        );
+        manager
+            .declare_permission(Identifier::new("steel_test", "fly"))
+            .expect("Could not declare permission");
+        manager
+            .collection_mut(&Identifier::vanilla_static("moderators"))
+            .expect("declaring manager should expose vanilla collections")
+            .expect("moderators collection should exist")
+            .push_managed_permission(Identifier::new("steel_test", "fly"));
+        let registered = registry
+            .into_inner()
+            .build_with_permissions(
+                manager
+                    .declaring_collections()
+                    .expect("manager should still accept declarations"),
+            )
+            .expect("Could not build command registry");
+        manager
+            .apply_command_declarations(
+                registered.permissions.iter().cloned(),
+                registered.collection_contributions(),
+            )
+            .expect("Could not apply command declarations");
+        let manager = manager
+            .load_config()
+            .expect("Could not load permission config");
+
+        let effective =
+            manager.effective_permissions(&["moderators".to_owned()], &PermissionSet::new());
+        assert!(
+            effective.allows_key(
+                &PermissionKey::parse("steel_test:fly").expect("Could not parse permission key")
+            ),
+            "standalone declaration should be granted to moderators"
+        );
+        assert!(
+            effective.allows_key(
+                &PermissionKey::parse("steel_test:command.dash")
+                    .expect("Could not parse permission key")
+            ),
+            "command-derived permission should be granted to moderators"
+        );
+    }
 
     #[test]
     fn command_reader_cursor_is_a_utf8_byte_offset() {

@@ -1,8 +1,5 @@
 //! Flint and steel item behavior with portal ignition.
 
-use crate::behavior::blocks::FireBlock;
-use crate::behavior::context::{InteractionResult, UseOnContext};
-use crate::behavior::item::ItemBehavior;
 use steel_macros::item_behavior;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::sound_event::SoundEventRef;
@@ -14,7 +11,11 @@ use steel_registry::{
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
 
+use crate::behavior::blocks::FireBlock;
+use crate::behavior::context::{InteractionResult, UseOnContext};
+use crate::behavior::item::ItemBehavior;
 use crate::entity::Entity;
+use crate::entity::prelude::*;
 use crate::world::game_event::GameEventContext;
 
 /// Behavior for flint and steel items.
@@ -162,15 +163,15 @@ fn can_light(state: BlockStateId) -> bool {
     }
 
     let block = state.get_block();
-    if block.has_tag(&BlockTag::CAMPFIRES) {
+    if block.has_tag(BlockTag::CAMPFIRES) {
         return state.try_get_value(&BlockStateProperties::WATERLOGGED) == Some(false);
     }
 
-    if block.has_tag(&BlockTag::CANDLES) {
+    if block.has_tag(BlockTag::CANDLES) {
         return state.try_get_value(&BlockStateProperties::WATERLOGGED) == Some(false);
     }
 
-    block.has_tag(&BlockTag::CANDLE_CAKES)
+    block.has_tag(BlockTag::CANDLE_CAKES)
 }
 
 fn flint_and_steel_pitch() -> f32 {

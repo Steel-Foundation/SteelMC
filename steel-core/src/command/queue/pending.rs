@@ -4,7 +4,7 @@ use std::{collections::VecDeque, mem};
 
 use rustc_hash::FxHashMap;
 
-use super::super::{
+use crate::command::{
     execution::{
         CommandExecutionContext, CommandSuspensionOrder, ExecutionCommandSource, ExecutionStop,
     },
@@ -153,7 +153,7 @@ where
     }
 
     #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
+    pub(crate) const fn len(&self) -> usize {
         self.queued.len()
     }
 }

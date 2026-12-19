@@ -2,11 +2,12 @@
 use std::{
     fmt,
     io::Cursor,
-    mem,
+    mem, ptr,
     sync::{Arc, Weak, atomic::Ordering},
 };
 
 use rustc_hash::FxHashSet;
+
 use steel_protocol::packets::game::{
     BlockEntityInfo, ChunkPacketData, HeightmapType as ProtocolHeightmapType, Heightmaps,
     LightUpdatePacketData,
@@ -17,11 +18,11 @@ use steel_registry::{
     fluid::FluidRef,
     vanilla_blocks,
 };
+use steel_utils::locks::SyncMutex;
 use steel_utils::{
     BlockPos, BlockStateId, ChunkPos, Direction, PackedChunkLocalXZ, SectionPos, types::UpdateFlags,
 };
-
-use steel_utils::locks::SyncMutex;
+use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockEntityCreation, FLUID_BEHAVIORS};
 use crate::block_entity::{
@@ -42,12 +43,12 @@ use crate::chunk::{
     status::ChunkStatus,
 };
 use crate::entity::SharedEntity;
+use crate::fluid::FluidBehavior;
 use crate::world::tick_scheduler::{
     BlockTickList, ChunkTickContainer, FluidTickList, ScheduledTickSnapshot, TickPriority,
     TickSchedulerError,
 };
 use crate::world::{World, game_event::GameEventListenerCount};
-use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
 /// Borrowed capability for Full-only live world access.
 ///
@@ -218,10 +219,12 @@ impl FullChunkRef<'_> {
 
             for _ in 0..random_tick_speed {
                 let (local_x, local_y, local_z) = random_positions.next_local();
-                let state = section_guard
+                let Some(state) = section_guard
                     .get_or_insert_with(|| section.read())
-                    .states()
-                    .get(local_x, local_y, local_z);
+                    .random_tick_sample(local_x, local_y, local_z)
+                else {
+                    continue;
+                };
                 let Some((tick_block, tick_fluid)) = random_tick_kinds(state) else {
                     continue;
                 };
@@ -336,6 +339,7 @@ impl Chunk {
     /// * `level` - Weak reference to the world (mirrors Java's `LevelChunk.level`)
     /// * `block_ticks` - Scheduled block ticks loaded from disk
     /// * `fluid_ticks` - Scheduled fluid ticks loaded from disk
+    /// * `inhabited_time` - Accumulated natural-spawn candidate ticks loaded from disk
     /// * `heightmaps` - Heightmaps loaded from disk
     /// * `postprocessing` - Pending postprocessing offsets loaded from disk
     /// * `light` - Chunk-owned light data loaded from disk
@@ -356,6 +360,7 @@ impl Chunk {
         level: Weak<World>,
         block_ticks: BlockTickList,
         fluid_ticks: FluidTickList,
+        inhabited_time: i64,
         mut heightmaps: ChunkHeightmaps,
         postprocessing: Vec<Vec<u16>>,
         structure_starts: StructureStartMap,
@@ -384,6 +389,7 @@ impl Chunk {
             postprocessing,
             block_ticks,
             fluid_ticks,
+            inhabited_time,
             Weak::clone(&level),
             light,
         );
@@ -908,38 +914,43 @@ impl FullChunkRef<'_> {
     }
 
     /// Runs pending vanilla generation postprocessing at the r1 readiness transition.
-    pub(crate) fn post_process_generation(
-        world: &Arc<World>,
-        chunk_pos: ChunkPos,
-        min_y: i32,
-        postprocessing: Box<[Vec<u16>]>,
-    ) {
+    pub(crate) fn post_process_generation(&self, world: &Arc<World>) -> usize {
+        let Some(postprocessing) = self.take_postprocessing() else {
+            return 0;
+        };
+        let chunk_pos = self.common().pos;
+        let mut last_fluid_behavior: Option<(FluidRef, &dyn FluidBehavior)> = None;
+        let mut position_count = 0;
         for (section_index, packed_offsets) in postprocessing.into_vec().into_iter().enumerate() {
             if packed_offsets.is_empty() {
                 continue;
             }
 
-            let section_y = Self::section_y_from_section_index(min_y, section_index);
+            position_count += packed_offsets.len();
+            let section_y = Self::section_y_from_section_index(self.min_y(), section_index);
             for packed in packed_offsets {
                 let pos = Chunk::unpack_postprocessing_offset(packed, section_y, chunk_pos);
-                let state = world.get_block_state(pos);
+                let state = self.get_block_state(pos);
                 let fluid_state = state.get_fluid_state();
 
                 if !fluid_state.is_empty() {
-                    FLUID_BEHAVIORS.get_behavior(fluid_state.fluid_id).tick(
-                        world,
-                        pos,
-                        state,
-                        fluid_state,
-                    );
+                    let fluid = fluid_state.fluid_id;
+                    let behavior = match last_fluid_behavior {
+                        Some((last_fluid, behavior)) if ptr::eq(last_fluid, fluid) => behavior,
+                        _ => {
+                            let behavior = FLUID_BEHAVIORS.get_behavior(fluid);
+                            last_fluid_behavior = Some((fluid, behavior));
+                            behavior
+                        }
+                    };
+                    behavior.tick(world, pos, state, fluid_state);
                 }
 
-                if state.get_block().config.liquid {
-                    BLOCK_BEHAVIORS
-                        .get_behavior(state.get_block())
-                        .tick(state, world, pos);
+                let block = state.get_block();
+                if block.config.liquid {
+                    BLOCK_BEHAVIORS.get_behavior(block).tick(state, world, pos);
                 } else {
-                    let new_state = Self::update_from_neighbor_shapes(world, state, pos);
+                    let new_state = self.update_from_neighbor_shapes(world, state, pos, block);
                     if new_state != state {
                         let flags = UpdateFlags::UPDATE_INVISIBLE
                             | UpdateFlags::UPDATE_KNOWN_SHAPE
@@ -949,36 +960,47 @@ impl FullChunkRef<'_> {
                 }
             }
         }
+        position_count
     }
 
     fn update_from_neighbor_shapes(
+        &self,
         world: &Arc<World>,
-        state: BlockStateId,
+        mut state: BlockStateId,
         pos: BlockPos,
+        mut block: BlockRef,
     ) -> BlockStateId {
-        let mut updated = state;
+        let mut behavior = BLOCK_BEHAVIORS.get_behavior(block);
         for direction in Direction::UPDATE_SHAPE_ORDER {
             let neighbor_pos = pos.relative(direction);
-            let neighbor_state = world.get_block_state(neighbor_pos);
-            let behavior = BLOCK_BEHAVIORS.get_behavior(updated.get_block());
-            updated =
-                behavior.update_shape(updated, world, pos, direction, neighbor_pos, neighbor_state);
+            let neighbor_state = if ChunkPos::from_block_pos(neighbor_pos) == self.common().pos
+                && world.is_in_valid_bounds(neighbor_pos)
+            {
+                // The readiness phase keeps this Full holder active throughout its callbacks.
+                self.get_block_state(neighbor_pos)
+            } else {
+                world.get_block_state(neighbor_pos)
+            };
+            let updated =
+                behavior.update_shape(state, world, pos, direction, neighbor_pos, neighbor_state);
+            if updated != state {
+                let updated_block = updated.get_block();
+                if !ptr::eq(updated_block, block) {
+                    block = updated_block;
+                    behavior = BLOCK_BEHAVIORS.get_behavior(block);
+                }
+                state = updated;
+            }
         }
-        updated
+        state
     }
 
-    /// Scans chunk sections for POI block states and populates world POI storage.
     fn populate_poi(level: &Weak<World>, sections: &Sections, pos: ChunkPos, min_y: i32) {
         let Some(world) = level.upgrade() else {
             return;
         };
 
-        // Palette pre-check WITHOUT the global POI lock: collect only the
-        // sections that actually contain POI blocks. The vast majority of
-        // worldgen chunks have none, so they never touch the (heavily
-        // contended) `poi_storage` mutex and never do a per-block scan.
-        // `Vec::new()` doesn't allocate until the first push, so the common
-        // empty case is allocation-free.
+        // Find POI-bearing sections before locking storage; most chunks have none.
         let mut poi_sections: Vec<(usize, SectionPos)> = Vec::new();
         for (i, section) in sections.sections.iter().enumerate() {
             if section.read().contains_poi() {
@@ -986,11 +1008,12 @@ impl FullChunkRef<'_> {
                 poi_sections.push((i, SectionPos::new(pos.0.x, section_y, pos.0.y)));
             }
         }
-        if poi_sections.is_empty() {
-            return;
-        }
 
         let mut poi_storage = world.poi_storage.lock();
+        if poi_storage.is_column_loaded(pos) {
+            return;
+        }
+        poi_storage.start_column(pos);
         for (i, section_pos) in poi_sections {
             let guard = sections.sections[i].read();
             poi_storage.scan_and_populate(&guard, section_pos);

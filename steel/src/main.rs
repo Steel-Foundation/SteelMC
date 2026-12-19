@@ -10,14 +10,6 @@ use std::{env, panic, thread};
 use crossterm::style::Attribute::{Bold, Dim, Reset};
 use crossterm::style::{Color, ResetColor, SetForegroundColor};
 use futures::FutureExt;
-use steel::config::{self, LogConfig};
-use steel::logger::CommandLogger;
-use steel::{SERVER, SteelServer, logger::LoggerLayer};
-use steel_core::GIT_HASH_SHORT;
-use steel_utils::text::DisplayResolutor;
-#[cfg(all(windows, debug_assertions))]
-use steel_utils::threading::DEBUG_STACK_SIZE;
-use steel_utils::threading::{available_worker_threads, worker_threads_for_available};
 use text_components::fmt::set_display_resolutor;
 use tokio::runtime::{Builder, Runtime};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -27,6 +19,16 @@ use tracing::{Level, error};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 #[cfg(feature = "jaeger")]
 use tracing_subscriber::{Layer, registry::LookupSpan};
+
+use steel::config::{self, LogConfig};
+use steel::logger::CommandLogger;
+use steel::{SERVER, SteelServer, logger::LoggerLayer};
+use steel_core::GIT_HASH_SHORT;
+use steel_core::permission::PermissionManager;
+use steel_utils::text::DisplayResolutor;
+#[cfg(all(windows, debug_assertions))]
+use steel_utils::threading::DEBUG_STACK_SIZE;
+use steel_utils::threading::{available_worker_threads, worker_threads_for_available};
 
 /// Cross-platform shutdown signal handling.
 mod shutdown;
@@ -190,6 +192,10 @@ fn steel_main() {
     drop(chunk_runtime);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "startup sequencing and error handling"
+)]
 async fn main_async(chunk_runtime: Arc<Runtime>, steel_config: config::SteelConfig) {
     let cancel_token = CancellationToken::new();
 
@@ -200,6 +206,14 @@ async fn main_async(chunk_runtime: Arc<Runtime>, steel_config: config::SteelConf
             return;
         }
     };
+    log::info!(
+        "Console initialized in {} mode",
+        if logger.is_interactive() {
+            "interactive (TUI)"
+        } else {
+            "plain (line-buffered)"
+        }
+    );
     shutdown::install(cancel_token.clone());
     let panic_token = cancel_token.clone();
     panic::set_hook(Box::new(move |panic_info| {
@@ -302,9 +316,10 @@ async fn run_server(
     #[cfg(feature = "deadlock_detection")]
     {
         // only for #[cfg]
-        use parking_lot::deadlock;
         use std::thread;
         use std::time::Duration;
+
+        use parking_lot::deadlock;
 
         // Create a background thread which checks for deadlocks every 10s
         thread::spawn(move || {
@@ -327,10 +342,17 @@ async fn run_server(
         });
     }
 
+    let permissions = PermissionManager::new(
+        steel_config.groups.clone(),
+        steel_config.collections.clone(),
+        steel_config.permission_group_store(),
+    );
+
     let mut steel = SteelServer::new(
         Arc::clone(&chunk_runtime),
         cancel_token.clone(),
         steel_config,
+        permissions,
     )
     .await
     .map_err(|e| e.to_string())?;

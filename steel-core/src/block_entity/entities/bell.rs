@@ -5,6 +5,7 @@ use std::sync::{Arc, Weak};
 use glam::DVec3;
 use simdnbt::borrow::BaseNbtCompound as BorrowedNbtCompound;
 use simdnbt::owned::NbtCompound;
+
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::Direction;
@@ -17,6 +18,8 @@ use steel_utils::{
 };
 
 use crate::block_entity::{BlockEntity, BlockEntityBase};
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 use crate::entity::{MobEffectInstance, SharedEntity};
 use crate::world::World;
 
@@ -113,7 +116,7 @@ impl BellBlockEntity {
             let entities = world
                 .get_entities_in_aabb(&bounds)
                 .into_iter()
-                .filter(|entity| entity.as_living_entity().is_some())
+                .filter(|entity| entity.is_type::<Living<'_>>())
                 .collect();
 
             let mut state = self.state.lock();
@@ -128,7 +131,7 @@ impl BellBlockEntity {
         }
         if !REGISTRY
             .entity_types
-            .is_in_tag(entity.entity_type(), &EntityTypeTag::RAIDERS)
+            .is_in_tag(entity.entity_type(), EntityTypeTag::RAIDERS)
         {
             return false;
         }
@@ -158,7 +161,7 @@ impl BellBlockEntity {
             if !Self::is_raider_near(entity, pos, GLOW_RADIUS) {
                 continue;
             }
-            let Some(living) = entity.as_living_entity() else {
+            let Some(living) = entity.cast::<Living<'_>>() else {
                 continue;
             };
             living.add_mob_effect(MobEffectInstance::with_duration(

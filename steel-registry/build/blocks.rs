@@ -8,13 +8,12 @@
 )]
 
 use core::panic;
-use std::{borrow::Cow, fs, path::Path};
-
-use rustc_hash::FxHashMap;
+use std::{borrow::Cow, collections::BTreeSet, fs, path::Path};
 
 use heck::{ToShoutySnakeCase, ToUpperCamelCase};
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
+use rustc_hash::FxHashMap;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize, Clone)]
@@ -375,12 +374,11 @@ fn generate_loot_table_builder_call(loot_table: Option<&str>) -> TokenStream {
         table_path.display()
     );
 
-    let const_ident = Ident::new(
-        &path.replace('/', "_").to_shouty_snake_case(),
-        Span::call_site(),
-    );
     quote! {
-        .loot_table(Some(&crate::vanilla_loot_tables::#const_ident))
+        .loot_table(Some({
+            static LOOT_TABLE: Identifier = Identifier::vanilla_static(#path);
+            &LOOT_TABLE
+        }))
     }
 }
 
@@ -630,6 +628,11 @@ pub(crate) fn build() -> TokenStream {
     println!("cargo:rerun-if-changed=build_assets/blocks.json");
     let block_assets: BlockAssets =
         serde_json::from_str(&fs::read_to_string("build_assets/blocks.json").unwrap()).unwrap();
+    let mut block_spawn_rules = super::block_spawn_rules::BlockSpawnRules::read();
+    println!("cargo:rerun-if-changed=build_assets/block_map_colors.json");
+    let map_colors: std::collections::BTreeMap<String, Vec<String>> =
+        serde_json::from_str(&fs::read_to_string("build_assets/block_map_colors.json").unwrap())
+            .unwrap();
 
     // Create default properties for comparison
     let default_props = BlockConfig::new();
@@ -824,49 +827,49 @@ pub(crate) fn build() -> TokenStream {
         }
     }
 
-    // Generate deduplicated light property functions
+    // Generate callbacks only for state-dependent light properties.
     let mut light_fns = TokenStream::new();
 
     for (fn_id, sig) in light_fn_pool.function_list.iter().enumerate() {
+        if sig.arms.is_empty() {
+            continue;
+        }
+
         let fn_name = Ident::new(&format!("light_fn_{fn_id}"), Span::call_site());
         let default_properties = light_properties_to_tokens(&sig.default);
 
-        if sig.arms.is_empty() {
-            light_fns.extend(quote! {
-                #[inline]
-                const fn #fn_name(_offset: u16) -> BlockLightProperties {
-                    #default_properties
-                }
-            });
-        } else {
-            let arms: Vec<TokenStream> = sig
-                .arms
-                .iter()
-                .map(|(offsets, properties)| {
-                    let properties = light_properties_to_tokens(properties);
-                    let patterns: Vec<TokenStream> = offsets
-                        .iter()
-                        .map(|&o| {
-                            quote! { #o }
-                        })
-                        .collect();
-                    quote! {
-                        #(#patterns)|* => #properties,
-                    }
-                })
-                .collect();
+        let arms: Vec<TokenStream> = sig
+            .arms
+            .iter()
+            .map(|(offsets, properties)| {
+                let properties = light_properties_to_tokens(properties);
+                let patterns: Vec<TokenStream> = offsets.iter().map(|&o| quote! { #o }).collect();
 
-            light_fns.extend(quote! {
-                #[inline]
-                fn #fn_name(offset: u16) -> BlockLightProperties {
-                    match offset {
-                        #(#arms)*
-                        _ => #default_properties,
-                    }
+                quote! { #(#patterns)|* => #properties, }
+            })
+            .collect();
+
+        light_fns.extend(quote! {
+            #[inline]
+            fn #fn_name(offset: u16) -> BlockLightProperties {
+                match offset {
+                    #(#arms)*
+                    _ => #default_properties,
                 }
-            });
-        }
+            }
+        });
     }
+
+    let property_names: BTreeSet<_> = block_assets
+        .blocks
+        .iter()
+        .flat_map(|block| &block.properties)
+        .collect();
+    // Blocks sharing a vanilla property must reference the same definition for identity checks.
+    let property_references = property_names.iter().map(|name| {
+        let name = Ident::new(&name.to_shouty_snake_case(), Span::call_site());
+        quote! { pub(super) static #name: &dyn Property = &BlockStateProperties::#name; }
+    });
 
     // Generate block constants with shape functions
     let mut stream = TokenStream::new();
@@ -874,13 +877,14 @@ pub(crate) fn build() -> TokenStream {
     for (block, info) in block_assets.blocks.iter().zip(block_shape_infos.iter()) {
         let block_name = Ident::new(&block.name.to_shouty_snake_case(), Span::call_site());
         let block_name_str = block.name.clone();
+        let spawn_data = block_spawn_rules.take_tokens(&block.name);
         let properties = block
             .properties
             .iter()
             .map(|p| {
                 let property_name = Ident::new(&p.to_shouty_snake_case(), Span::call_site());
                 quote! {
-                    &BlockStateProperties::#property_name
+                    block_properties::#property_name
                 }
             })
             .collect::<Vec<_>>();
@@ -892,6 +896,22 @@ pub(crate) fn build() -> TokenStream {
 
         // Generate default state if block has properties
         let default_state = generate_default_state(block);
+        let colors = map_colors
+            .get(&format!("minecraft:{}", block.name))
+            .unwrap_or_else(|| panic!("Missing map colors for {}", block.name));
+        assert!(!colors.is_empty(), "Empty map colors for {}", block.name);
+        let default_color = Ident::new(&colors[0], Span::call_site());
+        let color_overrides = colors
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, color)| **color != colors[0])
+            .map(|(offset, color)| {
+                let offset = u16::try_from(offset).expect("block state offset fits u16");
+                let color = Ident::new(color, Span::call_site());
+                quote! { #offset => crate::vanilla_map_colors::#color, }
+            })
+            .collect::<Vec<_>>();
 
         let suffocating_default = block.suffocating.default;
         let suffocating_overwrites = block
@@ -976,6 +996,15 @@ pub(crate) fn build() -> TokenStream {
             Span::call_site(),
         );
         let light_fn = Ident::new(&format!("light_fn_{}", info.light_fn_id), Span::call_site());
+
+        let light_properties_builder = if block.light_properties.overwrites.is_empty() {
+            let properties = light_properties_to_tokens(&block.light_properties.default);
+
+            quote! { .with_constant_light_properties(#properties) }
+        } else {
+            quote! { .with_light_properties(#light_fn) }
+        };
+
         let shape_offsets = if info.collision_uses_offset
             || info.support_uses_offset
             || info.outline_uses_offset
@@ -1010,9 +1039,13 @@ pub(crate) fn build() -> TokenStream {
                 &[
                     #(#properties),*
                 ],
-            ).with_light_properties(
-                #light_fn,
-            ).with_shapes(
+            )
+            .with_map_color(|offset| match offset {
+                #(#color_overrides)*
+                _ => crate::vanilla_map_colors::#default_color,
+            })
+            #light_properties_builder
+            .with_shapes(
                 #collision_fn,
                 #support_fn,
                 #outline_fn,
@@ -1043,10 +1076,11 @@ pub(crate) fn build() -> TokenStream {
                     #randomly_ticking_default,
                     &[#(#randomly_ticking_overwrites),*],
                 ),
-            ) #shape_offsets #default_state;
+            ) #shape_offsets #default_state #spawn_data;
         });
     }
 
+    block_spawn_rules.assert_consumed();
     let mut register_stream = TokenStream::new();
 
     for block in &block_assets.blocks {
@@ -1062,15 +1096,21 @@ pub(crate) fn build() -> TokenStream {
             blocks::{
                 behavior::{BlockConfig, OffsetType, PushReaction},
                 shapes::ShapeOffsetFlags,
-                Block, BlockLightProperties, BlockRegistry, StateBooleanData,
+                Block, BlockLightProperties, BlockRegistry, BlockSpawnRule, StateBooleanData,
                 StateBooleanOverwrite, StateFluidData, StateFluidOverwrite, offset,
             },
             blocks::properties::{self, BlockStateProperties, NoteBlockInstrument},
             blocks::shapes::VoxelShape,
             fluid::FluidState,
-            vanilla_fluids,
+            vanilla_entities, vanilla_fluids,
         };
         use steel_utils::{BlockLocalAabb, Identifier};
+
+        mod block_properties {
+            use crate::blocks::properties::{BlockStateProperties, Property};
+
+            #(#property_references)*
+        }
 
         // Block-local collision primitives.
         #(#aabb_consts)*
@@ -1081,7 +1121,7 @@ pub(crate) fn build() -> TokenStream {
         // Deduplicated shape functions
         #shape_fns
 
-        // Deduplicated light property functions
+        // Deduplicated varying light property callbacks.
         #light_fns
 
         // Block constants

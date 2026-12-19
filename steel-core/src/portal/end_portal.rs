@@ -3,9 +3,12 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_protocol::packets::game::RelativeMovement;
 use steel_utils::{BlockPos, ChunkPos, Direction, SectionPos};
 
+use crate::entity::EntityCast as _;
+use crate::player::Player;
 use crate::{
     entity::Entity,
     level_data::RespawnData,
@@ -51,7 +54,7 @@ pub(crate) fn calculate_entry_transition(
 
     Some(TeleportTransition {
         target_world: Arc::clone(target_world),
-        position: end_entry_position(entity.as_player().is_some()),
+        position: end_entry_position(entity.is_type::<Player>()),
         rotation: (Direction::West.to_yaw(), 0.0),
         velocity: DVec3::ZERO,
         relatives: RelativeMovement::DELTA.union(RelativeMovement::new(RelativeMovement::X_ROT)),
@@ -71,7 +74,7 @@ pub(crate) fn calculate_entity_return_transition(
     let spawn_pos = target_world.adjust_spawn_location(respawn_data.pos());
     TeleportTransition {
         target_world: Arc::clone(target_world),
-        position: block_bottom_center(spawn_pos),
+        position: spawn_pos.get_bottom_center(),
         rotation: (respawn_data.yaw, respawn_data.pitch),
         velocity: DVec3::ZERO,
         relatives: RelativeMovement::DELTA.union(RelativeMovement::ROTATION),
@@ -115,7 +118,7 @@ const fn end_platform_origin() -> BlockPos {
 }
 
 fn end_entry_position(is_player: bool) -> DVec3 {
-    let mut position = block_bottom_center(END_SPAWN_POINT);
+    let mut position = END_SPAWN_POINT.get_bottom_center();
     if is_player {
         position.y -= 1.0;
     }
@@ -128,19 +131,16 @@ fn portal_sound_then_destination_ticket() -> TeleportPostTransition {
     ))
 }
 
-fn block_bottom_center(pos: BlockPos) -> DVec3 {
-    let (x, y, z) = pos.get_bottom_center();
-    DVec3::new(x, y, z)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        END_SPAWN_POINT, block_bottom_center, end_entry_position, end_platform_origin,
-        end_platform_prewarm_center, end_platform_prewarm_chunk_radius,
-    };
     use glam::DVec3;
+
     use steel_utils::{BlockPos, ChunkPos};
+
+    use super::{
+        END_SPAWN_POINT, end_entry_position, end_platform_origin, end_platform_prewarm_center,
+        end_platform_prewarm_chunk_radius,
+    };
 
     #[test]
     fn end_platform_origin_is_below_vanilla_end_spawn() {
@@ -152,7 +152,7 @@ mod tests {
     fn end_entry_player_position_is_one_block_below_spawn_center() {
         assert_eq!(
             end_entry_position(false),
-            block_bottom_center(BlockPos::new(100, 50, 0))
+            BlockPos::new(100, 50, 0).get_bottom_center()
         );
         assert_eq!(end_entry_position(true), DVec3::new(100.5, 49.0, 0.5));
     }

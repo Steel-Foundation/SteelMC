@@ -1,19 +1,22 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::{BlockRef, block_state_ext::BlockStateExt as _, shapes::VoxelShape};
 use steel_registry::{sound_events, vanilla_damage_types, vanilla_entities};
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId};
 
-use crate::entity::DEFAULT_AIR_DRAG;
+use crate::entity::Living;
+use crate::entity::prelude::*;
 use crate::{
     behavior::{
         BlockBehavior, BlockCollisionContext, BlockPlaceContext, EntityFallDamage,
         EntityFallOnContext,
     },
-    entity::{Entity, InsideBlockEffectCollector, damage::DamageSource},
+    entity::{DEFAULT_AIR_DRAG, Entity, InsideBlockEffectCollector, damage::DamageSource},
+    player::movement::DEFAULT_GRAVITY,
     world::{LevelReader, World},
 };
 
@@ -43,12 +46,12 @@ impl HoneyBlock {
 
     #[must_use]
     fn old_delta_y(delta_y: f64) -> f64 {
-        delta_y / DEFAULT_AIR_DRAG + 0.08
+        delta_y / f64::from(DEFAULT_AIR_DRAG) + DEFAULT_GRAVITY
     }
 
     #[must_use]
     fn new_delta_y(delta_y: f64) -> f64 {
-        (delta_y - 0.08) * DEFAULT_AIR_DRAG
+        (delta_y - DEFAULT_GRAVITY) * f64::from(DEFAULT_AIR_DRAG)
     }
 
     #[must_use]
@@ -104,7 +107,7 @@ impl HoneyBlock {
 
     #[must_use]
     fn does_entity_do_slide_effects(entity: &dyn Entity) -> bool {
-        if entity.is_living_entity()
+        if entity.is_type::<Living<'_>>()
             || entity.entity_type().is_abstract_boat
             || entity.entity_type().is_abstract_minecart
         {

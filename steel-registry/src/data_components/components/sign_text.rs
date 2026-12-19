@@ -9,10 +9,11 @@ use std::io::{Cursor, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+use text_components::TextComponent;
+
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry};
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::serial::{ReadFrom, WriteTo};
-use text_components::TextComponent;
 
 use crate::DyeColor;
 
@@ -178,8 +179,9 @@ mod tests {
     use simdnbt::ToNbtTag as _;
     use simdnbt::borrow::read_tag;
     use simdnbt::owned::NbtTag;
-    use steel_utils::serial::{ReadFrom as _, WriteTo as _};
     use text_components::TextComponent;
+
+    use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 
     use super::SignText;
     use crate::DyeColor;

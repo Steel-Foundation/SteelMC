@@ -1,18 +1,18 @@
 use glam::IVec3;
-use steel_registry::Registry;
 
-use super::runner::FeatureDecorationRunner;
+use steel_registry::Registry;
 use steel_registry::blocks::properties::BlockStateProperties;
 use steel_registry::feature::FluidStateData;
 use steel_registry::structure::TerrainAdjustment;
 use steel_registry::{vanilla_blocks, vanilla_fluids};
 use steel_utils::random::{Random as _, worldgen_random::WorldgenRandom};
 use steel_utils::{BlockPos, BoundingBox, ChunkPos, Identifier};
-
 use steel_worldgen::biomes::BiomeSourceKind;
 use steel_worldgen::structure::{
     StructurePiece, StructureReferenceMap, StructureReferenceSet, StructureStart,
 };
+
+use super::runner::FeatureDecorationRunner;
 
 #[test]
 fn feature_direction_order_matches_java_direction_values() {
@@ -362,15 +362,6 @@ fn spring_source_fluid_state_creates_vanilla_legacy_source_block() {
             .get_property(block_state, &BlockStateProperties::LEVEL),
         0
     );
-}
-
-#[test]
-fn scattered_ore_offset_rounding_matches_java_math_round() {
-    assert_eq!(FeatureDecorationRunner::java_round_f32(-1.5), -1);
-    assert_eq!(FeatureDecorationRunner::java_round_f32(-0.5), 0);
-    assert_eq!(FeatureDecorationRunner::java_round_f32(0.49), 0);
-    assert_eq!(FeatureDecorationRunner::java_round_f32(0.5), 1);
-    assert_eq!(FeatureDecorationRunner::java_round_f32(1.5), 2);
 }
 
 #[test]

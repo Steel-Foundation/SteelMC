@@ -1,0 +1,34 @@
+use serde::Deserialize;
+use serde::de::IgnoredAny;
+
+use crate::loot_tables::{
+    Compiler, TokenStream,
+    model::{CompileModifier, Condition, Holder, StewEffect},
+};
+
+/// Decodes a modifier whose gameplay is not implemented and compiles it to an
+/// explicit unsupported-operation error.
+macro_rules! deferred {
+    ($name:ident, $operation:literal { $($(#[$attr:meta])* $field:ident: $ty:ty),* $(,)? }) => {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        #[expect(dead_code, reason = "payload is validated but not yet applied")]
+        pub struct $name {
+            $($(#[$attr])* $field: $ty,)*
+            pub condition: Option<Holder<Condition>>,
+        }
+
+        impl CompileModifier for $name {
+            fn compile(&self, _compiler: &mut Compiler) -> TokenStream {
+                Compiler::unsupported_modifier($operation)
+            }
+        }
+    };
+}
+
+// TODO: Decode typed component patches and apply them with item validation.
+deferred!(SetComponents, "minecraft:set_components" { components: Option<IgnoredAny> });
+
+// TODO: Select a stew effect with the loot RNG, evaluate its duration with
+// vanilla instant-effect units, and append it to suspicious-stew effects.
+deferred!(SetStewEffect, "minecraft:set_stew_effect" { effects: Option<Vec<StewEffect>> });

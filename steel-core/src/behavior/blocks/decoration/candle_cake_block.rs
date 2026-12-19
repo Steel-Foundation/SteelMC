@@ -16,6 +16,7 @@ use steel_utils::{
     types::{InteractionHand, UpdateFlags},
 };
 
+use crate::loot::OperationResult;
 use crate::{
     behavior::{
         BlockBehavior, BlockPlaceContext, InteractionResult, InventoryAccess,
@@ -24,12 +25,10 @@ use crate::{
     block_entity::SharedBlockEntity,
     entity::projectile::Projectile,
     player::Player,
-    world::{ClipHitResult, LevelReader, ScheduledTickAccess, World},
+    world::{ClipHitResult, LevelReader, ScheduledTickAccess, World, explosion::Explosion},
 };
 
 /// Behavior for Candle Cakes
-/// TODO:
-/// - [ ] onExplosion
 #[block_behavior]
 pub struct CandleCakeBlock {
     block: BlockRef,
@@ -128,13 +127,25 @@ impl BlockBehavior for CandleCakeBlock {
         state: BlockStateId,
         world: &Arc<World>,
         hit: &ClipHitResult,
-        projectile: &dyn Projectile,
+        projectile: &Projectile<'_>,
     ) {
         let Some(lit_state) = CandleBlock::projectile_lit_state(state, projectile.is_on_fire())
         else {
             return;
         };
         world.set_block(hit.block_pos, lit_state, UpdateFlags::UPDATE_ALL_IMMEDIATE);
+    }
+
+    fn on_explosion_hit(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        explosion: &dyn Explosion,
+        on_hit: &mut dyn FnMut(ItemStack, BlockPos),
+    ) {
+        CandleBlock::extinguish_from_explosion(state, world, pos, explosion);
+        self.default_on_explosion_hit(state, world, pos, explosion, on_hit);
     }
 
     fn get_clone_item_stack(
@@ -153,8 +164,8 @@ impl BlockBehavior for CandleCakeBlock {
         _world: &World,
         _pos: BlockPos,
         _direction: Direction,
-    ) -> i32 {
-        CakeBlock::analog_output_signal(0)
+    ) -> OperationResult<i32> {
+        Ok(CakeBlock::analog_output_signal(0))
     }
 
     fn has_analog_output_signal(&self, _state: BlockStateId) -> bool {

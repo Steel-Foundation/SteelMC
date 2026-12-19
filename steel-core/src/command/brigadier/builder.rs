@@ -1,5 +1,7 @@
 //! Command node builders.
 
+use std::sync::Arc;
+
 use super::{
     ArgumentType, BrigadierRuntime, CommandContext, CommandRequirement, CommandRuntime,
     CommandSyntaxError, NodeId, RegistrationError, RegistrationErrorKind, SuggestionProvider,
@@ -10,7 +12,6 @@ use super::{
     runtime::{BrigadierExecutor, BrigadierModifier},
 };
 use crate::command::brigadier::node::ArgumentData;
-use std::sync::Arc;
 
 /// Builds one literal or argument command node and its descendants.
 pub(crate) struct CommandNodeBuilder<S, R = BrigadierRuntime>

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_protocol::packet_traits::EncodedPacket;
 use steel_protocol::packets::game::{CExplode, ExplosionParticleInfo, ExplosionParticlePalette};
 use steel_protocol::utils::ConnectionProtocol;
@@ -15,32 +16,22 @@ use steel_registry::vanilla_game_rules::{
     BLOCK_EXPLOSION_DROP_DECAY, MOB_EXPLOSION_DROP_DECAY, MOB_GRIEFING, TNT_EXPLOSION_DROP_DECAY,
 };
 use steel_registry::{sound_events, vanilla_particle_types};
+pub use steel_utils::types::ExplosionInteraction;
 use steel_utils::{BlockPos, BlockStateId};
 
 use crate::behavior::FLUID_BEHAVIORS;
 use crate::entity::damage::DamageSource;
+use crate::entity::prelude::*;
 use crate::entity::{Entity, SharedEntity};
 use crate::player::connection::NetworkConnection as _;
 use crate::world::World;
-
 use server::ServerExplosion;
+pub use simple::SimpleExplosionDamageCalculator;
 
 mod server;
+mod simple;
 
 const MAX_PACKET_DISTANCE_SQUARED: f64 = 64.0 * 64.0;
-
-/// High-level source category used to resolve Vanilla explosion gamerules.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ExplosionInteraction {
-    /// Damage entities without changing blocks.
-    None,
-    /// A block-created explosion governed by `block_explosion_drop_decay`.
-    Block,
-    /// A mob-created explosion governed by mob griefing and mob drop decay.
-    Mob,
-    /// A TNT explosion governed by `tnt_explosion_drop_decay`.
-    Tnt,
-}
 
 /// How an explosion interacts with blocks after its affected positions are calculated.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,6 +42,8 @@ pub enum BlockInteraction {
     Destroy,
     /// Destroy affected blocks with the explosion radius in their loot context.
     DestroyWithDecay,
+    /// Preserve blocks, but let them react (levers flip, buttons press).
+    TriggerBlock,
 }
 
 impl BlockInteraction {
@@ -77,6 +70,8 @@ pub trait Explosion {
     fn radius(&self) -> f32;
     /// Returns the exact explosion center.
     fn center(&self) -> DVec3;
+    /// Returns whether blocks may react to this explosion without being destroyed.
+    fn can_trigger_blocks(&self) -> bool;
     /// Returns whether block-like entities may be affected.
     fn should_affect_blocklike_entities(&self) -> bool;
 }
@@ -494,7 +489,6 @@ impl World {
         }
     }
 
-    // TODO: Add trigger branch with windcharges
     fn resolve_block_interaction(&self, interaction: ExplosionInteraction) -> BlockInteraction {
         match interaction {
             ExplosionInteraction::None => BlockInteraction::Keep,
@@ -507,6 +501,7 @@ impl World {
                 }
             }
             ExplosionInteraction::Tnt => self.destroy_interaction(&TNT_EXPLOSION_DROP_DECAY),
+            ExplosionInteraction::Trigger => BlockInteraction::TriggerBlock,
         }
     }
 

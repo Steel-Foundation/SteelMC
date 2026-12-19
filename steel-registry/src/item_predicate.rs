@@ -6,6 +6,7 @@ use std::io::{Cursor, Error, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag, read_tag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::BlockStateId;
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
@@ -17,6 +18,7 @@ use steel_utils::serial::{ReadFrom, WriteTo};
 
 use crate::blocks::{Block, properties::Property};
 use crate::data_component_predicate::DataComponentMatchers;
+use crate::item_instance::ItemInstance;
 use crate::items::Item;
 use crate::{REGISTRY, RegistryHolderSet};
 
@@ -35,6 +37,12 @@ impl IntBounds {
         min: None,
         max: None,
     };
+
+    #[must_use]
+    pub fn matches(&self, value: i32) -> bool {
+        self.min.is_none_or(|minimum| value >= minimum)
+            && self.max.is_none_or(|maximum| value <= maximum)
+    }
 
     #[must_use]
     pub fn new(min: Option<i32>, max: Option<i32>) -> Option<Self> {
@@ -115,6 +123,15 @@ impl DoubleBounds {
     };
 
     #[must_use]
+    pub fn matches(&self, value: f64) -> bool {
+        self.min
+            .is_none_or(|minimum| minimum.partial_cmp(&value) != Some(Ordering::Greater))
+            && self
+                .max
+                .is_none_or(|maximum| maximum.partial_cmp(&value) != Some(Ordering::Less))
+    }
+
+    #[must_use]
     pub fn new(min: Option<f64>, max: Option<f64>) -> Option<Self> {
         if min
             .zip(max)
@@ -125,11 +142,55 @@ impl DoubleBounds {
         Some(Self { min, max })
     }
 
+    /// Matches `value_sqr` against these bounds squared, as vanilla does for
+    /// speed checks that avoid a square root.
+    #[must_use]
+    pub fn matches_sqr(&self, value_sqr: f64) -> bool {
+        Self {
+            min: self.min.map(|min| min * min),
+            max: self.max.map(|max| max * max),
+        }
+        .matches(value_sqr)
+    }
+
     #[must_use]
     pub const fn exactly(value: f64) -> Self {
         Self {
             min: Some(value),
             max: Some(value),
+        }
+    }
+
+    #[must_use]
+    pub const fn at_least(min: f64) -> Self {
+        Self {
+            min: Some(min),
+            max: None,
+        }
+    }
+
+    #[must_use]
+    pub const fn at_most(max: f64) -> Self {
+        Self {
+            min: None,
+            max: Some(max),
+        }
+    }
+
+    /// Creates `min..=max` bounds for generated statics.
+    ///
+    /// # Panics
+    /// Panics (at compile time in const contexts) if `min > max` under Java
+    /// `Double.compare` ordering, matching [`Self::new`].
+    #[must_use]
+    pub const fn between(min: f64, max: f64) -> Self {
+        assert!(
+            !java_double_compare(min, max).is_gt(),
+            "double bounds min must not exceed max"
+        );
+        Self {
+            min: Some(min),
+            max: Some(max),
         }
     }
 
@@ -213,14 +274,21 @@ const fn java_double_equals(left: f64, right: f64) -> bool {
     java_double_bits(left) == java_double_bits(right)
 }
 
-fn java_double_compare(left: f64, right: f64) -> std::cmp::Ordering {
+const fn java_double_compare(left: f64, right: f64) -> std::cmp::Ordering {
     if left < right {
         return std::cmp::Ordering::Less;
     }
     if left > right {
         return std::cmp::Ordering::Greater;
     }
-    java_double_bits(left).cmp(&java_double_bits(right))
+    let (left, right) = (java_double_bits(left), java_double_bits(right));
+    if left < right {
+        std::cmp::Ordering::Less
+    } else if left > right {
+        std::cmp::Ordering::Greater
+    } else {
+        std::cmp::Ordering::Equal
+    }
 }
 
 const fn java_double_bits(value: f64) -> i64 {
@@ -738,6 +806,15 @@ pub struct ItemPredicate {
 
 impl ItemPredicate {
     #[must_use]
+    pub fn matches(&self, stack: &dyn ItemInstance) -> bool {
+        self.items
+            .as_ref()
+            .is_none_or(|items| items.contains(stack.item_ref()))
+            && self.count.matches(stack.item_count())
+            && self.components.matches(stack)
+    }
+
+    #[must_use]
     pub const fn new(
         items: Option<RegistryHolderSet<Item>>,
         count: IntBounds,
@@ -995,6 +1072,7 @@ pub(crate) fn hash_entries(hasher: &mut ComponentHasher, entries: &mut [HashEntr
 #[cfg(test)]
 mod tests {
     use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+
     use steel_utils::Direction;
 
     use super::{
@@ -1013,6 +1091,16 @@ mod tests {
         assert!(DoubleBounds::new(Some(f64::NAN), Some(f64::NAN)).is_some());
         assert!(DoubleBounds::new(Some(1.0), Some(f64::NAN)).is_some());
         assert!(DoubleBounds::new(Some(f64::NAN), Some(1.0)).is_none());
+    }
+
+    #[test]
+    fn double_bounds_matching_uses_java_nan_comparisons() {
+        let bounds = DoubleBounds::new(Some(1.0), Some(2.0)).expect("ordered bounds");
+        assert!(bounds.matches(f64::NAN));
+        assert!(DoubleBounds::exactly(f64::NAN).matches(1.0));
+        assert!(DoubleBounds::exactly(-0.0).matches(0.0));
+        assert!(!bounds.matches(0.0));
+        assert!(!bounds.matches(3.0));
     }
 
     #[test]

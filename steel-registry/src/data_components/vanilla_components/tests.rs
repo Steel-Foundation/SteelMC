@@ -1,8 +1,10 @@
-use super::*;
-use crate::RegistryExt;
+use std::io::Cursor;
+
 use serde::Deserialize;
 use simdnbt::owned::{NbtCompound, NbtTag};
-use std::io::Cursor;
+
+use super::*;
+use crate::RegistryExt;
 
 #[derive(Deserialize)]
 struct ExtractedComponentCatalog {

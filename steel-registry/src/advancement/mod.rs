@@ -1,20 +1,22 @@
-use crate::advancement::criterion::AnyCriterion;
-use crate::advancement::display::DisplayInfo;
-use crate::loot_table::LootTableRef;
-use crate::recipe::UntypedRecipeRef;
-use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::cmp::{Ordering, PartialEq};
 use std::collections::BTreeMap;
 use std::fmt::{Debug, Display, Formatter};
 use std::hash::Hash;
 use std::io::Write;
+
+use serde::{Deserialize, Serialize};
+use text_components::interactivity::HoverEvent;
+use text_components::{Modifier, TextComponent};
+
 use steel_utils::Identifier;
 use steel_utils::codec::VarInt;
 use steel_utils::serial::{PrefixedWrite, WriteTo};
 use steel_utils::translations::CHAT_SQUARE_BRACKETS;
-use text_components::interactivity::HoverEvent;
-use text_components::{Modifier, TextComponent};
+
+use crate::advancement::criterion::AnyCriterion;
+use crate::advancement::display::DisplayInfo;
+use crate::recipe::UntypedRecipeRef;
 
 pub mod criterion;
 pub mod display;
@@ -212,7 +214,7 @@ impl WriteTo for AdvancementRequirement {
 #[derive(Debug, Clone, Default)]
 pub struct AdvancementRewards {
     pub experience: i32,
-    pub loots: Vec<LootTableRef>,
+    pub loots: Vec<Identifier>,
     pub recipes: Vec<UntypedRecipeRef>,
     pub function: Option<Identifier>,
 }

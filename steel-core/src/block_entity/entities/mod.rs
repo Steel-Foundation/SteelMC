@@ -1,16 +1,19 @@
 //! Block entity implementations.
 
 mod abstract_furnace;
+mod banner;
 mod barrel;
 mod beacon;
 mod beehive;
 mod bell;
 mod brushable;
 mod campfire;
+mod chest;
 mod chiseled_bookshelf;
 mod comparator;
 mod conduit;
 mod daylight_detector;
+mod decorated_pot;
 mod enchanting_table;
 mod end_gateway;
 mod end_portal;
@@ -28,6 +31,7 @@ pub use abstract_furnace::{
     BlastFurnaceBlockEntity, FurnaceBlockEntity, FurnaceKind, SmokerBlockEntity,
 };
 pub(crate) use abstract_furnace::{FurnaceContainer, pop_furnace_experience};
+pub use banner::BannerBlockEntity;
 pub use barrel::{BARREL_SLOTS, BarrelBlockEntity};
 pub use beacon::{BeaconBlockEntity, BeaconState};
 pub use beehive::{
@@ -36,10 +40,12 @@ pub use beehive::{
 pub use bell::BellBlockEntity;
 pub use brushable::BrushableBlockEntity;
 pub use campfire::{CAMPFIRE_SLOTS, CampfireBlockEntity};
+pub use chest::{CHEST_SLOTS, ChestBlockEntity};
 pub use chiseled_bookshelf::{CHISELED_BOOKSHELF_SLOTS, ChiseledBookShelfBlockEntity};
 pub use comparator::ComparatorBlockEntity;
 pub use conduit::ConduitBlockEntity;
 pub use daylight_detector::DaylightDetectorBlockEntity;
+pub use decorated_pot::{DecoratedPotBlockEntity, EVENT_POT_WOBBLES, WobbleStyle};
 pub use enchanting_table::EnchantingTableBlockEntity;
 pub use end_gateway::EndGatewayBlockEntity;
 pub use end_portal::EndPortalBlockEntity;

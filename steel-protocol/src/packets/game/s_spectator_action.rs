@@ -11,8 +11,16 @@ pub struct SSpectatorAction {
 
 impl ReadFrom for SSpectatorAction {
     fn read(data: &mut Cursor<&[u8]>) -> Result<Self> {
-        let spectate_entity_id = Option::<VarInt>::read(data)?.map(|id| id.0);
-        Ok(Self { spectate_entity_id })
+        let raw = VarInt::read(data)?.0;
+        if raw == 0 {
+            Ok(Self {
+                spectate_entity_id: None,
+            })
+        } else {
+            Ok(Self {
+                spectate_entity_id: Some(raw - 1),
+            })
+        }
     }
 }
 
@@ -30,9 +38,10 @@ mod tests {
 
     #[test]
     fn reads_present_entity_id_as_varint() {
-        let mut data = Cursor::new([1, 62].as_slice());
+        // [0xc8, 0x01] = Varint(200)
+        let mut data = Cursor::new([0xc8, 0x01].as_slice());
         let packet = SSpectatorAction::read(&mut data).expect("packet should parse");
 
-        assert_eq!(packet.spectate_entity_id, Some(62));
+        assert_eq!(packet.spectate_entity_id, Some(199));
     }
 }

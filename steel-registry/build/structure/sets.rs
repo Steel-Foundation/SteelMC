@@ -5,10 +5,9 @@
 
 use std::fs;
 
-use rustc_hash::FxHashMap as HashMap;
-
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
+use rustc_hash::FxHashMap as HashMap;
 use serde::Deserialize;
 
 #[derive(Deserialize, Debug)]
@@ -246,7 +245,7 @@ fn resolve_tag(
 
     // Cycle detection
     assert!(
-        !stack.contains(&tag_name.to_string()),
+        !stack.iter().any(|i| i == tag_name),
         "Circular biome tag reference: {stack:?} -> {tag_name}"
     );
     stack.push(tag_name.to_string());
@@ -1086,7 +1085,7 @@ pub(crate) fn build_structures() -> TokenStream {
         let config = generate_structure_config(&structure.config, &key);
 
         statics.push(quote! {
-            static #static_ident: LazyLock<StructureData> = LazyLock::new(|| StructureData {
+            pub static #static_ident: LazyLock<StructureData> = LazyLock::new(|| StructureData {
                 key: #key_token,
                 id: OnceLock::new(),
                 structure_type: #structure_type,

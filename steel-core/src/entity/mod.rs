@@ -1,17 +1,22 @@
 //! This module contains entity-related traits and types.
 
+mod container_user;
+use std::ptr;
 use std::sync::Weak;
 use std::{
-    any::try_as_dyn,
     borrow::Cow,
     sync::{Arc, LazyLock},
 };
 
 use glam::DVec3;
-use rand::{SeedableRng as _, rngs::StdRng};
 use rustc_hash::FxHashSet;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+use text_components::{
+    Modifier as _, TextComponent, interactivity::HoverEvent, translation::TranslatedMessage,
+};
+use uuid::Uuid;
+
 use steel_math::{trig, wrap_degrees};
 use steel_protocol::packets::game::{
     AttributeSnapshot, CDamageEvent, CEntityEvent, CSwingAnimation, CTeleportEntity,
@@ -23,7 +28,7 @@ use steel_registry::blocks::{
 };
 use steel_registry::data_components::DataComponentType;
 use steel_registry::data_components::vanilla_components::{
-    ATTACK_ANIMATION, GLIDER, INTERACT_ANIMATION, SwingAnimation,
+    ATTACK_ANIMATION, CUSTOM_DATA, CUSTOM_NAME, GLIDER, INTERACT_ANIMATION, SwingAnimation,
 };
 use steel_registry::enchantment_effect::EnchantmentEffectComponent;
 use steel_registry::entity_data::{DataValue, EntityPose, HumanoidArm};
@@ -32,10 +37,6 @@ use steel_registry::fluid::{FluidState, FluidStateExt as _};
 use steel_registry::game_events::GameEventRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
-use steel_registry::loot_table::{
-    DamageSourceInfo, EntityEquipmentRef, EntityEquipmentSlots, EntityRef, EntityRefFlags,
-    LootContext, LootTableRef,
-};
 use steel_registry::mob_effect::MobEffectRef;
 use steel_registry::particle_type::{BlockParticleOption, ParticleData};
 use steel_registry::sound_event::SoundEventRef;
@@ -53,15 +54,12 @@ use steel_registry::{RegistryEntry, RegistryExt};
 use steel_registry::{vanilla_attributes, vanilla_fluid_tags, vanilla_items, vanilla_mob_effects};
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
+use steel_utils::random::RandomSource;
 use steel_utils::types::{Difficulty, InteractionHand, UpdateFlags};
 use steel_utils::{
     BlockPos, BlockStateId, ChunkPos, Direction, Downcast as _, ErasedType, Identifier,
     UuidExt as _, WorldAabb, axis::Axis, block_util::FoundRectangle, text::DisplayResolutor,
 };
-use text_components::{
-    Modifier as _, TextComponent, interactivity::HoverEvent, translation::TranslatedMessage,
-};
-use uuid::Uuid;
 
 use crate::behavior::{
     BLOCK_BEHAVIORS, BlockCollisionContext, BlockStateBehaviorExt as _, EntityFallOnContext,
@@ -72,6 +70,9 @@ use crate::chunk_saver::ChunkStorage;
 use crate::entity::attribute::{AttributeMap, AttributeModifier, AttributeModifierOperation};
 use crate::fluid::{LavaFluid, get_fluid_state, get_height};
 use crate::inventory::equipment::EquipmentSlot;
+use crate::loot::{
+    DamageSourceInfo, EntityEquipmentRef, EntityEquipmentSlots, EntityRef, EntityRefFlags,
+};
 use crate::physics::{
     COLLISION_EPSILON, CollisionWorld, EntityPhysicsState, MoveResult, MoverType,
     WorldCollisionProvider, move_entity as resolve_entity_movement,
@@ -79,14 +80,16 @@ use crate::physics::{
 use crate::world::game_event::GameEventContext;
 use crate::world::{ClipBlockShape, ClipFluid, Explosion, LevelReader, World};
 use crate::{enchantment_helper, entity::damage::DamageSource, player::Player};
-
+pub use container_user::ContainerUser;
 use entities::ExperienceOrbEntity;
+pub(crate) use layer::living_entity::component::MAX_EFFECT_AMPLIFIER;
+pub(crate) use layer::living_entity::component::MIN_EFFECT_AMPLIFIER;
 
 pub(crate) const ENTITY_LOAD_MAX_HORIZONTAL_POSITION: f64 = 3.000_051_2E7;
 pub(crate) const ENTITY_LOAD_MAX_VERTICAL_POSITION: f64 = 2.0E7;
 
 /// The default air drag value for entities.
-pub const DEFAULT_AIR_DRAG: f64 = 0.98;
+pub const DEFAULT_AIR_DRAG: f32 = 0.98;
 
 /// Clamps an entity position using vanilla's load-time world-bound limits.
 pub(crate) fn clamp_loaded_entity_position(pos: DVec3) -> DVec3 {
@@ -151,6 +154,10 @@ const BUBBLE_COLUMN_INSIDE_UP_ACCELERATION: f64 = 0.06;
 const BUBBLE_COLUMN_ABOVE_UP_ACCELERATION: f64 = 0.1;
 const DAMAGE_KNOCKBACK_POWER: f64 = 0.4_f32 as f64;
 const KNOCKBACK_DIRECTION_EPSILON_SQ: f64 = 1.0e-5_f32 as f64;
+/// Damage stats are recorded in tenths of a health point.
+pub(crate) const DAMAGE_STAT_SCALE: f32 = 10.0;
+/// Damage stats are only awarded below vanilla's `3.4028235E37F` bound.
+const DAMAGE_STAT_LIMIT: f32 = f32::MAX / DAMAGE_STAT_SCALE;
 const MOVE_TOWARDS_CLOSEST_SPACE_DIRECTIONS: [Direction; 5] = [
     Direction::North,
     Direction::South,
@@ -202,7 +209,7 @@ pub(crate) const fn select_swimming_state(
 }
 
 fn horizontal_distance(vector: DVec3) -> f64 {
-    vector.x.hypot(vector.z)
+    (vector.x * vector.x + vector.z * vector.z).sqrt()
 }
 
 const fn world_aabb_center(aabb: WorldAabb) -> DVec3 {
@@ -227,7 +234,7 @@ fn leash_scan_area(center: DVec3) -> WorldAabb {
 fn transfer_leashables_to_holder(leashables: Vec<SharedEntity>, new_holder: &SharedEntity) -> bool {
     let mut transferred = false;
     for leashable in leashables {
-        let Some(mob) = leashable.as_leashable() else {
+        let Some(mob) = leashable.cast::<dyn Leashable>() else {
             continue;
         };
         if mob.can_have_a_leash_attached_to(new_holder.as_ref()) {
@@ -289,21 +296,6 @@ pub(crate) fn equipment_items_to_packet_items(
         .into_iter()
         .map(|(slot, item_stack)| EquipmentSlotItem { slot, item_stack })
         .collect()
-}
-
-pub(crate) fn aabb_contains_any_liquid(world: &Arc<World>, aabb: WorldAabb) -> bool {
-    (aabb.min_x().floor() as i32..aabb.max_x().ceil() as i32).any(|x| {
-        (aabb.min_y().floor() as i32..aabb.max_y().ceil() as i32).any(|y| {
-            (aabb.min_z().floor() as i32..aabb.max_z().ceil() as i32)
-                .any(|z| !get_fluid_state(world, BlockPos::new(x, y, z)).is_empty())
-        })
-    })
-}
-
-enum BlockEffectSegmentResult {
-    Complete(i32),
-    IterationLimit,
-    Removed,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -483,16 +475,70 @@ fn physics_state_for_move(entity: &dyn Entity) -> EntityPhysicsState {
     })
 }
 
+/// A contiguous block of session entity IDs.
+///
+/// A multipart mob's parts take the IDs directly after their parent's: the client
+/// synthesizes them at `parent_id + 1 ..= parent_id + n` and never receives spawn
+/// packets for them. Worlds tick in parallel, so the block is one locked allocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EntityIdBlock {
+    first: i32,
+    count: u32,
+}
+
+impl EntityIdBlock {
+    /// Returns the ID of the entity that owns the block.
+    #[must_use]
+    pub const fn first(self) -> i32 {
+        self.first
+    }
+
+    /// Returns how many IDs the block reserves in total, including the owner.
+    #[must_use]
+    pub const fn len(self) -> u32 {
+        self.count
+    }
+
+    /// Returns whether the block reserves no IDs at all.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.count == 0
+    }
+
+    /// Returns the ID of the `index`-th sub-entity, `first() + index + 1`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `index` is outside the block, rather than handing out the next entity's ID.
+    #[must_use]
+    pub const fn part(self, index: u32) -> i32 {
+        assert!(
+            index < self.count.saturating_sub(1),
+            "part index outside the reserved block"
+        );
+        self.first.wrapping_add(index.wrapping_add(1) as i32)
+    }
+}
+
+/// Reserves `count` consecutive entity IDs in one lock; see [`EntityIdBlock`].
+#[must_use]
+pub fn reserve_entity_ids(count: u32) -> EntityIdBlock {
+    let mut counter = ENTITY_COUNTER.lock();
+    let first = *counter;
+    *counter = counter.wrapping_add(count as i32);
+    EntityIdBlock { first, count }
+}
+
 /// Allocates a new unique entity ID.
 ///
 /// This is the primary way to get entity IDs for spawning entities.
 /// Thread-safe through the shared counter lock.
+///
+/// Only for types without sub-entities; use [`EntityRegistry::create`] when the type
+/// may be multipart.
 #[must_use]
 pub fn next_entity_id() -> i32 {
-    let mut counter = ENTITY_COUNTER.lock();
-    let id = *counter;
-    *counter = counter.wrapping_add(1);
-    id
+    reserve_entity_ids(1).first()
 }
 
 fn apply_block_effect_segment(
@@ -503,79 +549,59 @@ fn apply_block_effect_segment(
     max_iterations: i32,
     effect_collector: &mut InsideBlockEffectCollector,
     visited_blocks: &mut block_effects::VisitedBlockPositions,
-) -> BlockEffectSegmentResult {
-    let aabb = entity.make_bounding_box_at(to).deflate(1.0E-5);
-    if aabb.is_empty() {
-        return BlockEffectSegmentResult::Complete(0);
-    }
-
-    let mut hit_iteration_limit = false;
-    let Some(iterations) =
-        block_effects::for_each_block_intersected_between(from, to, aabb, |pos, iteration| {
-            if entity.is_removed() {
-                return false;
-            }
-            if iteration >= max_iterations {
-                hit_iteration_limit = true;
-                return false;
-            }
-
-            let state = world.get_block_state(pos);
-            if state.is_air() {
-                return true;
-            }
-
-            let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
-            let fluid_state = state.get_fluid_state();
-            let entity_inside_shape =
-                behavior.get_entity_inside_collision_shape(state, world.as_ref(), pos, entity);
-            let inside_block = block_effects::collided_with_shape_moving_from(
-                entity.make_bounding_box_at(from),
-                from,
-                to,
-                pos,
-                entity_inside_shape,
-            );
-            let inside_fluid = collided_with_fluid(world, fluid_state, pos, from, to, entity);
-
-            if !(inside_block || inside_fluid) || !visited_blocks.insert(pos) {
-                return true;
-            }
-
-            if inside_block {
-                let moved_far = from.distance_squared(to) > 0.999_990_000_000_252_6_f64.powi(2);
-                let is_precise = moved_far || aabb.intersects_block(pos);
-                effect_collector.advance_step(iteration);
-                behavior.entity_inside(state, world, pos, entity, effect_collector, is_precise);
-                if entity.is_removed() {
-                    return false;
-                }
-            }
-
-            if inside_fluid {
-                effect_collector.advance_step(iteration);
-                FLUID_BEHAVIORS
-                    .get_behavior(fluid_state.fluid_id)
-                    .entity_inside(world, pos, entity, effect_collector);
-            }
-            !entity.is_removed()
-        })
-    else {
-        if entity.is_removed() {
-            return BlockEffectSegmentResult::Removed;
+) -> i32 {
+    let aabb = entity
+        .make_bounding_box_at(to)
+        .deflate(f64::from(1.0e-5_f32));
+    // The last iteration that visited a block, as vanilla's `iterations`.
+    let mut last_iteration = 0;
+    block_effects::for_each_block_intersected_between(from, to, aabb, |pos, iteration| {
+        if !entity.is_alive() {
+            return false;
         }
-        return if hit_iteration_limit {
-            BlockEffectSegmentResult::IterationLimit
-        } else {
-            BlockEffectSegmentResult::Complete(0)
-        };
-    };
+        if iteration >= max_iterations {
+            return false;
+        }
+        last_iteration = iteration;
 
-    if entity.is_removed() {
-        BlockEffectSegmentResult::Removed
-    } else {
-        BlockEffectSegmentResult::Complete(iterations)
-    }
+        let state = world.get_block_state(pos);
+        if state.is_air() {
+            return true;
+        }
+
+        let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
+        let fluid_state = state.get_fluid_state();
+        let entity_inside_shape =
+            behavior.get_entity_inside_collision_shape(state, world.as_ref(), pos, entity);
+        let inside_block = block_effects::collided_with_shape_moving_from(
+            entity.make_bounding_box_at(from),
+            from,
+            to,
+            pos,
+            entity_inside_shape,
+        );
+        let inside_fluid = collided_with_fluid(world, fluid_state, pos, from, to, entity);
+
+        if !(inside_block || inside_fluid) || !visited_blocks.insert(pos) {
+            return true;
+        }
+
+        if inside_block {
+            let moved_far = from.distance_squared(to) > 0.999_990_000_000_252_6_f64.powi(2);
+            let is_precise = moved_far || aabb.intersects_block(pos);
+            effect_collector.advance_step(iteration);
+            behavior.entity_inside(state, world, pos, entity, effect_collector, is_precise);
+        }
+
+        if inside_fluid {
+            effect_collector.advance_step(iteration);
+            FLUID_BEHAVIORS
+                .get_behavior(fluid_state.fluid_id)
+                .entity_inside(world, pos, entity, effect_collector);
+        }
+        true
+    });
+    last_iteration + 1
 }
 
 fn relative_on_axis(position: DVec3, axis: Axis, amount: f64) -> DVec3 {
@@ -624,10 +650,6 @@ fn apply_step_on_block(entity: &dyn Entity, world: &Arc<World>) {
     behavior.step_on(effect_state, world, effect_pos, entity);
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "vanilla movement block-effect traversal is easier to audit when kept in one sweep"
-)]
 fn apply_effects_from_block_movements(entity: &dyn Entity, movements: &[EntityMovement]) {
     if !entity.is_affected_by_blocks() {
         return;
@@ -646,189 +668,173 @@ fn apply_effects_from_block_movements(entity: &dyn Entity, movements: &[EntityMo
     for movement in movements.iter().copied() {
         let mut remaining_iterations = 16;
         let delta = movement.to() - movement.from();
+        let mut segment = |from, to, max_iterations| {
+            apply_block_effect_segment(
+                entity,
+                &world,
+                from,
+                to,
+                max_iterations,
+                &mut effect_collector,
+                &mut visited_blocks,
+            )
+        };
         if let Some(original_movement) = movement.axis_dependent_original_movement()
             && delta.length_squared() > 0.0
         {
             let mut segment_from = movement.from();
             for axis in block_effects::axis_step_order(original_movement) {
                 let axis_move = block_effects::component(delta, axis);
-                if axis_move == 0.0 {
-                    continue;
+                if axis_move != 0.0 {
+                    let segment_to = relative_on_axis(segment_from, axis, axis_move);
+                    remaining_iterations -= segment(segment_from, segment_to, remaining_iterations);
+                    segment_from = segment_to;
                 }
-
-                let segment_to = relative_on_axis(segment_from, axis, axis_move);
-                match apply_block_effect_segment(
-                    entity,
-                    &world,
-                    segment_from,
-                    segment_to,
-                    remaining_iterations,
-                    &mut effect_collector,
-                    &mut visited_blocks,
-                ) {
-                    BlockEffectSegmentResult::Complete(iterations) => {
-                        remaining_iterations -= iterations;
-                    }
-                    BlockEffectSegmentResult::IterationLimit => {
-                        apply_block_effect_segment(
-                            entity,
-                            &world,
-                            movement.to(),
-                            movement.to(),
-                            1,
-                            &mut effect_collector,
-                            &mut visited_blocks,
-                        );
-                        finish_inside_block_effects(entity, &mut effect_collector, before_effects);
-                        return;
-                    }
-                    BlockEffectSegmentResult::Removed => {
-                        finish_inside_block_effects(entity, &mut effect_collector, before_effects);
-                        return;
-                    }
-                }
-                segment_from = segment_to;
             }
         } else {
-            match apply_block_effect_segment(
-                entity,
-                &world,
-                movement.from(),
-                movement.to(),
-                remaining_iterations,
-                &mut effect_collector,
-                &mut visited_blocks,
-            ) {
-                BlockEffectSegmentResult::Complete(iterations) => {
-                    remaining_iterations -= iterations;
-                }
-                BlockEffectSegmentResult::IterationLimit => {
-                    apply_block_effect_segment(
-                        entity,
-                        &world,
-                        movement.to(),
-                        movement.to(),
-                        1,
-                        &mut effect_collector,
-                        &mut visited_blocks,
-                    );
-                    finish_inside_block_effects(entity, &mut effect_collector, before_effects);
-                    return;
-                }
-                BlockEffectSegmentResult::Removed => {
-                    finish_inside_block_effects(entity, &mut effect_collector, before_effects);
-                    return;
-                }
-            }
+            remaining_iterations -= segment(movement.from(), movement.to(), 16);
         }
 
         if remaining_iterations <= 0 {
-            apply_block_effect_segment(
-                entity,
-                &world,
-                movement.to(),
-                movement.to(),
-                1,
-                &mut effect_collector,
-                &mut visited_blocks,
-            );
-            finish_inside_block_effects(entity, &mut effect_collector, before_effects);
-            return;
+            segment(movement.to(), movement.to(), 1);
         }
     }
 
     finish_inside_block_effects(entity, &mut effect_collector, before_effects);
 }
 
-mod ageable;
 pub(crate) mod ai;
-mod animal;
 pub mod attribute;
 mod base;
-mod block_attached_entity;
 mod block_effects;
+pub(crate) mod blocks_attacks;
 mod callback;
+mod cast;
 mod combat_rules;
+pub mod component;
 pub mod consume_effect;
 mod conversion;
 pub mod damage;
 pub(crate) mod dismount_helper;
 pub mod entities;
-#[expect(
-    clippy::module_inception,
-    reason = "the entity module mirrors vanilla's Entity class and groups its implementation"
-)]
-mod entity;
 pub mod entity_selector;
 mod fluid_contact;
 #[expect(warnings)]
 #[rustfmt::skip]
 #[path = "generated/entities.rs"]
 mod generated_entities;
+mod hanging_entity;
 mod identity;
 mod inside_block_effects;
 mod item_based_steering;
 mod item_frame;
+pub mod layer;
 mod leash;
-mod living_base;
-mod living_entity;
 mod living_reference;
 mod manager;
-mod mob;
 pub mod mob_effect;
-mod monster;
 mod movement_sync;
+mod neutral_mob;
+mod part;
 mod potion_contents;
-pub mod projectile;
 pub(crate) mod pushing;
 mod reference;
 mod registry;
 pub(crate) mod selector;
+pub(crate) mod shearable;
 mod spawn;
 mod spawn_placements;
 mod storage;
 mod synced_data;
 mod ticking;
 mod tracker;
+pub(crate) mod variant;
+
+pub(crate) use ageable::{Ageable, AgeableMethods};
+pub(crate) use animal::{Animal, AnimalMethods};
+pub(crate) use entity::apply_entity_look_at;
+pub(crate) use entity::nbt_dvec3;
+pub use entity::{
+    AcceptedClientMovement, AcceptedClientMovementOutcome, AsEntity, Entity, EntityBlockContact,
+    EntityBody, EntityCombat, EntityFireAndFreeze, EntityFluids, EntityInteraction, EntityMethods,
+    EntityMotion, EntityPersistence, EntityPortals, EntityProps, EntityRiding, EntitySounds,
+    EntityTable, FromEntityBase, RiderMove,
+};
 
 use crate::portal::{
     PortalKind, PortalProcessResult, PortalProcessor, PortalTicketTarget, TeleportPostAction,
     TeleportTransition, WorldChangeRequest, portal_shape::PortalShape,
 };
-pub(crate) use ageable::{AgeableMob, AgeableMobBase};
-pub(crate) use animal::{Animal, AnimalBase};
 pub use base::{
     DEFAULT_MAX_AIR_SUPPLY, DEFAULT_TICKS_REQUIRED_TO_FREEZE, EntityAmethystStepSound, EntityBase,
     EntityBaseLoad, EntityBaseSaveData, EntityBaseState, EntityFireFreezeState,
     EntityGroundContact, EntityMovement, EntityMovementEmission, EntityMovementFlags,
     EntityMovementProgress, EntityVerticalMovementStateUpdate, MAX_ENTITY_TAGS,
-    PendingWorldChangeToken,
+    PendingWorldChangeToken, WeakSelf,
 };
 pub use callback::{
     EntityChunkCallback, EntityLevelCallback, InactiveEntityCallback, NullEntityCallback,
     PlayerEntityCallback, RemovalReason,
 };
+#[doc(hidden)]
+pub use cast::EntityCapabilityQuery;
+pub use cast::{EntityCast, EntityCastTarget};
 pub use conversion::{AfterConversion, ConversionParams, ConversionType};
-pub(crate) use entity::apply_entity_look_at;
-pub(crate) use entity::nbt_dvec3;
-pub(crate) use entity::position_rider_default;
-pub use entity::{
-    AcceptedClientMovement, AcceptedClientMovementOutcome, Entity, EntityEventSource,
+pub(crate) use layer::{ageable, animal, block_attached, living_entity, mob, monster};
+pub use layer::{entity, projectile};
+
+/// [`Entity`] and the traits that extend it, for `use crate::entity::prelude::*`.
+pub mod prelude {
+    // The layers' `Parts` traits give `.living()`, `.mob()`, `.animal()`,
+    // `.projectile()`, ... on concrete entity types.
+    pub use super::ageable::Parts as _;
+    pub use super::animal::Parts as _;
+    pub use super::block_attached::BlockAttached as _;
+    pub use super::layer::display::Parts as _;
+    // The layer markers an entity type names as its `EntityTable::Layer`.
+    pub use super::layer::hierarchy::*;
+    pub use super::living_entity::Parts as _;
+    pub use super::mob::Parts as _;
+    pub use super::projectile::Parts as _;
+    pub use super::projectile::throwable_item::Parts as _;
+    pub use super::projectile::thrown_potion::ThrownPotion as _;
+    pub use super::{
+        Entity, EntityBlockContact, EntityBody, EntityCast, EntityCombat, EntityFireAndFreeze,
+        EntityFluids, EntityInteraction, EntityMethods, EntityMotion, EntityPersistence,
+        EntityPortals, EntityRiding, EntitySounds, FromEntityBase,
+    };
+}
+pub use living_entity::{Living, LivingMethods, LivingProps, LivingTable};
+pub(crate) use mob::{Mob, MobBase, MobMethods, MobProps, MobSpawnState, MobTable};
+pub(crate) use monster::Enemy;
+pub use projectile::{
+    AbstractWindCharge, EntityHitResult, HurtingProjectileBase, INITIAL_ACCELERATION_POWER,
+    Projectile, ProjectileBase, ProjectileDeflection, ProjectileHit, ProjectileMethods,
+    ProjectileProps, SPLASH_HORIZONTAL_REACH, SPLASH_RANGE_SQ, SPLASH_VERTICAL_REACH,
+    ViewVectorHitResult, compute_margin, get_hit_result_on_view_vector,
+    spawn_projectile_from_rotation, spawn_throwable_item_projectile,
 };
+
+/// `#[derive(Entity)]`; see [`steel_macros::Entity`].
+pub use steel_macros::Entity;
+pub use steel_registry::entity_variant::{HorseMarkings, PandaGene};
+
 pub use fluid_contact::EntityFluidContact;
+pub use hanging_entity::HangingEntity;
 pub use identity::EntityGeneration;
 pub use inside_block_effects::{
     InsideBlockEffectCallback, InsideBlockEffectCollector, InsideBlockEffectType,
 };
-pub(crate) use item_based_steering::{ItemBasedSteering, ItemSteerable};
+pub(crate) use item_based_steering::ItemSteerable;
 pub use item_frame::ItemFrame;
-pub use living_base::{
+pub(crate) use layer::abstract_minecart::AbstractMinecartMethods;
+pub use layer::living_entity::component::{
     ActiveItemUseState, ActiveMobEffect, DEATH_DURATION, DEFAULT_SWING_DURATION,
     HURT_DURATION_TICKS, LivingEntityBase, LivingRotationState, LivingSwingState,
-    LivingTravelInput, MobEffectInstance, MobEffectSyncChange, MobEffectSyncPacket,
-    sync_dirty_mob_effects,
+    LivingTravelInput, MobEffectAddResult, MobEffectInstance, MobEffectSyncChange,
+    MobEffectSyncPacket,
 };
-pub use living_entity::LivingEntity;
+pub use leash::Leashable;
 pub(crate) use manager::EntityCollisionCandidates;
 #[cfg(feature = "benchmark-support")]
 pub use manager::benchmark_support as entity_manager_benchmark_support;
@@ -836,8 +842,6 @@ pub use manager::{
     AddEntityError, ChunkEntityLoadResult, EntityLifecycleChanges, EntityMoveError,
     EntityMoveUpdate, EntityOwnership, EntityVisibility, WorldEntityManager,
 };
-pub(crate) use mob::{Mob, MobBase, PathfinderMob};
-pub(crate) use monster::{Enemy, Monster};
 pub use movement_sync::{
     EntityMovementSyncPacket, EntityMovementSyncPackets, EntityMovementSyncState,
     EntityMovementSyncUpdate, EntityPositionRotSyncPacket, EntityPositionSyncDecision,
@@ -845,17 +849,14 @@ pub use movement_sync::{
     EntityRotationSyncState, EntityVelocitySyncState, POSITION_SYNC_THRESHOLD,
     PackedEntityRotation, ServerEntityMovementSyncState, ServerEntityMovementSyncUpdate,
 };
+pub use neutral_mob::{NeutralMob, NeutralMobBase};
+pub use part::{PartEntity, PartEntityBase};
 pub(crate) use potion_contents::apply_potion_contents;
-pub use projectile::{
-    AbstractThrownPotion, EntityHitResult, Projectile, ProjectileBase, ProjectileDeflection,
-    ProjectileEventSource, ProjectileHit, SPLASH_HORIZONTAL_REACH, SPLASH_RANGE_SQ,
-    SPLASH_VERTICAL_REACH, ThrowableItemProjectile, ThrowableProjectile, ViewVectorHitResult,
-    compute_margin, get_hit_result_on_view_vector, spawn_throwable_item_projectile,
-};
-pub use pushing::{DefaultEntityPush, EntityPushSnapshot};
+pub use pushing::EntityPushSnapshot;
 pub use reference::EntityReference;
-pub(crate) use registry::SpawnRule;
 pub use registry::{ENTITIES, EntityLoadRequest, EntityRegistry, init_entities};
+pub(crate) use registry::{EntityFactory, SpawnRule};
+pub use shearable::Shearable;
 pub(crate) use spawn::{
     AgeableMobGroupData, EntitySpawnError, EntitySpawnPlacement, EntitySpawnReason,
     EntitySpawnRequest, SpawnGroupData, add_spawned_entity, apply_implicit_item_stack_components,
@@ -863,7 +864,7 @@ pub(crate) use spawn::{
 };
 pub(crate) use spawn_placements::SpawnPlacements;
 pub(crate) use storage::{EntityStorage, EntityStorageAddResult};
-pub use synced_data::{EntitySyncedData, LivingEntitySyncedData};
+pub use synced_data::EntitySyncedData;
 pub(crate) use ticking::{snapshot_old_pos_and_rot_for_tick, tick_vehicle_passengers_if};
 pub use tracker::{EntityChangeSenders, EntityTracker};
 
@@ -908,7 +909,7 @@ impl EntityAnchor {
         let position = entity.position();
         match self {
             Self::Feet => position,
-            Self::Eyes => DVec3::new(position.x, entity.get_eye_y(), position.z),
+            Self::Eyes => DVec3::new(position.x, entity.eye_y(), position.z),
         }
     }
 }
@@ -916,7 +917,15 @@ impl EntityAnchor {
 pub(crate) fn start_riding_entities(
     passenger: &SharedEntity,
     entity_to_ride: &SharedEntity,
+    force: bool,
 ) -> bool {
+    if entity_to_ride
+        .id()
+        .eq(&passenger.vehicle().map_or(-1, |v| v.id()))
+    {
+        return false;
+    }
+
     if !entity_to_ride.could_accept_passenger() {
         return false;
     }
@@ -937,25 +946,25 @@ pub(crate) fn start_riding_entities(
         vehicle_entity = vehicle.vehicle();
     }
 
-    if !passenger.can_ride(entity_to_ride.as_ref())
-        || !entity_to_ride.can_add_passenger(passenger.as_ref())
+    if force
+        || passenger.can_ride(entity_to_ride.as_ref())
+            && entity_to_ride.can_add_passenger(passenger.as_ref())
     {
-        return false;
-    }
+        if passenger.is_passenger() {
+            passenger.stop_riding();
+        }
 
-    if passenger.is_passenger() {
-        passenger.stop_riding();
+        passenger.set_pose(EntityPose::Standing);
+        EntityBase::start_riding_relationship(entity_to_ride, passenger);
+        if let Some(mob) = passenger.cast::<Mob<'_>>()
+            && mob.leashable().is_leashed()
+        {
+            mob.leashable().drop_leash();
+        }
+        // TODO: Emit ENTITY_MOUNT game event and riding advancement trigger once those foundations exist.
+        return true;
     }
-
-    passenger.set_pose(EntityPose::Standing);
-    EntityBase::start_riding_relationship(entity_to_ride, passenger);
-    if let Some(mob) = passenger.as_mob()
-        && mob.is_leashed()
-    {
-        mob.drop_leash();
-    }
-    // TODO: Emit ENTITY_MOUNT game event and riding advancement trigger once those foundations exist.
-    true
+    false
 }
 
 pub(crate) fn change_entity_world(
@@ -977,16 +986,18 @@ pub(crate) fn change_entity_world(
         return None;
     }
 
-    let changed = if entity.as_player().is_some() {
-        let Some(player) = source_world.players.get_by_entity_id(entity.id()) else {
+    let changed = if let Some(expected) = entity.cast::<Player>() {
+        let Some(player) = source_world
+            .players
+            .get_by_entity_id(entity.id())
+            .filter(|player| ptr::eq(player.as_ref(), expected))
+        else {
             tracing::error!(
                 entity_id = entity.id(),
                 "Refusing player world change for an unregistered player entity"
             );
             return None;
         };
-        // Vanilla `ServerPlayer.teleport` keeps the live player/connection identity
-        // and sends respawn/player-position packets instead of recreating from entity NBT.
         if !player.change_world_within_domain(teleport_transition) {
             return None;
         }
@@ -1075,7 +1086,7 @@ fn send_teleport_transition_to_riding_players(
         .controlling_passenger()
         .map(|controller| controller.id());
     for passenger in indirect_passengers(entity) {
-        let Some(player) = passenger.as_player() else {
+        let Some(player) = passenger.cast::<Player>() else {
             continue;
         };
         let packet = if Some(passenger.id()) == controller_id {
@@ -1214,7 +1225,7 @@ fn teleport_entity_cross_world(
     }
     if new_entity.entity_type() == &vanilla_entities::ENDER_PEARL
         && let Some(owner) = &projectile_owner
-        && let Some(player) = owner.as_player()
+        && let Some(player) = owner.cast::<Player>()
     {
         player.register_ender_pearl(&new_entity);
     }
@@ -1249,17 +1260,20 @@ fn teleport_set_position(
 
     match commit {
         TeleportPositionCommit::Managed => entity.try_set_position(position)?,
-        TeleportPositionCommit::Local => entity.base().set_position_local(position),
+        TeleportPositionCommit::Local => entity.set_position_local(position),
     }
-    entity.set_rotation(rotation);
-    if let Some(living) = entity.as_living_entity() {
-        living.set_y_head_rot(rotation.0);
-    }
+    apply_teleport_motion(entity, rotation, velocity);
+    Ok(())
+}
+
+pub(crate) fn apply_teleport_motion(entity: &dyn Entity, rotation: (f32, f32), velocity: DVec3) {
+    entity.base().set_y_rot(rotation.0);
+    entity.set_y_head_rot(rotation.0);
+    entity.base().set_x_rot(rotation.1);
     entity.set_old_position_to_current();
     entity.base().set_old_rotation_to_current();
     entity.set_velocity(velocity);
     entity.base().clear_movement_this_tick();
-    Ok(())
 }
 
 fn passenger_transition(
@@ -1359,11 +1373,11 @@ fn apply_post_teleport_transition(entity: &dyn Entity, teleport_transition: &Tel
 }
 
 fn remove_after_changing_dimensions(entity: &dyn Entity) {
-    let Some(mob) = entity.as_mob() else {
+    let Some(mob) = entity.cast::<Mob<'_>>() else {
         return;
     };
 
-    mob.remove_leash();
+    mob.leashable().remove_leash();
     for slot in EquipmentSlot::ALL {
         mob.living_base()
             .equipment()
@@ -1376,37 +1390,43 @@ fn remove_after_changing_dimensions(entity: &dyn Entity) {
 /// the equipment lock while the table rolls.
 ///
 /// Locks the entity's equipment (a player's inventory), so callers must not already hold it.
-pub(crate) fn living_loot_equipment<E: LivingEntity + ?Sized>(entity: &E) -> EntityEquipmentSlots {
-    // TODO: Read live equipment once loot contexts can do so safely.
+pub(crate) fn living_loot_equipment(entity: &Living<'_>) -> EntityEquipmentSlots {
     entity.living_base().equipment().lock().snapshot()
 }
 
 /// [`living_loot_equipment`] for any entity; `None` for non-living entities.
 pub(crate) fn loot_equipment(entity: &dyn Entity) -> Option<EntityEquipmentSlots> {
-    entity.as_living_entity().map(living_loot_equipment)
+    entity
+        .cast::<Living<'_>>()
+        .map(|living| living_loot_equipment(&living))
 }
 
 pub(crate) fn entity_loot_ref<'a>(
     entity: &'a dyn Entity,
     equipment: Option<&'a EntityEquipmentSlots>,
 ) -> EntityRef<'a> {
-    let living_entity = entity.as_living_entity();
-    let sheep = living_entity.and_then(LivingEntity::sheep_loot_state);
+    let living_entity = entity.cast::<Living<'_>>();
+    let sheep = living_entity.and_then(|living| living.sheep_loot_state());
     EntityRef {
+        entity: Some(entity),
         entity_type: Some(&entity.entity_type().key),
         flags: EntityRefFlags {
             is_on_fire: entity.is_on_fire(),
             is_sneaking: entity.is_crouching(),
-            is_sprinting: living_entity.is_some_and(LivingEntity::is_sprinting),
+            is_sprinting: living_entity.is_some_and(|living| living.is_sprinting()),
             is_swimming: entity.is_swimming(),
-            is_baby: living_entity.is_some_and(LivingEntity::is_baby),
+            is_baby: living_entity.is_some_and(|living| living.is_baby()),
         },
         equipment: equipment.map(EntityEquipmentRef::new),
         // TODO: Include custom name once loot contexts can snapshot entity data.
         custom_name: None,
         sheep_color: sheep.map(|(color, _)| color),
         sheep_sheared: sheep.map(|(_, sheared)| sheared),
-        chicken_variant: living_entity.and_then(LivingEntity::chicken_loot_variant),
+        fishing_hook_open_water: entity
+            .downcast_ref::<entities::FishingHookEntity>()
+            .map(entities::FishingHookEntity::is_open_water_fishing),
+        chicken_variant: living_entity.and_then(|living| living.chicken_loot_variant()),
+        mooshroom_variant: living_entity.and_then(|living| living.mooshroom_loot_variant()),
     }
 }
 
@@ -1419,7 +1439,7 @@ pub fn leashables_leashed_to_holder_in_area_near_position(
     let holder_id = holder.id();
     let scan_area = leash_scan_area(pos);
     world.get_entities_in_aabb_matching(&scan_area, |entity| {
-        entity.as_leashable().is_some_and(|mob| {
+        entity.cast::<dyn Leashable>().is_some_and(|mob| {
             mob.leash_holder()
                 .is_some_and(|holder| holder.id() == holder_id)
         })
@@ -1427,10 +1447,7 @@ pub fn leashables_leashed_to_holder_in_area_near_position(
 }
 
 /// Returns the living entity that will be credited with killing this entity.
-pub(crate) fn get_kill_credit<E: LivingEntity + ?Sized>(
-    entity: &E,
-    world: &World,
-) -> Option<SharedEntity> {
+pub(crate) fn get_kill_credit(entity: &Living<'_>, world: &World) -> Option<SharedEntity> {
     if entity.last_hurt_by_player_uuid().is_some() {
         entity.living_base().last_hurt_by_player(world)
     } else {

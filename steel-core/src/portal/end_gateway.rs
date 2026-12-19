@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+
 use steel_protocol::packets::game::RelativeMovement;
 use steel_registry::vanilla_entities;
 use steel_utils::{BlockPos, ChunkPos, Downcast as _, SectionPos};
@@ -228,7 +229,7 @@ fn gateway_transition(
     let is_ender_pearl = entity.entity_type() == &vanilla_entities::ENDER_PEARL;
     TeleportTransition {
         target_world: Arc::clone(world),
-        position: block_bottom_center(destination),
+        position: destination.get_bottom_center(),
         rotation: (0.0, 0.0),
         velocity: DVec3::ZERO,
         relatives: if is_ender_pearl {
@@ -287,19 +288,16 @@ fn xz_direction(pos: BlockPos) -> DVec3 {
     }
 }
 
-fn block_bottom_center(pos: BlockPos) -> DVec3 {
-    let (x, y, z) = pos.get_bottom_center();
-    DVec3::new(x, y, z)
-}
-
 #[cfg(test)]
 mod tests {
+    use glam::DVec3;
+
+    use steel_utils::{BlockPos, ChunkPos};
+
     use super::{
         EXIT_PORTAL_SEARCH_LIMIT, chunks_for_block_square, exit_search_candidate_chunks,
         xz_direction,
     };
-    use glam::DVec3;
-    use steel_utils::{BlockPos, ChunkPos};
 
     #[test]
     fn zero_gateway_position_has_zero_search_direction() {

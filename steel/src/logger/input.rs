@@ -1,7 +1,11 @@
-use crate::SERVER;
-use crate::logger::history::History;
-use crate::logger::search::ReverseSearch;
-use crate::logger::{CommandLogger, LogState, Move, terminal_width};
+use std::time::Duration;
+use std::{
+    fmt::Write as _,
+    io::{Result, Write, stdin},
+    mem,
+    sync::Arc,
+};
+
 use crossterm::{
     clipboard::CopyToClipboard,
     cursor::SetCursorStyle::{BlinkingBar, BlinkingBlock, DefaultUserShape},
@@ -9,16 +13,16 @@ use crossterm::{
     execute,
     terminal::{Clear, ClearType, disable_raw_mode, enable_raw_mode},
 };
-use std::time::Duration;
-use std::{
-    fmt::Write as _,
-    io::{Result, Write},
-    sync::Arc,
-};
-use steel_core::command::sender::CommandSender;
 use tokio::sync::RwLockWriteGuard;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::task::spawn_blocking;
+
+use steel_core::command::sender::CommandSender;
+
+use crate::SERVER;
+use crate::logger::history::History;
+use crate::logger::search::ReverseSearch;
+use crate::logger::{CommandLogger, LogState, Move, terminal_width};
 
 enum ExtendedKey {
     Generic(KeyEvent),
@@ -30,6 +34,10 @@ enum ExtendedKey {
 impl CommandLogger {
     /// Main entry of the input process
     pub async fn input_main(self: Arc<Self>) -> Result<()> {
+        if !self.interactive {
+            return self.plain_input_main().await;
+        }
+
         let (tx, rx) = mpsc::unbounded_channel();
         enable_raw_mode()?;
         Arc::clone(&self).input_receiver(tx);
@@ -37,6 +45,24 @@ impl CommandLogger {
         let result = self.input_key(rx).await;
         stopped.cancel();
         result
+    }
+
+    async fn plain_input_main(self: Arc<Self>) -> Result<()> {
+        let cancel_token = self.cancel_token.clone();
+        spawn_blocking(move || {
+            for line in stdin().lines().map_while(Result::ok) {
+                if cancel_token.is_cancelled() {
+                    break;
+                }
+                let line = line.trim_end_matches('\r');
+                if !line.trim().is_empty() {
+                    dispatch_command(line.to_owned());
+                }
+            }
+        });
+        self.cancel_token.cancelled().await;
+        self.stopped.cancel();
+        Ok(())
     }
 
     fn input_receiver(self: Arc<Self>, tx: UnboundedSender<ExtendedKey>) {
@@ -49,6 +75,12 @@ impl CommandLogger {
 
                 if let Ok(true) = poll(Duration::from_millis(50)) {
                     let event = read().expect("Event bug; Cannot read event.");
+                    // Flush typed chars before any non-char key so Enter sees them.
+                    let typed_char = matches!(event, Event::Key(KeyEvent { code: KeyCode::Char(_), modifiers, .. })
+                        if !modifiers.contains(KeyModifiers::CONTROL));
+                    if !typed_char && !string.is_empty() {
+                        tx.send(ExtendedKey::String(mem::take(&mut string))).ok();
+                    }
                     // On Windows, crossterm sends both Press and Release events.
                     // Only handle Press events to avoid duplicate input.
                     match event {
@@ -73,8 +105,7 @@ impl CommandLogger {
                     }
                 }
                 if !string.is_empty() {
-                    tx.send(ExtendedKey::String(string.clone())).ok();
-                    string = String::new();
+                    tx.send(ExtendedKey::String(mem::take(&mut string))).ok();
                 }
             }
         });
@@ -384,10 +415,15 @@ fn send_state(mut lock: RwLockWriteGuard<'_, LogState>) {
     lock.history.push(message.clone());
     lock.reset().ok();
     drop(lock);
+    dispatch_command(message);
+}
+
+fn dispatch_command(message: String) {
     steel_utils::console!("{}", message);
     if let Some(server) = SERVER.get()
         && server
-            .submit_command(CommandSender::Console, message)
+            // None because console can't be reported to Microsoft (no signed messages)
+            .submit_command(CommandSender::Console, message, None)
             .is_err()
     {
         log::warn!("Command queue is full");

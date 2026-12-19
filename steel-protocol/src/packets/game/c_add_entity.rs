@@ -1,11 +1,12 @@
 //! Packet sent to spawn an entity (including players) for the client.
 
 use glam::DVec3;
+use uuid::Uuid;
+
 use steel_macros::ClientPacket;
 use steel_registry::packets::play::C_ADD_ENTITY;
 use steel_utils::codec::{LpVec3, VarInt};
 use steel_utils::serial::WriteTo;
-use uuid::Uuid;
 
 /// Spawns an entity on the client.
 #[derive(ClientPacket, Clone, Debug)]

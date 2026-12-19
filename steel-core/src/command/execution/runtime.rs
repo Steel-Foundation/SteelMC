@@ -8,40 +8,49 @@
 
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
+use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
+
+use steel_registry::damage_type::DamageTypeRef;
+use steel_registry::data_components::vanilla_components::SwingAnimationType;
+use steel_registry::mob_effect::MobEffectRef;
+use steel_registry::{
+    enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
+    timeline::TimelineRef, world_clock::WorldClockRef,
+};
+use steel_utils::{DowncastType, Identifier, nbt::NbtPath, translations, types::GameType};
+
 use super::{
     BiomeOrTag, BlockInput, BlockPredicate, ChainModifiers, CommandResultSuspension, CommandSource,
     Coordinates, ExecutionCommandSource, ExecutionControl, GameProfileArgument, IntRange,
-    ItemPredicate, PermissionGroupName, ScoreHolderArgument, ScoreHolderWildcard,
-    SteelArgumentType, StructureOrTagKey, WorldArgument,
+    ItemPredicate, PermissionCollectionName, PermissionGroupName, PoiOrTag, ScoreHolderArgument,
+    ScoreHolderWildcard, SteelArgumentType, StructureOrTagKey, WorldArgument,
     argument::{
-        ComponentValue, CoordinateAxes, DomainValue, EnchantmentValue, EntityTypeValue,
-        GameModeValue, IdentifierValue, ItemStackValue, NbtPathValue, ObjectiveValue,
-        SteelArgumentValue, TimeValue, TimelineValue, WorldClockValue,
+        AdvancementValue, ComponentValue, CoordinateAxes, DamageTypeValue, DomainValue,
+        EnchantmentValue, EntityTypeValue, GameModeValue, IdentifierValue, ItemStackValue,
+        MessageValue, NbtPathValue, ObjectiveValue, SteelArgumentValue, TimeValue, TimelineValue,
+        WorldClockValue,
     },
+    message::Message,
     selector::EntitySelector,
 };
 use crate::command::brigadier::{
     ArgumentSuggestionContext, CommandContext, CommandNodeBuilder, CommandRedirectTarget,
     CommandRuntime, CommandSyntaxError, ContextChain,
 };
-use crate::command::execution::argument::{AdvancementValue, DamageTypeValue};
+use crate::command::execution::argument::{CompoundTagValue, DurationValue, MobEffectValue};
 use crate::command::incorrectly_typed_argument;
 use crate::{
     chunk::heightmap::HeightmapType,
     entity::{EntityAnchor, SharedEntity},
-    permission::{PermissionMetadataExpression, PermissionRuleExpression},
+    permission::{
+        PermissionCollectionMember, PermissionGroupRule, PermissionMetadataExpression,
+        PermissionRuleExpression,
+    },
     player::Player,
     scoreboard::ScoreHolder,
 };
-use steel_registry::advancement::registry::AdvancementRef;
-use steel_registry::damage_type::DamageTypeRef;
-use steel_registry::data_components::vanilla_components::SwingAnimationType;
-use steel_registry::{
-    enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
-    timeline::TimelineRef, world_clock::WorldClockRef,
-};
-use steel_utils::{DowncastType, Identifier, nbt::NbtPath, translations, types::GameType};
-use text_components::TextComponent;
 
 /// Runtime model interpreted by Steel's tick-owned command scheduler.
 pub(crate) struct SteelCommandRuntime;
@@ -241,6 +250,12 @@ where
         self.typed_argument::<TimeValue>(name).map(|value| value.0)
     }
 
+    /// Returns a parsed duration
+    pub(crate) fn duration(&self, name: &str) -> Result<DateTime<Utc>, CommandSyntaxError> {
+        self.typed_argument::<DurationValue>(name)
+            .map(|value| value.0)
+    }
+
     pub(crate) fn swing_animation(
         &self,
         name: &str,
@@ -284,6 +299,10 @@ where
     }
 
     pub(crate) fn biome_or_tag(&self, name: &str) -> Result<&BiomeOrTag, CommandSyntaxError> {
+        self.typed_argument(name)
+    }
+
+    pub(crate) fn poi_or_tag(&self, name: &str) -> Result<&PoiOrTag, CommandSyntaxError> {
         self.typed_argument(name)
     }
 
@@ -336,6 +355,11 @@ where
             .map(|value| value.0)
     }
 
+    pub(crate) fn mob_effect(&self, name: &str) -> Result<MobEffectRef, CommandSyntaxError> {
+        self.typed_argument::<MobEffectValue>(name)
+            .map(|value| value.0)
+    }
+
     pub(crate) fn item_stack(&self, name: &str) -> Result<&ItemStack, CommandSyntaxError> {
         self.typed_argument::<ItemStackValue>(name)
             .map(|value| &value.0)
@@ -347,6 +371,11 @@ where
 
     pub(crate) fn text_component(&self, name: &str) -> Result<&TextComponent, CommandSyntaxError> {
         self.typed_argument::<ComponentValue>(name)
+            .map(|value| &value.0)
+    }
+
+    pub(crate) fn compound_tag(&self, name: &str) -> Result<&NbtCompound, CommandSyntaxError> {
+        self.typed_argument::<CompoundTagValue>(name)
             .map(|value| &value.0)
     }
 
@@ -370,9 +399,9 @@ where
             .map(|value| value.0)
     }
 
-    pub(crate) fn advancement(&self, name: &str) -> Result<AdvancementRef, CommandSyntaxError> {
+    pub(crate) fn advancement(&self, name: &str) -> Result<Identifier, CommandSyntaxError> {
         self.typed_argument::<AdvancementValue>(name)
-            .map(|value| value.0)
+            .map(|value| value.0.clone())
     }
 
     pub(crate) fn entity_selector(
@@ -409,6 +438,31 @@ where
     ) -> Result<&PermissionGroupName, CommandSyntaxError> {
         self.typed_argument(name)
     }
+
+    pub(crate) fn permission_group_rule(
+        &self,
+        name: &str,
+    ) -> Result<&PermissionGroupRule, CommandSyntaxError> {
+        self.typed_argument(name)
+    }
+
+    pub(crate) fn permission_collection(
+        &self,
+        name: &str,
+    ) -> Result<&PermissionCollectionName, CommandSyntaxError> {
+        self.typed_argument(name)
+    }
+
+    pub(crate) fn permission_collection_member(
+        &self,
+        name: &str,
+    ) -> Result<&PermissionCollectionMember, CommandSyntaxError> {
+        self.typed_argument(name)
+    }
+
+    pub(crate) fn message(&self, name: &str) -> Result<&Message, CommandSyntaxError> {
+        Ok(&self.typed_argument::<MessageValue>(name)?.0)
+    }
 }
 
 impl<S> SteelSuggestionContext<'_, S> {
@@ -419,9 +473,9 @@ impl<S> SteelSuggestionContext<'_, S> {
     }
 
     /// Returns a parsed advancement argument.
-    pub(crate) fn advancement(&self, name: &str) -> Result<AdvancementRef, CommandSyntaxError> {
+    pub(crate) fn advancement(&self, name: &str) -> Result<Identifier, CommandSyntaxError> {
         self.typed_argument::<AdvancementValue>(name)
-            .map(|value| value.0)
+            .map(|value| value.0.clone())
     }
 }
 

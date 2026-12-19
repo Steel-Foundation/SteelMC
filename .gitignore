@@ -1,9 +1,12 @@
 # Build/Generated
 /target
+/tools/class-flattener/target
+/tools/import-policy/target
 /steel-registry/src/generated
 /steel-utils/src/generated
 /steel-core/src/behavior/generated
 /steel-core/src/entity/generated
+/steel-core/src/permission/generated
 /steel-worldgen/src/generated
 /steel-utils/build_assets/builtin_datapacks
 /steel-utils/build_assets/.asset-extract.lock
@@ -19,10 +22,10 @@
 /config
 /.tmp
 /.logs
+/debug
 /world
 /saves
 /players
-/script/.gitcraft-tmp
 
 # Misc
 CLAUDE.md
@@ -53,3 +56,5 @@ rustc-ice-*
 .DS_STORE
 .gitcraft-tmp/
 /.vs
+
+/steel-core/src/loot/generated

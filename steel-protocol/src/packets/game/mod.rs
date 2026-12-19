@@ -21,19 +21,24 @@ mod c_entity_event;
 mod c_entity_position_sync;
 mod c_explode;
 mod c_game_event;
+mod c_game_rule_values;
 mod c_hurt_animation;
 mod c_level_event;
 mod c_level_particles;
 mod c_login;
+mod c_map_item_data;
 mod c_move_entity;
 mod c_move_vehicle;
 mod c_open_screen;
 mod c_open_sign_editor;
 mod c_player_abilities;
+mod c_player_combat_end;
+mod c_player_combat_enter;
 mod c_player_combat_kill;
 mod c_player_info_update;
 mod c_player_look_at;
 mod c_player_position;
+mod c_projectile_power;
 mod c_remove_entities;
 mod c_remove_mob_effect;
 mod c_remove_player_info;
@@ -54,6 +59,7 @@ mod c_set_health;
 mod c_set_held_slot;
 mod c_set_passengers;
 mod c_set_player_inventory;
+mod c_set_player_team;
 mod c_set_subtitle_text;
 mod c_set_time;
 mod c_set_title_text;
@@ -69,6 +75,7 @@ mod c_ticking_step;
 mod c_update_advancement;
 mod c_update_attributes;
 mod c_update_mob_effect;
+mod c_update_recipes;
 mod chat;
 mod chunk;
 mod s_accept_teleportation;
@@ -132,11 +139,13 @@ pub use c_explode::{
 };
 pub use c_game_event::CGameEvent;
 pub use c_game_event::GameEventType;
+pub use c_game_rule_values::CGameRuleValues;
 pub use c_hurt_animation::CHurtAnimation;
 pub use c_level_event::CLevelEvent;
 pub use c_level_particles::{CLevelParticles, RandomizationType};
 pub use c_login::CLogin;
 pub use c_login::CommonPlayerSpawnInfo;
+pub use c_map_item_data::{CMapItemData, MapDecoration, MapPatch};
 pub use c_move_entity::{
     CMoveEntityPos, CMoveEntityPosRot, CMoveEntityRot, DeltaStep, PackedEntityDelta, VecDelta,
     calc_delta, to_angle_byte,
@@ -145,6 +154,8 @@ pub use c_move_vehicle::CMoveVehicle;
 pub use c_open_screen::COpenScreen;
 pub use c_open_sign_editor::COpenSignEditor;
 pub use c_player_abilities::{CPlayerAbilities, ability_flags};
+pub use c_player_combat_end::CPlayerCombatEnd;
+pub use c_player_combat_enter::CPlayerCombatEnter;
 pub use c_player_combat_kill::CPlayerCombatKill;
 pub use c_player_info_update::{
     CPlayerInfoUpdate, PLAYER_INFO_INIT_ACTIONS, PlayerInfoAction, PlayerInfoEntry,
@@ -152,6 +163,7 @@ pub use c_player_info_update::{
 };
 pub use c_player_look_at::{CPlayerLookAt, LookAtAnchor};
 pub use c_player_position::{CPlayerPosition, RelativeMovement};
+pub use c_projectile_power::CProjectilePower;
 pub use c_remove_entities::CRemoveEntities;
 pub use c_remove_mob_effect::CRemoveMobEffect;
 pub use c_remove_player_info::CRemovePlayerInfo;
@@ -172,6 +184,10 @@ pub use c_set_health::CSetHealth;
 pub use c_set_held_slot::CSetHeldSlot;
 pub use c_set_passengers::CSetPassengers;
 pub use c_set_player_inventory::CSetPlayerInventory;
+pub use c_set_player_team::{
+    CSetPlayerTeam, PlayerTeamMethod, PlayerTeamOptions, PlayerTeamParameters, TeamCollisionRule,
+    TeamColor, TeamVisibility,
+};
 pub use c_set_subtitle_text::CSetSubtitleText;
 pub use c_set_time::CSetTime;
 pub use c_set_title_text::CSetTitleText;
@@ -189,10 +205,11 @@ pub use c_update_attributes::{
     AttributeModifierData, AttributeModifierOperation, AttributeSnapshot, CUpdateAttributes,
 };
 pub use c_update_mob_effect::{CUpdateMobEffect, MobEffectPacketFlags};
+pub use c_update_recipes::CUpdateRecipes;
 pub use chat::{
     ArgumentSignature, CDisguisedChat, CPlayerChat, CSystemChat, ChatTypeBound, FilterType,
-    LastSeenMessagesUpdate, PreviousMessage, ProtocolRemoteChatSessionData, SChat, SChatAck,
-    SChatCommand, SChatCommandSigned, SChatSessionUpdate,
+    LastSeenMessagesUpdate, MessageSignature, PreviousMessage, ProtocolRemoteChatSessionData,
+    SChat, SChatAck, SChatCommand, SChatCommandSigned, SChatSessionUpdate,
 };
 pub use chunk::{
     BlockEntityInfo, CChunkBatchFinished, CChunkBatchStart, CForgetLevelChunk,

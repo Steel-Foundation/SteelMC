@@ -1,11 +1,12 @@
 //! Incremental Full-neighborhood tracking for chunk ticking readiness.
 
 use std::{
-    mem,
+    mem, ptr,
     sync::{Arc, Weak},
 };
 
 use rustc_hash::{FxHashMap, FxHashSet};
+
 use steel_utils::{ChunkPos, locks::SyncMutex};
 
 use super::chunk_holder::{ChunkHolder, ChunkSaveDependency};
@@ -74,17 +75,12 @@ pub(crate) enum FullNeighborhoodError {
     },
 }
 
-struct PendingReadiness {
-    holder: Weak<ChunkHolder>,
-    _save_dependency: ChunkSaveDependency,
-}
-
 #[derive(Default)]
 pub(crate) struct FullNeighborhoodIndex {
     contributors: FxHashMap<ChunkPos, Weak<ChunkHolder>>,
     counts: FxHashMap<ChunkPos, FullNeighborhoodCounts>,
     dirty_centers: FxHashSet<ChunkPos>,
-    pending_readiness: FxHashMap<ChunkPos, PendingReadiness>,
+    pending_readiness: FxHashMap<ChunkPos, ChunkSaveDependency>,
 }
 
 impl FullNeighborhoodIndex {
@@ -94,7 +90,7 @@ impl FullNeighborhoodIndex {
         holder: Option<&Arc<ChunkHolder>>,
     ) -> Result<(), FullNeighborhoodError> {
         let unchanged = match (self.contributors.get(&pos), holder) {
-            (Some(current), Some(holder)) => current.ptr_eq(&Arc::downgrade(holder)),
+            (Some(current), Some(holder)) => ptr::eq(current.as_ptr(), Arc::as_ptr(holder)),
             (None, None) => true,
             (Some(_), None) | (None, Some(_)) => false,
         };
@@ -116,10 +112,11 @@ impl FullNeighborhoodIndex {
         pos: ChunkPos,
         holder: &Arc<ChunkHolder>,
     ) -> Result<(), FullNeighborhoodError> {
-        let expected = Arc::downgrade(holder);
         match self.contributors.get(&pos) {
             None => Ok(()),
-            Some(current) if current.ptr_eq(&expected) => self.remove_contributor(pos),
+            Some(current) if ptr::eq(current.as_ptr(), Arc::as_ptr(holder)) => {
+                self.remove_contributor(pos)
+            }
             Some(_) => Err(FullNeighborhoodError::ContributorIdentityMismatch { pos }),
         }
     }
@@ -258,22 +255,16 @@ impl FullNeighborhoodIndex {
     }
 
     pub(crate) fn ensure_pending_readiness(&mut self, pos: ChunkPos, holder: &Arc<ChunkHolder>) {
-        let holder_weak = Arc::downgrade(holder);
         if self
             .pending_readiness
             .get(&pos)
-            .is_some_and(|pending| pending.holder.ptr_eq(&holder_weak))
+            .is_some_and(|pending| Arc::ptr_eq(pending.holder(), holder))
         {
             return;
         }
 
-        self.pending_readiness.insert(
-            pos,
-            PendingReadiness {
-                holder: holder_weak,
-                _save_dependency: holder.add_save_dependency(),
-            },
-        );
+        self.pending_readiness
+            .insert(pos, holder.add_save_dependency());
     }
 
     pub(crate) fn clear_pending_readiness(&mut self, pos: ChunkPos) {

@@ -1,4 +1,5 @@
 use std::sync::Arc;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty};
@@ -7,12 +8,11 @@ use steel_utils::axis::Axis;
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::BlockRef;
 use crate::behavior::block::{BlockBehavior, default_can_be_replaced};
 use crate::behavior::blocks::MultifaceBlock;
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
-
-use super::BlockRef;
 
 /// Vanilla `VineBlock` survival and neighbor shape updates.
 #[block_behavior]
@@ -399,9 +399,10 @@ impl BlockBehavior for VineBlock {
 
 #[cfg(test)]
 mod tests {
+    use steel_registry::init_vanilla_registry;
+
     use super::*;
     use crate::test_support::TestLevel;
-    use steel_registry::init_vanilla_registry;
 
     #[test]
     fn face_count_matches_vanilla_replacement_limit() {

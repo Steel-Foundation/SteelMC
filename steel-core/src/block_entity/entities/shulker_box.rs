@@ -9,14 +9,13 @@ use simdnbt::{
     borrow::{BaseNbtCompound, NbtCompound as NbtCompoundView},
     owned::{NbtCompound, NbtList, NbtTag},
 };
+
 use steel_registry::{
-    ItemStackTemplate, REGISTRY,
+    REGISTRY,
     blocks::{
         behavior::PushReaction, block_state_ext::BlockStateExt, properties::BlockStateProperties,
     },
-    data_components::{
-        DataComponentMap, DataComponentPatch, ItemContainerContents, vanilla_components::CONTAINER,
-    },
+    data_components::{DataComponentMap, ItemContainerContents, vanilla_components::CONTAINER},
     item_stack::ItemStack,
     vanilla_block_entity_types,
 };
@@ -174,7 +173,7 @@ impl ShulkerBoxBlockEntity {
                 direction,
                 animation.old_progress(),
                 animation.progress(),
-                DVec3::from(pos.get_bottom_center()),
+                pos.get_bottom_center(),
             )
         };
 
@@ -195,16 +194,11 @@ impl ShulkerBoxBlockEntity {
         }
     }
 
-    /// Builds a shulker box item containing the stored inventory.
+    /// Builds the shulker box item dropped by a player who normally skips block drops.
     pub fn shulker_box_as_item(&self, state: BlockStateId) -> ItemStack {
-        let block_item = REGISTRY.items.by_block(state.get_block());
-
-        let contents = self.container_contents();
-
-        let mut patch = DataComponentPatch::new();
-        patch.set(CONTAINER, contents);
-
-        ItemStack::with_count_and_patch(block_item, 1, patch)
+        let mut item = ItemStack::new(REGISTRY.items.by_block(state.get_block()));
+        item.apply_components(self.collect_components(), |_| true);
+        item
     }
 
     /// Calculates the bounding box of a shulker during its opening animation.
@@ -255,14 +249,9 @@ impl ShulkerBoxBlockEntity {
 
         let direction = state.get_value(ShulkerBoxBlock::FACING);
 
-        let lid_open_bounding_box: WorldAabb = Self::get_progress_delta_aabb(
-            1.0,
-            direction,
-            0.0,
-            0.5,
-            DVec3::from(pos.get_bottom_center()),
-        )
-        .deflate(1.0E-6);
+        let lid_open_bounding_box: WorldAabb =
+            Self::get_progress_delta_aabb(1.0, direction, 0.0, 0.5, pos.get_bottom_center())
+                .deflate(1.0E-6);
 
         let collision = WorldCollisionProvider::new(world);
         !collision.has_block_collision(&lid_open_bounding_box)
@@ -274,28 +263,14 @@ impl ShulkerBoxBlockEntity {
         self.container.lock().is_empty()
     }
 
-    /// Collect all the items inside the shulker box into an `ItemContainerContents`
-    ///
-    /// # Panics
-    /// Panics if shulker box somehow has more than 256 slots. This should never happen
-    #[must_use]
-    pub fn container_contents(&self) -> ItemContainerContents {
-        let container = self.container.lock();
-
-        let size = container.get_container_size();
-        let slots: Vec<Option<ItemStackTemplate>> = (0..size)
-            .map(|i| {
-                let item = container.get_item(i);
-                if item.is_empty() {
-                    None
-                } else {
-                    ItemStackTemplate::from_stack(item).ok()
-                }
-            })
-            .collect();
-
-        ItemContainerContents::new(slots)
-            .expect("shulker box slot count is always within the 256 container-contents limit")
+    /// Snapshots every slot in inventory order for the dynamic contents entry.
+    pub(crate) fn loot_items(&self) -> Vec<ItemStack> {
+        self.container
+            .lock()
+            .items()
+            .iter()
+            .map(|item| item.copy_with_count(item.count()))
+            .collect()
     }
 
     /// Interpolated progress for smooth rendering between ticks.
@@ -386,7 +361,11 @@ impl BlockEntity for ShulkerBoxBlockEntity {
 
     /// Stores the block entity inventory in the container component
     fn collect_implicit_components(&self, components: &mut DataComponentMap) {
-        components.set(CONTAINER, Some(self.container_contents()));
+        let contents = ItemContainerContents::from_items(self.container.lock().items());
+        match contents {
+            Ok(contents) => components.set(CONTAINER, Some(contents)),
+            Err(error) => log::error!("Invalid shulker contents at {:?}: {error}", self.base.pos),
+        }
     }
 
     fn container_ref(&self) -> Option<ContainerRef> {

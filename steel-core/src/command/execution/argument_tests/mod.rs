@@ -1,20 +1,9 @@
-use crate::chunk::heightmap::HeightmapType;
-use crate::command::{
-    brigadier::{
-        CommandDispatcher, CommandSyntaxError, CommandSyntaxErrorKind, StringReader, Suggestion,
-    },
-    execution::{
-        BiomeOrTag, BlockPredicate, CommandArgumentSource, CommandPermissionSource,
-        CommandResultCallback, Coordinates, ExecutionCommandSource, GameProfileArgument,
-        ScoreHolderArgument, SteelArgumentType, SteelCommandRuntime, StructureOrTagKey,
-        WorldArgument, argument,
-        coordinates::{LocalCoordinates, WorldCoordinate, WorldCoordinates},
-        literal,
-    },
-};
+use std::io::Cursor;
+
 use glam::DVec3;
 use simdnbt::owned::NbtCompound;
-use std::io::Cursor;
+use text_components::{TextComponent, content::Content};
+
 use steel_protocol::packets::game::{
     ArgumentType as ProtocolArgumentType, SuggestionType as ProtocolSuggestionType,
 };
@@ -26,35 +15,72 @@ use steel_registry::{
     init_vanilla_registry,
     item_stack::ItemStack,
     vanilla_attributes, vanilla_biomes, vanilla_blocks, vanilla_damage_types, vanilla_enchantments,
-    vanilla_entities, vanilla_items, vanilla_world_clocks,
+    vanilla_entities, vanilla_items, vanilla_poi_types, vanilla_world_clocks,
     world_clock::WorldClockRef,
 };
 use steel_utils::codec::VarInt;
 use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 use steel_utils::{DowncastType, DowncastTypeKey, Identifier, types::GameType};
-use text_components::{TextComponent, content::Content};
-
-use crate::bootstrap::init_globals;
-use crate::entity::EntityAnchor;
-use crate::permission::{PermissionExpr, PermissionState};
 
 use super::argument::SteelArgumentParser;
+use crate::bootstrap::init_globals;
+use crate::chunk::heightmap::HeightmapType;
+use crate::command::{
+    brigadier::{
+        CommandDispatcher, CommandSyntaxError, CommandSyntaxErrorKind, StringReader, Suggestion,
+    },
+    execution::{
+        BiomeOrTag, BlockPredicate, CommandArgumentSource, CommandPermissionSource,
+        CommandResultCallback, Coordinates, ExecutionCommandSource, GameProfileArgument, PoiOrTag,
+        ScoreHolderArgument, SteelArgumentType, SteelCommandRuntime, StructureOrTagKey,
+        WorldArgument, argument,
+        coordinates::{LocalCoordinates, WorldCoordinate, WorldCoordinates},
+        literal,
+    },
+};
+use crate::entity::EntityAnchor;
+use crate::permission::{
+    PermissionCollectionMember, PermissionExpr, PermissionGroupRule, PermissionKey, PermissionState,
+};
 
 struct TestSource {
     callback: CommandResultCallback,
+    allow_all_permissions: bool,
+    collection_members: Vec<String>,
 }
 
 impl TestSource {
     const fn new() -> Self {
         Self {
             callback: CommandResultCallback::empty(),
+            allow_all_permissions: true,
+            collection_members: Vec::new(),
+        }
+    }
+
+    const fn restricted() -> Self {
+        Self {
+            callback: CommandResultCallback::empty(),
+            allow_all_permissions: false,
+            collection_members: Vec::new(),
+        }
+    }
+
+    fn with_collection_members(collection_members: Vec<String>) -> Self {
+        Self {
+            collection_members,
+            ..Self::new()
         }
     }
 }
 
 impl ExecutionCommandSource for TestSource {
     fn with_callback(&self, callback: CommandResultCallback) -> Self {
-        Self { callback }
+        Self {
+            callback,
+            allow_all_permissions: self.allow_all_permissions,
+            collection_members: self.collection_members.clone(),
+        }
     }
 
     fn callback(&self) -> CommandResultCallback {
@@ -136,6 +162,30 @@ impl CommandArgumentSource for TestSource {
         vec!["builder".to_owned(), "default".to_owned()]
     }
 
+    fn default_permission_group_suggestions(&self) -> Vec<String> {
+        vec!["default".to_owned()]
+    }
+
+    fn command_block_permission_group_suggestions(&self) -> Vec<String> {
+        vec!["builder".to_owned()]
+    }
+
+    fn permission_collection_namespaces(&self) -> Vec<Identifier> {
+        vec![Identifier::vanilla_static("gamemasters")]
+    }
+
+    fn permission_collection_member_suggestions(&self, _collection: &Identifier) -> Vec<String> {
+        self.collection_members.clone()
+    }
+
+    fn can_manage_permission_key(&self, _key: &PermissionKey) -> bool {
+        self.allow_all_permissions
+    }
+
+    fn can_manage_permission_group(&self, _group: &str) -> bool {
+        self.allow_all_permissions
+    }
+
     fn selector_player_names(&self) -> Vec<String> {
         vec!["Steve".to_owned()]
     }
@@ -155,6 +205,10 @@ impl CommandArgumentSource for TestSource {
 
 impl CommandPermissionSource for TestSource {
     fn permission_state(&self, _permission: &PermissionExpr) -> Option<PermissionState> {
+        Some(PermissionState::Allow)
+    }
+
+    fn permission_pattern_state(&self, _key: &PermissionKey) -> Option<PermissionState> {
         Some(PermissionState::Allow)
     }
 }

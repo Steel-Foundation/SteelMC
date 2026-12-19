@@ -1,12 +1,20 @@
-use crate::attribute::{AttributeModifierOperation, AttributeRef};
-use crate::damage_type::DamageTypeRef;
-use crate::items::ItemRef;
-use crate::mob_effect::MobEffectRef;
-use crate::sound_event::SoundEventRef;
 use glam::DVec3;
+
+use steel_math::round_f64;
 use steel_utils::Identifier;
 use steel_utils::random::Random;
-use steel_utils::types::GameType;
+use steel_utils::types::{ExplosionInteraction, GameType};
+
+use crate::TagRef;
+use crate::attribute::{AttributeModifierOperation, AttributeRef};
+use crate::blocks::Block;
+use crate::damage_type::{DamageType, DamageTypeRef};
+use crate::entity_type::EntityType;
+use crate::item_predicate::DoubleBounds;
+use crate::items::{Item, ItemRef};
+use crate::mob_effect::MobEffectRef;
+use crate::particle_type::ParticleTypeRef;
+use crate::sound_event::SoundEventRef;
 
 /// Vanilla enchantment effect component keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -196,7 +204,7 @@ fn remove_binomial(random: &mut impl Random, input: f32, chance: f32) -> f32 {
     if !(input <= 128.0) && !(input * chance < 20.0) && !(input * (1.0 - chance) < 20.0) {
         let mean = f64::from((input * chance).floor());
         let deviation = f64::from(input * chance * (1.0 - chance)).sqrt();
-        removed = (mean + random.next_gaussian() * deviation + 0.5).floor() as i32;
+        removed = round_f64(mean + random.next_gaussian() * deviation) as i32;
         removed = removed.clamp(0, input as i32);
     } else {
         let mut trial = 0;
@@ -222,17 +230,48 @@ pub enum EnchantmentEntityTarget {
 pub enum EntityTypePredicate {
     Any,
     Type(Identifier),
-    Tag(Identifier),
+    Tag(TagRef<EntityType>),
     Unsupported,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct EntityPredicate {
     pub entity_type: EntityTypePredicate,
     pub vehicle: EntityVehiclePredicate,
     pub flags: EntityFlagsPredicate,
+    pub movement: Option<&'static MovementPredicate>,
     pub type_specific: EntityTypeSpecificPredicate,
     pub unsupported: bool,
+}
+
+/// Velocity bounds are in blocks per second; vanilla scales the per-tick known
+/// movement by the tick rate before matching.
+#[derive(Debug, PartialEq)]
+pub struct MovementPredicate {
+    pub x: DoubleBounds,
+    pub y: DoubleBounds,
+    pub z: DoubleBounds,
+    pub speed: DoubleBounds,
+    pub horizontal_speed: DoubleBounds,
+    pub vertical_speed: DoubleBounds,
+    pub fall_distance: DoubleBounds,
+}
+
+impl MovementPredicate {
+    #[must_use]
+    pub fn matches(&self, velocity: DVec3, fall_distance: f64) -> bool {
+        self.x.matches(velocity.x)
+            && self.y.matches(velocity.y)
+            && self.z.matches(velocity.z)
+            && self.speed.matches_sqr(
+                velocity.x * velocity.x + velocity.y * velocity.y + velocity.z * velocity.z,
+            )
+            && self
+                .horizontal_speed
+                .matches_sqr(velocity.x * velocity.x + velocity.z * velocity.z)
+            && self.vertical_speed.matches(velocity.y.abs())
+            && self.fall_distance.matches(fall_distance)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,6 +283,8 @@ pub enum EntityVehiclePredicate {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct EntityFlagsPredicate {
+    /// Elytra gliding or player ability flight.
+    pub is_flying: Option<bool>,
     pub is_fall_flying: Option<bool>,
     pub is_in_water: Option<bool>,
     pub unsupported: bool,
@@ -253,6 +294,7 @@ impl EntityFlagsPredicate {
     #[must_use]
     pub const fn any() -> Self {
         Self {
+            is_flying: None,
             is_fall_flying: None,
             is_in_water: None,
             unsupported: false,
@@ -261,7 +303,10 @@ impl EntityFlagsPredicate {
 
     #[must_use]
     pub const fn has_constraints(&self) -> bool {
-        self.is_fall_flying.is_some() || self.is_in_water.is_some() || self.unsupported
+        self.is_flying.is_some()
+            || self.is_fall_flying.is_some()
+            || self.is_in_water.is_some()
+            || self.unsupported
     }
 }
 
@@ -281,7 +326,7 @@ pub struct PlayerPredicate {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct DamageSourceTagPredicate {
-    pub tag: Identifier,
+    pub tag: TagRef<DamageType>,
     pub expected: bool,
 }
 
@@ -294,7 +339,7 @@ pub struct DamageSourcePredicate {
 /// Static holder set used by generated `match_tool` requirements.
 #[derive(Debug, PartialEq, Eq)]
 pub enum EnchantmentItemSet {
-    Tag(Identifier),
+    Tag(TagRef<Item>),
     Direct(&'static [Identifier]),
 }
 
@@ -302,7 +347,7 @@ impl EnchantmentItemSet {
     #[must_use]
     pub fn contains(&self, item: ItemRef) -> bool {
         match self {
-            Self::Tag(tag) => item.has_tag(tag),
+            Self::Tag(tag) => item.has_tag(*tag),
             Self::Direct(items) => items.contains(&item.key),
         }
     }
@@ -442,9 +487,31 @@ pub enum EnchantmentEntityEffect {
         min_amplifier: &'static LevelBasedValue,
         max_amplifier: &'static LevelBasedValue,
     },
+    Explode(EnchantmentExplodeEffect),
     Unsupported {
         effect_type: Identifier,
     },
+}
+
+/// `minecraft:explode` entity effect.
+///
+/// Steel narrows three vanilla codec fields, and the build script rejects data
+/// outside them: `immune_blocks` must be a block tag (the shared explosion
+/// calculator only takes tags), particles must be option-less particle types,
+/// and `block_particles` must be absent (vanilla's default empty list).
+#[derive(Debug)]
+pub struct EnchantmentExplodeEffect {
+    pub attribute_to_user: bool,
+    pub damage_type: Option<DamageTypeRef>,
+    pub knockback_multiplier: Option<&'static LevelBasedValue>,
+    pub immune_blocks: Option<TagRef<Block>>,
+    pub offset: DVec3,
+    pub radius: &'static LevelBasedValue,
+    pub create_fire: bool,
+    pub block_interaction: ExplosionInteraction,
+    pub small_particle: ParticleTypeRef,
+    pub large_particle: ParticleTypeRef,
+    pub sound: SoundEventRef,
 }
 
 #[derive(Debug)]

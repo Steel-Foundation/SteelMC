@@ -1,4 +1,3 @@
-use glam::DVec3;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::block_transformer::{
     BlockTransformData, DropStrategy, TransformParticle, TransformType,
@@ -13,15 +12,15 @@ use steel_utils::BlockStateId;
 use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::types::{InteractionHand, UpdateFlags};
 
+use super::copper_chest_events::emit_connected_chest_block_change;
 use crate::behavior::block::drop_from_block_interact_loot_table;
 use crate::behavior::{InteractionResult, UseOnContext};
 use crate::block_state_provider::BlockStateProviderEvaluator;
-use crate::entity::{Entity as _, LivingEntity as _};
+use crate::entity::prelude::*;
 use crate::inventory::equipment::EquipmentSlot;
+use crate::loot::LOOT_TABLES;
 use crate::player::Player;
 use crate::world::game_event::GameEventContext;
-
-use super::copper_chest_events::emit_connected_chest_block_change;
 
 pub(crate) fn use_on(context: &mut UseOnContext) -> InteractionResult {
     let transformer = context.inv.with_item(|item| {
@@ -76,18 +75,17 @@ pub(crate) fn use_on(context: &mut UseOnContext) -> InteractionResult {
                 InteractionHand::MainHand => EquipmentSlot::MainHand,
                 InteractionHand::OffHand => EquipmentSlot::OffHand,
             };
-            context.player.on_equipped_item_broken(item, slot);
+            context.player.living().on_equipped_item_broken(item, slot);
         }
 
         context
             .world
             .set_block(pos, new_state, UpdateFlags::UPDATE_ALL_IMMEDIATE);
 
-        let (x, y, z) = pos.get_center();
         context.world.play_sound_holder_at(
             &transform.sound,
             SoundSource::Blocks,
-            DVec3::new(x, y, z),
+            pos.get_center(),
             1.0,
             1.0,
             Some(context.player.id()),
@@ -108,7 +106,7 @@ pub(crate) fn use_on(context: &mut UseOnContext) -> InteractionResult {
         );
 
         if transform.transform_type == TransformType::CopperChest
-            && old_state.get_block().has_tag(&BlockTag::COPPER_CHESTS)
+            && old_state.get_block().has_tag(BlockTag::COPPER_CHESTS)
         {
             emit_connected_chest_block_change(
                 context.world,
@@ -158,7 +156,7 @@ fn drop_loot(transform: &BlockTransformData, context: &UseOnContext, old_state: 
         return;
     };
 
-    let Some(table) = REGISTRY.loot_tables.by_key(loot) else {
+    let Some(table) = LOOT_TABLES.by_key(loot) else {
         return;
     };
 
@@ -168,11 +166,11 @@ fn drop_loot(transform: &BlockTransformData, context: &UseOnContext, old_state: 
     let player: &Player = context.player;
     let drops = drop_from_block_interact_loot_table(
         table,
+        context.world,
+        pos,
         old_state,
-        context.world.get_block_entity(pos),
         Some(&tool),
         Some(player),
-        &mut rand::rng(),
     );
 
     for drop in drops {

@@ -1,6 +1,7 @@
 //! Mob control state.
 
 use glam::DVec3;
+
 use steel_math::wrap_degrees;
 
 pub(crate) const DEFAULT_LOOK_Y_MAX_ROT_SPEED: f32 = 10.0;

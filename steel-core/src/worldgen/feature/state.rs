@@ -4,7 +4,7 @@ use super::runner::FeatureDecorationRunner;
 impl FeatureDecorationRunner {
     pub(super) fn block_matches_holder_set(block: BlockRef, blocks: &BlockHolderSet) -> bool {
         match blocks {
-            BlockHolderSet::Tag(tag) => block.has_tag(tag),
+            BlockHolderSet::Tag(tag) => block.has_tag(*tag),
             BlockHolderSet::Entries(entries) => entries.contains(&block),
         }
     }

@@ -10,6 +10,7 @@ use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{
     BellAttachType, BlockStateProperties, BoolProperty, Direction, EnumProperty,
 };
+use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_custom_stats::BELL_RING;
 use steel_registry::{
     sound_events, vanilla_block_entity_types, vanilla_blocks, vanilla_game_events,
@@ -24,9 +25,11 @@ use crate::behavior::{
 use crate::block_entity::entities::BellBlockEntity;
 use crate::block_entity::{BLOCK_ENTITIES, BlockEntityTicker};
 use crate::entity::Entity;
+use crate::entity::EntityCast as _;
 use crate::entity::ai::path::PathComputationType;
 use crate::entity::projectile::Projectile;
 use crate::player::Player;
+use crate::world::explosion::Explosion;
 use crate::world::game_event::GameEventContext;
 use crate::world::{ClipHitResult, LevelReader, ScheduledTickAccess, SignalGetter as _, World};
 
@@ -91,7 +94,7 @@ impl BellBlock {
             &GameEventContext::new(source, None),
         );
         if let Some(entity) = source
-            && let Some(player) = entity.as_player()
+            && let Some(player) = entity.cast::<Player>()
         {
             player.award_custom_stat(&BELL_RING);
         }
@@ -263,18 +266,31 @@ impl BlockBehavior for BellBlock {
         state: BlockStateId,
         world: &Arc<World>,
         hit: &ClipHitResult,
-        projectile: &dyn Projectile,
+        projectile: &Projectile<'_>,
     ) {
         let height = hit.location.y - f64::from(hit.block_pos.y());
         if !Self::is_proper_hit(state, hit.direction, height) {
             return;
         }
 
-        let owner = projectile.get_owner();
-        let source = owner
-            .as_deref()
-            .filter(|entity| entity.as_player().is_some());
+        let owner = projectile.owner();
+        let source = owner.as_deref().filter(|entity| entity.is_type::<Player>());
         Self::ring(source, world, hit.block_pos, hit.direction);
+    }
+
+    fn on_explosion_hit(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        explosion: &dyn Explosion,
+        on_hit: &mut dyn FnMut(ItemStack, BlockPos),
+    ) {
+        if explosion.can_trigger_blocks() {
+            Self::ring(None, world, pos, state.get_value(FACING));
+        }
+
+        self.default_on_explosion_hit(state, world, pos, explosion, on_hit);
     }
 
     fn new_block_entity(

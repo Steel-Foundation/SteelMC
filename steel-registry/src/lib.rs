@@ -53,13 +53,14 @@ pub mod game_events;
 pub mod game_profile;
 pub mod game_rules;
 pub mod instrument;
+pub mod item_instance;
 pub mod item_predicate;
 pub mod item_stack;
 pub mod item_stack_template;
 pub mod items;
 pub mod jukebox_song;
-pub mod loot_table;
 mod macros;
+pub mod map_color;
 pub mod map_decoration_type;
 pub mod menu_type;
 pub mod mob_effect;
@@ -77,6 +78,8 @@ pub use registry::holder;
 pub use registry::holder_set;
 pub use registry::reference as registry_reference;
 pub use registry::*;
+mod resolvable_number;
+pub use resolvable_number::{ResolvableFloat, ResolvableInt};
 pub mod resolvable_profile;
 pub mod sound_event;
 pub mod stat;
@@ -98,6 +101,8 @@ pub mod wolf_variant;
 pub mod world_clock;
 pub mod zombie_nautilus_variant;
 
+pub use mob_effect_instance::{MobEffectInstance, MobEffectInstanceDetails};
+
 pub use consume_effect::{ConsumeEffectData, ConsumeEffectType, ConsumeEffectTypeRef};
 pub use dye_color::DyeColor;
 pub use entity_variant::{
@@ -106,7 +111,6 @@ pub use entity_variant::{
 };
 pub use game_profile::{GameProfile, ProfileProperty};
 pub use item_stack_template::ItemStackTemplate;
-pub use mob_effect_instance::{MobEffectInstance, MobEffectInstanceDetails};
 pub use potion::{Potion, PotionEffect, PotionRef};
 pub use resolvable_profile::{
     PartialProfile, PlayerModelType, PlayerSkinPatch, ResolvableProfile, ResolvableProfileContents,
@@ -307,6 +311,10 @@ pub mod vanilla_mob_effects;
 #[path = "generated/vanilla_map_decoration_types.rs"]
 pub mod vanilla_map_decoration_types;
 
+#[rustfmt::skip]
+#[path = "generated/vanilla_map_colors.rs"]
+pub mod vanilla_map_colors;
+
 #[expect(warnings)]
 #[rustfmt::skip]
 #[path = "generated/vanilla_potions.rs"]
@@ -395,11 +403,6 @@ pub mod vanilla_poi_type_tags;
 #[rustfmt::skip]
 #[path = "generated/vanilla_fluid_tags.rs"]
 pub mod vanilla_fluid_tags;
-
-#[expect(warnings)]
-#[rustfmt::skip]
-#[path = "generated/vanilla_loot_tables.rs"]
-pub mod vanilla_loot_tables;
 
 #[expect(warnings)]
 #[rustfmt::skip]

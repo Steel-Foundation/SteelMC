@@ -8,6 +8,21 @@ use crate::{
     serial::{ReadFrom, WriteTo},
 };
 
+/// High-level source category used to resolve Vanilla explosion gamerules.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExplosionInteraction {
+    /// Damage entities without changing blocks.
+    None,
+    /// A block-created explosion governed by `block_explosion_drop_decay`.
+    Block,
+    /// A mob-created explosion governed by mob griefing and mob drop decay.
+    Mob,
+    /// A TNT explosion governed by `tnt_explosion_drop_decay`.
+    Tnt,
+    /// Lets blocks react without being destroyed, as wind charges do.
+    Trigger,
+}
+
 /// The game type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[expect(missing_docs, reason = "variant names are self-explanatory")]
@@ -114,6 +129,19 @@ pub enum Difficulty {
     Normal = 2,
     /// Hostile mobs deal more damage, starvation can kill.
     Hard = 3,
+}
+
+impl Difficulty {
+    /// Returns the lowercase name Minecraft uses in `server.properties`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Difficulty::Peaceful => "peaceful",
+            Difficulty::Easy => "easy",
+            Difficulty::Normal => "normal",
+            Difficulty::Hard => "hard",
+        }
+    }
 }
 
 #[expect(clippy::match_same_arms, reason = "cause it looks better")]

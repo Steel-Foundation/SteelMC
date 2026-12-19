@@ -2,12 +2,18 @@ use std::fmt;
 use std::sync::Arc;
 
 use glam::DVec3;
+use text_components::{TextComponent, translation::TranslatedMessage};
+
 use steel_registry::{
-    REGISTRY, TaggedRegistryExt, damage_type::DamageScaling, damage_type::DamageType,
-    vanilla_damage_type_tags,
+    REGISTRY, TagQuery, TaggedRegistryExt, damage_type::DamageScaling, damage_type::DamageType,
+    data_components::vanilla_components::CUSTOM_NAME, vanilla_damage_type_tags,
+    vanilla_damage_types,
 };
 
-use crate::entity::SharedEntity;
+use crate::behavior::ITEM_BEHAVIORS;
+use crate::entity::EntityCast as _;
+use crate::entity::{Living, SharedEntity, get_kill_credit};
+use crate::inventory::equipment::EquipmentSlot;
 use crate::player::Player;
 
 /// Describes damage while retaining the exact direct and causing entity allocations.
@@ -42,6 +48,25 @@ impl DamageSource {
             damage_type,
             causing_entity: Some(Arc::clone(&entity)),
             direct_entity: Some(entity),
+            source_position: None,
+        }
+    }
+
+    /// Explosion damage directly from `direct`, credited to `cause`.
+    ///
+    /// Vanilla `DamageSources.explosion(entity, cause)`: only a blast with both entities
+    /// uses `player_explosion`, whatever the cause actually is.
+    #[must_use]
+    pub fn explosion(direct: Option<SharedEntity>, cause: Option<SharedEntity>) -> Self {
+        let damage_type = if direct.is_some() && cause.is_some() {
+            &vanilla_damage_types::PLAYER_EXPLOSION
+        } else {
+            &vanilla_damage_types::EXPLOSION
+        };
+        Self {
+            damage_type,
+            causing_entity: cause,
+            direct_entity: direct,
             source_position: None,
         }
     }
@@ -91,7 +116,7 @@ impl DamageSource {
     #[must_use]
     pub fn is_creative_player(&self) -> bool {
         self.causing_entity()
-            .and_then(|entity| entity.as_player())
+            .and_then(|entity| entity.cast::<Player>())
             .is_some_and(Player::has_infinite_materials)
     }
 
@@ -105,12 +130,12 @@ impl DamageSource {
     /// Whether this damage bypasses creative/spectator invulnerability.
     #[must_use]
     pub fn bypasses_invulnerability(&self) -> bool {
-        self.is(&vanilla_damage_type_tags::DamageTypeTag::BYPASSES_INVULNERABILITY)
+        self.is(vanilla_damage_type_tags::DamageTypeTag::BYPASSES_INVULNERABILITY)
     }
 
     /// Returns whether this damage type is in the given vanilla damage-type tag.
     #[must_use]
-    pub fn is(&self, tag: &steel_utils::Identifier) -> bool {
+    pub fn is(&self, tag: &(impl TagQuery<DamageType> + ?Sized)) -> bool {
         REGISTRY.damage_types.is_in_tag(self.damage_type, tag)
     }
 
@@ -135,6 +160,49 @@ impl DamageSource {
         false
     }
 
+    /// Returns the death message shown for `victim`.
+    #[must_use]
+    pub fn get_localized_death_message(&self, victim: &Living<'_>) -> TextComponent {
+        let death_message = format!("death.attack.{}", self.damage_type.message_id);
+
+        let Some(name_entity) = self.causing_entity().or_else(|| self.direct_entity()) else {
+            let victim_name = victim.display_name();
+            let Some(kill_credit) = victim
+                .level()
+                .and_then(|world| get_kill_credit(victim, world.as_ref()))
+            else {
+                return translated_message(death_message, vec![victim_name]);
+            };
+            return translated_message(
+                format!("{death_message}.player"),
+                vec![victim_name, kill_credit.display_name()],
+            );
+        };
+
+        let name = name_entity.display_name();
+
+        let mut weapon_name = None;
+        if let Some(living) = self
+            .causing_entity()
+            .and_then(|entity| entity.cast::<Living<'_>>())
+        {
+            living.with_equipment_slot(EquipmentSlot::MainHand, &mut |item| {
+                if !item.is_empty() && item.has(CUSTOM_NAME) {
+                    weapon_name = Some(ITEM_BEHAVIORS.display_name(item));
+                }
+            });
+        }
+
+        let victim_name = victim.display_name();
+        match weapon_name {
+            Some(weapon_name) => translated_message(
+                format!("{death_message}.item"),
+                vec![victim_name, name, weapon_name],
+            ),
+            _ => translated_message(death_message, vec![victim_name, name]),
+        }
+    }
+
     /// Whether this damage scales with difficulty for the retained causing entity.
     #[must_use]
     pub fn scales_with_difficulty(&self) -> bool {
@@ -142,11 +210,19 @@ impl DamageSource {
         match self.damage_type.scaling {
             DamageScaling::Never => false,
             DamageScaling::WhenCausedByLivingNonPlayer => causing_entity.is_some_and(|entity| {
-                entity.as_living_entity().is_some() && entity.as_player().is_none()
+                entity.is_type::<Living<'_>>() && !entity.is_type::<Player>()
             }),
             DamageScaling::Always => true,
         }
     }
+}
+
+pub(crate) fn translated_message(key: String, args: Vec<TextComponent>) -> TextComponent {
+    TextComponent::translated(TranslatedMessage {
+        key: key.into(),
+        fallback: None,
+        args: Some(args.into_boxed_slice()),
+    })
 }
 
 impl fmt::Debug for DamageSource {

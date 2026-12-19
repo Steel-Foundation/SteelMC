@@ -1,25 +1,27 @@
-use crate::behavior::block::drop_from_block_interact_loot_table;
-use crate::behavior::{
-    BlockBehavior, BlockPlaceContext, BlockRef, InteractionResult, InventoryAccess,
-};
-use crate::entity::Entity;
-use crate::player::Player;
-use crate::world::World;
-use crate::world::game_event::GameEventContext;
+use std::sync::Arc;
+
 use glam::DVec3;
 use rand::RngExt;
-use std::sync::Arc;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, Direction, EnumProperty};
 use steel_registry::items::item::BlockHitResult;
 use steel_registry::stat::vanilla_stat_types;
-use steel_registry::{
-    sound_events, vanilla_blocks, vanilla_game_events, vanilla_items, vanilla_loot_tables,
-};
+use steel_registry::{sound_events, vanilla_blocks, vanilla_game_events, vanilla_items};
 use steel_utils::axis::Axis;
 use steel_utils::types::{InteractionHand, UpdateFlags};
 use steel_utils::{BlockPos, BlockStateId};
+
+use crate::behavior::block::drop_from_block_interact_loot_table;
+use crate::behavior::{
+    BlockBehavior, BlockPlaceContext, BlockRef, InteractionResult, InventoryAccess,
+};
+use crate::entity::prelude::*;
+use crate::loot::vanilla_loot_tables;
+use crate::player::Player;
+use crate::world::World;
+use crate::world::game_event::GameEventContext;
 
 /// Behavior for pumpkins.
 #[block_behavior]
@@ -64,11 +66,11 @@ impl BlockBehavior for PumpkinBlock {
 
         let drops = drop_from_block_interact_loot_table(
             &vanilla_loot_tables::CARVE_PUMPKIN,
+            world,
+            pos,
             state,
-            world.get_block_entity(pos),
             Some(&shears),
             Some(player),
-            &mut rng,
         );
 
         let clicked_direction = hit_result.direction;
@@ -211,7 +213,7 @@ mod tests {
         let Some(seeds) = dropped[0].downcast_ref::<ItemEntity>() else {
             panic!("carved pumpkin drop should be an item entity");
         };
-        let seeds = seeds.get_item();
+        let seeds = seeds.item();
         assert!(seeds.is(&vanilla_items::PUMPKIN_SEEDS));
         assert_eq!(seeds.count, 4);
     }

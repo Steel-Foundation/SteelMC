@@ -5,11 +5,12 @@
 //! keep independent timelines. Use `execute in <world> run time ...` to target
 //! a different world.
 
-use steel_registry::{timeline::TimelineRef, world_clock::WorldClockRef};
-use steel_utils::{Identifier, translations};
 use text_components::TextComponent;
 
-use super::super::{
+use steel_registry::{timeline::TimelineRef, world_clock::WorldClockRef};
+use steel_utils::{Identifier, translations};
+
+use crate::command::{
     brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError},
     execution::{
         CommandSource, SteelArgumentType, SteelCommandContext, SteelCommandRuntime, argument,
@@ -327,16 +328,17 @@ fn wrap_time(ticks: i64) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::create_dispatcher;
+    use steel_registry::{init_vanilla_registry, vanilla_timelines, vanilla_world_clocks};
+    use steel_utils::{Identifier, translations};
+
     use super::{
         CLOCK_ARGUMENT, missing_time_marker_message, wrap_time, wrong_timeline_for_clock_message,
     };
+    use crate::command::builtins::create_dispatcher;
     use crate::command::{
         brigadier::{ArgumentType, CommandDispatcher, NodeId},
         execution::{CommandSource, SteelArgumentType, SteelCommandRuntime},
     };
-    use steel_registry::{init_vanilla_registry, vanilla_timelines, vanilla_world_clocks};
-    use steel_utils::{Identifier, translations};
 
     type Dispatcher = CommandDispatcher<CommandSource, SteelCommandRuntime>;
 

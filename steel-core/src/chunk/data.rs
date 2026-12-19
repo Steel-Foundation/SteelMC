@@ -2,11 +2,12 @@
 use std::fmt::{self, Formatter};
 use std::sync::{
     Arc, OnceLock, Weak,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicI64, Ordering},
 };
 
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
 use rustc_hash::FxHashMap;
+
 use steel_registry::{
     REGISTRY,
     blocks::{BlockRef, block_state_ext::BlockStateExt},
@@ -18,6 +19,7 @@ use steel_utils::{
     locks::{SyncMutex, SyncRwLock},
     types::UpdateFlags,
 };
+use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockEntityCreation};
 use crate::block_entity::{BlockEntityLookup, BlockEntityStorage, SharedBlockEntity};
@@ -36,7 +38,6 @@ use crate::world::World;
 use crate::world::tick_scheduler::{
     BlockTickList, ChunkTickContainer, ChunkTickLists, FluidTickList, TickPriority,
 };
-use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
 pub(crate) fn empty_postprocessing(height: i32) -> Box<[Vec<u16>]> {
     let section_count = (height / 16) as usize;
@@ -80,6 +81,8 @@ pub struct Chunk {
     /// Whether the chunk has been modified since last save.
     /// Newly generated chunks start dirty.
     pub dirty: AtomicBool,
+    /// Total game ticks this chunk spent as a natural-spawn candidate.
+    inhabited_time: AtomicI64,
     /// Heightmaps retained across every generation phase.
     pub(crate) heightmaps: SyncRwLock<ChunkHeightmaps>,
     /// The minimum Y coordinate of the world this chunk belongs to.
@@ -129,6 +132,7 @@ impl Chunk {
             sections,
             pos,
             dirty: AtomicBool::new(true), // New chunks are always dirty
+            inhabited_time: AtomicI64::new(0),
             heightmaps: SyncRwLock::new(ChunkHeightmaps::empty()),
             min_y,
             height,
@@ -173,6 +177,7 @@ impl Chunk {
         postprocessing: Vec<Vec<u16>>,
         block_ticks: BlockTickList,
         fluid_ticks: FluidTickList,
+        inhabited_time: i64,
         level: Weak<World>,
         mut light: ChunkLightData,
     ) -> Self {
@@ -184,6 +189,7 @@ impl Chunk {
             sections,
             pos,
             dirty: AtomicBool::new(false),
+            inhabited_time: AtomicI64::new(inhabited_time),
             heightmaps: SyncRwLock::new(heightmaps),
             min_y,
             height,
@@ -260,6 +266,17 @@ impl Chunk {
     /// Clears the dirty flag.
     pub fn clear_dirty(&self) {
         self.dirty.store(false, Ordering::Release);
+    }
+
+    /// Returns the total game ticks this chunk spent as a natural-spawn candidate.
+    #[must_use]
+    pub fn inhabited_time(&self) -> i64 {
+        self.inhabited_time.load(Ordering::Acquire)
+    }
+
+    /// Adds one tick of inhabited time.
+    pub fn increment_inhabited_time(&self) {
+        self.inhabited_time.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Reads a block using coordinates relative to the chunk's minimum Y.
@@ -836,6 +853,12 @@ impl Chunk {
         self.entities.get_all()
     }
 
+    /// Resets a prepared proto chunk's entity storage between benchmark samples.
+    #[cfg(feature = "benchmark-support")]
+    pub fn clear_staged_entities_for_benchmark(&self) {
+        self.entities.clear_for_benchmark();
+    }
+
     /// Returns entities that should be persisted from this proto chunk.
     #[must_use]
     pub(crate) fn get_saveable_entities(&self) -> Vec<SharedEntity> {
@@ -1139,6 +1162,9 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
+    use steel_registry::{init_vanilla_registry, vanilla_block_entity_types, vanilla_blocks};
+    use steel_utils::{BlockPos, ChunkPos, DowncastType, DowncastTypeKey, types::UpdateFlags};
+
     use super::{Chunk, PendingPromotionCommit};
     use crate::behavior::{BlockEntityCreation, init_behaviors};
     use crate::block_entity::{
@@ -1151,8 +1177,6 @@ mod tests {
         status::ChunkStatus,
     };
     use crate::world::tick_scheduler::TickPriority;
-    use steel_registry::{init_vanilla_registry, vanilla_block_entity_types, vanilla_blocks};
-    use steel_utils::{BlockPos, ChunkPos, DowncastType, DowncastTypeKey, types::UpdateFlags};
 
     struct DropSentinel(Arc<AtomicUsize>);
 
@@ -1536,6 +1560,7 @@ mod tests {
         );
         let moving_pos = BlockPos::new(2, 4, 5);
         let chest_pos = BlockPos::new(3, 4, 5);
+        let unimplemented_pos = BlockPos::new(4, 4, 5);
         assert!(
             proto
                 .set_block_state_for_generation(
@@ -1556,20 +1581,42 @@ mod tests {
                 )
                 .is_some()
         );
+        assert!(
+            proto
+                .set_block_state_for_generation(
+                    ChunkStatus::Empty,
+                    unimplemented_pos,
+                    vanilla_blocks::COPPER_CHEST.default_state(),
+                    UpdateFlags::UPDATE_NONE,
+                )
+                .is_some()
+        );
         proto.set_pending_block_entity(moving_pos);
         proto.set_pending_block_entity(chest_pos);
+        proto.set_pending_block_entity(unimplemented_pos);
 
         assert!(proto.promote_pending_block_entity(moving_pos).is_none());
-        assert!(proto.promote_pending_block_entity(chest_pos).is_none());
+        assert!(proto.promote_pending_block_entity(chest_pos).is_some());
+        assert!(
+            proto
+                .promote_pending_block_entity(unimplemented_pos)
+                .is_none()
+        );
         let pending = proto.pending_block_entity_positions();
         assert!(pending.contains(&moving_pos));
-        assert!(pending.contains(&chest_pos));
+        assert!(!pending.contains(&chest_pos));
+        assert!(pending.contains(&unimplemented_pos));
 
         let full = proto.promote_to_full().chunk;
         assert!(full.get_block_entity(moving_pos).is_none());
         assert!(!full.pending_block_entity_positions().contains(&moving_pos));
-        assert!(full.get_block_entity(chest_pos).is_none());
-        assert!(full.pending_block_entity_positions().contains(&chest_pos));
+        assert!(full.get_block_entity(chest_pos).is_some());
+        assert!(!full.pending_block_entity_positions().contains(&chest_pos));
+        assert!(full.get_block_entity(unimplemented_pos).is_none());
+        assert!(
+            full.pending_block_entity_positions()
+                .contains(&unimplemented_pos)
+        );
     }
 
     #[test]

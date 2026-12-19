@@ -6,8 +6,9 @@ use std::cmp::Ordering;
 use std::sync::{Arc, Weak};
 
 use steel_macros::block_behavior;
+use steel_math::trig;
 use steel_math::{
-    DEGREE_90, DEGREE_180, RAD_TO_DEG_F64, convert_to_rotation_segment, wrap_degrees,
+    DEGREE_90, DEGREE_180, RAD_TO_DEG_F32_PI, convert_to_rotation_segment, wrap_degrees,
 };
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::REGISTRY;
@@ -80,23 +81,35 @@ fn get_nearest_looking_directions(rotation: f32, clicked_face: Direction) -> Vec
     directions
 }
 
+const BLOCK_CENTER_OFFSET: f64 = 0.5;
+
+/// Returns the block-local horizontal center of a sign hitbox.
+///
+/// Wall signs use their shape center. Other signs keep the block center.
+fn sign_hitbox_center(state: BlockStateId) -> (f64, f64) {
+    state.get_static_outline_shape().bounds().map_or(
+        (BLOCK_CENTER_OFFSET, BLOCK_CENTER_OFFSET),
+        |bounds| {
+            let center = bounds.center();
+            (center.x, center.z)
+        },
+    )
+}
+
 /// Calculates which side of a sign the player is facing.
 ///
 /// Uses the sign's rotation (from block state) and the player's position
-/// relative to the sign to determine which side they're looking at.
+/// relative to the sign hitbox to determine which side they're looking at.
 pub fn facing_text_slot(state: BlockStateId, pos: BlockPos, player: &Player) -> SignTextSlot {
-    // Get the sign's Y rotation in degrees from the block state
     let sign_y_rot = get_sign_rotation_degrees(state);
 
-    // Calculate player's angle relative to the sign center
+    let (center_x, center_z) = sign_hitbox_center(state);
     let player_pos = player.position();
-    let dx = player_pos.x - (f64::from(pos.0.x) + 0.5);
-    let dz = player_pos.z - (f64::from(pos.0.z) + 0.5);
+    let dx = player_pos.x - (f64::from(pos.0.x) + center_x);
+    let dz = player_pos.z - (f64::from(pos.0.z) + center_z);
 
-    // Calculate angle from sign to player (in degrees, -90 to account for Minecraft's coordinate system)
-    let player_angle = (dz.atan2(dx) * RAD_TO_DEG_F64) as f32 - DEGREE_90;
+    let player_angle = (trig::atan2(dz, dx) * RAD_TO_DEG_F32_PI) as f32 - DEGREE_90;
 
-    // Front text if the angle difference is <= 90 degrees
     if wrap_degrees(player_angle - sign_y_rot).abs() <= DEGREE_90 {
         SignTextSlot::Front
     } else {
@@ -860,12 +873,13 @@ impl BlockBehavior for WallHangingSignBlock {
 
 #[cfg(test)]
 mod tests {
+    use text_components::TextComponent;
+
     use steel_registry::data_components::vanilla_components::DYE;
     use steel_registry::item_stack::ItemStack;
     use steel_registry::{DyeColor, init_vanilla_registry, vanilla_items};
     use steel_utils::ChunkPos;
     use steel_utils::types::UpdateFlags;
-    use text_components::TextComponent;
 
     use super::*;
     use crate::behavior::init_behaviors;

@@ -29,8 +29,9 @@
 //! spanning u64 boundaries.
 
 use glam::IVec3;
-use steel_utils::{BoundingBox, Identifier, PackedChunkPos};
 use wincode::{SchemaRead, SchemaWrite};
+
+use steel_utils::{BoundingBox, Identifier, PackedChunkPos};
 
 use crate::chunk::status::ChunkStatus;
 
@@ -59,7 +60,9 @@ pub const REGION_MAGIC: [u8; 4] = *b"STLR";
 /// v21: Matched vanilla scheduled-tick persistence by rebuilding sub-tick order on load.
 /// v22: Preserve Vanilla pending `DUMMY` block entities across chunk stages.
 /// v23: Replaced Noise, Surface, and Carvers with Terrain status; removed persisted carving masks.
-pub const FORMAT_VERSION: u16 = 23;
+/// v24: Added chunk inhabited-time persistence.
+/// v25: Moved POI persistence to a dedicated column store.
+pub const FORMAT_VERSION: u16 = 25;
 
 /// Number of chunks per region side (32×32 = 1024 chunks per region).
 pub const REGION_SIZE: usize = 32;
@@ -364,6 +367,8 @@ impl PersistentLightSection {
 pub struct PersistentChunk<'a> {
     /// Unix timestamp of last modification.
     pub last_modified: u32,
+    /// Game ticks this chunk spent as a natural-spawn candidate.
+    pub inhabited_time: i64,
     /// Block states used in this chunk. Sections reference indices into this.
     pub block_states: Vec<PersistentBlockState<'a>>,
     /// Biomes used in this chunk. Sections reference indices into this.
@@ -388,8 +393,6 @@ pub struct PersistentChunk<'a> {
     pub structure_starts: Vec<PersistentStructureStart>,
     /// References to structures from nearby origin chunks.
     pub structure_references: Vec<PersistentStructureReference>,
-    /// POI occupancy data (ticket state for beds, workstations, etc.).
-    pub pois: Vec<PersistentPoi>,
 }
 
 /// A 16×16×16 section of a chunk.
@@ -1138,22 +1141,6 @@ pub struct PersistentStructureReference {
     pub structure: Identifier,
     /// Packed chunk positions of origin chunks.
     pub references: Vec<PackedChunkPos>,
-}
-
-/// A point of interest's occupancy state stored with a chunk.
-///
-/// Only the position and remaining free tickets are persisted — the POI type
-/// is derived from the block state on load via `scan_and_populate`.
-#[derive(SchemaWrite, SchemaRead)]
-pub struct PersistentPoi {
-    /// Relative X position within chunk (0-15).
-    pub x: u8,
-    /// Absolute Y position (world height).
-    pub y: i16,
-    /// Relative Z position within chunk (0-15).
-    pub z: u8,
-    /// Number of tickets still available for claiming.
-    pub free_tickets: u32,
 }
 
 /// Position of a region in region coordinates.

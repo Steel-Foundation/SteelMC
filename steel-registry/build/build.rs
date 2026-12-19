@@ -4,11 +4,8 @@
 )]
 #![expect(
     clippy::absolute_paths,
-    clippy::allow_attributes_without_reason,
-    clippy::collapsible_match,
     clippy::float_cmp,
     clippy::items_after_statements,
-    clippy::manual_let_else,
     clippy::many_single_char_names,
     clippy::match_same_arms,
     clippy::match_wild_err_arm,
@@ -26,6 +23,10 @@
 
 use std::{env, fs, path::Path};
 
+#[path = "../../build/codegen.rs"]
+mod codegen;
+use codegen::write_tokens_if_changed;
+
 /// Structure-processor codec types, shared by `structure::processors` and
 /// `features` (inline `TemplateFeature` processors). Deserialize derives
 /// live in `src/`, so build script and library use the same file.
@@ -40,6 +41,7 @@ mod attributes;
 mod banner_patterns;
 mod biomes;
 mod block_entity_types;
+mod block_spawn_rules;
 mod block_transformers;
 mod blocks;
 mod carvers;
@@ -53,6 +55,8 @@ mod dialogs;
 mod dimension_types;
 mod entities;
 mod entity_data;
+mod entity_spawn_placements;
+mod entity_variant_enums;
 mod features;
 mod fluids;
 
@@ -67,7 +71,7 @@ mod instruments;
 mod items;
 mod jukebox_songs;
 mod level_events;
-mod loot_tables;
+mod map_colors;
 mod map_decoration_types;
 mod menu_types;
 mod mob_effects;
@@ -147,21 +151,23 @@ const DIALOG_TAGS: &str = "dialog_tags";
 const MENU_TYPES: &str = "menu_types";
 const MOB_EFFECTS: &str = "mob_effects";
 const MAP_DECORATION_TYPES: &str = "map_decoration_types";
+const MAP_COLORS: &str = "map_colors";
 const POTIONS: &str = "potions";
 const POTION_TAGS: &str = "potion_tags";
 const TIMELINES: &str = "timelines";
 const TIMELINE_TAGS: &str = "timeline_tags";
 const ZOMBIE_NAUTILUS_VARIANTS: &str = "zombie_nautilus_variants";
 const RECIPES: &str = "recipes";
+const SLOT_DISPLAY_TYPES: &str = "slot_display_types";
 const VANILLA_ENTITIES: &str = "entities";
 const ENTITY_DATA: &str = "entity_data";
+const ENTITY_VARIANT_ENUMS: &str = "entity_variant_enums";
 const FLUIDS: &str = "fluids";
 const FLUID_TAGS: &str = "fluid_tags";
 const POI_TYPES: &str = "poi_types";
 
 const ENCHANTMENT_TAGS: &str = "enchantment_tags";
 const ENCHANTMENTS: &str = "enchantments";
-const LOOT_TABLES: &str = "loot_tables";
 const BLOCK_ENTITY_TYPES: &str = "block_entity_types";
 const GAME_RULES: &str = "game_rules";
 const GAME_EVENTS: &str = "game_events";
@@ -184,6 +190,7 @@ const SUSPICIOUS_STEW_EFFECTS: &str = "suspicious_stew_effects";
 pub fn main() {
     // Rerun build script when any file in the build/ directory changes
     println!("cargo:rerun-if-changed=build/");
+    println!("cargo:rerun-if-changed=../build/codegen.rs");
 
     // Use CARGO_MANIFEST_DIR to get the absolute path to the crate directory
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set");
@@ -236,16 +243,18 @@ pub fn main() {
         (menu_types::build(), MENU_TYPES),
         (mob_effects::build(), MOB_EFFECTS),
         (map_decoration_types::build(), MAP_DECORATION_TYPES),
+        (map_colors::build(), MAP_COLORS),
         (potions::build(), POTIONS),
         (timelines::build(), TIMELINES),
         (tags::timeline(), TIMELINE_TAGS),
         (zombie_nautilus_variants::build(), ZOMBIE_NAUTILUS_VARIANTS),
         (recipes::build(), RECIPES),
+        (recipes::slot_display_types(), SLOT_DISPLAY_TYPES),
         (entities::build(), VANILLA_ENTITIES),
         (entity_data::build(), ENTITY_DATA),
+        (entity_variant_enums::build(), ENTITY_VARIANT_ENUMS),
         (fluids::build(), FLUIDS),
         (tags::fluid(), FLUID_TAGS),
-        (loot_tables::build(), LOOT_TABLES),
         (block_entity_types::build(), BLOCK_ENTITY_TYPES),
         (game_rules::build(), GAME_RULES),
         (game_events::build(), GAME_EVENTS),
@@ -284,23 +293,8 @@ pub fn main() {
 
     for (content, file_name) in vanilla_builds {
         let path = out_dir.join(format!("vanilla_{file_name}.rs"));
-        let content = content.to_string();
-        #[cfg(feature = "fmt")]
-        let content = {
-            let syntax = syn::parse_file(&content).unwrap_or_else(|error| {
-                panic!("Failed to parse generated file {}: {error}", path.display())
-            });
-            prettyplease::unparse(&syntax)
-        };
-        generated_files.push(path.clone());
-
-        // Only write if content changed
-        if let Ok(existing) = fs::read_to_string(&path)
-            && existing == content
-        {
-            continue;
-        }
-        fs::write(&path, content).unwrap();
+        write_tokens_if_changed(&path, content);
+        generated_files.push(path);
     }
 
     // Remove any stale files not generated this run
