@@ -28,7 +28,7 @@ use steel_utils::{BlockPos, WorldAabb};
 
 use super::{
     self as projectile, ProjectileDeflection, ProjectileHit, ProjectileProps, compute_margin,
-    get_many_entity_hits, lerp_rotation,
+    get_many_entity_hits, lerp_rotation, triangle_random,
 };
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::block_entity::block_state_nbt;
@@ -203,6 +203,7 @@ pub const fn entity_props<E: AbstractArrow>() -> EntityProps<E, AbstractArrowLay
 pub const fn projectile_props<E: AbstractArrow>() -> ProjectileProps<E, AbstractArrowLayer> {
     ProjectileProps {
         shoot: shoot::<E>,
+        set_base_damage_from_mob: set_base_damage_from_mob::<E>,
         set_owner: set_owner::<E>,
         apply_on_projectile_spawned: apply_on_projectile_spawned::<E>,
         can_hit_entity: can_hit_entity::<E>,
@@ -211,6 +212,16 @@ pub const fn projectile_props<E: AbstractArrow>() -> ProjectileProps<E, Abstract
         should_bounce_on_world_border: |_| true,
         ..ProjectileProps::new().inherited()
     }
+}
+
+/// Sets arrow base damage from draw power and difficulty.
+pub fn set_base_damage_from_mob<E: AbstractArrow>(arrow: &E, power: f32) {
+    let difficulty_id = arrow
+        .level()
+        .map_or(0, |world| i32::from(world.difficulty() as u8));
+    let damage =
+        f64::from(power * 2.0_f32) + triangle_random(f64::from(difficulty_id) * 0.11, 0.574_25);
+    arrow.arrow_base().set_base_damage(damage);
 }
 
 /// `AbstractArrow`'s [`EntityProps::tick`].

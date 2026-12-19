@@ -162,6 +162,8 @@ layer_props! {
         fn pickup_reach() -> DVec3;
         /// `Mob.canHoldItem`: whether this mob is willing to hold the item.
         fn can_hold_item(item_stack: &ItemStack) -> bool;
+        /// `Mob.wantsToPickUp`: whether this mob wants the item it walked over.
+        fn wants_to_pick_up(item_stack: &ItemStack) -> bool;
         /// `Mob.getMaxFallDistance`: blocks fallen before taking damage.
         fn max_fall_distance() -> i32;
         /// `Mob.getMaxHeadXRot`: degrees the head may pitch independently of the body.
@@ -280,6 +282,7 @@ pub fn server_ai_step<E: Parts>(entity: &E) {
 /// outside the `serverAiStep` AI gate, so mobs with `NoAI` still burn and
 /// collect loot as in vanilla.
 pub fn ai_step<E: Parts>(entity: &E) -> Option<MoveResult> {
+    entity.living().update_using_item();
     let movement = living_entity::ai_step(entity);
     let mob = entity.mob();
     if REGISTRY
@@ -502,6 +505,11 @@ pub const fn pickup_reach<E: Parts>(_entity: &E) -> DVec3 {
 /// `Mob`'s [`MobProps::can_hold_item`].
 pub const fn can_hold_item<E: Parts>(_entity: &E, _item_stack: &ItemStack) -> bool {
     true
+}
+
+/// `Mob`'s [`MobProps::wants_to_pick_up`].
+pub fn wants_to_pick_up<E: Parts>(entity: &E, item_stack: &ItemStack) -> bool {
+    entity.mob().can_hold_item(item_stack)
 }
 
 /// `Mob`'s [`MobProps::max_fall_distance`].
@@ -837,12 +845,6 @@ impl<'a> Mob<'a> {
             .lock()
             .drop_chances
             .set_guaranteed_drop(slot);
-    }
-
-    /// Vanilla `Mob.wantsToPickUp`: whether this mob wants to collect the item it
-    /// just walked over. Defaults to whatever the mob is willing to hold.
-    pub fn wants_to_pick_up(&self, item_stack: &ItemStack) -> bool {
-        self.can_hold_item(item_stack)
     }
 
     /// Vanilla `Mob.pickUpItem`: take a dropped item into this mob's equipment.

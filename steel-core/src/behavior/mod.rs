@@ -100,7 +100,7 @@ pub use context::{
 };
 pub use fluid::{FLUID_BEHAVIORS, FluidBehaviorRegistry};
 pub use item::{ItemBehavior, ItemBehaviorRegistry, ItemUseAnimation, SignApplicator};
-pub(crate) use item::{apply_use_remainder, tick_consumable_use};
+pub(crate) use item::{ProjectileWeaponItem, apply_use_remainder, tick_consumable_use};
 use item_behaviors::register_item_behaviors;
 pub use items::{
     BlockItem, BucketItem, DefaultItemBehavior, DoubleHighBlockItem, EnderEyeItem, HangingSignItem,

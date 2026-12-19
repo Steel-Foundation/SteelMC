@@ -214,29 +214,36 @@ impl Living<'_> {
     }
 }
 
+impl Living<'_> {
+    /// Whether freeze-immune armor is worn.
+    #[must_use]
+    pub fn is_wearing_freeze_immune_wearables(&self) -> bool {
+        for slot in EquipmentSlot::ALL {
+            if !slot.is_armor() {
+                continue;
+            }
+            let mut is_freeze_immune = false;
+            self.with_equipment_slot(slot, &mut |item_stack| {
+                is_freeze_immune = REGISTRY
+                    .items
+                    .is_in_tag(item_stack.item(), ItemTag::FREEZE_IMMUNE_WEARABLES);
+            });
+
+            if is_freeze_immune {
+                return true;
+            }
+        }
+
+        false
+    }
+}
+
 /// `LivingEntity`'s [`EntityProps::can_freeze`].
 ///
 /// Freeze-immune armor blocks freezing; otherwise `super` decides.
 #[must_use]
 pub fn can_freeze<E: Parts>(entity: &E) -> bool {
-    let living = &entity.living();
-    for slot in EquipmentSlot::ALL {
-        if !slot.is_armor() {
-            continue;
-        }
-        let mut is_freeze_immune = false;
-        living.with_equipment_slot(slot, &mut |item_stack| {
-            is_freeze_immune = REGISTRY
-                .items
-                .is_in_tag(item_stack.item(), ItemTag::FREEZE_IMMUNE_WEARABLES);
-        });
-
-        if is_freeze_immune {
-            return false;
-        }
-    }
-
-    entity::can_freeze(entity)
+    !entity.living().is_wearing_freeze_immune_wearables() && entity::can_freeze(entity)
 }
 
 /// `LivingEntity`'s [`EntityProps::scaled_ignite_ticks`].

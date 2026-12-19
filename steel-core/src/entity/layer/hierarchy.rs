@@ -56,7 +56,9 @@ layers! {
                             AbstractCowLayer "AbstractCow" {}
                         }
                     }
-                    MonsterLayer "Monster" {}
+                    MonsterLayer "Monster" {
+                        AbstractSkeletonLayer "AbstractSkeleton" {}
+                    }
                 }
             }
         }
