@@ -26,7 +26,7 @@ use steel_utils::{BlockPos, BlockStateId, Identifier, TICKS_PER_SECOND};
 
 use crate::behavior::BlockLootContext;
 use crate::block_entity::block_state_nbt;
-use crate::enchantment_provider::{ENDERMAN_LOOT_DROP, EnchantmentProvider as _};
+use crate::enchantment_provider::ENDERMAN_LOOT_DROP;
 use crate::entity::ai::goal::{
     EndermanLookForPlayerGoal, FloatGoal, HurtByTargetGoal, LookAtPlayerGoal, MeleeAttackGoal,
     NearestAttackableTargetGoal, RandomLookAroundGoal, ResetUniversalAngerTargetGoal,
@@ -456,10 +456,7 @@ impl EndermanEntity {
         };
 
         let mut tool = ItemStack::new(&vanilla_items::DIAMOND_AXE);
-        let _ = world.with_loot_random(None, 0, |random| {
-            ENDERMAN_LOOT_DROP.enchant(&mut tool, random);
-            Ok(())
-        });
+        ENDERMAN_LOOT_DROP.enchant(&mut tool);
         let context = BlockLootContext::new(&world, self.block_position())
             .with_tool(&tool)
             .with_entity(Some(self.as_entity()))
