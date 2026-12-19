@@ -1,6 +1,7 @@
 //! Steel-owned built-in command declarations.
 
 pub mod advancement;
+mod attribute;
 mod ban;
 mod ban_ip;
 mod banlist;
@@ -97,6 +98,7 @@ pub(crate) fn create_registered_dispatcher(
     // Administrative wildcards stay valid at runtime but are not autocomplete candidates.
     permissions.declare_permission(perms::METADATA_PERMISSION)?;
     builder.register(advancement::registration())?;
+    builder.register(attribute::registration())?;
     builder.register(ban::registration())?;
     builder.register(ban_ip::registration())?;
     builder.register(banlist::registration())?;
@@ -206,6 +208,7 @@ mod tests {
             names,
             [
                 "advancement",
+                "attribute",
                 "ban",
                 "ban-ip",
                 "banlist",

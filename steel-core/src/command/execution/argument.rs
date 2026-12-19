@@ -11,11 +11,12 @@ use steel_protocol::packets::game::{
     SuggestionType as ProtocolSuggestionType,
 };
 use steel_registry::advancement::Advancement;
+use steel_registry::attribute::AttributeRef;
 use steel_registry::damage_type::DamageTypeRef;
 use steel_registry::mob_effect::MobEffectRef;
 use steel_registry::{
-    DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY, ENTITY_TYPE_REGISTRY, MOB_EFFECT_REGISTRY,
-    REGISTRY, RegistryExt as _, TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY,
+    ADVANCEMENT_REGISTRY, DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY, ENTITY_TYPE_REGISTRY,
+    MOB_EFFECT_REGISTRY, REGISTRY, RegistryExt as _, TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY,
     enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
     timeline::TimelineRef, world_clock::WorldClockRef,
 };
@@ -437,6 +438,9 @@ impl SteelArgumentType {
     pub(crate) fn advancement() -> Self {
         Self::new(AdvancementParser)
     }
+    pub(crate) fn attribute() -> Self {
+        Self::new(AttributeParser)
+    }
 
     pub(crate) fn world_clock() -> Self {
         Self::new(WorldClockParser)
@@ -630,6 +634,10 @@ argument_value_wrapper!(
 argument_value_wrapper!(
     AdvancementValue(Identifier),
     "steel:command/value/advancement"
+);
+argument_value_wrapper!(
+    AttributeValue(AttributeRef),
+    "steel:command/value/attribute"
 );
 argument_value_wrapper!(
     DamageTypeValue(DamageTypeRef),
@@ -1328,6 +1336,35 @@ unit_argument_parser!(
     protocol(
         ProtocolArgumentType::ResourceLocation,
         Some(ProtocolSuggestionType::AskServer),
+    )
+);
+unit_argument_parser!(
+    AttributeParser,
+    "steel:command/parser/attribute",
+    AttributeValue,
+    parse | reader,
+    _source | {
+        let key = parse_identifier(reader)?;
+        REGISTRY.attributes.by_key(&key).map_or_else(
+            || Err(unknown_resource(reader, &key, &ADVANCEMENT_REGISTRY)),
+            |attribute| Ok(AttributeValue(attribute)),
+        )
+    },
+    suggest | _context,
+    builder | {
+        suggest_resources(
+            REGISTRY
+                .attributes
+                .iter()
+                .map(|(_, attribute)| &attribute.key),
+            builder,
+        );
+    },
+    protocol(
+        ProtocolArgumentType::Resource {
+            identifier: "minecraft:attribute",
+        },
+        None,
     )
 );
 unit_argument_parser!(
