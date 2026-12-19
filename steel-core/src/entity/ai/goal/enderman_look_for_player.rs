@@ -39,10 +39,7 @@ impl EndermanLookForPlayerGoal {
     }
 
     fn is_anger_inducing(enderman: &EndermanEntity, target: &dyn Entity, world: &World) -> bool {
-        let stared_at = target
-            .cast::<Player>()
-            .is_some_and(|player| enderman.is_being_stared_by(player));
-        (stared_at || enderman.is_angry_at(target, world))
+        (enderman.is_being_stared_by(target) || enderman.is_angry_at(target, world))
             && !enderman.has_indirect_passenger(target)
     }
 }
@@ -145,9 +142,7 @@ impl Goal for EndermanLookForPlayerGoal {
             return;
         }
 
-        let stared_at = target
-            .cast::<Player>()
-            .is_some_and(|player| enderman.is_being_stared_by(player));
+        let stared_at = enderman.is_being_stared_by(target.as_ref());
         let distance_sqr = mob.position().distance_squared(target.position());
         if stared_at {
             if distance_sqr < NEAR_TELEPORT_DISTANCE_SQR {

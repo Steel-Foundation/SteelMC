@@ -36,22 +36,16 @@ impl ResetUniversalAngerTargetGoal {
             return;
         };
         let follow_range = follow_distance(mob);
-        let position = mob.position();
-        let aabb = WorldAabb::new(
-            position.x,
-            position.y,
-            position.z,
-            position.x + 1.0,
-            position.y + 1.0,
-            position.z + 1.0,
-        )
-        .inflate_xyz(follow_range, ALERT_RANGE_Y, follow_range);
+        let aabb = WorldAabb::unit_cube_from_lower_corner(mob.position()).inflate_xyz(
+            follow_range,
+            ALERT_RANGE_Y,
+            follow_range,
+        );
 
         for entity in world.get_entities_of_class_matching(&aabb, |entity| {
             entity.id() != mob.id()
                 && !entity.is_spectator()
                 && entity.entity_type() == mob.entity_type()
-                && entity.cast::<dyn NeutralMob>().is_some()
         }) {
             if let Some(neutral) = entity.cast::<dyn NeutralMob>() {
                 neutral.forget_current_target_and_refresh_universal_anger();

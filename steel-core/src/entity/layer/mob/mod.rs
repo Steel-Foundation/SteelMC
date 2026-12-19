@@ -1690,7 +1690,7 @@ impl<'a> Mob<'a> {
         };
 
         let horizontal = (xd * xd + zd * zd).sqrt();
-        let wanted_yaw = trig::atan2_degrees(zd, xd) - DEGREE_90;
+        let wanted_yaw = y_rot_towards(xd, zd);
         let wanted_pitch = -trig::atan2_degrees(yd, horizontal);
         let (yaw, pitch) = self.rotation();
         self.base().set_x_rot(rotlerp(pitch, wanted_pitch, x_max));
@@ -1713,7 +1713,7 @@ impl<'a> Mob<'a> {
             return;
         }
 
-        let y_rot = trig::atan2_degrees(zd, xd) - DEGREE_90;
+        let y_rot = y_rot_towards(xd, zd);
         self.base()
             .set_y_rot(rotlerp(self.rotation().0, y_rot, MOVE_CONTROL_MAX_TURN));
         let movement_speed = self
@@ -1807,7 +1807,7 @@ impl<'a> Mob<'a> {
                 pitch = rotate_towards(0.0, target_pitch, look_control.x_max_rot_angle());
             }
             if zd.abs() > LOOK_CONTROL_MIN_DELTA || xd.abs() > LOOK_CONTROL_MIN_DELTA {
-                let target_yaw = trig::atan2_degrees(zd, xd) - DEGREE_90;
+                let target_yaw = y_rot_towards(xd, zd);
                 self.set_y_head_rot(rotate_towards(
                     self.y_head_rot(),
                     target_yaw,
@@ -2086,6 +2086,12 @@ pub fn block_center_distance_sqr(pos: BlockPos, target: DVec3) -> f64 {
 fn home_radius_sqr(radius: i32) -> f64 {
     let radius = f64::from(radius);
     radius * radius
+}
+
+/// Yaw in degrees that faces along the horizontal offset `(xd, zd)`.
+#[inline]
+fn y_rot_towards(xd: f64, zd: f64) -> f32 {
+    trig::atan2_degrees(zd, xd) - DEGREE_90
 }
 
 fn rotlerp(a: f32, b: f32, max: f32) -> f32 {

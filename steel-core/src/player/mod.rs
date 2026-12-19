@@ -1025,23 +1025,14 @@ impl Player {
         }
 
         if world.get_game_rule(&FORGIVE_DEAD_PLAYERS) {
-            let pos = self.block_position();
-            let aabb = WorldAabb::new(
-                f64::from(pos.x()),
-                f64::from(pos.y()),
-                f64::from(pos.z()),
-                f64::from(pos.x()) + 1.0,
-                f64::from(pos.y()) + 1.0,
-                f64::from(pos.z()) + 1.0,
-            )
-            .inflate_xyz(
+            let aabb = WorldAabb::single(self.block_position().0).inflate_xyz(
                 NEUTRAL_MOB_FORGIVENESS_RADIUS_XZ,
                 NEUTRAL_MOB_FORGIVENESS_RADIUS_Y,
                 NEUTRAL_MOB_FORGIVENESS_RADIUS_XZ,
             );
-            for entity in world.get_entities_of_class_matching(&aabb, |entity| {
-                !entity.is_spectator() && entity.cast::<dyn NeutralMob>().is_some()
-            }) {
+            for entity in
+                world.get_entities_of_class_matching(&aabb, |entity| !entity.is_spectator())
+            {
                 if let Some(neutral) = entity.cast::<dyn NeutralMob>() {
                     neutral.player_died(world.as_ref(), self);
                 }

@@ -226,10 +226,13 @@ impl EndermanEntity {
         *self.target_change_time.lock()
     }
 
-    /// Returns whether `player` is looking at this enderman.
+    /// Returns whether `entity` is a player looking at this enderman.
     #[must_use]
-    pub fn is_being_stared_by(&self, player: &Player) -> bool {
-        let Some(living) = player.cast::<Living<'_>>() else {
+    pub fn is_being_stared_by(&self, entity: &dyn Entity) -> bool {
+        if entity.cast::<Player>().is_none() {
+            return false;
+        }
+        let Some(living) = entity.cast::<Living<'_>>() else {
             return false;
         };
         if living.is_wearing_gaze_disguise() {
@@ -539,11 +542,8 @@ impl Goal for EndermanFreezeWhenLookedAt {
         let Some(target) = mob.target() else {
             return false;
         };
-        let Some(player) = target.cast::<Player>() else {
-            return false;
-        };
         target.position().distance_squared(mob.position()) <= FREEZE_MAX_DISTANCE_SQR
-            && enderman.is_being_stared_by(player)
+            && enderman.is_being_stared_by(target.as_ref())
     }
 
     fn start(&mut self, mob: &Mob<'_>) {
