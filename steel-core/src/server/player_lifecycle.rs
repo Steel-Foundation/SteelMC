@@ -1,6 +1,9 @@
 use std::net::IpAddr;
 use std::ptr;
 
+use steel_protocol::packets::game::CUpdateRecipes;
+use steel_registry::REGISTRY;
+
 use super::{
     Arc, CLogin, CSetDefaultSpawnPosition, CommonPlayerSpawnInfo, DVec3, DomainPlayerData,
     DomainPlayerState, DomainResidenceToken, EnderPearlRestoreJob, Entity, IMMEDIATE_RESPAWN,
@@ -422,6 +425,10 @@ impl Server {
             },
             online_mode: self.config.uses_authentication(),
             enforces_secure_chat: self.enforces_secure_chat(),
+        });
+        player.send_packet(CUpdateRecipes {
+            property_sets: &REGISTRY.recipe_property_sets,
+            stonecutter_recipes: &REGISTRY.stonecutter_recipes,
         });
     }
 
