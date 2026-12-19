@@ -85,6 +85,7 @@ mod tests {
             Arc::downgrade(test_world()),
         );
 
-        assert!(!start_riding_entities(&pig, &marker));
+        assert!(!start_riding_entities(&pig, &marker, false));
+        assert!(!start_riding_entities(&pig, &marker, true));
     }
 }

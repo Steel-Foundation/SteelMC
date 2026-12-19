@@ -734,6 +734,7 @@ mod living_reference;
 mod manager;
 pub mod mob_effect;
 mod movement_sync;
+mod neutral_mob;
 mod part;
 mod potion_contents;
 pub(crate) mod pushing;
@@ -784,24 +785,24 @@ pub use layer::{entity, projectile};
 
 /// [`Entity`] and the traits that extend it, for `use crate::entity::prelude::*`.
 pub mod prelude {
-    pub use super::{
-        Entity, EntityBlockContact, EntityBody, EntityCast, EntityCombat, EntityFireAndFreeze,
-        EntityFluids, EntityInteraction, EntityMethods, EntityMotion, EntityPersistence,
-        EntityPortals, EntityRiding, EntitySounds, FromEntityBase,
-    };
-    // The layer markers an entity type names as its `EntityTable::Layer`.
-    pub use super::layer::hierarchy::*;
     // The layers' `Parts` traits give `.living()`, `.mob()`, `.animal()`,
     // `.projectile()`, ... on concrete entity types.
     pub use super::ageable::Parts as _;
     pub use super::animal::Parts as _;
     pub use super::block_attached::BlockAttached as _;
     pub use super::layer::display::Parts as _;
+    // The layer markers an entity type names as its `EntityTable::Layer`.
+    pub use super::layer::hierarchy::*;
     pub use super::living_entity::Parts as _;
     pub use super::mob::Parts as _;
     pub use super::projectile::Parts as _;
     pub use super::projectile::throwable_item::Parts as _;
     pub use super::projectile::thrown_potion::ThrownPotion as _;
+    pub use super::{
+        Entity, EntityBlockContact, EntityBody, EntityCast, EntityCombat, EntityFireAndFreeze,
+        EntityFluids, EntityInteraction, EntityMethods, EntityMotion, EntityPersistence,
+        EntityPortals, EntityRiding, EntitySounds, FromEntityBase,
+    };
 }
 pub use living_entity::{Living, LivingMethods, LivingProps, LivingTable};
 pub(crate) use mob::{Mob, MobBase, MobMethods, MobProps, MobSpawnState, MobTable};
@@ -848,6 +849,7 @@ pub use movement_sync::{
     EntityRotationSyncState, EntityVelocitySyncState, POSITION_SYNC_THRESHOLD,
     PackedEntityRotation, ServerEntityMovementSyncState, ServerEntityMovementSyncUpdate,
 };
+pub use neutral_mob::{NeutralMob, NeutralMobBase};
 pub use part::{PartEntity, PartEntityBase};
 pub(crate) use potion_contents::apply_potion_contents;
 pub use pushing::EntityPushSnapshot;
@@ -915,7 +917,15 @@ impl EntityAnchor {
 pub(crate) fn start_riding_entities(
     passenger: &SharedEntity,
     entity_to_ride: &SharedEntity,
+    force: bool,
 ) -> bool {
+    if entity_to_ride
+        .id()
+        .eq(&passenger.vehicle().map_or(-1, |v| v.id()))
+    {
+        return false;
+    }
+
     if !entity_to_ride.could_accept_passenger() {
         return false;
     }
@@ -936,25 +946,25 @@ pub(crate) fn start_riding_entities(
         vehicle_entity = vehicle.vehicle();
     }
 
-    if !passenger.can_ride(entity_to_ride.as_ref())
-        || !entity_to_ride.can_add_passenger(passenger.as_ref())
+    if force
+        || passenger.can_ride(entity_to_ride.as_ref())
+            && entity_to_ride.can_add_passenger(passenger.as_ref())
     {
-        return false;
-    }
+        if passenger.is_passenger() {
+            passenger.stop_riding();
+        }
 
-    if passenger.is_passenger() {
-        passenger.stop_riding();
+        passenger.set_pose(EntityPose::Standing);
+        EntityBase::start_riding_relationship(entity_to_ride, passenger);
+        if let Some(mob) = passenger.cast::<Mob<'_>>()
+            && mob.leashable().is_leashed()
+        {
+            mob.leashable().drop_leash();
+        }
+        // TODO: Emit ENTITY_MOUNT game event and riding advancement trigger once those foundations exist.
+        return true;
     }
-
-    passenger.set_pose(EntityPose::Standing);
-    EntityBase::start_riding_relationship(entity_to_ride, passenger);
-    if let Some(mob) = passenger.cast::<Mob<'_>>()
-        && mob.leashable().is_leashed()
-    {
-        mob.leashable().drop_leash();
-    }
-    // TODO: Emit ENTITY_MOUNT game event and riding advancement trigger once those foundations exist.
-    true
+    false
 }
 
 pub(crate) fn change_entity_world(

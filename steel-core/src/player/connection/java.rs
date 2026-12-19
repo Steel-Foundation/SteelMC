@@ -1,5 +1,6 @@
 //! This module contains the `JavaConnection` struct, which is used to represent a connection to a Java client.
 use std::io::Cursor;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -405,6 +406,7 @@ pub struct JavaConnection {
     compression: Option<CompressionInfo>,
     network_writer: JavaNetworkWriter,
     id: u64,
+    remote_address: IpAddr,
 
     session: Arc<PlayerSession>,
     keep_alive_tracker: SyncMutex<KeepAliveTracker>,
@@ -419,6 +421,7 @@ impl JavaConnection {
         compression: Option<CompressionInfo>,
         network_writer: JavaNetworkWriter,
         id: u64,
+        remote_address: IpAddr,
         session: Arc<PlayerSession>,
     ) -> Self {
         Self {
@@ -428,6 +431,7 @@ impl JavaConnection {
             network_writer,
             id,
             session,
+            remote_address,
             keep_alive_tracker: SyncMutex::new(KeepAliveTracker {
                 alive_time: 0,
                 alive_pending: false,
@@ -1021,11 +1025,15 @@ impl NetworkConnection for JavaConnection {
     fn closed(&self) -> bool {
         self.cancel_token.is_cancelled()
     }
+    fn ip_address(&self) -> IpAddr {
+        self.remote_address
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::array;
+    use std::net::Ipv4Addr;
 
     use rustc_hash::FxHashMap;
     use tokio::{
@@ -1459,6 +1467,7 @@ mod tests {
             None,
             network_writer,
             1,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
             Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
         ));
         let sender = task::spawn({

@@ -1,4 +1,8 @@
+use std::net::IpAddr;
 use std::ptr;
+
+use steel_protocol::packets::game::CUpdateRecipes;
+use steel_registry::REGISTRY;
 
 use super::{
     Arc, CLogin, CSetDefaultSpawnPosition, CommonPlayerSpawnInfo, DVec3, DomainPlayerData,
@@ -419,8 +423,12 @@ impl Server {
                 portal_cooldown: 0,
                 sea_level: world.sea_level,
             },
-            online_mode: self.config.online_mode,
+            online_mode: self.config.uses_authentication(),
             enforces_secure_chat: self.enforces_secure_chat(),
+        });
+        player.send_packet(CUpdateRecipes {
+            property_sets: &REGISTRY.recipe_property_sets,
+            stonecutter_recipes: &REGISTRY.stonecutter_recipes,
         });
     }
 
@@ -432,6 +440,26 @@ impl Server {
             true
         });
         players
+    }
+
+    /// Return a single player by his `UUID`
+    pub fn get_specific_players_by_uuid(&self, uuid: &Uuid) -> Option<Arc<Player>> {
+        self.online_players.get_by_uuid(uuid)
+    }
+
+    /// Returns a single connected player by their `username`.
+    pub fn get_specific_players_by_name(&self, name: &str) -> Option<Arc<Player>> {
+        self.get_players()
+            .into_iter()
+            .find(|p| p.gameprofile.name().eq_ignore_ascii_case(name))
+    }
+
+    /// Return all the players connected with the given `ip`
+    pub fn get_players_with_ip(&self, ip: &IpAddr) -> Vec<Arc<Player>> {
+        self.get_players()
+            .into_iter()
+            .filter(|p| &p.connection.ip_address() == ip)
+            .collect()
     }
 
     /// Returns whether this exact player owns the online session for its UUID.

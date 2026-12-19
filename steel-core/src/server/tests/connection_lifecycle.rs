@@ -1,3 +1,4 @@
+use std::net::{IpAddr, Ipv4Addr};
 use std::{
     io::Cursor,
     sync::{
@@ -24,7 +25,10 @@ use steel_utils::{
     translations,
 };
 
-use super::{PlayerAdmissionState, Server, fresh_test_world, test_server};
+use crate::server::Server;
+use crate::server::player_admission::PlayerAdmissionState;
+use crate::server::tests::test_server;
+use crate::test_support::fresh_test_world;
 use crate::{
     player::connection::{
         JavaConnection, JavaNetworkWriter, JavaTransportRead, NetworkConnection, OutboundPacket,
@@ -53,6 +57,7 @@ fn java_test_player(
         None,
         Arc::clone(&network_writer),
         1,
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
         Arc::clone(&session),
     )));
     let player = Player::new(

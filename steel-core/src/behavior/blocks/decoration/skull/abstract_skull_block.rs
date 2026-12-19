@@ -8,7 +8,7 @@ use steel_registry::{REGISTRY, vanilla_block_entity_types};
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, Downcast};
 
-use crate::behavior::{BlockBehavior, BlockEntityCreation, BlockLootContext, BlockPlaceContext};
+use crate::behavior::{BlockBehavior, BlockEntityCreation, BlockPlaceContext};
 use crate::block_entity::entities::SkullBlockEntity;
 use crate::block_entity::{BLOCK_ENTITIES, SharedBlockEntity};
 use crate::entity::ai::path::PathComputationType;
@@ -90,17 +90,5 @@ pub(super) trait AbstractSkullBlock: BlockBehavior {
         };
 
         Some(skull_block_entity.skull_as_picked_item(state))
-    }
-
-    fn default_get_drops(
-        &self,
-        state: BlockStateId,
-        context: &BlockLootContext,
-    ) -> Option<Vec<ItemStack>> {
-        let block_entity = context.block_entity()?;
-        let skull_block_entity = block_entity.downcast_ref::<SkullBlockEntity>()?;
-
-        let item = skull_block_entity.skull_as_dropped_item(state);
-        Some(vec![item])
     }
 }
