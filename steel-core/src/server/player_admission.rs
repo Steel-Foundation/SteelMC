@@ -212,6 +212,26 @@ impl Server {
     }
 
     async fn prepare_and_queue_player_join(server: Arc<Self>, player: Arc<Player>) {
+        struct JoinAdmissionGuard<'a> {
+            server: &'a Server,
+            uuid: Uuid,
+            handed_off: bool,
+        }
+
+        impl Drop for JoinAdmissionGuard<'_> {
+            fn drop(&mut self) {
+                if !self.handed_off {
+                    self.server
+                        .release_player_admission(self.uuid, PlayerAdmissionState::Joining);
+                }
+            }
+        }
+
+        let mut guard = JoinAdmissionGuard {
+            server: &server,
+            uuid: player.gameprofile.id(),
+            handed_off: false,
+        };
         let state = match server.load_join_domain(&player).await {
             Ok(target_domain) => {
                 server
@@ -220,6 +240,7 @@ impl Server {
             }
             Err(error) => Err(error),
         };
+        guard.handed_off = true;
         server
             .pending_player_joins
             .send(PendingPlayerJoin { player, state });

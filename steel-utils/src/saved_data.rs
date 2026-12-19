@@ -19,6 +19,90 @@ use wincode::{SchemaRead, SchemaWrite, config::DefaultConfig};
 #[cfg(not(target_family = "wasm"))]
 use crate::atomic_file;
 
+/// Monotonic revision token captured alongside a save snapshot.
+///
+/// Pass this back to [`DirtyRevision::mark_saved`] only after the snapshot is durably written.
+/// Failed, cancelled, or panicking writes—and mutations landing while a write is in flight—
+/// automatically leave the state dirty without manual rollback paths.
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SaveRevision(u64);
+
+/// Revision-based dirty tracker for persistent state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DirtyRevision {
+    current: u64,
+    saved: u64,
+}
+
+impl DirtyRevision {
+    /// Creates a clean tracker.
+    #[must_use]
+    pub const fn clean() -> Self {
+        Self {
+            current: 0,
+            saved: 0,
+        }
+    }
+
+    /// Creates a tracker that starts dirty (for example, when an initial file must be written).
+    #[must_use]
+    pub const fn dirty() -> Self {
+        Self {
+            current: 1,
+            saved: 0,
+        }
+    }
+
+    /// Creates a tracker from an initial boolean dirty flag.
+    #[must_use]
+    pub const fn from_dirty(is_dirty: bool) -> Self {
+        if is_dirty {
+            Self::dirty()
+        } else {
+            Self::clean()
+        }
+    }
+
+    /// Returns whether there are unsaved changes.
+    #[must_use]
+    pub const fn is_dirty(self) -> bool {
+        self.current != self.saved
+    }
+
+    /// Records a mutation, marking the tracker dirty.
+    pub const fn mark_dirty(&mut self) {
+        self.current = self.current.wrapping_add(1);
+        if self.current == self.saved {
+            self.current = self.current.wrapping_add(1);
+        }
+    }
+
+    /// Returns the revision to pass to [`Self::mark_saved`] if dirty, or `None` if clean.
+    #[must_use]
+    pub const fn pending(self) -> Option<SaveRevision> {
+        if self.is_dirty() {
+            Some(SaveRevision(self.current))
+        } else {
+            None
+        }
+    }
+
+    /// Marks `revision` as persisted.
+    ///
+    /// If no newer mutation occurred since `revision` was captured, the tracker becomes clean;
+    /// otherwise it remains dirty.
+    pub const fn mark_saved(&mut self, revision: SaveRevision) {
+        self.saved = revision.0;
+    }
+
+    /// Marks the current state clean without going through a snapshot token (for example,
+    /// after load or for RAM-only storage).
+    pub const fn mark_clean(&mut self) {
+        self.saved = self.current;
+    }
+}
+
 /// Built-in saved data entry names.
 pub mod names {
     use super::{SavedDataName, WincodeSavedDataName};

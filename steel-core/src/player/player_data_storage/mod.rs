@@ -424,15 +424,32 @@ impl PlayerDataStorage {
     }
 }
 
+fn encode_slots(slots: &[PersistentSlot]) -> io::Result<Vec<SlotFile>> {
+    let mut encoded = Vec::with_capacity(slots.len());
+    for slot in slots {
+        encoded.push(SlotFile {
+            slot: slot.slot,
+            item_nbt: item_to_nbt_bytes(&slot.item)?,
+        });
+    }
+    Ok(encoded)
+}
+
+fn decode_slots(slots: Vec<SlotFile>) -> io::Result<Vec<PersistentSlot>> {
+    let mut decoded = Vec::with_capacity(slots.len());
+    for slot in slots {
+        decoded.push(PersistentSlot {
+            slot: slot.slot,
+            item: item_from_nbt_bytes(&slot.item_nbt)?,
+        });
+    }
+    Ok(decoded)
+}
+
 impl PlayerDataFile {
     fn from_persistent(data: &PersistentPlayerData) -> io::Result<Self> {
-        let mut inventory = Vec::with_capacity(data.inventory.len());
-        for slot in &data.inventory {
-            inventory.push(SlotFile {
-                slot: slot.slot,
-                item_nbt: item_to_nbt_bytes(&slot.item)?,
-            });
-        }
+        let inventory = encode_slots(&data.inventory)?;
+        let ender_items = encode_slots(&data.ender_items)?;
 
         Ok(Self {
             data_version: data.data_version,
@@ -481,14 +498,7 @@ impl PlayerDataFile {
                     entity: pearl.entity.clone(),
                 })
                 .collect(),
-            ender_items: data
-                .ender_items
-                .iter()
-                .map(|slot| SlotFile {
-                    slot: slot.slot,
-                    item_nbt: item_to_nbt_bytes(&slot.item).unwrap_or_default(),
-                })
-                .collect(),
+            ender_items,
         })
     }
 
@@ -503,13 +513,8 @@ impl PlayerDataFile {
             ));
         }
 
-        let mut inventory = Vec::with_capacity(self.inventory.len());
-        for slot in self.inventory {
-            inventory.push(PersistentSlot {
-                slot: slot.slot,
-                item: item_from_nbt_bytes(&slot.item_nbt)?,
-            });
-        }
+        let inventory = decode_slots(self.inventory)?;
+        let ender_items = decode_slots(self.ender_items)?;
 
         Ok(PersistentPlayerData {
             entity: self.entity,
@@ -555,16 +560,7 @@ impl PlayerDataFile {
                     entity: pearl.entity,
                 })
                 .collect(),
-            ender_items: {
-                let mut items = Vec::with_capacity(self.ender_items.len());
-                for slot in self.ender_items {
-                    items.push(PersistentSlot {
-                        slot: slot.slot,
-                        item: item_from_nbt_bytes(&slot.item_nbt)?,
-                    });
-                }
-                items
-            },
+            ender_items,
             stats: Vec::new(),
             advancements: Vec::new(),
         })

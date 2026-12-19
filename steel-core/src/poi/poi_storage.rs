@@ -1,7 +1,5 @@
 //! World POIs, grouped by chunk column and section so queries and saves stay cheap.
 
-use std::mem;
-
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use steel_registry::{REGISTRY, RegistryExt, poi::PoiTypeRef};
@@ -46,8 +44,9 @@ pub struct PointOfInterestStorage {
     columns: FxHashMap<ChunkPos, PoiColumn>,
     /// Columns whose POIs are loaded, including empty ones.
     loaded: FxHashSet<ChunkPos>,
-    /// Loaded columns waiting to be written back.
-    dirty: FxHashSet<ChunkPos>,
+    /// Loaded columns waiting to be written back, mapped to their latest dirty revision.
+    dirty: FxHashMap<ChunkPos, u64>,
+    next_dirty_revision: u64,
     /// Columns known to have no data on disk.
     store_missing: FxHashSet<ChunkPos>,
 }
@@ -80,9 +79,15 @@ impl PointOfInterestStorage {
         Self {
             columns: FxHashMap::default(),
             loaded: FxHashSet::default(),
-            dirty: FxHashSet::default(),
+            dirty: FxHashMap::default(),
+            next_dirty_revision: 0,
             store_missing: FxHashSet::default(),
         }
+    }
+
+    const fn next_revision(&mut self) -> u64 {
+        self.next_dirty_revision = self.next_dirty_revision.wrapping_add(1);
+        self.next_dirty_revision
     }
 
     /// Whether this column's POIs are loaded.
@@ -105,8 +110,16 @@ impl PointOfInterestStorage {
     /// Flags a loaded column as needing a save.
     pub fn mark_column_dirty(&mut self, chunk_pos: ChunkPos) {
         self.loaded.insert(chunk_pos);
-        self.dirty.insert(chunk_pos);
+        let revision = self.next_revision();
+        self.dirty.insert(chunk_pos, revision);
         self.store_missing.remove(&chunk_pos);
+    }
+
+    /// Marks `chunk_pos` clean if no newer mutation occurred after `revision` was snapshotted.
+    pub fn mark_column_saved(&mut self, chunk_pos: ChunkPos, revision: u64) {
+        if self.dirty.get(&chunk_pos) == Some(&revision) {
+            self.dirty.remove(&chunk_pos);
+        }
     }
 
     /// Loads a saved column into memory.
@@ -152,7 +165,8 @@ impl PointOfInterestStorage {
         self.loaded.insert(chunk_pos);
         self.store_missing.remove(&chunk_pos);
         if dirty {
-            self.dirty.insert(chunk_pos);
+            let revision = self.next_revision();
+            self.dirty.insert(chunk_pos, revision);
         } else {
             self.dirty.remove(&chunk_pos);
         }
@@ -186,22 +200,23 @@ impl PointOfInterestStorage {
         PersistentPoiColumn { records }
     }
 
-    /// Takes a dirty column's save snapshot and marks it clean.
+    /// Captures a dirty column's save snapshot and revision without clearing its dirty state.
+    ///
+    /// Call [`Self::mark_column_saved`] with the returned revision once the disk write succeeds.
     #[must_use]
-    pub fn dirty_column_snapshot(&mut self, chunk_pos: ChunkPos) -> Option<PersistentPoiColumn> {
-        if !self.dirty.remove(&chunk_pos) {
-            return None;
-        }
-        Some(self.collect_column(chunk_pos))
+    pub fn dirty_column_snapshot(&self, chunk_pos: ChunkPos) -> Option<(u64, PersistentPoiColumn)> {
+        let &revision = self.dirty.get(&chunk_pos)?;
+        Some((revision, self.collect_column(chunk_pos)))
     }
 
-    /// Takes save snapshots of all dirty columns without unloading them.
+    /// Captures save snapshots and revisions of all dirty columns without clearing their dirty state.
+    ///
+    /// Call [`Self::mark_column_saved`] for each column once its disk write succeeds.
     #[must_use]
-    pub fn take_dirty_snapshots(&mut self) -> Vec<(ChunkPos, PersistentPoiColumn)> {
-        let dirty = mem::take(&mut self.dirty);
-        dirty
-            .into_iter()
-            .map(|chunk_pos| (chunk_pos, self.collect_column(chunk_pos)))
+    pub fn dirty_snapshots(&self) -> Vec<(ChunkPos, u64, PersistentPoiColumn)> {
+        self.dirty
+            .iter()
+            .map(|(&chunk_pos, &revision)| (chunk_pos, revision, self.collect_column(chunk_pos)))
             .collect()
     }
 
@@ -561,9 +576,10 @@ mod tests {
         let mut storage = PointOfInterestStorage::new();
         storage.add(pos, poi_type);
         assert!(storage.reserve_ticket(pos));
-        let column = storage
+        let (revision, column) = storage
             .dirty_column_snapshot(chunk_pos)
             .expect("added column should be dirty");
+        storage.mark_column_saved(chunk_pos, revision);
         assert!(storage.dirty_column_snapshot(chunk_pos).is_none());
 
         let mut restored = PointOfInterestStorage::new();

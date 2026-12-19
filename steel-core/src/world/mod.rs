@@ -542,13 +542,11 @@ impl World {
     pub async fn save_level_data(&self) -> io::Result<()> {
         self.sync_world_border_to_level_data();
         let snapshot = self.level_data.write().take_save_snapshot()?;
-        let Some((path, content)) = snapshot else {
+        let Some((revision, path, content)) = snapshot else {
             return Ok(());
         };
-        if let Err(error) = LevelDataManager::write_save_snapshot(&path, &content).await {
-            self.level_data.write().mark_dirty();
-            return Err(error);
-        }
+        LevelDataManager::write_save_snapshot(&path, &content).await?;
+        self.level_data.write().mark_saved(revision);
         Ok(())
     }
 
@@ -870,15 +868,18 @@ impl World {
         self.chunk_map.task_tracker.spawn_on(
             async move {
                 let _guard = world.poi_save_lock.lock().await;
-                let Some(column) = world.poi_storage.lock().dirty_column_snapshot(pos) else {
+                let Some((revision, column)) = world.poi_storage.lock().dirty_column_snapshot(pos)
+                else {
                     return;
                 };
-                if let Err(error) = world.poi_store.save_column(pos, &column).await {
-                    tracing::error!(
-                        chunk = ?pos,
-                        "Failed to save POI column on unload: {error}"
-                    );
-                    world.poi_storage.lock().mark_column_dirty(pos);
+                match world.poi_store.save_column(pos, &column).await {
+                    Ok(()) => world.poi_storage.lock().mark_column_saved(pos, revision),
+                    Err(error) => {
+                        tracing::error!(
+                            chunk = ?pos,
+                            "Failed to save POI column on unload: {error}"
+                        );
+                    }
                 }
             },
             self.chunk_map.chunk_runtime.handle(),
@@ -888,15 +889,17 @@ impl World {
     /// Persists every dirty POI column. Returns the number of columns saved.
     pub async fn save_all_poi_columns(&self, durability: SaveDurability) -> io::Result<usize> {
         let _guard = self.poi_save_lock.lock().await;
-        let snapshots = self.poi_storage.lock().take_dirty_snapshots();
+        let snapshots = self.poi_storage.lock().dirty_snapshots();
         let mut saved = 0;
         let mut first_error = None;
-        for (pos, column) in snapshots {
+        for (pos, revision, column) in snapshots {
             match self.poi_store.save_column(pos, &column).await {
-                Ok(()) => saved += 1,
+                Ok(()) => {
+                    self.poi_storage.lock().mark_column_saved(pos, revision);
+                    saved += 1;
+                }
                 Err(error) => {
                     tracing::error!(chunk = ?pos, "Failed to save POI column: {error}");
-                    self.poi_storage.lock().mark_column_dirty(pos);
                     if first_error.is_none() {
                         first_error = Some(error);
                     }

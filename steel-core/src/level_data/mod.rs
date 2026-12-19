@@ -19,6 +19,7 @@ use tokio::fs;
 use steel_math::{DEGREE_90, wrap_degrees};
 use steel_registry::REGISTRY;
 use steel_registry::game_rules::GameRuleValues;
+use steel_utils::saved_data::{DirtyRevision, SaveRevision};
 use steel_utils::types::Difficulty;
 use steel_utils::{BlockPos, GlobalPos, Identifier, atomic_file};
 
@@ -402,8 +403,8 @@ pub struct LevelDataManager {
     path: Option<PathBuf>,
     /// Cached level data.
     data: LevelData,
-    /// Whether data has been modified since last save.
-    dirty: bool,
+    /// Revision-tracked dirty state so cancelled or failed saves remain dirty automatically.
+    dirty: DirtyRevision,
     primary_game_time: Option<Arc<GameTime>>,
     game_time: Arc<GameTime>,
 }
@@ -492,7 +493,7 @@ impl LevelDataManager {
         Ok(Self {
             path,
             data,
-            dirty,
+            dirty: DirtyRevision::from_dirty(dirty),
             primary_game_time,
             game_time,
         })
@@ -530,31 +531,37 @@ impl LevelDataManager {
 
     /// Gets a mutable reference to the level data and marks it as dirty.
     pub const fn data_mut(&mut self) -> &mut LevelData {
-        self.dirty = true;
+        self.dirty.mark_dirty();
         &mut self.data
     }
 
     /// Returns whether the data has been modified since last save.
     #[must_use]
     pub const fn is_dirty(&self) -> bool {
-        self.dirty
+        self.dirty.is_dirty()
     }
 
     /// Marks the data as dirty (needs saving).
     pub const fn mark_dirty(&mut self) {
-        self.dirty = true;
+        self.dirty.mark_dirty();
+    }
+
+    /// Marks a previously snapshotted revision as durably saved.
+    pub const fn mark_saved(&mut self, revision: SaveRevision) {
+        self.dirty.mark_saved(revision);
     }
 
     /// Snapshots dirty level data into serialized TOML without holding any lock across I/O.
     ///
-    /// Clears the dirty flag; callers should call [`Self::mark_dirty`] if writing fails.
-    pub fn take_save_snapshot(&mut self) -> io::Result<Option<(PathBuf, String)>> {
-        if !self.dirty {
+    /// Leaves the dirty state intact until callers invoke [`Self::mark_saved`] after the disk
+    /// write succeeds.
+    pub fn take_save_snapshot(&mut self) -> io::Result<Option<(SaveRevision, PathBuf, String)>> {
+        let Some(revision) = self.dirty.pending() else {
             return Ok(None);
-        }
+        };
 
         let Some(world_path) = self.path.clone() else {
-            self.dirty = false;
+            self.dirty.mark_clean();
             return Ok(None);
         };
 
@@ -563,8 +570,7 @@ impl LevelDataManager {
 
         let content = toml::to_string_pretty(&self.data)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        self.dirty = false;
-        Ok(Some((world_path, content)))
+        Ok(Some((revision, world_path, content)))
     }
 
     /// Atomically replaces the level-data file with a snapshot from [`Self::take_save_snapshot`].
@@ -579,13 +585,11 @@ impl LevelDataManager {
 
     /// Saves the level data to disk if it has been modified.
     pub async fn save(&mut self) -> io::Result<()> {
-        let Some((path, content)) = self.take_save_snapshot()? else {
+        let Some((revision, path, content)) = self.take_save_snapshot()? else {
             return Ok(());
         };
-        if let Err(error) = Self::write_save_snapshot(&path, &content).await {
-            self.dirty = true;
-            return Err(error);
-        }
+        Self::write_save_snapshot(&path, &content).await?;
+        self.mark_saved(revision);
         Ok(())
     }
 
@@ -607,7 +611,7 @@ impl LevelDataManager {
             panic!("only a domain primary can advance game time");
         };
         clock.advance();
-        self.dirty = true;
+        self.dirty.mark_dirty();
     }
 
     pub(crate) const fn owns_game_time(&self) -> bool {
@@ -622,7 +626,7 @@ impl LevelDataManager {
 
     /// Returns this world's mutable clock manager and marks level data dirty.
     pub(crate) const fn world_clocks_mut(&mut self) -> &mut WorldClockManager {
-        self.dirty = true;
+        self.dirty.mark_dirty();
         &mut self.data.world_clocks
     }
 
@@ -635,7 +639,7 @@ impl LevelDataManager {
     /// Sets the clear weather time
     pub const fn set_clear_weather_time(&mut self, time: i32) {
         self.data.weather.clear_weather_time = time;
-        self.dirty = true;
+        self.dirty.mark_dirty();
     }
 
     /// Gets the rain time
@@ -647,7 +651,7 @@ impl LevelDataManager {
     /// Sets the rain time
     pub const fn set_rain_time(&mut self, time: i32) {
         self.data.weather.rain_time = time;
-        self.dirty = true;
+        self.dirty.mark_dirty();
     }
 
     /// Gets the thunder time
@@ -659,7 +663,7 @@ impl LevelDataManager {
     /// Sets the thunder time
     pub const fn set_thunder_time(&mut self, time: i32) {
         self.data.weather.thunder_time = time;
-        self.dirty = true;
+        self.dirty.mark_dirty();
     }
 
     /// Checks if it's raining
@@ -671,7 +675,7 @@ impl LevelDataManager {
     /// Sets whether it's raining
     pub const fn set_raining(&mut self, raining: bool) {
         self.data.weather.raining = raining;
-        self.dirty = true;
+        self.dirty.mark_dirty();
     }
 
     /// Checks if it's thundering
@@ -683,7 +687,7 @@ impl LevelDataManager {
     /// Sets whether it's thundering
     pub const fn set_thundering(&mut self, thundering: bool) {
         self.data.weather.thundering = thundering;
-        self.dirty = true;
+        self.dirty.mark_dirty();
     }
 }
 

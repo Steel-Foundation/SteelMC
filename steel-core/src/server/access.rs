@@ -20,7 +20,8 @@ use tokio::fs as async_fs;
 use uuid::Uuid;
 
 use steel_utils::atomic_file;
-use steel_utils::locks::SyncRwLock;
+use steel_utils::locks::{AsyncMutex, SyncRwLock};
+use steel_utils::saved_data::{DirtyRevision, SaveRevision};
 use steel_utils::translations::{
     MULTIPLAYER_DISCONNECT_BANNED, MULTIPLAYER_DISCONNECT_BANNED_EXPIRATION,
     MULTIPLAYER_DISCONNECT_BANNED_IP_EXPIRATION, MULTIPLAYER_DISCONNECT_BANNED_IP_REASON,
@@ -171,15 +172,15 @@ impl<K> Default for BanListFile<K> {
 pub struct BanList<K> {
     /// Active and not-yet-purged ban entries indexed by target.
     entries: FxHashMap<K, BanEntry<K>>,
-    /// Whether the list has been modified in memory since the last disk sync.
-    dirty: bool,
+    /// Revision-tracked dirty state so cancelled or failed saves stay dirty automatically.
+    dirty: DirtyRevision,
 }
 
 impl<K: Eq + Hash + Clone> Default for BanList<K> {
     fn default() -> Self {
         Self {
             entries: FxHashMap::default(),
-            dirty: false,
+            dirty: DirtyRevision::clean(),
         }
     }
 }
@@ -188,7 +189,7 @@ impl<K: Eq + Hash + Clone> BanList<K> {
     /// Insert ta new ban in the banList.
     ///
     /// Return false is a similar [`BanEntry`] already exist,
-    /// else, return true and set [`Self::dirty`] to true
+    /// else, return true and mark the list dirty.
     pub fn insert(&mut self, entry: BanEntry<K>) -> bool {
         let key = entry.target.clone();
         if let Some(existing) = self.entries.get(&key)
@@ -197,17 +198,17 @@ impl<K: Eq + Hash + Clone> BanList<K> {
             return false;
         }
         self.entries.insert(key, entry);
-        self.dirty = true;
+        self.dirty.mark_dirty();
         true
     }
 
     /// Remove a Ban Entry.
     ///
     /// Return false if `target` is not in an entry in [`Self::entries`].
-    /// Else, return true and set [`Self::dirty`] to true
+    /// Else, return true and mark the list dirty.
     pub fn remove(&mut self, target: &K) -> bool {
         if self.entries.remove(target).is_some() {
-            self.dirty = true;
+            self.dirty.mark_dirty();
             true
         } else {
             false
@@ -226,20 +227,23 @@ impl<K: Eq + Hash + Clone> BanList<K> {
         }
     }
 
-    /// Serializes the list and marks it clean when it has unsaved changes.
-    fn take_dirty_toml(&mut self) -> io::Result<Option<String>>
+    /// Serializes the list along with its current revision when it has unsaved changes.
+    fn pending_toml(&self) -> io::Result<Option<(SaveRevision, String)>>
     where
         BanListFile<K>: Serialize,
     {
-        if !self.dirty {
+        let Some(revision) = self.dirty.pending() else {
             return Ok(None);
-        }
+        };
         let content = toml::to_string_pretty(&BanListFile {
             entries: self.values(),
         })
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        self.dirty = false;
-        Ok(Some(content))
+        Ok(Some((revision, content)))
+    }
+
+    const fn mark_saved(&mut self, revision: SaveRevision) {
+        self.dirty.mark_saved(revision);
     }
 
     /// Get all the [`BanEntry<K>`], except the one who are expired.
@@ -270,6 +274,8 @@ struct AccessControlState {
 pub struct AccessControl {
     /// Read-write locked state containing the player and IP ban lists.
     state: SyncRwLock<AccessControlState>,
+    /// Serializes disk writes so concurrent saves cannot overwrite newer snapshots with older ones.
+    save_lock: AsyncMutex<()>,
 }
 
 impl Default for AccessControl {
@@ -287,6 +293,7 @@ impl AccessControl {
                 player_bans: BanList::default(),
                 ip_bans: BanList::default(),
             }),
+            save_lock: AsyncMutex::new(()),
         }
     }
 
@@ -302,30 +309,32 @@ impl AccessControl {
     ///
     /// Each list saves independently; a failed write leaves that list dirty for the next save.
     pub async fn save_dirty(&self) -> io::Result<()> {
+        let _save_guard = self.save_lock.lock().await;
         let player_bans = self
-            .save_list(BANNED_PLAYERS_FILE, |state| &mut state.player_bans)
+            .save_list_locked(BANNED_PLAYERS_FILE, |state| &mut state.player_bans)
             .await;
         let ip_bans = self
-            .save_list(BANNED_IPS_FILE, |state| &mut state.ip_bans)
+            .save_list_locked(BANNED_IPS_FILE, |state| &mut state.ip_bans)
             .await;
         player_bans.and(ip_bans)
     }
 
     /// Writes modified ban lists and records each list independently in [`SaveOutcome`].
     pub(crate) async fn save_dirty_outcome(&self) -> SaveOutcome {
+        let _save_guard = self.save_lock.lock().await;
         let mut outcome = SaveOutcome::default();
         let player_bans = self
-            .save_list(BANNED_PLAYERS_FILE, |state| &mut state.player_bans)
+            .save_list_locked(BANNED_PLAYERS_FILE, |state| &mut state.player_bans)
             .await;
         outcome.record("player ban list", player_bans);
         let ip_bans = self
-            .save_list(BANNED_IPS_FILE, |state| &mut state.ip_bans)
+            .save_list_locked(BANNED_IPS_FILE, |state| &mut state.ip_bans)
             .await;
         outcome.record("IP ban list", ip_bans);
         outcome
     }
 
-    async fn save_list<K>(
+    async fn save_list_locked<K>(
         &self,
         path: &str,
         list: impl Fn(&mut AccessControlState) -> &mut BanList<K>,
@@ -334,25 +343,24 @@ impl AccessControl {
         K: Eq + Hash + Clone,
         BanListFile<K>: Serialize,
     {
-        let content = {
+        let pending = {
             let mut state = self.state.write();
-            list(&mut state).take_dirty_toml()?
+            list(&mut state).pending_toml()?
         };
-        let Some(content) = content else {
+        let Some((revision, content)) = pending else {
             return Ok(());
         };
         let file_path = Path::new(path);
-        if let Some(parent) = file_path.parent().filter(|p| !p.as_os_str().is_empty())
-            && let Err(error) = async_fs::create_dir_all(parent).await
-        {
-            list(&mut self.state.write()).dirty = true;
-            return Err(io::Error::new(error.kind(), format!("{path}: {error}")));
+        if let Some(parent) = file_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            async_fs::create_dir_all(parent)
+                .await
+                .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
         }
-        let result = atomic_file::write(file_path, content.as_bytes()).await;
-        if result.is_err() {
-            list(&mut self.state.write()).dirty = true;
-        }
-        result.map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))
+        atomic_file::write(file_path, content.as_bytes())
+            .await
+            .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
+        list(&mut self.state.write()).mark_saved(revision);
+        Ok(())
     }
 
     /// Checks IP ban early (during handshake / login start before profile resolution).
@@ -507,7 +515,7 @@ impl AccessControl {
                         .collect();
                     BanList {
                         entries,
-                        dirty: false,
+                        dirty: DirtyRevision::clean(),
                     }
                 }
                 Err(e) => {
@@ -516,7 +524,7 @@ impl AccessControl {
                 }
             },
             Err(e) if e.kind() == io::ErrorKind::NotFound => BanList {
-                dirty: true, // Will create the empty file on first save
+                dirty: DirtyRevision::dirty(), // Will create the empty file on first save
                 ..BanList::default()
             },
             Err(e) => {
