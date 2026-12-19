@@ -10,6 +10,7 @@ use crate::entity::EntityCast as _;
 use crate::entity::Living;
 use crate::entity::SharedEntity;
 use crate::entity::entities::FallingBlockEntity;
+use crate::loot::DynamicDrop;
 
 const NON_LIVING_BLOCK_RESTITUTION_MULTIPLIER: f32 = 0.8;
 
@@ -107,6 +108,7 @@ pub type BlockCollisionBoxes = SmallVec<[BlockLocalAabb; 4]>;
 /// This is the Steel counterpart to vanilla's block `LootParams`. Behaviors can
 /// override loot generation while retaining the original tool, entity, luck,
 /// and position when delegating to another block state.
+#[derive(Clone, Copy)]
 pub struct BlockLootContext<'a> {
     world: &'a Arc<World>,
     pos: BlockPos,
@@ -116,6 +118,7 @@ pub struct BlockLootContext<'a> {
     explosion_radius: Option<f32>,
     luck: f32,
     origin: Option<DVec3>,
+    dynamic_drops: &'a [DynamicDrop],
 }
 
 impl<'a> BlockLootContext<'a> {
@@ -131,6 +134,7 @@ impl<'a> BlockLootContext<'a> {
             explosion_radius: None,
             luck: 0.0,
             origin: None,
+            dynamic_drops: &[],
         }
     }
 
@@ -195,10 +199,25 @@ impl<'a> BlockLootContext<'a> {
         self.pos
     }
 
+    /// Adds named drops for `minecraft:dynamic` loot entries.
+    #[must_use]
+    pub const fn with_dynamic_drops(mut self, dynamic_drops: &'a [DynamicDrop]) -> Self {
+        self.dynamic_drops = dynamic_drops;
+        self
+    }
+
     /// Resolves loot for another state with the same vanilla loot parameters.
     #[must_use]
     pub fn get_drops(&self, state: BlockStateId) -> Vec<ItemStack> {
         World::block_drops(state, self)
+    }
+
+    /// Resolves the state's loot table, skipping the block's `get_drops` override.
+    ///
+    /// Vanilla parity: `super.getDrops(state, params)` from a `getDrops` override.
+    #[must_use]
+    pub fn get_table_drops(&self, state: BlockStateId) -> Vec<ItemStack> {
+        World::default_block_drops(state, self)
     }
 
     pub(crate) const fn entity(&self) -> Option<&'a dyn Entity> {
@@ -219,6 +238,10 @@ impl<'a> BlockLootContext<'a> {
 
     pub(crate) const fn luck(&self) -> f32 {
         self.luck
+    }
+
+    pub(crate) const fn dynamic_drops(&self) -> &'a [DynamicDrop] {
+        self.dynamic_drops
     }
 }
 

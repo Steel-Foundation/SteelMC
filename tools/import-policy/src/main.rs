@@ -116,6 +116,7 @@ fn git_sources(workspace: &Path, include_untracked: bool) -> Result<Vec<PathBuf>
     Ok(String::from_utf8(output.stdout)?
         .split_terminator('\0')
         .map(|path| workspace.join(path))
+        .filter(|path| path.is_file())
         .collect())
 }
 
