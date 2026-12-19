@@ -6,6 +6,8 @@
 
 mod component;
 
+use std::ops::Deref;
+
 use steel_registry::vanilla_game_rules::{FORGIVE_DEAD_PLAYERS, UNIVERSAL_ANGER};
 use steel_utils::TICKS_PER_SECOND;
 use steel_utils::types::Difficulty;
@@ -24,21 +26,29 @@ const MAX_PERSISTENT_ANGER_TICKS: i64 = 39 * TICKS_PER_SECOND as i64;
 /// An entity seen as a vanilla `NeutralMob`.
 #[derive(Clone, Copy)]
 pub struct NeutralMob<'a> {
-    entity: &'a dyn Entity,
+    mob: Mob<'a>,
     base: &'a NeutralMobBase,
 }
 
+impl<'a> Deref for NeutralMob<'a> {
+    type Target = Mob<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.mob
+    }
+}
+
 impl<'a> NeutralMob<'a> {
-    /// Pairs `entity` with its anger component.
+    /// Pairs a mob with its anger component.
     #[must_use]
-    pub const fn new(entity: &'a dyn Entity, base: &'a NeutralMobBase) -> Self {
-        Self { entity, base }
+    pub const fn new(mob: Mob<'a>, base: &'a NeutralMobBase) -> Self {
+        Self { mob, base }
     }
 
     /// Returns `entity` as a neutral mob, if it is one.
     #[must_use]
     pub fn of(entity: &'a dyn Entity) -> Option<Self> {
-        Some(Self::new(entity, entity.query::<NeutralMobBase>()?))
+        Some(Self::new(Mob::of(entity)?, entity.query::<NeutralMobBase>()?))
     }
 
     /// Returns the game time at which anger ends.
@@ -65,7 +75,7 @@ impl<'a> NeutralMob<'a> {
 
     /// Sets anger to expire after `remaining_time` ticks.
     pub fn set_time_to_remain_angry(&self, remaining_time: i64) {
-        let Some(world) = self.entity.level() else {
+        let Some(world) = self.level() else {
             return;
         };
         self.set_persistent_anger_end_time(world.game_time() + remaining_time);
@@ -80,10 +90,7 @@ impl<'a> NeutralMob<'a> {
 
     /// Refreshes anger from the current and remembered targets.
     pub fn update_persistent_anger(&self, world: &World, stay_angry_if_target_present: bool) {
-        let previous_target = self
-            .entity
-            .cast::<Mob<'_>>()
-            .and_then(|mob| mob.target_unchecked());
+        let previous_target = self.target_unchecked();
         let persistent_target = self.persistent_anger_target();
 
         if let Some(previous) = &previous_target
@@ -99,7 +106,7 @@ impl<'a> NeutralMob<'a> {
             return;
         }
 
-        let target = self.entity.cast::<Mob<'_>>().and_then(|mob| mob.target());
+        let target = self.target();
         if let Some(target) = &target {
             let new_target = persistent_target
                 .as_ref()
@@ -138,13 +145,10 @@ impl<'a> NeutralMob<'a> {
     /// Returns whether this mob is angry at `entity`.
     #[must_use]
     pub fn is_angry_at(&self, entity: &dyn Entity, world: &World) -> bool {
-        let Some(mob) = self.entity.cast::<Mob<'_>>() else {
-            return false;
-        };
         let Some(target) = entity.cast::<Living<'_>>() else {
             return false;
         };
-        if !mob.can_attack(&target) {
+        if !self.can_attack(&target) {
             return false;
         }
 
@@ -169,7 +173,7 @@ impl<'a> NeutralMob<'a> {
     pub fn is_angry(&self) -> bool {
         let end_time = self.persistent_anger_end_time();
         if end_time > 0
-            && let Some(world) = self.entity.level()
+            && let Some(world) = self.level()
         {
             return end_time - world.game_time() > 0;
         }
@@ -195,13 +199,9 @@ impl<'a> NeutralMob<'a> {
 
     /// Clears all anger state and the current target.
     pub fn stop_being_angry(&self) {
-        if let Some(living) = self.entity.cast::<Living<'_>>() {
-            living.set_last_hurt_by_mob(None);
-        }
+        self.set_last_hurt_by_mob(None);
         self.set_persistent_anger_target(None);
-        if let Some(mob) = self.entity.cast::<Mob<'_>>() {
-            let _ = mob.set_target(None);
-        }
+        let _ = self.set_target(None);
         self.set_persistent_anger_end_time(NO_ANGER_END_TIME);
     }
 }
@@ -214,7 +214,7 @@ pub trait Parts: mob::Parts + Has<NeutralMobBase> {
 
 impl<E: mob::Parts + Has<NeutralMobBase>> Parts for E {
     fn neutral_mob(&self) -> NeutralMob<'_> {
-        NeutralMob::new(self, self.get::<NeutralMobBase>())
+        NeutralMob::new(self.mob(), self.get::<NeutralMobBase>())
     }
 }
 
