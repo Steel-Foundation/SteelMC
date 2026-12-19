@@ -1,13 +1,11 @@
 //! Finds players that stare at or anger an enderman.
 
-use glam::DVec3;
-
 use steel_utils::Downcast as _;
 
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
 use super::target_goal::{TargetGoalBase, follow_distance};
-use crate::entity::ai::targeting::TargetingConditions;
+use crate::entity::ai::targeting::{TargetingConditions, UNBOUNDED_PLAYER_SEARCH_DISTANCE};
 use crate::entity::entities::EndermanEntity;
 use crate::entity::prelude::*;
 use crate::entity::{Living, Mob, Player, SharedEntity};
@@ -61,12 +59,9 @@ impl Goal for EndermanLookForPlayerGoal {
         let Some(world) = mob.level() else {
             return false;
         };
-        let position = mob.position();
-        let origin = DVec3::new(position.x, mob.eye_y(), position.z);
-        let follow_distance = follow_distance(mob);
-        let conditions = TargetingConditions::for_combat().range(follow_distance);
+        let conditions = TargetingConditions::for_combat().range(follow_distance(mob));
         self.pending_target = world
-            .nearest_player(origin, follow_distance, |player| {
+            .nearest_player(mob.position(), UNBOUNDED_PLAYER_SEARCH_DISTANCE, |player| {
                 let Some(target) = player.cast::<Living<'_>>() else {
                     return false;
                 };
@@ -119,13 +114,7 @@ impl Goal for EndermanLookForPlayerGoal {
             }
         }
 
-        // The fallback base goal also applies the `isAngryAt` selector.
         self.target_goal.can_continue_to_use(mob)
-            && mob.target().is_none_or(|target| {
-                enderman
-                    .neutral_mob()
-                    .is_angry_at(target.as_ref(), world.as_ref())
-            })
     }
 
     fn tick(&mut self, mob: &Mob<'_>) {

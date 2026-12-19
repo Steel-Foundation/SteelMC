@@ -62,7 +62,7 @@ impl ResetUniversalAngerTargetGoal {
 
 impl Goal for ResetUniversalAngerTargetGoal {
     fn controls(&self) -> GoalControls {
-        GoalControls::TARGET
+        GoalControls::EMPTY
     }
 
     fn can_use(&mut self, mob: &Mob<'_>) -> bool {
