@@ -136,6 +136,10 @@ impl DataComponentMap {
         self.map.iter()
     }
 
+    pub(crate) fn into_entries(self) -> impl Iterator<Item = (Identifier, ComponentData)> {
+        self.map.into_iter()
+    }
+
     /// Gets raw component data by key (for plugin use).
     #[must_use]
     pub fn get_raw(&self, key: &Identifier) -> Option<&ComponentData> {

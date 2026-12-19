@@ -16,7 +16,9 @@ use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::particle_type::ParticleData;
 use steel_registry::sound_event::SoundEventHolder;
-use steel_registry::{REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_entities, vanilla_items};
+use steel_registry::{
+    REGISTRY, RegistryExt, TagRef, TaggedRegistryExt, vanilla_entities, vanilla_items,
+};
 use steel_utils::{Identifier, TICKS_PER_SECOND};
 
 use crate::entity::attribute::AttributeModifier;
@@ -123,6 +125,20 @@ impl<'a> EnchantmentPostAttackContext<'a> {
             EnchantmentTarget::Victim => Some(self.victim),
         }
     }
+}
+
+/// Whether any of the item's enchantments is in `tag`.
+///
+/// Vanilla parity: `EnchantmentHelper.hasTag`.
+pub(crate) fn has_tag(item: &ItemStack, tag: TagRef<Enchantment>) -> bool {
+    item.get_enchantments().is_some_and(|enchantments| {
+        enchantments.iter().any(|(key, _)| {
+            REGISTRY
+                .enchantments
+                .by_key(key)
+                .is_some_and(|enchantment| REGISTRY.enchantments.is_in_tag(enchantment, tag))
+        })
+    })
 }
 
 pub(crate) fn modify_damage(

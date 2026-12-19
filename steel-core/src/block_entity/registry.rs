@@ -198,6 +198,7 @@ pub fn init_block_entities() {
             CAMPFIRE => CampfireBlockEntity::new,
             CHISELED_BOOKSHELF => ChiseledBookShelfBlockEntity::new,
             JUKEBOX => JukeboxBlockEntity::new,
+            DECORATED_POT => DecoratedPotBlockEntity::new,
             BEEHIVE => BeehiveBlockEntity::new,
             BELL => BellBlockEntity::new,
             COMPARATOR => ComparatorBlockEntity::new,
