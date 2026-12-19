@@ -8,7 +8,7 @@ use super::target_goal::{TargetGoalBase, follow_distance};
 use crate::entity::ai::targeting::{TargetingConditions, UNBOUNDED_PLAYER_SEARCH_DISTANCE};
 use crate::entity::entities::EndermanEntity;
 use crate::entity::prelude::*;
-use crate::entity::{Living, Mob, NeutralMob as _, Player, SharedEntity};
+use crate::entity::{Living, Mob, NeutralMob as _, SharedEntity};
 use crate::world::World;
 
 const AGGRO_DELAY: i32 = 5;
