@@ -10,7 +10,7 @@ use steel_utils::{DowncastType, DowncastTypeKey};
 use super::NO_ANGER_END_TIME;
 use crate::entity::component::Component;
 use crate::entity::prelude::*;
-use crate::entity::{Entity, EntityReference, Mob};
+use crate::entity::{Entity, EntityReference, Living, Mob};
 
 const LEGACY_ANGER_TIME_KEY: &str = "AngerTime";
 const ANGER_END_TIME_KEY: &str = "anger_end_time";
@@ -90,7 +90,9 @@ impl Component for NeutralMobBase {
         if let (Some(world), Some(mob), Some(reference)) =
             (owner.level(), owner.cast::<Mob<'_>>(), target.as_ref())
         {
-            let target_entity = reference.get_entity(world.as_ref());
+            let target_entity = reference
+                .get_entity(world.as_ref())
+                .filter(|entity| entity.is_type::<Living<'_>>());
             let _ = mob.set_target(target_entity.as_ref());
         }
         self.set_persistent_anger_target(target);
