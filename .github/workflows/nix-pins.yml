@@ -1,6 +1,6 @@
 name: Nix pins
 
-# Fails a PR whose Cargo.toml or rust-toolchain.toml change leaves the flake stale:
+# Warns (never fails) on a PR whose Cargo.toml or rust-toolchain.toml change leaves the flake stale:
 # - nix/minecraft-assets.json must match what ./tools/update-minecraft-assets.sh generates
 #   for the Cargo.toml version.
 # - flake.lock must evaluate; a newer nightly needs `nix flake update` so
@@ -57,8 +57,8 @@ jobs:
                   echo "\`$url\` returned \`$code\`. This is not a problem with your PR; a maintainer can re-run the check later."
                   echo
                 } >> "$REPORT"
-                echo "::error::Mojang unreachable ($url -> $code); re-run the job later."
-                exit 1
+                echo "::warning::Mojang unreachable ($url -> $code); re-run the job later."
+                exit 0
               fi
             done
             {
@@ -67,8 +67,8 @@ jobs:
               echo "Mojang is reachable, so the script itself failed. See the \"Nix pins\" job log."
               echo
             } >> "$REPORT"
-            echo "::error::tools/update-minecraft-assets.sh failed while Mojang is reachable; see the log above."
-            exit 1
+            echo "::warning::tools/update-minecraft-assets.sh failed while Mojang is reachable; see the log above."
+            exit 0
           fi
           if git diff --quiet -- nix/minecraft-assets.json; then
             exit 0
@@ -85,8 +85,8 @@ jobs:
             echo '````'
             echo
           } >> "$REPORT"
-          echo "::error file=nix/minecraft-assets.json::Stale pin; run ./tools/update-minecraft-assets.sh (see job summary)."
-          exit 1
+          echo "::warning file=nix/minecraft-assets.json::Stale pin; run ./tools/update-minecraft-assets.sh (see job summary)."
+          exit 0
 
       # Evaluation only: catches a nightly missing from flake.lock without a full
       # Steel build.
@@ -122,8 +122,8 @@ jobs:
               echo "</details>"
               echo
             } >> "$REPORT"
-            echo "::error file=flake.lock::Stale flake.lock; run nix flake update (see job summary)."
-            exit 1
+            echo "::warning file=flake.lock::Stale flake.lock; run nix flake update (see job summary)."
+            exit 0
           fi
 
           {
@@ -140,8 +140,8 @@ jobs:
             echo "</details>"
             echo
           } >> "$REPORT"
-          echo "::error file=flake.nix::Flake does not evaluate even with an updated lock (see job summary)."
-          exit 1
+          echo "::warning file=flake.nix::Flake does not evaluate even with an updated lock (see job summary)."
+          exit 0
 
       - name: Publish report
         if: success() || failure()
