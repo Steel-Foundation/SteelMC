@@ -279,7 +279,8 @@ fn send_changes_removes_untracked_passenger_from_vehicle_packet() {
     track_entity_for_player(&tracker, &passenger, 99);
     track_entity_for_player(&tracker, &vehicle, 99);
 
-    let _ = tracker.entities.remove_sync(&passenger.id());
+    // Remove through the tracker so the spatial and reverse-player indexes stay consistent.
+    tracker.remove(passenger.id(), |_| None);
 
     let mut updates = Vec::new();
     tracker.send_changes(
