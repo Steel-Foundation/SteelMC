@@ -13,6 +13,7 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 
+use anyhow::{Context, Error, Result, anyhow, bail, ensure};
 use flint_core::Block;
 use flint_core::test_spec::{EntityNbt, GameruleValue};
 use flint_core::traits::EntityState;
@@ -37,6 +38,7 @@ use steel_core::server::{Server, test_server_with_worlds_and_config};
 use steel_core::world::{LevelReader, World, WorldConfig, WorldStorageConfig};
 use steel_core::worldgen::{ChunkGeneratorType, EmptyChunkGenerator};
 use steel_registry::blocks::block_state_ext::BlockStateExt;
+use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::vanilla_dimension_types::OVERWORLD;
 use steel_registry::{REGISTRY, RegistryExt};
 use steel_utils::Identifier;
@@ -82,11 +84,7 @@ impl SteelTestWorld {
     /// The world uses the overworld dimension type and starts with seed 0.
     /// All chunks are created empty on-demand.
     ///
-    /// # Panic
-    /// shouldn't panic only something is completely broken and then it is ok
-    #[allow(clippy::missing_panics_doc)]
-    #[must_use]
-    pub fn new() -> Self {
+    pub fn new() -> Result<Self> {
         let rt = runtime();
 
         let dim_id = Identifier::vanilla_static("overworld");
@@ -118,7 +116,7 @@ impl SteelTestWorld {
         let generation_pool = Arc::new(
             rayon::ThreadPoolBuilder::new()
                 .build()
-                .expect("Failed to create rayon thread pool"),
+                .context("Failed to create Flint generation pool")?,
         );
 
         let runtime_config = Arc::new(RuntimeConfig {
@@ -146,7 +144,7 @@ impl SteelTestWorld {
             let world =
                 World::new_with_config(rt.clone(), dim_id, &OVERWORLD, 0, config, generation_pool)
                     .await
-                    .expect("Failed to create test world");
+                    .context("Failed to create Flint world")?;
             let domain = ResolvedDomainConfig {
                 name: world.domain().to_owned(),
                 default_world: world.key.clone(),
@@ -160,36 +158,37 @@ impl SteelTestWorld {
                 runtime_config,
             )
             .await
-            .expect("Failed to create test server");
-            (world, server)
-        });
+            .map_err(|error| anyhow!("Failed to create Flint server: {error}"))?;
+            Ok::<_, Error>((world, server))
+        })?;
 
-        Self {
+        Ok(Self {
             world,
             server,
             _damage_history: damage_history,
             tick: AtomicU64::new(0),
             chunk_requests: SyncMutex::new(FxHashMap::default()),
             entities: FxHashMap::default(),
-        }
+        })
     }
 
     /// Ensures the chunk containing `pos` is loaded, retaining its ticket handle.
-    fn ensure_chunk_at(&self, pos: &BlockPos) {
+    fn ensure_chunk_at(&self, pos: &BlockPos) -> Result<()> {
         let chunk_pos = ChunkPos::new(pos.x() >> 4, pos.z() >> 4);
         if let Some(handle) = self.chunk_requests.lock().get(&chunk_pos)
             && handle.poll() == ChunkRequestState::Ready
         {
-            return;
+            return Ok(());
         }
 
-        let handle = self.drive_chunk_request(chunk_pos);
+        let handle = self.drive_chunk_request(chunk_pos)?;
         self.chunk_requests.lock().insert(chunk_pos, handle);
+        Ok(())
     }
 
     /// Requests the chunk at `chunk_pos` with a simulation ticket and blocks
     /// until it becomes tickable.
-    fn drive_chunk_request(&self, chunk_pos: ChunkPos) -> ChunkRequestHandle {
+    fn drive_chunk_request(&self, chunk_pos: ChunkPos) -> Result<ChunkRequestHandle> {
         let chunk_map = &self.world.chunk_map;
 
         let handle =
@@ -204,14 +203,13 @@ impl SteelTestWorld {
             match handle.poll() {
                 ChunkRequestState::Ready => break,
                 ChunkRequestState::Cancelled => {
-                    panic!("chunk {chunk_pos:?} request was cancelled before reaching Full")
+                    bail!("Chunk {chunk_pos:?} request was cancelled before reaching Full")
                 }
                 ChunkRequestState::Pending { .. } => thread::sleep(Duration::from_millis(1)),
             }
         }
-        assert_eq!(
-            handle.poll(),
-            ChunkRequestState::Ready,
+        ensure!(
+            handle.poll() == ChunkRequestState::Ready,
             "chunk {chunk_pos:?} did not reach Full status within 30s"
         );
 
@@ -219,23 +217,33 @@ impl SteelTestWorld {
             if chunk_map.is_block_ticking_full_chunk_simulated(chunk_pos)
                 && chunk_map.is_entity_ticking_full_chunk_loaded(chunk_pos)
             {
-                return handle;
+                return Ok(handle);
             }
             chunk_map.flint_advance_scheduling();
             thread::sleep(Duration::from_millis(1));
         }
 
-        panic!("chunk {chunk_pos:?} did not enter tickable snapshot within 30s");
+        bail!("Chunk {chunk_pos:?} did not enter tickable snapshot within 30s");
     }
 
-    fn entity_by_alias(&self, alias: &str) -> anyhow::Result<SharedEntity> {
+    fn resolve_entity_type(entity_type: &str) -> Result<EntityTypeRef> {
+        let key = entity_type
+            .parse::<Identifier>()
+            .map_err(|e| anyhow!("Invalid entity type identifier '{entity_type}': {e}"))?;
+        REGISTRY
+            .entity_types
+            .by_key(&key)
+            .ok_or_else(|| anyhow!("Unknown entity type '{key}'"))
+    }
+
+    fn entity_by_alias(&self, alias: &str) -> Result<SharedEntity> {
         let uuid = self
             .entities
             .get(alias)
-            .ok_or_else(|| anyhow::anyhow!("Unknown entity alias '{alias}'"))?;
+            .ok_or_else(|| anyhow!("Unknown entity alias '{alias}'"))?;
         self.world
             .get_entity_by_uuid(uuid)
-            .ok_or_else(|| anyhow::anyhow!("Entity '{alias}' is no longer in the world"))
+            .ok_or_else(|| anyhow!("Entity '{alias}' is no longer in the world"))
     }
 
     /// Resolves each requested NBT path (e.g. `Items[0].count`) against `compound`,
@@ -275,14 +283,8 @@ impl Drop for SteelTestWorld {
     }
 }
 
-impl Default for SteelTestWorld {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl FlintWorld for SteelTestWorld {
-    fn do_tick(&mut self) -> Result<(), anyhow::Error> {
+    fn do_tick(&mut self) -> Result<()> {
         let tick_count = self.tick.fetch_add(1, Ordering::SeqCst);
 
         for &pos in self.chunk_requests.lock().keys() {
@@ -298,7 +300,7 @@ impl FlintWorld for SteelTestWorld {
         self.tick.load(Ordering::SeqCst)
     }
 
-    fn get_time(&self) -> Result<u64, anyhow::Error> {
+    fn get_time(&self) -> Result<u64> {
         Ok(self.world.game_time() as u64)
     }
 
@@ -306,10 +308,10 @@ impl FlintWorld for SteelTestWorld {
         &self,
         pos: FlintBlockPos,
         requested_nbt: &[String],
-    ) -> Result<Block, anyhow::Error> {
+    ) -> Result<Block> {
         let steel_pos = flint_pos_to_steel(pos);
 
-        self.ensure_chunk_at(&steel_pos);
+        self.ensure_chunk_at(&steel_pos)?;
 
         let state = self.world.get_block_state(steel_pos);
         let mut block = state_id_to_block(state);
@@ -323,15 +325,17 @@ impl FlintWorld for SteelTestWorld {
         Ok(block)
     }
 
-    fn set_block(&mut self, pos: FlintBlockPos, block: &Block) -> Result<(), anyhow::Error> {
-        let Some(state_id) = flint_block_to_state_id(block) else {
-            tracing::warn!("Unknown block: {} - skipping placement", block.id);
-            return Ok(());
-        };
+    fn set_block(&mut self, pos: FlintBlockPos, block: &Block) -> Result<()> {
+        let state_id = flint_block_to_state_id(block).with_context(|| {
+            format!(
+                "Invalid block {} with properties {:?} at {pos:?}",
+                block.id, block.properties
+            )
+        })?;
 
         let steel_pos = flint_pos_to_steel(pos);
 
-        self.ensure_chunk_at(&steel_pos);
+        self.ensure_chunk_at(&steel_pos)?;
         self.world.chunk_map.propagate_queued_light_changes();
 
         let mut state = self.world.update_from_neighbor_shapes(state_id, steel_pos);
@@ -360,17 +364,17 @@ impl FlintWorld for SteelTestWorld {
         Ok(())
     }
 
-    fn set_gamerule(&mut self, rule: String, value: GameruleValue) -> anyhow::Result<()> {
+    fn set_gamerule(&mut self, rule: String, value: GameruleValue) -> Result<()> {
         let key = rule
             .parse::<Identifier>()
-            .map_err(|e| anyhow::anyhow!("Invalid gamerule identifier '{rule}': {e}"))?;
+            .map_err(|e| anyhow!("Invalid gamerule identifier '{rule}': {e}"))?;
         let rule = REGISTRY
             .game_rules
             .by_key(&key)
-            .ok_or_else(|| anyhow::anyhow!("Unknown gamerule '{key}'"))?;
+            .ok_or_else(|| anyhow!("Unknown gamerule '{key}'"))?;
         let value = flint_gamerule_value(rule, value)?;
         if !self.world.set_erased_game_rule(rule, value) {
-            anyhow::bail!("Value rejected for gamerule '{key}' (outside allowed range)");
+            bail!("Value rejected for gamerule '{key}' (outside allowed range)");
         }
         Ok(())
     }
@@ -381,21 +385,17 @@ impl FlintWorld for SteelTestWorld {
         entity_type: &str,
         pos: [f64; 3],
         nbt: Option<&EntityNbt>,
-    ) -> anyhow::Result<()> {
-        let key = entity_type
-            .parse::<Identifier>()
-            .map_err(|e| anyhow::anyhow!("Invalid entity type identifier '{entity_type}': {e}"))?;
-        let entity_type = REGISTRY
-            .entity_types
-            .by_key(&key)
-            .ok_or_else(|| anyhow::anyhow!("Unknown entity type '{key}'"))?;
+    ) -> Result<()> {
+        let entity_type = Self::resolve_entity_type(entity_type)?;
         let entity = ENTITIES
             .create(
                 entity_type,
                 DVec3::new(pos[0], pos[1], pos[2]),
                 Arc::downgrade(&self.world),
             )
-            .ok_or_else(|| anyhow::anyhow!("No entity factory registered for '{key}'"))?;
+            .ok_or_else(|| {
+                anyhow!("No entity factory registered for '{}'", entity_type.key)
+            })?;
         if let Some(nbt) = nbt {
             let compound = parse_snbt_compound(&nbt.to_snbt())?;
             let mut bytes = Vec::new();
@@ -406,7 +406,7 @@ impl FlintWorld for SteelTestWorld {
         let uuid = entity.uuid();
         self.world
             .try_add_entity(entity)
-            .map_err(|e| anyhow::anyhow!("Failed to add '{key}' to world: {e:?}"))?;
+            .map_err(|e| anyhow!("Failed to add '{}' to world: {e:?}", entity_type.key))?;
         self.entities.insert(alias.to_string(), uuid);
         Ok(())
     }
@@ -416,11 +416,11 @@ impl FlintWorld for SteelTestWorld {
         alias: &str,
         pos: [f64; 3],
         rot: Option<[f32; 2]>,
-    ) -> anyhow::Result<()> {
+    ) -> Result<()> {
         let entity = self.entity_by_alias(alias)?;
         entity
             .teleport_to(DVec3::new(pos[0], pos[1], pos[2]))
-            .map_err(|e| anyhow::anyhow!("Failed to teleport '{alias}': {e:?}"))?;
+            .map_err(|e| anyhow!("Failed to teleport '{alias}': {e:?}"))?;
         if let Some([yaw, pitch]) = rot {
             entity.set_rotation((yaw, pitch));
         }
@@ -431,7 +431,7 @@ impl FlintWorld for SteelTestWorld {
         &self,
         alias: &str,
         requested_nbt: &[String],
-    ) -> anyhow::Result<Vec<EntityState>> {
+    ) -> Result<Vec<EntityState>> {
         let entity = self.entity_by_alias(alias)?;
         Ok(vec![Self::entity_state(entity.as_ref(), requested_nbt)])
     }
@@ -439,7 +439,7 @@ impl FlintWorld for SteelTestWorld {
         &self,
         entity_type: &str,
         requested_nbt: &[String],
-    ) -> Result<Vec<EntityState>, anyhow::Error> {
+    ) -> Result<Vec<EntityState>> {
         const WORLD_EXTENT: f64 = 3.0e7;
         let aabb = WorldAabb::new(
             -WORLD_EXTENT,
@@ -450,13 +450,10 @@ impl FlintWorld for SteelTestWorld {
             WORLD_EXTENT,
         );
 
-        let wanted = entity_type
-            .strip_prefix("minecraft:")
-            .unwrap_or(entity_type);
-        let entities = self.world.get_entities_in_aabb_matching(&aabb, |entity| {
-            let key = &entity.entity_type().key;
-            key.namespace == "minecraft" && key.path == wanted
-        });
+        let expected_type = Self::resolve_entity_type(entity_type)?;
+        let entities = self
+            .world
+            .get_entities_in_aabb_matching(&aabb, |entity| entity.entity_type() == expected_type);
 
         Ok(entities
             .iter()
