@@ -620,7 +620,20 @@ impl Entity for ItemEntity {
                     let mut velocity = self.velocity();
                     velocity.x *= friction;
                     velocity.z *= friction;
-                    velocity.y *= DEFAULT_AIR_DRAG;
+                    let air_drag = self.get_air_drag();
+                    let horizontal_drag = if result.on_ground
+                        && let Some(block_pos) = self.block_pos_below_that_affects_movement()
+                    {
+                        let block_state = world.get_block_state(block_pos);
+                        f64::from(block_state.get_block().config.friction * air_drag as f32)
+                    } else {
+                        air_drag
+                    };
+
+                    let mut velocity = self.velocity();
+                    velocity.x *= horizontal_drag;
+                    velocity.z *= horizontal_drag;
+                    velocity.y *= air_drag;
 
                     // Bounce when landing on ground (vanilla: ItemEntity.tick lines 145-149)
                     if result.on_ground && velocity.y < 0.0 {
