@@ -27,6 +27,7 @@ impl ChunkMap {
     pub fn packet_content_changed(&self, chunk_pos: ChunkPos) {
         if let Some(holder) = self.lookup_active_holder(chunk_pos) {
             holder.mark_packet_content_changed();
+            holder.mark_chunk_content_changed();
         }
     }
 
