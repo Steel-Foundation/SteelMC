@@ -18,6 +18,7 @@ mod location_tests;
 mod modifiers;
 #[cfg(test)]
 pub(crate) mod name_tests;
+mod number_provider;
 mod operation;
 mod output;
 mod params;
@@ -38,6 +39,7 @@ pub use context::*;
 pub use dynamic_drops::DynamicDrops;
 pub use entries::LootCandidate;
 pub(crate) use lifecycle::LootLifecycle;
+pub use number_provider::ContextNumberProvider;
 pub use operation::{LootCompletion, PreparedLoot};
 pub use output::{
     LootAsyncModifier, LootAsyncOutput, LootFuture, LootModifier, LootOutput,
