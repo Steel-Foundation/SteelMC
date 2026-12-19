@@ -37,7 +37,7 @@ use crate::entity::{
 };
 use crate::physics::MoveResult;
 use crate::physics::MoverType;
-use crate::world::World;
+use crate::world::{LevelReader, World};
 use goals::{SquidFleeGoal, SquidRandomMovementGoal};
 
 const MOVEMENT_THRESHOLD_SQR: f64 = 1.0e-5_f32 as f64;
@@ -146,7 +146,7 @@ impl SquidEntity {
     /// Vanilla `SpawnPlacements` predicate:
     /// `AgeableWaterCreature.checkSurfaceAgeableWaterCreatureSpawnRules`.
     pub(crate) const SPAWN_RULE: SpawnRule = |_, level, _, pos, _| {
-        let sea_level = level.sea_level();
+        let sea_level = LevelReader::sea_level(level);
         (sea_level - 13..=sea_level).contains(&pos.y())
             && level
                 .get_block_state(pos.below())
