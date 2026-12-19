@@ -1,10 +1,10 @@
 use super::{
     Arc, ChunkGenerationTask, ChunkHolder, ChunkMap, ChunkPos, ChunkStatus, ChunkTicketLevel,
     FullNeighborhoodCounts, FullNeighborhoodError, FullNeighborhoodIndex, FullPublication,
-    FxHashMap, GENERATION_THREAD_MULTIPLE, GenerationTaskPriority, Instant, LoadLevelChange,
-    Ordering, PackedChunkPos, PostProcessGenerationError, ReadinessReconcileResult,
-    RunningGenerationTaskPermit, TickableChunk, TickingChunkSnapshot, TickingReadiness,
-    TickingReadinessCandidate, instrument, is_block_ticking, is_entity_ticking, is_full,
+    FxHashMap, GENERATION_THREAD_MULTIPLE, Instant, LoadLevelChange, Ordering, PackedChunkPos,
+    PostProcessGenerationError, ReadinessReconcileResult, RunningGenerationTaskPermit,
+    TickableChunk, TickingChunkSnapshot, TickingReadiness, TickingReadinessCandidate, instrument,
+    is_block_ticking, is_entity_ticking, is_full,
 };
 use crate::chunk::{chunk_generation_task::GenerationTaskBatch, chunk_ticket_manager::full_status};
 
@@ -36,13 +36,8 @@ impl ChunkMap {
             return;
         }
 
-        let mut pending = self.pending_generation_tasks.lock();
-        if pending.is_empty() {
-            return;
-        }
-
-        pending.retain(|task| !task.is_cancelled());
-        if pending.is_empty() {
+        let mut queue = self.pending_generation_tasks.lock();
+        if queue.is_empty() {
             return;
         }
 
@@ -51,7 +46,7 @@ impl ChunkMap {
         let available_slots = max_running_tasks.saturating_sub(running_tasks);
         if available_slots == 0 {
             tracing::trace!(
-                pending = pending.len(),
+                pending = queue.len(),
                 running_tasks,
                 max_running_tasks,
                 "Generation task cap reached"
@@ -59,22 +54,47 @@ impl ChunkMap {
             return;
         }
 
-        let task_count = pending.len().min(available_slots);
-        if task_count < pending.len() {
-            pending.sort_by_cached_key(|task| Self::generation_task_priority(task));
+        // The decision uses the entry count (live + not-yet-purged cancelled),
+        // which upper-bounds the live count: `len <= slots` guarantees an
+        // all-fit refill. If cancelled entries inflate `len` past the free
+        // slots while the live tasks would all fit, the contended branch runs
+        // and drains in priority order instead of enqueue order.
+        let tasks = if queue.len() <= available_slots {
+            // All-fit fast path: every live queued task starts this refill.
+            // A freshly insertion-ordered queue keeps HEAD's historical drain
+            // order. After earlier contention or cancelled-inflated lengths,
+            // HEAD's remaining Vec order and this enqueue order can differ;
+            // the started set is unchanged, but equal-priority start order is
+            // not guaranteed to be identical in those cases.
+            // Cancelled/superseded entries are dropped here, not by a retain.
+            queue.drain_insertion_order()
+        } else {
+            // Contended: start the most urgent live tasks first; cancelled and
+            // superseded entries are skipped and released by the pop loop.
+            let mut tasks = Vec::with_capacity(available_slots);
+            while tasks.len() < available_slots {
+                let Some(task) = queue.pop() else {
+                    break;
+                };
+                tasks.push(task);
+            }
+            tasks
+        };
+        let task_count = tasks.len();
+        if task_count == 0 {
+            return;
         }
 
         tracing::trace!(
             task_count,
-            pending = pending.len(),
+            pending = queue.len(),
             running_tasks,
             max_running_tasks,
             "Running generation tasks"
         );
-        let tasks = pending.drain(..task_count).collect::<Vec<_>>();
         self.running_generation_tasks
-            .fetch_add(tasks.len(), Ordering::AcqRel);
-        drop(pending); // Release lock before spawning
+            .fetch_add(task_count, Ordering::AcqRel);
+        drop(queue); // Release lock before spawning
 
         for task in tasks {
             let permit = RunningGenerationTaskPermit {
@@ -93,11 +113,6 @@ impl ChunkMap {
 
     pub(crate) fn max_running_generation_tasks(&self) -> usize {
         self.generation_pool.current_num_threads().max(1) * GENERATION_THREAD_MULTIPLE
-    }
-
-    pub(super) fn generation_task_priority(task: &ChunkGenerationTask) -> GenerationTaskPriority {
-        let holder = task.center_holder();
-        GenerationTaskPriority::for_levels(holder.load_level(), holder.simulation_level())
     }
 
     /// Updates scheduling for a chunk based on its new level.
@@ -148,6 +163,10 @@ impl ChunkMap {
         if old != Some(level) {
             chunk_holder.update_highest_allowed_status(Some(level));
         }
+        if old != Some(level) || initialize_simulation {
+            // Keep any queued generation task's priority in step with the new levels.
+            self.reprioritize_pending_generation_task(pos);
+        }
         if chunk_holder.try_chunk(ChunkStatus::Empty).is_some() {
             let world = self.world_gen_context.world();
             world.on_entity_chunk_loaded(pos);
@@ -167,7 +186,11 @@ impl ChunkMap {
     /// Tears an active holder down and moves it to `unloading_chunks` for deferred unload.
     fn begin_chunk_unload(&self, pos: ChunkPos, chunk_holder: &Arc<ChunkHolder>) {
         chunk_holder.begin_unloading();
-        chunk_holder.cancel_generation_task();
+        if let Some(task) = chunk_holder.cancel_generation_task() {
+            // Eagerly drop the cancelled task from the pending queue so its
+            // holder cache is released now, not when it reaches the front.
+            self.remove_pending_generation_task(&task);
+        }
         chunk_holder.clear_load_level();
         chunk_holder.set_simulation_level(None);
         chunk_holder.update_highest_allowed_status(None);

@@ -137,12 +137,9 @@ fn cancelled_generation_task_keeps_cached_holders_pinned_for_in_flight_steps() {
     let mut generation_batch = GenerationTaskBatch::new(&world.chunk_map);
     assert!(center.schedule_chunk_generation_task_b(target_status, &mut generation_batch));
     assert!(world.chunk_map.pending_generation_tasks.lock().is_empty());
+    let in_flight_cache = Arc::clone(&generation_batch.tasks[0].cache);
     generation_batch.enqueue();
-    let in_flight_cache = {
-        let pending = world.chunk_map.pending_generation_tasks.lock();
-        assert_eq!(pending.len(), 1);
-        Arc::clone(&pending[0].cache)
-    };
+    assert_eq!(world.chunk_map.pending_generation_tasks.lock().len(), 1);
     assert!(
         cached_holders
             .iter()
