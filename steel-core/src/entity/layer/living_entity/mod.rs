@@ -1,5 +1,8 @@
 use std::ops::Deref;
 
+use glam::DVec3;
+
+use steel_math::vector::normalize;
 use steel_math::{DEGREE_90, trig};
 use steel_registry::data_components::vanilla_components::{DEATH_PROTECTION, USE_EFFECTS};
 use steel_registry::entity_data::ParticleList;
@@ -11,6 +14,7 @@ use steel_utils::TICKS_PER_SECOND;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
 
+use self::movement::can_randomly_teleport_to;
 use crate::behavior::{BLOCK_BEHAVIORS, InventoryTickContext, MOB_EFFECT_BEHAVIORS};
 use crate::entity::EntityProps;
 use crate::entity::component::{Components as _, Has};
@@ -25,6 +29,7 @@ use crate::entity::layer::props::layer_props;
 use crate::entity::pushing::EntityPush;
 use crate::entity::*;
 use crate::player::Player;
+use crate::world::{ClipBlockShape, ClipFluid};
 
 mod blocking;
 pub(in crate::entity) mod component;
@@ -217,6 +222,8 @@ layer_props! {
         /// `LivingEntity.tickRidden`: side effects of a rider steering this
         /// entity.
         fn tick_ridden(controller: &Player, ridden_input: DVec3);
+        /// `LivingEntity.canRandomlyTeleportTo`: whether a random teleport may land here.
+        fn can_randomly_teleport_to(x: f64, y: f64, z: f64) -> bool;
     }
 }
 
@@ -990,6 +997,64 @@ impl<'a> Living<'a> {
     #[must_use]
     pub fn can_be_seen_by_anyone(&self) -> bool {
         !self.is_spectator() && self.is_alive()
+    }
+
+    /// Returns whether `target` is looking at this entity at any gaze height.
+    #[must_use]
+    pub fn is_looking_at_me(
+        &self,
+        target: &Living<'_>,
+        cone_size: f64,
+        adjust_for_distance: bool,
+        see_through_transparent_blocks: bool,
+        gaze_heights: &[f64],
+    ) -> bool {
+        let look = normalize(target.look_angle());
+        let self_position = self.position();
+        let target_position = target.position();
+        let target_eye_y = target.eye_y();
+
+        for &gaze_height in gaze_heights {
+            let mut direction = DVec3::new(
+                self_position.x - target_position.x,
+                gaze_height - target_eye_y,
+                self_position.z - target_position.z,
+            );
+            let distance = direction.length();
+            direction = normalize(direction);
+            let dot = look.dot(direction);
+            let cone = cone_size / if adjust_for_distance { distance } else { 1.0 };
+            if dot > 1.0 - cone
+                && target.has_line_of_sight_with(
+                    self.entity(),
+                    if see_through_transparent_blocks {
+                        ClipBlockShape::Visual
+                    } else {
+                        ClipBlockShape::Collider
+                    },
+                    ClipFluid::None,
+                    gaze_height,
+                )
+            {
+                return true;
+            }
+        }
+
+        false
+    }
+
+    /// Returns whether this entity is wearing a gaze-disguise helmet.
+    #[must_use]
+    pub fn is_wearing_gaze_disguise(&self) -> bool {
+        if self.cast::<Player>().is_none() {
+            return false;
+        }
+
+        let mut wearing = false;
+        self.with_equipment_slot(EquipmentSlot::Head, &mut |stack| {
+            wearing = stack.item().has_tag(ItemTag::GAZE_DISGUISE_EQUIPMENT);
+        });
+        wearing
     }
 
     /// Ticks living-entity counters after movement.

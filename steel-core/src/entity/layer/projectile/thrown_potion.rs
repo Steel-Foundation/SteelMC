@@ -20,7 +20,7 @@ use crate::entity::prelude::*;
 use crate::entity::projectile;
 use crate::entity::projectile::throwable_item;
 use crate::entity::projectile::{Projectile, ProjectileProps, throwable};
-use crate::entity::{EntityProps, EntityTable, ProjectileHit, RemovalReason, SharedEntity};
+use crate::entity::{Entity, EntityProps, EntityTable, ProjectileHit, RemovalReason, SharedEntity};
 use crate::world::ClipHitResult;
 use crate::world::World;
 
@@ -41,6 +41,18 @@ pub trait ThrownPotion: throwable_item::Parts + EntityTable<Layer: IsA<ThrownPot
         potion_item: &ItemStack,
         hit: &ProjectileHit,
     );
+}
+
+/// Access to the item carried by a thrown potion through `dyn Entity`.
+pub trait ThrownPotionMethods: Entity {
+    /// Returns the item carried by this potion projectile.
+    fn potion_item(&self) -> ItemStack;
+}
+
+impl<E: ThrownPotion> ThrownPotionMethods for E {
+    fn potion_item(&self) -> ItemStack {
+        self.throwable_item().item()
+    }
 }
 
 /// `AbstractThrownPotion`'s [`EntityProps::default_gravity`].
