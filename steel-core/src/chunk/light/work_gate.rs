@@ -5,9 +5,10 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use tokio::sync::Notify;
-
-use steel_utils::{ChunkPos, locks::SyncMutex};
+use steel_utils::{
+    ChunkPos,
+    locks::{AsyncNotify, SyncMutex},
+};
 
 use super::LIGHT_CACHE_RADIUS;
 
@@ -19,7 +20,7 @@ const LIGHT_WORK_CENTER_EXCLUSION_RADIUS: i32 = LIGHT_CACHE_RADIUS * 2;
 /// worksets whose windows overlap must not run concurrently.
 pub(crate) struct LightWorkWindowGate {
     active_centers: SyncMutex<Vec<ChunkPos>>,
-    released: Notify,
+    released: AsyncNotify,
     on_release: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
@@ -92,7 +93,7 @@ impl LightWorkWindowGate {
     pub(crate) fn new() -> Self {
         Self {
             active_centers: SyncMutex::new(Vec::new()),
-            released: Notify::new(),
+            released: AsyncNotify::new(),
             on_release: OnceLock::new(),
         }
     }
@@ -134,15 +135,9 @@ impl LightWorkWindowGate {
         self: &Arc<Self>,
         center: ChunkPos,
     ) -> LightWorkWindowReservation {
-        loop {
-            let released = self.released.notified();
-            tokio::pin!(released);
-            released.as_mut().enable();
-            if let Some(reservation) = self.try_reserve_centered(center) {
-                return reservation;
-            }
-            released.await;
-        }
+        self.released
+            .wait_until(|| self.try_reserve_centered(center))
+            .await
     }
 
     /// Attempts to reserve the `LIGHT_CACHE_RADIUS` window centered on `center`.

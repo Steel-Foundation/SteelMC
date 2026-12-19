@@ -1,8 +1,6 @@
 use std::sync::Arc;
 
-use tokio::sync::Notify;
-
-use steel_utils::locks::SyncMutex;
+use steel_utils::locks::{AsyncNotify, SyncMutex};
 
 #[derive(Default)]
 struct GateState {
@@ -14,8 +12,8 @@ struct GateState {
 #[derive(Default)]
 struct GateInner {
     state: SyncMutex<GateState>,
-    loot_ready: Notify,
-    save_ready: Notify,
+    loot_ready: AsyncNotify,
+    save_ready: AsyncNotify,
 }
 
 /// Permit held while a loot operation is in flight.
@@ -92,21 +90,20 @@ pub(crate) struct LootLifecycle {
 
 impl LootLifecycle {
     pub(crate) async fn enter(&self) -> LootPermit {
-        loop {
-            let notified = self.inner.loot_ready.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            {
+        self.inner
+            .loot_ready
+            .wait_until(|| {
                 let mut state = self.inner.state.lock();
                 if state.active_saves == 0 && state.waiting_saves == 0 {
                     state.active_loot += 1;
-                    return LootPermit {
+                    Some(LootPermit {
                         inner: Arc::clone(&self.inner),
-                    };
+                    })
+                } else {
+                    None
                 }
-            }
-            notified.await;
-        }
+            })
+            .await
     }
 
     pub(crate) async fn save_barrier(&self) -> SaveBarrier {
@@ -125,23 +122,22 @@ impl LootLifecycle {
             }
         };
 
-        loop {
-            let notified = self.inner.save_ready.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            {
+        self.inner
+            .save_ready
+            .wait_until(|| {
                 let mut state = self.inner.state.lock();
                 if state.active_loot == 0 {
                     state.waiting_saves = state.waiting_saves.saturating_sub(1);
                     state.active_saves += 1;
                     waiting_guard.armed = false;
-                    return SaveBarrier {
+                    Some(SaveBarrier {
                         inner: Arc::clone(&self.inner),
-                    };
+                    })
+                } else {
+                    None
                 }
-            }
-            notified.await;
-        }
+            })
+            .await
     }
 
     /// Tick callbacks defer snapshotting instead of waiting for in-flight loot.

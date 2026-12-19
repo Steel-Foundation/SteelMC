@@ -1,6 +1,6 @@
 use super::{
-    BlockPos, ChunkPos, FxHashMap, FxHashSet, LIGHT_CACHE_RADIUS, LightSectionEmptinessChange,
-    Notify, SectionPos, SyncMutex, mem,
+    AsyncNotify, BlockPos, ChunkPos, FxHashMap, FxHashSet, LIGHT_CACHE_RADIUS,
+    LightSectionEmptinessChange, SectionPos, SyncMutex, mem,
 };
 
 #[derive(Debug, Default)]
@@ -146,7 +146,7 @@ impl LightUpdateState {
 pub(super) struct InFlightLightUpdates<'a> {
     pub(super) centers: Vec<ChunkPos>,
     pub(super) light_updates: &'a SyncMutex<LightUpdateState>,
-    pub(super) progress_notify: &'a Notify,
+    pub(super) progress_notify: &'a AsyncNotify,
 }
 
 impl Drop for InFlightLightUpdates<'_> {

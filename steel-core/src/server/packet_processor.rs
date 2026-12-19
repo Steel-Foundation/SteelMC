@@ -10,10 +10,12 @@ use std::{
 
 use parking_lot::Condvar;
 use rustc_hash::{FxHashMap, FxHashSet};
-use tokio::sync::Notify;
 use tokio::task::yield_now;
 
-use steel_utils::{locks::SyncMutex, translations};
+use steel_utils::{
+    locks::{AsyncNotify, SyncMutex},
+    translations,
+};
 
 use super::Server;
 use crate::{
@@ -278,8 +280,8 @@ struct PacketQueue<K, T> {
     state: SyncMutex<PacketQueueState<K, T>>,
     limits: PacketAdmissionLimits,
     work_available: Condvar,
-    idle: Notify,
-    progress: Notify,
+    idle: AsyncNotify,
+    progress: AsyncNotify,
 }
 
 #[derive(Clone, Copy)]
@@ -315,8 +317,8 @@ where
             }),
             limits,
             work_available: Condvar::new(),
-            idle: Notify::new(),
-            progress: Notify::new(),
+            idle: AsyncNotify::new(),
+            progress: AsyncNotify::new(),
         }
     }
 
@@ -422,13 +424,9 @@ where
             self.work_available.notify_all();
         }
 
-        loop {
-            let idle = self.idle.notified();
-            if self.tick_drain_complete(before_sequence) {
-                break;
-            }
-            idle.await;
-        }
+        self.idle
+            .wait_for(|| self.tick_drain_complete(before_sequence))
+            .await;
 
         self.finish_tick_drain(before_sequence);
     }
@@ -467,13 +465,9 @@ where
     }
 
     async fn wait_for_progress_since(&self, completed: u64) {
-        loop {
-            let progress = self.progress.notified();
-            if self.has_progress_since(completed) {
-                return;
-            }
-            progress.await;
-        }
+        self.progress
+            .wait_for(|| self.has_progress_since(completed))
+            .await;
     }
 
     fn progress_baseline(&self) -> Option<u64> {
@@ -549,12 +543,12 @@ where
         let should_wake = matches!(state.phase, PacketPhase::Open | PacketPhase::Draining(_))
             && Self::next_ready_sequence(&state).is_some();
         drop(state);
-        self.progress.notify_one();
+        self.progress.notify_waiters();
         if should_wake {
             self.work_available.notify_all();
         }
         if is_idle {
-            self.idle.notify_one();
+            self.idle.notify_waiters();
         }
         Some(PacketLanePause { key, generation })
     }
@@ -614,7 +608,7 @@ where
         let should_wake = matches!(state.phase, PacketPhase::Open | PacketPhase::Draining(_))
             && Self::next_ready_sequence(&state).is_some();
         drop(state);
-        self.progress.notify_one();
+        self.progress.notify_waiters();
         if should_wake {
             self.work_available.notify_all();
         }
@@ -672,12 +666,12 @@ where
         let should_wake = matches!(state.phase, PacketPhase::Open | PacketPhase::Draining(_))
             && Self::next_ready_sequence(&state).is_some();
         drop(state);
-        self.progress.notify_one();
+        self.progress.notify_waiters();
         if should_wake {
             self.work_available.notify_all();
         }
         if is_idle {
-            self.idle.notify_one();
+            self.idle.notify_waiters();
         }
     }
 
@@ -717,7 +711,7 @@ where
         self.work_available.notify_all();
         self.progress.notify_waiters();
         if is_idle {
-            self.idle.notify_one();
+            self.idle.notify_waiters();
         }
     }
 
@@ -963,7 +957,7 @@ where
         let should_wake = matches!(state.phase, PacketPhase::Open | PacketPhase::Draining(_))
             && Self::next_ready_sequence(&state).is_some();
         drop(state);
-        self.progress.notify_one();
+        self.progress.notify_waiters();
         if should_wake {
             match execution {
                 ScheduledPacketExecution::Exclusive => {
@@ -975,7 +969,7 @@ where
             }
         }
         if is_idle {
-            self.idle.notify_one();
+            self.idle.notify_waiters();
         }
     }
 

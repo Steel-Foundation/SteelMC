@@ -12,7 +12,6 @@ use rayon::ThreadPool;
 use rayon::prelude::*;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use tokio::runtime::Runtime;
-use tokio::sync::Notify;
 #[cfg(feature = "benchmark-support")]
 use tokio::sync::oneshot;
 use tokio::time::sleep;
@@ -30,7 +29,10 @@ use steel_registry::{
     blocks::{BlockRef, block_state_ext::BlockStateExt},
     fluid::FluidRef,
 };
-use steel_utils::{BlockPos, BlockStateId, ChunkPos, PackedChunkPos, SectionPos, locks::SyncMutex};
+use steel_utils::{
+    BlockPos, BlockStateId, ChunkPos, PackedChunkPos, SectionPos,
+    locks::{AsyncNotify, SyncMutex},
+};
 
 use crate::behavior::{BLOCK_BEHAVIORS, FLUID_BEHAVIORS};
 use crate::block_entity::{BlockEntityLifecycleExt as _, ClearedBlockEntities, SharedBlockEntity};
@@ -264,7 +266,7 @@ pub struct ChunkMap {
     /// Coalesced light changes and drained-but-not-yet-applied light work.
     light_updates: SyncMutex<LightUpdateState>,
     /// Notifies save barriers when in-flight light propagation state changes.
-    light_updates_progress_notify: Notify,
+    light_updates_progress_notify: AsyncNotify,
     /// Work-window gate for overlapping light-engine worksets.
     light_work_window_gate: Arc<LightWorkWindowGate>,
     /// Parent cancellation token for all generation work.
@@ -355,7 +357,7 @@ impl ChunkMap {
             storage,
             chunks_to_broadcast: SyncMutex::new(Vec::new()),
             light_updates: SyncMutex::new(LightUpdateState::default()),
-            light_updates_progress_notify: Notify::new(),
+            light_updates_progress_notify: AsyncNotify::new(),
             light_work_window_gate: Arc::new(LightWorkWindowGate::new()),
             cancel_token: CancellationToken::new(),
         }

@@ -7,9 +7,11 @@ use std::{io, mem};
 use std::{thread::sleep as thread_sleep, time::Duration};
 
 use rustc_hash::FxHashSet;
-use tokio::sync::Notify;
 
-use steel_utils::{BlockPos, ChunkPos, PackedSectionBlockPos, SectionPos, locks::SyncMutex};
+use steel_utils::{
+    BlockPos, ChunkPos, PackedSectionBlockPos, SectionPos,
+    locks::{AsyncNotify, SyncMutex},
+};
 
 /// When `true`, each chunk generation stage sleeps after completing.
 /// Set by the spawn progress display to make the terminal grid visible.
@@ -157,7 +159,7 @@ impl ChangedLightSections {
 pub struct ChunkHolder {
     data: OnceLock<Chunk>,
     published_status: AtomicU8,
-    status_changed: Notify,
+    status_changed: AsyncNotify,
     /// Load failure on this chunk or one of its dependencies, retained for request waiters.
     generation_load_error: SyncMutex<Option<Arc<io::Error>>>,
     pos: ChunkPos,
@@ -304,7 +306,7 @@ impl ChunkHolder {
         Self {
             data: OnceLock::new(),
             published_status: AtomicU8::new(UNPUBLISHED_STATUS),
-            status_changed: Notify::new(),
+            status_changed: AsyncNotify::new(),
             generation_load_error: SyncMutex::new(None),
             pos,
             load_level: AtomicU8::new(load_level.raw()),
@@ -587,23 +589,18 @@ impl ChunkHolder {
         &self,
         status: ChunkStatus,
     ) -> io::Result<Option<&Chunk>> {
-        loop {
-            // Register and enable before checking state so a concurrent
-            // publication cannot land between the check and the wait.
-            let changed = self.status_changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            if let Some(chunk) = self.try_chunk(status) {
-                return Ok(Some(chunk));
-            }
-            if self.is_status_disallowed(status) {
-                return Ok(None);
-            }
-            if let Some(error) = self.generation_load_error() {
-                return Err(io::Error::new(error.kind(), error));
-            }
-            changed.await;
-        }
+        self.status_changed
+            .wait_until(|| {
+                if let Some(chunk) = self.try_chunk(status) {
+                    return Some(Ok(Some(chunk)));
+                }
+                if self.is_status_disallowed(status) {
+                    return Some(Ok(None));
+                }
+                self.generation_load_error()
+                    .map(|error| Err(io::Error::new(error.kind(), error)))
+            })
+            .await
     }
 
     /// Returns the published status of the chunk.
