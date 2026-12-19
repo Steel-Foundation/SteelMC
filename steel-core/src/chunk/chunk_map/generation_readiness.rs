@@ -1,10 +1,11 @@
 use super::{
     Arc, ChunkGenerationTask, ChunkHolder, ChunkMap, ChunkPos, ChunkStatus, ChunkTicketLevel,
     FullNeighborhoodCounts, FullNeighborhoodError, FullNeighborhoodIndex, FullPublication,
-    FxHashMap, GENERATION_THREAD_MULTIPLE, GenerationTaskPriority, Instant, LoadLevelChange,
-    Ordering, PackedChunkPos, PostProcessGenerationError, ReadinessReconcileResult,
-    RunningGenerationTaskPermit, TickableChunk, TickingChunkSnapshot, TickingReadiness,
-    TickingReadinessCandidate, instrument, is_block_ticking, is_entity_ticking, is_full,
+    FxHashMap, FxHashSet, GENERATION_THREAD_MULTIPLE, GenerationTaskPriority, Instant,
+    LoadLevelChange, Ordering, PackedChunkPos, PostProcessGenerationError,
+    ReadinessReconcileResult, RunningGenerationTaskPermit, TickableChunk, TickingChunkSnapshot,
+    TickingReadiness, TickingReadinessCandidate, instrument, is_block_ticking, is_entity_ticking,
+    is_full,
 };
 use crate::chunk::{chunk_generation_task::GenerationTaskBatch, chunk_ticket_manager::full_status};
 
@@ -143,6 +144,10 @@ impl ChunkMap {
 
         let old = chunk_holder.swap_load_level(level);
         if initialize_simulation {
+            // Simulation level and readiness are paired snapshot-membership inputs.
+            // This direct change stays inside `run_chunk_source_updates`; the later
+            // readiness reconciliation must report its delta in `snapshot_dirty`
+            // before the boundary publishes the snapshot.
             chunk_holder.set_simulation_level(self.scheduling.simulation_level(pos));
         }
         if old != Some(level) {
@@ -169,6 +174,9 @@ impl ChunkMap {
         chunk_holder.begin_unloading();
         chunk_holder.cancel_generation_task();
         chunk_holder.clear_load_level();
+        // Keep this simulation change paired with the readiness demotion and
+        // dirty-position reporting in the same scheduling boundary. Publishing
+        // between those updates would leave the snapshot membership stale.
         chunk_holder.set_simulation_level(None);
         chunk_holder.update_highest_allowed_status(None);
         // Wake any await_chunk futures so generation tasks holding refs to
@@ -192,6 +200,7 @@ impl ChunkMap {
     pub(super) fn prepare_ticking_readiness_demotions(
         &self,
         changes: &[LoadLevelChange],
+        snapshot_dirty: &mut Vec<ChunkPos>,
     ) -> Result<bool, FullNeighborhoodError> {
         let changes = changes.iter().filter(|change| {
             // A holder can lose tickability or Full neighborhood membership only if its
@@ -227,7 +236,7 @@ impl ChunkMap {
         };
 
         let candidates = self.readiness_candidates(&dirty, Some(&new_levels));
-        let snapshot_changed = self.apply_readiness_demotions(&candidates);
+        let snapshot_changed = self.apply_readiness_demotions(&candidates, snapshot_dirty);
         self.update_pending_readiness(&candidates);
         Ok(snapshot_changed)
     }
@@ -237,13 +246,14 @@ impl ChunkMap {
         &self,
         changed_positions: &[ChunkPos],
     ) -> Result<bool, FullNeighborhoodError> {
-        self.reconcile_ticking_readiness_measured(changed_positions)
+        self.reconcile_ticking_readiness_measured(changed_positions, &mut Vec::new())
             .map(|result| result.snapshot_changed)
     }
 
     pub(super) fn reconcile_ticking_readiness_measured(
         &self,
         changed_positions: &[ChunkPos],
+        snapshot_dirty: &mut Vec<ChunkPos>,
     ) -> Result<ReadinessReconcileResult, FullNeighborhoodError> {
         let publications = self.full_publications.drain();
         if publications.is_empty() && changed_positions.is_empty() {
@@ -280,7 +290,48 @@ impl ChunkMap {
         // retaining each chunk's native block-entity map order.
         activation_holders.sort_unstable_by_key(|holder| PackedChunkPos::from(holder.get_pos()));
         self.activate_block_entities(&activation_holders);
-        Ok(self.apply_final_readiness(dirty))
+        Ok(self.apply_final_readiness(dirty, snapshot_dirty))
+    }
+
+    /// Computes the snapshot entry for one holder when it currently satisfies
+    /// block-ticking membership. Shared by full rebuilds and incremental
+    /// updates so both publish identical membership semantics.
+    fn tickable_chunk_if_member(pos: ChunkPos, holder: &Arc<ChunkHolder>) -> Option<TickableChunk> {
+        let simulation_level = holder.simulation_level()?;
+        let readiness = holder.ticking_readiness_snapshot();
+        if !simulation_level.is_block_ticking() || !readiness.is_block_ticking() {
+            return None;
+        }
+        let full = holder.try_full_chunk()?;
+        let (_, random, entity) =
+            Self::ticking_snapshot_membership(readiness.readiness(), Some(simulation_level));
+        Some(TickableChunk {
+            pos,
+            holder: Arc::clone(holder),
+            randomly_ticking_sections: Arc::clone(full.common().sections.random_tick_sections()),
+            random,
+            entity,
+        })
+    }
+
+    /// Builds the index views from entry flags so full rebuilds and incremental
+    /// updates publish identical list semantics.
+    fn assemble_ticking_snapshot(block: Vec<TickableChunk>) -> TickingChunkSnapshot {
+        let mut random_chunk_indices = Vec::new();
+        let mut entity_indices = Vec::new();
+        for (index, entry) in block.iter().enumerate() {
+            if entry.random {
+                random_chunk_indices.push(index);
+            }
+            if entry.entity {
+                entity_indices.push(index);
+            }
+        }
+        TickingChunkSnapshot {
+            block: block.into_boxed_slice(),
+            random_chunk_indices: random_chunk_indices.into_boxed_slice(),
+            entity_indices: entity_indices.into_boxed_slice(),
+        }
     }
 
     /// Rebuilds every gameplay ticking view from one optimized SCC traversal.
@@ -290,34 +341,9 @@ impl ChunkMap {
     /// so callbacks cannot retain section or chunk-component locks.
     pub(crate) fn rebuild_ticking_chunk_snapshot(&self) -> usize {
         let mut block = Vec::new();
-        let mut random_chunk_indices = Vec::new();
-        let mut entity_indices = Vec::new();
-
         self.chunks.iter_sync(|pos, holder| {
-            let Some(simulation_level) = holder.simulation_level() else {
-                return true;
-            };
-            let readiness = holder.ticking_readiness_snapshot();
-            if !simulation_level.is_block_ticking() || !readiness.is_block_ticking() {
-                return true;
-            }
-            let Some(full) = holder.try_full_chunk() else {
-                return true;
-            };
-            let randomly_ticking_sections =
-                Arc::clone(full.common().sections.random_tick_sections());
-
-            let index = block.len();
-            block.push(TickableChunk {
-                pos: *pos,
-                holder: Arc::clone(holder),
-                randomly_ticking_sections,
-            });
-            if simulation_level.is_entity_ticking() {
-                random_chunk_indices.push(index);
-                if readiness.is_entity_ticking() {
-                    entity_indices.push(index);
-                }
+            if let Some(tickable) = Self::tickable_chunk_if_member(*pos, holder) {
+                block.push(tickable);
             }
             true
         });
@@ -333,11 +359,121 @@ impl ChunkMap {
         }
 
         let ticking_chunk_count = block.len();
-        self.ticking_chunks.store(Arc::new(TickingChunkSnapshot {
-            block: block.into_boxed_slice(),
-            random_chunk_indices: random_chunk_indices.into_boxed_slice(),
-            entity_indices: entity_indices.into_boxed_slice(),
-        }));
+        self.ticking_chunks
+            .store(Arc::new(Self::assemble_ticking_snapshot(block)));
+        ticking_chunk_count
+    }
+
+    /// Incrementally republishes the ticking snapshot after a lifecycle boundary.
+    ///
+    /// Callers push a position exactly where a membership delta is reported
+    /// (simulation-level changes and readiness transitions), which is equivalent
+    /// to the previous full-rebuild trigger: every membership input change
+    /// reaches the snapshot through one of those deltas — Full presence gains
+    /// promote readiness, unloads demote it or arrive as simulation changes, and
+    /// active-presence changes ride along with them. The publish nevertheless
+    /// re-derives membership from current holder state for the pushed positions,
+    /// which absorbs net-zero delta chains and confirms each change against the
+    /// published snapshot.
+    ///
+    /// Only `snapshot_dirty` positions are re-derived; every other entry is
+    /// copied unchanged without re-reading its holder. Surviving entries keep
+    /// their relative order, departed members are removed without reordering,
+    /// and new members are appended at the end in dirty-list order, so
+    /// scheduled-tick tie-break ranks stay stable for untouched chunks. The
+    /// scheduler's active set and deadline indexes are updated for exactly the
+    /// affected positions. Falls back to a full rebuild when publishing from an
+    /// empty snapshot (preserving HEAD's initial traversal order), when holder
+    /// identity at a position changed within one boundary, or when the scheduler
+    /// reports an ownership-invariant violation.
+    /// As with [`ChunkMap::advance_scheduling`], callers must not overlap
+    /// [`ChunkMap::tick_game`].
+    pub(crate) fn apply_ticking_snapshot_updates(&self, snapshot_dirty: &[ChunkPos]) -> usize {
+        let current = self.ticking_chunks.load();
+        if current.block.is_empty() && !snapshot_dirty.is_empty() {
+            // Dirty-append order cannot reproduce HEAD's initial SCC traversal
+            // order. Use the full traversal for the first publication and whenever
+            // a previously emptied snapshot gains members again.
+            return self.rebuild_ticking_chunk_snapshot();
+        }
+        let dirty = snapshot_dirty.iter().copied().collect::<FxHashSet<_>>();
+        let mut block = Vec::with_capacity(current.block.len());
+        let mut removed = Vec::new();
+        let mut shifted = Vec::new();
+        let mut added = Vec::new();
+        let mut seen = FxHashSet::default();
+        let mut changed = false;
+
+        for (old_index, entry) in current.block.iter().enumerate() {
+            let new_index = block.len();
+            if dirty.contains(&entry.pos) {
+                seen.insert(entry.pos);
+                let fresh = self
+                    .chunks
+                    .read_sync(&entry.pos, |_, holder| Arc::clone(holder))
+                    .and_then(|holder| Self::tickable_chunk_if_member(entry.pos, &holder));
+                match fresh {
+                    Some(fresh) if Arc::ptr_eq(&fresh.holder, &entry.holder) => {
+                        changed |= fresh.random != entry.random || fresh.entity != entry.entity;
+                        block.push(fresh);
+                    }
+                    // Holder identity at one position only changes across
+                    // publishes; re-derive everything rather than risk a
+                    // partially updated snapshot.
+                    Some(_) => return self.rebuild_ticking_chunk_snapshot(),
+                    None => {
+                        changed = true;
+                        removed.push(entry.pos);
+                        continue;
+                    }
+                }
+            } else {
+                block.push(entry.clone());
+            }
+            if new_index != old_index {
+                shifted.push((entry.pos, new_index));
+            }
+        }
+
+        // Append new members in dirty-list order so multi-member publishes stay
+        // deterministic for scheduled-tick tie-breaks.
+        let mut processed = FxHashSet::default();
+        for &pos in snapshot_dirty {
+            if seen.contains(&pos) || !processed.insert(pos) {
+                continue;
+            }
+            let fresh = self
+                .chunks
+                .read_sync(&pos, |_, holder| Arc::clone(holder))
+                .and_then(|holder| Self::tickable_chunk_if_member(pos, &holder));
+            let Some(fresh) = fresh else {
+                continue;
+            };
+            changed = true;
+            added.push((pos, block.len()));
+            block.push(fresh);
+        }
+
+        if !changed {
+            return current.block.len();
+        }
+
+        if !removed.is_empty() || !shifted.is_empty() || !added.is_empty() {
+            let world = self.world_gen_context.world();
+            if let Err(error) =
+                world.update_active_scheduled_tick_chunks(&removed, &shifted, &added)
+            {
+                tracing::error!(
+                    ?error,
+                    "Scheduled-tick index invariant failed during incremental snapshot update; rebuilding"
+                );
+                return self.rebuild_ticking_chunk_snapshot();
+            }
+        }
+
+        let ticking_chunk_count = block.len();
+        self.ticking_chunks
+            .store(Arc::new(Self::assemble_ticking_snapshot(block)));
         ticking_chunk_count
     }
 
@@ -445,6 +581,7 @@ impl ChunkMap {
     pub(super) fn apply_readiness_demotions(
         &self,
         candidates: &[TickingReadinessCandidate],
+        snapshot_dirty: &mut Vec<ChunkPos>,
     ) -> bool {
         let world = self.world_gen_context.world();
         let mut snapshot_changed = false;
@@ -460,8 +597,12 @@ impl ChunkMap {
                 continue;
             };
             let simulation_level = candidate.holder.simulation_level();
-            snapshot_changed |= Self::ticking_snapshot_membership(previous, simulation_level)
+            let membership_changed = Self::ticking_snapshot_membership(previous, simulation_level)
                 != Self::ticking_snapshot_membership(candidate.target, simulation_level);
+            if membership_changed {
+                snapshot_changed = true;
+                snapshot_dirty.push(candidate.pos);
+            }
             world.update_entity_chunk_visibility(
                 candidate.pos,
                 candidate.holder.entity_visibility(),
@@ -473,6 +614,7 @@ impl ChunkMap {
     pub(super) fn apply_final_readiness(
         &self,
         dirty: Vec<(ChunkPos, FullNeighborhoodCounts)>,
+        snapshot_dirty: &mut Vec<ChunkPos>,
     ) -> ReadinessReconcileResult {
         if dirty.is_empty() {
             return ReadinessReconcileResult::default();
@@ -480,7 +622,7 @@ impl ChunkMap {
 
         let candidates = self.readiness_candidates(&dirty, None);
         let mut result = ReadinessReconcileResult {
-            snapshot_changed: self.apply_readiness_demotions(&candidates),
+            snapshot_changed: self.apply_readiness_demotions(&candidates, snapshot_dirty),
             candidate_count: candidates.len(),
             ..ReadinessReconcileResult::default()
         };
@@ -523,9 +665,12 @@ impl ChunkMap {
                 continue;
             };
             let simulation_level = candidate.holder.simulation_level();
-            result.snapshot_changed |=
-                Self::ticking_snapshot_membership(previous, simulation_level)
-                    != Self::ticking_snapshot_membership(candidate.target, simulation_level);
+            let membership_changed = Self::ticking_snapshot_membership(previous, simulation_level)
+                != Self::ticking_snapshot_membership(candidate.target, simulation_level);
+            if membership_changed {
+                result.snapshot_changed = true;
+                snapshot_dirty.push(candidate.pos);
+            }
             world.update_entity_chunk_visibility(
                 candidate.pos,
                 candidate.holder.entity_visibility(),
@@ -604,7 +749,9 @@ impl ChunkMap {
         let mut activation_holders = active.iter().map(|(_, holder)| holder).collect::<Vec<_>>();
         activation_holders.sort_unstable_by_key(|holder| PackedChunkPos::from(holder.get_pos()));
         self.activate_block_entities(activation_holders);
-        Ok(self.apply_final_readiness(dirty))
+        // Error-recovery path: callers force a full snapshot rebuild, so the
+        // incremental dirty set is irrelevant here.
+        Ok(self.apply_final_readiness(dirty, &mut Vec::new()))
     }
 
     pub(super) fn recover_ticking_readiness_index(
