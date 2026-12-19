@@ -6,8 +6,10 @@
 
 mod async_entries;
 mod behavior_registry;
+mod block_data;
 mod container;
 mod context;
+mod dynamic_drops;
 mod enchanting;
 mod entries;
 mod lifecycle;
@@ -34,6 +36,7 @@ pub use async_entries::AsyncLootCandidate;
 pub use behavior_registry::{LootTableAsyncFunction, LootTableBehaviorRegistry, LootTableFunction};
 pub use container::GeneratedLoot;
 pub use context::*;
+pub use dynamic_drops::DynamicDrops;
 pub use entries::LootCandidate;
 pub(crate) use lifecycle::LootLifecycle;
 pub use number_provider::ContextNumberProvider;

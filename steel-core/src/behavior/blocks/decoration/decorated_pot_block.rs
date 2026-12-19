@@ -33,7 +33,7 @@ use crate::entity::ai::path::PathComputationType;
 use crate::entity::projectile::Projectile;
 use crate::inventory::container::calculate_redstone_signal_from_containers;
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
-use crate::loot::{DynamicDrop, OperationResult};
+use crate::loot::{DynamicDrops, OperationResult};
 use crate::player::Player;
 use crate::world::game_event::GameEventContext;
 use crate::world::{ClipHitResult, ScheduledTickAccess, World};
@@ -260,34 +260,31 @@ impl BlockBehavior for DecoratedPotBlock {
         world.update_neighbor_for_output_signal(pos, self.block);
     }
 
-    fn get_drops(
+    fn get_drops<'a>(
         &self,
-        state: BlockStateId,
-        context: &BlockLootContext<'_>,
+        _state: BlockStateId,
+        context: &BlockLootContext<'a>,
+        dynamic_drops: &mut DynamicDrops<'a>,
     ) -> Option<Vec<ItemStack>> {
-        let decorations = context
-            .block_entity()?
-            .downcast_ref::<DecoratedPotBlockEntity>()?
-            .decorations();
-        let sherds = [
-            decorations.left(),
-            decorations.back(),
-            decorations.front(),
-            decorations.right(),
-        ]
-        .into_iter()
-        .flatten()
-        .map(ItemStackTemplate::create)
-        .collect();
-        let dynamic_drops = [DynamicDrop {
-            name: SHERDS_DYNAMIC_DROP_ID,
-            items: sherds,
-        }];
-        Some(
-            context
-                .with_dynamic_drops(&dynamic_drops)
-                .get_table_drops(state),
-        )
+        if let Some(pot) = context
+            .block_entity()
+            .and_then(|entity| entity.downcast_ref::<DecoratedPotBlockEntity>())
+        {
+            dynamic_drops.register(SHERDS_DYNAMIC_DROP_ID, move || {
+                let decorations = pot.decorations();
+                [
+                    decorations.left(),
+                    decorations.back(),
+                    decorations.front(),
+                    decorations.right(),
+                ]
+                .into_iter()
+                .flatten()
+                .map(ItemStackTemplate::create)
+                .collect()
+            });
+        }
+        None
     }
 
     fn player_will_destroy(

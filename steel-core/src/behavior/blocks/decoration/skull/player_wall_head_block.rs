@@ -7,7 +7,7 @@ use steel_utils::{BlockPos, BlockStateId};
 
 use crate::behavior::blocks::WallSkullBlock;
 use crate::behavior::blocks::decoration::skull::abstract_skull_block::AbstractSkullBlock;
-use crate::behavior::{BlockBehavior, BlockEntityCreation, BlockLootContext, BlockPlaceContext};
+use crate::behavior::{BlockBehavior, BlockEntityCreation, BlockPlaceContext};
 use crate::block_entity::SharedBlockEntity;
 use crate::entity::ai::path::PathComputationType;
 use crate::world::World;
@@ -66,14 +66,6 @@ impl BlockBehavior for PlayerWallHeadBlock {
     ) -> Option<ItemStack> {
         self.base
             .get_clone_item_stack(block, state, block_entity, include_data)
-    }
-
-    fn get_drops(
-        &self,
-        state: BlockStateId,
-        context: &BlockLootContext<'_>,
-    ) -> Option<Vec<ItemStack>> {
-        self.base.default_get_drops(state, context)
     }
 }
 
