@@ -7,7 +7,6 @@ use simdnbt::owned::NbtCompound;
 use steel_macros::entity_behavior;
 use steel_math::vector::normalize;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
-use steel_registry::blocks::shapes::is_shape_full_block;
 use steel_registry::data_components::PotionContents;
 use steel_registry::data_components::vanilla_components::POTION_CONTENTS;
 use steel_registry::entity_type::EntityTypeRef;
@@ -17,24 +16,21 @@ use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
 use steel_registry::vanilla_entity_data::EndermanEntityData;
 use steel_registry::vanilla_fluid_tags::FluidTag;
-use steel_registry::vanilla_game_rules::MOB_GRIEFING;
 use steel_registry::vanilla_potion_tags::PotionTag;
 use steel_registry::{
-    level_events, sound_events, vanilla_attributes, vanilla_blocks, vanilla_entities,
-    vanilla_game_events, vanilla_items,
+    level_events, sound_events, vanilla_attributes, vanilla_entities, vanilla_game_events,
+    vanilla_items,
 };
 use steel_utils::locks::SyncMutex;
-use steel_utils::types::UpdateFlags;
-use steel_utils::{BlockPos, BlockStateId, Downcast as _, Identifier, TICKS_PER_SECOND};
+use steel_utils::{BlockPos, BlockStateId, Identifier, TICKS_PER_SECOND};
 
-use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext, BlockLootContext};
+use crate::behavior::BlockLootContext;
 use crate::block_entity::block_state_nbt;
 use crate::enchantment_provider::{ENDERMAN_LOOT_DROP, EnchantmentProvider as _};
-use crate::entity::ai::control::{DEFAULT_LOOK_X_MAX_ROT_ANGLE, DEFAULT_LOOK_Y_MAX_ROT_SPEED};
 use crate::entity::ai::goal::{
-    EndermanLookForPlayerGoal, FloatGoal, Goal, GoalControls, HurtByTargetGoal, LookAtPlayerGoal,
-    MeleeAttackGoal, NearestAttackableTargetGoal, RandomLookAroundGoal,
-    ResetUniversalAngerTargetGoal, WaterAvoidingRandomStrollGoal, reduced_tick_delay,
+    EndermanLookForPlayerGoal, FloatGoal, HurtByTargetGoal, LookAtPlayerGoal, MeleeAttackGoal,
+    NearestAttackableTargetGoal, RandomLookAroundGoal, ResetUniversalAngerTargetGoal,
+    WaterAvoidingRandomStrollGoal,
 };
 use crate::entity::ai::path::PathType;
 use crate::entity::damage::DamageSource;
@@ -51,8 +47,9 @@ use crate::entity::{
 use crate::fluid::get_fluid_state;
 use crate::physics::MoveResult;
 use crate::player::Player;
+use crate::world::World;
 use crate::world::game_event::GameEventContext;
-use crate::world::{ClipBlockShape, ClipFluid, World};
+use goals::{EndermanFreezeWhenLookedAt, EndermanLeaveBlockGoal, EndermanTakeBlockGoal};
 
 const SPEED_MODIFIER_ATTACKING_ID: Identifier = Identifier::vanilla_static("attacking");
 const SPEED_MODIFIER_ATTACKING_AMOUNT: f64 = 0.15_f32 as f64;
@@ -70,9 +67,6 @@ const DAYLIGHT_BRIGHTNESS_SCALE: f32 = 2.0;
 const DAYLIGHT_ROLL_SCALE: f32 = 30.0;
 /// Gaze tolerance used to detect a staring player.
 const GAZE_CONE_SIZE: f64 = 0.025;
-const FREEZE_MAX_DISTANCE_SQR: f64 = 16.0 * 16.0;
-const LEAVE_BLOCK_DELAY: i32 = 2000;
-const TAKE_BLOCK_DELAY: i32 = 20;
 const CARRIED_BLOCK_STATE_KEY: &str = "carriedBlockState";
 const MAX_TELEPORT_ATTEMPTS: i32 = 64;
 const TELEPORT_CHANCE_BOUND: i32 = 10;
@@ -522,214 +516,4 @@ fn pack_difference_in_position(pos: BlockPos, test_pos: BlockPos) -> i32 {
         | pack(test_pos.z() - pos.z())
 }
 
-struct EndermanFreezeWhenLookedAt;
-
-impl EndermanFreezeWhenLookedAt {
-    const fn new() -> Self {
-        Self
-    }
-}
-
-impl Goal for EndermanFreezeWhenLookedAt {
-    fn controls(&self) -> GoalControls {
-        GoalControls::MOVE | GoalControls::JUMP
-    }
-
-    fn can_use(&mut self, mob: &Mob<'_>) -> bool {
-        let Some(enderman) = mob.downcast_ref::<EndermanEntity>() else {
-            return false;
-        };
-        let Some(target) = mob.target() else {
-            return false;
-        };
-        target.position().distance_squared(mob.position()) <= FREEZE_MAX_DISTANCE_SQR
-            && enderman.is_being_stared_by(target.as_ref())
-    }
-
-    fn start(&mut self, mob: &Mob<'_>) {
-        mob.mob_base().navigation().lock().stop();
-    }
-
-    fn tick(&mut self, mob: &Mob<'_>) {
-        let Some(target) = mob.target() else {
-            return;
-        };
-        let position = target.position();
-        mob.mob_base().controls().lock().look_control.set_look_at(
-            DVec3::new(position.x, target.eye_y(), position.z),
-            DEFAULT_LOOK_Y_MAX_ROT_SPEED,
-            DEFAULT_LOOK_X_MAX_ROT_ANGLE,
-        );
-    }
-}
-
-struct EndermanLeaveBlockGoal;
-
-impl EndermanLeaveBlockGoal {
-    const fn new() -> Self {
-        Self
-    }
-
-    fn can_place_block(
-        world: &World,
-        pos: BlockPos,
-        carried: BlockStateId,
-        target_state: BlockStateId,
-        below_state: BlockStateId,
-        below: BlockPos,
-        mob: &dyn Entity,
-    ) -> bool {
-        if !target_state.is_air() || below_state.is_air() {
-            return false;
-        }
-        if below_state.get_block() == &vanilla_blocks::BEDROCK {
-            return false;
-        }
-
-        let below_behavior = BLOCK_BEHAVIORS.get_behavior(below_state.get_block());
-        let below_shape = below_behavior.get_collision_shape(
-            below_state,
-            world,
-            below,
-            BlockCollisionContext::empty(),
-        );
-        if !is_shape_full_block(below_shape) {
-            return false;
-        }
-
-        let carried_behavior = BLOCK_BEHAVIORS.get_behavior(carried.get_block());
-        carried_behavior.can_survive(carried, world, pos)
-            && world
-                .get_entities_in_aabb_excluding(
-                    &steel_utils::WorldAabb::single(pos.0),
-                    mob,
-                    |entity| !entity.is_spectator(),
-                )
-                .is_empty()
-    }
-}
-
-impl Goal for EndermanLeaveBlockGoal {
-    fn controls(&self) -> GoalControls {
-        GoalControls::EMPTY
-    }
-
-    fn can_use(&mut self, mob: &Mob<'_>) -> bool {
-        let Some(enderman) = mob.downcast_ref::<EndermanEntity>() else {
-            return false;
-        };
-        if enderman.carried_block_state().is_none() {
-            return false;
-        }
-        let Some(world) = mob.level() else {
-            return false;
-        };
-        world.get_game_rule(&MOB_GRIEFING)
-            && rand::random_range(0..reduced_tick_delay(LEAVE_BLOCK_DELAY)) == 0
-    }
-
-    fn tick(&mut self, mob: &Mob<'_>) {
-        let Some(enderman) = mob.downcast_ref::<EndermanEntity>() else {
-            return;
-        };
-        let Some(carried) = enderman.carried_block_state() else {
-            return;
-        };
-        let Some(world) = mob.level() else {
-            return;
-        };
-        let position = mob.position();
-        let x = (position.x + rand::random_range(-1.0..1.0)).floor() as i32;
-        let y = (position.y + rand::random_range(0.0..2.0)).floor() as i32;
-        let z = (position.z + rand::random_range(-1.0..1.0)).floor() as i32;
-        let pos = BlockPos::new(x, y, z);
-        let target_state = world.get_block_state(pos);
-        let below = pos.below();
-        let below_state = world.get_block_state(below);
-        let carried = world.update_from_neighbor_shapes(carried, pos);
-
-        if Self::can_place_block(
-            world.as_ref(),
-            pos,
-            carried,
-            target_state,
-            below_state,
-            below,
-            mob.as_entity(),
-        ) {
-            world.set_block(pos, carried, UpdateFlags::UPDATE_ALL);
-            world.game_event(
-                &vanilla_game_events::BLOCK_PLACE,
-                pos,
-                &GameEventContext::new(Some(mob.as_entity()), Some(carried)),
-            );
-            enderman.set_carried_block(None);
-        }
-    }
-}
-
-struct EndermanTakeBlockGoal;
-
-impl EndermanTakeBlockGoal {
-    const fn new() -> Self {
-        Self
-    }
-}
-
-impl Goal for EndermanTakeBlockGoal {
-    fn controls(&self) -> GoalControls {
-        GoalControls::EMPTY
-    }
-
-    fn can_use(&mut self, mob: &Mob<'_>) -> bool {
-        let Some(enderman) = mob.downcast_ref::<EndermanEntity>() else {
-            return false;
-        };
-        if enderman.carried_block_state().is_some() {
-            return false;
-        }
-        let Some(world) = mob.level() else {
-            return false;
-        };
-        world.get_game_rule(&MOB_GRIEFING)
-            && rand::random_range(0..reduced_tick_delay(TAKE_BLOCK_DELAY)) == 0
-    }
-
-    fn tick(&mut self, mob: &Mob<'_>) {
-        let Some(enderman) = mob.downcast_ref::<EndermanEntity>() else {
-            return;
-        };
-        let Some(world) = mob.level() else {
-            return;
-        };
-        let position = mob.position();
-        let x = (position.x + rand::random_range(-2.0..2.0)).floor() as i32;
-        let y = (position.y + rand::random_range(0.0..3.0)).floor() as i32;
-        let z = (position.z + rand::random_range(-2.0..2.0)).floor() as i32;
-        let pos = BlockPos::new(x, y, z);
-        let state = world.get_block_state(pos);
-        let block_pos = mob.block_position();
-        let from = block_pos.get_center().with_y(f64::from(y) + 0.5);
-        let to = pos.get_center();
-        let reached = world
-            .clip(
-                from,
-                to,
-                ClipBlockShape::Outline,
-                ClipFluid::None,
-                BlockCollisionContext::entity(mob.position().y, mob.is_descending()),
-            )
-            .block_pos
-            == pos;
-
-        if state.get_block().has_tag(BlockTag::ENDERMAN_HOLDABLE) && reached {
-            world.remove_block(pos, false);
-            world.game_event(
-                &vanilla_game_events::BLOCK_DESTROY,
-                pos,
-                &GameEventContext::new(Some(mob.as_entity()), Some(state)),
-            );
-            enderman.set_carried_block(Some(state.get_block().default_state()));
-        }
-    }
-}
+mod goals;
