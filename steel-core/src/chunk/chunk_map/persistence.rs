@@ -1,5 +1,9 @@
+use std::collections::BTreeSet;
+
 use rayon::prelude::*;
 use tokio::sync::oneshot;
+
+use steel_utils::locks::{AsyncNotify, SyncMutex};
 
 use super::{
     Arc, Chunk, ChunkHolder, ChunkMap, ChunkSaveDependency, ChunkStatus, ChunkStorage,
@@ -8,6 +12,64 @@ use super::{
 use crate::chunk_saver::PreparedChunkSave;
 use crate::save::SaveDurability;
 use crate::world::World;
+
+#[derive(Default)]
+struct InFlightUnloadSavesState {
+    next_id: u64,
+    active: BTreeSet<u64>,
+}
+
+/// Coordinates unload-triggered chunk saves with concurrent `/save-all` calls.
+///
+/// Each unload save batch acquires an `Arc<UnloadSaveBatch>` and clones it into any async
+/// fallback `save_chunk` task before dropping the batch handle, so a batch stays active until
+/// every write it spawned finishes or unwinds.
+#[derive(Default)]
+pub(super) struct InFlightUnloadSaves {
+    state: SyncMutex<InFlightUnloadSavesState>,
+    changed: AsyncNotify,
+}
+
+pub(super) struct UnloadSaveBatch {
+    id: u64,
+    tracker: Arc<InFlightUnloadSaves>,
+}
+
+impl Drop for UnloadSaveBatch {
+    fn drop(&mut self) {
+        self.tracker.state.lock().active.remove(&self.id);
+        self.tracker.changed.notify_waiters();
+    }
+}
+
+impl InFlightUnloadSaves {
+    pub(super) fn begin(self: &Arc<Self>) -> Arc<UnloadSaveBatch> {
+        let mut state = self.state.lock();
+        let id = state.next_id;
+        state.next_id += 1;
+        state.active.insert(id);
+        Arc::new(UnloadSaveBatch {
+            id,
+            tracker: Arc::clone(self),
+        })
+    }
+
+    pub(super) fn current_cutoff(&self) -> u64 {
+        self.state.lock().next_id
+    }
+
+    pub(super) async fn wait_before(&self, cutoff: u64) {
+        self.changed
+            .wait_for(|| {
+                self.state
+                    .lock()
+                    .active
+                    .first()
+                    .is_none_or(|&oldest| oldest >= cutoff)
+            })
+            .await;
+    }
+}
 
 enum SaveSnapshot {
     Prepared(Box<PreparedChunkSave>),
@@ -137,11 +199,12 @@ impl ChunkMap {
     }
 
     /// Saves a chunk to disk without removing it from `unloading_chunks`.
-    #[instrument(level = "trace", skip(self, chunk_holder, _save_dependency, world), fields(chunk = ?chunk_holder.get_pos()))]
+    #[instrument(level = "trace", skip(self, chunk_holder, _save_dependency, _unload_batch, world), fields(chunk = ?chunk_holder.get_pos()))]
     async fn save_chunk(
         self: &Arc<Self>,
         chunk_holder: &Arc<ChunkHolder>,
         _save_dependency: ChunkSaveDependency,
+        _unload_batch: Arc<UnloadSaveBatch>,
         world: Arc<World>,
     ) {
         let chunk_pos = chunk_holder.get_pos();
@@ -220,17 +283,25 @@ impl ChunkMap {
             let map_clone = Arc::clone(self);
             let save_world = Arc::clone(&world);
             let token = self.task_tracker.token();
+            let unload_batch = self.in_flight_unload_saves.begin();
             self.chunk_encoding_pool.spawn(move || {
                 let _token = token;
+                let unload_batch = unload_batch;
                 dirty_batch.into_par_iter().for_each(|save_dependency| {
                     let holder_clone = Arc::clone(save_dependency.holder());
                     if !map_clone.try_save_chunk_sync(&holder_clone, &save_world) {
                         let fallback_map = Arc::clone(&map_clone);
                         let fallback_world = Arc::clone(&save_world);
+                        let fallback_batch = Arc::clone(&unload_batch);
                         map_clone.task_tracker.spawn_on(
                             async move {
                                 fallback_map
-                                    .save_chunk(&holder_clone, save_dependency, fallback_world)
+                                    .save_chunk(
+                                        &holder_clone,
+                                        save_dependency,
+                                        fallback_batch,
+                                        fallback_world,
+                                    )
                                     .await;
                             },
                             map_clone.chunk_runtime.handle(),
@@ -329,6 +400,13 @@ impl ChunkMap {
             });
             chunks
         };
+        // Holding `all_chunks` pins every holder's `Arc::strong_count >= 2`, so no new
+        // `process_unloads` batch can claim them. Draining older unload batches first ensures
+        // any write that already cleared a holder's dirty flag has either landed on disk or
+        // re-marked the holder dirty for retry below.
+        let unload_cutoff = self.in_flight_unload_saves.current_cutoff();
+        self.in_flight_unload_saves.wait_before(unload_cutoff).await;
+
         let total_checked = all_chunks.len();
 
         tracing::info!(chunk_count = total_checked, ?durability, "Saving chunks");

@@ -245,6 +245,24 @@ impl PlayerDataStorage {
         ticket: PlayerSaveTicket,
         write: impl Future<Output = io::Result<()>>,
     ) -> io::Result<bool> {
+        struct SaveSlotCleanup<'a> {
+            ordering: &'a SyncMutex<PlayerSaveOrdering>,
+            ticket: PlayerSaveTicket,
+        }
+
+        impl Drop for SaveSlotCleanup<'_> {
+            fn drop(&mut self) {
+                let mut ordering = self.ordering.lock();
+                if ordering
+                    .slots
+                    .get(&self.ticket.uuid)
+                    .is_some_and(|slot| slot.latest_seq == self.ticket.seq)
+                {
+                    ordering.slots.remove(&self.ticket.uuid);
+                }
+            }
+        }
+
         let Some(lock) = self.current_save_lock(ticket) else {
             return Ok(false);
         };
@@ -253,17 +271,11 @@ impl PlayerDataStorage {
             return Ok(false);
         }
 
-        let result = write.await;
-
-        let mut ordering = self.save_ordering.lock();
-        if ordering
-            .slots
-            .get(&ticket.uuid)
-            .is_some_and(|slot| slot.latest_seq == ticket.seq)
-        {
-            ordering.slots.remove(&ticket.uuid);
-        }
-        result.map(|()| true)
+        let _cleanup = SaveSlotCleanup {
+            ordering: &self.save_ordering,
+            ticket,
+        };
+        write.await.map(|()| true)
     }
 
     /// Saves a player's domain data if `ticket` is still the newest snapshot.

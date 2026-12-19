@@ -326,41 +326,22 @@ impl EntityColumnStorageInner {
     }
 
     fn flush_queued_write_sync(&self, pos: ChunkPos, expected_seq: u64) -> io::Result<()> {
-        self.backend.with_region_write_sync(pos, |handle| {
-            let column = {
-                let state = self.state.lock();
-                match state.writes.get(&pos) {
-                    Some(pending) if pending.seq == expected_seq => Arc::clone(&pending.column),
-                    _ => return Ok(()),
-                }
-            };
-
-            if column.entities.is_empty() {
-                handle.delete_column()?;
-            } else {
-                let encoded = encode_column(&column)?;
-                handle.save_column(&encoded)?;
-            }
-
-            let mut state = self.state.lock();
-            if state
-                .writes
-                .get(&pos)
-                .is_some_and(|pending| pending.seq == expected_seq)
-            {
-                state.writes.remove(&pos);
-            }
-            Ok(())
-        })
+        self.flush_write_sync(pos, Some(expected_seq))
     }
 
     fn flush_latest_write_sync(&self, pos: ChunkPos) -> io::Result<()> {
+        self.flush_write_sync(pos, None)
+    }
+
+    fn flush_write_sync(&self, pos: ChunkPos, expected_seq: Option<u64>) -> io::Result<()> {
         self.backend.with_region_write_sync(pos, |handle| {
             let (seq, column) = {
                 let state = self.state.lock();
                 match state.writes.get(&pos) {
-                    Some(pending) => (pending.seq, Arc::clone(&pending.column)),
-                    None => return Ok(()),
+                    Some(pending) if expected_seq.is_none_or(|seq| pending.seq == seq) => {
+                        (pending.seq, Arc::clone(&pending.column))
+                    }
+                    _ => return Ok(()),
                 }
             };
 

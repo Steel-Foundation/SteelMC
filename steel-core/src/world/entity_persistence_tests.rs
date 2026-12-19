@@ -343,3 +343,49 @@ fn failed_entity_column_load_during_save_does_not_overwrite_disk_or_strand_pendi
         .expect("entity store should close");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn failed_normal_entity_chunk_load_does_not_mark_loaded_or_overwrite_disk() {
+    let dir = temp_world_dir("normal_entity_load_fail_preserves_disk");
+    let path = dir.to_string_lossy().into_owned();
+    let pos = ChunkPos::new(0, 3);
+    let entities_dir = dir.join("entities");
+    let region_path = entities_dir.join(RegionPos::from_chunk(0, 3).filename());
+
+    fs::create_dir_all(&entities_dir).expect("entities dir should create");
+    let sentinel = b"corrupt-region-normal-load-must-preserve";
+    fs::write(&region_path, sentinel).expect("corrupt region sentinel should write");
+
+    let world = fresh_disk_test_world("normal_entity_load_fail", path);
+    let _holder = insert_ready_full_chunk(&world, pos);
+    world.chunk_map.task_tracker.close();
+    world
+        .chunk_map
+        .chunk_runtime
+        .block_on(world.chunk_map.task_tracker.wait());
+    world.process_pending_entity_loads();
+
+    assert!(
+        !world.entity_manager().is_chunk_loaded(pos),
+        "failed async entity load must not mark the chunk Loaded as empty"
+    );
+    assert!(
+        !world.entity_manager().is_chunk_pending(pos),
+        "failed async entity load must clear Pending so future retries can run"
+    );
+
+    world.update_entity_chunk_visibility(pos, EntityVisibility::Hidden);
+    world.process_entity_unloads();
+    world
+        .chunk_map
+        .chunk_runtime
+        .block_on(world.entity_store.close_all())
+        .expect("entity store should close");
+    assert_eq!(
+        fs::read(&region_path).expect("region sentinel should still be readable"),
+        sentinel,
+        "unloading after a failed normal load must not overwrite disk data"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

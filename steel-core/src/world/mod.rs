@@ -14,7 +14,7 @@ use std::{
 use glam::DVec3;
 use rustc_hash::{FxHashMap, FxHashSet};
 use simdnbt::owned::NbtCompound;
-use tokio::{runtime::Runtime, sync::Notify, time::Instant};
+use tokio::{runtime::Runtime, time::Instant};
 
 use steel_protocol::packets::game::{
     CBlockDestruction, CChangeDifficulty, CGameEvent, CInitializeBorder, CLevelEvent,
@@ -63,7 +63,7 @@ use steel_utils::{
 };
 use steel_utils::{
     Downcast as _,
-    locks::{AsyncMutex, SyncMutex, SyncRwLock},
+    locks::{AsyncMutex, AsyncNotify, SyncMutex, SyncRwLock},
     random::{Random as _, RandomSource, legacy_random::LegacyRandom},
 };
 use steel_worldgen::{biomes::obfuscate_biome_seed, noise::PerlinSimplexNoise};
@@ -313,7 +313,7 @@ pub struct World {
     /// Completed async entity column loads waiting to be drained on the tick thread.
     pending_entity_loads: SyncMutex<Vec<(ChunkPos, Vec<PersistentEntity>)>>,
     /// Signals `save_all_entities` whenever an async entity load pushes to `pending_entity_loads`.
-    entity_load_notify: Notify,
+    entity_load_notify: AsyncNotify,
     domain_entity_directory: SyncRwLock<Option<Arc<DomainEntityDirectory>>>,
     /// World-global ordered block-entity ticker phase.
     block_entity_tickers: block_entity_ticker::WorldBlockEntityTickers,
@@ -515,7 +515,7 @@ impl World {
                 entity_manager: WorldEntityManager::new(),
                 entity_store,
                 pending_entity_loads: SyncMutex::new(Vec::new()),
-                entity_load_notify: Notify::new(),
+                entity_load_notify: AsyncNotify::new(),
                 domain_entity_directory: SyncRwLock::new(None),
                 block_entity_tickers: block_entity_ticker::WorldBlockEntityTickers::new(),
                 game_event_listener_count: GameEventListenerCount::shared(),

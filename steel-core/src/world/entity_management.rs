@@ -300,6 +300,22 @@ impl World {
         }
     }
 
+    fn fail_entity_chunk_load(&self, pos: ChunkPos, error: &io::Error, during_save: bool) {
+        if during_save {
+            tracing::error!(
+                chunk = ?pos,
+                "Failed to load entity column during save; skipping column to avoid overwriting disk data: {error}"
+            );
+        } else {
+            tracing::error!(
+                chunk = ?pos,
+                "Failed to load entity column; leaving column unloaded to avoid overwriting disk data: {error}"
+            );
+        }
+        self.entity_manager.clear_pending_chunk_load(pos);
+        self.entity_load_notify.notify_waiters();
+    }
+
     fn request_entity_chunk_load(self: &Arc<Self>, pos: ChunkPos) {
         match self.entity_store.try_load_cached_or_ram(pos) {
             Ok(Some(entities)) => {
@@ -308,8 +324,7 @@ impl World {
             }
             Ok(None) => {}
             Err(error) => {
-                tracing::error!(chunk = ?pos, "Failed to load entity column: {error}");
-                self.finish_entity_chunk_load(pos, Vec::new());
+                self.fail_entity_chunk_load(pos, &error, false);
                 return;
             }
         }
@@ -317,15 +332,15 @@ impl World {
         let world = Arc::clone(self);
         self.chunk_map.task_tracker.spawn_on(
             async move {
-                let entities = match world.entity_store.load_column(pos).await {
-                    Ok(entities) => entities,
-                    Err(error) => {
-                        tracing::error!(chunk = ?pos, "Failed to load entity column: {error}");
-                        Vec::new()
+                match world.entity_store.load_column(pos).await {
+                    Ok(entities) => {
+                        world.pending_entity_loads.lock().push((pos, entities));
+                        world.entity_load_notify.notify_waiters();
                     }
-                };
-                world.pending_entity_loads.lock().push((pos, entities));
-                world.entity_load_notify.notify_waiters();
+                    Err(error) => {
+                        world.fail_entity_chunk_load(pos, &error, false);
+                    }
+                }
             },
             self.chunk_map.chunk_runtime.handle(),
         );
@@ -510,12 +525,7 @@ impl World {
                     self.entity_load_notify.notify_waiters();
                 }
                 Err(error) => {
-                    tracing::error!(
-                        chunk = ?pos,
-                        "Failed to load entity column during save; skipping column to avoid overwriting disk data: {error}"
-                    );
-                    self.entity_manager.clear_pending_chunk_load(pos);
-                    self.entity_load_notify.notify_waiters();
+                    self.fail_entity_chunk_load(pos, &error, true);
                     failed_chunks.insert(pos);
                     if first_error.is_none() {
                         first_error = Some(error);
@@ -524,16 +534,13 @@ impl World {
             }
         }
 
-        let notified = self.entity_load_notify.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        let waiting_on_in_flight = still_pending
-            .iter()
-            .any(|pos| !failed_chunks.contains(pos) && self.entity_manager.is_chunk_pending(*pos))
-            && self.pending_entity_loads.lock().is_empty();
-        if waiting_on_in_flight {
-            notified.await;
-        }
+        self.entity_load_notify
+            .wait_once_if(|| {
+                still_pending.iter().any(|pos| {
+                    !failed_chunks.contains(pos) && self.entity_manager.is_chunk_pending(*pos)
+                }) && self.pending_entity_loads.lock().is_empty()
+            })
+            .await;
 
         EntityColumnLoadOutcome {
             failed_chunks,

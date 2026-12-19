@@ -186,7 +186,12 @@ impl ChunkMap {
             neighborhood.take_dirty_counts()
         };
 
-        let mut activation_holders = activation_holders.into_values().collect::<Vec<_>>();
+        let activation_holders = activation_holders.into_values().collect::<Vec<_>>();
+        self.activate_full_holders(activation_holders);
+        Ok(self.apply_final_readiness(dirty))
+    }
+
+    fn activate_full_holders(&self, mut activation_holders: Vec<Arc<ChunkHolder>>) {
         // Vanilla runs each Full-load callback from the main-executor task whose
         // ordering depends on asynchronous completion history. Steel deliberately
         // stabilizes this load-only cross-chunk tie by packed chunk position while
@@ -194,10 +199,11 @@ impl ChunkMap {
         activation_holders.sort_unstable_by_key(|holder| PackedChunkPos::from(holder.get_pos()));
         let world = self.world_gen_context.world();
         for holder in &activation_holders {
-            world.update_entity_chunk_visibility(holder.get_pos(), holder.entity_visibility());
+            if holder.try_full_chunk().is_some() {
+                world.update_entity_chunk_visibility(holder.get_pos(), holder.entity_visibility());
+            }
         }
         self.activate_block_entities(&activation_holders);
-        Ok(self.apply_final_readiness(dirty))
     }
 
     /// Rebuilds every gameplay ticking view from one optimized SCC traversal.
@@ -479,15 +485,11 @@ impl ChunkMap {
         }
         let dirty = rebuilt.take_dirty_counts();
         *self.full_neighborhood.lock() = rebuilt;
-        let mut activation_holders = active.iter().map(|(_, holder)| holder).collect::<Vec<_>>();
-        activation_holders.sort_unstable_by_key(|holder| PackedChunkPos::from(holder.get_pos()));
-        let world = self.world_gen_context.world();
-        for holder in &activation_holders {
-            if holder.try_full_chunk().is_some() {
-                world.update_entity_chunk_visibility(holder.get_pos(), holder.entity_visibility());
-            }
-        }
-        self.activate_block_entities(activation_holders);
+        let activation_holders = active
+            .into_iter()
+            .map(|(_, holder)| holder)
+            .collect::<Vec<_>>();
+        self.activate_full_holders(activation_holders);
         Ok(self.apply_final_readiness(dirty))
     }
 
