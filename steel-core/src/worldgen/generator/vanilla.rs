@@ -870,17 +870,46 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
 
                     stone_depth_above += 1;
 
+                    material_ore_vein_results.clear();
+                    material_ore_vein_results.resize(material_ore_vein_count, None);
+                    if let Some(ore_veinifier) = &self.ore_veinifier {
+                        let offset = relative_y * material_ore_vein_value_count;
+                        // Each ore-vein rule stores density in an even slot and only
+                        // evaluates when its density is not <= 0.
+                        if let Some(values) =
+                            material_column.get(offset..offset + material_ore_vein_value_count)
+                            && values
+                                .iter()
+                                .step_by(2)
+                                .any(|&density| density > 0.0 || density.is_nan())
+                        {
+                            N::fill_prefilled_material_ore_vein_results(
+                                &self.noises,
+                                &mut material_cache,
+                                ore_veinifier,
+                                values,
+                                block_x,
+                                y,
+                                block_z,
+                                &mut material_ore_vein_results,
+                            );
+                        }
+                    }
+                    let has_ore_vein_result = material_ore_vein_results.iter().any(Option::is_some);
+
                     // Below the preliminary surface the rule is mostly
                     // decided by Y and biome class; run it only when not.
-                    let outcome = if y < min_surface_level && preliminary_surface_corners.is_some()
+                    let (outcome, known_biome_id) = if !has_ore_vein_result
+                        && y < min_surface_level
+                        && preliminary_surface_corners.is_some()
                     {
                         biome_col
                             .as_mut()
-                            .map_or(PartialSurfaceOutcome::Evaluate, |col| {
+                            .map_or((PartialSurfaceOutcome::Evaluate, None), |col| {
                                 col.below_preliminary_outcome(y)
                             })
                     } else {
-                        PartialSurfaceOutcome::Evaluate
+                        (PartialSurfaceOutcome::Evaluate, None)
                     };
                     match outcome {
                         PartialSurfaceOutcome::Keep => continue,
@@ -899,34 +928,16 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                         needs_material_lookup,
                     );
 
-                    material_ore_vein_results.clear();
-                    material_ore_vein_results.resize(material_ore_vein_count, None);
-                    if let Some(ore_veinifier) = &self.ore_veinifier {
-                        let offset = relative_y * material_ore_vein_value_count;
-                        if let Some(values) =
-                            material_column.get(offset..offset + material_ore_vein_value_count)
-                        {
-                            N::fill_prefilled_material_ore_vein_results(
-                                &self.noises,
-                                &mut material_cache,
-                                ore_veinifier,
-                                values,
-                                block_x,
-                                y,
-                                block_z,
-                                &mut material_ore_vein_results,
-                            );
+                    let eager_biome_id = known_biome_id.or_else(|| {
+                        if surface_rule_uses_biome && !lazy_surface_rule_biome {
+                            biome_col
+                                .as_mut()
+                                .map(|biome_col| biome_col.get_for_surface_rule(y))
+                        } else {
+                            None
                         }
-                    }
-
-                    let eager_biome_id = if surface_rule_uses_biome && !lazy_surface_rule_biome {
-                        biome_col
-                            .as_mut()
-                            .map(|biome_col| biome_col.get_for_surface_rule(y))
-                    } else {
-                        None
-                    };
-                    let biome_provider = if lazy_surface_rule_biome {
+                    });
+                    let biome_provider = if lazy_surface_rule_biome && known_biome_id.is_none() {
                         biome_col
                             .as_mut()
                             .map(|biome_col| biome_col as &mut dyn SurfaceBiomeProvider)

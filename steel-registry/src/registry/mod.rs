@@ -868,6 +868,7 @@ mod tests {
             carvers,
             features,
             id: OnceLock::new(),
+            feature_lookup: OnceLock::new(),
         }))
     }
 
