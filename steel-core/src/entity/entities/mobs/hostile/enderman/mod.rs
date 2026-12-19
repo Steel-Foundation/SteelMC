@@ -458,6 +458,7 @@ impl EndermanEntity {
         let mut tool = ItemStack::new(&vanilla_items::DIAMOND_AXE);
         ENDERMAN_LOOT_DROP.enchant(&mut tool);
         let context = BlockLootContext::new(&world, self.block_position())
+            .without_block_entity()
             .with_tool(&tool)
             .with_entity(Some(self.as_entity()))
             .with_origin(self.position());
