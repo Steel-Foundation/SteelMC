@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["THROW_PITCH_DIVISOR_MIN","THROW_PITCH_NUMERATOR","THROW_PITCH_VARIATION"],"enum":["ThrowSound"],"fn":["throw_item_projectile","throw_projectile","throw_sound_pitch"],"struct":["ThrowParams"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["WATER_INERTIA"],"fn":["air_drag","apply_inertia","can_use_portal","default_gravity","entity_props","handle_first_tick_bubble_column","projectile_props","tick"]};

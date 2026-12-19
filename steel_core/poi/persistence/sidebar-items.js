@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["POI_ENTRY_SIZE","POI_FORMAT_VERSION","POI_REGION_MAGIC","POI_TABLE_SIZE","ZERO_PADDING"],"enum":["PoiStorage"],"fn":["region_slot"],"struct":["PersistentPoiColumn","PersistentPoiRecord","PoiRegionEntry","PoiRegionHandle","PoiRegionHeader","PoiRegionManager","RamOnlyPoiStorage"]};

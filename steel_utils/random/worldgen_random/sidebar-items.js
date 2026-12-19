@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["decoration_seed"],"struct":["WorldgenRandom"]};

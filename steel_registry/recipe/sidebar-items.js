@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["crafting","ingredient","properties","property_sets","registry","single_item","smithing","stonecutter_recipes","types","vanilla_slot_display_types"]};

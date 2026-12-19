@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["SECTION_EDGE_BLOCKS"],"enum":["OccupationStatus"],"fn":["distance_sq","resolve_pos"],"struct":["PointOfInterestStorage"],"type":["PoiColumn"]};

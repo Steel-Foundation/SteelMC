@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["freeze_when_looked_at","leave_block","take_block"]};

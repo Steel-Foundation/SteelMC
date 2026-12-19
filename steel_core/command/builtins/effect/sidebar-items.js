@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BASE_AMPLIFIER","BASE_DURATION","BASE_HIDE_PARTICLES"],"fn":["clear","clear_multiple","clear_multiple_with_effect","clear_self","clear_subcommand","command","create_effect_component","give","give_subcommand","registration"]};

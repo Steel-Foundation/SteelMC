@@ -1,0 +1,29 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="`#[derive(Entity)]`; see [`steel_macros::Entity`]. Derives `Entity` and `DowncastType` for a struct of entity components."><title>Entity in steel_core::entity::prelude - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../../static.files/rustdoc-1f5a765c.css"><meta name="rustdoc-vars" data-root-path="../../../" data-static-root-path="../../../static.files/" data-current-crate="steel_core" data-themes="" data-resource-suffix="" data-rustdoc-version="1.102.0-nightly (5df8c02af 2026-11-16)" data-channel="nightly" data-search-js="search-69faa2c4.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-9b351432.js" ><script src="../../../static.files/storage-41dd4d93.js"></script><script defer src="sidebar-items.js"></script><script defer src="../../../static.files/main-419f3a3f.js"></script><noscript><link rel="stylesheet" href="../../../static.files/noscript-101b5a15.css"></noscript><link rel="alternate icon" type="image/png" href="../../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../../static.files/favicon-044be391.svg"></head><body class="rustdoc derive"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">Entity</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../../steel_core/index.html">steel_<wbr>core</a><span class="version">0.17.3+mc26.3</span></h2></div><div class="sidebar-elems"><div id="rustdoc-modnav"><h2><a href="index.html">In steel_<wbr>core::<wbr>entity::<wbr>prelude</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../../index.html">steel_core</a>::<wbr><a href="../index.html">entity</a>::<wbr><a href="index.html">prelude</a></div><h1>Derive Macro <span class="derive">Entity</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../../src/steel_macros/lib.rs.html#80">Source</a> </span></div><pre class="rust item-decl"><code>#[derive(Entity)]
+{
+    <span class="comment">// Attributes available to this derive:</span>
+    #[entity]
+}
+</code></pre><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p><code>#[derive(Entity)]</code>; see <a href="../derive.Entity.html" title="derive steel_core::entity::Entity"><code>steel_macros::Entity</code></a>.
+Derives <code>Entity</code> and <code>DowncastType</code> for a struct of entity components.</p>
+<p>Fields take their role from their name, components from an attribute:</p>
+<ul>
+<li><code>base</code>: the <code>EntityBase</code>.</li>
+<li><code>entity_type</code>: the <code>EntityTypeRef</code>, unless the struct option
+<code>entity_type = ..</code> gives a fixed one.</li>
+<li><code>entity_data</code>: the generated synced entity data, for a type that has any.</li>
+<li><code>#[entity(component)]</code>: a <code>Component</code>. Emits <code>Has&lt;C&gt;</code>, keyed lookup
+through <code>erased_component</code>, and saves/loads it in field order.</li>
+</ul>
+<p>Struct options in <code>#[entity(..)]</code>:</p>
+<ul>
+<li><code>entity_type = &lt;expr&gt;</code>: a fixed <code>EntityTypeRef</code> instead of a field.</li>
+<li><code>save = Self::save_x, load = Self::load_x</code>: type-specific NBT, run after
+the components (must be specified together).</li>
+<li><code>no_save_data</code>: the type saves nothing beyond the base entity data.</li>
+</ul>
+<p>The <code>DowncastType</code> key is <code>steel:entity/&lt;module_path&gt;::&lt;StructName&gt;</code>.</p>
+<p>This derive does not implement <code>EntityTable</code>; each entity type implements
+<code>EntityTable</code> (and its layer tables) explicitly, naming its layer and
+building each table on that layer’s preset.</p>
+<p>Expands to <code>crate::</code> paths, so it is only usable inside <code>steel-core</code>.</p>
+</div></details></section></div></main></body></html>

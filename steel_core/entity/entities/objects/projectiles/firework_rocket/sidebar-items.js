@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["EXPLOSION_RADIUS","EXPLOSION_RADIUS_SQR"],"fn":["elytra_boosted_velocity"],"mod":["elytra_boost","flight"],"struct":["FireworkRocketEntity","Flight"]};

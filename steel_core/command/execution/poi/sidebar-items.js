@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["PoiOrTag"],"fn":["add_suggestions","parse_poi_or_tag","suggest_pois"]};

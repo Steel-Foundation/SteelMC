@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DAMAGE_MULTIPLIER","DESTROY_DAMAGE_THRESHOLD","DIMENSION_CHANGING_DELAY","HURT_DURATION"],"fn":["dimension_changing_delay","entity_props","hurt","ignore_explosion"],"struct":["Vehicle"],"trait":["VehicleEntity"]};

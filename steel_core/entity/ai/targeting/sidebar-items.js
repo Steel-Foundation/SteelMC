@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MIN_VISIBILITY_DISTANCE_FOR_INVISIBLE_TARGET","UNBOUNDED_PLAYER_SEARCH_DISTANCE"],"struct":["TargetingConditions"],"type":["TargetingSelector"]};

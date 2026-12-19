@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["apply_implicit_item_components"],"trait":["EntityPersistence"]};

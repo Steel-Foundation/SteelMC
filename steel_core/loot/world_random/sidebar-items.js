@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["OwnedSource","RandomSelection"],"macro":[["forward_draws",1]],"struct":["LootRandomRequest","OwnedLootRandom"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BURY_RADIUS","KERNEL_RADIUS","KERNEL_SIZE","KERNEL_TOTAL","SCALED_BURY_RADIUS"],"fn":["add_column_contributions","fast_inv_sqrt","get_beard_contribution","get_bury_contribution","is_close_to_chunk","is_in_kernel_range"],"static":["BEARD_KERNEL"],"struct":["Beardifier","Rigid"]};

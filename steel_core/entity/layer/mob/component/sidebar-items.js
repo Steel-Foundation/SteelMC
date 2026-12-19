@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_EQUIPMENT_DROP_CHANCE","PRESERVE_ITEM_DROP_CHANCE","PRESERVE_ITEM_DROP_CHANCE_THRESHOLD"],"struct":["DropChances","MobBase","MobHomeRestriction","MobState"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"trait":["Component","Components","Has"]};

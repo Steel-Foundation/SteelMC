@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CLASSIC_SOUNDS","STEP_SOUND_VOLUME"],"fn":["ageable_props","ambient_sound","animal_props","construct","death_sound","entity_props","hurt_sound","is_food","living_props","milk","mob_interact","mob_props","play_step_sound","register_goals","sound_volume"]};

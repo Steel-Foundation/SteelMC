@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"macro":[["entity_props",1]],"struct":["EntityProps"],"trait":["EntityMethods","EntityTable"]};

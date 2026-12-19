@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ENDERMAN_LOOT_SILK_TOUCH_LEVEL","MIN_ENCHANTMENT_LEVEL"],"static":["ENDERMAN_LOOT_DROP"],"struct":["SingleEnchantmentProvider"]};

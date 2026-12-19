@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["dimensions_for_pose","is_crouching","is_in_wall","look_at","look_at_entity","make_bounding_box_at","motion_direction","refresh_dimensions"],"trait":["EntityBody"]};

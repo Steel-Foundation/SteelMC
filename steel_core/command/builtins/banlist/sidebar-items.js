@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["TargetDisplay"],"fn":["command","registration","show_banlist"],"struct":["BanDisplayEntry"]};

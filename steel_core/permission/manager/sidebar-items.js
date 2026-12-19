@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["ManagerState","PermissionGroupManagerError","PermissionGroupUpdateError","PermissionManagerError"],"fn":["resolve"],"struct":["DeclaringState","PermissionGroupStoreError","PermissionManager","ReadyState"],"trait":["PermissionGroupStore"]};

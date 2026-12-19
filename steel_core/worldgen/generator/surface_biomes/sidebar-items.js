@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BIOME_CANDIDATE_COUNT","GROUP_SIDE","QUARTS_PER_SECTION","QUARTS_PER_SECTION_PLANE","QUARTS_PER_SECTION_SIDE","RING_SIDE","UNREAD"],"enum":["UniformBiomeGroup"],"struct":["BiomeCandidate","FuzzedBiomeColumn","SurfaceBiomeClasses","SurfaceQuartBiomes","UniformBiome"]};

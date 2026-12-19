@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["shear_by_player"],"trait":["Shearable"]};

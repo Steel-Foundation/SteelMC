@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BLOCK_HIT_EXPLOSION_OFFSET","BOUNDING_BOX_Y_OFFSET","ENTITY_HIT_DAMAGE","MAX_HEIGHT_ABOVE_BUILD_LIMIT"],"fn":["can_collide_with","can_hit_entity","entity_props","make_bounding_box_at","on_hit","on_hit_block","on_hit_entity","projectile_props","tick","try_set_position"],"trait":["AbstractWindCharge"]};

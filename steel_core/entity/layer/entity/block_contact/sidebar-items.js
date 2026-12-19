@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ON_POS_OFFSET","SUPPORTING_BLOCK_PROBE_DEPTH"],"fn":["apply_inside_block_effect","block_pos_below_that_affects_movement","block_speed_factor","is_ignoring_block_triggers","is_on_rails","is_stepping_carefully","make_stuck_in_block","movement_emission","on_climbable"],"trait":["EntityBlockContact"]};

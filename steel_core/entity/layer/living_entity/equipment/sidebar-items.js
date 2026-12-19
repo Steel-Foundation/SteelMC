@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["does_emit_equip_event","equip_sound","handle_extra_items_created_on_use","has_infinite_materials","interact_living_entity_with_equippable","is_blocking","is_using_item","on_equipped_item_broken","stop_using_item","tick_equipment","with_equipment_slot","with_equipment_slot_mut"]};

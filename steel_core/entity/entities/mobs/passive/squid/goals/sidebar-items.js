@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["flee","wander"],"struct":["SquidFleeGoal","SquidRandomMovementGoal"]};

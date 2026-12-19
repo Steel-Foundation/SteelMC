@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Difficulty","ExplosionInteraction","GameType","InteractionHand","SignTextSlot"],"struct":["UpdateFlags"]};

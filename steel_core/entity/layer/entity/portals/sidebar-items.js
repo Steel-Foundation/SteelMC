@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["can_use_portal","dimension_changing_delay","on_teleported","relative_portal_position"],"trait":["EntityPortals"]};
