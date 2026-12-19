@@ -1,10 +1,9 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use glam::DVec3;
 
 use steel_macros::item_behavior;
-use steel_math::DEGREE_90;
+use steel_math::{DEG_TO_RAD, DEGREE_90, quaternion};
 use steel_registry::data_components::ChargedProjectiles;
 use steel_registry::data_components::vanilla_components::CHARGED_PROJECTILES;
 use steel_registry::enchantment_effect::CrossbowChargingSounds;
@@ -15,6 +14,7 @@ use steel_registry::sound_event::SoundEventRef;
 use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::{sound_events, vanilla_entities, vanilla_items};
+use steel_utils::locks::SyncMutex;
 use steel_utils::types::InteractionHand;
 use steel_utils::{Downcast as _, TICKS_PER_SECOND};
 
@@ -59,25 +59,20 @@ static DEFAULT_CHARGING_SOUNDS: CrossbowChargingSounds = CrossbowChargingSounds 
     end: Some(&sound_events::ITEM_CROSSBOW_LOADING_END),
 };
 
-/// Vanilla keeps these flags as mutable fields on the shared item instance.
+#[derive(Default)]
+struct LoadingSoundState {
+    start_played: bool,
+    mid_played: bool,
+}
+
+/// A projectile weapon with loading sound state shared by all crossbow stacks
 #[item_behavior(class = "CrossbowItem")]
+#[derive(Default)]
 pub struct CrossbowItem {
-    #[json_arg(value)]
-    start_sound_played: AtomicBool,
-    #[json_arg(value)]
-    mid_load_sound_played: AtomicBool,
+    loading_sounds: SyncMutex<LoadingSoundState>,
 }
 
 impl CrossbowItem {
-    /// Creates a crossbow item with the given loading sound flags.
-    #[must_use]
-    pub const fn new(start_sound_played: bool, mid_load_sound_played: bool) -> Self {
-        Self {
-            start_sound_played: AtomicBool::new(start_sound_played),
-            mid_load_sound_played: AtomicBool::new(mid_load_sound_played),
-        }
-    }
-
     fn get_shooting_power(projectiles: &ChargedProjectiles) -> f32 {
         if projectiles
             .items()
@@ -158,7 +153,7 @@ impl CrossbowItem {
             PROJECTILE_UNCERTAINTY,
             true,
         );
-        // TODO: Trigger SHOT_CROSSBOW once advancement criteria exist.
+        // TODO: Fire SHOT_CROSSBOW here once advancement criterion listeners are implemented
         // Read after shooting: a crossbow broken by this shot awards the stat to air.
         player.award_stat(&vanilla_stat_types::ITEM_USED, weapon.item());
     }
@@ -180,9 +175,31 @@ impl CrossbowItem {
         )
     }
 
-    fn reset_loading_sounds(&self) {
-        self.start_sound_played.store(false, Ordering::Relaxed);
-        self.mid_load_sound_played.store(false, Ordering::Relaxed);
+    fn charging_sounds_to_play(
+        &self,
+        progress: f32,
+        sounds: &CrossbowChargingSounds,
+    ) -> [Option<SoundEventRef>; 2] {
+        let mut state = self.loading_sounds.lock();
+        if progress < START_SOUND_PROGRESS {
+            *state = LoadingSoundState::default();
+        }
+
+        let start = if progress >= START_SOUND_PROGRESS && !state.start_played {
+            state.start_played = true;
+            sounds.start
+        } else {
+            None
+        };
+
+        let mid = if progress >= MID_SOUND_PROGRESS && !state.mid_played {
+            state.mid_played = true;
+            sounds.mid
+        } else {
+            None
+        };
+
+        [start, mid]
     }
 }
 
@@ -209,7 +226,7 @@ impl ItemBehavior for CrossbowItem {
             return InteractionResult::Fail;
         }
 
-        self.reset_loading_sounds();
+        *self.loading_sounds.lock() = LoadingSoundState::default();
         context.player.start_using_item(context.hand);
         InteractionResult::Consume
     }
@@ -236,25 +253,13 @@ impl ItemBehavior for CrossbowItem {
         let progress = (self.get_use_duration(stack, &user.living()) - ticks_remaining) as f32
             / charge_duration as f32;
 
-        // Separate comparisons: a zero charge duration yields NaN progress, which
-        // must fail every check.
-        if progress < START_SOUND_PROGRESS {
-            self.reset_loading_sounds();
-        }
-        if progress >= START_SOUND_PROGRESS {
-            play_loading_sound_once(
-                &self.start_sound_played,
+        for sound in self.charging_sounds_to_play(progress, charging_sounds) {
+            play_crossbow_sound(
                 world,
                 entity,
-                charging_sounds.start,
-            );
-        }
-        if progress >= MID_SOUND_PROGRESS {
-            play_loading_sound_once(
-                &self.mid_load_sound_played,
-                world,
-                entity,
-                charging_sounds.mid,
+                sound,
+                LOADING_SOUND_VOLUME,
+                DEFAULT_SOUND_PITCH,
             );
         }
 
@@ -399,10 +404,8 @@ fn get_shot_direction(shooter: &Player, angle: f32) -> DVec3 {
     let head_yaw = shooter.living().y_head_rot();
     let view = shooter.calculate_view_vector(pitch, head_yaw);
     let up = shooter.calculate_view_vector(pitch - DEGREE_90, head_yaw);
-    let radians = f64::from(angle.to_radians());
-    let (sin, cos) = radians.sin_cos();
-
-    view * cos + up.cross(view) * sin + up * up.dot(view) * (1.0 - cos)
+    let rotation = quaternion::from_angle_axis(f64::from(angle * DEG_TO_RAD), up);
+    quaternion::transform_vector(rotation, view.as_vec3()).as_dvec3()
 }
 
 fn play_crossbow_sound(
@@ -428,21 +431,4 @@ fn set_crossbow_hit_sound(arrow: &impl AbstractArrow) {
     arrow
         .arrow_base()
         .set_sound_event(&sound_events::ITEM_CROSSBOW_HIT);
-}
-
-fn play_loading_sound_once(
-    played: &AtomicBool,
-    world: &Arc<World>,
-    entity: &SharedEntity,
-    sound: Option<SoundEventRef>,
-) {
-    if !played.swap(true, Ordering::Relaxed) {
-        play_crossbow_sound(
-            world,
-            entity,
-            sound,
-            LOADING_SOUND_VOLUME,
-            DEFAULT_SOUND_PITCH,
-        );
-    }
 }
