@@ -393,15 +393,14 @@ impl<'a, 'b> FuzzedBiomeColumn<'a, 'b> {
         let Some(classes) = self.quarts.classes else {
             return (PartialSurfaceOutcome::Evaluate, None);
         };
-        let biome = match self.uniform_group_biome(block_y) {
-            Some(biome) => biome,
-            None => {
-                let id = self.get(block_y);
-                let Some(class) = classes.class(id) else {
-                    return (PartialSurfaceOutcome::Evaluate, Some(id));
-                };
-                UniformBiome { id, class }
-            }
+        let biome = if let Some(biome) = self.uniform_group_biome(block_y) {
+            biome
+        } else {
+            let id = self.get(block_y);
+            let Some(class) = classes.class(id) else {
+                return (PartialSurfaceOutcome::Evaluate, Some(id));
+            };
+            UniformBiome { id, class }
         };
         (
             classes.below_preliminary_outcome(biome.class, block_y),
