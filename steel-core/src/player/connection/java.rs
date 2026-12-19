@@ -892,10 +892,12 @@ impl JavaConnection {
                                 continue;
                             };
                             if let Err(err) = self.process_packet(packet, player, &server) {
-                                log::warn!(
-                                    "Failed to get packet from client {}: {err}",
-                                    self.id
-                                );
+                                log::warn!("Failed to process packet from client {}: {err}", self.id);
+                                self.disconnect(TextComponent::translated(
+                                    translations::DISCONNECT_GENERIC_REASON
+                                        .message([format!("Internal Exception: {err}")]),
+                                ));
+                                break;
                             }
                         }
                         Err(err) => {

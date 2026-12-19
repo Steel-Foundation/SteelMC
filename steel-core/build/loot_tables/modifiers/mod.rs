@@ -21,10 +21,12 @@ mod enchanting;
 mod exploration_map;
 mod set_name;
 pub use bonus::ApplyBonus;
-pub use components::{CopyComponents, SetDamage, SetEnchantments, SetInstrument, SetPotion};
+pub use components::{
+    CopyComponents, CopyState, SetDamage, SetEnchantments, SetInstrument, SetPotion,
+};
 pub use control::{Discard, ExplosionDecay, Filtered, FurnaceSmelt, Sequence};
 pub use count::{EnchantedCountIncrease, LimitCount, SetCount, SetOminousBottleAmplifier};
-pub use deferred::{CopyState, SetComponents, SetStewEffect};
+pub use deferred::{SetComponents, SetStewEffect};
 pub use enchanting::{EnchantRandomly, EnchantWithLevels};
 pub use exploration_map::ExplorationMap;
 pub use set_name::SetName;

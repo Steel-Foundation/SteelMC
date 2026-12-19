@@ -47,6 +47,7 @@ pub use crate::entity::layer::projectile::hurting::{
     HurtingProjectileBase, INITIAL_ACCELERATION_POWER,
 };
 pub use crate::entity::layer::projectile::throwable_item::ThrownItem;
+pub use crate::entity::neutral_mob::NeutralMobBase;
 
 /// State for one concern of an entity, found by its downcast key.
 ///
