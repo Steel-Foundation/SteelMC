@@ -8,7 +8,7 @@ use super::target_goal::{TargetGoalBase, follow_distance};
 use crate::entity::ai::targeting::{TargetingConditions, UNBOUNDED_PLAYER_SEARCH_DISTANCE};
 use crate::entity::entities::EndermanEntity;
 use crate::entity::prelude::*;
-use crate::entity::{Living, Mob, Player, SharedEntity};
+use crate::entity::{Living, Mob, NeutralMob as _, Player, SharedEntity};
 use crate::world::World;
 
 const AGGRO_DELAY: i32 = 5;
@@ -42,7 +42,7 @@ impl EndermanLookForPlayerGoal {
         let stared_at = target
             .cast::<Player>()
             .is_some_and(|player| enderman.is_being_stared_by(player));
-        (stared_at || enderman.neutral_mob().is_angry_at(target, world))
+        (stared_at || enderman.is_angry_at(target, world))
             && !enderman.has_indirect_passenger(target)
     }
 }

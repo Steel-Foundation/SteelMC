@@ -1,96 +1,66 @@
 //! Vanilla `NeutralMob`: persistent anger shared by neutral mobs.
 //!
-//! State lives in the [`NeutralMobBase`] component; behavior lives on the
-//! [`NeutralMob`] view, which any code holding an entity can obtain with
-//! [`NeutralMob::of`].
+//! State lives in the [`NeutralMobBase`] component, which the implementing
+//! entity declares as an `#[entity(component)]` so it is saved and loaded with
+//! the entity; behavior lives on the [`NeutralMob`] capability.
 
 mod component;
 
-use std::ops::Deref;
-
 use steel_registry::vanilla_game_rules::{FORGIVE_DEAD_PLAYERS, UNIVERSAL_ANGER};
-use steel_utils::TICKS_PER_SECOND;
 use steel_utils::types::Difficulty;
 
-use crate::entity::component::{Components as _, Has};
 use crate::entity::prelude::*;
-use crate::entity::{Entity, EntityReference, Living, Mob, mob};
+use crate::entity::{Entity, EntityReference, Living, Mob};
 use crate::player::Player;
 use crate::world::World;
 pub use component::NeutralMobBase;
 
 const NO_ANGER_END_TIME: i64 = -1;
-const MIN_PERSISTENT_ANGER_TICKS: i64 = 20 * TICKS_PER_SECOND as i64;
-const MAX_PERSISTENT_ANGER_TICKS: i64 = 39 * TICKS_PER_SECOND as i64;
 
-/// An entity seen as a vanilla `NeutralMob`.
-#[derive(Clone, Copy)]
-pub struct NeutralMob<'a> {
-    mob: Mob<'a>,
-    base: &'a NeutralMobBase,
-}
+/// A mob with vanilla `NeutralMob` persistent anger.
+pub trait NeutralMob: Entity {
+    /// Returns the persistent anger state.
+    fn neutral_mob_base(&self) -> &NeutralMobBase;
 
-impl<'a> Deref for NeutralMob<'a> {
-    type Target = Mob<'a>;
+    /// Returns this entity as a mob.
+    fn neutral_mob_view(&self) -> Mob<'_>;
 
-    fn deref(&self) -> &Self::Target {
-        &self.mob
-    }
-}
-
-impl<'a> NeutralMob<'a> {
-    /// Pairs a mob with its anger component.
-    #[must_use]
-    pub const fn new(mob: Mob<'a>, base: &'a NeutralMobBase) -> Self {
-        Self { mob, base }
-    }
-
-    /// Returns `entity` as a neutral mob, if it is one.
-    #[must_use]
-    pub fn of(entity: &'a dyn Entity) -> Option<Self> {
-        Some(Self::new(Mob::of(entity)?, entity.query::<NeutralMobBase>()?))
-    }
+    /// Restarts the anger timer with this type's anger duration.
+    fn start_persistent_anger_timer(&self);
 
     /// Returns the game time at which anger ends.
-    #[must_use]
-    pub fn persistent_anger_end_time(&self) -> i64 {
-        self.base.persistent_anger_end_time()
+    fn persistent_anger_end_time(&self) -> i64 {
+        self.neutral_mob_base().persistent_anger_end_time()
     }
 
     /// Sets the game time at which anger ends.
-    pub fn set_persistent_anger_end_time(&self, end_time: i64) {
-        self.base.set_persistent_anger_end_time(end_time);
+    fn set_persistent_anger_end_time(&self, end_time: i64) {
+        self.neutral_mob_base()
+            .set_persistent_anger_end_time(end_time);
     }
 
     /// Returns the entity this mob remains angry at.
-    #[must_use]
-    pub fn persistent_anger_target(&self) -> Option<EntityReference> {
-        self.base.persistent_anger_target()
+    fn persistent_anger_target(&self) -> Option<EntityReference> {
+        self.neutral_mob_base().persistent_anger_target()
     }
 
     /// Sets the entity this mob remains angry at.
-    pub fn set_persistent_anger_target(&self, target: Option<EntityReference>) {
-        self.base.set_persistent_anger_target(target);
+    fn set_persistent_anger_target(&self, target: Option<EntityReference>) {
+        self.neutral_mob_base().set_persistent_anger_target(target);
     }
 
     /// Sets anger to expire after `remaining_time` ticks.
-    pub fn set_time_to_remain_angry(&self, remaining_time: i64) {
+    fn set_time_to_remain_angry(&self, remaining_time: i64) {
         let Some(world) = self.level() else {
             return;
         };
         self.set_persistent_anger_end_time(world.game_time() + remaining_time);
     }
 
-    /// Randomizes the anger duration to 20–39 seconds.
-    pub fn start_persistent_anger_timer(&self) {
-        self.set_time_to_remain_angry(rand::random_range(
-            MIN_PERSISTENT_ANGER_TICKS..=MAX_PERSISTENT_ANGER_TICKS,
-        ));
-    }
-
     /// Refreshes anger from the current and remembered targets.
-    pub fn update_persistent_anger(&self, world: &World, stay_angry_if_target_present: bool) {
-        let previous_target = self.target_unchecked();
+    fn update_persistent_anger(&self, world: &World, stay_angry_if_target_present: bool) {
+        let mob = self.neutral_mob_view();
+        let previous_target = mob.target_unchecked();
         let persistent_target = self.persistent_anger_target();
 
         if let Some(previous) = &previous_target
@@ -106,7 +76,7 @@ impl<'a> NeutralMob<'a> {
             return;
         }
 
-        let target = self.target();
+        let target = mob.target();
         if let Some(target) = &target {
             let new_target = persistent_target
                 .as_ref()
@@ -143,12 +113,11 @@ impl<'a> NeutralMob<'a> {
     }
 
     /// Returns whether this mob is angry at `entity`.
-    #[must_use]
-    pub fn is_angry_at(&self, entity: &dyn Entity, world: &World) -> bool {
+    fn is_angry_at(&self, entity: &dyn Entity, world: &World) -> bool {
         let Some(target) = entity.cast::<Living<'_>>() else {
             return false;
         };
-        if !self.can_attack(&target) {
+        if !self.neutral_mob_view().can_attack(&target) {
             return false;
         }
 
@@ -161,16 +130,14 @@ impl<'a> NeutralMob<'a> {
     }
 
     /// Returns whether universal anger makes this mob angry at every player.
-    #[must_use]
-    pub fn is_angry_at_all_players(&self, world: &World) -> bool {
+    fn is_angry_at_all_players(&self, world: &World) -> bool {
         world.get_game_rule(&UNIVERSAL_ANGER)
             && self.is_angry()
             && self.persistent_anger_target().is_none()
     }
 
     /// Returns whether the persistent anger timer is still running.
-    #[must_use]
-    pub fn is_angry(&self) -> bool {
+    fn is_angry(&self) -> bool {
         let end_time = self.persistent_anger_end_time();
         if end_time > 0
             && let Some(world) = self.level()
@@ -181,7 +148,7 @@ impl<'a> NeutralMob<'a> {
     }
 
     /// Forgives a player on death when `forgiveDeadPlayers` is enabled.
-    pub fn player_died(&self, world: &World, player: &Player) {
+    fn player_died(&self, world: &World, player: &Player) {
         if world.get_game_rule(&FORGIVE_DEAD_PLAYERS)
             && self
                 .persistent_anger_target()
@@ -192,29 +159,18 @@ impl<'a> NeutralMob<'a> {
     }
 
     /// Clears the target and refreshes universal anger.
-    pub fn forget_current_target_and_refresh_universal_anger(&self) {
+    fn forget_current_target_and_refresh_universal_anger(&self) {
         self.stop_being_angry();
         self.start_persistent_anger_timer();
     }
 
     /// Clears all anger state and the current target.
-    pub fn stop_being_angry(&self) {
-        self.set_last_hurt_by_mob(None);
+    fn stop_being_angry(&self) {
+        let mob = self.neutral_mob_view();
+        mob.set_last_hurt_by_mob(None);
         self.set_persistent_anger_target(None);
-        let _ = self.set_target(None);
+        let _ = mob.set_target(None);
         self.set_persistent_anger_end_time(NO_ANGER_END_TIME);
-    }
-}
-
-/// A concrete neutral mob type: its anger component and its table.
-pub trait Parts: mob::Parts + Has<NeutralMobBase> {
-    /// Returns this entity as a neutral mob.
-    fn neutral_mob(&self) -> NeutralMob<'_>;
-}
-
-impl<E: mob::Parts + Has<NeutralMobBase>> Parts for E {
-    fn neutral_mob(&self) -> NeutralMob<'_> {
-        NeutralMob::new(self.mob(), self.get::<NeutralMobBase>())
     }
 }
 

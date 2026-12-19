@@ -1040,9 +1040,9 @@ impl Player {
                 NEUTRAL_MOB_FORGIVENESS_RADIUS_XZ,
             );
             for entity in world.get_entities_of_class_matching(&aabb, |entity| {
-                !entity.is_spectator() && entity.cast::<NeutralMob<'_>>().is_some()
+                !entity.is_spectator() && entity.cast::<dyn NeutralMob>().is_some()
             }) {
-                if let Some(neutral) = entity.cast::<NeutralMob<'_>>() {
+                if let Some(neutral) = entity.cast::<dyn NeutralMob>() {
                     neutral.player_died(world.as_ref(), self);
                 }
             }

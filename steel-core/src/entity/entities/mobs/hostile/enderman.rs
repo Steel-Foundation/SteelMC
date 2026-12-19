@@ -25,7 +25,7 @@ use steel_registry::{
 };
 use steel_utils::locks::SyncMutex;
 use steel_utils::types::UpdateFlags;
-use steel_utils::{BlockPos, BlockStateId, Downcast as _, Identifier};
+use steel_utils::{BlockPos, BlockStateId, Downcast as _, Identifier, TICKS_PER_SECOND};
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext, BlockLootContext};
 use crate::block_entity::block_state_nbt;
@@ -46,7 +46,7 @@ use crate::entity::projectile::throwable_item::ThrowableItem;
 use crate::entity::{
     AsEntity, AttributeModifier, AttributeModifierOperation, EntityBase, EntityProps, EntityTable,
     Living, LivingEntityBase, LivingProps, LivingTable, Mob, MobBase, MobProps, MobTable,
-    NeutralMobBase, SharedEntity, SpawnRule,
+    NeutralMob, NeutralMobBase, SharedEntity, SpawnRule,
 };
 use crate::fluid::get_fluid_state;
 use crate::physics::MoveResult;
@@ -77,6 +77,8 @@ const CARRIED_BLOCK_STATE_KEY: &str = "carriedBlockState";
 const MAX_TELEPORT_ATTEMPTS: i32 = 64;
 const TELEPORT_CHANCE_BOUND: i32 = 10;
 const POSITION_PACK_RADIUS: i32 = 127;
+const MIN_PERSISTENT_ANGER_TICKS: i64 = 20 * TICKS_PER_SECOND as i64;
+const MAX_PERSISTENT_ANGER_TICKS: i64 = 39 * TICKS_PER_SECOND as i64;
 
 /// An enderman.
 #[entity_behavior(class = "Enderman", spawn_rule)]
@@ -112,6 +114,22 @@ impl FromEntityBase for EndermanEntity {
 }
 
 impl Enemy for EndermanEntity {}
+
+impl NeutralMob for EndermanEntity {
+    fn neutral_mob_base(&self) -> &NeutralMobBase {
+        &self.neutral_base
+    }
+
+    fn neutral_mob_view(&self) -> Mob<'_> {
+        self.mob()
+    }
+
+    fn start_persistent_anger_timer(&self) {
+        self.set_time_to_remain_angry(rand::random_range(
+            MIN_PERSISTENT_ANGER_TICKS..=MAX_PERSISTENT_ANGER_TICKS,
+        ));
+    }
+}
 
 impl EntityTable for EndermanEntity {
     type Layer = MonsterLayer;
@@ -427,8 +445,7 @@ impl EndermanEntity {
 
     fn enderman_ai_step(&self) -> Option<MoveResult> {
         if let Some(world) = self.level() {
-            self.neutral_mob()
-                .update_persistent_anger(world.as_ref(), true);
+            self.update_persistent_anger(world.as_ref(), true);
         }
         monster::ai_step(self)
     }

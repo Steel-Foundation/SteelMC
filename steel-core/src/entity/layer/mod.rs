@@ -9,7 +9,6 @@ pub(super) mod hierarchy;
 pub(crate) mod living_entity;
 pub(crate) mod mob;
 pub(crate) mod monster;
-pub(crate) mod neutral_mob;
 pub mod projectile;
 pub(crate) mod props;
 

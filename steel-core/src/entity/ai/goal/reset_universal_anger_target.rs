@@ -51,9 +51,9 @@ impl ResetUniversalAngerTargetGoal {
             entity.id() != mob.id()
                 && !entity.is_spectator()
                 && entity.entity_type() == mob.entity_type()
-                && entity.cast::<NeutralMob<'_>>().is_some()
+                && entity.cast::<dyn NeutralMob>().is_some()
         }) {
-            if let Some(neutral) = entity.cast::<NeutralMob<'_>>() {
+            if let Some(neutral) = entity.cast::<dyn NeutralMob>() {
                 neutral.forget_current_target_and_refresh_universal_anger();
             }
         }
@@ -74,7 +74,7 @@ impl Goal for ResetUniversalAngerTargetGoal {
 
     fn start(&mut self, mob: &Mob<'_>) {
         self.last_hurt_by_player_timestamp = mob.last_hurt_by_mob_timestamp();
-        if let Some(neutral) = mob.cast::<NeutralMob<'_>>() {
+        if let Some(neutral) = mob.cast::<dyn NeutralMob>() {
             neutral.forget_current_target_and_refresh_universal_anger();
         }
         if self.alert_others_of_same_type {

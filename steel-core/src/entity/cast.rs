@@ -92,6 +92,7 @@ capabilities! {
     Leashable,
     LivingMethods,
     MobMethods,
+    NeutralMob,
     PartEntity,
     ProjectileMethods,
     Shearable,
@@ -109,15 +110,7 @@ macro_rules! layer_views {
     };
 }
 
-layer_views!(
-    AbstractMinecart,
-    Ageable,
-    Animal,
-    Living,
-    Mob,
-    NeutralMob,
-    Projectile
-);
+layer_views!(AbstractMinecart, Ageable, Animal, Living, Mob, Projectile);
 
 impl<'a> EntityCastTarget<'a> for PathfinderLayer {
     type Output = Mob<'a>;
