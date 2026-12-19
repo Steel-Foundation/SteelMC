@@ -5,6 +5,7 @@ use std::any::try_as_dyn;
 use steel_utils::{Downcast as _, DowncastType};
 
 use crate::entity::layer::abstract_minecart::AbstractMinecart;
+use crate::entity::layer::projectile::thrown_potion::ThrownPotionMethods;
 use crate::entity::layer::{AbstractArrowLayer, PathfinderLayer};
 use crate::entity::{
     AbstractMinecartMethods, AbstractWindCharge, Ageable, AgeableMethods, Animal, AnimalMethods,
@@ -96,6 +97,7 @@ capabilities! {
     PartEntity,
     ProjectileMethods,
     Shearable,
+    ThrownPotionMethods,
 }
 
 macro_rules! layer_views {

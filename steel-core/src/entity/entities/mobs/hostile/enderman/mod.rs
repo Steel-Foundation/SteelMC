@@ -38,7 +38,7 @@ use crate::entity::living_entity;
 use crate::entity::mob;
 use crate::entity::monster::{self, Enemy};
 use crate::entity::prelude::*;
-use crate::entity::projectile::throwable_item::ThrowableItem;
+use crate::entity::projectile::thrown_potion::ThrownPotionMethods;
 use crate::entity::{
     AsEntity, AttributeModifier, AttributeModifierOperation, EntityBase, EntityProps, EntityTable,
     Living, LivingEntityBase, LivingProps, LivingTable, Mob, MobBase, MobProps, MobTable,
@@ -472,19 +472,16 @@ impl EndermanEntity {
             return false;
         }
 
-        let potion_item = source
-            .direct_entity()
-            .and_then(|entity| ThrowableItem::of(entity.as_ref()))
-            .map(|thrown| thrown.item())
-            .filter(|item| item.has(POTION_CONTENTS));
-
         if source.is(DamageTypeTag::IS_PROJECTILE) && !self.is_passenger() {
             self.repeatedly_try_to_teleport();
             return false;
         }
 
-        if let Some(potion_item) = potion_item {
-            let result = self.hurt_with_clean_water(world, source, potion_item, amount);
+        if let Some(potion) = source
+            .direct_entity()
+            .and_then(|entity| entity.cast::<dyn ThrownPotionMethods>())
+        {
+            let result = self.hurt_with_clean_water(world, source, potion.potion_item(), amount);
             self.repeatedly_try_to_teleport();
             return result;
         }
