@@ -203,6 +203,10 @@ layer_props! {
             reason: EntitySpawnReason,
             group_data: Option<SpawnGroupData>,
         ) -> Option<SpawnGroupData>;
+        /// `Mob.requiresCustomPersistence`: whether the mob must not despawn.
+        fn requires_custom_persistence() -> bool;
+        /// `Mob.setTarget`: validates and stores the attack target.
+        fn set_target(target: Option<&SharedEntity>) -> bool;
     }
 }
 
@@ -537,6 +541,21 @@ pub const fn follow_leash_speed<E: Parts>(_entity: &E) -> f64 {
     1.0
 }
 
+/// `Mob`'s [`MobProps::requires_custom_persistence`].
+pub fn requires_custom_persistence<E: Parts>(entity: &E) -> bool {
+    let mob = entity.mob();
+    mob.is_passenger() || mob.leashable().is_leashed()
+}
+
+/// `Mob`'s [`MobProps::set_target`]: validates and stores the attack target.
+///
+/// Returns `false` when the supplied entity is not a living entity.
+pub fn set_target<E: Parts>(entity: &E, target: Option<&SharedEntity>) -> bool {
+    let mob = entity.mob();
+    mob.mob_base()
+        .set_target(target, |target| mob.is_valid_target(target))
+}
+
 /// `Mob`'s [`MobProps::is_pathfinder`].
 pub const fn is_pathfinder<E: Parts>(_entity: &E) -> bool {
     false
@@ -636,12 +655,9 @@ impl<'a> Mob<'a> {
             .target(|target| self.is_valid_target(target))
     }
 
-    /// Sets vanilla `Mob.target`.
-    ///
-    /// Returns `false` when the supplied entity is not a living entity.
-    pub fn set_target(&self, target: Option<&SharedEntity>) -> bool {
-        self.mob_base()
-            .set_target(target, |target| self.is_valid_target(target))
+    /// Returns the raw target even when it is no longer a valid attack target.
+    pub fn target_unchecked(&self) -> Option<SharedEntity> {
+        self.mob_base().target_unchecked()
     }
 
     pub fn is_valid_target(&self, target: &Living<'_>) -> bool {
@@ -792,10 +808,6 @@ impl<'a> Mob<'a> {
     pub fn use_player_item(&self, player: &Player, hand: InteractionHand) {
         player.inventory.lock().shrink_item_in_hand(hand, 1);
         // TODO: Apply USE_REMAINDER components once item use-remainder support exists.
-    }
-
-    pub fn requires_custom_persistence(&self) -> bool {
-        self.is_passenger() || self.leashable.is_leashed()
     }
 
     pub fn is_persistence_required(&self) -> bool {
@@ -1662,6 +1674,29 @@ impl<'a> Mob<'a> {
         }
     }
 
+    /// Turns the body directly toward `entity`, clamped per axis.
+    ///
+    /// Unlike the look control, this sets `yRot`/`xRot` immediately.
+    pub fn look_at(&self, entity: &dyn Entity, y_max: f32, x_max: f32) {
+        let position = self.position();
+        let target_position = entity.position();
+        let xd = target_position.x - position.x;
+        let zd = target_position.z - position.z;
+        let yd = if entity.cast::<Living<'_>>().is_some() {
+            entity.eye_y() - self.eye_y()
+        } else {
+            let aabb = entity.bounding_box();
+            f64::midpoint(aabb.min(Axis::Y), aabb.max(Axis::Y)) - self.eye_y()
+        };
+
+        let horizontal = (xd * xd + zd * zd).sqrt();
+        let wanted_yaw = y_rot_towards(xd, zd);
+        let wanted_pitch = -trig::atan2_degrees(yd, horizontal);
+        let (yaw, pitch) = self.rotation();
+        self.base().set_x_rot(rotlerp(pitch, wanted_pitch, x_max));
+        self.base().set_y_rot(rotlerp(yaw, wanted_yaw, y_max));
+    }
+
     pub fn tick_move_to_control(&self, wanted_position: DVec3, speed_modifier: f64) {
         let position = self.position();
         let xd = wanted_position.x - position.x;
@@ -1678,7 +1713,7 @@ impl<'a> Mob<'a> {
             return;
         }
 
-        let y_rot = trig::atan2_degrees(zd, xd) - DEGREE_90;
+        let y_rot = y_rot_towards(xd, zd);
         self.base()
             .set_y_rot(rotlerp(self.rotation().0, y_rot, MOVE_CONTROL_MAX_TURN));
         let movement_speed = self
@@ -1772,7 +1807,7 @@ impl<'a> Mob<'a> {
                 pitch = rotate_towards(0.0, target_pitch, look_control.x_max_rot_angle());
             }
             if zd.abs() > LOOK_CONTROL_MIN_DELTA || xd.abs() > LOOK_CONTROL_MIN_DELTA {
-                let target_yaw = trig::atan2_degrees(zd, xd) - DEGREE_90;
+                let target_yaw = y_rot_towards(xd, zd);
                 self.set_y_head_rot(rotate_towards(
                     self.y_head_rot(),
                     target_yaw,
@@ -2051,6 +2086,12 @@ pub fn block_center_distance_sqr(pos: BlockPos, target: DVec3) -> f64 {
 fn home_radius_sqr(radius: i32) -> f64 {
     let radius = f64::from(radius);
     radius * radius
+}
+
+/// Yaw in degrees that faces along the horizontal offset `(xd, zd)`.
+#[inline]
+fn y_rot_towards(xd: f64, zd: f64) -> f32 {
+    trig::atan2_degrees(zd, xd) - DEGREE_90
 }
 
 fn rotlerp(a: f32, b: f32, max: f32) -> f32 {

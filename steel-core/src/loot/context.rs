@@ -7,7 +7,7 @@ use steel_registry::{
 use steel_utils::{BlockStateId, Identifier, random::Random};
 
 use super::visitation::LootVisitation;
-use super::{LootTableBehaviorRegistry, OperationError, OperationResult};
+use super::{DynamicDrops, LootTableBehaviorRegistry, OperationError, OperationResult};
 use crate::entity::EntityCast;
 use crate::entity::Living;
 use crate::{block_entity::BlockEntity, entity::Entity, world::World};
@@ -72,6 +72,7 @@ pub struct LootContext<'a> {
     pub block_entity: Option<&'a dyn BlockEntity>,
     /// The entity interacting with a block/entity (e.g., player opening a chest).
     pub interacting_entity: Option<EntityRef<'a>>,
+    dynamic_drops: Option<&'a DynamicDrops<'a>>,
 }
 
 /// Weather state for `WeatherCheck` condition.
@@ -199,7 +200,20 @@ impl<'a> LootContext<'a> {
             damage_source: None,
             block_entity: None,
             interacting_entity: None,
+            dynamic_drops: None,
         }
+    }
+
+    /// Supplies named item sources for dynamic entries in this evaluation.
+    #[must_use]
+    pub const fn with_dynamic_drops(mut self, drops: &'a DynamicDrops<'a>) -> Self {
+        self.dynamic_drops = Some(drops);
+        self
+    }
+
+    pub(super) fn dynamic_items(&self, name: &Identifier) -> Vec<ItemStack> {
+        self.dynamic_drops
+            .map_or_else(Vec::new, |drops| drops.items(name))
     }
 
     /// Provides world access without acquiring or retaining a world lock.

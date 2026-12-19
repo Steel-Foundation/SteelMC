@@ -27,8 +27,8 @@ use crate::entity::{
 use crate::entity::{EntityProps, EntityTable};
 use crate::player::{Player, ResetReason};
 use crate::test_support::{
-    TestPlayerBuilder, fresh_loaded_test_world, fresh_test_world, insert_ready_full_chunk,
-    test_world, tick_test_world,
+    TestPlayerBuilder, dropped_items, fresh_loaded_test_world, fresh_test_world,
+    insert_ready_full_chunk, test_world, tick_test_world,
 };
 
 const FIRST_HALF: BlockLocalAabb = BlockLocalAabb::new(0.0, 0.0, 0.0, 0.5, 1.0, 1.0);
@@ -191,6 +191,22 @@ fn face_directed_item_drops_respect_block_drops_game_rule() {
     );
 
     assert!(dropped.is_none());
+}
+
+#[test]
+fn container_item_drops_have_no_pickup_delay() {
+    init_vanilla_registry();
+    let world_fixture = fresh_loaded_test_world("container_drop_pickup_delay");
+    let world = &world_fixture.world;
+    let pos = BlockPos::new(8, 64, 8);
+    world.drop_item_stack(pos, ItemStack::new(&vanilla_items::BUCKET));
+
+    let drops = dropped_items(world, pos.get_center());
+    assert_eq!(drops.len(), 1);
+    let Some(item) = drops[0].downcast_ref::<ItemEntity>() else {
+        panic!("expected a dropped item entity");
+    };
+    assert!(!item.has_pickup_delay());
 }
 
 #[test]
