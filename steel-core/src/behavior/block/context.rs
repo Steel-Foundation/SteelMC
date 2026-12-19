@@ -10,6 +10,7 @@ use crate::entity::EntityCast as _;
 use crate::entity::Living;
 use crate::entity::SharedEntity;
 use crate::entity::entities::FallingBlockEntity;
+use crate::loot::DynamicDrops;
 
 const NON_LIVING_BLOCK_RESTITUTION_MULTIPLIER: f32 = 0.8;
 
@@ -107,6 +108,7 @@ pub type BlockCollisionBoxes = SmallVec<[BlockLocalAabb; 4]>;
 /// This is the Steel counterpart to vanilla's block `LootParams`. Behaviors can
 /// override loot generation while retaining the original tool, entity, luck,
 /// and position when delegating to another block state.
+#[derive(Clone, Copy)]
 pub struct BlockLootContext<'a> {
     world: &'a Arc<World>,
     pos: BlockPos,
@@ -179,17 +181,25 @@ impl<'a> BlockLootContext<'a> {
         self.pos
     }
 
-    /// Resolves loot for another state with the same vanilla loot parameters.
+    /// Resolves a block's loot using this break's parameters.
     #[must_use]
     pub fn get_drops(&self, state: BlockStateId) -> Vec<ItemStack> {
-        World::block_drops(state, self)
+        let live_block_entity = if self.block_entity.is_none() {
+            self.world.get_block_entity(self.pos)
+        } else {
+            None
+        };
+        let context = self.with_block_entity(self.block_entity.or(live_block_entity.as_deref()));
+        World::block_drops(state, &context, &mut DynamicDrops::default())
     }
 
     pub(crate) const fn entity(&self) -> Option<&'a dyn Entity> {
         self.entity
     }
 
-    pub(crate) const fn block_entity(&self) -> Option<&'a dyn BlockEntity> {
+    /// Returns the block entity captured for this break, if available.
+    #[must_use]
+    pub const fn block_entity(&self) -> Option<&'a dyn BlockEntity> {
         self.block_entity
     }
 
