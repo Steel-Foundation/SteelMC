@@ -3,6 +3,7 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_enchantments;
 
 const MIN_ENCHANTMENT_LEVEL: u32 = 1;
+const ENDERMAN_LOOT_SILK_TOUCH_LEVEL: u32 = 1;
 
 /// Applies one enchantment at a fixed level.
 pub(crate) struct SingleEnchantmentProvider {
@@ -24,5 +25,7 @@ impl SingleEnchantmentProvider {
 }
 
 /// Silk Touch I applied to blocks dropped by an enderman.
-pub(crate) static ENDERMAN_LOOT_DROP: SingleEnchantmentProvider =
-    SingleEnchantmentProvider::new(&vanilla_enchantments::SILK_TOUCH, 1);
+pub(crate) static ENDERMAN_LOOT_DROP: SingleEnchantmentProvider = SingleEnchantmentProvider::new(
+    &vanilla_enchantments::SILK_TOUCH,
+    ENDERMAN_LOOT_SILK_TOUCH_LEVEL,
+);
