@@ -7,8 +7,9 @@ use simdnbt::ToNbtTag;
 use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 
-use steel_registry::data_components::vanilla_components::{
-    CONTAINER, CONTAINER_LOOT, SeededContainerLoot,
+use steel_registry::data_components::{
+    DataComponentMap, ItemContainerContents,
+    vanilla_components::{CONTAINER, CONTAINER_LOOT, SeededContainerLoot},
 };
 use steel_registry::item_stack::ItemStack;
 use steel_registry::{RegistryExt, block_entity_type::BlockEntityTypeRef};
@@ -195,6 +196,23 @@ impl RandomizableContainerStorage {
             container.loot_table = Some(loot);
             container.generation = container.generation.wrapping_add(1);
             container.pending = None;
+        }
+    }
+
+    pub(crate) fn collect_implicit_components(&self, components: &mut DataComponentMap) {
+        let (contents, loot) = {
+            let container = self.container.lock();
+            (
+                ItemContainerContents::from_items(&container.items),
+                container.loot_table.clone(),
+            )
+        };
+        match contents {
+            Ok(contents) => components.set(CONTAINER, Some(contents)),
+            Err(error) => log::error!("Invalid container contents at {:?}: {error}", self.base.pos),
+        }
+        if let Some(loot) = loot {
+            components.set(CONTAINER_LOOT, Some(loot));
         }
     }
 }

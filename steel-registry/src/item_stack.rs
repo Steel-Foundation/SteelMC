@@ -470,23 +470,27 @@ impl ItemStack {
 
     /// Sets a component value in this item's patch, overriding the prototype.
     pub fn set<T: Component + DowncastType>(&mut self, component: DataComponentType<T>, value: T) {
-        let value = ComponentData::new(value);
-        let is_default = self.prototype().get_raw(&component.key) == Some(&value);
-        if is_default {
-            self.patch.clear(component);
-        } else {
-            self.patch.set_component_data(component.key, value);
+        self.set_component_data(component.key, ComponentData::new(value));
+    }
+
+    /// Applies selected components from a component map, preserving other item data.
+    pub fn apply_components(
+        &mut self,
+        components: DataComponentMap,
+        mut include: impl FnMut(&Identifier) -> bool,
+    ) {
+        for (key, value) in components.into_entries() {
+            if include(&key) {
+                self.set_component_data(key, value);
+            }
         }
     }
 
-    /// Sets dynamically keyed component data, like [`Self::set`].
-    ///
-    /// Vanilla parity: `ItemStack.applyComponents(DataComponentMap)` for one entry.
-    pub fn set_raw(&mut self, key: Identifier, data: ComponentData) {
-        if self.prototype().get_raw(&key) == Some(&data) {
-            self.patch.clear_raw(&key);
+    fn set_component_data(&mut self, key: Identifier, value: ComponentData) {
+        if self.prototype().get_raw(&key) == Some(&value) {
+            self.patch.clear_key(&key);
         } else {
-            self.patch.set_component_data(key, data);
+            self.patch.set_component_data(key, value);
         }
     }
 

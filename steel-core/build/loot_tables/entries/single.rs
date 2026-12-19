@@ -59,9 +59,11 @@ impl CompileEntry for DynamicEntry {
             ..
         } = self;
         let name = identifier(name);
-        let emit = compiler.emit(quote! { item.clone() });
+        let emit = compiler.emit(quote! { item });
         let create = compiler.continuation(quote! {
-            for item in ctx.dynamic_drop_items(&#name) { #emit?; }
+            for item in ctx.dynamic_items(&#name) {
+                #emit?;
+            }
             Ok(())
         });
         EntryExpansion::Statements(compiler.push_candidate(
