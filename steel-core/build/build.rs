@@ -17,6 +17,7 @@ mod blocks;
 mod candle_cakes;
 mod common;
 mod entities;
+mod fire_flammables;
 mod items;
 mod loot_tables;
 mod skull_type;
@@ -65,6 +66,10 @@ pub fn main() {
     write_if_changed(
         format!("{behavior_out_dir}/candle_cakes.rs"),
         candle_cakes::build(),
+    );
+    write_if_changed(
+        format!("{behavior_out_dir}/fire_flammables.rs"),
+        fire_flammables::build(),
     );
     write_if_changed(
         format!("{behavior_out_dir}/items.rs"),
