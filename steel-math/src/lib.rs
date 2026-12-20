@@ -6,6 +6,7 @@ pub mod angle;
 pub mod float_consts;
 /// Math utilities used by vanilla world generation noise.
 mod noise_math;
+pub mod quaternion;
 mod rounding;
 pub mod transformation;
 pub mod trig;
