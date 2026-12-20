@@ -4,6 +4,7 @@ use steel_registry::Tag;
 use steel_registry::fluid::Fluid;
 
 use super::*;
+use crate::entity::block_effects;
 use crate::entity::layer::PathfinderLayer;
 use crate::player::Player;
 
@@ -479,8 +480,7 @@ impl Living<'_> {
         self.living_base().tick_post_impulse_grace_time();
     }
 
-    /// Returns `true` and commits the move on success, or
-    /// `false` and leaves the entity untouched on failure.
+    /// Teleports to `(x, y, z)` after validating the landing position.
     pub fn random_teleport(
         &self,
         world: &Arc<World>,
@@ -489,14 +489,74 @@ impl Living<'_> {
         z: f64,
         broadcast: bool,
     ) -> bool {
-        let Some(landing_y) = random_teleport_ground_y(world, x, y, z) else {
+        let never_invalid = |_| false;
+        self.random_teleport_with_predicate(world, x, y, z, broadcast, &never_invalid)
+    }
+
+    /// Teleports to `(x, y, z)`, rejecting blocks matching `is_invalid_position`.
+    pub fn random_teleport_with_predicate(
+        &self,
+        world: &Arc<World>,
+        x: f64,
+        y: f64,
+        z: f64,
+        broadcast: bool,
+        is_invalid_position: &dyn Fn(BlockStateId) -> bool,
+    ) -> bool {
+        let clamped = world
+            .world_border_snapshot()
+            .clamp_vec3_to_bound(DVec3::new(x, y, z));
+        let mut pos = BlockPos::containing(clamped.x, clamped.y, clamped.z);
+        if !world.has_full_chunk(ChunkPos::from_block_pos(pos)) {
             return false;
-        };
+        }
+
+        let mut landing_y = y;
+        while pos.y() > world.get_min_y() {
+            pos = pos.below();
+            let state = world.get_block_state(pos);
+            if state
+                .get_block()
+                .has_tag(BlockTag::ENTITIES_CAN_TELEPORT_TO)
+            {
+                return self.check_position_and_teleport(
+                    world,
+                    clamped.x,
+                    landing_y,
+                    clamped.z,
+                    broadcast,
+                    is_invalid_position,
+                    state,
+                );
+            }
+            landing_y -= 1.0;
+        }
+        false
+    }
+
+    /// Validates and commits a teleport at `(x, y, z)`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the predicate and broadcast flag are kept explicit for callers"
+    )]
+    pub fn check_position_and_teleport(
+        &self,
+        world: &Arc<World>,
+        x: f64,
+        y: f64,
+        z: f64,
+        broadcast: bool,
+        is_invalid_position: &dyn Fn(BlockStateId) -> bool,
+        state: BlockStateId,
+    ) -> bool {
+        if is_invalid_position(state) {
+            return false;
+        }
 
         let dimensions = self.base().dimensions();
         let aabb = WorldAabb::entity_box(
             x,
-            landing_y,
+            y,
             z,
             f64::from(dimensions.half_width()),
             f64::from(dimensions.height),
@@ -509,16 +569,22 @@ impl Living<'_> {
             return false;
         }
 
-        if self.teleport_to(DVec3::new(x, landing_y, z)).is_err() {
+        // The visitor returns false on an invalid block; the helper stops there.
+        let has_invalid_position = !block_effects::for_each_block_in_aabb(aabb, |pos| {
+            !is_invalid_position(world.get_block_state(pos))
+        });
+        if has_invalid_position || !self.can_randomly_teleport_to(x, y, z) {
             return false;
         }
 
-        if let Some(pathfinder) = self.cast::<PathfinderLayer>() {
-            pathfinder.mob_base().navigation().lock().stop();
+        if self.teleport_to(DVec3::new(x, y, z)).is_err() {
+            return false;
         }
-
         if broadcast {
             self.broadcast_entity_event(EntityStatus::Teleport);
+        }
+        if let Some(pathfinder) = self.cast::<PathfinderLayer>() {
+            pathfinder.mob_base().navigation().lock().stop();
         }
         true
     }
@@ -791,19 +857,7 @@ pub fn push_entities<E: Parts>(entity: &E) {
     EntityPush::push_entities(living);
 }
 
-/// Walks down from `y` until standing on a block that blocks motion,
-/// mirroring the descent loop in vanilla `Entity.randomTeleport`. Returns
-/// `None` if the world's floor is reached without finding solid ground.
-fn random_teleport_ground_y(world: &Arc<World>, x: f64, y: f64, z: f64) -> Option<f64> {
-    let mut pos = BlockPos::containing(x, y, z);
-    let mut current_y = y;
-    while pos.y() > world.get_min_y() {
-        let below = pos.below();
-        if world.get_block_state(below).blocks_motion() {
-            return Some(current_y);
-        }
-        current_y -= 1.0;
-        pos = below;
-    }
-    None
+/// `LivingEntity`'s [`LivingProps::can_randomly_teleport_to`].
+pub const fn can_randomly_teleport_to<E: Parts>(_: &E, _x: f64, _y: f64, _z: f64) -> bool {
+    true
 }

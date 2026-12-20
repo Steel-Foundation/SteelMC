@@ -448,7 +448,7 @@ impl World {
                     .with_tool(context.tool().unwrap_or(&empty_tool))
                     .with_luck(context.luck())
                     .with_block_state(state)
-                    .with_origin(context.pos().get_center())
+                    .with_origin(context.origin())
                     .with_dynamic_drops(dynamic_drops);
                 if let Some(block_entity) = context.block_entity() {
                     ctx = ctx.with_block_entity(block_entity);
