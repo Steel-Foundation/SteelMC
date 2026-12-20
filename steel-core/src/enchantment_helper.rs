@@ -7,10 +7,10 @@ use steel_protocol::packets::game::ExplosionParticlePalette;
 use steel_registry::attribute::AttributeRef;
 use steel_registry::enchantment::Enchantment;
 use steel_registry::enchantment_effect::{
-    DamageSourcePredicate, EnchantmentAttributeEffect, EnchantmentEffectComponent,
-    EnchantmentEffectRequirements, EnchantmentEntityEffect, EnchantmentEntityTarget,
-    EnchantmentExplodeEffect, EnchantmentTarget, EntityPredicate, EntityTypePredicate,
-    EntityTypeSpecificPredicate, EntityVehiclePredicate, MobEffectSelection,
+    CrossbowChargingSounds, DamageSourcePredicate, EnchantmentAttributeEffect,
+    EnchantmentEffectComponent, EnchantmentEffectRequirements, EnchantmentEntityEffect,
+    EnchantmentEntityTarget, EnchantmentExplodeEffect, EnchantmentTarget, EntityPredicate,
+    EntityTypePredicate, EntityTypeSpecificPredicate, EntityVehiclePredicate, MobEffectSelection,
 };
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
@@ -306,6 +306,49 @@ pub(crate) fn do_post_attack_effects_with_item_source(
     }
 }
 
+pub(crate) fn modify_crossbow_charging_time(crossbow: &ItemStack, time: f32) -> f32 {
+    crossbow
+        .apply_unconditional_enchantment_value_effects(
+            EnchantmentEffectComponent::CrossbowChargeTime,
+            time,
+        )
+        .max(0.0)
+}
+
+fn for_each_enchantment(item: &ItemStack, mut visitor: impl FnMut(&'static Enchantment, i32)) {
+    let Some(enchantments) = item.get_enchantments() else {
+        return;
+    };
+    for (key, level) in enchantments.iter() {
+        let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
+            continue;
+        };
+        visitor(enchantment, *level as i32);
+    }
+}
+
+pub(crate) fn get_crossbow_charging_sounds(
+    crossbow: &ItemStack,
+) -> Option<&'static CrossbowChargingSounds> {
+    let mut picked: Option<(&'static [CrossbowChargingSounds], i32)> = None;
+    for_each_enchantment(crossbow, |enchantment, level| {
+        if level == 0 {
+            return;
+        }
+        let sounds = enchantment.effects.crossbow_charging_sounds;
+        if sounds.is_empty() {
+            return;
+        }
+        if picked.is_none_or(|(_, best)| best < level) {
+            picked = Some((sounds, level));
+        }
+    });
+
+    let (sounds, level) = picked?;
+    let index = ((level - 1) as usize).min(sounds.len() - 1);
+    sounds.get(index)
+}
+
 pub(crate) fn process_ammo_use(weapon: &ItemStack, ammo: &ItemStack, amount: i32) -> i32 {
     process_value_effects(
         weapon,
@@ -364,20 +407,11 @@ fn process_value_effects(
     input: f32,
     mut requirements_match: impl FnMut(&'static EnchantmentEffectRequirements, i32) -> bool,
 ) -> f32 {
-    let Some(enchantments) = item.get_enchantments() else {
-        return input;
-    };
-
     let mut value = input;
-    for (key, level) in enchantments.iter() {
-        if *level == 0 {
-            continue;
+    for_each_enchantment(item, |enchantment, level| {
+        if level == 0 {
+            return;
         }
-        let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
-            continue;
-        };
-        let level = *level as i32;
-
         for effect in enchantment.effects.value_effects(component) {
             if let Some(requirements) = effect.requirements
                 && !requirements_match(requirements, level)
@@ -388,7 +422,7 @@ fn process_value_effects(
                 value = updated;
             }
         }
-    }
+    });
 
     value
 }
@@ -399,21 +433,14 @@ pub(crate) fn for_each_modifier(
     slot: EquipmentSlot,
     consumer: &mut dyn FnMut(AttributeRef, AttributeModifier),
 ) {
-    let Some(enchantments) = item.get_enchantments() else {
-        return;
-    };
-
-    for (key, level) in enchantments.iter() {
-        let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
-            continue;
-        };
+    for_each_enchantment(item, |enchantment, level| {
         if !enchantment.matching_slot(slot) {
-            continue;
+            return;
         }
         for effect in enchantment.effects.attributes {
-            consumer(effect.attribute, effect.get_modifier(*level as i32, slot));
+            consumer(effect.attribute, effect.get_modifier(level, slot));
         }
-    }
+    });
 }
 
 /// Steel-core methods for registry attribute effects; `AttributeModifier` lives
