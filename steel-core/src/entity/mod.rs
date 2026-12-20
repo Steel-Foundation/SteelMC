@@ -734,6 +734,7 @@ mod living_reference;
 mod manager;
 pub mod mob_effect;
 mod movement_sync;
+mod neutral_mob;
 mod part;
 mod potion_contents;
 pub(crate) mod pushing;
@@ -848,6 +849,7 @@ pub use movement_sync::{
     EntityRotationSyncState, EntityVelocitySyncState, POSITION_SYNC_THRESHOLD,
     PackedEntityRotation, ServerEntityMovementSyncState, ServerEntityMovementSyncUpdate,
 };
+pub use neutral_mob::{NeutralMob, NeutralMobBase};
 pub use part::{PartEntity, PartEntityBase};
 pub(crate) use potion_contents::apply_potion_contents;
 pub use pushing::EntityPushSnapshot;

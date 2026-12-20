@@ -181,16 +181,20 @@ impl MobBase {
 
     #[must_use]
     pub fn target(&self, is_valid: impl Fn(&Living<'_>) -> bool) -> Option<SharedEntity> {
+        let target = self.target_unchecked()?;
+        let living_target = target.cast::<Living<'_>>()?;
+        is_valid(&living_target).then_some(target)
+    }
+
+    /// Returns the stored target without attack validation.
+    #[must_use]
+    pub fn target_unchecked(&self) -> Option<SharedEntity> {
         let mut target = self.target.lock();
-        let Some(upgraded) = target.as_ref().and_then(WeakEntity::upgrade) else {
+        let upgraded = target.as_ref().and_then(WeakEntity::upgrade);
+        if upgraded.is_none() {
             *target = None;
-            return None;
-        };
-        let living_target = upgraded.cast::<Living<'_>>()?;
-        if !is_valid(&living_target) {
-            return None;
         }
-        Some(upgraded)
+        upgraded
     }
 
     pub fn set_target(
