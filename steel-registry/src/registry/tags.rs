@@ -99,8 +99,9 @@ pub struct RegistryTag {
     ///
     /// Membership follows entry keys, so an entry replaced under the same key
     /// stays a member. Entries can only change before the registry freezes,
-    /// which is why this is built on the first lookup after that.
-    frozen_members: OnceLock<FxHashSet<usize>>,
+    /// which is why this is built on the first lookup after that. Sorted
+    /// addresses give cache-friendly binary search without hashing.
+    frozen_members: OnceLock<Box<[usize]>>,
 }
 
 impl RegistryTag {
@@ -114,13 +115,15 @@ impl RegistryTag {
         }
     }
 
-    fn frozen_members<R: RegistryExt>(&self, registry: &R) -> &FxHashSet<usize> {
+    fn frozen_members<R: RegistryExt>(&self, registry: &R) -> &[usize] {
         self.frozen_members.get_or_init(|| {
-            (0..registry.len())
+            let mut members: Vec<usize> = (0..registry.len())
                 .filter_map(|id| registry.by_id(id))
                 .filter(|entry| self.member_keys.contains(entry.key()))
                 .map(|entry| ptr::from_ref(entry).addr())
-                .collect()
+                .collect();
+            members.sort_unstable();
+            members.into_boxed_slice()
         })
     }
 }
@@ -169,7 +172,8 @@ impl RegistryTags {
             return tag.member_keys.contains(entry.key());
         };
         tag.frozen_members(registry)
-            .contains(&ptr::from_ref(entry).addr())
+            .binary_search(&ptr::from_ref(entry).addr())
+            .is_ok()
     }
 
     #[doc(hidden)]

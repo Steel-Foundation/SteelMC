@@ -646,11 +646,13 @@ impl BlockRegistry {
     }
 
     #[must_use]
+    #[inline]
     pub fn by_state_id(&self, state_id: BlockStateId) -> Option<BlockRef> {
         self.state_to_block_lookup.get(state_id.0 as usize).copied()
     }
 
     #[must_use]
+    #[inline]
     pub fn get_ticking_metadata(
         &self,
         state_id: BlockStateId,
@@ -901,11 +903,12 @@ impl BlockRegistry {
     ) -> Option<P::Value> {
         let block = self.by_state_id(id).expect("Invalid state ID");
 
-        // Find the property index in the block's property list
-        let property_index = block
-            .properties
-            .iter()
-            .position(|prop| prop.get_name() == property.get_name())?;
+        // Find the property index in the block's property list. Pointer identity
+        // is the common case for vanilla shared property definitions.
+        let caller_dyn: &dyn Property = property;
+        let property_index = block.properties.iter().position(|prop| {
+            std::ptr::eq(*prop, caller_dyn) || prop.get_name() == caller_dyn.get_name()
+        })?;
 
         // Get the base state ID for this block (O(1) lookup)
         let block_id = self.state_to_block_id[id.0 as usize];
@@ -918,9 +921,8 @@ impl BlockRegistry {
         let stride = Self::property_stride(block, property_index);
         let value_index =
             usize::from(relative_index / stride % block_property.value_count() as u16);
-        let block_value = block_property.value_name_from_index(value_index);
-
-        property.get_value(block_value)
+        let caller_index = property.map_from_block_index(block_property, value_index)?;
+        Some(property.value_from_index(caller_index))
     }
 
     // Panics if that property isn't supposed to be on this block.
@@ -932,11 +934,14 @@ impl BlockRegistry {
     ) -> BlockStateId {
         let block = self.by_state_id(id).expect("Invalid state ID");
 
-        // Find the property index in the block's property list
+        // Find the property index in the block's property list.
+        let caller_dyn: &dyn Property = property;
         let property_index = block
             .properties
             .iter()
-            .position(|prop| prop.get_name() == property.get_name())
+            .position(|prop| {
+                std::ptr::eq(*prop, caller_dyn) || prop.get_name() == caller_dyn.get_name()
+            })
             .unwrap_or_else(|| {
                 panic!(
                     "Property {} not found on block {}",
@@ -953,14 +958,12 @@ impl BlockRegistry {
         let relative_index = id.0 - base_state_id;
 
         let caller_value_index = property.get_internal_index(&value);
-        let value_name = property.value_name_from_index(caller_value_index);
         let block_property = block.properties[property_index];
-        let Some(new_value_index) = (0..block_property.value_count())
-            .find(|&index| block_property.value_name_from_index(index) == value_name)
+        let Some(new_value_index) = property.map_to_block_index(caller_value_index, block_property)
         else {
             panic!(
                 "Value {} for property {} not found on block {}",
-                value_name,
+                property.value_name_from_index(caller_value_index),
                 property.get_name(),
                 block.key
             );

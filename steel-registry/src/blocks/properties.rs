@@ -8,6 +8,18 @@ use std::fmt::Debug;
 
 pub use steel_utils::{Direction, axis::Axis, codec::VarInt, serial::ReadFrom};
 
+/// Fast classification of a property's value representation.
+///
+/// Used by the block registry to avoid round-tripping through serialized
+/// property names on the common boolean and integer properties. Custom
+/// properties fall back to name-based conversion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PropertyKind {
+    Bool,
+    Int { min: u8, max: u8 },
+    Other,
+}
+
 pub trait Property: Debug + Sync + Send {
     type Value
     where
@@ -36,6 +48,39 @@ pub trait Property: Debug + Sync + Send {
 
     /// Parses and compares two serialized values using Vanilla's `Comparable` order.
     fn compare_value_names(&self, left: &str, right: &str) -> Option<Ordering>;
+
+    /// Classifies this property for fast value-index conversion.
+    fn property_kind(&self) -> PropertyKind {
+        PropertyKind::Other
+    }
+
+    /// Maps a block property's value index into this property's value index.
+    fn map_from_block_index(
+        &self,
+        block_property: &dyn Property,
+        block_index: usize,
+    ) -> Option<usize>
+    where
+        Self: Sized,
+    {
+        let name = block_property.value_name_from_index(block_index);
+        let value = self.get_value(name)?;
+        Some(self.get_internal_index(&value))
+    }
+
+    /// Maps one of this property's value indices into a block property's index.
+    fn map_to_block_index(
+        &self,
+        caller_index: usize,
+        block_property: &dyn Property,
+    ) -> Option<usize>
+    where
+        Self: Sized,
+    {
+        let name = self.value_name_from_index(caller_index);
+        (0..block_property.value_count())
+            .find(|&index| block_property.value_name_from_index(index) == name)
+    }
 }
 
 pub trait PropertyEnum: PartialEq + Clone + Debug + Sync + Send {
@@ -107,6 +152,42 @@ impl Property for BoolProperty {
 
     fn value_from_index(&self, index: usize) -> Self::Value {
         index == 0
+    }
+
+    fn property_kind(&self) -> PropertyKind {
+        PropertyKind::Bool
+    }
+
+    fn map_from_block_index(
+        &self,
+        block_property: &dyn Property,
+        block_index: usize,
+    ) -> Option<usize> {
+        match block_property.property_kind() {
+            PropertyKind::Bool => (block_index <= 1).then_some(block_index),
+            PropertyKind::Int { .. } => None,
+            PropertyKind::Other => {
+                let name = block_property.value_name_from_index(block_index);
+                self.get_value(name)
+                    .map(|value| self.get_internal_index(&value))
+            }
+        }
+    }
+
+    fn map_to_block_index(
+        &self,
+        caller_index: usize,
+        block_property: &dyn Property,
+    ) -> Option<usize> {
+        match block_property.property_kind() {
+            PropertyKind::Bool => (caller_index <= 1).then_some(caller_index),
+            PropertyKind::Int { .. } => None,
+            PropertyKind::Other => {
+                let name = self.value_name_from_index(caller_index);
+                (0..block_property.value_count())
+                    .find(|&index| block_property.value_name_from_index(index) == name)
+            }
+        }
     }
 }
 
@@ -186,6 +267,54 @@ impl Property for IntProperty {
 
     fn value_from_index(&self, index: usize) -> Self::Value {
         self.min + index as u8
+    }
+
+    fn property_kind(&self) -> PropertyKind {
+        PropertyKind::Int {
+            min: self.min,
+            max: self.max,
+        }
+    }
+
+    fn map_from_block_index(
+        &self,
+        block_property: &dyn Property,
+        block_index: usize,
+    ) -> Option<usize> {
+        match block_property.property_kind() {
+            PropertyKind::Int { min, max } => {
+                let offset = u8::try_from(block_index).ok()?;
+                let value = min.checked_add(offset)?;
+                (value <= max && value >= self.min && value <= self.max)
+                    .then_some(usize::from(value - self.min))
+            }
+            PropertyKind::Bool => None,
+            PropertyKind::Other => {
+                let name = block_property.value_name_from_index(block_index);
+                self.get_value(name)
+                    .map(|value| self.get_internal_index(&value))
+            }
+        }
+    }
+
+    fn map_to_block_index(
+        &self,
+        caller_index: usize,
+        block_property: &dyn Property,
+    ) -> Option<usize> {
+        match block_property.property_kind() {
+            PropertyKind::Int { min, max } => {
+                let offset = u8::try_from(caller_index).ok()?;
+                let value = self.min.checked_add(offset)?;
+                (value >= min && value <= max).then_some(usize::from(value - min))
+            }
+            PropertyKind::Bool => None,
+            PropertyKind::Other => {
+                let name = self.value_name_from_index(caller_index);
+                (0..block_property.value_count())
+                    .find(|&index| block_property.value_name_from_index(index) == name)
+            }
+        }
     }
 }
 
