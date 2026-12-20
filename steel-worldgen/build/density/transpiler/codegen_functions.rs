@@ -379,6 +379,7 @@ impl TranspileContext {
             /// Evaluate the inner functions of all `Interpolated` markers at a cell corner.
             ///
             /// `out` must have length `INTERPOLATED_COUNT`.
+            #[inline]
             #[expect(unused_variables, reason = "generated function has a fixed signature; blended_noise_value is unused in dimensions without blended noise")]
             pub fn fill_cell_corner_densities(
                 noises: &#noises,
@@ -415,6 +416,7 @@ impl TranspileContext {
             }
 
             /// Combine interpolated values for `final_density`.
+            #[inline]
             #[expect(unused_variables, reason = "generated function has a fixed signature; not all parameters are used in every dimension")]
             pub fn combine_interpolated(
                 noises: &#noises,
@@ -431,6 +433,7 @@ impl TranspileContext {
             }
 
             /// Combine interpolated values for `vein_toggle`.
+            #[inline]
             #[expect(unused_variables, reason = "generated function has a fixed signature; not all parameters are used in every dimension")]
             pub fn combine_vein_toggle(
                 noises: &#noises,
@@ -447,6 +450,7 @@ impl TranspileContext {
             }
 
             /// Combine interpolated values for `vein_ridged`.
+            #[inline]
             #[expect(unused_variables, reason = "generated function has a fixed signature; not all parameters are used in every dimension")]
             pub fn combine_vein_ridged(
                 noises: &#noises,
