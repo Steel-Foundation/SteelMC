@@ -261,8 +261,13 @@ impl FeatureDecorationRunner {
                 distance * distance
             }));
 
+            let Ok(z_start_offset) = usize::try_from(i64::from(z_min) - i64::from(z_start)) else {
+                continue;
+            };
             for x in x_min..=x_max {
-                let x_offset = i64::from(x) - i64::from(x_start);
+                let Ok(x_offset) = usize::try_from(i64::from(x) - i64::from(x_start)) else {
+                    continue;
+                };
                 let x_distance = (f64::from(x) + 0.5 - node[0]) / radius;
                 let x_distance_squared = x_distance * x_distance;
                 if x_distance_squared >= 1.0 {
@@ -270,26 +275,28 @@ impl FeatureDecorationRunner {
                 }
 
                 for (y, &y_distance_squared) in (y_min..=y_max).zip(&y_distances_squared) {
-                    let y_offset = i64::from(y) - i64::from(y_start);
                     let x_y_distance_squared = x_distance_squared + y_distance_squared;
                     if x_y_distance_squared >= 1.0 {
                         continue;
                     }
+                    let Ok(y_offset) = usize::try_from(i64::from(y) - i64::from(y_start)) else {
+                        continue;
+                    };
+                    // All coordinates are clamped to the search origin, so the
+                    // BitSet index is non-negative and can be advanced per Z.
+                    let xy_index = x_offset + y_offset * search_volume.size_xz;
+                    let mut z_index = xy_index + z_start_offset * search_volume.size_xz_y;
+                    let z_step = search_volume.size_xz_y;
 
                     for (z, &z_distance_squared) in (z_min..=z_max).zip(&z_distances_squared) {
+                        let tested_index = z_index;
+                        z_index += z_step;
                         if x_y_distance_squared + z_distance_squared >= 1.0 {
                             continue;
                         }
-
-                        let z_offset = i64::from(z) - i64::from(z_start);
                         if PROFILE {
                             sections.record_ore_candidate_position();
                         }
-                        let Some(tested_index) =
-                            search_volume.index_from_offsets(x_offset, y_offset, z_offset)
-                        else {
-                            continue;
-                        };
                         if tested.insert(tested_index) {
                             if PROFILE {
                                 sections.record_ore_unique_position();
@@ -501,7 +508,7 @@ impl FeatureDecorationRunner {
 }
 
 struct OreTestedPositions {
-    words: SmallVec<[u64; 16]>,
+    words: Vec<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -537,21 +544,21 @@ enum ResolvedOreRuleTest {
 
 #[derive(Clone, Copy)]
 struct OreSearchVolume {
-    size_xz: i64,
-    size_xz_y: i64,
+    size_xz: usize,
+    size_xz_y: usize,
     tested_position_count: usize,
 }
 
 impl OreSearchVolume {
     fn new(size_xz: i32, size_y: i32) -> Option<Self> {
-        let size_xz = i64::from(size_xz);
-        let size_y = i64::from(size_y);
-        if size_xz <= 0 || size_y <= 0 {
+        let size_xz = usize::try_from(size_xz).ok()?;
+        let size_y = usize::try_from(size_y).ok()?;
+        if size_xz == 0 || size_y == 0 {
             return None;
         }
 
         let size_xz_y = size_xz.checked_mul(size_y)?;
-        let tested_position_count = usize::try_from(size_xz_y.checked_mul(size_xz)?).ok()?;
+        let tested_position_count = size_xz_y.checked_mul(size_xz)?;
         Some(Self {
             size_xz,
             size_xz_y,
@@ -559,6 +566,7 @@ impl OreSearchVolume {
         })
     }
 
+    #[cfg(test)]
     #[inline]
     fn index_from_offsets(self, x_offset: i64, y_offset: i64, z_offset: i64) -> Option<usize> {
         if x_offset < 0 || y_offset < 0 || z_offset < 0 {
@@ -566,8 +574,10 @@ impl OreSearchVolume {
         }
 
         // Matches vanilla OreFeature's BitSet index layout.
-        let index = x_offset + y_offset * self.size_xz + z_offset * self.size_xz_y;
-        usize::try_from(index).ok()
+        let index = usize::try_from(x_offset).ok()?
+            + usize::try_from(y_offset).ok()? * self.size_xz
+            + usize::try_from(z_offset).ok()? * self.size_xz_y;
+        Some(index)
     }
 }
 
@@ -677,15 +687,21 @@ impl ResolvedOreTarget {
 }
 
 impl PendingOreSectionKey {
+    #[inline]
     const fn from_in_height_coords(min_y: i32, x: i32, y: i32, z: i32) -> Self {
         Self {
             chunk_x: SectionPos::block_to_section_coord(x),
             chunk_z: SectionPos::block_to_section_coord(z),
-            section_index: ((y - min_y) / 16) as usize,
+            section_index: ((y - min_y) >> 4) as usize,
         }
     }
 }
 
+#[expect(
+    clippy::inline_always,
+    reason = "called from the hot ore candidate loop"
+)]
+#[inline(always)]
 fn push_pending_ore_position(
     sections: &mut SmallVec<[PendingOreSection; 8]>,
     key: PendingOreSectionKey,
@@ -711,23 +727,42 @@ fn push_pending_ore_position(
 
 impl OreTestedPositions {
     fn with_capacity(bit_count: usize) -> Self {
+        // Vanilla's inclusive edge layout can index slightly past the nominal
+        // volume; reserve headroom so the hot path never grows the bitset.
+        let words = bit_count.saturating_mul(2).div_ceil(u64::BITS as usize);
         Self {
-            words: smallvec::smallvec![0; bit_count.div_ceil(u64::BITS as usize)],
+            words: vec![0; words],
         }
     }
 
+    #[expect(
+        clippy::inline_always,
+        reason = "called from the hot ore candidate loop"
+    )]
+    #[inline(always)]
     fn insert(&mut self, index: usize) -> bool {
-        let word_index = index / u64::BITS as usize;
-        if word_index >= self.words.len() {
-            self.words.resize(word_index + 1, 0);
-        }
+        let word_index = index >> 6;
+        let Some(word) = self.words.get_mut(word_index) else {
+            return self.insert_growing(index, word_index);
+        };
 
-        let mask = 1_u64 << (index % u64::BITS as usize);
-        let word = &mut self.words[word_index];
+        let mask = 1_u64 << (index & 63);
         if *word & mask != 0 {
             return false;
         }
 
+        *word |= mask;
+        true
+    }
+
+    #[cold]
+    fn insert_growing(&mut self, index: usize, word_index: usize) -> bool {
+        self.words.resize(word_index + 1, 0);
+        let mask = 1_u64 << (index & 63);
+        let word = &mut self.words[word_index];
+        if *word & mask != 0 {
+            return false;
+        }
         *word |= mask;
         true
     }
