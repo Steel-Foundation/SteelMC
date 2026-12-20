@@ -19,7 +19,6 @@ use steel_utils::{
     locks::{IntoShared, Shared},
 };
 
-use crate::player::player_inventory::Prediction;
 use crate::{
     inventory::{
         container::{ResultContainer, SimpleContainer},
@@ -286,18 +285,15 @@ impl MenuKind for GrindstoneKind {
             return None;
         }
 
-        let clicked = behavior.slots()[slot_index].get_item(guard).clone();
-        if clicked.is_empty() {
+        let Some((clicked, mut remaining)) = behavior.quick_move_stacks(guard, slot_index) else {
             return Some(ItemStack::empty());
-        }
+        };
 
         let Some(inputs) = guard.get(ContainerId::from_arc(&self.input_container)) else {
             log::warn!("input container not locked while quick-moving in the grindstone menu");
             return Some(ItemStack::empty());
         };
         let both_inputs_filled = !inputs.get_item(0).is_empty() && !inputs.get_item(1).is_empty();
-
-        let mut remaining = clicked.clone();
         let destination = if !both_inputs_filled {
             self.input
         } else if self.player.main().contains(slot_index) {
@@ -317,14 +313,6 @@ impl MenuKind for GrindstoneKind {
         if !moved {
             return Some(ItemStack::empty());
         }
-
-        behavior.update_quick_move_source(guard, slot_index, &remaining, &clicked);
-        if remaining.count() == clicked.count() {
-            return Some(ItemStack::empty());
-        }
-        if let Some(remainder) = behavior.slots()[slot_index].on_take(guard, &remaining, player) {
-            player.add_item_or_drop_with_guard(guard, remainder, Prediction::Predicted);
-        }
-        Some(clicked)
+        Some(behavior.finish_quick_move(guard, slot_index, player, &clicked, &remaining))
     }
 }

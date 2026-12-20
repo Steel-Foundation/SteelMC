@@ -42,6 +42,17 @@ impl Ingredient {
         }
     }
 
+    /// Tests whether `item` satisfies this ingredient, ignoring stack data.
+    #[must_use]
+    pub fn test_item(&self, item: ItemRef) -> bool {
+        match self {
+            Self::Empty => false,
+            Self::Item(expected) => *expected == item,
+            Self::Tag(tag) => REGISTRY.items.is_in_tag(item, *tag),
+            Self::Choice(items) => items.contains(&item),
+        }
+    }
+
     /// Returns true if this ingredient matches an empty slot.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
