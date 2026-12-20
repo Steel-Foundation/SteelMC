@@ -67,6 +67,37 @@ pub trait ColumnCache: Clone + Default + Send + Sync {
     fn init_grid(&mut self, chunk_block_x: i32, chunk_block_z: i32, noises: &Self::Noises);
 }
 
+/// Static channel-dependency metadata for tiered Overworld-style noise evaluation.
+///
+/// Allows `NoiseChunk` to skip evaluating gated noise channels (noodle ridges,
+/// ore vein A/B) and provably-air sky corners (entrances + upper blended noise)
+/// while remaining bit-identical to evaluating all channels eagerly.
+#[derive(Debug, Clone, Copy)]
+pub struct ChannelDependencyGates {
+    /// Exclusive upper Y above which channel 0 is constant and never reads blended noise.
+    pub blended_y_max_exclusive: i32,
+    /// Minimum Y at which channel 0's sloped-cheese upper bound is valid for air culling.
+    pub min_air_cull_y: i32,
+    /// Interpolation channel gating noodle cave ridge channels (`2..=4`).
+    pub noodle_gate_channel: usize,
+    /// Inclusive lower bound of the inactive noodle range (`[-1e6, 0)` with rounding margin).
+    pub noodle_inactive_min: f32,
+    /// Inclusive upper bound of the inactive noodle range (`[-1e6, 0)` with rounding margin).
+    pub noodle_inactive_max: f32,
+    /// Interpolation channel gating ore vein ridge channels (`6..=7`).
+    pub ore_vein_gate_channel: usize,
+    /// Absolute-value threshold below which ore vein ridge channels cannot activate.
+    pub ore_vein_inactive_abs: f32,
+    /// Lower iron ore-vein Y range `[iron_y_min, iron_y_max_exclusive)`.
+    pub iron_y_min: i32,
+    /// Exclusive upper Y of iron ore veins.
+    pub iron_y_max_exclusive: i32,
+    /// Lower copper ore-vein Y range `[copper_y_min, copper_y_max_exclusive)`.
+    pub copper_y_min: i32,
+    /// Exclusive upper Y of copper ore veins.
+    pub copper_y_max_exclusive: i32,
+}
+
 /// All noise generators and density functions for a dimension.
 ///
 /// This trait abstracts over dimension-specific noise types (`OverworldNoises`,
@@ -231,6 +262,52 @@ pub trait DimensionNoises: Sized + Send + Sync {
                 &mut out[lane * count..(lane + 1) * count],
             );
         }
+    }
+
+    /// Optional tiered channel-dependency gates enabling lazy evaluation of
+    /// conditionally-used noise channels and air-culled sky corners.
+    #[must_use]
+    fn channel_dependency_gates() -> Option<ChannelDependencyGates> {
+        None
+    }
+
+    /// Computes channel-0's pre-blended sloped-cheese base density across `block_ys`
+    /// without evaluating any 3D noise. Returns `false` if unsupported.
+    fn fill_sloped_cheese_base_column(
+        &self,
+        _cache: &Self::ColumnCache,
+        _block_ys: &[i32],
+        _out: &mut [f32],
+    ) -> bool {
+        false
+    }
+
+    /// Evaluate the subset of `Interpolated` marker channels selected by `CHANNEL_MASK`.
+    ///
+    /// Channels whose bit is `0` in `CHANNEL_MASK` are left untouched in `out`.
+    fn fill_cell_corner_densities_masked<const CHANNEL_MASK: u16>(
+        &self,
+        cache: &mut Self::ColumnCache,
+        x: i32,
+        y: i32,
+        z: i32,
+        blended_noise_value: f32,
+        out: &mut [f32],
+    ) {
+        self.fill_cell_corner_densities(cache, x, y, z, blended_noise_value, out);
+    }
+
+    /// SIMD form of [`Self::fill_cell_corner_densities_masked`].
+    fn fill_cell_corner_densities_masked_y_simd<const N: usize, const CHANNEL_MASK: u16>(
+        &self,
+        cache: &mut Self::ColumnCache,
+        x: i32,
+        ys: [i32; N],
+        z: i32,
+        blended_noise_values: [f32; N],
+        out: &mut [f32],
+    ) {
+        self.fill_cell_corner_densities_y_simd(cache, x, ys, z, blended_noise_values, out);
     }
 
     /// Combine trilinearly interpolated values for `final_density`.

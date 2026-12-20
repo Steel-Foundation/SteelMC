@@ -246,13 +246,17 @@ impl TranspileContext {
         let total_count = corner_samplers.len();
         let total_count_lit = Literal::usize_unsuffixed(total_count);
 
-        // Phase 2: Generate fill_cell_corner_densities with all channels.
+        // Phase 2: Generate fill_cell_corner_densities with compile-time channel masks.
         self.fill_mode = true;
         let mut inner_stmts = Vec::with_capacity(total_count);
         for (i, inner) in corner_samplers.iter().enumerate() {
             let idx = Literal::usize_unsuffixed(i);
             let expr = self.gen_expr(inner, input, false);
-            inner_stmts.push(quote! { out[#idx] = #expr; });
+            inner_stmts.push(quote! {
+                if CHANNEL_MASK & (1_u16 << #idx) != 0 {
+                    out[#idx] = #expr;
+                }
+            });
         }
         let fill_spline_fns = mem::take(&mut self.spline_fns);
 
@@ -262,9 +266,11 @@ impl TranspileContext {
             let expr_simd = self.gen_expr_simd(inner, input, false);
             let value_simd = format_ident!("__values_simd_{i}");
             inner_stmts_simd.push(quote! {
-                let #value_simd = (#expr_simd).to_array();
-                for lane in 0..N {
-                    out[lane * INTERPOLATED_COUNT + #idx] = #value_simd[lane];
+                if CHANNEL_MASK & (1_u16 << #idx) != 0 {
+                    let #value_simd = (#expr_simd).to_array();
+                    for lane in 0..N {
+                        out[lane * INTERPOLATED_COUNT + #idx] = #value_simd[lane];
+                    }
                 }
             });
         }
@@ -376,11 +382,12 @@ impl TranspileContext {
             /// density is not positive. Check actual interpolated block values.
             pub const FINAL_DENSITY_NONPOSITIVE_CHANNELS: Option<&[usize]> = #nonpositive_channels;
 
-            /// Evaluate the inner functions of all `Interpolated` markers at a cell corner.
+            /// Evaluate the inner functions of `Interpolated` markers selected by `CHANNEL_MASK`.
             ///
             /// `out` must have length `INTERPOLATED_COUNT`.
-            #[expect(unused_variables, reason = "generated function has a fixed signature; blended_noise_value is unused in dimensions without blended noise")]
-            pub fn fill_cell_corner_densities(
+            #[expect(unused_variables, reason = "generated function has a fixed signature; blended_noise_value or channels may be unused")]
+            #[inline]
+            pub fn fill_cell_corner_densities_masked<const CHANNEL_MASK: u16>(
                 noises: &#noises,
                 cache: &#cache,
                 x: i32,
@@ -395,10 +402,35 @@ impl TranspileContext {
                 #(#inner_stmts)*
             }
 
-            /// SIMD form of [`fill_cell_corner_densities`] with a generic
-            /// compile-time batch width.
+            /// Evaluate the inner functions of all `Interpolated` markers at a cell corner.
+            ///
+            /// `out` must have length `INTERPOLATED_COUNT`.
             #[inline]
-            pub fn fill_cell_corner_densities_y_simd<const N: usize>(
+            pub fn fill_cell_corner_densities(
+                noises: &#noises,
+                cache: &#cache,
+                x: i32,
+                y: i32,
+                z: i32,
+                blended_noise_value: f32,
+                out: &mut [f32],
+            ) {
+                fill_cell_corner_densities_masked::<{ u16::MAX }>(
+                    noises,
+                    cache,
+                    x,
+                    y,
+                    z,
+                    blended_noise_value,
+                    out,
+                );
+            }
+
+            /// SIMD form of [`fill_cell_corner_densities_masked`] with a generic
+            /// compile-time batch width and channel mask.
+            #[expect(unused_variables, reason = "generated function has a fixed signature; blended_noise_values or channels may be unused")]
+            #[inline]
+            pub fn fill_cell_corner_densities_masked_y_simd<const N: usize, const CHANNEL_MASK: u16>(
                 noises: &#noises,
                 cache: &#cache,
                 x: i32,
@@ -412,6 +444,29 @@ impl TranspileContext {
                 let ys = Simd::from_array(ys.map(f64::from));
                 let blended_noise_value_v = Simd::from_array(blended_noise_values);
                 #(#inner_stmts_simd)*
+            }
+
+            /// SIMD form of [`fill_cell_corner_densities`] with a generic
+            /// compile-time batch width.
+            #[inline]
+            pub fn fill_cell_corner_densities_y_simd<const N: usize>(
+                noises: &#noises,
+                cache: &#cache,
+                x: i32,
+                ys: [i32; N],
+                z: i32,
+                blended_noise_values: [f32; N],
+                out: &mut [f32],
+            ) {
+                fill_cell_corner_densities_masked_y_simd::<N, { u16::MAX }>(
+                    noises,
+                    cache,
+                    x,
+                    ys,
+                    z,
+                    blended_noise_values,
+                    out,
+                );
             }
 
             /// Combine interpolated values for `final_density`.

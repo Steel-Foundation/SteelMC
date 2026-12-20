@@ -122,6 +122,15 @@ impl GenerationChunk<'_, TerrainPhase> {
             .write_block_batch_for_generation(ChunkStatus::Biomes, blocks);
     }
 
+    /// Flushes a full column-major terrain buffer into sections in one lock per non-air section.
+    #[inline]
+    pub(super) fn write_column_major_blocks(self, columns: &[BlockStateId], height: usize) {
+        self.chunk
+            .sections()
+            .write_column_major_blocks(columns, height);
+        self.chunk.mark_dirty();
+    }
+
     /// write a noise column heightmaps are installed separately
     #[inline]
     pub fn write_noise_column(self, x: usize, z: usize, blocks: &[(usize, BlockStateId)]) {

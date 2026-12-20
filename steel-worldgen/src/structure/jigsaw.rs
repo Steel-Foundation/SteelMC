@@ -289,9 +289,10 @@ fn cached_descending_priorities<'cache>(
     template: &TemplateData,
     cache: &'cache mut FxHashMap<Identifier, Vec<i32>>,
 ) -> &'cache [i32] {
-    cache
-        .entry(location.clone())
-        .or_insert_with(|| descending_priorities(template))
+    if !cache.contains_key(location) {
+        cache.insert(location.clone(), descending_priorities(template));
+    }
+    cache[location].as_slice()
 }
 
 fn cached_runtime_rotated_jigsaws<'cache, 'a>(
@@ -301,10 +302,16 @@ fn cached_runtime_rotated_jigsaws<'cache, 'a>(
     cache: &'cache mut JigsawRotationCache<'a>,
 ) -> &'cache [TransformedJigsaw<'a>] {
     let idx = rotation_index(rotation);
-    let by_rotation = cache
-        .entry(location.clone())
-        .or_insert_with(|| array::from_fn(|_| None));
-    by_rotation[idx].get_or_insert_with(|| transform_template_jigsaws(template, rotation))
+    if !cache
+        .get(location)
+        .is_some_and(|by_rotation| by_rotation[idx].is_some())
+    {
+        let by_rotation = cache
+            .entry(location.clone())
+            .or_insert_with(|| array::from_fn(|_| None));
+        by_rotation[idx] = Some(transform_template_jigsaws(template, rotation));
+    }
+    cache[location][idx].as_deref().unwrap_or(&[])
 }
 
 fn transform_template_jigsaws(
@@ -396,24 +403,21 @@ fn prime_duplicate_candidate_rng(
     templates: &FxHashMap<Identifier, TemplateData>,
     rotations: [Rotation; 4],
     rng: &mut LegacyRandom,
-    scratch: &mut AssemblyScratch<'_>,
+    _scratch: &mut AssemblyScratch<'_>,
 ) {
-    for _rotation in rotations {
-        if let Some(location) = element_location(element)
-            && let Some(template) = templates.get(location)
-        {
-            shuffle_jigsaw_indices_with_priority_cache(
-                location,
-                template,
-                rng,
-                &mut scratch.candidate_jigsaw_indices,
-                &mut scratch.jigsaw_order_scratch,
-                &mut scratch.jigsaw_priority_scratch,
-                &mut scratch.jigsaw_priority_cache,
-            );
+    if let Some(location) = element_location(element)
+        && let Some(template) = templates.get(location)
+    {
+        let jigsaw_count = template.jigsaws.len();
+        if jigsaw_count > 1 {
+            for _ in rotations {
+                for i in (1..jigsaw_count).rev() {
+                    let _ = rng.next_i32_bounded((i + 1) as i32);
+                }
+            }
         }
-        // Feature/Empty elements do not shuffle jigsaws; no RNG to prime here.
     }
+    // Feature/Empty elements do not shuffle jigsaws; no RNG to prime here.
 }
 
 fn feature_synthetic_jigsaw() -> TransformedJigsaw<'static> {

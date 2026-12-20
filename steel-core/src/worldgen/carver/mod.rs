@@ -27,9 +27,8 @@ use steel_worldgen::noise::{Aquifer, AquiferResult};
 use steel_worldgen::surface::{SurfaceConditionNoiseCache, SurfaceRuleContext};
 
 use crate::chunk::heightmap::Heightmap;
-use crate::worldgen::generator::vanilla::has_active_ore_vein;
+use crate::worldgen::generator::vanilla::SparseMaterialOreVeins;
 use crate::worldgen::generator::{GenerationChunk, TerrainPhase};
-use crate::worldgen::material_ore_vein_column_range;
 use crate::worldgen::surface::SurfaceSystem;
 
 pub mod canyon;
@@ -91,8 +90,8 @@ pub struct CarvingContext<'a, N: DimensionNoises> {
     pub chunk_min_x: i32,
     /// Chunk NW block Z — anchors `psl_corners`.
     pub chunk_min_z: i32,
-    /// Prefilled material ore values, ordered by local X, local Z, relative Y, then rule value.
-    pub material_ore_vein_values: Arc<[f32]>,
+    /// Sparse active material ore-vein values cached during Noise.
+    pub material_ore_vein_values: Arc<SparseMaterialOreVeins>,
     /// Positional random source and block states for material ore rules.
     pub ore_veinifier: Option<&'a OreVeinifier>,
     /// Material-rule column cache for direct filler-gap sampling.
@@ -149,29 +148,24 @@ impl<N: DimensionNoises> CarvingContext<'_, N> {
         let relative_y = (block_y - self.min_y) as usize;
         let value_height = N::material_ore_vein_value_height();
         if let Some(ore_veinifier) = self.ore_veinifier
+            && !self.material_ore_vein_values.is_empty()
             && local_x < 16
             && local_z < 16
             && relative_y < value_height
-        {
-            let column =
-                material_ore_vein_column_range(local_x, local_z, value_height * value_count);
-            let offset = column.start + relative_y * value_count;
-            if let Some(values) = self
+            && let Some(values) = self
                 .material_ore_vein_values
-                .get(offset..offset + value_count)
-                && has_active_ore_vein(values)
-            {
-                N::fill_prefilled_material_ore_vein_results(
-                    self.noises,
-                    &mut self.material_cache,
-                    ore_veinifier,
-                    values,
-                    block_x,
-                    block_y,
-                    block_z,
-                    &mut ore_vein_results,
-                );
-            }
+                .get(local_x, local_z, relative_y)
+        {
+            N::fill_prefilled_material_ore_vein_results(
+                self.noises,
+                &mut self.material_cache,
+                ore_veinifier,
+                values,
+                block_x,
+                block_y,
+                block_z,
+                &mut ore_vein_results,
+            );
         }
 
         // Surface noise inputs (same helpers build_surface uses per column).

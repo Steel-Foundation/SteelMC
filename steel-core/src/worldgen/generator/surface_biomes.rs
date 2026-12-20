@@ -90,15 +90,18 @@ impl SurfaceBiomeClasses {
 
 /// Quart biome reads for one chunk and the one-quart ring around it.
 pub(super) struct SurfaceQuartBiomes<'a> {
-    biome_data: &'a [u16],
     classes: Option<&'a SurfaceBiomeClasses>,
     chunk_quart_x: i32,
     chunk_quart_z: i32,
     min_qy: i32,
     total_quarts_y: i32,
     neighbor_biomes: &'a dyn Fn(IVec3) -> u16,
-    ring: Box<[u16]>,
+    /// Flat 6×6×`total_quarts_y` cache covering interior `[1..=4]` and 1-quart ring `0`/`5`.
+    quarts: Box<[u16]>,
     uniform_groups: Box<[UniformBiomeGroup]>,
+    /// Lazily allocated `(fx, fy, fz)` fiddle cache per `(cx, cy, cz)` quart corner so the
+    /// 16 columns sharing a quart corner don't repeat 6-round LCG hashing.
+    corner_fiddles: Vec<[f64; 3]>,
 }
 
 const QUARTS_PER_SECTION_SIDE: i32 = 4;
@@ -113,6 +116,7 @@ const UNREAD: u16 = u16::MAX;
 struct UniformBiome {
     id: u16,
     class: u16,
+    exact: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -123,7 +127,7 @@ enum UniformBiomeGroup {
 
 impl<'a> SurfaceQuartBiomes<'a> {
     pub(super) fn new(
-        biome_data: &'a [u16],
+        biome_data: &[u16],
         classes: Option<&'a SurfaceBiomeClasses>,
         section_count: usize,
         min_y: i32,
@@ -138,53 +142,74 @@ impl<'a> SurfaceQuartBiomes<'a> {
             vec![UniformBiomeGroup::Unchecked; group_count].into_boxed_slice()
         });
 
+        let mut quarts = vec![UNREAD; (RING_SIDE * RING_SIDE * total_quarts_y) as usize];
+        // Pre-populate the interior 4×4 columns so interior lookups avoid branching and division.
+        for section_idx in 0..section_count {
+            let src_sec = section_idx * QUARTS_PER_SECTION as usize;
+            let qy_sec = section_idx * QUARTS_PER_SECTION_SIDE as usize;
+            for local_qy in 0..QUARTS_PER_SECTION_SIDE as usize {
+                let qy = qy_sec + local_qy;
+                let dst_y = qy * (RING_SIDE * RING_SIDE) as usize;
+                let src_y = src_sec + local_qy * QUARTS_PER_SECTION_PLANE as usize;
+                for local_qz in 0..QUARTS_PER_SECTION_SIDE as usize {
+                    let dst = dst_y + (local_qz + 1) * RING_SIDE as usize + 1;
+                    let src = src_y + local_qz * QUARTS_PER_SECTION_SIDE as usize;
+                    quarts[dst..dst + 4].copy_from_slice(&biome_data[src..src + 4]);
+                }
+            }
+        }
+
         Self {
-            biome_data,
             classes,
             chunk_quart_x,
             chunk_quart_z,
             min_qy: min_y >> 2,
             total_quarts_y,
             neighbor_biomes,
-            ring: vec![UNREAD; (RING_SIDE * RING_SIDE * total_quarts_y) as usize].into(),
+            quarts: quarts.into_boxed_slice(),
             uniform_groups,
+            corner_fiddles: Vec::new(),
         }
     }
 
+    #[inline]
     #[expect(
         clippy::similar_names,
         reason = "quart coordinate names mirror the x/y/z axes"
     )]
     fn biome_at(&mut self, quart: IVec3) -> u16 {
         let qy = (quart.y - self.min_qy).clamp(0, self.total_quarts_y - 1);
-        let local_qx = quart.x - self.chunk_quart_x;
-        let local_qz = quart.z - self.chunk_quart_z;
+        let rx = quart.x - self.chunk_quart_x + 1;
+        let rz = quart.z - self.chunk_quart_z + 1;
 
-        if (0..QUARTS_PER_SECTION_SIDE).contains(&local_qx)
-            && (0..QUARTS_PER_SECTION_SIDE).contains(&local_qz)
-        {
-            let (section_idx, local_qy) =
-                (qy / QUARTS_PER_SECTION_SIDE, qy % QUARTS_PER_SECTION_SIDE);
-
-            return self.biome_data[(section_idx * QUARTS_PER_SECTION
-                + local_qy * QUARTS_PER_SECTION_PLANE
-                + local_qz * QUARTS_PER_SECTION_SIDE
-                + local_qx) as usize];
+        if (0..RING_SIDE).contains(&rx) && (0..RING_SIDE).contains(&rz) {
+            let slot = &mut self.quarts[((qy * RING_SIDE + rz) * RING_SIDE + rx) as usize];
+            if *slot == UNREAD {
+                *slot = (self.neighbor_biomes)(quart);
+            }
+            return *slot;
         }
 
-        let (rx, rz) = (local_qx + 1, local_qz + 1);
-        if !(0..RING_SIDE).contains(&rx) || !(0..RING_SIDE).contains(&rz) {
-            return (self.neighbor_biomes)(quart);
-        }
-
-        let slot = &mut self.ring[((qy * RING_SIDE + rz) * RING_SIDE + rx) as usize];
-        if *slot == UNREAD {
-            *slot = (self.neighbor_biomes)(quart);
-        }
-
-        *slot
+        (self.neighbor_biomes)(quart)
     }
 
+    #[inline]
+    fn group_biomes(&mut self, parent: IVec3) -> [u16; BIOME_CANDIDATE_COUNT] {
+        let mut out = [0u16; BIOME_CANDIDATE_COUNT];
+        for (i, slot) in out.iter_mut().enumerate() {
+            *slot = self.biome_at(
+                parent
+                    + IVec3::new(
+                        i32::from(i & 4 != 0),
+                        i32::from(i & 2 != 0),
+                        i32::from(i & 1 != 0),
+                    ),
+            );
+        }
+        out
+    }
+
+    #[inline]
     fn uniform_group_biome(&mut self, parent: IVec3) -> Option<UniformBiome> {
         let classes = self.classes?;
         let local = parent
@@ -216,6 +241,7 @@ impl<'a> SurfaceQuartBiomes<'a> {
     ) -> Option<UniformBiome> {
         let id = self.biome_at(parent);
         let class = classes.class(id)?;
+        let mut exact = true;
 
         for i in 1..BIOME_CANDIDATE_COUNT {
             let biome = self.biome_at(
@@ -226,25 +252,15 @@ impl<'a> SurfaceQuartBiomes<'a> {
                         i32::from(i & 1 != 0),
                     ),
             );
-            if classes.class(biome) != Some(class) {
-                return None;
+            if biome != id {
+                exact = false;
+                if classes.class(biome) != Some(class) {
+                    return None;
+                }
             }
         }
 
-        Some(UniformBiome { id, class })
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-struct BiomeCandidate {
-    y_fiddle: f64,
-    x_distance_sq: f64,
-    z_distance_sq: f64,
-}
-
-impl BiomeCandidate {
-    fn squared_distance(self, dy: f64) -> f64 {
-        self.z_distance_sq + (dy + self.y_fiddle) * (dy + self.y_fiddle) + self.x_distance_sq
+        Some(UniformBiome { id, class, exact })
     }
 }
 
@@ -257,7 +273,10 @@ pub(super) struct FuzzedBiomeColumn<'a, 'b> {
     fract_x: f64,
     fract_z: f64,
     cached_parent_y: i32,
-    candidates: [BiomeCandidate; BIOME_CANDIDATE_COUNT],
+    /// SoA candidate geometry for SIMD distance evaluation (`4` low-X + `4` high-X).
+    y_fiddle: [f64; BIOME_CANDIDATE_COUNT],
+    x_dist_sq: [f64; BIOME_CANDIDATE_COUNT],
+    z_dist_sq: [f64; BIOME_CANDIDATE_COUNT],
     rval_after_cx: [i64; 2],
     class_parent_y: i32,
     uniform_biome: Option<UniformBiome>,
@@ -282,7 +301,9 @@ impl<'a, 'b> FuzzedBiomeColumn<'a, 'b> {
             fract_x: f64::from(abs_x & 3) / 4.0,
             fract_z: f64::from(abs_z & 3) / 4.0,
             cached_parent_y: i32::MIN,
-            candidates: [BiomeCandidate::default(); BIOME_CANDIDATE_COUNT],
+            y_fiddle: [0.0; BIOME_CANDIDATE_COUNT],
+            x_dist_sq: [0.0; BIOME_CANDIDATE_COUNT],
+            z_dist_sq: [0.0; BIOME_CANDIDATE_COUNT],
             rval_after_cx: [
                 lcg_next(biome_zoom_seed, i64::from(parent_x)),
                 lcg_next(biome_zoom_seed, i64::from(parent_x + 1)),
@@ -333,16 +354,65 @@ impl<'a, 'b> FuzzedBiomeColumn<'a, 'b> {
             self.fract_z - 1.0,
         ]);
 
-        let mut rval = lcg_next_x4(rval_cx, cy_v);
-        rval = lcg_next_x4(rval, cz_v);
-        rval = lcg_next_x4(rval, cx_v);
-        rval = lcg_next_x4(rval, cy_v);
-        rval = lcg_next_x4(rval, cz_v);
-        let fx = get_fiddle_x4(rval);
-        rval = lcg_next_x4(rval, seed_v);
-        let fy = get_fiddle_x4(rval).to_array();
-        rval = lcg_next_x4(rval, seed_v);
-        let fz = get_fiddle_x4(rval);
+        let rx = self.parent_x - (self.quarts.chunk_quart_x - 1);
+        let rz = self.parent_z - (self.quarts.chunk_quart_z - 1);
+        let ry = cy - (self.quarts.min_qy - 1);
+        let in_cache = (0..GROUP_SIDE).contains(&rx)
+            && (0..GROUP_SIDE).contains(&rz)
+            && (0..self.quarts.total_quarts_y + 2).contains(&ry);
+
+        let (fx, fy, fz) = if in_cache {
+            let stride = (RING_SIDE * RING_SIDE) as usize;
+            let idx00 = (ry as usize) * stride + (rz as usize) * (RING_SIDE as usize) + rx as usize;
+            let idx01 = idx00 + RING_SIDE as usize;
+            let idx10 = idx00 + 1;
+            let idx11 = idx01 + 1;
+            if self.quarts.corner_fiddles.is_empty() {
+                let total = ((self.quarts.total_quarts_y + 2) as usize) * stride;
+                self.quarts.corner_fiddles = vec![[f64::NAN; 3]; total];
+            }
+            let f00 = self.quarts.corner_fiddles[idx00];
+            let f01 = self.quarts.corner_fiddles[idx01];
+            let f10 = self.quarts.corner_fiddles[idx10];
+            let f11 = self.quarts.corner_fiddles[idx11];
+            if !(f00[0].is_nan() || f01[0].is_nan() || f10[0].is_nan() || f11[0].is_nan()) {
+                (
+                    f64x4::from_array([f00[0], f01[0], f10[0], f11[0]]),
+                    [f00[1], f01[1], f10[1], f11[1]],
+                    f64x4::from_array([f00[2], f01[2], f10[2], f11[2]]),
+                )
+            } else {
+                let mut rval = lcg_next_x4(rval_cx, cy_v);
+                rval = lcg_next_x4(rval, cz_v);
+                rval = lcg_next_x4(rval, cx_v);
+                rval = lcg_next_x4(rval, cy_v);
+                rval = lcg_next_x4(rval, cz_v);
+                let fx = get_fiddle_x4(rval);
+                rval = lcg_next_x4(rval, seed_v);
+                let fy = get_fiddle_x4(rval).to_array();
+                rval = lcg_next_x4(rval, seed_v);
+                let fz = get_fiddle_x4(rval);
+                let fx_arr = fx.to_array();
+                let fz_arr = fz.to_array();
+                self.quarts.corner_fiddles[idx00] = [fx_arr[0], fy[0], fz_arr[0]];
+                self.quarts.corner_fiddles[idx01] = [fx_arr[1], fy[1], fz_arr[1]];
+                self.quarts.corner_fiddles[idx10] = [fx_arr[2], fy[2], fz_arr[2]];
+                self.quarts.corner_fiddles[idx11] = [fx_arr[3], fy[3], fz_arr[3]];
+                (fx, fy, fz)
+            }
+        } else {
+            let mut rval = lcg_next_x4(rval_cx, cy_v);
+            rval = lcg_next_x4(rval, cz_v);
+            rval = lcg_next_x4(rval, cx_v);
+            rval = lcg_next_x4(rval, cy_v);
+            rval = lcg_next_x4(rval, cz_v);
+            let fx = get_fiddle_x4(rval);
+            rval = lcg_next_x4(rval, seed_v);
+            let fy = get_fiddle_x4(rval).to_array();
+            rval = lcg_next_x4(rval, seed_v);
+            let fz = get_fiddle_x4(rval);
+            (fx, fy, fz)
+        };
 
         let dx = dx_v + fx;
         let dz = dz_v + fz;
@@ -351,11 +421,9 @@ impl<'a, 'b> FuzzedBiomeColumn<'a, 'b> {
 
         let slots = [base_idx, base_idx + 1, 4 + base_idx, 4 + base_idx + 1];
         for (lane, slot) in slots.into_iter().enumerate() {
-            self.candidates[slot] = BiomeCandidate {
-                y_fiddle: fy[lane],
-                x_distance_sq: x_sq[lane],
-                z_distance_sq: z_sq[lane],
-            };
+            self.y_fiddle[slot] = fy[lane];
+            self.x_dist_sq[slot] = x_sq[lane];
+            self.z_dist_sq[slot] = z_sq[lane];
         }
     }
 
@@ -363,10 +431,11 @@ impl<'a, 'b> FuzzedBiomeColumn<'a, 'b> {
     fn recompute_candidates(&mut self, parent_y: i32) {
         if self.cached_parent_y != i32::MIN && parent_y == self.cached_parent_y - 1 {
             // moving down: old low y becomes new high y
-            self.candidates[2] = self.candidates[0];
-            self.candidates[3] = self.candidates[1];
-            self.candidates[6] = self.candidates[4];
-            self.candidates[7] = self.candidates[5];
+            for (dst, src) in [(2, 0), (3, 1), (6, 4), (7, 5)] {
+                self.y_fiddle[dst] = self.y_fiddle[src];
+                self.x_dist_sq[dst] = self.x_dist_sq[src];
+                self.z_dist_sq[dst] = self.z_dist_sq[src];
+            }
             self.compute_cy_group(parent_y, false);
         } else {
             self.compute_cy_group(parent_y, false);
@@ -374,6 +443,38 @@ impl<'a, 'b> FuzzedBiomeColumn<'a, 'b> {
         }
 
         self.cached_parent_y = parent_y;
+    }
+
+    /// Returns the exact fuzzed biome at `block_y` only if at least one of the 8 enclosing
+    /// quart corners matches one of the surface-extension biomes; otherwise returns `None`
+    /// without computing LCG fiddles.
+    #[inline]
+    pub(super) fn surface_extension_biome(
+        &mut self,
+        block_y: i32,
+        eroded_badlands: u16,
+        frozen_ocean: u16,
+        deep_frozen_ocean: u16,
+    ) -> Option<u16> {
+        let is_ext = |id: u16| id == eroded_badlands || id == frozen_ocean || id == deep_frozen_ocean;
+        if let Some(uniform) = self.uniform_group_biome(block_y)
+            && uniform.exact
+        {
+            return is_ext(uniform.id).then_some(uniform.id);
+        }
+        let parent_y = (block_y - 2) >> 2;
+        let corners = self
+            .quarts
+            .group_biomes(IVec3::new(self.parent_x, parent_y, self.parent_z));
+        let first = corners[0];
+        if corners.iter().all(|&id| id == first) {
+            return is_ext(first).then_some(first);
+        }
+        if !corners.iter().any(|&id| is_ext(id)) {
+            return None;
+        }
+        let id = self.get(block_y);
+        is_ext(id).then_some(id)
     }
 
     /// exact fuzzed biome at this y
@@ -387,13 +488,27 @@ impl<'a, 'b> FuzzedBiomeColumn<'a, 'b> {
             self.recompute_candidates(parent_y);
         }
 
+        let dy_v = f64x4::from_array([fract_y, fract_y, fract_y - 1.0, fract_y - 1.0]);
+        let dy_lo = dy_v + f64x4::from_slice(&self.y_fiddle[0..4]);
+        let d_lo = (f64x4::from_slice(&self.z_dist_sq[0..4]) + dy_lo * dy_lo
+            + f64x4::from_slice(&self.x_dist_sq[0..4]))
+        .to_array();
+        let dy_hi = dy_v + f64x4::from_slice(&self.y_fiddle[4..8]);
+        let d_hi = (f64x4::from_slice(&self.z_dist_sq[4..8]) + dy_hi * dy_hi
+            + f64x4::from_slice(&self.x_dist_sq[4..8]))
+        .to_array();
+
         let mut min_i = 0usize;
-        let mut min_dist = f64::INFINITY;
-        for (i, candidate) in self.candidates.iter().enumerate() {
-            let dy = if (i & 2) == 0 { fract_y } else { fract_y - 1.0 };
-            let dist = candidate.squared_distance(dy);
+        let mut min_dist = d_lo[0];
+        for (i, &dist) in d_lo[1..].iter().enumerate() {
             if min_dist > dist {
-                min_i = i;
+                min_i = i + 1;
+                min_dist = dist;
+            }
+        }
+        for (i, &dist) in d_hi.iter().enumerate() {
+            if min_dist > dist {
+                min_i = i + 4;
                 min_dist = dist;
             }
         }

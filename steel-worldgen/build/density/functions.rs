@@ -1141,6 +1141,57 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
         .find_map(|df| find_interpolated_cell_size(df, &registry))
         .unwrap_or((4, 8));
 
+    let overworld_tiered_fns = if dimension == "overworld" {
+        quote! {
+            #[inline]
+            fn channel_dependency_gates() -> Option<steel_worldgen::density::ChannelDependencyGates> {
+                Some(steel_worldgen::density::ChannelDependencyGates {
+                    blended_y_max_exclusive: 256,
+                    min_air_cull_y: -40,
+                    noodle_gate_channel: 1,
+                    noodle_inactive_min: -999_999.0,
+                    noodle_inactive_max: -1e-4,
+                    ore_vein_gate_channel: 5,
+                    ore_vein_inactive_abs: 0.3999,
+                    iron_y_min: -60,
+                    iron_y_max_exclusive: -8,
+                    copper_y_min: 0,
+                    copper_y_max_exclusive: 50,
+                })
+            }
+
+            #[inline]
+            fn fill_sloped_cheese_base_column(
+                &self,
+                cache: &Self::ColumnCache,
+                block_ys: &[i32],
+                out: &mut [f32],
+            ) -> bool {
+                let j = cache.df_overworld__jaggedness
+                    * if cache.inline_noise_1 > 0.0 {
+                        cache.inline_noise_1
+                    } else {
+                        cache.inline_noise_1 * 0.5
+                    };
+                let f = cache.df_overworld__factor;
+                let offset = cache.df_overworld__offset;
+                for (dst, &y) in out.iter_mut().zip(block_ys) {
+                    if y >= 256 {
+                        *dst = -100.0;
+                    } else {
+                        let depth =
+                            1.5 + ((y.clamp(-64, 320) + 64) as f32) * (-3.0 / 384.0) + offset;
+                        let v = (depth + j) * f;
+                        *dst = if v > 0.0 { v } else { v * 0.25 } * 4.0;
+                    }
+                }
+                true
+            }
+        }
+    } else {
+        quote! {}
+    };
+
     // Dimensions without a router entry for these (e.g. nether, end) return `0.0`;
     // callers are expected to check `AQUIFERS_ENABLED`/`ORE_VEINS_ENABLED` first.
     let optional_router_fns: TokenStream = [
@@ -1437,6 +1488,18 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
             fn fill_cell_corner_densities_y_simd<const N: usize>(&self, cache: &mut Self::ColumnCache, x: i32, ys: [i32; N], z: i32, blended_noise_values: [f32; N], out: &mut [f32]) {
                 fill_cell_corner_densities_y_simd::<N>(self, cache, x, ys, z, blended_noise_values, out)
             }
+
+            #[inline]
+            fn fill_cell_corner_densities_masked<const CHANNEL_MASK: u16>(&self, cache: &mut Self::ColumnCache, x: i32, y: i32, z: i32, blended_noise_value: f32, out: &mut [f32]) {
+                fill_cell_corner_densities_masked::<CHANNEL_MASK>(self, cache, x, y, z, blended_noise_value, out)
+            }
+
+            #[inline]
+            fn fill_cell_corner_densities_masked_y_simd<const N: usize, const CHANNEL_MASK: u16>(&self, cache: &mut Self::ColumnCache, x: i32, ys: [i32; N], z: i32, blended_noise_values: [f32; N], out: &mut [f32]) {
+                fill_cell_corner_densities_masked_y_simd::<N, CHANNEL_MASK>(self, cache, x, ys, z, blended_noise_values, out)
+            }
+
+            #overworld_tiered_fns
 
             #[inline]
             fn combine_interpolated(&self, cache: &mut Self::ColumnCache, interpolated: &[f32], x: i32, y: i32, z: i32) -> f32 {

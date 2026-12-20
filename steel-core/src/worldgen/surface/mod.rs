@@ -510,6 +510,87 @@ impl SurfaceSystem {
         start_y + 1
     }
 
+    /// Eroded badlands extension operating directly on a flat column buffer.
+    ///
+    /// Writes `default_block` into `column` and appends `(relative_y, state)` writes
+    /// to `written` so callers can update local heightmaps without touching chunk locks.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors eroded_badlands_extension inputs for in-place column buffers"
+    )]
+    pub(crate) fn eroded_badlands_extension_in_column(
+        &self,
+        column: &mut [BlockStateId],
+        block_x: i32,
+        block_z: i32,
+        height: i32,
+        min_y: i32,
+        written: &mut Vec<(usize, BlockStateId)>,
+    ) -> i32 {
+        let pillar_buffer = f64::min(
+            (f64::from(self.badlands_surface_noise.get_value(
+                f64::from(block_x),
+                0.0,
+                f64::from(block_z),
+            )) * 8.25)
+                .abs(),
+            f64::from(
+                self.badlands_pillar_noise.get_value(
+                    f64::from(block_x) * 0.2,
+                    0.0,
+                    f64::from(block_z) * 0.2,
+                ) * 15.0_f32,
+            ),
+        );
+
+        if pillar_buffer <= 0.0 {
+            return height;
+        }
+
+        let pillar_floor = (f64::from(self.badlands_pillar_roof_noise.get_value(
+            f64::from(block_x) * 0.75,
+            0.0,
+            f64::from(block_z) * 0.75,
+        )) * 1.5)
+            .abs();
+
+        let extension_top = 64.0
+            + f64::min(
+                pillar_buffer * pillar_buffer * 2.5,
+                (pillar_floor * 50.0).ceil() + 24.0,
+            );
+        let start_y = extension_top.floor() as i32;
+
+        if height > start_y {
+            return height;
+        }
+
+        for y in (min_y..=start_y).rev() {
+            let rel_y = (y - min_y) as usize;
+            let state = column.get(rel_y).copied().unwrap_or(BlockStateId(0));
+            if state == self.default_block {
+                break;
+            }
+            if state.get_block().config.liquid {
+                return height;
+            }
+        }
+
+        for y in (min_y..=start_y).rev() {
+            let rel_y = (y - min_y) as usize;
+            let Some(slot) = column.get_mut(rel_y) else {
+                break;
+            };
+            if !slot.is_air() {
+                break;
+            }
+            *slot = self.default_block;
+            written.push((rel_y, self.default_block));
+        }
+
+        start_y + 1
+    }
+
     /// Frozen ocean iceberg extension — adds packed ice and snow blocks.
     ///
     /// Collects the same writes as vanilla's `SurfaceSystem.frozenOceanExtension()`.

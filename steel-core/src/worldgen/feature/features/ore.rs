@@ -129,13 +129,31 @@ impl FeatureDecorationRunner {
             return false;
         };
         let profile = OreFeatureProfile::new(config.size);
-        let mut placed = 0_u64;
-        let mut tested = OreTestedPositions::with_capacity(search_volume.tested_position_count);
         let targets = ResolvedOreTargets::from_config(registry, config);
         let batch_no_air_exposure = config.discard_chance_on_air_exposure <= 0.0;
-        let mut pending_no_air_sections = SmallVec::<[PendingOreSection; 8]>::new();
         let min_y = region.min_y();
         let height = region.height();
+
+        let mut placed = 0_u64;
+        if profile.stats().is_none()
+            && batch_no_air_exposure
+            && let Some(fast_placed) = Self::try_place_batched_ore_bitmask(
+                region,
+                registry,
+                &targets,
+                &vein_nodes,
+                x_start,
+                y_start,
+                z_start,
+                min_y,
+                height,
+            )
+        {
+            return fast_placed > 0;
+        }
+
+        let mut tested = OreTestedPositions::with_capacity(search_volume.tested_position_count);
+        let mut pending_no_air_sections = SmallVec::<[PendingOreSection; 8]>::new();
 
         {
             let mut sections = region.bulk_section_access_for_ore(profile.stats());
@@ -292,34 +310,10 @@ impl FeatureDecorationRunner {
                 i64::from(y_max) - i64::from(y_start),
                 i64::from(z_max) - i64::from(z_start),
             );
-            let size_xz_y_usize = usize::try_from(search_volume.size_xz_y).ok();
-            let direct_tested = max_tested_index.is_some() && size_xz_y_usize.is_some();
+            let direct_tested =
+                max_tested_index.is_some() && usize::try_from(search_volume.size_xz_y).is_ok();
             if let Some(max_index) = max_tested_index {
                 tested.ensure_index_capacity(max_index);
-            }
-            let z_step = size_xz_y_usize.unwrap_or(0);
-
-            if !PROFILE && batch_no_air_exposure && direct_tested {
-                collect_batched_ore_node_candidates(
-                    node[0],
-                    radius,
-                    x_min,
-                    x_max,
-                    y_min,
-                    z_min,
-                    x_start,
-                    y_start,
-                    min_y,
-                    search_volume.size_xz,
-                    z_offset_start * search_volume.size_xz_y,
-                    z_step,
-                    y_dists,
-                    z_dists,
-                    tested.words.as_mut_slice(),
-                    pending_no_air_sections,
-                    &mut active_section,
-                );
-                continue;
             }
 
             for x in x_min..=x_max {
@@ -406,6 +400,243 @@ impl FeatureDecorationRunner {
         }
 
         placed
+    }
+
+    /// Fast bitmask-OR path for no-air-exposure ores whose Z span fits in a `u64`.
+    ///
+    /// Returns `None` if the Z span exceeds 64 blocks so callers can fall back to the
+    /// general bitset loop.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "keeps the bitmask ore rasterizer and section flush together without extra indirection"
+    )]
+    fn try_place_batched_ore_bitmask(
+        region: &mut WorldGenRegion<'_>,
+        registry: &Registry,
+        targets: &ResolvedOreTargets,
+        vein_nodes: &[[f64; 4]],
+        x_start: i32,
+        y_start: i32,
+        z_start: i32,
+        min_y: i32,
+        height: i32,
+    ) -> Option<u64> {
+        let max_y = min_y + height - 1;
+        let mut all_x_min = i32::MAX;
+        let mut all_x_max = i32::MIN;
+        let mut all_y_min = i32::MAX;
+        let mut all_y_max = i32::MIN;
+        let mut all_z_min = i32::MAX;
+        let mut all_z_max = i32::MIN;
+
+        for &node in vein_nodes {
+            let radius = node[3];
+            if radius < 0.0 {
+                continue;
+            }
+            let raw_y_min = fast_floor(node[1] - radius).max(y_start);
+            let raw_y_max = fast_floor(node[1] + radius).max(raw_y_min);
+            let y_min = raw_y_min.max(min_y);
+            let y_max = raw_y_max.min(max_y);
+            if y_min > y_max {
+                continue;
+            }
+            let x_min = fast_floor(node[0] - radius).max(x_start);
+            let x_max = fast_floor(node[0] + radius).max(x_min);
+            let z_min = fast_floor(node[2] - radius).max(z_start);
+            let z_max = fast_floor(node[2] + radius).max(z_min);
+            all_x_min = all_x_min.min(x_min);
+            all_x_max = all_x_max.max(x_max);
+            all_y_min = all_y_min.min(y_min);
+            all_y_max = all_y_max.max(y_max);
+            all_z_min = all_z_min.min(z_min);
+            all_z_max = all_z_max.max(z_max);
+        }
+
+        if all_x_min > all_x_max {
+            return Some(0);
+        }
+
+        let z_len = usize::try_from(i64::from(all_z_max) - i64::from(all_z_min) + 1).ok()?;
+        if z_len > u64::BITS as usize {
+            return None;
+        }
+        let x_len = usize::try_from(i64::from(all_x_max) - i64::from(all_x_min) + 1).ok()?;
+        let y_len = usize::try_from(i64::from(all_y_max) - i64::from(all_y_min) + 1).ok()?;
+        let row_count = x_len.checked_mul(y_len)?;
+
+        let mut tested_rows = SmallVec::<[u64; 128]>::from_elem(0_u64, row_count);
+        let mut y_dists = SmallVec::<[f64; 16]>::new();
+        let mut z_dists = SmallVec::<[f64; 16]>::new();
+
+        for &node in vein_nodes {
+            let radius = node[3];
+            if radius < 0.0 {
+                continue;
+            }
+            let raw_y_min = fast_floor(node[1] - radius).max(y_start);
+            let raw_y_max = fast_floor(node[1] + radius).max(raw_y_min);
+            let y_min = raw_y_min.max(min_y);
+            let y_max = raw_y_max.min(max_y);
+            if y_min > y_max {
+                continue;
+            }
+            let x_min = fast_floor(node[0] - radius).max(x_start);
+            let x_max = fast_floor(node[0] + radius).max(x_min);
+            let z_min = fast_floor(node[2] - radius).max(z_start);
+            let z_max = fast_floor(node[2] + radius).max(z_min);
+
+            y_dists.clear();
+            y_dists.extend((y_min..=y_max).map(|y| {
+                let d = (f64::from(y) + 0.5 - node[1]) / radius;
+                d * d
+            }));
+            z_dists.clear();
+            z_dists.extend((z_min..=z_max).map(|z| {
+                let d = (f64::from(z) + 0.5 - node[2]) / radius;
+                d * d
+            }));
+
+            let z_count = z_dists.len();
+            let z_base_bit = (z_min - all_z_min) as usize;
+            let y_base_off = (y_min - all_y_min) as usize;
+            let center_z = node[2] - 0.5;
+
+            for x in x_min..=x_max {
+                let x_dist = (f64::from(x) + 0.5 - node[0]) / radius;
+                let x_dist_sq = x_dist * x_dist;
+                if x_dist_sq >= 1.0 {
+                    continue;
+                }
+                let x_row_base = (x - all_x_min) as usize * y_len + y_base_off;
+
+                for (y_step, &y_dist_sq) in y_dists.iter().enumerate() {
+                    let xy_dist_sq = x_dist_sq + y_dist_sq;
+                    if xy_dist_sq >= 1.0 {
+                        continue;
+                    }
+                    let rem = (1.0 - xy_dist_sq).sqrt() * radius;
+                    let est_lo = ((center_z - rem).ceil() as i32).clamp(z_min, z_max + 1);
+                    let est_hi = ((center_z + rem).floor() as i32).clamp(z_min - 1, z_max);
+                    let mut lo = (est_lo - z_min) as usize;
+                    let mut hi = (est_hi - z_min + 1).max(0) as usize;
+
+                    // Verify exact IEEE-754 boundary against vanilla's `xy_dist_sq + z_dist_sq < 1.0`.
+                    while lo > 0 && xy_dist_sq + z_dists[lo - 1] < 1.0 {
+                        lo -= 1;
+                    }
+                    while lo < z_count && !(xy_dist_sq + z_dists[lo] < 1.0) {
+                        lo += 1;
+                    }
+                    if lo >= z_count {
+                        continue;
+                    }
+                    hi = hi.max(lo + 1).min(z_count);
+                    while hi < z_count && xy_dist_sq + z_dists[hi] < 1.0 {
+                        hi += 1;
+                    }
+                    while hi > lo && !(xy_dist_sq + z_dists[hi - 1] < 1.0) {
+                        hi -= 1;
+                    }
+
+                    let count = hi - lo;
+                    let mask = if count == u64::BITS as usize {
+                        u64::MAX
+                    } else {
+                        ((1_u64 << count) - 1) << (z_base_bit + lo)
+                    };
+                    tested_rows[x_row_base + y_step] |= mask;
+                }
+            }
+        }
+
+        let mut sections = region.bulk_section_access_for_ore(None);
+        let height_dependent = targets.is_height_dependent();
+        let mut last_lookup: Option<(BlockStateId, Option<BlockStateId>)> = None;
+        let mut positions = SmallVec::<[PackedSectionBlockPos; 256]>::new();
+        let mut placed = 0_u64;
+
+        let min_chunk_x = SectionPos::block_to_section_coord(all_x_min);
+        let max_chunk_x = SectionPos::block_to_section_coord(all_x_max);
+        let min_chunk_z = SectionPos::block_to_section_coord(all_z_min);
+        let max_chunk_z = SectionPos::block_to_section_coord(all_z_max);
+        let min_section = ((all_y_min - min_y) as usize) >> 4;
+        let max_section = ((all_y_max - min_y) as usize) >> 4;
+
+        for chunk_x in min_chunk_x..=max_chunk_x {
+            let x_lo = all_x_min.max(chunk_x * 16);
+            let x_hi = all_x_max.min(chunk_x * 16 + 15);
+            for chunk_z in min_chunk_z..=max_chunk_z {
+                let z_lo = all_z_min.max(chunk_z * 16);
+                let z_hi = all_z_max.min(chunk_z * 16 + 15);
+                let z_bit_lo = (z_lo - all_z_min) as usize;
+                let z_bit_count = (z_hi - z_lo + 1) as usize;
+                let z_mask = if z_bit_count == u64::BITS as usize {
+                    u64::MAX
+                } else {
+                    ((1_u64 << z_bit_count) - 1) << z_bit_lo
+                };
+
+                for section_index in min_section..=max_section {
+                    let sec_min_y = min_y + (section_index as i32) * 16;
+                    let y_lo = all_y_min.max(sec_min_y);
+                    let y_hi = all_y_max.min(sec_min_y + 15);
+                    positions.clear();
+
+                    for x in x_lo..=x_hi {
+                        let local_x = (x & 15) as u8;
+                        let x_row_base = (x - all_x_min) as usize * y_len;
+                        for y in y_lo..=y_hi {
+                            let mut bits =
+                                tested_rows[x_row_base + (y - all_y_min) as usize] & z_mask;
+                            if bits == 0 {
+                                continue;
+                            }
+                            let local_y = (y & 15) as u8;
+                            while bits != 0 {
+                                let tz = bits.trailing_zeros() as i32;
+                                bits &= bits - 1;
+                                let z = all_z_min + tz;
+                                let Some(pos) = PackedSectionBlockPos::from_local_xyz(
+                                    local_x,
+                                    local_y,
+                                    (z & 15) as u8,
+                                ) else {
+                                    panic!("masked ore section-local position escaped section");
+                                };
+                                positions.push(pos);
+                            }
+                        }
+                    }
+
+                    if !positions.is_empty() {
+                        placed += sections.replace_ore_target_block_states_in_section(
+                            chunk_x,
+                            chunk_z,
+                            section_index,
+                            &positions,
+                            |block_state, y| {
+                                if !height_dependent
+                                    && let Some((cached_state, cached_replacement)) = last_lookup
+                                    && cached_state == block_state
+                                {
+                                    return cached_replacement;
+                                }
+                                let replacement =
+                                    targets.matching_replacement(registry, block_state, y);
+                                if !height_dependent {
+                                    last_lookup = Some((block_state, replacement));
+                                }
+                                replacement
+                            },
+                        );
+                    }
+                }
+            }
+        }
+
+        Some(placed)
     }
 
     pub(in crate::worldgen::feature) fn place_scattered_ore_feature(
@@ -772,83 +1003,6 @@ impl ResolvedOreTarget {
             ResolvedOreRuleTest::AnyOf(rules) => rules
                 .iter()
                 .any(|rule| Self::matches_rule(rule, block_id, y)),
-        }
-    }
-}
-
-#[inline(never)]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "isolated hot inner loop to prevent register spills inside do_place_ore"
-)]
-fn collect_batched_ore_node_candidates(
-    node_x: f64,
-    radius: f64,
-    x_min: i32,
-    x_max: i32,
-    y_min: i32,
-    z_min: i32,
-    x_start: i32,
-    y_start: i32,
-    min_y: i32,
-    size_xz: i64,
-    z_base_offset: i64,
-    z_step: usize,
-    y_dists: &[f64],
-    z_dists: &[f64],
-    tested_words: &mut [u64],
-    pending_no_air_sections: &mut SmallVec<[PendingOreSection; 8]>,
-    active_section: &mut Option<(PendingOreSectionKey, usize)>,
-) {
-    for x in x_min..=x_max {
-        let x_distance = (f64::from(x) + 0.5 - node_x) / radius;
-        let x_distance_squared = x_distance * x_distance;
-        if x_distance_squared >= 1.0 {
-            continue;
-        }
-        let x_offset = i64::from(x) - i64::from(x_start);
-        let chunk_x = SectionPos::block_to_section_coord(x);
-        let local_x = (x & 15) as u8;
-
-        for (y_step, &y_distance_squared) in y_dists.iter().enumerate() {
-            let x_y_distance_squared = x_distance_squared + y_distance_squared;
-            if x_y_distance_squared >= 1.0 {
-                continue;
-            }
-            let y = y_min + y_step as i32;
-            let y_offset = i64::from(y) - i64::from(y_start);
-            let section_index = ((y - min_y) as usize) >> 4;
-            let local_y = (y & 15) as u8;
-            let mut tested_index = (x_offset + y_offset * size_xz + z_base_offset) as usize;
-
-            for (z_step_i, &z_distance_squared) in z_dists.iter().enumerate() {
-                if x_y_distance_squared + z_distance_squared < 1.0 {
-                    let word_index = tested_index / u64::BITS as usize;
-                    let mask = 1_u64 << (tested_index % u64::BITS as usize);
-                    let word = &mut tested_words[word_index];
-                    if *word & mask == 0 {
-                        *word |= mask;
-                        let z = z_min + z_step_i as i32;
-                        let section_key = PendingOreSectionKey {
-                            chunk_x,
-                            chunk_z: SectionPos::block_to_section_coord(z),
-                            section_index,
-                        };
-                        let Some(pos) =
-                            PackedSectionBlockPos::from_local_xyz(local_x, local_y, (z & 15) as u8)
-                        else {
-                            panic!("masked ore section-local position escaped section");
-                        };
-                        push_pending_ore_position_cached(
-                            pending_no_air_sections,
-                            active_section,
-                            section_key,
-                            pos,
-                        );
-                    }
-                }
-                tested_index += z_step;
-            }
         }
     }
 }

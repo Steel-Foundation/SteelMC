@@ -689,6 +689,53 @@ impl Sections {
         sources
     }
 
+    /// Writes a full chunk's column-major block buffer (`[local_x * 16 + local_z][relative_y]`)
+    /// into sections, locking each non-air section once and keeping homogeneous sections compact.
+    pub(crate) fn write_column_major_blocks(&self, columns: &[BlockStateId], height: usize) {
+        const DIM: usize = BlockPalette::SIZE;
+        let air = BlockStateId::default();
+
+        for (section_idx, holder) in self.sections.iter().enumerate() {
+            let y_base = section_idx * DIM;
+            let first = columns[y_base];
+            let mut homogeneous = true;
+            'check: for col in 0..(DIM * DIM) {
+                let slice = &columns[col * height + y_base..col * height + y_base + DIM];
+                for &state in slice {
+                    if state != first {
+                        homogeneous = false;
+                        break 'check;
+                    }
+                }
+            }
+
+            if homogeneous {
+                if first != air {
+                    let mut guard = holder.write();
+                    guard.states = BlockPalette::Homogeneous(first);
+                    guard.recalculate_counts();
+                }
+                continue;
+            }
+
+            let mut guard = holder.write();
+            guard.states.enter_building_mode();
+            let Some(cube) = guard.states.as_building_slice_mut() else {
+                unreachable!("just entered building mode")
+            };
+            for local_x in 0..DIM {
+                for local_z in 0..DIM {
+                    let col_slice =
+                        &columns[(local_x * DIM + local_z) * height + y_base..];
+                    let xz_base = local_z * DIM + local_x;
+                    for local_y in 0..DIM {
+                        cube[local_y * DIM * DIM + xz_base] = col_slice[local_y];
+                    }
+                }
+            }
+        }
+    }
+
     /// Writes multiple blocks in one column, holding each section's write guard
     /// across all writes to that section. Most efficient when blocks are grouped
     /// by section (e.g. descending `relative_y` from a top-to-bottom scan).
@@ -861,6 +908,10 @@ impl ChunkSection {
     #[must_use]
     pub(crate) const fn states(&self) -> &BlockPalette {
         &self.states
+    }
+
+    pub(crate) const fn states_mut(&mut self) -> &mut BlockPalette {
+        &mut self.states
     }
 
     /// Reads a random-tick sample, skipping certified immutable Vanilla air.

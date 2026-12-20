@@ -1,9 +1,9 @@
 use std::path::Path;
 use std::simd::{f64x4, i64x4, num::SimdInt};
-use std::{cell::Cell, iter, marker::PhantomData, sync::Arc};
+use std::{cell::Cell, marker::PhantomData, sync::Arc};
 
 use glam::{DVec3, IVec3};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 use steel_math::lerp2;
@@ -46,12 +46,128 @@ use crate::worldgen::generator::surface_biomes::{
 use crate::worldgen::generator::{
     ChunkGenerator, GenerationChunk, TerrainPhase, worldgen_region_random_from_splitter,
 };
-use crate::worldgen::material_ore_vein_column_range;
 use crate::worldgen::region::WorldGenRegion;
 use crate::worldgen::structure::{StructureGenerator, create_structures};
 use crate::worldgen::surface::SurfaceSystem;
 
 const CARVER_SOURCE_CHUNK_COUNT: usize = 17 * 17;
+
+/// Sparse storage for active material ore-vein values (blocks with positive vein density).
+///
+/// Most chunks have zero active ore-vein blocks, so storing only active positions avoids
+/// allocating and zeroing ~460 KiB per overworld chunk.
+#[derive(Clone, Default)]
+pub struct SparseMaterialOreVeins {
+    value_count: usize,
+    offsets: FxHashMap<u32, u32>,
+    values: Vec<f32>,
+}
+
+impl SparseMaterialOreVeins {
+    fn new(value_count: usize) -> Self {
+        Self {
+            value_count,
+            offsets: FxHashMap::default(),
+            values: Vec::new(),
+        }
+    }
+
+    #[inline]
+    const fn pack_key(local_x: usize, local_z: usize, relative_y: usize) -> u32 {
+        ((local_x as u32) << 20) | ((local_z as u32) << 16) | (relative_y as u32)
+    }
+
+    /// Returns `true` if no block in the chunk has an active material ore vein.
+    #[inline]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.offsets.is_empty()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn insert(&mut self, local_x: usize, local_z: usize, relative_y: usize, values: &[f32]) {
+        debug_assert_eq!(values.len(), self.value_count);
+        let offset = self.values.len() as u32;
+        self.values.extend_from_slice(values);
+        self.offsets
+            .insert(Self::pack_key(local_x, local_z, relative_y), offset);
+    }
+
+    /// Returns the prefilled material ore-vein values for `(local_x, local_z, relative_y)`
+    /// if that block has an active ore vein.
+    #[inline]
+    #[must_use]
+    pub fn get(&self, local_x: usize, local_z: usize, relative_y: usize) -> Option<&[f32]> {
+        if self.offsets.is_empty() {
+            return None;
+        }
+        let &offset = self
+            .offsets
+            .get(&Self::pack_key(local_x, local_z, relative_y))?;
+        let start = offset as usize;
+        self.values.get(start..start + self.value_count)
+    }
+}
+
+/// Column-major in-memory block + heightmap buffer shared across Noise and Surface
+/// during `build_terrain` to avoid per-column section lock acquisitions and `[y][z][x]`
+/// cache-line striding.
+struct TerrainColumnBuffer {
+    blocks: Vec<BlockStateId>,
+    min_y: i32,
+    height: usize,
+    ocean_floor_wg: Heightmap,
+    world_surface_wg: Heightmap,
+}
+
+impl TerrainColumnBuffer {
+    fn new(chunk_min_y: i32, chunk_height: i32, noise_min_y: i32, noise_height: i32) -> Self {
+        let height_usize = chunk_height as usize;
+        Self {
+            blocks: vec![BlockStateId::default(); 16 * 16 * height_usize],
+            min_y: chunk_min_y,
+            height: height_usize,
+            ocean_floor_wg: Heightmap::new(HeightmapType::OceanFloorWg, noise_min_y, noise_height),
+            world_surface_wg: Heightmap::new(
+                HeightmapType::WorldSurfaceWg,
+                noise_min_y,
+                noise_height,
+            ),
+        }
+    }
+
+    #[inline]
+    fn column_range(&self, local_x: usize, local_z: usize) -> std::ops::Range<usize> {
+        let start = (local_x * 16 + local_z) * self.height;
+        start..start + self.height
+    }
+
+    fn update_heightmaps_for_writes(
+        &mut self,
+        min_y: i32,
+        local_x: usize,
+        local_z: usize,
+        writes: &[(usize, BlockStateId)],
+    ) {
+        let col_start = (local_x * 16 + local_z) * self.height;
+        let column = &self.blocks[col_start..col_start + self.height];
+        let get_block = |_lx: usize, scan_y: i32, _lz: usize| column[(scan_y - min_y) as usize];
+
+        for heightmap in [&mut self.ocean_floor_wg, &mut self.world_surface_wg] {
+            let mut first_available = heightmap.get_first_available(local_x, local_z);
+            for &(relative_y, state) in writes {
+                let y = min_y + relative_y as i32;
+                if y <= first_available - 2 {
+                    continue;
+                }
+                if heightmap.update(local_x, y, local_z, state, get_block) {
+                    first_available = heightmap.get_first_available(local_x, local_z);
+                }
+            }
+        }
+    }
+}
 
 /// Associates a dimension's statically typed Aquifer with its transient erased state.
 ///
@@ -64,14 +180,14 @@ pub trait VanillaPostNoiseStateType: DimensionNoises + 'static {
     /// Wraps the Noise-stage state for the remaining Terrain work.
     fn wrap_post_noise_state(
         aquifer: Aquifer<Self>,
-        material_ore_vein_values: Arc<[f32]>,
+        material_ore_vein_values: Arc<SparseMaterialOreVeins>,
     ) -> Self::State;
 
     /// Recovers the concrete Aquifer at a later generation stage.
     fn post_noise_aquifer(state: &mut Self::State) -> &mut Aquifer<Self>;
 
-    /// Material ore values ordered by local X, local Z, relative Y, then rule value.
-    fn material_ore_vein_values(state: &mut Self::State) -> Arc<[f32]>;
+    /// Sparse active material ore-vein values cached during Noise.
+    fn material_ore_vein_values(state: &mut Self::State) -> Arc<SparseMaterialOreVeins>;
 }
 
 /// Where a dimension's spawn search starts: vanilla's `NoiseBasedChunkGenerator.getOrigin`,
@@ -101,7 +217,7 @@ impl NoiseSpawnTarget for EndNoises {}
 #[doc(hidden)]
 pub struct SteelPostNoiseState<N: DimensionNoises> {
     aquifer: Aquifer<N>,
-    material_ore_vein_values: Arc<[f32]>,
+    material_ore_vein_values: Arc<SparseMaterialOreVeins>,
 }
 
 // SAFETY: Each key uniquely identifies this exact Steel-owned specialization.
@@ -128,7 +244,7 @@ macro_rules! impl_post_noise_state_type {
 
             fn wrap_post_noise_state(
                 aquifer: Aquifer<Self>,
-                material_ore_vein_values: Arc<[f32]>,
+                material_ore_vein_values: Arc<SparseMaterialOreVeins>,
             ) -> Self::State {
                 SteelPostNoiseState {
                     aquifer,
@@ -140,7 +256,7 @@ macro_rules! impl_post_noise_state_type {
                 &mut state.aquifer
             }
 
-            fn material_ore_vein_values(state: &mut Self::State) -> Arc<[f32]> {
+            fn material_ore_vein_values(state: &mut Self::State) -> Arc<SparseMaterialOreVeins> {
                 Arc::clone(&state.material_ore_vein_values)
             }
         }
@@ -304,10 +420,19 @@ impl<N: VanillaPostNoiseStateType> VanillaGenerator<N> {
     fn preliminary_surface_corners(
         &self,
         chunk: GenerationChunk<'_, TerrainPhase>,
+        retained_aquifer: Option<&mut Aquifer<N>>,
         chunk_min_x: i32,
         chunk_min_z: i32,
     ) -> PreliminarySurfaceCorners {
         let noises = &*self.noises;
+        if let Some(aquifer) = retained_aquifer {
+            return PreliminarySurfaceCorners {
+                nw: aquifer.preliminary_surface_level(noises, chunk_min_x, chunk_min_z),
+                ne: aquifer.preliminary_surface_level(noises, chunk_min_x + 16, chunk_min_z),
+                sw: aquifer.preliminary_surface_level(noises, chunk_min_x, chunk_min_z + 16),
+                se: aquifer.preliminary_surface_level(noises, chunk_min_x + 16, chunk_min_z + 16),
+            };
+        }
         if let Some(corners) = chunk.with_post_noise_state_mut::<N::State, _>(|state| {
             let aquifer = N::post_noise_aquifer(state);
             PreliminarySurfaceCorners {
@@ -355,6 +480,780 @@ impl<N: VanillaPostNoiseStateType> VanillaGenerator<N> {
         }
 
         y - *next_ceiling_y + 1
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "mirrors Vanilla's terrain fill stage"
+    )]
+    fn fill_from_noise_into(
+        &self,
+        chunk: GenerationChunk<'_, TerrainPhase>,
+        beardifier: Option<&Beardifier>,
+        mut terrain_buf: Option<&mut TerrainColumnBuffer>,
+    ) -> (Aquifer<N>, Arc<SparseMaterialOreVeins>) {
+        let pos = chunk.pos();
+        let chunk_min_x = pos.0.x * 16;
+        let chunk_min_z = pos.0.y * 16;
+
+        let min_y = N::Settings::MIN_Y;
+        let height = N::Settings::HEIGHT;
+
+        let mut noise_chunk = NoiseChunk::<N>::new(chunk_min_x, chunk_min_z);
+        let noises = &*self.noises;
+
+        let mut column_cache = N::ColumnCache::default();
+        column_cache.init_grid(chunk_min_x, chunk_min_z, noises);
+
+        let default_block_id = self.default_block_id;
+        let mut aquifer = Aquifer::<N>::new(
+            chunk_min_x,
+            chunk_min_z,
+            min_y,
+            height,
+            &self.splitter,
+            noises,
+            &self.preliminary_surface,
+            // Aquifer samples at arbitrary (x,z) outside the chunk, so it needs its own cache
+            column_cache.clone(),
+        );
+
+        let mut prev_x: usize = usize::MAX;
+        let mut prev_z: usize = usize::MAX;
+        let mut col_base: usize = 0;
+        let mut ocean_floor_complete = false;
+        let mut world_surface_complete = false;
+
+        let material_value_count = N::material_ore_vein_value_count();
+        let material_value_height = if material_value_count == 0 {
+            0
+        } else {
+            N::material_ore_vein_value_height()
+        };
+        let unsampled_air_min_y = aquifer.unsampled_air_min_y();
+
+        let mut material_ore_vein_values = SparseMaterialOreVeins::new(material_value_count);
+        let mut material_scratch = SmallVec::<[f32; 4]>::from_elem(0.0_f32, material_value_count);
+        let mut material_cache = N::ColumnCache::default();
+
+        if let Some(buf) = terrain_buf.as_deref_mut() {
+            let buf_min_y = buf.min_y;
+            let buf_height = buf.height;
+            noise_chunk.fill(
+                noises,
+                &mut column_cache,
+                beardifier,
+                unsampled_air_min_y,
+                &self.corner_columns,
+                |local_x, world_y, local_z, density, interpolated, _| {
+                    if local_x != prev_x || local_z != prev_z {
+                        prev_x = local_x;
+                        prev_z = local_z;
+                        col_base = (local_x * 16 + local_z) * buf_height;
+                        ocean_floor_complete = false;
+                        world_surface_complete = false;
+                    }
+
+                    let relative_y = (world_y - min_y) as usize;
+                    let world_x = chunk_min_x + local_x as i32;
+                    let world_z = chunk_min_z + local_z as i32;
+
+                    let substance = aquifer.compute_substance(
+                        noises,
+                        world_x,
+                        world_y,
+                        world_z,
+                        f64::from(density),
+                    );
+                    let placed_state = match substance {
+                        AquiferResult::Solid => {
+                            if material_value_count != 0
+                                && !interpolated.is_empty()
+                                && relative_y < material_value_height
+                            {
+                                noises.fill_material_ore_vein_values(
+                                    &mut material_cache,
+                                    interpolated,
+                                    world_x,
+                                    world_y,
+                                    world_z,
+                                    material_scratch.as_mut_slice(),
+                                );
+                                if has_active_ore_vein(material_scratch.as_slice()) {
+                                    material_ore_vein_values.insert(
+                                        local_x,
+                                        local_z,
+                                        relative_y,
+                                        material_scratch.as_slice(),
+                                    );
+                                }
+                            }
+                            default_block_id
+                        }
+                        AquiferResult::Fluid(id) => {
+                            if aquifer.should_schedule_fluid_update() && id.has_fluid() {
+                                chunk.mark_pos_for_postprocessing(BlockPos::new(
+                                    world_x, world_y, world_z,
+                                ));
+                            }
+                            id
+                        }
+                        AquiferResult::Air => return,
+                    };
+
+                    let buf_rel_y = (world_y - buf_min_y) as usize;
+                    buf.blocks[col_base + buf_rel_y] = placed_state;
+                    ocean_floor_complete = ocean_floor_complete
+                        || buf.ocean_floor_wg.update_for_initial_fill(
+                            local_x,
+                            world_y,
+                            local_z,
+                            placed_state,
+                        );
+                    world_surface_complete = world_surface_complete
+                        || buf.world_surface_wg.update_for_initial_fill(
+                            local_x,
+                            world_y,
+                            local_z,
+                            placed_state,
+                        );
+                },
+            );
+        } else {
+            let mut ocean_floor_wg = Heightmap::new(HeightmapType::OceanFloorWg, min_y, height);
+            let mut world_surface_wg = Heightmap::new(HeightmapType::WorldSurfaceWg, min_y, height);
+            let mut pending_writes: Vec<(usize, BlockStateId)> =
+                Vec::with_capacity(height as usize);
+            noise_chunk.fill(
+                noises,
+                &mut column_cache,
+                beardifier,
+                unsampled_air_min_y,
+                &self.corner_columns,
+                |local_x, world_y, local_z, density, interpolated, _| {
+                    if local_x != prev_x || local_z != prev_z {
+                        if !pending_writes.is_empty() {
+                            chunk.write_noise_column(prev_x, prev_z, &pending_writes);
+                            pending_writes.clear();
+                        }
+                        prev_x = local_x;
+                        prev_z = local_z;
+                        ocean_floor_complete = false;
+                        world_surface_complete = false;
+                    }
+
+                    let relative_y = (world_y - min_y) as usize;
+                    let world_x = chunk_min_x + local_x as i32;
+                    let world_z = chunk_min_z + local_z as i32;
+
+                    let substance = aquifer.compute_substance(
+                        noises,
+                        world_x,
+                        world_y,
+                        world_z,
+                        f64::from(density),
+                    );
+                    let placed_state = match substance {
+                        AquiferResult::Solid => {
+                            if material_value_count != 0
+                                && !interpolated.is_empty()
+                                && relative_y < material_value_height
+                            {
+                                noises.fill_material_ore_vein_values(
+                                    &mut material_cache,
+                                    interpolated,
+                                    world_x,
+                                    world_y,
+                                    world_z,
+                                    material_scratch.as_mut_slice(),
+                                );
+                                if has_active_ore_vein(material_scratch.as_slice()) {
+                                    material_ore_vein_values.insert(
+                                        local_x,
+                                        local_z,
+                                        relative_y,
+                                        material_scratch.as_slice(),
+                                    );
+                                }
+                            }
+                            default_block_id
+                        }
+                        AquiferResult::Fluid(id) => {
+                            if aquifer.should_schedule_fluid_update() && id.has_fluid() {
+                                chunk.mark_pos_for_postprocessing(BlockPos::new(
+                                    world_x, world_y, world_z,
+                                ));
+                            }
+                            id
+                        }
+                        AquiferResult::Air => return,
+                    };
+
+                    pending_writes.push((relative_y, placed_state));
+                    ocean_floor_complete = ocean_floor_complete
+                        || ocean_floor_wg.update_for_initial_fill(
+                            local_x,
+                            world_y,
+                            local_z,
+                            placed_state,
+                        );
+                    world_surface_complete = world_surface_complete
+                        || world_surface_wg.update_for_initial_fill(
+                            local_x,
+                            world_y,
+                            local_z,
+                            placed_state,
+                        );
+                },
+            );
+            if !pending_writes.is_empty() {
+                chunk.write_noise_column(prev_x, prev_z, &pending_writes);
+            }
+            chunk.replace_noise_heightmaps(ocean_floor_wg, world_surface_wg);
+        }
+
+        (aquifer, Arc::new(material_ore_vein_values))
+    }
+
+    #[expect(clippy::too_many_lines, reason = "splitting would hurt readability")]
+    fn build_surface_into(
+        &self,
+        chunk: GenerationChunk<'_, TerrainPhase>,
+        neighbor_biomes: &dyn Fn(IVec3) -> u16,
+        mut terrain_buf: Option<&mut TerrainColumnBuffer>,
+        retained_aquifer: Option<&mut Aquifer<N>>,
+        retained_ores: Option<&Arc<SparseMaterialOreVeins>>,
+    ) {
+        let min_y = N::Settings::MIN_Y;
+        let pos = chunk.pos();
+        let chunk_min_x = pos.0.x * 16;
+        let chunk_min_z = pos.0.y * 16;
+        let surface_rule_block_states = N::surface_rule_block_states();
+        let surface_rule_uses_biome = N::surface_rule_uses_biome();
+        let surface_rule_uses_preliminary_surface = N::surface_rule_uses_preliminary_surface();
+        let surface_rule_uses_surface_secondary = N::surface_rule_uses_surface_secondary();
+        let surface_rule_uses_steep = N::surface_rule_uses_steep();
+        let owned_ores;
+        let material_ore_vein_values: &SparseMaterialOreVeins = if let Some(ores) = retained_ores {
+            ores.as_ref()
+        } else {
+            owned_ores = chunk
+                .with_post_noise_state_mut::<N::State, _>(N::material_ore_vein_values)
+                .unwrap_or_default();
+            owned_ores.as_ref()
+        };
+        let material_ore_vein_value_count = N::material_ore_vein_value_count();
+        let material_ore_vein_count = material_ore_vein_value_count / 2;
+        let has_active_ores = !material_ore_vein_values.is_empty();
+        let mut material_cache = N::ColumnCache::default();
+        let default_block = self.default_block_id;
+        let default_is_stone = !default_block.is_air() && !default_block.get_block().config.liquid;
+        let needs_material_lookup = |state| !default_is_stone || state != default_block;
+        let lazy_surface_rule_biome =
+            surface_rule_uses_biome && surface_rule_uses_preliminary_surface;
+        let surface_needs_min_surface_level =
+            surface_rule_uses_preliminary_surface || self.surface_extension_biomes.frozen_ocean;
+        let surface_needs_biomes =
+            surface_rule_uses_biome || self.surface_extension_biomes.needs_surface_biome();
+        let chunk_quart_x = pos.0.x * 4;
+        let chunk_quart_z = pos.0.y * 4;
+
+        if terrain_buf.is_none() {
+            chunk.prime_world_surface_heightmap();
+        }
+
+        // Pre-compute preliminary surface corners only for rules/extensions that read them.
+        let preliminary_surface_corners = surface_needs_min_surface_level.then(|| {
+            self.preliminary_surface_corners(chunk, retained_aquifer, chunk_min_x, chunk_min_z)
+        });
+
+        let eroded_badlands_id = (*vanilla_biomes::ERODED_BADLANDS).id() as u16;
+        let frozen_ocean_id = (*vanilla_biomes::FROZEN_OCEAN).id() as u16;
+        let deep_frozen_ocean_id = (*vanilla_biomes::DEEP_FROZEN_OCEAN).id() as u16;
+
+        // Pre-extract biome palette values only if surface rules/extensions need them.
+        let biome_data = surface_needs_biomes.then(|| chunk.read_all_biomes());
+        let mut quart_biomes = biome_data.as_deref().map(|biome_data| {
+            SurfaceQuartBiomes::new(
+                biome_data,
+                self.surface_biome_classes.as_ref(),
+                chunk.section_count(),
+                min_y,
+                chunk_quart_x,
+                chunk_quart_z,
+                neighbor_biomes,
+            )
+        });
+
+        let section_count = chunk.section_count();
+        let mut pending_writes: Vec<(usize, BlockStateId)> =
+            Vec::with_capacity(section_count * BlockPalette::SIZE);
+        let max_y = chunk.min_y() + chunk.height() - 1;
+        let mut column_scratch = if terrain_buf.is_none() {
+            vec![BlockStateId::default(); section_count * BlockPalette::SIZE].into_boxed_slice()
+        } else {
+            Box::default()
+        };
+        let mut material_ore_vein_storage =
+            SmallVec::<[Option<BlockStateId>; 2]>::from_elem(None, material_ore_vein_count);
+        let material_ore_vein_results = material_ore_vein_storage.as_mut_slice();
+        let condition_noise_values = N::surface_noise_ids()
+            .iter()
+            .map(|_| Cell::new(0.0))
+            .collect::<Vec<_>>();
+        let condition_noise_initialized = N::surface_noise_ids()
+            .iter()
+            .map(|_| Cell::new(false))
+            .collect::<Vec<_>>();
+        let condition_noise_cache =
+            SurfaceConditionNoiseCache::new(&condition_noise_values, &condition_noise_initialized);
+
+        for local_x in 0..16usize {
+            for local_z in 0..16usize {
+                let block_x = chunk_min_x + local_x as i32;
+                let block_z = chunk_min_z + local_z as i32;
+
+                let mut start_height = match terrain_buf.as_deref() {
+                    Some(buf) => buf.world_surface_wg.get_first_available(local_x, local_z),
+                    None => chunk.world_surface_height_at(local_x, local_z),
+                };
+
+                let mut biome_col = quart_biomes.as_mut().map(|quart_biomes| {
+                    FuzzedBiomeColumn::new(quart_biomes, self.biome_zoom_seed, block_x, block_z)
+                });
+
+                let surface_biome_id = if self.surface_extension_biomes.needs_surface_biome() {
+                    biome_col.as_mut().and_then(|biome_col| {
+                        biome_col.surface_extension_biome(
+                            start_height,
+                            eroded_badlands_id,
+                            frozen_ocean_id,
+                            deep_frozen_ocean_id,
+                        )
+                    })
+                } else {
+                    None
+                };
+
+                if self.surface_extension_biomes.eroded_badlands
+                    && surface_biome_id == Some(eroded_badlands_id)
+                {
+                    if let Some(buf) = terrain_buf.as_deref_mut() {
+                        pending_writes.clear();
+                        let col_range = buf.column_range(local_x, local_z);
+                        start_height = self.surface_system.eroded_badlands_extension_in_column(
+                            &mut buf.blocks[col_range],
+                            block_x,
+                            block_z,
+                            start_height,
+                            min_y,
+                            &mut pending_writes,
+                        );
+                        if !pending_writes.is_empty() {
+                            buf.update_heightmaps_for_writes(
+                                min_y,
+                                local_x,
+                                local_z,
+                                &pending_writes,
+                            );
+                        }
+                    } else {
+                        start_height = self.surface_system.eroded_badlands_extension(
+                            chunk,
+                            local_x,
+                            local_z,
+                            block_x,
+                            block_z,
+                            start_height,
+                            min_y,
+                        );
+                    }
+                }
+
+                let frozen_ocean_biome = surface_biome_id.filter(|id| {
+                    self.surface_extension_biomes.frozen_ocean
+                        && (*id == frozen_ocean_id || *id == deep_frozen_ocean_id)
+                });
+
+                let scan_top = start_height.min(max_y);
+                let surface_depth = self.surface_system.get_surface_depth(block_x, block_z);
+                let surface_secondary = if surface_rule_uses_surface_secondary {
+                    self.surface_system.get_surface_secondary(block_x, block_z)
+                } else {
+                    0.0
+                };
+                condition_noise_cache.reset();
+
+                let min_surface_level = if let Some(corners) = preliminary_surface_corners {
+                    let t_x = f64::from(local_x as u8) / 16.0;
+                    let t_z = f64::from(local_z as u8) / 16.0;
+                    let interp = lerp2(
+                        t_x,
+                        t_z,
+                        f64::from(corners.nw),
+                        f64::from(corners.ne),
+                        f64::from(corners.sw),
+                        f64::from(corners.se),
+                    );
+                    interp.floor() as i32 + surface_depth - 8
+                } else {
+                    0
+                };
+
+                let steep = surface_rule_uses_steep && {
+                    let height_at = |lx: usize, lz: usize| match terrain_buf.as_deref() {
+                        Some(buf) => buf.world_surface_wg.get_first_available(lx, lz) - 1,
+                        None => chunk.world_surface_height_at(lx, lz) - 1,
+                    };
+                    let z_north = local_z.saturating_sub(1);
+                    let z_south = (local_z + 1).min(15);
+                    let h_north = height_at(local_x, z_north);
+                    let h_south = height_at(local_x, z_south);
+                    if h_south >= h_north + 4 {
+                        true
+                    } else {
+                        let x_west = local_x.saturating_sub(1);
+                        let x_east = (local_x + 1).min(15);
+                        let h_west = height_at(x_west, local_z);
+                        let h_east = height_at(x_east, local_z);
+                        h_west >= h_east + 4
+                    }
+                };
+
+                let column_buf: &mut [BlockStateId] = if let Some(buf) = terrain_buf.as_deref_mut()
+                {
+                    let col_range = buf.column_range(local_x, local_z);
+                    &mut buf.blocks[col_range]
+                } else {
+                    let read_sections = if frozen_ocean_biome.is_none() {
+                        ((scan_top - min_y + 1).max(0) as usize).div_ceil(BlockPalette::SIZE)
+                    } else {
+                        section_count
+                    };
+                    chunk.read_column_prefix_into(
+                        local_x,
+                        local_z,
+                        read_sections,
+                        &mut column_scratch,
+                    )
+                };
+
+                let mut stone_depth_above: i32 = 0;
+                let mut water_height: i32 = i32::MIN;
+                let mut next_ceiling_stone_y: i32 = i32::MAX;
+                pending_writes.clear();
+
+                for y in (min_y..=scan_top).rev() {
+                    let relative_y = (y - min_y) as usize;
+                    let state = column_buf[relative_y];
+
+                    if needs_material_lookup(state) {
+                        if state.is_air() {
+                            stone_depth_above = 0;
+                            water_height = i32::MIN;
+                            continue;
+                        }
+
+                        if state.get_block().config.liquid {
+                            if water_height == i32::MIN {
+                                water_height = y + 1;
+                            }
+                            continue;
+                        }
+                    }
+
+                    stone_depth_above += 1;
+
+                    let outcome = if y < min_surface_level && preliminary_surface_corners.is_some()
+                    {
+                        biome_col
+                            .as_mut()
+                            .map_or(PartialSurfaceOutcome::Evaluate, |col| {
+                                col.below_preliminary_outcome(y)
+                            })
+                    } else {
+                        PartialSurfaceOutcome::Evaluate
+                    };
+                    match outcome {
+                        PartialSurfaceOutcome::Keep => continue,
+                        PartialSurfaceOutcome::Place(index) => {
+                            pending_writes
+                                .push((relative_y, surface_rule_block_states[usize::from(index)]));
+                            continue;
+                        }
+                        PartialSurfaceOutcome::Evaluate => {}
+                    }
+
+                    let stone_depth_below = Self::stone_depth_below(
+                        column_buf,
+                        y,
+                        min_y,
+                        &mut next_ceiling_stone_y,
+                        needs_material_lookup,
+                    );
+
+                    let ore_vein_slice: &[Option<BlockStateId>] =
+                        if let Some(ore_veinifier) = &self.ore_veinifier
+                            && has_active_ores
+                            && let Some(values) =
+                                material_ore_vein_values.get(local_x, local_z, relative_y)
+                        {
+                            material_ore_vein_results.fill(None);
+                            N::fill_prefilled_material_ore_vein_results(
+                                &self.noises,
+                                &mut material_cache,
+                                ore_veinifier,
+                                values,
+                                block_x,
+                                y,
+                                block_z,
+                                material_ore_vein_results,
+                            );
+                            material_ore_vein_results
+                        } else {
+                            &[]
+                        };
+
+                    let eager_biome_id = if surface_rule_uses_biome && !lazy_surface_rule_biome {
+                        biome_col
+                            .as_mut()
+                            .map(|biome_col| biome_col.get_for_surface_rule(y))
+                    } else {
+                        None
+                    };
+                    let biome_provider = if lazy_surface_rule_biome {
+                        biome_col
+                            .as_mut()
+                            .map(|biome_col| biome_col as &mut dyn SurfaceBiomeProvider)
+                    } else {
+                        None
+                    };
+
+                    let mut ctx = SurfaceRuleContext::new(
+                        block_x,
+                        block_z,
+                        surface_depth,
+                        surface_secondary,
+                        min_surface_level,
+                        steep,
+                        y,
+                        stone_depth_above,
+                        stone_depth_below,
+                        water_height,
+                        eager_biome_id,
+                        biome_provider,
+                        &self.surface_system,
+                        &condition_noise_cache,
+                        surface_rule_block_states,
+                    )
+                    .with_ore_vein_results(ore_vein_slice);
+
+                    if let Some(new_block) = N::try_apply_surface_rule(&mut ctx) {
+                        pending_writes.push((relative_y, new_block));
+                    }
+                }
+
+                if !pending_writes.is_empty() {
+                    for &(relative_y, state) in &pending_writes {
+                        column_buf[relative_y] = state;
+                    }
+                    if let Some(buf) = terrain_buf.as_deref_mut() {
+                        buf.update_heightmaps_for_writes(min_y, local_x, local_z, &pending_writes);
+                    } else {
+                        chunk.write_column(local_x, local_z, &pending_writes);
+                    }
+                }
+
+                if let Some(surface_biome_id) = frozen_ocean_biome {
+                    pending_writes.clear();
+                    if let Some(buf) = terrain_buf.as_deref_mut() {
+                        let col_range = buf.column_range(local_x, local_z);
+                        self.surface_system.collect_frozen_ocean_extension_writes(
+                            surface_biome_id,
+                            block_x,
+                            block_z,
+                            start_height,
+                            min_surface_level,
+                            min_y,
+                            &buf.blocks[col_range.clone()],
+                            &mut pending_writes,
+                        );
+                        if !pending_writes.is_empty() {
+                            for &(relative_y, state) in &pending_writes {
+                                buf.blocks[col_range.start + relative_y] = state;
+                            }
+                            buf.update_heightmaps_for_writes(
+                                min_y,
+                                local_x,
+                                local_z,
+                                &pending_writes,
+                            );
+                        }
+                    } else {
+                        self.surface_system.collect_frozen_ocean_extension_writes(
+                            surface_biome_id,
+                            block_x,
+                            block_z,
+                            start_height,
+                            min_surface_level,
+                            min_y,
+                            &column_scratch,
+                            &mut pending_writes,
+                        );
+                        if !pending_writes.is_empty() {
+                            chunk.write_column(local_x, local_z, &pending_writes);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps retained aquifer state, source carvers, and biome sampling in one flow"
+    )]
+    fn apply_carvers_with_state(
+        &self,
+        chunk: GenerationChunk<'_, TerrainPhase>,
+        retained: Option<(&mut Aquifer<N>, Arc<SparseMaterialOreVeins>)>,
+    ) {
+        if self
+            .uniform_carver_biome
+            .is_some_and(|biome| biome.carvers.is_empty())
+        {
+            if retained.is_none() {
+                chunk.clear_post_noise_state();
+            }
+            return;
+        }
+
+        let run_carvers = |aquifer: &mut Aquifer<N>,
+                           material_ore_vein_values: Arc<SparseMaterialOreVeins>| {
+            chunk.prime_world_surface_heightmap();
+
+            let pos = chunk.pos();
+            let chunk_min_x = pos.0.x * 16;
+            let chunk_min_z = pos.0.y * 16;
+            let min_y = N::Settings::MIN_Y;
+            let height = N::Settings::HEIGHT;
+            let noises = &*self.noises;
+
+            let psl_corners = PreliminarySurfaceCorners {
+                nw: aquifer.preliminary_surface_level(noises, chunk_min_x, chunk_min_z),
+                ne: aquifer.preliminary_surface_level(noises, chunk_min_x + 16, chunk_min_z),
+                sw: aquifer.preliminary_surface_level(noises, chunk_min_x, chunk_min_z + 16),
+                se: aquifer.preliminary_surface_level(noises, chunk_min_x + 16, chunk_min_z + 16),
+            };
+
+            let mut ctx = CarvingContext {
+                noises,
+                min_y,
+                gen_depth: height,
+                sea_level: N::Settings::SEA_LEVEL,
+                surface_system: &self.surface_system,
+                aquifer,
+                default_block_id: self.default_block_id,
+                psl_corners,
+                chunk_min_x,
+                chunk_min_z,
+                material_ore_vein_values,
+                ore_veinifier: self.ore_veinifier.as_ref(),
+                material_cache: N::ColumnCache::default(),
+            };
+
+            let ids = CarverBlockIds::load();
+
+            let mut biome_sampler = self.biome_source.chunk_sampler();
+            let mut source_biomes: SmallVec<[SourceChunk; CARVER_SOURCE_CHUNK_COUNT]> =
+                SmallVec::new();
+            for dx in -8i32..=8 {
+                for dz in -8i32..=8 {
+                    let sx = pos.0.x + dx;
+                    let sz = pos.0.y + dz;
+                    let biome = if let Some(biome) = self.uniform_carver_biome {
+                        biome
+                    } else {
+                        let qx = (sx * 16) >> 2;
+                        let qz = (sz * 16) >> 2;
+                        biome_sampler.sample(qx, 0, qz)
+                    };
+                    source_biomes.push(SourceChunk {
+                        pos: ChunkPos::new(sx, sz),
+                        biome,
+                    });
+                }
+            }
+
+            let mut random = LegacyRandom::from_seed(0);
+            let seed_i64 = self.seed;
+
+            let biome_zoom_seed = self.biome_zoom_seed;
+            let mut biome_getter = |pos: BlockPos| -> u16 {
+                fuzzed_biome_at_block(biome_zoom_seed, pos, |q_pos| {
+                    biome_sampler.sample(q_pos.x, q_pos.y, q_pos.z).id() as u16
+                })
+            };
+
+            let context_min_y = chunk.min_y().max(min_y);
+            let context_height = chunk.height().min(height);
+            let mut mask = CarvingMask::for_worldgen_context(context_min_y, context_height);
+            let mut run = CarveRun {
+                ctx: &mut ctx,
+                noises,
+                chunk,
+                chunk_min_x,
+                chunk_min_z,
+                biome_getter: &mut biome_getter,
+                mask: &mut mask,
+                ids,
+            };
+
+            run.run_all(&source_biomes, seed_i64, &mut random);
+            if !run.mask.is_empty() {
+                run.apply_carving_mask();
+            }
+        };
+
+        if let Some((aquifer, material_ore_vein_values)) = retained {
+            run_carvers(aquifer, material_ore_vein_values);
+            return;
+        }
+
+        chunk.consume_post_noise_state::<N::State, _>(|mut retained_state| {
+            let material_ore_vein_values = retained_state
+                .as_deref_mut()
+                .map_or_else(Arc::default, N::material_ore_vein_values);
+
+            let pos = chunk.pos();
+            let chunk_min_x = pos.0.x * 16;
+            let chunk_min_z = pos.0.y * 16;
+            let min_y = N::Settings::MIN_Y;
+            let height = N::Settings::HEIGHT;
+            let noises = &*self.noises;
+
+            let mut rebuilt_aquifer = None;
+            let aquifer = if let Some(state) = retained_state {
+                N::post_noise_aquifer(state)
+            } else {
+                let mut column_cache = N::ColumnCache::default();
+                if N::Settings::AQUIFERS_ENABLED {
+                    column_cache.init_grid(chunk_min_x, chunk_min_z, noises);
+                }
+                rebuilt_aquifer.insert(Aquifer::<N>::new(
+                    chunk_min_x,
+                    chunk_min_z,
+                    min_y,
+                    height,
+                    &self.splitter,
+                    noises,
+                    &self.preliminary_surface,
+                    column_cache,
+                ))
+            };
+
+            run_carvers(aquifer, material_ore_vein_values);
+        });
     }
 }
 
@@ -504,632 +1403,51 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
         chunk.mark_dirty();
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "mirrors Vanilla's terrain fill stage"
-    )]
+    fn build_terrain(
+        &self,
+        chunk: GenerationChunk<'_, TerrainPhase>,
+        beardifier: Option<&Beardifier>,
+        neighbor_biomes: &dyn Fn(IVec3) -> u16,
+    ) {
+        let mut terrain_buf = TerrainColumnBuffer::new(
+            chunk.min_y(),
+            chunk.height(),
+            N::Settings::MIN_Y,
+            N::Settings::HEIGHT,
+        );
+        let (mut aquifer, material_ore_vein_values) =
+            self.fill_from_noise_into(chunk, beardifier, Some(&mut terrain_buf));
+        self.build_surface_into(
+            chunk,
+            neighbor_biomes,
+            Some(&mut terrain_buf),
+            Some(&mut aquifer),
+            Some(&material_ore_vein_values),
+        );
+        chunk.write_column_major_blocks(&terrain_buf.blocks, terrain_buf.height);
+        chunk.replace_noise_heightmaps(terrain_buf.ocean_floor_wg, terrain_buf.world_surface_wg);
+        self.apply_carvers_with_state(chunk, Some((&mut aquifer, material_ore_vein_values)));
+    }
+
     fn fill_from_noise(
         &self,
         chunk: GenerationChunk<'_, TerrainPhase>,
         beardifier: Option<&Beardifier>,
     ) {
-        let pos = chunk.pos();
-        let chunk_min_x = pos.0.x * 16;
-        let chunk_min_z = pos.0.y * 16;
-
-        let min_y = N::Settings::MIN_Y;
-        let height = N::Settings::HEIGHT;
-
-        let mut noise_chunk = NoiseChunk::<N>::new(chunk_min_x, chunk_min_z);
-        let noises = &*self.noises;
-
-        let mut column_cache = N::ColumnCache::default();
-        column_cache.init_grid(chunk_min_x, chunk_min_z, noises);
-
-        let default_block_id = self.default_block_id;
-        let mut aquifer = Aquifer::<N>::new(
-            chunk_min_x,
-            chunk_min_z,
-            min_y,
-            height,
-            &self.splitter,
-            noises,
-            &self.preliminary_surface,
-            // Aquifer samples at arbitrary (x,z) outside the chunk, so it needs its own cache
-            column_cache.clone(),
-        );
-
-        // Collect writes per (x,z) column and flush in batch to avoid per-block
-        // write lock acquisition on sections.
-        let mut pending_writes: Vec<(usize, BlockStateId)> = Vec::with_capacity(height as usize);
-        let mut prev_x: usize = usize::MAX;
-        let mut prev_z: usize = usize::MAX;
-
-        let mut ocean_floor_complete = false;
-        let mut world_surface_complete = false;
-
-        let mut ocean_floor_wg =
-            Heightmap::new(HeightmapType::OceanFloorWg, min_y, N::Settings::HEIGHT);
-        let mut world_surface_wg =
-            Heightmap::new(HeightmapType::WorldSurfaceWg, min_y, N::Settings::HEIGHT);
-
-        let material_value_count = N::material_ore_vein_value_count();
-        let material_value_height = if material_value_count == 0 {
-            0
-        } else {
-            N::material_ore_vein_value_height()
-        };
-        let material_column_size = material_value_height * material_value_count;
-
-        let unsampled_air_min_y = aquifer
-            .unsampled_air_min_y()
-            .max(min_y + material_value_height as i32);
-
-        // An exact-length iterator allocates the retained Arc slice directly.
-        let mut material_ore_vein_values: Arc<[f32]> =
-            iter::repeat_n(0.0_f32, 16 * 16 * material_column_size).collect();
-
-        let material_values = Arc::make_mut(&mut material_ore_vein_values);
-        let mut material_cache = N::ColumnCache::default();
-        let mut material_column_start = 0;
-        noise_chunk.fill(
-            noises,
-            &mut column_cache,
-            beardifier,
-            unsampled_air_min_y,
-            &self.corner_columns,
-            |local_x, world_y, local_z, density, interpolated, _| {
-                // Flush when we move to a new column
-                if local_x != prev_x || local_z != prev_z {
-                    if !pending_writes.is_empty() {
-                        chunk.write_noise_column(prev_x, prev_z, &pending_writes);
-                        pending_writes.clear();
-                    }
-                    prev_x = local_x;
-                    prev_z = local_z;
-                    material_column_start =
-                        material_ore_vein_column_range(local_x, local_z, material_column_size)
-                            .start;
-                    ocean_floor_complete = false;
-                    world_surface_complete = false;
-                }
-
-                let relative_y = (world_y - min_y) as usize;
-                let world_x = chunk_min_x + local_x as i32;
-                let world_z = chunk_min_z + local_z as i32;
-
-                if material_value_count != 0 && relative_y < material_value_height {
-                    let offset = material_column_start + relative_y * material_value_count;
-                    noises.fill_material_ore_vein_values(
-                        &mut material_cache,
-                        interpolated,
-                        world_x,
-                        world_y,
-                        world_z,
-                        &mut material_values[offset..offset + material_value_count],
-                    );
-                }
-
-                let substance = aquifer.compute_substance(
-                    noises,
-                    world_x,
-                    world_y,
-                    world_z,
-                    f64::from(density),
-                );
-                match substance {
-                    AquiferResult::Solid => {
-                        pending_writes.push((relative_y, default_block_id));
-                        ocean_floor_complete = ocean_floor_complete
-                            || ocean_floor_wg.update_for_initial_fill(
-                                local_x,
-                                world_y,
-                                local_z,
-                                default_block_id,
-                            );
-                        world_surface_complete = world_surface_complete
-                            || world_surface_wg.update_for_initial_fill(
-                                local_x,
-                                world_y,
-                                local_z,
-                                default_block_id,
-                            );
-                    }
-                    AquiferResult::Fluid(id) => {
-                        pending_writes.push((relative_y, id));
-                        ocean_floor_complete = ocean_floor_complete
-                            || ocean_floor_wg
-                                .update_for_initial_fill(local_x, world_y, local_z, id);
-                        world_surface_complete = world_surface_complete
-                            || world_surface_wg
-                                .update_for_initial_fill(local_x, world_y, local_z, id);
-
-                        if aquifer.should_schedule_fluid_update() && id.has_fluid() {
-                            chunk.mark_pos_for_postprocessing(BlockPos::new(
-                                world_x, world_y, world_z,
-                            ));
-                        }
-                    }
-                    AquiferResult::Air => {}
-                }
-            },
-        );
-
-        // Flush remaining writes
-        if !pending_writes.is_empty() {
-            chunk.write_noise_column(prev_x, prev_z, &pending_writes);
-        }
-        chunk.replace_noise_heightmaps(ocean_floor_wg, world_surface_wg);
+        let (aquifer, material_ore_vein_values) = self.fill_from_noise_into(chunk, beardifier, None);
         chunk.install_post_noise_state(N::wrap_post_noise_state(aquifer, material_ore_vein_values));
     }
 
-    #[expect(clippy::too_many_lines, reason = "splitting would hurt readability")]
     fn build_surface(
         &self,
         chunk: GenerationChunk<'_, TerrainPhase>,
         neighbor_biomes: &dyn Fn(IVec3) -> u16,
     ) {
-        let min_y = N::Settings::MIN_Y;
-        let pos = chunk.pos();
-        let chunk_min_x = pos.0.x * 16;
-        let chunk_min_z = pos.0.y * 16;
-        let surface_rule_block_states = N::surface_rule_block_states();
-        let surface_rule_uses_biome = N::surface_rule_uses_biome();
-        let surface_rule_uses_preliminary_surface = N::surface_rule_uses_preliminary_surface();
-        let surface_rule_uses_surface_secondary = N::surface_rule_uses_surface_secondary();
-        let surface_rule_uses_steep = N::surface_rule_uses_steep();
-        let material_ore_vein_values = chunk
-            .with_post_noise_state_mut::<N::State, _>(N::material_ore_vein_values)
-            .unwrap_or_else(|| Arc::from([]));
-        let material_ore_vein_value_count = N::material_ore_vein_value_count();
-        let material_ore_vein_count = material_ore_vein_value_count / 2;
-        let material_column_size =
-            N::material_ore_vein_value_height() * material_ore_vein_value_count;
-        let mut material_cache = N::ColumnCache::default();
-        let default_block = self.default_block_id;
-        let default_is_stone = !default_block.is_air() && !default_block.get_block().config.liquid;
-        let needs_material_lookup = |state| !default_is_stone || state != default_block;
-        let lazy_surface_rule_biome =
-            surface_rule_uses_biome && surface_rule_uses_preliminary_surface;
-        let surface_needs_min_surface_level =
-            surface_rule_uses_preliminary_surface || self.surface_extension_biomes.frozen_ocean;
-        let surface_needs_biomes =
-            surface_rule_uses_biome || self.surface_extension_biomes.needs_surface_biome();
-        let chunk_quart_x = pos.0.x * 4;
-        let chunk_quart_z = pos.0.y * 4;
-
-        chunk.prime_world_surface_heightmap();
-
-        // Pre-compute preliminary surface corners only for rules/extensions that read them.
-        let preliminary_surface_corners = surface_needs_min_surface_level
-            .then(|| self.preliminary_surface_corners(chunk, chunk_min_x, chunk_min_z));
-
-        let eroded_badlands_id = (*vanilla_biomes::ERODED_BADLANDS).id() as u16;
-        let frozen_ocean_id = (*vanilla_biomes::FROZEN_OCEAN).id() as u16;
-        let deep_frozen_ocean_id = (*vanilla_biomes::DEEP_FROZEN_OCEAN).id() as u16;
-
-        // Pre-extract biome palette values only if surface rules/extensions need them.
-        let biome_data = surface_needs_biomes.then(|| chunk.read_all_biomes());
-        let mut quart_biomes = biome_data.as_deref().map(|biome_data| {
-            SurfaceQuartBiomes::new(
-                biome_data,
-                self.surface_biome_classes.as_ref(),
-                chunk.section_count(),
-                min_y,
-                chunk_quart_x,
-                chunk_quart_z,
-                neighbor_biomes,
-            )
-        });
-
-        let section_count = chunk.section_count();
-        let mut pending_writes: Vec<(usize, BlockStateId)> =
-            Vec::with_capacity(section_count * BlockPalette::SIZE);
-        let max_y = chunk.min_y() + chunk.height() - 1;
-        let mut column_scratch =
-            vec![BlockStateId::default(); section_count * BlockPalette::SIZE].into_boxed_slice();
-        let mut material_ore_vein_storage =
-            SmallVec::<[Option<BlockStateId>; 2]>::from_elem(None, material_ore_vein_count);
-        let material_ore_vein_results = material_ore_vein_storage.as_mut_slice();
-        let condition_noise_values = N::surface_noise_ids()
-            .iter()
-            .map(|_| Cell::new(0.0))
-            .collect::<Vec<_>>();
-        let condition_noise_initialized = N::surface_noise_ids()
-            .iter()
-            .map(|_| Cell::new(false))
-            .collect::<Vec<_>>();
-        let condition_noise_cache =
-            SurfaceConditionNoiseCache::new(&condition_noise_values, &condition_noise_initialized);
-
-        for local_x in 0..16usize {
-            for local_z in 0..16usize {
-                let block_x = chunk_min_x + local_x as i32;
-                let block_z = chunk_min_z + local_z as i32;
-
-                // Start scanning from one above the highest non-air block
-                let mut start_height = chunk.world_surface_height_at(local_x, local_z);
-
-                // Column-local Voronoi cache for fuzzed biome lookups.
-                let mut biome_col = quart_biomes.as_mut().map(|quart_biomes| {
-                    FuzzedBiomeColumn::new(quart_biomes, self.biome_zoom_seed, block_x, block_z)
-                });
-
-                // Eroded badlands extension: add terracotta pillars above surface
-                let surface_biome_id = if self.surface_extension_biomes.needs_surface_biome() {
-                    biome_col
-                        .as_mut()
-                        .map(|biome_col| biome_col.get(start_height))
-                } else {
-                    None
-                };
-                if self.surface_extension_biomes.eroded_badlands
-                    && surface_biome_id == Some(eroded_badlands_id)
-                {
-                    start_height = self.surface_system.eroded_badlands_extension(
-                        chunk,
-                        local_x,
-                        local_z,
-                        block_x,
-                        block_z,
-                        start_height,
-                        min_y,
-                    );
-                }
-
-                let frozen_ocean_biome = surface_biome_id.filter(|id| {
-                    self.surface_extension_biomes.frozen_ocean
-                        && (*id == frozen_ocean_id || *id == deep_frozen_ocean_id)
-                });
-
-                let scan_top = start_height.min(max_y);
-                let read_sections = if frozen_ocean_biome.is_none() {
-                    ((scan_top - min_y + 1).max(0) as usize).div_ceil(BlockPalette::SIZE)
-                } else {
-                    section_count
-                };
-
-                let column_buf = chunk.read_column_prefix_into(
-                    local_x,
-                    local_z,
-                    read_sections,
-                    &mut column_scratch,
-                );
-                let material_column = material_ore_vein_values
-                    .get(material_ore_vein_column_range(
-                        local_x,
-                        local_z,
-                        material_column_size,
-                    ))
-                    .unwrap_or_default();
-
-                // Surface depth for this column
-                let surface_depth = self.surface_system.get_surface_depth(block_x, block_z);
-
-                let surface_secondary = if surface_rule_uses_surface_secondary {
-                    self.surface_system.get_surface_secondary(block_x, block_z)
-                } else {
-                    0.0
-                };
-                condition_noise_cache.reset();
-
-                let min_surface_level = if let Some(corners) = preliminary_surface_corners {
-                    // Vanilla: (float)(blockX & 15) / 16.0F — exact for 0-15.
-                    let t_x = f64::from(local_x as u8) / 16.0;
-                    let t_z = f64::from(local_z as u8) / 16.0;
-                    let interp = lerp2(
-                        t_x,
-                        t_z,
-                        f64::from(corners.nw),
-                        f64::from(corners.ne),
-                        f64::from(corners.sw),
-                        f64::from(corners.se),
-                    );
-                    interp.floor() as i32 + surface_depth - 8
-                } else {
-                    0
-                };
-
-                // Steep condition: vanilla only checks south >= north + 4 and
-                // west >= east + 4 (asymmetric, not absolute difference).
-                let steep = surface_rule_uses_steep && {
-                    let z_north = local_z.saturating_sub(1);
-                    let z_south = (local_z + 1).min(15);
-                    let h_north = chunk.world_surface_height_at(local_x, z_north) - 1;
-                    let h_south = chunk.world_surface_height_at(local_x, z_south) - 1;
-                    if h_south >= h_north + 4 {
-                        true
-                    } else {
-                        let x_west = local_x.saturating_sub(1);
-                        let x_east = (local_x + 1).min(15);
-                        let h_west = chunk.world_surface_height_at(x_west, local_z) - 1;
-                        let h_east = chunk.world_surface_height_at(x_east, local_z) - 1;
-                        h_west >= h_east + 4
-                    }
-                };
-
-                let mut stone_depth_above: i32 = 0;
-                let mut water_height: i32 = i32::MIN;
-                let mut next_ceiling_stone_y: i32 = i32::MAX;
-                pending_writes.clear();
-
-                for y in (min_y..=scan_top).rev() {
-                    let relative_y = (y - min_y) as usize;
-                    let state = column_buf[relative_y];
-
-                    if needs_material_lookup(state) {
-                        if state.is_air() {
-                            stone_depth_above = 0;
-                            water_height = i32::MIN;
-                            continue;
-                        }
-
-                        if state.get_block().config.liquid {
-                            if water_height == i32::MIN {
-                                water_height = y + 1;
-                            }
-                            continue;
-                        }
-                    }
-
-                    stone_depth_above += 1;
-
-                    // Below the preliminary surface the rule is mostly
-                    // decided by Y and biome class; run it only when not.
-                    let outcome = if y < min_surface_level && preliminary_surface_corners.is_some()
-                    {
-                        biome_col
-                            .as_mut()
-                            .map_or(PartialSurfaceOutcome::Evaluate, |col| {
-                                col.below_preliminary_outcome(y)
-                            })
-                    } else {
-                        PartialSurfaceOutcome::Evaluate
-                    };
-                    match outcome {
-                        PartialSurfaceOutcome::Keep => continue,
-                        PartialSurfaceOutcome::Place(index) => {
-                            pending_writes
-                                .push((relative_y, surface_rule_block_states[usize::from(index)]));
-                            continue;
-                        }
-                        PartialSurfaceOutcome::Evaluate => {}
-                    }
-
-                    let stone_depth_below = Self::stone_depth_below(
-                        column_buf,
-                        y,
-                        min_y,
-                        &mut next_ceiling_stone_y,
-                        needs_material_lookup,
-                    );
-
-                    let ore_vein_slice: &[Option<BlockStateId>] =
-                        if let Some(ore_veinifier) = &self.ore_veinifier {
-                            let offset = relative_y * material_ore_vein_value_count;
-                            if let Some(values) =
-                                material_column.get(offset..offset + material_ore_vein_value_count)
-                                && has_active_ore_vein(values)
-                            {
-                                material_ore_vein_results.fill(None);
-                                N::fill_prefilled_material_ore_vein_results(
-                                    &self.noises,
-                                    &mut material_cache,
-                                    ore_veinifier,
-                                    values,
-                                    block_x,
-                                    y,
-                                    block_z,
-                                    material_ore_vein_results,
-                                );
-                                material_ore_vein_results
-                            } else {
-                                &[]
-                            }
-                        } else {
-                            &[]
-                        };
-
-                    let eager_biome_id = if surface_rule_uses_biome && !lazy_surface_rule_biome {
-                        biome_col
-                            .as_mut()
-                            .map(|biome_col| biome_col.get_for_surface_rule(y))
-                    } else {
-                        None
-                    };
-                    let biome_provider = if lazy_surface_rule_biome {
-                        biome_col
-                            .as_mut()
-                            .map(|biome_col| biome_col as &mut dyn SurfaceBiomeProvider)
-                    } else {
-                        None
-                    };
-
-                    let mut ctx = SurfaceRuleContext::new(
-                        block_x,
-                        block_z,
-                        surface_depth,
-                        surface_secondary,
-                        min_surface_level,
-                        steep,
-                        y,
-                        stone_depth_above,
-                        stone_depth_below,
-                        water_height,
-                        eager_biome_id,
-                        biome_provider,
-                        &self.surface_system,
-                        &condition_noise_cache,
-                        surface_rule_block_states,
-                    )
-                    .with_ore_vein_results(ore_vein_slice);
-
-                    if let Some(new_block) = N::try_apply_surface_rule(&mut ctx) {
-                        pending_writes.push((relative_y, new_block));
-                    }
-                }
-
-                // Flush batched writes — holds each section's write guard once
-                if !pending_writes.is_empty() {
-                    chunk.write_column(local_x, local_z, &pending_writes);
-                    for &(relative_y, state) in &pending_writes {
-                        column_buf[relative_y] = state;
-                    }
-                }
-
-                // Frozen ocean iceberg extension: add packed ice and snow
-                if let Some(surface_biome_id) = frozen_ocean_biome {
-                    pending_writes.clear();
-                    self.surface_system.collect_frozen_ocean_extension_writes(
-                        surface_biome_id,
-                        block_x,
-                        block_z,
-                        start_height,
-                        min_surface_level,
-                        min_y,
-                        column_buf,
-                        &mut pending_writes,
-                    );
-                    if !pending_writes.is_empty() {
-                        chunk.write_column(local_x, local_z, &pending_writes);
-                    }
-                }
-            }
-        }
+        self.build_surface_into(chunk, neighbor_biomes, None, None, None);
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "keeps retained aquifer state, source carvers, and biome sampling in one flow"
-    )]
     fn apply_carvers(&self, chunk: GenerationChunk<'_, TerrainPhase>) {
-        if self
-            .uniform_carver_biome
-            .is_some_and(|biome| biome.carvers.is_empty())
-        {
-            chunk.clear_post_noise_state();
-            return;
-        }
-
-        chunk.consume_post_noise_state::<N::State, _>(|mut retained_state| {
-            chunk.prime_world_surface_heightmap();
-
-            let pos = chunk.pos();
-            let chunk_min_x = pos.0.x * 16;
-            let chunk_min_z = pos.0.y * 16;
-            let min_y = N::Settings::MIN_Y;
-            let height = N::Settings::HEIGHT;
-            let noises = &*self.noises;
-
-            let material_ore_vein_values = retained_state
-                .as_deref_mut()
-                .map_or_else(|| Arc::from([]), N::material_ore_vein_values);
-
-            let mut rebuilt_aquifer = None;
-            let aquifer = if let Some(state) = retained_state {
-                N::post_noise_aquifer(state)
-            } else {
-                let mut column_cache = N::ColumnCache::default();
-                if N::Settings::AQUIFERS_ENABLED {
-                    column_cache.init_grid(chunk_min_x, chunk_min_z, noises);
-                }
-                rebuilt_aquifer.insert(Aquifer::<N>::new(
-                    chunk_min_x,
-                    chunk_min_z,
-                    min_y,
-                    height,
-                    &self.splitter,
-                    noises,
-                    &self.preliminary_surface,
-                    column_cache,
-                ))
-            };
-
-            // Preliminary surface level at the chunk's 4 corners — used by
-            // top_material min_surface_level interpolation.
-            let psl_corners = PreliminarySurfaceCorners {
-                nw: aquifer.preliminary_surface_level(noises, chunk_min_x, chunk_min_z),
-                ne: aquifer.preliminary_surface_level(noises, chunk_min_x + 16, chunk_min_z),
-                sw: aquifer.preliminary_surface_level(noises, chunk_min_x, chunk_min_z + 16),
-                se: aquifer.preliminary_surface_level(noises, chunk_min_x + 16, chunk_min_z + 16),
-            };
-
-            let mut ctx = CarvingContext {
-                noises,
-                min_y,
-                gen_depth: height,
-                sea_level: N::Settings::SEA_LEVEL,
-                surface_system: &self.surface_system,
-                aquifer,
-                default_block_id: self.default_block_id,
-                psl_corners,
-                chunk_min_x,
-                chunk_min_z,
-                material_ore_vein_values,
-                ore_veinifier: self.ore_veinifier.as_ref(),
-                material_cache: N::ColumnCache::default(),
-            };
-
-            let ids = CarverBlockIds::load();
-
-            // Pre-fetch the 17×17 source-chunk carver lists before borrowing the
-            // sampler for the top-material biome lookup.
-            let mut biome_sampler = self.biome_source.chunk_sampler();
-            let mut source_biomes: SmallVec<[SourceChunk; CARVER_SOURCE_CHUNK_COUNT]> =
-                SmallVec::new();
-            for dx in -8i32..=8 {
-                for dz in -8i32..=8 {
-                    let sx = pos.0.x + dx;
-                    let sz = pos.0.y + dz;
-                    let biome = if let Some(biome) = self.uniform_carver_biome {
-                        biome
-                    } else {
-                        let qx = (sx * 16) >> 2;
-                        let qz = (sz * 16) >> 2;
-                        biome_sampler.sample(qx, 0, qz)
-                    };
-                    source_biomes.push(SourceChunk {
-                        pos: ChunkPos::new(sx, sz),
-                        biome,
-                    });
-                }
-            }
-
-            // `WorldgenRandom(LegacyRandomSource(generateUniqueSeed()))` — initial
-            // seed is irrelevant; every carver overwrites it via
-            // `set_large_feature_seed` before its probability check.
-            let mut random = LegacyRandom::from_seed(0);
-            let seed_i64 = self.seed;
-
-            let biome_zoom_seed = self.biome_zoom_seed;
-            // BiomeManager-fuzzed lookup — matches vanilla's `BiomeManager.getBiome`
-            // used by the carver's top-material path. An unfuzzed quart lookup
-            // would mismatch vanilla at quart-cell boundaries.
-            let mut biome_getter = |pos: BlockPos| -> u16 {
-                fuzzed_biome_at_block(biome_zoom_seed, pos, |q_pos| {
-                    biome_sampler.sample(q_pos.x, q_pos.y, q_pos.z).id() as u16
-                })
-            };
-
-            let context_min_y = chunk.min_y().max(min_y);
-            let context_height = chunk.height().min(height);
-            let mut mask = CarvingMask::for_worldgen_context(context_min_y, context_height);
-            let mut run = CarveRun {
-                ctx: &mut ctx,
-                noises,
-                chunk,
-                chunk_min_x,
-                chunk_min_z,
-                biome_getter: &mut biome_getter,
-                mask: &mut mask,
-                ids,
-            };
-
-            run.run_all(&source_biomes, seed_i64, &mut random);
-            if !run.mask.is_empty() {
-                run.apply_carving_mask();
-            }
-        });
+        self.apply_carvers_with_state(chunk, None);
     }
 
     fn create_worldgen_region_random(&self, _world_seed: i64, center: ChunkPos) -> RandomSource {

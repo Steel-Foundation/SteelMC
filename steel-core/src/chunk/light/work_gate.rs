@@ -10,14 +10,16 @@ use steel_utils::{
     locks::{AsyncNotify, SyncMutex},
 };
 
-use super::LIGHT_CACHE_RADIUS;
+use super::LIGHT_CACHE_SECTION_RADIUS;
 
-const LIGHT_WORK_CENTER_EXCLUSION_RADIUS: i32 = LIGHT_CACHE_RADIUS * 2;
+const LIGHT_WORK_CENTER_EXCLUSION_RADIUS: i32 = LIGHT_CACHE_SECTION_RADIUS * 2;
 
-/// Shared gate excluding overlapping light-engine cache windows.
+/// Shared gate excluding overlapping light-engine write windows.
 ///
-/// Light worksets write across a `(2 * LIGHT_CACHE_RADIUS + 1)` square, so two
-/// worksets whose windows overlap must not run concurrently.
+/// Light worksets mutate light data only across their inner
+/// `(2 * LIGHT_CACHE_SECTION_RADIUS + 1)` square (outer ring reads are limited
+/// to immutable section emptiness), so two worksets whose inner write windows
+/// overlap must not run concurrently.
 pub(crate) struct LightWorkWindowGate {
     active_centers: SyncMutex<Vec<ChunkPos>>,
     released: AsyncNotify,
@@ -130,7 +132,7 @@ impl LightWorkWindowGate {
         ))
     }
 
-    /// Reserves the `LIGHT_CACHE_RADIUS` window centered on `center`.
+    /// Reserves the inner light write window centered on `center`.
     pub(crate) async fn reserve_centered(
         self: &Arc<Self>,
         center: ChunkPos,
@@ -140,7 +142,7 @@ impl LightWorkWindowGate {
             .await
     }
 
-    /// Attempts to reserve the `LIGHT_CACHE_RADIUS` window centered on `center`.
+    /// Attempts to reserve the inner light write window centered on `center`.
     pub(crate) fn try_reserve_centered(
         self: &Arc<Self>,
         center: ChunkPos,
@@ -197,7 +199,7 @@ mod tests {
             .expect("first light window should reserve");
 
         assert!(gate.try_reserve_centered(ChunkPos::new(1, 0)).is_none());
-        assert!(gate.try_reserve_centered(ChunkPos::new(4, 4)).is_none());
+        assert!(gate.try_reserve_centered(ChunkPos::new(2, 2)).is_none());
     }
 
     #[test]
@@ -207,8 +209,8 @@ mod tests {
             .try_reserve_centered(ChunkPos::new(0, 0))
             .expect("first light window should reserve");
 
-        assert!(gate.try_reserve_centered(ChunkPos::new(5, 0)).is_some());
-        assert!(gate.try_reserve_centered(ChunkPos::new(0, 5)).is_some());
+        assert!(gate.try_reserve_centered(ChunkPos::new(3, 0)).is_some());
+        assert!(gate.try_reserve_centered(ChunkPos::new(0, 3)).is_some());
     }
 
     #[test]

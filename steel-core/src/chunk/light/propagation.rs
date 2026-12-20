@@ -2,8 +2,8 @@ use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, Direction, SectionPos};
 
 use super::{
-    CachedLightBlock, LIGHT_BLOCKED, LightAxisDirection, LightCacheLayout, LightDirectionSet,
-    LightLayer, LightLayerEdit, LightQueueFlags, LightSectionEmptinessChange,
+    CachedLightBlock, LIGHT_BLOCKED, LightAxisDirection, LightCacheLayout, LightChunkReadCache,
+    LightDirectionSet, LightLayer, LightLayerEdit, LightQueueFlags, LightSectionEmptinessChange,
     LightSectionReadCache, LightWorkset, MAX_LIGHT_LEVEL, PackedLightPropagationQueues,
     PackedLightQueueEntry, PooledPackedLightQueues, compute_propagated_light, get_light_block_into,
     get_light_opacity, light_occlusion_shape,
@@ -141,6 +141,52 @@ fn apply_block_empty_section_changes(
     initialized
 }
 
+/// Seeds and propagates block light for the center chunk using pre-acquired read caches.
+pub fn propagate_block_light_chunk_with_caches(
+    chunk_cache: &LightChunkReadCache<'_>,
+    section_cache: &LightSectionReadCache<'_>,
+    edge_checks: BlockLightChunkEdgeChecks,
+) -> Result<BlockLightUpdateResult, BlockLightPropagationContextError> {
+    let layout = chunk_cache.layout();
+    let Some(center_slot) = layout.cached_chunk(layout.center_chunk()) else {
+        return Err(BlockLightPropagationContextError::MissingCenterChunk {
+            chunk_pos: layout.center_chunk(),
+        });
+    };
+    if chunk_cache.chunk(center_slot).is_none() {
+        return Err(BlockLightPropagationContextError::MissingCenterChunk {
+            chunk_pos: layout.center_chunk(),
+        });
+    }
+    let sources = section_cache.chunk_block_light_sources(layout.center_chunk());
+
+    chunk_cache.with_light_edit(LightLayer::Block, |mut light_edit| {
+        let mut queues = PooledPackedLightQueues::take();
+
+        {
+            light_edit.reset_chunk_sections_to_missing(layout.center_chunk());
+            sync_block_empty_light_sections(section_cache, &mut light_edit, layout.center_chunk());
+            let mut context =
+                BlockLightPropagationContext::new(section_cache, &mut light_edit, &mut queues)?;
+            context.seed_block_light_sources(sources);
+            match edge_checks {
+                BlockLightChunkEdgeChecks::Required => {
+                    context.perform_light_increase();
+                    context.check_chunk_edges(layout.center_chunk());
+                }
+                BlockLightChunkEdgeChecks::Skipped => {
+                    context.propagate_neighbor_levels(layout.center_chunk());
+                    context.perform_light_increase();
+                }
+            }
+        }
+
+        let mut updated_sections = Vec::new();
+        light_edit.commit(None, |section_pos| updated_sections.push(section_pos));
+        Ok(BlockLightUpdateResult { updated_sections })
+    })
+}
+
 /// Seeds and propagates block light for the center chunk of a scoped workset.
 ///
 /// This matches `ScalableLux` `BlockStarLightEngine.lightChunk`: source blocks in
@@ -151,52 +197,8 @@ pub fn propagate_block_light_chunk(
     edge_checks: BlockLightChunkEdgeChecks,
 ) -> Result<BlockLightUpdateResult, BlockLightPropagationContextError> {
     workset.with_chunk_read_cache(|chunk_cache| {
-        let layout = chunk_cache.layout();
-        let Some(center_slot) = layout.cached_chunk(layout.center_chunk()) else {
-            return Err(BlockLightPropagationContextError::MissingCenterChunk {
-                chunk_pos: layout.center_chunk(),
-            });
-        };
-        let Some(center_chunk) = chunk_cache.chunk(center_slot) else {
-            return Err(BlockLightPropagationContextError::MissingCenterChunk {
-                chunk_pos: layout.center_chunk(),
-            });
-        };
-        let sources = center_chunk.block_light_sources();
-
         chunk_cache.with_section_read_cache(|section_cache| {
-            chunk_cache.with_light_edit(LightLayer::Block, |mut light_edit| {
-                let mut queues = PooledPackedLightQueues::take();
-
-                {
-                    light_edit.reset_chunk_sections_to_missing(layout.center_chunk());
-                    sync_block_empty_light_sections(
-                        section_cache,
-                        &mut light_edit,
-                        layout.center_chunk(),
-                    );
-                    let mut context = BlockLightPropagationContext::new(
-                        section_cache,
-                        &mut light_edit,
-                        &mut queues,
-                    )?;
-                    context.seed_block_light_sources(sources);
-                    match edge_checks {
-                        BlockLightChunkEdgeChecks::Required => {
-                            context.perform_light_increase();
-                            context.check_chunk_edges(layout.center_chunk());
-                        }
-                        BlockLightChunkEdgeChecks::Skipped => {
-                            context.propagate_neighbor_levels(layout.center_chunk());
-                            context.perform_light_increase();
-                        }
-                    }
-                }
-
-                let mut updated_sections = Vec::new();
-                light_edit.commit(None, |section_pos| updated_sections.push(section_pos));
-                Ok(BlockLightUpdateResult { updated_sections })
-            })
+            propagate_block_light_chunk_with_caches(chunk_cache, section_cache, edge_checks)
         })
     })
 }

@@ -1232,22 +1232,96 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
                 }
             }
         } else {
-            for &pos in positions {
-                let local_x = usize::from(pos.x());
-                let local_y = usize::from(pos.y());
-                let local_z = usize::from(pos.z());
-                let old_state = section_guard.states().get(local_x, local_y, local_z);
-                if let Some(state) = replacement(old_state, section_base_y + local_y as i32) {
-                    let old_state = Self::set_bulk_block_state(
-                        chunk.holder,
-                        &mut section_guard,
-                        local_x,
-                        local_y,
-                        local_z,
-                        state,
-                    );
-                    dirty |= old_state != state;
-                    placed += 1;
+            let Some(published_status) = chunk.holder.published_status() else {
+                panic!("worldgen chunk data cannot lose its published status");
+            };
+            if published_status < ChunkStatus::InitializeLight {
+                if let crate::chunk::paletted_container::BlockPalette::Homogeneous(old_state) =
+                    section_guard.states()
+                {
+                    let old_state = *old_state;
+                    let mut first_match = None;
+                    for (idx, &pos) in positions.iter().enumerate() {
+                        let local_y = usize::from(pos.y());
+                        if let Some(state) = replacement(old_state, section_base_y + local_y as i32)
+                        {
+                            first_match = Some((idx, pos, state));
+                            break;
+                        }
+                    }
+                    if let Some((start_idx, first_pos, first_state)) = first_match {
+                        section_guard.states_mut().enter_building_mode();
+                        let Some(cube) = section_guard.states_mut().as_building_slice_mut() else {
+                            unreachable!("just entered building mode");
+                        };
+                        let first_linear = (usize::from(first_pos.y()) << 8)
+                            | (usize::from(first_pos.z()) << 4)
+                            | usize::from(first_pos.x());
+                        cube[first_linear] = first_state;
+                        dirty |= old_state != first_state;
+                        placed += 1;
+                        for &pos in &positions[start_idx + 1..] {
+                            let local_y = usize::from(pos.y());
+                            let linear = (local_y << 8)
+                                | (usize::from(pos.z()) << 4)
+                                | usize::from(pos.x());
+                            let prev = cube[linear];
+                            if let Some(state) = replacement(prev, section_base_y + local_y as i32)
+                            {
+                                cube[linear] = state;
+                                dirty |= prev != state;
+                                placed += 1;
+                            }
+                        }
+                    }
+                } else if matches!(
+                    section_guard.states(),
+                    crate::chunk::paletted_container::BlockPalette::Building(_)
+                ) {
+                    let Some(cube) = section_guard.states_mut().as_building_slice_mut() else {
+                        unreachable!("checked Building variant");
+                    };
+                    for &pos in positions {
+                        let local_y = usize::from(pos.y());
+                        let linear = (local_y << 8)
+                            | (usize::from(pos.z()) << 4)
+                            | usize::from(pos.x());
+                        let prev = cube[linear];
+                        if let Some(state) = replacement(prev, section_base_y + local_y as i32) {
+                            cube[linear] = state;
+                            dirty |= prev != state;
+                            placed += 1;
+                        }
+                    }
+                } else {
+                    for &pos in positions {
+                        let local_x = usize::from(pos.x());
+                        let local_y = usize::from(pos.y());
+                        let local_z = usize::from(pos.z());
+                        let old_state = section_guard.states().get(local_x, local_y, local_z);
+                        if let Some(state) = replacement(old_state, section_base_y + local_y as i32)
+                        {
+                            let old_state = section_guard.set_block_state_for_generation(
+                                local_x, local_y, local_z, state,
+                            );
+                            dirty |= old_state != state;
+                            placed += 1;
+                        }
+                    }
+                }
+            } else {
+                for &pos in positions {
+                    let local_x = usize::from(pos.x());
+                    let local_y = usize::from(pos.y());
+                    let local_z = usize::from(pos.z());
+                    let old_state = section_guard.states().get(local_x, local_y, local_z);
+                    if let Some(state) = replacement(old_state, section_base_y + local_y as i32) {
+                        section_guard.finalize_generation_counts_if_needed();
+                        let old_state =
+                            section_guard.set_block_state(local_x, local_y, local_z, state);
+                        dirty |= old_state != state;
+                        placed += 1;
+                    }
                 }
             }
         }

@@ -187,6 +187,7 @@ pub use propagation::{
     BlockLightUpdateResult, check_block_light_chunk_edges, force_load_block_light_chunk,
     load_block_light_chunk, propagate_block_light_changes,
     propagate_block_light_changes_with_empty_sections, propagate_block_light_chunk,
+    propagate_block_light_chunk_with_caches,
 };
 pub use queue::{
     LightAxisDirection, LightDirectionSet, LightDirectionSetIter, LightPropagationQueue,
@@ -200,7 +201,7 @@ pub use sky_propagation::{
     SkyLightUpdateResult, check_sky_light_chunk_edges, force_load_sky_light_chunk,
     load_sky_light_chunk, propagate_sky_light_changes,
     propagate_sky_light_changes_with_empty_sections, propagate_sky_light_chunk,
-    propagate_sky_light_chunk_without_edge_checks,
+    propagate_sky_light_chunk_with_caches, propagate_sky_light_chunk_without_edge_checks,
 };
 pub use sky_sources::ChunkSkyLightSources;
 pub use storage::{
