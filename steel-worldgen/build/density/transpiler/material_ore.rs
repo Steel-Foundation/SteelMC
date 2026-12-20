@@ -1,33 +1,60 @@
 //! bounds the materialore prefill to y levels where a rule may accept a block
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
-use crate::density::DensityFunction;
+use crate::density::{DensityFunction, MappedType, MarkerType, TwoArgType};
 
-/// height of the required dense prefix starting at `min_y`
-pub(crate) fn value_height(
-    densities: &[DensityFunction],
+/// The inclusive start and exclusive end where a rule can pass its density test.
+pub(crate) fn active_y_range(
+    density: &DensityFunction,
     registry: &BTreeMap<String, DensityFunction>,
     min_y: i32,
-    height: usize,
-) -> usize {
+    height: i32,
+) -> Range<i32> {
+    let Some(end) = min_y.checked_add(height) else {
+        unreachable!("noise settings must have a representable Y range");
+    };
     let mut visiting = Vec::new();
-    for relative_y in (0..height).rev() {
-        let Some(y) = i32::try_from(relative_y)
-            .ok()
-            .and_then(|offset| min_y.checked_add(offset))
-        else {
-            return height;
-        };
+    let mut active = (min_y..end).filter(|&y| {
+        !constant_at_y(density, registry, y, &mut visiting).is_some_and(|value| value <= 0.0)
+    });
+    active.next().map_or(min_y..min_y, |first| {
+        first..active.next_back().unwrap_or(first) + 1
+    })
+}
 
-        if densities.iter().any(|density| {
-            !constant_at_y(density, registry, y, &mut visiting).is_some_and(|value| value <= 0.0)
-        }) {
-            return relative_y + 1;
+/// Restricts the batched combine to arithmetic on Y and already sampled channels.
+/// An interpolated marker ends this traversal at its output value.
+pub(crate) fn can_batch_density(
+    density: &DensityFunction,
+    registry: &BTreeMap<String, DensityFunction>,
+) -> bool {
+    match density {
+        DensityFunction::Constant(_) | DensityFunction::YClampedGradient(_) => true,
+        DensityFunction::Marker(marker) => {
+            marker.kind == MarkerType::Interpolated || can_batch_density(&marker.wrapped, registry)
         }
+        DensityFunction::Reference(reference) => registry
+            .get(&reference.id)
+            .is_some_and(|density| can_batch_density(density, registry)),
+        DensityFunction::Clamp(clamp) => can_batch_density(&clamp.input, registry),
+        DensityFunction::Mapped(mapped) => {
+            matches!(mapped.op, MappedType::Abs | MappedType::Negate)
+                && can_batch_density(&mapped.input, registry)
+        }
+        DensityFunction::TwoArgumentSimple(binary) => {
+            binary.op != TwoArgType::Div
+                && can_batch_density(&binary.argument1, registry)
+                && can_batch_density(&binary.argument2, registry)
+        }
+        DensityFunction::RangeChoice(choice) => {
+            can_batch_density(&choice.input, registry)
+                && can_batch_density(&choice.when_in_range, registry)
+                && can_batch_density(&choice.when_out_of_range, registry)
+        }
+        _ => false,
     }
-
-    0
 }
 
 fn constant_at_y<'a>(

@@ -9,11 +9,13 @@
 //!
 //! Cell dimensions depend on the dimension's noise settings.
 
+use std::array;
 use std::marker::PhantomData;
 use std::simd::f32x4;
 
 use glam::IVec3;
 
+use steel_math::lerp;
 use steel_utils::SIMD_BATCH;
 use steel_worldgen::density::{ColumnCache, DimensionNoises, NoiseSettings};
 
@@ -267,19 +269,22 @@ impl<N: DimensionNoises> NoiseChunk<N> {
     /// are skipped without calling `place_block`: their density is non-positive,
     /// which the caller guarantees places nothing and changes no state there.
     #[expect(
+        clippy::too_many_arguments,
         clippy::too_many_lines,
         reason = "keeps the cell interpolation and block traversal together"
     )]
-    pub fn fill<F>(
+    pub fn fill<F, M>(
         &mut self,
         noises: &N,
         cache: &mut N::ColumnCache,
         beardifier: Option<&Beardifier>,
         unsampled_air_min_y: i32,
         corner_columns: &CornerColumnStore,
+        mut material_segment: M,
         mut place_block: F,
     ) where
         F: FnMut(usize, i32, usize, f32, &[f32], &mut N::ColumnCache),
+        M: FnMut(usize, i32, usize, &[[f32; MAX_INTERP]]),
     {
         let cell_width = N::Settings::CELL_WIDTH;
         let cell_height = N::Settings::CELL_HEIGHT;
@@ -503,6 +508,12 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                                 }
                             }
 
+                            material_segment(
+                                local_x,
+                                cell_world_y,
+                                local_z,
+                                &values_by_y[..y_count],
+                            );
                             for y_in_cell in (0..cell_height).rev() {
                                 let world_y = cell_world_y + y_in_cell;
                                 let interpolated = &values_by_y[y_in_cell as usize][..interp_count];
@@ -554,130 +565,355 @@ impl<N: DimensionNoises> NoiseChunk<N> {
             .all(|values| channels.iter().all(|&channel| values[channel] <= 0.0))
     }
 
-    /// Pre-fills the density/richness buffers used by material ore rules.
-    ///
-    /// `MaterialRuleContext.getDensitiesInChunk` samples these functions over
-    /// complete chunk volume before the surface scan begins. Steel keeps the
-    /// dense Y prefix where a rule may accept a block. Compact `f32` results
-    /// avoid retaining the noise chunk across generation stages.
-    /// The result has `256 * material_ore_vein_value_height() *
-    /// material_ore_vein_value_count()` entries, ordered by Y, Z, X, then value.
+    /// Samples the material channels for a carver's one-block density volume.
+    #[cold]
     #[must_use]
-    pub fn prefill_material_ore_vein_values(
-        &self,
+    pub fn sample_material_ore_singleton(
         noises: &N,
-        cache: &mut N::ColumnCache,
-    ) -> Box<[f32]> {
-        let value_count = N::material_ore_vein_value_count();
-        if value_count == 0 {
-            return Box::default();
+        cache: &N::ColumnCache,
+        position: IVec3,
+    ) -> Option<[f32; MAX_INTERP]> {
+        let sample = N::material_ore_corner_sampler()?;
+        let width = N::Settings::CELL_WIDTH;
+        let height = N::Settings::CELL_HEIGHT;
+        let offset = IVec3::new(
+            position.x.rem_euclid(width),
+            position.y.rem_euclid(height),
+            position.z.rem_euclid(width),
+        );
+        let base = position - offset;
+        let corner = |x, y, z| {
+            let mut values = [0.0; MAX_INTERP];
+            sample(noises, cache, IVec3::new(x, y, z), &mut values);
+            values
+        };
+        if offset == IVec3::ZERO {
+            return Some(corner(base.x, base.y, base.z));
         }
 
-        let cell_width = N::Settings::CELL_WIDTH;
-        let cell_height = N::Settings::CELL_HEIGHT;
-        let min_y = N::Settings::MIN_Y;
-        let value_height = N::material_ore_vein_value_height();
-        let mut values = vec![0.0; 16 * 16 * value_height * value_count];
-        let mut interpolated = [0.0_f32; MAX_INTERP];
+        let factor_x = offset.x as f32 * (1.0 / width as f32);
+        let factor_z = offset.z as f32 * (1.0 / width as f32);
+        let horizontal = |y| {
+            let along_z = |x| {
+                let near = corner(x, y, base.z);
+                let far = if offset.z == 0 {
+                    near
+                } else {
+                    corner(x, y, base.z + width)
+                };
+                array::from_fn::<_, MAX_INTERP, _>(|channel| {
+                    lerp(factor_z, near[channel], far[channel])
+                })
+            };
+            let left = along_z(base.x);
+            let right = if offset.x == 0 {
+                left
+            } else {
+                along_z(base.x + width)
+            };
+            array::from_fn::<_, MAX_INTERP, _>(|channel| {
+                lerp(factor_x, left[channel], right[channel])
+            })
+        };
+        let lower = horizontal(base.y);
+        let upper = if offset.y == 0 {
+            lower
+        } else {
+            horizontal(base.y + height)
+        };
+        let inverse_height = 1.0 / height as f32;
+        Some(array::from_fn(|channel| {
+            let step = (upper[channel] - lower[channel]) * inverse_height;
+            lower[channel] + step * offset.y as f32
+        }))
+    }
 
-        for cell_x_idx in 0..self.cell_count_xz {
-            for cell_z_idx in 0..self.cell_count_xz {
-                let z0_base = cell_z_idx * self.corners_y;
-                let z1_base = (cell_z_idx + 1) * self.corners_y;
-                let s0 = &*self.slices[cell_x_idx];
-                let s1 = &*self.slices[cell_x_idx + 1];
+    /// Retains only the corners required to check carver material-rule queries.
+    #[must_use]
+    pub fn material_ore_corners(&self) -> MaterialOreCorners {
+        let channels = N::material_ore_vein_channels();
+        if channels.is_empty() || N::material_ore_vein_height() == 0 {
+            return MaterialOreCorners::default();
+        }
+        let height = N::material_ore_vein_height().div_ceil(N::Settings::CELL_HEIGHT as usize) + 1;
+        let width = self.cell_count_xz + 1;
+        let values = self
+            .slices
+            .iter()
+            .flat_map(|slice| {
+                (0..width).flat_map(move |z| {
+                    (0..height).flat_map(move |y| {
+                        let base = (z * self.corners_y + y) * MAX_INTERP;
+                        channels.iter().map(move |&channel| slice[base + channel])
+                    })
+                })
+            })
+            .collect();
 
-                for x_in_cell in 0..cell_width {
-                    let factor_x = x_in_cell as f32 / cell_width as f32;
-                    let local_x = (cell_x_idx as i32 * cell_width + x_in_cell) as usize;
-                    let world_x =
-                        self.first_cell_x * cell_width + cell_x_idx as i32 * cell_width + x_in_cell;
+        MaterialOreCorners {
+            values,
+            width,
+            height,
+        }
+    }
+}
 
-                    for z_in_cell in 0..cell_width {
-                        let factor_z = z_in_cell as f32 / cell_width as f32;
-                        let local_z = (cell_z_idx as i32 * cell_width + z_in_cell) as usize;
-                        let world_z = self.first_cell_z * cell_width
-                            + cell_z_idx as i32 * cell_width
-                            + z_in_cell;
+/// The retained cell corners for ore decisions in carver surface repairs.
+#[derive(Default)]
+pub struct MaterialOreCorners {
+    values: Box<[f32]>,
+    width: usize,
+    height: usize,
+}
 
-                        for cell_y_idx in (0..self.cell_count_y).rev() {
-                            let i0_base = (z0_base + cell_y_idx) * MAX_INTERP;
-                            let i1_base = (z1_base + cell_y_idx) * MAX_INTERP;
-                            let i0_next = i0_base + MAX_INTERP;
-                            let i1_next = i1_base + MAX_INTERP;
-                            let mut values_by_y = [[0.0_f32; MAX_INTERP]; MAX_CELL_HEIGHT];
-                            let y_count = cell_height as usize;
-                            debug_assert!(y_count <= MAX_CELL_HEIGHT);
+impl MaterialOreCorners {
+    /// Returns singleton interpolation inputs only when the chunk-volume inputs differ.
+    ///
+    /// Surface starts a cell's Y run at zero and adds the step repeatedly.
+    /// A carver requests a one-block volume, whose first Y sample uses a
+    /// multiplication. These operations can round to opposite sides of a
+    /// density or richness threshold.
+    ///
+    /// # Panics
+    ///
+    /// The position must be within the chunk and below the material ore height
+    /// when this grid contains corners.
+    #[must_use]
+    pub fn carver_override<N: DimensionNoises>(
+        &self,
+        local_x: usize,
+        relative_y: usize,
+        local_z: usize,
+    ) -> Option<[f32; MAX_INTERP]> {
+        if self.values.is_empty() {
+            return None;
+        }
+        let cell_width = N::Settings::CELL_WIDTH as usize;
+        let cell_height = N::Settings::CELL_HEIGHT as usize;
+        let x = local_x / cell_width;
+        let y = relative_y / cell_height;
+        let z = local_z / cell_width;
+        let x_offset = local_x % cell_width;
+        let y_offset = relative_y % cell_height;
+        let z_offset = local_z % cell_width;
+        let factor_x = x_offset as f32 * (1.0 / cell_width as f32);
+        let factor_z = z_offset as f32 * (1.0 / cell_width as f32);
+        let inverse_height = 1.0 / cell_height as f32;
+        let channels = N::material_ore_vein_channels();
+        let mut single = [0.0; MAX_INTERP];
+        let mut differs = false;
 
-                            for channel in 0..self.interp_count {
-                                let n000 = s0[i0_base + channel];
-                                let n001 = s0[i1_base + channel];
-                                let n100 = s1[i0_base + channel];
-                                let n101 = s1[i1_base + channel];
-                                let n010 = s0[i0_next + channel];
-                                let n011 = s0[i1_next + channel];
-                                let n110 = s1[i0_next + channel];
-                                let n111 = s1[i1_next + channel];
-                                let v00 = n000 + factor_z * (n001 - n000);
-                                let v01 = n010 + factor_z * (n011 - n010);
-                                let v10 = n100 + factor_z * (n101 - n100);
-                                let v11 = n110 + factor_z * (n111 - n110);
-                                let v0 = v00 + factor_x * (v10 - v00);
-                                let v1 = v01 + factor_x * (v11 - v01);
-                                let step = (v1 - v0) * (1.0_f32 / cell_height as f32);
-                                let mut value = v0 + step * 0.0;
-                                for values in values_by_y.iter_mut().take(y_count) {
-                                    values[channel] = value;
-                                    value += step;
-                                }
-                            }
-
-                            for y_in_cell in (0..cell_height).rev() {
-                                let world_y =
-                                    (self.cell_min_y + cell_y_idx as i32) * cell_height + y_in_cell;
-                                let relative_y = (world_y - min_y) as usize;
-                                if relative_y >= value_height {
-                                    continue;
-                                }
-
-                                interpolated[..self.interp_count].copy_from_slice(
-                                    &values_by_y[y_in_cell as usize][..self.interp_count],
-                                );
-
-                                let offset =
-                                    (relative_y * 16 * 16 + local_z * 16 + local_x) * value_count;
-                                noises.fill_material_ore_vein_values(
-                                    cache,
-                                    &interpolated[..self.interp_count],
-                                    world_x,
-                                    world_y,
-                                    world_z,
-                                    &mut values[offset..offset + value_count],
-                                );
-                            }
-                        }
-                    }
-                }
+        for (index, &channel) in channels.iter().enumerate() {
+            let corner = |x, y, z| {
+                self.values[((x * self.width + z) * self.height + y) * channels.len() + index]
+            };
+            let horizontal = |x1, y, z1| {
+                let left = lerp(factor_z, corner(x, y, z), corner(x, y, z1));
+                let right = lerp(factor_z, corner(x1, y, z), corner(x1, y, z1));
+                lerp(factor_x, left, right)
+            };
+            let lower = horizontal(x + 1, y, z + 1);
+            let upper = horizontal(x + 1, y + 1, z + 1);
+            let step = (upper - lower) * inverse_height;
+            let mut volume = lower + step * 0.0;
+            for _ in 0..y_offset {
+                volume += step;
             }
-        }
 
-        values.into_boxed_slice()
+            let value = if x_offset == 0 && y_offset == 0 && z_offset == 0 {
+                corner(x, y, z)
+            } else {
+                let x1 = x + usize::from(x_offset != 0);
+                let z1 = z + usize::from(z_offset != 0);
+                let lower = horizontal(x1, y, z1);
+                let upper = horizontal(x1, y + usize::from(y_offset != 0), z1);
+                let step = (upper - lower) * inverse_height;
+                lower + step * y_offset as f32
+            };
+            single[channel] = value;
+            differs |= value.to_bits() != volume.to_bits();
+        }
+        differs.then_some(single)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use glam::IVec3;
+
+    use steel_registry::init_vanilla_registry;
     use steel_utils::random::{Random, legacy_random::LegacyRandom, xoroshiro::Xoroshiro};
 
-    use super::NoiseChunk;
+    use super::{MAX_INTERP, NoiseChunk};
     use crate::density::{ColumnCache, DimensionNoises, NoiseSettings};
     use crate::density_functions::{
         end::EndNoises, nether::NetherNoises, overworld::OverworldNoises,
     };
-    use crate::noise::CornerColumnStore;
+    use crate::noise::{CornerColumnStore, OreVeinMaterial, OreVeinifier};
     use crate::noise_parameters::get_noise_parameters;
 
     type Visit = ((usize, i32, usize), u32);
+
+    #[test]
+    fn carver_ore_decisions_use_singleton_rounding() {
+        init_vanilla_registry();
+        let seed = 42;
+        let splitter = Xoroshiro::from_seed(seed).next_positional();
+        let noises = OverworldNoises::create(seed, &splitter, &get_noise_parameters());
+        let veinifier = OreVeinifier::new(&splitter);
+        let mut cache = <OverworldNoises as DimensionNoises>::ColumnCache::default();
+        let mut material_cache = <OverworldNoises as DimensionNoises>::ColumnCache::default();
+        let corners = CornerColumnStore::default();
+        // The 26.3 server's copper sampler rejects the chunk-volume value here
+        // and chooses granite when the carver requests the same block.
+        let (x, y, z) = (188_i32, 19, 1100_i32);
+        let (local_x, local_z) = (x.rem_euclid(16) as usize, z.rem_euclid(16) as usize);
+        let (min_x, min_z) = (x - local_x as i32, z - local_z as i32);
+        let min_y = <OverworldNoises as DimensionNoises>::Settings::MIN_Y;
+        let material_height = OverworldNoises::material_ore_vein_height() as i32;
+        let positions = [
+            IVec3::new(x, y, z),
+            IVec3::new(min_x, min_y, min_z),
+            IVec3::new(min_x + 1, min_y, min_z),
+            IVec3::new(min_x + 15, min_y + material_height - 1, min_z + 15),
+        ];
+        let mut volume_inputs = [[0.0; MAX_INTERP]; 4];
+        let mut chunk = NoiseChunk::<OverworldNoises>::new(min_x, min_z);
+        cache.init_grid(min_x, min_z, &noises);
+        let mut surface_result = None;
+        chunk.fill(
+            &noises,
+            &mut cache,
+            None,
+            i32::MAX,
+            &corners,
+            |_, _, _, _| {},
+            |lx, ly, lz, _, interpolated, _| {
+                let position = IVec3::new(min_x + lx as i32, ly, min_z + lz as i32);
+                if let Some(index) = positions.iter().position(|&sample| sample == position) {
+                    volume_inputs[index][..interpolated.len()].copy_from_slice(interpolated);
+                }
+                if (lx, ly, lz) == (local_x, y, local_z) {
+                    let mut results = [None; 2];
+                    noises.fill_material_ore_vein_results(
+                        &mut material_cache,
+                        &veinifier,
+                        interpolated,
+                        x,
+                        y,
+                        z,
+                        &mut results,
+                    );
+                    surface_result = Some(results);
+                }
+            },
+        );
+        assert_eq!(surface_result, Some([None, None]));
+        let corners = chunk.material_ore_corners();
+        assert!(
+            corners
+                .carver_override::<OverworldNoises>(local_x, (y - min_y) as usize, local_z)
+                .is_some()
+        );
+        for (position, volume) in positions.into_iter().zip(volume_inputs) {
+            let retained = corners
+                .carver_override::<OverworldNoises>(
+                    (position.x - min_x) as usize,
+                    (position.y - min_y) as usize,
+                    (position.z - min_z) as usize,
+                )
+                .unwrap_or(volume);
+            let regenerated =
+                NoiseChunk::sample_material_ore_singleton(&noises, &material_cache, position)
+                    .expect("vanilla ore corners can be regenerated");
+            for &channel in OverworldNoises::material_ore_vein_channels() {
+                assert_eq!(
+                    regenerated[channel].to_bits(),
+                    retained[channel].to_bits(),
+                    "{position:?} channel {channel}"
+                );
+            }
+        }
+        let singleton =
+            NoiseChunk::sample_material_ore_singleton(&noises, &material_cache, positions[0])
+                .expect("vanilla ore corners can be regenerated");
+        let mut results = [None; 2];
+        noises.fill_material_ore_vein_results(
+            &mut material_cache,
+            &veinifier,
+            &singleton,
+            x,
+            y,
+            z,
+            &mut results,
+        );
+        assert_eq!(results, [Some(OreVeinMaterial::Filler), None]);
+    }
+
+    #[test]
+    fn batched_material_ore_matches_scalar_through_the_last_partial_cell() {
+        init_vanilla_registry();
+        let seed = 42;
+        let splitter = Xoroshiro::from_seed(seed).next_positional();
+        let noises = OverworldNoises::create(seed, &splitter, &get_noise_parameters());
+        let veinifier = OreVeinifier::new(&splitter);
+        let mut scalar_cache = <OverworldNoises as DimensionNoises>::ColumnCache::default();
+        let mut batched_cache = <OverworldNoises as DimensionNoises>::ColumnCache::default();
+        let min_y = <OverworldNoises as DimensionNoises>::Settings::MIN_Y;
+        let height = OverworldNoises::material_ore_vein_height();
+        let rules = OverworldNoises::material_ore_vein_count();
+        let mut saw_vein = false;
+        for (min_x, min_z) in [
+            (-624 * 16, -16 * 16),
+            (11 * 16, 68 * 16),
+            (-78 * 16, -25 * 16),
+        ] {
+            let mut chunk = NoiseChunk::<OverworldNoises>::new(min_x, min_z);
+            let mut cache = <OverworldNoises as DimensionNoises>::ColumnCache::default();
+            cache.init_grid(min_x, min_z, &noises);
+            chunk.fill(
+                &noises,
+                &mut cache,
+                None,
+                i32::MAX,
+                &CornerColumnStore::default(),
+                |local_x, first_y, local_z, samples| {
+                    let remaining = height.saturating_sub((first_y - min_y) as usize);
+                    let count = remaining.min(samples.len());
+                    let mut batched = vec![None; count * rules];
+                    let x = min_x + local_x as i32;
+                    let z = min_z + local_z as i32;
+                    noises.visit_material_ore_vein_segment(
+                        &mut batched_cache,
+                        &veinifier,
+                        samples,
+                        x,
+                        first_y,
+                        z,
+                        count,
+                        |lane, rule, material| batched[lane * rules + rule] = Some(material),
+                    );
+                    for (lane, batch) in batched.chunks_exact(rules).enumerate() {
+                        let mut scalar = [None; 2];
+                        let y = first_y + lane as i32;
+                        noises.fill_material_ore_vein_results(
+                            &mut scalar_cache,
+                            &veinifier,
+                            &samples[lane],
+                            x,
+                            y,
+                            z,
+                            &mut scalar,
+                        );
+                        assert_eq!(batch, scalar, "material decision at {x},{y},{z}");
+                        saw_vein |= scalar.iter().any(Option::is_some);
+                    }
+                },
+                |_, _, _, _, _, _| {},
+            );
+        }
+        assert!(saw_vein, "the fixture must exercise the surviving lanes");
+    }
 
     fn create_noises<N: DimensionNoises>() -> N {
         let seed = 1;
@@ -706,6 +942,7 @@ mod tests {
             None,
             air_min_y,
             corner_columns,
+            |_, _, _, _| {},
             |x, y, z, density, _, _| {
                 visits.push(((x, y, z), density.to_bits()));
             },

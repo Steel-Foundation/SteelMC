@@ -46,6 +46,7 @@ mod end_grid_batch;
 mod fingerprint;
 mod graph;
 pub(super) mod material_ore;
+mod material_ore_threshold;
 mod naming;
 mod nonpositive;
 
@@ -62,6 +63,10 @@ pub struct TranspilerInput {
     pub cell_width: i32,
     /// Cell height in blocks (Y direction), for `Interpolated` markers.
     pub cell_height: i32,
+    /// Bounds of the dimension's terrain volume.
+    pub min_y: i32,
+    /// Height in blocks of the terrain volume.
+    pub height: i32,
     /// Whether this dimension uses Java's LCG random (`true`) or Xoroshiro (`false`).
     ///
     /// When `true`, vanilla's `RandomState` intercepts noise creation:

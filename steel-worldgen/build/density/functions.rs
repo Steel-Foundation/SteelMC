@@ -997,6 +997,8 @@ fn transpile_dimension(
         prefix: prefix.to_string(),
         cell_width,
         cell_height,
+        min_y: settings.noise.min_y,
+        height: settings.noise.height,
         legacy_random_source: settings.legacy_random_source,
     };
 
@@ -1115,7 +1117,6 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
     let ore_veins_enabled = false;
     let material_ore_veins_enabled = !material_ore_veins.is_empty();
     let material_ore_vein_count = material_ore_veins.len();
-    let material_ore_vein_value_count = material_ore_vein_count * 2;
     let legacy_random_source = settings.legacy_random_source;
     let disable_mob_generation = settings.disable_mob_generation;
 
@@ -1124,15 +1125,19 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
         .map(|(id, json)| (id.clone(), json_to_df(json)))
         .collect();
 
-    let material_ore_vein_value_height = material_ore::value_height(
-        &material_ore_veins
-            .iter()
-            .map(|rule| json_to_df(&rule.density))
-            .collect::<Vec<_>>(),
-        &registry,
-        min_y,
-        height as usize,
-    );
+    let material_densities: Vec<_> = material_ore_veins
+        .iter()
+        .map(|rule| json_to_df(&rule.density))
+        .collect();
+    let material_y_ranges: Vec<_> = material_densities
+        .iter()
+        .map(|density| material_ore::active_y_range(density, &registry, min_y, height))
+        .collect();
+    let material_ore_vein_value_height = material_y_ranges
+        .iter()
+        .map(|range| (range.end - min_y) as usize)
+        .max()
+        .unwrap_or_default();
 
     let mut router_entries = router_to_entries(&settings.noise_router, settings.aquifers.as_ref());
     router_entries.extend(material_ore_router_entries(material_rule.as_ref()));
@@ -1140,6 +1145,32 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
         .values()
         .find_map(|df| find_interpolated_cell_size(df, &registry))
         .unwrap_or((4, 8));
+    let material_word_layout = (material_ore_vein_count != 0 && cell_height == 8).then(|| {
+        let mut words = 0;
+        let ranges = material_y_ranges
+            .iter()
+            .map(|range| {
+                let first = ((range.start - min_y) / cell_height) as usize;
+                let cells = if range.is_empty() {
+                    0
+                } else {
+                    ((range.end - min_y) as usize).div_ceil(cell_height as usize) - first
+                };
+                let offset = words;
+                words += cells;
+                quote! {
+                    steel_worldgen::noise::MaterialOreRuleCells::new(#first, #cells, #offset)
+                }
+            })
+            .collect::<Vec<_>>();
+        quote! {
+            fn material_ore_word_layout() -> Option<(&'static [steel_worldgen::noise::MaterialOreRuleCells], usize)> {
+                static RULES: [steel_worldgen::noise::MaterialOreRuleCells; #material_ore_vein_count] =
+                    [#(#ranges),*];
+                Some((&RULES, #words))
+            }
+        }
+    });
 
     // Dimensions without a router entry for these (e.g. nether, end) return `0.0`;
     // callers are expected to check `AQUIFERS_ENABLED`/`ORE_VEINS_ENABLED` first.
@@ -1185,54 +1216,110 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
 
     let default_block_ident = Ident::new(&default_block_upper, Span::call_site());
     let default_fluid_ident = Ident::new(&default_fluid_upper, Span::call_site());
-    let material_ore_vein_values_body: TokenStream = material_ore_veins
-        .iter()
-        .enumerate()
-        .map(|(index, _)| {
-            let combined_density = format_ident!("combine_material_ore_vein_{index}_density");
-            let combined_richness = format_ident!("combine_material_ore_vein_{index}_richness");
-            let value_index = index * 2;
+    let try_material_rule = |index: usize| {
+        let richness = format_ident!("combine_material_ore_vein_{index}_richness");
+        let filler_gap = format_ident!("router_material_ore_vein_{index}_filler_gap");
+        let raw_ore_chance = material_ore_veins[index].raw_ore_chance;
+        quote! {
+            ore_veinifier.try_apply_material_rule(
+                x,
+                y,
+                z,
+                density,
+                cache,
+                |cache| #richness(self, cache, interpolated, x, y, z),
+                |cache| {
+                    cache.ensure(x, z, self);
+                    #filler_gap(self, cache, x as f64, y as f64, z as f64) as f32
+                },
+                #raw_ore_chance,
+            )
+        }
+    };
+    let material_ore_vein_apply_body: TokenStream = (0..material_ore_vein_count)
+        .map(|index| {
+            let density = format_ident!("combine_material_ore_vein_{index}_density");
+            let apply = try_material_rule(index);
             quote! {
-                out[#value_index] = #combined_density(self, cache, interpolated, x, y, z) as f32;
-                out[#value_index + 1] = #combined_richness(self, cache, interpolated, x, y, z) as f32;
-            }
-        })
-        .collect();
-    let material_ore_vein_apply_body: TokenStream = material_ore_veins
-        .iter()
-        .enumerate()
-        .map(|(index, rule)| {
-            let filler_gap = format_ident!("router_material_ore_vein_{index}_filler_gap");
-            let value_index = index * 2;
-            let raw_ore_chance = rule.raw_ore_chance;
-            quote! {
-                let density = values[#value_index];
-                let state = if density <= 0.0 {
-                    None
-                } else {
-                    let [ore, raw_ore, filler] = ore_vein_states()[#index];
-                    ore_veinifier.try_apply_material_rule(
-                        x,
-                        y,
-                        z,
-                        density,
-                        values[#value_index + 1],
-                        || {
-                            cache.ensure(x, z, self);
-                            #filler_gap(self, cache, x as f64, y as f64, z as f64) as f32
-                        },
-                        ore,
-                        raw_ore,
-                        filler,
-                        #raw_ore_chance,
-                    )
-                };
-                if let Some(state) = state {
-                    out[#index] = Some(state);
+                let density = #density(self, cache, interpolated, x, y, z);
+                if let Some(material) = #apply {
+                    emit(#index, material);
                 }
             }
         })
         .collect();
+
+    let material_segment_fn = (material_ore_vein_count != 0
+        && cell_height == 8
+        && material_densities
+            .iter()
+            .all(|density| material_ore::can_batch_density(density, &registry)))
+    .then(|| {
+        let densities = material_y_ranges.iter().enumerate().map(|(index, range)| {
+            let sample = format_ident!("combine_material_ore_vein_{index}_density_simd");
+            let values = format_ident!("densities_{index}");
+            let mask = format_ident!("mask_{index}");
+            let start = range.start;
+            let end = range.end;
+            quote! {
+                let (#mask, #values) = if y < #end && y + (LANES as i32 - 1) >= #start {
+                    #sample(self, cache, interpolated, x, y, z)
+                } else {
+                    (0, Simd::<f32, LANES>::splat(0.0))
+                };
+                candidates |= #mask & active;
+            }
+        });
+        let apply = (0..material_ore_vein_count).map(|index| {
+            let values = format_ident!("densities_{index}");
+            let mask = format_ident!("mask_{index}");
+            let apply = try_material_rule(index);
+            quote! {
+                if #mask & bit != 0 {
+                    let density = #values[lane];
+                    if let Some(material) = #apply {
+                        emit(lane, #index, material);
+                    }
+                }
+            }
+        });
+        quote! {
+            #[inline]
+            fn visit_material_ore_vein_segment<const CHANNELS: usize>(
+                &self,
+                cache: &mut Self::ColumnCache,
+                ore_veinifier: &steel_worldgen::noise::OreVeinifier,
+                interpolated: &[[f32; CHANNELS]],
+                x: i32,
+                y: i32,
+                z: i32,
+                count: usize,
+                mut emit: impl FnMut(usize, usize, steel_worldgen::noise::OreVeinMaterial),
+            ) {
+                const LANES: usize = #cell_height as usize;
+                let Some(interpolated) = interpolated.first_chunk::<LANES>() else {
+                    for (lane, samples) in interpolated.iter().take(count).enumerate().rev() {
+                        self.visit_material_ore_vein_results(
+                            cache, ore_veinifier, samples, x, y + lane as i32, z,
+                            |rule, material| emit(lane, rule, material),
+                        );
+                    }
+                    return;
+                };
+                let active = (1_u64 << count) - 1;
+                let mut candidates = 0_u64;
+                #(#densities)*
+                while candidates != 0 {
+                    let lane = (u64::BITS - 1 - candidates.leading_zeros()) as usize;
+                    let bit = 1_u64 << lane;
+                    candidates ^= bit;
+                    let y = y + lane as i32;
+                    let interpolated = &interpolated[lane];
+                    #(#apply)*
+                }
+            }
+        }
+    });
     let material_ore_vein_states: Vec<TokenStream> = material_ore_veins
         .iter()
         .map(|rule| {
@@ -1494,47 +1581,48 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
                 Self::apply_surface_rule_impl(ctx)
             }
 
-            fn material_ore_vein_value_count() -> usize {
-                #material_ore_vein_value_count
+            fn material_ore_vein_count() -> usize {
+                #material_ore_vein_count
             }
 
-            fn material_ore_vein_value_height() -> usize {
+            fn material_ore_vein_height() -> usize {
                 #material_ore_vein_value_height
             }
 
+            fn material_ore_vein_channels() -> &'static [usize] {
+                MATERIAL_ORE_CHANNELS
+            }
+
+            fn material_ore_corner_sampler() -> Option<steel_worldgen::density::traits::MaterialOreCornerSampler<Self>> {
+                MATERIAL_ORE_CORNER_SAMPLER
+            }
+
             #[inline]
-            fn fill_material_ore_vein_values(
+            #material_word_layout
+
+            fn visit_material_ore_vein_results(
                 &self,
                 cache: &mut Self::ColumnCache,
+                ore_veinifier: &steel_worldgen::noise::OreVeinifier,
                 interpolated: &[f32],
                 x: i32,
                 y: i32,
                 z: i32,
-                out: &mut [f32],
+                mut emit: impl FnMut(usize, steel_worldgen::noise::OreVeinMaterial),
             ) {
-                #material_ore_vein_values_body
+                #material_ore_vein_apply_body
             }
 
-            #[inline]
-            fn fill_prefilled_material_ore_vein_results(
-                &self,
-                cache: &mut Self::ColumnCache,
-                ore_veinifier: &steel_worldgen::noise::OreVeinifier,
-                values: &[f32],
-                x: i32,
-                y: i32,
-                z: i32,
-                out: &mut [Option<steel_utils::BlockStateId>],
-            ) {
-                let ore_vein_states = || {
-                    static ORE_VEIN_STATES: std::sync::OnceLock<
-                        [[steel_utils::BlockStateId; 3]; #material_ore_vein_count],
-                    > = std::sync::OnceLock::new();
-                    ORE_VEIN_STATES.get_or_init(|| [
-                        #(#material_ore_vein_states),*
-                    ])
-                };
-                #material_ore_vein_apply_body
+            #material_segment_fn
+
+            fn material_ore_vein_state(
+                rule: usize,
+                material: steel_worldgen::noise::OreVeinMaterial,
+            ) -> steel_utils::BlockStateId {
+                static STATES: std::sync::OnceLock<
+                    [[steel_utils::BlockStateId; 3]; #material_ore_vein_count],
+                > = std::sync::OnceLock::new();
+                STATES.get_or_init(|| [#(#material_ore_vein_states),*])[rule][material as usize]
             }
         }
 
