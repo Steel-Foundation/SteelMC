@@ -824,6 +824,7 @@ pub fn ai_step<E: Parts>(entity: &E) -> Option<MoveResult> {
         f64::from(input.vertical()),
         f64::from(input.forward()),
     );
+    let before_travel_box = living.bounding_box();
     let result = if living.is_alive()
         && let Some(controller_entity) = living.controlling_passenger()
         && let Some(controller) = controller_entity.cast::<Player>()
@@ -837,6 +838,7 @@ pub fn ai_step<E: Parts>(entity: &E) -> Option<MoveResult> {
 
     living.apply_effects_from_blocks();
     living.tick_freezing();
+    living.tick_auto_spin_attack(before_travel_box);
     living.push_entities();
     if living.entity_type().flags.is_sensitive_to_water
         && living.is_in_water_or_rain()
@@ -856,6 +858,9 @@ pub fn push_entities<E: Parts>(entity: &E) {
     let living = &entity.living();
     EntityPush::push_entities(living);
 }
+
+/// Only players deal the hit.
+pub const fn do_auto_attack_on_touch<E: Parts>(_entity: &E, _target: &SharedEntity) {}
 
 /// `LivingEntity`'s [`LivingProps::can_randomly_teleport_to`].
 pub const fn can_randomly_teleport_to<E: Parts>(_: &E, _x: f64, _y: f64, _z: f64) -> bool {

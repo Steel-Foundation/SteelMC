@@ -31,6 +31,9 @@ use crate::entity::*;
 use crate::player::Player;
 use crate::world::{ClipBlockShape, ClipFluid};
 
+const LIVING_ENTITY_FLAG_SPIN_ATTACK: i8 = 1 << 2;
+const SPIN_ATTACK_HIT_VELOCITY_SCALE: f64 = -0.2;
+
 mod blocking;
 pub(in crate::entity) mod component;
 mod damage;
@@ -64,7 +67,8 @@ pub use equipment::{
 };
 pub use movement::{
     ai_step, block_speed_factor, can_glide, can_glide_using, cause_fall_damage, check_fall_damage,
-    is_immobile, jump_from_ground, push_entities, ridden_input, ridden_speed, server_ai_step,
+    do_auto_attack_on_touch, is_immobile, jump_from_ground, push_entities, ridden_input,
+    ridden_speed, server_ai_step,
 };
 pub use sleeping::stop_sleeping;
 pub(crate) use sleeping::yaw_towards_spawn_block;
@@ -175,6 +179,8 @@ layer_props! {
         fn default_dimensions(pose: EntityPose) -> EntityDimensions;
         /// `LivingEntity.pushEntities`: pushes nearby colliding entities away.
         fn push_entities();
+        /// Handles an entity touched by a spin attack.
+        fn do_auto_attack_on_touch(target: &SharedEntity);
         /// `LivingEntity.shouldDropLoot`.
         fn should_drop_loot(world: &World) -> bool;
         /// `LivingEntity.shouldDropExperience`.
@@ -928,6 +934,102 @@ impl<'a> Living<'a> {
             .lock()
             .get_value(vanilla_attributes::SCALE)
             .unwrap_or(1.0) as f32
+    }
+
+    /// Synced living entity flags.
+    #[must_use]
+    pub fn living_entity_flags(&self) -> i8 {
+        self.synced_data()
+            .and_then(|synced| {
+                let data = synced.lock_data();
+                data.living_entity_layer()
+                    .map(|living| *living.living_entity_flags.get())
+            })
+            .unwrap_or(0)
+    }
+
+    /// Updates living entity flag bits.
+    pub fn update_living_entity_flags(&self, update: impl FnOnce(i8) -> i8) {
+        let Some(synced) = self.synced_data() else {
+            return;
+        };
+        let mut data = synced.lock_data();
+        let Some(living) = data.living_entity_layer_mut() else {
+            return;
+        };
+        living
+            .living_entity_flags
+            .set(update(*living.living_entity_flags.get()));
+    }
+
+    /// Sets or clears one flag bit.
+    pub fn set_living_entity_flag(&self, flag: i8, value: bool) {
+        self.update_living_entity_flags(|flags| if value { flags | flag } else { flags & !flag });
+    }
+
+    /// Whether this entity is spin attacking.
+    #[must_use]
+    pub fn is_auto_spin_attack(&self) -> bool {
+        self.living_entity_flags() & LIVING_ENTITY_FLAG_SPIN_ATTACK != 0
+    }
+
+    /// Starts a spin attack.
+    pub fn start_auto_spin_attack(
+        &self,
+        ticks: i32,
+        damage: f32,
+        item_stack: &ItemStack,
+        hand: InteractionHand,
+    ) {
+        self.living_base()
+            .start_auto_spin_attack(ticks, damage, item_stack, hand);
+        self.set_living_entity_flag(LIVING_ENTITY_FLAG_SPIN_ATTACK, true);
+    }
+
+    /// Advances the spin attack timer and checks touches.
+    pub(crate) fn tick_auto_spin_attack(&self, old: WorldAabb) {
+        let ticks = self.living_base().auto_spin_attack_ticks();
+        if ticks <= 0 {
+            return;
+        }
+        self.living_base().set_auto_spin_attack_ticks(ticks - 1);
+        self.check_auto_spin_attack(old, self.bounding_box());
+    }
+
+    fn check_auto_spin_attack(&self, old: WorldAabb, current: WorldAabb) {
+        let Some(world) = self.level() else {
+            return;
+        };
+
+        let touched = world.get_entities_in_aabb_excluding(
+            &WorldAabb::encapsulating(&old, &current),
+            self.entity(),
+            |entity| !entity.is_spectator(),
+        );
+        if touched.is_empty() {
+            if self.horizontal_collision() {
+                self.living_base().set_auto_spin_attack_ticks(0);
+            }
+        } else {
+            for entity in touched {
+                if entity.cast::<Living<'_>>().is_some() {
+                    self.do_auto_attack_on_touch(&entity);
+                    self.living_base().set_auto_spin_attack_ticks(0);
+                    self.set_velocity(self.velocity() * SPIN_ATTACK_HIT_VELOCITY_SCALE);
+                    break;
+                }
+            }
+        }
+
+        if self.living_base().auto_spin_attack_ticks() <= 0 {
+            self.stop_auto_spin_attack();
+        }
+    }
+
+    /// Stops the spin attack.
+    fn stop_auto_spin_attack(&self) {
+        self.set_living_entity_flag(LIVING_ENTITY_FLAG_SPIN_ATTACK, false);
+        self.living_base().clear_auto_spin_attack();
     }
 
     /// Returns the fraction of armor slots that currently have equipment,
