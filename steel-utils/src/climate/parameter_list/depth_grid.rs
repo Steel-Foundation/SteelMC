@@ -9,18 +9,18 @@ use std::ops::Range;
 use super::RTreeNode;
 use crate::climate::{Parameter, ParameterPoint, TargetPoint};
 
-const AXES: usize = 5;
-const DEPTH_GROUPS: usize = 2;
+const PROJECTED_AXIS_COUNT: usize = 5;
+const INDEXED_DEPTH_GROUP_COUNT: usize = 2;
 const DIRECT_LEAF_LIMIT: usize = 8;
 const GRID_CELL_LIMIT: usize = 1 << 20;
 const MISSING_RANK: u16 = u16::MAX;
 
-type Cell = [u16; DEPTH_GROUPS];
+type Cell = [u16; INDEXED_DEPTH_GROUP_COUNT];
 
 pub(super) struct DepthGrid {
-    axes: [AxisLookup; AXES],
+    axes: [AxisLookup; PROJECTED_AXIS_COUNT],
     cells: Box<[Cell]>,
-    depths: [Parameter; DEPTH_GROUPS],
+    depths: [Parameter; INDEXED_DEPTH_GROUP_COUNT],
     direct_leaves: Box<[u16]>,
     leaf_indices: Box<[u16]>,
 }
@@ -33,10 +33,10 @@ struct AxisLookup {
 impl AxisLookup {
     fn new(boundaries: &[i64], stride: usize) -> Self {
         let offsets = boundaries
-            .windows(2)
+            .array_windows()
             .enumerate()
-            .flat_map(|(index, bounds)| {
-                repeat_n((index * stride) as u32, (bounds[1] - bounds[0]) as usize)
+            .flat_map(|(index, &[start, end_exclusive])| {
+                repeat_n((index * stride) as u32, (end_exclusive - start) as usize)
             })
             .collect();
 
@@ -91,7 +91,7 @@ impl DepthGrid {
         let mut leaf_indices = Vec::with_capacity(values.len());
         Self::collect_leaf_indices(root, &mut leaf_indices);
 
-        let mut boundaries: [Vec<i64>; AXES] = array::from_fn(|_| Vec::new());
+        let mut boundaries: [Vec<i64>; PROJECTED_AXIS_COUNT] = array::from_fn(|_| Vec::new());
         let mut direct_leaves = Vec::new();
         let mut covered_leaves = Vec::new();
 
@@ -109,7 +109,8 @@ impl DepthGrid {
 
             covered_leaves.push((rank as u16, group));
             for (boundaries, range) in boundaries.iter_mut().zip(Self::projected_bounds(point)) {
-                boundaries.extend([range.min, range.max + 1]);
+                let end_exclusive = range.max + 1;
+                boundaries.extend([range.min, end_exclusive]);
             }
         }
 
@@ -118,21 +119,25 @@ impl DepthGrid {
             points.dedup();
         }
 
-        let lengths: [usize; AXES] = array::from_fn(|axis| boundaries[axis].len() - 1);
+        let lengths: [usize; PROJECTED_AXIS_COUNT] =
+            array::from_fn(|axis| boundaries[axis].len() - 1);
         let count = lengths.iter().try_fold(1_usize, |count, &len| {
             count
                 .checked_mul(len)
                 .filter(|&count| count <= GRID_CELL_LIMIT)
         })?;
 
-        let mut cells = vec![[MISSING_RANK; DEPTH_GROUPS]; count].into_boxed_slice();
+        let mut cells = vec![[MISSING_RANK; INDEXED_DEPTH_GROUP_COUNT]; count].into_boxed_slice();
         for (rank, group) in covered_leaves {
             let (point, _) = &values[usize::from(leaf_indices[usize::from(rank)])];
             let bounds = Self::projected_bounds(point);
-            let ranges: [Range<usize>; AXES] = array::try_from_fn(|axis| {
+
+            let ranges: [Range<usize>; PROJECTED_AXIS_COUNT] = array::try_from_fn(|axis| {
                 let points = &boundaries[axis];
-                let start = points.binary_search(&bounds[axis].min).ok()?;
-                let end = points.binary_search(&(bounds[axis].max + 1)).ok()?;
+                let lower = bounds[axis].min;
+                let upper_exclusive = bounds[axis].max + 1;
+                let start = points.binary_search(&lower).ok()?;
+                let end = points.binary_search(&upper_exclusive).ok()?;
 
                 Some(start..end)
             })?;
@@ -164,7 +169,7 @@ impl DepthGrid {
         }
     }
 
-    const fn projected_bounds(point: &ParameterPoint) -> [Parameter; AXES] {
+    const fn projected_bounds(point: &ParameterPoint) -> [Parameter; PROJECTED_AXIS_COUNT] {
         [
             point.temperature,
             point.humidity,
