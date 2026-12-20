@@ -2,6 +2,7 @@ use std::fmt::{self, Debug, Formatter};
 use std::io::{Cursor, Error, Result, Write};
 
 use rustc_hash::FxHashMap;
+use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 
 use steel_utils::codec::VarInt;
 use steel_utils::serial::{ReadFrom, WriteTo};
@@ -9,17 +10,21 @@ use steel_utils::{BlockPos, Downcast as _, DowncastType, DowncastTypeKey, Erased
 
 use crate::{REGISTRY, RegistryExt};
 
-/// Concrete network payload behavior for a registered position-source type.
+/// Concrete network and NBT payload behavior for a registered position-source type.
 pub trait PositionSourceCodec:
     DowncastType + Clone + Debug + PartialEq + Send + Sync + 'static
 {
     fn read_network(data: &mut Cursor<&[u8]>) -> Result<Self>;
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()>;
+
+    /// Writes this source's fields into the NBT compound, as vanilla's codec.
+    fn write_nbt(&self, compound: &mut NbtCompound);
 }
 
 trait ErasedPositionSource: ErasedType + Debug + Send + Sync {
     fn clone_source(&self) -> Box<dyn ErasedPositionSource>;
     fn source_eq(&self, other: &dyn ErasedPositionSource) -> bool;
+    fn write_nbt(&self, compound: &mut NbtCompound);
 }
 
 impl<T: PositionSourceCodec> ErasedPositionSource for T {
@@ -29,6 +34,10 @@ impl<T: PositionSourceCodec> ErasedPositionSource for T {
 
     fn source_eq(&self, other: &dyn ErasedPositionSource) -> bool {
         other.downcast_ref::<T>() == Some(self)
+    }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        PositionSourceCodec::write_nbt(self, compound);
     }
 }
 
@@ -95,6 +104,15 @@ impl PositionSource {
     #[must_use]
     pub fn downcast_ref<T: DowncastType>(&self) -> Option<&T> {
         self.value.downcast_ref::<T>()
+    }
+
+    /// Serializes this source as NBT, as vanilla's `PositionSource.CODEC`.
+    #[must_use]
+    pub fn write_nbt(&self) -> NbtCompound {
+        let mut compound = NbtCompound::new();
+        compound.insert("type", self.source_type.key.to_string().as_str());
+        self.value.write_nbt(&mut compound);
+        compound
     }
 }
 
@@ -230,6 +248,13 @@ impl PositionSourceCodec for BlockPositionSource {
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.pos.write(writer)
     }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        compound.insert(
+            "pos",
+            NbtTag::List(NbtList::Int(vec![self.pos.x(), self.pos.y(), self.pos.z()])),
+        );
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -271,6 +296,14 @@ impl PositionSourceCodec for EntityPositionSource {
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         VarInt(self.entity_id).write(writer)?;
         self.y_offset.write(writer)
+    }
+
+    fn write_nbt(&self, _compound: &mut NbtCompound) {
+        panic!(
+            "Entity position sources cannot be encoded to NBT: Steel stores entity id {}, \
+             but vanilla's codec requires the entity UUID",
+            self.entity_id
+        );
     }
 }
 

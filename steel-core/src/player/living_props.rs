@@ -36,7 +36,7 @@ impl Player {
             let state = world.get_block_state(pos);
             if !Self::bed_rule_value_allows_in_world(
                 &world,
-                Self::bed_rule_for(&world, state).can_sleep,
+                Self::bed_rule_for(&world, state, pos).can_sleep,
             ) {
                 self.stop_sleep_in_bed(false, true);
             } else if !self.can_interact_with_level() || !state.is_bed() {

@@ -5,7 +5,6 @@ use steel_utils::types::Difficulty;
 use steel_utils::{BlockPos, ChunkPos};
 
 use super::World;
-use super::environment;
 
 /// Time-adjusted difficulty used by mob spawning and spawn bonuses.
 #[derive(Clone, Copy, Debug)]
@@ -108,17 +107,19 @@ impl World {
             .chunk_map
             .with_full_chunk(chunk_pos, |chunk| chunk.common().inhabited_time());
 
-        let (base, total_game_time, moon_brightness) = {
+        let moon_brightness = if local_game_time.is_some() {
+            self.moon_brightness(pos)
+        } else {
+            0.0
+        };
+        let (base, total_game_time) = {
             let level_data = self.level_data.read();
             let base = level_data.data().difficulty;
             let total_game_time = level_data
                 .world_clocks()
                 .total_ticks(&vanilla_world_clocks::OVERWORLD)
                 .unwrap_or(0);
-            let moon_brightness = local_game_time.map_or(0.0, |_| {
-                environment::moon_brightness(self.dimension_type, level_data.world_clocks())
-            });
-            (base, total_game_time, moon_brightness)
+            (base, total_game_time)
         };
 
         DifficultyInstance::new(
