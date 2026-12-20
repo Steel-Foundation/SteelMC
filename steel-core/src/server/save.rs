@@ -103,12 +103,12 @@ impl Server {
         let mut outcome = SaveOutcome::default();
         let mut saved = 0;
         for player in players {
+            let uuid = player.ticket.uuid();
             let result = self
                 .player_data_storage
                 .save_domain_and_global_if_current(&player.domain, player.ticket, &player.data)
                 .await;
-            if outcome.record(format_args!("player {}", player.ticket.uuid()), result) == Some(true)
-            {
+            if outcome.record(format_args!("player {uuid}"), result) == Some(true) {
                 saved += 1;
             }
         }

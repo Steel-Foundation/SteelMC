@@ -1035,4 +1035,28 @@ async fn stale_save_ticket_stays_rejected_after_its_slot_is_dropped() {
             .await
             .expect("fresh save should succeed")
     );
+    assert!(storage.save_ordering.lock().slots.is_empty());
+}
+
+#[test]
+fn dropping_unused_save_ticket_releases_its_ordering_slot() {
+    let storage = PlayerDataStorage::in_memory();
+    let uuid = Uuid::from_u128(2);
+
+    let first = storage.reserve_player_save(uuid);
+    let second = storage.reserve_player_save(uuid);
+    assert_eq!(storage.save_ordering.lock().slots.len(), 1);
+
+    drop(second);
+    assert_eq!(
+        storage.save_ordering.lock().slots.len(),
+        1,
+        "slot must stay alive while an earlier ticket is still outstanding"
+    );
+
+    drop(first);
+    assert!(
+        storage.save_ordering.lock().slots.is_empty(),
+        "slot must be removed once the last ticket for the player drops"
+    );
 }

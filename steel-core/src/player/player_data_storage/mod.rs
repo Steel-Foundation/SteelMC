@@ -61,38 +61,55 @@ pub struct GlobalPlayerData {
 ///
 /// Snapshots are captured on the tick thread but written asynchronously, so a slow
 /// live `/save-all` write could otherwise land after a newer disconnect or domain-switch save.
+/// Dropping the ticket releases its reference on the player's ordering slot, even if a caller
+/// is cancelled or skips writing before calling `save_*_if_current`.
 #[must_use]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct PlayerSaveTicket {
     uuid: Uuid,
     seq: u64,
+    ordering: Arc<SyncMutex<PlayerSaveOrdering>>,
 }
 
 impl PlayerSaveTicket {
     /// The player this snapshot belongs to.
     #[must_use]
-    pub const fn uuid(self) -> Uuid {
+    pub const fn uuid(&self) -> Uuid {
         self.uuid
     }
 }
 
+impl Drop for PlayerSaveTicket {
+    fn drop(&mut self) {
+        let mut ordering = self.ordering.lock();
+        if let Some(slot) = ordering.slots.get_mut(&self.uuid) {
+            slot.active_tickets = slot.active_tickets.saturating_sub(1);
+            if slot.active_tickets == 0 {
+                ordering.slots.remove(&self.uuid);
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
 struct PlayerSaveSlot {
     lock: Arc<AsyncMutex<()>>,
     latest_seq: u64,
+    active_tickets: usize,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct PlayerSaveOrdering {
     /// Server-wide, so a slot dropped after its latest write never reissues a stale ticket's sequence.
     next_seq: u64,
-    /// Only players with a reserved, unfinished latest save have a slot.
+    /// Only players with at least one live reservation ticket have a slot.
     slots: FxHashMap<Uuid, PlayerSaveSlot>,
 }
 
 /// Manages player data persistence.
 pub struct PlayerDataStorage {
     backend: PlayerDataStorageBackend,
-    save_ordering: SyncMutex<PlayerSaveOrdering>,
+    save_ordering: Arc<SyncMutex<PlayerSaveOrdering>>,
 }
 
 enum PlayerDataStorageBackend {
@@ -196,7 +213,7 @@ impl PlayerDataStorage {
         let backend = PlayerDataStorageBackend::File(FilePlayerDataStorage::new(save_root).await?);
         Ok(Self {
             backend,
-            save_ordering: SyncMutex::default(),
+            save_ordering: Arc::new(SyncMutex::default()),
         })
     }
 
@@ -205,7 +222,7 @@ impl PlayerDataStorage {
     pub fn in_memory() -> Self {
         Self {
             backend: PlayerDataStorageBackend::Memory(MemoryPlayerDataStorage::default()),
-            save_ordering: SyncMutex::default(),
+            save_ordering: Arc::new(SyncMutex::default()),
         }
     }
 
@@ -219,16 +236,24 @@ impl PlayerDataStorage {
         ordering
             .slots
             .entry(uuid)
-            .and_modify(|slot| slot.latest_seq = seq)
+            .and_modify(|slot| {
+                slot.latest_seq = seq;
+                slot.active_tickets += 1;
+            })
             .or_insert_with(|| PlayerSaveSlot {
                 lock: Arc::new(AsyncMutex::new(())),
                 latest_seq: seq,
+                active_tickets: 1,
             });
-        PlayerSaveTicket { uuid, seq }
+        PlayerSaveTicket {
+            uuid,
+            seq,
+            ordering: Arc::clone(&self.save_ordering),
+        }
     }
 
     /// Returns the player's write lock while `ticket` is still the newest reservation.
-    fn current_save_lock(&self, ticket: PlayerSaveTicket) -> Option<Arc<AsyncMutex<()>>> {
+    fn current_save_lock(&self, ticket: &PlayerSaveTicket) -> Option<Arc<AsyncMutex<()>>> {
         self.save_ordering
             .lock()
             .slots
@@ -245,36 +270,16 @@ impl PlayerDataStorage {
         ticket: PlayerSaveTicket,
         write: impl Future<Output = io::Result<()>>,
     ) -> io::Result<bool> {
-        struct SaveSlotCleanup<'a> {
-            ordering: &'a SyncMutex<PlayerSaveOrdering>,
-            ticket: PlayerSaveTicket,
-        }
-
-        impl Drop for SaveSlotCleanup<'_> {
-            fn drop(&mut self) {
-                let mut ordering = self.ordering.lock();
-                if ordering
-                    .slots
-                    .get(&self.ticket.uuid)
-                    .is_some_and(|slot| slot.latest_seq == self.ticket.seq)
-                {
-                    ordering.slots.remove(&self.ticket.uuid);
-                }
-            }
-        }
-
-        let Some(lock) = self.current_save_lock(ticket) else {
+        let Some(lock) = self.current_save_lock(&ticket) else {
             return Ok(false);
         };
         let _guard = lock.lock().await;
-        if self.current_save_lock(ticket).is_none() {
+        if self.current_save_lock(&ticket).is_none() {
             return Ok(false);
         }
 
-        let _cleanup = SaveSlotCleanup {
-            ordering: &self.save_ordering,
-            ticket,
-        };
+        // `write` runs while `_guard` serializes per-player I/O; on completion, error, or
+        // cancellation `_guard` drops before `ticket` releases the slot refcount.
         write.await.map(|()| true)
     }
 
@@ -285,7 +290,8 @@ impl PlayerDataStorage {
         ticket: PlayerSaveTicket,
         data: &PersistentPlayerData,
     ) -> io::Result<bool> {
-        self.write_if_current(ticket, self.save_domain_data(domain, ticket.uuid, data))
+        let uuid = ticket.uuid;
+        self.write_if_current(ticket, self.save_domain_data(domain, uuid, data))
             .await
     }
 
@@ -295,7 +301,8 @@ impl PlayerDataStorage {
         ticket: PlayerSaveTicket,
         data: &GlobalPlayerData,
     ) -> io::Result<bool> {
-        self.write_if_current(ticket, self.save_global(ticket.uuid, data))
+        let uuid = ticket.uuid;
+        self.write_if_current(ticket, self.save_global(uuid, data))
             .await
     }
 
@@ -307,10 +314,11 @@ impl PlayerDataStorage {
         ticket: PlayerSaveTicket,
         data: &PersistentPlayerData,
     ) -> io::Result<bool> {
+        let uuid = ticket.uuid;
         self.write_if_current(ticket, async {
-            self.save_domain_data(domain, ticket.uuid, data).await?;
+            self.save_domain_data(domain, uuid, data).await?;
             self.save_global(
-                ticket.uuid,
+                uuid,
                 &GlobalPlayerData {
                     last_active_domain: domain.to_owned(),
                 },

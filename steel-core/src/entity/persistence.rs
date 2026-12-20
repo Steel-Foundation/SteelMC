@@ -50,10 +50,29 @@ struct PendingEntityWrites {
 struct ActiveReadGuard<'a> {
     state: &'a SyncMutex<PendingEntityWrites>,
     invalidated: Arc<AtomicBool>,
+    disarmed: bool,
+}
+
+impl ActiveReadGuard<'_> {
+    /// Removes this active-read entry while the caller already holds `state`, avoiding a
+    /// lock-drop-relock TOCTOU gap between deregistration and checking `writes`/`invalidated`.
+    fn disarm_locked(&mut self, state: &mut PendingEntityWrites) {
+        self.disarmed = true;
+        if let Some(index) = state
+            .active_reads
+            .iter()
+            .position(|(_, flag)| Arc::ptr_eq(flag, &self.invalidated))
+        {
+            state.active_reads.swap_remove(index);
+        }
+    }
 }
 
 impl Drop for ActiveReadGuard<'_> {
     fn drop(&mut self) {
+        if self.disarmed {
+            return;
+        }
         let mut state = self.state.lock();
         if let Some(index) = state
             .active_reads
@@ -297,9 +316,10 @@ impl EntityColumnStorageInner {
                 state.active_reads.push((pos, Arc::clone(&flag)));
                 flag
             };
-            let guard = ActiveReadGuard {
+            let mut guard = ActiveReadGuard {
                 state: &self.state,
                 invalidated: Arc::clone(&invalidated),
+                disarmed: false,
             };
 
             let loaded = match self.backend.load_column_sync(pos)? {
@@ -307,11 +327,10 @@ impl EntityColumnStorageInner {
                 None => Vec::new(),
             };
 
-            drop(guard);
-
-            // Re-check pending writes and per-chunk invalidation in case a save for this
-            // exact column was queued (and possibly already flushed) during the disk read.
+            // Disarm and inspect pending writes / invalidation inside the same critical section
+            // so a concurrent `queue_save` + `flush` cannot slip between deregistration and check.
             let mut state = self.state.lock();
+            guard.disarm_locked(&mut state);
             if let Some(pending) = state.writes.get(&pos) {
                 return Ok(pending.column.entities.clone());
             }
