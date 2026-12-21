@@ -1605,6 +1605,7 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
                 #material_ore_vein_value_height
             }
 
+            #[inline]
             fn fill_material_ore_vein_values(
                 &self,
                 cache: &mut Self::ColumnCache,
@@ -1617,6 +1618,7 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
                 #material_ore_vein_values_body
             }
 
+            #[inline]
             fn fill_prefilled_material_ore_vein_results(
                 &self,
                 cache: &mut Self::ColumnCache,

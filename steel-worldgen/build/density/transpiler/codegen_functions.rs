@@ -470,8 +470,8 @@ impl TranspileContext {
             }
 
             /// Combine interpolated values for `final_density`.
-            #[expect(unused_variables, reason = "generated function has a fixed signature; not all parameters are used in every dimension")]
             #[inline]
+            #[expect(unused_variables, reason = "generated function has a fixed signature; not all parameters are used in every dimension")]
             pub fn combine_interpolated(
                 noises: &#noises,
                 cache: &#cache,
@@ -487,6 +487,7 @@ impl TranspileContext {
             }
 
             /// Combine interpolated values for `vein_toggle`.
+            #[inline]
             #[expect(unused_variables, reason = "generated function has a fixed signature; not all parameters are used in every dimension")]
             pub fn combine_vein_toggle(
                 noises: &#noises,
@@ -503,6 +504,7 @@ impl TranspileContext {
             }
 
             /// Combine interpolated values for `vein_ridged`.
+            #[inline]
             #[expect(unused_variables, reason = "generated function has a fixed signature; not all parameters are used in every dimension")]
             pub fn combine_vein_ridged(
                 noises: &#noises,
