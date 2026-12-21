@@ -28,6 +28,7 @@ use crate::save::SaveDurability;
 
 const ZSTD_COMPRESSION_LEVEL: i32 = 3;
 const TARGETED_HEADER_WRITE_THRESHOLD: u32 = 8;
+const MAX_MISSING_REGION_CACHE: usize = 65_536;
 const DIRTY_BITMAP_WORDS: usize = CHUNKS_PER_REGION / 64;
 static ZERO_SECTOR: [u8; CHUNK_SECTOR_SIZE] = [0u8; CHUNK_SECTOR_SIZE];
 
@@ -199,6 +200,10 @@ pub(crate) struct RegionStoreCore {
     base_path: PathBuf,
     config: RegionStoreConfig,
     pub(crate) regions: scc::HashMap<RegionPos, RegionSlot, FxBuildHasher>,
+    /// Region files confirmed absent on disk (`NotFound` on read-only open).
+    /// Inserted and cleared while holding the region slot mutex so readers cannot
+    /// observe a stale missing entry after a region file is created.
+    missing_regions: scc::HashSet<RegionPos, FxBuildHasher>,
     open_handle_count: AtomicUsize,
     access_clock: AtomicU64,
     dir_needs_sync: AtomicBool,
@@ -213,6 +218,7 @@ impl RegionStoreCore {
             base_path: base_path.into(),
             config,
             regions: scc::HashMap::default(),
+            missing_regions: scc::HashSet::default(),
             open_handle_count: AtomicUsize::new(0),
             access_clock: AtomicU64::new(1),
             dir_needs_sync: AtomicBool::new(false),
@@ -228,6 +234,23 @@ impl RegionStoreCore {
     #[inline]
     pub(crate) fn next_access_tick(&self) -> u64 {
         self.access_clock.fetch_add(1, Ordering::Relaxed)
+    }
+
+    #[inline]
+    pub(crate) fn is_region_missing(&self, pos: RegionPos) -> bool {
+        self.missing_regions.contains_sync(&pos)
+    }
+
+    #[inline]
+    fn mark_region_missing(&self, pos: RegionPos) {
+        if self.missing_regions.len() < MAX_MISSING_REGION_CACHE {
+            let _ = self.missing_regions.insert_sync(pos);
+        }
+    }
+
+    #[inline]
+    fn clear_region_missing(&self, pos: RegionPos) {
+        let _ = self.missing_regions.remove_sync(&pos);
     }
 
     pub(crate) fn get_or_insert_slot(&self, region_pos: RegionPos) -> RegionSlot {
@@ -394,13 +417,17 @@ impl RegionStoreCore {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 if !create {
+                    self.mark_region_missing(pos);
                     return Ok(None);
                 }
-                return self.create_region_sync(pos).map(Some);
+                let handle = self.create_region_sync(pos)?;
+                self.clear_region_missing(pos);
+                return Ok(Some(handle));
             }
             Err(error) => return Err(error),
         };
 
+        self.clear_region_missing(pos);
         match self.read_region_file_sync(file) {
             Ok(handle) => Ok(Some(handle)),
             Err(RegionReadError::UnsupportedVersion { found, .. }) if create => {

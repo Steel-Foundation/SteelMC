@@ -1,3 +1,5 @@
+use smallvec::SmallVec;
+
 use steel_registry::vanilla_block_tags::BlockTag;
 
 use super::{TreeBounds, TreePlacement};
@@ -6,6 +8,71 @@ use crate::worldgen::feature::prelude::*;
 use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 const LEAF_DISTANCE_LIMIT: usize = 7;
+/// Inline bitset capacity (1024 bits = 128 B) covers typical trees without heap allocation.
+const TREE_BITSET_INLINE_WORDS: usize = 16;
+
+/// Dense 3D voxel occupancy bitset mirroring vanilla's `BitSetDiscreteVoxelShape`.
+struct TreeShapeBitset {
+    min_x: i32,
+    min_y: i32,
+    min_z: i32,
+    size_x: usize,
+    size_y: usize,
+    size_z: usize,
+    words: SmallVec<[u64; TREE_BITSET_INLINE_WORDS]>,
+}
+
+impl TreeShapeBitset {
+    fn new(bounds: TreeBounds) -> Self {
+        let size_x = (bounds.max_x - bounds.min_x + 1) as usize;
+        let size_y = (bounds.max_y - bounds.min_y + 1) as usize;
+        let size_z = (bounds.max_z - bounds.min_z + 1) as usize;
+        let word_count = (size_x * size_y * size_z).div_ceil(u64::BITS as usize);
+        Self {
+            min_x: bounds.min_x,
+            min_y: bounds.min_y,
+            min_z: bounds.min_z,
+            size_x,
+            size_y,
+            size_z,
+            words: SmallVec::from_elem(0, word_count),
+        }
+    }
+
+    #[inline]
+    fn bit_index(&self, pos: BlockPos) -> Option<usize> {
+        let lx = pos.x().checked_sub(self.min_x)?;
+        let ly = pos.y().checked_sub(self.min_y)?;
+        let lz = pos.z().checked_sub(self.min_z)?;
+        if lx < 0 || ly < 0 || lz < 0 {
+            return None;
+        }
+        let (lx, ly, lz) = (lx as usize, ly as usize, lz as usize);
+        if lx >= self.size_x || ly >= self.size_y || lz >= self.size_z {
+            return None;
+        }
+        Some((lx * self.size_y + ly) * self.size_z + lz)
+    }
+
+    #[inline]
+    fn insert_pos(&mut self, pos: BlockPos) {
+        if let Some(index) = self.bit_index(pos) {
+            self.words[index >> 6] |= 1u64 << (index & 63);
+        }
+    }
+
+    #[inline]
+    fn contains_pos(&self, pos: BlockPos) -> bool {
+        self.bit_index(pos)
+            .is_some_and(|index| (self.words[index >> 6] & (1u64 << (index & 63))) != 0)
+    }
+
+    #[inline]
+    fn contains_local(&self, lx: usize, ly: usize, lz: usize) -> bool {
+        let index = (lx * self.size_y + ly) * self.size_z + lz;
+        (self.words[index >> 6] & (1u64 << (index & 63))) != 0
+    }
+}
 
 impl FeatureDecorationRunner {
     pub(super) fn update_tree_leaves(
@@ -13,16 +80,14 @@ impl FeatureDecorationRunner {
         bounds: TreeBounds,
         placement: &TreePlacement,
     ) {
-        let mut shape = FxHashSet::default();
+        let mut shape = TreeShapeBitset::new(bounds);
         for pos in placement
             .decorations
             .java_order()
             .copied()
             .chain(placement.roots.java_order().copied())
         {
-            if bounds.contains(pos) {
-                shape.insert(pos);
-            }
+            shape.insert_pos(pos);
         }
 
         let mut frontiers = (0..LEAF_DISTANCE_LIMIT)
@@ -64,11 +129,11 @@ impl FeatureDecorationRunner {
                 }
             }
 
-            shape.insert(pos);
+            shape.insert_pos(pos);
 
             for direction in Self::VANILLA_DIRECTION_VALUES {
                 let neighbor_pos = pos.relative(direction);
-                if !bounds.contains(neighbor_pos) || shape.contains(&neighbor_pos) {
+                if !bounds.contains(neighbor_pos) || shape.contains_pos(neighbor_pos) {
                     continue;
                 }
 
@@ -90,77 +155,98 @@ impl FeatureDecorationRunner {
     fn update_tree_shape_at_edge(
         region: &mut impl LevelAccessor,
         bounds: TreeBounds,
-        shape: &FxHashSet<BlockPos>,
+        shape: &TreeShapeBitset,
     ) {
-        for x in bounds.min_x..=bounds.max_x {
-            for y in bounds.min_y..=bounds.max_y {
-                Self::scan_tree_shape_line(
-                    region,
-                    shape,
-                    bounds.min_z,
-                    bounds.max_z,
-                    |z| BlockPos::new(x, y, z),
-                    Direction::North,
-                    Direction::South,
-                );
+        let mut scheduled_leaf_ticks = TreeShapeBitset::new(bounds);
+
+        for lx in 0..shape.size_x {
+            let x = bounds.min_x + lx as i32;
+            for ly in 0..shape.size_y {
+                let y = bounds.min_y + ly as i32;
+                let mut last_full = false;
+                for lz in 0..=shape.size_z {
+                    let full = lz < shape.size_z && shape.contains_local(lx, ly, lz);
+                    if !last_full && full {
+                        Self::update_tree_shape_face(
+                            region,
+                            &mut scheduled_leaf_ticks,
+                            BlockPos::new(x, y, bounds.min_z + lz as i32),
+                            Direction::North,
+                        );
+                    }
+                    if last_full && !full {
+                        Self::update_tree_shape_face(
+                            region,
+                            &mut scheduled_leaf_ticks,
+                            BlockPos::new(x, y, bounds.min_z + lz as i32 - 1),
+                            Direction::South,
+                        );
+                    }
+                    last_full = full;
+                }
             }
         }
 
-        for z in bounds.min_z..=bounds.max_z {
-            for x in bounds.min_x..=bounds.max_x {
-                Self::scan_tree_shape_line(
-                    region,
-                    shape,
-                    bounds.min_y,
-                    bounds.max_y,
-                    |y| BlockPos::new(x, y, z),
-                    Direction::Down,
-                    Direction::Up,
-                );
+        for lz in 0..shape.size_z {
+            let z = bounds.min_z + lz as i32;
+            for lx in 0..shape.size_x {
+                let x = bounds.min_x + lx as i32;
+                let mut last_full = false;
+                for ly in 0..=shape.size_y {
+                    let full = ly < shape.size_y && shape.contains_local(lx, ly, lz);
+                    if !last_full && full {
+                        Self::update_tree_shape_face(
+                            region,
+                            &mut scheduled_leaf_ticks,
+                            BlockPos::new(x, bounds.min_y + ly as i32, z),
+                            Direction::Down,
+                        );
+                    }
+                    if last_full && !full {
+                        Self::update_tree_shape_face(
+                            region,
+                            &mut scheduled_leaf_ticks,
+                            BlockPos::new(x, bounds.min_y + ly as i32 - 1, z),
+                            Direction::Up,
+                        );
+                    }
+                    last_full = full;
+                }
             }
         }
 
-        for y in bounds.min_y..=bounds.max_y {
-            for z in bounds.min_z..=bounds.max_z {
-                Self::scan_tree_shape_line(
-                    region,
-                    shape,
-                    bounds.min_x,
-                    bounds.max_x,
-                    |x| BlockPos::new(x, y, z),
-                    Direction::West,
-                    Direction::East,
-                );
+        for ly in 0..shape.size_y {
+            let y = bounds.min_y + ly as i32;
+            for lz in 0..shape.size_z {
+                let z = bounds.min_z + lz as i32;
+                let mut last_full = false;
+                for lx in 0..=shape.size_x {
+                    let full = lx < shape.size_x && shape.contains_local(lx, ly, lz);
+                    if !last_full && full {
+                        Self::update_tree_shape_face(
+                            region,
+                            &mut scheduled_leaf_ticks,
+                            BlockPos::new(bounds.min_x + lx as i32, y, z),
+                            Direction::West,
+                        );
+                    }
+                    if last_full && !full {
+                        Self::update_tree_shape_face(
+                            region,
+                            &mut scheduled_leaf_ticks,
+                            BlockPos::new(bounds.min_x + lx as i32 - 1, y, z),
+                            Direction::East,
+                        );
+                    }
+                    last_full = full;
+                }
             }
-        }
-    }
-
-    fn scan_tree_shape_line(
-        region: &mut impl LevelAccessor,
-        shape: &FxHashSet<BlockPos>,
-        start: i32,
-        end: i32,
-        mut pos_at: impl FnMut(i32) -> BlockPos,
-        negative: Direction,
-        positive: Direction,
-    ) {
-        let mut last_full = false;
-        for cursor in start..=end + 1 {
-            let full = cursor != end + 1 && shape.contains(&pos_at(cursor));
-            if !last_full && full {
-                Self::update_tree_shape_face(region, pos_at(cursor), negative);
-            }
-
-            if last_full && !full {
-                Self::update_tree_shape_face(region, pos_at(cursor - 1), positive);
-            }
-
-            last_full = full;
         }
     }
 
     fn update_tree_shape_face(
         region: &mut impl LevelAccessor,
+        scheduled_leaf_ticks: &mut TreeShapeBitset,
         pos: BlockPos,
         direction: Direction,
     ) {
@@ -168,14 +254,41 @@ impl FeatureDecorationRunner {
         let state = region.get_block_state(pos);
         let neighbor_state = region.get_block_state(neighbor_pos);
 
-        Self::update_leaf_shape_at_edge(region, pos, state, neighbor_state);
-        Self::update_leaf_shape_at_edge(region, neighbor_pos, neighbor_state, state);
+        let new_state = if state.is_air() {
+            state
+        } else if state.get_block().has_tag(BlockTag::LEAVES) {
+            // Leaves never mutate state in update_shape; handle once here instead of
+            // duplicating tick scheduling through both the leaf helper and BLOCK_BEHAVIORS.
+            Self::update_leaf_shape_at_edge(
+                region,
+                scheduled_leaf_ticks,
+                pos,
+                state,
+                neighbor_state,
+            );
+            state
+        } else {
+            let updated = BLOCK_BEHAVIORS
+                .get_behavior(state.get_block())
+                .update_shape(state, region, pos, direction, neighbor_pos, neighbor_state);
+            if state != updated {
+                let _ = region.set_block_state(pos, updated, UpdateFlags::UPDATE_CLIENTS);
+            }
+            updated
+        };
 
-        let new_state = BLOCK_BEHAVIORS
-            .get_behavior(state.get_block())
-            .update_shape(state, region, pos, direction, neighbor_pos, neighbor_state);
-        if state != new_state {
-            let _ = region.set_block_state(pos, new_state, UpdateFlags::UPDATE_CLIENTS);
+        if neighbor_state.is_air() {
+            return;
+        }
+        if neighbor_state.get_block().has_tag(BlockTag::LEAVES) {
+            Self::update_leaf_shape_at_edge(
+                region,
+                scheduled_leaf_ticks,
+                neighbor_pos,
+                neighbor_state,
+                new_state,
+            );
+            return;
         }
 
         let new_neighbor_state = BLOCK_BEHAVIORS
@@ -199,11 +312,13 @@ impl FeatureDecorationRunner {
 
     fn update_leaf_shape_at_edge(
         region: &mut impl LevelAccessor,
+        scheduled_leaf_ticks: &mut TreeShapeBitset,
         pos: BlockPos,
         state: BlockStateId,
         neighbor_state: BlockStateId,
     ) {
-        if !state.get_block().has_tag(BlockTag::LEAVES) {
+        let is_waterlogged = state.try_get_value(&BlockStateProperties::WATERLOGGED) == Some(true);
+        if !is_waterlogged && scheduled_leaf_ticks.contains_pos(pos) {
             return;
         }
 
@@ -215,13 +330,16 @@ impl FeatureDecorationRunner {
             return;
         }
 
-        if state.try_get_value(&BlockStateProperties::WATERLOGGED) == Some(true) {
+        if is_waterlogged {
             let _ = region.schedule_fluid_tick_default(pos, &vanilla_fluids::WATER, 5);
         }
 
         let distance_from_neighbor = Self::tree_leaf_distance_at(neighbor_state) + 1;
-        if distance_from_neighbor != 1 || distance != distance_from_neighbor {
-            let _ = region.schedule_block_tick_default(pos, state.get_block(), 1);
+        if (distance_from_neighbor != 1 || distance != distance_from_neighbor)
+            && region.schedule_block_tick_default(pos, state.get_block(), 1)
+            && !is_waterlogged
+        {
+            scheduled_leaf_ticks.insert_pos(pos);
         }
     }
 

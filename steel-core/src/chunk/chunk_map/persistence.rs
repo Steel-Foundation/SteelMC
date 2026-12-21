@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use rayon::prelude::*;
 use tokio::sync::oneshot;
 
+use steel_utils::ChunkPos;
 use steel_utils::locks::{AsyncNotify, SyncMutex};
 
 use super::{
@@ -76,6 +77,8 @@ enum SaveSnapshot {
     Clean,
     Unavailable,
 }
+
+const PARALLEL_HOLDER_DROP_THRESHOLD: usize = 64;
 
 enum ChunkSaveOutcome {
     Saved,
@@ -311,9 +314,18 @@ impl ChunkMap {
             });
         }
 
+        self.finalize_unloaded_holders(&world, finalized);
+    }
+
+    fn finalize_unloaded_holders(
+        self: &Arc<Self>,
+        world: &World,
+        finalized: Vec<(ChunkPos, Arc<ChunkHolder>, bool)>,
+    ) {
         let mut to_release = Vec::new();
+        let mut deferred_drops = Vec::new();
         for (pos, holder, has_chunk) in finalized {
-            let cleared = if let Some(full) = holder.try_full_chunk() {
+            let mut cleared = if let Some(full) = holder.try_full_chunk() {
                 full.clear_all_block_entities_staged()
             } else if let Some(chunk) = holder.try_chunk(ChunkStatus::Empty) {
                 chunk.clear_all_block_entities();
@@ -321,13 +333,31 @@ impl ChunkMap {
             } else {
                 ClearedBlockEntities::default()
             };
-            self.finalized_block_entity_unloads
-                .lock()
-                .push(FinalizedBlockEntityUnload {
-                    holder: Arc::clone(&holder),
-                    lifecycle_dispatchers: cleared.lifecycle_dispatchers,
-                    positions: cleared.positions,
-                });
+            if cleared.positions.is_empty() && cleared.lifecycle_dispatchers.is_empty() {
+                let pending = holder
+                    .try_full_chunk()
+                    .map_or_default(|full| full.deactivate_block_entities(&holder));
+                if pending.is_empty() {
+                    deferred_drops.push(holder);
+                } else {
+                    cleared.lifecycle_dispatchers = pending;
+                    self.finalized_block_entity_unloads
+                        .lock()
+                        .push(FinalizedBlockEntityUnload {
+                            holder,
+                            lifecycle_dispatchers: cleared.lifecycle_dispatchers,
+                            positions: cleared.positions,
+                        });
+                }
+            } else {
+                self.finalized_block_entity_unloads
+                    .lock()
+                    .push(FinalizedBlockEntityUnload {
+                        holder,
+                        lifecycle_dispatchers: cleared.lifecycle_dispatchers,
+                        positions: cleared.positions,
+                    });
+            }
 
             world.unregister_full_chunk_ticks(pos);
             if has_chunk {
@@ -335,14 +365,23 @@ impl ChunkMap {
             }
         }
 
-        if !to_release.is_empty() && matches!(self.storage.as_ref(), ChunkStorage::Disk(_)) {
+        let release_disk =
+            !to_release.is_empty() && matches!(self.storage.as_ref(), ChunkStorage::Disk(_));
+        if release_disk || !deferred_drops.is_empty() {
             let map_clone = Arc::clone(self);
             let token = self.task_tracker.token();
             self.chunk_encoding_pool.spawn(move || {
                 let _token = token;
-                for pos in to_release {
-                    if let Err(e) = map_clone.storage.release_chunk_sync(pos) {
-                        tracing::error!(?pos, "Error releasing chunk: {e}");
+                if deferred_drops.len() >= PARALLEL_HOLDER_DROP_THRESHOLD {
+                    deferred_drops.into_par_iter().for_each(drop);
+                } else {
+                    drop(deferred_drops);
+                }
+                if release_disk {
+                    for pos in to_release {
+                        if let Err(e) = map_clone.storage.release_chunk_sync(pos) {
+                            tracing::error!(?pos, "Error releasing chunk: {e}");
+                        }
                     }
                 }
             });

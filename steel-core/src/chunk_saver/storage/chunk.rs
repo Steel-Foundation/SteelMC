@@ -250,10 +250,24 @@ impl ChunkStorage {
         section: &SectionHolder,
         builder: &mut ChunkBuilder,
     ) -> PersistentSection {
-        let mut section = section.write();
-        if matches!(section.states(), PalettedContainer::Building(_)) {
-            section.recalculate_counts();
+        if !section.needs_recalculate_counts() {
+            let guard = section.read();
+            if !matches!(guard.states(), PalettedContainer::Building(_)) {
+                return Self::section_guard_to_persistent(&guard, builder);
+            }
         }
+
+        let mut guard = section.write();
+        if matches!(guard.states(), PalettedContainer::Building(_)) {
+            guard.recalculate_counts();
+        }
+        Self::section_guard_to_persistent(&guard, builder)
+    }
+
+    fn section_guard_to_persistent(
+        section: &ChunkSection,
+        builder: &mut ChunkBuilder,
+    ) -> PersistentSection {
         let biomes = Self::biomes_to_persistent(&section.biomes, builder);
 
         match section.states() {
@@ -272,20 +286,15 @@ impl ChunkStorage {
                     .map(|(block_id, _)| builder.ensure_block_state(*block_id))
                     .collect();
 
-                // Pack block indices (indices into section-local palette),
-                // inverting the palette once instead of scanning it per block.
                 let bits = bits_for_palette_len(palette.len())
                     .expect("Heterogeneous section should have palette length >= 2");
-                let palette_len = palette.len();
-                let block_data = pack_indices_from_iter(
-                    data.indices_iter().map(|index| {
-                        assert!(
-                            index < palette_len,
-                            "section block state is missing from its palette"
-                        );
-                        index as u32
-                    }),
+                let block_data = Self::packed_palette_indices(
+                    data.bits(),
+                    data.packed_indices(),
+                    || data.indices_iter(),
+                    palette.len(),
                     bits,
+                    "section block state is missing from its palette",
                 );
 
                 PersistentSection::Heterogeneous {
@@ -298,6 +307,78 @@ impl ChunkStorage {
             PalettedContainer::Building(_) => unreachable!(
                 "recalculate_counts finalizes Building sections under this same write guard"
             ),
+        }
+    }
+
+    fn packed_palette_indices<I: ExactSizeIterator<Item = usize>>(
+        runtime_bits: u8,
+        packed_words: &[u64],
+        fallback_iter: impl FnOnce() -> I,
+        palette_len: usize,
+        persistent_bits: u8,
+        missing_msg: &str,
+    ) -> Box<[u64]> {
+        if runtime_bits == persistent_bits {
+            Self::validate_packed_indices(packed_words, persistent_bits, palette_len, missing_msg);
+            return Box::from(packed_words);
+        }
+
+        pack_indices_from_iter(
+            fallback_iter().map(|index| {
+                assert!(index < palette_len, "{missing_msg}");
+                index as u32
+            }),
+            persistent_bits,
+        )
+    }
+
+    fn validate_packed_indices(words: &[u64], bits: u8, palette_len: usize, missing_msg: &str) {
+        let max_valid = 1usize << bits;
+        if palette_len >= max_valid {
+            return;
+        }
+        match bits {
+            1 => {}
+            2 => {
+                // Only valid 2-bit palette_len < 4 is 3, so lane value 0b11 is invalid.
+                let bad = words
+                    .iter()
+                    .any(|&word| ((word & (word >> 1)) & 0x5555_5555_5555_5555) != 0);
+                assert!(!bad, "{missing_msg}");
+            }
+            4 => {
+                let lane_offset = (16 - palette_len as u64) * 0x0101_0101_0101_0101;
+                let bad = words.iter().any(|&word| {
+                    let even =
+                        ((word & 0x0F0F_0F0F_0F0F_0F0F) + lane_offset) & 0xF0F0_F0F0_F0F0_F0F0;
+                    let odd = (((word >> 4) & 0x0F0F_0F0F_0F0F_0F0F) + lane_offset)
+                        & 0xF0F0_F0F0_F0F0_F0F0;
+                    (even | odd) != 0
+                });
+                assert!(!bad, "{missing_msg}");
+            }
+            8 => {
+                let lane_offset = (256 - palette_len as u64) * 0x0001_0001_0001_0001;
+                let bad = words.iter().any(|&word| {
+                    let even =
+                        ((word & 0x00FF_00FF_00FF_00FF) + lane_offset) & 0xFF00_FF00_FF00_FF00;
+                    let odd = (((word >> 8) & 0x00FF_00FF_00FF_00FF) + lane_offset)
+                        & 0xFF00_FF00_FF00_FF00;
+                    (even | odd) != 0
+                });
+                assert!(!bad, "{missing_msg}");
+            }
+            16 => {
+                let limit = palette_len as u64;
+                let bad = words.iter().any(|&word| {
+                    (word & 0xFFFF) >= limit
+                        || ((word >> 16) & 0xFFFF) >= limit
+                        || ((word >> 32) & 0xFFFF) >= limit
+                        || (word >> 48) >= limit
+                });
+                assert!(!bad, "{missing_msg}");
+            }
+            _ => unreachable!("unsupported packed index width {bits}"),
         }
     }
 
@@ -325,16 +406,13 @@ impl ChunkStorage {
 
                 let bits = bits_for_palette_len(palette.len())
                     .expect("Heterogeneous biome data should have palette length >= 2");
-                let palette_len = palette.len();
-                let biome_data = pack_indices_from_iter(
-                    data.indices_iter().map(|index| {
-                        assert!(
-                            index < palette_len,
-                            "section biome is missing from its palette"
-                        );
-                        index as u32
-                    }),
+                let biome_data = Self::packed_palette_indices(
+                    data.bits(),
+                    data.packed_indices(),
+                    || data.indices_iter(),
+                    palette.len(),
                     bits,
+                    "section biome is missing from its palette",
                 );
 
                 PersistentBiomeData::Heterogeneous {

@@ -95,18 +95,14 @@ impl FeatureDecorationRunner {
         max: BlockPos,
         mut visitor: impl FnMut(BlockPos),
     ) {
-        let width = max.x() - min.x() + 1;
-        let height = max.y() - min.y() + 1;
-        let depth = max.z() - min.z() + 1;
-        debug_assert!(width > 0 && height > 0 && depth > 0);
+        debug_assert!(min.x() <= max.x() && min.y() <= max.y() && min.z() <= max.z());
 
-        let end = i64::from(width) * i64::from(height) * i64::from(depth);
-        for index in 0..end {
-            let x = (index % i64::from(width)) as i32;
-            let slice = index / i64::from(width);
-            let y = (slice % i64::from(height)) as i32;
-            let z = (slice / i64::from(height)) as i32;
-            visitor(BlockPos::new(min.x() + x, min.y() + y, min.z() + z));
+        for z in min.z()..=max.z() {
+            for y in min.y()..=max.y() {
+                for x in min.x()..=max.x() {
+                    visitor(BlockPos::new(x, y, z));
+                }
+            }
         }
     }
 
