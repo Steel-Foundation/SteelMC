@@ -112,6 +112,30 @@ fn shulker_drop_copies_the_name_and_sparse_inventory_through_its_loot_table() {
 }
 
 #[test]
+fn brewing_stand_drop_copies_custom_name_through_its_loot_table() {
+    init_vanilla_registry();
+    init_behaviors();
+    init_block_entities();
+    let fixture = fresh_test_world("brewing_stand_drop_data");
+    let world = &fixture.world;
+    let pos = BlockPos::new(4, 64, 4);
+    insert_ready_full_chunk(world, ChunkPos::from_block_pos(pos));
+    let state = vanilla_blocks::BREWING_STAND.default_state();
+    assert!(world.set_block(pos, state, UpdateFlags::UPDATE_NONE));
+    let stand = world.get_block_entity(pos).expect("placed brewing stand");
+    let name = TextComponent::plain("Brewery");
+    let mut item = ItemStack::new(&vanilla_items::BREWING_STAND);
+    item.set(CUSTOM_NAME, name.clone());
+    stand.apply_components_from_item_stack(&item);
+
+    let items = BlockLootContext::new(world, pos).get_drops(state);
+    let [dropped] = items.as_slice() else {
+        panic!("expected one brewing stand");
+    };
+    assert_eq!(dropped.get(CUSTOM_NAME), Some(&name));
+}
+
+#[test]
 fn wall_banner_and_player_head_drops_use_the_standing_blocks_loot_tables() {
     init_vanilla_registry();
     init_behaviors();

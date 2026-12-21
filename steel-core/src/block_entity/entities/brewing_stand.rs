@@ -13,11 +13,13 @@ use text_components::TextComponent;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, Direction};
 use steel_registry::data_components::vanilla_components::{BREWING_FUEL, BrewingFuel, CONTAINER};
+use steel_registry::data_components::{DataComponentMap, ItemContainerContents};
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
 use steel_registry::level_events::SOUND_BREWING_STAND_BREW;
 use steel_registry::recipe::{
-    BrewingInput, BrewingRecipe, CachedRecipeCheck, PotionIngredient, vanilla_recipe_types,
+    BrewingInput, BrewingRecipe, CachedRecipeCheck, PotionIngredient, RecipeProperty,
+    vanilla_recipe_types,
 };
 use steel_registry::{REGISTRY, vanilla_block_entity_types, vanilla_items};
 use steel_utils::locks::IntoShared;
@@ -124,7 +126,11 @@ impl BrewingStandContainer {
 
     fn is_brewable(&mut self) -> bool {
         let ingredient = self.items[SLOT_INGREDIENT].clone();
-        if ingredient.is_empty() || !PotionIngredient::is_brewing_reagent(ingredient.item()) {
+        if ingredient.is_empty()
+            || !REGISTRY
+                .recipe_property_sets
+                .contains(RecipeProperty::BrewingReagent, ingredient.item())
+        {
             return false;
         }
 
@@ -264,16 +270,14 @@ impl Container for BrewingStandContainer {
         &mut self.items
     }
 
-    fn get_max_stack_size(&self) -> i32 {
-        64
-    }
-
     fn set_changed(&mut self) {}
 
     fn can_place_item(&self, slot: usize, stack: &ItemStack) -> bool {
         match slot {
             SLOT_FUEL => stack.has(BREWING_FUEL),
-            SLOT_INGREDIENT => PotionIngredient::is_brewing_reagent(stack.item()),
+            SLOT_INGREDIENT => REGISTRY
+                .recipe_property_sets
+                .contains(RecipeProperty::BrewingReagent, stack.item()),
             SLOT_POTION_0 | SLOT_POTION_1 | SLOT_POTION_2 => {
                 PotionIngredient::is_potion_input(stack) && self.items[slot].is_empty()
             }
@@ -459,6 +463,18 @@ impl BlockEntity for BrewingStandBlockEntity {
         }
     }
 
+    fn collect_implicit_components(&self, components: &mut DataComponentMap) {
+        self.properties.collect_components(components);
+        let contents = ItemContainerContents::from_items(&self.container.lock().items);
+        match contents {
+            Ok(contents) => components.set(CONTAINER, Some(contents)),
+            Err(error) => log::error!(
+                "Invalid brewing stand contents at {:?}: {error}",
+                self.base.pos()
+            ),
+        }
+    }
+
     fn tick(&self, world: &Arc<World>) {
         self.server_tick(world);
     }
@@ -486,11 +502,14 @@ impl Nameable for BrewingStandBlockEntity {
 
 #[cfg(test)]
 mod tests {
-    use steel_registry::data_components::vanilla_components::{POTION_CONTENTS, PotionContents};
+    use steel_registry::data_components::vanilla_components::{
+        MAX_STACK_SIZE, POTION_CONTENTS, PotionContents,
+    };
     use steel_registry::potion::PotionRef;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_potions};
 
     use super::*;
+    use crate::inventory::container::calculate_redstone_signal_from_containers;
     use crate::test_support::{TestPlayerBuilder, fresh_test_world};
 
     fn potion(item: ItemRef, potion: PotionRef) -> ItemStack {
@@ -583,6 +602,20 @@ mod tests {
         let tick = tick_stand(&mut container);
         assert_eq!(tick.potion_bits, [false, true, false]);
         assert!(tick.potion_bits_changed);
+    }
+
+    #[test]
+    fn comparator_respects_custom_item_stack_limits() {
+        init_vanilla_registry();
+        let mut container = BrewingStandContainer::new();
+        let mut fuel = ItemStack::new(&vanilla_items::BLAZE_POWDER);
+        fuel.set(MAX_STACK_SIZE, 99);
+        fuel.set_count(64);
+        container.set_item(SLOT_FUEL, fuel);
+        assert_eq!(
+            calculate_redstone_signal_from_containers([&container as &dyn Container]),
+            2
+        );
     }
 
     #[test]

@@ -322,7 +322,16 @@ impl DataComponentPredicateCodec for PotionsPredicate {
 
 impl HashComponent for PotionsPredicate {
     fn hash_component(&self, hasher: &mut ComponentHasher) {
-        hash_nbt_codec(self, hasher);
+        let mut entries = Vec::new();
+        if let Some(potions) = &self.potions {
+            push_hash_entry(&mut entries, "potions", potions);
+        }
+        if let Some(effects) = &self.effects {
+            let mut value_hasher = ComponentHasher::new();
+            effects.hash_with(&mut value_hasher, HashComponent::compute_hash);
+            crate::item_predicate::push_prehashed_entry(&mut entries, "effects", value_hasher);
+        }
+        hash_entries(hasher, &mut entries);
     }
 }
 

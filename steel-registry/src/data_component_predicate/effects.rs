@@ -1,8 +1,11 @@
 use rustc_hash::FxHashMap;
 
+use steel_utils::hash::{ComponentHasher, HashComponent};
 use steel_utils::nbt::NbtNumeric;
 
-use super::{Debug, IntBounds, NbtCompound, NbtTag, decode_optional};
+use super::{
+    Debug, IntBounds, NbtCompound, NbtTag, decode_optional, hash_entries, push_hash_entry,
+};
 use crate::mob_effect::MobEffectRef;
 use crate::mob_effect::instance::MobEffectInstance;
 use crate::{REGISTRY, RegistryExt};
@@ -47,6 +50,16 @@ impl MobEffectsPredicate {
             compound.insert(effect.key.to_string(), predicate.to_nbt_value());
         }
         NbtTag::Compound(compound)
+    }
+}
+
+impl HashComponent for MobEffectsPredicate {
+    fn hash_component(&self, hasher: &mut ComponentHasher) {
+        let mut entries = Vec::with_capacity(self.effect_map.len());
+        for (effect, predicate) in &self.effect_map {
+            push_hash_entry(&mut entries, &effect.key.to_string(), predicate);
+        }
+        hash_entries(hasher, &mut entries);
     }
 }
 
@@ -116,5 +129,24 @@ impl MobEffectInstancePredicate {
             compound.insert("visible", visible);
         }
         NbtTag::Compound(compound)
+    }
+}
+
+impl HashComponent for MobEffectInstancePredicate {
+    fn hash_component(&self, hasher: &mut ComponentHasher) {
+        let mut entries = Vec::new();
+        if !self.amplifier.is_any() {
+            push_hash_entry(&mut entries, "amplifier", &self.amplifier);
+        }
+        if !self.duration.is_any() {
+            push_hash_entry(&mut entries, "duration", &self.duration);
+        }
+        if let Some(ambient) = self.ambient {
+            push_hash_entry(&mut entries, "ambient", &ambient);
+        }
+        if let Some(visible) = self.visible {
+            push_hash_entry(&mut entries, "visible", &visible);
+        }
+        hash_entries(hasher, &mut entries);
     }
 }

@@ -1,8 +1,9 @@
 //! Brewing-stand potion, ingredient, and fuel slots.
 
+use steel_registry::REGISTRY;
 use steel_registry::data_components::vanilla_components::BREWING_FUEL;
 use steel_registry::item_stack::ItemStack;
-use steel_registry::recipe::PotionIngredient;
+use steel_registry::recipe::{PotionIngredient, RecipeProperty};
 use steel_utils::{DowncastType, DowncastTypeKey};
 
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
@@ -112,7 +113,9 @@ impl Slot for IngredientsSlot {
     }
 
     fn may_place(&self, stack: &ItemStack) -> bool {
-        PotionIngredient::is_brewing_reagent(stack.item())
+        REGISTRY
+            .recipe_property_sets
+            .contains(RecipeProperty::BrewingReagent, stack.item())
     }
 
     fn get_max_stack_size(&self, guard: &ContainerLockGuard) -> i32 {

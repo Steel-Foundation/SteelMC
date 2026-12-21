@@ -234,6 +234,59 @@ fn boolean_predicate_fields_hash_as_codec_booleans() {
     );
 }
 
+#[test]
+fn potion_effect_predicate_hashes_nested_codec_booleans() {
+    init_vanilla_registry();
+    let mut instance = NbtCompound::new();
+    instance.insert("amplifier", 1_i32);
+    instance.insert("ambient", false);
+    instance.insert("visible", true);
+    let mut speed = NbtCompound::new();
+    speed.insert("minecraft:speed", instance);
+    let mut effects = NbtCompound::new();
+    effects.insert("contains", NbtList::Compound(vec![speed]));
+    let mut tag = NbtCompound::new();
+    tag.insert("effects", effects);
+    tag.insert("potions", "minecraft:swiftness");
+    let predicate = PotionsPredicate::from_nbt_value(&NbtTag::Compound(tag))
+        .expect("potion predicate should decode");
+
+    let mut instance_entries = Vec::new();
+    push_hash_entry(&mut instance_entries, "amplifier", &1_i32);
+    push_hash_entry(&mut instance_entries, "ambient", &false);
+    push_hash_entry(&mut instance_entries, "visible", &true);
+    let mut instance_hash = ComponentHasher::new();
+    hash_entries(&mut instance_hash, &mut instance_entries);
+
+    let mut effect_entries = Vec::new();
+    crate::item_predicate::push_prehashed_entry(
+        &mut effect_entries,
+        "minecraft:speed",
+        instance_hash,
+    );
+    let mut effect_hash = ComponentHasher::new();
+    hash_entries(&mut effect_hash, &mut effect_entries);
+    let mut contains_hash = ComponentHasher::new();
+    contains_hash.start_list();
+    contains_hash.put_raw_bytes(&(effect_hash.finish() as u32).to_le_bytes());
+    contains_hash.end_list();
+    let mut collection_entries = Vec::new();
+    crate::item_predicate::push_prehashed_entry(&mut collection_entries, "contains", contains_hash);
+    let mut collection_hash = ComponentHasher::new();
+    hash_entries(&mut collection_hash, &mut collection_entries);
+
+    let mut entries = Vec::new();
+    push_hash_entry(&mut entries, "potions", "minecraft:swiftness");
+    crate::item_predicate::push_prehashed_entry(&mut entries, "effects", collection_hash);
+    let mut expected = ComponentHasher::new();
+    hash_entries(&mut expected, &mut entries);
+    assert_eq!(predicate.compute_hash(), expected.finish());
+    assert_ne!(
+        predicate.compute_hash(),
+        predicate.to_nbt_value().compute_hash()
+    );
+}
+
 fn round_trip_component(key: Identifier, value: ComponentData) {
     let entry = REGISTRY
         .data_components
