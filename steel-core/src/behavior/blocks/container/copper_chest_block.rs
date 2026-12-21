@@ -205,7 +205,6 @@ impl BlockBehavior for WeatheringCopperChestBlock {
         update_shape(state, direction, neighbor_state)
     }
 
-    // TODO: Implement weathering random ticks skipping right halves and chests with active viewers
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
         // TODO: Normalize connected halves to the least oxidized state and reconcile waxing
         state_for_placement(context, self.block, |w, s, d| {
@@ -257,6 +256,19 @@ impl BlockBehavior for WeatheringCopperChestBlock {
     }
 
     fn random_tick(&self, state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
+        // The left half drives weathering for a double chest; the right half follows via `update_shape`.
+        if state.get_value(CHEST_TYPE) == ChestType::Right {
+            return;
+        }
+        let Some(entity) = world.get_block_entity(pos) else {
+            return;
+        };
+        let Some(chest) = entity.downcast_ref::<ChestBlockEntity>() else {
+            return;
+        };
+        if chest.has_entities_with_container_open() {
+            return;
+        }
         self.weathering.change_over_time(state, world, pos);
     }
 
