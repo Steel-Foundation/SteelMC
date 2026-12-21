@@ -2,6 +2,7 @@ use std::{mem, sync::Arc};
 
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
 
+use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::{REGISTRY, vanilla_blocks};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, SectionPos};
 
@@ -216,26 +217,33 @@ impl LightChunkReadCache<'_> {
             };
 
             let chunk_sections = chunk_guard.sections();
-            emptiness_maps.insert_slot(chunk_slot, chunk_sections.section_emptiness_map());
+            let emptiness_map = chunk_sections.section_emptiness_map();
 
-            let Some(section_slots) = self.layout.inner_light_section_slots_for_chunk(chunk_pos)
-            else {
-                continue;
-            };
-
-            for cached_section in section_slots {
-                let Some(section_index) = self
-                    .layout
-                    .range()
-                    .chunk_section_index(cached_section.section_pos.y())
-                else {
-                    continue;
-                };
-                let Some(section) = chunk_sections.sections.get(section_index) else {
-                    continue;
-                };
-                sections.insert(cached_section, section.read());
+            if let Some(section_slots) = self.layout.inner_light_section_slots_for_chunk(chunk_pos)
+            {
+                for cached_section in section_slots {
+                    let Some(section_index) = self
+                        .layout
+                        .range()
+                        .chunk_section_index(cached_section.section_pos.y())
+                    else {
+                        continue;
+                    };
+                    let Some(section) = chunk_sections.sections.get(section_index) else {
+                        continue;
+                    };
+                    let cached = if emptiness_map.get(section_index).copied().unwrap_or(false) {
+                        CachedLightSection::Empty
+                    } else if let Some(state) = section.try_get_homogeneous() {
+                        CachedLightSection::Homogeneous(state)
+                    } else {
+                        CachedLightSection::Guarded(section.read())
+                    };
+                    sections.insert(cached_section, cached);
+                }
             }
+
+            emptiness_maps.insert_slot(chunk_slot, emptiness_map);
         }
 
         let cache = LightSectionReadCache {
@@ -280,10 +288,16 @@ impl LightChunkReadCache<'_> {
     }
 }
 
+enum CachedLightSection<'a> {
+    Empty,
+    Homogeneous(BlockStateId),
+    Guarded(RwLockReadGuard<'a, ChunkSection>),
+}
+
 /// Flat cached chunk-section reads for block-state access during lighting.
 pub struct LightSectionReadCache<'a> {
     layout: LightCacheLayout,
-    sections: LightSectionSlotArray<RwLockReadGuard<'a, ChunkSection>>,
+    sections: LightSectionSlotArray<CachedLightSection<'a>>,
     emptiness_maps: LightChunkSlotArray<Box<[bool]>>,
 }
 
@@ -302,11 +316,16 @@ impl LightSectionReadCache<'_> {
             return Self::air();
         };
 
-        if section.is_empty() {
-            return Self::air();
+        match section {
+            CachedLightSection::Empty => Self::air(),
+            CachedLightSection::Homogeneous(state) => *state,
+            CachedLightSection::Guarded(guard) => {
+                if guard.is_empty() {
+                    return Self::air();
+                }
+                guard.states().get_at_index(cached_block.local_index)
+            }
         }
-
-        section.states().get_at_index(cached_block.local_index)
     }
 
     /// Returns whether a cached section exists and is non-empty.
@@ -315,9 +334,11 @@ impl LightSectionReadCache<'_> {
         let Some(cached_section) = self.layout.cached_section(section_pos) else {
             return false;
         };
-        self.sections
-            .get_slot(cached_section.section_slot)
-            .is_some_and(|section| !section.is_empty())
+        match self.sections.get_slot(cached_section.section_slot) {
+            None | Some(CachedLightSection::Empty) => false,
+            Some(CachedLightSection::Homogeneous(state)) => !state.is_air(),
+            Some(CachedLightSection::Guarded(guard)) => !guard.is_empty(),
+        }
     }
 
     /// Returns whether a cached section was admitted into the section-read cache.
@@ -356,12 +377,32 @@ impl LightSectionReadCache<'_> {
                 continue;
             };
             let section_min_y = cached_section.section_pos.y() * 16;
-            section.append_block_light_sources(
-                chunk_min_x,
-                section_min_y,
-                chunk_min_z,
-                &mut sources,
-            );
+            match section {
+                CachedLightSection::Empty => {}
+                CachedLightSection::Homogeneous(state) => {
+                    if state.get_light_emission() > 0 {
+                        for y in 0..16 {
+                            for z in 0..16 {
+                                for x in 0..16 {
+                                    sources.push(BlockPos::new(
+                                        chunk_min_x + x,
+                                        section_min_y + y,
+                                        chunk_min_z + z,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                CachedLightSection::Guarded(guard) => {
+                    guard.append_block_light_sources(
+                        chunk_min_x,
+                        section_min_y,
+                        chunk_min_z,
+                        &mut sources,
+                    );
+                }
+            }
         }
         sources
     }

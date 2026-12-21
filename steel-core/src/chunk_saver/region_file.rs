@@ -241,6 +241,25 @@ impl RegionStoreCore {
         self.missing_regions.contains_sync(&pos)
     }
 
+    /// Returns true if `pos`'s region file is known absent on disk, or if its header
+    /// table is currently cached in memory and shows `index` has no entry.
+    ///
+    /// Uses `try_lock` so callers holding an outer lock (e.g. `EntityColumnStorage`)
+    /// never block or invert lock order; contended slots conservatively return `false`.
+    #[inline]
+    pub(crate) fn is_entry_known_absent(&self, pos: RegionPos, index: usize) -> bool {
+        if self.is_region_missing(pos) {
+            return true;
+        }
+        self.regions
+            .read_sync(&pos, |_, slot| {
+                slot.try_lock()
+                    .and_then(|guard| guard.as_ref().map(|h| !h.table.entries[index].exists()))
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false)
+    }
+
     #[inline]
     fn mark_region_missing(&self, pos: RegionPos) {
         if self.missing_regions.len() < MAX_MISSING_REGION_CACHE {

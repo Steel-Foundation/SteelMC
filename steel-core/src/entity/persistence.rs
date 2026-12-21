@@ -168,8 +168,7 @@ impl EntityColumnStorage {
         let mut state = self.inner.state.lock();
         if entities.is_empty()
             && !state.writes.contains_key(&pos)
-            && (state.empty_chunks.contains(&pos)
-                || self.inner.backend.is_region_known_missing(pos))
+            && (state.empty_chunks.contains(&pos) || self.inner.backend.is_column_known_absent(pos))
         {
             return None;
         }
@@ -290,7 +289,7 @@ impl EntityColumnStorageInner {
         if let Some(pending) = state.writes.get(&pos) {
             return Some(pending.column.entities.clone());
         }
-        if state.empty_chunks.contains(&pos) || self.backend.is_region_known_missing(pos) {
+        if state.empty_chunks.contains(&pos) || self.backend.is_column_known_absent(pos) {
             return Some(Vec::new());
         }
         None
@@ -310,7 +309,7 @@ impl EntityColumnStorageInner {
                 if let Some(pending) = state.writes.get(&pos) {
                     return Ok(pending.column.entities.clone());
                 }
-                if state.empty_chunks.contains(&pos) || self.backend.is_region_known_missing(pos) {
+                if state.empty_chunks.contains(&pos) || self.backend.is_column_known_absent(pos) {
                     return Ok(Vec::new());
                 }
                 let flag = Arc::new(AtomicBool::new(false));
@@ -578,14 +577,23 @@ mod tests {
             "empty save into a known-missing region should be skipped"
         );
 
-        // Saving an entity into the region must clear the missing-region entry.
+        // Saving an entity into `sibling` must clear its absent status while `first` remains
+        // known absent via the open region header table.
         storage
             .save_column_now(sibling, vec![sample_entity(9, 100.5)])
             .await
             .expect("saving entity should create region and clear missing cache");
         assert!(
-            !storage.inner.backend.is_region_known_missing(first),
-            "creating region file must clear missing-region cache"
+            !storage.inner.backend.is_column_known_absent(sibling),
+            "saved column must not be reported absent"
+        );
+        assert!(
+            storage.inner.backend.is_column_known_absent(first),
+            "empty sibling in open region should remain known absent via header table"
+        );
+        assert!(
+            storage.queue_save(first, Vec::new()).is_none(),
+            "empty save for absent sibling in open region should be skipped"
         );
         let loaded = storage
             .load_column(sibling)

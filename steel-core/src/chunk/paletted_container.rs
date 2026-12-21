@@ -174,6 +174,8 @@ const fn storage_bits(palette_len: usize) -> u8 {
 #[derive(Debug, Clone)]
 pub struct HeterogeneousPalette<V: Hash + Eq + Copy + Default, const DIM: usize> {
     palette: Vec<(V, u16)>,
+    /// Lazily populated reverse lookup; stays empty while `palette.len() <= FROM_CUBE_LINEAR_PALETTE_LIMIT`
+    /// or until a larger palette is mutated via `set`, avoiding `FxHashMap` allocations on read-only sections.
     index_by_value: FxHashMap<V, usize>,
     indices: Box<[u64]>,
     bits: u8,
@@ -269,18 +271,44 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> HeterogeneousPalette<V, DI
         self.bits = new_bits;
     }
 
+    #[inline]
+    fn find_palette_index(&self, value: V) -> Option<usize> {
+        if self.index_by_value.is_empty() {
+            self.palette
+                .iter()
+                .position(|(existing, _)| *existing == value)
+        } else {
+            self.index_by_value.get(&value).copied()
+        }
+    }
+
+    fn ensure_index_map_if_large(&mut self) {
+        if self.index_by_value.is_empty() && self.palette.len() > FROM_CUBE_LINEAR_PALETTE_LIMIT {
+            self.index_by_value =
+                FxHashMap::with_capacity_and_hasher(self.palette.len() * 2, FxBuildHasher);
+            for (idx, &(entry, _)) in self.palette.iter().enumerate() {
+                self.index_by_value.insert(entry, idx);
+            }
+        }
+    }
+
     /// Removes an entry and remaps cells that used the last slot.
     fn remove_palette_entry(&mut self, index: usize) {
         let last = self.palette.len() - 1;
         let removed = self.palette[index].0;
-        self.index_by_value.remove(&removed);
+        let has_index_map = !self.index_by_value.is_empty();
+        if has_index_map {
+            self.index_by_value.remove(&removed);
+        }
         if index == last {
             self.palette.pop();
             return;
         }
         let swapped = self.palette[last].0;
         self.palette.swap_remove(index);
-        self.index_by_value.insert(swapped, index);
+        if has_index_map {
+            self.index_by_value.insert(swapped, index);
+        }
         Self::remap_indices(&mut self.indices, self.bits, last, index);
     }
 
@@ -317,11 +345,13 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> HeterogeneousPalette<V, DI
             return old_value;
         }
 
-        let existing_index = self.index_by_value.get(&value).copied();
+        let existing_index = self.find_palette_index(value);
         if self.palette[old_index].1 == 1 && existing_index.is_none() {
             self.palette[old_index].0 = value;
-            self.index_by_value.remove(&old_value);
-            self.index_by_value.insert(value, old_index);
+            if !self.index_by_value.is_empty() {
+                self.index_by_value.remove(&old_value);
+                self.index_by_value.insert(value, old_index);
+            }
 
             return old_value;
         }
@@ -339,7 +369,11 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> HeterogeneousPalette<V, DI
 
         if existing_index.is_none() {
             self.palette.push((value, 0));
-            self.index_by_value.insert(value, new_index);
+            if self.index_by_value.is_empty() {
+                self.ensure_index_map_if_large();
+            } else {
+                self.index_by_value.insert(value, new_index);
+            }
         }
 
         let new_bits = storage_bits(self.palette.len());
@@ -515,13 +549,6 @@ impl<V: PaletteCellValue, const DIM: usize> PalettedContainer<V, DIM> {
                 idx
             };
             *dst = palette_idx as u16;
-        }
-
-        if index_by_value.is_empty() {
-            index_by_value = FxHashMap::with_capacity_and_hasher(palette.len(), FxBuildHasher);
-            for (idx, &(entry, _)) in palette.iter().enumerate() {
-                index_by_value.insert(entry, idx);
-            }
         }
 
         let bits = storage_bits(palette.len());
@@ -1072,10 +1099,12 @@ mod tests {
         expected[linear] = value;
         assert_eq!(container.collect_values(), expected);
         if let PalettedContainer::Heterogeneous(data) = container {
-            assert_eq!(data.index_by_value.len(), data.palette.len());
+            assert!(
+                data.index_by_value.is_empty() || data.index_by_value.len() == data.palette.len()
+            );
             for (slot, &(value, count)) in data.palette.iter().enumerate() {
                 assert_ne!(count, 0);
-                assert_eq!(data.index_by_value.get(&value), Some(&slot));
+                assert_eq!(data.find_palette_index(value), Some(slot));
                 assert_eq!(
                     usize::from(count),
                     expected.iter().filter(|&&cell| cell == value).count()
@@ -1107,8 +1136,18 @@ mod tests {
         };
         let words = data.indices.to_vec();
         let observers = [
-            (north_pos, north, data.index_by_value[&north]),
-            (east_pos, east, data.index_by_value[&east]),
+            (
+                north_pos,
+                north,
+                data.find_palette_index(north)
+                    .expect("north observer should be in palette"),
+            ),
+            (
+                east_pos,
+                east,
+                data.find_palette_index(east)
+                    .expect("east observer should be in palette"),
+            ),
         ];
         for powered in [true, false] {
             for (pos, state, slot) in observers {
@@ -1118,7 +1157,7 @@ mod tests {
                     panic!("observers should keep the section heterogeneous")
                 };
                 assert_eq!(&*data.indices, words);
-                assert_eq!(data.index_by_value[&value], slot);
+                assert_eq!(data.find_palette_index(value), Some(slot));
             }
         }
 

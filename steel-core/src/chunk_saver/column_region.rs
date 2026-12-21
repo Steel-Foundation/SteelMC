@@ -57,11 +57,12 @@ impl ColumnStorage {
         matches!(self, Self::RamOnly(_))
     }
 
-    /// Returns whether `pos`'s backing region file is already known not to exist on disk.
+    /// Returns whether `pos`'s column is already known absent on disk (either its
+    /// region file does not exist or its cached region header marks the slot empty).
     #[must_use]
-    pub fn is_region_known_missing(&self, pos: ChunkPos) -> bool {
+    pub fn is_column_known_absent(&self, pos: ChunkPos) -> bool {
         match self {
-            Self::Disk(store) => store.is_region_known_missing(pos),
+            Self::Disk(store) => store.is_column_known_absent(pos),
             Self::RamOnly(_) => false,
         }
     }
@@ -284,12 +285,13 @@ impl ColumnRegionStore {
         }
     }
 
-    /// Returns whether `pos`'s region file is already known not to exist on disk.
+    /// Returns whether `pos`'s column is already known absent on disk (either its
+    /// region file is missing or its open header table shows the slot empty).
     #[inline]
     #[must_use]
-    pub fn is_region_known_missing(&self, pos: ChunkPos) -> bool {
-        self.core
-            .is_region_missing(RegionPos::from_chunk(pos.0.x, pos.0.y))
+    pub fn is_column_known_absent(&self, pos: ChunkPos) -> bool {
+        let (region_pos, index) = region_location(pos);
+        self.core.is_entry_known_absent(region_pos, index)
     }
 
     /// Loads one column's raw uncompressed payload synchronously, if present.
@@ -299,7 +301,7 @@ impl ColumnRegionStore {
 
     /// Loads one column's raw uncompressed payload, if present.
     pub async fn load_column(&self, pos: ChunkPos) -> io::Result<Option<Vec<u8>>> {
-        if self.is_region_known_missing(pos) {
+        if self.is_column_known_absent(pos) {
             return Ok(None);
         }
         let core = Arc::clone(&self.core);
@@ -329,7 +331,7 @@ impl ColumnRegionStore {
 
     /// Deletes one column asynchronously if present.
     pub async fn delete_column(&self, pos: ChunkPos) -> io::Result<()> {
-        if self.is_region_known_missing(pos) {
+        if self.is_column_known_absent(pos) {
             return Ok(());
         }
         let core = Arc::clone(&self.core);
