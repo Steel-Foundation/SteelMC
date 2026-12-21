@@ -22,7 +22,6 @@ use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_utils::ChunkPos;
 use steel_utils::{BlockPos, BlockStateId, Identifier};
 use steel_worldgen::density::DimensionNoises;
-use steel_worldgen::noise::OreVeinifier;
 use steel_worldgen::noise::{Aquifer, AquiferResult};
 use steel_worldgen::surface::{SurfaceConditionNoiseCache, SurfaceRuleContext};
 
@@ -90,12 +89,8 @@ pub struct CarvingContext<'a, N: DimensionNoises> {
     pub chunk_min_x: i32,
     /// Chunk NW block Z — anchors `psl_corners`.
     pub chunk_min_z: i32,
-    /// Sparse active material ore-vein values cached during Noise.
+    /// Sparse active material ore-vein decisions cached during Noise.
     pub material_ore_vein_values: Arc<SparseMaterialOreVeins>,
-    /// Positional random source and block states for material ore rules.
-    pub ore_veinifier: Option<&'a OreVeinifier>,
-    /// Material-rule column cache for direct filler-gap sampling.
-    pub material_cache: N::ColumnCache,
 }
 
 impl<N: DimensionNoises> CarvingContext<'_, N> {
@@ -140,33 +135,19 @@ impl<N: DimensionNoises> CarvingContext<'_, N> {
         steep: bool,
         under_fluid: bool,
     ) -> Option<BlockStateId> {
-        let value_count = N::material_ore_vein_value_count();
-        let mut ore_vein_results = SmallVec::<[Option<BlockStateId>; 2]>::new();
-        ore_vein_results.resize(value_count / 2, None);
         let local_x = (block_x - self.chunk_min_x) as usize;
         let local_z = (block_z - self.chunk_min_z) as usize;
         let relative_y = (block_y - self.min_y) as usize;
-        let value_height = N::material_ore_vein_value_height();
-        if let Some(ore_veinifier) = self.ore_veinifier
-            && !self.material_ore_vein_values.is_empty()
+        let ore_vein_decisions = if !self.material_ore_vein_values.is_empty()
             && local_x < 16
             && local_z < 16
-            && relative_y < value_height
-            && let Some(values) = self
-                .material_ore_vein_values
-                .get(local_x, local_z, relative_y)
+            && relative_y < N::material_ore_vein_height()
         {
-            N::fill_prefilled_material_ore_vein_results(
-                self.noises,
-                &mut self.material_cache,
-                ore_veinifier,
-                values,
-                block_x,
-                block_y,
-                block_z,
-                &mut ore_vein_results,
-            );
-        }
+            self.material_ore_vein_values
+                .get(local_x, local_z, relative_y)
+        } else {
+            0
+        };
 
         // Surface noise inputs (same helpers build_surface uses per column).
         let surface_depth = self.surface_system.get_surface_depth(block_x, block_z);
@@ -203,7 +184,7 @@ impl<N: DimensionNoises> CarvingContext<'_, N> {
             N::surface_rule_block_states(),
         );
 
-        ctx = ctx.with_ore_vein_results(&ore_vein_results);
+        ctx = ctx.with_ore_vein_decisions(ore_vein_decisions);
         N::try_apply_surface_rule(&mut ctx)
     }
 }

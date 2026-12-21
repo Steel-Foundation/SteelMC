@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 
+use crate::noise::OreVeinMaterial;
 use crate::{BlockStateId, surface_partial::PartialSurfaceOutcome};
 
 /// Context data passed to transpiled surface rule functions.
@@ -42,12 +43,8 @@ pub struct SurfaceRuleContext<'a> {
     condition_noises: &'a SurfaceConditionNoiseCache<'a>,
     /// Pre-resolved block states returned by generated surface rules.
     block_states: &'a [BlockStateId],
-    /// Results of material ore-vein rules at this exact block position.
-    ore_vein_results: &'a [Option<BlockStateId>],
-    /// Optional reusable mutable buffer for per-Y material ore-vein results.
-    ore_vein_buf: Option<&'a mut [Option<BlockStateId>]>,
-    /// Whether `ore_vein_buf` holds active results for the current Y block.
-    ore_vein_buf_active: bool,
+    /// Packed 2-bit material ore-vein decisions at this exact block position.
+    ore_vein_decisions: u32,
     /// Lazily computed temperature condition value.
     cold_enough_to_snow: Option<bool>,
     /// Optional per-biome bitmask of `surface_rule_biome_sets` memberships.
@@ -104,9 +101,7 @@ impl<'a> SurfaceRuleContext<'a> {
             system,
             condition_noises,
             block_states,
-            ore_vein_results: &[],
-            ore_vein_buf: None,
-            ore_vein_buf_active: false,
+            ore_vein_decisions: 0,
             cold_enough_to_snow: None,
             biome_set_masks: &[],
             biome_set_mask: None,
@@ -145,27 +140,6 @@ impl<'a> SurfaceRuleContext<'a> {
         self
     }
 
-    /// Attaches a reusable mutable buffer for per-Y material ore-vein results.
-    #[inline]
-    #[must_use]
-    pub const fn with_ore_vein_buf(mut self, buf: &'a mut [Option<BlockStateId>]) -> Self {
-        self.ore_vein_buf = Some(buf);
-        self.ore_vein_buf_active = false;
-        self
-    }
-
-    /// Clears and activates the reusable ore-vein buffer for the current block position.
-    #[inline]
-    pub fn prepare_ore_vein_buf(&mut self) -> &mut [Option<BlockStateId>] {
-        self.ore_vein_buf_active = true;
-        if let Some(buf) = self.ore_vein_buf.as_deref_mut() {
-            buf.fill(None);
-            buf
-        } else {
-            &mut []
-        }
-    }
-
     /// Updates per-Y fields in place so one context can be reused across an entire column.
     #[inline]
     pub const fn set_block(
@@ -175,13 +149,14 @@ impl<'a> SurfaceRuleContext<'a> {
         water_height: i32,
         biome_id: Option<u16>,
         biome_set_mask: Option<u64>,
+        ore_vein_decisions: u32,
     ) {
         self.block_y = block_y;
         self.stone_depth_above = stone_depth_above;
         self.water_height = water_height;
         self.biome_id = biome_id;
         self.biome_set_mask = biome_set_mask;
-        self.ore_vein_buf_active = false;
+        self.ore_vein_decisions = ore_vein_decisions;
         self.cold_enough_to_snow = None;
     }
 
@@ -242,10 +217,11 @@ impl<'a> SurfaceRuleContext<'a> {
         false
     }
 
-    /// Supplies the already-evaluated ore-vein nodes for this material-rule evaluation.
+    /// Supplies the already-evaluated packed ore-vein decisions for this material-rule evaluation.
+    #[inline]
     #[must_use]
-    pub const fn with_ore_vein_results(mut self, results: &'a [Option<BlockStateId>]) -> Self {
-        self.ore_vein_results = results;
+    pub const fn with_ore_vein_decisions(mut self, decisions: u32) -> Self {
+        self.ore_vein_decisions = decisions;
         self
     }
 
@@ -269,16 +245,15 @@ impl<'a> SurfaceRuleContext<'a> {
         self.block_states[block_state_index]
     }
 
-    /// Returns the result of an ore-vein node, if that node matched.
+    /// Returns the decision of an ore-vein node, if that node matched.
     #[inline]
     #[must_use]
-    pub fn ore_vein_result(&self, ore_vein_index: usize) -> Option<BlockStateId> {
-        let slice: &[Option<BlockStateId>] = if self.ore_vein_buf_active {
-            self.ore_vein_buf.as_deref().unwrap_or(&[])
-        } else {
-            self.ore_vein_results
-        };
-        slice.get(ore_vein_index).copied().flatten()
+    pub const fn ore_vein_decision(&self, ore_vein_index: usize) -> Option<OreVeinMaterial> {
+        let shift = ore_vein_index * 2;
+        if shift >= u32::BITS as usize {
+            return None;
+        }
+        OreVeinMaterial::from_bits((self.ore_vein_decisions >> shift) & 0b11)
     }
 
     /// Returns a biome ID already supplied by the caller.

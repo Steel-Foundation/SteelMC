@@ -53,61 +53,47 @@ use crate::worldgen::surface::SurfaceSystem;
 
 const CARVER_SOURCE_CHUNK_COUNT: usize = 17 * 17;
 
-/// Sparse storage for active material ore-vein values (blocks with positive vein density).
+/// Sparse storage for resolved material ore-vein decisions (2 bits per rule).
 ///
-/// Most chunks have zero active ore-vein blocks, so storing only active positions avoids
+/// Most chunks have zero active ore-vein blocks, so storing only matched positions avoids
 /// allocating and zeroing ~460 KiB per overworld chunk.
 #[derive(Clone, Default)]
 pub struct SparseMaterialOreVeins {
-    value_count: usize,
-    offsets: FxHashMap<u32, u32>,
-    values: Vec<f32>,
+    decisions: FxHashMap<u32, u32>,
 }
 
 impl SparseMaterialOreVeins {
-    fn new(value_count: usize) -> Self {
-        Self {
-            value_count,
-            offsets: FxHashMap::default(),
-            values: Vec::new(),
-        }
-    }
-
     #[inline]
     const fn pack_key(local_x: usize, local_z: usize, relative_y: usize) -> u32 {
         ((local_x as u32) << 20) | ((local_z as u32) << 16) | (relative_y as u32)
     }
 
-    /// Returns `true` if no block in the chunk has an active material ore vein.
+    /// Returns `true` if no block in the chunk has a matched material ore vein.
     #[inline]
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.offsets.is_empty()
+        self.decisions.is_empty()
     }
 
     #[cold]
     #[inline(never)]
-    fn insert(&mut self, local_x: usize, local_z: usize, relative_y: usize, values: &[f32]) {
-        debug_assert_eq!(values.len(), self.value_count);
-        let offset = self.values.len() as u32;
-        self.values.extend_from_slice(values);
-        self.offsets
-            .insert(Self::pack_key(local_x, local_z, relative_y), offset);
+    fn insert(&mut self, local_x: usize, local_z: usize, relative_y: usize, packed: u32) {
+        self.decisions
+            .insert(Self::pack_key(local_x, local_z, relative_y), packed);
     }
 
-    /// Returns the prefilled material ore-vein values for `(local_x, local_z, relative_y)`
-    /// if that block has an active ore vein.
+    /// Returns the packed 2-bit material ore-vein decisions for `(local_x, local_z, relative_y)`,
+    /// or `0` if no rule matched at that block.
     #[inline]
     #[must_use]
-    pub fn get(&self, local_x: usize, local_z: usize, relative_y: usize) -> Option<&[f32]> {
-        if self.offsets.is_empty() {
-            return None;
+    pub fn get(&self, local_x: usize, local_z: usize, relative_y: usize) -> u32 {
+        if self.decisions.is_empty() {
+            return 0;
         }
-        let &offset = self
-            .offsets
-            .get(&Self::pack_key(local_x, local_z, relative_y))?;
-        let start = offset as usize;
-        self.values.get(start..start + self.value_count)
+        self.decisions
+            .get(&Self::pack_key(local_x, local_z, relative_y))
+            .copied()
+            .unwrap_or(0)
     }
 }
 
@@ -580,16 +566,16 @@ impl<N: VanillaPostNoiseStateType> VanillaGenerator<N> {
         let mut ocean_floor_complete = false;
         let mut world_surface_complete = false;
 
-        let material_value_count = N::material_ore_vein_value_count();
-        let material_value_height = if material_value_count == 0 {
+        let material_rule_count = N::material_ore_vein_count();
+        let material_height = if material_rule_count == 0 {
             0
         } else {
-            N::material_ore_vein_value_height()
+            N::material_ore_vein_height()
         };
         let unsampled_air_min_y = aquifer.unsampled_air_min_y();
 
-        let mut material_ore_vein_values = SparseMaterialOreVeins::new(material_value_count);
-        let mut material_scratch = SmallVec::<[f32; 4]>::from_elem(0.0_f32, material_value_count);
+        let ore_veinifier = self.ore_veinifier.as_ref();
+        let mut material_ore_vein_values = SparseMaterialOreVeins::default();
         let mut material_cache = N::ColumnCache::default();
 
         if let Some(buf) = terrain_buf {
@@ -623,25 +609,22 @@ impl<N: VanillaPostNoiseStateType> VanillaGenerator<N> {
                     );
                     let placed_state = match substance {
                         AquiferResult::Solid => {
-                            if material_value_count != 0
+                            if material_rule_count != 0
+                                && let Some(veinifier) = ore_veinifier
                                 && !interpolated.is_empty()
-                                && relative_y < material_value_height
+                                && relative_y < material_height
                             {
-                                noises.fill_material_ore_vein_values(
+                                let decisions = noises.eval_material_ore_vein_decisions(
                                     &mut material_cache,
+                                    veinifier,
                                     interpolated,
                                     world_x,
                                     world_y,
                                     world_z,
-                                    material_scratch.as_mut_slice(),
                                 );
-                                if has_active_ore_vein(material_scratch.as_slice()) {
-                                    material_ore_vein_values.insert(
-                                        local_x,
-                                        local_z,
-                                        relative_y,
-                                        material_scratch.as_slice(),
-                                    );
+                                if decisions != 0 {
+                                    material_ore_vein_values
+                                        .insert(local_x, local_z, relative_y, decisions);
                                 }
                             }
                             default_block_id
@@ -711,25 +694,22 @@ impl<N: VanillaPostNoiseStateType> VanillaGenerator<N> {
                     );
                     let placed_state = match substance {
                         AquiferResult::Solid => {
-                            if material_value_count != 0
+                            if material_rule_count != 0
+                                && let Some(veinifier) = ore_veinifier
                                 && !interpolated.is_empty()
-                                && relative_y < material_value_height
+                                && relative_y < material_height
                             {
-                                noises.fill_material_ore_vein_values(
+                                let decisions = noises.eval_material_ore_vein_decisions(
                                     &mut material_cache,
+                                    veinifier,
                                     interpolated,
                                     world_x,
                                     world_y,
                                     world_z,
-                                    material_scratch.as_mut_slice(),
                                 );
-                                if has_active_ore_vein(material_scratch.as_slice()) {
-                                    material_ore_vein_values.insert(
-                                        local_x,
-                                        local_z,
-                                        relative_y,
-                                        material_scratch.as_slice(),
-                                    );
+                                if decisions != 0 {
+                                    material_ore_vein_values
+                                        .insert(local_x, local_z, relative_y, decisions);
                                 }
                             }
                             default_block_id
@@ -798,10 +778,7 @@ impl<N: VanillaPostNoiseStateType> VanillaGenerator<N> {
                 .unwrap_or_default();
             owned_ores.as_ref()
         };
-        let material_ore_vein_value_count = N::material_ore_vein_value_count();
-        let material_ore_vein_count = material_ore_vein_value_count / 2;
         let has_active_ores = !material_ore_vein_values.is_empty();
-        let mut material_cache = N::ColumnCache::default();
         let default_block = self.default_block_id;
         let default_is_stone = !default_block.is_air() && !default_block.get_block().config.liquid;
         let needs_material_lookup = |state| !default_is_stone || state != default_block;
@@ -848,9 +825,6 @@ impl<N: VanillaPostNoiseStateType> VanillaGenerator<N> {
         } else {
             Box::default()
         };
-        let mut material_ore_vein_storage =
-            SmallVec::<[Option<BlockStateId>; 2]>::from_elem(None, material_ore_vein_count);
-        let material_ore_vein_results = material_ore_vein_storage.as_mut_slice();
         let condition_noise_values = N::surface_noise_ids()
             .iter()
             .map(|_| Cell::new(0.0))
@@ -1041,8 +1015,12 @@ impl<N: VanillaPostNoiseStateType> VanillaGenerator<N> {
                         surface_rule_block_states,
                     )
                     .with_biome_set_masks(biome_set_masks)
-                    .with_column_blocks(column_ro, min_y, default_block, default_is_stone)
-                    .with_ore_vein_buf(material_ore_vein_results);
+                    .with_column_blocks(
+                        column_ro,
+                        min_y,
+                        default_block,
+                        default_is_stone,
+                    );
 
                     for y in (min_y..=scan_top).rev() {
                         let relative_y = (y - min_y) as usize;
@@ -1065,16 +1043,13 @@ impl<N: VanillaPostNoiseStateType> VanillaGenerator<N> {
 
                         stone_depth_above += 1;
 
-                        let active_ore_values = if self.ore_veinifier.is_some() && has_active_ores {
+                        let ore_decisions = if has_active_ores {
                             material_ore_vein_values.get(local_x, local_z, relative_y)
                         } else {
-                            None
+                            0
                         };
 
-                        if y < min_surface_level
-                            && use_prelim_shortcut
-                            && active_ore_values.is_none()
-                        {
+                        if y < min_surface_level && use_prelim_shortcut && ore_decisions == 0 {
                             let outcome = if let Some(table) = uniform_below_prelim {
                                 table
                                     .get(relative_y)
@@ -1102,23 +1077,8 @@ impl<N: VanillaPostNoiseStateType> VanillaGenerator<N> {
                             water_height,
                             uniform_biome_id,
                             uniform_biome_mask,
+                            ore_decisions,
                         );
-
-                        if let Some(ore_veinifier) = &self.ore_veinifier
-                            && let Some(values) = active_ore_values
-                        {
-                            let buf = ctx.prepare_ore_vein_buf();
-                            N::fill_prefilled_material_ore_vein_results(
-                                &self.noises,
-                                &mut material_cache,
-                                ore_veinifier,
-                                values,
-                                block_x,
-                                y,
-                                block_z,
-                                buf,
-                            );
-                        }
 
                         if let Some(new_block) = N::try_apply_surface_rule(&mut ctx) {
                             pending_writes.push((relative_y, new_block));
@@ -1238,8 +1198,6 @@ impl<N: VanillaPostNoiseStateType> VanillaGenerator<N> {
                     chunk_min_x,
                     chunk_min_z,
                     material_ore_vein_values,
-                    ore_veinifier: self.ore_veinifier.as_ref(),
-                    material_cache: N::ColumnCache::default(),
                 };
 
                 let ids = CarverBlockIds::load();
@@ -1602,17 +1560,6 @@ where
                 }
             }
         }
-    }
-}
-
-// ── Material ore-vein helper ──────────────────────────────────────────────────
-
-#[inline]
-pub(crate) fn has_active_ore_vein(values: &[f32]) -> bool {
-    match values {
-        [d0, _, d1, _] => *d0 > 0.0 || *d1 > 0.0,
-        [d0, _] => *d0 > 0.0,
-        _ => values.as_chunks::<2>().0.iter().any(|pair| pair[0] > 0.0),
     }
 }
 

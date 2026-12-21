@@ -654,6 +654,11 @@ impl<T> ParameterList<T> {
     /// Panics if the R-Tree search fails to find any matching value.
     #[must_use]
     pub fn find_value(&self, target: &TargetPoint) -> &T {
+        if let Some(grid) = &self.depth_grid
+            && let Some(index) = grid.find(&self.values, target, None)
+        {
+            return &self.values[index].1;
+        }
         let target_array = target.to_parameter_array();
         if let Some(leaf_idx) = self.nodes.root_leaf_value_index() {
             return &self.values[leaf_idx].1;
@@ -755,6 +760,9 @@ mod tests {
                     reference.find_value_cached(&target, &mut reference_cache),
                 );
                 assert_eq!(grid_cache, reference_cache);
+                if start.is_none() {
+                    assert_eq!(grid.find_value(&target), reference.find_value(&target));
+                }
             }
         }
     }
