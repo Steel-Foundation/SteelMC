@@ -313,8 +313,8 @@ impl FireworkRocketEntity {
             {
                 continue;
             }
-            let distance_squared = rocket_position.distance_squared(target.position());
-            if distance_squared > EXPLOSION_RADIUS_SQR {
+            let delta = rocket_position - target.position();
+            if delta.length_squared() > EXPLOSION_RADIUS_SQR {
                 continue;
             }
             let target_height = f64::from(target.base().dimensions().height);
@@ -333,8 +333,10 @@ impl FireworkRocketEntity {
             if !can_see {
                 continue;
             }
+            // Entity.distanceTo narrows each coordinate delta before squaring and summing.
+            let distance = f64::from(delta.as_vec3().length_squared()).sqrt() as f32;
             let distance_scale =
-                ((EXPLOSION_RADIUS - distance_squared.sqrt()) / EXPLOSION_RADIUS).sqrt();
+                ((EXPLOSION_RADIUS - f64::from(distance)) / EXPLOSION_RADIUS).sqrt();
             target.hurt(world, &damage_source, damage * distance_scale as f32);
         }
     }
