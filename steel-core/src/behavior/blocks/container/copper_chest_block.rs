@@ -1,26 +1,11 @@
 //! Copper chest behavior
-// TODO: Create the chest block entity with inventory loot table lock and custom name support
-// TODO: Combine connected halves into one container/ menu and check blocks and sitting cats above them
-// TODO: Open the chest menu award OPEN_CHEST and anger nearby piglins on interaction
-// TODO: Track viewers recheck them on scheduled ticks and synchronize opening through block events
-// TODO: Use the extracted open or close sounds for each copper chest variant
-// TODO: Expose container fullness to comparators and update neighbors after removal
-// TODO: Reject pathfinding through copper chests for every path computation type
+// TODO: Check sitting cats above the chest when combining halves
+// TODO: Anger nearby piglins on interaction
 // TODO: Support facing rotation and mirroring for structure transforms
 // TODO: Provide copperblock conversion with connected half and oxidation normalization
 
-use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
-use crate::behavior::blocks::{
-    WeatherState, get_comparator_output, state_for_placement, use_without_item,
-};
-use crate::behavior::{BlockEntityCreation, BlockPlaceContext, InteractionResult, InventoryAccess};
-use crate::block_entity::BLOCK_ENTITIES;
-use crate::block_entity::entities::ChestBlockEntity;
-use crate::entity::ai::path::PathComputationType;
-use crate::loot::OperationResult;
-use crate::player::Player;
-use crate::world::{LevelReader, ScheduledTickAccess, World};
 use std::sync::{Arc, Weak};
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -31,6 +16,18 @@ use steel_registry::vanilla_block_entity_types;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::{BlockPos, BlockStateId, Direction, Downcast};
 
+use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
+use crate::behavior::blocks::{
+    WeatherState, WeatheringCopper, get_comparator_output, state_for_placement, use_without_item,
+};
+use crate::behavior::{BlockEntityCreation, BlockPlaceContext, InteractionResult, InventoryAccess};
+use crate::block_entity::BLOCK_ENTITIES;
+use crate::block_entity::entities::ChestBlockEntity;
+use crate::entity::ai::path::PathComputationType;
+use crate::loot::OperationResult;
+use crate::player::Player;
+use crate::world::{LevelReader, ScheduledTickAccess, World};
+
 const CHEST_TYPE: &EnumProperty<ChestType> = &BlockStateProperties::CHEST_TYPE;
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::FACING;
 
@@ -39,7 +36,7 @@ const FACING: &EnumProperty<Direction> = &BlockStateProperties::FACING;
 pub struct CopperChestBlock {
     block: BlockRef,
     #[json_arg(r#enum = "WeatherState", json = "weather_state")]
-    weathering: WeatherState,
+    weathering: WeatheringCopper,
     #[json_arg(sound_events)]
     pub(crate) open_sound: SoundEventRef,
     #[json_arg(sound_events)]
@@ -57,7 +54,7 @@ impl CopperChestBlock {
     ) -> Self {
         Self {
             block,
-            weathering,
+            weathering: WeatheringCopper::new(weathering),
             open_sound,
             close_sound,
         }
@@ -78,10 +75,11 @@ impl BlockBehavior for CopperChestBlock {
         update_shape(state, direction, neighbor_state)
     }
 
-    fn get_state_for_placement(&self, _context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
-        // TODO: Resolve facing waterlogging and doublechest placement (including secondary use)
+    fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
         // TODO: Normalize connected halves to the least oxidized state and reconcile waxing
-        Some(self.block.default_state())
+        state_for_placement(context, self.block, |w, s, d| {
+            candidate_partner_facing(w, s, d)
+        })
     }
 
     fn affect_neighbors_after_removal(
@@ -134,6 +132,7 @@ impl BlockBehavior for CopperChestBlock {
             chest.recheck_open();
         }
     }
+
     fn new_block_entity(
         &self,
         level: Weak<World>,
@@ -167,7 +166,7 @@ impl BlockBehavior for CopperChestBlock {
 pub struct WeatheringCopperChestBlock {
     block: BlockRef,
     #[json_arg(r#enum = "WeatherState", json = "weather_state")]
-    weathering: WeatherState,
+    weathering: WeatheringCopper,
     #[json_arg(sound_events)]
     pub(crate) open_sound: SoundEventRef,
     #[json_arg(sound_events)]
@@ -185,7 +184,7 @@ impl WeatheringCopperChestBlock {
     ) -> Self {
         Self {
             block,
-            weathering,
+            weathering: WeatheringCopper::new(weathering),
             open_sound,
             close_sound,
         }
@@ -207,9 +206,7 @@ impl BlockBehavior for WeatheringCopperChestBlock {
     }
 
     // TODO: Implement weathering random ticks skipping right halves and chests with active viewers
-    // TODO: Expose the weathering age to neighboring copper blocks through the shared capability
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
-        // TODO: Resolve facing waterlogging and doublechest placement (including secondary use)
         // TODO: Normalize connected halves to the least oxidized state and reconcile waxing
         state_for_placement(context, self.block, |w, s, d| {
             candidate_partner_facing(w, s, d)
@@ -242,8 +239,33 @@ impl BlockBehavior for WeatheringCopperChestBlock {
         Some((self.open_sound, self.close_sound))
     }
 
+    fn trigger_event(
+        &self,
+        _state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        a: i32,
+        b: i32,
+    ) -> bool {
+        world
+            .get_block_entity(pos)
+            .is_some_and(|entity| entity.trigger_event(a, b))
+    }
+
     fn is_pathfindable(&self, _state: BlockStateId, _kind: PathComputationType) -> bool {
         false
+    }
+
+    fn random_tick(&self, state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
+        self.weathering.change_over_time(state, world, pos);
+    }
+
+    fn tick(&self, _state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
+        if let Some(entity) = world.get_block_entity(pos)
+            && let Some(chest) = entity.downcast_ref::<ChestBlockEntity>()
+        {
+            chest.recheck_open();
+        }
     }
 
     fn new_block_entity(

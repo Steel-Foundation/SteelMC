@@ -38,6 +38,7 @@ use crate::{
     player::Player,
     world::{LevelReader, ScheduledTickAccess, World, is_redstone_conductor},
 };
+// TODO: Check sitting cats above the chest when combining halves
 
 /// Normal single/double chest behavior. Sitting-cat blocking and piglin anger
 /// are explicitly deferred until their entity foundations exist.
