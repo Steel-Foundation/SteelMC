@@ -302,10 +302,9 @@ pub enum SnifferState {
 pub enum ArmadilloState {
     #[default]
     Idle = 0,
-    RollingUp = 1,
-    Rolled = 2,
+    Rolling = 1,
+    Scared = 2,
     Unrolling = 3,
-    Scared = 4,
 }
 
 /// Type-erased entity data for network encoding.
@@ -493,6 +492,29 @@ mod tests {
 
         assert_eq!(random_villager_profession_id(&mut random, 0, 7), 7);
         assert_eq!(random.get_seed(), seed_before);
+    }
+
+    #[test]
+    fn armadillo_shell_states_encode_vanilla_metadata() -> std::io::Result<()> {
+        use super::{ArmadilloState, write_data_values};
+        use crate::vanilla_entity_data::ArmadilloEntityData;
+
+        init_vanilla_registry();
+        let mut data = ArmadilloEntityData::new();
+        assert!(data.pack_all().is_empty());
+        // Armadillo.ArmadilloState.STREAM_CODEC maps the three non-idle
+        // poses to these IDs. Exercise the generated field and its writer.
+        for (pose, id) in [
+            (ArmadilloState::Rolling, 1),
+            (ArmadilloState::Scared, 2),
+            (ArmadilloState::Unrolling, 3),
+        ] {
+            data.armadillo_state.set(pose);
+            let mut bytes = Vec::new();
+            write_data_values(&data.pack_all(), &mut bytes)?;
+            assert_eq!(bytes, [18, 36, id, 0xff]);
+        }
+        Ok(())
     }
 
     #[test]
