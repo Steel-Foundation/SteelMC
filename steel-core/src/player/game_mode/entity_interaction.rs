@@ -82,7 +82,7 @@ impl Player {
         .component()
     }
 
-    fn eye_position(&self) -> DVec3 {
+    pub(super) fn eye_position(&self) -> DVec3 {
         let position = self.position();
         DVec3::new(position.x, self.eye_y(), position.z)
     }
