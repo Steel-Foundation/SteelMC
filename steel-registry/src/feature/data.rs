@@ -880,6 +880,25 @@ pub enum TrunkPlacer {
     Poplar(PoplarTrunkPlacer),
 }
 
+impl TrunkPlacer {
+    /// The trunk height before the random `height_rand_a`/`height_rand_b` additions.
+    #[must_use]
+    pub const fn base_height(&self) -> i32 {
+        match self {
+            Self::Straight(placer)
+            | Self::Giant(placer)
+            | Self::Fancy(placer)
+            | Self::Forking(placer)
+            | Self::DarkOak(placer)
+            | Self::MegaJungle(placer) => placer.base_height,
+            Self::Bending(placer) => placer.base_height,
+            Self::UpwardsBranching(placer) => placer.base_height,
+            Self::Cherry(placer) => placer.base_height,
+            Self::Poplar(placer) => placer.base_height,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PoplarTrunkPlacer {
     pub base_height: i32,
