@@ -9,38 +9,62 @@
 // TODO: Support facing rotation and mirroring for structure transforms
 // TODO: Provide copperblock conversion with connected half and oxidation normalization
 
+use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
+use crate::behavior::blocks::{
+    WeatherState, get_comparator_output, state_for_placement, use_without_item,
+};
+use crate::behavior::{BlockEntityCreation, BlockPlaceContext, InteractionResult, InventoryAccess};
+use crate::block_entity::BLOCK_ENTITIES;
+use crate::block_entity::entities::ChestBlockEntity;
+use crate::entity::ai::path::PathComputationType;
+use crate::loot::OperationResult;
+use crate::player::Player;
+use crate::world::{LevelReader, ScheduledTickAccess, World};
+use std::sync::{Arc, Weak};
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
-use steel_registry::blocks::properties::{BlockStateProperties, ChestType};
+use steel_registry::blocks::properties::{BlockStateProperties, ChestType, EnumProperty};
+use steel_registry::items::item::BlockHitResult;
+use steel_registry::sound_event::SoundEventRef;
+use steel_registry::vanilla_block_entity_types;
 use steel_registry::vanilla_block_tags::BlockTag;
-use steel_utils::{BlockPos, BlockStateId, Direction};
+use steel_utils::{BlockPos, BlockStateId, Direction, Downcast};
 
-use crate::behavior::BlockPlaceContext;
-use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
-use crate::world::ScheduledTickAccess;
+const CHEST_TYPE: &EnumProperty<ChestType> = &BlockStateProperties::CHEST_TYPE;
+const FACING: &EnumProperty<Direction> = &BlockStateProperties::FACING;
 
 /// Copper chest behaviour
 #[block_behavior]
 pub struct CopperChestBlock {
     block: BlockRef,
+    #[json_arg(r#enum = "WeatherState", json = "weather_state")]
+    weathering: WeatherState,
+    #[json_arg(sound_events)]
+    pub(crate) open_sound: SoundEventRef,
+    #[json_arg(sound_events)]
+    pub(crate) close_sound: SoundEventRef,
 }
 
 impl CopperChestBlock {
     /// creates a new chest behaviour
     #[must_use]
-    pub const fn new(block: BlockRef) -> Self {
-        Self { block }
+    pub const fn new(
+        block: BlockRef,
+        weathering: WeatherState,
+        open_sound: SoundEventRef,
+        close_sound: SoundEventRef,
+    ) -> Self {
+        Self {
+            block,
+            weathering,
+            open_sound,
+            close_sound,
+        }
     }
 }
 
 impl BlockBehavior for CopperChestBlock {
-    fn get_state_for_placement(&self, _context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
-        // TODO: Resolve facing waterlogging and doublechest placement (including secondary use)
-        // TODO: Normalize connected halves to the least oxidized state and reconcile waxing
-        Some(self.block.default_state())
-    }
-
     fn update_shape(
         &self,
         state: BlockStateId,
@@ -52,6 +76,89 @@ impl BlockBehavior for CopperChestBlock {
     ) -> BlockStateId {
         schedule_water_tick_if_waterlogged(state, world, pos);
         update_shape(state, direction, neighbor_state)
+    }
+
+    fn get_state_for_placement(&self, _context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
+        // TODO: Resolve facing waterlogging and doublechest placement (including secondary use)
+        // TODO: Normalize connected halves to the least oxidized state and reconcile waxing
+        Some(self.block.default_state())
+    }
+
+    fn affect_neighbors_after_removal(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        _moved: bool,
+    ) {
+        world.update_neighbor_for_output_signal(pos, state.get_block());
+    }
+
+    fn use_without_item(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        player: &Player,
+        _hit_result: &BlockHitResult,
+        _inv: &mut InventoryAccess,
+    ) -> InteractionResult {
+        use_without_item(state, world, pos, player)
+    }
+
+    fn chest_sounds(&self) -> Option<(SoundEventRef, SoundEventRef)> {
+        Some((self.open_sound, self.close_sound))
+    }
+
+    fn trigger_event(
+        &self,
+        _state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        a: i32,
+        b: i32,
+    ) -> bool {
+        world
+            .get_block_entity(pos)
+            .is_some_and(|entity| entity.trigger_event(a, b))
+    }
+
+    fn is_pathfindable(&self, _state: BlockStateId, _kind: PathComputationType) -> bool {
+        false
+    }
+
+    fn tick(&self, _state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
+        if let Some(entity) = world.get_block_entity(pos)
+            && let Some(chest) = entity.downcast_ref::<ChestBlockEntity>()
+        {
+            chest.recheck_open();
+        }
+    }
+    fn new_block_entity(
+        &self,
+        level: Weak<World>,
+        pos: BlockPos,
+        state: BlockStateId,
+    ) -> BlockEntityCreation {
+        BlockEntityCreation::from_registered_factory(BLOCK_ENTITIES.create(
+            &vanilla_block_entity_types::CHEST,
+            level,
+            pos,
+            state,
+        ))
+    }
+    fn has_analog_output_signal(&self, _state: BlockStateId) -> bool {
+        true
+    }
+
+    fn get_analog_output_signal(
+        &self,
+        state: BlockStateId,
+        world: &World,
+        pos: BlockPos,
+        _direction: Direction,
+    ) -> OperationResult<i32> {
+        get_comparator_output(state, world, pos)
     }
 }
 
@@ -59,25 +166,33 @@ impl BlockBehavior for CopperChestBlock {
 #[block_behavior]
 pub struct WeatheringCopperChestBlock {
     block: BlockRef,
+    #[json_arg(r#enum = "WeatherState", json = "weather_state")]
+    weathering: WeatherState,
+    #[json_arg(sound_events)]
+    pub(crate) open_sound: SoundEventRef,
+    #[json_arg(sound_events)]
+    pub(crate) close_sound: SoundEventRef,
 }
 
 impl WeatheringCopperChestBlock {
     /// creates a new chest behaviour
     #[must_use]
-    pub const fn new(block: BlockRef) -> Self {
-        Self { block }
+    pub const fn new(
+        block: BlockRef,
+        weathering: WeatherState,
+        open_sound: SoundEventRef,
+        close_sound: SoundEventRef,
+    ) -> Self {
+        Self {
+            block,
+            weathering,
+            open_sound,
+            close_sound,
+        }
     }
 }
 
 impl BlockBehavior for WeatheringCopperChestBlock {
-    // TODO: Implement weathering random ticks skipping right halves and chests with active viewers
-    // TODO: Expose the weathering age to neighboring copper blocks through the shared capability
-    fn get_state_for_placement(&self, _context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
-        // TODO: Resolve facing waterlogging and doublechest placement (including secondary use)
-        // TODO: Normalize connected halves to the least oxidized state and reconcile waxing
-        Some(self.block.default_state())
-    }
-
     fn update_shape(
         &self,
         state: BlockStateId,
@@ -89,6 +204,74 @@ impl BlockBehavior for WeatheringCopperChestBlock {
     ) -> BlockStateId {
         schedule_water_tick_if_waterlogged(state, world, pos);
         update_shape(state, direction, neighbor_state)
+    }
+
+    // TODO: Implement weathering random ticks skipping right halves and chests with active viewers
+    // TODO: Expose the weathering age to neighboring copper blocks through the shared capability
+    fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
+        // TODO: Resolve facing waterlogging and doublechest placement (including secondary use)
+        // TODO: Normalize connected halves to the least oxidized state and reconcile waxing
+        state_for_placement(context, self.block, |w, s, d| {
+            candidate_partner_facing(w, s, d)
+        })
+    }
+
+    fn affect_neighbors_after_removal(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        _moved: bool,
+    ) {
+        world.update_neighbor_for_output_signal(pos, state.get_block());
+    }
+
+    fn use_without_item(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        player: &Player,
+        _hit_result: &BlockHitResult,
+        _inv: &mut InventoryAccess,
+    ) -> InteractionResult {
+        use_without_item(state, world, pos, player)
+    }
+
+    fn chest_sounds(&self) -> Option<(SoundEventRef, SoundEventRef)> {
+        Some((self.open_sound, self.close_sound))
+    }
+
+    fn is_pathfindable(&self, _state: BlockStateId, _kind: PathComputationType) -> bool {
+        false
+    }
+
+    fn new_block_entity(
+        &self,
+        level: Weak<World>,
+        pos: BlockPos,
+        state: BlockStateId,
+    ) -> BlockEntityCreation {
+        BlockEntityCreation::from_registered_factory(BLOCK_ENTITIES.create(
+            &vanilla_block_entity_types::CHEST,
+            level,
+            pos,
+            state,
+        ))
+    }
+
+    fn has_analog_output_signal(&self, _state: BlockStateId) -> bool {
+        true
+    }
+
+    fn get_analog_output_signal(
+        &self,
+        state: BlockStateId,
+        world: &World,
+        pos: BlockPos,
+        _direction: Direction,
+    ) -> OperationResult<i32> {
+        get_comparator_output(state, world, pos)
     }
 }
 
@@ -100,15 +283,14 @@ fn update_shape(
     let neighbor_type = neighbor_state
         .get_block()
         .has_tag(BlockTag::COPPER_CHESTS)
-        .then(|| neighbor_state.try_get_value(&BlockStateProperties::CHEST_TYPE))
+        .then(|| neighbor_state.try_get_value(CHEST_TYPE))
         .flatten();
     if let Some(neighbor_type) = &neighbor_type
         && direction.is_horizontal()
     {
-        if state.get_value(&BlockStateProperties::CHEST_TYPE) == ChestType::Single
+        if state.get_value(CHEST_TYPE) == ChestType::Single
             && *neighbor_type != ChestType::Single
-            && state.get_value(&BlockStateProperties::FACING)
-                == neighbor_state.get_value(&BlockStateProperties::FACING)
+            && state.get_value(FACING) == neighbor_state.get_value(FACING)
             && connected_direction(neighbor_state) == direction.opposite()
         {
             let opposite_type = match neighbor_type {
@@ -116,14 +298,14 @@ fn update_shape(
                 ChestType::Right => ChestType::Left,
                 ChestType::Single => ChestType::Single,
             };
-            state = state.set_value(&BlockStateProperties::CHEST_TYPE, opposite_type);
+            state = state.set_value(CHEST_TYPE, opposite_type);
         }
     } else if connected_direction(state) == direction {
-        state = state.set_value(&BlockStateProperties::CHEST_TYPE, ChestType::Single);
+        state = state.set_value(CHEST_TYPE, ChestType::Single);
     }
 
     if neighbor_type.is_some()
-        && state.get_value(&BlockStateProperties::CHEST_TYPE) != ChestType::Single
+        && state.get_value(CHEST_TYPE) != ChestType::Single
         && connected_direction(state) == direction
     {
         return neighbor_state.with_properties_of(state);
@@ -132,10 +314,21 @@ fn update_shape(
 }
 
 fn connected_direction(state: BlockStateId) -> Direction {
-    let facing = state.get_value(&BlockStateProperties::FACING);
-    if state.get_value(&BlockStateProperties::CHEST_TYPE) == ChestType::Left {
+    let facing = state.get_value(FACING);
+    if state.get_value(CHEST_TYPE) == ChestType::Left {
         facing.rotate_y_clockwise()
     } else {
         facing.rotate_y_counter_clockwise()
     }
+}
+
+fn candidate_partner_facing(
+    world: &dyn LevelReader,
+    pos: BlockPos,
+    direction: Direction,
+) -> Option<Direction> {
+    let state = world.get_block_state(pos.relative(direction));
+    (state.get_block().has_tag(BlockTag::COPPER_CHESTS)
+        && state.get_value(CHEST_TYPE) == ChestType::Single)
+        .then(|| state.get_value(FACING))
 }
