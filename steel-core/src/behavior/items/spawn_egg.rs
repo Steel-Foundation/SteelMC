@@ -1,6 +1,6 @@
 //! Data-driven vanilla spawn-egg behavior.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use text_components::TextComponent;
 
@@ -10,8 +10,9 @@ use steel_registry::data_components::components::EntityData;
 use steel_registry::data_components::vanilla_components::ENTITY_DATA;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::items::ItemRef;
 use steel_registry::stat::vanilla_stat_types;
-use steel_registry::{vanilla_game_events, vanilla_game_rules};
+use steel_registry::{REGISTRY, vanilla_game_events, vanilla_game_rules};
 use steel_utils::types::Difficulty;
 use steel_utils::{BlockPos, translations};
 
@@ -35,6 +36,23 @@ use crate::world::game_event::GameEventContext;
 pub struct SpawnEggItem;
 
 impl SpawnEggItem {
+    /// Looks up default entity data in item registry order.
+    pub(crate) fn by_id(entity_type: EntityTypeRef) -> Option<ItemRef> {
+        static ENTITY_ITEMS: LazyLock<Vec<(EntityTypeRef, ItemRef)>> = LazyLock::new(|| {
+            REGISTRY
+                .items
+                .iter()
+                .filter_map(|(_, item)| {
+                    let data = item.components.get_ref(ENTITY_DATA)?;
+                    Some((data.entity_type(), item))
+                })
+                .collect()
+        });
+        ENTITY_ITEMS
+            .iter()
+            .find_map(|&(ty, item)| (ty == entity_type).then_some(item))
+    }
+
     fn entity_type(stack: &ItemStack) -> Option<EntityTypeRef> {
         stack.get(ENTITY_DATA).map(EntityData::entity_type)
     }

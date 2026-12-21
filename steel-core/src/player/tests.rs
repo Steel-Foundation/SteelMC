@@ -2384,4 +2384,5 @@ fn grounded_sword_attack_sweeps_nearby_entities_within_three_blocks() {
     );
 }
 
+mod pick_item;
 mod spear;
