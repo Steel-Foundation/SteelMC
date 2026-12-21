@@ -15,7 +15,9 @@ use std::simd::f32x4;
 use glam::IVec3;
 
 use steel_utils::SIMD_BATCH;
-use steel_worldgen::density::{ChannelDependencyGates, ColumnCache, DimensionNoises, NoiseSettings};
+use steel_worldgen::density::{
+    ChannelDependencyGates, ColumnCache, DimensionNoises, NoiseSettings,
+};
 
 use crate::noise::{Beardifier, CornerColumnStore};
 
@@ -889,7 +891,11 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                 }
 
                 let block_z = (first_cell_z + cz as i32) * cell_width;
-                let end_cy = (u64::BITS - missing.leading_zeros()) as usize;
+                // Round up to a multiple of 4 (capped at corners_y) so `BlendedNoise::compute_grid_column`
+                // stays 100% on the prepared Y-grid with zero uncached scalar/2-lane tail fallbacks.
+                let raw_end_cy = missing.bit_width() as usize;
+                let max_blended_cy = blended_y_mask.bit_width() as usize;
+                let end_cy = ((raw_end_cy + 3) & !3).min(max_blended_cy);
                 noises.compute_noise_column(
                     block_x,
                     &block_ys[..end_cy],
@@ -952,7 +958,19 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                     continue;
                 }
                 let block_z = (first_cell_z + cz as i32) * cell_width;
-                if !from_store[cx][cz] {
+                if from_store[cx][cz] {
+                    Self::eval_masked_column::<CH0_MASK>(
+                        noises,
+                        cache,
+                        block_x,
+                        block_z,
+                        block_ys,
+                        &blended_col[cx][cz],
+                        col_slice,
+                        missing,
+                        interp_count,
+                    );
+                } else {
                     let mut shallow = 0_u64;
                     let mut other = 0_u64;
                     let mut m = missing;
@@ -989,18 +1007,6 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                         other,
                         interp_count,
                     );
-                } else {
-                    Self::eval_masked_column::<CH0_MASK>(
-                        noises,
-                        cache,
-                        block_x,
-                        block_z,
-                        block_ys,
-                        &blended_col[cx][cz],
-                        col_slice,
-                        missing,
-                        interp_count,
-                    );
                 }
             }
         }
@@ -1009,7 +1015,7 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         let mut nonpos_ch0 = [[0_u64; MAX_COLS]; MAX_COLS];
         for cx in 0..n_cols {
             let slice = &*self.slices[cx];
-            for cz in 0..n_cols {
+            for (cz, slot) in nonpos_ch0[cx].iter_mut().enumerate().take(n_cols) {
                 let column_base = cz * corners_y * MAX_INTERP;
                 let mut mask = 0_u64;
                 for cy in 0..corners_y {
@@ -1018,7 +1024,7 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                         mask |= 1_u64 << cy;
                     }
                 }
-                nonpos_ch0[cx][cz] = mask;
+                *slot = mask;
             }
         }
 
@@ -1307,43 +1313,41 @@ impl<N: DimensionNoises> NoiseChunk<N> {
 
                     let mut rem = touched_ch0;
                     while rem != 0 {
-                        let corner_y = rem.trailing_zeros() as usize;
+                        let cy = rem.trailing_zeros() as usize;
                         rem &= rem - 1;
-                        let i0 = (z0_base + corner_y) * MAX_INTERP;
-                        let i1 = (z1_base + corner_y) * MAX_INTERP;
+                        let i0 = (z0_base + cy) * MAX_INTERP;
+                        let i1 = (z1_base + cy) * MAX_INTERP;
                         let l0 = s0[i0];
                         let l1 = s0[i1];
                         let r0 = s1[i0];
                         let r1 = s1[i1];
-                        z_ch0[z_in_cell][corner_y] = [l0 + fz * (l1 - l0), r0 + fz * (r1 - r0)];
+                        z_ch0[z_in_cell][cy] = [l0 + fz * (l1 - l0), r0 + fz * (r1 - r0)];
                     }
 
                     let mut rem = touched_b0;
                     while rem != 0 {
-                        let corner_y = rem.trailing_zeros() as usize;
+                        let cy = rem.trailing_zeros() as usize;
                         rem &= rem - 1;
-                        let i0 = (z0_base + corner_y) * MAX_INTERP;
-                        let i1 = (z1_base + corner_y) * MAX_INTERP;
+                        let i0 = (z0_base + cy) * MAX_INTERP;
+                        let i1 = (z1_base + cy) * MAX_INTERP;
                         let l0 = f32x4::from_slice(&s0[i0..i0 + 4]);
                         let l1 = f32x4::from_slice(&s0[i1..i1 + 4]);
                         let r0 = f32x4::from_slice(&s1[i0..i0 + 4]);
                         let r1 = f32x4::from_slice(&s1[i1..i1 + 4]);
-                        z_vec[z_in_cell][corner_y][0] =
-                            [l0 + fz_v * (l1 - l0), r0 + fz_v * (r1 - r0)];
+                        z_vec[z_in_cell][cy][0] = [l0 + fz_v * (l1 - l0), r0 + fz_v * (r1 - r0)];
                     }
 
                     let mut rem = touched_b1;
                     while rem != 0 {
-                        let corner_y = rem.trailing_zeros() as usize;
+                        let cy = rem.trailing_zeros() as usize;
                         rem &= rem - 1;
-                        let i0 = (z0_base + corner_y) * MAX_INTERP + 4;
-                        let i1 = (z1_base + corner_y) * MAX_INTERP + 4;
+                        let i0 = (z0_base + cy) * MAX_INTERP + 4;
+                        let i1 = (z1_base + cy) * MAX_INTERP + 4;
                         let l0 = f32x4::from_slice(&s0[i0..i0 + 4]);
                         let l1 = f32x4::from_slice(&s0[i1..i1 + 4]);
                         let r0 = f32x4::from_slice(&s1[i0..i0 + 4]);
                         let r1 = f32x4::from_slice(&s1[i1..i1 + 4]);
-                        z_vec[z_in_cell][corner_y][1] =
-                            [l0 + fz_v * (l1 - l0), r0 + fz_v * (r1 - r0)];
+                        z_vec[z_in_cell][cy][1] = [l0 + fz_v * (l1 - l0), r0 + fz_v * (r1 - r0)];
                     }
                 }
 

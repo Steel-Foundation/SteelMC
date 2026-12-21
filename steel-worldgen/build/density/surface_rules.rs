@@ -201,14 +201,14 @@ pub struct SurfaceRuleTranspiler {
 }
 
 impl SurfaceRuleTranspiler {
-    pub const fn new(min_y: i32, height: i32, uses_preliminary_surface: bool) -> Self {
+    pub const fn new(min_y: i32, height: i32) -> Self {
         Self {
             noise_ids: Vec::new(),
             gradient_ids: Vec::new(),
             block_state_names: Vec::new(),
             uses_biome: false,
             biome_sets: Vec::new(),
-            uses_preliminary_surface,
+            uses_preliminary_surface: false,
             uses_surface_secondary: false,
             uses_steep: false,
             ore_vein_index: 0,
@@ -283,34 +283,28 @@ impl SurfaceRuleTranspiler {
                 surface_type,
             } => {
                 let is_floor = surface_type == "floor";
-                let depth_field = if is_floor {
-                    quote! { ctx.stone_depth_above }
-                } else {
-                    quote! { ctx.stone_depth_below }
-                };
-
-                if *secondary_depth_range > 0 {
+                let threshold = if *secondary_depth_range > 0 {
                     self.uses_surface_secondary = true;
                     let range = *secondary_depth_range;
                     if *add_surface_depth {
                         quote! {
-                            {
-                                let extra = ((ctx.surface_secondary + 1.0) / 2.0 * #range as f64) as i32;
-                                #depth_field <= 1 + #offset + ctx.surface_depth + extra
-                            }
+                            1 + #offset + ctx.surface_depth + ((ctx.surface_secondary + 1.0) / 2.0 * #range as f64) as i32
                         }
                     } else {
                         quote! {
-                            {
-                                let extra = ((ctx.surface_secondary + 1.0) / 2.0 * #range as f64) as i32;
-                                #depth_field <= 1 + #offset + extra
-                            }
+                            1 + #offset + ((ctx.surface_secondary + 1.0) / 2.0 * #range as f64) as i32
                         }
                     }
                 } else if *add_surface_depth {
-                    quote! { #depth_field <= 1 + #offset + ctx.surface_depth }
+                    quote! { 1 + #offset + ctx.surface_depth }
                 } else {
-                    quote! { #depth_field <= 1 + #offset }
+                    quote! { 1 + #offset }
+                };
+
+                if is_floor {
+                    quote! { ctx.stone_depth_above <= #threshold }
+                } else {
+                    quote! { ctx.stone_depth_below_le(#threshold) }
                 }
             }
             SurfaceConditionJson::AbovePreliminarySurface {} => {
@@ -324,9 +318,13 @@ impl SurfaceRuleTranspiler {
                     .iter()
                     .map(|b| b.as_str().to_owned())
                     .collect();
-                if !self.biome_sets.contains(&set) {
+                let set_index = if let Some(idx) = self.biome_sets.iter().position(|s| *s == set) {
+                    idx
+                } else {
+                    let idx = self.biome_sets.len();
                     self.biome_sets.push(set);
-                }
+                    idx
+                };
                 let checks: Vec<_> = biome_is
                     .as_slice()
                     .iter()
@@ -348,12 +346,18 @@ impl SurfaceRuleTranspiler {
                 } else {
                     quote! { ( #(#checks)||* ) }
                 };
-                let biome_id = if self.uses_preliminary_surface {
-                    quote! { ctx.biome_id() }
+                if set_index < u64::BITS as usize {
+                    let bit = 1_u64 << set_index;
+                    quote! {
+                        if let Some(mask) = ctx.biome_set_mask() {
+                            mask & #bit != 0
+                        } else {
+                            ctx.biome_id().is_some_and(|biome_id| #check)
+                        }
+                    }
                 } else {
-                    quote! { ctx.known_biome_id() }
-                };
-                quote! { #biome_id.is_some_and(|biome_id| #check) }
+                    quote! { ctx.biome_id().is_some_and(|biome_id| #check) }
+                }
             }
             SurfaceConditionJson::NoiseThreshold {
                 noise,
@@ -494,7 +498,8 @@ impl SurfaceRuleTranspiler {
                 let then_run = self.partial_rule(then_run);
                 quote! { #path::Condition(#condition, &#then_run) }
             }
-            SurfaceRuleJson::OreVein(_) | SurfaceRuleJson::Bandlands {} => quote! { #path::Opaque },
+            SurfaceRuleJson::OreVein(_) => quote! { #path::OreVein },
+            SurfaceRuleJson::Bandlands {} => quote! { #path::Opaque },
         }
     }
 
@@ -546,36 +551,6 @@ impl SurfaceRuleTranspiler {
     }
 }
 
-fn rule_uses_preliminary_surface(rule: &SurfaceRuleJson) -> bool {
-    match rule {
-        SurfaceRuleJson::Block { .. }
-        | SurfaceRuleJson::OreVein(_)
-        | SurfaceRuleJson::Bandlands {} => false,
-        SurfaceRuleJson::Sequence { sequence } => {
-            sequence.iter().any(rule_uses_preliminary_surface)
-        }
-        SurfaceRuleJson::Condition { if_true, then_run } => {
-            condition_uses_preliminary_surface(if_true) || rule_uses_preliminary_surface(then_run)
-        }
-    }
-}
-
-fn condition_uses_preliminary_surface(condition: &SurfaceConditionJson) -> bool {
-    match condition {
-        SurfaceConditionJson::AbovePreliminarySurface {} => true,
-        SurfaceConditionJson::Not { invert } => condition_uses_preliminary_surface(invert),
-        SurfaceConditionJson::StoneDepth { .. }
-        | SurfaceConditionJson::BiomeIs { .. }
-        | SurfaceConditionJson::NoiseThreshold { .. }
-        | SurfaceConditionJson::VerticalGradient { .. }
-        | SurfaceConditionJson::YAbove { .. }
-        | SurfaceConditionJson::Water { .. }
-        | SurfaceConditionJson::Temperature {}
-        | SurfaceConditionJson::Steep {}
-        | SurfaceConditionJson::Hole {} => false,
-    }
-}
-
 /// Output of transpiling one dimension's surface rule.
 pub struct SurfaceRuleArtifacts {
     /// The generated `apply_surface_rule_impl` function.
@@ -602,8 +577,7 @@ pub fn generate_surface_rule_function(
     min_y: i32,
     height: i32,
 ) -> SurfaceRuleArtifacts {
-    let uses_preliminary_surface = rule_uses_preliminary_surface(rule);
-    let mut transpiler = SurfaceRuleTranspiler::new(min_y, height, uses_preliminary_surface);
+    let mut transpiler = SurfaceRuleTranspiler::new(min_y, height);
     let body = transpiler.transpile_rule(rule);
     let partial_rule = transpiler.partial_rule(rule);
 

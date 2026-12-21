@@ -1144,13 +1144,12 @@ impl Chunk {
 
         let section_index = self.get_section_index(y);
         let section = &self.sections.sections[section_index];
-        let section_guard = section.read();
 
         let local_x = (pos.0.x & 15) as usize;
         let local_y = (y & 15) as usize;
         let local_z = (pos.0.z & 15) as usize;
 
-        section_guard.states().get(local_x, local_y, local_z)
+        section.get_block_state(local_x, local_y, local_z)
     }
 
     fn with_locked_block_state<R>(&self, pos: BlockPos, f: impl FnOnce(BlockStateId) -> R) -> R {

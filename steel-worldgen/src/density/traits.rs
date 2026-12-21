@@ -65,6 +65,26 @@ pub trait ColumnCache: Clone + Default + Send + Sync {
     /// lookup. Out-of-bounds positions fall back to on-the-fly evaluation at
     /// raw (non-quantized) coordinates.
     fn init_grid(&mut self, chunk_block_x: i32, chunk_block_z: i32, noises: &Self::Noises);
+
+    /// Pre-compute only the 4×4 in-chunk biome-router grid entries.
+    fn init_biome_grid(&mut self, chunk_block_x: i32, chunk_block_z: i32, noises: &Self::Noises) {
+        self.init_grid(chunk_block_x, chunk_block_z, noises);
+    }
+
+    /// Pre-compute only terrain/aquifer/ore grid entries (skipping biome-only noises).
+    fn init_terrain_grid(&mut self, chunk_block_x: i32, chunk_block_z: i32, noises: &Self::Noises) {
+        self.init_grid(chunk_block_x, chunk_block_z, noises);
+    }
+
+    /// Upgrade a 4×4 biome grid into a full terrain grid, reusing shared interior values.
+    fn complete_terrain_grid_from_biome(
+        &mut self,
+        chunk_block_x: i32,
+        chunk_block_z: i32,
+        noises: &Self::Noises,
+    ) {
+        self.init_terrain_grid(chunk_block_x, chunk_block_z, noises);
+    }
 }
 
 /// Static channel-dependency metadata for tiered Overworld-style noise evaluation.

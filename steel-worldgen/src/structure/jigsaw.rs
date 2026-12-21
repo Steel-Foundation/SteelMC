@@ -302,9 +302,9 @@ fn cached_runtime_rotated_jigsaws<'cache, 'a>(
     cache: &'cache mut JigsawRotationCache<'a>,
 ) -> &'cache [TransformedJigsaw<'a>] {
     let idx = rotation_index(rotation);
-    if !cache
+    if cache
         .get(location)
-        .is_some_and(|by_rotation| by_rotation[idx].is_some())
+        .is_none_or(|by_rotation| by_rotation[idx].is_none())
     {
         let by_rotation = cache
             .entry(location.clone())

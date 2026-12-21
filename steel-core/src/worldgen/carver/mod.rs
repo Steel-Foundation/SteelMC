@@ -385,14 +385,40 @@ where
 
         let min_x_idx = ((x - horizontal_radius).floor() as i32 - self.chunk_min_x - 1).max(0);
         let max_x_idx = ((x + horizontal_radius).floor() as i32 - self.chunk_min_x).min(15);
+        if min_x_idx > max_x_idx {
+            return false;
+        }
+        let min_z_idx = ((z - horizontal_radius).floor() as i32 - self.chunk_min_z - 1).max(0);
+        let max_z_idx = ((z + horizontal_radius).floor() as i32 - self.chunk_min_z).min(15);
+        if min_z_idx > max_z_idx {
+            return false;
+        }
         let min_y = ((y - vertical_radius).floor() as i32 - 1).max(self.ctx.min_y + 1);
         // Vanilla: `chunk.isUpgrading() ? 0 : 7`. No chunk upgrade path yet,
         // so always 7 — matches extractor config.
         let protected_blocks_on_top = 7;
         let max_y = ((y + vertical_radius).floor() as i32 + 1)
             .min(self.ctx.min_y + self.ctx.gen_depth - 1 - protected_blocks_on_top);
-        let min_z_idx = ((z - horizontal_radius).floor() as i32 - self.chunk_min_z - 1).max(0);
-        let max_z_idx = ((z + horizontal_radius).floor() as i32 - self.chunk_min_z).min(15);
+        let start_y = min_y + 1;
+        if start_y > max_y {
+            return false;
+        }
+
+        // Precompute exact per-Y normalized distances once per ellipsoid instead of
+        // repeating the f64 division for every `(x, z)` column inside the horizontal disk.
+        let y_count = (max_y - start_y + 1) as usize;
+        let mut yd_stack = [0.0_f64; 32];
+        let mut yd_vec = Vec::new();
+        let yd_table: &mut [f64] = if y_count <= yd_stack.len() {
+            &mut yd_stack[..y_count]
+        } else {
+            yd_vec.resize(y_count, 0.0);
+            &mut yd_vec
+        };
+        for (i, slot) in yd_table.iter_mut().enumerate() {
+            let world_y = start_y + i as i32;
+            *slot = (f64::from(world_y) - 0.5 - y) / vertical_radius;
+        }
 
         let mut carved = false;
 
@@ -409,8 +435,8 @@ where
 
                 // Scan top-down; range is exclusive of min_y (matches vanilla's
                 // `worldY > minY`).
-                for world_y in (min_y + 1..=max_y).rev() {
-                    let yd = (f64::from(world_y) - 0.5 - y) / vertical_radius;
+                for (i, &yd) in yd_table.iter().enumerate().rev() {
+                    let world_y = start_y + i as i32;
                     if skip_checker.should_skip(xd, yd, zd, world_y) {
                         continue;
                     }
@@ -421,6 +447,98 @@ where
         }
 
         carved
+    }
+
+    /// Applies the shared output mask directly into the column-major terrain buffer,
+    /// avoiding section locks and heightmap lock traffic during `build_terrain`.
+    pub fn apply_carving_mask_into_buffer(
+        &mut self,
+        blocks: &mut [BlockStateId],
+        buf_min_y: i32,
+        buf_height: usize,
+        ocean_floor_wg: &mut Heightmap,
+        world_surface_wg: &mut Heightmap,
+    ) {
+        let buf_max_y = buf_min_y + buf_height as i32 - 1;
+        self.mask.visit(|local_x, local_z, bottom_y, top_y| {
+            let lx = local_x as usize;
+            let lz = local_z as usize;
+            let col_start = (lx * 16 + lz) * buf_height;
+            let world_x = self.chunk_min_x + local_x;
+            let world_z = self.chunk_min_z + local_z;
+            let mut has_grass = false;
+
+            for world_y in (bottom_y..=top_y).rev() {
+                if world_y < buf_min_y || world_y > buf_max_y {
+                    continue;
+                }
+                let rel_y = (world_y - buf_min_y) as usize;
+                let existing = blocks[col_start + rel_y];
+                if !can_replace_block(existing) {
+                    continue;
+                }
+                if existing == self.ids.grass_block || existing == self.ids.mycelium {
+                    has_grass = true;
+                }
+
+                let state = match self.ctx.aquifer.compute_substance(
+                    self.noises,
+                    world_x,
+                    world_y,
+                    world_z,
+                    0.0,
+                ) {
+                    AquiferResult::Solid => continue,
+                    AquiferResult::Fluid(state) => state,
+                    AquiferResult::Air => self.ids.air,
+                };
+                blocks[col_start + rel_y] = state;
+                {
+                    let column = &blocks[col_start..col_start + buf_height];
+                    let get_block =
+                        |_: usize, scan_y: i32, _: usize| column[(scan_y - buf_min_y) as usize];
+                    ocean_floor_wg.update(lx, world_y, lz, state, get_block);
+                    world_surface_wg.update(lx, world_y, lz, state, get_block);
+                }
+                if self.ctx.aquifer.should_schedule_fluid_update() && state.has_fluid() {
+                    self.chunk
+                        .mark_pos_for_postprocessing(BlockPos::new(world_x, world_y, world_z));
+                }
+
+                if !has_grass || world_y - 1 < buf_min_y {
+                    continue;
+                }
+                let below_rel_y = rel_y - 1;
+                if blocks[col_start + below_rel_y] != self.ids.dirt {
+                    continue;
+                }
+                let steep = steep_material_condition(world_surface_wg, world_x, world_z);
+                let biome_id =
+                    (self.biome_getter)(BlockPos(IVec3::new(world_x, world_y - 1, world_z)));
+                if let Some(top) = self.ctx.top_material(
+                    biome_id,
+                    world_x,
+                    world_y - 1,
+                    world_z,
+                    steep,
+                    state.has_fluid(),
+                ) {
+                    blocks[col_start + below_rel_y] = top;
+                    let column = &blocks[col_start..col_start + buf_height];
+                    let get_block =
+                        |_: usize, scan_y: i32, _: usize| column[(scan_y - buf_min_y) as usize];
+                    ocean_floor_wg.update(lx, world_y - 1, lz, top, get_block);
+                    world_surface_wg.update(lx, world_y - 1, lz, top, get_block);
+                    if top.has_fluid() {
+                        self.chunk.mark_pos_for_postprocessing(BlockPos::new(
+                            world_x,
+                            world_y - 1,
+                            world_z,
+                        ));
+                    }
+                }
+            }
+        });
     }
 
     /// Applies the shared output mask after every carver has marked its geometry.

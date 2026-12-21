@@ -78,10 +78,10 @@ fn features_and_light_spatial_coloring_separates_neighbors() {
     assert_eq!(f00, f30);
 
     let l00 = spatial_color(ChunkPos::new(0, 0), ChunkStatus::Light);
-    let l44 = spatial_color(ChunkPos::new(4, 4), ChunkStatus::Light);
-    let l50 = spatial_color(ChunkPos::new(5, 0), ChunkStatus::Light);
-    assert_ne!(l00, l44);
-    assert_eq!(l00, l50);
+    let l22 = spatial_color(ChunkPos::new(2, 2), ChunkStatus::Light);
+    let l30 = spatial_color(ChunkPos::new(3, 0), ChunkStatus::Light);
+    assert_ne!(l00, l22);
+    assert_eq!(l00, l30);
 }
 
 #[test]

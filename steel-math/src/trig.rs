@@ -29,18 +29,19 @@ const ONE_SIXTH: f64 = 0.166_666_666_666_666_66;
 const TABLE_LEN: usize = 65_536;
 const TABLE_MASK: i64 = 0xFFFF;
 
-/// The `Mth.SIN` table (one entry per 2π / 65536 radians, float-valued).
-static SIN_TABLE: LazyLock<Box<[f32; TABLE_LEN]>> = LazyLock::new(|| {
-    // Box on the heap to keep the binary's .bss section small.
-    let mut table: Box<[f32; TABLE_LEN]> = vec![0.0_f32; TABLE_LEN]
-        .into_boxed_slice()
-        .try_into()
-        .expect("65536-element vec");
-    for (i, slot) in table.iter_mut().enumerate() {
-        *slot = (i as f64 / INDEX_SCALE).sin() as f32;
-    }
-    table
-});
+/// 4-byte-aligned static storage for the `Mth.SIN` table (one entry per 2π / 65536 radians).
+#[repr(C, align(4))]
+struct AlignedSinTable([u8; TABLE_LEN * 4]);
+
+static SIN_TABLE_BYTES: AlignedSinTable =
+    AlignedSinTable(*include_bytes!(concat!(env!("OUT_DIR"), "/sin_table.bin")));
+
+#[inline]
+fn sin_table_at(idx: usize) -> f32 {
+    let off = (idx & (TABLE_LEN - 1)) * 4;
+    let bytes = &SIN_TABLE_BYTES.0;
+    f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
+}
 
 /// Arcsine angles in radians for inputs from 0 to 1 in steps of 1/256.
 static ASIN_TAB: LazyLock<[f64; ATAN_TABLE_LEN]> = LazyLock::new(|| {
@@ -61,7 +62,7 @@ static COS_TAB: LazyLock<[f64; ATAN_TABLE_LEN]> =
 pub fn sin(angle: impl Into<f64>) -> f32 {
     let angle = angle.into();
     let idx = (((angle * INDEX_SCALE) as i64) & TABLE_MASK) as usize;
-    SIN_TABLE[idx]
+    sin_table_at(idx)
 }
 
 /// Vanilla `Mth.cos(double)` — like [`sin`] but phase-shifted by +π/2 using
@@ -71,7 +72,7 @@ pub fn sin(angle: impl Into<f64>) -> f32 {
 pub fn cos(angle: impl Into<f64>) -> f32 {
     let angle = angle.into();
     let idx = (((angle * INDEX_SCALE + 16_384.0) as i64) & TABLE_MASK) as usize;
-    SIN_TABLE[idx]
+    sin_table_at(idx)
 }
 
 /// Approximates `1 / sqrt(value)` using a fast inverse square root algorithm.
@@ -157,7 +158,7 @@ mod test {
         // Verify a few well-known table entries.
         for &i in &[0usize, 1000, 16_384, 32_768, 49_152] {
             let expected = (i as f64 / INDEX_SCALE).sin() as f32;
-            assert_eq!(SIN_TABLE[i], expected);
+            assert_eq!(sin_table_at(i), expected);
         }
     }
 
@@ -167,7 +168,7 @@ mod test {
         let angle = 0.7;
         let expected = {
             let idx = (((angle * INDEX_SCALE + 16_384.0) as i64) & TABLE_MASK) as usize;
-            SIN_TABLE[idx]
+            sin_table_at(idx)
         };
         assert_eq!(cos(angle), expected);
     }

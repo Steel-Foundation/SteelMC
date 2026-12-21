@@ -1404,6 +1404,41 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
             fn init_grid(&mut self, chunk_block_x: i32, chunk_block_z: i32, noises: &Self::Noises) {
                 #cache_struct::init_grid(self, chunk_block_x, chunk_block_z, noises)
             }
+
+            #[inline]
+            fn init_biome_grid(
+                &mut self,
+                chunk_block_x: i32,
+                chunk_block_z: i32,
+                noises: &Self::Noises,
+            ) {
+                #cache_struct::init_biome_grid(self, chunk_block_x, chunk_block_z, noises)
+            }
+
+            #[inline]
+            fn init_terrain_grid(
+                &mut self,
+                chunk_block_x: i32,
+                chunk_block_z: i32,
+                noises: &Self::Noises,
+            ) {
+                #cache_struct::init_terrain_grid(self, chunk_block_x, chunk_block_z, noises)
+            }
+
+            #[inline]
+            fn complete_terrain_grid_from_biome(
+                &mut self,
+                chunk_block_x: i32,
+                chunk_block_z: i32,
+                noises: &Self::Noises,
+            ) {
+                #cache_struct::complete_terrain_grid_from_biome(
+                    self,
+                    chunk_block_x,
+                    chunk_block_z,
+                    noises,
+                )
+            }
         }
 
         impl steel_worldgen::density::DimensionNoises for #noises_struct {

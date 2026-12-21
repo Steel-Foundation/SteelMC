@@ -4,6 +4,7 @@
 )]
 
 use core::mem;
+use std::sync::OnceLock;
 
 use steel_registry::vanilla_block_entity_types;
 use steel_registry::vanilla_block_tags::BlockTag;
@@ -577,6 +578,22 @@ impl FeatureDecorationRunner {
         placement_direction: Direction,
         existing_state: BlockStateId,
     ) -> bool {
+        // Check pure block-state predicates before querying neighbor chunks/sections.
+        if !existing_state.is_replaceable()
+            && !Self::sculk_default_multiface_state_can_be_replaced_for_block(existing_state)
+        {
+            return false;
+        }
+
+        let fluid_state = get_fluid_state_from_block(existing_state);
+        if !fluid_state.is_empty() && !fluid_state.is_water() {
+            return false;
+        }
+
+        if existing_state.get_block().has_tag(BlockTag::FIRE) {
+            return false;
+        }
+
         let against_state = region.block_state(placement_pos.relative(placement_direction));
         if against_state.get_block() == &vanilla_blocks::SCULK
             || against_state.get_block() == &vanilla_blocks::SCULK_CATALYST
@@ -595,17 +612,7 @@ impl FeatureDecorationRunner {
             }
         }
 
-        let fluid_state = get_fluid_state_from_block(existing_state);
-        if !fluid_state.is_empty() && !fluid_state.is_water() {
-            return false;
-        }
-
-        if existing_state.get_block().has_tag(BlockTag::FIRE) {
-            return false;
-        }
-
-        existing_state.is_replaceable()
-            || Self::sculk_default_multiface_state_can_be_replaced_for_block(existing_state)
+        true
     }
 
     fn sculk_default_multiface_state_can_be_replaced_for_block(
@@ -755,23 +762,22 @@ impl FeatureDecorationRunner {
         }
     }
 
-    fn sculk_randomized_non_corner_neighbor_offsets(random: &mut WorldgenRandom) -> Vec<BlockPos> {
-        let mut offsets = Vec::with_capacity(18);
+    fn sculk_randomized_non_corner_neighbor_offsets(random: &mut WorldgenRandom) -> [BlockPos; 18] {
+        let mut offsets = [BlockPos::ZERO; 18];
+        let mut idx = 0usize;
         for z in -1..=1 {
             for y in -1..=1 {
                 for x in -1..=1 {
                     if (x == 0 || y == 0 || z == 0) && (x != 0 || y != 0 || z != 0) {
-                        offsets.push(BlockPos::new(x, y, z));
+                        offsets[idx] = BlockPos::new(x, y, z);
+                        idx += 1;
                     }
                 }
             }
         }
 
         for i in (1..offsets.len()).rev() {
-            let Ok(bound) = i32::try_from(i + 1) else {
-                panic!("sculk neighbor offset count exceeds i32 range");
-            };
-            let j = random.next_i32_bounded(bound) as usize;
+            let j = random.next_i32_bounded((i + 1) as i32) as usize;
             offsets.swap(i, j);
         }
         offsets
@@ -1038,15 +1044,68 @@ impl FeatureDecorationRunner {
         }
     }
 
-    fn sculk_vein_has_any_face(state: BlockStateId) -> bool {
-        Self::VANILLA_DIRECTION_VALUES
-            .iter()
-            .any(|&direction| Self::sculk_vein_has_face(state, direction))
+    #[inline]
+    const fn sculk_direction_bit(direction: Direction) -> u8 {
+        match direction {
+            Direction::Down => 1 << 0,
+            Direction::Up => 1 << 1,
+            Direction::North => 1 << 2,
+            Direction::South => 1 << 3,
+            Direction::West => 1 << 4,
+            Direction::East => 1 << 5,
+        }
     }
 
+    #[inline]
+    fn sculk_vein_face_mask(state: BlockStateId) -> u8 {
+        static TABLE: OnceLock<(u16, Box<[u8]>)> = OnceLock::new();
+        let (base, masks) = TABLE.get_or_init(|| {
+            let base = REGISTRY
+                .blocks
+                .get_base_state_id(&vanilla_blocks::SCULK_VEIN)
+                .0;
+            let mut masks = Vec::with_capacity(128);
+            let mut offset = 0u16;
+            while let Some(raw) = base.checked_add(offset) {
+                let sid = BlockStateId(raw);
+                if REGISTRY.blocks.by_state_id(sid) != Some(&vanilla_blocks::SCULK_VEIN) {
+                    break;
+                }
+                let mut m = 0u8;
+                for dir in Self::VANILLA_DIRECTION_VALUES {
+                    if sid
+                        .try_get_value(multiface_face_property(dir))
+                        .unwrap_or(false)
+                    {
+                        m |= Self::sculk_direction_bit(dir);
+                    }
+                }
+                masks.push(m);
+                offset += 1;
+            }
+            (base, masks.into_boxed_slice())
+        });
+        let offset = usize::from(state.0.wrapping_sub(*base));
+        if offset < masks.len() {
+            masks[offset]
+        } else {
+            0
+        }
+    }
+
+    #[inline]
+    fn sculk_vein_has_any_face(state: BlockStateId) -> bool {
+        Self::sculk_vein_face_mask(state) != 0
+    }
+
+    #[inline]
     fn sculk_vein_has_face(state: BlockStateId, direction: Direction) -> bool {
-        state
-            .try_get_value(multiface_face_property(direction))
-            .unwrap_or(false)
+        if state.get_block() == &vanilla_blocks::SCULK_VEIN {
+            (Self::sculk_vein_face_mask(state) & Self::sculk_direction_bit(direction)) != 0
+        } else {
+            state
+                .try_get_value(multiface_face_property(direction))
+                .unwrap_or(false)
+        }
     }
 }

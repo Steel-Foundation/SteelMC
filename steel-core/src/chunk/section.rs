@@ -5,7 +5,7 @@ use std::{
     ops::{Deref, DerefMut},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering},
     },
 };
 
@@ -17,7 +17,7 @@ use steel_registry::{REGISTRY, RegistryEntry};
 use steel_registry::{vanilla_biomes, vanilla_blocks};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, locks::SyncRwLock, serial::WriteTo};
 
-use crate::chunk::paletted_container::{BiomePalette, BlockPalette};
+use crate::chunk::paletted_container::{BiomePalette, BlockPalette, BuildingCube};
 use crate::physics::{
     block_state_has_extensible_collision_behavior, block_state_may_expand_collision_cursor,
 };
@@ -97,11 +97,18 @@ impl RandomTickSectionBits {
     }
 }
 
+/// Sentinel value stored in [`SectionHolder::homogeneous_state`] when a section is
+/// heterogeneous, in building mode, or currently being mutated by a writer.
+const HETEROGENEOUS_STATE: u32 = u32::MAX;
+
 /// A wrapper around a chunk section.
 #[derive(Debug)]
 pub struct SectionHolder {
     /// The chunk section data (requires lock to access).
     section: SyncRwLock<ChunkSection>,
+    /// Lock-free mirror of a homogeneous section's block state ID, or
+    /// [`HETEROGENEOUS_STATE`] when the section is heterogeneous or under mutation.
+    homogeneous_state: AtomicU32,
     /// Shared lock-free random-tick section index.
     randomly_ticking_sections: Arc<RandomTickSectionBits>,
     section_index: usize,
@@ -121,8 +128,10 @@ impl SectionHolder {
         section_index: usize,
     ) -> Self {
         let randomly_ticking = section.is_randomly_ticking();
+        let homogeneous_state = Self::palette_homogeneous_tag(&section.states);
         let result = Self {
             section: SyncRwLock::new(section),
+            homogeneous_state: AtomicU32::new(homogeneous_state),
             randomly_ticking_sections,
             section_index,
         };
@@ -130,6 +139,57 @@ impl SectionHolder {
             result.randomly_ticking_sections.set(section_index, true);
         }
         result
+    }
+
+    #[inline]
+    const fn palette_homogeneous_tag(palette: &BlockPalette) -> u32 {
+        match palette {
+            BlockPalette::Homogeneous(state) => state.0 as u32,
+            BlockPalette::Heterogeneous(_) | BlockPalette::Building(_) => HETEROGENEOUS_STATE,
+        }
+    }
+
+    /// Returns the section's uniform block state lock-free when homogeneous.
+    #[inline]
+    #[must_use]
+    pub fn try_get_homogeneous(&self) -> Option<BlockStateId> {
+        let state = self.homogeneous_state.load(Ordering::Acquire);
+        (state != HETEROGENEOUS_STATE).then_some(BlockStateId(state as u16))
+    }
+
+    /// Reads one block state, taking a lock-free fast path when the section is homogeneous.
+    #[inline]
+    #[must_use]
+    pub fn get_block_state(&self, x: usize, y: usize, z: usize) -> BlockStateId {
+        if let Some(state) = self.try_get_homogeneous() {
+            return state;
+        }
+        self.section.read().states().get(x, y, z)
+    }
+
+    /// Reads one block state and, when the section is in worldgen `Building` mode,
+    /// returns its shared lock-free [`BuildingCube`] so callers can bypass the section
+    /// lock on subsequent reads.
+    #[inline]
+    #[must_use]
+    pub fn get_block_state_or_building(
+        &self,
+        x: usize,
+        y: usize,
+        z: usize,
+    ) -> (BlockStateId, Option<Arc<BuildingCube>>) {
+        let state = self.homogeneous_state.load(Ordering::Acquire);
+        if state != HETEROGENEOUS_STATE {
+            return (BlockStateId(state as u16), None);
+        }
+        let guard = self.section.read();
+        let states = guard.states();
+        if let Some(cube) = states.building_cube() {
+            let linear = (y << 8) | (z << 4) | x;
+            let raw = cube.as_atomics()[linear].load(Ordering::Relaxed);
+            return (BlockStateId(raw), Some(Arc::clone(cube)));
+        }
+        (states.get(x, y, z), None)
     }
 
     /// Returns true if this section contains any randomly-ticking blocks or fluids.
@@ -160,6 +220,7 @@ impl SectionHolder {
     pub fn write(&self) -> SectionWriteGuard<'_> {
         SectionWriteGuard::new(
             self.section.write(),
+            &self.homogeneous_state,
             &self.randomly_ticking_sections,
             self.section_index,
         )
@@ -169,7 +230,12 @@ impl SectionHolder {
     #[inline]
     pub fn try_write(&self) -> Option<SectionWriteGuard<'_>> {
         self.section.try_write().map(|guard| {
-            SectionWriteGuard::new(guard, &self.randomly_ticking_sections, self.section_index)
+            SectionWriteGuard::new(
+                guard,
+                &self.homogeneous_state,
+                &self.randomly_ticking_sections,
+                self.section_index,
+            )
         })
     }
 }
@@ -177,6 +243,7 @@ impl SectionHolder {
 /// A chunk-section write guard that republishes derived lock-free metadata.
 pub struct SectionWriteGuard<'a> {
     guard: RwLockWriteGuard<'a, ChunkSection>,
+    homogeneous_state: &'a AtomicU32,
     randomly_ticking_sections: &'a RandomTickSectionBits,
     section_index: usize,
     was_randomly_ticking: bool,
@@ -185,15 +252,25 @@ pub struct SectionWriteGuard<'a> {
 impl<'a> SectionWriteGuard<'a> {
     fn new(
         guard: RwLockWriteGuard<'a, ChunkSection>,
+        homogeneous_state: &'a AtomicU32,
         randomly_ticking_sections: &'a RandomTickSectionBits,
         section_index: usize,
     ) -> Self {
         let was_randomly_ticking = guard.is_randomly_ticking();
         Self {
             guard,
+            homogeneous_state,
             randomly_ticking_sections,
             section_index,
             was_randomly_ticking,
+        }
+    }
+
+    #[inline]
+    fn invalidate_homogeneous(&self) {
+        if self.homogeneous_state.load(Ordering::Relaxed) != HETEROGENEOUS_STATE {
+            self.homogeneous_state
+                .store(HETEROGENEOUS_STATE, Ordering::Release);
         }
     }
 
@@ -208,6 +285,7 @@ impl<'a> SectionWriteGuard<'a> {
         z: usize,
         new_state: BlockStateId,
     ) -> BlockStateId {
+        self.invalidate_homogeneous();
         self.guard.set_block_state(x, y, z, new_state)
     }
 
@@ -219,6 +297,7 @@ impl<'a> SectionWriteGuard<'a> {
         z: usize,
         new_state: BlockStateId,
     ) -> BlockStateId {
+        self.invalidate_homogeneous();
         self.guard
             .set_block_state_for_generation(x, y, z, new_state)
     }
@@ -246,6 +325,7 @@ impl DerefMut for SectionWriteGuard<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         // Arbitrary mutable access can reach the block palette without going through a
         // tracked setter. Keep the exposure certificate conservative until a recount rebuilds it.
+        self.invalidate_homogeneous();
         self.guard.invalidate_stable_air_occupancy();
         &mut self.guard
     }
@@ -253,6 +333,11 @@ impl DerefMut for SectionWriteGuard<'_> {
 
 impl Drop for SectionWriteGuard<'_> {
     fn drop(&mut self) {
+        let new_homogeneous = SectionHolder::palette_homogeneous_tag(&self.guard.states);
+        if self.homogeneous_state.load(Ordering::Relaxed) != new_homogeneous {
+            self.homogeneous_state
+                .store(new_homogeneous, Ordering::Release);
+        }
         let is_randomly_ticking = self.guard.is_randomly_ticking();
         if is_randomly_ticking != self.was_randomly_ticking {
             self.randomly_ticking_sections
@@ -718,21 +803,19 @@ impl Sections {
                 continue;
             }
 
-            let mut guard = holder.write();
-            guard.states.enter_building_mode();
-            let Some(cube) = guard.states.as_building_slice_mut() else {
-                unreachable!("just entered building mode")
-            };
+            let mut blocks = Vec::with_capacity(BlockPalette::VOLUME);
+            blocks.resize_with(BlockPalette::VOLUME, || AtomicU16::new(0));
             for local_x in 0..DIM {
                 for local_z in 0..DIM {
-                    let col_slice =
-                        &columns[(local_x * DIM + local_z) * height + y_base..];
+                    let col_slice = &columns[(local_x * DIM + local_z) * height + y_base..];
                     let xz_base = local_z * DIM + local_x;
                     for local_y in 0..DIM {
-                        cube[local_y * DIM * DIM + xz_base] = col_slice[local_y];
+                        *blocks[local_y * DIM * DIM + xz_base].get_mut() = col_slice[local_y].0;
                     }
                 }
             }
+            let mut guard = holder.write();
+            guard.states = BlockPalette::Building(BuildingCube::from_atomics(blocks));
         }
     }
 
@@ -749,14 +832,14 @@ impl Sections {
             let section_idx = blocks[i].0 / DIM;
             let mut guard = self.sections[section_idx].write();
             guard.states.enter_building_mode();
-            let Some(cube) = guard.states.as_building_slice_mut() else {
+            let Some(cube) = guard.states.as_building_atomics() else {
                 unreachable!("just entered building mode")
             };
             let xz_base = z * DIM + x;
             while i < blocks.len() && blocks[i].0 / DIM == section_idx {
                 let (rel_y, value) = blocks[i];
                 let local_y = rel_y % DIM;
-                cube[local_y * DIM * DIM + xz_base] = value;
+                cube[local_y * DIM * DIM + xz_base].store(value.0, Ordering::Release);
                 i += 1;
             }
         }
@@ -767,9 +850,7 @@ impl Sections {
     /// be roughly grouped by section index for best performance.
     ///
     /// Each touched section enters worldgen Building mode (raw cube, no palette
-    /// tracking) so writes are O(1) stores. Per-write goes through a flat
-    /// `&mut [V]` view of the cube — bypasses the 3-arm `set` match and the
-    /// unused old-value load. `recalculate_counts` finalizes.
+    /// tracking) so writes are O(1) stores. `recalculate_counts` finalizes.
     pub fn write_block_batch(&self, blocks: &[(usize, usize, usize, BlockStateId)]) {
         const DIM: usize = BlockPalette::SIZE;
         let mut i = 0;
@@ -777,14 +858,14 @@ impl Sections {
             let section_idx = blocks[i].1 / DIM;
             let mut guard = self.sections[section_idx].write();
             guard.states.enter_building_mode();
-            let Some(cube) = guard.states.as_building_slice_mut() else {
+            let Some(cube) = guard.states.as_building_atomics() else {
                 // enter_building_mode just transitioned to Building.
                 unreachable!("just entered building mode")
             };
             while i < blocks.len() && blocks[i].1 / DIM == section_idx {
                 let (x, rel_y, z, value) = blocks[i];
                 let local_y = rel_y % DIM;
-                cube[local_y * DIM * DIM + z * DIM + x] = value;
+                cube[local_y * DIM * DIM + z * DIM + x].store(value.0, Ordering::Release);
                 i += 1;
             }
         }

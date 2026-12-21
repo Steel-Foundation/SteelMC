@@ -10,6 +10,9 @@ pub enum PartialSurfaceRule {
     Sequence(&'static [Self]),
     /// Run the rule when the condition holds.
     Condition(PartialSurfaceCondition, &'static Self),
+    /// Material ore-vein rule: a no-op when the block has no active ore-vein sample.
+    /// Callers must fall back to full evaluation whenever an ore vein is active at the block.
+    OreVein,
     /// A result that depends on more than Y and biome (e.g. badlands bands).
     Opaque,
 }
@@ -38,7 +41,7 @@ pub enum PartialSurfaceCondition {
 }
 
 /// What a surface rule does to a default block, when decidable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PartialSurfaceOutcome {
     /// The rule places nothing.
     Keep,
@@ -71,6 +74,7 @@ impl PartialSurfaceRule {
                     },
                 }
             }
+            Self::OreVein => PartialSurfaceOutcome::Keep,
             Self::Opaque => PartialSurfaceOutcome::Evaluate,
         }
     }

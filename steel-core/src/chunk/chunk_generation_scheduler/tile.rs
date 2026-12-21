@@ -19,7 +19,7 @@ pub(super) const RING_R1_THRESHOLD: u8 =
     ((RING_R1_RADIUS * 2 + 1) * (RING_R1_RADIUS * 2 + 1)) as u8;
 
 const FEATURES_COLOR_PERIOD: i32 = 3;
-const LIGHT_COLOR_PERIOD: i32 = 5;
+const LIGHT_COLOR_PERIOD: i32 = 3;
 
 pub(super) const MAX_LOAD_ERROR_RADIUS: i32 = GENERATION_PYRAMID
     .get_step_to(ChunkStatus::Full)

@@ -2,7 +2,9 @@
 
 use std::cell::Cell;
 
-use crate::BlockStateId;
+use steel_registry::blocks::block_state_ext::BlockStateExt as _;
+
+use crate::{BlockStateId, surface_partial::PartialSurfaceOutcome};
 
 /// Context data passed to transpiled surface rule functions.
 ///
@@ -42,8 +44,25 @@ pub struct SurfaceRuleContext<'a> {
     block_states: &'a [BlockStateId],
     /// Results of material ore-vein rules at this exact block position.
     ore_vein_results: &'a [Option<BlockStateId>],
+    /// Optional reusable mutable buffer for per-Y material ore-vein results.
+    ore_vein_buf: Option<&'a mut [Option<BlockStateId>]>,
+    /// Whether `ore_vein_buf` holds active results for the current Y block.
+    ore_vein_buf_active: bool,
     /// Lazily computed temperature condition value.
     cold_enough_to_snow: Option<bool>,
+    /// Optional per-biome bitmask of `surface_rule_biome_sets` memberships.
+    biome_set_masks: &'a [u64],
+    /// Cached bitmask for the current block's biome ID.
+    biome_set_mask: Option<u64>,
+    /// Optional column slice for lazy bounded `stone_depth_below_le` checks.
+    /// When empty, `stone_depth_below` is used directly.
+    column_blocks: &'a [BlockStateId],
+    /// Minimum Y corresponding to `column_blocks[0]`.
+    column_min_y: i32,
+    /// Dimension default solid block (skipped without block-config lookup during ceiling scan).
+    column_default_block: BlockStateId,
+    /// Whether `column_default_block` is known solid (non-air, non-liquid).
+    column_default_is_solid: bool,
 }
 
 impl<'a> SurfaceRuleContext<'a> {
@@ -86,8 +105,141 @@ impl<'a> SurfaceRuleContext<'a> {
             condition_noises,
             block_states,
             ore_vein_results: &[],
+            ore_vein_buf: None,
+            ore_vein_buf_active: false,
             cold_enough_to_snow: None,
+            biome_set_masks: &[],
+            biome_set_mask: None,
+            column_blocks: &[],
+            column_min_y: 0,
+            column_default_block: BlockStateId(0),
+            column_default_is_solid: false,
         }
+    }
+
+    /// Attaches precomputed per-biome bitmasks for `surface_rule_biome_sets`.
+    #[inline]
+    #[must_use]
+    pub fn with_biome_set_masks(mut self, masks: &'a [u64]) -> Self {
+        self.biome_set_masks = masks;
+        self.biome_set_mask = self
+            .biome_id
+            .and_then(|id| masks.get(usize::from(id)).copied());
+        self
+    }
+
+    /// Attaches a column slice so ceiling `stone_depth_below_le` checks scan lazily and boundedly.
+    #[inline]
+    #[must_use]
+    pub const fn with_column_blocks(
+        mut self,
+        column_blocks: &'a [BlockStateId],
+        column_min_y: i32,
+        column_default_block: BlockStateId,
+        column_default_is_solid: bool,
+    ) -> Self {
+        self.column_blocks = column_blocks;
+        self.column_min_y = column_min_y;
+        self.column_default_block = column_default_block;
+        self.column_default_is_solid = column_default_is_solid;
+        self
+    }
+
+    /// Attaches a reusable mutable buffer for per-Y material ore-vein results.
+    #[inline]
+    #[must_use]
+    pub const fn with_ore_vein_buf(mut self, buf: &'a mut [Option<BlockStateId>]) -> Self {
+        self.ore_vein_buf = Some(buf);
+        self.ore_vein_buf_active = false;
+        self
+    }
+
+    /// Clears and activates the reusable ore-vein buffer for the current block position.
+    #[inline]
+    pub fn prepare_ore_vein_buf(&mut self) -> &mut [Option<BlockStateId>] {
+        self.ore_vein_buf_active = true;
+        if let Some(buf) = self.ore_vein_buf.as_deref_mut() {
+            buf.fill(None);
+            buf
+        } else {
+            &mut []
+        }
+    }
+
+    /// Updates per-Y fields in place so one context can be reused across an entire column.
+    #[inline]
+    pub const fn set_block(
+        &mut self,
+        block_y: i32,
+        stone_depth_above: i32,
+        water_height: i32,
+        biome_id: Option<u16>,
+        biome_set_mask: Option<u64>,
+    ) {
+        self.block_y = block_y;
+        self.stone_depth_above = stone_depth_above;
+        self.water_height = water_height;
+        self.biome_id = biome_id;
+        self.biome_set_mask = biome_set_mask;
+        self.ore_vein_buf_active = false;
+        self.cold_enough_to_snow = None;
+    }
+
+    /// Resolves and caches the biome-set bitmask for the current block position.
+    #[inline]
+    #[must_use]
+    pub fn biome_set_mask(&mut self) -> Option<u64> {
+        if self.biome_set_mask.is_some() {
+            return self.biome_set_mask;
+        }
+        if self.biome_set_masks.is_empty() {
+            return None;
+        }
+        let id = self.biome_id()?;
+        let mask = self.biome_set_masks.get(usize::from(id)).copied()?;
+        self.biome_set_mask = Some(mask);
+        Some(mask)
+    }
+
+    /// Resolves the below-preliminary-surface shortcut through the attached biome provider.
+    #[inline]
+    #[must_use]
+    pub fn below_preliminary_outcome(&mut self, block_y: i32) -> PartialSurfaceOutcome {
+        self.biome_provider
+            .as_mut()
+            .map_or(PartialSurfaceOutcome::Evaluate, |provider| {
+                provider.below_preliminary_outcome(block_y)
+            })
+    }
+
+    /// Returns whether `stone_depth_below <= limit`.
+    ///
+    /// When column blocks are attached, scans at most `limit` blocks downward instead of
+    /// scanning to `min_y` on every solid block.
+    #[inline]
+    #[must_use]
+    pub fn stone_depth_below_le(&self, limit: i32) -> bool {
+        if self.column_blocks.is_empty() {
+            return self.stone_depth_below <= limit;
+        }
+        if limit <= 0 {
+            return false;
+        }
+        let rel_y = self.block_y - self.column_min_y;
+        if rel_y < limit {
+            return true;
+        }
+        let default_block = self.column_default_block;
+        let skip_default = self.column_default_is_solid;
+        for step in 1..=limit {
+            let state = self.column_blocks[(rel_y - step) as usize];
+            if (!skip_default || state != default_block)
+                && (state.is_air() || state.get_block().config.liquid)
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// Supplies the already-evaluated ore-vein nodes for this material-rule evaluation.
@@ -118,12 +270,15 @@ impl<'a> SurfaceRuleContext<'a> {
     }
 
     /// Returns the result of an ore-vein node, if that node matched.
+    #[inline]
     #[must_use]
     pub fn ore_vein_result(&self, ore_vein_index: usize) -> Option<BlockStateId> {
-        match self.ore_vein_results.get(ore_vein_index) {
-            Some(result) => *result,
-            None => None,
-        }
+        let slice: &[Option<BlockStateId>] = if self.ore_vein_buf_active {
+            self.ore_vein_buf.as_deref().unwrap_or(&[])
+        } else {
+            self.ore_vein_results
+        };
+        slice.get(ore_vein_index).copied().flatten()
     }
 
     /// Returns a biome ID already supplied by the caller.
@@ -194,6 +349,11 @@ impl<'a> SurfaceRuleContext<'a> {
 pub trait SurfaceBiomeProvider {
     /// Returns the biome ID for the given block Y in the current X/Z column.
     fn biome_id(&mut self, block_y: i32) -> u16;
+
+    /// Optional below-preliminary-surface shortcut for this column at `block_y`.
+    fn below_preliminary_outcome(&mut self, _block_y: i32) -> PartialSurfaceOutcome {
+        PartialSurfaceOutcome::Evaluate
+    }
 }
 
 /// Lazily caches x/z-only surface condition noise values for one column.

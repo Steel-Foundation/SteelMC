@@ -452,10 +452,18 @@ impl FlatNodes {
         match self {
             Self::Compact(nodes) => {
                 if let Some(compact_target) = target_to_compact(target) {
-                    if *best_dist == 0 {
+                    let root_dist = nodes[0].distance(&compact_target);
+                    if *best_dist <= root_dist {
                         return;
                     }
-                    search_nearest_compact(nodes, &nodes[0], &compact_target, best_dist, best_idx);
+                    search_nearest_compact(
+                        nodes,
+                        &nodes[0],
+                        &compact_target,
+                        root_dist,
+                        best_dist,
+                        best_idx,
+                    );
                 } else {
                     search_nearest_compact_wide(nodes, &nodes[0], target, best_dist, best_idx);
                 }
@@ -472,6 +480,7 @@ fn search_nearest_compact(
     nodes: &[CompactFlatNode],
     node: &CompactFlatNode,
     target: &[i32; PARAMETER_COUNT],
+    root_dist: i64,
     best_dist: &mut i64,
     best_idx: &mut Option<u32>,
 ) {
@@ -487,10 +496,10 @@ fn search_nearest_compact(
                 *best_dist = child_dist;
                 *best_idx = Some(child.payload);
             } else {
-                search_nearest_compact(nodes, child, target, best_dist, best_idx);
+                search_nearest_compact(nodes, child, target, root_dist, best_dist, best_idx);
             }
-            // Sum of squared non-negative distances can never be negative.
-            if *best_dist == 0 {
+            // No leaf in the tree can have distance strictly below the root bounding box.
+            if *best_dist <= root_dist {
                 return;
             }
         }

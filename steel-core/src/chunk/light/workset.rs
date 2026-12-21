@@ -81,7 +81,8 @@ impl LightWorkset {
                 continue;
             };
             let (section_readable, light_writable) = can_use_chunk(cached_chunk, &holder, chunk);
-            let light_writable = light_writable && cached_chunk.scope == LightCacheChunkScope::Inner;
+            let light_writable =
+                light_writable && cached_chunk.scope == LightCacheChunkScope::Inner;
             if !section_readable && !light_writable {
                 continue;
             }
@@ -355,7 +356,12 @@ impl LightSectionReadCache<'_> {
                 continue;
             };
             let section_min_y = cached_section.section_pos.y() * 16;
-            section.append_block_light_sources(chunk_min_x, section_min_y, chunk_min_z, &mut sources);
+            section.append_block_light_sources(
+                chunk_min_x,
+                section_min_y,
+                chunk_min_z,
+                &mut sources,
+            );
         }
         sources
     }

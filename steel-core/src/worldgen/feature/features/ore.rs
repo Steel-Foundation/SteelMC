@@ -1,4 +1,5 @@
 use std::f32::consts::PI;
+use std::simd::{cmp::SimdPartialOrd as _, f64x4};
 use std::time::Instant;
 
 use smallvec::SmallVec;
@@ -303,6 +304,9 @@ impl FeatureDecorationRunner {
             }));
 
             let y_dists = y_distances_squared.as_slice();
+            let z_count = z_distances_squared.len();
+            let padded_z_len = z_count.next_multiple_of(4);
+            z_distances_squared.resize(padded_z_len, f64::INFINITY);
             let z_dists = z_distances_squared.as_slice();
             let z_offset_start = i64::from(z_min) - i64::from(z_start);
             let max_tested_index = search_volume.index_from_offsets(
@@ -315,6 +319,7 @@ impl FeatureDecorationRunner {
             if let Some(max_index) = max_tested_index {
                 tested.ensure_index_capacity(max_index);
             }
+            let one_v = f64x4::splat(1.0);
 
             for x in x_min..=x_max {
                 let x_offset = i64::from(x) - i64::from(x_start);
@@ -337,9 +342,17 @@ impl FeatureDecorationRunner {
                     let section_index = ((y - min_y) as usize) >> 4;
                     let local_y = (y & 15) as u8;
 
-                    let mut z_offset = z_offset_start;
-                    for (z_step_i, &z_distance_squared) in z_dists.iter().enumerate() {
-                        if x_y_distance_squared + z_distance_squared < 1.0 {
+                    let xy_v = f64x4::splat(x_y_distance_squared);
+                    for (chunk_idx, z_chunk) in z_dists.as_chunks::<4>().0.iter().enumerate() {
+                        let mut bits = (xy_v + f64x4::from_slice(z_chunk))
+                            .simd_lt(one_v)
+                            .to_bitmask();
+                        let base_z_step = chunk_idx * 4;
+                        while bits != 0 {
+                            let lane = bits.trailing_zeros() as usize;
+                            bits &= bits - 1;
+                            let z_step_i = base_z_step + lane;
+                            let z_offset = z_offset_start + z_step_i as i64;
                             if PROFILE {
                                 sections.record_ore_candidate_position();
                             }
@@ -349,7 +362,6 @@ impl FeatureDecorationRunner {
                                 let Some(index) =
                                     search_volume.index_from_offsets(x_offset, y_offset, z_offset)
                                 else {
-                                    z_offset += 1;
                                     continue;
                                 };
                                 index
@@ -393,7 +405,6 @@ impl FeatureDecorationRunner {
                                 }
                             }
                         }
-                        z_offset += 1;
                     }
                 }
             }
@@ -409,6 +420,7 @@ impl FeatureDecorationRunner {
     #[expect(
         clippy::too_many_arguments,
         clippy::too_many_lines,
+        clippy::similar_names,
         reason = "keeps the bitmask ore rasterizer and section flush together without extra indirection"
     )]
     fn try_place_batched_ore_bitmask(
@@ -422,6 +434,16 @@ impl FeatureDecorationRunner {
         min_y: i32,
         height: i32,
     ) -> Option<u64> {
+        struct ActiveNode {
+            node: [f64; 4],
+            x_min: i32,
+            x_max: i32,
+            y_min: i32,
+            y_max: i32,
+            z_min: i32,
+            z_max: i32,
+        }
+
         let max_y = min_y + height - 1;
         let mut all_x_min = i32::MAX;
         let mut all_x_max = i32::MIN;
@@ -429,6 +451,7 @@ impl FeatureDecorationRunner {
         let mut all_y_max = i32::MIN;
         let mut all_z_min = i32::MAX;
         let mut all_z_max = i32::MIN;
+        let mut active_nodes = SmallVec::<[ActiveNode; 32]>::new();
 
         for &node in vein_nodes {
             let radius = node[3];
@@ -452,9 +475,18 @@ impl FeatureDecorationRunner {
             all_y_max = all_y_max.max(y_max);
             all_z_min = all_z_min.min(z_min);
             all_z_max = all_z_max.max(z_max);
+            active_nodes.push(ActiveNode {
+                node,
+                x_min,
+                x_max,
+                y_min,
+                y_max,
+                z_min,
+                z_max,
+            });
         }
 
-        if all_x_min > all_x_max {
+        if active_nodes.is_empty() {
             return Some(0);
         }
 
@@ -469,23 +501,17 @@ impl FeatureDecorationRunner {
         let mut tested_rows = SmallVec::<[u64; 128]>::from_elem(0_u64, row_count);
         let mut y_dists = SmallVec::<[f64; 16]>::new();
         let mut z_dists = SmallVec::<[f64; 16]>::new();
+        let one_v = f64x4::splat(1.0);
 
-        for &node in vein_nodes {
+        for active in &active_nodes {
+            let node = active.node;
             let radius = node[3];
-            if radius < 0.0 {
-                continue;
-            }
-            let raw_y_min = fast_floor(node[1] - radius).max(y_start);
-            let raw_y_max = fast_floor(node[1] + radius).max(raw_y_min);
-            let y_min = raw_y_min.max(min_y);
-            let y_max = raw_y_max.min(max_y);
-            if y_min > y_max {
-                continue;
-            }
-            let x_min = fast_floor(node[0] - radius).max(x_start);
-            let x_max = fast_floor(node[0] + radius).max(x_min);
-            let z_min = fast_floor(node[2] - radius).max(z_start);
-            let z_max = fast_floor(node[2] + radius).max(z_min);
+            let x_min = active.x_min;
+            let x_max = active.x_max;
+            let y_min = active.y_min;
+            let y_max = active.y_max;
+            let z_min = active.z_min;
+            let z_max = active.z_max;
 
             y_dists.clear();
             y_dists.extend((y_min..=y_max).map(|y| {
@@ -497,11 +523,12 @@ impl FeatureDecorationRunner {
                 let d = (f64::from(z) + 0.5 - node[2]) / radius;
                 d * d
             }));
+            let padded_z_len = z_dists.len().next_multiple_of(4);
+            z_dists.resize(padded_z_len, f64::INFINITY);
 
-            let z_count = z_dists.len();
             let z_base_bit = (z_min - all_z_min) as usize;
             let y_base_off = (y_min - all_y_min) as usize;
-            let center_z = node[2] - 0.5;
+            let z_slice = z_dists.as_slice();
 
             for x in x_min..=x_max {
                 let x_dist = (f64::from(x) + 0.5 - node[0]) / radius;
@@ -516,37 +543,18 @@ impl FeatureDecorationRunner {
                     if xy_dist_sq >= 1.0 {
                         continue;
                     }
-                    let rem = (1.0 - xy_dist_sq).sqrt() * radius;
-                    let est_lo = ((center_z - rem).ceil() as i32).clamp(z_min, z_max + 1);
-                    let est_hi = ((center_z + rem).floor() as i32).clamp(z_min - 1, z_max);
-                    let mut lo = (est_lo - z_min) as usize;
-                    let mut hi = (est_hi - z_min + 1).max(0) as usize;
-
-                    // Verify exact IEEE-754 boundary against vanilla's `xy_dist_sq + z_dist_sq < 1.0`.
-                    while lo > 0 && xy_dist_sq + z_dists[lo - 1] < 1.0 {
-                        lo -= 1;
+                    // Branchless exact IEEE-754 SIMD check: `xy_dist_sq + z_dist_sq < 1.0`.
+                    let xy_v = f64x4::splat(xy_dist_sq);
+                    let mut local_mask = 0_u64;
+                    let mut shift = 0_usize;
+                    for z_chunk in z_slice.as_chunks::<4>().0 {
+                        local_mask |= (xy_v + f64x4::from_slice(z_chunk))
+                            .simd_lt(one_v)
+                            .to_bitmask()
+                            << shift;
+                        shift += 4;
                     }
-                    while lo < z_count && !(xy_dist_sq + z_dists[lo] < 1.0) {
-                        lo += 1;
-                    }
-                    if lo >= z_count {
-                        continue;
-                    }
-                    hi = hi.max(lo + 1).min(z_count);
-                    while hi < z_count && xy_dist_sq + z_dists[hi] < 1.0 {
-                        hi += 1;
-                    }
-                    while hi > lo && !(xy_dist_sq + z_dists[hi - 1] < 1.0) {
-                        hi -= 1;
-                    }
-
-                    let count = hi - lo;
-                    let mask = if count == u64::BITS as usize {
-                        u64::MAX
-                    } else {
-                        ((1_u64 << count) - 1) << (z_base_bit + lo)
-                    };
-                    tested_rows[x_row_base + y_step] |= mask;
+                    tested_rows[x_row_base + y_step] |= local_mask << z_base_bit;
                 }
             }
         }

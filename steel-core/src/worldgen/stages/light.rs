@@ -106,7 +106,7 @@ fn run_light_stage(
                 match propagate_sky_light_chunk_with_caches(
                     chunk_cache,
                     section_cache,
-                    SkyLightChunkEdgeChecks::Required,
+                    SkyLightChunkEdgeChecks::Skipped,
                 ) {
                     Ok(result) => result.updated_sections,
                     Err(error) => panic!("sky light chunk propagation failed: {error:?}"),
@@ -117,7 +117,7 @@ fn run_light_stage(
             let block_result = propagate_block_light_chunk_with_caches(
                 chunk_cache,
                 section_cache,
-                BlockLightChunkEdgeChecks::Required,
+                BlockLightChunkEdgeChecks::Skipped,
             )
             .expect("block light chunk propagation failed");
 

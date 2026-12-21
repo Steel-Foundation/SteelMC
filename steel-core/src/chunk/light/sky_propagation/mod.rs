@@ -90,9 +90,7 @@ pub fn propagate_sky_light_chunk_with_caches(
             context.reset_center_chunk_sections();
             context.handle_unlit_empty_section_changes(layout.center_chunk());
             context.light_chunk(layout.center_chunk(), edge_checks);
-            if edge_checks == SkyLightChunkEdgeChecks::Required {
-                context.deinit_and_lazy_init_empty_sections(layout.center_chunk(), true);
-            }
+            context.deinit_and_lazy_init_empty_sections(layout.center_chunk(), true);
         }
 
         let mut updated_sections = Vec::new();

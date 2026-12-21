@@ -261,10 +261,10 @@ impl DagState {
             | ChunkStatus::Biomes
             | ChunkStatus::InitializeLight
             | ChunkStatus::Full => Some(ChunkHolderCache::empty()),
-            ChunkStatus::StructureReferences | ChunkStatus::Features => {
+            ChunkStatus::StructureReferences => {
                 Self::build_pinned_cache(tiles, pos, SS_R8_RADIUS, false)
             }
-            ChunkStatus::Terrain => {
+            ChunkStatus::Terrain | ChunkStatus::Features => {
                 let ref_radius =
                     holder
                         .try_chunk(ChunkStatus::StructureReferences)

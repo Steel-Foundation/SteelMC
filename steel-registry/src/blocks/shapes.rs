@@ -1051,6 +1051,9 @@ fn block_local_face_rectangles_cover(
     target_min_b: f64,
     target_max_b: f64,
 ) -> bool {
+    if boxes.is_empty() {
+        return false;
+    }
     let mut rects = FaceRectList::new();
     for &aabb in boxes {
         let Some(rect) = face_rect_for_aabb(aabb, direction) else {
@@ -1062,6 +1065,13 @@ fn block_local_face_rectangles_cover(
             || rect.min_b >= target_max_b
         {
             continue;
+        }
+        if rect.min_a <= target_min_a + FACE_EPSILON
+            && rect.max_a >= target_max_a - FACE_EPSILON
+            && rect.min_b <= target_min_b + FACE_EPSILON
+            && rect.max_b >= target_max_b - FACE_EPSILON
+        {
+            return true;
         }
         rects.push(FaceRect {
             min_a: rect.min_a.max(target_min_a),
@@ -1100,6 +1110,13 @@ pub fn offset_face_rectangles_cover(
             || rect.min_b >= target_max_b
         {
             continue;
+        }
+        if rect.min_a <= target_min_a + FACE_EPSILON
+            && rect.max_a >= target_max_a - FACE_EPSILON
+            && rect.min_b <= target_min_b + FACE_EPSILON
+            && rect.max_b >= target_max_b - FACE_EPSILON
+        {
+            return true;
         }
         rects.push(FaceRect {
             min_a: rect.min_a.max(target_min_a),

@@ -7,8 +7,6 @@
 //! Barrier pressure between neighboring aquifer cells creates solid rock
 //! walls between fluid pockets.
 
-use std::mem::swap;
-use std::simd::i32x4;
 use std::sync::Arc;
 
 use steel_math::{clamp, map, map_clamped};
@@ -596,21 +594,9 @@ impl<N: DimensionNoises> Aquifer<N> {
             return AquiferResult::Solid;
         }
 
-        self.compute_substance_in_cavity(noises, world_x, world_y, world_z, density)
-    }
-
-    #[inline(never)]
-    fn compute_substance_in_cavity(
-        &mut self,
-        noises: &N,
-        world_x: i32,
-        world_y: i32,
-        world_z: i32,
-        density: f64,
-    ) -> AquiferResult {
-        // Disabled aquifers (nether/end): use global fluid picker directly,
-        // matching vanilla's `Aquifer.createDisabled`.
-        if !N::Settings::AQUIFERS_ENABLED {
+        // Disabled aquifers (nether/end) or above skip threshold: use global fluid directly
+        // without paying a non-inlined call into the 12-cell cavity sampler.
+        if !N::Settings::AQUIFERS_ENABLED || world_y > self.skip_sampling_above_y {
             self.should_schedule_fluid_update = false;
             let gf = global_fluid(
                 world_y,
@@ -625,6 +611,7 @@ impl<N: DimensionNoises> Aquifer<N> {
             };
         }
 
+        // Global lava layer below lava_floor.
         let gf = global_fluid(
             world_y,
             self.lava_floor,
@@ -632,22 +619,40 @@ impl<N: DimensionNoises> Aquifer<N> {
             self.lava_id,
             self.default_fluid_id,
         );
-
-        // Above the skip threshold: use global fluid directly
-        if world_y > self.skip_sampling_above_y {
-            self.should_schedule_fluid_update = false;
-            return match gf.at(world_y) {
-                Some(id) => AquiferResult::Fluid(id),
-                None => AquiferResult::Air,
-            };
-        }
-
-        // If global fluid is lava here, return lava
         if gf.fluid_type == self.lava_id && world_y < gf.fluid_level {
             self.should_schedule_fluid_update = false;
             return AquiferResult::Fluid(self.lava_id);
         }
 
+        // Fast hit when the 2×3×2 column cache is already current and uniform.
+        let y_anchor = grid_y(world_y + SAMPLE_OFFSET_Y);
+        if self.col_cache.world_x == world_x
+            && self.col_cache.world_z == world_z
+            && self.col_cache.y_anchor == y_anchor
+            && let Some(status) = self.col_cache.uniform_status
+        {
+            let fluid_at = status.at(world_y);
+            if !self.is_water_over_global_lava(fluid_at, world_y) {
+                self.should_schedule_fluid_update = false;
+                return match fluid_at {
+                    Some(id) => AquiferResult::Fluid(id),
+                    None => AquiferResult::Air,
+                };
+            }
+        }
+
+        self.compute_substance_in_cavity(noises, world_x, world_y, world_z, density)
+    }
+
+    #[inline(never)]
+    fn compute_substance_in_cavity(
+        &mut self,
+        noises: &N,
+        world_x: i32,
+        world_y: i32,
+        world_z: i32,
+        density: f64,
+    ) -> AquiferResult {
         // Find 4 nearest aquifer cell centers from the 2×3×2 neighborhood.
         // Within a Y-column scan, the 12 cells and their `xz_dist_sq` values
         // are constant for a given `y_anchor`; only `dy` varies. The column
@@ -690,64 +695,39 @@ impl<N: DimensionNoises> Aquifer<N> {
         world_z: i32,
         density: f64,
     ) -> AquiferResult {
-        // SIMD-batch the per-cell distance computation: `loc_y - world_y` then
-        // `xz_dist_sq + dy²`, processing 4 cells per `i32x4` op. The 12 valid
-        // cells fit in 3 batches; the 4-slot tail of `cell_loc_y` /
-        // `cell_xz_dist_sq` is harmless padding (we ignore the trailing slot).
-        let world_y_v = i32x4::splat(world_y);
-        let mut dists = [0i32; 12];
-        for batch in 0..3 {
-            let base = batch * 4;
-            let loc_y_v = i32x4::from_slice(&self.col_cache.cell_loc_y[base..base + 4]);
-            let xz_v = i32x4::from_slice(&self.col_cache.cell_xz_dist_sq[base..base + 4]);
-            let dy = loc_y_v - world_y_v;
-            let dist_v = xz_v + dy * dy;
-            dists[base..base + 4].copy_from_slice(&dist_v.to_array());
+        // Compute all 12 squared distances using scalar `imul` (baseline x86_64 lacks
+        // SSE4.1 `pmulld`) and track only the 2 nearest cells first. Pack `(dist_sq << 4) | (15 - i)`
+        // so `<` preserves vanilla's `dist_sq[k] >= new_dist` tie-breaking.
+        let mut packed = [0u64; 12];
+        let mut top0 = u64::MAX;
+        let mut top1 = u64::MAX;
+        for i in 0..12 {
+            let dy = self.col_cache.cell_loc_y[i] - world_y;
+            let dist = self.col_cache.cell_xz_dist_sq[i] + dy * dy;
+            let candidate = (u64::from(dist as u32) << 4) | ((15 - i) as u64);
+            packed[i] = candidate;
+            let new_top0 = top0.min(candidate);
+            let other = top0.max(candidate);
+            top1 = top1.min(other);
+            top0 = new_top0;
         }
 
-        // Pack `(dist_sq << 4) | (15 - i)` so `<` preserves vanilla's `dist_sq[k] >= new_dist`
-        // tie-breaking (later cell index wins equal distance) using branchless cmov swaps.
-        let mut top = [u64::MAX; 4];
-        for (i, &new_dist) in dists.iter().enumerate() {
-            let mut candidate = (u64::from(new_dist as u32) << 4) | ((15 - i) as u64);
-            if candidate < top[0] {
-                swap(&mut candidate, &mut top[0]);
-            }
-            if candidate < top[1] {
-                swap(&mut candidate, &mut top[1]);
-            }
-            if candidate < top[2] {
-                swap(&mut candidate, &mut top[2]);
-            }
-            if candidate < top[3] {
-                top[3] = candidate;
-            }
-        }
+        let dist_sq0 = (top0 >> 4) as i32;
+        let dist_sq1 = (top1 >> 4) as i32;
+        let closest_idx0 = self.col_cache.cell_idx[15 - (top0 & 0xF) as usize] as usize;
+        let closest_idx1 = self.col_cache.cell_idx[15 - (top1 & 0xF) as usize] as usize;
 
-        let dist_sq = [
-            (top[0] >> 4) as i32,
-            (top[1] >> 4) as i32,
-            (top[2] >> 4) as i32,
-            (top[3] >> 4) as i32,
-        ];
-        let closest_idx = [
-            self.col_cache.cell_idx[15 - (top[0] & 0xF) as usize] as usize,
-            self.col_cache.cell_idx[15 - (top[1] & 0xF) as usize] as usize,
-            self.col_cache.cell_idx[15 - (top[2] & 0xF) as usize] as usize,
-            self.col_cache.cell_idx[15 - (top[3] & 0xF) as usize] as usize,
-        ];
-
-        let status1 = self.get_aquifer_status(closest_idx[0], noises);
+        let status1 = self.get_aquifer_status(closest_idx0, noises);
         let fluid_at = status1.at(world_y);
 
         // `similarity(d1, d2) = 1 - (d2 - d1) / 25`, so `sim12 <= 0.0` is exactly
         // `d2 - d1 >= 25` in i32. Defer the f64 conversion + divide until after
         // the early-return check. Fluid-update scheduling still matches vanilla:
         // `sim12 >= FLOWING_UPDATE_SIMILARITY` is exactly `d2 - d1 <= 44`.
-        let dist12_delta = dist_sq[1] - dist_sq[0];
+        let dist12_delta = dist_sq1 - dist_sq0;
         if dist12_delta >= 25 {
             if dist12_delta <= 12 * 12 - 10 * 10 {
-                let status2 = self.get_aquifer_status(closest_idx[1], noises);
+                let status2 = self.get_aquifer_status(closest_idx1, noises);
                 self.should_schedule_fluid_update = status1 != status2;
             } else {
                 self.should_schedule_fluid_update = false;
@@ -757,7 +737,7 @@ impl<N: DimensionNoises> Aquifer<N> {
                 None => AquiferResult::Air,
             };
         }
-        let sim12 = similarity(dist_sq[0], dist_sq[1]);
+        let sim12 = similarity(dist_sq0, dist_sq1);
 
         // Water adjacent to global lava below → return water
         if let Some(id) = fluid_at
@@ -767,9 +747,9 @@ impl<N: DimensionNoises> Aquifer<N> {
             return AquiferResult::Fluid(id);
         }
 
-        // Compute barrier pressure between closest pairs
+        // Compute barrier pressure between closest pair
         let mut barrier_noise = f64::NAN;
-        let status2 = self.get_aquifer_status(closest_idx[1], noises);
+        let status2 = self.get_aquifer_status(closest_idx1, noises);
         let barrier12 = sim12
             * self.calculate_pressure(
                 noises,
@@ -785,8 +765,27 @@ impl<N: DimensionNoises> Aquifer<N> {
             return AquiferResult::Solid;
         }
 
-        let status3 = self.get_aquifer_status(closest_idx[2], noises);
-        let sim13 = similarity(dist_sq[0], dist_sq[2]);
+        // Only now find the 3rd and 4th nearest cells (~10% of cavity blocks).
+        let mut top2 = u64::MAX;
+        let mut top3 = u64::MAX;
+        for &candidate in &packed {
+            if candidate <= top1 {
+                continue;
+            }
+            if candidate < top2 {
+                top3 = top2;
+                top2 = candidate;
+            } else if candidate < top3 {
+                top3 = candidate;
+            }
+        }
+        let dist_sq2 = (top2 >> 4) as i32;
+        let dist_sq3 = (top3 >> 4) as i32;
+        let closest_idx2 = self.col_cache.cell_idx[15 - (top2 & 0xF) as usize] as usize;
+        let closest_idx3 = self.col_cache.cell_idx[15 - (top3 & 0xF) as usize] as usize;
+
+        let status3 = self.get_aquifer_status(closest_idx2, noises);
+        let sim13 = similarity(dist_sq0, dist_sq2);
         if sim13 > 0.0 {
             let barrier13 = sim12
                 * sim13
@@ -805,7 +804,7 @@ impl<N: DimensionNoises> Aquifer<N> {
             }
         }
 
-        let sim23 = similarity(dist_sq[1], dist_sq[2]);
+        let sim23 = similarity(dist_sq1, dist_sq2);
         if sim23 > 0.0 {
             let barrier23 = sim12
                 * sim23
@@ -831,8 +830,8 @@ impl<N: DimensionNoises> Aquifer<N> {
             self.should_schedule_fluid_update = true;
         } else {
             self.should_schedule_fluid_update = sim13 >= FLOWING_UPDATE_SIMILARITY
-                && similarity(dist_sq[0], dist_sq[3]) >= FLOWING_UPDATE_SIMILARITY
-                && status1 != self.get_aquifer_status(closest_idx[3], noises);
+                && similarity(dist_sq0, dist_sq3) >= FLOWING_UPDATE_SIMILARITY
+                && status1 != self.get_aquifer_status(closest_idx3, noises);
         }
 
         // Return the closest fluid

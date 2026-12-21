@@ -514,10 +514,6 @@ impl SurfaceSystem {
     ///
     /// Writes `default_block` into `column` and appends `(relative_y, state)` writes
     /// to `written` so callers can update local heightmaps without touching chunk locks.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "mirrors eroded_badlands_extension inputs for in-place column buffers"
-    )]
     pub(crate) fn eroded_badlands_extension_in_column(
         &self,
         column: &mut [BlockStateId],
