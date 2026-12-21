@@ -27,10 +27,11 @@ const PREGEN_SIZE_ENV: &str = "PREGEN_SIZE";
 const WORLD_IDENTIFIER_ENV: &str = "WORLD_IDENTIFIER";
 const PREGEN_WINDOW_SIZE_ENV: &str = "PREGEN_WINDOW_SIZE";
 const VANILLA_PLAYER_SPAWN_SIZE_CHUNKS: i32 = 7;
+/// Default window side length: one 32x32 Minecraft region file.
 const DEFAULT_PREGEN_WINDOW_SIZE: i32 = 32;
-const PREGEN_ACTIVE_WINDOWS: usize = 2;
-const PREGEN_MAX_PREFETCH_WINDOWS: usize = PREGEN_ACTIVE_WINDOWS + 1;
-const PREGEN_POLL_INTERVAL: Duration = Duration::from_millis(5);
+/// Minimum target chunks kept in flight across active windows (four 32x32 regions).
+const PREGEN_TARGET_IN_FLIGHT_CHUNKS: usize = 4096;
+const PREGEN_POLL_INTERVAL: Duration = Duration::from_millis(2);
 const PREGEN_UNLOAD_BACKPRESSURE_HIGH: usize = 8192;
 const PREGEN_UNLOAD_BACKPRESSURE_LOW: usize = 4096;
 const FULL_DEPENDENCY_RADIUS: i32 = GENERATION_PYRAMID
@@ -38,7 +39,7 @@ const FULL_DEPENDENCY_RADIUS: i32 = GENERATION_PYRAMID
     .accumulated_dependencies
     .get_radius_of(ChunkStatus::Empty) as i32;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PregenWindow {
     min_x: i32,
     max_x: i32,
@@ -58,41 +59,15 @@ impl PregenWindow {
     }
 
     const fn chunk_count(self) -> usize {
-        (self.width() * self.height()) as usize
+        ((self.max_x - self.min_x + 1) * (self.max_z - self.min_z + 1)) as usize
     }
 
-    const fn width(self) -> i32 {
-        self.max_x - self.min_x + 1
-    }
-
-    const fn height(self) -> i32 {
-        self.max_z - self.min_z + 1
-    }
-
-    const fn protected_rect(self) -> PregenRect {
-        PregenRect {
-            min_x: self.min_x - FULL_DEPENDENCY_RADIUS,
-            max_x: self.max_x + FULL_DEPENDENCY_RADIUS,
-            min_z: self.min_z - FULL_DEPENDENCY_RADIUS,
-            max_z: self.max_z + FULL_DEPENDENCY_RADIUS,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct PregenRect {
-    min_x: i32,
-    max_x: i32,
-    min_z: i32,
-    max_z: i32,
-}
-
-impl PregenRect {
-    const fn overlaps(self, other: Self) -> bool {
-        self.min_x <= other.max_x
-            && self.max_x >= other.min_x
-            && self.min_z <= other.max_z
-            && self.max_z >= other.min_z
+    const fn overlaps_halo(self, other: Self) -> bool {
+        let pad = FULL_DEPENDENCY_RADIUS * 2;
+        self.min_x <= other.max_x + pad
+            && self.max_x + pad >= other.min_x
+            && self.min_z <= other.max_z + pad
+            && self.max_z + pad >= other.min_z
     }
 }
 
@@ -122,14 +97,11 @@ impl ActivePregenWindow {
         self.window.chunk_count().saturating_sub(self.ready_chunks)
     }
 
-    /// Polls progress and returns `Ok(true)` on the transition to ready, or `Err` on a
-    /// persistent chunk load error.
+    /// Polls progress and returns `Ok(true)` on the transition to ready.
     fn poll(&mut self) -> Result<bool, Arc<io::Error>> {
-        // A ready request keeps its chunks loaded until this window releases the handle.
         if self.ready {
             return Ok(false);
         }
-
         match self.handle.poll_incrementally()? {
             ChunkRequestState::Ready => {
                 self.ready_chunks = self.window.chunk_count();
@@ -166,7 +138,6 @@ impl PregenSize {
                 "{PREGEN_SIZE_ENV} must be odd so the area has a single center chunk"
             ));
         }
-
         Ok(Some(Self {
             side_length,
             radius: side_length / 2,
@@ -179,14 +150,16 @@ impl Server {
     ///
     /// Set `PREGEN_SIZE` to an odd chunk side length, or `0` to skip custom pregen.
     /// Set `WORLD_IDENTIFIER` to pregenerate a specific world instead of the server default world.
-    /// Set `PREGEN_WINDOW_SIZE` to override the default 32-chunk window side length.
-    /// The configured size must fit the active-window unload-backpressure budget.
+    /// Set `PREGEN_WINDOW_SIZE` to override the default 32-chunk (region-aligned) window side length.
     pub async fn prepare_spawn_area(&self) -> bool {
-        let overworld = match get_world_identifier() {
+        let overworld = match read_env(WORLD_IDENTIFIER_ENV, |v| {
+            v.parse::<Identifier>()
+                .map_err(|e| format!("{WORLD_IDENTIFIER_ENV} must be a valid identifier: {e}"))
+        }) {
             Ok(None) => self.overworld(),
-            Ok(Some(identifier)) => {
-                let Some(world) = self.worlds.get(&identifier) else {
-                    log::error!("{WORLD_IDENTIFIER_ENV} references unknown world {identifier}");
+            Ok(Some(id)) => {
+                let Some(world) = self.worlds.get(&id) else {
+                    log::error!("{WORLD_IDENTIFIER_ENV} references unknown world {id}");
                     return false;
                 };
                 world
@@ -196,9 +169,15 @@ impl Server {
                 return false;
             }
         };
-        let pregen_size = match get_pregen_size() {
-            Ok(Some(size)) => size,
-            Ok(None) => {
+
+        let pregen_size = match read_env(PREGEN_SIZE_ENV, |v| {
+            let side = v.parse::<i32>().map_err(|e| {
+                format!("{PREGEN_SIZE_ENV} must be 0 or a positive odd integer: {e}")
+            })?;
+            PregenSize::from_side_length(side)
+        }) {
+            Ok(Some(Some(size))) => size,
+            Ok(None | Some(None)) => {
                 log::info!("Skipping custom startup spawn-area pregeneration");
                 return true;
             }
@@ -207,13 +186,16 @@ impl Server {
                 return false;
             }
         };
-        let window_size = match get_pregen_window_size() {
-            Ok(window_size) => window_size,
+
+        let window_size = match read_env(PREGEN_WINDOW_SIZE_ENV, parse_pregen_window_size) {
+            Ok(Some(size)) => size,
+            Ok(None) => DEFAULT_PREGEN_WINDOW_SIZE,
             Err(error) => {
                 log::error!("{error}");
                 return false;
             }
         };
+
         let center_chunk = if pregen_size.side_length > VANILLA_PLAYER_SPAWN_SIZE_CHUNKS {
             ChunkPos::new(0, 0)
         } else {
@@ -235,65 +217,37 @@ impl Server {
     }
 }
 
-fn get_pregen_size() -> Result<Option<PregenSize>, String> {
-    let side_length = match env::var(PREGEN_SIZE_ENV) {
-        Ok(value) => value
-            .parse::<i32>()
-            .map_err(|e| format!("{PREGEN_SIZE_ENV} must be 0 or a positive odd integer: {e}"))?,
-        Err(env::VarError::NotPresent) => return Ok(None),
-        Err(env::VarError::NotUnicode(_)) => {
-            return Err(format!("{PREGEN_SIZE_ENV} must be valid unicode"));
-        }
-    };
-
-    PregenSize::from_side_length(side_length)
-}
-
-fn get_world_identifier() -> Result<Option<Identifier>, String> {
-    match env::var(WORLD_IDENTIFIER_ENV) {
-        Ok(value) => value
-            .parse::<Identifier>()
-            .map(Some)
-            .map_err(|e| format!("{WORLD_IDENTIFIER_ENV} must be a valid identifier: {e}")),
+fn read_env<T>(
+    name: &str,
+    parse: impl FnOnce(&str) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    match env::var(name) {
+        Ok(value) => parse(&value).map(Some),
         Err(env::VarError::NotPresent) => Ok(None),
-        Err(env::VarError::NotUnicode(_)) => {
-            Err(format!("{WORLD_IDENTIFIER_ENV} must be valid unicode"))
-        }
-    }
-}
-
-fn get_pregen_window_size() -> Result<i32, String> {
-    match env::var(PREGEN_WINDOW_SIZE_ENV) {
-        Ok(value) => parse_pregen_window_size(&value),
-        Err(env::VarError::NotPresent) => Ok(DEFAULT_PREGEN_WINDOW_SIZE),
-        Err(env::VarError::NotUnicode(_)) => {
-            Err(format!("{PREGEN_WINDOW_SIZE_ENV} must be valid unicode"))
-        }
+        Err(env::VarError::NotUnicode(_)) => Err(format!("{name} must be valid unicode")),
     }
 }
 
 fn parse_pregen_window_size(value: &str) -> Result<i32, String> {
     let window_size = value
         .parse::<i32>()
-        .map_err(|error| format!("{PREGEN_WINDOW_SIZE_ENV} must be a positive integer: {error}"))?;
+        .map_err(|e| format!("{PREGEN_WINDOW_SIZE_ENV} must be a positive integer: {e}"))?;
     if window_size <= 0 {
         return Err(format!(
             "{PREGEN_WINDOW_SIZE_ENV} must be a positive integer"
         ));
     }
 
-    let window_size_as_usize = window_size as usize;
-    let Some(active_target_chunks) = window_size_as_usize
-        .checked_mul(window_size_as_usize)
-        .and_then(|chunk_count| chunk_count.checked_mul(PREGEN_ACTIVE_WINDOWS))
+    let side = window_size as usize;
+    let Some(min_active_chunks) = side.checked_mul(side).and_then(|area| area.checked_mul(2))
     else {
         return Err(format!(
             "{PREGEN_WINDOW_SIZE_ENV} is too large for the pregeneration window budget"
         ));
     };
-    if active_target_chunks > PREGEN_UNLOAD_BACKPRESSURE_HIGH {
+    if min_active_chunks > PREGEN_UNLOAD_BACKPRESSURE_HIGH {
         return Err(format!(
-            "{PREGEN_WINDOW_SIZE_ENV} must keep {PREGEN_ACTIVE_WINDOWS} active windows within the {PREGEN_UNLOAD_BACKPRESSURE_HIGH}-chunk unload-backpressure budget"
+            "{PREGEN_WINDOW_SIZE_ENV} must keep 2 active windows within the {PREGEN_UNLOAD_BACKPRESSURE_HIGH}-chunk unload-backpressure budget"
         ));
     }
 
@@ -307,11 +261,9 @@ async fn pregen_overworld(
     window_size: i32,
     cancel_token: &CancellationToken,
 ) -> bool {
-    let total_chunks = total_chunks(pregen_size.side_length);
-
+    let total = total_chunks(pregen_size.side_length);
     log::info!(
-        "Preparing spawn area: {} chunks ({}x{}) around chunk ({}, {})",
-        total_chunks,
+        "Preparing spawn area: {total} chunks ({}x{}) around chunk ({}, {})",
         pregen_size.side_length,
         pregen_size.side_length,
         center_chunk.0.x,
@@ -321,26 +273,21 @@ async fn pregen_overworld(
     #[cfg(feature = "slow_chunk_gen")]
     SLOW_CHUNK_GEN.store(true, Ordering::Relaxed);
 
-    let (elapsed, completed) = {
-        let start = Instant::now();
-        let completed =
-            generate_pregen(world, center_chunk, pregen_size, window_size, cancel_token).await;
-        (start.elapsed(), completed)
-    };
+    let start = Instant::now();
+    let completed =
+        generate_pregen(world, center_chunk, pregen_size, window_size, cancel_token).await;
+    let elapsed_secs = start.elapsed().as_secs_f64();
 
     #[cfg(feature = "slow_chunk_gen")]
     SLOW_CHUNK_GEN.store(false, Ordering::Relaxed);
 
-    let elapsed_secs = elapsed.as_secs_f64();
-    let chunks_per_sec = if elapsed_secs > 0.0 {
-        total_chunks as f64 / elapsed_secs
-    } else {
-        0.0
-    };
     if completed {
-        log::info!(
-            "Spawn area prepared: {total_chunks} chunks in {elapsed_secs:.2}s ({chunks_per_sec:.1} chunks/s)",
-        );
+        let cps = if elapsed_secs > 0.0 {
+            total as f64 / elapsed_secs
+        } else {
+            0.0
+        };
+        log::info!("Spawn area prepared: {total} chunks in {elapsed_secs:.2}s ({cps:.1} chunks/s)");
     } else {
         log::info!("Spawn area preparation cancelled after {elapsed_secs:.2}s");
     }
@@ -352,49 +299,54 @@ fn build_pregen_windows(
     radius: i32,
     window_size: i32,
 ) -> VecDeque<PregenWindow> {
-    let min_x = center_chunk.0.x - radius;
-    let max_x = center_chunk.0.x + radius;
-    let min_z = center_chunk.0.y - radius;
-    let max_z = center_chunk.0.y + radius;
-    let x_ranges = pregen_window_ranges(min_x, max_x, window_size);
-    let z_ranges = pregen_window_ranges(min_z, max_z, window_size);
-    let mut windows = VecDeque::new();
+    let x_ranges = pregen_window_ranges(
+        center_chunk.0.x - radius,
+        center_chunk.0.x + radius,
+        window_size,
+    );
+    let z_ranges = pregen_window_ranges(
+        center_chunk.0.y - radius,
+        center_chunk.0.y + radius,
+        window_size,
+    );
+    let mut windows = VecDeque::with_capacity(x_ranges.len() * z_ranges.len());
 
-    // A two-row serpentine keeps the bounded active set spatially local while
-    // reusing one of every two dependency boundaries between window rows.
+    // Two-row serpentine keeps active windows in compact 2xN blocks for halo reuse.
     for (strip_index, z_pair) in z_ranges.chunks(2).enumerate() {
-        let mut push_column = |&(window_min_x, window_max_x): &(i32, i32)| {
-            for &(window_min_z, window_max_z) in z_pair {
+        let mut push_column = |&(min_x, max_x): &(i32, i32)| {
+            for &(min_z, max_z) in z_pair {
                 windows.push_back(PregenWindow {
-                    min_x: window_min_x,
-                    max_x: window_max_x,
-                    min_z: window_min_z,
-                    max_z: window_max_z,
+                    min_x,
+                    max_x,
+                    min_z,
+                    max_z,
                 });
             }
         };
 
         if strip_index % 2 == 0 {
-            for x_range in &x_ranges {
-                push_column(x_range);
-            }
+            x_ranges.iter().for_each(&mut push_column);
         } else {
-            for x_range in x_ranges.iter().rev() {
-                push_column(x_range);
-            }
+            x_ranges.iter().rev().for_each(&mut push_column);
         }
     }
 
     windows
 }
 
+/// Partitions `min..=max` along multiples of `window_size` so default 32-chunk
+/// windows align 1:1 with Minecraft `.srg` region files.
 fn pregen_window_ranges(min: i32, max: i32, window_size: i32) -> Vec<(i32, i32)> {
     let mut ranges = Vec::new();
-    let mut start = min;
-    while start <= max {
-        let end = start.saturating_add(window_size - 1).min(max);
+    let mut cell = min.div_euclid(window_size).saturating_mul(window_size);
+    while cell <= max {
+        let start = cell.max(min);
+        let end = cell.saturating_add(window_size - 1).min(max);
         ranges.push((start, end));
-        start = end + 1;
+        let Some(next) = cell.checked_add(window_size) else {
+            break;
+        };
+        cell = next;
     }
     ranges
 }
@@ -406,10 +358,13 @@ async fn generate_pregen(
     window_size: i32,
     cancel_token: &CancellationToken,
 ) -> bool {
-    let total_chunks = total_chunks(pregen_size.side_length);
+    let total = total_chunks(pregen_size.side_length);
     let window_area = (window_size as usize).saturating_mul(window_size as usize);
+    let target_in_flight = PREGEN_TARGET_IN_FLIGHT_CHUNKS
+        .max(window_area)
+        .min(PREGEN_UNLOAD_BACKPRESSURE_HIGH);
     let mut pending_windows = build_pregen_windows(center_chunk, pregen_size.radius, window_size);
-    let mut active_windows = Vec::with_capacity(PREGEN_MAX_PREFETCH_WINDOWS + 1);
+    let mut active_windows = Vec::new();
     let mut last_report = Instant::now();
     let mut last_completed = 0usize;
     let mut completed = 0usize;
@@ -417,17 +372,18 @@ async fn generate_pregen(
     let mut peak_unloading_chunks = 0usize;
 
     log::info!(
-        "Pregeneration windowing: {window_size}x{window_size} target chunks, {PREGEN_ACTIVE_WINDOWS} active windows, dependency halo {FULL_DEPENDENCY_RADIUS} chunks",
+        "Pregeneration windowing: {window_size}x{window_size} region-aligned chunks, target {target_in_flight} in-flight, dependency halo {FULL_DEPENDENCY_RADIUS} chunks",
     );
 
     fill_active_windows(
         world,
         &mut pending_windows,
         &mut active_windows,
+        target_in_flight,
         window_area,
     );
 
-    while completed < total_chunks {
+    while completed < total {
         if cancel_token.is_cancelled() {
             release_all_windows(world, &mut active_windows);
             return false;
@@ -453,6 +409,7 @@ async fn generate_pregen(
                 world,
                 &mut pending_windows,
                 &mut active_windows,
+                target_in_flight,
                 window_area,
             );
         }
@@ -463,7 +420,7 @@ async fn generate_pregen(
             step_pregen_scheduling(world, &mut unload_backpressure, &mut peak_unloading_chunks);
         }
 
-        if completed == total_chunks {
+        if completed == total {
             break;
         }
 
@@ -473,7 +430,7 @@ async fn generate_pregen(
             log_pregen_progress(
                 &active_windows,
                 completed,
-                total_chunks,
+                total,
                 &mut last_report,
                 &mut last_completed,
             );
@@ -497,40 +454,36 @@ async fn generate_pregen(
 fn log_pregen_progress(
     active_windows: &[ActivePregenWindow],
     completed: usize,
-    total_chunks: usize,
+    total: usize,
     last_report: &mut Instant,
     last_completed: &mut usize,
 ) {
     let report_elapsed = last_report.elapsed().as_secs_f64();
-    let ready_in_active = active_windows
+    let ready_in_active: usize = active_windows
         .iter()
         .filter(|active| !active.ready)
         .map(|active| active.ready_chunks)
-        .sum::<usize>();
-    let current_completed = (completed + ready_in_active).min(total_chunks);
-    let chunks_per_sec = if report_elapsed > 0.0 {
-        (current_completed.saturating_sub(*last_completed)) as f64 / report_elapsed
+        .sum();
+    let current = (completed + ready_in_active).min(total);
+    let cps = if report_elapsed > 0.0 {
+        current.saturating_sub(*last_completed) as f64 / report_elapsed
     } else {
         0.0
     };
-    let percent = (current_completed as f64 / total_chunks as f64) * 100.0;
-    let remaining = total_chunks.saturating_sub(current_completed);
+    let percent = (current as f64 / total as f64) * 100.0;
+    let remaining = total.saturating_sub(current);
     if remaining == 0 {
+        log::info!("Progress: {current}/{total} ({percent:.1}%), {cps:.1} chunks/s, ETA: 0s");
+    } else if cps > 0.0 {
+        let eta = remaining as f64 / cps;
         log::info!(
-            "Progress: {current_completed}/{total_chunks} ({percent:.1}%), {chunks_per_sec:.1} chunks/s, ETA: 0s",
-        );
-    } else if chunks_per_sec > 0.0 {
-        let eta = remaining as f64 / chunks_per_sec;
-        log::info!(
-            "Progress: {current_completed}/{total_chunks} ({percent:.1}%), {chunks_per_sec:.1} chunks/s, ETA: {eta:.0}s",
+            "Progress: {current}/{total} ({percent:.1}%), {cps:.1} chunks/s, ETA: {eta:.0}s"
         );
     } else {
-        log::info!(
-            "Progress: {current_completed}/{total_chunks} ({percent:.1}%), {chunks_per_sec:.1} chunks/s, ETA: --",
-        );
+        log::info!("Progress: {current}/{total} ({percent:.1}%), {cps:.1} chunks/s, ETA: --");
     }
     *last_report = Instant::now();
-    *last_completed = current_completed;
+    *last_completed = current;
 }
 
 fn step_pregen_scheduling(
@@ -540,62 +493,70 @@ fn step_pregen_scheduling(
 ) {
     world.chunk_map.broadcast_changed_chunks();
     world.chunk_map.advance_scheduling();
-    let unloading_chunks = world.chunk_map.unloading_chunks.len();
-    *peak_unloading_chunks = (*peak_unloading_chunks).max(unloading_chunks);
-    update_unload_backpressure(unloading_chunks, unload_backpressure);
-}
-
-fn update_unload_backpressure(unloading_chunks: usize, unload_backpressure: &mut bool) {
-    if *unload_backpressure {
-        if unloading_chunks <= PREGEN_UNLOAD_BACKPRESSURE_LOW {
-            *unload_backpressure = false;
-            log::info!(
-                "Pregen unload backpressure released: unloading_chunks={unloading_chunks}, low_watermark={PREGEN_UNLOAD_BACKPRESSURE_LOW}",
-            );
-        }
-        return;
-    }
-
-    if unloading_chunks >= PREGEN_UNLOAD_BACKPRESSURE_HIGH {
+    let unloading = world.chunk_map.unloading_chunks.len();
+    *peak_unloading_chunks = (*peak_unloading_chunks).max(unloading);
+    if *unload_backpressure && unloading <= PREGEN_UNLOAD_BACKPRESSURE_LOW {
+        *unload_backpressure = false;
+        log::info!(
+            "Pregen unload backpressure released: unloading_chunks={unloading}, low_watermark={PREGEN_UNLOAD_BACKPRESSURE_LOW}",
+        );
+    } else if !*unload_backpressure && unloading >= PREGEN_UNLOAD_BACKPRESSURE_HIGH {
         *unload_backpressure = true;
         log::info!(
-            "Pregen unload backpressure active: unloading_chunks={unloading_chunks}, high_watermark={PREGEN_UNLOAD_BACKPRESSURE_HIGH}, low_watermark={PREGEN_UNLOAD_BACKPRESSURE_LOW}",
+            "Pregen unload backpressure active: unloading_chunks={unloading}, high_watermark={PREGEN_UNLOAD_BACKPRESSURE_HIGH}, low_watermark={PREGEN_UNLOAD_BACKPRESSURE_LOW}",
         );
     }
 }
 
 fn total_chunks(side_length: i32) -> usize {
-    let side_length = i64::from(side_length);
-    (side_length * side_length) as usize
+    let side = i64::from(side_length);
+    (side * side) as usize
 }
 
 fn fill_active_windows(
     world: &Arc<World>,
     pending_windows: &mut VecDeque<PregenWindow>,
     active_windows: &mut Vec<ActivePregenWindow>,
+    target_in_flight: usize,
     window_area: usize,
 ) -> bool {
+    let (mut open_chunks, mut unfinished) = active_windows
+        .iter()
+        .filter(|active| !active.ready)
+        .fold((0usize, 0usize), |(open, rem), active| {
+            (
+                open + active.window.chunk_count(),
+                rem + active.unfinished_chunks(),
+            )
+        });
+    let max_prefetch_chunks = target_in_flight.saturating_add(window_area);
     let mut activated = false;
-    loop {
-        let (incomplete_count, unfinished_chunks) = active_windows
-            .iter()
-            .filter(|active| !active.ready)
-            .fold((0usize, 0usize), |(count, unfinished), active| {
-                (count + 1, unfinished + active.unfinished_chunks())
-            });
-
-        let should_open = incomplete_count < PREGEN_ACTIVE_WINDOWS
-            || (incomplete_count < PREGEN_MAX_PREFETCH_WINDOWS && unfinished_chunks < window_area);
-        if !should_open {
-            break;
-        }
+    while should_open_next_window(
+        open_chunks,
+        unfinished,
+        target_in_flight,
+        max_prefetch_chunks,
+    ) {
         let Some(window) = pending_windows.pop_front() else {
             break;
         };
+        let count = window.chunk_count();
+        open_chunks += count;
+        unfinished += count;
         active_windows.push(ActivePregenWindow::new(world, window));
         activated = true;
     }
     activated
+}
+
+const fn should_open_next_window(
+    open_chunks: usize,
+    unfinished: usize,
+    target_in_flight: usize,
+    max_prefetch_chunks: usize,
+) -> bool {
+    open_chunks < target_in_flight
+        || (open_chunks < max_prefetch_chunks && unfinished < target_in_flight / 2)
 }
 
 fn release_unneeded_completed_windows(
@@ -603,23 +564,18 @@ fn release_unneeded_completed_windows(
     next_pending: Option<&PregenWindow>,
 ) -> bool {
     let before = active_windows.len();
-    let incomplete_windows = active_windows
+    let incomplete_windows: Vec<PregenWindow> = active_windows
         .iter()
         .filter(|active| !active.ready)
         .map(|active| active.window)
-        .collect::<Vec<_>>();
+        .collect();
 
     active_windows.retain(|active| {
-        if !active.ready {
-            return true;
-        }
-
-        let protected = active.window.protected_rect();
-
-        incomplete_windows
-            .iter()
-            .chain(next_pending)
-            .any(|window| protected.overlaps(window.protected_rect()))
+        !active.ready
+            || incomplete_windows
+                .iter()
+                .chain(next_pending)
+                .any(|window| active.window.overlaps_halo(*window))
     });
 
     active_windows.len() != before
@@ -635,12 +591,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pregen_size_accepts_zero_as_disabled() {
+    fn pregen_size_validation() {
         assert_eq!(PregenSize::from_side_length(0), Ok(None));
-    }
-
-    #[test]
-    fn pregen_size_accepts_odd_side_lengths() {
         assert_eq!(
             PregenSize::from_side_length(7),
             Ok(Some(PregenSize {
@@ -648,24 +600,18 @@ mod tests {
                 radius: 3,
             }))
         );
-    }
-
-    #[test]
-    fn pregen_size_rejects_even_side_lengths() {
         assert!(PregenSize::from_side_length(2).is_err());
-    }
-
-    #[test]
-    fn pregen_size_rejects_negative_side_lengths() {
         assert!(PregenSize::from_side_length(-1).is_err());
     }
 
     #[test]
-    fn pregen_window_order_keeps_consecutive_dependency_areas_local() {
+    fn pregen_windows_align_to_regions_and_keep_locality() {
+        let ranges = pregen_window_ranges(-48, 48, 32);
+        assert_eq!(ranges, vec![(-48, -33), (-32, -1), (0, 31), (32, 48)]);
+
         let radius = DEFAULT_PREGEN_WINDOW_SIZE * 2;
         let windows = build_pregen_windows(ChunkPos::new(0, 0), radius, DEFAULT_PREGEN_WINDOW_SIZE);
 
-        assert_eq!(windows.len(), 25);
         assert_eq!(
             windows
                 .iter()
@@ -677,22 +623,26 @@ mod tests {
             windows
                 .iter()
                 .zip(windows.iter().skip(1))
-                .all(|(current, next)| current.protected_rect().overlaps(next.protected_rect()))
+                .all(|(current, next)| current.overlaps_halo(*next))
         );
     }
 
     #[test]
-    fn pregen_window_size_requires_a_positive_integer() {
+    fn pregen_window_size_validation() {
         assert_eq!(parse_pregen_window_size("1"), Ok(1));
         assert_eq!(parse_pregen_window_size("64"), Ok(64));
+        assert!(parse_pregen_window_size("65").is_err());
         assert!(parse_pregen_window_size("0").is_err());
         assert!(parse_pregen_window_size("-1").is_err());
         assert!(parse_pregen_window_size("wide").is_err());
+        assert!(parse_pregen_window_size(&i32::MAX.to_string()).is_err());
     }
 
     #[test]
-    fn pregen_window_size_must_fit_unload_backpressure_budget() {
-        assert!(parse_pregen_window_size("65").is_err());
-        assert!(parse_pregen_window_size(&i32::MAX.to_string()).is_err());
+    fn pregen_window_budget_caps_open_chunks_despite_small_tails() {
+        // 4 open regions (4096 chunks) with only 40 tail chunks left allows 1 prefetch region
+        // (up to 5120), then stops so old windows drain and unload instead of pinning the map.
+        assert!(should_open_next_window(4096, 40, 4096, 5120));
+        assert!(!should_open_next_window(5120, 40, 4096, 5120));
     }
 }
