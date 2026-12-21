@@ -124,6 +124,11 @@ impl ChargedProjectiles {
     pub fn items(&self) -> &[ItemStackTemplate] {
         &self.items
     }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
 }
 
 impl WriteTo for ChargedProjectiles {
@@ -380,6 +385,24 @@ impl ItemContainerContents {
             )));
         }
         Ok(Self { items })
+    }
+
+    /// Copies the inventory through its last occupied slot, retaining gaps between items.
+    pub fn from_items(items: &[ItemStack]) -> Result<Self> {
+        let Some(last) = items.iter().rposition(|item| !item.is_empty()) else {
+            return Ok(Self::empty());
+        };
+        let items = items[..=last]
+            .iter()
+            .map(|item| {
+                if item.is_empty() {
+                    Ok(None)
+                } else {
+                    ItemStackTemplate::from_stack(item).map(Some)
+                }
+            })
+            .collect::<Result<_>>()?;
+        Self::new(items)
     }
 
     #[must_use]
