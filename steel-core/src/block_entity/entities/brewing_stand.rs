@@ -35,6 +35,7 @@ use crate::block_entity::container_properties::ContainerProperties;
 use crate::block_entity::{BlockEntity, BlockEntityBase, ImplicitComponentGetter};
 use crate::inventory::container::{Container, load_all_items};
 use crate::inventory::lock::{ContainerRef, SharedContainer};
+use crate::inventory::menu::{DataSlot, MenuBehavior};
 use crate::loot::{ContextNumberProvider, LootContext};
 use crate::nameable::Nameable;
 use crate::player::Player;
@@ -116,12 +117,16 @@ impl BrewingStandContainer {
         }
     }
 
-    /// Writes the four menu data values into `data` in data slot order.
-    pub(crate) const fn write_data(&self, data: &mut [i16; BREWING_DATA_SLOTS]) {
-        data[BREW_TIME_INDEX] = self.brew_time as i16;
-        data[FUEL_USES_INDEX] = self.fuel as i16;
-        data[TOTAL_BREW_TIME_INDEX] = self.total_brew_time as i16;
-        data[TOTAL_FUEL_USES_INDEX] = self.total_fuel as i16;
+    /// Writes brewing progress and fuel values to the menu's data slots.
+    pub(crate) fn write_data(
+        &self,
+        behavior: &mut MenuBehavior,
+        data: &[DataSlot; BREWING_DATA_SLOTS],
+    ) {
+        data[BREW_TIME_INDEX].set(behavior, self.brew_time as i16);
+        data[FUEL_USES_INDEX].set(behavior, self.fuel as i16);
+        data[TOTAL_BREW_TIME_INDEX].set(behavior, self.total_brew_time as i16);
+        data[TOTAL_FUEL_USES_INDEX].set(behavior, self.total_fuel as i16);
     }
 
     fn is_brewable(&mut self) -> bool {

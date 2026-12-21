@@ -75,9 +75,7 @@ impl BrewingStandMenuKind {
         else {
             return;
         };
-        let mut values = [0; BREWING_DATA_SLOTS];
-        container.write_data(&mut values);
-        behavior.set_data_slots(&self.data, values);
+        container.write_data(behavior, &self.data);
     }
 
     const fn is_brewing_slot(&self, slot_index: usize) -> bool {
