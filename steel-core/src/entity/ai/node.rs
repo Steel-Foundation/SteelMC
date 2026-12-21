@@ -3,6 +3,7 @@
 use glam::DVec3;
 use rustc_hash::FxHashMap;
 
+use steel_math::length_squared;
 use steel_utils::BlockPos;
 
 use crate::entity::ai::path::PathType;
@@ -82,7 +83,7 @@ impl Node {
         let xd = (to.x - self.x) as f32;
         let yd = (to.y - self.y) as f32;
         let zd = (to.z - self.z) as f32;
-        (xd * xd + yd * yd + zd * zd).sqrt()
+        length_squared(xd, yd, zd).sqrt()
     }
 
     #[must_use]
@@ -90,7 +91,7 @@ impl Node {
         let xd = (pos.x() - self.x) as f32;
         let yd = (pos.y() - self.y) as f32;
         let zd = (pos.z() - self.z) as f32;
-        (xd * xd + yd * yd + zd * zd).sqrt()
+        length_squared(xd, yd, zd).sqrt()
     }
 
     #[must_use]
@@ -105,7 +106,7 @@ impl Node {
         let xd = (to.x - self.x) as f32;
         let yd = (to.y - self.y) as f32;
         let zd = (to.z - self.z) as f32;
-        xd * xd + yd * yd + zd * zd
+        length_squared(xd, yd, zd)
     }
 
     #[must_use]

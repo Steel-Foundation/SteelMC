@@ -4,6 +4,7 @@ use std::mem;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use steel_math::squared_distance;
 use steel_registry::{REGISTRY, RegistryExt, poi::PoiTypeRef};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, PackedSectionBlockPos, SectionPos};
 
@@ -64,13 +65,6 @@ const fn resolve_pos(pos: BlockPos) -> (ChunkPos, i32, PackedSectionBlockPos) {
     let chunk_pos = ChunkPos::new(section_pos.x(), section_pos.z());
     let packed = PackedSectionBlockPos::from_block_pos(pos);
     (chunk_pos, section_pos.y(), packed)
-}
-
-pub(crate) fn distance_sq(a: BlockPos, b: BlockPos) -> i64 {
-    let dx = i64::from(a.0.x) - i64::from(b.0.x);
-    let dy = i64::from(a.0.y) - i64::from(b.0.y);
-    let dz = i64::from(a.0.z) - i64::from(b.0.z);
-    dx * dx + dy * dy + dz * dz
 }
 
 impl PointOfInterestStorage {
@@ -433,7 +427,7 @@ impl PointOfInterestStorage {
     ) -> usize {
         let radius_sq = i64::from(radius) * i64::from(radius);
         self.count_in_square(type_predicate, pos, radius, status, &|candidate| {
-            distance_sq(candidate, pos) <= radius_sq
+            squared_distance(candidate.0, pos.0) <= radius_sq
         })
     }
 

@@ -11,8 +11,8 @@ use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 
-use steel_math::trig;
 use steel_math::{DEG_TO_RAD, DEGREE_90, DEGREE_360, fast_floor, wrap_degrees};
+use steel_math::{length_squared, squared_distance, squared_distance_center, trig};
 use steel_protocol::packets::game::CTakeItemEntity;
 use steel_registry::attribute::AttributeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -1292,13 +1292,13 @@ impl<'a> Mob<'a> {
     pub fn is_within_home_pos(&self, pos: BlockPos) -> bool {
         let home = self.mob_base().state.lock().home_restriction;
         home.radius == -1
-            || block_pos_distance_sqr(home.position, pos) < home_radius_sqr(home.radius)
+            || (squared_distance(home.position.0, pos.0) as f64) < home_radius_sqr(home.radius)
     }
 
     pub fn is_within_home_vec(&self, pos: DVec3) -> bool {
         let home = self.mob_base().state.lock().home_restriction;
         home.radius == -1
-            || block_center_distance_sqr(home.position, pos) < home_radius_sqr(home.radius)
+            || squared_distance_center(home.position.0, pos) < home_radius_sqr(home.radius)
     }
 
     pub fn set_home_to(&self, position: BlockPos, radius: i32) {
@@ -1702,7 +1702,7 @@ impl<'a> Mob<'a> {
         let xd = wanted_position.x - position.x;
         let yd = wanted_position.y - position.y;
         let zd = wanted_position.z - position.z;
-        let dd = xd * xd + yd * yd + zd * zd;
+        let dd = length_squared(xd, yd, zd);
         if dd < MIN_MOVEMENT_DISTANCE_SQUARED {
             let input = self.travel_input();
             self.set_travel_input(LivingTravelInput::new(
@@ -2070,17 +2070,6 @@ fn should_jump_to_wanted_position(mob: &Mob<'_>, xd: f64, yd: f64, zd: f64) -> b
 
 fn position_shape_top(pos: BlockPos, local_y: f64) -> f64 {
     f64::from(pos.y()) + local_y
-}
-
-pub fn block_pos_distance_sqr(a: BlockPos, b: BlockPos) -> f64 {
-    let dx = f64::from(a.x() - b.x());
-    let dy = f64::from(a.y() - b.y());
-    let dz = f64::from(a.z() - b.z());
-    dx * dx + dy * dy + dz * dz
-}
-
-pub fn block_center_distance_sqr(pos: BlockPos, target: DVec3) -> f64 {
-    pos.get_center().distance_squared(target)
 }
 
 fn home_radius_sqr(radius: i32) -> f64 {

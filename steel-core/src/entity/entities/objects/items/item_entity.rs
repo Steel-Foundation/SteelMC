@@ -642,7 +642,7 @@ impl ItemEntity {
             new_movement.y - old_movement.y,
             new_movement.z - old_movement.z,
         );
-        let diff_sq = diff.x * diff.x + diff.y * diff.y + diff.z * diff.z;
+        let diff_sq = diff.length_squared();
         if diff_sq > 0.01 {
             self.mark_velocity_sync();
         }

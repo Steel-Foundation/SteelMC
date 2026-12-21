@@ -1,5 +1,6 @@
 use std::{io, sync::Arc};
 
+use steel_math::squared_distance;
 use steel_registry::structure::StructureRef;
 use steel_utils::{BlockPos, ChunkPos, Identifier};
 
@@ -10,7 +11,7 @@ use crate::{
     world::World,
     worldgen::{
         generator::ChunkGenerator,
-        structure::{StructureLocateCandidate, StructureLocatePlan, squared_distance},
+        structure::{StructureLocateCandidate, StructureLocatePlan},
     },
 };
 
@@ -196,17 +197,17 @@ impl MapStructureSearch {
         claims: &StructureClaims,
     ) -> io::Result<Option<BlockPos>> {
         let mut lookahead = MapStructureLookahead::new(lookahead_limit)?;
-        let mut nearest = None;
+        let mut nearest: Option<BlockPos> = None;
         let mut scan = None;
         let mut ring_nearest = None;
-        let mut ring_result = None;
+        let mut ring_result: Option<BlockPos> = None;
         let candidates = self.plan.ring_candidates_in_placement_order();
         for (index, &candidate) in candidates.iter().enumerate() {
             if scan != Some(candidate.scan_id()) {
                 if let Some(position) = ring_result.take()
                     && nearest.is_none_or(|current| {
-                        squared_distance(position, self.origin)
-                            < squared_distance(current, self.origin)
+                        squared_distance(position.0, self.origin.0)
+                            < squared_distance(current.0, self.origin.0)
                     })
                 {
                     nearest = Some(position);
@@ -230,7 +231,8 @@ impl MapStructureSearch {
         }
         if let Some(position) = ring_result
             && nearest.is_none_or(|current| {
-                squared_distance(position, self.origin) < squared_distance(current, self.origin)
+                squared_distance(position.0, self.origin.0)
+                    < squared_distance(current.0, self.origin.0)
             })
         {
             nearest = Some(position);
@@ -264,8 +266,8 @@ impl MapStructureSearch {
                 found_in_scan = true;
                 found_in_radius = true;
                 if nearest.is_none_or(|current| {
-                    squared_distance(candidate.locate_pos, self.origin)
-                        < squared_distance(current, self.origin)
+                    squared_distance(candidate.locate_pos.0, self.origin.0)
+                        < squared_distance(current.0, self.origin.0)
                 }) {
                     nearest = Some(candidate.locate_pos);
                 }

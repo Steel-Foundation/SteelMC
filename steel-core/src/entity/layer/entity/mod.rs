@@ -676,11 +676,7 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
 
     /// Calculates the squared Euclidean distance from this entity's position to the given position.
     fn distance_to_sqr(&self, pos: DVec3) -> f64 {
-        let dx = self.position().x - pos.x;
-        let dy = self.position().y - pos.y;
-        let dz = self.position().z - pos.z;
-
-        dx * dx + dy * dy + dz * dz
+        self.position().distance_squared(pos)
     }
 }
 

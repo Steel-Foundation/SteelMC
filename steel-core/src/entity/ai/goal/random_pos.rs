@@ -2,6 +2,7 @@ use std::f64::consts::{FRAC_PI_2, SQRT_2};
 
 use glam::DVec3;
 
+use steel_math::squared_distance_center;
 use steel_math::trig;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_utils::BlockPos;
@@ -243,7 +244,7 @@ fn move_up_out_of_solid(mob: &Mob<'_>, pos: BlockPos) -> Option<BlockPos> {
 
 fn mob_restricted(mob: &Mob<'_>, horizontal_dist: f64) -> bool {
     mob.has_home()
-        && block_center_distance_sqr(mob.home_position(), mob.position())
+        && squared_distance_center(mob.home_position().0, mob.position())
             < (f64::from(mob.home_radius()) + horizontal_dist + 1.0).powi(2)
 }
 
@@ -273,10 +274,6 @@ fn has_malus(mob: &Mob<'_>, pos: BlockPos) -> bool {
 fn is_solid(mob: &Mob<'_>, pos: BlockPos) -> bool {
     mob.level()
         .is_some_and(|world| world.get_block_state(pos).is_solid())
-}
-
-fn block_center_distance_sqr(pos: BlockPos, target: DVec3) -> f64 {
-    pos.get_center().distance_squared(target)
 }
 
 fn lerp(delta: f64, start: f64, end: f64) -> f64 {

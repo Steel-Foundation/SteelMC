@@ -1,3 +1,4 @@
+use steel_math::length_squared;
 use steel_protocol::packets::game::SPunch;
 use steel_utils::types::InteractionHand;
 
@@ -252,7 +253,7 @@ impl Player {
         let dx = f64::max(f64::max(min_x - player_pos.x, player_pos.x - max_x), 0.0);
         let dy = f64::max(f64::max(min_y - eye_y, eye_y - max_y), 0.0);
         let dz = f64::max(f64::max(min_z - player_pos.z, player_pos.z - max_z), 0.0);
-        let dist_sq = dx * dx + dy * dy + dz * dz;
+        let dist_sq = length_squared(dx, dy, dz);
 
         let base_range = self.block_interaction_range();
         let max_range = base_range + buffer;
@@ -274,7 +275,7 @@ impl Player {
             f64::max(aabb.min_z() - player_pos.z, player_pos.z - aabb.max_z()),
             0.0,
         );
-        let dist_sq = dx * dx + dy * dy + dz * dz;
+        let dist_sq = length_squared(dx, dy, dz);
 
         let base_range = self
             .living()

@@ -11,6 +11,7 @@ use std::{
 use glam::DVec3;
 use rustc_hash::FxHashMap;
 
+use steel_math::squared_distance;
 use steel_registry::game_events::GameEventRef;
 use steel_utils::BlockPos;
 #[cfg(test)]
@@ -393,13 +394,13 @@ impl GameEventListenerStorage {
                     continue;
                 };
                 let block_distance_sq =
-                    block_distance_sq(source_block_pos, BlockPos::from(listener_pos));
+                    squared_distance(source_block_pos.0, BlockPos::from(listener_pos).0);
                 let listener_radius = listener.listener_radius().max(0);
                 let listener_radius_sq = i64::from(listener_radius) * i64::from(listener_radius);
                 if block_distance_sq <= listener_radius_sq {
                     visit(QueuedListener {
                         listener,
-                        distance_sq: exact_distance_sq(source_pos, listener_pos),
+                        distance_sq: source_pos.distance_squared(listener_pos),
                     });
                 }
             }
@@ -492,20 +493,6 @@ impl GameEventListenerStorage {
         };
         drop(detached);
     }
-}
-
-fn block_distance_sq(left: BlockPos, right: BlockPos) -> i64 {
-    let dx = i64::from(left.x()) - i64::from(right.x());
-    let dy = i64::from(left.y()) - i64::from(right.y());
-    let dz = i64::from(left.z()) - i64::from(right.z());
-    dx * dx + dy * dy + dz * dz
-}
-
-fn exact_distance_sq(left: DVec3, right: DVec3) -> f64 {
-    let dx = left.x - right.x;
-    let dy = left.y - right.y;
-    let dz = left.z - right.z;
-    dx * dx + dy * dy + dz * dz
 }
 
 #[cfg(test)]

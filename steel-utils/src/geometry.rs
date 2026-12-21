@@ -5,6 +5,8 @@ use std::ops::{Add, Div, Neg, Sub};
 
 use glam::{DVec3, IVec3};
 
+use steel_math::length_squared;
+
 use crate::{BlockPos, axis::Axis};
 
 const fn ordered_pair(a: f64, b: f64) -> (f64, f64) {
@@ -275,7 +277,7 @@ impl<I> Aabb<DVec3, I> {
         let dx = f64::max(f64::max(self.min.x - point.x, point.x - self.max.x), 0.0);
         let dy = f64::max(f64::max(self.min.y - point.y, point.y - self.max.y), 0.0);
         let dz = f64::max(f64::max(self.min.z - point.z, point.z - self.max.z), 0.0);
-        dx * dx + dy * dy + dz * dz
+        length_squared(dx, dy, dz)
     }
 
     /// Returns the squared distance from `other` to this box.
@@ -293,7 +295,7 @@ impl<I> Aabb<DVec3, I> {
             f64::max(self.min.z - other.max.z, other.min.z - self.max.z),
             0.0,
         );
-        dx * dx + dy * dy + dz * dz
+        length_squared(dx, dy, dz)
     }
 
     /// Returns the closest point inside this box to `point`.
@@ -686,7 +688,7 @@ impl Aabb<IVec3, Structure> {
         let dx = f64::max(f64::max(min_x - point.x, point.x - max_x), 0.0);
         let dy = f64::max(f64::max(min_y - point.y, point.y - max_y), 0.0);
         let dz = f64::max(f64::max(min_z - point.z, point.z - max_z), 0.0);
-        dx * dx + dy * dy + dz * dz
+        length_squared(dx, dy, dz)
     }
 }
 

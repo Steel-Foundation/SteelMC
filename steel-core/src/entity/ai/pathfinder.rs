@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 
+use steel_math::length_squared;
 use steel_utils::BlockPos;
 
 use crate::entity::ai::node::{Node, NodeHeap, Target};
@@ -299,7 +300,7 @@ impl NodePoint {
         let yd = (other.y - self.y) as f32;
         let zd = (other.z - self.z) as f32;
 
-        (xd * xd + yd * yd + zd * zd).sqrt()
+        length_squared(xd, yd, zd).sqrt()
     }
 
     fn manhattan_to_node(self, other: &Node) -> f32 {

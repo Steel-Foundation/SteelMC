@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 
-use steel_math::{fast_floor, vector};
+use steel_math::{fast_floor, length_squared, vector};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::vanilla_attributes;
 use steel_registry::vanilla_fluid_tags::FluidTag;
@@ -295,7 +295,7 @@ impl Mob<'_> {
         let offset = holder.position() - self.position();
         // `Entity.distanceTo` works in floats.
         let (xd, yd, zd) = (-offset.x as f32, -offset.y as f32, -offset.z as f32);
-        let distance_to = (xd * xd + yd * yd + zd * zd).sqrt();
+        let distance_to = length_squared(xd, yd, zd).sqrt();
         let delta = vector::normalize(offset)
             * f64::from((distance_to - LEASH_CLOSE_RANGE_WANTED_DISTANCE).max(0.0));
         self.move_to_pos(self.position() + delta, self.follow_leash_speed());

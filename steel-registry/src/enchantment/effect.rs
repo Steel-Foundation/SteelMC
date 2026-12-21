@@ -263,9 +263,7 @@ impl MovementPredicate {
         self.x.matches(velocity.x)
             && self.y.matches(velocity.y)
             && self.z.matches(velocity.z)
-            && self.speed.matches_sqr(
-                velocity.x * velocity.x + velocity.y * velocity.y + velocity.z * velocity.z,
-            )
+            && self.speed.matches_sqr(velocity.length_squared())
             && self
                 .horizontal_speed
                 .matches_sqr(velocity.x * velocity.x + velocity.z * velocity.z)

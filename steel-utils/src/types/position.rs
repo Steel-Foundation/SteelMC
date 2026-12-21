@@ -7,6 +7,8 @@ use std::{
 use glam::{DVec3, IVec2, IVec3};
 use rustc_hash::FxHashSet;
 
+use steel_math::squared_distance;
+
 use super::{
     identifier::Identifier,
     packed_position::{PackedBlockPos, PackedChunkPos, PackedSectionBlockPos, PackedSectionPos},
@@ -459,10 +461,7 @@ impl BlockPos {
     /// Returns whether the squared integer distance to `other` is below `distance` squared.
     #[must_use]
     pub fn closer_than(&self, other: BlockPos, distance: f64) -> bool {
-        let dx = f64::from(self.0.x - other.0.x);
-        let dy = f64::from(self.0.y - other.0.y);
-        let dz = f64::from(self.0.z - other.0.z);
-        dx * dx + dy * dy + dz * dz < distance * distance
+        (squared_distance(self.0, other.0) as f64) < distance * distance
     }
 
     /// Creates a `BlockPos` containing the given floating-point coordinates.

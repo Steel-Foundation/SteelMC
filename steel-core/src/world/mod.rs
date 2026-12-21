@@ -16,6 +16,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use simdnbt::owned::NbtCompound;
 use tokio::{runtime::Runtime, time::Instant};
 
+use steel_math::squared_distance;
 use steel_protocol::packets::game::{
     CBlockDestruction, CChangeDifficulty, CGameEvent, CInitializeBorder, CLevelEvent,
     CLevelParticles, CPlayerChat, CSetBorderCenter, CSetBorderLerpSize, CSetBorderSize,
@@ -80,7 +81,7 @@ use crate::entity::ai::path::PathTypeCache;
 use crate::entity::damage::DamageHistory;
 use crate::loot::{LootContext, LootLifecycle, RandomStream, random_sequences::RandomSequences};
 use crate::maps::MapStorage;
-use crate::poi::{OccupationStatus, poi_storage::distance_sq};
+use crate::poi::OccupationStatus;
 use crate::portal::WorldChangeRequest;
 use crate::server::jobs::ServerJobQueue;
 use crate::world::game_event::{
@@ -864,7 +865,7 @@ impl World {
         {
             return;
         }
-        let distance = distance_sq(pos, center);
+        let distance = squared_distance(pos.0, center.0);
         if distance > radius_sq {
             return;
         }
