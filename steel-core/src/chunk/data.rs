@@ -677,7 +677,12 @@ impl Chunk {
     /// Fills the vanilla skylight-source cache from current section contents.
     pub fn initialize_light_sources(&self) {
         for section in &self.sections.sections {
-            section.write().recalculate_counts();
+            if section.needs_recalculate_counts() {
+                let mut guard = section.write();
+                if !guard.counts_valid() {
+                    guard.recalculate_counts();
+                }
+            }
         }
         self.refresh_light_emptiness_maps();
         self.sky_light_sources

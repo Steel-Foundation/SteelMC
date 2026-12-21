@@ -122,6 +122,10 @@ impl WorldGenChunkRef<'_> {
         self.chunk.sections()
     }
 
+    pub(crate) fn structure_starts(&self) -> RwLockReadGuard<'_, StructureStartMap> {
+        self.chunk.structure_starts()
+    }
+
     pub(crate) fn structure_starts_mut(&self) -> RwLockWriteGuard<'_, StructureStartMap> {
         self.chunk.structure_starts_mut()
     }
@@ -1328,6 +1332,16 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
             );
         };
 
+        // Skip acquiring the exclusive write lock when a homogeneous section has no matching targets.
+        if ore_profile.is_none()
+            && let Some(old_state) = section.try_get_homogeneous()
+            && !positions
+                .iter()
+                .any(|pos| replacement(old_state, section_base_y + i32::from(pos.y())).is_some())
+        {
+            return 0;
+        }
+
         let mut section_guard = Self::ore_section_write_guard(ore_profile, section, key);
         let mut placed = 0_u64;
         let mut dirty = false;
@@ -1377,7 +1391,7 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
                         let first_linear = (usize::from(first_pos.y()) << 8)
                             | (usize::from(first_pos.z()) << 4)
                             | usize::from(first_pos.x());
-                        cube[first_linear].store(first_state.0, Ordering::Release);
+                        cube[first_linear].store(first_state.0, Ordering::Relaxed);
                         dirty |= old_state != first_state;
                         placed += 1;
                         for &pos in &positions[start_idx + 1..] {
@@ -1387,7 +1401,7 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
                             let prev = BlockStateId(cube[linear].load(Ordering::Relaxed));
                             if let Some(state) = replacement(prev, section_base_y + local_y as i32)
                             {
-                                cube[linear].store(state.0, Ordering::Release);
+                                cube[linear].store(state.0, Ordering::Relaxed);
                                 dirty |= prev != state;
                                 placed += 1;
                             }
@@ -1405,7 +1419,7 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
                             (local_y << 8) | (usize::from(pos.z()) << 4) | usize::from(pos.x());
                         let prev = BlockStateId(cube[linear].load(Ordering::Relaxed));
                         if let Some(state) = replacement(prev, section_base_y + local_y as i32) {
-                            cube[linear].store(state.0, Ordering::Release);
+                            cube[linear].store(state.0, Ordering::Relaxed);
                             dirty |= prev != state;
                             placed += 1;
                         }

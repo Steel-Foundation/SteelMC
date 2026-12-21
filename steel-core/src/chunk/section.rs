@@ -97,18 +97,29 @@ impl RandomTickSectionBits {
     }
 }
 
-/// Sentinel value stored in [`SectionHolder::homogeneous_state`] when a section is
-/// heterogeneous, in building mode, or currently being mutated by a writer.
-const HETEROGENEOUS_STATE: u32 = u32::MAX;
+/// Bitmask extracting the homogeneous block-state ID (`0..=65535`) or
+/// [`TAG_HETEROGENEOUS`] from [`SectionHolder::section_meta`].
+const META_STATE_MASK: u32 = 0x1_FFFF;
+/// Tag stored in the low bits of [`SectionHolder::section_meta`] when a section
+/// is heterogeneous, in building mode, or currently being mutated by a writer.
+const TAG_HETEROGENEOUS: u32 = 1 << 16;
+/// Bit set in [`SectionHolder::section_meta`] when [`META_COUNTS_VALID`] is set
+/// and the section has zero non-air blocks.
+const META_IS_EMPTY: u32 = 1 << 30;
+/// Bit set in [`SectionHolder::section_meta`] when section counters are finalized
+/// and not currently under mutation.
+const META_COUNTS_VALID: u32 = 1 << 31;
+/// Conservative metadata word published while a section write guard is mutating.
+const META_MUTATING: u32 = TAG_HETEROGENEOUS;
 
 /// A wrapper around a chunk section.
 #[derive(Debug)]
 pub struct SectionHolder {
     /// The chunk section data (requires lock to access).
     section: SyncRwLock<ChunkSection>,
-    /// Lock-free mirror of a homogeneous section's block state ID, or
-    /// [`HETEROGENEOUS_STATE`] when the section is heterogeneous or under mutation.
-    homogeneous_state: AtomicU32,
+    /// Lock-free mirror of homogeneous block state, finalized-count validity,
+    /// and section emptiness (`META_COUNTS_VALID | META_IS_EMPTY | state_or_tag`).
+    section_meta: AtomicU32,
     /// Shared lock-free random-tick section index.
     randomly_ticking_sections: Arc<RandomTickSectionBits>,
     section_index: usize,
@@ -128,10 +139,10 @@ impl SectionHolder {
         section_index: usize,
     ) -> Self {
         let randomly_ticking = section.is_randomly_ticking();
-        let homogeneous_state = Self::palette_homogeneous_tag(&section.states);
+        let section_meta = Self::section_meta_tag(&section);
         let result = Self {
             section: SyncRwLock::new(section),
-            homogeneous_state: AtomicU32::new(homogeneous_state),
+            section_meta: AtomicU32::new(section_meta),
             randomly_ticking_sections,
             section_index,
         };
@@ -142,10 +153,16 @@ impl SectionHolder {
     }
 
     #[inline]
-    const fn palette_homogeneous_tag(palette: &BlockPalette) -> u32 {
-        match palette {
+    const fn section_meta_tag(section: &ChunkSection) -> u32 {
+        let state_tag = match &section.states {
             BlockPalette::Homogeneous(state) => state.0 as u32,
-            BlockPalette::Heterogeneous(_) | BlockPalette::Building(_) => HETEROGENEOUS_STATE,
+            BlockPalette::Heterogeneous(_) | BlockPalette::Building(_) => TAG_HETEROGENEOUS,
+        };
+        if section.counts_valid && !matches!(&section.states, BlockPalette::Building(_)) {
+            let empty_bit = if section.is_empty() { META_IS_EMPTY } else { 0 };
+            state_tag | empty_bit | META_COUNTS_VALID
+        } else {
+            state_tag
         }
     }
 
@@ -153,8 +170,27 @@ impl SectionHolder {
     #[inline]
     #[must_use]
     pub fn try_get_homogeneous(&self) -> Option<BlockStateId> {
-        let state = self.homogeneous_state.load(Ordering::Acquire);
-        (state != HETEROGENEOUS_STATE).then_some(BlockStateId(state as u16))
+        let state = self.section_meta.load(Ordering::Relaxed) & META_STATE_MASK;
+        u16::try_from(state).ok().map(BlockStateId)
+    }
+
+    /// Returns true if this section contains no non-air blocks, using the lock-free
+    /// metadata mirror whenever counts are finalized and no writer is mutating.
+    #[inline]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        let meta = self.section_meta.load(Ordering::Relaxed);
+        if meta & META_COUNTS_VALID != 0 {
+            return meta & META_IS_EMPTY != 0;
+        }
+        self.section.read().is_empty()
+    }
+
+    /// Returns true if `recalculate_counts` may be needed before relying on cached counters.
+    #[inline]
+    #[must_use]
+    pub fn needs_recalculate_counts(&self) -> bool {
+        self.section_meta.load(Ordering::Acquire) & META_COUNTS_VALID == 0
     }
 
     /// Reads one block state, taking a lock-free fast path when the section is homogeneous.
@@ -178,9 +214,9 @@ impl SectionHolder {
         y: usize,
         z: usize,
     ) -> (BlockStateId, Option<Arc<BuildingCube>>) {
-        let state = self.homogeneous_state.load(Ordering::Acquire);
-        if state != HETEROGENEOUS_STATE {
-            return (BlockStateId(state as u16), None);
+        let state = self.section_meta.load(Ordering::Relaxed) & META_STATE_MASK;
+        if let Ok(state) = u16::try_from(state) {
+            return (BlockStateId(state), None);
         }
         let guard = self.section.read();
         let states = guard.states();
@@ -220,7 +256,7 @@ impl SectionHolder {
     pub fn write(&self) -> SectionWriteGuard<'_> {
         SectionWriteGuard::new(
             self.section.write(),
-            &self.homogeneous_state,
+            &self.section_meta,
             &self.randomly_ticking_sections,
             self.section_index,
         )
@@ -232,7 +268,7 @@ impl SectionHolder {
         self.section.try_write().map(|guard| {
             SectionWriteGuard::new(
                 guard,
-                &self.homogeneous_state,
+                &self.section_meta,
                 &self.randomly_ticking_sections,
                 self.section_index,
             )
@@ -243,7 +279,7 @@ impl SectionHolder {
 /// A chunk-section write guard that republishes derived lock-free metadata.
 pub struct SectionWriteGuard<'a> {
     guard: RwLockWriteGuard<'a, ChunkSection>,
-    homogeneous_state: &'a AtomicU32,
+    section_meta: &'a AtomicU32,
     randomly_ticking_sections: &'a RandomTickSectionBits,
     section_index: usize,
     was_randomly_ticking: bool,
@@ -252,14 +288,14 @@ pub struct SectionWriteGuard<'a> {
 impl<'a> SectionWriteGuard<'a> {
     fn new(
         guard: RwLockWriteGuard<'a, ChunkSection>,
-        homogeneous_state: &'a AtomicU32,
+        section_meta: &'a AtomicU32,
         randomly_ticking_sections: &'a RandomTickSectionBits,
         section_index: usize,
     ) -> Self {
         let was_randomly_ticking = guard.is_randomly_ticking();
         Self {
             guard,
-            homogeneous_state,
+            section_meta,
             randomly_ticking_sections,
             section_index,
             was_randomly_ticking,
@@ -267,10 +303,9 @@ impl<'a> SectionWriteGuard<'a> {
     }
 
     #[inline]
-    fn invalidate_homogeneous(&self) {
-        if self.homogeneous_state.load(Ordering::Relaxed) != HETEROGENEOUS_STATE {
-            self.homogeneous_state
-                .store(HETEROGENEOUS_STATE, Ordering::Release);
+    fn invalidate_meta(&self) {
+        if self.section_meta.load(Ordering::Relaxed) != META_MUTATING {
+            self.section_meta.store(META_MUTATING, Ordering::Release);
         }
     }
 
@@ -285,7 +320,7 @@ impl<'a> SectionWriteGuard<'a> {
         z: usize,
         new_state: BlockStateId,
     ) -> BlockStateId {
-        self.invalidate_homogeneous();
+        self.invalidate_meta();
         self.guard.set_block_state(x, y, z, new_state)
     }
 
@@ -297,7 +332,7 @@ impl<'a> SectionWriteGuard<'a> {
         z: usize,
         new_state: BlockStateId,
     ) -> BlockStateId {
-        self.invalidate_homogeneous();
+        self.invalidate_meta();
         self.guard
             .set_block_state_for_generation(x, y, z, new_state)
     }
@@ -325,7 +360,7 @@ impl DerefMut for SectionWriteGuard<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         // Arbitrary mutable access can reach the block palette without going through a
         // tracked setter. Keep the exposure certificate conservative until a recount rebuilds it.
-        self.invalidate_homogeneous();
+        self.invalidate_meta();
         self.guard.invalidate_stable_air_occupancy();
         &mut self.guard
     }
@@ -333,10 +368,9 @@ impl DerefMut for SectionWriteGuard<'_> {
 
 impl Drop for SectionWriteGuard<'_> {
     fn drop(&mut self) {
-        let new_homogeneous = SectionHolder::palette_homogeneous_tag(&self.guard.states);
-        if self.homogeneous_state.load(Ordering::Relaxed) != new_homogeneous {
-            self.homogeneous_state
-                .store(new_homogeneous, Ordering::Release);
+        let new_meta = SectionHolder::section_meta_tag(&self.guard);
+        if self.section_meta.load(Ordering::Relaxed) != new_meta {
+            self.section_meta.store(new_meta, Ordering::Release);
         }
         let is_randomly_ticking = self.guard.is_randomly_ticking();
         if is_randomly_ticking != self.was_randomly_ticking {
@@ -732,26 +766,17 @@ impl Sections {
 
     /// Visits every biome palette value in section order while holding each
     /// section's read lock once.
-    pub fn for_each_biome_id(&self, mut visitor: impl FnMut(u16)) {
+    /// Visits every distinct biome ID stored in this chunk's sections.
+    pub fn for_each_unique_biome_id(&self, mut visitor: impl FnMut(u16)) {
         for holder in &self.sections {
-            let guard = holder.read();
-            for qy in 0..4 {
-                for qz in 0..4 {
-                    for qx in 0..4 {
-                        visitor(guard.biomes.get(qx, qy, qz));
-                    }
-                }
-            }
+            holder.read().biomes.for_each_unique_value(&mut visitor);
         }
     }
 
     /// Returns whether each real chunk section contains no non-air blocks.
     #[must_use]
     pub fn section_emptiness_map(&self) -> Box<[bool]> {
-        self.sections
-            .iter()
-            .map(|section| section.read().is_empty())
-            .collect()
+        self.sections.iter().map(SectionHolder::is_empty).collect()
     }
 
     /// Returns block-light source positions in `ScalableLux` section/local-index order.
@@ -815,6 +840,7 @@ impl Sections {
                 }
             }
             let mut guard = holder.write();
+            guard.counts_valid = false;
             guard.states = BlockPalette::Building(BuildingCube::from_atomics(blocks));
         }
     }
@@ -831,6 +857,7 @@ impl Sections {
         while i < blocks.len() {
             let section_idx = blocks[i].0 / DIM;
             let mut guard = self.sections[section_idx].write();
+            guard.counts_valid = false;
             guard.states.enter_building_mode();
             let Some(cube) = guard.states.as_building_atomics() else {
                 unreachable!("just entered building mode")
@@ -839,7 +866,7 @@ impl Sections {
             while i < blocks.len() && blocks[i].0 / DIM == section_idx {
                 let (rel_y, value) = blocks[i];
                 let local_y = rel_y % DIM;
-                cube[local_y * DIM * DIM + xz_base].store(value.0, Ordering::Release);
+                cube[local_y * DIM * DIM + xz_base].store(value.0, Ordering::Relaxed);
                 i += 1;
             }
         }
@@ -857,6 +884,7 @@ impl Sections {
         while i < blocks.len() {
             let section_idx = blocks[i].1 / DIM;
             let mut guard = self.sections[section_idx].write();
+            guard.counts_valid = false;
             guard.states.enter_building_mode();
             let Some(cube) = guard.states.as_building_atomics() else {
                 // enter_building_mode just transitioned to Building.
@@ -865,7 +893,7 @@ impl Sections {
             while i < blocks.len() && blocks[i].1 / DIM == section_idx {
                 let (x, rel_y, z, value) = blocks[i];
                 let local_y = rel_y % DIM;
-                cube[local_y * DIM * DIM + z * DIM + x].store(value.0, Ordering::Release);
+                cube[local_y * DIM * DIM + z * DIM + x].store(value.0, Ordering::Relaxed);
                 i += 1;
             }
         }
@@ -950,6 +978,8 @@ pub struct ChunkSection {
     ticking_fluid_count: u16,
     /// Conservative spatial certificate for immutable Vanilla air.
     stable_air_occupancy: StableAirOccupancy,
+    /// True once cached counters and palette finalization are up to date.
+    counts_valid: bool,
 }
 
 impl ChunkSection {
@@ -967,6 +997,7 @@ impl ChunkSection {
             ticking_block_count: 0,
             ticking_fluid_count: 0,
             stable_air_occupancy: StableAirOccupancy::Unknown,
+            counts_valid: false,
         }
     }
 
@@ -982,6 +1013,7 @@ impl ChunkSection {
             ticking_block_count: 0,
             ticking_fluid_count: 0,
             stable_air_occupancy: StableAirOccupancy::Empty,
+            counts_valid: true,
         }
     }
 
@@ -991,7 +1023,12 @@ impl ChunkSection {
         &self.states
     }
 
+    pub(crate) const fn counts_valid(&self) -> bool {
+        self.counts_valid
+    }
+
     pub(crate) const fn states_mut(&mut self) -> &mut BlockPalette {
+        self.counts_valid = false;
         &mut self.states
     }
 
@@ -1194,6 +1231,7 @@ impl ChunkSection {
         self.ticking_block_count = ticking_blocks;
         self.ticking_fluid_count = ticking_fluids;
         self.stable_air_occupancy = stable_air_occupancy;
+        self.counts_valid = true;
     }
 
     const fn accumulate_counter_traits(
@@ -1276,6 +1314,7 @@ impl ChunkSection {
         z: usize,
         new_state: BlockStateId,
     ) -> BlockStateId {
+        self.counts_valid = false;
         self.invalidate_stable_air_occupancy();
         self.states.enter_building_mode();
         self.states.set(x, y, z, new_state)
@@ -1293,13 +1332,13 @@ impl ChunkSection {
     }
 
     pub(crate) fn finalize_generation_counts_if_needed(&mut self) {
-        if matches!(&self.states, BlockPalette::Building(_)) {
+        if !self.counts_valid || matches!(&self.states, BlockPalette::Building(_)) {
             self.recalculate_counts();
         }
     }
 
     fn ensure_counter_ready_for_delta(&mut self) {
-        if matches!(&self.states, BlockPalette::Building(_)) {
+        if !self.counts_valid || matches!(&self.states, BlockPalette::Building(_)) {
             log::debug!(
                 "finalizing worldgen Building palette before applying a counter-aware \
                  block-state delta"

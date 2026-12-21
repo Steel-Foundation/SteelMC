@@ -5,20 +5,31 @@
 
 use super::prelude::*;
 use super::runner::FeatureDecorationRunner;
+use super::sorter::BiomeBitset;
 
 #[derive(Clone, Copy)]
 enum BiomeFilterMode<'a> {
+    Precomputed {
+        allowed_biomes: &'a BiomeBitset,
+        all_neighborhood_biomes_allow: bool,
+    },
     Check(Option<&'a Identifier>),
     Ignore,
 }
 
 impl FeatureDecorationRunner {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "passes precomputed biome-filter bitset alongside vanilla decoration inputs"
+    )]
     pub(super) fn place_placed_feature_entry(
         region: &mut WorldGenRegion<'_>,
         registry: &Registry,
         random: &mut WorldgenRandom,
         origin: BlockPos,
         feature: PlacedFeatureEntryRef,
+        allowed_biomes: &BiomeBitset,
+        all_neighborhood_biomes_allow: bool,
         biome_zoom_seed: i64,
     ) -> bool {
         assert!(
@@ -26,14 +37,18 @@ impl FeatureDecorationRunner {
             "top-level placed feature {} is not registered",
             feature.key
         );
-        Self::place_placed_feature_data(
+        Self::place_placed_feature_from_modifier(
             region,
             registry,
             random,
             origin,
             &feature.data,
-            Some(&feature.key),
+            BiomeFilterMode::Precomputed {
+                allowed_biomes,
+                all_neighborhood_biomes_allow,
+            },
             biome_zoom_seed,
+            0,
         )
     }
 
@@ -88,6 +103,17 @@ impl FeatureDecorationRunner {
         match modifier {
             PlacementModifier::Biome => {
                 let biome_allows = match biome_filter {
+                    BiomeFilterMode::Precomputed {
+                        allowed_biomes,
+                        all_neighborhood_biomes_allow,
+                    } => Self::biome_allows_precomputed_feature(
+                        region,
+                        registry,
+                        biome_zoom_seed,
+                        origin,
+                        allowed_biomes,
+                        all_neighborhood_biomes_allow,
+                    ),
                     BiomeFilterMode::Check(feature_key) => Self::biome_allows_feature(
                         region,
                         registry,

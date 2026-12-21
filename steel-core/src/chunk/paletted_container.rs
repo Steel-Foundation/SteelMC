@@ -71,9 +71,11 @@ impl PaletteCellValue for u16 {
 
 /// Shared lock-free readable backing cube for a container in [`PalettedContainer::Building`] mode.
 ///
-/// Writers hold the parent section write lock and update slots with `Release` ordering.
-/// When [`PalettedContainer::finalize_building`] transitions out of `Building` mode, it sets
-/// `detached` to `true` before releasing the write lock so cached readers fall back to the lock.
+/// Writers hold the parent section write lock and update standalone `u16` cells with `Relaxed`
+/// ordering (avoiding per-cell ARM64 release barriers). Initial cube publication synchronizes via
+/// the section lock; when [`PalettedContainer::finalize_building`] transitions out of `Building`
+/// mode, it sets `detached` to `true` with `Release` ordering before releasing the write lock so
+/// cached readers fall back to the lock.
 #[derive(Debug)]
 pub struct BuildingCube {
     blocks: Box<[AtomicU16]>,
@@ -108,7 +110,7 @@ impl BuildingCube {
         if self.detached.load(Ordering::Acquire) {
             return None;
         }
-        Some(self.blocks[linear].load(Ordering::Acquire))
+        Some(self.blocks[linear].load(Ordering::Relaxed))
     }
 
     /// Returns the flat atomic slice backing this cube (`[y * DIM * DIM + z * DIM + x]`).
@@ -124,8 +126,8 @@ impl BuildingCube {
     }
 
     #[inline]
-    fn set_release(&self, linear: usize, raw: u16) {
-        self.blocks[linear].store(raw, Ordering::Release);
+    fn set_relaxed(&self, linear: usize, raw: u16) {
+        self.blocks[linear].store(raw, Ordering::Relaxed);
     }
 
     #[inline]
@@ -637,6 +639,25 @@ impl<V: PaletteCellValue, const DIM: usize> PalettedContainer<V, DIM> {
         }
     }
 
+    /// Visits every distinct value present in this container (at least once).
+    pub fn for_each_unique_value(&self, mut visitor: impl FnMut(V)) {
+        match self {
+            Self::Homogeneous(value) => visitor(*value),
+            Self::Heterogeneous(data) => {
+                for &(value, count) in &data.palette {
+                    if count > 0 {
+                        visitor(value);
+                    }
+                }
+            }
+            Self::Building(cube) => {
+                for cell in cube.as_atomics() {
+                    visitor(V::from_raw_u16(cell.load(Ordering::Relaxed)));
+                }
+            }
+        }
+    }
+
     /// Returns whether this container's palette may contain a matching value.
     ///
     /// This checks palette entries instead of every cell, matching vanilla and
@@ -773,7 +794,7 @@ impl<V: PaletteCellValue, const DIM: usize> PalettedContainer<V, DIM> {
             Self::Building(cube) => {
                 let linear = (y * DIM + z) * DIM + x;
                 let old = V::from_raw_u16(cube.get_relaxed(linear));
-                cube.set_release(linear, value.to_raw_u16());
+                cube.set_relaxed(linear, value.to_raw_u16());
                 old
             }
         }
