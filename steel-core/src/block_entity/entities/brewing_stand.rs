@@ -55,11 +55,11 @@ const SLOTS_FOR_UP: &[usize] = &[SLOT_INGREDIENT];
 const SLOTS_FOR_DOWN: &[usize] = &[SLOT_POTION_0, SLOT_POTION_1, SLOT_POTION_2, SLOT_INGREDIENT];
 const SLOTS_FOR_SIDES: &[usize] = &[SLOT_POTION_0, SLOT_POTION_1, SLOT_POTION_2, SLOT_FUEL];
 
-const BREW_TIME_INDEX: usize = 0;
-const FUEL_USES_INDEX: usize = 1;
-const TOTAL_BREW_TIME_INDEX: usize = 2;
-const TOTAL_FUEL_USES_INDEX: usize = 3;
-pub const BREWING_DATA_SLOTS: usize = TOTAL_FUEL_USES_INDEX + 1;
+const DATA_BREW_TIME: usize = 0;
+const DATA_FUEL_USES: usize = 1;
+const DATA_TOTAL_BREW_TIME: usize = 2;
+const DATA_TOTAL_FUEL_USES: usize = 3;
+pub const BREWING_DATA_SLOTS: usize = 4;
 
 const BREWING_TIME_SECONDS: i32 = 20;
 const BREW_TICKS: i32 = BREWING_TIME_SECONDS * TICKS_PER_SECOND;
@@ -69,7 +69,7 @@ const DEFAULT_FUEL: i32 = 0;
 const DEFAULT_FUEL_USES: i32 = 20;
 const DEFAULT_SPEED_MULTIPLIER: f32 = 1.0;
 
-const HAS_BOTTLE: [&BoolProperty; 3] = [
+const HAS_BOTTLE: [&BoolProperty; POTION_SLOTS.len()] = [
     &BlockStateProperties::HAS_BOTTLE_0,
     &BlockStateProperties::HAS_BOTTLE_1,
     &BlockStateProperties::HAS_BOTTLE_2,
@@ -80,7 +80,7 @@ struct BrewingStandTick {
     changed: bool,
     brewed: bool,
     dropped: SmallVec<[ItemStack; 1]>,
-    potion_bits: [bool; 3],
+    potion_bits: [bool; POTION_SLOTS.len()],
     potion_bits_changed: bool,
 }
 
@@ -92,7 +92,7 @@ pub struct BrewingStandContainer {
     fuel: i32,
     total_fuel: i32,
     speed_multiplier: f32,
-    last_potion_count: Option<[bool; 3]>,
+    last_potion_count: Option<[bool; POTION_SLOTS.len()]>,
     ingredient: ItemRef,
     quick_check: CachedRecipeCheck<BrewingRecipe, BrewingInput>,
 }
@@ -123,10 +123,10 @@ impl BrewingStandContainer {
         behavior: &mut MenuBehavior,
         data: &[DataSlot; BREWING_DATA_SLOTS],
     ) {
-        data[BREW_TIME_INDEX].set(behavior, self.brew_time as i16);
-        data[FUEL_USES_INDEX].set(behavior, self.fuel as i16);
-        data[TOTAL_BREW_TIME_INDEX].set(behavior, self.total_brew_time as i16);
-        data[TOTAL_FUEL_USES_INDEX].set(behavior, self.total_fuel as i16);
+        data[DATA_BREW_TIME].set(behavior, self.brew_time as i16);
+        data[DATA_FUEL_USES].set(behavior, self.fuel as i16);
+        data[DATA_TOTAL_BREW_TIME].set(behavior, self.total_brew_time as i16);
+        data[DATA_TOTAL_FUEL_USES].set(behavior, self.total_fuel as i16);
     }
 
     fn is_brewable(&mut self) -> bool {
@@ -211,7 +211,7 @@ impl BrewingStandContainer {
         }
     }
 
-    fn potion_bits(&self) -> [bool; 3] {
+    fn potion_bits(&self) -> [bool; POTION_SLOTS.len()] {
         array::from_fn(|slot| !self.items[slot].is_empty())
     }
 
