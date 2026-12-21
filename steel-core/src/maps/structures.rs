@@ -200,7 +200,7 @@ impl MapStructureSearch {
         let mut scan = None;
         let mut ring_nearest = None;
         let mut ring_result = None;
-        let candidates = self.plan.ring_candidates_in_placement_order();
+        let mut candidates = self.plan.ring_candidates_in_placement_order();
         for (index, &candidate) in candidates.iter().enumerate() {
             if scan != Some(candidate.scan_id()) {
                 if let Some(position) = ring_result.take()
@@ -242,9 +242,8 @@ impl MapStructureSearch {
             let mut scan = None;
             let mut found_in_scan = false;
             let mut found_in_radius = false;
-            let candidates = self
-                .plan
-                .random_spread_candidates_at_radius(self.origin, radius);
+            self.plan
+                .collect_random_spread_candidates(self.origin, radius, &mut candidates);
             for (index, &candidate) in candidates.iter().enumerate() {
                 if scan != Some(candidate.scan_id()) {
                     scan = Some(candidate.scan_id());

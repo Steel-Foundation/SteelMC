@@ -294,13 +294,24 @@ impl StructureLocatePlan {
         origin: BlockPos,
         radius: i32,
     ) -> Vec<StructureLocateCandidate> {
-        if radius < 0 {
-            return Vec::new();
-        }
-
-        let chunk_origin_x = origin.0.x >> 4;
-        let chunk_origin_z = origin.0.z >> 4;
         let mut candidates = Vec::new();
+        self.collect_random_spread_candidates(origin, radius, &mut candidates);
+        candidates
+    }
+
+    /// Fills a reusable buffer with the same ordered perimeter scan.
+    pub fn collect_random_spread_candidates(
+        &self,
+        origin: BlockPos,
+        radius: i32,
+        candidates: &mut Vec<StructureLocateCandidate>,
+    ) {
+        candidates.clear();
+        if radius < 0 {
+            return;
+        }
+        let chunk_origin_x = origin.x() >> 4;
+        let chunk_origin_z = origin.z() >> 4;
 
         for (scan_id, locate_placement) in self.placements.iter().enumerate() {
             let PlacementKind::RandomSpread {
@@ -312,14 +323,16 @@ impl StructureLocatePlan {
                 continue;
             };
 
+            // The outside columns visit all Z values. Interior columns visit
+            // just the two ends, preserving vanilla's order without a square scan.
+            candidates.reserve((radius as usize * 8).max(1));
             for x in -radius..=radius {
-                let x_edge = x == -radius || x == radius;
-                for z in -radius..=radius {
-                    let z_edge = z == -radius || z == radius;
-                    if !x_edge && !z_edge {
-                        continue;
-                    }
-
+                let step = if x.abs() == radius {
+                    1
+                } else {
+                    radius as usize * 2
+                };
+                for z in (-radius..=radius).step_by(step) {
                     let sector_x = chunk_origin_x + *spacing * x;
                     let sector_z = chunk_origin_z + *spacing * z;
                     let chunk_pos = StructurePlacement::get_potential_structure_chunk(
@@ -340,8 +353,6 @@ impl StructureLocatePlan {
                 }
             }
         }
-
-        candidates
     }
 }
 
@@ -1344,32 +1355,35 @@ mod tests {
     fn random_spread_candidates_follow_vanilla_shell_order() {
         let plan = random_spread_plan(IVec3::ZERO);
         let origin = BlockPos::new(8, 64, 8);
-        let candidates = plan.random_spread_candidates_at_radius(origin, 1);
+        let mut candidates = Vec::new();
+        for r in [0_i32, 1, 2, 7, 50, 100, 0, -1] {
+            plan.collect_random_spread_candidates(origin, r, &mut candidates);
 
-        let expected: Vec<ChunkPos> = (-1..=1)
-            .flat_map(|x| {
-                (-1..=1).filter_map(move |z| {
-                    let is_edge = x == -1 || x == 1 || z == -1 || z == 1;
-                    is_edge.then(|| {
-                        StructurePlacement::get_potential_structure_chunk(
-                            0,
-                            10_387_312,
-                            x * 32,
-                            z * 32,
-                            32,
-                            8,
-                            SpreadType::Linear,
-                        )
+            let expected: Vec<ChunkPos> = (-r..=r)
+                .flat_map(|x| {
+                    (-r..=r).filter_map(move |z| {
+                        let is_edge = x.abs() == r || z.abs() == r;
+                        is_edge.then(|| {
+                            StructurePlacement::get_potential_structure_chunk(
+                                0,
+                                10_387_312,
+                                x * 32,
+                                z * 32,
+                                32,
+                                8,
+                                SpreadType::Linear,
+                            )
+                        })
                     })
                 })
-            })
-            .collect();
+                .collect();
 
-        let actual: Vec<ChunkPos> = candidates
-            .iter()
-            .map(|candidate| candidate.chunk_pos)
-            .collect();
-        assert_eq!(actual, expected);
+            let actual: Vec<ChunkPos> = candidates
+                .iter()
+                .map(|candidate| candidate.chunk_pos)
+                .collect();
+            assert_eq!(actual, expected);
+        }
     }
 
     #[test]

@@ -307,9 +307,11 @@ impl CommandResultSuspension for LocateStructureSearch {
                         return self.finished_result();
                     }
 
-                    self.candidates = self
-                        .plan
-                        .random_spread_candidates_at_radius(self.origin, self.random_radius);
+                    self.plan.collect_random_spread_candidates(
+                        self.origin,
+                        self.random_radius,
+                        &mut self.candidates,
+                    );
                     self.random_radius += 1;
 
                     if self.candidates.is_empty() {
