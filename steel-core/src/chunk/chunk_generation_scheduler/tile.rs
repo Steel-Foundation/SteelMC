@@ -1,34 +1,46 @@
-use std::{io, iter, sync::Arc};
+use std::{array, cmp::Reverse, io, iter, sync::Arc};
+
+use rustc_hash::FxHashMap;
 
 use steel_utils::ChunkPos;
 
 use crate::chunk::{
-    chunk_holder::{ChunkHolder, ChunkSaveDependency},
-    chunk_pyramid::GENERATION_PYRAMID,
-    chunk_ticket_manager::ChunkTicketLevel,
-    status::ChunkStatus,
+    chunk_holder::ChunkHolder, chunk_holder_cache::ChunkHolderCache,
+    chunk_pyramid::GENERATION_PYRAMID, chunk_ticket_manager::ChunkTicketLevel,
+    light::LIGHT_CACHE_RADIUS, status::ChunkStatus,
 };
 
-pub(super) const TILE_SIZE: i32 = 32;
-pub(super) const TILE_LEN: usize = (TILE_SIZE * TILE_SIZE) as usize;
+const TILE_SIZE: i32 = 32;
+const TILE_LEN: usize = (TILE_SIZE * TILE_SIZE) as usize;
 
-pub(super) const SS_R8_RADIUS: i32 = 8;
-pub(super) const SS_R8_THRESHOLD: u16 = ((SS_R8_RADIUS * 2 + 1) * (SS_R8_RADIUS * 2 + 1)) as u16;
-pub(super) const RING_R1_RADIUS: i32 = 1;
-pub(super) const RING_R1_THRESHOLD: u8 =
-    ((RING_R1_RADIUS * 2 + 1) * (RING_R1_RADIUS * 2 + 1)) as u8;
+const STRUCTURE_STARTS_RADIUS: i32 = 8;
+const NEIGHBOR_RADIUS: i32 = 1;
 
 const FEATURES_COLOR_PERIOD: i32 = 3;
 const LIGHT_COLOR_PERIOD: i32 = 5;
 
-pub(super) const MAX_LOAD_ERROR_RADIUS: i32 = GENERATION_PYRAMID
-    .get_step_to(ChunkStatus::Full)
-    .accumulated_dependencies
-    .get_radius_of(ChunkStatus::Empty) as i32;
+/// Farthest distance at which one chunk's load can hold up another chunk.
+pub(super) const MAX_DEPENDENCY_RADIUS: i32 = dependency_radius(ChunkStatus::Full);
 
-pub(super) type TileCoord = (i32, i32);
+/// Returns how far from a chunk targeting `target` other chunks must at least be loaded.
+pub(super) const fn dependency_radius(target: ChunkStatus) -> i32 {
+    GENERATION_PYRAMID
+        .get_step_to(target)
+        .accumulated_dependencies
+        .get_radius_of(ChunkStatus::Empty) as i32
+}
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) const fn chebyshev_distance(left: ChunkPos, right: ChunkPos) -> i32 {
+    let dx = (left.0.x - right.0.x).abs();
+    let dz = (left.0.y - right.0.y).abs();
+    if dx > dz { dx } else { dz }
+}
+
+/// A neighborhood of chunks that must all have reached [`Ring::status`].
+///
+/// Every neighbor requirement in `GENERATION_PYRAMID` is covered by one of these, so
+/// readiness reduces to comparing one counter per ring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Ring {
     StructureStarts,
     Biomes,
@@ -44,55 +56,51 @@ impl Ring {
         Self::InitializeLight,
     ];
 
-    #[inline]
-    pub(super) const fn bit(self) -> u8 {
+    /// The status a chunk must publish to count toward this ring.
+    pub(super) const fn status(self) -> ChunkStatus {
         match self {
-            Self::StructureStarts => 1 << 0,
-            Self::Biomes => 1 << 1,
-            Self::Terrain => 1 << 2,
-            Self::InitializeLight => 1 << 3,
+            Self::StructureStarts => ChunkStatus::StructureStarts,
+            Self::Biomes => ChunkStatus::Biomes,
+            Self::Terrain => ChunkStatus::Terrain,
+            Self::InitializeLight => ChunkStatus::InitializeLight,
         }
     }
 
-    #[inline]
     pub(super) const fn radius(self) -> i32 {
         match self {
-            Self::StructureStarts => SS_R8_RADIUS,
-            Self::Biomes | Self::Terrain | Self::InitializeLight => RING_R1_RADIUS,
+            Self::StructureStarts => STRUCTURE_STARTS_RADIUS,
+            Self::Biomes | Self::Terrain | Self::InitializeLight => NEIGHBOR_RADIUS,
         }
     }
 
-    #[inline]
-    pub(super) const fn mask_for_status(status: Option<ChunkStatus>) -> u8 {
-        const SS: u8 = Ring::StructureStarts.bit();
-        const BIOMES: u8 = Ring::Biomes.bit();
-        const TERRAIN: u8 = Ring::Terrain.bit();
-        const INIT_LIGHT: u8 = Ring::InitializeLight.bit();
-
-        match status {
-            None | Some(ChunkStatus::Empty) => 0,
-            Some(ChunkStatus::StructureStarts | ChunkStatus::StructureReferences) => SS,
-            Some(ChunkStatus::Biomes) => SS | BIOMES,
-            Some(ChunkStatus::Terrain | ChunkStatus::Features) => SS | BIOMES | TERRAIN,
-            Some(
-                ChunkStatus::InitializeLight
-                | ChunkStatus::Light
-                | ChunkStatus::Spawn
-                | ChunkStatus::Full,
-            ) => SS | BIOMES | TERRAIN | INIT_LIGHT,
-        }
+    /// Number of chunks in the ring's square, and so the count at which it is complete.
+    const fn threshold(self) -> u16 {
+        let diameter = self.radius() * 2 + 1;
+        (diameter * diameter) as u16
     }
 
-    #[inline]
-    pub(super) const fn step_depends_on(status: ChunkStatus, ring: Self) -> bool {
+    pub(super) const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+
+    /// Returns the rings a chunk counts toward once it has published `status`.
+    pub(super) fn mask_for_status(status: Option<ChunkStatus>) -> u8 {
+        Self::ALL
+            .into_iter()
+            .filter(|ring| status >= Some(ring.status()))
+            .fold(0, |mask, ring| mask | ring.bit())
+    }
+
+    /// Returns whether the step producing `status` needs this ring to be complete.
+    pub(super) const fn is_required_by(self, status: ChunkStatus) -> bool {
         match status {
             ChunkStatus::StructureReferences | ChunkStatus::Biomes => {
-                matches!(ring, Self::StructureStarts)
+                matches!(self, Self::StructureStarts)
             }
-            ChunkStatus::Terrain => matches!(ring, Self::StructureStarts | Self::Biomes),
-            ChunkStatus::Features => matches!(ring, Self::StructureStarts | Self::Terrain),
-            ChunkStatus::Light => matches!(ring, Self::InitializeLight),
-            ChunkStatus::Spawn => matches!(ring, Self::Biomes),
+            ChunkStatus::Terrain => matches!(self, Self::StructureStarts | Self::Biomes),
+            ChunkStatus::Features => matches!(self, Self::StructureStarts | Self::Terrain),
+            ChunkStatus::Light => matches!(self, Self::InitializeLight),
+            ChunkStatus::Spawn => matches!(self, Self::Biomes),
             ChunkStatus::Empty
             | ChunkStatus::StructureStarts
             | ChunkStatus::InitializeLight
@@ -101,148 +109,137 @@ impl Ring {
     }
 }
 
+type TileCoord = (i32, i32);
+
+const fn tile_coord(pos: ChunkPos) -> TileCoord {
+    (pos.0.x.div_euclid(TILE_SIZE), pos.0.y.div_euclid(TILE_SIZE))
+}
+
+pub(super) const fn local_index(pos: ChunkPos) -> usize {
+    let x = pos.0.x.rem_euclid(TILE_SIZE) as usize;
+    let z = pos.0.y.rem_euclid(TILE_SIZE) as usize;
+    z * TILE_SIZE as usize + x
+}
+
+/// The part of a square of chunks that falls inside one tile, with inclusive bounds.
 #[derive(Clone, Copy)]
-pub(super) struct TileSlice {
-    pub(super) coord: TileCoord,
-    pub(super) origin_x: i32,
-    pub(super) origin_z: i32,
-    pub(super) lx0: usize,
-    pub(super) lx1: usize,
-    pub(super) lz0: usize,
-    pub(super) lz1: usize,
+struct TileSlice {
+    coord: TileCoord,
+    min: ChunkPos,
+    max: ChunkPos,
 }
 
 impl TileSlice {
-    #[inline]
-    pub(super) const fn cell_count(self) -> u32 {
-        ((self.lx1 - self.lx0 + 1) * (self.lz1 - self.lz0 + 1)) as u32
+    fn positions(self) -> impl Iterator<Item = ChunkPos> {
+        (self.min.0.y..=self.max.0.y)
+            .flat_map(move |z| (self.min.0.x..=self.max.0.x).map(move |x| ChunkPos::new(x, z)))
     }
 }
 
-pub(super) fn for_each_tile_slice(center: ChunkPos, radius: i32, mut f: impl FnMut(TileSlice)) {
-    let min_x = center.0.x - radius;
-    let max_x = center.0.x + radius;
-    let min_z = center.0.y - radius;
-    let max_z = center.0.y + radius;
+/// Splits the square around `center` by tile, so each tile is looked up once.
+fn tile_slices(center: ChunkPos, radius: i32) -> impl Iterator<Item = TileSlice> {
+    let min = ChunkPos::new(center.0.x - radius, center.0.y - radius);
+    let max = ChunkPos::new(center.0.x + radius, center.0.y + radius);
+    let (min_tile_x, min_tile_z) = tile_coord(min);
+    let (max_tile_x, max_tile_z) = tile_coord(max);
 
-    for rz in min_z.div_euclid(TILE_SIZE)..=max_z.div_euclid(TILE_SIZE) {
-        let origin_z = rz * TILE_SIZE;
-        let lz0 = (min_z.max(origin_z) - origin_z) as usize;
-        let lz1 = (max_z.min(origin_z + TILE_SIZE - 1) - origin_z) as usize;
-
-        for rx in min_x.div_euclid(TILE_SIZE)..=max_x.div_euclid(TILE_SIZE) {
-            let origin_x = rx * TILE_SIZE;
-            let lx0 = (min_x.max(origin_x) - origin_x) as usize;
-            let lx1 = (max_x.min(origin_x + TILE_SIZE - 1) - origin_x) as usize;
-
-            f(TileSlice {
-                coord: (rx, rz),
-                origin_x,
-                origin_z,
-                lx0,
-                lx1,
-                lz0,
-                lz1,
-            });
-        }
-    }
+    (min_tile_z..=max_tile_z).flat_map(move |tile_z| {
+        (min_tile_x..=max_tile_x).map(move |tile_x| {
+            let origin_x = tile_x * TILE_SIZE;
+            let origin_z = tile_z * TILE_SIZE;
+            TileSlice {
+                coord: (tile_x, tile_z),
+                min: ChunkPos::new(min.0.x.max(origin_x), min.0.y.max(origin_z)),
+                max: ChunkPos::new(
+                    max.0.x.min(origin_x + TILE_SIZE - 1),
+                    max.0.y.min(origin_z + TILE_SIZE - 1),
+                ),
+            }
+        })
+    })
 }
 
-#[inline]
-pub(super) const fn tile_coord(x: i32, z: i32) -> TileCoord {
-    (x.div_euclid(TILE_SIZE), z.div_euclid(TILE_SIZE))
+const fn spatial_color(pos: ChunkPos, status: ChunkStatus) -> u8 {
+    let period = match status {
+        ChunkStatus::Features => FEATURES_COLOR_PERIOD,
+        ChunkStatus::Light => LIGHT_COLOR_PERIOD,
+        _ => return 0,
+    };
+    (pos.0.x.rem_euclid(period) * period + pos.0.y.rem_euclid(period)) as u8
 }
 
-#[inline]
-pub(super) const fn local_index(x: i32, z: i32) -> usize {
-    let lx = x.rem_euclid(TILE_SIZE) as usize;
-    let lz = z.rem_euclid(TILE_SIZE) as usize;
-    lz * (TILE_SIZE as usize) + lx
-}
-
-#[inline]
-pub(super) const fn spatial_color(pos: ChunkPos, status: ChunkStatus) -> u8 {
-    match status {
-        ChunkStatus::Features => {
-            (pos.0.x.rem_euclid(FEATURES_COLOR_PERIOD) * FEATURES_COLOR_PERIOD
-                + pos.0.y.rem_euclid(FEATURES_COLOR_PERIOD)) as u8
-        }
-        ChunkStatus::Light => {
-            (pos.0.x.rem_euclid(LIGHT_COLOR_PERIOD) * LIGHT_COLOR_PERIOD
-                + pos.0.y.rem_euclid(LIGHT_COLOR_PERIOD)) as u8
-        }
-        _ => 0,
-    }
-}
-
-/// Priority ordering for runnable generation steps.
+/// Priority ordering for runnable generation steps; the smallest runs first.
 ///
 /// Orders player simulation chunks first, then deeper statuses (`Full` down to `Empty`)
 /// so border halos complete before spawning new lower-status work, then load level, then
 /// spatial checkerboard phase so concurrent `Features`/`Light` jobs avoid section contention.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ReadyStep {
-    simulation_bucket: u8,
+    outside_simulation: bool,
     simulation_level: ChunkTicketLevel,
-    status_desc: u8,
+    status: Reverse<ChunkStatus>,
     load_level: ChunkTicketLevel,
     spatial_color: u8,
-    pos_x: i32,
-    pos_z: i32,
+    x: i32,
+    z: i32,
 }
 
 impl ReadyStep {
-    const FULL_INDEX: u8 = ChunkStatus::Full.get_index() as u8;
-
-    pub(crate) const fn new(
+    pub(crate) fn new(
         pos: ChunkPos,
         status: ChunkStatus,
         load_level: Option<ChunkTicketLevel>,
         simulation_level: Option<ChunkTicketLevel>,
     ) -> Self {
-        let simulation_bucket = if simulation_level.is_some() { 0 } else { 1 };
-        let status_desc = Self::FULL_INDEX - (status.get_index() as u8);
         Self {
-            simulation_bucket,
-            simulation_level: match simulation_level {
-                Some(level) => level,
-                None => ChunkTicketLevel::MAX,
-            },
-            status_desc,
-            load_level: match load_level {
-                Some(level) => level,
-                None => ChunkTicketLevel::MAX,
-            },
+            outside_simulation: simulation_level.is_none(),
+            simulation_level: simulation_level.unwrap_or(ChunkTicketLevel::MAX),
+            status: Reverse(status),
+            load_level: load_level.unwrap_or(ChunkTicketLevel::MAX),
             spatial_color: spatial_color(pos, status),
-            pos_x: pos.0.x,
-            pos_z: pos.0.y,
+            x: pos.0.x,
+            z: pos.0.y,
         }
     }
 
-    #[inline]
     pub(super) const fn pos(self) -> ChunkPos {
-        ChunkPos::new(self.pos_x, self.pos_z)
+        ChunkPos::new(self.x, self.z)
     }
 
-    #[inline]
-    pub(super) fn status(self) -> ChunkStatus {
-        ChunkStatus::from_index(usize::from(Self::FULL_INDEX - self.status_desc))
-            .expect("ReadyStep always stores a valid ChunkStatus index")
+    pub(super) const fn status(self) -> ChunkStatus {
+        self.status.0
     }
 }
 
+/// A registered chunk and its progress toward `target_status`.
 pub(super) struct ChunkNode {
     pub(super) holder: Arc<ChunkHolder>,
     pub(super) target_status: ChunkStatus,
+    /// Status whose ring contributions are recorded; trails the holder while a job runs.
     pub(super) published_status: Option<ChunkStatus>,
     pub(super) contributed_rings: u8,
     pub(super) in_flight_job: Option<u64>,
     pub(super) queued: Option<ReadyStep>,
-    pub(super) pending_save_dependency: Option<ChunkSaveDependency>,
     pub(super) load_error: Option<Arc<io::Error>>,
 }
 
 impl ChunkNode {
+    pub(super) const fn new(
+        holder: Arc<ChunkHolder>,
+        target_status: ChunkStatus,
+        in_flight_job: Option<u64>,
+    ) -> Self {
+        Self {
+            holder,
+            target_status,
+            published_status: None,
+            contributed_rings: 0,
+            in_flight_job,
+            queued: None,
+            load_error: None,
+        }
+    }
+
     pub(super) fn next_runnable_status(&self) -> Option<ChunkStatus> {
         if self.in_flight_job.is_some() || self.load_error.is_some() {
             return None;
@@ -251,230 +248,292 @@ impl ChunkNode {
             None => ChunkStatus::Empty,
             Some(current) => current.next()?,
         };
-        if next > self.target_status || self.holder.is_status_disallowed(next) {
-            return None;
-        }
-        Some(next)
+        (next <= self.target_status && !self.holder.is_status_disallowed(next)).then_some(next)
     }
 
     pub(super) fn has_unfinished_work(&self) -> bool {
-        self.load_error.is_none()
-            && self
-                .published_status
-                .is_none_or(|published| published < self.target_status)
-    }
-
-    pub(super) fn sync_pending_save_dependency(&mut self, stopped: bool) {
-        let should_hold = !stopped && self.has_unfinished_work();
-        match (should_hold, self.pending_save_dependency.is_some()) {
-            (true, false) => {
-                self.pending_save_dependency = Some(self.holder.add_save_dependency());
-            }
-            (false, true) => {
-                self.pending_save_dependency = None;
-            }
-            _ => {}
-        }
+        self.load_error.is_none() && self.published_status < Some(self.target_status)
     }
 }
 
+/// A 32x32 block of chunks with dense nodes and ring counters.
+///
+/// Counters cover every position a contribution reaches, including chunks that are not
+/// registered, so registering one later starts from the right counts.
 pub(super) struct RegionTile {
     nodes: Option<Box<[Option<ChunkNode>]>>,
-    ss_r8: [u16; TILE_LEN],
-    biomes_r1: [u8; TILE_LEN],
-    terrain_r1: [u8; TILE_LEN],
-    init_light_r1: [u8; TILE_LEN],
-    pub(super) active_count: u16,
-    pub(super) ring_refcount: u32,
+    ring_counts: [[u16; TILE_LEN]; Ring::ALL.len()],
+    node_count: u32,
+    /// Sum of all ring counters, so an unused tile can be reclaimed.
+    contribution_count: u32,
 }
 
 impl RegionTile {
-    pub(super) fn new_boxed() -> Box<Self> {
+    fn new_boxed() -> Box<Self> {
         Box::new(Self {
             nodes: None,
-            ss_r8: [0; TILE_LEN],
-            biomes_r1: [0; TILE_LEN],
-            terrain_r1: [0; TILE_LEN],
-            init_light_r1: [0; TILE_LEN],
-            active_count: 0,
-            ring_refcount: 0,
+            ring_counts: array::from_fn(|_| [0; TILE_LEN]),
+            node_count: 0,
+            contribution_count: 0,
         })
     }
 
-    #[inline]
-    pub(super) fn node(&self, idx: usize) -> Option<&ChunkNode> {
-        self.nodes.as_deref().and_then(|nodes| nodes[idx].as_ref())
+    pub(super) fn node(&self, index: usize) -> Option<&ChunkNode> {
+        self.nodes.as_deref()?[index].as_ref()
     }
 
-    #[inline]
-    pub(super) fn node_mut(&mut self, idx: usize) -> Option<&mut ChunkNode> {
-        self.nodes
-            .as_deref_mut()
-            .and_then(|nodes| nodes[idx].as_mut())
+    pub(super) fn node_mut(&mut self, index: usize) -> Option<&mut ChunkNode> {
+        self.nodes.as_deref_mut()?[index].as_mut()
     }
 
-    pub(super) fn insert_node(&mut self, idx: usize, node: ChunkNode) {
+    pub(super) fn insert_node(&mut self, index: usize, node: ChunkNode) {
         let nodes = self
             .nodes
             .get_or_insert_with(|| iter::repeat_with(|| None).take(TILE_LEN).collect());
-        debug_assert!(nodes[idx].is_none());
-        nodes[idx] = Some(node);
-        self.active_count += 1;
+        debug_assert!(nodes[index].is_none());
+        nodes[index] = Some(node);
+        self.node_count += 1;
     }
 
-    pub(super) fn take_node(&mut self, idx: usize) -> Option<ChunkNode> {
-        let node = self.nodes.as_deref_mut()?.get_mut(idx)?.take()?;
-        self.active_count = self.active_count.saturating_sub(1);
-        if self.active_count == 0 {
+    fn take_node(&mut self, index: usize) -> Option<ChunkNode> {
+        let node = self.nodes.as_deref_mut()?[index].take()?;
+        self.node_count -= 1;
+        if self.node_count == 0 {
             self.nodes = None;
         }
         Some(node)
     }
 
-    pub(super) fn for_each_node_mut(&mut self, mut f: impl FnMut(&mut ChunkNode)) {
-        if let Some(nodes) = self.nodes.as_deref_mut() {
-            for node in nodes.iter_mut().flatten() {
-                f(node);
-            }
-        }
+    const fn is_empty(&self) -> bool {
+        self.node_count == 0 && self.contribution_count == 0
     }
 
-    #[inline]
-    pub(super) const fn has_nodes(&self) -> bool {
-        self.nodes.is_some()
+    pub(super) fn dependencies_satisfied(&self, index: usize, status: ChunkStatus) -> bool {
+        Ring::ALL.into_iter().all(|ring| {
+            !ring.is_required_by(status)
+                || self.ring_counts[ring as usize][index] == ring.threshold()
+        })
     }
 
-    #[inline]
-    pub(super) const fn is_empty(&self) -> bool {
-        self.active_count == 0 && self.ring_refcount == 0
+    /// Counts one more contributor, returning whether that completed the ring.
+    fn add_contribution(&mut self, ring: Ring, index: usize) -> bool {
+        let count = &mut self.ring_counts[ring as usize][index];
+        *count += 1;
+        debug_assert!(*count <= ring.threshold());
+        self.contribution_count += 1;
+        *count == ring.threshold()
     }
 
-    #[inline]
-    pub(super) const fn dependencies_satisfied(&self, idx: usize, status: ChunkStatus) -> bool {
-        match status {
-            ChunkStatus::Empty
-            | ChunkStatus::StructureStarts
-            | ChunkStatus::InitializeLight
-            | ChunkStatus::Full => true,
-            ChunkStatus::StructureReferences | ChunkStatus::Biomes => {
-                self.ss_r8[idx] == SS_R8_THRESHOLD
-            }
-            ChunkStatus::Terrain => {
-                self.ss_r8[idx] == SS_R8_THRESHOLD && self.biomes_r1[idx] == RING_R1_THRESHOLD
-            }
-            ChunkStatus::Features => {
-                self.ss_r8[idx] == SS_R8_THRESHOLD && self.terrain_r1[idx] == RING_R1_THRESHOLD
-            }
-            ChunkStatus::Light => self.init_light_r1[idx] == RING_R1_THRESHOLD,
-            ChunkStatus::Spawn => self.biomes_r1[idx] == RING_R1_THRESHOLD,
-        }
-    }
-
-    pub(super) fn increment_ring_slice(
-        &mut self,
-        slice: TileSlice,
-        ring: Ring,
-        mut on_threshold: impl FnMut(&mut Self, usize, ChunkPos),
-    ) {
-        self.ring_refcount += slice.cell_count();
-        match ring {
-            Ring::StructureStarts => {
-                for_each_slice_cell(slice, |idx, pos| {
-                    self.ss_r8[idx] += 1;
-                    debug_assert!(self.ss_r8[idx] <= SS_R8_THRESHOLD);
-                    if self.ss_r8[idx] == SS_R8_THRESHOLD && self.node(idx).is_some() {
-                        on_threshold(self, idx, pos);
-                    }
-                });
-            }
-            Ring::Biomes => {
-                for_each_slice_cell(slice, |idx, pos| {
-                    self.biomes_r1[idx] += 1;
-                    debug_assert!(self.biomes_r1[idx] <= RING_R1_THRESHOLD);
-                    if self.biomes_r1[idx] == RING_R1_THRESHOLD && self.node(idx).is_some() {
-                        on_threshold(self, idx, pos);
-                    }
-                });
-            }
-            Ring::Terrain => {
-                for_each_slice_cell(slice, |idx, pos| {
-                    self.terrain_r1[idx] += 1;
-                    debug_assert!(self.terrain_r1[idx] <= RING_R1_THRESHOLD);
-                    if self.terrain_r1[idx] == RING_R1_THRESHOLD && self.node(idx).is_some() {
-                        on_threshold(self, idx, pos);
-                    }
-                });
-            }
-            Ring::InitializeLight => {
-                for_each_slice_cell(slice, |idx, pos| {
-                    self.init_light_r1[idx] += 1;
-                    debug_assert!(self.init_light_r1[idx] <= RING_R1_THRESHOLD);
-                    if self.init_light_r1[idx] == RING_R1_THRESHOLD && self.node(idx).is_some() {
-                        on_threshold(self, idx, pos);
-                    }
-                });
-            }
-        }
-    }
-
-    pub(super) fn decrement_ring_slice(
-        &mut self,
-        slice: TileSlice,
-        ring: Ring,
-        mut on_dropped_below: impl FnMut(&mut ChunkNode),
-    ) {
-        let cells = slice.cell_count();
-        debug_assert!(self.ring_refcount >= cells);
-        self.ring_refcount = self.ring_refcount.saturating_sub(cells);
-
-        match ring {
-            Ring::StructureStarts => {
-                for_each_slice_cell(slice, |idx, _| {
-                    let was_full = self.ss_r8[idx] == SS_R8_THRESHOLD;
-                    self.ss_r8[idx] = self.ss_r8[idx].saturating_sub(1);
-                    if was_full && let Some(node) = self.node_mut(idx) {
-                        on_dropped_below(node);
-                    }
-                });
-            }
-            Ring::Biomes => {
-                for_each_slice_cell(slice, |idx, _| {
-                    let was_full = self.biomes_r1[idx] == RING_R1_THRESHOLD;
-                    self.biomes_r1[idx] = self.biomes_r1[idx].saturating_sub(1);
-                    if was_full && let Some(node) = self.node_mut(idx) {
-                        on_dropped_below(node);
-                    }
-                });
-            }
-            Ring::Terrain => {
-                for_each_slice_cell(slice, |idx, _| {
-                    let was_full = self.terrain_r1[idx] == RING_R1_THRESHOLD;
-                    self.terrain_r1[idx] = self.terrain_r1[idx].saturating_sub(1);
-                    if was_full && let Some(node) = self.node_mut(idx) {
-                        on_dropped_below(node);
-                    }
-                });
-            }
-            Ring::InitializeLight => {
-                for_each_slice_cell(slice, |idx, _| {
-                    let was_full = self.init_light_r1[idx] == RING_R1_THRESHOLD;
-                    self.init_light_r1[idx] = self.init_light_r1[idx].saturating_sub(1);
-                    if was_full && let Some(node) = self.node_mut(idx) {
-                        on_dropped_below(node);
-                    }
-                });
-            }
-        }
+    /// Counts one contributor less, returning whether the ring was complete before.
+    fn remove_contribution(&mut self, ring: Ring, index: usize) -> bool {
+        let count = &mut self.ring_counts[ring as usize][index];
+        let was_complete = *count == ring.threshold();
+        debug_assert!(*count > 0);
+        *count -= 1;
+        self.contribution_count -= 1;
+        was_complete
     }
 }
 
-#[inline]
-fn for_each_slice_cell(slice: TileSlice, mut f: impl FnMut(usize, ChunkPos)) {
-    for lz in slice.lz0..=slice.lz1 {
-        let row = lz * (TILE_SIZE as usize);
-        let world_z = slice.origin_z + lz as i32;
-        for lx in slice.lx0..=slice.lx1 {
-            f(row + lx, ChunkPos::new(slice.origin_x + lx as i32, world_z));
+/// Sparse map of [`RegionTile`]s addressed by chunk position.
+#[derive(Default)]
+pub(super) struct RegionTiles(FxHashMap<TileCoord, Box<RegionTile>>);
+
+impl RegionTiles {
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(super) fn tile_mut(&mut self, pos: ChunkPos) -> Option<&mut RegionTile> {
+        self.0.get_mut(&tile_coord(pos)).map(Box::as_mut)
+    }
+
+    pub(super) fn tile_or_insert(&mut self, pos: ChunkPos) -> &mut RegionTile {
+        self.0
+            .entry(tile_coord(pos))
+            .or_insert_with(RegionTile::new_boxed)
+    }
+
+    pub(super) fn node(&self, pos: ChunkPos) -> Option<&ChunkNode> {
+        self.0.get(&tile_coord(pos))?.node(local_index(pos))
+    }
+
+    pub(super) fn node_mut(&mut self, pos: ChunkPos) -> Option<&mut ChunkNode> {
+        self.tile_mut(pos)?.node_mut(local_index(pos))
+    }
+
+    pub(super) fn take_node(&mut self, pos: ChunkPos) -> Option<ChunkNode> {
+        let tile = self.tile_mut(pos)?;
+        let node = tile.take_node(local_index(pos))?;
+        if tile.is_empty() {
+            self.0.remove(&tile_coord(pos));
         }
+        Some(node)
+    }
+
+    /// Returns the registered nodes in the square around `center`.
+    pub(super) fn nodes_within(
+        &self,
+        center: ChunkPos,
+        radius: i32,
+    ) -> impl Iterator<Item = (ChunkPos, &ChunkNode)> {
+        tile_slices(center, radius)
+            .filter_map(|slice| Some((slice, self.0.get(&slice.coord)?)))
+            .flat_map(|(slice, tile)| {
+                slice
+                    .positions()
+                    .filter_map(move |pos| Some((pos, tile.node(local_index(pos))?)))
+            })
+    }
+
+    /// Counts `center` toward `ring`, calling `on_complete` for each position it completes.
+    pub(super) fn add_ring_contribution(
+        &mut self,
+        center: ChunkPos,
+        ring: Ring,
+        mut on_complete: impl FnMut(&mut RegionTile, ChunkPos),
+    ) {
+        for slice in tile_slices(center, ring.radius()) {
+            let tile = self
+                .0
+                .entry(slice.coord)
+                .or_insert_with(RegionTile::new_boxed);
+            slice.positions().for_each(|pos| {
+                if tile.add_contribution(ring, local_index(pos)) {
+                    on_complete(tile, pos);
+                }
+            });
+        }
+    }
+
+    /// Stops counting `center` toward `ring`, calling `on_broken` for each registered node
+    /// whose ring was complete.
+    pub(super) fn remove_ring_contribution(
+        &mut self,
+        center: ChunkPos,
+        ring: Ring,
+        mut on_broken: impl FnMut(&mut ChunkNode),
+    ) {
+        for slice in tile_slices(center, ring.radius()) {
+            let Some(tile) = self.0.get_mut(&slice.coord) else {
+                debug_assert!(false, "ring contribution removed from a missing tile");
+                continue;
+            };
+            slice.positions().for_each(|pos| {
+                let index = local_index(pos);
+                if tile.remove_contribution(ring, index)
+                    && let Some(node) = tile.node_mut(index)
+                {
+                    on_broken(node);
+                }
+            });
+            if tile.is_empty() {
+                self.0.remove(&slice.coord);
+            }
+        }
+    }
+
+    /// Pins the neighbors the step producing `status` may access.
+    ///
+    /// Returns `None` if a required neighbor is not registered.
+    pub(super) fn build_step_cache(
+        &self,
+        pos: ChunkPos,
+        status: ChunkStatus,
+        holder: &ChunkHolder,
+    ) -> Option<Arc<ChunkHolderCache>> {
+        match status {
+            ChunkStatus::Empty
+            | ChunkStatus::StructureStarts
+            | ChunkStatus::Biomes
+            | ChunkStatus::InitializeLight
+            | ChunkStatus::Full => Some(ChunkHolderCache::empty()),
+            ChunkStatus::StructureReferences | ChunkStatus::Features => {
+                self.pin_square(pos, STRUCTURE_STARTS_RADIUS, false)
+            }
+            // Terrain only reads the structure starts this chunk references.
+            ChunkStatus::Terrain => {
+                let reference_radius = holder
+                    .try_chunk(ChunkStatus::StructureReferences)
+                    .map_or(0, |chunk| i32::from(chunk.max_structure_reference_radius()));
+                let radius = reference_radius.clamp(NEIGHBOR_RADIUS, STRUCTURE_STARTS_RADIUS);
+                self.pin_square(pos, radius, false)
+            }
+            // The light window is wider than the step's declared dependencies.
+            ChunkStatus::Light => self.pin_square(pos, LIGHT_CACHE_RADIUS, true),
+            ChunkStatus::Spawn => self.pin_square(pos, NEIGHBOR_RADIUS, false),
+        }
+    }
+
+    fn pin_square(
+        &self,
+        center: ChunkPos,
+        radius: i32,
+        allow_missing: bool,
+    ) -> Option<Arc<ChunkHolderCache>> {
+        let diameter = (radius * 2 + 1) as usize;
+        let mut entries = Vec::new();
+        entries.resize_with(diameter * diameter, || None);
+
+        for slice in tile_slices(center, radius) {
+            let tile = self.0.get(&slice.coord);
+            for pos in slice.positions() {
+                let Some(node) = tile.and_then(|tile| tile.node(local_index(pos))) else {
+                    if allow_missing {
+                        continue;
+                    }
+                    return None;
+                };
+                let column = (pos.0.x - center.0.x + radius) as usize;
+                let row = (pos.0.y - center.0.y + radius) as usize;
+                entries[row * diameter + column] = Some(node.holder.add_save_dependency());
+            }
+        }
+
+        Some(Arc::new(ChunkHolderCache::from_pinned(
+            center.0.x, center.0.y, radius, entries,
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rings are a hand-written projection of the pyramid, so a changed step requirement
+    /// must not silently leave the scheduler running that step too early.
+    #[test]
+    fn rings_cover_every_neighbor_requirement_of_the_generation_pyramid() {
+        let mut status = Some(ChunkStatus::Empty);
+        while let Some(current) = status {
+            let dependencies = &GENERATION_PYRAMID.get_step_to(current).direct_dependencies;
+            for distance in 1..=dependencies.get_radius() {
+                let Some(required) = dependencies.get(distance) else {
+                    continue;
+                };
+                assert!(
+                    Ring::ALL.into_iter().any(|ring| {
+                        ring.is_required_by(current)
+                            && ring.radius() >= distance as i32
+                            && ring.status() >= required
+                    }),
+                    "{current:?} needs {required:?} at distance {distance}"
+                );
+            }
+            status = current.next();
+        }
+    }
+
+    #[test]
+    fn features_and_light_spatial_coloring_separates_neighbors() {
+        let features = |x, z| spatial_color(ChunkPos::new(x, z), ChunkStatus::Features);
+        assert_ne!(features(0, 0), features(1, 0));
+        assert_ne!(features(0, 0), features(0, 1));
+        assert_eq!(features(0, 0), features(3, 0));
+
+        let light = |x, z| spatial_color(ChunkPos::new(x, z), ChunkStatus::Light);
+        assert_ne!(light(0, 0), light(4, 4));
+        assert_eq!(light(0, 0), light(5, 0));
     }
 }

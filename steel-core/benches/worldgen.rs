@@ -1756,7 +1756,7 @@ fn bench_references(c: &mut Criterion, name: &str, context_fixture: ReferencesFi
                 let chunk = target
                     .try_chunk(ChunkStatus::StructureStarts)
                     .expect("target chunk missing");
-                chunk.structure_references_mut().clear();
+                chunk.clear_structure_references_for_benchmark();
             },
             |()| {
                 ChunkStatusTasks::generate_structure_references(&context, &step, &cache, &target);

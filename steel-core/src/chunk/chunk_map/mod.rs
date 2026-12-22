@@ -295,7 +295,7 @@ impl ChunkMap {
         storage: Arc<ChunkStorage>,
         generator: Arc<ChunkGeneratorType>,
         generation_pool: Arc<ThreadPool>,
-    ) -> Self {
+    ) -> Arc<Self> {
         let chunk_encoding_pool = Arc::clone(&generation_pool);
         Self::new_with_storage_and_ticket_storage(
             chunk_runtime,
@@ -329,10 +329,10 @@ impl ChunkMap {
         view_distance: u8,
         simulation_distance: u8,
         ticket_storage: ChunkTicketStorage,
-    ) -> Self {
+    ) -> Arc<Self> {
         let full_publications = Arc::new(FullPublicationQueue::default());
 
-        Self {
+        Arc::new_cyclic(|weak_map: &Weak<Self>| Self {
             chunks: scc::HashMap::default(),
             unloading_chunks: scc::HashMap::default(),
             generation_scheduler: ChunkGenerationScheduler::new(),
@@ -361,14 +361,21 @@ impl ChunkMap {
             chunks_to_broadcast: SyncMutex::new(Vec::new()),
             light_updates: SyncMutex::new(LightUpdateState::default()),
             light_updates_progress_notify: AsyncNotify::new(),
-            light_work_window_gate: Arc::new(LightWorkWindowGate::new()),
             in_flight_unload_saves: Arc::new(InFlightUnloadSaves::default()),
+            light_work_window_gate: Arc::new(LightWorkWindowGate::new({
+                let weak_map = Weak::clone(weak_map);
+                move || {
+                    if let Some(map) = weak_map.upgrade() {
+                        map.generation_scheduler.on_light_window_released(&map);
+                    }
+                }
+            })),
             cancel_token: CancellationToken::new(),
-        }
+        })
     }
 
-    pub(crate) fn light_work_window_gate(&self) -> Arc<LightWorkWindowGate> {
-        Arc::clone(&self.light_work_window_gate)
+    pub(crate) const fn light_work_window_gate(&self) -> &Arc<LightWorkWindowGate> {
+        &self.light_work_window_gate
     }
 
     pub(crate) fn max_running_generation_tasks(&self) -> usize {
@@ -392,14 +399,14 @@ impl ChunkMap {
                     let holder = Arc::clone(holder);
                     let map = Arc::clone(self);
                     let cache = Arc::clone(cache);
-                    let gate = Arc::clone(&gate);
+                    let gate = Arc::clone(gate);
                     let (sender, receiver) = oneshot::channel();
                     let pos = holder.get_pos();
                     tasks.push(async move {
                         let _reservation = gate.reserve_centered(pos).await;
                         generation_pool.spawn(move || {
-                            let ok = holder.execute_generated_step_sync(step, &map, &cache);
-                            let _ = sender.send(ok);
+                            let result = holder.run_step(step.target_status, &map, &cache);
+                            let _ = sender.send(result.is_ok());
                         });
                         receiver.await.unwrap_or(false)
                     });
@@ -409,30 +416,14 @@ impl ChunkMap {
         }
 
         generation_pool.install(|| {
-            holders.par_iter().all(|holder| {
-                if step.target_status == ChunkStatus::Empty {
-                    holder.execute_empty_step_sync(self).is_ok()
-                } else {
-                    holder.execute_generated_step_sync(step, self, cache)
-                }
-            })
+            holders
+                .par_iter()
+                .all(|holder| holder.run_step(step.target_status, self, cache).is_ok())
         })
-    }
-
-    fn install_light_gate_wake_callback(self: &Arc<Self>) {
-        self.light_work_window_gate.init_on_release(|| {
-            let weak_map = Arc::downgrade(self);
-            Box::new(move || {
-                if let Some(map) = weak_map.upgrade() {
-                    map.generation_scheduler.on_light_window_released(&map);
-                }
-            })
-        });
     }
 
     /// Starts (or resumes) background chunk generation worker dispatch.
     pub fn start_generation_scheduler(self: &Arc<Self>) {
-        self.install_light_gate_wake_callback();
         self.generation_scheduler.start(self);
     }
 
@@ -589,10 +580,10 @@ impl ChunkMap {
         self.scheduling.is_receipt_committed(receipt)
     }
 
-    /// Wakes generation workers for an existing active holder if it still permits `status`.
+    /// Retries loads that keep an active holder from reaching `status`.
     ///
-    /// Active holders are registered with the DAG scheduler by the chunk-source phase on the
-    /// tick thread, so async callers do not acquire `source_phase_guard`.
+    /// Returns `false` if the holder is inactive or may not reach `status`. The chunk-source
+    /// phase already registered active holders with the scheduler, so nothing else is needed.
     pub(crate) fn schedule_existing_chunk_generation(
         self: &Arc<Self>,
         holder: &Arc<ChunkHolder>,
@@ -605,8 +596,8 @@ impl ChunkMap {
         if !active || holder.is_status_disallowed(status) {
             return false;
         }
-        self.install_light_gate_wake_callback();
-        self.generation_scheduler.wake_workers(self);
+        self.generation_scheduler
+            .retry_failed_loads(self, holder.get_pos(), status);
         true
     }
 
@@ -711,6 +702,7 @@ impl ChunkMap {
         self.chunks
             .read_sync(&pos, |_, holder| holder.is_ready_for_saving())
             .unwrap_or(true)
+            && !self.generation_scheduler.is_generation_dependency(pos)
     }
 
     fn full_square_is_ready(&self, center: ChunkPos, radius: i32) -> bool {
@@ -1246,7 +1238,6 @@ impl ChunkMap {
         {
             let _span = tracing::trace_span!("run_generation").entered();
             let start = Instant::now();
-            self.install_light_gate_wake_callback();
             self.generation_scheduler.wake_workers(self);
             timings.run_generation = start.elapsed();
         }

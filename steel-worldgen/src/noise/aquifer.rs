@@ -599,6 +599,7 @@ impl<N: DimensionNoises> Aquifer<N> {
         self.compute_substance_in_cavity(noises, world_x, world_y, world_z, density)
     }
 
+    /// Out of line so the solid-block check in [`Self::compute_substance`] stays small enough to inline.
     #[inline(never)]
     fn compute_substance_in_cavity(
         &mut self,

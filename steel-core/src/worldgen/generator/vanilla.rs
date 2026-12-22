@@ -1233,7 +1233,7 @@ pub(super) fn get_fiddle_x4(rval: i64x4) -> f64x4 {
 /// Single-shot fuzzed biome lookup at a block position. Matches vanilla's
 /// `BiomeManager.getBiome(BlockPos)`: the block is shifted by `-2`, snapped to
 /// the enclosing quart cell, and the winning biome is chosen from the 8
-/// corners of that cell by `get_fiddle`-perturbed squared distance.
+/// corners of that cell by [`get_fiddle_x4`]-perturbed squared distance.
 ///
 /// `quart_biome` returns the unfuzzed biome at a quart-coordinate — typically
 /// `biome_sampler.sample(qx, qy, qz).id()`.

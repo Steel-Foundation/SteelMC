@@ -556,10 +556,11 @@ impl World {
         }
 
         self.entity_load_notify
-            .wait_once_if(|| {
-                still_pending.iter().any(|pos| {
-                    !failed_chunks.contains(pos) && self.entity_manager.is_chunk_pending(*pos)
-                }) && self.pending_entity_loads.lock().is_empty()
+            .wait_for(|| {
+                !self.pending_entity_loads.lock().is_empty()
+                    || !still_pending.iter().any(|pos| {
+                        !failed_chunks.contains(pos) && self.entity_manager.is_chunk_pending(*pos)
+                    })
             })
             .await;
 

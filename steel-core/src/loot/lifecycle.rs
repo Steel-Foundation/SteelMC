@@ -1,155 +1,76 @@
-use std::sync::Arc;
+use std::sync::{
+    Arc, Weak,
+    atomic::{AtomicUsize, Ordering},
+};
 
-use steel_utils::locks::{AsyncNotify, SyncMutex};
+use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard};
 
-#[derive(Default)]
-struct GateState {
-    active_loot: usize,
-    active_saves: usize,
-    waiting_saves: usize,
-}
+use steel_utils::locks::{AsyncRwLock, SyncMutex};
 
-#[derive(Default)]
-struct GateInner {
-    state: SyncMutex<GateState>,
-    loot_ready: AsyncNotify,
-    save_ready: AsyncNotify,
-}
+/// Barrier excluding loot operations, shared by overlapping save snapshots.
+pub(crate) type SaveBarrier = Arc<OwnedRwLockWriteGuard<()>>;
 
-/// Permit held while a loot operation is in flight.
+/// Admission permits serialize saves against complete loot operations. The gate
+/// contains no game data; waiting jobs never lock a world, entity, or inventory.
 ///
-/// Multiple loot operations may hold permits concurrently, while save barriers wait for all
-/// active loot permits to finish.
-pub(crate) struct LootPermit {
-    inner: Arc<GateInner>,
-}
-
-impl Drop for LootPermit {
-    fn drop(&mut self) {
-        let wake_saves = {
-            let mut state = self.inner.state.lock();
-            state.active_loot = state.active_loot.saturating_sub(1);
-            state.active_loot == 0 && state.waiting_saves > 0
-        };
-        if wake_saves {
-            self.inner.save_ready.notify_waiters();
-        }
-    }
-}
-
-/// Barrier held while taking a save snapshot.
-///
-/// Multiple saves may hold barriers concurrently, while loot operations are mutually excluded
-/// from active and waiting save barriers.
-pub(crate) struct SaveBarrier {
-    inner: Arc<GateInner>,
-}
-
-impl Drop for SaveBarrier {
-    fn drop(&mut self) {
-        let wake_loot = {
-            let mut state = self.inner.state.lock();
-            state.active_saves = state.active_saves.saturating_sub(1);
-            state.active_saves == 0 && state.waiting_saves == 0
-        };
-        if wake_loot {
-            self.inner.loot_ready.notify_waiters();
-        }
-    }
-}
-
-struct WaitingSaveGuard {
-    inner: Arc<GateInner>,
-    armed: bool,
-}
-
-impl Drop for WaitingSaveGuard {
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        let wake_loot = {
-            let mut state = self.inner.state.lock();
-            state.waiting_saves = state.waiting_saves.saturating_sub(1);
-            state.active_saves == 0 && state.waiting_saves == 0
-        };
-        if wake_loot {
-            self.inner.loot_ready.notify_waiters();
-        }
-    }
-}
-
-/// Admission gate separating live loot operations from save snapshots.
-///
-/// Multiple loot operations may run concurrently with each other, and multiple save snapshots
-/// may run concurrently with each other, while loot and saves remain mutually exclusive.
+/// Loot operations overlap each other as readers. Saves overlap by sharing one write guard,
+/// but only while no loot waits. The lock is fair, so waiting loot is next once that guard drops
+/// and keeps its turn until it is polled again.
 #[derive(Default)]
 pub(crate) struct LootLifecycle {
-    inner: Arc<GateInner>,
+    gate: Arc<AsyncRwLock<()>>,
+    active_save: SyncMutex<Weak<OwnedRwLockWriteGuard<()>>>,
+    waiting_loot: AtomicUsize,
+}
+
+/// Counts a loot operation as waiting, including when its wait is cancelled.
+struct WaitingLoot<'a>(&'a AtomicUsize);
+
+impl<'a> WaitingLoot<'a> {
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::AcqRel);
+        Self(count)
+    }
+}
+
+impl Drop for WaitingLoot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl LootLifecycle {
-    pub(crate) async fn enter(&self) -> LootPermit {
-        self.inner
-            .loot_ready
-            .wait_until(|| {
-                let mut state = self.inner.state.lock();
-                if state.active_saves == 0 && state.waiting_saves == 0 {
-                    state.active_loot += 1;
-                    Some(LootPermit {
-                        inner: Arc::clone(&self.inner),
-                    })
-                } else {
-                    None
-                }
-            })
-            .await
+    pub(crate) async fn enter(&self) -> OwnedRwLockReadGuard<()> {
+        let _waiting = WaitingLoot::new(&self.waiting_loot);
+        Arc::clone(&self.gate).read_owned().await
     }
 
     pub(crate) async fn save_barrier(&self) -> SaveBarrier {
-        let mut waiting_guard = {
-            let mut state = self.inner.state.lock();
-            if state.active_loot == 0 {
-                state.active_saves += 1;
-                return SaveBarrier {
-                    inner: Arc::clone(&self.inner),
-                };
-            }
-            state.waiting_saves += 1;
-            WaitingSaveGuard {
-                inner: Arc::clone(&self.inner),
-                armed: true,
-            }
-        };
-
-        self.inner
-            .save_ready
-            .wait_until(|| {
-                let mut state = self.inner.state.lock();
-                if state.active_loot == 0 {
-                    state.waiting_saves = state.waiting_saves.saturating_sub(1);
-                    state.active_saves += 1;
-                    waiting_guard.armed = false;
-                    Some(SaveBarrier {
-                        inner: Arc::clone(&self.inner),
-                    })
-                } else {
-                    None
-                }
-            })
-            .await
+        if let Some(barrier) = self.join_active_save() {
+            return barrier;
+        }
+        self.share_barrier(Arc::clone(&self.gate).write_owned().await)
     }
 
-    /// Tick callbacks defer snapshotting instead of waiting for in-flight loot.
+    /// Tick callbacks defer snapshotting instead of waiting for loot.
     pub(crate) fn try_save_barrier(&self) -> Option<SaveBarrier> {
-        let mut state = self.inner.state.lock();
-        if state.active_loot > 0 {
+        self.join_active_save().or_else(|| {
+            let guard = Arc::clone(&self.gate).try_write_owned().ok()?;
+            Some(self.share_barrier(guard))
+        })
+    }
+
+    fn join_active_save(&self) -> Option<SaveBarrier> {
+        if self.waiting_loot.load(Ordering::Acquire) > 0 {
             return None;
         }
-        state.active_saves += 1;
-        Some(SaveBarrier {
-            inner: Arc::clone(&self.inner),
-        })
+        self.active_save.lock().upgrade()
+    }
+
+    fn share_barrier(&self, guard: OwnedRwLockWriteGuard<()>) -> SaveBarrier {
+        let barrier = Arc::new(guard);
+        *self.active_save.lock() = Arc::downgrade(&barrier);
+        barrier
     }
 }
 
@@ -184,6 +105,29 @@ mod tests {
             lifecycle.try_save_barrier().is_none(),
             "save barrier must not enter while loot permit is active"
         );
+    }
+
+    /// Loot operations are only polled once per tick, so overlapping saves could otherwise keep
+    /// the gate closed at every poll.
+    #[tokio::test]
+    async fn waiting_loot_gets_the_next_turn() {
+        let lifecycle = LootLifecycle::default();
+        let active_save = lifecycle
+            .try_save_barrier()
+            .expect("idle lifecycle should grant save barrier");
+        let mut loot = Box::pin(lifecycle.enter());
+        assert!(matches!(poll!(&mut loot), Poll::Pending));
+
+        assert!(
+            lifecycle.try_save_barrier().is_none(),
+            "new saves must not extend the barrier past waiting loot"
+        );
+        drop(active_save);
+        assert!(
+            lifecycle.try_save_barrier().is_none(),
+            "the turn must stay reserved until the loot operation is polled"
+        );
+        assert!(matches!(poll!(&mut loot), Poll::Ready(_)));
     }
 
     #[tokio::test]

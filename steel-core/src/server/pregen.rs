@@ -38,6 +38,14 @@ const FULL_DEPENDENCY_RADIUS: i32 = GENERATION_PYRAMID
     .accumulated_dependencies
     .get_radius_of(ChunkStatus::Empty) as i32;
 
+#[derive(Debug, thiserror::Error)]
+enum PregenError {
+    #[error("cancelled")]
+    Cancelled,
+    #[error("chunk load failed: {0}")]
+    Load(Arc<io::Error>),
+}
+
 #[derive(Clone, Copy, Debug)]
 struct PregenWindow {
     min_x: i32,
@@ -285,7 +293,7 @@ fn parse_pregen_window_size(value: &str) -> Result<i32, String> {
     let window_size_as_usize = window_size as usize;
     let Some(active_target_chunks) = window_size_as_usize
         .checked_mul(window_size_as_usize)
-        .and_then(|chunk_count| chunk_count.checked_mul(PREGEN_ACTIVE_WINDOWS))
+        .and_then(|chunk_count| chunk_count.checked_mul(PREGEN_MAX_PREFETCH_WINDOWS))
     else {
         return Err(format!(
             "{PREGEN_WINDOW_SIZE_ENV} is too large for the pregeneration window budget"
@@ -293,7 +301,7 @@ fn parse_pregen_window_size(value: &str) -> Result<i32, String> {
     };
     if active_target_chunks > PREGEN_UNLOAD_BACKPRESSURE_HIGH {
         return Err(format!(
-            "{PREGEN_WINDOW_SIZE_ENV} must keep {PREGEN_ACTIVE_WINDOWS} active windows within the {PREGEN_UNLOAD_BACKPRESSURE_HIGH}-chunk unload-backpressure budget"
+            "{PREGEN_WINDOW_SIZE_ENV} must keep {PREGEN_MAX_PREFETCH_WINDOWS} active windows within the {PREGEN_UNLOAD_BACKPRESSURE_HIGH}-chunk unload-backpressure budget"
         ));
     }
 
@@ -321,12 +329,9 @@ async fn pregen_overworld(
     #[cfg(feature = "slow_chunk_gen")]
     SLOW_CHUNK_GEN.store(true, Ordering::Relaxed);
 
-    let (elapsed, completed) = {
-        let start = Instant::now();
-        let completed =
-            generate_pregen(world, center_chunk, pregen_size, window_size, cancel_token).await;
-        (start.elapsed(), completed)
-    };
+    let start = Instant::now();
+    let result = generate_pregen(world, center_chunk, pregen_size, window_size, cancel_token).await;
+    let elapsed = start.elapsed();
 
     #[cfg(feature = "slow_chunk_gen")]
     SLOW_CHUNK_GEN.store(false, Ordering::Relaxed);
@@ -337,14 +342,18 @@ async fn pregen_overworld(
     } else {
         0.0
     };
-    if completed {
-        log::info!(
+    match &result {
+        Ok(()) => log::info!(
             "Spawn area prepared: {total_chunks} chunks in {elapsed_secs:.2}s ({chunks_per_sec:.1} chunks/s)",
-        );
-    } else {
-        log::info!("Spawn area preparation cancelled after {elapsed_secs:.2}s");
+        ),
+        Err(PregenError::Cancelled) => {
+            log::info!("Spawn area preparation cancelled after {elapsed_secs:.2}s");
+        }
+        Err(error @ PregenError::Load(_)) => {
+            log::error!("Spawn area preparation failed after {elapsed_secs:.2}s: {error}");
+        }
     }
-    completed
+    result.is_ok()
 }
 
 fn build_pregen_windows(
@@ -405,7 +414,7 @@ async fn generate_pregen(
     pregen_size: PregenSize,
     window_size: i32,
     cancel_token: &CancellationToken,
-) -> bool {
+) -> Result<(), PregenError> {
     let total_chunks = total_chunks(pregen_size.side_length);
     let window_area = (window_size as usize).saturating_mul(window_size as usize);
     let mut pending_windows = build_pregen_windows(center_chunk, pregen_size.radius, window_size);
@@ -417,7 +426,7 @@ async fn generate_pregen(
     let mut peak_unloading_chunks = 0usize;
 
     log::info!(
-        "Pregeneration windowing: {window_size}x{window_size} target chunks, {PREGEN_ACTIVE_WINDOWS} active windows, dependency halo {FULL_DEPENDENCY_RADIUS} chunks",
+        "Pregeneration windowing: {window_size}x{window_size} target chunks, up to {PREGEN_MAX_PREFETCH_WINDOWS} active windows, dependency halo {FULL_DEPENDENCY_RADIUS} chunks",
     );
 
     fill_active_windows(
@@ -430,7 +439,7 @@ async fn generate_pregen(
     while completed < total_chunks {
         if cancel_token.is_cancelled() {
             release_all_windows(world, &mut active_windows);
-            return false;
+            return Err(PregenError::Cancelled);
         }
 
         step_pregen_scheduling(world, &mut unload_backpressure, &mut peak_unloading_chunks);
@@ -440,9 +449,8 @@ async fn generate_pregen(
                 Ok(true) => completed += active.window.chunk_count(),
                 Ok(false) => {}
                 Err(error) => {
-                    log::error!("Pregeneration aborted due to chunk load error: {error}");
                     release_all_windows(world, &mut active_windows);
-                    return false;
+                    return Err(PregenError::Load(error));
                 }
             }
         }
@@ -482,7 +490,7 @@ async fn generate_pregen(
         tokio::select! {
             () = cancel_token.cancelled() => {
                 release_all_windows(world, &mut active_windows);
-                return false;
+                return Err(PregenError::Cancelled);
             }
             () = sleep(PREGEN_POLL_INTERVAL) => {}
         }
@@ -491,7 +499,7 @@ async fn generate_pregen(
     release_all_windows(world, &mut active_windows);
     peak_unloading_chunks = peak_unloading_chunks.max(world.chunk_map.unloading_chunks.len());
     log::info!("Pregeneration peak unload backlog: {peak_unloading_chunks} chunks");
-    true
+    Ok(())
 }
 
 fn log_pregen_progress(
@@ -684,7 +692,7 @@ mod tests {
     #[test]
     fn pregen_window_size_requires_a_positive_integer() {
         assert_eq!(parse_pregen_window_size("1"), Ok(1));
-        assert_eq!(parse_pregen_window_size("64"), Ok(64));
+        assert_eq!(parse_pregen_window_size("52"), Ok(52));
         assert!(parse_pregen_window_size("0").is_err());
         assert!(parse_pregen_window_size("-1").is_err());
         assert!(parse_pregen_window_size("wide").is_err());
@@ -692,7 +700,7 @@ mod tests {
 
     #[test]
     fn pregen_window_size_must_fit_unload_backpressure_budget() {
-        assert!(parse_pregen_window_size("65").is_err());
+        assert!(parse_pregen_window_size("53").is_err());
         assert!(parse_pregen_window_size(&i32::MAX.to_string()).is_err());
     }
 }

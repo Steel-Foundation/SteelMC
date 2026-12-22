@@ -23,15 +23,11 @@ impl RegionManager {
     fn structure_payload_sync(&self, pos: ChunkPos) -> io::Result<StructureScanPayload> {
         let (region, index) = region_location(pos);
         // Serializes the read with writes to this region even when the file is not cached.
-        let slot = self.core.get_or_insert_slot(region);
-        let mut should_prune = false;
-        let result = (|| -> io::Result<StructureScanPayload> {
-            let mut guard = slot.lock();
+        self.core.with_slot(region, |slot| {
             let mut uncached_handle;
-            let handle = if let Some(handle) = guard.as_mut() {
+            let handle = if let Some(handle) = slot.as_mut() {
                 handle
             } else {
-                should_prune = true;
                 let Some(opened) = self.core.open_existing_readonly_sync(region)? else {
                     return Ok(StructureScanPayload::Unknown);
                 };
@@ -53,11 +49,7 @@ impl RegionManager {
                 let bytes = self.core.read_entry_bytes_sync(handle, entry)?;
                 Ok(StructureScanPayload::Encoded(bytes, status))
             }
-        })();
-        if should_prune {
-            self.core.try_prune_empty_slot(region, &slot);
-        }
-        result
+        })
     }
 
     /// Scans structure metadata using an owned payload, with no region lease or

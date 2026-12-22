@@ -322,17 +322,12 @@ fn write_encoded_chunk_sync(
     compressed: &[u8],
 ) -> io::Result<()> {
     let (region_pos, index) = region_location(pos);
-    let slot = core.get_or_insert_slot(region_pos);
-
-    let mut should_prune = false;
-    let result = (|| -> io::Result<()> {
-        let mut guard = slot.lock();
-        if let Some(handle) = guard.as_mut() {
+    core.with_slot(region_pos, |slot| {
+        if let Some(handle) = slot.as_mut() {
             core.write_entry_locked(handle, index, compressed, last_modified, flags, false)
         } else {
             // Keep newly opened handles local so a write or header error never leaves
             // an unacquired handle cached in `slot`.
-            should_prune = true;
             let Some(mut uncached_handle) = core.open_region_sync(region_pos, true)? else {
                 return Err(io::Error::other(
                     "creating a chunk region returned no handle",
@@ -349,13 +344,7 @@ fn write_encoded_chunk_sync(
             core.mark_closed_region_unsynced(region_pos);
             Ok(())
         }
-    })();
-
-    if should_prune {
-        core.try_prune_empty_slot(region_pos, &slot);
-    }
-
-    result
+    })
 }
 
 fn read_chunk_payload_sync(
@@ -364,26 +353,20 @@ fn read_chunk_payload_sync(
 ) -> io::Result<Option<(Vec<u8>, RegionEntry)>> {
     let (region_pos, index) = region_location(pos);
 
-    let Some(slot) = core
-        .regions
-        .read_sync(&region_pos, |_, slot| Arc::clone(slot))
-    else {
+    core.with_existing_slot(region_pos, |slot| {
+        let handle = slot.as_mut()?;
+        let entry = handle.table.entries[index];
+        if !entry.exists() {
+            return Some(Ok(None));
+        }
+        let compressed = core.read_entry_bytes_sync(handle, entry);
+        Some(compressed.map(|bytes| Some((bytes, entry))))
+    })
+    .flatten()
+    .unwrap_or_else(|| {
         tracing::warn!(?region_pos, "chunk load called without acquiring region");
-        return Ok(None);
-    };
-    let mut guard = slot.lock();
-    let Some(handle) = guard.as_mut() else {
-        tracing::warn!(?region_pos, "chunk load called without acquiring region");
-        return Ok(None);
-    };
-
-    let entry = handle.table.entries[index];
-    if !entry.exists() {
-        return Ok(None);
-    }
-
-    let compressed = core.read_entry_bytes_sync(handle, entry)?;
-    Ok(Some((compressed, entry)))
+        Ok(None)
+    })
 }
 
 fn clear_corrupt_chunk_if_unchanged_sync(
@@ -392,102 +375,62 @@ fn clear_corrupt_chunk_if_unchanged_sync(
     index: usize,
     expected_entry: RegionEntry,
 ) -> io::Result<bool> {
-    let Some(slot) = core
-        .regions
-        .read_sync(&region_pos, |_, slot| Arc::clone(slot))
-    else {
-        return Ok(false);
-    };
-    let mut guard = slot.lock();
-    let Some(handle) = guard.as_mut() else {
-        return Ok(false);
-    };
-    if handle.table.entries[index] != expected_entry {
-        return Ok(false);
-    }
-
-    core.delete_entry_locked(handle, index, true)?;
-    Ok(true)
+    core.with_existing_slot(region_pos, |slot| {
+        let Some(handle) = slot
+            .as_mut()
+            .filter(|handle| handle.table.entries[index] == expected_entry)
+        else {
+            return Ok(false);
+        };
+        core.delete_entry_locked(handle, index, true)?;
+        Ok(true)
+    })
+    .unwrap_or(Ok(false))
 }
 
 fn acquire_chunk_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<bool> {
     let (region_pos, index) = region_location(pos);
-    let slot = core.get_or_insert_slot(region_pos);
-
-    let mut guard = slot.lock();
-    let handle = if let Some(handle) = guard.as_mut() {
-        handle
-    } else {
-        match core.open_region_sync(region_pos, true) {
-            Ok(Some(opened)) => core.cache_handle(region_pos, &mut guard, opened),
-            Ok(None) => {
-                drop(guard);
-                core.try_prune_empty_slot(region_pos, &slot);
+    core.with_slot(region_pos, |slot| {
+        let handle = if let Some(handle) = slot.as_mut() {
+            handle
+        } else {
+            let Some(opened) = core.open_region_sync(region_pos, true)? else {
                 return Err(io::Error::other(
                     "creating a chunk region returned no handle",
                 ));
-            }
-            Err(error) => {
-                drop(guard);
-                core.try_prune_empty_slot(region_pos, &slot);
-                return Err(error);
-            }
-        }
-    };
-
-    let exists = handle.table.entries[index].exists();
-    handle.loaded_chunk_count += 1;
-    Ok(exists)
+            };
+            core.cache_handle(region_pos, slot, opened)
+        };
+        handle.loaded_chunk_count += 1;
+        Ok(handle.table.entries[index].exists())
+    })
 }
 
 fn release_chunk_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<()> {
     let region_pos = RegionPos::from_chunk(pos.0.x, pos.0.y);
-    let Some(slot) = core
-        .regions
-        .read_sync(&region_pos, |_, slot| Arc::clone(slot))
-    else {
-        return Ok(());
-    };
-
-    let mut closed = false;
-    let mut close_result = Ok(());
-    {
-        let mut guard = slot.lock();
-        if let Some(handle) = guard.as_mut() {
-            handle.loaded_chunk_count = handle.loaded_chunk_count.saturating_sub(1);
-            if handle.loaded_chunk_count == 0 {
-                close_result = core.close_cached_handle(region_pos, &mut guard, false);
-                closed = true;
-            }
+    core.with_existing_slot(region_pos, |slot| {
+        let Some(handle) = slot.as_mut() else {
+            return Ok(());
+        };
+        handle.loaded_chunk_count = handle.loaded_chunk_count.saturating_sub(1);
+        if handle.loaded_chunk_count > 0 {
+            return Ok(());
         }
-    }
-
-    if closed {
-        core.try_prune_empty_slot(region_pos, &slot);
-    }
-    close_result
+        core.close_cached_handle(region_pos, slot, false)
+    })
+    .unwrap_or(Ok(()))
 }
 
 #[cfg(test)]
 fn chunk_exists_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<bool> {
     let (region_pos, index) = region_location(pos);
-    let slot = core.get_or_insert_slot(region_pos);
-    let mut should_prune = false;
-    let result = (|| -> io::Result<bool> {
-        let guard = slot.lock();
-        if let Some(handle) = guard.as_ref() {
+    core.with_slot(region_pos, |slot| {
+        if let Some(handle) = slot.as_ref() {
             return Ok(handle.table.entries[index].exists());
         }
-        should_prune = true;
-        let Some(handle) = core.open_existing_readonly_sync(region_pos)? else {
-            return Ok(false);
-        };
-        Ok(handle.table.entries[index].exists())
-    })();
-    if should_prune {
-        core.try_prune_empty_slot(region_pos, &slot);
-    }
-    result
+        let handle = core.open_existing_readonly_sync(region_pos)?;
+        Ok(handle.is_some_and(|handle| handle.table.entries[index].exists()))
+    })
 }
 
 #[cfg(test)]

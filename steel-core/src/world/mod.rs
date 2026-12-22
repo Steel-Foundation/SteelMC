@@ -465,7 +465,7 @@ impl World {
         }
 
         Ok(Arc::new_cyclic(|weak_self: &Weak<World>| {
-            let chunk_map = Arc::new(ChunkMap::new_with_storage_and_ticket_storage(
+            let chunk_map = ChunkMap::new_with_storage_and_ticket_storage(
                 chunk_runtime,
                 Weak::clone(weak_self),
                 dimension_type,
@@ -477,7 +477,7 @@ impl World {
                 config.view_distance,
                 config.simulation_distance,
                 ticket_storage,
-            ));
+            );
             chunk_map.start_generation_scheduler();
 
             Self {

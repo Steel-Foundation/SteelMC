@@ -186,12 +186,8 @@ impl ChunkMap {
         let (sender, receiver) = oneshot::channel();
         let map_for_worker = Arc::clone(&self);
         self.generation_pool.spawn(move || {
-            let ok = if step.target_status == ChunkStatus::Empty {
-                holder.execute_empty_step_sync(&map_for_worker).is_ok()
-            } else {
-                holder.execute_generated_step_sync(step, &map_for_worker, &cache)
-            };
-            let _ = sender.send(ok);
+            let result = holder.run_step(step.target_status, &map_for_worker, &cache);
+            let _ = sender.send(result.is_ok());
         });
 
         let failed = RegionGenerationError::StepFailed {

@@ -269,11 +269,10 @@ fn revival_during_save_preparation_keeps_the_generation_neighborhood_complete() 
         .chunks
         .read_sync(&neighbor, |_, holder| Arc::clone(holder))
         .expect("neighbor holder must be active");
-    // Before the fix the pinned position was a hole in `chunks`/scheduler tiles and this failed.
     let cache = world
         .chunk_map
         .generation_scheduler
-        .build_cache_for_test(neighbor, ChunkStatus::StructureReferences, &neighbor_holder)
+        .build_cache(neighbor, ChunkStatus::StructureReferences, &neighbor_holder)
         .expect("revived holder must keep the generation neighborhood complete");
     assert!(Arc::ptr_eq(cache.get(pinned.0.x, pinned.0.y), &holder));
 
