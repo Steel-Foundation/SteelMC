@@ -49,7 +49,8 @@ use crate::behavior::{InteractionResult, init_behaviors};
 use crate::chunk_saver::PersistentEntity;
 use crate::entity::prelude::*;
 use crate::entity::{
-    ActiveMobEffect, DEFAULT_MAX_AIR_SUPPLY, Entity, EntitySyncedData, SharedEntity,
+    ActiveMobEffect, DEFAULT_MAX_AIR_SUPPLY, Entity, EntitySyncedData, InsideBlockEffectCollector,
+    InsideBlockEffectType, SharedEntity,
     damage::DamageSource,
     entities::{EndermiteEntity, ItemEntity, PigEntity},
     next_entity_id,
@@ -1879,6 +1880,83 @@ fn drinking_honey_bottle_from_full_inventory_drops_the_remainder_through_the_tic
         panic!("dropped entity should retain its concrete item type");
     };
     assert!(item.item().is(&vanilla_items::GLASS_BOTTLE));
+}
+
+#[test]
+fn consuming_adopts_replaced_stack_of_the_same_item() {
+    init_vanilla_registry();
+    init_behaviors();
+    let world_fixture = fresh_loaded_test_world("consume_replaced_item");
+    let player = test_player(Arc::clone(&world_fixture.world));
+    let living = player.living();
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::new(&vanilla_items::HONEY_BOTTLE));
+    living.start_using_item(InteractionHand::MainHand);
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::with_count(&vanilla_items::HONEY_BOTTLE, 2));
+    let duration = living.living_base().use_item_remaining();
+    for _ in 0..duration {
+        living.updating_using_item();
+    }
+
+    let inventory = player.inventory.lock();
+    let held = inventory.get_item_in_hand(InteractionHand::MainHand);
+    assert!(held.is(&vanilla_items::HONEY_BOTTLE));
+    assert_eq!(held.count(), 1);
+    assert!(!living.is_using_item());
+}
+
+#[test]
+fn releasing_a_bow_adopts_the_replacement_held_stack() {
+    init_vanilla_registry();
+    init_behaviors();
+    let world_fixture = fresh_loaded_test_world("release_replaced_bow");
+    let player = test_player(Arc::clone(&world_fixture.world));
+    let living = player.living();
+    {
+        let mut inventory = player.inventory.lock();
+        inventory.set_selected_item(ItemStack::new(&vanilla_items::BOW));
+        inventory.set_offhand_item(ItemStack::new(&vanilla_items::ARROW));
+    }
+    living.start_using_item(InteractionHand::MainHand);
+    for _ in 0..steel_utils::TICKS_PER_SECOND {
+        living.updating_using_item();
+    }
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::new(&vanilla_items::BOW));
+    living.release_using_item();
+
+    let inventory = player.inventory.lock();
+    let held = inventory.get_item_in_hand(InteractionHand::MainHand);
+    assert_eq!(held.get_damage_value(), 1);
+    assert!(
+        inventory
+            .get_item_in_hand(InteractionHand::OffHand)
+            .is_empty()
+    );
+    assert!(!living.is_using_item());
+}
+
+#[test]
+fn burning_entity_freezes_before_powder_snow_extinguishes_it() {
+    init_vanilla_registry();
+    let world_fixture = fresh_test_world("burning_entity_freezes");
+    let player = test_player(Arc::clone(&world_fixture.world));
+    player.set_remaining_fire_ticks(steel_utils::TICKS_PER_SECOND);
+    assert!(player.is_on_fire());
+    let mut effects = InsideBlockEffectCollector::new();
+    effects.apply(InsideBlockEffectType::Freeze);
+    effects.apply(InsideBlockEffectType::Extinguish);
+    effects.apply_and_clear(player.as_ref());
+
+    assert!(!player.is_on_fire());
+    assert_eq!(player.ticks_frozen(), 1);
 }
 
 #[test]

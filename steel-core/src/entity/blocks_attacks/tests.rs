@@ -82,6 +82,28 @@ fn shield_blocks_frontal_hits_only_after_block_delay() {
 }
 
 #[test]
+fn shield_that_breaks_cannot_block_a_second_hit_in_the_same_tick() {
+    init_vanilla_registry();
+    init_behaviors();
+    let fixture = fresh_test_world("broken_shield_cannot_block_again");
+    let world = &fixture.world;
+    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+    let defender = raise_shield(world);
+    let front = player_at(world, 2, DVec3::new(0.5, 64.0, 2.5), 180.0);
+    let mut shield = ItemStack::new(&vanilla_items::SHIELD);
+    shield.set_damage_value(shield.get_max_damage() - 1);
+    defender.inventory.lock().set_offhand_item(shield);
+    defender.living().updating_using_item();
+    wait_for_block_delay(&defender);
+
+    assert!(!defender.hurt(world, &melee(&front), 4.0));
+    assert!(offhand(&defender).is_empty());
+    assert!(!defender.living().is_blocking());
+    assert!(defender.hurt(world, &melee(&front), 4.0));
+    assert_eq!(defender.living().health(), 16.0);
+}
+
+#[test]
 fn shield_does_not_block_hits_from_behind() {
     init_vanilla_registry();
     init_behaviors();

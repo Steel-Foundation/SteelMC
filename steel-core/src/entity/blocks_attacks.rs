@@ -57,10 +57,14 @@ pub(crate) fn hurt_blocking_item(
         return;
     }
     let slot = EquipmentSlot::from(hand);
-    let mut broke = false;
-    user.with_equipment_slot_mut(slot, &mut |stack| {
-        broke = stack.hurt_and_break(item_damage, user.has_infinite_materials());
-    });
+    let mut used_item = item.copy_with_count(item.count());
+    let broke = used_item.hurt_and_break(item_damage, user.has_infinite_materials());
+    user.living_base()
+        .set_use_item(used_item.copy_with_count(used_item.count()));
+    user.living_base()
+        .equipment()
+        .lock()
+        .write_use_item(hand, used_item);
     if broke {
         user.on_equipped_item_broken(item.item(), slot);
     }

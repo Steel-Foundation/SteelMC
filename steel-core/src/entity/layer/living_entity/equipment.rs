@@ -113,6 +113,17 @@ impl Living<'_> {
         item
     }
 
+    fn adopt_use_item(&self, hand: InteractionHand, previous: &ItemStack) -> Option<ItemStack> {
+        let mut equipment = self.living_base().equipment().lock();
+        let item = equipment.get_ref(hand.into());
+        if !ItemStack::is_same_item(item, previous) {
+            return None;
+        }
+        let item = item.copy_with_count(item.count());
+        equipment.adopt_use_item(hand);
+        Some(item)
+    }
+
     /// Emits event when use effects allow interaction vibrations.
     pub fn cause_use_vibration(&self, stack: &ItemStack, event: GameEventRef) {
         if stack
@@ -197,11 +208,10 @@ impl Living<'_> {
         }
 
         let hand = self.get_used_item_hand();
-        let hand_item = self.hand_item(hand);
-        if !ItemStack::is_same_item(&hand_item, &self.living_base().use_item()) {
+        let Some(hand_item) = self.adopt_use_item(hand, &self.living_base().use_item()) else {
             self.stop_using_item();
             return;
-        }
+        };
         self.living_base().set_use_item(hand_item);
         self.update_using_item(hand);
     }
@@ -227,16 +237,10 @@ impl Living<'_> {
             if !self.is_using_item() {
                 return;
             }
-            let mut equipment = self.living_base().equipment().lock();
-            let hand_item = equipment.get_ref(hand.into());
-            let hand_item = hand_item.copy_with_count(hand_item.count());
-            if !ItemStack::is_same_item(&hand_item, &use_item) {
-                drop(equipment);
+            let Some(hand_item) = self.adopt_use_item(hand, &use_item) else {
                 self.stop_using_item();
                 return;
-            }
-            equipment.adopt_use_item(hand);
-            drop(equipment);
+            };
             self.living_base().set_use_item(hand_item);
         } else {
             let mut stack = use_item;
@@ -303,9 +307,12 @@ impl Living<'_> {
     /// Releases the active item and invokes its release hook.
     pub fn release_using_item(&self) {
         let hand = self.get_used_item_hand();
-        let hand_item = self.hand_item(hand);
         let use_item = self.living_base().use_item();
-        if !use_item.is_empty() && ItemStack::is_same_item(&hand_item, &use_item) {
+        if !use_item.is_empty()
+            && let Some(hand_item) = self.adopt_use_item(hand, &use_item)
+        {
+            self.living_base()
+                .set_use_item(hand_item.copy_with_count(hand_item.count()));
             let stack_before_using = hand_item.copy_with_count(hand_item.count());
             let mut item = hand_item;
             let Some(world) = self.level() else {
