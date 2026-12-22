@@ -1,5 +1,6 @@
 use super::*;
 use crate::chunk::chunk_generation_scheduler::ReadyStep;
+use crate::chunk::chunk_pyramid::GENERATION_PYRAMID;
 use crate::test_support::advance_test_game_time_to;
 
 #[test]
@@ -125,10 +126,12 @@ fn stopping_scheduler_keeps_cached_holders_pinned_for_in_flight_steps() {
     let world_fixture = fresh_test_world("pending_generation_save_dependency");
     let world = &world_fixture.world;
     let map = &world.chunk_map;
-    map.stop_generation_scheduler();
 
     let center_pos = ChunkPos::new(0, 0);
-    let cache_radius = 8;
+    let cache_radius = GENERATION_PYRAMID
+        .get_step_to(ChunkStatus::StructureReferences)
+        .direct_dependencies
+        .get_radius() as i32;
     let timed_ticket_pos = ChunkPos::new(cache_radius, 0);
     let min_y = map.world_gen_context.min_y();
     let height = map.world_gen_context.height();
@@ -171,12 +174,12 @@ fn stopping_scheduler_keeps_cached_holders_pinned_for_in_flight_steps() {
 
     let in_flight_job = map
         .generation_scheduler
-        .pop_next_job_for_test(&map.light_work_window_gate())
+        .pop_job(map.light_work_window_gate())
         .expect(
             "center StructureReferences job should be runnable once 17x17 StructureStarts exist",
         );
-    assert_eq!(in_flight_job.pos, center_pos);
-    assert_eq!(in_flight_job.status, ChunkStatus::StructureReferences);
+    assert_eq!(in_flight_job.pos(), center_pos);
+    assert_eq!(in_flight_job.status(), ChunkStatus::StructureReferences);
     assert!(cached_holders.iter().all(|h| !h.is_ready_for_saving()));
 
     map.place_ender_pearl_ticket(timed_ticket_pos);
@@ -194,8 +197,49 @@ fn stopping_scheduler_keeps_cached_holders_pinned_for_in_flight_steps() {
     for holder in &cached_holders {
         map.generation_scheduler.unregister_chunk(holder.get_pos());
     }
-    assert_eq!(map.generation_scheduler.tile_count_for_test(), 0);
+    assert_eq!(map.generation_scheduler.tile_count(), 0);
 
+    stop_chunk_tasks(world);
+}
+
+/// Vanilla's `ChunkGenerationTask` holds its whole dependency square from creation, which keeps
+/// `TicketStorage` from aging timed tickets there before any step runs.
+#[test]
+fn timed_tickets_do_not_age_while_queued_generation_needs_their_chunk() {
+    init_vanilla_registry();
+    let world_fixture = fresh_test_world("queued_generation_ticket_aging");
+    let world = &world_fixture.world;
+    let map = &world.chunk_map;
+    let ticket_pos = ChunkPos::new(0, 0);
+    let radius = GENERATION_PYRAMID
+        .get_step_to(ChunkStatus::Biomes)
+        .accumulated_dependencies
+        .get_radius_of(ChunkStatus::Empty) as i32;
+    let register = |pos: ChunkPos| {
+        let holder = Arc::new(ChunkHolder::new(
+            pos,
+            ChunkTicketLevel::STRONGEST,
+            None,
+            map.world_gen_context.min_y(),
+            map.world_gen_context.height(),
+        ));
+        map.generation_scheduler
+            .register_or_update_chunk(pos, &holder, ChunkStatus::Biomes);
+    };
+    map.place_ender_pearl_ticket(ticket_pos);
+
+    let out_of_reach = ChunkPos::new(radius + 1, 0);
+    register(out_of_reach);
+    assert_eq!(map.eligible_timed_ticket_expirations().len(), 1);
+
+    let dependent = ChunkPos::new(radius, 0);
+    register(dependent);
+    assert!(map.eligible_timed_ticket_expirations().is_empty());
+
+    map.generation_scheduler.unregister_chunk(dependent);
+    assert_eq!(map.eligible_timed_ticket_expirations().len(), 1);
+
+    map.generation_scheduler.unregister_chunk(out_of_reach);
     stop_chunk_tasks(world);
 }
 

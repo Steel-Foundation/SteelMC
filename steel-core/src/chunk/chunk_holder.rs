@@ -187,6 +187,17 @@ pub struct ChunkHolder {
     changed_light_sections: SyncMutex<ChangedLightSectionSets>,
 }
 
+/// Why a generation step did not publish its status.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ChunkStepError {
+    /// The chunk's tickets no longer allow the status.
+    #[error("the chunk may no longer reach this status")]
+    Disallowed,
+    /// Loading the chunk from storage failed.
+    #[error(transparent)]
+    Load(Arc<io::Error>),
+}
+
 struct StatusWorkClaim {
     holder: Arc<ChunkHolder>,
     status: ChunkStatus,
@@ -680,10 +691,23 @@ impl ChunkHolder {
         );
     }
 
-    fn abort_if_empty_disallowed(
-        &self,
-        storage: &ChunkStorage,
-    ) -> Result<(), Option<Arc<io::Error>>> {
+    /// Runs the step producing `status` on the calling generation thread.
+    ///
+    /// Returns the status reached, which is beyond `status` when `Empty` loads a saved chunk.
+    pub(crate) fn run_step(
+        self: &Arc<Self>,
+        status: ChunkStatus,
+        chunk_map: &Arc<ChunkMap>,
+        cache: &Arc<ChunkHolderCache>,
+    ) -> Result<ChunkStatus, ChunkStepError> {
+        if status == ChunkStatus::Empty {
+            self.run_empty_step(chunk_map)
+        } else {
+            self.run_generated_step(GENERATION_PYRAMID.get_step_to(status), chunk_map, cache)
+        }
+    }
+
+    fn abort_if_empty_disallowed(&self, storage: &ChunkStorage) -> Result<(), ChunkStepError> {
         if !self.is_status_disallowed(ChunkStatus::Empty) {
             return Ok(());
         }
@@ -693,24 +717,21 @@ impl ChunkHolder {
                 "Failed to release canceled chunk storage task: {error}",
             );
         }
-        Err(None)
+        Err(ChunkStepError::Disallowed)
     }
 
-    /// Executes the `Empty` load-or-generate step synchronously on a generation worker thread.
-    ///
-    /// Returns `Ok(published_status)` on success, `Err(Some(io_error))` on a storage I/O
-    /// failure, or `Err(None)` if the chunk became disallowed before publication.
-    pub(crate) fn execute_empty_step_sync(
+    /// Loads the chunk from storage, or starts a new one if none is saved.
+    fn run_empty_step(
         self: &Arc<Self>,
         chunk_map: &Arc<ChunkMap>,
-    ) -> Result<ChunkStatus, Option<Arc<io::Error>>> {
+    ) -> Result<ChunkStatus, ChunkStepError> {
         let target_status = ChunkStatus::Empty;
         if self.is_status_disallowed(target_status) {
-            return Err(None);
+            return Err(ChunkStepError::Disallowed);
         }
 
         let Some(_status_claim) = self.claim_status_work(target_status) else {
-            return self.published_status().ok_or(None);
+            return self.published_status().ok_or(ChunkStepError::Disallowed);
         };
 
         let storage = &chunk_map.storage;
@@ -723,15 +744,13 @@ impl ChunkHolder {
                     chunk = ?self.pos,
                     "Failed to acquire chunk storage before load/generation: {error}",
                 );
-                return Err(Some(Arc::new(error)));
+                return Err(ChunkStepError::Load(Arc::new(error)));
             }
         };
 
         self.abort_if_empty_disallowed(storage)?;
 
-        if chunk_exists
-            && let Some(loaded_status) = self.execute_existing_empty_step_sync(context, storage)?
-        {
+        if chunk_exists && let Some(loaded_status) = self.load_saved_chunk(context, storage)? {
             return Ok(loaded_status);
         }
 
@@ -750,11 +769,11 @@ impl ChunkHolder {
         Ok(target_status)
     }
 
-    fn execute_existing_empty_step_sync(
+    fn load_saved_chunk(
         self: &Arc<Self>,
         context: &Arc<WorldGenContext>,
         storage: &ChunkStorage,
-    ) -> Result<Option<ChunkStatus>, Option<Arc<io::Error>>> {
+    ) -> Result<Option<ChunkStatus>, ChunkStepError> {
         if let Err(error) = context.world().load_poi_column_sync(self.pos) {
             tracing::error!(
                 chunk = ?self.pos,
@@ -787,7 +806,7 @@ impl ChunkHolder {
                         "Failed to release chunk storage after load failure: {release_error}",
                     );
                 }
-                return Err(Some(Arc::new(error)));
+                return Err(ChunkStepError::Load(Arc::new(error)));
             }
         };
 
@@ -811,24 +830,22 @@ impl ChunkHolder {
         Ok(Some(loaded_status))
     }
 
-    /// Executes a non-`Empty` generation step synchronously on a generation worker thread.
-    ///
-    /// Returns `true` if `step.target_status` is now published, `false` if disallowed.
-    pub(crate) fn execute_generated_step_sync(
+    fn run_generated_step(
         self: &Arc<Self>,
-        step: &'static ChunkStep,
+        step: &ChunkStep,
         chunk_map: &Arc<ChunkMap>,
         cache: &Arc<ChunkHolderCache>,
-    ) -> bool {
+    ) -> Result<ChunkStatus, ChunkStepError> {
         let target_status = step.target_status;
         if self.is_status_disallowed(target_status) {
-            return false;
+            return Err(ChunkStepError::Disallowed);
         }
 
         let Some(_status_claim) = self.claim_status_work(target_status) else {
             return self
                 .published_status()
-                .is_some_and(|published| published >= target_status);
+                .filter(|published| *published >= target_status)
+                .ok_or(ChunkStepError::Disallowed);
         };
 
         let Some(parent_status) = target_status.parent() else {
@@ -845,7 +862,7 @@ impl ChunkHolder {
         #[cfg(feature = "slow_chunk_gen")]
         maybe_sleep_for_slow_chunk_gen();
 
-        true
+        Ok(target_status)
     }
 
     fn claim_status_work(self: &Arc<Self>, status: ChunkStatus) -> Option<StatusWorkClaim> {

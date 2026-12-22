@@ -218,7 +218,7 @@ fn assert_postprocessing_drained(holder: &ChunkHolder) {
 fn test_chunk_map() -> Arc<ChunkMap> {
     init_vanilla_registry();
     init_behaviors();
-    Arc::new(ChunkMap::new_with_storage(
+    ChunkMap::new_with_storage(
         Arc::new(Runtime::new().expect("test runtime should initialize")),
         Weak::new(),
         &OVERWORLD,
@@ -233,7 +233,7 @@ fn test_chunk_map() -> Arc<ChunkMap> {
                 .build()
                 .expect("test generation pool should initialize"),
         ),
-    ))
+    )
 }
 
 fn unloaded_light_holder(pos: ChunkPos) -> Arc<ChunkHolder> {

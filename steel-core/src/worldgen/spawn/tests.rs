@@ -232,16 +232,10 @@ impl SpawnTestWorld {
 
     fn apply(&self, status: ChunkStatus, positions: impl IntoIterator<Item = Position>) {
         let map = &self.world.chunk_map;
-        let step = GENERATION_PYRAMID.get_step_to(status);
-
         for (x, z) in positions {
             let holder = self.cache.get(x, z);
-            if status == ChunkStatus::Empty {
-                if let Err(error) = holder.execute_empty_step_sync(map) {
-                    panic!("failed to generate {status:?} at ({x}, {z}): {error:?}");
-                }
-            } else if !holder.execute_generated_step_sync(step, map, &self.cache) {
-                panic!("failed to generate {status:?} at ({x}, {z})");
+            if let Err(error) = holder.run_step(status, map, &self.cache) {
+                panic!("failed to generate {status:?} at ({x}, {z}): {error:?}");
             }
             assert!(
                 holder.try_chunk(status).is_some(),
