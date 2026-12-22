@@ -136,29 +136,55 @@ impl RegionManagerInner {
         self.base_path.join(pos.filename())
     }
 
-    fn get_or_insert_region_slot(&self, region_pos: RegionPos) -> RegionSlot {
-        if let Some(slot) = self
+    /// Runs `operation` with exclusive access to a region's slot, adding the slot if needed.
+    fn with_region_slot<R>(
+        &self,
+        region_pos: RegionPos,
+        operation: impl FnOnce(&mut Option<RegionHandle>) -> R,
+    ) -> R {
+        let existing = self
             .regions
-            .read_sync(&region_pos, |_, slot| Arc::clone(slot))
-        {
-            return slot;
-        }
-        Arc::clone(
-            self.regions
-                .entry_sync(region_pos)
-                .or_insert_with(|| Arc::new(SyncMutex::new(None)))
-                .get(),
-        )
+            .read_sync(&region_pos, |_, slot| Arc::clone(slot));
+        let slot = existing.unwrap_or_else(|| {
+            Arc::clone(
+                self.regions
+                    .entry_sync(region_pos)
+                    .or_insert_with(|| Arc::new(SyncMutex::new(None)))
+                    .get(),
+            )
+        });
+        self.use_slot(region_pos, slot, operation)
     }
 
-    fn try_prune_empty_slot(&self, region_pos: RegionPos, slot: &RegionSlot) {
-        // Removing only when strong_count == 2 (map + caller) guarantees no other thread
-        // holds a clone of this slot that could reopen the file outside the map.
-        let _ = self.regions.remove_if_sync(&region_pos, |existing| {
-            Arc::ptr_eq(existing, slot)
-                && Arc::strong_count(existing) == 2
-                && existing.try_lock().is_some_and(|guard| guard.is_none())
+    /// Runs `operation` with exclusive access to a region's slot, if it has one.
+    fn with_existing_region_slot<R>(
+        &self,
+        region_pos: RegionPos,
+        operation: impl FnOnce(&mut Option<RegionHandle>) -> R,
+    ) -> Option<R> {
+        let slot = self
+            .regions
+            .read_sync(&region_pos, |_, slot| Arc::clone(slot))?;
+        Some(self.use_slot(region_pos, slot, operation))
+    }
+
+    /// Runs `operation` and then removes the slot if it is closed and nobody else uses it.
+    ///
+    /// Slots are only cloned out of the map, so while the map holds the sole reference no other
+    /// thread can open the file through a slot that is about to be detached. Every use ends here
+    /// because only the last one can remove the slot.
+    fn use_slot<R>(
+        &self,
+        region_pos: RegionPos,
+        slot: RegionSlot,
+        operation: impl FnOnce(&mut Option<RegionHandle>) -> R,
+    ) -> R {
+        let result = operation(&mut slot.lock());
+        drop(slot);
+        let _ = self.regions.remove_if_sync(&region_pos, |slot| {
+            Arc::strong_count(slot) == 1 && slot.lock().is_none()
         });
+        result
     }
 
     fn open_region_sync(&self, pos: RegionPos) -> io::Result<RegionHandle> {
@@ -338,32 +364,27 @@ impl RegionManagerInner {
         index: usize,
         expected_entry: ChunkEntry,
     ) -> io::Result<bool> {
-        let Some(slot) = self
-            .regions
-            .read_sync(&region_pos, |_, slot| Arc::clone(slot))
-        else {
-            return Err(io::Error::other(
-                "region was released while clearing corrupt chunk data",
-            ));
-        };
-        let mut guard = slot.lock();
-        let Some(handle) = guard.as_mut() else {
-            return Err(io::Error::other(
-                "region was released while clearing corrupt chunk data",
-            ));
-        };
-        if handle.header.entries[index] != expected_entry {
-            return Ok(false);
-        }
+        self.with_existing_region_slot(region_pos, |slot| {
+            let handle = slot.as_mut()?;
+            if handle.header.entries[index] != expected_entry {
+                return Some(Ok(false));
+            }
 
-        handle.header.entries[index] = ChunkEntry::empty();
-        if let Err(error) = Self::write_header_sync(&mut handle.file, &handle.header) {
-            handle.header.entries[index] = expected_entry;
-            return Err(error);
-        }
-        handle.header_dirty = false;
-        handle.has_free_gaps = true;
-        Ok(true)
+            handle.header.entries[index] = ChunkEntry::empty();
+            if let Err(error) = Self::write_header_sync(&mut handle.file, &handle.header) {
+                handle.header.entries[index] = expected_entry;
+                return Some(Err(error));
+            }
+            handle.header_dirty = false;
+            handle.has_free_gaps = true;
+            Some(Ok(true))
+        })
+        .flatten()
+        .unwrap_or_else(|| {
+            Err(io::Error::other(
+                "region was released while clearing corrupt chunk data",
+            ))
+        })
     }
 
     fn write_chunk_data_sync(
@@ -397,18 +418,13 @@ impl RegionManagerInner {
         compressed: &[u8],
     ) -> io::Result<()> {
         let (region_pos, index) = chunk_location(pos);
-        let slot = self.get_or_insert_region_slot(region_pos);
-
-        let mut should_prune = false;
-        let result = (|| -> io::Result<()> {
-            let mut guard = slot.lock();
+        self.with_region_slot(region_pos, |slot| {
             let mut uncached_handle;
-            let (handle, is_uncached) = if let Some(handle) = guard.as_mut() {
+            let (handle, is_uncached) = if let Some(handle) = slot.as_mut() {
                 (handle, false)
             } else {
                 // Keep newly opened handles local so a write or header error never leaves
                 // an unacquired handle cached in `slot`.
-                should_prune = true;
                 uncached_handle = self.open_region_sync(region_pos)?;
                 (&mut uncached_handle, true)
             };
@@ -424,16 +440,12 @@ impl RegionManagerInner {
                     old_entry.sector_offset
                 } else {
                     handle.has_free_gaps = true;
-                    handle
-                        .header
-                        .find_free_sectors(sectors_needed, handle.file_sectors)
+                    handle.header.find_free_sectors(sectors_needed)
                 }
             } else if !handle.has_free_gaps {
                 handle.file_sectors.max(FIRST_DATA_SECTOR)
             } else {
-                handle
-                    .header
-                    .find_free_sectors(sectors_needed, handle.file_sectors)
+                handle.header.find_free_sectors(sectors_needed)
             };
 
             Self::write_chunk_data_sync(
@@ -452,104 +464,71 @@ impl RegionManagerInner {
                 handle.header_dirty = true;
             }
             Ok(())
-        })();
-
-        if should_prune {
-            self.try_prune_empty_slot(region_pos, &slot);
-        }
-
-        result
+        })
     }
 
     fn read_chunk_payload_sync(&self, pos: ChunkPos) -> io::Result<Option<(Vec<u8>, ChunkEntry)>> {
         let (region_pos, index) = chunk_location(pos);
 
-        let Some(slot) = self
-            .regions
-            .read_sync(&region_pos, |_, slot| Arc::clone(slot))
-        else {
+        self.with_existing_region_slot(region_pos, |slot| {
+            let handle = slot.as_mut()?;
+            let entry = handle.header.entries[index];
+            if !entry.exists() {
+                return Some(Ok(None));
+            }
+            Some(Self::read_chunk_data_sync(handle, entry).map(|bytes| Some((bytes, entry))))
+        })
+        .flatten()
+        .unwrap_or_else(|| {
             tracing::warn!(?region_pos, "chunk load called without acquiring region");
-            return Ok(None);
-        };
-        let mut guard = slot.lock();
-        let Some(handle) = guard.as_mut() else {
-            tracing::warn!(?region_pos, "chunk load called without acquiring region");
-            return Ok(None);
-        };
-
-        let entry = handle.header.entries[index];
-        if !entry.exists() {
-            return Ok(None);
-        }
-
-        let compressed = Self::read_chunk_data_sync(handle, entry)?;
-        Ok(Some((compressed, entry)))
+            Ok(None)
+        })
     }
 
     fn acquire_chunk_sync(&self, pos: ChunkPos) -> io::Result<bool> {
         let (region_pos, index) = chunk_location(pos);
-        let slot = self.get_or_insert_region_slot(region_pos);
-
-        let mut guard = slot.lock();
-        let handle = match guard.as_mut() {
-            Some(handle) => handle,
-            None => match self.open_region_sync(region_pos) {
-                Ok(handle) => guard.insert(handle),
-                Err(error) => {
-                    drop(guard);
-                    self.try_prune_empty_slot(region_pos, &slot);
-                    return Err(error);
-                }
-            },
-        };
-
-        let exists = handle.header.entries[index].exists();
-        handle.loaded_chunk_count += 1;
-        Ok(exists)
+        self.with_region_slot(region_pos, |slot| {
+            let handle = match slot {
+                Some(handle) => handle,
+                None => slot.insert(self.open_region_sync(region_pos)?),
+            };
+            handle.loaded_chunk_count += 1;
+            Ok(handle.header.entries[index].exists())
+        })
     }
 
     fn release_chunk_sync(&self, pos: ChunkPos) -> io::Result<()> {
         let region_pos = RegionPos::from_chunk(pos.0.x, pos.0.y);
-        let Some(slot) = self
-            .regions
-            .read_sync(&region_pos, |_, slot| Arc::clone(slot))
-        else {
-            return Ok(());
-        };
-
-        let mut closed = false;
-        let mut write_result = Ok(());
-        {
-            let mut guard = slot.lock();
-            if let Some(handle) = guard.as_mut() {
-                handle.loaded_chunk_count = handle.loaded_chunk_count.saturating_sub(1);
-                if handle.loaded_chunk_count == 0 {
-                    if handle.header_dirty {
-                        write_result = Self::write_header_sync(&mut handle.file, &handle.header);
-                    }
-                    *guard = None;
-                    closed = true;
-                }
+        self.with_existing_region_slot(region_pos, |slot| {
+            let Some(handle) = slot.as_mut() else {
+                return Ok(());
+            };
+            handle.loaded_chunk_count = handle.loaded_chunk_count.saturating_sub(1);
+            if handle.loaded_chunk_count > 0 {
+                return Ok(());
             }
-        }
+            Self::close_slot_sync(slot)
+        })
+        .unwrap_or(Ok(()))
+    }
 
-        if closed {
-            self.try_prune_empty_slot(region_pos, &slot);
+    /// Closes the region file, writing its header first if it changed.
+    fn close_slot_sync(slot: &mut Option<RegionHandle>) -> io::Result<()> {
+        match slot.take() {
+            Some(mut handle) if handle.header_dirty => {
+                Self::write_header_sync(&mut handle.file, &handle.header)
+            }
+            _ => Ok(()),
         }
-        write_result
     }
 
     #[cfg(test)]
     fn chunk_exists_sync(&self, pos: ChunkPos) -> io::Result<bool> {
         let (region_pos, index) = chunk_location(pos);
-        let slot = self.get_or_insert_region_slot(region_pos);
-        let mut should_prune = false;
-        let result = (|| -> io::Result<bool> {
-            let guard = slot.lock();
-            if let Some(handle) = guard.as_ref() {
+        self.with_region_slot(region_pos, |slot| {
+            if let Some(handle) = slot.as_ref() {
                 return Ok(handle.header.entries[index].exists());
             }
-            should_prune = true;
             let file = match StdFile::open(self.region_path(region_pos)) {
                 Ok(file) => file,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -557,36 +536,24 @@ impl RegionManagerInner {
             };
             let handle = Self::read_region_file_sync(file)?;
             Ok(handle.header.entries[index].exists())
-        })();
-        if should_prune {
-            self.try_prune_empty_slot(region_pos, &slot);
-        }
-        result
+        })
     }
 
     fn close_all_sync(&self) -> io::Result<()> {
-        let mut entries = Vec::new();
-        self.regions.iter_sync(|&pos, slot| {
-            entries.push((pos, Arc::clone(slot)));
+        let mut open_regions = Vec::new();
+        self.regions.iter_sync(|&region_pos, _| {
+            open_regions.push(region_pos);
             true
         });
 
-        let mut first_error = None;
-        for (region_pos, slot) in entries {
-            {
-                let mut guard = slot.lock();
-                if let Some(mut handle) = guard.take()
-                    && handle.header_dirty
-                    && let Err(error) = Self::write_header_sync(&mut handle.file, &handle.header)
-                    && first_error.is_none()
-                {
-                    first_error = Some(error);
-                }
-            }
-            self.try_prune_empty_slot(region_pos, &slot);
+        let mut result = Ok(());
+        for region_pos in open_regions {
+            let closed = self
+                .with_existing_region_slot(region_pos, Self::close_slot_sync)
+                .unwrap_or(Ok(()));
+            result = result.and(closed);
         }
-
-        first_error.map_or(Ok(()), Err)
+        result
     }
 }
 

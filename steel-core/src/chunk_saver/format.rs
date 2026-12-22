@@ -255,7 +255,7 @@ impl RegionHeader {
 
     /// Finds a contiguous range of free sectors for allocation.
     #[must_use]
-    pub fn find_free_sectors(&self, sectors_needed: u32, _file_sectors: u32) -> u32 {
+    pub fn find_free_sectors(&self, sectors_needed: u32) -> u32 {
         if sectors_needed == 0 {
             return FIRST_DATA_SECTOR;
         }
@@ -1275,7 +1275,7 @@ mod tests {
     fn test_find_free_sectors_empty() {
         let header = RegionHeader::new();
         // Should return first data sector
-        assert_eq!(header.find_free_sectors(1, 3), FIRST_DATA_SECTOR);
+        assert_eq!(header.find_free_sectors(1), FIRST_DATA_SECTOR);
     }
 
     #[test]
@@ -1287,8 +1287,8 @@ mod tests {
         header.entries[1] = ChunkEntry::new(10, 8000, ChunkStatus::Full);
 
         // Should find gap at sector 5-9
-        assert_eq!(header.find_free_sectors(3, 12), 5);
+        assert_eq!(header.find_free_sectors(3), 5);
         // Needs more than gap, append at end
-        assert_eq!(header.find_free_sectors(6, 12), 12);
+        assert_eq!(header.find_free_sectors(6), 12);
     }
 }

@@ -11,15 +11,11 @@ impl RegionManagerInner {
     fn structure_payload_sync(&self, pos: ChunkPos) -> io::Result<Option<(Vec<u8>, ChunkStatus)>> {
         let (region, index) = chunk_location(pos);
         // Serializes the read with writes to this region even when the file is not cached.
-        let slot = self.get_or_insert_region_slot(region);
-        let mut should_prune = false;
-        let result = (|| -> io::Result<Option<(Vec<u8>, ChunkStatus)>> {
-            let mut guard = slot.lock();
+        self.with_region_slot(region, |slot| {
             let mut uncached_handle;
-            let handle = if let Some(handle) = guard.as_mut() {
+            let handle = if let Some(handle) = slot.as_mut() {
                 handle
             } else {
-                should_prune = true;
                 let file = match StdFile::open(self.region_path(region)) {
                     Ok(file) => file,
                     Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -35,11 +31,7 @@ impl RegionManagerInner {
                 let bytes = Self::read_chunk_data_sync(handle, entry)?;
                 Ok(Some((bytes, entry.status)))
             }
-        })();
-        if should_prune {
-            self.try_prune_empty_slot(region, &slot);
-        }
-        result
+        })
     }
 }
 
