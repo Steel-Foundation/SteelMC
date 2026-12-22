@@ -15,7 +15,8 @@ use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
 use steel_worldgen::biomes::obfuscate_biome_seed;
 
-use super::BlockRef;
+use super::vegetation_block::{survival_update_shape, vegetation_can_survive};
+use super::{BlockRef, Vegetation};
 use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
 use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
 use crate::behavior::context::BlockPlaceContext;
@@ -53,15 +54,22 @@ impl MangrovePropaguleBlock {
             .set_value(AGE, 0)
     }
 
+    fn is_hanging(state: BlockStateId) -> bool {
+        state.get_value(HANGING)
+    }
+
+    fn is_fully_grown(state: BlockStateId) -> bool {
+        state.get_value(AGE) == MAX_AGE
+    }
+
     fn advance_hanging(state: BlockStateId, world: &dyn LevelAccessor, pos: BlockPos) -> bool {
-        let age = state.get_value(AGE);
-        if age >= MAX_AGE {
+        if Self::is_fully_grown(state) {
             return false;
         }
 
         world.set_block_state(
             pos,
-            state.set_value(AGE, age + 1),
+            state.set_value(AGE, state.get_value(AGE) + 1),
             UpdateFlags::UPDATE_CLIENTS,
         )
     }
@@ -123,7 +131,7 @@ impl MangrovePropaguleBlock {
         pos: BlockPos,
         rng: &mut dyn Rng,
     ) {
-        if state.get_value(HANGING) {
+        if Self::is_hanging(state) {
             Self::advance_hanging(state, world, pos);
         } else if rng.random_range(0..RANDOM_GROWTH_BOUND) == 0 {
             Self::advance_tree(world, pos, state, rng);
@@ -137,30 +145,23 @@ impl BlockBehavior for MangrovePropaguleBlock {
         state: BlockStateId,
         world: &dyn ScheduledTickAccess,
         pos: BlockPos,
-        direction: Direction,
+        _direction: Direction,
         _neighbor_pos: BlockPos,
         _neighbor_state: BlockStateId,
     ) -> BlockStateId {
         schedule_water_tick_if_waterlogged(state, world, pos);
-        if direction == Direction::Up && !self.can_survive(state, world, pos) {
-            return vanilla_blocks::AIR.default_state();
-        }
-
-        state
+        survival_update_shape(self, state, world, pos)
     }
 
     fn can_survive(&self, state: BlockStateId, world: &dyn LevelReader, pos: BlockPos) -> bool {
-        if state.get_value(HANGING) {
+        if Self::is_hanging(state) {
             let above = world.get_block_state(pos.above());
             return above
                 .get_block()
                 .has_tag(BlockTag::SUPPORTS_HANGING_MANGROVE_PROPAGULE);
         }
 
-        let below = world.get_block_state(pos.below());
-        below
-            .get_block()
-            .has_tag(BlockTag::SUPPORTS_MANGROVE_PROPAGULE)
+        vegetation_can_survive(self, state, world, pos)
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
@@ -182,6 +183,14 @@ impl BlockBehavior for MangrovePropaguleBlock {
     }
 }
 
+impl Vegetation for MangrovePropaguleBlock {
+    fn may_place_on(&self, state: BlockStateId, _world: &dyn LevelReader, _pos: BlockPos) -> bool {
+        state
+            .get_block()
+            .has_tag(BlockTag::SUPPORTS_MANGROVE_PROPAGULE)
+    }
+}
+
 impl Bonemealable for MangrovePropaguleBlock {
     fn is_valid_bonemeal_target(
         &self,
@@ -189,11 +198,7 @@ impl Bonemealable for MangrovePropaguleBlock {
         _world: &dyn LevelReader,
         _pos: BlockPos,
     ) -> bool {
-        if state.get_value(HANGING) {
-            return state.get_value(AGE) < MAX_AGE;
-        }
-
-        true
+        !Self::is_hanging(state) || !Self::is_fully_grown(state)
     }
 
     fn is_bonemeal_success(
@@ -203,8 +208,8 @@ impl Bonemealable for MangrovePropaguleBlock {
         rng: &mut dyn Rng,
         _pos: BlockPos,
     ) -> bool {
-        if state.get_value(HANGING) {
-            return state.get_value(AGE) < MAX_AGE;
+        if Self::is_hanging(state) {
+            return !Self::is_fully_grown(state);
         }
 
         rng.random::<f32>() < BONEMEAL_SUCCESS_CHANCE
@@ -217,7 +222,7 @@ impl Bonemealable for MangrovePropaguleBlock {
         rng: &mut dyn Rng,
         pos: BlockPos,
     ) {
-        if state.get_value(HANGING) {
+        if Self::is_hanging(state) && !Self::is_fully_grown(state) {
             Self::advance_hanging(state, world, pos);
         } else {
             Self::advance_tree(world, pos, state, rng);
@@ -467,6 +472,6 @@ mod tests {
             BlockPos::ZERO.north(),
             vanilla_blocks::AIR.default_state(),
         );
-        assert_eq!(side_update, state);
+        assert!(side_update.is_air());
     }
 }

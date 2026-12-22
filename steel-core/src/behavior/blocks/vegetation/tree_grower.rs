@@ -259,7 +259,7 @@ impl TreeGrower {
             &REGISTRY,
             &mut worldgen_random,
             config,
-            pos.offset(saplings[0].0.x(), 0, saplings[0].0.z()),
+            saplings[0].0,
             obfuscate_biome_seed(world.seed()),
             no_nested_features,
         ) {
