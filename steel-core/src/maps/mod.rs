@@ -2,11 +2,9 @@
 
 mod banners;
 mod carrying;
-mod chunk_io;
 mod data;
 mod preview;
 mod storage;
-mod structures;
 mod terrain;
 mod world;
 

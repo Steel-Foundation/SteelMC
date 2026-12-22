@@ -11,8 +11,10 @@ use steel_utils::{BlockPos, ChunkPos, Identifier};
 use steel_worldgen::structure::StructureStart;
 
 use crate::{
-    chunk::{chunk_holder::ChunkHolder, status::ChunkStatus},
-    maps::chunk_io::MapChunk,
+    chunk::{
+        chunk_holder::ChunkHolder, chunk_request::ChunkTicketKind, loaded_chunk::LoadedChunk,
+        status::ChunkStatus,
+    },
     world::World,
 };
 
@@ -47,7 +49,7 @@ impl ClaimRequest {
         }
         let result = self.claim();
         if self.result.send(result).is_err() {
-            tracing::trace!(structure = %self.key, "Map search stopped before receiving its claim result");
+            tracing::trace!(structure = %self.key, "Structure search stopped before receiving its claim result");
         }
     }
 
@@ -55,7 +57,7 @@ impl ClaimRequest {
         let chunk = self
             .holder
             .try_chunk(ChunkStatus::StructureStarts)
-            .ok_or_else(|| io::Error::other("map claim lost structure starts"))?;
+            .ok_or_else(|| io::Error::other("structure claim lost structure starts"))?;
         let mut starts = chunk.structure_starts_mut();
         let Some(start) = starts.get_mut(&self.key) else {
             return Ok(false);
@@ -92,21 +94,21 @@ impl StructureClaims {
         while let Some(request) = pending.recv().await {
             request.apply();
         }
-        search.await.map_err(|error| {
-            io::Error::other(format!("map structure search task failed: {error}"))
-        })?
+        search
+            .await
+            .map_err(|error| io::Error::other(format!("structure search task failed: {error}")))?
     }
 
     pub(super) async fn try_claim(
         &self,
-        loaded: &MapChunk,
+        loaded: &LoadedChunk,
         key: &Identifier,
         target: ClaimTarget,
     ) -> io::Result<bool> {
         let chunk = loaded
             .holder
             .try_chunk(ChunkStatus::StructureStarts)
-            .ok_or_else(|| io::Error::other("map claim candidate lost structure starts"))?;
+            .ok_or_else(|| io::Error::other("structure claim candidate lost structure starts"))?;
         if !chunk
             .structure_starts()
             .get(key)
@@ -125,10 +127,16 @@ impl StructureClaims {
             })
             .await
             .map_err(|_| {
-                io::Error::new(io::ErrorKind::Interrupted, "map claim job was cancelled")
+                io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "structure claim job was cancelled",
+                )
             })?;
         claimed.await.map_err(|_| {
-            io::Error::new(io::ErrorKind::Interrupted, "map claim job was cancelled")
+            io::Error::new(
+                io::ErrorKind::Interrupted,
+                "structure claim job was cancelled",
+            )
         })?
     }
 
@@ -138,10 +146,11 @@ impl StructureClaims {
         structures: &[StructureRef],
         origin: BlockPos,
     ) -> io::Result<()> {
-        let loaded = MapChunk::load(
+        let loaded = LoadedChunk::load(
             world,
             ChunkPos::from_block_pos(origin),
             ChunkStatus::StructureReferences,
+            ChunkTicketKind::Map,
         )
         .await?;
         let references: Vec<(Identifier, Vec<ChunkPos>)> = {
@@ -159,7 +168,13 @@ impl StructureClaims {
         };
         for (key, positions) in references {
             for pos in positions {
-                let loaded = MapChunk::load(world, pos, ChunkStatus::StructureStarts).await?;
+                let loaded = LoadedChunk::load(
+                    world,
+                    pos,
+                    ChunkStatus::StructureStarts,
+                    ChunkTicketKind::Map,
+                )
+                .await?;
                 if self
                     .try_claim(&loaded, &key, ClaimTarget::Origin(origin))
                     .await?

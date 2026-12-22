@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::maps::structures::MapStructureSearch;
+use crate::worldgen::structure::locate::StructureSearch;
 
 struct SearchResult {
     target: BlockPos,
@@ -20,7 +20,7 @@ fn run_search(fixture: &VanillaFixture, ahead: bool) -> SearchResult {
     let origin = BlockPos::new(empty.x * 16 + 8, test.world.sea_level, empty.z * 16 + 8);
     let runtime = Arc::clone(&test.runtime);
     let result = runtime.block_on(async {
-        let search = MapStructureSearch::new(
+        let search = StructureSearch::new(
             &test.world,
             &[&vanilla_structures::STRUCTURE_BURIED_TREASURE],
             origin,
@@ -33,7 +33,7 @@ fn run_search(fixture: &VanillaFixture, ahead: bool) -> SearchResult {
             1
         };
         let start = Instant::now();
-        let target = test
+        let (target, _) = test
             .drive(search.find(50, limit))
             .await
             .expect("structure search")

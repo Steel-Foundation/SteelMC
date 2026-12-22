@@ -14,13 +14,14 @@ use steel_registry::{
 use steel_utils::{BlockPos, ChunkPos, locks::SyncMutex};
 use steel_worldgen::biomes::obfuscate_biome_seed;
 
-use super::{MAP_SIZE, MapItemSavedData, chunk_io::MapChunk};
+use super::{MAP_SIZE, MapItemSavedData};
 use crate::{
     bootstrap::init_globals,
     chunk::{
         Chunk,
         chunk_request::ChunkTicketKind,
         chunk_ticket_manager::ticket_level_for_status,
+        loaded_chunk::LoadedChunk,
         paletted_container::BiomePalette,
         section::{ChunkSection, Sections},
         status::ChunkStatus,
@@ -127,7 +128,11 @@ fn existing_biome_work_resumes_on_readiness_or_demotion_without_expanding_the_lo
             .read_sync(&pos, |_, holder| Arc::clone(holder))
             .expect("existing permitted holder");
         let count = world.chunk_map.chunks.len();
-        let mut future = pin!(MapChunk::load_if_present(world, pos, ChunkStatus::Biomes));
+        let mut future = pin!(LoadedChunk::load_if_present(
+            world,
+            pos,
+            ChunkStatus::Biomes
+        ));
         let mut task = Context::from_waker(Waker::noop());
         assert!(future.as_mut().poll(&mut task).is_pending());
         if publish {
