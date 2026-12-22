@@ -73,9 +73,7 @@ impl ConversionType {
     }
 }
 
-/// Sentinel for an inactive conversion or affliction timer.
 const INACTIVE_TIME: i32 = -1;
-/// Vanilla default restored when a saved affliction timer is missing.
 const DEFAULT_AFFLICTION_TIME: i32 = 0;
 
 /// A synchronized conversion flag addressed through an entity data layer.
@@ -112,7 +110,7 @@ pub struct ConversionTracker {
 }
 
 impl ConversionTracker {
-    /// Creates a tracker from vanilla configuration arguments.
+    /// Configures the affliction threshold, conversion duration and post-conversion action.
     #[must_use]
     #[expect(
         clippy::too_many_arguments,
@@ -144,7 +142,7 @@ impl ConversionTracker {
         }
     }
 
-    /// Ticks both timers, converting when the conversion timer elapses.
+    /// Accumulates affliction until conversion begins and cancels it when affliction ends.
     pub fn tick(&mut self, mob: &Mob<'_>) {
         let Some(world) = mob.level() else {
             return;
@@ -189,7 +187,7 @@ impl ConversionTracker {
         (self.conversion_id.set)(&mut *data, converting);
     }
 
-    /// Saves both timer tags.
+    /// Saves both timers, writing inactive timers as `-1`.
     pub fn add_additional_save_data(&self, mob: &Mob<'_>, nbt: &mut NbtCompound) {
         nbt.insert(
             self.conversion_time_tag,
@@ -251,12 +249,12 @@ impl ConversionTracker {
         self.set_converting(mob, true);
     }
 
-    /// Sets the affliction timer, as used by tests and commands.
+    /// Overrides accumulated affliction time without starting conversion.
     pub const fn set_affliction_time(&mut self, affliction_time: i32) {
         self.affliction_time = affliction_time;
     }
 
-    /// Sets the conversion timer, as used by tests and commands.
+    /// Overrides remaining conversion time without changing the synced flag.
     pub const fn set_conversion_time(&mut self, conversion_time: i32) {
         self.conversion_time = conversion_time;
     }

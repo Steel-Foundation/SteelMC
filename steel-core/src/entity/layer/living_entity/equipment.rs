@@ -14,9 +14,7 @@ use crate::behavior::{ITEM_BEHAVIORS, apply_use_remainder, tick_consumable_use};
 use crate::entity::prelude::*;
 use crate::entity::{LivingEntityRef, Mob};
 
-/// Synced using item flag.
 const USING_ITEM_FLAG: i8 = 1;
-/// Synced off hand flag.
 const OFF_HAND_ACTIVE_ITEM_FLAG: i8 = 1 << 1;
 
 impl Living<'_> {
@@ -134,7 +132,7 @@ impl Living<'_> {
         }
     }
 
-    /// Returns the hand driving active item use.
+    /// Returns the active hand, if an item is in use.
     #[must_use]
     pub fn active_item_use_hand(&self) -> Option<InteractionHand> {
         self.is_using_item().then(|| self.get_used_item_hand())
@@ -147,7 +145,7 @@ impl Living<'_> {
             .unwrap_or(false)
     }
 
-    /// Returns the hand driving active item use.
+    /// Returns the hand indicated by the synced off-hand flag.
     #[must_use]
     pub fn get_used_item_hand(&self) -> InteractionHand {
         if self
@@ -201,7 +199,7 @@ impl Living<'_> {
         duration - self.living_base().use_item_remaining()
     }
 
-    /// One tick of vanilla updatingUsingItem.
+    /// Adopts the current hand stack if its item type matches and advances the use timer.
     pub fn updating_using_item(&self) {
         if !self.is_using_item() {
             return;
@@ -245,7 +243,6 @@ impl Living<'_> {
         } else {
             let mut stack = use_item;
             behavior.on_use_tick(&world, user, &mut stack, remaining);
-            // Vanilla drops stack edits once a hook releases use.
             if !self.is_using_item() {
                 return;
             }
@@ -442,7 +439,7 @@ impl Living<'_> {
     }
 }
 
-/// Runs kinetic weapon contact damage. Mobs are pending a shared stab attack.
+/// Mob kinetic weapon contact damage awaits a shared stab attack.
 pub const fn tick_kinetic_weapon<E: Parts>(
     _entity: &E,
     _kinetic_weapon: &KineticWeapon,
@@ -452,10 +449,10 @@ pub const fn tick_kinetic_weapon<E: Parts>(
 ) {
 }
 
-/// Notifies the client that active item use completed.
+/// The item-use completion packet is specific to server players.
 pub const fn send_use_item_complete<E: Parts>(_entity: &E) {}
 
-/// Applies the used stack cooldown.
+/// Item-use cooldowns apply only to players.
 pub const fn apply_item_use_cooldown<E: Parts>(_entity: &E, _stack: &ItemStack) {}
 
 /// Checks if the entity is blocking with a shield or similar item.
@@ -514,7 +511,7 @@ pub const fn does_emit_equip_event<E: Parts>(_entity: &E, _slot: EquipmentSlot) 
     true
 }
 
-/// Runs vanilla's equippable `ItemStack.interactLivingEntity` branch.
+/// Equips one of the player's held items into an empty slot on this entity.
 pub fn interact_living_entity_with_equippable<E: Parts>(
     entity: &E,
     player: &Player,
@@ -562,7 +559,6 @@ pub fn interact_living_entity_with_equippable<E: Parts>(
     if let Some(mob) = living.cast::<Mob<'_>>() {
         mob.set_guaranteed_drop(slot);
     }
-    // TODO: Emit EQUIP game event once game-event dispatch is implemented.
     InteractionResult::Success
 }
 

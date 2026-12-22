@@ -334,7 +334,6 @@ impl Player {
 
         self.living()
             .on_equip_item(slot, &ItemStack::empty(), &equipped);
-        // TODO: Emit EQUIP game event once game-event dispatch is implemented.
         InteractionResult::Success
     }
 
