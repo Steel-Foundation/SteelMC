@@ -301,7 +301,16 @@ impl World {
     }
 
     pub(crate) fn biome_at(&self, pos: BlockPos) -> Option<BiomeRef> {
-        let biome_zoom_seed = obfuscate_biome_seed(self.seed());
+        self.biome_at_with_zoom_seed(obfuscate_biome_seed(self.seed()), pos)
+    }
+
+    /// [`Self::biome_at`] with a caller-supplied zoom seed, for callers that
+    /// already hold the `level_data` lock and must not take it again.
+    pub(super) fn biome_at_with_zoom_seed(
+        &self,
+        biome_zoom_seed: i64,
+        pos: BlockPos,
+    ) -> Option<BiomeRef> {
         let mut missing_chunk = false;
         let biome_id = fuzzed_biome_at_block(biome_zoom_seed, pos, |quart| {
             self.noise_biome_id(quart.x, quart.y, quart.z)

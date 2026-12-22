@@ -43,6 +43,7 @@ use steel_utils::{BlockPos, Downcast as _, ErasedType, Identifier};
 
 use super::World;
 use super::clock::WorldClockManager;
+use super::obfuscate_biome_seed;
 pub use weather_attributes::WeatherLayer;
 
 /// Samples every layered environment attribute of a world.
@@ -321,12 +322,35 @@ impl EnvironmentAttributeReader<'_> {
     fn with_context<R>(&self, sample: impl FnOnce(&EnvironmentSampleContext<'_>) -> R) -> R {
         let (rain_level, thunder_level) = self.world.weather_levels();
         let level_data = self.world.level_data.read();
+        let biomes = LockedWorldBiomes {
+            world: self.world,
+            biome_zoom_seed: obfuscate_biome_seed(level_data.data().seed),
+        };
         sample(&EnvironmentSampleContext {
             clocks: level_data.world_clocks(),
             rain_level,
             thunder_level,
-            biomes: self.world,
+            biomes: &biomes,
         })
+    }
+}
+
+/// A world's biomes for sampling while its `level_data` read lock is held.
+///
+/// Takes the zoom seed from the held guard so full-resolution biome lookups
+/// never read-lock `level_data` again, which deadlocks once a writer queues.
+struct LockedWorldBiomes<'a> {
+    world: &'a World,
+    biome_zoom_seed: i64,
+}
+
+impl BiomeSource for LockedWorldBiomes<'_> {
+    fn noise_biome(&self, quart_x: i32, quart_y: i32, quart_z: i32) -> Option<BiomeRef> {
+        BiomeSource::noise_biome(self.world, quart_x, quart_y, quart_z)
+    }
+
+    fn biome(&self, pos: BlockPos) -> Option<BiomeRef> {
+        self.world.biome_at_with_zoom_seed(self.biome_zoom_seed, pos)
     }
 }
 
