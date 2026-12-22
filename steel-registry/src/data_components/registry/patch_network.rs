@@ -66,6 +66,7 @@ impl ReadFrom for DataComponentPatch {
         let mut patch = Self::new();
 
         // Read added components
+        // Don't log in this loop: the input is client-controlled and it will spam the log.
         for _ in 0..added_count {
             let type_id = read_non_negative_varint(data, "component type id")?;
 
