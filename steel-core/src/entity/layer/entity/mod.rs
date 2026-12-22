@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use glam::Vec3Swizzles;
 use rand::{RngExt, rng};
 
 use steel_math::DEGREE_90;
@@ -979,7 +980,7 @@ pub(crate) fn apply_entity_look_at(entity: &dyn Entity, from_anchor: EntityAncho
 
 fn look_at_rotation(from: DVec3, target: DVec3) -> (f32, f32) {
     let delta = target - from;
-    let horizontal = (delta.x * delta.x + delta.z * delta.z).sqrt();
+    let horizontal = delta.xz().length();
     let pitch = wrap_degrees(-trig::atan2_degrees(delta.y, horizontal));
     let yaw = wrap_degrees(trig::atan2_degrees(delta.z, delta.x) - DEGREE_90);
     (yaw, pitch)

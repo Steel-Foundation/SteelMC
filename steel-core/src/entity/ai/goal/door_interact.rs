@@ -1,3 +1,4 @@
+use steel_math::length_squared_2d;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::BlockStateProperties;
 use steel_utils::BlockPos;
@@ -178,7 +179,7 @@ fn distance_to_door_sqr(mob: &Mob<'_>, door_pos: BlockPos) -> f64 {
     let position = mob.position();
     let dx = f64::from(door_pos.x()) - position.x;
     let dz = f64::from(door_pos.z()) - position.z;
-    dx * dx + dz * dz
+    length_squared_2d(dx, dz)
 }
 
 #[cfg(test)]

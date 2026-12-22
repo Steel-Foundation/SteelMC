@@ -5,7 +5,7 @@
 
 use core::mem;
 
-use steel_math::squared_distance;
+use steel_math::{length_squared_2d, squared_distance};
 use steel_registry::vanilla_block_entity_types;
 use steel_registry::vanilla_block_tags::BlockTag;
 
@@ -732,7 +732,7 @@ impl FeatureDecorationRunner {
             if spreader.is_world_generation {
                 let dx = i64::from(origin.x()) - i64::from(neighbor.x());
                 let dz = i64::from(origin.z()) - i64::from(neighbor.z());
-                if dx * dx + dz * dz > SculkChargeCursor::MAX_WORLDGEN_SPREAD_SQUARED {
+                if length_squared_2d(dx, dz) > SculkChargeCursor::MAX_WORLDGEN_SPREAD_SQUARED {
                     continue;
                 }
             }

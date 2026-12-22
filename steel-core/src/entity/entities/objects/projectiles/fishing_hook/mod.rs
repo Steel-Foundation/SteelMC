@@ -6,7 +6,7 @@
 use std::f32::consts::PI;
 use std::sync::Arc;
 
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
 use rand::{RngExt, rng};
 
 use steel_macros::entity_behavior;
@@ -205,7 +205,7 @@ impl FishingHookEntity {
         );
         self.set_velocity(movement);
 
-        let horizontal_distance = (movement.x * movement.x + movement.z * movement.z).sqrt();
+        let horizontal_distance = movement.xz().length();
         self.set_rotation((
             trig::atan2_degrees(movement.x, movement.z),
             trig::atan2_degrees(movement.y, horizontal_distance),

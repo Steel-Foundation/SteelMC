@@ -9,6 +9,7 @@ use std::{mem, sync::Arc};
 use glam::DVec3;
 use rustc_hash::FxHashSet;
 
+use steel_math::length_squared_2d;
 use steel_protocol::packets::game::{
     AttributeSnapshot, CAddEntity, CRemoveEntities, CSetEntityData, CSetEntityLink,
     CSetEntityMotion, CSetEquipment, CSetPassengers, CUpdateAttributes, EquipmentSlotItem,
@@ -874,7 +875,7 @@ fn is_within_tracking_distance(
     let visible_radius = tracking_range.visible_radius(player_view_distance);
     let x = player_pos.x - entity_pos.x;
     let z = player_pos.z - entity_pos.z;
-    x * x + z * z <= visible_radius * visible_radius
+    length_squared_2d(x, z) <= visible_radius * visible_radius
 }
 
 fn effective_tracking_range(

@@ -1,3 +1,5 @@
+use steel_math::length_squared_2d;
+
 use crate::worldgen::feature::prelude::*;
 use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
@@ -20,7 +22,7 @@ impl FeatureDecorationRunner {
             |column_pos| {
                 let dx = column_pos.x() - origin.x();
                 let dz = column_pos.z() - origin.z();
-                if dx * dx + dz * dz <= radius * radius {
+                if length_squared_2d(dx, dz) <= radius * radius {
                     placed_any |= Self::place_disk_column(
                         region, registry, random, config, top, bottom, column_pos,
                     );

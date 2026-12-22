@@ -1,4 +1,4 @@
-use steel_math::{squared_distance, squared_distance_center};
+use steel_math::{length_squared_2d, squared_distance, squared_distance_center};
 
 use super::*;
 
@@ -461,7 +461,7 @@ impl World {
             let max = size.ceil() as i32;
             for x in min..=max {
                 for z in min..=max {
-                    if (x * x + z * z) as f32 <= (size + 1.0) * (size + 1.0)
+                    if length_squared_2d(x, z) as f32 <= (size + 1.0) * (size + 1.0)
                         && !self.set_block(
                             origin.offset(x, y, z),
                             end_stone,
