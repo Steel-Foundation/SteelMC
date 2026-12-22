@@ -42,6 +42,9 @@ use crate::player::player_inventory::Prediction;
 use crate::player::{Player, player_inventory::EquipmentSwapResult};
 use crate::world::World;
 
+/// Default active-use duration in ticks (one hour of game time).
+pub const DEFAULT_USE_DURATION: i32 = 72_000;
+
 /// Attributes weapon durability loss to the hand that fired the projectile.
 const fn equipment_slot(hand: InteractionHand) -> EquipmentSlot {
     match hand {
@@ -182,6 +185,7 @@ pub trait ProjectileWeaponItem: Send + Sync {
             }
 
             // Damage the weapon even when the projectile could not be spawned.
+
             let durability = self.get_durability_use(&projectile);
             let weapon_item = weapon.item();
             if weapon.hurt_and_break(durability, shooter.has_infinite_materials()) {
@@ -425,7 +429,7 @@ pub trait ItemBehavior: Send + Sync {
         if let Some(consumable) = stack.get(CONSUMABLE) {
             consumable.consume_ticks()
         } else if stack.has(BLOCKS_ATTACKS) || stack.has(KINETIC_WEAPON) {
-            72000
+            DEFAULT_USE_DURATION
         } else {
             0
         }
