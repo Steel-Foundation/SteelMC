@@ -7,22 +7,17 @@ use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{
     BlockStateProperties, BoolProperty, Direction, IntProperty,
 };
-use steel_registry::feature::ConfiguredFeatureKind;
 use steel_registry::vanilla_block_tags::BlockTag;
-use steel_registry::{REGISTRY, vanilla_blocks, vanilla_configured_features};
-use steel_utils::random::worldgen_random::WorldgenRandom;
+use steel_registry::vanilla_blocks;
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
-use steel_worldgen::biomes::obfuscate_biome_seed;
 
 use super::vegetation_block::{survival_update_shape, vegetation_can_survive};
-use super::{BlockRef, Vegetation};
+use super::{BlockRef, TreeGrower, Vegetation};
 use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
 use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
 use crate::behavior::context::BlockPlaceContext;
 use crate::world::{LevelAccessor, LevelReader, ScheduledTickAccess, World};
-use crate::worldgen::feature::FeatureDecorationRunner;
-use crate::worldgen::feature::no_nested_features;
 
 /// Mangrove propagule block behavior.
 #[block_behavior]
@@ -37,7 +32,6 @@ const WATERLOGGED: &BoolProperty = &BlockStateProperties::WATERLOGGED;
 const MAX_AGE: u8 = 4;
 const RANDOM_GROWTH_BOUND: u32 = 7;
 const BONEMEAL_SUCCESS_CHANCE: f32 = 0.45;
-const TALL_MANGROVE_CHANCE: f32 = 0.85;
 
 impl MangrovePropaguleBlock {
     /// Creates a new mangrove propagule block behavior.
@@ -74,54 +68,11 @@ impl MangrovePropaguleBlock {
         )
     }
 
-    fn grow_tree(
-        world: &Arc<World>,
-        pos: BlockPos,
-        state: BlockStateId,
-        rng: &mut dyn Rng,
-    ) -> bool {
-        let feature = if rng.random::<f32>() < TALL_MANGROVE_CHANCE {
-            &*vanilla_configured_features::TALL_MANGROVE
-        } else {
-            &*vanilla_configured_features::MANGROVE
-        };
-        let ConfiguredFeatureKind::Tree(config) = &feature.kind else {
-            return false;
-        };
-        let replacement = if state.get_value(WATERLOGGED) {
-            vanilla_blocks::WATER.default_state()
-        } else {
-            vanilla_blocks::AIR.default_state()
-        };
-        world.set_block(pos, replacement, UpdateFlags::UPDATE_NONE);
-
-        let mut worldgen_random = WorldgenRandom::from_seed(rng.random());
-        let mut level = Arc::clone(world);
-        let placed = FeatureDecorationRunner::place_tree_feature(
-            &mut level,
-            &REGISTRY,
-            &mut worldgen_random,
-            config,
-            pos,
-            obfuscate_biome_seed(world.seed()),
-            no_nested_features,
-        );
-
-        if placed {
-            if world.get_block_state(pos) == replacement {
-                world.send_block_updated(pos);
-            }
-        } else {
-            world.set_block(pos, state, UpdateFlags::UPDATE_NONE);
-        }
-        placed
-    }
-
     fn advance_tree(world: &Arc<World>, pos: BlockPos, state: BlockStateId, rng: &mut dyn Rng) {
         if state.get_value(STAGE) == 0 {
             world.set_block(pos, state.set_value(STAGE, 1), UpdateFlags::UPDATE_NONE);
         } else {
-            Self::grow_tree(world, pos, state, rng);
+            TreeGrower::Mangrove.grow_tree(world, pos, state, rng);
         }
     }
 
@@ -429,7 +380,7 @@ mod tests {
         assert!(world.set_block(pos, state, UpdateFlags::UPDATE_NONE));
         let placed = (0..64).any(|seed| {
             let mut rng = StdRng::seed_from_u64(seed);
-            MangrovePropaguleBlock::grow_tree(world, pos, state, &mut rng)
+            TreeGrower::Mangrove.grow_tree(world, pos, state, &mut rng)
         });
 
         assert!(placed);
