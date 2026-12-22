@@ -477,10 +477,10 @@ impl BlockPos {
         self.squared_distance_center(position) < distance * distance
     }
 
-    /// Returns whether the squared integer distance to `other` is below `distance` squared.
+    /// Returns whether `other` is closer than `distance`.
     #[must_use]
     pub fn closer_than(&self, other: BlockPos, distance: f64) -> bool {
-        (self.squared_distance(other) as f64) < distance * distance
+        self.0.as_dvec3().distance_squared(other.0.as_dvec3()) < distance * distance
     }
 
     /// Creates a `BlockPos` containing the given floating-point coordinates.
@@ -819,5 +819,11 @@ mod tests {
         assert!(pos.closer_than(BlockPos::new(3, 64, 3), 5.0));
         assert!(!pos.closer_than(BlockPos::new(3, 64, 4), 5.0));
         assert!(pos.closer_than(BlockPos::new(-3, 60, 0), 5.1));
+    }
+
+    #[test]
+    fn closer_than_rejects_extreme_coordinates_without_overflow() {
+        let far = BlockPos::new(i32::MAX, i32::MAX, i32::MAX);
+        assert!(!BlockPos::ZERO.closer_than(far, 1.0));
     }
 }
