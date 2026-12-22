@@ -535,18 +535,13 @@ impl<'a> WorldGenRegion<'a> {
                         Self::biome_quart_y_indices(self.min_y(), section_count, parent_y);
                     let (sec1, _) =
                         Self::biome_quart_y_indices(self.min_y(), section_count, parent_y + 1);
-                    if let BiomePalette::Homogeneous(id0) = sections.sections[sec0].read().biomes {
-                        if sec0 == sec1 {
-                            return Some(id0);
-                        }
-                        if let BiomePalette::Homogeneous(id1) =
-                            sections.sections[sec1].read().biomes
-                            && id0 == id1
-                        {
-                            return Some(id0);
-                        }
-                    }
-                    None
+                    let uniform_in = |section: usize| match sections.sections[section].read().biomes
+                    {
+                        BiomePalette::Homogeneous(id) => Some(id),
+                        _ => None,
+                    };
+                    let id = uniform_in(sec0)?;
+                    (sec0 == sec1 || uniform_in(sec1) == Some(id)).then_some(id)
                 });
             if let Some(id) = uniform_biome {
                 return id;
@@ -1397,10 +1392,13 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
         local_z: usize,
         state: BlockStateId,
     ) -> BlockStateId {
-        let Some(status) = holder.published_status() else {
+        let Some((status, chunk)) = holder
+            .published_status()
+            .and_then(|status| Some((status, holder.try_chunk(status)?)))
+        else {
             panic!("worldgen chunk data cannot lose its published status");
         };
-        if status < ChunkStatus::InitializeLight {
+        if !chunk.tracks_generation_writes(status) {
             return section.set_block_state_for_generation(local_x, local_y, local_z, state);
         }
 
