@@ -507,6 +507,7 @@ impl RegionStoreCore {
                 .create_new(true)
                 .open(&temp_path)?;
             temp_file.write_all(&header_page)?;
+            temp_file.sync_all()?;
             drop(temp_file);
             std_fs::rename(&temp_path, &path)?;
             Ok(())
@@ -676,7 +677,8 @@ impl RegionStoreCore {
         sync_data_before_header: bool,
     ) -> io::Result<()> {
         let dirty_count = handle.dirty_count();
-        if dirty_count > 0 {
+        let header_written = dirty_count > 0;
+        if header_written {
             if sync_data_before_header {
                 handle.file.sync_data()?;
             }
@@ -710,6 +712,11 @@ impl RegionStoreCore {
             let sector_size = self.config.sector_size_usize();
             let max_end = handle.committed_table.max_end_sector(sector_size);
             if max_end < handle.file_sectors {
+                // The rewritten header must be durable before the file shrinks, or a crash
+                // can leave the old table pointing past the new end of the file.
+                if header_written {
+                    handle.file.sync_data()?;
+                }
                 handle
                     .file
                     .set_len(u64::from(max_end) * sector_size as u64)?;

@@ -393,6 +393,12 @@ impl World {
                     );
                     self.entity_load_notify.notify_waiters();
                 }
+                EntityChunkSaveAction::UnloadOnly {
+                    unloaded_entities,
+                    tracking_stopped,
+                } => {
+                    self.detach_unloaded_entities(unloaded_entities, tracking_stopped);
+                }
                 EntityChunkSaveAction::RequestLoad => {
                     self.request_entity_chunk_load(pos);
                 }
@@ -431,6 +437,17 @@ impl World {
             }
         }
 
+        self.detach_unloaded_entities(unloaded_entities, tracking_stopped);
+
+        queued_seq.is_some()
+    }
+
+    /// Stops tracking and detaches entities the manager already removed on chunk unload.
+    fn detach_unloaded_entities(
+        &self,
+        unloaded_entities: Vec<SharedEntity>,
+        tracking_stopped: Vec<SharedEntity>,
+    ) {
         for entity in tracking_stopped {
             self.remove_entity_from_tracker(entity.as_ref());
         }
@@ -441,8 +458,6 @@ impl World {
                 living.clear_combat_history();
             }
         }
-
-        queued_seq.is_some()
     }
 
     /// Runs one tick-thread entity save pass without blocking on in-flight loot.
@@ -486,6 +501,12 @@ impl World {
                     ) {
                         saved += 1;
                     }
+                }
+                EntityChunkSaveAction::UnloadOnly {
+                    unloaded_entities,
+                    tracking_stopped,
+                } => {
+                    self.detach_unloaded_entities(unloaded_entities, tracking_stopped);
                 }
                 EntityChunkSaveAction::RequestLoad => {
                     needs_load.push(pos);

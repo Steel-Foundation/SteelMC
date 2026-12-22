@@ -251,6 +251,9 @@ impl ChunkMap {
             return;
         };
 
+        // Begin the batch before claiming holders so a concurrent `save_all_chunks` cutoff
+        // always covers any chunk this batch takes.
+        let unload_batch = self.in_flight_unload_saves.begin();
         let mut dirty_batch = Vec::new();
         let mut finalized = Vec::new();
         {
@@ -279,11 +282,12 @@ impl ChunkMap {
             });
         }
 
-        if !dirty_batch.is_empty() {
+        if dirty_batch.is_empty() {
+            drop(unload_batch);
+        } else {
             let map_clone = Arc::clone(self);
             let save_world = Arc::clone(&world);
             let token = self.task_tracker.token();
-            let unload_batch = self.in_flight_unload_saves.begin();
             self.chunk_encoding_pool.spawn(move || {
                 let _token = token;
                 let unload_batch = unload_batch;
