@@ -350,7 +350,8 @@ impl BiomeSource for LockedWorldBiomes<'_> {
     }
 
     fn biome(&self, pos: BlockPos) -> Option<BiomeRef> {
-        self.world.biome_at_with_zoom_seed(self.biome_zoom_seed, pos)
+        self.world
+            .biome_at_with_zoom_seed(self.biome_zoom_seed, pos)
     }
 }
 
