@@ -187,205 +187,205 @@
   },
   {
     "id": 31,
+    "key": "minecraft:freezing",
+    "override_limiter": false,
+    "options_type": "simple"
+  },
+  {
+    "id": 32,
     "key": "minecraft:gust",
     "override_limiter": true,
     "options_type": "simple"
   },
   {
-    "id": 32,
+    "id": 33,
     "key": "minecraft:small_gust",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 33,
+    "id": 34,
     "key": "minecraft:gust_emitter_large",
     "override_limiter": true,
     "options_type": "simple"
   },
   {
-    "id": 34,
+    "id": 35,
     "key": "minecraft:gust_emitter_small",
     "override_limiter": true,
     "options_type": "simple"
   },
   {
-    "id": 35,
+    "id": 36,
     "key": "minecraft:sonic_boom",
     "override_limiter": true,
     "options_type": "simple"
   },
   {
-    "id": 36,
+    "id": 37,
     "key": "minecraft:falling_dust",
     "override_limiter": false,
     "options_type": "block"
   },
   {
-    "id": 37,
+    "id": 38,
     "key": "minecraft:firework",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 38,
+    "id": 39,
     "key": "minecraft:fishing",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 39,
+    "id": 40,
     "key": "minecraft:flame",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 40,
+    "id": 41,
     "key": "minecraft:infested",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 41,
+    "id": 42,
     "key": "minecraft:cherry_leaves",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 42,
+    "id": 43,
     "key": "minecraft:pale_oak_leaves",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 43,
+    "id": 44,
     "key": "minecraft:red_poplar_leaves",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 44,
+    "id": 45,
     "key": "minecraft:orange_poplar_leaves",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 45,
+    "id": 46,
     "key": "minecraft:yellow_poplar_leaves",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 46,
+    "id": 47,
     "key": "minecraft:tinted_leaves",
     "override_limiter": false,
     "options_type": "color"
   },
   {
-    "id": 47,
+    "id": 48,
     "key": "minecraft:sculk_soul",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 48,
+    "id": 49,
     "key": "minecraft:sculk_charge",
     "override_limiter": true,
     "options_type": "sculk_charge"
   },
   {
-    "id": 49,
+    "id": 50,
     "key": "minecraft:sculk_charge_pop",
     "override_limiter": true,
     "options_type": "simple"
   },
   {
-    "id": 50,
+    "id": 51,
     "key": "minecraft:soul_fire_flame",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 51,
+    "id": 52,
     "key": "minecraft:soul",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 52,
+    "id": 53,
     "key": "minecraft:flash",
     "override_limiter": false,
     "options_type": "color"
   },
   {
-    "id": 53,
+    "id": 54,
     "key": "minecraft:happy_villager",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 54,
+    "id": 55,
     "key": "minecraft:composter",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 55,
+    "id": 56,
     "key": "minecraft:heart",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 56,
+    "id": 57,
     "key": "minecraft:instant_effect",
     "override_limiter": false,
     "options_type": "spell"
   },
   {
-    "id": 57,
+    "id": 58,
     "key": "minecraft:item",
     "override_limiter": false,
     "options_type": "item"
   },
   {
-    "id": 58,
+    "id": 59,
     "key": "minecraft:vibration",
     "override_limiter": true,
     "options_type": "vibration"
   },
   {
-    "id": 59,
+    "id": 60,
     "key": "minecraft:trail",
     "override_limiter": false,
     "options_type": "trail"
   },
   {
-    "id": 60,
+    "id": 61,
     "key": "minecraft:pause_mob_growth",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 61,
+    "id": 62,
     "key": "minecraft:reset_mob_growth",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 62,
+    "id": 63,
     "key": "minecraft:item_slime",
     "override_limiter": false,
     "options_type": "simple"
   },
   {
-    "id": 63,
-    "key": "minecraft:item_cobweb",
-    "override_limiter": false,
-    "options_type": "simple"
-  },
-  {
     "id": 64,
-    "key": "minecraft:item_snowball",
+    "key": "minecraft:item_cobweb",
     "override_limiter": false,
     "options_type": "simple"
   },
@@ -501,13 +501,13 @@
     "id": 83,
     "key": "minecraft:current_down",
     "override_limiter": false,
-    "options_type": "simple"
+    "options_type": "water_current_down"
   },
   {
     "id": 84,
     "key": "minecraft:bubble_column_up",
     "override_limiter": false,
-    "options_type": "simple"
+    "options_type": "bubble_column_up"
   },
   {
     "id": 85,

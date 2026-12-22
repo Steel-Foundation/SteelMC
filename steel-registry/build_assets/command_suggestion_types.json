@@ -1,0 +1,22 @@
+[
+  {
+    "id": 0,
+    "key": "minecraft:ask_server"
+  },
+  {
+    "id": 1,
+    "key": "minecraft:available_sounds"
+  },
+  {
+    "id": 2,
+    "key": "minecraft:summonable_entities"
+  },
+  {
+    "id": 3,
+    "key": "minecraft:post_effects"
+  },
+  {
+    "id": 4,
+    "key": "minecraft:literal"
+  }
+]
