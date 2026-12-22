@@ -293,7 +293,6 @@ impl LightSectionReadCache<'_> {
     }
 
     /// Returns the block state for a cached light block, or air for missing sections.
-    #[inline]
     #[must_use]
     pub fn get_block_state(&self, cached_block: CachedLightBlock) -> BlockStateId {
         let Some(section) = self.sections.get_slot(cached_block.section_slot) else {
@@ -304,7 +303,8 @@ impl LightSectionReadCache<'_> {
             return Self::air();
         }
 
-        section.states().get_at_index(cached_block.local_index)
+        let (local_x, local_y, local_z) = local_block_coords(cached_block.local_index);
+        section.states().get(local_x, local_y, local_z)
     }
 
     /// Returns whether a cached section exists and is non-empty.
@@ -398,28 +398,12 @@ impl LightLayerEdit<'_> {
     }
 
     /// Returns an edited light value for a cached light block.
-    #[inline]
     #[must_use]
     pub fn get(&self, cached_block: CachedLightBlock) -> u8 {
         self.get_at_section_index(cached_block.section_slot, cached_block.local_index)
     }
 
-    /// Returns an edited light value when the block's cached section is present and non-missing.
-    #[inline]
-    #[must_use]
-    pub fn get_if_non_missing(&self, cached_block: CachedLightBlock) -> Option<u8> {
-        let section = self.section_edit(cached_block.section_slot)?;
-        if matches!(section.section, LightSection::Missing) {
-            return None;
-        }
-        Some(get_section_value(
-            &section.section,
-            cached_block.local_index,
-        ))
-    }
-
     /// Returns whether a cached block has a non-missing edited section.
-    #[inline]
     #[must_use]
     pub fn has_non_missing(&self, cached_block: CachedLightBlock) -> bool {
         self.section_edit(cached_block.section_slot)
@@ -663,7 +647,6 @@ impl LightLayerEdit<'_> {
     }
 
     /// Returns an edited light value for a section slot and local light index.
-    #[inline]
     #[must_use]
     pub fn get_at_section_index(&self, section_slot: usize, local_index: usize) -> u8 {
         let Some(section) = self.section_edit(section_slot) else {
@@ -675,7 +658,6 @@ impl LightLayerEdit<'_> {
     /// Sets an edited light value for a cached light block.
     ///
     /// Returns false when no writable non-missing section was cached for the block.
-    #[inline]
     pub fn set(&mut self, cached_block: CachedLightBlock, level: u8) -> bool {
         self.set_at_section_index(cached_block.section_slot, cached_block.local_index, level)
     }
@@ -683,7 +665,6 @@ impl LightLayerEdit<'_> {
     /// Sets an edited light value for a section slot and local light index.
     ///
     /// Returns false when no writable non-missing section was cached for the slot.
-    #[inline]
     pub fn set_at_section_index(
         &mut self,
         section_slot: usize,
@@ -826,7 +807,6 @@ impl LightLayerEdit<'_> {
         was_missing
     }
 
-    #[inline]
     fn section_edit(&self, section_slot: usize) -> Option<&LightSectionEdit> {
         let entry = self.sections.get_slot(section_slot)?;
         match entry {
@@ -835,7 +815,6 @@ impl LightLayerEdit<'_> {
         }
     }
 
-    #[inline]
     fn section_edit_mut(&mut self, section_slot: usize) -> Option<&mut LightSectionEdit> {
         let entry = self.sections.get_slot(section_slot)?;
         match entry {

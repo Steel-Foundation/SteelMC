@@ -4,11 +4,12 @@
 //! stay inside the stage's block-state write radius. `WorldGenRegion` centralizes that
 //! contract so feature, structure, and vegetation code cannot bypass the chunk pyramid.
 
-use std::{cell::RefCell, ops::RangeInclusive, sync::Weak, time::Instant};
+use std::{cell::RefCell, sync::Weak, time::Instant};
 
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
 use simdnbt::owned::NbtCompound;
 use small_map::FxSmallMap;
+use smallvec::SmallVec;
 
 use steel_registry::{
     REGISTRY, block_entity_type::BlockEntityTypeRef, blocks::BlockRef,
@@ -32,7 +33,6 @@ use crate::chunk::{
     full_chunk::FullChunkRef,
     heightmap::{Heightmap, HeightmapType},
     light::{ChunkLightData, LightLayer, MAX_LIGHT_LEVEL},
-    paletted_container::BiomePalette,
     section::{SectionHolder, SectionWriteGuard, Sections},
     status::ChunkStatus,
 };
@@ -41,7 +41,6 @@ use crate::world::tick_scheduler::TickPriority;
 use crate::world::{LevelAccessor, LevelReader, ScheduledTickAccess, World};
 use crate::worldgen::feature::instrumentation::OreFeatureStats;
 use crate::worldgen::generator::context::WorldGenContext;
-use crate::worldgen::generator::vanilla::fuzzed_biome_at_block;
 
 /// Chunk-cache backed worldgen view for the current generation step.
 ///
@@ -162,6 +161,16 @@ impl WorldGenAccessMode {
     const fn allows_writes(self) -> bool {
         matches!(self, Self::WritableProto)
     }
+}
+
+// keep four probed chunks inline bigger scans spill to the heap
+const INLINE_PROBED_HEIGHT_CHUNKS: usize = 4;
+
+/// a chunk already reached by the height scan
+struct ProbedHeightChunk {
+    chunk: (i32, i32),
+    /// no cached columns means regular lookups including readonly full chunks
+    columns: Option<[i32; 256]>,
 }
 
 #[derive(Default)]
@@ -403,23 +412,14 @@ impl<'a> WorldGenRegion<'a> {
             return f(chunk);
         };
 
-        let cached_hit = self
-            .chunks
-            .borrow()
-            .get(cache_index)
-            .and_then(Option::as_ref)
-            .filter(|cached| status <= cached.verified_status)
-            .map(|cached| WorldGenChunkRef {
-                holder: cached.holder,
-                chunk: cached.chunk,
-                access_mode: cached.access_mode,
-            });
-        if let Some(chunk_ref) = cached_hit {
-            return f(chunk_ref);
-        }
+        let cache_needs_update = self.chunks.borrow().get(cache_index).is_none_or(|cached| {
+            cached
+                .as_ref()
+                .is_none_or(|cached| status > cached.verified_status)
+        });
 
-        let chunk = self.chunk(chunk_x, chunk_z, status);
-        {
+        if cache_needs_update {
+            let chunk = self.chunk(chunk_x, chunk_z, status);
             let mut chunks = self.chunks.borrow_mut();
             let Some(slot) = chunks.get_mut(cache_index) else {
                 panic!("Worldgen region cache index {cache_index} escaped its storage");
@@ -436,7 +436,15 @@ impl<'a> WorldGenRegion<'a> {
             }
         }
 
-        f(chunk)
+        let chunks = self.chunks.borrow();
+        let Some(Some(cached)) = chunks.get(cache_index) else {
+            panic!("Worldgen region cache failed to store chunk ({chunk_x}, {chunk_z})");
+        };
+        f(WorldGenChunkRef {
+            holder: cached.holder,
+            chunk: cached.chunk,
+            access_mode: cached.access_mode,
+        })
     }
 
     fn chunk_cache_index(&self, chunk_x: i32, chunk_z: i32) -> Option<usize> {
@@ -513,43 +521,6 @@ impl<'a> WorldGenRegion<'a> {
                 .read()
                 .biomes
                 .get(local_quart_x, local_quart_y, local_quart_z)
-        })
-    }
-
-    /// Gets the vanilla-fuzzed biome id at a block position, short-circuiting Voronoi
-    /// fuzzing when all 8 candidate quart corners lie inside homogeneous sections of
-    /// the same biome within the containing chunk.
-    #[must_use]
-    pub(crate) fn fuzzed_biome_id(&self, biome_zoom_seed: i64, pos: BlockPos) -> u16 {
-        let local_x = pos.x() & 15;
-        let local_z = pos.z() & 15;
-        if (2..=13).contains(&local_x) && (2..=13).contains(&local_z) {
-            let chunk_x = SectionPos::block_to_section_coord(pos.x());
-            let chunk_z = SectionPos::block_to_section_coord(pos.z());
-            let uniform_biome =
-                self.with_cached_chunk(chunk_x, chunk_z, ChunkStatus::Biomes, |chunk| {
-                    let sections = chunk.chunk.sections();
-                    let section_count = sections.sections.len();
-                    let parent_y = (pos.y() - 2) >> 2;
-                    let (sec0, _) =
-                        Self::biome_quart_y_indices(self.min_y(), section_count, parent_y);
-                    let (sec1, _) =
-                        Self::biome_quart_y_indices(self.min_y(), section_count, parent_y + 1);
-                    let uniform_in = |section: usize| match sections.sections[section].read().biomes
-                    {
-                        BiomePalette::Homogeneous(id) => Some(id),
-                        _ => None,
-                    };
-                    let id = uniform_in(sec0)?;
-                    (sec0 == sec1 || uniform_in(sec1) == Some(id)).then_some(id)
-                });
-            if let Some(id) = uniform_biome {
-                return id;
-            }
-        }
-
-        fuzzed_biome_at_block(biome_zoom_seed, pos, |quart| {
-            self.noise_biome_id(quart.x, quart.y, quart.z)
         })
     }
 
@@ -788,11 +759,8 @@ impl<'a> WorldGenRegion<'a> {
         })
     }
 
-    /// Returns whether any column in this inclusive rectangle reaches `min_height`.
-    ///
-    /// Visits chunks in x-then-z order so the first lookup per chunk preserves
-    /// normal access validation and cache population order without copying
-    /// cached heightmap arrays.
+    /// any column in this inclusive rectangle reaching `min_height`
+    /// scans x then z the first lookup per chunk keeps normal access and cache order
     #[must_use]
     pub fn any_height_at_least(
         &self,
@@ -801,66 +769,45 @@ impl<'a> WorldGenRegion<'a> {
         (max_x, max_z): (i32, i32),
         min_height: i32,
     ) -> bool {
-        if min_x > max_x || min_z > max_z {
-            return false;
-        }
+        let mut probed: SmallVec<[ProbedHeightChunk; INLINE_PROBED_HEIGHT_CHUNKS]> =
+            SmallVec::new();
 
-        let min_chunk_x = SectionPos::block_to_section_coord(min_x);
-        let max_chunk_x = SectionPos::block_to_section_coord(max_x);
-        let min_chunk_z = SectionPos::block_to_section_coord(min_z);
-        let max_chunk_z = SectionPos::block_to_section_coord(max_z);
-
-        for chunk_x in min_chunk_x..=max_chunk_x {
-            let x0 = min_x.max(chunk_x << 4);
-            let x1 = max_x.min((chunk_x << 4) + 15);
-            for chunk_z in min_chunk_z..=max_chunk_z {
-                let z0 = min_z.max(chunk_z << 4);
-                let z1 = max_z.min((chunk_z << 4) + 15);
-
-                // First lookup validates chunk access and populates the proto cache.
-                if self.height_at(heightmap_type, x0, z0) >= min_height {
+        for x in min_x..=max_x {
+            for z in min_z..=max_z {
+                let chunk = (
+                    SectionPos::block_to_section_coord(x),
+                    SectionPos::block_to_section_coord(z),
+                );
+                let column_index = (x & 15) as usize + (z & 15) as usize * 16;
+                let height = match probed.iter().find(|probed| probed.chunk == chunk) {
+                    Some(ProbedHeightChunk {
+                        columns: Some(columns),
+                        ..
+                    }) => columns[column_index],
+                    Some(_) => self.height_at(heightmap_type, x, z),
+                    None => {
+                        let height = self.height_at(heightmap_type, x, z);
+                        probed.push(ProbedHeightChunk {
+                            chunk,
+                            columns: self.cached_proto_columns(heightmap_type, chunk),
+                        });
+                        height
+                    }
+                };
+                if height >= min_height {
                     return true;
-                }
-                if x0 == x1 && z0 == z1 {
-                    continue;
-                }
-
-                if let Some(found) = self.scan_cached_proto_height_rect(
-                    heightmap_type,
-                    chunk_x,
-                    chunk_z,
-                    (x0 & 15) as usize..=(x1 & 15) as usize,
-                    (z0 & 15) as usize..=(z1 & 15) as usize,
-                    min_height,
-                ) {
-                    if found {
-                        return true;
-                    }
-                    continue;
-                }
-
-                for x in x0..=x1 {
-                    let z_start = if x == x0 { z0 + 1 } else { z0 };
-                    for z in z_start..=z1 {
-                        if self.height_at(heightmap_type, x, z) >= min_height {
-                            return true;
-                        }
-                    }
                 }
             }
         }
         false
     }
 
-    fn scan_cached_proto_height_rect(
+    /// copy the proto chunk columns if `height_at` already cached them
+    fn cached_proto_columns(
         &self,
         heightmap_type: HeightmapType,
-        chunk_x: i32,
-        chunk_z: i32,
-        x_bounds: RangeInclusive<usize>,
-        z_bounds: RangeInclusive<usize>,
-        min_height: i32,
-    ) -> Option<bool> {
+        (chunk_x, chunk_z): (i32, i32),
+    ) -> Option<[i32; 256]> {
         let cache_index = self.chunk_cache_index(chunk_x, chunk_z)?;
         let writable = self
             .chunks
@@ -873,17 +820,7 @@ impl<'a> WorldGenRegion<'a> {
         }
 
         let heightmaps = self.worldgen_heightmaps.borrow();
-        let columns = heightmaps.get(cache_index)?.get(heightmap_type)?;
-        for local_z in z_bounds {
-            let row = &columns[local_z * 16..(local_z + 1) * 16];
-            if row[*x_bounds.start()..=*x_bounds.end()]
-                .iter()
-                .any(|&height| height >= min_height)
-            {
-                return Some(true);
-            }
-        }
-        Some(false)
+        heightmaps.get(cache_index)?.get(heightmap_type).copied()
     }
 
     fn cached_proto_height_at(
