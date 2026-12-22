@@ -5,7 +5,7 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_coral_claw_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         origin: BlockPos,
@@ -16,7 +16,7 @@ impl FeatureDecorationRunner {
         };
 
         let state = coral.default_state();
-        if !Self::place_coral_block(region, registry, random, origin, state) {
+        if !Self::place_coral_block(level, registry, random, origin, state) {
             return false;
         }
 
@@ -50,7 +50,7 @@ impl FeatureDecorationRunner {
             }
 
             for _ in 0..sideway_length {
-                if !Self::place_coral_block(region, registry, random, pos, state) {
+                if !Self::place_coral_block(level, registry, random, pos, state) {
                     break;
                 }
                 pos = pos.relative(segment_direction);
@@ -60,7 +60,7 @@ impl FeatureDecorationRunner {
 
             for _ in 0..inway_length {
                 pos = pos.relative(claw_direction);
-                if !Self::place_coral_block(region, registry, random, pos, state) {
+                if !Self::place_coral_block(level, registry, random, pos, state) {
                     break;
                 }
 
@@ -74,7 +74,7 @@ impl FeatureDecorationRunner {
     }
 
     pub(in crate::worldgen::feature) fn place_coral_mushroom_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         origin: BlockPos,
@@ -99,7 +99,7 @@ impl FeatureDecorationRunner {
                         && (x == 0 || x == width || y == 0 || y == height || z == 0 || z == length)
                         && random.next_f32() >= 0.1
                     {
-                        let _ = Self::place_coral_block(region, registry, random, pos, state);
+                        let _ = Self::place_coral_block(level, registry, random, pos, state);
                     }
                 }
             }
@@ -109,7 +109,7 @@ impl FeatureDecorationRunner {
     }
 
     pub(in crate::worldgen::feature) fn place_coral_tree_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         origin: BlockPos,
@@ -123,7 +123,7 @@ impl FeatureDecorationRunner {
         let mut pos = origin;
         let trunk_height = random.next_i32_bounded(3) + 1;
         for _ in 0..trunk_height {
-            if !Self::place_coral_block(region, registry, random, pos, state) {
+            if !Self::place_coral_block(level, registry, random, pos, state) {
                 return true;
             }
             pos = pos.above();
@@ -139,7 +139,7 @@ impl FeatureDecorationRunner {
             let mut segment_length = 0;
 
             for j in 0..branch_height {
-                if !Self::place_coral_block(region, registry, random, pos, state) {
+                if !Self::place_coral_block(level, registry, random, pos, state) {
                     break;
                 }
                 segment_length += 1;
@@ -155,14 +155,14 @@ impl FeatureDecorationRunner {
     }
 
     fn place_coral_block(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         pos: BlockPos,
         state: BlockStateId,
     ) -> bool {
         let above = pos.above();
-        let target_state = region.block_state(pos);
+        let target_state = level.get_block_state(pos);
         if target_state.get_block() != &vanilla_blocks::WATER
             && !registry
                 .blocks
@@ -171,14 +171,14 @@ impl FeatureDecorationRunner {
             return false;
         }
 
-        if region.block_state(above).get_block() != &vanilla_blocks::WATER {
+        if level.get_block_state(above).get_block() != &vanilla_blocks::WATER {
             return false;
         }
 
-        let _ = region.set_block_state(pos, state, UpdateFlags::UPDATE_ALL);
+        let _ = level.set_block_state(pos, state, UpdateFlags::UPDATE_ALL);
         if random.next_f32() < 0.25 {
             if let Some(coral) = Self::random_block_from_tag(registry, random, BlockTag::CORALS) {
-                let _ = region.set_block_state(
+                let _ = level.set_block_state(
                     above,
                     coral.default_state(),
                     UpdateFlags::UPDATE_CLIENTS,
@@ -189,7 +189,7 @@ impl FeatureDecorationRunner {
             let sea_pickle = vanilla_blocks::SEA_PICKLE
                 .default_state()
                 .set_value(&BlockStateProperties::PICKLES, pickles);
-            let _ = region.set_block_state(above, sea_pickle, UpdateFlags::UPDATE_CLIENTS);
+            let _ = level.set_block_state(above, sea_pickle, UpdateFlags::UPDATE_CLIENTS);
         }
 
         for direction in Self::VANILLA_HORIZONTAL_DIRECTIONS {
@@ -198,7 +198,7 @@ impl FeatureDecorationRunner {
             }
 
             let relative_pos = pos.relative(direction);
-            if region.block_state(relative_pos).get_block() != &vanilla_blocks::WATER {
+            if level.get_block_state(relative_pos).get_block() != &vanilla_blocks::WATER {
                 continue;
             }
 
@@ -213,7 +213,7 @@ impl FeatureDecorationRunner {
                     coral_fan_state = coral_fan_state
                         .set_value(&BlockStateProperties::HORIZONTAL_FACING, direction);
                 }
-                let _ = region.set_block_state(
+                let _ = level.set_block_state(
                     relative_pos,
                     coral_fan_state,
                     UpdateFlags::UPDATE_CLIENTS,

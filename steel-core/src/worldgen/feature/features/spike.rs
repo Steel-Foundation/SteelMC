@@ -8,18 +8,18 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_spike_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &SpikeConfiguration,
         mut origin: BlockPos,
     ) -> bool {
-        while region.block_state(origin).is_air() && origin.y() > region.min_y() + 2 {
+        while level.get_block_state(origin).is_air() && origin.y() > level.min_y() + 2 {
             origin = origin.below();
         }
 
         if !BlockStateProviderEvaluator::test_block_predicate(
-            region,
+            level,
             registry,
             &config.can_place_on,
             origin,
@@ -37,7 +37,7 @@ impl FeatureDecorationRunner {
         let spike_state =
             BlockStateProviderEvaluator::block_state_from_data(registry, &config.state);
         Self::place_spike_body(
-            region,
+            level,
             registry,
             random,
             config,
@@ -46,13 +46,13 @@ impl FeatureDecorationRunner {
             width,
             spike_state,
         );
-        Self::place_spike_base(region, registry, random, config, origin, width, spike_state);
+        Self::place_spike_base(level, registry, random, config, origin, width, spike_state);
 
         true
     }
 
     fn place_spike_body(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &SpikeConfiguration,
@@ -81,7 +81,7 @@ impl FeatureDecorationRunner {
 
                     let positive_offset = origin.offset(x_offset, y_offset, z_offset);
                     Self::place_spike_block_if_replaceable(
-                        region,
+                        level,
                         registry,
                         config,
                         positive_offset,
@@ -91,7 +91,7 @@ impl FeatureDecorationRunner {
                     if y_offset != 0 && new_width > 1 {
                         let negative_offset = origin.offset(x_offset, -y_offset, z_offset);
                         Self::place_spike_block_if_replaceable(
-                            region,
+                            level,
                             registry,
                             config,
                             negative_offset,
@@ -104,7 +104,7 @@ impl FeatureDecorationRunner {
     }
 
     fn place_spike_base(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &SpikeConfiguration,
@@ -122,10 +122,10 @@ impl FeatureDecorationRunner {
                 }
 
                 while cursor.y() > 50 {
-                    let state = region.block_state(cursor);
+                    let state = level.get_block_state(cursor);
                     if !state.is_air()
                         && !BlockStateProviderEvaluator::test_block_predicate(
-                            region,
+                            level,
                             registry,
                             &config.can_replace,
                             cursor,
@@ -135,7 +135,7 @@ impl FeatureDecorationRunner {
                         break;
                     }
 
-                    let _ = region.set_block_state(cursor, spike_state, UpdateFlags::UPDATE_ALL);
+                    let _ = level.set_block_state(cursor, spike_state, UpdateFlags::UPDATE_ALL);
                     cursor = cursor.below();
                     run_length -= 1;
                     if run_length <= 0 {
@@ -148,22 +148,22 @@ impl FeatureDecorationRunner {
     }
 
     fn place_spike_block_if_replaceable(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         config: &SpikeConfiguration,
         pos: BlockPos,
         spike_state: BlockStateId,
     ) {
-        let state = region.block_state(pos);
+        let state = level.get_block_state(pos);
         if state.is_air()
             || BlockStateProviderEvaluator::test_block_predicate(
-                region,
+                level,
                 registry,
                 &config.can_replace,
                 pos,
             )
         {
-            let _ = region.set_block_state(pos, spike_state, UpdateFlags::UPDATE_ALL);
+            let _ = level.set_block_state(pos, spike_state, UpdateFlags::UPDATE_ALL);
         }
     }
 }

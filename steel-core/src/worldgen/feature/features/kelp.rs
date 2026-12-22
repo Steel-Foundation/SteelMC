@@ -3,15 +3,15 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_kelp_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         origin: BlockPos,
     ) -> bool {
         let mut placed = 0;
-        let y = region.height_at(HeightmapType::OceanFloor, origin.x(), origin.z());
+        let y = level.height_at(HeightmapType::OceanFloor, origin.x(), origin.z());
         let mut kelp_pos = BlockPos::new(origin.x(), y, origin.z());
 
-        if region.block_state(kelp_pos).get_block() != &vanilla_blocks::WATER {
+        if level.get_block_state(kelp_pos).get_block() != &vanilla_blocks::WATER {
             return false;
         }
 
@@ -22,25 +22,25 @@ impl FeatureDecorationRunner {
         let height = 1 + random.next_i32_bounded(10);
 
         for h in 0..=height {
-            if region.block_state(kelp_pos).get_block() == &vanilla_blocks::WATER
-                && region.block_state(kelp_pos.above()).get_block() == &vanilla_blocks::WATER
-                && kelp_plant_behavior.can_survive(kelp_plant, region, kelp_pos)
+            if level.get_block_state(kelp_pos).get_block() == &vanilla_blocks::WATER
+                && level.get_block_state(kelp_pos.above()).get_block() == &vanilla_blocks::WATER
+                && kelp_plant_behavior.can_survive(kelp_plant, level, kelp_pos)
             {
                 if h == height {
                     let state = Self::aged_kelp_head(kelp_head, random);
-                    let _ = region.set_block_state(kelp_pos, state, UpdateFlags::UPDATE_CLIENTS);
+                    let _ = level.set_block_state(kelp_pos, state, UpdateFlags::UPDATE_CLIENTS);
                     placed += 1;
                 } else {
                     let _ =
-                        region.set_block_state(kelp_pos, kelp_plant, UpdateFlags::UPDATE_CLIENTS);
+                        level.set_block_state(kelp_pos, kelp_plant, UpdateFlags::UPDATE_CLIENTS);
                 }
             } else if h > 0 {
                 let below = kelp_pos.below();
-                if kelp_head_behavior.can_survive(kelp_head, region, below)
-                    && region.block_state(below.below()).get_block() != &vanilla_blocks::KELP
+                if kelp_head_behavior.can_survive(kelp_head, level, below)
+                    && level.get_block_state(below.below()).get_block() != &vanilla_blocks::KELP
                 {
                     let state = Self::aged_kelp_head(kelp_head, random);
-                    let _ = region.set_block_state(below, state, UpdateFlags::UPDATE_CLIENTS);
+                    let _ = level.set_block_state(below, state, UpdateFlags::UPDATE_CLIENTS);
                     placed += 1;
                 }
                 break;

@@ -87,14 +87,14 @@ impl FeatureDecorationRunner {
     }
 
     fn root_system_space_for_tree(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         config: &RootSystemConfiguration,
         pos: BlockPos,
     ) -> bool {
         let mut column_pos = pos;
         for blocks_above_origin in 1..=config.required_vertical_space_for_tree {
             column_pos = column_pos.above();
-            let state = region.block_state(column_pos);
+            let state = level.get_block_state(column_pos);
             if !Self::root_system_allowed_tree_space(
                 state,
                 blocks_above_origin,
@@ -112,8 +112,8 @@ impl FeatureDecorationRunner {
                 Direction::East,
             ] {
                 let corner_pos = pos.relative_n(direction, config.level_test_distance);
-                let below = region.block_state(corner_pos.below_n(config.max_level_deviation));
-                let above = region.block_state(corner_pos.above_n(config.max_level_deviation));
+                let below = level.get_block_state(corner_pos.below_n(config.max_level_deviation));
+                let above = level.get_block_state(corner_pos.above_n(config.max_level_deviation));
                 if below.is_air() || !above.is_air() {
                     return false;
                 }
@@ -138,7 +138,7 @@ impl FeatureDecorationRunner {
     }
 
     fn place_root_system_dirt(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &RootSystemConfiguration,
@@ -147,7 +147,7 @@ impl FeatureDecorationRunner {
     ) {
         for y in origin.y()..target_height {
             Self::place_root_system_rooted_dirt(
-                region,
+                level,
                 registry,
                 random,
                 config,
@@ -159,7 +159,7 @@ impl FeatureDecorationRunner {
     }
 
     fn place_root_system_rooted_dirt(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &RootSystemConfiguration,
@@ -176,16 +176,16 @@ impl FeatureDecorationRunner {
                     - random.next_i32_bounded(config.root_radius),
             );
 
-            let state = region.block_state(pos);
+            let state = level.get_block_state(pos);
             if Self::block_matches_holder_set(state.get_block(), &config.root_replaceable) {
                 let replacement = BlockStateProviderEvaluator::sample_block_state_provider(
-                    region,
+                    level,
                     registry,
                     random,
                     &config.root_state_provider,
                     pos,
                 );
-                let _ = region.set_block_state(pos, replacement, UpdateFlags::UPDATE_CLIENTS);
+                let _ = level.set_block_state(pos, replacement, UpdateFlags::UPDATE_CLIENTS);
             }
 
             pos = BlockPos::new(origin_x, pos.y(), origin_z);
@@ -193,7 +193,7 @@ impl FeatureDecorationRunner {
     }
 
     fn place_root_system_hanging_roots(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &RootSystemConfiguration,
@@ -209,25 +209,25 @@ impl FeatureDecorationRunner {
                     - random.next_i32_bounded(config.hanging_root_radius),
             );
 
-            if !region.block_state(pos).is_air() {
+            if !level.get_block_state(pos).is_air() {
                 continue;
             }
 
             let state = BlockStateProviderEvaluator::sample_block_state_provider(
-                region,
+                level,
                 registry,
                 random,
                 &config.hanging_root_state_provider,
                 pos,
             );
             let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
-            if behavior.can_survive(state, region, pos) && {
+            if behavior.can_survive(state, level, pos) && {
                 let above_pos = pos.above();
-                region
-                    .block_state(above_pos)
+                level
+                    .get_block_state(above_pos)
                     .is_face_sturdy_at(above_pos, Direction::Down)
             } {
-                let _ = region.set_block_state(pos, state, UpdateFlags::UPDATE_CLIENTS);
+                let _ = level.set_block_state(pos, state, UpdateFlags::UPDATE_CLIENTS);
             }
         }
     }

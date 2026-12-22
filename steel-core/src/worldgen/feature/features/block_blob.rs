@@ -3,15 +3,15 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_block_blob_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &BlockBlobConfiguration,
         mut origin: BlockPos,
     ) -> bool {
-        while origin.y() > region.min_y() + 3
+        while origin.y() > level.min_y() + 3
             && !BlockStateProviderEvaluator::test_block_predicate(
-                region,
+                level,
                 registry,
                 &config.can_place_on,
                 origin.below(),
@@ -20,7 +20,7 @@ impl FeatureDecorationRunner {
             origin = origin.below();
         }
 
-        if origin.y() <= region.min_y() + 3 {
+        if origin.y() <= level.min_y() + 3 {
             return false;
         }
 
@@ -39,7 +39,7 @@ impl FeatureDecorationRunner {
                         let dy = y - origin.y();
                         let dz = z - origin.z();
                         if (dx * dx + dy * dy + dz * dz) as f32 <= threshold_squared {
-                            let _ = region.set_block_state(
+                            let _ = level.set_block_state(
                                 BlockPos::new(x, y, z),
                                 state,
                                 UpdateFlags::UPDATE_ALL,

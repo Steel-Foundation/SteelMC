@@ -104,12 +104,12 @@ impl FeatureDecorationRunner {
     }
 
     pub(in crate::worldgen::feature) fn safe_set_feature_block(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         pos: BlockPos,
         state: BlockStateId,
     ) -> bool {
-        Self::feature_can_replace(region.block_state(pos))
-            && region.set_block_state(pos, state, UpdateFlags::UPDATE_CLIENTS)
+        Self::feature_can_replace(level.get_block_state(pos))
+            && level.set_block_state(pos, state, UpdateFlags::UPDATE_CLIENTS)
     }
 
     pub(in crate::worldgen::feature) fn feature_can_replace(state: BlockStateId) -> bool {

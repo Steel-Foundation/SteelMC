@@ -5,28 +5,28 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_speleothem_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         config: &SpeleothemConfiguration,
         origin: BlockPos,
     ) -> bool {
-        let Some(tip_direction) = Self::speleothem_tip_direction(region, random, config, origin)
+        let Some(tip_direction) = Self::speleothem_tip_direction(level, random, config, origin)
         else {
             return false;
         };
 
         let root_pos = origin.relative(tip_direction.opposite());
-        Self::create_patch_of_speleothem_base_blocks(region, random, root_pos, config);
+        Self::create_patch_of_speleothem_base_blocks(level, random, root_pos, config);
         let height = if random.next_f32() < config.chance_of_taller_generation
             && Self::speleothem_is_empty_or_water(
-                region.block_state(origin.relative(tip_direction)),
+                level.get_block_state(origin.relative(tip_direction)),
             ) {
             2
         } else {
             1
         };
         Self::grow_speleothem(
-            region,
+            level,
             origin,
             tip_direction,
             height,
@@ -39,12 +39,12 @@ impl FeatureDecorationRunner {
     }
 
     pub(in crate::worldgen::feature) fn place_speleothem_cluster_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         config: &SpeleothemClusterConfiguration,
         origin: BlockPos,
     ) -> bool {
-        if !Self::speleothem_is_empty_or_water(region.block_state(origin)) {
+        if !Self::speleothem_is_empty_or_water(level.get_block_state(origin)) {
             return false;
         }
 
@@ -59,7 +59,7 @@ impl FeatureDecorationRunner {
                 let chance = Self::chance_of_speleothem(x_radius, z_radius, dx, dz, config);
                 let pos = origin.offset(dx, 0, dz);
                 Self::place_speleothem_cluster_column(
-                    region, random, pos, dx, dz, wetness, chance, height, density, config,
+                    level, random, pos, dx, dz, wetness, chance, height, density, config,
                 );
             }
         }
@@ -68,18 +68,18 @@ impl FeatureDecorationRunner {
     }
 
     fn speleothem_tip_direction(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         config: &SpeleothemConfiguration,
         pos: BlockPos,
     ) -> Option<Direction> {
         let can_place_above = Self::is_speleothem_base(
-            region.block_state(pos.above()),
+            level.get_block_state(pos.above()),
             config.base_block.block,
             &config.replaceable_blocks,
         );
         let can_place_below = Self::is_speleothem_base(
-            region.block_state(pos.below()),
+            level.get_block_state(pos.below()),
             config.base_block.block,
             &config.replaceable_blocks,
         );
@@ -99,13 +99,13 @@ impl FeatureDecorationRunner {
     }
 
     fn create_patch_of_speleothem_base_blocks(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         pos: BlockPos,
         config: &SpeleothemConfiguration,
     ) {
         Self::place_speleothem_base_block_if_possible(
-            region,
+            level,
             pos,
             config.base_block.block,
             &config.replaceable_blocks,
@@ -118,7 +118,7 @@ impl FeatureDecorationRunner {
 
             let pos1 = pos.relative(direction);
             Self::place_speleothem_base_block_if_possible(
-                region,
+                level,
                 pos1,
                 config.base_block.block,
                 &config.replaceable_blocks,
@@ -129,7 +129,7 @@ impl FeatureDecorationRunner {
 
             let pos2 = pos1.relative(Self::random_speleothem_direction(random));
             Self::place_speleothem_base_block_if_possible(
-                region,
+                level,
                 pos2,
                 config.base_block.block,
                 &config.replaceable_blocks,
@@ -140,7 +140,7 @@ impl FeatureDecorationRunner {
 
             let pos3 = pos2.relative(Self::random_speleothem_direction(random));
             Self::place_speleothem_base_block_if_possible(
-                region,
+                level,
                 pos3,
                 config.base_block.block,
                 &config.replaceable_blocks,
@@ -157,7 +157,7 @@ impl FeatureDecorationRunner {
         reason = "mirrors vanilla SpeleothemClusterFeature.placeColumn flow"
     )]
     fn place_speleothem_cluster_column(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         pos: BlockPos,
         dx: i32,
@@ -169,7 +169,7 @@ impl FeatureDecorationRunner {
         config: &SpeleothemClusterConfiguration,
     ) {
         let Some(base_column) = Self::scan_dripstone_column(
-            region,
+            level,
             pos,
             config.floor_to_ceiling_search_range,
             Self::speleothem_is_empty_or_water,
@@ -186,9 +186,8 @@ impl FeatureDecorationRunner {
 
         let want_pool = random.next_f32() < chance_of_water;
         let column = if let Some(base_floor_y) = base_floor {
-            if want_pool && Self::can_place_speleothem_pool(region, pos.at_y(base_floor_y), config)
-            {
-                let _ = region.set_block_state(
+            if want_pool && Self::can_place_speleothem_pool(level, pos.at_y(base_floor_y), config) {
+                let _ = level.set_block_state(
                     pos.at_y(base_floor_y),
                     vanilla_blocks::WATER.default_state(),
                     UpdateFlags::UPDATE_CLIENTS,
@@ -206,10 +205,10 @@ impl FeatureDecorationRunner {
         let floor = column.floor;
         let want_stalactite = random.next_f64() < chance_of_stalagmite_or_stalactite;
         let stalactite_height = if let Some(ceiling_y) = ceiling {
-            if want_stalactite && !Self::is_lava(region, pos.at_y(ceiling_y)) {
+            if want_stalactite && !Self::is_lava(level, pos.at_y(ceiling_y)) {
                 let ceiling_thickness = config.speleothem_block_layer_thickness.sample(random);
                 Self::replace_blocks_with_speleothem_base_blocks(
-                    region,
+                    level,
                     pos.at_y(ceiling_y),
                     ceiling_thickness,
                     Direction::Up,
@@ -230,10 +229,10 @@ impl FeatureDecorationRunner {
 
         let want_stalagmite = random.next_f64() < chance_of_stalagmite_or_stalactite;
         let stalagmite_height = if let Some(floor_y) = floor {
-            if want_stalagmite && !Self::is_lava(region, pos.at_y(floor_y)) {
+            if want_stalagmite && !Self::is_lava(level, pos.at_y(floor_y)) {
                 let floor_thickness = config.speleothem_block_layer_thickness.sample(random);
                 Self::replace_blocks_with_speleothem_base_blocks(
-                    region,
+                    level,
                     pos.at_y(floor_y),
                     floor_thickness,
                     Direction::Down,
@@ -284,7 +283,7 @@ impl FeatureDecorationRunner {
 
         if let Some(ceiling_y) = ceiling {
             Self::grow_speleothem(
-                region,
+                level,
                 pos.at_y(ceiling_y - 1),
                 Direction::Down,
                 actual_stalactite_height,
@@ -297,7 +296,7 @@ impl FeatureDecorationRunner {
 
         if let Some(floor_y) = floor {
             Self::grow_speleothem(
-                region,
+                level,
                 pos.at_y(floor_y + 1),
                 Direction::Up,
                 actual_stalagmite_height,
@@ -314,7 +313,7 @@ impl FeatureDecorationRunner {
         reason = "keeps vanilla speleothem growth parameters explicit"
     )]
     fn grow_speleothem(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         start_pos: BlockPos,
         tip_direction: Direction,
         height: i32,
@@ -324,7 +323,7 @@ impl FeatureDecorationRunner {
         replaceable_blocks: &BlockHolderSet,
     ) {
         if !Self::is_speleothem_base(
-            region.block_state(start_pos.relative(tip_direction.opposite())),
+            level.get_block_state(start_pos.relative(tip_direction.opposite())),
             base_block,
             replaceable_blocks,
         ) {
@@ -341,13 +340,13 @@ impl FeatureDecorationRunner {
                 let state = if state.get_block() == pointed_block {
                     state.set_value(
                         &BlockStateProperties::WATERLOGGED,
-                        get_fluid_state_from_block(region.block_state(pos)).is_water(),
+                        get_fluid_state_from_block(level.get_block_state(pos)).is_water(),
                     )
                 } else {
                     state
                 };
 
-                let _ = region.set_block_state(pos, state, UpdateFlags::UPDATE_CLIENTS);
+                let _ = level.set_block_state(pos, state, UpdateFlags::UPDATE_CLIENTS);
                 pos = pos.relative(tip_direction);
             },
         );
@@ -410,17 +409,19 @@ impl FeatureDecorationRunner {
     }
 
     fn place_speleothem_base_block_if_possible(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         pos: BlockPos,
         base_block: BlockRef,
         replaceable_blocks: &BlockHolderSet,
     ) -> bool {
-        if !Self::block_matches_holder_set(region.block_state(pos).get_block(), replaceable_blocks)
-        {
+        if !Self::block_matches_holder_set(
+            level.get_block_state(pos).get_block(),
+            replaceable_blocks,
+        ) {
             return false;
         }
 
-        region.set_block_state(pos, base_block.default_state(), UpdateFlags::UPDATE_CLIENTS)
+        level.set_block_state(pos, base_block.default_state(), UpdateFlags::UPDATE_CLIENTS)
     }
 
     fn is_speleothem_base(
@@ -433,11 +434,11 @@ impl FeatureDecorationRunner {
     }
 
     fn can_place_speleothem_pool(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         pos: BlockPos,
         config: &SpeleothemClusterConfiguration,
     ) -> bool {
-        let state = region.block_state(pos);
+        let state = level.get_block_state(pos);
         let block = state.get_block();
         if block == &vanilla_blocks::WATER
             || block == config.base_block.block
@@ -446,30 +447,27 @@ impl FeatureDecorationRunner {
             return false;
         }
 
-        if get_fluid_state_from_block(region.block_state(pos.above())).is_water() {
+        if get_fluid_state_from_block(level.get_block_state(pos.above())).is_water() {
             return false;
         }
 
         for direction in Self::VANILLA_HORIZONTAL_DIRECTIONS {
-            if !Self::can_be_adjacent_to_speleothem_pool_water(region, pos.relative(direction)) {
+            if !Self::can_be_adjacent_to_speleothem_pool_water(level, pos.relative(direction)) {
                 return false;
             }
         }
 
-        Self::can_be_adjacent_to_speleothem_pool_water(region, pos.below())
+        Self::can_be_adjacent_to_speleothem_pool_water(level, pos.below())
     }
 
-    fn can_be_adjacent_to_speleothem_pool_water(
-        region: &WorldGenRegion<'_>,
-        pos: BlockPos,
-    ) -> bool {
-        let state = region.block_state(pos);
+    fn can_be_adjacent_to_speleothem_pool_water(level: &impl LevelAccessor, pos: BlockPos) -> bool {
+        let state = level.get_block_state(pos);
         state.get_block().has_tag(BlockTag::BASE_STONE_OVERWORLD)
             || get_fluid_state_from_block(state).is_water()
     }
 
     fn replace_blocks_with_speleothem_base_blocks(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         mut pos: BlockPos,
         max_count: i32,
         direction: Direction,
@@ -477,7 +475,7 @@ impl FeatureDecorationRunner {
     ) {
         for _ in 0..max_count {
             if !Self::place_speleothem_base_block_if_possible(
-                region,
+                level,
                 pos,
                 config.base_block.block,
                 &config.replaceable_blocks,

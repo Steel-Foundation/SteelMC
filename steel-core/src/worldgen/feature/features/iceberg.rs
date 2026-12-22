@@ -11,13 +11,13 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_iceberg_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &BlockStateData,
         origin: BlockPos,
     ) -> bool {
-        let origin = BlockPos::new(origin.x(), region.sea_level(), origin.z());
+        let origin = BlockPos::new(origin.x(), level.sea_level(), origin.z());
         let snow_on_top = random.next_f64() > 0.7;
         let main_block_state = BlockStateProviderEvaluator::block_state_from_data(registry, config);
         let shape_angle = random.next_f64() * 2.0 * PI;
@@ -54,7 +54,7 @@ impl FeatureDecorationRunner {
 
                     if is_ellipse || x_offset < radius {
                         Self::generate_iceberg_block(
-                            region,
+                            level,
                             random,
                             origin,
                             over_water_height,
@@ -75,7 +75,7 @@ impl FeatureDecorationRunner {
         }
 
         Self::smooth_iceberg(
-            region,
+            level,
             origin,
             width,
             over_water_height,
@@ -102,7 +102,7 @@ impl FeatureDecorationRunner {
 
                     if x_offset < radius {
                         Self::generate_iceberg_block(
-                            region,
+                            level,
                             random,
                             origin,
                             under_water_height,
@@ -129,7 +129,7 @@ impl FeatureDecorationRunner {
         };
         if do_cut_out {
             Self::generate_iceberg_cut_out(
-                region,
+                level,
                 random,
                 width,
                 over_water_height,
@@ -149,7 +149,7 @@ impl FeatureDecorationRunner {
         reason = "Mirrors vanilla IcebergFeature call shape"
     )]
     fn generate_iceberg_cut_out(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         width: i32,
         height: i32,
@@ -187,7 +187,7 @@ impl FeatureDecorationRunner {
         for y_offset in 0..height - 3 {
             let radius = Self::height_dependent_radius_round(random, y_offset, height, width);
             Self::carve_iceberg(
-                region,
+                level,
                 radius,
                 y_offset,
                 global_origin,
@@ -203,7 +203,7 @@ impl FeatureDecorationRunner {
         while y_offset > -height + random.next_i32_bounded(5) {
             let radius = Self::height_dependent_radius_steep(random, -y_offset, height, width);
             Self::carve_iceberg(
-                region,
+                level,
                 radius,
                 y_offset,
                 global_origin,
@@ -222,7 +222,7 @@ impl FeatureDecorationRunner {
         reason = "Mirrors vanilla IcebergFeature call shape"
     )]
     fn carve_iceberg(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         radius: i32,
         y_offset: i32,
         global_origin: BlockPos,
@@ -244,7 +244,7 @@ impl FeatureDecorationRunner {
                 }
 
                 let pos = global_origin.offset(x_offset, y_offset, z_offset);
-                let state = region.block_state(pos);
+                let state = level.get_block_state(pos);
                 if !Self::is_iceberg_state(state)
                     && state.get_block() != &vanilla_blocks::SNOW_BLOCK
                 {
@@ -252,19 +252,19 @@ impl FeatureDecorationRunner {
                 }
 
                 if under_water {
-                    Self::set_iceberg_block(region, pos, vanilla_blocks::WATER.default_state());
+                    Self::set_iceberg_block(level, pos, vanilla_blocks::WATER.default_state());
                 } else {
-                    Self::set_iceberg_block(region, pos, vanilla_blocks::AIR.default_state());
-                    Self::remove_floating_snow_layer(region, pos);
+                    Self::set_iceberg_block(level, pos, vanilla_blocks::AIR.default_state());
+                    Self::remove_floating_snow_layer(level, pos);
                 }
             }
         }
     }
 
-    fn remove_floating_snow_layer(region: &mut WorldGenRegion<'_>, pos: BlockPos) {
+    fn remove_floating_snow_layer(level: &impl LevelAccessor, pos: BlockPos) {
         let above = pos.above();
-        if region.block_state(above).get_block() == &vanilla_blocks::SNOW {
-            Self::set_iceberg_block(region, above, vanilla_blocks::AIR.default_state());
+        if level.get_block_state(above).get_block() == &vanilla_blocks::SNOW {
+            Self::set_iceberg_block(level, above, vanilla_blocks::AIR.default_state());
         }
     }
 
@@ -273,7 +273,7 @@ impl FeatureDecorationRunner {
         reason = "Mirrors vanilla IcebergFeature call shape"
     )]
     fn generate_iceberg_block(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         origin: BlockPos,
         height: i32,
@@ -316,7 +316,7 @@ impl FeatureDecorationRunner {
 
         let pos = origin.offset(x_offset, y_offset, z_offset);
         Self::set_iceberg_shape_block(
-            region,
+            level,
             random,
             pos,
             height - y_offset,
@@ -332,7 +332,7 @@ impl FeatureDecorationRunner {
         reason = "Mirrors vanilla IcebergFeature call shape"
     )]
     fn set_iceberg_shape_block(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         pos: BlockPos,
         height_difference: i32,
@@ -341,7 +341,7 @@ impl FeatureDecorationRunner {
         snow_on_top: bool,
         main_block_state: BlockStateId,
     ) {
-        let state = region.block_state(pos);
+        let state = level.get_block_state(pos);
         if !state.is_air()
             && state.get_block() != &vanilla_blocks::SNOW_BLOCK
             && state.get_block() != &vanilla_blocks::ICE
@@ -356,12 +356,12 @@ impl FeatureDecorationRunner {
             let limit = f64::from(random.next_i32_bounded((height / divisor).max(1)))
                 + f64::from(height) * 0.6;
             if f64::from(height_difference) <= limit && randomness {
-                Self::set_iceberg_block(region, pos, vanilla_blocks::SNOW_BLOCK.default_state());
+                Self::set_iceberg_block(level, pos, vanilla_blocks::SNOW_BLOCK.default_state());
                 return;
             }
         }
 
-        Self::set_iceberg_block(region, pos, main_block_state);
+        Self::set_iceberg_block(level, pos, main_block_state);
     }
 
     const fn get_ellipse_c(y_offset: i32, height: i32, shape_ellipse_c: i32) -> i32 {
@@ -449,7 +449,7 @@ impl FeatureDecorationRunner {
     }
 
     fn smooth_iceberg(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         origin: BlockPos,
         width: i32,
         height: i32,
@@ -466,28 +466,28 @@ impl FeatureDecorationRunner {
             for z_offset in -a..=a {
                 for y_offset in 0..=height {
                     let pos = origin.offset(x_offset, y_offset, z_offset);
-                    let state = region.block_state(pos);
+                    let state = level.get_block_state(pos);
                     if !Self::is_iceberg_state(state) && state.get_block() != &vanilla_blocks::SNOW
                     {
                         continue;
                     }
 
-                    if region.block_state(pos.below()).is_air() {
-                        Self::set_iceberg_block(region, pos, vanilla_blocks::AIR.default_state());
+                    if level.get_block_state(pos.below()).is_air() {
+                        Self::set_iceberg_block(level, pos, vanilla_blocks::AIR.default_state());
                         Self::set_iceberg_block(
-                            region,
+                            level,
                             pos.above(),
                             vanilla_blocks::AIR.default_state(),
                         );
                     } else if Self::is_iceberg_state(state) {
                         let side_count = [pos.west(), pos.east(), pos.north(), pos.south()]
                             .into_iter()
-                            .filter(|side| !Self::is_iceberg_state(region.block_state(*side)))
+                            .filter(|side| !Self::is_iceberg_state(level.get_block_state(*side)))
                             .count();
 
                         if side_count >= 3 {
                             Self::set_iceberg_block(
-                                region,
+                                level,
                                 pos,
                                 vanilla_blocks::AIR.default_state(),
                             );
@@ -498,7 +498,7 @@ impl FeatureDecorationRunner {
         }
     }
 
-    fn set_iceberg_block(region: &mut WorldGenRegion<'_>, pos: BlockPos, state: BlockStateId) {
-        let _ = region.set_block_state(pos, state, UpdateFlags::UPDATE_ALL);
+    fn set_iceberg_block(level: &impl LevelAccessor, pos: BlockPos, state: BlockStateId) {
+        let _ = level.set_block_state(pos, state, UpdateFlags::UPDATE_ALL);
     }
 }

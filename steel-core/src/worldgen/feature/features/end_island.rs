@@ -3,7 +3,7 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_end_island_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         origin: BlockPos,
     ) -> bool {
@@ -15,7 +15,7 @@ impl FeatureDecorationRunner {
             for x in fast_floor(f64::from(-size))..=size.ceil() as i32 {
                 for z in fast_floor(f64::from(-size))..=size.ceil() as i32 {
                     if (x * x + z * z) as f32 <= (size + 1.0) * (size + 1.0) {
-                        let _ = region.set_block_state(
+                        let _ = level.set_block_state(
                             origin.offset(x, y, z),
                             end_stone,
                             UpdateFlags::UPDATE_CLIENTS,

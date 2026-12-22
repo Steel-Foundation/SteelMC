@@ -3,33 +3,33 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_weeping_vines_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         origin: BlockPos,
     ) -> bool {
-        if !region.block_state(origin).is_air() {
+        if !level.get_block_state(origin).is_air() {
             return false;
         }
 
-        let above_block = region.block_state(origin.above()).get_block();
+        let above_block = level.get_block_state(origin.above()).get_block();
         if above_block != &vanilla_blocks::NETHERRACK
             && above_block != &vanilla_blocks::NETHER_WART_BLOCK
         {
             return false;
         }
 
-        Self::place_roof_nether_wart(region, random, origin);
-        Self::place_roof_weeping_vines(region, random, origin);
+        Self::place_roof_nether_wart(level, random, origin);
+        Self::place_roof_weeping_vines(level, random, origin);
         true
     }
 
     fn place_roof_nether_wart(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         origin: BlockPos,
     ) {
         let wart = vanilla_blocks::NETHER_WART_BLOCK.default_state();
-        let _ = region.set_block_state(origin, wart, UpdateFlags::UPDATE_CLIENTS);
+        let _ = level.set_block_state(origin, wart, UpdateFlags::UPDATE_CLIENTS);
 
         for _ in 0..200 {
             let place_pos = origin.offset(
@@ -37,14 +37,14 @@ impl FeatureDecorationRunner {
                 random.next_i32_bounded(2) - random.next_i32_bounded(5),
                 random.next_i32_bounded(6) - random.next_i32_bounded(6),
             );
-            if !region.block_state(place_pos).is_air() {
+            if !level.get_block_state(place_pos).is_air() {
                 continue;
             }
 
             let mut neighbors = 0;
             for direction in Self::VANILLA_DIRECTION_VALUES {
-                let neighbor_block = region
-                    .block_state(place_pos.relative(direction))
+                let neighbor_block = level
+                    .get_block_state(place_pos.relative(direction))
                     .get_block();
                 if neighbor_block == &vanilla_blocks::NETHERRACK
                     || neighbor_block == &vanilla_blocks::NETHER_WART_BLOCK
@@ -58,13 +58,13 @@ impl FeatureDecorationRunner {
             }
 
             if neighbors == 1 {
-                let _ = region.set_block_state(place_pos, wart, UpdateFlags::UPDATE_CLIENTS);
+                let _ = level.set_block_state(place_pos, wart, UpdateFlags::UPDATE_CLIENTS);
             }
         }
     }
 
     fn place_roof_weeping_vines(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         origin: BlockPos,
     ) {
@@ -74,11 +74,11 @@ impl FeatureDecorationRunner {
                 random.next_i32_bounded(2) - random.next_i32_bounded(7),
                 random.next_i32_bounded(8) - random.next_i32_bounded(8),
             );
-            if !region.block_state(place_pos).is_air() {
+            if !level.get_block_state(place_pos).is_air() {
                 continue;
             }
 
-            let above_block = region.block_state(place_pos.above()).get_block();
+            let above_block = level.get_block_state(place_pos.above()).get_block();
             if above_block == &vanilla_blocks::NETHERRACK
                 || above_block == &vanilla_blocks::NETHER_WART_BLOCK
             {
@@ -91,7 +91,7 @@ impl FeatureDecorationRunner {
                     vine_height = 1;
                 }
 
-                Self::place_weeping_vines_column(region, random, place_pos, vine_height, 17, 25);
+                Self::place_weeping_vines_column(level, random, place_pos, vine_height, 17, 25);
             }
         }
     }

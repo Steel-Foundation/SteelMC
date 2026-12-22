@@ -3,7 +3,7 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_end_podium_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         origin: BlockPos,
         active: bool,
     ) -> bool {
@@ -20,29 +20,29 @@ impl FeatureDecorationRunner {
 
             if pos.y() < origin.y() {
                 if inside_rim {
-                    let _ = region.set_block_state(pos, bedrock, UpdateFlags::UPDATE_CLIENTS);
+                    let _ = level.set_block_state(pos, bedrock, UpdateFlags::UPDATE_CLIENTS);
                 } else if active {
-                    Self::drop_previous_and_set(region, pos, end_stone);
+                    Self::drop_previous_and_set(level, pos, end_stone);
                 } else {
-                    let _ = region.set_block_state(pos, end_stone, UpdateFlags::UPDATE_CLIENTS);
+                    let _ = level.set_block_state(pos, end_stone, UpdateFlags::UPDATE_CLIENTS);
                 }
             } else if pos.y() > origin.y() {
                 if active {
-                    Self::drop_previous_and_set(region, pos, air);
+                    Self::drop_previous_and_set(level, pos, air);
                 } else {
-                    let _ = region.set_block_state(pos, air, UpdateFlags::UPDATE_CLIENTS);
+                    let _ = level.set_block_state(pos, air, UpdateFlags::UPDATE_CLIENTS);
                 }
             } else if !inside_rim {
-                let _ = region.set_block_state(pos, bedrock, UpdateFlags::UPDATE_CLIENTS);
+                let _ = level.set_block_state(pos, bedrock, UpdateFlags::UPDATE_CLIENTS);
             } else if active {
-                Self::drop_previous_and_set(region, pos, end_portal);
+                Self::drop_previous_and_set(level, pos, end_portal);
             } else {
-                let _ = region.set_block_state(pos, air, UpdateFlags::UPDATE_CLIENTS);
+                let _ = level.set_block_state(pos, air, UpdateFlags::UPDATE_CLIENTS);
             }
         }
 
         for y in 0..4 {
-            let _ = region.set_block_state(origin.above_n(y), bedrock, UpdateFlags::UPDATE_CLIENTS);
+            let _ = level.set_block_state(origin.above_n(y), bedrock, UpdateFlags::UPDATE_CLIENTS);
         }
 
         let center = origin.above_n(2);
@@ -51,7 +51,7 @@ impl FeatureDecorationRunner {
                 .default_state()
                 .set_value(&BlockStateProperties::HORIZONTAL_FACING, facing);
             let _ =
-                region.set_block_state(center.relative(facing), torch, UpdateFlags::UPDATE_CLIENTS);
+                level.set_block_state(center.relative(facing), torch, UpdateFlags::UPDATE_CLIENTS);
         }
 
         true
@@ -64,12 +64,12 @@ impl FeatureDecorationRunner {
         dx * dx + dy * dy + dz * dz < distance * distance
     }
 
-    fn drop_previous_and_set(region: &mut WorldGenRegion<'_>, pos: BlockPos, state: BlockStateId) {
-        if region.block_state(pos).get_block() == state.get_block() {
+    fn drop_previous_and_set(level: &impl LevelAccessor, pos: BlockPos, state: BlockStateId) {
+        if level.get_block_state(pos).get_block() == state.get_block() {
             return;
         }
 
-        let _ = region.destroy_block(pos, true);
-        let _ = region.set_block_state(pos, state, UpdateFlags::UPDATE_CLIENTS);
+        let _ = level.destroy_block(pos, true);
+        let _ = level.set_block_state(pos, state, UpdateFlags::UPDATE_CLIENTS);
     }
 }

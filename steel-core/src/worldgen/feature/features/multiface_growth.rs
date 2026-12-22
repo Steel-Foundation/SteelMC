@@ -174,7 +174,7 @@ impl FeatureDecorationRunner {
     }
 
     fn multiface_spread_from_face_toward_direction(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         config: &ResolvedMultifaceGrowth<'_>,
         state: BlockStateId,
         pos: BlockPos,
@@ -195,7 +195,7 @@ impl FeatureDecorationRunner {
         for spread_type in Self::multiface_spread_types(config) {
             let spread_pos =
                 multiface_spread_pos(pos, spread_direction, starting_face, spread_type);
-            if Self::multiface_can_spread_into(region, config, pos, &spread_pos) {
+            if Self::multiface_can_spread_into(level, config, pos, &spread_pos) {
                 return Some(spread_pos);
             }
         }
@@ -227,22 +227,22 @@ impl FeatureDecorationRunner {
     }
 
     fn multiface_can_spread_into(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
 
         config: &ResolvedMultifaceGrowth<'_>,
         source_pos: BlockPos,
         spread_pos: &MultifaceSpreadPos,
     ) -> bool {
-        let existing_state = region.block_state(spread_pos.pos);
+        let existing_state = level.get_block_state(spread_pos.pos);
         Self::multiface_state_can_be_replaced(
-            region,
+            level,
             config,
             source_pos,
             spread_pos.pos,
             spread_pos.face,
             existing_state,
         ) && Self::multiface_is_valid_state_for_placement(
-            region,
+            level,
             config,
             existing_state,
             spread_pos.pos,
@@ -251,7 +251,7 @@ impl FeatureDecorationRunner {
     }
 
     fn multiface_state_can_be_replaced(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
 
         config: &ResolvedMultifaceGrowth<'_>,
         source_pos: BlockPos,
@@ -261,7 +261,7 @@ impl FeatureDecorationRunner {
     ) -> bool {
         if config.is_sculk_vein {
             return Self::sculk_vein_state_can_be_replaced(
-                region,
+                level,
                 source_pos,
                 placement_pos,
                 placement_direction,
@@ -273,13 +273,13 @@ impl FeatureDecorationRunner {
     }
 
     fn sculk_vein_state_can_be_replaced(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         source_pos: BlockPos,
         placement_pos: BlockPos,
         placement_direction: Direction,
         existing_state: BlockStateId,
     ) -> bool {
-        let against_state = region.block_state(placement_pos.relative(placement_direction));
+        let against_state = level.get_block_state(placement_pos.relative(placement_direction));
         if against_state.get_block() == &vanilla_blocks::SCULK
             || against_state.get_block() == &vanilla_blocks::SCULK_CATALYST
             || against_state.get_block() == &vanilla_blocks::MOVING_PISTON
@@ -289,8 +289,8 @@ impl FeatureDecorationRunner {
 
         if Self::manhattan_distance(source_pos, placement_pos) == 2 {
             let neighbor_pos = source_pos.relative(placement_direction.opposite());
-            if region
-                .block_state(neighbor_pos)
+            if level
+                .get_block_state(neighbor_pos)
                 .is_face_sturdy_at(neighbor_pos, placement_direction)
             {
                 return false;
@@ -331,14 +331,14 @@ impl FeatureDecorationRunner {
     }
 
     fn multiface_state_for_placement(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         config: &ResolvedMultifaceGrowth<'_>,
         old_state: BlockStateId,
         placement_pos: BlockPos,
         placement_direction: Direction,
     ) -> Option<BlockStateId> {
         if !Self::multiface_is_valid_state_for_placement(
-            region,
+            level,
             config,
             old_state,
             placement_pos,
@@ -364,7 +364,7 @@ impl FeatureDecorationRunner {
     }
 
     fn multiface_is_valid_state_for_placement(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         config: &ResolvedMultifaceGrowth<'_>,
         old_state: BlockStateId,
         placement_pos: BlockPos,
@@ -376,7 +376,7 @@ impl FeatureDecorationRunner {
             return false;
         }
 
-        Self::can_attach_to_multiface(region, placement_pos, placement_direction)
+        Self::can_attach_to_multiface(level, placement_pos, placement_direction)
     }
 
     fn resolve_multiface_growth_config<'a>(

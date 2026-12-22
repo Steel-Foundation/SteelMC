@@ -34,13 +34,13 @@ impl FeatureDecorationRunner {
     }
 
     fn set_ground_height_for_fallen_log_start_pos(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         log_start_pos: &mut BlockPos,
     ) {
         *log_start_pos = log_start_pos.above();
 
         for _ in 0..6 {
-            if Self::may_place_fallen_log_on(region, *log_start_pos) {
+            if Self::may_place_fallen_log_on(level, *log_start_pos) {
                 return;
             }
 
@@ -118,7 +118,7 @@ impl FeatureDecorationRunner {
     }
 
     fn can_place_entire_fallen_log(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         log_length: i32,
         log_start_pos: &mut BlockPos,
         direction: Direction,
@@ -126,11 +126,11 @@ impl FeatureDecorationRunner {
         let mut gap_in_ground = 0;
 
         for _ in 0..log_length {
-            if !Self::tree_valid_pos(region, *log_start_pos) {
+            if !Self::tree_valid_pos(level, *log_start_pos) {
                 return false;
             }
 
-            if Self::is_over_solid_ground_for_fallen_log(region, *log_start_pos) {
+            if Self::is_over_solid_ground_for_fallen_log(level, *log_start_pos) {
                 gap_in_ground = 0;
             } else {
                 gap_in_ground += 1;
@@ -146,14 +146,14 @@ impl FeatureDecorationRunner {
         true
     }
 
-    fn may_place_fallen_log_on(region: &WorldGenRegion<'_>, pos: BlockPos) -> bool {
-        Self::tree_valid_pos(region, pos) && Self::is_over_solid_ground_for_fallen_log(region, pos)
+    fn may_place_fallen_log_on(level: &impl LevelAccessor, pos: BlockPos) -> bool {
+        Self::tree_valid_pos(level, pos) && Self::is_over_solid_ground_for_fallen_log(level, pos)
     }
 
-    fn is_over_solid_ground_for_fallen_log(region: &WorldGenRegion<'_>, pos: BlockPos) -> bool {
+    fn is_over_solid_ground_for_fallen_log(level: &impl LevelAccessor, pos: BlockPos) -> bool {
         let below_pos = pos.below();
-        region
-            .block_state(below_pos)
+        level
+            .get_block_state(below_pos)
             .is_face_sturdy_at(below_pos, Direction::Up)
     }
 

@@ -34,8 +34,8 @@ impl FeatureDecorationRunner {
         true
     }
 
-    fn set_snowy_below(region: &mut WorldGenRegion<'_>, below_pos: BlockPos) {
-        let below_state = region.block_state(below_pos);
+    fn set_snowy_below(level: &impl LevelAccessor, below_pos: BlockPos) {
+        let below_state = level.get_block_state(below_pos);
         if below_state
             .try_get_value(&BlockStateProperties::SNOWY)
             .is_none()
@@ -44,6 +44,6 @@ impl FeatureDecorationRunner {
         }
 
         let snowy_state = below_state.set_value(&BlockStateProperties::SNOWY, true);
-        let _ = region.set_block_state(below_pos, snowy_state, UpdateFlags::UPDATE_CLIENTS);
+        let _ = level.set_block_state(below_pos, snowy_state, UpdateFlags::UPDATE_CLIENTS);
     }
 }

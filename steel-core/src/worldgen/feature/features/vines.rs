@@ -3,10 +3,10 @@ use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_vines_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         origin: BlockPos,
     ) -> bool {
-        if !region.block_state(origin).is_air() {
+        if !level.get_block_state(origin).is_air() {
             return false;
         }
 
@@ -15,8 +15,8 @@ impl FeatureDecorationRunner {
                 continue;
             }
 
-            if Self::can_attach_to_multiface(region, origin, direction) {
-                let _ = region.set_block_state(
+            if Self::can_attach_to_multiface(level, origin, direction) {
+                let _ = level.set_block_state(
                     origin,
                     Self::vine_state_for_face(direction),
                     UpdateFlags::UPDATE_CLIENTS,

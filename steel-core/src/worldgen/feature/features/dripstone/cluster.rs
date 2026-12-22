@@ -32,12 +32,12 @@ impl DripstoneColumn {
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_dripstone_cluster_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         config: &DripstoneClusterConfiguration,
         origin: BlockPos,
     ) -> bool {
-        if !Self::is_empty_or_water(region.block_state(origin)) {
+        if !Self::is_empty_or_water(level.get_block_state(origin)) {
             return false;
         }
 
@@ -53,7 +53,7 @@ impl FeatureDecorationRunner {
                     Self::chance_of_stalagmite_or_stalactite(x_radius, z_radius, dx, dz, config);
                 let pos = origin.offset(dx, 0, dz);
                 Self::place_dripstone_cluster_column(
-                    region, random, pos, dx, dz, wetness, chance, height, density, config,
+                    level, random, pos, dx, dz, wetness, chance, height, density, config,
                 );
             }
         }
@@ -66,7 +66,7 @@ impl FeatureDecorationRunner {
         reason = "mirrors vanilla DripstoneClusterFeature.placeColumn state"
     )]
     fn place_dripstone_cluster_column(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         random: &mut WorldgenRandom,
         pos: BlockPos,
         dx: i32,
@@ -78,7 +78,7 @@ impl FeatureDecorationRunner {
         config: &DripstoneClusterConfiguration,
     ) {
         let Some(base_column) = Self::scan_dripstone_column(
-            region,
+            level,
             pos,
             config.floor_to_ceiling_search_range,
             Self::is_empty_or_water,
@@ -95,8 +95,8 @@ impl FeatureDecorationRunner {
 
         let want_pool = random.next_f32() < chance_of_water;
         let column = if let Some(base_floor_y) = base_floor {
-            if want_pool && Self::can_place_dripstone_pool(region, pos.at_y(base_floor_y)) {
-                let _ = region.set_block_state(
+            if want_pool && Self::can_place_dripstone_pool(level, pos.at_y(base_floor_y)) {
+                let _ = level.set_block_state(
                     pos.at_y(base_floor_y),
                     vanilla_blocks::WATER.default_state(),
                     UpdateFlags::UPDATE_CLIENTS,
@@ -112,10 +112,10 @@ impl FeatureDecorationRunner {
         let floor = column.floor;
         let want_stalactite = random.next_f64() < chance_of_stalagmite_or_stalactite;
         let stalactite_height = if let Some(ceiling_y) = ceiling {
-            if want_stalactite && !Self::is_lava(region, pos.at_y(ceiling_y)) {
+            if want_stalactite && !Self::is_lava(level, pos.at_y(ceiling_y)) {
                 let ceiling_thickness = config.dripstone_block_layer_thickness.sample(random);
                 Self::replace_blocks_with_dripstone_blocks(
-                    region,
+                    level,
                     pos.at_y(ceiling_y),
                     ceiling_thickness,
                     Direction::Up,
@@ -135,10 +135,10 @@ impl FeatureDecorationRunner {
 
         let want_stalagmite = random.next_f64() < chance_of_stalagmite_or_stalactite;
         let stalagmite_height = if let Some(floor_y) = floor {
-            if want_stalagmite && !Self::is_lava(region, pos.at_y(floor_y)) {
+            if want_stalagmite && !Self::is_lava(level, pos.at_y(floor_y)) {
                 let floor_thickness = config.dripstone_block_layer_thickness.sample(random);
                 Self::replace_blocks_with_dripstone_blocks(
-                    region,
+                    level,
                     pos.at_y(floor_y),
                     floor_thickness,
                     Direction::Down,
@@ -188,7 +188,7 @@ impl FeatureDecorationRunner {
 
         if let Some(ceiling_y) = ceiling {
             Self::grow_pointed_dripstone(
-                region,
+                level,
                 pos.at_y(ceiling_y - 1),
                 Direction::Down,
                 actual_stalactite_height,
@@ -198,7 +198,7 @@ impl FeatureDecorationRunner {
 
         if let Some(floor_y) = floor {
             Self::grow_pointed_dripstone(
-                region,
+                level,
                 pos.at_y(floor_y + 1),
                 Direction::Up,
                 actual_stalagmite_height,
@@ -208,7 +208,7 @@ impl FeatureDecorationRunner {
     }
 
     pub(in crate::worldgen::feature) fn scan_dripstone_column<I, V>(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         pos: BlockPos,
         search_range: i32,
         inside_column: I,
@@ -218,12 +218,12 @@ impl FeatureDecorationRunner {
         I: Fn(BlockStateId) -> bool,
         V: Fn(BlockStateId) -> bool,
     {
-        if !inside_column(region.block_state(pos)) {
+        if !inside_column(level.get_block_state(pos)) {
             return None;
         }
 
         let ceiling = Self::scan_dripstone_column_direction(
-            region,
+            level,
             pos,
             search_range,
             &inside_column,
@@ -231,7 +231,7 @@ impl FeatureDecorationRunner {
             Direction::Up,
         );
         let floor = Self::scan_dripstone_column_direction(
-            region,
+            level,
             pos,
             search_range,
             &inside_column,
@@ -243,7 +243,7 @@ impl FeatureDecorationRunner {
     }
 
     fn scan_dripstone_column_direction<I, V>(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         mut pos: BlockPos,
         search_range: i32,
         inside_column: &I,
@@ -255,13 +255,13 @@ impl FeatureDecorationRunner {
         V: Fn(BlockStateId) -> bool,
     {
         for _ in 1..search_range {
-            if !inside_column(region.block_state(pos)) {
+            if !inside_column(level.get_block_state(pos)) {
                 break;
             }
             pos = pos.relative(direction);
         }
 
-        valid_edge(region.block_state(pos)).then_some(pos.y())
+        valid_edge(level.get_block_state(pos)).then_some(pos.y())
     }
 
     fn dripstone_cluster_height(
@@ -293,8 +293,8 @@ impl FeatureDecorationRunner {
         ) as i32
     }
 
-    fn can_place_dripstone_pool(region: &WorldGenRegion<'_>, pos: BlockPos) -> bool {
-        let state = region.block_state(pos);
+    fn can_place_dripstone_pool(level: &impl LevelAccessor, pos: BlockPos) -> bool {
+        let state = level.get_block_state(pos);
         let block = state.get_block();
         if block == &vanilla_blocks::WATER
             || block == &vanilla_blocks::DRIPSTONE_BLOCK
@@ -303,33 +303,33 @@ impl FeatureDecorationRunner {
             return false;
         }
 
-        if get_fluid_state_from_block(region.block_state(pos.above())).is_water() {
+        if get_fluid_state_from_block(level.get_block_state(pos.above())).is_water() {
             return false;
         }
 
         for direction in Self::VANILLA_HORIZONTAL_DIRECTIONS {
-            if !Self::can_be_adjacent_to_dripstone_pool_water(region, pos.relative(direction)) {
+            if !Self::can_be_adjacent_to_dripstone_pool_water(level, pos.relative(direction)) {
                 return false;
             }
         }
 
-        Self::can_be_adjacent_to_dripstone_pool_water(region, pos.below())
+        Self::can_be_adjacent_to_dripstone_pool_water(level, pos.below())
     }
 
-    fn can_be_adjacent_to_dripstone_pool_water(region: &WorldGenRegion<'_>, pos: BlockPos) -> bool {
-        let state = region.block_state(pos);
+    fn can_be_adjacent_to_dripstone_pool_water(level: &impl LevelAccessor, pos: BlockPos) -> bool {
+        let state = level.get_block_state(pos);
         state.get_block().has_tag(BlockTag::BASE_STONE_OVERWORLD)
             || get_fluid_state_from_block(state).is_water()
     }
 
     fn replace_blocks_with_dripstone_blocks(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         mut pos: BlockPos,
         max_count: i32,
         direction: Direction,
     ) {
         for _ in 0..max_count {
-            if !Self::place_dripstone_block_if_possible(region, pos) {
+            if !Self::place_dripstone_block_if_possible(level, pos) {
                 return;
             }
 
@@ -366,11 +366,8 @@ impl FeatureDecorationRunner {
             || state.get_block() == &vanilla_blocks::LAVA
     }
 
-    pub(in crate::worldgen::feature) fn is_lava(
-        region: &WorldGenRegion<'_>,
-        pos: BlockPos,
-    ) -> bool {
-        region.block_state(pos).get_block() == &vanilla_blocks::LAVA
+    pub(in crate::worldgen::feature) fn is_lava(level: &impl LevelAccessor, pos: BlockPos) -> bool {
+        level.get_block_state(pos).get_block() == &vanilla_blocks::LAVA
     }
 
     pub(in crate::worldgen::feature) fn clamped_map_f32(

@@ -62,13 +62,13 @@ impl FeatureDecorationRunner {
     }
 
     pub(in crate::worldgen::feature) fn place_double_plant(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         state: BlockStateId,
         lower_pos: BlockPos,
     ) {
         let upper_pos = lower_pos.above();
         let lower_state = Self::copy_waterlogged_from(
-            region,
+            level,
             lower_pos,
             state.set_value(
                 &BlockStateProperties::DOUBLE_BLOCK_HALF,
@@ -76,15 +76,15 @@ impl FeatureDecorationRunner {
             ),
         );
         let upper_state = Self::copy_waterlogged_from(
-            region,
+            level,
             upper_pos,
             state.set_value(
                 &BlockStateProperties::DOUBLE_BLOCK_HALF,
                 DoubleBlockHalf::Upper,
             ),
         );
-        let _ = region.set_block_state(lower_pos, lower_state, UpdateFlags::UPDATE_CLIENTS);
-        let _ = region.set_block_state(upper_pos, upper_state, UpdateFlags::UPDATE_CLIENTS);
+        let _ = level.set_block_state(lower_pos, lower_state, UpdateFlags::UPDATE_CLIENTS);
+        let _ = level.set_block_state(upper_pos, upper_state, UpdateFlags::UPDATE_CLIENTS);
     }
 
     pub(in crate::worldgen::feature) fn copy_waterlogged_from(
@@ -159,12 +159,12 @@ impl FeatureDecorationRunner {
     }
 
     pub(in crate::worldgen::feature) fn can_attach_to_multiface(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         pos: BlockPos,
         direction_towards_neighbor: Direction,
     ) -> bool {
         let neighbor_pos = pos.relative(direction_towards_neighbor);
-        let neighbor_state = region.block_state(neighbor_pos);
+        let neighbor_state = level.get_block_state(neighbor_pos);
         let support_direction = direction_towards_neighbor.opposite();
         shapes::is_offset_face_full(
             neighbor_state.get_support_shape_at(neighbor_pos),

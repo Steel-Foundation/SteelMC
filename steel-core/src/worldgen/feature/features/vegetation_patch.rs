@@ -63,7 +63,7 @@ impl FeatureDecorationRunner {
     }
 
     fn place_vegetation_patch_ground(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &VegetationPatchConfiguration,
@@ -95,21 +95,21 @@ impl FeatureDecorationRunner {
 
                 let mut pos = origin.offset(dx, 0, dz);
                 for _ in 0..config.vertical_range {
-                    if !region.block_state(pos).is_air() {
+                    if !level.get_block_state(pos).is_air() {
                         break;
                     }
                     pos = pos.relative(inwards);
                 }
                 for _ in 0..config.vertical_range {
-                    if region.block_state(pos).is_air() {
+                    if level.get_block_state(pos).is_air() {
                         break;
                     }
                     pos = pos.relative(outwards);
                 }
 
                 let below_pos = pos.relative(inwards);
-                let below_state = region.block_state(below_pos);
-                if !region.block_state(pos).is_air()
+                let below_state = level.get_block_state(below_pos);
+                if !level.get_block_state(pos).is_air()
                     || !below_state.is_face_sturdy_at(below_pos, outwards)
                 {
                     continue;
@@ -123,7 +123,7 @@ impl FeatureDecorationRunner {
                 let depth = sampled_depth + extra_depth;
                 let mut ground_cursor = below_pos;
                 if Self::place_vegetation_patch_ground_column(
-                    region,
+                    level,
                     registry,
                     random,
                     config,
@@ -140,7 +140,7 @@ impl FeatureDecorationRunner {
     }
 
     fn place_vegetation_patch_ground_column(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &VegetationPatchConfiguration,
@@ -150,13 +150,13 @@ impl FeatureDecorationRunner {
     ) -> bool {
         for i in 0..depth {
             let state_to_place = BlockStateProviderEvaluator::sample_block_state_provider(
-                region,
+                level,
                 registry,
                 random,
                 &config.ground_state,
                 *pos,
             );
-            let current_state = region.block_state(*pos);
+            let current_state = level.get_block_state(*pos);
             if state_to_place.get_block() != current_state.get_block() {
                 if !registry
                     .blocks
@@ -165,7 +165,7 @@ impl FeatureDecorationRunner {
                     return i != 0;
                 }
 
-                let _ = region.set_block_state(*pos, state_to_place, UpdateFlags::UPDATE_CLIENTS);
+                let _ = level.set_block_state(*pos, state_to_place, UpdateFlags::UPDATE_CLIENTS);
                 *pos = (*pos).relative(inwards);
             }
         }
@@ -219,19 +219,19 @@ impl FeatureDecorationRunner {
     }
 
     fn waterlogged_vegetation_patch_surface(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         surface: &JavaBlockPosSet,
     ) -> JavaBlockPosSet {
         let mut water_surface = JavaBlockPosSet::default();
         for pos in surface.java_order().copied() {
-            if !Self::vegetation_patch_surface_exposed(region, pos) {
+            if !Self::vegetation_patch_surface_exposed(level, pos) {
                 water_surface.insert(pos);
             }
         }
         water_surface
     }
 
-    fn vegetation_patch_surface_exposed(region: &WorldGenRegion<'_>, pos: BlockPos) -> bool {
+    fn vegetation_patch_surface_exposed(level: &impl LevelAccessor, pos: BlockPos) -> bool {
         [
             Direction::North,
             Direction::East,
@@ -242,8 +242,8 @@ impl FeatureDecorationRunner {
         .into_iter()
         .any(|direction| {
             let neighbor_pos = pos.relative(direction);
-            !region
-                .block_state(neighbor_pos)
+            !level
+                .get_block_state(neighbor_pos)
                 .is_face_sturdy_at(neighbor_pos, direction.opposite())
         })
     }
