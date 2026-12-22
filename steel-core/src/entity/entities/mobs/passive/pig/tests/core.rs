@@ -71,12 +71,14 @@ fn saddle_equips_with_the_pig_saddle_sound() {
 }
 
 #[test]
-fn pig_saves_and_loads_its_saddle_and_variants() {
+fn pig_saves_and_loads_its_saddle_variants_and_boost() {
     init_vanilla_registry();
     let pig = pig(1);
     saddle(&pig);
     pig.set_variant(&vanilla_pig_variants::COLD);
     pig.set_sound_variant(&vanilla_pig_sound_variants::BIG);
+    assert!(pig.boost());
+    pig.tick_boost();
 
     let mut nbt = NbtCompound::new();
     pig.save_additional(&mut nbt);
@@ -88,6 +90,11 @@ fn pig_saves_and_loads_its_saddle_and_variants() {
     assert_eq!(
         loaded.sound_variant().key,
         vanilla_pig_sound_variants::BIG.key
+    );
+    assert_eq!(loaded.boost_time_total(), pig.boost_time_total());
+    assert_eq!(
+        loaded.boost_factor().to_bits(),
+        pig.boost_factor().to_bits()
     );
 }
 

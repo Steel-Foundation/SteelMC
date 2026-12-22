@@ -196,7 +196,9 @@ impl ItemBehavior for MaceItem {
         {
             player.set_spawn_extra_particles_on_fall(true);
         }
-        if let Some(world) = attacker.level() {
+        if !attacker.is_silent()
+            && let Some(world) = attacker.level()
+        {
             world.play_sound_at(
                 Self::smash_sound(target, attacker),
                 attacker.sound_source(),

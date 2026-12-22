@@ -31,10 +31,10 @@ impl WalkPathEvaluator {
             }
             PathType::Fire => PathType::Fire,
             PathType::Damaging => PathType::Damaging,
-            PathType::StickyHoney => PathType::StickyHoney,
+            PathType::Sticky => PathType::Sticky,
             PathType::PowderSnow => PathType::OnTopOfPowderSnow,
             PathType::DamageCautious => PathType::DamageCautious,
-            PathType::Trapdoor => PathType::OnTopOfTrapdoor,
+            PathType::DropDown => PathType::OnTopOfDropDown,
             _ => Self::check_neighbour_blocks(context, x, y, z, PathType::Walkable),
         }
     }
@@ -72,35 +72,8 @@ impl WalkPathEvaluator {
     pub fn path_type_from_state(level: &(impl LevelReader + ?Sized), pos: BlockPos) -> PathType {
         let block_state = level.get_block_state(pos);
         let block = block_state.get_block();
-        if block_state.is_air() {
-            return PathType::Open;
-        }
-
-        if block.has_tag(BlockTag::TRAPDOORS)
-            || block == &vanilla_blocks::LILY_PAD
-            || block == &vanilla_blocks::BIG_DRIPLEAF
-        {
-            return PathType::Trapdoor;
-        }
-
-        if block == &vanilla_blocks::POWDER_SNOW {
-            return PathType::PowderSnow;
-        }
-
-        if block == &vanilla_blocks::CACTUS || block == &vanilla_blocks::SWEET_BERRY_BUSH {
-            return PathType::Damaging;
-        }
-
-        if block == &vanilla_blocks::HONEY_BLOCK {
-            return PathType::StickyHoney;
-        }
-
-        if block == &vanilla_blocks::COCOA {
-            return PathType::Cocoa;
-        }
-
-        if block == &vanilla_blocks::WITHER_ROSE || block.has_tag(BlockTag::SPELEOTHEMS) {
-            return PathType::DamageCautious;
+        if let Some(path_type) = PathType::from_block_tags(block) {
+            return path_type;
         }
 
         let fluid_state = block_state.get_fluid_state();
@@ -123,14 +96,6 @@ impl WalkPathEvaluator {
             } else {
                 PathType::DoorIronClosed
             };
-        }
-
-        if block.has_tag(BlockTag::RAILS) {
-            return PathType::Rail;
-        }
-
-        if block.has_tag(BlockTag::LEAVES) {
-            return PathType::Leaves;
         }
 
         if block.has_tag(BlockTag::FENCES)

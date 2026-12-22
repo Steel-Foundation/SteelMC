@@ -227,6 +227,8 @@ entity_props! {
         state: BlockStateId,
         power: f32,
     ) -> bool;
+    /// Returns whether explosion knockback moves this entity.
+    fn is_pushed_by_explosions() -> bool;
     /// Called after this entity is processed by an explosion.
     fn on_explosion_hit(
         explosion_source: Option<&dyn Entity>,
@@ -263,6 +265,12 @@ entity_props! {
     /// Applies an inside-block effect queued by vanilla's step-based collector.
     fn apply_inside_block_effect(
         effect_type: InsideBlockEffectType,
+    );
+    /// Vanilla `Entity.onInsideBlock`: runs for each block passed through while
+    /// moving. `center_passed_through` tells whether the entity's position did too.
+    fn on_inside_block(
+        state: BlockStateId,
+        center_passed_through: &dyn Fn() -> bool,
     );
     /// Updates synchronized entity data just before tracker sync.
     fn update_data_before_sync();
@@ -472,10 +480,16 @@ entity_props! {
     fn hurt(world: &World, source: &DamageSource, amount: f32) -> bool;
     /// Vanilla `Entity.rideTick`: a passenger's tick.
     fn ride_tick();
-    /// Vanilla `Entity.checkFallDamage`: accumulates fall distance, lands
-    /// on the block fallen on and resets it.
+    /// Vanilla `Entity.updateFallDistanceAndCheckFallDamageForClientControlledEntity`:
+    /// fall handling for movement accepted from a client.
+    fn check_client_controlled_fall_damage(
+        movement: DVec3,
+        on_ground: bool,
+        world: &Arc<World>,
+    );
+    /// Vanilla `Entity.checkFallDamage`: a grounded entity lands on the
+    /// block fallen on, which resets its fall distance.
     fn check_fall_damage(
-        vertical_movement: f64,
         on_ground: bool,
         on_state: BlockStateId,
         pos: BlockPos,

@@ -16,6 +16,8 @@ use quote::quote;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 
+use steel_utils::Identifier;
+
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockConfig {
@@ -42,8 +44,8 @@ pub struct BlockConfig {
     pub requires_correct_tool_for_drops: bool,
     pub instrument: Cow<'static, str>,
     pub replaceable: bool,
-    #[serde(default, rename = "sound_type")]
-    pub sound_type: Option<Cow<'static, str>>,
+    #[serde(default, rename = "block_sound_set")]
+    pub block_sound_set: Option<Identifier>,
     pub loot_table: Option<String>,
 }
 
@@ -74,7 +76,7 @@ impl BlockConfig {
             requires_correct_tool_for_drops: false,
             instrument: Cow::Borrowed("HARP"),
             replaceable: false,
-            sound_type: None,
+            block_sound_set: None,
             loot_table: None,
         }
     }
@@ -342,12 +344,25 @@ fn generate_builder_calls(bp: &BlockConfig, default_props: &BlockConfig) -> Vec<
         let val = bp.replaceable;
         builder_calls.push(quote! { .replaceable(#val) });
     }
-    if let Some(sound_type) = &bp.sound_type {
-        let sound_type_ident = Ident::new(sound_type, Span::call_site());
-        builder_calls.push(quote! { .sound_type(crate::sound_types::#sound_type_ident) });
+    if let Some(sound_set) = &bp.block_sound_set {
+        let sound_set = Ident::new(&sound_set.path.to_shouty_snake_case(), Span::call_site());
+        builder_calls.push(quote! {
+            .block_sound_set(&crate::vanilla_block_sound_sets::#sound_set)
+        });
     }
 
     builder_calls
+}
+
+fn fluid_state_token(fluid: &str, amount: u8, falling: bool) -> TokenStream {
+    const FULL_AMOUNT: u8 = 8;
+
+    let fluid = Ident::new(&fluid.to_shouty_snake_case(), Span::call_site());
+    match amount {
+        0 => quote! { FluidState::EMPTY },
+        FULL_AMOUNT if !falling => quote! { FluidState::source(&vanilla_fluids::#fluid) },
+        _ => quote! { FluidState::flowing(&vanilla_fluids::#fluid, #amount) },
+    }
 }
 
 fn generate_loot_table_builder_call(loot_table: Option<&str>) -> TokenStream {
@@ -946,27 +961,21 @@ pub(crate) fn build() -> TokenStream {
                 quote! { StateBooleanOverwrite::new(#offset, #value) }
             })
             .collect::<Vec<_>>();
-        let default_fluid = Ident::new(
-            &block.fluid_state.default.fluid.to_shouty_snake_case(),
-            Span::call_site(),
+        let default_fluid = &block.fluid_state.default;
+        let default_fluid_state = fluid_state_token(
+            &default_fluid.fluid,
+            default_fluid.amount,
+            default_fluid.falling,
         );
-        let default_fluid_amount = block.fluid_state.default.amount;
-        let default_fluid_falling = block.fluid_state.default.falling;
         let fluid_overwrites = block
             .fluid_state
             .overwrites
             .iter()
             .map(|overwrite| {
                 let offset = overwrite.offset;
-                let fluid = Ident::new(&overwrite.fluid.to_shouty_snake_case(), Span::call_site());
-                let amount = overwrite.amount;
-                let falling = overwrite.falling;
-                quote! {
-                    StateFluidOverwrite::new(
-                        #offset,
-                        FluidState::new(&vanilla_fluids::#fluid, #amount, #falling),
-                    )
-                }
+                let fluid_state =
+                    fluid_state_token(&overwrite.fluid, overwrite.amount, overwrite.falling);
+                quote! { StateFluidOverwrite::new(#offset, #fluid_state) }
             })
             .collect::<Vec<_>>();
 
@@ -1064,11 +1073,7 @@ pub(crate) fn build() -> TokenStream {
                 ),
             ).with_fluid_state(
                 StateFluidData::new(
-                    FluidState::new(
-                        &vanilla_fluids::#default_fluid,
-                        #default_fluid_amount,
-                        #default_fluid_falling,
-                    ),
+                    #default_fluid_state,
                     &[#(#fluid_overwrites),*],
                 ),
             ).with_randomly_ticking(

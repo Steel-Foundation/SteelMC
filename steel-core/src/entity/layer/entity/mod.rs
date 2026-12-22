@@ -30,7 +30,7 @@ mod sounds;
 pub use block_contact::{
     ON_POS_OFFSET, apply_inside_block_effect, block_pos_below_that_affects_movement,
     block_speed_factor, is_ignoring_block_triggers, is_on_rails, is_stepping_carefully,
-    make_stuck_in_block, movement_emission, on_climbable,
+    make_stuck_in_block, movement_emission, on_climbable, on_inside_block,
 };
 pub use body::{
     dimensions_for_pose, is_crouching, is_in_wall, look_at, look_at_entity, make_bounding_box_at,
@@ -38,9 +38,9 @@ pub use body::{
 };
 pub use combat::{
     attackable, award_kill_score, block_explosion_resistance, can_be_hit_by_projectile,
-    explosion_damage_origin, explosion_indirect_source, ignore_explosion, kill, killed_entity,
-    on_explosion_hit, projectile_receives_side_effects_on_hit, should_block_explode,
-    skip_attack_interaction,
+    explosion_damage_origin, explosion_indirect_source, ignore_explosion, is_pushed_by_explosions,
+    kill, killed_entity, on_explosion_hit, projectile_receives_side_effects_on_hit,
+    should_block_explode, skip_attack_interaction,
 };
 pub use fire::{
     can_freeze, fire_ignite_extra_ticks, fire_immune, fire_immune_ticks, remaining_fire_ticks_cap,
@@ -55,10 +55,10 @@ pub use interaction::{
 };
 pub use motion::{
     air_drag, backs_off_from_edge, can_be_collided_with, can_collide_with, can_simulate_movement,
-    cause_fall_damage, check_fall_damage, default_gravity, effective_gravity,
-    is_hard_collision_relevant, is_suppressing_bounce, known_movement, known_speed, max_up_step,
-    move_entity, push_entity, push_impulse, set_no_physics, teleport_to, try_set_position,
-    uses_client_movement_packets,
+    cause_fall_damage, check_client_controlled_fall_damage, check_fall_damage, default_gravity,
+    effective_gravity, is_hard_collision_relevant, is_suppressing_bounce, known_movement,
+    known_speed, max_up_step, move_entity, push_entity, push_impulse, set_no_physics, teleport_to,
+    try_set_position, uses_client_movement_packets,
 };
 pub use persistence::apply_implicit_item_components;
 pub use portals::{
@@ -741,6 +741,9 @@ pub fn is_on_fire<E: Entity + ?Sized>(entity: &E) -> bool {
 
 /// `Entity`'s [`EntityProps::play_entity_on_fire_extinguished_sound`].
 pub fn play_entity_on_fire_extinguished_sound<E: Entity + ?Sized>(entity: &E) {
+    if !entity.base().start_extinguish_sound_cooldown() || entity.is_silent() {
+        return;
+    }
     let Some(world) = entity.level() else {
         return;
     };
@@ -896,7 +899,6 @@ pub fn base_tick<E: Entity + ?Sized>(entity: &E) {
     entity.base().advance_base_tick_state();
     entity.handle_portal();
     entity.base().advance_powder_snow_contact_for_base_tick();
-    entity.base().update_was_eye_in_water();
     entity.update_fluid_interaction();
     entity.update_swimming();
     if entity
@@ -910,7 +912,6 @@ pub fn base_tick<E: Entity + ?Sized>(entity: &E) {
             1.0,
         );
     }
-    entity.base().dampen_fall_distance_in_lava();
     entity.check_below_world();
     entity.sync_base_fire_freeze_entity_data();
     entity.set_first_tick(false);

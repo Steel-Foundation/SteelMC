@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use text_components::{Modifier as _, TextComponent};
 
-use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::data_components::Consumable;
 pub use steel_registry::data_components::vanilla_components::ItemUseAnimation;
@@ -16,6 +15,7 @@ use steel_registry::data_components::vanilla_components::{INTANGIBLE_PROJECTILE,
 use steel_registry::equipment::EquipmentSlot;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
+use steel_registry::sound_event::SoundEventHolder;
 use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::{
@@ -585,6 +585,9 @@ fn should_emit_consume_particles_and_sounds(consumable: &Consumable, ticks_remai
 
 fn emit_consume_particles_and_sounds(consumable: &Consumable, user: &Living<'_>) {
     // TODO: spawn item-crumb particles when `has_consume_particles()` is set.
+    let Some(sound) = consumable.sound().and_then(SoundEventHolder::registry_ref) else {
+        return;
+    };
     let (volume, pitch) = if consumable.animation() == ItemUseAnimation::Drink {
         (0.5, rand::random_range(0.9..1.0))
     } else {
@@ -592,9 +595,7 @@ fn emit_consume_particles_and_sounds(consumable: &Consumable, user: &Living<'_>)
         let pitch = 1.0 + 0.2 * (rand::random::<f32>() - rand::random::<f32>());
         (volume, pitch)
     };
-    if let Some(sound) = consumable.sound().registry_ref() {
-        user.play_sound(sound, volume, pitch);
-    }
+    user.play_sound(sound, volume, pitch);
 }
 
 /// Applies vanilla `Consumable.onConsume`'s shared tail: runs
@@ -612,29 +613,20 @@ pub(crate) fn finish_consuming_stack(
     emit_consume_particles_and_sounds(consumable, user);
 
     if let Some(food) = stack.get(FOOD) {
-        if let Some(sound) = consumable.sound().registry_ref() {
-            world.play_sound_at(
-                sound,
-                SoundSource::Neutral,
-                user.position(),
-                1.0,
-                // Java `RandomSource.triangle(1.0, 0.4)`.
-                1.0 + 0.4 * (rand::random::<f32>() - rand::random::<f32>()),
-                None,
-            );
+        if let Some(sound) = consumable.sound().and_then(SoundEventHolder::registry_ref) {
+            // Java `RandomSource.triangle(1.0, 0.4)`.
+            let pitch = 1.0 + 0.4 * (rand::random::<f32>() - rand::random::<f32>());
+            user.play_sound(sound, 1.0, pitch);
         }
         if let Some(player) = user.cast::<Player>() {
             player
                 .food_data
                 .lock()
                 .add_food(food.nutrition(), food.saturation());
-            world.play_sound_at(
+            player.play_sound(
                 &sound_events::ENTITY_PLAYER_BURP,
-                SoundSource::Players,
-                player.position(),
                 0.5,
                 rand::random_range(0.9..1.0),
-                None,
             );
         }
     }
@@ -939,7 +931,7 @@ mod tests {
         let instant_consumable = Consumable::new(
             0.0,
             existing.animation(),
-            existing.sound().clone(),
+            existing.sound().cloned(),
             existing.has_consume_particles(),
             existing.on_consume_effects().to_vec(),
         )

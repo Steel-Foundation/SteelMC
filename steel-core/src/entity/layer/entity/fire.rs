@@ -176,8 +176,8 @@ pub const fn scaled_ignite_ticks<E: Entity + ?Sized>(_entity: &E, number_of_tick
 
 /// `Entity`'s [`EntityProps::can_freeze`].
 pub fn can_freeze<E: Entity + ?Sized>(entity: &E) -> bool {
-    !REGISTRY.entity_types.is_in_tag(
-        entity.entity_type(),
-        EntityTypeTag::FREEZE_IMMUNE_ENTITY_TYPES,
-    )
+    !REGISTRY
+        .entity_types
+        .is_in_tag(entity.entity_type(), EntityTypeTag::IMMUNE_TO_FREEZING)
+        && !entity.is_on_fire()
 }

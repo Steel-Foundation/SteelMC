@@ -17,7 +17,7 @@ use steel_utils::{
 use super::{ConfiguredFeatureEntryRef, PlacedFeatureEntryRef};
 use crate::TagRef;
 use crate::blocks::{Block, BlockRef};
-use crate::fluid::FluidRef;
+use crate::fluid::{FluidRef, FluidState};
 
 /// A configured feature reference, either a registry entry or an inline configured feature.
 #[derive(Debug, Clone)]
@@ -69,10 +69,10 @@ pub enum ConfiguredFeatureKind {
     CoralTree {
         feature: PlacedFeatureRef,
     },
+    Crevasse,
     DeltaFeature(DeltaFeatureConfiguration),
     DesertWell,
     Disk(DiskConfiguration),
-    DripstoneCluster(DripstoneClusterConfiguration),
     EndGateway(EndGatewayConfiguration),
     EndIsland,
     EndPlatform,
@@ -91,7 +91,7 @@ pub enum ConfiguredFeatureKind {
     Iceberg(BlockStateData),
     Kelp,
     Lake(LakeConfiguration),
-    LargeDripstone(LargeDripstoneConfiguration),
+    LargeSpeleothem(LargeSpeleothemConfiguration),
     MonsterRoom,
     NoOp,
     MultifaceGrowth(MultifaceGrowthConfiguration),
@@ -103,7 +103,6 @@ pub enum ConfiguredFeatureKind {
     },
     Ore(OreConfiguration),
     ProjectedRandomPatchySquare(ProjectedRandomPatchySquareConfiguration),
-    PointedDripstone(PointedDripstoneConfiguration),
     RandomNeighborSpread(RandomNeighborSpreadConfiguration),
     RandomBooleanSelector(RandomBooleanSelectorConfiguration),
     RandomSelector(RandomSelectorConfiguration),
@@ -157,15 +156,6 @@ pub struct BlockStateData {
     pub properties: &'static [(&'static str, &'static str)],
 }
 
-/// Fluid state data emitted by the feature generator without runtime key lookup.
-#[derive(Debug, Clone)]
-pub struct FluidStateData {
-    /// Referenced fluid entry.
-    pub fluid: FluidRef,
-    /// Explicit state properties from the extracted feature config.
-    pub properties: &'static [(&'static str, &'static str)],
-}
-
 /// Block position offset.
 pub type Offset = IVec3;
 
@@ -193,6 +183,8 @@ pub enum BlockPredicate {
     MatchingFluids {
         fluids: FluidRefList,
         offset: Offset,
+        /// Required `source` property, or `None` to match any fluid state.
+        source: Option<bool>,
     },
     Solid {
         offset: Offset,
@@ -219,6 +211,9 @@ pub enum BlockPredicate {
         min: Offset,
         max: Offset,
         matches: Box<BlockPredicate>,
+    },
+    BelowHeightmap {
+        heightmap: FeatureHeightmap,
     },
 }
 
@@ -518,21 +513,6 @@ pub struct SteppedColumnClusterConfiguration {
 }
 
 #[derive(Debug, Clone)]
-pub struct DripstoneClusterConfiguration {
-    pub floor_to_ceiling_search_range: i32,
-    pub height: IntProvider,
-    pub radius: IntProvider,
-    pub max_stalagmite_stalactite_height_diff: i32,
-    pub height_deviation: i32,
-    pub dripstone_block_layer_thickness: IntProvider,
-    pub density: FloatProvider,
-    pub wetness: FloatProvider,
-    pub chance_of_dripstone_column_at_max_distance_from_center: f32,
-    pub max_distance_from_center_affecting_height_bias: i32,
-    pub max_distance_from_edge_affecting_chance_of_dripstone_column: i32,
-}
-
-#[derive(Debug, Clone)]
 pub struct SpeleothemClusterConfiguration {
     pub base_block: BlockStateData,
     pub pointed_block: BlockStateData,
@@ -548,6 +528,29 @@ pub struct SpeleothemClusterConfiguration {
     pub chance_of_speleothem_at_max_distance_from_center: f32,
     pub max_distance_from_edge_affecting_chance_of_speleothem: i32,
     pub max_distance_from_center_affecting_height_bias: i32,
+    pub placement_options: SpeleothemPlacementOptions,
+}
+
+#[derive(Debug, Clone)]
+pub struct SpeleothemPlacementOptions {
+    pub placement_mode: SpeleothemPlacementMode,
+    pub base_block_transformer: SpeleothemBaseBlockTransformer,
+    pub allow_water_placement: bool,
+}
+
+/// Which ends of a cave column a speleothem cluster grows from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpeleothemPlacementMode {
+    FloorAndCeiling,
+    FloorOnly,
+    CeilingOnly,
+}
+
+/// Adjusts the pointed block at the base of each generated speleothem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpeleothemBaseBlockTransformer {
+    None,
+    SetAttached,
 }
 
 #[derive(Debug, Clone)]
@@ -672,7 +675,8 @@ pub struct LakeConfiguration {
 }
 
 #[derive(Debug, Clone)]
-pub struct LargeDripstoneConfiguration {
+pub struct LargeSpeleothemConfiguration {
+    pub base_block: BlockStateData,
     pub replaceable_blocks: BlockHolderSet,
     pub floor_to_ceiling_search_range: i32,
     pub column_radius: IntProvider,
@@ -723,14 +727,6 @@ pub struct OreTarget {
     /// — the same predicate tree used by structure processors' `input_predicate`/`location_predicate`.
     pub target: crate::structure::processor::data::StructureRuleTestData,
     pub state: BlockStateData,
-}
-
-#[derive(Debug, Clone)]
-pub struct PointedDripstoneConfiguration {
-    pub chance_of_taller_dripstone: f32,
-    pub chance_of_directional_spread: f32,
-    pub chance_of_spread_radius2: f32,
-    pub chance_of_spread_radius3: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -825,7 +821,7 @@ pub struct SpikeConfiguration {
 
 #[derive(Debug, Clone)]
 pub struct SpringConfiguration {
-    pub state: FluidStateData,
+    pub state: FluidState,
     pub requires_block_below: bool,
     pub rock_count: i32,
     pub hole_count: i32,

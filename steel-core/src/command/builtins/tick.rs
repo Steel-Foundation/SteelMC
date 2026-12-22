@@ -203,7 +203,7 @@ fn set_frozen(
     };
 
     if let Some(report) = sprint_report {
-        context.source().server().broadcast_sprint_report(&report);
+        context.source().send_success(&report.message(), true);
     }
     if stopped_step {
         context.source().server().broadcast_ticking_step();
@@ -315,7 +315,7 @@ fn stop_sprint(context: &SteelCommandContext<CommandSource>) -> Result<i32, Comm
         .write()
         .stop_sprinting();
     if let Some(report) = report {
-        context.source().server().broadcast_sprint_report(&report);
+        context.source().send_success(&report.message(), true);
         context.source().server().broadcast_ticking_state();
         context.source().send_success(
             &TextComponent::from(&translations::COMMANDS_TICK_SPRINT_STOP_SUCCESS),

@@ -90,7 +90,7 @@ use crate::entity::mob_effect::{
     MobEffectBehavior, OozingBehavior, PoisonBehavior, RaidOmenBehavior, RegenerationBehavior,
     SaturationBehavior, WeavingBehavior, WindChargedBehavior, WitherBehavior,
 };
-use crate::fluid::{FluidBehavior, LavaFluid, WaterFluid};
+use crate::fluid::{LavaFluid, WaterFluid};
 pub use block::{
     BlockBehavior, BlockBehaviorRegistry, BlockCollisionBoxes, BlockCollisionContext,
     BlockEntityCreation, BlockLootContext, BrushableData, DefaultBlockBehavior, EntityFallDamage,
@@ -228,16 +228,8 @@ pub fn init_behaviors() {
     FLUID_BEHAVIORS.0.get_or_init(|| {
         let mut fluid_behaviors = FluidBehaviorRegistry::new();
 
-        // Water: WaterFluid implements FluidBehavior directly
-        let water_behavior: Box<dyn FluidBehavior> = Box::new(WaterFluid);
-        // Both WATER and FLOWING_WATER share the same behavior
-        fluid_behaviors.set_behavior(&vanilla_fluids::WATER, water_behavior);
-        fluid_behaviors.set_behavior(&vanilla_fluids::FLOWING_WATER, Box::new(WaterFluid));
-
-        // Lava: LavaFluid implements FluidBehavior directly
-        let lava_behavior: Box<dyn FluidBehavior> = Box::new(LavaFluid);
-        fluid_behaviors.set_behavior(&vanilla_fluids::LAVA, lava_behavior);
-        fluid_behaviors.set_behavior(&vanilla_fluids::FLOWING_LAVA, Box::new(LavaFluid));
+        fluid_behaviors.set_behavior(&vanilla_fluids::WATER, Box::new(WaterFluid));
+        fluid_behaviors.set_behavior(&vanilla_fluids::LAVA, Box::new(LavaFluid));
 
         fluid_behaviors
     });

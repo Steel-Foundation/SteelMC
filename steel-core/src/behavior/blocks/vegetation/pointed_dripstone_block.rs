@@ -9,8 +9,10 @@ use steel_registry::blocks::properties::{
 };
 use steel_registry::blocks::shapes::{BooleanOp, VoxelShape, join_is_not_empty};
 use steel_registry::{
-    fluid::FluidRef, level_events, vanilla_block_tags::BlockTag, vanilla_blocks,
-    vanilla_damage_types, vanilla_entities, vanilla_fluids, vanilla_game_events,
+    fluid::{FluidRef, FluidState},
+    level_events,
+    vanilla_block_tags::BlockTag,
+    vanilla_blocks, vanilla_damage_types, vanilla_entities, vanilla_fluids, vanilla_game_events,
 };
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, Direction, types::UpdateFlags};
 
@@ -214,7 +216,7 @@ const REQUIRED_SPACE_TO_DRIP_THROUGH_NON_SOLID_BLOCK: VoxelShape =
 
 struct FluidInfo {
     pos: BlockPos,
-    fluid: FluidRef,
+    fluid_state: FluidState,
     source_state: BlockStateId,
 }
 
@@ -694,12 +696,15 @@ impl SpeleothemBlockBehavior {
         pos: BlockPos,
         random_value: f32,
     ) {
-        let Some(fluid_info) = self.get_fluid_above_stalactite(world, pos, state) else {
+        let Some(fluid_info) = self
+            .get_fluid_above_stalactite(world, pos, state)
+            .filter(|fluid_info| fluid_info.fluid_state.is_source())
+        else {
             return;
         };
 
-        let is_water = fluid_info.fluid == &vanilla_fluids::WATER;
-        let is_lava = fluid_info.fluid == &vanilla_fluids::LAVA;
+        let is_water = fluid_info.fluid_state.fluid_id == &vanilla_fluids::WATER;
+        let is_lava = fluid_info.fluid_state.fluid_id == &vanilla_fluids::LAVA;
 
         let transfer_probability = if is_water {
             WATER_TRANSFER_PROBABILITY_PER_RANDOM_TICK
@@ -739,9 +744,11 @@ impl SpeleothemBlockBehavior {
             return;
         }
 
-        let Some(cauldron_pos) =
-            Self::find_fillable_cauldron_below_stalactite_tip(world, tip_pos, fluid_info.fluid)
-        else {
+        let Some(cauldron_pos) = Self::find_fillable_cauldron_below_stalactite_tip(
+            world,
+            tip_pos,
+            fluid_info.fluid_state.fluid_id,
+        ) else {
             return;
         };
 
@@ -771,17 +778,17 @@ impl SpeleothemBlockBehavior {
         let above_pos = root_pos.above();
         let above_state = world.get_block_state(above_pos);
 
-        let fluid = if above_state.get_block() == &vanilla_blocks::MUD
+        let fluid_state = if above_state.get_block() == &vanilla_blocks::MUD
             && !world.dimension_type.water_evaporates
         {
-            &vanilla_fluids::WATER
+            FluidState::source(&vanilla_fluids::WATER)
         } else {
-            above_state.get_fluid_state().fluid_id
+            above_state.get_fluid_state()
         };
 
         Some(FluidInfo {
             pos: above_pos,
-            fluid,
+            fluid_state,
             source_state: above_state,
         })
     }
@@ -895,8 +902,10 @@ pub fn get_cauldron_fill_fluid_type(
         kind: SpeleothemKind::PointedDripstone,
     };
     let fluid = dripstone
-        .get_fluid_above_stalactite(world, stalactite_pos, state)?
-        .fluid;
+        .get_fluid_above_stalactite(world, stalactite_pos, state)
+        .filter(|fluid_info| fluid_info.fluid_state.is_source())?
+        .fluid_state
+        .fluid_id;
 
     if fluid == &vanilla_fluids::WATER || fluid == &vanilla_fluids::LAVA {
         Some(fluid)

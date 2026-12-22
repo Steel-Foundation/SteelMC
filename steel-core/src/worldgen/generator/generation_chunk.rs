@@ -1,10 +1,9 @@
 use std::marker::PhantomData;
 
-use steel_utils::{BlockPos, BlockStateId, ChunkPos, DowncastType, types::UpdateFlags};
+use steel_utils::{BlockPos, BlockStateId, ChunkPos};
 
 use crate::chunk::Chunk;
 use crate::chunk::chunk_holder::ChunkHolder;
-use crate::chunk::heightmap::{Heightmap, HeightmapType};
 use crate::chunk::status::ChunkStatus;
 
 /// Marker for vanilla's atomic Terrain generation operation.
@@ -81,33 +80,6 @@ impl<'a, Phase> GenerationChunk<'a, Phase> {
     pub const fn height(self) -> i32 {
         self.chunk.height()
     }
-
-    /// Returns the number of vertical chunk sections.
-    #[must_use]
-    #[inline]
-    pub fn section_count(self) -> usize {
-        self.chunk.sections().sections.len()
-    }
-
-    /// Reads one block using coordinates relative to the dimension's minimum Y.
-    #[must_use]
-    #[inline]
-    pub fn get_relative_block(
-        self,
-        relative_x: usize,
-        relative_y: usize,
-        relative_z: usize,
-    ) -> Option<BlockStateId> {
-        self.chunk
-            .get_relative_block(relative_x, relative_y, relative_z)
-    }
-
-    /// Reads one block at a world position.
-    #[must_use]
-    #[inline]
-    pub fn get_block_state(self, pos: BlockPos) -> BlockStateId {
-        self.chunk.get_block_state(pos)
-    }
 }
 
 impl GenerationChunk<'_, TerrainPhase> {
@@ -115,116 +87,17 @@ impl GenerationChunk<'_, TerrainPhase> {
         GenerationChunk::acquire_input(holder, ChunkStatus::Biomes)
     }
 
-    /// Writes a terrain block batch using the published Biomes semantics.
+    /// Copies the biomes of one column, indexed by relative Y, into `output`.
     #[inline]
-    pub fn write_block_batch(self, blocks: &[(usize, usize, usize, BlockStateId)]) {
-        self.chunk
-            .write_block_batch_for_generation(ChunkStatus::Biomes, blocks);
-    }
-
-    /// write a noise column heightmaps are installed separately
-    #[inline]
-    pub fn write_noise_column(self, x: usize, z: usize, blocks: &[(usize, BlockStateId)]) {
-        self.chunk
-            .write_column_blocks_for_generation(ChunkStatus::Biomes, x, z, blocks);
-    }
-
-    /// Replaces the two heightmaps initialized directly by noise filling.
-    ///
-    /// # Panics
-    ///
-    /// Panics if either heightmap has a type other than its corresponding noise-stage type.
-    pub fn replace_noise_heightmaps(self, ocean_floor: Heightmap, world_surface: Heightmap) {
-        assert_eq!(ocean_floor.heightmap_type(), HeightmapType::OceanFloorWg);
-        assert_eq!(
-            world_surface.heightmap_type(),
-            HeightmapType::WorldSurfaceWg
-        );
-        let mut heightmaps = self.chunk.heightmaps.write();
-        heightmaps.replace(ocean_floor);
-        heightmaps.replace(world_surface);
-    }
-
-    /// Installs generator-owned state for reuse by the remaining terrain work.
-    pub fn install_post_noise_state<T>(self, state: T)
-    where
-        T: DowncastType + Send + Sync,
-    {
-        self.chunk.install_transient_generation_state(state);
-    }
-
-    /// Marks a position for Vanilla generation postprocessing.
-    #[inline]
-    pub fn mark_pos_for_postprocessing(self, pos: BlockPos) {
-        self.chunk.mark_pos_for_postprocessing(pos);
-    }
-
-    /// Writes one block using the published Biomes semantics.
-    #[inline]
-    pub fn set_relative_block(
-        self,
-        relative_x: usize,
-        relative_y: usize,
-        relative_z: usize,
-        state: BlockStateId,
-    ) {
-        self.chunk.set_relative_block_for_generation(
-            ChunkStatus::Biomes,
-            relative_x,
-            relative_y,
-            relative_z,
-            state,
-        );
-    }
-    /// Ensures the world-surface worldgen heightmap exists.
-    pub fn prime_world_surface_heightmap(self) {
-        self.chunk
-            .prime_heightmaps(&[HeightmapType::WorldSurfaceWg]);
-    }
-
-    /// Borrows generator-owned state retained after noise filling.
-    pub fn with_post_noise_state_mut<T, R>(self, f: impl FnOnce(&mut T) -> R) -> Option<R>
-    where
-        T: DowncastType + Send + Sync,
-    {
-        self.chunk.with_transient_generation_state_mut(f)
-    }
-
-    /// Copies every biome palette entry in section order.
-    #[must_use]
-    pub fn read_all_biomes(self) -> Box<[u16]> {
-        self.chunk.sections().read_all_biomes()
-    }
-
-    /// Reads one complete block column into `output`.
-    #[inline]
-    pub fn read_column_into(self, local_x: usize, local_z: usize, output: &mut Vec<BlockStateId>) {
+    pub fn read_biome_column_into(self, local_x: usize, local_z: usize, output: &mut [u16]) {
         self.chunk
             .sections()
-            .read_column_into(local_x, local_z, output);
+            .read_biome_column_into(local_x, local_z, output);
     }
 
-    pub(super) fn read_column_prefix_into(
-        self,
-        local_x: usize,
-        local_z: usize,
-        section_count: usize,
-        output: &mut [BlockStateId],
-    ) -> &mut [BlockStateId] {
-        self.chunk
-            .sections()
-            .read_column_prefix_into(local_x, local_z, section_count, output)
-    }
-
-    /// Reads the world-surface worldgen height, lazily priming it if needed.
-    #[must_use]
-    #[inline]
-    pub fn world_surface_height_at(self, local_x: usize, local_z: usize) -> i32 {
-        self.chunk
-            .generation_height_at(HeightmapType::WorldSurfaceWg, local_x, local_z)
-    }
-
-    /// Writes one terrain column and applies its Biomes-input heightmap effects.
+    /// Writes one column of terrain, given as relative Y and state.
+    ///
+    /// Heightmaps stay unset until [`Self::prime_heightmaps`].
     #[inline]
     pub fn write_column(self, local_x: usize, local_z: usize, blocks: &[(usize, BlockStateId)]) {
         self.chunk.write_column_blocks_for_generation(
@@ -233,50 +106,17 @@ impl GenerationChunk<'_, TerrainPhase> {
             local_z,
             blocks,
         );
-        self.chunk.update_heightmaps_after_direct_column_writes(
-            ChunkStatus::Biomes,
-            local_x,
-            local_z,
-            blocks,
-        );
-        self.chunk.mark_dirty();
     }
 
-    /// Drops retained generator state after terrain generation.
-    pub fn clear_post_noise_state(self) {
-        self.chunk.clear_transient_generation_state();
-    }
-
-    /// Consumes generator-owned state retained after noise filling.
-    pub fn consume_post_noise_state<T, R>(self, f: impl FnOnce(Option<&mut T>) -> R) -> R
-    where
-        T: DowncastType + Send + Sync,
-    {
-        self.chunk.consume_transient_generation_state(f)
-    }
-
-    /// Sets one carved block using the published Biomes semantics.
+    /// Marks a position for Vanilla generation postprocessing.
     #[inline]
-    pub fn set_block_state(self, pos: BlockPos, state: BlockStateId) {
-        let _ = self.chunk.set_block_state_for_generation(
-            ChunkStatus::Biomes,
-            pos,
-            state,
-            UpdateFlags::empty(),
-        );
+    pub fn mark_pos_for_postprocessing(self, pos: BlockPos) {
+        self.chunk.mark_pos_for_postprocessing(pos);
     }
 
-    /// Runs `f` with the world-surface worldgen heightmap if priming provides it.
-    pub fn with_world_surface_heightmap<R>(self, f: impl FnOnce(&Heightmap) -> R) -> Option<R> {
-        let heightmaps = self.chunk.generation_heightmaps();
-        if let Some(heightmap) = heightmaps.get(HeightmapType::WorldSurfaceWg) {
-            return Some(f(heightmap));
-        }
-        drop(heightmaps);
-
-        self.prime_world_surface_heightmap();
-        let heightmaps = self.chunk.generation_heightmaps();
-        heightmaps.get(HeightmapType::WorldSurfaceWg).map(f)
+    /// Computes every heightmap from the finished terrain.
+    pub(crate) fn prime_heightmaps(self) {
+        self.chunk.prime_terrain_heightmaps();
     }
 }
 
@@ -333,41 +173,80 @@ mod tests {
 #[cfg(feature = "benchmark-support")]
 /// Direct generator calls used by Criterion benchmarks.
 pub mod benchmark_support {
-    use glam::IVec3;
+    use std::array;
+    use std::sync::Weak;
 
+    use steel_utils::ChunkPos;
+    use steel_worldgen::biomes::obfuscate_biome_seed;
     use steel_worldgen::noise::Beardifier;
 
     use super::{GenerationChunk, TerrainPhase};
     use crate::chunk::Chunk;
+    use crate::chunk::noise_biomes::NoiseBiomeChunk;
+    use crate::chunk::section::{ChunkSection, Sections};
+    use crate::worldgen::biome_zoom::fill_block_biomes;
     use crate::worldgen::generator::ChunkGenerator;
 
-    /// Calls Noise directly for a Criterion benchmark.
-    pub fn fill_from_noise<G>(generator: &G, chunk: &Chunk, beardifier: Option<&Beardifier>)
+    /// Chunks per axis whose quart biomes influence the center chunk's block biomes.
+    const NEIGHBORHOOD_WIDTH: usize = 3;
+
+    /// Quart biomes of the 3x3 chunks around a benchmarked chunk, indexed by X, then Z.
+    pub struct NoiseBiomeNeighborhood([[NoiseBiomeChunk; NEIGHBORHOOD_WIDTH]; NEIGHBORHOOD_WIDTH]);
+
+    impl NoiseBiomeNeighborhood {
+        /// Samples the quart biomes around `chunk`, which generation finds already created.
+        pub fn new<G>(generator: &G, chunk: &Chunk) -> Self
+        where
+            G: ChunkGenerator + ?Sized,
+        {
+            let center = chunk.pos();
+            Self(array::from_fn(|x| {
+                array::from_fn(|z| {
+                    let sections = chunk.sections().sections.iter();
+                    let neighbor = Chunk::new(
+                        Sections::from_owned(sections.map(|_| ChunkSection::new_empty()).collect()),
+                        ChunkPos::new(center.0.x - 1 + x as i32, center.0.y - 1 + z as i32),
+                        chunk.min_y(),
+                        chunk.height(),
+                        Weak::new(),
+                    );
+                    generator.create_noise_biomes(&neighbor)
+                })
+            }))
+        }
+    }
+
+    /// Creates the quart biomes of `chunk` and fills its block biomes from them and `neighborhood`.
+    pub fn create_biomes<G>(
+        generator: &G,
+        chunk: &Chunk,
+        neighborhood: &NoiseBiomeNeighborhood,
+        seed: i64,
+    ) where
+        G: ChunkGenerator + ?Sized,
+    {
+        let noise_biomes = generator.create_noise_biomes(chunk);
+        let center = chunk.pos();
+        fill_block_biomes(chunk, obfuscate_biome_seed(seed), |quart| {
+            let x = ((quart.x >> 2) - center.0.x + 1) as usize;
+            let z = ((quart.z >> 2) - center.0.y + 1) as usize;
+            let source = if (x, z) == (1, 1) {
+                &noise_biomes
+            } else {
+                &neighborhood.0[x][z]
+            };
+            source.get(quart)
+        });
+    }
+
+    /// Builds the terrain of a chunk that already has its biomes.
+    pub fn build_terrain<G>(generator: &G, chunk: &Chunk, beardifier: Option<&Beardifier>)
     where
         G: ChunkGenerator + ?Sized,
     {
-        generator.fill_from_noise(
+        generator.build_terrain(
             GenerationChunk::<TerrainPhase>::from_chunk(chunk),
             beardifier,
         );
-    }
-
-    /// Calls Surface directly for a Criterion benchmark.
-    pub fn build_surface<G>(generator: &G, chunk: &Chunk, neighbor_biomes: &dyn Fn(IVec3) -> u16)
-    where
-        G: ChunkGenerator + ?Sized,
-    {
-        generator.build_surface(
-            GenerationChunk::<TerrainPhase>::from_chunk(chunk),
-            neighbor_biomes,
-        );
-    }
-
-    /// Calls Carvers directly for a Criterion benchmark.
-    pub fn apply_carvers<G>(generator: &G, chunk: &Chunk)
-    where
-        G: ChunkGenerator + ?Sized,
-    {
-        generator.apply_carvers(GenerationChunk::<TerrainPhase>::from_chunk(chunk));
     }
 }

@@ -2,17 +2,6 @@ use super::prelude::*;
 use super::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
-    pub(super) const fn feature_heightmap_type(heightmap: FeatureHeightmap) -> HeightmapType {
-        match heightmap {
-            FeatureHeightmap::WorldSurface => HeightmapType::WorldSurface,
-            FeatureHeightmap::MotionBlocking => HeightmapType::MotionBlocking,
-            FeatureHeightmap::MotionBlockingNoLeaves => HeightmapType::MotionBlockingNoLeaves,
-            FeatureHeightmap::OceanFloor => HeightmapType::OceanFloor,
-            FeatureHeightmap::WorldSurfaceWg => HeightmapType::WorldSurfaceWg,
-            FeatureHeightmap::OceanFloorWg => HeightmapType::OceanFloorWg,
-        }
-    }
-
     pub(super) fn count_on_every_layer_positions(
         region: &WorldGenRegion<'_>,
         random: &mut WorldgenRandom,

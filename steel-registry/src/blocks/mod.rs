@@ -143,7 +143,7 @@ pub struct BlockStateTickingMetadata {
 }
 
 impl BlockStateTickingMetadata {
-    const FALLING: u8 = 1 << 0;
+    const SOURCE: u8 = 1 << 0;
     const RANDOMLY_TICKING_BLOCK: u8 = 1 << 1;
     const RANDOMLY_TICKING_FLUID: u8 = 1 << 2;
     const IS_AIR: u8 = 1 << 3;
@@ -152,8 +152,8 @@ impl BlockStateTickingMetadata {
     #[must_use]
     pub const fn new(fluid_state: FluidState, randomly_ticking_block: bool, is_air: bool) -> Self {
         let mut flags = 0;
-        if fluid_state.falling {
-            flags |= Self::FALLING;
+        if fluid_state.is_source() {
+            flags |= Self::SOURCE;
         }
         if randomly_ticking_block {
             flags |= Self::RANDOMLY_TICKING_BLOCK;
@@ -176,7 +176,7 @@ impl BlockStateTickingMetadata {
 
     #[must_use]
     pub const fn fluid_state(self) -> FluidState {
-        FluidState::new(self.fluid, self.amount, self.flags & Self::FALLING != 0)
+        FluidState::new(self.fluid, self.amount, self.flags & Self::SOURCE != 0)
     }
 
     #[must_use]

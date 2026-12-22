@@ -441,27 +441,31 @@ impl<'a> Projectile<'a> {
     }
 
     /// Returns whether this projectile may break the block at `pos`: it must be an
-    /// impact projectile, `projectilesCanBreakBlocks` must be on, and adventure
-    /// rules must allow it.
+    /// impact projectile, `projectilesCanBreakBlocks` must be on, and its owner
+    /// must be allowed to break the block.
     #[must_use]
     pub fn may_break(&self, world: &World, pos: BlockPos) -> bool {
         REGISTRY
             .entity_types
             .is_in_tag(self.entity_type(), EntityTypeTag::IMPACT_PROJECTILES)
             && world.get_game_rule(&PROJECTILES_CAN_BREAK_BLOCKS)
-            && self.can_break_block_in_adventure_mode(world, pos)
+            && self.owner_can_break_block(world, pos)
     }
 
-    /// Projectiles owned by an adventure player or a non-player, or ownerless in an
-    /// adventure-default world, only break blocks matched by their `can_break` predicate.
-    fn can_break_block_in_adventure_mode(&self, world: &World, pos: BlockPos) -> bool {
-        let owner = self.owner();
-        let restricted = (owner.is_some() || world.default_gamemode() == GameType::Adventure)
-            && owner
-                .as_ref()
-                .and_then(|owner| owner.cast::<Player>())
-                .is_none_or(|player| player.game_mode() == GameType::Adventure);
-        !restricted || self.can_break_block(world, pos)
+    /// A matching `can_break` predicate always allows breaking. Otherwise players need
+    /// a mode other than adventure, other owners need `mobGriefing`, and ownerless
+    /// projectiles follow the default game mode.
+    fn owner_can_break_block(&self, world: &World, pos: BlockPos) -> bool {
+        if self.can_break_block(world, pos) {
+            return true;
+        }
+        let Some(owner) = self.owner() else {
+            return world.default_gamemode() != GameType::Adventure;
+        };
+        owner.cast::<Player>().map_or_else(
+            || world.get_game_rule(&MOB_GRIEFING),
+            |player| player.game_mode() != GameType::Adventure,
+        )
     }
 
     /// Tests only the `can_break` predicate copied from the spawn stack,
@@ -527,7 +531,7 @@ impl<'a> Projectile<'a> {
             }
             visited.push(entity_id);
 
-            if entity.is_pickable() && aabb.intersects(entity.bounding_box()) {
+            if aabb.intersects(entity.bounding_box()) {
                 return false;
             }
             to_check.extend(entity.passengers());

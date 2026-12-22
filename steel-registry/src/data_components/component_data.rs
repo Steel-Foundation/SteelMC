@@ -25,6 +25,7 @@ use crate::chicken_sound_variant::ChickenSoundVariant;
 use crate::chicken_variant::ChickenVariant;
 use crate::cow_sound_variant::CowSoundVariant;
 use crate::cow_variant::CowVariant;
+use crate::dispense_behavior::DispenseBehaviorComponent;
 use crate::frog_variant::FrogVariant;
 use crate::item_predicate::{AdventureModePredicate, LockCode};
 use crate::pig_sound_variant::PigSoundVariant;
@@ -235,6 +236,10 @@ impl_component_downcast_type!(MobVisibility, "steel:item_component/mob_visibilit
 impl_component_downcast_type!(
     BlockTransformerComponent,
     "steel:item_component/block_transformer"
+);
+impl_component_downcast_type!(
+    DispenseBehaviorComponent,
+    "steel:item_component/dispense_behavior"
 );
 impl_component_downcast_type!(VillagerFood, "steel:item_component/villager_food");
 impl_component_downcast_type!(SignText, "steel:item_component/sign_text");

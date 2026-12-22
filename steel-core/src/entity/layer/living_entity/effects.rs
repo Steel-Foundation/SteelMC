@@ -170,26 +170,25 @@ impl Living<'_> {
 /// Concrete entities override this for vanilla class-specific immunities.
 #[must_use]
 pub fn can_be_affected<E: Parts>(entity: &E, effect: &MobEffectInstance) -> bool {
-    let living = &entity.living();
-    if REGISTRY
+    let effect = effect.effect();
+    let immunity_tag = if effect == vanilla_mob_effects::INFESTED {
+        EntityTypeTag::IMMUNE_TO_INFESTED
+    } else if effect == vanilla_mob_effects::FREEZING {
+        EntityTypeTag::IMMUNE_TO_FREEZING
+    } else if effect == vanilla_mob_effects::OOZING {
+        EntityTypeTag::IMMUNE_TO_OOZING
+    } else if effect == vanilla_mob_effects::REGENERATION {
+        EntityTypeTag::IMMUNE_TO_REGENERATION
+    } else if effect == vanilla_mob_effects::POISON {
+        EntityTypeTag::IMMUNE_TO_POISON
+    } else if effect == vanilla_mob_effects::WITHER {
+        EntityTypeTag::IMMUNE_TO_WITHER
+    } else if effect == vanilla_mob_effects::WEAKNESS {
+        EntityTypeTag::IMMUNE_TO_WEAKNESS
+    } else {
+        return true;
+    };
+    !REGISTRY
         .entity_types
-        .is_in_tag(living.entity_type(), EntityTypeTag::IMMUNE_TO_INFESTED)
-    {
-        return effect.effect() != vanilla_mob_effects::INFESTED;
-    }
-    if REGISTRY
-        .entity_types
-        .is_in_tag(living.entity_type(), EntityTypeTag::IMMUNE_TO_OOZING)
-    {
-        return effect.effect() != vanilla_mob_effects::OOZING;
-    }
-    if REGISTRY.entity_types.is_in_tag(
-        living.entity_type(),
-        EntityTypeTag::IGNORES_POISON_AND_REGEN,
-    ) {
-        return effect.effect() != vanilla_mob_effects::REGENERATION
-            && effect.effect() != vanilla_mob_effects::POISON;
-    }
-
-    true
+        .is_in_tag(entity.entity_type(), immunity_tag)
 }

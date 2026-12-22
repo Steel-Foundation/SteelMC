@@ -109,10 +109,8 @@ impl Player {
             common_player_spawn_info: CommonPlayerSpawnInfo {
                 dimension_type: world.dimension_type.id() as i32,
                 dimension: world.key.clone(),
-                seed: world.obfuscated_seed(),
                 game_type: self.game_mode(),
                 previous_game_type: self.previous_game_mode(),
-                is_debug: false,
                 is_flat: world.is_flat,
                 last_death_location: None,
                 portal_cooldown: self.portal_cooldown(),

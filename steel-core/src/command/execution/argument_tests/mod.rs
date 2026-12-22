@@ -32,8 +32,8 @@ use crate::command::{
     execution::{
         BiomeOrTag, BlockPredicate, CommandArgumentSource, CommandPermissionSource,
         CommandResultCallback, Coordinates, ExecutionCommandSource, GameProfileArgument, PoiOrTag,
-        ScoreHolderArgument, SteelArgumentType, SteelCommandRuntime, StructureOrTagKey,
-        WorldArgument, argument,
+        ScoreHolderArgument, SteelArgumentType, SteelCommandRuntime, StructureOrTag, WorldArgument,
+        argument,
         coordinates::{LocalCoordinates, WorldCoordinate, WorldCoordinates},
         literal,
     },

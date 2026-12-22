@@ -108,11 +108,11 @@ impl<W: AsyncWrite + Unpin> TCPNetworkEncoder<W> {
     /// # Panics
     /// - If the stream is already encrypted.
     /// - If the key is invalid.
-    pub fn set_encryption(&mut self, key: &[u8; 16]) {
+    pub fn set_encryption(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
         if matches!(self.writer, EncryptionWriter::Encrypt(_)) {
             panic!("Cannot upgrade a stream that already has a cipher!");
         }
-        let cipher = Aes128Cfb8Enc::new_from_slices(key, key).expect("invalid key");
+        let cipher = Aes128Cfb8Enc::new_from_slices(key, iv).expect("invalid key");
         replace_with::replace_with_or_abort(&mut self.writer, |encoder| encoder.upgrade(cipher));
     }
 

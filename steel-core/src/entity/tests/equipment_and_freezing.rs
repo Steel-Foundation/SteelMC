@@ -152,7 +152,7 @@ fn living_freezing_keeps_ticks_while_in_powder_snow() {
 #[test]
 fn living_freezing_adds_powder_snow_speed_modifier() {
     init_vanilla_registry();
-    let entity = LivingFluidTestEntity::new(0.0, 0.0, true).with_non_air_frost_block();
+    let entity = LivingFluidTestEntity::new(0.0, 0.0, true);
     entity.set_ticks_frozen(DEFAULT_TICKS_REQUIRED_TO_FREEZE / 2);
     entity.apply_inside_block_effect(InsideBlockEffectType::Freeze);
     let base_speed = entity

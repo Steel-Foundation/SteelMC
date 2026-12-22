@@ -62,7 +62,7 @@ pub fn fluid_state_to_block_with_existing(
         return REGISTRY.blocks.get_default_state_id(&vanilla_blocks::AIR);
     }
 
-    if fluid_id == &vanilla_fluids::WATER
+    if fluid_state.is_source_of_type(&vanilla_fluids::WATER)
         && existing_state
             .try_get_value(&BlockStateProperties::WATERLOGGED)
             .is_some()
@@ -213,7 +213,7 @@ where
         }
     }
 
-    if fluid_state.falling {
+    if fluid_state.is_falling() {
         for direction in Direction::HORIZONTAL {
             let neighbor_pos = direction.relative(pos);
             if is_solid_face_with(
@@ -293,27 +293,17 @@ mod tests {
         init_behaviors();
 
         let cases = [
-            (
-                &vanilla_fluids::WATER,
-                &vanilla_fluids::FLOWING_WATER,
-                &vanilla_blocks::WATER,
-            ),
-            (
-                &vanilla_fluids::LAVA,
-                &vanilla_fluids::FLOWING_LAVA,
-                &vanilla_blocks::LAVA,
-            ),
+            (&vanilla_fluids::WATER, &vanilla_blocks::WATER),
+            (&vanilla_fluids::LAVA, &vanilla_blocks::LAVA),
         ];
         let stone = REGISTRY.blocks.get_default_state_id(&vanilla_blocks::STONE);
-        for (source, flowing, block) in cases {
+        for (fluid, block) in cases {
             let base = REGISTRY.blocks.get_default_state_id(block);
             let mut states = vec![
-                (FluidState::source(source), 0),
-                (FluidState::flowing(flowing, 8, true), 8),
+                (FluidState::source(fluid), 0),
+                (FluidState::flowing(fluid, 8), 8),
             ];
-            states.extend(
-                (1..=7).map(|amount| (FluidState::flowing(flowing, amount, false), 8 - amount)),
-            );
+            states.extend((1..=7).map(|amount| (FluidState::flowing(fluid, amount), 8 - amount)));
             for (fluid_state, level) in states {
                 let expected = base.set_value(&BlockStateProperties::LEVEL, level);
                 assert_eq!(
@@ -335,13 +325,13 @@ mod tests {
     }
 
     #[test]
-    fn height_treats_source_and_flowing_variants_as_same_fluid_above() {
+    fn height_treats_source_and_flowing_states_as_same_fluid_above() {
         init_vanilla_registry();
 
         assert_eq!(
             get_height_with(
                 FluidState::source(&vanilla_fluids::WATER),
-                FluidState::flowing(&vanilla_fluids::FLOWING_WATER, 4, false),
+                FluidState::flowing(&vanilla_fluids::WATER, 4),
                 same_water,
             )
             .to_bits(),
@@ -349,7 +339,7 @@ mod tests {
         );
         assert_eq!(
             get_height_with(
-                FluidState::flowing(&vanilla_fluids::FLOWING_WATER, 4, false),
+                FluidState::flowing(&vanilla_fluids::WATER, 4),
                 FluidState::source(&vanilla_fluids::WATER),
                 same_water,
             )
@@ -383,7 +373,7 @@ mod tests {
             same_water,
             |fluid_pos| {
                 if fluid_pos == pos.east() {
-                    FluidState::flowing(&vanilla_fluids::FLOWING_WATER, 4, false)
+                    FluidState::flowing(&vanilla_fluids::WATER, 4)
                 } else {
                     FluidState::EMPTY
                 }
@@ -403,7 +393,7 @@ mod tests {
         let pos = BlockPos::new(0, 64, 0);
         let flow = get_flow_with(
             pos,
-            FluidState::flowing(&vanilla_fluids::FLOWING_WATER, 8, true),
+            FluidState::flowing(&vanilla_fluids::WATER, 8),
             same_water,
             |_fluid_pos| FluidState::EMPTY,
             |block_pos| {

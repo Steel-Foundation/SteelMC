@@ -2,14 +2,19 @@
 
 use std::f32::consts::PI;
 
+use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
+use simdnbt::owned::NbtCompound;
+
 use steel_math::trig;
 use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtValueInput as _;
 
 use crate::entity::Entity;
 
 const MIN_BOOST_TIME: i32 = 140;
-const BOOST_TIME_BOUND: i32 = 841;
+const MAX_BOOST_TIME: i32 = 700;
 const BOOST_FACTOR_SCALE: f32 = 1.15;
+const STEERING_TAG: &str = "item_based_steering";
 
 /// Runtime state for vanilla `ItemBasedSteering`.
 #[derive(Debug, Default)]
@@ -28,13 +33,6 @@ impl ItemBasedSteering {
         }
     }
 
-    /// Marks a boost as active without rolling a new duration, used when
-    /// boost state arrives from synced or loaded data.
-    pub const fn on_synced(&mut self) {
-        self.boosting = true;
-        self.boost_time = 0;
-    }
-
     /// Starts a boost if one isn't already active, returning a random total
     /// duration in ticks.
     pub fn boost(&mut self) -> Option<i32> {
@@ -44,13 +42,14 @@ impl ItemBasedSteering {
 
         self.boosting = true;
         self.boost_time = 0;
-        Some(rand::random_range(0..BOOST_TIME_BOUND) + MIN_BOOST_TIME)
+        Some(rand::random_range(MIN_BOOST_TIME..=MAX_BOOST_TIME))
     }
 
     /// Advances the active boost by one tick, ending it once past `boost_time_total`.
-    pub const fn tick_boost(&mut self, boost_time_total: i32) {
+    /// Returns whether this tick ended it.
+    pub const fn tick_boost(&mut self, boost_time_total: i32) -> bool {
         if !self.boosting {
-            return;
+            return false;
         }
 
         let previous_boost_time = self.boost_time;
@@ -58,6 +57,7 @@ impl ItemBasedSteering {
         if previous_boost_time > boost_time_total {
             self.boosting = false;
         }
+        !self.boosting
     }
 
     /// Returns the current speed multiplier while boosting, ramping via a
@@ -114,9 +114,39 @@ pub trait ItemSteerable: Entity {
     /// Advances the active item-steering boost.
     fn tick_boost(&self) {
         let boost_time_total = self.boost_time_total();
-        self.item_based_steering()
+        let ended = self
+            .item_based_steering()
             .lock()
             .tick_boost(boost_time_total);
+        if ended {
+            self.set_boost_time_total(0);
+        }
+    }
+
+    /// Saves the boost so it continues after a reload.
+    fn save_steering(&self, nbt: &mut NbtCompound) {
+        let steering = self.item_based_steering().lock();
+        let mut data = NbtCompound::new();
+        data.insert("boosting", i8::from(steering.boosting));
+        data.insert("boost_time", steering.boost_time);
+        data.insert("boost_time_total", self.boost_time_total());
+        nbt.insert(STEERING_TAG, data);
+    }
+
+    /// Restores the boost written by [`Self::save_steering`].
+    fn load_steering(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        let data = nbt.compound(STEERING_TAG);
+        let int_value = |name| data.and_then(|data| data.int_value(name)).unwrap_or(0);
+        let steering = ItemBasedSteering {
+            boosting: int_value("boosting") != 0,
+            boost_time: int_value("boost_time"),
+        };
+        self.set_boost_time_total(if steering.boosting {
+            int_value("boost_time_total")
+        } else {
+            0
+        });
+        *self.item_based_steering().lock() = steering;
     }
 
     /// Returns the current speed multiplier while boosting; 1.0 when not boosting.
@@ -130,7 +160,7 @@ pub trait ItemSteerable: Entity {
 
 #[cfg(test)]
 mod tests {
-    use super::ItemBasedSteering;
+    use super::*;
 
     #[test]
     fn boost_starts_once_and_returns_vanilla_total_range() {
@@ -140,31 +170,24 @@ mod tests {
             panic!("first boost should start");
         };
 
-        assert!((140..=980).contains(&total));
+        assert!((MIN_BOOST_TIME..=MAX_BOOST_TIME).contains(&total));
         assert!(steering.is_boosting());
         assert_eq!(steering.boost_time(), 0);
         assert!(steering.boost().is_none());
     }
 
     #[test]
-    fn tick_boost_uses_vanilla_post_increment_expiry() {
+    fn boost_ends_two_ticks_after_its_total() {
         let mut steering = ItemBasedSteering::new();
+        let total = 2;
+        assert!(steering.boost().is_some());
 
-        steering.on_synced();
-        steering.tick_boost(2);
-        assert_eq!(steering.boost_time(), 1);
-        assert!(steering.is_boosting());
-
-        steering.tick_boost(2);
-        assert_eq!(steering.boost_time(), 2);
-        assert!(steering.is_boosting());
-
-        steering.tick_boost(2);
-        assert_eq!(steering.boost_time(), 3);
-        assert!(steering.is_boosting());
-
-        steering.tick_boost(2);
-        assert_eq!(steering.boost_time(), 4);
+        for _ in 0..=total {
+            assert!(!steering.tick_boost(total));
+            assert!(steering.is_boosting());
+        }
+        assert!(steering.tick_boost(total));
         assert!(!steering.is_boosting());
+        assert!(!steering.tick_boost(total));
     }
 }

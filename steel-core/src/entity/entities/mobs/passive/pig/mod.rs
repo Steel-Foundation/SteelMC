@@ -3,6 +3,8 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
+use simdnbt::owned::NbtCompound;
 
 use steel_macros::entity_behavior;
 use steel_registry::data_components::vanilla_components::{PIG_SOUND_VARIANT, PIG_VARIANT};
@@ -58,7 +60,7 @@ use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 // `ZombifiedPiglin` are ported.
 #[entity_behavior(class = "Pig", spawn_rule)]
 #[derive(Entity)]
-#[entity(save = variant::save, load = variant::load)]
+#[entity(save = Self::save_pig, load = Self::load_pig)]
 pub struct PigEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
@@ -136,6 +138,16 @@ impl PigEntity {
     fn construct(mob_base: &MobBase) {
         Self::register_goals(mob_base);
         animal::construct(mob_base);
+    }
+
+    fn save_pig(&self, nbt: &mut NbtCompound) {
+        variant::save(self, nbt);
+        self.save_steering(nbt);
+    }
+
+    fn load_pig(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        variant::load(self, nbt);
+        self.load_steering(nbt);
     }
 
     /// `Pig.isFood`.
@@ -268,10 +280,12 @@ impl PigEntity {
     }
 
     fn living_equip_sound(&self, slot: EquipmentSlot, stack: &ItemStack) -> Option<SoundEventRef> {
-        if slot == EquipmentSlot::Saddle {
+        let equip_sound = living_entity::equip_sound(self, slot, stack)?;
+        if slot == EquipmentSlot::Saddle && equip_sound.key == sound_events::ENTITY_HORSE_SADDLE.key
+        {
             return Some(&sound_events::ENTITY_PIG_SADDLE);
         }
-        living_entity::equip_sound(self, slot, stack)
+        Some(equip_sound)
     }
 
     fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {

@@ -15,21 +15,22 @@ pub(super) use steel_registry::feature::{
     BlockColumnConfiguration, BlockHolderSet, BlockPileConfiguration, BlockPredicate,
     BlockStateData, BlockStateProviderKind, CherryFoliagePlacer, CherryTrunkPlacer,
     ConfiguredFeatureKind, ConfiguredFeatureRef, DeltaFeatureConfiguration, DiskConfiguration,
-    DripstoneClusterConfiguration, EndGatewayConfiguration, EndSpike, EndSpikeConfiguration,
-    FallenTreeConfiguration, FeatureHeightmap, FeatureSize, FluidStateData, FoliagePlacer,
-    FossilConfiguration, GeodeBlockSettings, GeodeConfiguration, HugeFungusConfiguration,
-    HugeMushroomConfiguration, LakeConfiguration, LargeDripstoneConfiguration,
-    MangroveRootPlacement, MangroveRootPlacer, MultifaceGrowthConfiguration,
-    NetherForestVegetationConfiguration, NetherrackReplaceBlobsConfiguration, OreConfiguration,
-    PlaceOnGroundDecorator, PlacedFeatureData, PlacedFeatureEntryRef, PlacedFeatureRef,
-    PlacementModifier, PointedDripstoneConfiguration, PoplarFoliagePlacer, PoplarTrunkPlacer,
-    ProjectedRandomPatchySquareConfiguration, RandomNeighborSpreadConfiguration,
-    RandomSpreadFoliagePlacer, RootPlacer, RootSystemConfiguration, SculkPatchConfiguration,
-    SeaPickleConfiguration, SeagrassConfiguration, SimpleBlockConfiguration,
-    SingleBlockPillarConfiguration, SpeleothemClusterConfiguration, SpeleothemConfiguration,
-    SpikeConfiguration, SpringConfiguration, SteppedColumnClusterConfiguration, TreeConfiguration,
-    TreeDecorator, TrunkPlacer, TwistingVinesConfiguration, UnderwaterMagmaConfiguration,
-    UpwardsBranchingTrunkPlacer, VegetationPatchConfiguration, VerticalSurface,
+    EndGatewayConfiguration, EndSpike, EndSpikeConfiguration, FallenTreeConfiguration, FeatureSize,
+    FoliagePlacer, FossilConfiguration, GeodeBlockSettings, GeodeConfiguration,
+    HugeFungusConfiguration, HugeMushroomConfiguration, LakeConfiguration,
+    LargeSpeleothemConfiguration, MangroveRootPlacement, MangroveRootPlacer,
+    MultifaceGrowthConfiguration, NetherForestVegetationConfiguration,
+    NetherrackReplaceBlobsConfiguration, OreConfiguration, PlaceOnGroundDecorator,
+    PlacedFeatureData, PlacedFeatureEntryRef, PlacedFeatureRef, PlacementModifier,
+    PoplarFoliagePlacer, PoplarTrunkPlacer, ProjectedRandomPatchySquareConfiguration,
+    RandomNeighborSpreadConfiguration, RandomSpreadFoliagePlacer, RootPlacer,
+    RootSystemConfiguration, SculkPatchConfiguration, SeaPickleConfiguration,
+    SeagrassConfiguration, SimpleBlockConfiguration, SingleBlockPillarConfiguration,
+    SpeleothemBaseBlockTransformer, SpeleothemClusterConfiguration, SpeleothemConfiguration,
+    SpeleothemPlacementMode, SpikeConfiguration, SpringConfiguration,
+    SteppedColumnClusterConfiguration, TreeConfiguration, TreeDecorator, TrunkPlacer,
+    TwistingVinesConfiguration, UnderwaterMagmaConfiguration, UpwardsBranchingTrunkPlacer,
+    VegetationPatchConfiguration, VerticalSurface,
 };
 pub(super) use steel_registry::fluid::{FluidRef, FluidState, FluidStateExt as _};
 pub(super) use steel_registry::structure_processor::StructureRuleTestData;
@@ -51,7 +52,6 @@ pub(super) use crate::chunk::heightmap::HeightmapType;
 pub(super) use crate::chunk::status::ChunkStatus;
 pub(super) use crate::fluid::state::get_fluid_state_from_block;
 pub(super) use crate::world::{LevelAccessor, LevelReader};
-pub(super) use crate::worldgen::generator::vanilla::fuzzed_biome_at_block;
 pub(super) use crate::worldgen::region::{WorldGenBulkSectionAccess, WorldGenRegion};
 
 pub(super) const DECORATION_STEP_COUNT: usize = 11;

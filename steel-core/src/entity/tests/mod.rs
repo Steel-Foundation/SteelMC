@@ -780,7 +780,6 @@ struct LivingFluidTestEntity {
     entity_type: EntityTypeRef,
     affected_by_fluids: bool,
     can_stand_on_fluid: bool,
-    on_non_air_block_for_frost: bool,
     in_wall_for_base_tick: bool,
     rejects_wither: bool,
 }
@@ -818,7 +817,6 @@ impl LivingFluidTestEntity {
             entity_type: &vanilla_entities::PLAYER,
             affected_by_fluids,
             can_stand_on_fluid: false,
-            on_non_air_block_for_frost: false,
             in_wall_for_base_tick: false,
             rejects_wither: false,
         }
@@ -845,11 +843,6 @@ impl LivingFluidTestEntity {
 
     const fn with_entity_type(mut self, entity_type: EntityTypeRef) -> Self {
         self.entity_type = entity_type;
-        self
-    }
-
-    const fn with_non_air_frost_block(mut self) -> Self {
-        self.on_non_air_block_for_frost = true;
         self
     }
 
@@ -947,10 +940,6 @@ impl LivingFluidTestEntity {
     fn living_can_stand_on_fluid(&self, _fluid_state: FluidState) -> bool {
         self.can_stand_on_fluid
     }
-
-    fn living_is_on_non_air_block_for_frost(&self) -> bool {
-        self.on_non_air_block_for_frost
-    }
 }
 
 impl LivingTable for LivingFluidTestEntity {
@@ -958,7 +947,6 @@ impl LivingTable for LivingFluidTestEntity {
         can_be_affected: Self::living_can_be_affected,
         is_affected_by_fluids: Self::living_is_affected_by_fluids,
         can_stand_on_fluid: Self::living_can_stand_on_fluid,
-        is_on_non_air_block_for_frost: Self::living_is_on_non_air_block_for_frost,
         ..LivingProps::new()
     };
 }

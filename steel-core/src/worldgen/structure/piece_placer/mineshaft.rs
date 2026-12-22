@@ -2,7 +2,7 @@ use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{BlockStateProperties, RailShape};
 use steel_registry::blocks::shapes::SupportType;
 use steel_registry::vanilla_biome_tags::BiomeTag;
-use steel_registry::{Registry, RegistryExt, vanilla_blocks, vanilla_entities};
+use steel_registry::{vanilla_blocks, vanilla_entities};
 use steel_utils::axis::Axis;
 use steel_utils::random::Random;
 use steel_utils::random::worldgen_random::WorldgenRandom;
@@ -14,7 +14,6 @@ use steel_worldgen::structure::mineshaft::{
 use super::StructurePiecePlacer;
 use crate::chunk::heightmap::HeightmapType;
 use crate::entity::{entities::ChestMinecartEntity, next_entity_id};
-use crate::worldgen::generator::vanilla::fuzzed_biome_at_block;
 use crate::worldgen::region::WorldGenRegion;
 
 const ABANDONED_MINESHAFT_LOOT: Identifier =
@@ -22,29 +21,21 @@ const ABANDONED_MINESHAFT_LOOT: Identifier =
 const CAVE_SPIDER_ENTITY: &str = "minecraft:cave_spider";
 
 impl StructurePiecePlacer {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "structure-piece placement carries vanilla postProcess inputs"
-    )]
     pub(super) fn place_mineshaft_piece(
         region: &mut WorldGenRegion<'_>,
-        registry: &Registry,
         bounding_box: BoundingBox,
         orientation: Option<Direction>,
         data: &mut MineshaftPiecePayload,
         clip: BoundingBox,
         random: &mut WorldgenRandom,
-        biome_zoom_seed: i64,
     ) -> bool {
         let mineshaft_type = data.mineshaft_type;
         let mut placer = MineshaftPlacer {
             region,
-            registry,
             bounding_box,
             orientation,
             clip,
             mineshaft_type,
-            biome_zoom_seed,
         };
         if placer.is_in_invalid_location() {
             return false;
@@ -78,12 +69,10 @@ impl StructurePiecePlacer {
 
 struct MineshaftPlacer<'a, 'world> {
     region: &'a mut WorldGenRegion<'world>,
-    registry: &'a Registry,
     bounding_box: BoundingBox,
     orientation: Option<Direction>,
     clip: BoundingBox,
     mineshaft_type: MineshaftType,
-    biome_zoom_seed: i64,
 }
 
 impl MineshaftPlacer<'_, '_> {
@@ -430,13 +419,7 @@ impl MineshaftPlacer<'_, '_> {
     }
 
     fn is_mineshaft_blocking_biome(&self, pos: BlockPos) -> bool {
-        let biome_id = fuzzed_biome_at_block(self.biome_zoom_seed, pos, |quart| {
-            self.region.noise_biome_id(quart.x, quart.y, quart.z)
-        });
-        let Some(biome) = self.registry.biomes.by_id(usize::from(biome_id)) else {
-            panic!("noise biome id {biome_id} is not registered");
-        };
-        biome.has_tag(BiomeTag::MINESHAFT_BLOCKING)
+        self.region.biome(pos).has_tag(BiomeTag::MINESHAFT_BLOCKING)
     }
 
     #[expect(

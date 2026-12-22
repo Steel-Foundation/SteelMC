@@ -1,5 +1,8 @@
 //! Path type, cache, and malus state used by vanilla mob pathfinding.
 
+use steel_registry::TagRef;
+use steel_registry::blocks::{Block, BlockRef};
+use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::{BlockPos, BlockStateId, PackedBlockPos};
 
 use crate::entity::ai::node::Node;
@@ -21,7 +24,7 @@ pub enum PathType {
     Open,
     Walkable,
     WalkableDoor,
-    Trapdoor,
+    DropDown,
     PowderSnow,
     OnTopOfPowderSnow,
     Fence,
@@ -39,10 +42,10 @@ pub enum PathType {
     DoorIronClosed,
     Breach,
     Leaves,
-    StickyHoney,
-    Cocoa,
+    Sticky,
+    AvoidInAir,
     DamageCautious,
-    OnTopOfTrapdoor,
+    OnTopOfDropDown,
     BigMobsCloseToDanger,
 }
 
@@ -189,7 +192,7 @@ impl PathType {
         Self::Open,
         Self::Walkable,
         Self::WalkableDoor,
-        Self::Trapdoor,
+        Self::DropDown,
         Self::PowderSnow,
         Self::OnTopOfPowderSnow,
         Self::Fence,
@@ -207,10 +210,10 @@ impl PathType {
         Self::DoorIronClosed,
         Self::Breach,
         Self::Leaves,
-        Self::StickyHoney,
-        Self::Cocoa,
+        Self::Sticky,
+        Self::AvoidInAir,
         Self::DamageCautious,
-        Self::OnTopOfTrapdoor,
+        Self::OnTopOfDropDown,
         Self::BigMobsCloseToDanger,
     ];
     pub const COUNT: usize = 27;
@@ -218,6 +221,28 @@ impl PathType {
     #[must_use]
     pub const fn index(self) -> usize {
         self as usize
+    }
+
+    /// Path types assigned by block tag, in the order they take precedence.
+    const BY_BLOCK_TAG: [(Self, TagRef<Block>); 9] = [
+        (Self::Open, BlockTag::PATHFINDING_OPEN),
+        (Self::DropDown, BlockTag::PATHFINDING_DROP_DOWN),
+        (Self::PowderSnow, BlockTag::PATHFINDING_POWDER_SNOW),
+        (Self::Rail, BlockTag::PATHFINDING_RAILS),
+        (Self::Damaging, BlockTag::PATHFINDING_DAMAGING),
+        (Self::Leaves, BlockTag::PATHFINDING_LEAVES),
+        (Self::Sticky, BlockTag::PATHFINDING_STICKY),
+        (Self::AvoidInAir, BlockTag::PATHFINDING_AVOID_IN_AIR),
+        (Self::DamageCautious, BlockTag::PATHFINDING_DAMAGE_CAUTIOUS),
+    ];
+
+    /// Returns the path type `block` is tagged with, if any.
+    #[must_use]
+    pub fn from_block_tags(block: BlockRef) -> Option<Self> {
+        Self::BY_BLOCK_TAG
+            .iter()
+            .find(|(_, tag)| block.has_tag(*tag))
+            .map(|(path_type, _)| *path_type)
     }
 
     #[must_use]
@@ -231,7 +256,7 @@ impl PathType {
             Self::Open => 0.0,
             Self::Walkable => 0.0,
             Self::WalkableDoor => 0.0,
-            Self::Trapdoor => 0.0,
+            Self::DropDown => 0.0,
             Self::PowderSnow => -1.0,
             Self::OnTopOfPowderSnow => 0.0,
             Self::Fence => -1.0,
@@ -249,10 +274,10 @@ impl PathType {
             Self::DoorIronClosed => -1.0,
             Self::Breach => 4.0,
             Self::Leaves => -1.0,
-            Self::StickyHoney => 8.0,
-            Self::Cocoa => 0.0,
+            Self::Sticky => 8.0,
+            Self::AvoidInAir => 0.0,
             Self::DamageCautious => 0.0,
-            Self::OnTopOfTrapdoor => 0.0,
+            Self::OnTopOfDropDown => 0.0,
             Self::BigMobsCloseToDanger => 4.0,
         }
     }

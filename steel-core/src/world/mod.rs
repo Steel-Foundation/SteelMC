@@ -42,10 +42,7 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::level_events;
 use steel_registry::particle_type::ParticleData;
 use steel_registry::sound_event::SoundEventRef;
-use steel_registry::vanilla_block_tags::BlockTag;
-use steel_registry::vanilla_game_rules::{
-    BLOCK_DROPS, GLOBAL_SOUND_EVENTS, PLAYERS_NETHER_PORTAL_DEFAULT_DELAY, RANDOM_TICK_SPEED,
-};
+use steel_registry::vanilla_game_rules::{BLOCK_DROPS, GLOBAL_SOUND_EVENTS, RANDOM_TICK_SPEED};
 use steel_registry::{
     REGISTRY, RegistryEntry, RegistryExt, dimension_type::DimensionTypeRef, poi::PoiTypeRef,
 };
@@ -145,7 +142,7 @@ mod world_entities;
 mod tests;
 
 pub use crate::config::WorldStorageConfig;
-use crate::worldgen::generators::vanilla::fuzzed_biome_at_block;
+use crate::worldgen::biome_zoom::fuzzed_biome_quart_position;
 use crate::worldgen::{ChunkGenerator, ChunkGeneratorType};
 use block_event::BlockEventQueue;
 pub(crate) use block_region::{BlockRegionBounds, BlockRegionRead, MAX_BLOCK_REGION_WORKSET_SLOTS};

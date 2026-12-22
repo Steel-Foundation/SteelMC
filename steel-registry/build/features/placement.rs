@@ -32,10 +32,21 @@ pub(super) fn generate_block_predicate(predicate: &BlockPredicate) -> TokenStrea
             let offset = generate_offset(offset);
             quote! { BlockPredicate::MatchingBlocks { blocks: #blocks, offset: #offset } }
         }
-        BlockPredicate::MatchingFluids { fluids, offset } => {
+        BlockPredicate::MatchingFluids {
+            fluids,
+            offset,
+            state,
+        } => {
             let fluids = generate_fluid_ref_list(fluids);
             let offset = generate_offset(offset);
-            quote! { BlockPredicate::MatchingFluids { fluids: #fluids, offset: #offset } }
+            let source = generate_option(&state.source, |source| quote! { #source });
+            quote! {
+                BlockPredicate::MatchingFluids {
+                    fluids: #fluids,
+                    offset: #offset,
+                    source: #source,
+                }
+            }
         }
         BlockPredicate::Solid { offset } => {
             let offset = generate_offset(offset);
@@ -83,6 +94,10 @@ pub(super) fn generate_block_predicate(predicate: &BlockPredicate) -> TokenStrea
                     matches: #matches,
                 }
             }
+        }
+        BlockPredicate::BelowHeightmap { heightmap } => {
+            let heightmap = generate_feature_heightmap(*heightmap);
+            quote! { BlockPredicate::BelowHeightmap { heightmap: #heightmap } }
         }
     }
 }

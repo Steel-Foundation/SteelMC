@@ -9,12 +9,11 @@ pub(crate) mod rules;
 #[cfg(test)]
 mod tests;
 
-use glam::{DVec3, IVec3};
+use glam::DVec3;
 
 use steel_math::DEGREE_360;
 use steel_registry::biome::BiomeRef;
 use steel_registry::entity_type::EntityTypeRef;
-use steel_registry::{REGISTRY, RegistryExt};
 use steel_utils::random::{Random, legacy_random::LegacyRandom};
 use steel_utils::{BlockPos, SectionPos};
 
@@ -25,7 +24,6 @@ pub(crate) use self::placement::Placement;
 use crate::entity::prelude::*;
 use crate::entity::{ENTITIES, Entity, EntityBase, SharedEntity};
 use crate::world::World;
-use crate::worldgen::generator::vanilla::fuzzed_biome_at_block;
 use crate::worldgen::region::WorldGenRegion;
 
 const DEFAULT_CREATURE_WORLD_GEN_SPAWN_PROBABILITY: f32 = 0.1;
@@ -39,12 +37,7 @@ pub(crate) struct SpawnSite {
     pub pos: BlockPos,
 }
 
-pub(super) fn spawn_original_mobs(
-    region: &mut WorldGenRegion<'_>,
-    world: &World,
-    world_seed: i64,
-    biome_zoom_seed: i64,
-) {
+pub(super) fn spawn_original_mobs(region: &mut WorldGenRegion<'_>, world: &World, world_seed: i64) {
     let center = region.center();
     let size = SectionPos::section_to_block_coord(1, 0);
     let origin_x = center.0.x * size;
@@ -52,19 +45,19 @@ pub(super) fn spawn_original_mobs(
     let mut random = LegacyRandom::for_chunk_generation(world_seed, origin_x, origin_z);
 
     let source = BlockPos::new(origin_x, region.max_y_exclusive() - 1, origin_z);
-    let biome = biome_at(region, biome_zoom_seed, source);
+    let biome = region.biome(source);
     let list = ENTITIES.worldgen_creature_spawns(biome);
     if list.last().is_none_or(|entry| entry.cumulative_weight == 0) {
         return;
     }
 
-    let probability = creature_spawn_probability(noise_biome_at(region, source));
+    let probability = creature_spawn_probability(biome);
     while random.next_f32() < probability {
         let Some(entry) = WorldgenCreatureSpawn::select(list, &mut random) else {
             continue;
         };
 
-        generate_group(region, world, biome_zoom_seed, entry, &mut random);
+        generate_group(region, world, entry, &mut random);
     }
 }
 
@@ -73,7 +66,6 @@ pub(super) fn spawn_original_mobs(
 fn generate_group(
     region: &mut WorldGenRegion<'_>,
     world: &World,
-    biome_zoom_seed: i64,
     entry: &WorldgenCreatureSpawn,
     random: &mut LegacyRandom,
 ) {
@@ -107,7 +99,7 @@ fn generate_group(
 
                             let state = group.finalize(SpawnContext {
                                 site,
-                                biome: biome_at(region, biome_zoom_seed, site.pos),
+                                biome: region.biome(site.pos),
                                 random: region.random_mut(),
                             });
 
@@ -195,25 +187,4 @@ fn creature_spawn_probability(biome: BiomeRef) -> f32 {
         .creature_world_gen_spawn_probability
         .unwrap_or(DEFAULT_CREATURE_WORLD_GEN_SPAWN_PROBABILITY)
         .clamp(0.0, CREATURE_WORLD_GEN_PROBABILITY_MAX)
-}
-
-fn biome_at(region: &WorldGenRegion<'_>, biome_zoom_seed: i64, pos: BlockPos) -> BiomeRef {
-    let id = fuzzed_biome_at_block(biome_zoom_seed, pos, |quart| {
-        region.noise_biome_id(quart.x, quart.y, quart.z)
-    });
-
-    registered_biome(id)
-}
-
-fn noise_biome_at(region: &WorldGenRegion<'_>, pos: BlockPos) -> BiomeRef {
-    let quart: IVec3 = pos.0 >> 2;
-    registered_biome(region.noise_biome_id(quart.x, quart.y, quart.z))
-}
-
-fn registered_biome(id: u16) -> BiomeRef {
-    let Some(biome) = REGISTRY.biomes.by_id(usize::from(id)) else {
-        panic!("Biome {id} missing from the registry during chunk generation");
-    };
-
-    biome
 }

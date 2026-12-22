@@ -440,7 +440,7 @@ impl Player {
                 );
             }
             self.refresh_supporting_block_for_fall_damage(DVec3::ZERO, is_on_ground);
-            Arc::clone(self).do_check_fall_damage(DVec3::ZERO, is_on_ground, &world);
+            self.check_client_controlled_fall_damage(DVec3::ZERO, is_on_ground, &world);
             self.remove_latest_movement_recording();
             return;
         }

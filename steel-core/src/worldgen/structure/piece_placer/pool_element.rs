@@ -28,7 +28,6 @@ impl StructurePiecePlacer {
         clip: BoundingBox,
         random: &mut WorldgenRandom,
         liquid_settings: LiquidSettingsData,
-        biome_zoom_seed: i64,
     ) -> bool {
         match element {
             PoolElement::Single {
@@ -72,12 +71,7 @@ impl StructurePiecePlacer {
             PoolElement::Empty => true,
             PoolElement::Feature { feature, .. } => {
                 FeatureDecorationRunner::place_structure_pool_feature(
-                    region,
-                    registry,
-                    random,
-                    position,
-                    feature,
-                    biome_zoom_seed,
+                    region, registry, random, position, feature,
                 )
             }
             PoolElement::List { elements, .. } => {
@@ -92,7 +86,6 @@ impl StructurePiecePlacer {
                         clip,
                         random,
                         liquid_settings,
-                        biome_zoom_seed,
                     ) {
                         return false;
                     }

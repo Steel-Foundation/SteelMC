@@ -8,9 +8,8 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use steel_math::trig;
 use steel_registry::carver::CaveCarverConfiguration;
+use steel_utils::ChunkPos;
 use steel_utils::random::{Random, legacy_random::LegacyRandom};
-use steel_utils::{BlockPos, ChunkPos};
-use steel_worldgen::density::DimensionNoises;
 
 use crate::worldgen::carver::{CarveRun, CarveSkipChecker, can_reach, horizontal_tunnel_radius};
 
@@ -44,11 +43,7 @@ struct TunnelParams {
     y_scale: f64,
 }
 
-impl<N, F> CarveRun<'_, '_, N, F>
-where
-    N: DimensionNoises,
-    F: FnMut(BlockPos) -> u16,
-{
+impl CarveRun<'_> {
     /// Runs one cave-carver pass rooted in `source_pos`. `random` must have
     /// been seeded by the caller via
     /// `LegacyRandom::set_large_feature_seed(seed + carver_index, cx, cz)`

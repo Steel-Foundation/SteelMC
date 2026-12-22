@@ -17,6 +17,7 @@ use steel_registry::vanilla_entity_data::ExperienceOrbEntityData;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::random::{Random as _, legacy_random::LegacyRandom};
 use steel_utils::{ChunkPos, Downcast as _, WorldAabb};
 
 use crate::entity::EntityProps;
@@ -41,6 +42,7 @@ const ORB_MERGE_DISTANCE: f64 = 0.5;
 const DEFAULT_HEALTH: i32 = 5;
 const BOUNCE_SCALE: f64 = 0.4;
 const FOLLOW_ACCELERATION: f64 = 0.1;
+const LAVA_POP_SPEED: f32 = 0.2;
 
 mod underwater {
     pub const DRAG: f32 = 0.99;
@@ -305,12 +307,10 @@ impl ExperienceOrbEntity {
             return;
         }
 
-        let velocity = DVec3::new(
-            f64::from((rand::random::<f32>() - rand::random::<f32>()) * 0.2),
-            f64::from(0.2_f32),
-            f64::from((rand::random::<f32>() - rand::random::<f32>()) * 0.2),
-        );
-        self.set_velocity(velocity);
+        let mut random = LegacyRandom::from_seed(self.synchronized_random_seed(world) as u64);
+        let mut spread = || f64::from((random.next_f32() - random.next_f32()) * LAVA_POP_SPEED);
+        self.set_velocity(DVec3::new(spread(), f64::from(LAVA_POP_SPEED), spread()));
+        self.base().mark_velocity_sync();
     }
 
     fn is_aabb_colliding(&self, world: &Arc<World>, aabb: WorldAabb) -> bool {
@@ -326,7 +326,8 @@ impl ExperienceOrbEntity {
             .and_then(|id| world.players.get_by_entity_id(id));
 
         let should_refresh = current.as_ref().is_none_or(|player| {
-            player.is_spectator()
+            player.is_removed()
+                || player.is_spectator()
                 || player.position().distance_squared(self.position()) > MAX_FOLLOW_DIST_SQR
         });
 

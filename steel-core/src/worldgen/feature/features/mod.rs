@@ -12,7 +12,6 @@ mod coral;
 mod delta;
 mod desert_well;
 mod disk;
-mod dripstone;
 mod end_gateway;
 mod end_island;
 mod end_platform;

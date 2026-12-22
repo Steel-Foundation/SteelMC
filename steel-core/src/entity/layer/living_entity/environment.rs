@@ -165,25 +165,24 @@ impl Living<'_> {
         self.tick_living_air_supply();
     }
 
-    /// Removes the powder snow speed penalty modifier.
-    pub fn remove_frost(&self) {
-        self.attributes().lock().remove_modifier(
-            vanilla_attributes::MOVEMENT_SPEED,
-            &SPEED_MODIFIER_POWDER_SNOW_ID,
-        );
-    }
-
-    /// Applies the powder snow speed penalty modifier if the entity is frozen and can freeze.
-    pub fn try_add_frost(&self) {
-        if !self.is_on_non_air_block_for_frost() || self.ticks_frozen() <= 0 {
+    /// Slows this entity down in proportion to how frozen it is.
+    fn update_frozen_speed_penalty(&self) {
+        let is_frozen = self.ticks_frozen() > 0;
+        let percent_frozen = self.percent_frozen();
+        let mut attributes = self.attributes().lock();
+        if !is_frozen {
+            attributes.remove_modifier(
+                vanilla_attributes::MOVEMENT_SPEED,
+                &SPEED_MODIFIER_POWDER_SNOW_ID,
+            );
             return;
         }
 
-        self.attributes().lock().add_modifier(
+        attributes.set_modifier(
             vanilla_attributes::MOVEMENT_SPEED,
             AttributeModifier {
                 id: SPEED_MODIFIER_POWDER_SNOW_ID,
-                amount: f64::from(-0.05_f32 * self.percent_frozen()),
+                amount: f64::from(-0.05_f32 * percent_frozen),
                 operation: AttributeModifierOperation::AddValue,
             },
             false,
@@ -198,8 +197,7 @@ impl Living<'_> {
             self.set_ticks_frozen((self.ticks_frozen() - 2).max(0));
         }
 
-        self.remove_frost();
-        self.try_add_frost();
+        self.update_frozen_speed_penalty();
         if self.tick_count() % 40 == 0
             && self.is_fully_frozen()
             && self.can_freeze()
@@ -267,21 +265,4 @@ pub const fn is_affected_by_fluids<E: Parts>(_entity: &E) -> bool {
 #[must_use]
 pub const fn can_stand_on_fluid<E: Parts>(_entity: &E, _fluid_state: FluidState) -> bool {
     false
-}
-
-/// `LivingEntity`'s [`LivingProps::is_on_non_air_block_for_frost`].
-///
-/// Returns whether the block this entity is standing on is non-air,
-/// required for the powder-snow speed penalty to apply.
-#[must_use]
-pub fn is_on_non_air_block_for_frost<E: Parts>(entity: &E) -> bool {
-    let living = &entity.living();
-    let Some(world) = living.level() else {
-        return false;
-    };
-    let Some(pos) = living.on_pos_legacy() else {
-        return false;
-    };
-
-    world.get_block_state(pos).get_block() != &vanilla_blocks::AIR
 }

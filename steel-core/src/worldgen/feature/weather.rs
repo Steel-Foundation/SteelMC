@@ -21,30 +21,12 @@ impl FeatureDecorationRunner {
         f64::from(BIOME_INFO_NOISE.get_value(x, z))
     }
 
-    pub(super) fn biome_at_block(
-        region: &WorldGenRegion<'_>,
-        registry: &Registry,
-        biome_zoom_seed: i64,
-        pos: BlockPos,
-    ) -> BiomeRef {
-        let biome_id = fuzzed_biome_at_block(biome_zoom_seed, pos, |quart| {
-            region.noise_biome_id(quart.x, quart.y, quart.z)
-        });
-        let Some(biome) = registry.biomes.by_id(usize::from(biome_id)) else {
-            panic!("biome lookup resolved unknown biome id {biome_id}");
-        };
-        biome
-    }
-
     pub(super) fn should_freeze(
         region: &WorldGenRegion<'_>,
-        registry: &Registry,
-        biome_zoom_seed: i64,
         pos: BlockPos,
         check_neighbors: bool,
     ) -> bool {
-        let biome = Self::biome_at_block(region, registry, biome_zoom_seed, pos);
-        Self::should_freeze_in_biome(region, biome, pos, check_neighbors)
+        Self::should_freeze_in_biome(region, region.biome(pos), pos, check_neighbors)
     }
 
     pub(super) fn should_freeze_in_biome(
