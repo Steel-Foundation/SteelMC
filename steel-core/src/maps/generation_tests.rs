@@ -38,11 +38,10 @@ use super::MapStorage;
 use crate::maps::MapItemSavedData;
 use crate::{
     bootstrap::init_globals,
-    chunk::status::ChunkStatus,
+    chunk::{chunk_request::ChunkTicketKind, loaded_chunk::LoadedChunk, status::ChunkStatus},
     entity::damage::DamageHistory,
     level_data::{GameTimeSource, WorldGenerationSettings},
     loot::{LootParams, name_tests::generate_named_map, vanilla_loot_tables},
-    maps::chunk_io::MapChunk,
     server::jobs::ServerJobQueue,
     world::{World, WorldConfig, WorldStorageConfig},
     worldgen::WorldGeneratorRegistry,
@@ -267,8 +266,8 @@ impl MapWorld {
         self.reopen().await;
         let count = self.world.chunk_map.chunks.len();
         let start = Instant::now();
-        let found = self
-            .drive(self.world.find_nearest_map_structure(
+        let (found, _) = self
+            .drive(self.world.find_nearest_structure(
                 &[&vanilla_structures::STRUCTURE_BURIED_TREASURE],
                 origin,
                 0,
@@ -288,10 +287,11 @@ impl MapWorld {
         self.reopen().await;
         let start = Instant::now();
         let loaded = self
-            .drive(MapChunk::load(
+            .drive(LoadedChunk::load(
                 &self.world,
                 target,
                 ChunkStatus::StructureStarts,
+                ChunkTicketKind::Map,
             ))
             .await
             .expect("full-load reference");
@@ -440,8 +440,8 @@ fn profile_exploration_map_stages() {
             let runtime = Arc::clone(&test.runtime);
             runtime.block_on(async {
                 let start = Instant::now();
-                let target = test
-                    .drive(test.world.find_nearest_map_structure(
+                let (target, _) = test
+                    .drive(test.world.find_nearest_structure(
                         &[&vanilla_structures::STRUCTURE_BURIED_TREASURE],
                         origin,
                         50,
@@ -520,10 +520,11 @@ fn run_generation_and_reload() {
             "coastal vanilla target must render a biome preview"
         );
         let target_start = test
-            .drive(MapChunk::load(
+            .drive(LoadedChunk::load(
                 &test.world,
                 ChunkPos::new(target_chunk.x, target_chunk.z),
                 ChunkStatus::StructureStarts,
+                ChunkTicketKind::Map,
             ))
             .await
             .expect("target chunk");
@@ -559,10 +560,11 @@ fn run_generation_and_reload() {
             assert_eq!(map.lock().colors().as_slice(), pixels);
         }
         let loaded = test
-            .drive(MapChunk::load(
+            .drive(LoadedChunk::load(
                 &test.world,
                 ChunkPos::new(target_chunk.x, target_chunk.z),
                 ChunkStatus::StructureStarts,
+                ChunkTicketKind::Map,
             ))
             .await
             .expect("persisted start");
@@ -585,9 +587,20 @@ fn run_generation_and_reload() {
 
 async fn verify_concurrent_destination_claims(test: &MapWorld, origin: BlockPos) {
     let structures: [StructureRef; 1] = [&vanilla_structures::STRUCTURE_BURIED_TREASURE];
+    let (located, structure) = test
+        .drive(
+            test.world
+                .find_nearest_structure(&structures, origin, 0, false),
+        )
+        .await
+        .expect("read-only structure search")
+        .expect("locate unclaimed treasure");
+    assert_eq!(structure, vanilla_structures::STRUCTURE_BURIED_TREASURE.key);
+    assert_eq!((located.x(), located.z()), (origin.x(), origin.z()));
+
     let search = || {
         test.world
-            .find_nearest_map_structure(&structures, origin, 0, true)
+            .find_nearest_structure(&structures, origin, 0, true)
     };
     let (a, b) = test.drive(async { tokio::join!(search(), search()) }).await;
     let targets = [
@@ -595,7 +608,8 @@ async fn verify_concurrent_destination_claims(test: &MapWorld, origin: BlockPos)
         b.expect("second destination search"),
     ];
     let mut found = targets.into_iter().flatten();
-    let target = found.next().expect("one search should claim the structure");
+    let (target, structure) = found.next().expect("one search should claim the structure");
+    assert_eq!(structure, vanilla_structures::STRUCTURE_BURIED_TREASURE.key);
     assert_eq!((target.x(), target.z()), (origin.x(), origin.z()));
     assert!(
         found.next().is_none(),
@@ -616,8 +630,8 @@ async fn verify_saved_structure_fast_path(test: &MapWorld, chunk: &ChunkFixture,
     assert!(info.contains(&vanilla_structures::STRUCTURE_BURIED_TREASURE.key, false));
     assert!(!info.contains(&vanilla_structures::STRUCTURE_BURIED_TREASURE.key, true));
     assert!(!info.contains(&vanilla_structures::STRUCTURE_MONUMENT.key, false));
-    let found = test
-        .drive(test.world.find_nearest_map_structure(
+    let (found, structure) = test
+        .drive(test.world.find_nearest_structure(
             &[&vanilla_structures::STRUCTURE_BURIED_TREASURE],
             origin,
             0,
@@ -627,6 +641,7 @@ async fn verify_saved_structure_fast_path(test: &MapWorld, chunk: &ChunkFixture,
         .expect("saved structure lookup")
         .expect("saved treasure");
     assert_eq!((found.x(), found.z()), (origin.x(), origin.z()));
+    assert_eq!(structure, vanilla_structures::STRUCTURE_BURIED_TREASURE.key);
     assert_eq!(
         test.world.chunk_map.chunks.len(),
         count,
@@ -680,10 +695,11 @@ async fn verify_overlapping_claims(test: &MapWorld, fixture: &VanillaFixture) {
             .any(|structure| structure.key == second.1.structure)
     );
     let origin_chunk = test
-        .drive(MapChunk::load(
+        .drive(LoadedChunk::load(
             &test.world,
             ChunkPos::from_block_pos(origin),
             ChunkStatus::StructureReferences,
+            ChunkTicketKind::Map,
         ))
         .await
         .expect("origin references");
@@ -696,10 +712,11 @@ async fn verify_overlapping_claims(test: &MapWorld, fixture: &VanillaFixture) {
     let mut references = 0;
     for (chunk, start) in [first, second] {
         let loaded = test
-            .drive(MapChunk::load(
+            .drive(LoadedChunk::load(
                 &test.world,
                 ChunkPos::new(chunk.x, chunk.z),
                 ChunkStatus::StructureStarts,
+                ChunkTicketKind::Map,
             ))
             .await
             .expect("overlapping start");

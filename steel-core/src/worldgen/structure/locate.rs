@@ -3,9 +3,8 @@ use std::{io, sync::Arc};
 use steel_registry::structure::StructureRef;
 use steel_utils::{BlockPos, ChunkPos, Identifier};
 
-use super::chunk_io::MapChunk;
 use crate::{
-    chunk::{chunk_holder::ChunkHolder, status::ChunkStatus},
+    chunk::{chunk_holder::ChunkHolder, loaded_chunk::LoadedChunk, status::ChunkStatus},
     chunk_saver::ChunkStructureInfo,
     world::World,
     worldgen::{
@@ -17,9 +16,9 @@ use crate::{
 mod claims;
 mod lookahead;
 use claims::{ClaimTarget, StructureClaims};
-use lookahead::MapStructureLookahead;
+use lookahead::StructureLookahead;
 
-pub(super) struct MapStructureSearch {
+pub(crate) struct StructureSearch {
     world: Arc<World>,
     plan: StructureLocatePlan,
     origin: BlockPos,
@@ -59,8 +58,8 @@ impl SavedStructureInfo {
     }
 }
 
-impl MapStructureSearch {
-    pub(super) fn new(
+impl StructureSearch {
+    pub(crate) fn new(
         world: &Arc<World>,
         structures: &[StructureRef],
         origin: BlockPos,
@@ -108,14 +107,14 @@ impl MapStructureSearch {
     async fn generated_at(
         &self,
         candidate: StructureLocateCandidate,
-        lookahead: &mut MapStructureLookahead,
+        lookahead: &mut StructureLookahead,
         remaining: &[StructureLocateCandidate],
         claims: &StructureClaims,
-    ) -> io::Result<bool> {
+    ) -> io::Result<Option<Identifier>> {
         let Some(structures) = self.plan.structures_for_candidate(candidate) else {
             return Err(io::Error::other("structure candidate lost its placement"));
         };
-        let mut loaded: Option<MapChunk> = None;
+        let mut loaded: Option<LoadedChunk> = None;
         let mut saved = SavedStructureInfo::Unqueried;
         for key in structures {
             let mut known = self
@@ -135,7 +134,7 @@ impl MapStructureSearch {
                 continue;
             }
             if known == Some(true) && !self.create_reference {
-                return Ok(true);
+                return Ok(Some(key.clone()));
             }
             if known.is_none() && !matches!(saved, SavedStructureInfo::LoadRequired) {
                 let generator = self
@@ -149,7 +148,7 @@ impl MapStructureSearch {
                     .locate_candidate_is_structure_chunk(&self.plan, candidate)
                     .ok_or_else(|| io::Error::other("structure candidate lost its placement"))?
                 {
-                    return Ok(false);
+                    return Ok(None);
                 }
             }
             if loaded.is_none() {
@@ -171,17 +170,17 @@ impl MapStructureSearch {
                     .ok_or_else(|| io::Error::other("structure candidate lost readiness"))?
             };
             if found {
-                return Ok(true);
+                return Ok(Some(key.clone()));
             }
         }
-        Ok(false)
+        Ok(None)
     }
 
-    pub(super) async fn find(
+    pub(crate) async fn find(
         self,
         radius: i32,
         lookahead_limit: usize,
-    ) -> io::Result<Option<BlockPos>> {
+    ) -> io::Result<Option<(BlockPos, Identifier)>> {
         let runtime = Arc::clone(&self.world.chunk_map.chunk_runtime);
         StructureClaims::run(&runtime, |claims| async move {
             self.find_in_order(radius, lookahead_limit, &claims).await
@@ -194,22 +193,17 @@ impl MapStructureSearch {
         radius: i32,
         lookahead_limit: usize,
         claims: &StructureClaims,
-    ) -> io::Result<Option<BlockPos>> {
-        let mut lookahead = MapStructureLookahead::new(lookahead_limit)?;
+    ) -> io::Result<Option<(BlockPos, Identifier)>> {
+        let mut lookahead = StructureLookahead::new(lookahead_limit)?;
         let mut nearest = None;
         let mut scan = None;
         let mut ring_nearest = None;
         let mut ring_result = None;
-        let candidates = self.plan.ring_candidates_in_placement_order();
+        let mut candidates = self.plan.ring_candidates_in_placement_order();
         for (index, &candidate) in candidates.iter().enumerate() {
             if scan != Some(candidate.scan_id()) {
-                if let Some(position) = ring_result.take()
-                    && nearest.is_none_or(|current| {
-                        squared_distance(position, self.origin)
-                            < squared_distance(current, self.origin)
-                    })
-                {
-                    nearest = Some(position);
+                if let Some(result) = ring_result.take() {
+                    self.update_nearest(&mut nearest, result);
                 }
                 scan = Some(candidate.scan_id());
                 ring_nearest = None;
@@ -223,17 +217,13 @@ impl MapStructureSearch {
                 .generated_at(candidate, &mut lookahead, &candidates[index..], claims)
                 .await?;
             lookahead.discard(candidate.chunk_pos);
-            if found {
+            if let Some(structure) = found {
                 ring_nearest = Some(distance);
-                ring_result = Some(candidate.locate_pos);
+                ring_result = Some((candidate.locate_pos, structure));
             }
         }
-        if let Some(position) = ring_result
-            && nearest.is_none_or(|current| {
-                squared_distance(position, self.origin) < squared_distance(current, self.origin)
-            })
-        {
-            nearest = Some(position);
+        if let Some(result) = ring_result {
+            self.update_nearest(&mut nearest, result);
         }
         if !self.plan.has_random_spread() {
             return Ok(nearest);
@@ -242,9 +232,8 @@ impl MapStructureSearch {
             let mut scan = None;
             let mut found_in_scan = false;
             let mut found_in_radius = false;
-            let candidates = self
-                .plan
-                .random_spread_candidates_at_radius(self.origin, radius);
+            self.plan
+                .collect_random_spread_candidates(self.origin, radius, &mut candidates);
             for (index, &candidate) in candidates.iter().enumerate() {
                 if scan != Some(candidate.scan_id()) {
                     scan = Some(candidate.scan_id());
@@ -258,17 +247,12 @@ impl MapStructureSearch {
                     .generated_at(candidate, &mut lookahead, &candidates[index..], claims)
                     .await?;
                 lookahead.discard(candidate.chunk_pos);
-                if !found {
+                let Some(structure) = found else {
                     continue;
-                }
+                };
                 found_in_scan = true;
                 found_in_radius = true;
-                if nearest.is_none_or(|current| {
-                    squared_distance(candidate.locate_pos, self.origin)
-                        < squared_distance(current, self.origin)
-                }) {
-                    nearest = Some(candidate.locate_pos);
-                }
+                self.update_nearest(&mut nearest, (candidate.locate_pos, structure));
             }
             if found_in_radius {
                 break;
@@ -276,22 +260,35 @@ impl MapStructureSearch {
         }
         Ok(nearest)
     }
+
+    fn update_nearest(
+        &self,
+        nearest: &mut Option<(BlockPos, Identifier)>,
+        candidate: (BlockPos, Identifier),
+    ) {
+        if nearest.as_ref().is_none_or(|(current, _)| {
+            squared_distance(candidate.0, self.origin) < squared_distance(*current, self.origin)
+        }) {
+            *nearest = Some(candidate);
+        }
+    }
 }
 
 impl World {
     /// Finds the nearest requested structure, optionally claiming every start
     /// vanilla's placement scans accept along the way.
+    /// Searches that create references must be polled by a game-tick job so
+    /// the caller applies claims on the tick.
     /// Bounded generation lookahead may save extra chunks beyond vanilla's visited
     /// candidates; selection and reference claims retain vanilla's scan order.
-    pub async fn find_nearest_map_structure(
+    pub async fn find_nearest_structure(
         self: &Arc<Self>,
         structures: &[StructureRef],
         origin: BlockPos,
         search_radius: i32,
-        skip_known_structures: bool,
-    ) -> io::Result<Option<BlockPos>> {
-        let Some(search) = MapStructureSearch::new(self, structures, origin, skip_known_structures)
-        else {
+        create_reference: bool,
+    ) -> io::Result<Option<(BlockPos, Identifier)>> {
+        let Some(search) = StructureSearch::new(self, structures, origin, create_reference) else {
             return Ok(None);
         };
         search

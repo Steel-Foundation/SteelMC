@@ -11,9 +11,10 @@ use steel_registry::{
 use steel_utils::{BlockPos, ChunkPos, locks::SyncMutex};
 use steel_worldgen::biomes::obfuscate_biome_seed;
 
-use super::{HALF_MAP_SIZE, MAP_SIZE, MapItemSavedData, chunk_io::MapChunk};
+use super::{HALF_MAP_SIZE, MAP_SIZE, MapItemSavedData};
 use crate::{
     chunk::{
+        loaded_chunk::LoadedChunk,
         paletted_container::{BiomePalette, BlockPalette},
         status::ChunkStatus,
     },
@@ -74,7 +75,7 @@ impl MapItemSavedData {
     ) -> io::Result<Vec<(u8, u8, u8)>> {
         let seed = obfuscate_biome_seed(world.seed());
         let mut watery = Box::new([false; MAP_SIZE * MAP_SIZE]);
-        let mut cached: Option<MapChunk> = None;
+        let mut cached: Option<LoadedChunk> = None;
         let mut cached_pos = None;
         let mut generated_positions = Vec::new();
         let mut generated_pixels = Vec::new();
@@ -93,7 +94,7 @@ impl MapItemSavedData {
                 );
                 if cached_pos != Some(chunk_pos) {
                     cached =
-                        MapChunk::load_if_present(world, chunk_pos, ChunkStatus::Biomes).await?;
+                        LoadedChunk::load_if_present(world, chunk_pos, ChunkStatus::Biomes).await?;
                     cached_pos = Some(chunk_pos);
                 }
                 let biome = if let Some(chunk) = cached

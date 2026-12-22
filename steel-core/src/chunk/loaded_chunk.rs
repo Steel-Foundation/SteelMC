@@ -11,14 +11,14 @@ use crate::{
     world::World,
 };
 
-/// Retains a loaded holder and any ticket used to obtain it while map data is read.
-pub(super) struct MapChunk {
-    pub(super) holder: Arc<ChunkHolder>,
+/// Retains a loaded holder and any ticket used to obtain it while chunk data is read.
+pub(crate) struct LoadedChunk {
+    pub(crate) holder: Arc<ChunkHolder>,
     _request: Option<ChunkRequestHandle>,
 }
 
-impl MapChunk {
-    pub(super) fn get_loaded(world: &World, pos: ChunkPos, status: ChunkStatus) -> Option<Self> {
+impl LoadedChunk {
+    pub(crate) fn get_loaded(world: &World, pos: ChunkPos, status: ChunkStatus) -> Option<Self> {
         let holder = world
             .chunk_map
             .chunks
@@ -32,7 +32,7 @@ impl MapChunk {
     }
 
     /// Uses an existing chunk's permitted generation work without adding a ticket.
-    pub(super) async fn load_if_present(
+    pub(crate) async fn load_if_present(
         world: &Arc<World>,
         pos: ChunkPos,
         status: ChunkStatus,
@@ -61,21 +61,20 @@ impl MapChunk {
         }))
     }
 
-    pub(super) async fn load(
+    pub(crate) async fn load(
         world: &Arc<World>,
         pos: ChunkPos,
         status: ChunkStatus,
+        ticket_kind: ChunkTicketKind,
     ) -> io::Result<Self> {
         if let Some(chunk) = Self::get_loaded(world, pos, status) {
             return Ok(chunk);
         }
-        let request = world
-            .chunk_map
-            .request_chunk(pos, status, ChunkTicketKind::Map);
+        let request = world.chunk_map.request_chunk(pos, status, ticket_kind);
         Self::from_request(request).await
     }
 
-    pub(super) async fn from_request(request: ChunkRequestHandle) -> io::Result<Self> {
+    pub(crate) async fn from_request(request: ChunkRequestHandle) -> io::Result<Self> {
         let holder = request.wait_for_single_chunk().await?;
         Ok(Self {
             holder,

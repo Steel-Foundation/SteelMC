@@ -67,7 +67,7 @@ impl CompileModifier for ExplorationMap {
                 if #skip_existing_chunks {
                     world.claim_map_structure_at(&destinations, origin).await.map_err(|error| crate::loot::OperationError::WorldData(error.to_string()))?;
                 }
-                if let Some(target) = world.find_nearest_map_structure(&destinations, origin, #search_radius, #skip_existing_chunks).await.map_err(|error| crate::loot::OperationError::WorldData(error.to_string()))? {
+                if let Some((target, _)) = world.find_nearest_structure(&destinations, origin, #search_radius, #skip_existing_chunks).await.map_err(|error| crate::loot::OperationError::WorldData(error.to_string()))? {
                     crate::behavior::items::MapItem::apply_new_saved_data(&world, item, target.0.x, target.0.z, #zoom, true, true);
                     let Some(data) = crate::behavior::items::MapItem::get_saved_data(&world, item) else { return ctx.unsupported("new exploration map lost its saved data"); };
                     crate::maps::MapItemSavedData::render_biome_preview(&data, &world).await.map_err(|error| crate::loot::OperationError::WorldData(error.to_string()))?;

@@ -16,9 +16,12 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, ChunkPos, Direction, SectionPos, locks::SyncMutex};
 
-use super::{HALF_MAP_SIZE, MAP_SIZE, MapItemSavedData, chunk_io::MapChunk};
+use super::{HALF_MAP_SIZE, MAP_SIZE, MapItemSavedData};
 use crate::{
-    chunk::{full_chunk::FullChunkRef, heightmap::HeightmapType, status::ChunkStatus},
+    chunk::{
+        chunk_request::ChunkTicketKind, full_chunk::FullChunkRef, heightmap::HeightmapType,
+        loaded_chunk::LoadedChunk, status::ChunkStatus,
+    },
     entity::Entity,
     fluid::fluid_state_to_block,
     player::Player,
@@ -168,7 +171,7 @@ impl RenderArea {
             radius /= 2;
         }
         let mut consecutive_changes = false;
-        let mut cached: Option<MapChunk> = None;
+        let mut cached: Option<LoadedChunk> = None;
         for x in player_x - radius + 1..player_x + radius {
             if x & (UPDATE_COLUMN_PERIOD - 1) != self.step & (UPDATE_COLUMN_PERIOD - 1)
                 && !consecutive_changes
@@ -193,7 +196,10 @@ impl RenderArea {
                     .as_ref()
                     .is_none_or(|chunk| chunk.holder.get_pos() != pos)
                 {
-                    cached = Some(MapChunk::load(world, pos, ChunkStatus::Full).await?);
+                    cached = Some(
+                        LoadedChunk::load(world, pos, ChunkStatus::Full, ChunkTicketKind::Map)
+                            .await?,
+                    );
                 }
                 let Some(chunk) = cached
                     .as_ref()
@@ -353,8 +359,13 @@ mod tests {
         let job_world = Arc::clone(&world);
         jobs.spawn(MapUpdateJob {
             future: Box::pin(async move {
-                let Err(error) =
-                    MapChunk::load(&job_world, ChunkPos::new(0, 0), ChunkStatus::Full).await
+                let Err(error) = LoadedChunk::load(
+                    &job_world,
+                    ChunkPos::new(0, 0),
+                    ChunkStatus::Full,
+                    ChunkTicketKind::Map,
+                )
+                .await
                 else {
                     panic!("a failed dependency must prevent the map from using its chunk");
                 };

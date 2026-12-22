@@ -7,9 +7,9 @@ use steel_utils::ChunkPos;
 use crate::{
     chunk::{
         chunk_request::{ChunkRequestHandle, ChunkTicketKind},
+        loaded_chunk::LoadedChunk,
         status::ChunkStatus,
     },
-    maps::chunk_io::MapChunk,
     world::World,
     worldgen::{
         generator::ChunkGenerator,
@@ -19,17 +19,17 @@ use crate::{
 
 /// Prepares a bounded window through the normal generator. Selection and claims
 /// remain sequential. Approved divergence: unused generated chunks may be saved.
-pub(super) struct MapStructureLookahead {
+pub(super) struct StructureLookahead {
     limit: usize,
     pending: FxHashMap<ChunkPos, ChunkRequestHandle>,
 }
 
-impl MapStructureLookahead {
+impl StructureLookahead {
     pub(super) fn new(limit: usize) -> io::Result<Self> {
         if limit == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "map lookahead must be nonzero",
+                "structure lookahead must be nonzero",
             ));
         }
         Ok(Self {
@@ -47,7 +47,7 @@ impl MapStructureLookahead {
                 world.chunk_map.request_chunk(
                     pos,
                     ChunkStatus::StructureStarts,
-                    ChunkTicketKind::Map,
+                    ChunkTicketKind::StructureLocate,
                 )
             });
         }
@@ -63,9 +63,9 @@ impl MapStructureLookahead {
         candidate: StructureLocateCandidate,
         remaining: &[StructureLocateCandidate],
         plan: &StructureLocatePlan,
-    ) -> io::Result<MapChunk> {
+    ) -> io::Result<LoadedChunk> {
         if let Some(chunk) =
-            MapChunk::get_loaded(world, candidate.chunk_pos, ChunkStatus::StructureStarts)
+            LoadedChunk::get_loaded(world, candidate.chunk_pos, ChunkStatus::StructureStarts)
         {
             self.discard(candidate.chunk_pos);
             return Ok(chunk);
@@ -91,9 +91,9 @@ impl MapStructureLookahead {
         let request = self
             .pending
             .remove(&candidate.chunk_pos)
-            .ok_or_else(|| io::Error::other("map lookahead lost its current candidate"))?;
+            .ok_or_else(|| io::Error::other("structure lookahead lost its current candidate"))?;
         // Each request is independent: a later, slower candidate cannot delay this one.
-        MapChunk::from_request(request).await
+        LoadedChunk::from_request(request).await
     }
 }
 
@@ -133,7 +133,7 @@ mod tests {
             ChunkPos::new(2, 0),
             ChunkPos::new(3, 0),
         ];
-        let mut lookahead = MapStructureLookahead::new(3).expect("window");
+        let mut lookahead = StructureLookahead::new(3).expect("window");
         lookahead.prepare(world, positions);
         assert_eq!(lookahead.pending.len(), 3);
         assert!(!lookahead.pending.contains_key(&positions[4]));
@@ -192,7 +192,7 @@ mod tests {
         );
         assert!(world.chunk_map.chunks.insert_sync(current, holder).is_ok());
         let later = ChunkPos::new(1, 0);
-        let mut lookahead = MapStructureLookahead::new(2).expect("window");
+        let mut lookahead = StructureLookahead::new(2).expect("window");
         lookahead.prepare(world, [current, later]);
         world.chunk_map.advance_scheduling();
         assert!(matches!(
@@ -200,7 +200,7 @@ mod tests {
             ChunkRequestState::Pending { .. }
         ));
         let request = lookahead.pending.remove(&current).expect("current request");
-        let loaded = MapChunk::from_request(request)
+        let loaded = LoadedChunk::from_request(request)
             .now_or_never()
             .expect("current readiness is independent")
             .expect("current chunk");
@@ -217,11 +217,11 @@ mod tests {
         let fixture = fresh_test_world("map_lookahead_cancel");
         let world = &fixture.world;
         let current = ChunkPos::new(0, 0);
-        let mut lookahead = MapStructureLookahead::new(2).expect("window");
+        let mut lookahead = StructureLookahead::new(2).expect("window");
         lookahead.prepare(world, [current, ChunkPos::new(1, 0)]);
         {
             let request = lookahead.pending.remove(&current).expect("current request");
-            let mut future = pin!(MapChunk::from_request(request));
+            let mut future = pin!(LoadedChunk::from_request(request));
             assert!(matches!(
                 future
                     .as_mut()
