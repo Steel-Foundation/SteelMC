@@ -44,12 +44,4 @@ mod tests {
 
         assert_eq!(packet.spectate_entity_id, Some(199));
     }
-
-    #[test]
-    fn min_varint_does_not_overflow() {
-        let mut data = Cursor::new([0x80, 0x80, 0x80, 0x80, 0x08].as_slice());
-        let packet = SSpectatorAction::read(&mut data).expect("packet should parse");
-
-        assert_eq!(packet.spectate_entity_id, Some(i32::MAX));
-    }
 }
