@@ -26,6 +26,7 @@ use steel_registry::vanilla_entity_type_tags::EntityTypeTag;
 use steel_registry::vanilla_game_rules::PVP;
 use steel_registry::{REGISTRY, TaggedRegistryExt as _, sound_events, vanilla_damage_types};
 use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::types::Difficulty;
 use steel_utils::{BlockPos, WorldAabb};
 
 use super::{
@@ -73,6 +74,10 @@ const FALL_PROBE_INFLATION: f64 = 0.06;
 
 /// Arrow damage is clamped to the `int` range before rounding.
 const MAX_ARROW_DAMAGE: f64 = 2_147_483_647.0;
+
+const MOB_DAMAGE_POWER_SCALE: f32 = 2.0;
+const MOB_DAMAGE_DIFFICULTY_SCALE: f64 = 0.11;
+const MOB_DAMAGE_RANDOM_DEVIATION: f64 = 0.574_25;
 
 /// Ticks an entity burns when hit by a flaming arrow.
 const FIRE_TICKS_ON_HIT: i32 = 100;
@@ -218,11 +223,14 @@ pub const fn projectile_props<E: AbstractArrow>() -> ProjectileProps<E, Abstract
 
 /// Sets arrow base damage from draw power and difficulty.
 pub fn set_base_damage_from_mob<E: AbstractArrow>(arrow: &E, power: f32) {
-    let difficulty_id = arrow
+    let difficulty = arrow
         .level()
-        .map_or(0, |world| i32::from(world.difficulty() as u8));
-    let damage =
-        f64::from(power * 2.0_f32) + triangle_random(f64::from(difficulty_id) * 0.11, 0.574_25);
+        .map_or(Difficulty::Peaceful, |world| world.difficulty());
+    let damage = f64::from(power * MOB_DAMAGE_POWER_SCALE)
+        + triangle_random(
+            f64::from(difficulty as u8) * MOB_DAMAGE_DIFFICULTY_SCALE,
+            MOB_DAMAGE_RANDOM_DEVIATION,
+        );
     arrow.arrow_base().set_base_damage(damage);
 }
 
