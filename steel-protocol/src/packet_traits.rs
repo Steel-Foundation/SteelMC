@@ -21,10 +21,26 @@ use crate::utils::{ConnectionProtocol, MAX_PACKET_DATA_SIZE, MAX_PACKET_SIZE, Pa
 // These are the network read/write traits
 /// A trait for packets sent from the server to the client.
 pub trait ServerPacket: ReadFrom {
-    /// Reads a packet from the given data.
+    /// Reads a packet that takes up all of the remaining data.
     fn read_packet(data: &mut Cursor<&[u8]>) -> Result<Self, PacketError> {
-        Self::read(data).map_err(PacketError::from)
+        let packet = Self::read(data)?;
+        ensure_fully_read(data)?;
+        Ok(packet)
     }
+}
+
+/// Rejects a packet with bytes left over after its last field.
+///
+/// # Errors
+/// - If `data` has unread bytes.
+pub fn ensure_fully_read(data: &Cursor<&[u8]>) -> Result<(), PacketError> {
+    let remaining = (data.get_ref().len() as u64).saturating_sub(data.position());
+    if remaining == 0 {
+        return Ok(());
+    }
+    Err(PacketError::MalformedValue(format!(
+        "{remaining} bytes left over after packet"
+    )))
 }
 
 /// A trait for packets sent from the client to the server.
