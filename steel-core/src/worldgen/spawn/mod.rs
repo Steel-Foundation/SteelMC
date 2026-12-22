@@ -9,12 +9,13 @@ pub(crate) mod rules;
 #[cfg(test)]
 mod tests;
 
-use glam::{DVec3, IVec3};
+use glam::DVec3;
 
 use steel_math::DEGREE_360;
 use steel_registry::biome::BiomeRef;
 use steel_registry::entity_type::EntityTypeRef;
-use steel_registry::{REGISTRY, RegistryExt};
+use steel_registry::environment_attribute::BiomeSource;
+use steel_registry::{REGISTRY, RegistryExt, vanilla_environment_attributes};
 use steel_utils::random::{Random, legacy_random::LegacyRandom};
 use steel_utils::{BlockPos, SectionPos};
 
@@ -28,8 +29,6 @@ use crate::world::World;
 use crate::worldgen::generator::vanilla::fuzzed_biome_at_block;
 use crate::worldgen::region::WorldGenRegion;
 
-const DEFAULT_CREATURE_WORLD_GEN_SPAWN_PROBABILITY: f32 = 0.1;
-const CREATURE_WORLD_GEN_PROBABILITY_MAX: f32 = 0.999_999_9;
 const ATTEMPTS_PER_MOB: usize = 4;
 const RANDOM_WALK_BOUND: i32 = 5;
 
@@ -58,7 +57,7 @@ pub(super) fn spawn_original_mobs(
         return;
     }
 
-    let probability = creature_spawn_probability(noise_biome_at(region, source));
+    let probability = creature_spawn_probability(world, region, biome_zoom_seed, source);
     while random.next_f32() < probability {
         let Some(entry) = WorldgenCreatureSpawn::select(list, &mut random) else {
             continue;
@@ -190,11 +189,20 @@ fn spawn_yaw(random: &mut LegacyRandom) -> f32 {
     random.next_f32() * DEGREE_360
 }
 
-fn creature_spawn_probability(biome: BiomeRef) -> f32 {
-    biome
-        .creature_world_gen_spawn_probability
-        .unwrap_or(DEFAULT_CREATURE_WORLD_GEN_SPAWN_PROBABILITY)
-        .clamp(0.0, CREATURE_WORLD_GEN_PROBABILITY_MAX)
+fn creature_spawn_probability(
+    world: &World,
+    region: &WorldGenRegion<'_>,
+    biome_zoom_seed: i64,
+    pos: BlockPos,
+) -> f32 {
+    world.environment_value_with_biomes(
+        &vanilla_environment_attributes::CREATURE_WORLD_GEN_SPAWN_PROBABILITY,
+        pos.get_center(),
+        &RegionBiomes {
+            region,
+            biome_zoom_seed,
+        },
+    )
 }
 
 fn biome_at(region: &WorldGenRegion<'_>, biome_zoom_seed: i64, pos: BlockPos) -> BiomeRef {
@@ -205,9 +213,27 @@ fn biome_at(region: &WorldGenRegion<'_>, biome_zoom_seed: i64, pos: BlockPos) ->
     registered_biome(id)
 }
 
-fn noise_biome_at(region: &WorldGenRegion<'_>, pos: BlockPos) -> BiomeRef {
-    let quart: IVec3 = pos.0 >> 2;
-    registered_biome(region.noise_biome_id(quart.x, quart.y, quart.z))
+/// Biome lookup for environment sampling during generation.
+///
+/// Reads the region instead of the world chunk map, which must not be touched
+/// while the chunk is being generated.
+struct RegionBiomes<'a, 'b> {
+    region: &'a WorldGenRegion<'b>,
+    biome_zoom_seed: i64,
+}
+
+impl BiomeSource for RegionBiomes<'_, '_> {
+    fn noise_biome(&self, quart_x: i32, quart_y: i32, quart_z: i32) -> Option<BiomeRef> {
+        let id = self.region.noise_biome_id(quart_x, quart_y, quart_z);
+        REGISTRY.biomes.by_id(usize::from(id))
+    }
+
+    fn biome(&self, pos: BlockPos) -> Option<BiomeRef> {
+        let id = fuzzed_biome_at_block(self.biome_zoom_seed, pos, |quart| {
+            self.region.noise_biome_id(quart.x, quart.y, quart.z)
+        });
+        REGISTRY.biomes.by_id(usize::from(id))
+    }
 }
 
 fn registered_biome(id: u16) -> BiomeRef {

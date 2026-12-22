@@ -3,6 +3,8 @@ use std::io::{Cursor, Error, Result, Write};
 
 use glam::DVec3;
 use rustc_hash::FxHashMap;
+use simdnbt::ToNbtTag;
+use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 
 use steel_utils::codec::VarInt;
 use steel_utils::serial::{ReadFrom, WriteTo};
@@ -15,17 +17,22 @@ use crate::item_stack_template::ItemStackTemplate;
 use crate::position_source::PositionSource;
 use crate::{REGISTRY, RegistryExt};
 
-/// Concrete network payload behavior for a registered particle type.
+/// Concrete network and NBT payload behavior for a registered particle type.
 pub trait ParticleOptions:
     DowncastType + Clone + Debug + PartialEq + Send + Sync + 'static
 {
     fn read_network(data: &mut Cursor<&[u8]>) -> Result<Self>;
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()>;
+
+    /// Writes this option's fields into the particle's NBT compound, as
+    /// vanilla's particle codec writes them beside the `type` discriminator.
+    fn write_nbt(&self, compound: &mut NbtCompound);
 }
 
 trait ErasedParticleOptions: ErasedType + Debug + Send + Sync {
     fn clone_options(&self) -> Box<dyn ErasedParticleOptions>;
     fn options_eq(&self, other: &dyn ErasedParticleOptions) -> bool;
+    fn write_nbt(&self, compound: &mut NbtCompound);
 }
 
 impl<T: ParticleOptions> ErasedParticleOptions for T {
@@ -35,6 +42,10 @@ impl<T: ParticleOptions> ErasedParticleOptions for T {
 
     fn options_eq(&self, other: &dyn ErasedParticleOptions) -> bool {
         other.downcast_ref::<T>() == Some(self)
+    }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        ParticleOptions::write_nbt(self, compound);
     }
 }
 
@@ -110,6 +121,20 @@ impl ParticleData {
     pub fn downcast_ref<T: DowncastType>(&self) -> Option<&T> {
         self.options.downcast_ref::<T>()
     }
+
+    /// Serializes this particle as NBT, as vanilla's `ParticleTypes.CODEC`.
+    #[must_use]
+    pub fn write_nbt(&self) -> NbtCompound {
+        let mut compound = NbtCompound::new();
+        compound.insert("type", self.particle_type.key.to_string().as_str());
+        self.options.write_nbt(&mut compound);
+        compound
+    }
+}
+
+// SAFETY: This Steel-owned key uniquely identifies `ParticleData` within the process.
+unsafe impl DowncastType for ParticleData {
+    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:particle/particle_data");
 }
 
 impl Clone for ParticleData {
@@ -232,6 +257,8 @@ impl ParticleOptions for SimpleParticleOptions {
     fn write_network(&self, _writer: &mut Vec<u8>) -> Result<()> {
         Ok(())
     }
+
+    fn write_nbt(&self, _compound: &mut NbtCompound) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,6 +304,23 @@ impl ParticleOptions for BlockParticleOption {
         }
         self.state.write(writer)
     }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        let block = REGISTRY
+            .blocks
+            .by_state_id(self.state)
+            .expect("particle block state must be registered");
+        let mut state = NbtCompound::new();
+        state.insert("Name", block.key.to_string().as_str());
+        let mut properties = NbtCompound::new();
+        for (name, value) in REGISTRY.blocks.properties(self.state) {
+            properties.insert(name, value);
+        }
+        if !properties.is_empty() {
+            state.insert("Properties", NbtTag::Compound(properties));
+        }
+        compound.insert("block_state", NbtTag::Compound(state));
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,6 +352,10 @@ impl ParticleOptions for ColorParticleOption {
 
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.color.write(writer)
+    }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        compound.insert("color", self.color.raw());
     }
 }
 
@@ -350,6 +398,11 @@ impl ParticleOptions for DustParticleOptions {
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.color.write(writer)?;
         self.scale.write(writer)
+    }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        compound.insert("color", self.color.raw());
+        compound.insert("scale", self.scale);
     }
 }
 
@@ -406,6 +459,12 @@ impl ParticleOptions for DustColorTransitionOptions {
         self.to_color.write(writer)?;
         self.scale.write(writer)
     }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        compound.insert("from_color", self.from_color.raw());
+        compound.insert("to_color", self.to_color.raw());
+        compound.insert("scale", self.scale);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -437,6 +496,10 @@ impl ParticleOptions for GeyserParticleOptions {
 
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.water_blocks.write(writer)
+    }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        compound.insert("water_blocks", self.water_blocks);
     }
 }
 
@@ -480,6 +543,11 @@ impl ParticleOptions for GeyserBaseParticleOptions {
         self.water_blocks.write(writer)?;
         self.burst_impulse_base.write(writer)
     }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        compound.insert("water_blocks", self.water_blocks);
+        compound.insert("burst_impulse_base", self.burst_impulse_base);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -511,6 +579,10 @@ impl ParticleOptions for PowerParticleOption {
 
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.power.write(writer)
+    }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        compound.insert("power", self.power);
     }
 }
 
@@ -551,6 +623,11 @@ impl ParticleOptions for SpellParticleOption {
         self.color.write(writer)?;
         self.power.write(writer)
     }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        compound.insert("color", self.color.raw());
+        compound.insert("power", self.power);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -582,6 +659,10 @@ impl ParticleOptions for ItemParticleOption {
 
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.item.write(writer)
+    }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        compound.insert("item", self.item.clone().to_nbt_tag());
     }
 }
 
@@ -615,6 +696,10 @@ impl ParticleOptions for SculkChargeParticleOptions {
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.roll.write(writer)
     }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        compound.insert("roll", self.roll);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -646,6 +731,10 @@ impl ParticleOptions for ShriekParticleOption {
 
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         VarInt(self.delay).write(writer)
+    }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        compound.insert("delay", self.delay);
     }
 }
 
@@ -701,6 +790,19 @@ impl ParticleOptions for TrailParticleOption {
         self.color.write(writer)?;
         VarInt(self.duration).write(writer)
     }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        compound.insert(
+            "target",
+            NbtTag::List(NbtList::Double(vec![
+                self.target.x,
+                self.target.y,
+                self.target.z,
+            ])),
+        );
+        compound.insert("color", self.color.raw());
+        compound.insert("duration", self.duration);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -745,6 +847,14 @@ impl ParticleOptions for VibrationParticleOption {
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.destination.write(writer)?;
         VarInt(self.arrival_in_ticks).write(writer)
+    }
+
+    fn write_nbt(&self, compound: &mut NbtCompound) {
+        compound.insert(
+            "destination",
+            NbtTag::Compound(self.destination.write_nbt()),
+        );
+        compound.insert("arrival_in_ticks", self.arrival_in_ticks);
     }
 }
 

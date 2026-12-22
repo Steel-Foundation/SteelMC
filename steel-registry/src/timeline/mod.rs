@@ -4,8 +4,11 @@ use simdnbt::owned::NbtTag;
 
 use steel_utils::Identifier;
 
+mod attribute_track;
+
 use crate::RegistryTags;
 use crate::world_clock::WorldClockRef;
+pub use attribute_track::{AttributeTrack, ErasedAttributeTrack, TypedAttributeTrack};
 
 #[derive(Debug, Clone)]
 pub enum KeyframeValue {
@@ -35,8 +38,10 @@ pub struct Track {
     pub keyframes: &'static [Keyframe],
 }
 
-/// `show_in_commands`: None  = serialize marker as plain `NbtTag::Int(ticks` as i32)
-///                  Some(b)= serialize as compound {ticks: int, `show_in_commands`: byte}
+/// A named tick on a timeline.
+///
+/// `show_in_commands` changes its NBT form: `None` writes the tick count as an
+/// int, `Some(show)` writes a `{ticks, show_in_commands}` compound.
 #[derive(Debug)]
 pub struct TimeMarker {
     pub key: Identifier,
@@ -67,7 +72,11 @@ pub struct Timeline {
     pub key: Identifier,
     pub clock: WorldClockRef,
     pub period_ticks: Option<i32>,
+    /// Raw tracks of every attribute, used for registry sync.
     pub tracks: &'static [Track],
+    /// Typed tracks of the attributes Steel implements, sampled by the
+    /// environment attribute system.
+    pub attribute_tracks: &'static [&'static dyn ErasedAttributeTrack],
     pub time_markers: &'static [TimeMarker],
 }
 
@@ -93,12 +102,12 @@ impl Timeline {
 
 impl ToNbtTag for &Timeline {
     fn to_nbt_tag(self) -> NbtTag {
-        use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+        use simdnbt::owned::{NbtCompound, NbtList};
         let mut compound = NbtCompound::new();
 
         compound.insert("clock", self.clock.key.to_string().as_str());
-        if let Some(pt) = self.period_ticks {
-            compound.insert("period_ticks", pt);
+        if let Some(period_ticks) = self.period_ticks {
+            compound.insert("period_ticks", period_ticks);
         }
 
         let mut tracks_compound = NbtCompound::new();

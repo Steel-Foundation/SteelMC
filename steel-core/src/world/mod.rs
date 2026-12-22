@@ -120,7 +120,8 @@ pub(crate) mod clock;
 mod difficulty;
 mod domain_entity_directory;
 mod entity_management;
-mod environment;
+/// Vanilla environment attribute sampling.
+pub mod environment_attributes;
 mod events;
 pub mod explosion;
 /// Vanilla game-event contexts, listeners, and dispatch storage.
@@ -317,6 +318,8 @@ pub struct World {
     pub(crate) path_type_cache: SyncMutex<PathTypeCache>,
     /// Weather Data needed for animating starting and stopping of rain clientside
     pub weather: SyncMutex<Weather>,
+    /// Layered environment attributes; read through `environment_attributes()`.
+    environment_attributes: environment_attributes::EnvironmentAttributeSystem,
     /// Per-level recent toggle history used by vanilla redstone-torch burnout.
     redstone_torch_toggles: SyncMutex<redstone::RedstoneTorchToggleTracker>,
     /// World registration and sparse head index for chunk-owned scheduled ticks.
@@ -501,6 +504,8 @@ impl World {
                 navigating_mobs: NavigatingMobTracker::new(),
                 path_type_cache: SyncMutex::new(PathTypeCache::new()),
                 weather: SyncMutex::new(weather),
+                environment_attributes:
+                    environment_attributes::EnvironmentAttributeSystem::for_level(dimension_type),
                 redstone_torch_toggles: SyncMutex::new(
                     redstone::RedstoneTorchToggleTracker::default(),
                 ),
