@@ -186,9 +186,40 @@ impl BlockBehavior for ChestBlock {
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
-        state_for_placement(context, self.block, |w, s, d| {
-            candidate_partner_facing(w, s, d)
-        })
+        let pos = context.place_pos();
+        let world = context.world.as_ref();
+        let mut facing = context.horizontal_direction().opposite();
+        let mut chest_type = ChestType::Single;
+        let clicked = context.clicked_face();
+        let secondary = context.is_secondary_use_active();
+        if clicked.get_axis().is_horizontal()
+            && secondary
+            && let Some(neighbor_facing) = candidate_partner_facing(world, pos, clicked.opposite())
+            && neighbor_facing.get_axis() != clicked.get_axis()
+        {
+            facing = neighbor_facing;
+            chest_type = if facing.rotate_y_counter_clockwise() == clicked.opposite() {
+                ChestType::Right
+            } else {
+                ChestType::Left
+            };
+        }
+        if chest_type == ChestType::Single && !secondary {
+            if candidate_partner_facing(world, pos, facing.rotate_y_clockwise()) == Some(facing) {
+                chest_type = ChestType::Left;
+            } else if candidate_partner_facing(world, pos, facing.rotate_y_counter_clockwise())
+                == Some(facing)
+            {
+                chest_type = ChestType::Right;
+            }
+        }
+        Some(
+            self.block
+                .default_state()
+                .set_value(FACING, facing)
+                .set_value(TYPE, chest_type)
+                .set_value(WATERLOGGED, context.is_water_source()),
+        )
     }
 
     fn affect_neighbors_after_removal(
@@ -279,46 +310,6 @@ fn candidate_partner_facing(
     let state = world.get_block_state(pos.relative(direction));
     (state.get_block() == &CHEST && state.get_value(TYPE) == ChestType::Single)
         .then(|| state.get_value(FACING))
-}
-
-/// test
-pub(crate) fn state_for_placement(
-    context: &BlockPlaceContext<'_>,
-    block: BlockRef,
-    check: impl Fn(&dyn LevelReader, BlockPos, Direction) -> Option<Direction>,
-) -> Option<BlockStateId> {
-    let pos = context.place_pos();
-    let world = context.world.as_ref();
-    let mut facing = context.horizontal_direction().opposite();
-    let mut chest_type = ChestType::Single;
-    let clicked = context.clicked_face();
-    let secondary = context.is_secondary_use_active();
-    if clicked.get_axis().is_horizontal()
-        && secondary
-        && let Some(neighbor_facing) = check(world, pos, clicked.opposite())
-        && neighbor_facing.get_axis() != clicked.get_axis()
-    {
-        facing = neighbor_facing;
-        chest_type = if facing.rotate_y_counter_clockwise() == clicked.opposite() {
-            ChestType::Right
-        } else {
-            ChestType::Left
-        };
-    }
-    if chest_type == ChestType::Single && !secondary {
-        if check(world, pos, facing.rotate_y_clockwise()) == Some(facing) {
-            chest_type = ChestType::Left;
-        } else if check(world, pos, facing.rotate_y_counter_clockwise()) == Some(facing) {
-            chest_type = ChestType::Right;
-        }
-    }
-    Some(
-        block
-            .default_state()
-            .set_value(FACING, facing)
-            .set_value(TYPE, chest_type)
-            .set_value(WATERLOGGED, context.is_water_source()),
-    )
 }
 
 pub(crate) fn use_without_item(

@@ -9,7 +9,9 @@ use std::sync::{Arc, Weak};
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
-use steel_registry::blocks::properties::{BlockStateProperties, ChestType, EnumProperty};
+use steel_registry::blocks::properties::{
+    BlockStateProperties, BoolProperty, ChestType, EnumProperty,
+};
 use steel_registry::items::item::BlockHitResult;
 use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_block_entity_types;
@@ -18,7 +20,7 @@ use steel_utils::{BlockPos, BlockStateId, Direction, Downcast};
 
 use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
 use crate::behavior::blocks::{
-    WeatherState, WeatheringCopper, get_comparator_output, state_for_placement, use_without_item,
+    WeatherState, WeatheringCopper, get_comparator_output, use_without_item,
 };
 use crate::behavior::{BlockEntityCreation, BlockPlaceContext, InteractionResult, InventoryAccess};
 use crate::block_entity::BLOCK_ENTITIES;
@@ -30,6 +32,7 @@ use crate::world::{LevelReader, ScheduledTickAccess, World};
 
 const CHEST_TYPE: &EnumProperty<ChestType> = &BlockStateProperties::CHEST_TYPE;
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::FACING;
+const WATERLOGGED: &BoolProperty = &BlockStateProperties::WATERLOGGED;
 
 /// Copper chest behaviour
 #[block_behavior]
@@ -77,9 +80,7 @@ impl BlockBehavior for CopperChestBlock {
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
         // TODO: Normalize connected halves to the least oxidized state and reconcile waxing
-        state_for_placement(context, self.block, |w, s, d| {
-            candidate_partner_facing(w, s, d)
-        })
+        state_for_placement(context, self.block)
     }
 
     fn affect_neighbors_after_removal(
@@ -207,9 +208,7 @@ impl BlockBehavior for WeatheringCopperChestBlock {
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
         // TODO: Normalize connected halves to the least oxidized state and reconcile waxing
-        state_for_placement(context, self.block, |w, s, d| {
-            candidate_partner_facing(w, s, d)
-        })
+        state_for_placement(context, self.block)
     }
 
     fn affect_neighbors_after_removal(
@@ -365,4 +364,41 @@ fn candidate_partner_facing(
     (state.get_block().has_tag(BlockTag::COPPER_CHESTS)
         && state.get_value(CHEST_TYPE) == ChestType::Single)
         .then(|| state.get_value(FACING))
+}
+
+fn state_for_placement(context: &BlockPlaceContext<'_>, block: BlockRef) -> Option<BlockStateId> {
+    let pos = context.place_pos();
+    let world = context.world.as_ref();
+    let mut facing = context.horizontal_direction().opposite();
+    let mut chest_type = ChestType::Single;
+    let clicked = context.clicked_face();
+    let secondary = context.is_secondary_use_active();
+    if clicked.get_axis().is_horizontal()
+        && secondary
+        && let Some(neighbor_facing) = candidate_partner_facing(world, pos, clicked.opposite())
+        && neighbor_facing.get_axis() != clicked.get_axis()
+    {
+        facing = neighbor_facing;
+        chest_type = if facing.rotate_y_counter_clockwise() == clicked.opposite() {
+            ChestType::Right
+        } else {
+            ChestType::Left
+        };
+    }
+    if chest_type == ChestType::Single && !secondary {
+        if candidate_partner_facing(world, pos, facing.rotate_y_clockwise()) == Some(facing) {
+            chest_type = ChestType::Left;
+        } else if candidate_partner_facing(world, pos, facing.rotate_y_counter_clockwise())
+            == Some(facing)
+        {
+            chest_type = ChestType::Right;
+        }
+    }
+    Some(
+        block
+            .default_state()
+            .set_value(FACING, facing)
+            .set_value(CHEST_TYPE, chest_type)
+            .set_value(WATERLOGGED, context.is_water_source()),
+    )
 }
