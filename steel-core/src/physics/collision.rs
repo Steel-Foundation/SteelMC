@@ -5,7 +5,6 @@ use std::{ops::ControlFlow, sync::Arc};
 use glam::DVec3;
 use smallvec::SmallVec;
 
-use steel_math::squared_distance_center;
 use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_blocks, vanilla_entities};
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, WorldAabb};
 
@@ -548,7 +547,7 @@ impl<'a> WorldCollisionProvider<'a> {
                     return ControlFlow::<()>::Continue(());
                 }
 
-                let distance = squared_distance_center(block_pos.0, entity_position);
+                let distance = block_pos.squared_distance_center(entity_position);
                 let should_replace = distance < main_support_distance
                     || distance == main_support_distance
                         && main_support
@@ -1384,7 +1383,7 @@ mod tests {
 
     #[test]
     fn supporting_block_distance_uses_block_center() {
-        let distance = squared_distance_center(BlockPos::new(1, 2, 3).0, DVec3::new(1.5, 1.5, 5.5));
+        let distance = BlockPos::new(1, 2, 3).squared_distance_center(DVec3::new(1.5, 1.5, 5.5));
 
         assert!((distance - 5.0).abs() < f64::EPSILON);
     }

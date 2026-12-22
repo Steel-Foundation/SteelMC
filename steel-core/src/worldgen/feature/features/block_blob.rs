@@ -1,5 +1,3 @@
-use steel_math::squared_distance;
-
 use crate::worldgen::feature::prelude::*;
 use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
@@ -38,7 +36,7 @@ impl FeatureDecorationRunner {
                 for y in origin.y() - y_radius..=origin.y() + y_radius {
                     for z in origin.z() - z_radius..=origin.z() + z_radius {
                         let pos = BlockPos::new(x, y, z);
-                        if squared_distance(pos.0, origin.0) as f32 <= threshold_squared {
+                        if pos.squared_distance(origin) as f32 <= threshold_squared {
                             let _ = region.set_block_state(pos, state, UpdateFlags::UPDATE_ALL);
                         }
                     }

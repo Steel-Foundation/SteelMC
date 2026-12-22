@@ -1,6 +1,5 @@
 use std::{io, sync::Arc};
 
-use steel_math::squared_distance;
 use steel_registry::structure::StructureRef;
 use steel_utils::{BlockPos, ChunkPos, Identifier};
 
@@ -206,8 +205,8 @@ impl MapStructureSearch {
             if scan != Some(candidate.scan_id()) {
                 if let Some(position) = ring_result.take()
                     && nearest.is_none_or(|current| {
-                        squared_distance(position.0, self.origin.0)
-                            < squared_distance(current.0, self.origin.0)
+                        position.squared_distance(self.origin)
+                            < current.squared_distance(self.origin)
                     })
                 {
                     nearest = Some(position);
@@ -231,8 +230,7 @@ impl MapStructureSearch {
         }
         if let Some(position) = ring_result
             && nearest.is_none_or(|current| {
-                squared_distance(position.0, self.origin.0)
-                    < squared_distance(current.0, self.origin.0)
+                position.squared_distance(self.origin) < current.squared_distance(self.origin)
             })
         {
             nearest = Some(position);
@@ -266,8 +264,8 @@ impl MapStructureSearch {
                 found_in_scan = true;
                 found_in_radius = true;
                 if nearest.is_none_or(|current| {
-                    squared_distance(candidate.locate_pos.0, self.origin.0)
-                        < squared_distance(current.0, self.origin.0)
+                    candidate.locate_pos.squared_distance(self.origin)
+                        < current.squared_distance(self.origin)
                 }) {
                     nearest = Some(candidate.locate_pos);
                 }

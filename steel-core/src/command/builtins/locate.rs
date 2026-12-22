@@ -10,7 +10,6 @@ use text_components::{
 };
 use tokio::{sync::oneshot, task::JoinHandle};
 
-use steel_math::squared_distance;
 use steel_registry::poi::PoiTypeRef;
 use steel_utils::{BlockPos, Identifier, translations};
 
@@ -381,7 +380,7 @@ impl LocateStructureSearch {
                 .map(|found_structure| LocatedStructure {
                     candidate,
                     found_structure,
-                    distance_sqr: squared_distance(candidate.locate_pos.0, self.origin.0),
+                    distance_sqr: candidate.locate_pos.squared_distance(self.origin),
                 })
         })
     }
@@ -410,7 +409,7 @@ impl LocateStructureSearch {
             let located = LocatedStructure {
                 candidate: *candidate,
                 found_structure,
-                distance_sqr: squared_distance(candidate.locate_pos.0, self.origin.0),
+                distance_sqr: candidate.locate_pos.squared_distance(self.origin),
             };
             if best
                 .as_ref()
@@ -530,7 +529,7 @@ fn horizontal_distance(a: BlockPos, b: BlockPos) -> i32 {
 }
 
 fn distance_3d(a: BlockPos, b: BlockPos) -> i32 {
-    let squared = squared_distance(a.0, b.0);
+    let squared = a.squared_distance(b);
     // Vanilla narrows the squared distance to f32 before the square root.
     (f64::from(squared as f32).sqrt() as f32).floor() as i32
 }

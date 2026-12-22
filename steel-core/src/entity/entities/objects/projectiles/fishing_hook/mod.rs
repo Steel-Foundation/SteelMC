@@ -241,7 +241,7 @@ impl FishingHookEntity {
         };
         if owner.can_interact_with_level()
             && holds_rod
-            && self.distance_to_sqr(owner.position()) <= MAX_DISTANCE_SQR
+            && self.position().distance_squared(owner.position()) <= MAX_DISTANCE_SQR
         {
             return false;
         }

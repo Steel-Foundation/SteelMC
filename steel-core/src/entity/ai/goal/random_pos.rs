@@ -2,7 +2,6 @@ use std::f64::consts::{FRAC_PI_2, SQRT_2};
 
 use glam::DVec3;
 
-use steel_math::squared_distance_center;
 use steel_math::trig;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_utils::BlockPos;
@@ -244,7 +243,7 @@ fn move_up_out_of_solid(mob: &Mob<'_>, pos: BlockPos) -> Option<BlockPos> {
 
 fn mob_restricted(mob: &Mob<'_>, horizontal_dist: f64) -> bool {
     mob.has_home()
-        && squared_distance_center(mob.home_position().0, mob.position())
+        && mob.home_position().squared_distance_center(mob.position())
             < (f64::from(mob.home_radius()) + horizontal_dist + 1.0).powi(2)
 }
 

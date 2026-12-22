@@ -11,7 +11,6 @@ use std::{
 use glam::DVec3;
 use rustc_hash::FxHashMap;
 
-use steel_math::squared_distance;
 use steel_registry::game_events::GameEventRef;
 use steel_utils::BlockPos;
 #[cfg(test)]
@@ -394,7 +393,7 @@ impl GameEventListenerStorage {
                     continue;
                 };
                 let block_distance_sq =
-                    squared_distance(source_block_pos.0, BlockPos::from(listener_pos).0);
+                    source_block_pos.squared_distance(BlockPos::from(listener_pos));
                 let listener_radius = listener.listener_radius().max(0);
                 let listener_radius_sq = i64::from(listener_radius) * i64::from(listener_radius);
                 if block_distance_sq <= listener_radius_sq {

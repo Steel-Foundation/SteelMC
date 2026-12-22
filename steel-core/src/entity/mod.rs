@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use glam::{DVec3, Vec3Swizzles};
+use glam::DVec3;
 use rustc_hash::FxHashSet;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
@@ -206,10 +206,6 @@ pub(crate) const fn select_swimming_state(
     } else {
         env.sprinting && env.under_water && env.block_fluid_is_water
     }
-}
-
-fn horizontal_distance(vector: DVec3) -> f64 {
-    vector.xz().length()
 }
 
 const fn world_aabb_center(aabb: WorldAabb) -> DVec3 {

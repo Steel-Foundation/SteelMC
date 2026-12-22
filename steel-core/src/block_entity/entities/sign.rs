@@ -13,7 +13,6 @@ use simdnbt::owned::{NbtCompound, NbtList};
 use text_components::{TextComponent, content::Content};
 use uuid::Uuid;
 
-use steel_math::squared_distance_center;
 use steel_registry::block_entity_type::BlockEntityTypeRef;
 use steel_registry::data_components::vanilla_components::{
     SIGN_TEXT_BACK, SIGN_TEXT_FRONT, SignText as SignTextComponent, WAXED,
@@ -382,7 +381,7 @@ impl BlockEntity for SignBlockEntity {
             .is_none_or(|player| {
                 let pos = self.get_block_pos();
                 let player_pos = player.position();
-                let distance_sq = squared_distance_center(pos.0, player_pos);
+                let distance_sq = pos.squared_distance_center(player_pos);
                 distance_sq > MAX_EDIT_DISTANCE * MAX_EDIT_DISTANCE
             });
 

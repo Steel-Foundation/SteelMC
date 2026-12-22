@@ -4,10 +4,8 @@ use std::{
     io::{self, Cursor, Write},
 };
 
-use glam::{DVec3, IVec2, IVec3};
+use glam::{DVec3, IVec2, IVec3, Vec3Swizzles};
 use rustc_hash::FxHashSet;
-
-use steel_math::squared_distance;
 
 use super::{
     identifier::Identifier,
@@ -452,16 +450,37 @@ impl BlockPos {
         )
     }
 
+    /// Returns the exact squared distance to `other`.
+    #[must_use]
+    pub fn squared_distance(&self, other: BlockPos) -> i64 {
+        self.0.as_i64vec3().distance_squared(other.0.as_i64vec3())
+    }
+
+    /// Returns the exact squared horizontal distance to `other`, ignoring `y`.
+    #[must_use]
+    pub fn squared_distance_2d(&self, other: BlockPos) -> i64 {
+        self.0
+            .xz()
+            .as_i64vec2()
+            .distance_squared(other.0.xz().as_i64vec2())
+    }
+
+    /// Returns the squared distance from the center of this block to `point`.
+    #[must_use]
+    pub fn squared_distance_center(&self, point: DVec3) -> f64 {
+        self.get_center().distance_squared(point)
+    }
+
     /// Returns whether this block's center is closer than `distance` to `position`.
     #[must_use]
     pub fn closer_to_center_than(&self, position: DVec3, distance: f64) -> bool {
-        self.get_center().distance_squared(position) < distance * distance
+        self.squared_distance_center(position) < distance * distance
     }
 
     /// Returns whether the squared integer distance to `other` is below `distance` squared.
     #[must_use]
     pub fn closer_than(&self, other: BlockPos, distance: f64) -> bool {
-        (squared_distance(self.0, other.0) as f64) < distance * distance
+        (self.squared_distance(other) as f64) < distance * distance
     }
 
     /// Creates a `BlockPos` containing the given floating-point coordinates.

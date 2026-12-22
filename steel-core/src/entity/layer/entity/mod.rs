@@ -674,11 +674,6 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
         let owner = self.as_entity();
         self.for_each_component(&mut |component| component.load(owner, nbt));
     }
-
-    /// Calculates the squared Euclidean distance from this entity's position to the given position.
-    fn distance_to_sqr(&self, pos: DVec3) -> f64 {
-        self.position().distance_squared(pos)
-    }
 }
 
 /// `Entity`'s [`EntityProps::is_always_ticking`].

@@ -16,7 +16,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use simdnbt::owned::NbtCompound;
 use tokio::{runtime::Runtime, time::Instant};
 
-use steel_math::squared_distance;
 use steel_protocol::packets::game::{
     CBlockDestruction, CChangeDifficulty, CGameEvent, CInitializeBorder, CLevelEvent,
     CLevelParticles, CPlayerChat, CSetBorderCenter, CSetBorderLerpSize, CSetBorderSize,
@@ -865,7 +864,7 @@ impl World {
         {
             return;
         }
-        let distance = squared_distance(pos.0, center.0);
+        let distance = pos.squared_distance(center);
         if distance > radius_sq {
             return;
         }

@@ -5,7 +5,6 @@
 
 use core::mem;
 
-use steel_math::{length_squared_2d, squared_distance};
 use steel_registry::vanilla_block_entity_types;
 use steel_registry::vanilla_block_tags::BlockTag;
 
@@ -730,9 +729,9 @@ impl FeatureDecorationRunner {
         for offset in offsets {
             let neighbor = pos.offset(offset.x(), offset.y(), offset.z());
             if spreader.is_world_generation {
-                let dx = i64::from(origin.x()) - i64::from(neighbor.x());
-                let dz = i64::from(origin.z()) - i64::from(neighbor.z());
-                if length_squared_2d(dx, dz) > SculkChargeCursor::MAX_WORLDGEN_SPREAD_SQUARED {
+                if origin.squared_distance_2d(neighbor)
+                    > SculkChargeCursor::MAX_WORLDGEN_SPREAD_SQUARED
+                {
                     continue;
                 }
             }
@@ -931,7 +930,7 @@ impl FeatureDecorationRunner {
         charge: i32,
     ) -> i32 {
         let no_growth_radius = spreader.no_growth_radius as f32;
-        let distance = (squared_distance(pos.0, origin.0) as f64).sqrt() as f32;
+        let distance = (pos.squared_distance(origin) as f64).sqrt() as f32;
         let outer_distance_squared = (distance - no_growth_radius) * (distance - no_growth_radius);
         let max_reach = (24 - spreader.no_growth_radius) as f32;
         let max_reach_squared = max_reach * max_reach;
@@ -941,7 +940,7 @@ impl FeatureDecorationRunner {
 
     fn sculk_closer_than(pos: BlockPos, origin: BlockPos, radius: i32) -> bool {
         let radius_squared = i64::from(radius) * i64::from(radius);
-        squared_distance(pos.0, origin.0) < radius_squared
+        pos.squared_distance(origin) < radius_squared
     }
 
     fn sculk_cursor_is_pos_unreasonable(pos: BlockPos, origin: BlockPos) -> bool {

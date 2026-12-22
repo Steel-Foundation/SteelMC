@@ -4,7 +4,6 @@ use std::mem;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use steel_math::squared_distance;
 use steel_registry::{REGISTRY, RegistryExt, poi::PoiTypeRef};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, PackedSectionBlockPos, SectionPos};
 
@@ -427,7 +426,7 @@ impl PointOfInterestStorage {
     ) -> usize {
         let radius_sq = i64::from(radius) * i64::from(radius);
         self.count_in_square(type_predicate, pos, radius, status, &|candidate| {
-            squared_distance(candidate.0, pos.0) <= radius_sq
+            candidate.squared_distance(pos) <= radius_sq
         })
     }
 

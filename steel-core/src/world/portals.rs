@@ -1,4 +1,4 @@
-use steel_math::{length_squared_2d, squared_distance, squared_distance_center};
+use steel_math::length_squared_2d;
 
 use super::*;
 
@@ -10,7 +10,7 @@ pub(super) fn closest_portal_candidate(
     candidates
         .into_iter()
         .filter(|pos| is_valid(*pos))
-        .min_by_key(|pos| (squared_distance(pos.0, approximate_exit_pos.0), pos.y()))
+        .min_by_key(|pos| (pos.squared_distance(approximate_exit_pos), pos.y()))
 }
 
 const NETHER_PORTAL_CREATE_RADIUS: i32 = 16;
@@ -182,7 +182,7 @@ impl World {
                         if (delta_y <= 0 || delta_y >= 3)
                             && self.can_host_nether_portal_frame(column_pos, direction, 0)?
                         {
-                            let distance = squared_distance(column_pos.0, origin.0);
+                            let distance = column_pos.squared_distance(origin);
                             let full_frame = self
                                 .can_host_nether_portal_frame(column_pos, direction, -1)?
                                 && self.can_host_nether_portal_frame(column_pos, direction, 1)?;
@@ -396,7 +396,7 @@ impl World {
                                 continue;
                             }
 
-                            let dist = squared_distance_center(pos.0, DVec3::ZERO);
+                            let dist = pos.squared_distance_center(DVec3::ZERO);
                             if closest.is_none() || dist < closest_dist {
                                 closest = Some(pos);
                                 closest_dist = dist;

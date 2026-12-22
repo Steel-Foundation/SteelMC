@@ -5,7 +5,6 @@
 
 use rustc_hash::FxHashMap;
 
-use steel_math::squared_distance;
 use steel_utils::locks::SyncMutex;
 
 use crate::worldgen::feature::prelude::*;
@@ -237,7 +236,7 @@ impl FeatureDecorationRunner {
         points
             .iter()
             .map(|(point, point_offset)| {
-                1.0 / (squared_distance(pos.0, point.0) as f64 + f64::from(offset(*point_offset)))
+                1.0 / (pos.squared_distance(*point) as f64 + f64::from(offset(*point_offset)))
                     .sqrt()
                     + noise_offset
             })

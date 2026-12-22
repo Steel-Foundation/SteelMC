@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 
-use steel_math::{fast_floor, length_squared, length_squared_2d, vector};
+use steel_math::{fast_floor, length_squared, vector};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::vanilla_attributes;
 use steel_registry::vanilla_fluid_tags::FluidTag;
@@ -380,9 +380,7 @@ pub(super) fn path_end_node_can_reach_target(path: &Path, target: BlockPos) -> b
     let Some(end_node) = path.end_node() else {
         return false;
     };
-    let dx = end_node.x - target.x();
-    let dz = end_node.z - target.z();
-    f64::from(length_squared_2d(dx, dz)) <= TARGET_REACH_DISTANCE_SQR
+    end_node.as_block_pos().squared_distance_2d(target) as f64 <= TARGET_REACH_DISTANCE_SQR
 }
 
 fn path_target_for_mob<L: LevelReader>(mob: &Mob<'_>, level: &L, target: BlockPos) -> BlockPos {

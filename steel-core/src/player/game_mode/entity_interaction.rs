@@ -703,7 +703,7 @@ impl Player {
                 || nearby.id() == target.id()
                 || self.is_allied_to(nearby.as_ref())
                 || nearby.is_marker_armor_stand()
-                || nearby.distance_to_sqr(position) >= SWEEP_MAX_DISTANCE_SQ
+                || nearby.position().distance_squared(position) >= SWEEP_MAX_DISTANCE_SQ
             {
                 continue;
             }

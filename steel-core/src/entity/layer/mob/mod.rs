@@ -12,7 +12,7 @@ use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 
 use steel_math::{DEG_TO_RAD, DEGREE_90, DEGREE_360, fast_floor, length_squared_2d, wrap_degrees};
-use steel_math::{length_squared, squared_distance, squared_distance_center, trig};
+use steel_math::{length_squared, trig};
 use steel_protocol::packets::game::CTakeItemEntity;
 use steel_registry::attribute::AttributeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -1292,13 +1292,13 @@ impl<'a> Mob<'a> {
     pub fn is_within_home_pos(&self, pos: BlockPos) -> bool {
         let home = self.mob_base().state.lock().home_restriction;
         home.radius == -1
-            || (squared_distance(home.position.0, pos.0) as f64) < home_radius_sqr(home.radius)
+            || (home.position.squared_distance(pos) as f64) < home_radius_sqr(home.radius)
     }
 
     pub fn is_within_home_vec(&self, pos: DVec3) -> bool {
         let home = self.mob_base().state.lock().home_restriction;
         home.radius == -1
-            || squared_distance_center(home.position.0, pos) < home_radius_sqr(home.radius)
+            || home.position.squared_distance_center(pos) < home_radius_sqr(home.radius)
     }
 
     pub fn set_home_to(&self, position: BlockPos, radius: i32) {

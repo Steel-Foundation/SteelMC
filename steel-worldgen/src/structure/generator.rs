@@ -5,7 +5,6 @@ use std::{iter, path::Path};
 use rustc_hash::{FxHashMap, FxHashSet};
 use wincode::{SchemaRead, SchemaWrite};
 
-use steel_math::squared_distance;
 use steel_registry::REGISTRY;
 use steel_registry::structure::StructureRef;
 use steel_registry::template_pool::{TemplateData, TemplatePoolData};
@@ -374,7 +373,7 @@ impl StructureLocateCandidate {
     /// Distance pre-check used by vanilla's ring-placement search.
     #[must_use]
     pub fn ring_distance_squared(&self, origin: BlockPos) -> i64 {
-        squared_distance(self.ring_distance_pos.0, origin.0)
+        self.ring_distance_pos.squared_distance(origin)
     }
 }
 

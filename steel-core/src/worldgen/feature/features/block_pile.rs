@@ -1,5 +1,3 @@
-use steel_math::length_squared_2d;
-
 use crate::worldgen::feature::prelude::*;
 use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
@@ -22,9 +20,7 @@ impl FeatureDecorationRunner {
             origin.offset(-x_radius, 0, -z_radius),
             origin.offset(x_radius, 1, z_radius),
             |pos| {
-                let dx = origin.x() - pos.x();
-                let dz = origin.z() - pos.z();
-                let distance_squared = length_squared_2d(dx, dz) as f32;
+                let distance_squared = origin.squared_distance_2d(pos) as f32;
                 if distance_squared <= random.next_f32() * 10.0 - random.next_f32() * 6.0
                     || random.next_f32() < 0.031
                 {
