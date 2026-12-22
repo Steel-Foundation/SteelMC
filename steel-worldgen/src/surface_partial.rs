@@ -5,7 +5,7 @@
 #[derive(Debug)]
 pub enum PartialSurfaceRule {
     /// Place the rule's block state at this index.
-    Block(u16),
+    Block(usize),
     /// Children in order; the first that places a block wins.
     Sequence(&'static [Self]),
     /// Run the rule when the condition holds.
@@ -43,15 +43,14 @@ pub enum PartialSurfaceOutcome {
     /// The rule places nothing.
     Keep,
     /// The rule places the block state at this index.
-    Place(u16),
+    Place(usize),
     /// The full rule must run for this block.
     Evaluate,
 }
 
 impl PartialSurfaceRule {
-    /// Resolves below the preliminary surface using Y and biome memberships.
-    ///
-    /// First placing child wins; unknown conditions matter only if their body can place.
+    /// resolve below the preliminary surface using y and biome memberships
+    /// first placing child wins; unknown conditions matter only if their body can place
     #[must_use]
     pub fn resolve(&self, block_y: i32, biome_set_mask: u64) -> PartialSurfaceOutcome {
         match self {
