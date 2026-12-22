@@ -427,6 +427,12 @@ pub(crate) enum EntityChunkSaveAction {
         unloaded_entities: Vec<SharedEntity>,
         tracking_stopped: Vec<SharedEntity>,
     },
+    /// Nothing to write, but `unloaded_entities` (none of which are saved) have already
+    /// been removed from the manager on unload and must be detached.
+    UnloadOnly {
+        unloaded_entities: Vec<SharedEntity>,
+        tracking_stopped: Vec<SharedEntity>,
+    },
     /// Nothing to write (chunk is fresh and empty, or no longer hidden on unload).
     NoOp,
 }
@@ -887,8 +893,9 @@ impl WorldEntityManager {
             return EntityChunkSaveAction::PendingLoad;
         }
 
+        let chunk_entity_ids = Self::entity_ids_in_chunk_order(state, pos);
         let mut saveable_roots = Vec::new();
-        for entity_id in Self::entity_ids_in_chunk_order(state, pos) {
+        for &entity_id in &chunk_entity_ids {
             if let Some(entry) = state.live_by_id.get(entity_id)
                 && entry.should_save()
             {
@@ -897,17 +904,26 @@ impl WorldEntityManager {
         }
 
         if saveable_roots.is_empty() {
-            if unload {
+            let (unloaded_entities, tracking_stopped) = if unload {
                 state.chunks_to_unload.remove(&pos);
-            }
+                Self::unload_chunk_entity_trees(state, &saveable_roots, &chunk_entity_ids)
+            } else {
+                (Vec::new(), Vec::new())
+            };
             if load_status == Some(EntityChunkLoadStatus::Loaded) {
                 if unload {
                     state.chunk_load_status.remove(&pos);
                 }
                 return EntityChunkSaveAction::Store {
                     saveable_roots: Vec::new(),
-                    unloaded_entities: Vec::new(),
-                    tracking_stopped: Vec::new(),
+                    unloaded_entities,
+                    tracking_stopped,
+                };
+            }
+            if !unloaded_entities.is_empty() {
+                return EntityChunkSaveAction::UnloadOnly {
+                    unloaded_entities,
+                    tracking_stopped,
                 };
             }
             return EntityChunkSaveAction::NoOp;
@@ -928,18 +944,8 @@ impl WorldEntityManager {
             };
         }
 
-        let mut unloaded_entities = Vec::new();
-        let mut tracking_stopped = Vec::new();
-        let mut visited = FxHashSet::default();
-        for root in &saveable_roots {
-            Self::unload_entity_tree(
-                state,
-                root.id(),
-                &mut visited,
-                &mut unloaded_entities,
-                &mut tracking_stopped,
-            );
-        }
+        let (unloaded_entities, tracking_stopped) =
+            Self::unload_chunk_entity_trees(state, &saveable_roots, &chunk_entity_ids);
 
         state.chunk_load_status.remove(&pos);
         state.chunks_to_unload.remove(&pos);
@@ -949,6 +955,46 @@ impl WorldEntityManager {
             unloaded_entities,
             tracking_stopped,
         }
+    }
+
+    /// Unloads the trees of `saveable_roots` and of every other non-passenger entity in the
+    /// chunk, so entities that are not saved do not stay live in a hidden chunk.
+    ///
+    /// Returns `(unloaded_entities, tracking_stopped)`.
+    fn unload_chunk_entity_trees(
+        state: &mut ManagerState,
+        saveable_roots: &[SharedEntity],
+        chunk_entity_ids: &[i32],
+    ) -> (Vec<SharedEntity>, Vec<SharedEntity>) {
+        let mut unloaded_entities = Vec::new();
+        let mut tracking_stopped = Vec::new();
+        let mut visited = FxHashSet::default();
+        for root in saveable_roots {
+            Self::unload_entity_tree(
+                state,
+                root.id(),
+                &mut visited,
+                &mut unloaded_entities,
+                &mut tracking_stopped,
+            );
+        }
+        for &entity_id in chunk_entity_ids {
+            // Passengers unload with their vehicle's tree, which may live in another chunk.
+            let is_root = state
+                .live_by_id
+                .get(entity_id)
+                .is_some_and(|entry| !entry.entity.is_passenger());
+            if is_root {
+                Self::unload_entity_tree(
+                    state,
+                    entity_id,
+                    &mut visited,
+                    &mut unloaded_entities,
+                    &mut tracking_stopped,
+                );
+            }
+        }
+        (unloaded_entities, tracking_stopped)
     }
 
     fn unload_entity_tree(

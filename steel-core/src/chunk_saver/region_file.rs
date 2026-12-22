@@ -272,29 +272,61 @@ impl RegionStoreCore {
         let _ = self.missing_regions.remove_sync(&pos);
     }
 
-    pub(crate) fn get_or_insert_slot(&self, region_pos: RegionPos) -> RegionSlot {
-        if let Some(slot) = self
+    /// Runs `operation` with exclusive access to a region's slot, adding the slot if needed.
+    pub(crate) fn with_slot<R>(
+        &self,
+        region_pos: RegionPos,
+        operation: impl FnOnce(&mut Option<RegionFileHandle>) -> R,
+    ) -> R {
+        let existing = self
             .regions
-            .read_sync(&region_pos, |_, slot| Arc::clone(slot))
-        {
-            return slot;
-        }
-        Arc::clone(
-            self.regions
-                .entry_sync(region_pos)
-                .or_insert_with(|| Arc::new(SyncMutex::new(None)))
-                .get(),
-        )
+            .read_sync(&region_pos, |_, slot| Arc::clone(slot));
+        let slot = existing.unwrap_or_else(|| {
+            Arc::clone(
+                self.regions
+                    .entry_sync(region_pos)
+                    .or_insert_with(|| Arc::new(SyncMutex::new(None)))
+                    .get(),
+            )
+        });
+        let result = operation(&mut slot.lock());
+        self.release_slot(region_pos, slot);
+        result
     }
 
-    /// Removes `region_pos` from the map only if no other thread holds a clone of `slot`
-    /// (`strong_count == 2`: map + caller) and its handle is `None`.
-    pub(crate) fn try_prune_empty_slot(&self, region_pos: RegionPos, slot: &RegionSlot) {
-        let _ = self.regions.remove_if_sync(&region_pos, |existing| {
-            Arc::ptr_eq(existing, slot)
-                && Arc::strong_count(existing) == 2
-                && existing.try_lock().is_some_and(|guard| guard.is_none())
+    /// Runs `operation` with exclusive access to a region's slot, if it has one.
+    pub(crate) fn with_existing_slot<R>(
+        &self,
+        region_pos: RegionPos,
+        operation: impl FnOnce(&mut Option<RegionFileHandle>) -> R,
+    ) -> Option<R> {
+        let slot = self
+            .regions
+            .read_sync(&region_pos, |_, slot| Arc::clone(slot))?;
+        let result = operation(&mut slot.lock());
+        self.release_slot(region_pos, slot);
+        Some(result)
+    }
+
+    /// Lets go of `slot` and removes it from the map if it is closed and nobody else uses it.
+    ///
+    /// Slots are only cloned out of the map, so while the map holds the sole reference no other
+    /// thread can open the file through a slot that is about to be detached. Every clone must
+    /// end here because only the last one can remove the slot.
+    fn release_slot(&self, region_pos: RegionPos, slot: RegionSlot) {
+        drop(slot);
+        let _ = self.regions.remove_if_sync(&region_pos, |slot| {
+            Arc::strong_count(slot) == 1 && slot.lock().is_none()
         });
+    }
+
+    fn slot_positions(&self) -> Vec<RegionPos> {
+        let mut positions = Vec::new();
+        self.regions.iter_sync(|&region_pos, _| {
+            positions.push(region_pos);
+            true
+        });
+        positions
     }
 
     /// Caches a newly opened handle inside `guard`, inheriting any pending unsynced state
@@ -379,31 +411,19 @@ impl RegionStoreCore {
         candidates.sort_unstable_by_key(|&(last_used, _, _)| last_used);
 
         for (_, pos, slot) in candidates {
-            if self.open_handle_count.load(Ordering::Relaxed) <= limit {
-                break;
-            }
-            let closed = {
-                let Some(mut guard) = slot.try_lock() else {
-                    continue;
-                };
-                if guard
+            if self.open_handle_count.load(Ordering::Relaxed) > limit
+                && let Some(mut guard) = slot.try_lock()
+                && guard
                     .as_ref()
                     .is_some_and(|handle| handle.loaded_chunk_count == 0)
-                {
-                    if let Err(error) = self.close_cached_handle(pos, &mut guard, false) {
-                        tracing::error!(
-                            ?pos,
-                            "Error flushing region header during handle eviction: {error}"
-                        );
-                    }
-                    true
-                } else {
-                    false
-                }
-            };
-            if closed {
-                self.try_prune_empty_slot(pos, &slot);
+                && let Err(error) = self.close_cached_handle(pos, &mut guard, false)
+            {
+                tracing::error!(
+                    ?pos,
+                    "Error flushing region header during handle eviction: {error}"
+                );
             }
+            self.release_slot(pos, slot);
         }
     }
 
@@ -553,6 +573,7 @@ impl RegionStoreCore {
                 .create_new(true)
                 .open(&temp_path)?;
             temp_file.write_all(&header_page)?;
+            temp_file.sync_all()?;
             drop(temp_file);
             std_fs::rename(&temp_path, &path)?;
             Ok(())
@@ -722,7 +743,8 @@ impl RegionStoreCore {
         sync_data_before_header: bool,
     ) -> io::Result<()> {
         let dirty_count = handle.dirty_count();
-        if dirty_count > 0 {
+        let header_written = dirty_count > 0;
+        if header_written {
             if sync_data_before_header {
                 handle.file.sync_data()?;
             }
@@ -756,6 +778,11 @@ impl RegionStoreCore {
             let sector_size = self.config.sector_size_usize();
             let max_end = handle.committed_table.max_end_sector(sector_size);
             if max_end < handle.file_sectors {
+                // The rewritten header must be durable before the file shrinks, or a crash
+                // can leave the old table pointing past the new end of the file.
+                if header_written {
+                    handle.file.sync_data()?;
+                }
                 handle
                     .file
                     .set_len(u64::from(max_end) * sector_size as u64)?;
@@ -771,33 +798,25 @@ impl RegionStoreCore {
     /// truncates trailing sectors, fsyncs open and previously-closed unsynced regions, and
     /// fsyncs the region directory if new files were created.
     pub(crate) fn flush_all_sync(&self, durability: SaveDurability) -> io::Result<()> {
-        let mut entries = Vec::new();
-        self.regions.iter_sync(|&pos, slot| {
-            entries.push((pos, Arc::clone(slot)));
-            true
-        });
-
+        let sync = durability.syncs();
         let mut first_error = None;
-        for (region_pos, slot) in entries {
-            let mut guard = slot.lock();
-            if let Some(handle) = guard.as_mut() {
-                let sync = durability.syncs();
-                if let Err(error) = self.flush_header_and_truncate_sync(handle, sync, sync) {
-                    if first_error.is_none() {
-                        first_error = Some(error);
-                    }
-                    continue;
+        for region_pos in self.slot_positions() {
+            let flushed = self.with_existing_slot(region_pos, |slot| {
+                let Some(handle) = slot.as_mut() else {
+                    return Ok(());
+                };
+                self.flush_header_and_truncate_sync(handle, sync, sync)?;
+                if sync && handle.needs_sync {
+                    handle.file.sync_all()?;
+                    handle.needs_sync = false;
+                    self.unsynced_closed_regions.lock().remove(&region_pos);
                 }
-                if durability.syncs() && handle.needs_sync {
-                    if let Err(error) = handle.file.sync_all() {
-                        if first_error.is_none() {
-                            first_error = Some(error);
-                        }
-                    } else {
-                        handle.needs_sync = false;
-                        self.unsynced_closed_regions.lock().remove(&region_pos);
-                    }
-                }
+                Ok(())
+            });
+            if let Some(Err(error)) = flushed
+                && first_error.is_none()
+            {
+                first_error = Some(error);
             }
         }
 
@@ -814,23 +833,16 @@ impl RegionStoreCore {
     /// Flushes, truncates, fsyncs, and closes all open region handles, plus any previously
     /// closed unsynced regions and newly created directory entries.
     pub(crate) fn close_all_sync(&self) -> io::Result<()> {
-        let mut entries = Vec::new();
-        self.regions.iter_sync(|&pos, slot| {
-            entries.push((pos, Arc::clone(slot)));
-            true
-        });
-
         let mut first_error = None;
-        for (region_pos, slot) in entries {
+        for region_pos in self.slot_positions() {
+            let closed = self.with_existing_slot(region_pos, |slot| {
+                self.close_cached_handle(region_pos, slot, true)
+            });
+            if let Some(Err(error)) = closed
+                && first_error.is_none()
             {
-                let mut guard = slot.lock();
-                if let Err(error) = self.close_cached_handle(region_pos, &mut guard, true)
-                    && first_error.is_none()
-                {
-                    first_error = Some(error);
-                }
+                first_error = Some(error);
             }
-            self.try_prune_empty_slot(region_pos, &slot);
         }
 
         if let Err(error) = self.sync_closed_regions_and_dir()
@@ -850,50 +862,27 @@ impl RegionStoreCore {
 
         let mut first_error = None;
         for region_pos in pending {
-            let slot = self.get_or_insert_slot(region_pos);
-            let mut synced = false;
-            {
-                let mut guard = slot.lock();
-                if let Some(handle) = guard.as_mut() {
-                    match handle.file.sync_all() {
-                        Ok(()) => {
-                            handle.needs_sync = false;
-                            synced = true;
-                        }
-                        Err(error) => {
-                            if first_error.is_none() {
-                                first_error = Some(error);
-                            }
-                        }
-                    }
-                } else {
-                    match StdOpenOptions::new()
-                        .read(true)
-                        .write(true)
-                        .open(self.region_path(region_pos))
-                    {
-                        Ok(file) => match file.sync_all() {
-                            Ok(()) => synced = true,
-                            Err(error) => {
-                                if first_error.is_none() {
-                                    first_error = Some(error);
-                                }
-                            }
-                        },
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                            synced = true;
-                        }
-                        Err(error) => {
-                            if first_error.is_none() {
-                                first_error = Some(error);
-                            }
-                        }
-                    }
+            let synced = self.with_slot(region_pos, |slot| {
+                if let Some(handle) = slot.as_mut() {
+                    handle.file.sync_all()?;
+                    handle.needs_sync = false;
+                    return Ok(());
                 }
-            }
-            self.try_prune_empty_slot(region_pos, &slot);
-            if !synced {
+                let opened = StdOpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(self.region_path(region_pos));
+                match opened {
+                    Ok(file) => file.sync_all(),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                    Err(error) => Err(error),
+                }
+            });
+            if let Err(error) = synced {
                 self.unsynced_closed_regions.lock().insert(region_pos);
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
             }
         }
 

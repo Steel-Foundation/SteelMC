@@ -1,4 +1,5 @@
 //! Chunk data retained from generation through Full runtime use.
+use std::collections::hash_map::Entry;
 use std::fmt::{self, Formatter};
 use std::sync::{
     Arc, OnceLock, Weak,
@@ -100,7 +101,7 @@ pub struct Chunk {
     /// Lock-free hint that `structure_starts` may be non-empty.
     has_structure_starts: AtomicBool,
     /// References to structures from nearby origin chunks.
-    pub structure_references: SyncRwLock<StructureReferenceMap>,
+    structure_references: SyncRwLock<StructureReferenceMap>,
     /// Maximum Chebyshev chunk radius among entries in `structure_references`.
     max_structure_reference_radius: AtomicU8,
     /// Section-indexed packed offsets that need vanilla postprocessing after promotion.
@@ -109,6 +110,9 @@ pub struct Chunk {
     pub(crate) scheduled_ticks: Arc<ChunkTickContainer>,
     /// Vanilla skylight source edge cache for this chunk.
     pub sky_light_sources: SyncRwLock<ChunkSkyLightSources>,
+    /// Whether light state is being or has been derived from the sections, so later block
+    /// writes must keep it up to date.
+    tracks_light: AtomicBool,
     /// Chunk-owned light sections and section emptiness maps.
     pub light: SyncRwLock<ChunkLightData>,
     /// Full-only runtime state, installed once before Full publication.
@@ -155,6 +159,7 @@ impl Chunk {
             sky_light_sources: SyncRwLock::new(ChunkSkyLightSources::for_valid_world_height(
                 min_y, height,
             )),
+            tracks_light: AtomicBool::new(false),
             light: SyncRwLock::new(ChunkLightData::for_valid_world_height(min_y, height)),
             full_runtime: OnceLock::new(),
             transient_generation_state: SyncMutex::new(TransientGenerationState::default()),
@@ -223,6 +228,7 @@ impl Chunk {
             sky_light_sources: SyncRwLock::new(ChunkSkyLightSources::for_valid_world_height(
                 min_y, height,
             )),
+            tracks_light: AtomicBool::new(false),
             light: SyncRwLock::new(light),
             full_runtime: OnceLock::new(),
             transient_generation_state: SyncMutex::new(TransientGenerationState::default()),
@@ -463,13 +469,6 @@ impl Chunk {
         self.max_structure_reference_radius.load(Ordering::Acquire)
     }
 
-    /// Updates the lock-free maximum structure-reference radius after adding references.
-    #[inline]
-    pub fn record_structure_reference_radius(&self, radius: u8) {
-        self.max_structure_reference_radius
-            .fetch_max(radius, Ordering::Release);
-    }
-
     fn compute_max_structure_reference_radius(
         pos: ChunkPos,
         references: &StructureReferenceMap,
@@ -504,9 +503,33 @@ impl Chunk {
         self.structure_references.read()
     }
 
-    /// Returns mutable references to nearby structures.
-    pub fn structure_references_mut(&self) -> RwLockWriteGuard<'_, StructureReferenceMap> {
-        self.structure_references.write()
+    /// Adds references to nearby structures and marks the chunk dirty.
+    pub fn add_structure_references(&self, references: StructureReferenceMap) {
+        let radius = Self::compute_max_structure_reference_radius(self.pos, &references);
+        {
+            let mut current = self.structure_references.write();
+            for (structure_id, source_chunks) in references {
+                match current.entry(structure_id) {
+                    // Inserting one by one would reorder colliding positions, and placement
+                    // follows the set's iteration order.
+                    Entry::Vacant(entry) => {
+                        entry.insert(source_chunks);
+                    }
+                    Entry::Occupied(mut entry) => entry.get_mut().extend(source_chunks),
+                }
+            }
+        }
+        self.max_structure_reference_radius
+            .fetch_max(radius, Ordering::Release);
+        self.mark_dirty();
+    }
+
+    /// Clears structure references between benchmark samples.
+    #[cfg(feature = "benchmark-support")]
+    pub fn clear_structure_references_for_benchmark(&self) {
+        self.structure_references.write().clear();
+        self.max_structure_reference_radius
+            .store(0, Ordering::Release);
     }
 
     /// Installs Full-only runtime state before this chunk is published as Full.
@@ -674,15 +697,23 @@ impl Chunk {
         &self.scheduled_ticks
     }
 
+    /// Returns whether a generation write at `status` must maintain section counts and light state.
+    ///
+    /// `InitializeLight` can run while a neighbor's Features step still writes into this chunk, and
+    /// that neighbor sees the status only once the step is published. Call this while holding the
+    /// written section's lock: the write then either precedes the recount of that section or is
+    /// tracked.
+    pub(crate) fn tracks_generation_writes(&self, status: ChunkStatus) -> bool {
+        status >= ChunkStatus::InitializeLight || self.tracks_light.load(Ordering::Acquire)
+    }
+
     /// Fills the vanilla skylight-source cache from current section contents.
     pub fn initialize_light_sources(&self) {
+        self.tracks_light.store(true, Ordering::Release);
+        // Lock every section, even one whose counts look valid: a writer that saw the flag unset
+        // may still hold the lock and be about to change them.
         for section in &self.sections.sections {
-            if section.needs_recalculate_counts() {
-                let mut guard = section.write();
-                if !guard.counts_valid() {
-                    guard.recalculate_counts();
-                }
-            }
+            section.write().finalize_generation_counts_if_needed();
         }
         self.refresh_light_emptiness_maps();
         self.sky_light_sources
@@ -979,17 +1010,19 @@ impl Chunk {
 
         let section_index = self.get_section_index(y);
         let section = &self.sections.sections[section_index];
-        let (old_state, empty_section_changed_to) = {
+        let (old_state, tracked, empty_section_changed_to) = {
             let mut section_guard = section.write();
-            if status >= ChunkStatus::InitializeLight {
+            let tracked = self.tracks_generation_writes(status);
+            if tracked {
                 let was_empty = section_guard.is_empty();
                 let old_state = section_guard.set_block_state(local_x, local_y, local_z, state);
                 let is_empty = section_guard.is_empty();
                 let empty_section_changed_to = (was_empty != is_empty).then_some(is_empty);
-                (old_state, empty_section_changed_to)
+                (old_state, tracked, empty_section_changed_to)
             } else {
                 (
                     section_guard.set_block_state_for_generation(local_x, local_y, local_z, state),
+                    tracked,
                     None,
                 )
             }
@@ -999,7 +1032,7 @@ impl Chunk {
             return None;
         }
 
-        if status >= ChunkStatus::InitializeLight {
+        if tracked {
             let empty_section_change = empty_section_changed_to.map(|is_empty| {
                 self.update_light_section_emptiness(y, is_empty);
                 LightSectionEmptinessChange {
@@ -1181,7 +1214,10 @@ mod tests {
     };
 
     use steel_registry::{init_vanilla_registry, vanilla_block_entity_types, vanilla_blocks};
-    use steel_utils::{BlockPos, ChunkPos, DowncastType, DowncastTypeKey, types::UpdateFlags};
+    use steel_utils::{
+        BlockPos, ChunkPos, DowncastType, DowncastTypeKey, Identifier, types::UpdateFlags,
+    };
+    use steel_worldgen::structure::StructureReferenceMap;
 
     use super::{Chunk, PendingPromotionCommit};
     use crate::behavior::{BlockEntityCreation, init_behaviors};
@@ -1445,6 +1481,70 @@ mod tests {
         let full = proto.promote_to_full().chunk;
         assert!(!entity.is_removed());
         assert!(full.get_block_entity(pos).is_none());
+    }
+
+    /// Placement order follows vanilla's hash table order, which depends on insertion order
+    /// where positions collide.
+    #[test]
+    fn added_structure_references_keep_their_iteration_order() {
+        const REFERENCE_RADIUS: i32 = 8;
+        init_vanilla_registry();
+        let chunk = Chunk::new(
+            Sections::from_owned(vec![ChunkSection::new_empty()].into_boxed_slice()),
+            ChunkPos::new(0, 0),
+            0,
+            16,
+            Weak::new(),
+        );
+        let structure = Identifier::vanilla_static("mineshaft");
+        let mut references = StructureReferenceMap::default();
+        for x in -REFERENCE_RADIUS..=REFERENCE_RADIUS {
+            for z in -REFERENCE_RADIUS..=REFERENCE_RADIUS {
+                references
+                    .entry(structure.clone())
+                    .or_default()
+                    .insert(ChunkPos::new(x, z));
+            }
+        }
+        let expected = references[&structure].iter().copied().collect::<Vec<_>>();
+
+        chunk.add_structure_references(references);
+
+        let stored = chunk.structure_references();
+        assert_eq!(
+            stored[&structure].iter().copied().collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            i32::from(chunk.max_structure_reference_radius()),
+            REFERENCE_RADIUS
+        );
+    }
+
+    /// A neighbor's Features step can write between this chunk's light initialization and its
+    /// publication, while it still sees the Features status.
+    #[test]
+    fn feature_write_during_light_initialization_updates_light_state() {
+        init_vanilla_registry();
+        init_behaviors();
+        let chunk = Chunk::new(
+            Sections::from_owned(vec![ChunkSection::new_empty()].into_boxed_slice()),
+            ChunkPos::new(0, 0),
+            0,
+            16,
+            Weak::new(),
+        );
+        chunk.initialize_light_sources();
+
+        let _ = chunk.set_block_state_for_generation(
+            ChunkStatus::Features,
+            BlockPos::new(3, 4, 5),
+            vanilla_blocks::STONE.default_state(),
+            UpdateFlags::UPDATE_NONE,
+        );
+
+        assert!(!chunk.sections.sections[0].read().is_empty());
+        assert_eq!(chunk.sky_light_sources.read().get_lowest_source_y(3, 5), 5);
     }
 
     #[test]

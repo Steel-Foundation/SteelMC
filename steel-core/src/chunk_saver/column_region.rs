@@ -344,21 +344,18 @@ impl ColumnRegionStore {
         f: impl FnOnce(&mut RegionWriteHandle<'_>) -> io::Result<R>,
     ) -> io::Result<R> {
         let (region_pos, index) = region_location(pos);
-        let slot = self.core.get_or_insert_slot(region_pos);
-        let result = {
-            let mut guard = slot.lock();
+        let result = self.core.with_slot(region_pos, |slot| {
             let mut handle = RegionWriteHandle {
                 pos,
                 kind: RegionWriteHandleKind::Disk {
                     core: &self.core,
                     region_pos,
                     index,
-                    guard: &mut guard,
+                    guard: slot,
                 },
             };
             f(&mut handle)
-        };
-        self.core.try_prune_empty_slot(region_pos, &slot);
+        });
         self.core.evict_lru_handles_if_needed(region_pos);
         result
     }
@@ -382,17 +379,14 @@ fn load_column_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<Op
     if core.is_region_missing(region_pos) {
         return Ok(None);
     }
-    let slot = core.get_or_insert_slot(region_pos);
-
-    let compressed = (|| -> io::Result<Option<Vec<u8>>> {
-        let mut guard = slot.lock();
-        let handle = if let Some(handle) = guard.as_mut() {
+    let compressed = core.with_slot(region_pos, |slot| {
+        let handle = if let Some(handle) = slot.as_mut() {
             handle
         } else {
             let Some(opened) = core.open_region_sync(region_pos, false)? else {
                 return Ok(None);
             };
-            core.cache_handle(region_pos, &mut guard, opened)
+            core.cache_handle(region_pos, slot, opened)
         };
 
         let entry = handle.table.entries[index];
@@ -401,9 +395,7 @@ fn load_column_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<Op
         }
 
         core.read_entry_bytes_sync(handle, entry).map(Some)
-    })();
-
-    core.try_prune_empty_slot(region_pos, &slot);
+    });
     core.evict_lru_handles_if_needed(region_pos);
 
     let Some(compressed) = compressed? else {
@@ -420,12 +412,9 @@ fn save_compressed_sync_core(
     compressed: &[u8],
 ) -> io::Result<()> {
     let (region_pos, index) = region_location(pos);
-    let slot = core.get_or_insert_slot(region_pos);
-    let result = {
-        let mut guard = slot.lock();
-        save_compressed_locked(core, region_pos, index, &mut guard, compressed)
-    };
-    core.try_prune_empty_slot(region_pos, &slot);
+    let result = core.with_slot(region_pos, |slot| {
+        save_compressed_locked(core, region_pos, index, slot, compressed)
+    });
     core.evict_lru_handles_if_needed(region_pos);
     result
 }
@@ -456,12 +445,9 @@ fn delete_column_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<
     if core.is_region_missing(region_pos) {
         return Ok(());
     }
-    let slot = core.get_or_insert_slot(region_pos);
-    let result = {
-        let mut guard = slot.lock();
-        delete_column_locked(core, region_pos, index, &mut guard)
-    };
-    core.try_prune_empty_slot(region_pos, &slot);
+    let result = core.with_slot(region_pos, |slot| {
+        delete_column_locked(core, region_pos, index, slot)
+    });
     core.evict_lru_handles_if_needed(region_pos);
     result
 }

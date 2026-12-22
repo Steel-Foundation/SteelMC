@@ -657,18 +657,13 @@ impl<'a> WorldGenRegion<'a> {
                         Self::biome_quart_y_indices(self.min_y(), section_count, parent_y);
                     let (sec1, _) =
                         Self::biome_quart_y_indices(self.min_y(), section_count, parent_y + 1);
-                    if let BiomePalette::Homogeneous(id0) = sections.sections[sec0].read().biomes {
-                        if sec0 == sec1 {
-                            return Some(id0);
-                        }
-                        if let BiomePalette::Homogeneous(id1) =
-                            sections.sections[sec1].read().biomes
-                            && id0 == id1
-                        {
-                            return Some(id0);
-                        }
-                    }
-                    None
+                    let uniform_in = |section: usize| match sections.sections[section].read().biomes
+                    {
+                        BiomePalette::Homogeneous(id) => Some(id),
+                        _ => None,
+                    };
+                    let id = uniform_in(sec0)?;
+                    (sec0 == sec1 || uniform_in(sec1) == Some(id)).then_some(id)
                 });
             if let Some(id) = uniform_biome {
                 return id;
@@ -1371,7 +1366,7 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
             let Some(published_status) = chunk.holder.published_status() else {
                 panic!("worldgen chunk data cannot lose its published status");
             };
-            if published_status < ChunkStatus::InitializeLight {
+            if !chunk.chunk.tracks_generation_writes(published_status) {
                 if let BlockPalette::Homogeneous(old_state) = section_guard.states() {
                     let old_state = *old_state;
                     let mut first_match = None;
@@ -1604,10 +1599,13 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
         local_z: usize,
         state: BlockStateId,
     ) -> BlockStateId {
-        let Some(status) = holder.published_status() else {
+        let Some((status, chunk)) = holder
+            .published_status()
+            .and_then(|status| Some((status, holder.try_chunk(status)?)))
+        else {
             panic!("worldgen chunk data cannot lose its published status");
         };
-        if status < ChunkStatus::InitializeLight {
+        if !chunk.tracks_generation_writes(status) {
             return section.set_block_state_for_generation(local_x, local_y, local_z, state);
         }
 
@@ -1893,7 +1891,11 @@ mod tests {
     use std::sync::{Arc, Weak};
 
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
-    use steel_utils::{BlockPos, ChunkPos, types::UpdateFlags};
+    use steel_utils::{
+        BlockPos, ChunkPos, PackedSectionBlockPos,
+        random::{RandomSource, legacy_random::LegacyRandom},
+        types::UpdateFlags,
+    };
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
     use super::{
@@ -1904,11 +1906,14 @@ mod tests {
     use crate::chunk::{
         Chunk,
         chunk_holder::ChunkHolder,
+        chunk_holder_cache::ChunkHolderCache,
+        chunk_pyramid::GENERATION_PYRAMID,
         chunk_ticket_manager::ChunkTicketLevel,
         heightmap::{Heightmap, HeightmapType},
         section::{ChunkSection, SectionHolder, Sections},
         status::ChunkStatus,
     };
+    use crate::test_support::fresh_test_world;
 
     fn test_holder() -> ChunkHolder {
         ChunkHolder::new(
@@ -2180,5 +2185,46 @@ mod tests {
         let mut section = chunk.sections().sections[0].write();
         WorldGenBulkSectionAccess::set_bulk_block_state(&holder, &mut section, 4, 5, 6, stone);
         assert_eq!(section.non_empty_block_count(), 2);
+    }
+
+    /// A neighbor's ore vein can reach this chunk between its light initialization and its
+    /// publication, while it still reports the Features status.
+    #[test]
+    fn ore_write_during_light_initialization_updates_section_counts() {
+        let world = fresh_test_world("ore_write_during_light_initialization");
+        let center = ChunkPos::new(0, 0);
+        let holder = published_holder(ChunkStatus::Features);
+        let Some(chunk) = holder.try_chunk(ChunkStatus::Features) else {
+            panic!("test chunk was not published");
+        };
+        chunk.initialize_light_sources();
+
+        let cache =
+            ChunkHolderCache::from_pinned(0, 0, 0, vec![Some(holder.add_save_dependency())]);
+        let region = WorldGenRegion::new(
+            &world.world.chunk_map.world_gen_context,
+            GENERATION_PYRAMID.get_step_to(ChunkStatus::Features),
+            &cache,
+            center,
+            RandomSource::Legacy(LegacyRandom::from_seed(0)),
+        );
+        let stone = vanilla_blocks::STONE.default_state();
+        let placed = region
+            .bulk_section_access_for_ore(None)
+            .replace_ore_target_block_states_in_section(
+                0,
+                0,
+                0,
+                &[PackedSectionBlockPos::from_block_pos(BlockPos::new(
+                    1, 2, 3,
+                ))],
+                |_, _| Some(stone),
+            );
+
+        assert_eq!(placed, 1);
+        assert_eq!(
+            chunk.sections().sections[0].read().non_empty_block_count(),
+            1
+        );
     }
 }

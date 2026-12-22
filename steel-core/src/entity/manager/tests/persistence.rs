@@ -186,3 +186,71 @@ fn unloading_empty_loaded_chunk_stores_empty_to_clear_disk_column() {
     assert!(!manager.is_chunk_loaded(chunk));
     assert!(manager.chunks_to_unload().is_empty());
 }
+
+#[test]
+fn unloading_loaded_chunk_also_unloads_non_serializable_entities() {
+    let manager = WorldEntityManager::new();
+    let chunk = ChunkPos::new(0, 0);
+    load_chunk(&manager, chunk);
+
+    let bobber = ManagerTestEntity::shared_with_type(
+        1,
+        Uuid::from_u128(1),
+        DVec3::new(1.0, 64.0, 1.0),
+        &vanilla_entities::FISHING_BOBBER,
+    );
+    assert!(
+        manager
+            .add_live_entity(Arc::clone(&bobber), EntityOwnership::ManagerOwned)
+            .is_ok()
+    );
+
+    let _ = manager.update_chunk_visibility(chunk, EntityVisibility::Hidden);
+    match manager.prepare_chunk_unload(chunk) {
+        EntityChunkSaveAction::Store {
+            saveable_roots,
+            unloaded_entities,
+            ..
+        } => {
+            assert!(saveable_roots.is_empty());
+            assert_eq!(unloaded_entities.len(), 1);
+            assert!(Arc::ptr_eq(&unloaded_entities[0], &bobber));
+        }
+        _ => panic!("loaded hidden chunk should store nothing and unload the bobber"),
+    }
+
+    assert!(manager.get_by_id(bobber.id()).is_none());
+    assert!(manager.live_entities_in_chunk(chunk).is_empty());
+}
+
+#[test]
+fn unloading_fresh_chunk_unloads_non_serializable_entities_without_storing() {
+    let manager = WorldEntityManager::new();
+    let chunk = ChunkPos::new(0, 0);
+
+    let bobber = ManagerTestEntity::shared_with_type(
+        1,
+        Uuid::from_u128(1),
+        DVec3::new(1.0, 64.0, 1.0),
+        &vanilla_entities::FISHING_BOBBER,
+    );
+    assert!(
+        manager
+            .add_live_entity(Arc::clone(&bobber), EntityOwnership::ManagerOwned)
+            .is_ok()
+    );
+
+    // The column was never read from disk, so it must not be overwritten.
+    match manager.prepare_chunk_unload(chunk) {
+        EntityChunkSaveAction::UnloadOnly {
+            unloaded_entities, ..
+        } => {
+            assert_eq!(unloaded_entities.len(), 1);
+            assert!(Arc::ptr_eq(&unloaded_entities[0], &bobber));
+        }
+        _ => panic!("fresh hidden chunk should unload the bobber without storing"),
+    }
+
+    assert!(manager.get_by_id(bobber.id()).is_none());
+    assert!(manager.live_entities_in_chunk(chunk).is_empty());
+}

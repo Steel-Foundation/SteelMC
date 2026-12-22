@@ -18,8 +18,10 @@ pub type AsyncMutex<T> = Mutex<T>;
 /// An asynchronous read-write lock.
 pub type AsyncRwLock<T> = RwLock<T>;
 
-/// Condition-broadcast notification that registers before evaluating predicates,
-/// preventing lost-wakeup bugs from raw `tokio::sync::Notify::notified()`.
+/// Broadcast notification for waiting on a condition.
+///
+/// A raw `tokio::sync::Notify` loses a wakeup when the caller checks its condition before
+/// creating the `notified()` future. This type only offers waits that register first.
 #[derive(Debug, Default)]
 pub struct AsyncNotify {
     inner: Notify,
@@ -62,16 +64,6 @@ impl AsyncNotify {
     pub async fn wait_for(&self, mut condition: impl FnMut() -> bool) {
         self.wait_until(|| condition().then_some(())).await;
     }
-
-    /// Registers a waiter, evaluates `should_wait`, and awaits one notification if it returns `true`.
-    pub async fn wait_once_if(&self, should_wait: impl FnOnce() -> bool) {
-        let notified = self.inner.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        if should_wait() {
-            notified.await;
-        }
-    }
 }
 
 /// A value shared across threads behind the crate's standard lock.
@@ -91,3 +83,29 @@ pub trait IntoShared: Sized {
 }
 
 impl<T> IntoShared for T {}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        pin::pin,
+        task::{Context, Poll, Waker},
+    };
+
+    use super::*;
+
+    #[test]
+    fn notification_during_the_condition_check_is_not_lost() {
+        let notify = AsyncNotify::new();
+        let mut checks = 0;
+        let mut wait = pin!(notify.wait_for(|| {
+            checks += 1;
+            if checks == 1 {
+                notify.notify_waiters();
+            }
+            checks == 2
+        }));
+
+        let mut context = Context::from_waker(Waker::noop());
+        assert_eq!(wait.as_mut().poll(&mut context), Poll::Ready(()));
+    }
+}

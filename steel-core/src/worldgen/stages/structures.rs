@@ -79,35 +79,6 @@ pub(crate) fn generate_references(
     }
 
     if !references.is_empty() {
-        let target_chunk = holder
-            .try_chunk(ChunkStatus::StructureStarts)
-            .expect("Chunk not found");
-        let mut max_radius = 0_u8;
-        let mut target_references = target_chunk.structure_references_mut();
-        for (structure_id, source_chunks) in references {
-            for source_pos in &source_chunks {
-                let dist = source_pos
-                    .0
-                    .x
-                    .abs_diff(target_x)
-                    .max(source_pos.0.y.abs_diff(target_z));
-                max_radius = max_radius.max(u8::try_from(dist).unwrap_or(u8::MAX));
-            }
-            target_references
-                .entry(structure_id)
-                .or_default()
-                .extend(source_chunks);
-        }
-        drop(target_references);
-        target_chunk.record_structure_reference_radius(max_radius);
-        target_chunk.mark_dirty();
+        chunk.add_structure_references(references);
     }
-}
-
-pub(crate) const fn load_starts(
-    _context: &WorldGenContext,
-    _step: &ChunkStep,
-    _cache: &Arc<ChunkHolderCache>,
-    _holder: &Arc<ChunkHolder>,
-) {
 }

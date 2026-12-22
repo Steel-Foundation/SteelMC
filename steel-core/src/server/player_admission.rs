@@ -160,10 +160,8 @@ impl Server {
         login_deadline_tick: u64,
     ) -> Result<(), DuplicatePlayerWaitError> {
         tokio::select! {
+            // A UUID freed on the deadline tick is still admitted, so check it first.
             biased;
-            () = connection_cancel.cancelled() => Err(DuplicatePlayerWaitError::Cancelled),
-            () = self.cancel_token.cancelled() => Err(DuplicatePlayerWaitError::Cancelled),
-            () = self.wait_until_tick(login_deadline_tick) => Err(DuplicatePlayerWaitError::TimedOut),
             () = self.player_admission_changed.wait_for(|| {
                 let existing = {
                     let admissions = self.player_admissions.lock();
@@ -181,6 +179,9 @@ impl Server {
                 }
                 false
             }) => Ok(()),
+            () = connection_cancel.cancelled() => Err(DuplicatePlayerWaitError::Cancelled),
+            () = self.cancel_token.cancelled() => Err(DuplicatePlayerWaitError::Cancelled),
+            () = self.wait_until_tick(login_deadline_tick) => Err(DuplicatePlayerWaitError::TimedOut),
         }
     }
 

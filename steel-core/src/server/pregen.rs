@@ -39,6 +39,14 @@ const FULL_DEPENDENCY_RADIUS: i32 = GENERATION_PYRAMID
     .accumulated_dependencies
     .get_radius_of(ChunkStatus::Empty) as i32;
 
+#[derive(Debug, thiserror::Error)]
+enum PregenError {
+    #[error("cancelled")]
+    Cancelled,
+    #[error("chunk load failed: {0}")]
+    Load(Arc<io::Error>),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PregenWindow {
     min_x: i32,
@@ -274,24 +282,31 @@ async fn pregen_overworld(
     SLOW_CHUNK_GEN.store(true, Ordering::Relaxed);
 
     let start = Instant::now();
-    let completed =
-        generate_pregen(world, center_chunk, pregen_size, window_size, cancel_token).await;
+    let result = generate_pregen(world, center_chunk, pregen_size, window_size, cancel_token).await;
     let elapsed_secs = start.elapsed().as_secs_f64();
 
     #[cfg(feature = "slow_chunk_gen")]
     SLOW_CHUNK_GEN.store(false, Ordering::Relaxed);
 
-    if completed {
-        let cps = if elapsed_secs > 0.0 {
-            total as f64 / elapsed_secs
-        } else {
-            0.0
-        };
-        log::info!("Spawn area prepared: {total} chunks in {elapsed_secs:.2}s ({cps:.1} chunks/s)");
-    } else {
-        log::info!("Spawn area preparation cancelled after {elapsed_secs:.2}s");
+    match &result {
+        Ok(()) => {
+            let cps = if elapsed_secs > 0.0 {
+                total as f64 / elapsed_secs
+            } else {
+                0.0
+            };
+            log::info!(
+                "Spawn area prepared: {total} chunks in {elapsed_secs:.2}s ({cps:.1} chunks/s)"
+            );
+        }
+        Err(PregenError::Cancelled) => {
+            log::info!("Spawn area preparation cancelled after {elapsed_secs:.2}s");
+        }
+        Err(error @ PregenError::Load(_)) => {
+            log::error!("Spawn area preparation failed after {elapsed_secs:.2}s: {error}");
+        }
     }
-    completed
+    result.is_ok()
 }
 
 fn build_pregen_windows(
@@ -357,7 +372,7 @@ async fn generate_pregen(
     pregen_size: PregenSize,
     window_size: i32,
     cancel_token: &CancellationToken,
-) -> bool {
+) -> Result<(), PregenError> {
     let total = total_chunks(pregen_size.side_length);
     let window_area = (window_size as usize).saturating_mul(window_size as usize);
     let target_in_flight = PREGEN_TARGET_IN_FLIGHT_CHUNKS
@@ -386,7 +401,7 @@ async fn generate_pregen(
     while completed < total {
         if cancel_token.is_cancelled() {
             release_all_windows(world, &mut active_windows);
-            return false;
+            return Err(PregenError::Cancelled);
         }
 
         step_pregen_scheduling(world, &mut unload_backpressure, &mut peak_unloading_chunks);
@@ -396,9 +411,8 @@ async fn generate_pregen(
                 Ok(true) => completed += active.window.chunk_count(),
                 Ok(false) => {}
                 Err(error) => {
-                    log::error!("Pregeneration aborted due to chunk load error: {error}");
                     release_all_windows(world, &mut active_windows);
-                    return false;
+                    return Err(PregenError::Load(error));
                 }
             }
         }
@@ -439,7 +453,7 @@ async fn generate_pregen(
         tokio::select! {
             () = cancel_token.cancelled() => {
                 release_all_windows(world, &mut active_windows);
-                return false;
+                return Err(PregenError::Cancelled);
             }
             () = sleep(PREGEN_POLL_INTERVAL) => {}
         }
@@ -448,7 +462,7 @@ async fn generate_pregen(
     release_all_windows(world, &mut active_windows);
     peak_unloading_chunks = peak_unloading_chunks.max(world.chunk_map.unloading_chunks.len());
     log::info!("Pregeneration peak unload backlog: {peak_unloading_chunks} chunks");
-    true
+    Ok(())
 }
 
 fn log_pregen_progress(

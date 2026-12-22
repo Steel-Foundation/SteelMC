@@ -252,7 +252,7 @@ const fn noop_task(
 ) {
 }
 
-/// Represents the hierarchy and dependencies for chunk generation or loading.
+/// Represents the hierarchy and dependencies for chunk generation.
 pub struct ChunkPyramid {
     steps: [ChunkStep; STATUS_COUNT],
 }
@@ -403,42 +403,6 @@ define_pyramid! {
         Spawn => {
             requirements: [(Biomes, 1)],
             task: ChunkStatusTasks::generate_spawn,
-        },
-        Full => {
-            task: ChunkStatusTasks::full,
-        },
-    };
-}
-
-define_pyramid! {
-    pub const LOADING_PYRAMID = {
-        Empty => {
-            task: noop_task,
-        },
-        StructureStarts => {
-            task: ChunkStatusTasks::load_structure_starts,
-        },
-        StructureReferences => {
-            task: noop_task,
-        },
-        Biomes => {
-            task: noop_task,
-        },
-        Terrain => {
-            task: noop_task,
-        },
-        Features => {
-            task: noop_task,
-        },
-        InitializeLight => {
-            task: ChunkStatusTasks::initialize_light,
-        },
-        Light => {
-            requirements: [(InitializeLight, 1)],
-            task: ChunkStatusTasks::load_light,
-        },
-        Spawn => {
-            task: noop_task,
         },
         Full => {
             task: ChunkStatusTasks::full,
