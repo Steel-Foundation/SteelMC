@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use glam::DVec3;
 
-use steel_math::length_squared;
+use steel_math::length;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_utils::{BlockPos, BlockStateId};
 
@@ -265,7 +265,7 @@ fn ray_direction(xx: i32, yy: i32, zz: i32) -> DVec3 {
     let mut xd = ray_direction_component(xx);
     let mut yd = ray_direction_component(yy);
     let mut zd = ray_direction_component(zz);
-    let direction_length = length_squared(xd, yd, zd).sqrt();
+    let direction_length = length(xd, yd, zd);
     xd /= direction_length;
     yd /= direction_length;
     zd /= direction_length;

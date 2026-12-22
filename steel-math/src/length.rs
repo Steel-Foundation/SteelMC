@@ -23,3 +23,38 @@ where
 {
     x * x + y * y + z * z
 }
+
+/// Floating-point types accepted by [`length`] and [`length_2d`].
+pub trait Sqrt: Copy + Add<Output = Self> + Mul<Output = Self> {
+    /// Returns the square root of `self`.
+    #[must_use]
+    fn sqrt(self) -> Self;
+}
+
+impl Sqrt for f32 {
+    #[inline]
+    fn sqrt(self) -> Self {
+        self.sqrt()
+    }
+}
+
+impl Sqrt for f64 {
+    #[inline]
+    fn sqrt(self) -> Self {
+        self.sqrt()
+    }
+}
+
+/// Returns the length of the vector `(x, y)`.
+#[inline]
+#[must_use]
+pub fn length_2d<T: Sqrt>(x: T, y: T) -> T {
+    length_squared_2d(x, y).sqrt()
+}
+
+/// Returns the length of the vector `(x, y, z)`.
+#[inline]
+#[must_use]
+pub fn length<T: Sqrt>(x: T, y: T, z: T) -> T {
+    length_squared(x, y, z).sqrt()
+}

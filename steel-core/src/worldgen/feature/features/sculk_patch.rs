@@ -728,12 +728,11 @@ impl FeatureDecorationRunner {
         let offsets = Self::sculk_randomized_non_corner_neighbor_offsets(random);
         for offset in offsets {
             let neighbor = pos.offset(offset.x(), offset.y(), offset.z());
-            if spreader.is_world_generation {
-                if origin.squared_distance_2d(neighbor)
+            if spreader.is_world_generation
+                && origin.squared_distance_2d(neighbor)
                     > SculkChargeCursor::MAX_WORLDGEN_SPREAD_SQUARED
-                {
-                    continue;
-                }
+            {
+                continue;
             }
             let transferee = region.block_state(neighbor);
             if matches!(Self::sculk_behavior(transferee), SculkBehaviorKind::Default)

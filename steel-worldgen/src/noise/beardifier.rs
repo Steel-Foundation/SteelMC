@@ -9,7 +9,7 @@ use std::{ops::RangeInclusive, sync::LazyLock};
 
 use glam::IVec3;
 
-use steel_math::{length_squared, map_clamped};
+use steel_math::{length, map_clamped};
 use steel_registry::structure::TerrainAdjustment;
 use steel_registry::template_pool::Projection;
 use steel_utils::BoundingBox;
@@ -93,7 +93,7 @@ fn get_beard_contribution(dx: i32, dy: i32, dz: i32, y_to_ground: i32) -> f32 {
 ///
 /// Simple linear falloff: 1.0 at distance 0, 0.0 at distance 6.
 fn get_bury_contribution(dx: f32, dy: f32, dz: f32) -> f32 {
-    let distance = length_squared(dx, dy, dz).sqrt();
+    let distance = length(dx, dy, dz);
     map_clamped(distance, 0.0, BURY_RADIUS as f32, 1.0, 0.0)
 }
 

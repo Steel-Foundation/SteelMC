@@ -7,7 +7,7 @@
 //!
 //! Result range: `[-0.84375, 0.5625]`.
 
-use steel_math::length_squared_2d;
+use steel_math::{length_2d, length_squared_2d};
 
 use super::SimplexNoise;
 use crate::random::Random;
@@ -97,9 +97,8 @@ impl EndIslands {
                             let (_, _, sub_section_x, sub_section_z) = positions[index];
                             let xd = sub_section_x as f32 - (xo * 2) as f32;
                             let zd = sub_section_z as f32 - (zo * 2) as f32;
-                            let new_doffs = (100.0_f32
-                                - length_squared_2d(xd, zd).sqrt() * island_size)
-                                .clamp(-100.0, 80.0);
+                            let new_doffs =
+                                (100.0_f32 - length_2d(xd, zd) * island_size).clamp(-100.0, 80.0);
                             if new_doffs > heights[index] {
                                 heights[index] = new_doffs;
                             }
@@ -137,8 +136,8 @@ impl EndIslands {
                         + 9.0;
                     let xd = sub_section_x as f32 - (xo * 2) as f32;
                     let zd = sub_section_z as f32 - (zo * 2) as f32;
-                    let new_doffs = (100.0_f32 - length_squared_2d(xd, zd).sqrt() * island_size)
-                        .clamp(-100.0, 80.0);
+                    let new_doffs =
+                        (100.0_f32 - length_2d(xd, zd) * island_size).clamp(-100.0, 80.0);
                     if new_doffs > doffs {
                         doffs = new_doffs;
                     }

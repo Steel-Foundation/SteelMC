@@ -11,7 +11,9 @@ use glam::{DVec3, Vec3Swizzles};
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 
-use steel_math::{DEG_TO_RAD, DEGREE_90, DEGREE_360, fast_floor, length_squared_2d, wrap_degrees};
+use steel_math::{
+    DEG_TO_RAD, DEGREE_90, DEGREE_360, fast_floor, length_2d, length_squared_2d, wrap_degrees,
+};
 use steel_math::{length_squared, trig};
 use steel_protocol::packets::game::CTakeItemEntity;
 use steel_registry::attribute::AttributeRef;
@@ -1689,7 +1691,7 @@ impl<'a> Mob<'a> {
             f64::midpoint(aabb.min(Axis::Y), aabb.max(Axis::Y)) - self.eye_y()
         };
 
-        let horizontal = length_squared_2d(xd, zd).sqrt();
+        let horizontal = length_2d(xd, zd);
         let wanted_yaw = y_rot_towards(xd, zd);
         let wanted_pitch = -trig::atan2_degrees(yd, horizontal);
         let (yaw, pitch) = self.rotation();
@@ -1737,7 +1739,7 @@ impl<'a> Mob<'a> {
         let mut strafe_forward = forward;
         let mut strafe_right = right;
 
-        let mut distance = length_squared_2d(strafe_forward, strafe_right).sqrt();
+        let mut distance = length_2d(strafe_forward, strafe_right);
         if distance < 1.0 {
             distance = 1.0;
         }
@@ -1801,7 +1803,7 @@ impl<'a> Mob<'a> {
             let xd = wanted_position.x - position.x;
             let yd = wanted_position.y - self.eye_y();
             let zd = wanted_position.z - position.z;
-            let horizontal = length_squared_2d(xd, zd).sqrt();
+            let horizontal = length_2d(xd, zd);
             if horizontal > LOOK_CONTROL_MIN_DELTA || yd.abs() > LOOK_CONTROL_MIN_DELTA {
                 let target_pitch = -trig::atan2_degrees(yd, horizontal);
                 pitch = rotate_towards(0.0, target_pitch, look_control.x_max_rot_angle());

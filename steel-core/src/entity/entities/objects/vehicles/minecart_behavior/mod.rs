@@ -6,7 +6,7 @@ use glam::DVec3;
 use glam::Vec3Swizzles;
 
 use steel_math::{DEGREE_180, DEGREE_360, wrap_degrees};
-use steel_math::{length_squared_2d, trig};
+use steel_math::{length_2d, length_squared_2d, trig};
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{
     BlockStateProperties, BoolProperty, EnumProperty, RailShape,
@@ -165,7 +165,7 @@ impl MinecartBehavior {
         let velocity = minecart.velocity();
         let ((ex0, ey0, ez0), (ex1, ey1, ez1)) = rail_exits(shape);
         let (mut xd, mut zd) = (f64::from(ex1 - ex0), f64::from(ez1 - ez0));
-        let length = length_squared_2d(xd, zd).sqrt();
+        let length = length_2d(xd, zd);
         if velocity.x * xd + velocity.z * zd < 0.0 {
             xd = -xd;
             zd = -zd;
