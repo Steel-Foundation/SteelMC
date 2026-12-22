@@ -143,7 +143,7 @@ impl Living<'_> {
     /// Returns the synced using item flag.
     #[must_use]
     pub fn is_using_item(&self) -> bool {
-        self.with_synced(|data| (*data.living_entity_flags.get() & USING_ITEM_FLAG) > 0)
+        self.with_synced(|data| (*data.living_entity_flags.get() & USING_ITEM_FLAG) != 0)
             .unwrap_or(false)
     }
 
@@ -151,7 +151,7 @@ impl Living<'_> {
     #[must_use]
     pub fn get_used_item_hand(&self) -> InteractionHand {
         if self
-            .with_synced(|data| (*data.living_entity_flags.get() & OFF_HAND_ACTIVE_ITEM_FLAG) > 0)
+            .with_synced(|data| (*data.living_entity_flags.get() & OFF_HAND_ACTIVE_ITEM_FLAG) != 0)
             .unwrap_or(false)
         {
             InteractionHand::OffHand
