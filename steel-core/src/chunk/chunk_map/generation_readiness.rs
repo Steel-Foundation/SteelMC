@@ -372,6 +372,27 @@ impl ChunkMap {
             return self.rebuild_ticking_chunk_snapshot();
         }
         let dirty = snapshot_dirty.iter().copied().collect::<FxHashSet<_>>();
+        // With half the members leaving, rebuilding the deadline trees beats
+        // individual removals in the ticking_snapshot benchmark.
+        let rebuild_threshold = current.block.len().div_ceil(2);
+        if dirty.len() >= rebuild_threshold
+            && current
+                .block
+                .iter()
+                .filter(|entry| {
+                    dirty.contains(&entry.pos)
+                        && (!entry.holder.ticking_readiness_snapshot().is_block_ticking()
+                            || !entry
+                                .holder
+                                .simulation_level()
+                                .is_some_and(ChunkTicketLevel::is_block_ticking))
+                })
+                .take(rebuild_threshold)
+                .count()
+                == rebuild_threshold
+        {
+            return self.rebuild_ticking_chunk_snapshot();
+        }
         let mut previous = current
             .block
             .iter()
