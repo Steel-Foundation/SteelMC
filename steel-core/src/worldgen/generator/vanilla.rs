@@ -5,7 +5,7 @@ use glam::{DVec3, IVec3};
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
-use steel_math::lerp2;
+use steel_math::{length_squared, lerp2};
 use steel_registry::biome::BiomeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::carver::ConfiguredCarverKind;
@@ -1268,7 +1268,7 @@ pub(crate) fn fuzzed_biome_quart_position(biome_zoom_seed: i64, pos: BlockPos) -
         let dx = dx + fx;
         let dy = dy + fy;
         let dz = dz + fz;
-        let dist = dz * dz + dy * dy + dx * dx;
+        let dist = length_squared(dz, dy, dx);
         if min_dist > dist {
             min_i = i;
             min_dist = dist;

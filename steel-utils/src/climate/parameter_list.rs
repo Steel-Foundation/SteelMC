@@ -19,6 +19,10 @@ use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use super::PARAMETER_COUNT;
 use super::types::{Parameter, ParameterPoint, TargetPoint};
 
+mod depth_grid;
+
+use depth_grid::DepthGrid;
+
 /// Maximum children per tree node.
 const CHILDREN_PER_NODE: usize = 19;
 
@@ -376,6 +380,7 @@ pub struct ParameterList<T> {
     param_spaces: Vec<[Parameter; PARAMETER_COUNT]>,
     /// Flat R-Tree nodes in BFS order. Root is at index 0.
     nodes: Vec<FlatNode>,
+    depth_grid: Option<DepthGrid>,
 }
 
 impl<T> ParameterList<T> {
@@ -386,6 +391,22 @@ impl<T> ParameterList<T> {
     /// Panics if `values` is empty.
     #[must_use]
     pub fn new(values: Vec<(ParameterPoint, T)>) -> Self {
+        Self::build(values, false)
+    }
+
+    /// Adds an exact depth-group lookup for a densely covered climate preset.
+    ///
+    /// The original tree handles queries outside the grid and unsupported presets.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `values` is empty.
+    #[must_use]
+    pub fn with_depth_grid(values: Vec<(ParameterPoint, T)>) -> Self {
+        Self::build(values, true)
+    }
+
+    fn build(values: Vec<(ParameterPoint, T)>, use_depth_grid: bool) -> Self {
         assert!(!values.is_empty(), "Need at least one value");
 
         let param_spaces: Vec<[Parameter; PARAMETER_COUNT]> =
@@ -402,12 +423,18 @@ impl<T> ParameterList<T> {
             .collect();
 
         let root = build_tree(&mut entries);
+        let depth_grid = if use_depth_grid {
+            DepthGrid::new(&values, &root)
+        } else {
+            None
+        };
         let nodes = flatten_tree(root);
 
         Self {
             values,
             param_spaces,
             nodes,
+            depth_grid,
         }
     }
 
@@ -460,6 +487,12 @@ impl<T> ParameterList<T> {
     /// Panics if the R-Tree search fails to find any matching value.
     #[must_use]
     pub fn find_value_cached(&self, target: &TargetPoint, cache: &mut Option<usize>) -> &T {
+        if let Some(grid) = &self.depth_grid
+            && let Some(index) = grid.find(&self.values, target, *cache)
+        {
+            *cache = Some(index);
+            return &self.values[index].1;
+        }
         let target_array = target.to_parameter_array();
 
         let root = &self.nodes[0];
@@ -501,6 +534,41 @@ impl<T> ParameterList<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn depth_grid_keeps_the_same_leaf_across_warm_ties_and_fallbacks() {
+        let values = [(-6, 2, 0), (0, 6, 0), (-6, 2, 10), (0, 6, 10), (0, 1, 5)]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (min, max, depth))| {
+                let zero = Parameter::new(0, 0);
+                let point = ParameterPoint::new(
+                    Parameter::new(min, max),
+                    zero,
+                    zero,
+                    zero,
+                    Parameter::new(depth, depth),
+                    zero,
+                    0,
+                );
+                (point, index)
+            })
+            .collect::<Vec<_>>();
+        let reference = ParameterList::new(values.clone());
+        let grid = ParameterList::with_depth_grid(values);
+        assert!(grid.depth_grid.is_some());
+        for start in [None, Some(0), Some(1), Some(2), Some(3), Some(4)] {
+            let (mut reference_cache, mut grid_cache) = (start, start);
+            for (temperature, depth) in [(2, 5), (1, 5), (0, 0), (0, 10), (-7, 5), (7, 5), (1, 8)] {
+                let target = TargetPoint::new(temperature, 0, 0, 0, depth, 0);
+                assert_eq!(
+                    grid.find_value_cached(&target, &mut grid_cache),
+                    reference.find_value_cached(&target, &mut reference_cache),
+                );
+                assert_eq!(grid_cache, reference_cache);
+            }
+        }
+    }
 
     #[test]
     fn test_parameter_list_find_value() {
