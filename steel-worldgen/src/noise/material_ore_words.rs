@@ -6,11 +6,10 @@
 //! cell. Rules own separate words even when their Y ranges overlap.
 
 use super::OreVeinMaterial;
+use crate::material_ore_layout::{BITS_PER_DECISION, MATERIAL_ORE_CELL_HEIGHT};
 
 const CHUNK_SIDE: usize = 16;
 const CHUNK_COLUMNS: usize = CHUNK_SIDE * CHUNK_SIDE;
-const BITS_PER_DECISION: usize = 2;
-const CELL_HEIGHT: usize = u16::BITS as usize / BITS_PER_DECISION;
 const DECISION_MASK: u16 = (1 << BITS_PER_DECISION) - 1;
 const ORE_CODE: u16 = 0b01;
 const RAW_ORE_CODE: u16 = 0b10;
@@ -36,7 +35,7 @@ impl MaterialOreRuleCells {
     }
 
     fn word_index(self, relative_y: usize) -> Option<usize> {
-        let cell = (relative_y / CELL_HEIGHT).checked_sub(self.first_cell)?;
+        let cell = (relative_y / MATERIAL_ORE_CELL_HEIGHT).checked_sub(self.first_cell)?;
         (cell < self.cell_count).then(|| self.word_offset + cell)
     }
 }
@@ -120,7 +119,7 @@ impl MaterialOreWords {
             .words
             .get_or_insert_with(|| vec![0; CHUNK_COLUMNS * column_words].into_boxed_slice());
         let word = &mut words[column_offset + word_index];
-        let shift = (relative_y % CELL_HEIGHT) * BITS_PER_DECISION;
+        let shift = (relative_y % MATERIAL_ORE_CELL_HEIGHT) * BITS_PER_DECISION;
         let decision = match material {
             OreVeinMaterial::Ore => ORE_CODE,
             OreVeinMaterial::RawOre => RAW_ORE_CODE,
@@ -167,7 +166,7 @@ impl MaterialOreColumn<'_> {
     #[must_use]
     pub fn get(&self, relative_y: usize, rule: usize) -> Option<OreVeinMaterial> {
         let index = self.rules.get(rule)?.word_index(relative_y)?;
-        let shift = (relative_y % CELL_HEIGHT) * BITS_PER_DECISION;
+        let shift = (relative_y % MATERIAL_ORE_CELL_HEIGHT) * BITS_PER_DECISION;
         match (self.words[index] >> shift) & DECISION_MASK {
             ORE_CODE => Some(OreVeinMaterial::Ore),
             RAW_ORE_CODE => Some(OreVeinMaterial::RawOre),

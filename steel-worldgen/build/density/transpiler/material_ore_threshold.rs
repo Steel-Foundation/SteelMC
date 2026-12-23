@@ -11,14 +11,13 @@ use super::TranspilerInput;
 use super::graph::same_corner_sampler;
 use super::graph::unwrap_markers;
 use crate::density::{DensityFunction, MappedType, MarkerType, RangeChoice, TwoArgType};
+use crate::material_ore_layout::MATERIAL_ORE_CELL_HEIGHT;
 
 pub(super) fn generate(
     density: &DensityFunction,
     input: &TranspilerInput,
     corners: &[&DensityFunction],
 ) -> Option<TokenStream> {
-    const LANES: usize = 8;
-
     let rule = extract(
         density,
         &input.registry,
@@ -26,7 +25,7 @@ pub(super) fn generate(
         input.cell_width,
         input.cell_height,
     )?;
-    if input.cell_height != LANES as i32 {
+    if input.cell_height != MATERIAL_ORE_CELL_HEIGHT as i32 {
         return None;
     }
 
@@ -41,11 +40,13 @@ pub(super) fn generate(
     let negate = rule.negate_toggle;
     let cap = Literal::f32_unsuffixed(rule.ridge_limit);
     let density = Literal::f32_unsuffixed(rule.positive_density);
-    let y_start = rule.y_range.start - (rule.y_range.start - input.min_y).rem_euclid(LANES as i32);
-    let segments = ((rule.y_range.end - y_start) as usize).div_ceil(LANES);
+    let cell_height = MATERIAL_ORE_CELL_HEIGHT;
+    let y_start =
+        rule.y_range.start - (rule.y_range.start - input.min_y).rem_euclid(cell_height as i32);
+    let segments = ((rule.y_range.end - y_start) as usize).div_ceil(cell_height);
     let table = (0..segments).map(|segment| {
-        let limits = (0..LANES).map(|lane| {
-            let y = y_start + (segment * LANES + lane) as i32;
+        let limits = (0..cell_height).map(|lane| {
+            let y = y_start + (segment * cell_height + lane) as i32;
             rule.toggle_ranges.get((y - rule.y_range.start) as usize)
         });
         let lower = limits.clone().map(|limit| {
@@ -77,18 +78,18 @@ pub(super) fn generate(
         quote! { ([#(#lower),*], [#(#upper),*], #minimum) }
     });
     Some(quote! {
-        const THRESHOLDS: [([f32; #LANES], [f32; #LANES], f32); #segments] = [#(#table),*];
+        const THRESHOLDS: [([f32; #cell_height], [f32; #cell_height], f32); #segments] = [#(#table),*];
         let offset = y - #y_start;
-        if N == #LANES
+        if N == #cell_height
             && offset >= 0
-            && offset % #LANES as i32 == 0
-            && let Some(&(lower, upper, minimum)) = THRESHOLDS.get(offset as usize / #LANES)
-            && let Some(samples) = interpolated.first_chunk::<#LANES>()
+            && offset % #cell_height as i32 == 0
+            && let Some(&(lower, upper, minimum)) = THRESHOLDS.get(offset as usize / #cell_height)
+            && let Some(samples) = interpolated.first_chunk::<#cell_height>()
         {
             let mask = steel_worldgen::noise::material_ore_mask::<CHANNELS, #toggle, #a, #b, #negate>(
                 samples, lower, upper, minimum, #cap,
             );
-            return (mask.to_bitmask(), Simd::splat(#density));
+            return (mask, Simd::splat(#density));
         }
     })
 }

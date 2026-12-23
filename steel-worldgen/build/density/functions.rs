@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use super::surface_rules::{SurfaceRuleJson, collect_ore_veins, generate_surface_rule_function};
 use super::transpiler::material_ore;
+use crate::material_ore_layout::MATERIAL_ORE_CELL_HEIGHT;
 
 /// Parsed density function from datapack JSON.
 ///
@@ -1145,7 +1146,8 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
         .values()
         .find_map(|df| find_interpolated_cell_size(df, &registry))
         .unwrap_or((4, 8));
-    let material_word_layout = (material_ore_vein_count != 0 && cell_height == 8).then(|| {
+    let material_word_layout = (material_ore_vein_count != 0
+        && cell_height == MATERIAL_ORE_CELL_HEIGHT as i32).then(|| {
         let mut words = 0;
         let ranges = material_y_ranges
             .iter()
@@ -1250,7 +1252,7 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
         .collect();
 
     let material_segment_fn = (material_ore_vein_count != 0
-        && cell_height == 8
+        && cell_height == MATERIAL_ORE_CELL_HEIGHT as i32
         && material_densities
             .iter()
             .all(|density| material_ore::can_batch_density(density, &registry)))
@@ -1262,10 +1264,10 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
             let start = range.start;
             let end = range.end;
             quote! {
-                let (#mask, #values) = if y < #end && y + (LANES as i32 - 1) >= #start {
+                let (#mask, #values) = if y < #end && y + (CELL_HEIGHT as i32 - 1) >= #start {
                     #sample(self, cache, interpolated, x, y, z)
                 } else {
-                    (0, Simd::<f32, LANES>::splat(0.0))
+                    (0, Simd::<f32, CELL_HEIGHT>::splat(0.0))
                 };
                 candidates |= #mask & active;
             }
@@ -1296,8 +1298,8 @@ fn generate_noise_settings(dimension: &str, prefix: &str) -> TokenStream {
                 count: usize,
                 mut emit: impl FnMut(usize, usize, steel_worldgen::noise::OreVeinMaterial),
             ) {
-                const LANES: usize = #cell_height as usize;
-                let Some(interpolated) = interpolated.first_chunk::<LANES>() else {
+                const CELL_HEIGHT: usize = #cell_height as usize;
+                let Some(interpolated) = interpolated.first_chunk::<CELL_HEIGHT>() else {
                     for (lane, samples) in interpolated.iter().take(count).enumerate().rev() {
                         self.visit_material_ore_vein_results(
                             cache, ore_veinifier, samples, x, y + lane as i32, z,
