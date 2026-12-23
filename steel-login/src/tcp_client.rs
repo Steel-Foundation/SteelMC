@@ -255,6 +255,7 @@ pub struct JavaTcpClient {
     pub(crate) pre_play_state: SyncMutex<PrePlayState>,
     pub(crate) login_deadline: AtomicCell<Option<LoginDeadline>>,
     last_read: LastRead,
+    status_requested: AtomicCell<bool>,
     task_tracker: TaskTracker,
 }
 
@@ -328,6 +329,7 @@ impl JavaTcpClient {
             pre_play_state: SyncMutex::new(PrePlayState::new()),
             login_deadline: AtomicCell::new(None),
             last_read,
+            status_requested: AtomicCell::new(false),
             task_tracker,
         };
 
@@ -861,7 +863,12 @@ impl JavaTcpClient {
 
         match packet.id {
             status::S_STATUS_REQUEST => {
-                self.handle_status_request().await;
+                // Like vanilla, answer only one status request per connection.
+                if self.status_requested.swap(true) {
+                    self.close();
+                } else {
+                    self.handle_status_request().await;
+                }
             }
             status::S_PING_REQUEST => {
                 self.handle_ping_request(SPingRequest::read_packet(data)?)

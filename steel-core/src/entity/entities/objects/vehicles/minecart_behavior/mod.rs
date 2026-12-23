@@ -5,8 +5,8 @@ use std::f64::consts::PI;
 use glam::DVec3;
 use glam::Vec3Swizzles;
 
-use steel_math::trig;
 use steel_math::{DEGREE_180, DEGREE_360, wrap_degrees};
+use steel_math::{length_2d, length_squared_2d, trig};
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{
     BlockStateProperties, BoolProperty, EnumProperty, RailShape,
@@ -165,7 +165,7 @@ impl MinecartBehavior {
         let velocity = minecart.velocity();
         let ((ex0, ey0, ez0), (ex1, ey1, ez1)) = rail_exits(shape);
         let (mut xd, mut zd) = (f64::from(ex1 - ex0), f64::from(ez1 - ez0));
-        let length = (xd * xd + zd * zd).sqrt();
+        let length = length_2d(xd, zd);
         if velocity.x * xd + velocity.z * zd < 0.0 {
             xd = -xd;
             zd = -zd;
@@ -414,7 +414,7 @@ impl MinecartBehavior {
         minecart.set_rotation((minecart.rotation().0, 0.0));
         let (old_position, position) = (minecart.old_position(), minecart.position());
         let (x_diff, z_diff) = (old_position.x - position.x, old_position.z - position.z);
-        if x_diff * x_diff + z_diff * z_diff > MIN_ROTATION_DISTANCE_SQUARED {
+        if length_squared_2d(x_diff, z_diff) > MIN_ROTATION_DISTANCE_SQUARED {
             let mut yaw = (trig::atan2(z_diff, x_diff) * f64::from(DEGREE_180) / PI) as f32;
             if minecart.is_flipped() {
                 yaw += DEGREE_180;
