@@ -229,6 +229,27 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> HeterogeneousPalette<V, DI
         (0..Self::VOLUME).map(move |linear| self.value_at_index(linear))
     }
 
+    /// Visits all values in y, z, x order, unpacking whole index words.
+    fn for_each_value(&self, mut visitor: impl FnMut(V)) {
+        let bits = usize::from(self.bits);
+        let mask = (1u64 << bits) - 1;
+        let per_word = BITS_PER_WORD / bits;
+        let mut remaining = Self::VOLUME;
+
+        for &word in &self.indices {
+            let count = per_word.min(remaining);
+            remaining -= count;
+            for slot in 0..count {
+                let index = ((word >> (slot * bits)) & mask) as usize;
+                visitor(
+                    self.palette
+                        .get(index)
+                        .map_or_else(V::default, |(value, _)| *value),
+                );
+            }
+        }
+    }
+
     /// Values in y, z, x order.
     pub fn iter_values(&self) -> impl ExactSizeIterator<Item = V> + '_ {
         self.values()
@@ -489,6 +510,8 @@ impl<V: PaletteCellValue, const DIM: usize> PalettedContainer<V, DIM> {
         const CACHE_HASH_MUL: u16 = 0x9E37;
         const CACHE_HASH_SHIFT: u32 = 10;
         const EMPTY_SLOT: u32 = u32::MAX;
+        /// Cells compared at once to skip the palette lookup inside runs of one value.
+        const RUN_LENGTH: usize = 16;
 
         let total = Self::VOLUME;
         debug_assert_eq!(flat.len(), total);
@@ -504,9 +527,10 @@ impl<V: PaletteCellValue, const DIM: usize> PalettedContainer<V, DIM> {
             return Self::Homogeneous(first);
         }
 
+        let start = first_end - first_end % RUN_LENGTH;
         let mut palette: Vec<(V, u16)> = Vec::with_capacity(8);
         let mut index_by_value: FxHashMap<V, usize> = FxHashMap::default();
-        palette.push((first, first_end as u16));
+        palette.push((first, start as u16));
 
         // Direct L1-resident index buffer + 64-entry direct-mapped lookup cache (256 B)
         // resolves 99.7%+ of blocks with one predicted branch and no linear/hash probes.
@@ -526,50 +550,70 @@ impl<V: PaletteCellValue, const DIM: usize> PalettedContainer<V, DIM> {
         cache_val[first_slot] = u32::from(first_raw);
         cache_idx[first_slot] = 0;
 
-        for (dst, &value) in mapped[first_end..total]
-            .iter_mut()
-            .zip(&flat[first_end..total])
+        let mut previous = first;
+        let mut previous_index = 0;
+        for (dst_run, run) in mapped[start..]
+            .chunks_mut(RUN_LENGTH)
+            .zip(flat[start..].chunks(RUN_LENGTH))
         {
-            let raw = value.to_raw_u16();
-            let raw_u32 = u32::from(raw);
-            let slot = (raw.wrapping_mul(CACHE_HASH_MUL) >> CACHE_HASH_SHIFT) as usize;
-            let palette_idx = if cache_val[slot] == raw_u32 {
-                let idx = usize::from(cache_idx[slot]);
-                palette[idx].1 += 1;
-                idx
-            } else {
-                let idx = if index_by_value.is_empty() {
-                    if let Some(pos) = palette.iter().position(|(existing, _)| *existing == value) {
+            #[expect(
+                clippy::needless_bitwise_bool,
+                reason = "stopping early would keep the comparison from vectorizing"
+            )]
+            let continues_run = run
+                .iter()
+                .fold(true, |same, &value| same & (value == previous));
+            if continues_run {
+                palette[usize::from(previous_index)].1 += run.len() as u16;
+                dst_run.fill(previous_index);
+                continue;
+            }
+            for (dst, &value) in dst_run.iter_mut().zip(run) {
+                let raw = value.to_raw_u16();
+                let raw_u32 = u32::from(raw);
+                let slot = (raw.wrapping_mul(CACHE_HASH_MUL) >> CACHE_HASH_SHIFT) as usize;
+                let palette_idx = if cache_val[slot] == raw_u32 {
+                    let idx = usize::from(cache_idx[slot]);
+                    palette[idx].1 += 1;
+                    idx
+                } else {
+                    let idx = if index_by_value.is_empty() {
+                        if let Some(pos) =
+                            palette.iter().position(|(existing, _)| *existing == value)
+                        {
+                            palette[pos].1 += 1;
+                            pos
+                        } else {
+                            let pos = palette.len();
+                            palette.push((value, 1));
+                            if palette.len() > FROM_CUBE_LINEAR_PALETTE_LIMIT {
+                                index_by_value = FxHashMap::with_capacity_and_hasher(
+                                    palette.len() * 2,
+                                    FxBuildHasher,
+                                );
+                                for (i, &(entry, _)) in palette.iter().enumerate() {
+                                    index_by_value.insert(entry, i);
+                                }
+                            }
+                            pos
+                        }
+                    } else if let Some(&pos) = index_by_value.get(&value) {
                         palette[pos].1 += 1;
                         pos
                     } else {
                         let pos = palette.len();
+                        index_by_value.insert(value, pos);
                         palette.push((value, 1));
-                        if palette.len() > FROM_CUBE_LINEAR_PALETTE_LIMIT {
-                            index_by_value = FxHashMap::with_capacity_and_hasher(
-                                palette.len() * 2,
-                                FxBuildHasher,
-                            );
-                            for (i, &(entry, _)) in palette.iter().enumerate() {
-                                index_by_value.insert(entry, i);
-                            }
-                        }
                         pos
-                    }
-                } else if let Some(&pos) = index_by_value.get(&value) {
-                    palette[pos].1 += 1;
-                    pos
-                } else {
-                    let pos = palette.len();
-                    index_by_value.insert(value, pos);
-                    palette.push((value, 1));
-                    pos
+                    };
+                    cache_val[slot] = raw_u32;
+                    cache_idx[slot] = idx as u16;
+                    idx
                 };
-                cache_val[slot] = raw_u32;
-                cache_idx[slot] = idx as u16;
-                idx
-            };
-            *dst = palette_idx as u16;
+                previous = value;
+                previous_index = palette_idx as u16;
+                *dst = previous_index;
+            }
         }
 
         let bits = storage_bits(palette.len());
@@ -661,32 +705,6 @@ impl<V: PaletteCellValue, const DIM: usize> PalettedContainer<V, DIM> {
         }
     }
 
-    /// Copies the full vertical column at `(x, z)` into `out`.
-    pub(crate) fn copy_column_into(&self, x: usize, z: usize, out: &mut [V]) {
-        debug_assert!(x < DIM);
-        debug_assert!(z < DIM);
-        debug_assert!(out.len() >= DIM);
-
-        match self {
-            Self::Homogeneous(value) => {
-                for slot in &mut out[..DIM] {
-                    *slot = *value;
-                }
-            }
-            Self::Heterogeneous(data) => {
-                for (y, slot) in out[..DIM].iter_mut().enumerate() {
-                    *slot = data.get(x, y, z);
-                }
-            }
-            Self::Building(cube) => {
-                let xz_base = z * DIM + x;
-                for (y, slot) in out[..DIM].iter_mut().enumerate() {
-                    *slot = V::from_raw_u16(cube.get_relaxed(y * DIM * DIM + xz_base));
-                }
-            }
-        }
-    }
-
     /// Returns whether this container's palette may contain a matching value.
     ///
     /// This checks palette entries instead of every cell, matching vanilla and
@@ -721,7 +739,11 @@ impl<V: PaletteCellValue, const DIM: usize> PalettedContainer<V, DIM> {
     pub fn collect_values(&self) -> Vec<V> {
         match self {
             Self::Homogeneous(value) => vec![*value; Self::VOLUME],
-            Self::Heterogeneous(data) => data.iter_values().collect(),
+            Self::Heterogeneous(data) => {
+                let mut values = Vec::with_capacity(Self::VOLUME);
+                data.for_each_value(|value| values.push(value));
+                values
+            }
             Self::Building(cube) => cube
                 .as_atomics()
                 .iter()
@@ -740,21 +762,7 @@ impl<V: PaletteCellValue, const DIM: usize> PalettedContainer<V, DIM> {
             }
             Self::Heterogeneous(data) => {
                 let mut blocks = Vec::with_capacity(Self::VOLUME);
-                let bits = usize::from(data.bits);
-                let mask = (1u64 << bits) - 1;
-
-                for &word in &data.indices {
-                    let remaining = Self::VOLUME - blocks.len();
-                    let count = (BITS_PER_WORD / bits).min(remaining);
-                    for slot in 0..count {
-                        let index = ((word >> (slot * bits)) & mask) as usize;
-                        let val = data
-                            .palette
-                            .get(index)
-                            .map_or_else(V::default, |(value, _)| *value);
-                        blocks.push(AtomicU16::new(val.to_raw_u16()));
-                    }
-                }
+                data.for_each_value(|value| blocks.push(AtomicU16::new(value.to_raw_u16())));
 
                 *self = Self::Building(BuildingCube::from_atomics(blocks));
             }
@@ -1035,14 +1043,6 @@ mod tests {
         biome_global_bits, block_state_global_bits,
     };
 
-    fn assert_column_matches_get(container: &BlockPalette, x: usize, z: usize) {
-        let mut column = [BlockStateId::default(); 16];
-        container.copy_column_into(x, z, &mut column);
-        for (y, state) in column.into_iter().enumerate() {
-            assert_eq!(state, container.get(x, y, z));
-        }
-    }
-
     #[test]
     fn get_at_index_reads_homogeneous_palette_values() {
         let container = BlockPalette::Homogeneous(BlockStateId(42));
@@ -1244,38 +1244,6 @@ mod tests {
         container.set(1, 2, 3, BlockStateId(7));
         assert!(container.maybe_has(|state| state == BlockStateId(7)));
         assert!(!container.maybe_has(|state| state == BlockStateId(9)));
-    }
-
-    #[test]
-    fn copy_column_into_matches_get_for_homogeneous_container() {
-        let container = BlockPalette::Homogeneous(BlockStateId(7));
-        assert_column_matches_get(&container, 3, 12);
-    }
-
-    #[test]
-    fn copy_column_into_matches_get_for_heterogeneous_container() {
-        let x = 5;
-        let z = 9;
-        let mut cube = Box::new([[[BlockStateId::default(); 16]; 16]; 16]);
-        for y in 0..16 {
-            cube[y][z][x] = BlockStateId((y + 1) as u16);
-        }
-
-        let container = BlockPalette::from_cube(cube);
-        assert_column_matches_get(&container, x, z);
-    }
-
-    #[test]
-    fn copy_column_into_matches_get_for_building_container() {
-        let x = 11;
-        let z = 2;
-        let mut container = BlockPalette::Homogeneous(BlockStateId(3));
-        container.enter_building_mode();
-        for y in 0..16 {
-            container.set(x, y, z, BlockStateId((31 + y) as u16));
-        }
-
-        assert_column_matches_get(&container, x, z);
     }
 
     /// Reads `write` output the way the vanilla client does: a bits byte, the palette

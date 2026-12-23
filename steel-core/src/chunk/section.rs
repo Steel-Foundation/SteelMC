@@ -22,6 +22,34 @@ use crate::physics::{
     block_state_has_extensible_collision_behavior, block_state_may_expand_collision_cursor,
 };
 
+enum SectionBiomes {
+    Uniform(u16),
+    /// Every biome in Y, Z, X order.
+    Mixed(Vec<u16>),
+}
+
+/// Biomes of a whole chunk, copied out of the section locks and palettes.
+pub(crate) struct UnpackedBiomes(Box<[SectionBiomes]>);
+
+impl UnpackedBiomes {
+    /// Copies the biomes of the column at `(x, z)`, indexed by relative Y, into `column`.
+    pub(crate) fn read_column_into(&self, x: usize, z: usize, column: &mut [u16]) {
+        const DIM: usize = BiomePalette::SIZE;
+        let (segments, _) = column.as_chunks_mut::<DIM>();
+        for (section, segment) in self.0.iter().zip(segments) {
+            match section {
+                SectionBiomes::Uniform(biome) => *segment = [*biome; DIM],
+                SectionBiomes::Mixed(biomes) => {
+                    let layers = biomes.as_chunks::<{ DIM * DIM }>().0;
+                    for (biome, layer) in segment.iter_mut().zip(layers) {
+                        *biome = layer[z * DIM + x];
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Lock-free index of sections containing randomly-ticking blocks or fluids.
 ///
 /// Section writers update their bit while still holding the section lock. Readers
@@ -685,12 +713,16 @@ impl Sections {
         &self.randomly_ticking_sections
     }
 
-    /// Copies the biomes of the column at `(x, z)`, indexed by relative Y, into `buf`.
-    pub fn read_biome_column_into(&self, x: usize, z: usize, buf: &mut [u16]) {
-        let (columns, _) = buf.as_chunks_mut::<{ BiomePalette::SIZE }>();
-        for (holder, column) in self.sections.iter().zip(columns) {
-            holder.read().biomes.copy_column_into(x, z, column);
-        }
+    /// Unpacks the biomes of every section for repeated column reads.
+    pub(crate) fn unpack_biomes(&self) -> UnpackedBiomes {
+        let sections = self
+            .sections
+            .iter()
+            .map(|holder| match &holder.read().biomes {
+                BiomePalette::Homogeneous(biome) => SectionBiomes::Uniform(*biome),
+                biomes => SectionBiomes::Mixed(biomes.collect_values()),
+            });
+        UnpackedBiomes(sections.collect())
     }
 
     /// Reads the biome at a relative position in the chunk.
@@ -1332,6 +1364,36 @@ mod tests {
 
     fn plains_biomes() -> BiomePalette {
         BiomePalette::Homogeneous(vanilla_biomes::PLAINS.id() as u16)
+    }
+
+    #[test]
+    fn unpacked_biome_columns_match_single_reads() {
+        const DIM: usize = BiomePalette::SIZE;
+        init_vanilla_registry();
+        let mut mixed = Box::new([[[0; DIM]; DIM]; DIM]);
+        for (index, biome) in mixed
+            .as_flattened_mut()
+            .as_flattened_mut()
+            .iter_mut()
+            .enumerate()
+        {
+            *biome = (index % 61) as u16;
+        }
+        let palettes = [plains_biomes(), BiomePalette::from_cube(mixed)];
+        let height = palettes.len() * DIM;
+        let sections = palettes.map(|biomes| {
+            ChunkSection::new_with_biomes(BlockPalette::Homogeneous(BlockStateId(0)), biomes)
+        });
+        let sections = Sections::from_owned(Box::new(sections));
+
+        let unpacked = sections.unpack_biomes();
+        let mut column = vec![0; height];
+        for (x, z) in (0..DIM).flat_map(|x| (0..DIM).map(move |z| (x, z))) {
+            unpacked.read_column_into(x, z, &mut column);
+            for (y, &biome) in column.iter().enumerate() {
+                assert_eq!(sections.get_relative_biome(x, y, z), Some(biome));
+            }
+        }
     }
 
     fn init_test_behaviors() {

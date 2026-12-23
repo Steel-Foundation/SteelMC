@@ -229,6 +229,8 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
         let mut rule = MaterialRule::new(self.generator, self.chunk.pos(), aquifer, ore_veins);
         let extensions = self.generator.surface_extension_biomes;
 
+        let biomes = (!self.biomes.is_empty()).then(|| self.chunk.unpack_biomes());
+
         for local_x in 0..CHUNK_WIDTH {
             for local_z in 0..CHUNK_WIDTH {
                 let column = column_index(local_x, local_z);
@@ -239,8 +241,9 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
                     &mut blocks[start..start + NoiseTerrain::<N>::HEIGHT],
                     top_indices[column],
                 );
-                self.chunk
-                    .read_biome_column_into(local_x, local_z, &mut self.biomes);
+                if let Some(biomes) = &biomes {
+                    biomes.read_column_into(local_x, local_z, &mut self.biomes);
+                }
 
                 let steep = N::surface_rule_uses_steep()
                     && NoiseTerrain::<N>::is_steep(top_indices, local_x, local_z);
