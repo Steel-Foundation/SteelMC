@@ -471,12 +471,11 @@ impl RegionManager {
 
         // Mark the header dirty before writing so a cancelled write leaves the slot
         // dirty and a later flush persists the cleared entry instead of losing it.
-        let was_dirty = handle.header_dirty;
         handle.header.entries[index] = ChunkEntry::empty();
         handle.header_dirty = true;
         if let Err(error) = Self::write_header(&mut handle.file, &handle.header).await {
             handle.header.entries[index] = expected_entry;
-            handle.header_dirty = was_dirty;
+            // A partial header write also needs repair on retry.
             return Err(error);
         }
         handle.header_dirty = false;
@@ -515,13 +514,8 @@ impl RegionManager {
     ///
     /// # Cancellation
     ///
-    /// If an unacquired, temporary open is cancelled while its header write is in
-    /// flight, the clean count-0 slot may be evicted and the in-memory header update
-    /// discarded, leaving the data write unreferenced. This deliberately avoids
-    /// pinning a region file and descriptor for an aborted temporary open. Cancellation
-    /// therefore means "not saved": the caller must retry from its prepared snapshot.
-    /// Returned I/O errors follow a different path and keep the slot dirty so a later
-    /// `flush_all`/`close_all` can retry the header write.
+    /// Keep the file in its slot until pending writes are flushed. A dropped
+    /// Tokio file can otherwise finish a write after the region is reopened.
     pub async fn save_chunk_data(
         &self,
         prepared: PreparedChunkSave,
@@ -552,59 +546,29 @@ impl RegionManager {
             if slot.is_closed() {
                 continue;
             }
-            let we_opened_region = slot.is_unopened();
             let handle = slot.open_handle().await?;
-
-            // Find space for the chunk
+            // Keep the previous payload intact until the new data is complete.
             let sectors_needed = compressed.len().div_ceil(SECTOR_SIZE) as u32;
-            let old_entry = handle.header.entries[index];
+            let sector_offset = handle
+                .header
+                .find_free_sectors(sectors_needed, handle.file_sectors);
 
-            // Try to reuse existing space if it fits
-            let sector_offset = if old_entry.exists() && old_entry.sector_count() >= sectors_needed
-            {
-                old_entry.sector_offset
-            } else {
-                handle
-                    .header
-                    .find_free_sectors(sectors_needed, handle.file_sectors)
-            };
-
-            // Write chunk data
-            if let Err(error) = Self::write_chunk_data(
+            handle.header_dirty = true;
+            Self::write_chunk_data(
                 &mut handle.file,
                 sector_offset,
                 &compressed,
                 &mut handle.file_sectors,
             )
-            .await
-            {
-                // The header entry is only updated after a successful data write, so
-                // the in-memory header still matches disk here and evicting a region
-                // we opened ourselves loses nothing.
-                if we_opened_region && handle.loaded_chunk_count == 0 {
-                    slot.close();
-                }
-                return Err(error);
-            }
-
-            // Update header entry
+            .await?;
             handle.header.entries[index] =
                 super::format::ChunkEntry::new(sector_offset, compressed.len() as u32, status);
 
-            // If we opened this region and no chunks are loaded from it,
-            // write the header and close it immediately
-            if we_opened_region && handle.loaded_chunk_count == 0 {
-                let header_result = Self::write_header(&mut handle.file, &handle.header).await;
-                // Evict only when the header reached disk; on error keep the slot open
-                // and dirty so a later flush_all/close_all retries the persistence.
-                if header_result.is_ok() {
-                    slot.close();
-                } else {
-                    handle.header_dirty = true;
-                }
-                header_result?;
-            } else {
-                handle.header_dirty = true;
+            // Include retries that inherited an unreferenced dirty slot.
+            if handle.loaded_chunk_count == 0 {
+                Self::write_header(&mut handle.file, &handle.header).await?;
+                handle.header_dirty = false;
+                slot.close();
             }
 
             return Ok(true);
@@ -1525,8 +1489,7 @@ mod tests {
         let manager = Arc::new(RegionManager::new(&directory));
         let pool = Arc::new(test_thread_pool());
 
-        // Cancel saves at arbitrary await points; whatever the cancellation point, no
-        // slot may remain pinned in the table afterwards.
+        // A cancelled write may retain the file until its pending I/O is flushed.
         for round in 0..16 {
             let task_manager = Arc::clone(&manager);
             let task_pool = Arc::clone(&pool);
@@ -1542,6 +1505,7 @@ mod tests {
             yield_now().await;
             task.abort();
             let _ = task.await;
+            manager.close_all().await.expect("finish pending writes");
             assert!(
                 manager.regions.lock().is_empty(),
                 "an aborted save must not pin a region slot (round {round})"
@@ -1677,7 +1641,10 @@ mod tests {
                 .await
                 .expect("writable handle");
         }
-        manager.close_all().await.expect("retried close_all");
+        manager
+            .save_chunk_data(prepared_test_save(pos), &pool)
+            .await
+            .expect("retry save on dirty slot");
         assert!(manager.regions.lock().is_empty());
 
         // The retried write reached disk: a fresh manager sees the saved chunk.
