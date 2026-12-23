@@ -214,7 +214,7 @@ impl BlockBehavior for WeatheringCopperChestBlock {
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
-        let state = state_for_placement(context, self.block)?;
+        let state = state_for_placement(context, self.block);
         let connected_pos = context.place_pos().relative(connected_direction(state));
         Some(least_oxidized_chest_of_connected_blocks(
             state,
