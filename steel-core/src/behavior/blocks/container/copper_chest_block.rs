@@ -40,7 +40,7 @@ const WATERLOGGED: &BoolProperty = &BlockStateProperties::WATERLOGGED;
 #[block_behavior]
 pub struct CopperChestBlock {
     block: BlockRef,
-    #[expect(unused)]
+    #[expect(unused, reason = "because it still has this state")]
     #[json_arg(r#enum = "WeatherState", json = "weather_state")]
     weathering: WeatheringCopper,
     #[json_arg(sound_events)]
@@ -415,7 +415,7 @@ fn candidate_partner_facing(
         .then(|| state.get_value(FACING))
 }
 
-fn state_for_placement(context: &BlockPlaceContext<'_>, block: BlockRef) -> Option<BlockStateId> {
+fn state_for_placement(context: &BlockPlaceContext<'_>, block: BlockRef) -> BlockStateId {
     let pos = context.place_pos();
     let world = context.world.as_ref();
     let mut facing = context.horizontal_direction().opposite();
@@ -443,11 +443,9 @@ fn state_for_placement(context: &BlockPlaceContext<'_>, block: BlockRef) -> Opti
             chest_type = ChestType::Right;
         }
     }
-    Some(
-        block
-            .default_state()
-            .set_value(FACING, facing)
-            .set_value(CHEST_TYPE, chest_type)
-            .set_value(WATERLOGGED, context.is_water_source()),
-    )
+    block
+        .default_state()
+        .set_value(FACING, facing)
+        .set_value(CHEST_TYPE, chest_type)
+        .set_value(WATERLOGGED, context.is_water_source())
 }
