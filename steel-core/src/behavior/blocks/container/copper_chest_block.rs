@@ -40,7 +40,7 @@ const WATERLOGGED: &BoolProperty = &BlockStateProperties::WATERLOGGED;
 #[block_behavior]
 pub struct CopperChestBlock {
     block: BlockRef,
-    #[allow(unused)]
+    #[expect(unused)]
     #[json_arg(r#enum = "WeatherState", json = "weather_state")]
     weathering: WeatheringCopper,
     #[json_arg(sound_events)]
