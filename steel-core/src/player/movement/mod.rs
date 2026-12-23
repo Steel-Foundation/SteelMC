@@ -330,10 +330,7 @@ impl Player {
         let (first_good, last_good) = self.movement.lock().good_positions();
 
         if is_sleeping {
-            let dx = target_pos.x - first_good.x;
-            let dy = target_pos.y - first_good.y;
-            let dz = target_pos.z - first_good.z;
-            let moved_dist_sq = dx * dx + dy * dy + dz * dz;
+            let moved_dist_sq = target_pos.distance_squared(first_good);
 
             if moved_dist_sq > 1.0 {
                 if let Err(error) = self.teleport(start_pos, target_yaw, target_pitch) {
@@ -347,10 +344,7 @@ impl Player {
             return;
         }
 
-        let dx = target_pos.x - first_good.x;
-        let dy = target_pos.y - first_good.y;
-        let dz = target_pos.z - first_good.z;
-        let moved_dist_sq = dx * dx + dy * dy + dz * dz;
+        let moved_dist_sq = target_pos.distance_squared(first_good);
 
         if tick_runs_normally {
             let mut delta_packets = {

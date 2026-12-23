@@ -66,13 +66,6 @@ const fn resolve_pos(pos: BlockPos) -> (ChunkPos, i32, PackedSectionBlockPos) {
     (chunk_pos, section_pos.y(), packed)
 }
 
-pub(crate) fn distance_sq(a: BlockPos, b: BlockPos) -> i64 {
-    let dx = i64::from(a.0.x) - i64::from(b.0.x);
-    let dy = i64::from(a.0.y) - i64::from(b.0.y);
-    let dz = i64::from(a.0.z) - i64::from(b.0.z);
-    dx * dx + dy * dy + dz * dz
-}
-
 impl PointOfInterestStorage {
     /// Creates empty storage.
     #[must_use]
@@ -433,7 +426,7 @@ impl PointOfInterestStorage {
     ) -> usize {
         let radius_sq = i64::from(radius) * i64::from(radius);
         self.count_in_square(type_predicate, pos, radius, status, &|candidate| {
-            distance_sq(candidate, pos) <= radius_sq
+            candidate.squared_distance(pos) <= radius_sq
         })
     }
 

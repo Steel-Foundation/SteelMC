@@ -1,6 +1,8 @@
 use std::ops::Add;
 use std::sync::Arc;
 
+use glam::Vec3Swizzles;
+
 use steel_math::{round_f32, trig};
 use steel_protocol::packets::game::CAnimate;
 use steel_registry::particle_type::ParticleData;
@@ -82,7 +84,7 @@ impl Player {
         .component()
     }
 
-    fn eye_position(&self) -> DVec3 {
+    pub(super) fn eye_position(&self) -> DVec3 {
         let position = self.position();
         DVec3::new(position.x, self.eye_y(), position.z)
     }
@@ -662,8 +664,7 @@ impl Player {
         }
 
         let known_movement = self.known_movement();
-        let approximate_speed_sq =
-            known_movement.x * known_movement.x + known_movement.z * known_movement.z;
+        let approximate_speed_sq = known_movement.xz().length_squared();
         let movement_speed = self
             .living()
             .attributes()
@@ -710,7 +711,7 @@ impl Player {
                 || nearby.id() == target.id()
                 || self.is_allied_to(nearby.as_ref())
                 || nearby.is_marker_armor_stand()
-                || nearby.distance_to_sqr(position) >= SWEEP_MAX_DISTANCE_SQ
+                || nearby.position().distance_squared(position) >= SWEEP_MAX_DISTANCE_SQ
             {
                 continue;
             }
