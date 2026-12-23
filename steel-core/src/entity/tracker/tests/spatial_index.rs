@@ -155,3 +155,19 @@ fn leave_remove_and_dead_cleanup_keep_secondary_indices_empty() {
     assert!(tracker.entities_by_chunk.read().is_empty());
     assert!(tracker.player_seen_entities.read().is_empty());
 }
+
+#[test]
+fn initial_viewer_lookup_happens_after_chunk_index_publication() {
+    init_vanilla_registry();
+    let tracker = EntityTracker::new();
+    let entity = entity_at(10, DVec3::ZERO);
+    tracker.add(
+        &entity,
+        |pos| {
+            // A batch committed after this lookup must already find the entity.
+            assert!(tracker.entities_by_chunk.read()[&pos].contains(&entity.id()));
+            Vec::new()
+        },
+        |_| None,
+    );
+}

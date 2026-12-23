@@ -6,7 +6,7 @@
 
 use std::{mem, sync::Arc};
 
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
 use rustc_hash::{FxHashMap, FxHashSet};
 use scc::hash_map::Entry;
 
@@ -194,16 +194,6 @@ impl EntityTracker {
         let pos = entity.position();
         let registered_chunk = ChunkPos::from_entity_pos(pos);
 
-        let players_to_notify = Self::visible_players_for_entity(
-            entity_id,
-            entity.as_ref(),
-            registered_chunk,
-            tracking_range,
-            &get_players_in_chunk,
-            &get_player,
-        );
-        let player_ids_to_notify: Vec<i32> = players_to_notify.iter().copied().collect();
-
         let tracked_entity = TrackedEntity {
             entity: Arc::downgrade(entity),
             server_entity: SyncMutex::new(ServerEntityMovementSyncState::new(
@@ -220,25 +210,21 @@ impl EntityTracker {
             tracking_range,
             registered_chunk,
             last_frame_section: SyncMutex::new(SectionPos::from_entity_pos(pos)),
-            seen_by: SyncRwLock::new(players_to_notify),
+            seen_by: SyncRwLock::new(FxHashSet::default()),
         };
 
         match self.entities.entry_sync(entity_id) {
             Entry::Vacant(vacant) => {
                 let occupied = vacant.insert_entry(tracked_entity);
                 self.index_entity_chunk(registered_chunk, entity_id);
-                self.index_players_seen(&player_ids_to_notify, entity_id);
                 drop(occupied);
             }
             Entry::Occupied(_) => panic!("entity {entity_id} is already tracked"),
         }
 
-        // Send spawn packets to all nearby players
-        for player_id in player_ids_to_notify {
-            if let Some(player) = get_player(player_id) {
-                self.send_spawn_packets(entity, &player);
-            }
-        }
+        // A concurrent chunk commit must either see this entity in the index
+        // or already be visible to the initial viewer lookup.
+        self.refresh_entity_players(entity_id, &get_players_in_chunk, &get_player);
     }
 
     /// Stops tracking an entity and sends despawn to all tracking players.
@@ -902,16 +888,6 @@ impl EntityTracker {
         }
     }
 
-    fn index_players_seen(&self, player_ids: &[i32], entity_id: i32) {
-        if player_ids.is_empty() {
-            return;
-        }
-        let mut seen = self.player_seen_entities.write();
-        for &player_id in player_ids {
-            seen.entry(player_id).or_default().insert(entity_id);
-        }
-    }
-
     fn unindex_players_seen(&self, player_ids: &FxHashSet<i32>, entity_id: i32) {
         if player_ids.is_empty() {
             return;
@@ -1082,9 +1058,7 @@ fn is_within_tracking_distance(
     player_view_distance: u8,
 ) -> bool {
     let visible_radius = tracking_range.visible_radius(player_view_distance);
-    let x = player_pos.x - entity_pos.x;
-    let z = player_pos.z - entity_pos.z;
-    x * x + z * z <= visible_radius * visible_radius
+    player_pos.xz().distance_squared(entity_pos.xz()) <= visible_radius * visible_radius
 }
 
 fn effective_tracking_range(

@@ -2,31 +2,12 @@
 use steel_registry::recipe::{SingleItemRecipeInput, vanilla_recipe_types};
 use steel_registry::{
     REGISTRY,
-    data_components::vanilla_components::{CUSTOM_NAME, POTION_CONTENTS, PotionContents},
+    data_components::vanilla_components::{POTION_CONTENTS, PotionContents},
     enchantment::Enchantment,
     item_stack::ItemStack,
     potion::PotionRef,
 };
 use steel_utils::{Identifier, random::Random};
-
-/// The supported custom-name projection of a block entity's collected components.
-pub(super) fn copy_block_entity_name(
-    ctx: &super::LootContext<'_>,
-    item: &mut ItemStack,
-) -> super::OperationResult<()> {
-    let Some(block_entity) = ctx.block_entity else {
-        return Ok(());
-    };
-    // TODO: Use collected block-entity components for custom-name copying,
-    // including entities without Nameable and absent-name no-op behavior.
-    let Some(nameable) = block_entity.as_nameable() else {
-        return ctx.unsupported("copy_components/block_entity custom name");
-    };
-    if let Some(name) = nameable.custom_name() {
-        item.set(CUSTOM_NAME, name);
-    }
-    Ok(())
-}
 
 pub(super) fn set_enchantment(item: &mut ItemStack, key: Identifier, level: i32, add: bool) {
     let Some(enchantments) = item.get_enchantments_for_crafting() else {

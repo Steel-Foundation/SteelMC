@@ -164,7 +164,7 @@ impl EntityTrackerFixture {
     /// Panics if `entity_count` exceeds `i32::MAX` or the benchmark world fails to initialize.
     #[must_use]
     pub fn distributed(entity_count: usize) -> Self {
-        Self::build(entity_count, FixtureKind::Indexed)
+        Self::build(entity_count, FixtureKind::Indexed, WORLD_HALF_SPAN_CHUNKS)
     }
 
     /// Builds a baseline fixture reproducing the pre-index HEAD tracker state: entities
@@ -176,7 +176,16 @@ impl EntityTrackerFixture {
     /// Panics if `entity_count` exceeds `i32::MAX` or the benchmark world fails to initialize.
     #[must_use]
     pub fn baseline_distributed(entity_count: usize) -> Self {
-        Self::build(entity_count, FixtureKind::Baseline)
+        Self::build(entity_count, FixtureKind::Baseline, WORLD_HALF_SPAN_CHUNKS)
+    }
+
+    /// Builds both trackers with all entities in the four chunks around the player.
+    #[must_use]
+    pub fn dense_pair(entity_count: usize) -> (Self, Self) {
+        (
+            Self::build(entity_count, FixtureKind::Indexed, 1),
+            Self::build(entity_count, FixtureKind::Baseline, 1),
+        )
     }
 
     fn build_player() -> Arc<Player> {
@@ -256,7 +265,7 @@ impl EntityTrackerFixture {
         player
     }
 
-    fn build(entity_count: usize, kind: FixtureKind) -> Self {
+    fn build(entity_count: usize, kind: FixtureKind, half_span: i32) -> Self {
         let player = Self::build_player();
         let view = PlayerChunkView::new(ChunkPos::new(0, 0), VIEW_DISTANCE);
         let mut view_chunks = Vec::new();
@@ -273,14 +282,13 @@ impl EntityTrackerFixture {
             .collect();
 
         let tracker = EntityTracker::new();
-        let span = WORLD_HALF_SPAN_CHUNKS * 2;
+        let span = half_span * 2;
         let mut entities = Vec::with_capacity(entity_count);
         for index in 0..entity_count {
             let id = i32::try_from(index + 2).expect("entity id fits in i32");
-            // Deterministic scatter across [-50, 50) x [-50, 50) chunks.
             let hash = (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-            let chunk_x = ((hash >> 32) as i32).rem_euclid(span) - WORLD_HALF_SPAN_CHUNKS;
-            let chunk_z = ((hash >> 16) as i32).rem_euclid(span) - WORLD_HALF_SPAN_CHUNKS;
+            let chunk_x = ((hash >> 32) as i32).rem_euclid(span) - half_span;
+            let chunk_z = ((hash >> 16) as i32).rem_euclid(span) - half_span;
             let entity = BenchEntity::shared(
                 id,
                 DVec3::new(

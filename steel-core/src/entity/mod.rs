@@ -208,10 +208,6 @@ pub(crate) const fn select_swimming_state(
     }
 }
 
-fn horizontal_distance(vector: DVec3) -> f64 {
-    (vector.x * vector.x + vector.z * vector.z).sqrt()
-}
-
 const fn world_aabb_center(aabb: WorldAabb) -> DVec3 {
     DVec3::new(
         f64::midpoint(aabb.min_x(), aabb.max_x()),
@@ -734,6 +730,7 @@ mod living_reference;
 mod manager;
 pub mod mob_effect;
 mod movement_sync;
+mod neutral_mob;
 mod part;
 mod potion_contents;
 pub(crate) mod pushing;
@@ -848,6 +845,7 @@ pub use movement_sync::{
     EntityRotationSyncState, EntityVelocitySyncState, POSITION_SYNC_THRESHOLD,
     PackedEntityRotation, ServerEntityMovementSyncState, ServerEntityMovementSyncUpdate,
 };
+pub use neutral_mob::{NeutralMob, NeutralMobBase};
 pub use part::{PartEntity, PartEntityBase};
 pub(crate) use potion_contents::apply_potion_contents;
 pub use pushing::EntityPushSnapshot;

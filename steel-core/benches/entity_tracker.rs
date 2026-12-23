@@ -34,6 +34,15 @@ fn bench_entity_tracker(c: &mut Criterion) {
             b.iter(|| baseline.baseline_refresh_player());
         });
     }
+    for count in ENTITY_COUNTS {
+        let (optimized, baseline) = EntityTrackerFixture::dense_pair(count);
+        refresh_group.bench_function(BenchmarkId::new("dense_indexed", count), |b| {
+            b.iter(|| optimized.refresh_player());
+        });
+        refresh_group.bench_function(BenchmarkId::new("dense_baseline", count), |b| {
+            b.iter(|| baseline.baseline_refresh_player());
+        });
+    }
     refresh_group.finish();
 
     let mut batch_group = c.benchmark_group("entity_tracker_chunk_batch");

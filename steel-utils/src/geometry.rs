@@ -272,28 +272,19 @@ impl<I> Aabb<DVec3, I> {
     /// Returns the squared distance from `point` to this box.
     #[must_use]
     pub fn distance_to_sqr(self, point: DVec3) -> f64 {
-        let dx = f64::max(f64::max(self.min.x - point.x, point.x - self.max.x), 0.0);
-        let dy = f64::max(f64::max(self.min.y - point.y, point.y - self.max.y), 0.0);
-        let dz = f64::max(f64::max(self.min.z - point.z, point.z - self.max.z), 0.0);
-        dx * dx + dy * dy + dz * dz
+        (self.min - point)
+            .max(point - self.max)
+            .max(DVec3::ZERO)
+            .length_squared()
     }
 
     /// Returns the squared distance from `other` to this box.
     #[must_use]
     pub fn distance_to_sqr_aabb(self, other: Self) -> f64 {
-        let dx = f64::max(
-            f64::max(self.min.x - other.max.x, other.min.x - self.max.x),
-            0.0,
-        );
-        let dy = f64::max(
-            f64::max(self.min.y - other.max.y, other.min.y - self.max.y),
-            0.0,
-        );
-        let dz = f64::max(
-            f64::max(self.min.z - other.max.z, other.min.z - self.max.z),
-            0.0,
-        );
-        dx * dx + dy * dy + dz * dz
+        (self.min - other.max)
+            .max(other.min - self.max)
+            .max(DVec3::ZERO)
+            .length_squared()
     }
 
     /// Returns the closest point inside this box to `point`.
@@ -536,6 +527,18 @@ impl<I: Space> Aabb<DVec3, I> {
         }
     }
 
+    /// Creates the unit-cube box whose minimum corner is `corner`.
+    ///
+    /// Vanilla equivalent: `AABB.unitCubeFromLowerCorner`.
+    #[must_use]
+    pub fn unit_cube_from_lower_corner(corner: DVec3) -> Self {
+        Self {
+            min: corner,
+            max: corner + DVec3::ONE,
+            p: PhantomData,
+        }
+    }
+
     /// Creates a box centered at `center` with the supplied side lengths.
     ///
     /// Vanilla equivalent: `AABB.ofSize(center, sizeX, sizeY, sizeZ)`.
@@ -664,17 +667,12 @@ impl Aabb<IVec3, Structure> {
     /// Returns the squared distance from `point` to this box.
     #[must_use]
     pub fn distance_to_sqr(self, point: DVec3) -> f64 {
-        let min_x = f64::from(self.min_x());
-        let min_y = f64::from(self.min_y());
-        let min_z = f64::from(self.min_z());
-        let max_x = f64::from(self.max_x());
-        let max_y = f64::from(self.max_y());
-        let max_z = f64::from(self.max_z());
-
-        let dx = f64::max(f64::max(min_x - point.x, point.x - max_x), 0.0);
-        let dy = f64::max(f64::max(min_y - point.y, point.y - max_y), 0.0);
-        let dz = f64::max(f64::max(min_z - point.z, point.z - max_z), 0.0);
-        dx * dx + dy * dy + dz * dz
+        Aabb::<DVec3, Structure> {
+            min: self.min.as_dvec3(),
+            max: self.max.as_dvec3(),
+            p: PhantomData,
+        }
+        .distance_to_sqr(point)
     }
 }
 
