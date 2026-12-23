@@ -3,12 +3,11 @@
 use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 
 use steel_core::chunk::chunk_map::generation_queue::benchmark_support::{
-    all_fit_queue_fixture, all_fit_queue_insertion_drain, all_fit_queue_priority_drain,
-    all_fit_vec_drain, all_fit_vec_fixture, refill_baseline_vec, refill_incremental_queue,
-    reprioritize_all,
+    all_fit_queue_fixture, all_fit_queue_priority_drain, all_fit_vec_drain, all_fit_vec_fixture,
+    refill_baseline_vec, refill_incremental_queue, reprioritize_all,
 };
 
-/// Pending-queue sizes modelled after a busy chunk map during generation.
+/// Pending-queue sizes modeled after a busy chunk map during generation.
 const QUEUE_SIZES: [usize; 4] = [64, 256, 1024, 4096];
 /// Tasks started per refill, well below the queue size so the queue stays
 /// contended and the previous full-sort refill is exercised.
@@ -71,17 +70,6 @@ fn bench_all_fit(c: &mut Criterion) {
                 b.iter_batched(
                     || all_fit_queue_fixture(size),
                     |mut fixture| all_fit_queue_priority_drain(&mut fixture),
-                    BatchSize::PerIteration,
-                );
-            },
-        );
-        group.bench_with_input(
-            BenchmarkId::new("queue_insertion_order", size),
-            &size,
-            |b, &size| {
-                b.iter_batched(
-                    || all_fit_queue_fixture(size),
-                    |mut fixture| all_fit_queue_insertion_drain(&mut fixture),
                     BatchSize::PerIteration,
                 );
             },

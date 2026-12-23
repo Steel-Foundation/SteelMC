@@ -488,12 +488,6 @@ impl ChunkMap {
         }
     }
 
-    /// Re-samples the pending generation task at `pos` after its holder's
-    /// ticket levels changed, so its queue priority tracks the new levels.
-    fn reprioritize_pending_generation_task(&self, pos: ChunkPos) {
-        self.pending_generation_tasks.lock().reprioritize(pos);
-    }
-
     /// Removes a cancelled task from the pending queue if it has not started,
     /// releasing its holder cache without waiting for it to reach the front.
     ///
@@ -1194,8 +1188,11 @@ impl ChunkMap {
 
             let readiness = holder.ticking_readiness_snapshot().readiness();
             let previous_visibility = holder.entity_visibility();
-            holder.set_simulation_level(change.new_level);
-            self.reprioritize_pending_generation_task(change.pos);
+            {
+                let mut queue = self.pending_generation_tasks.lock();
+                holder.set_simulation_level(change.new_level);
+                queue.reprioritize(change.pos);
+            }
             let previous_membership = Self::ticking_snapshot_membership(readiness, previous_level);
             let current_membership = Self::ticking_snapshot_membership(readiness, change.new_level);
             snapshot_changed |= previous_membership != current_membership;

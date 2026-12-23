@@ -54,23 +54,9 @@ impl ChunkMap {
             return;
         }
 
-        // The decision uses the entry count (live + not-yet-purged cancelled),
-        // which upper-bounds the live count: `len <= slots` guarantees an
-        // all-fit refill. If cancelled entries inflate `len` past the free
-        // slots while the live tasks would all fit, the contended branch runs
-        // and drains in priority order instead of enqueue order.
         let tasks = if queue.len() <= available_slots {
-            // All-fit fast path: every live queued task starts this refill.
-            // A freshly insertion-ordered queue keeps HEAD's historical drain
-            // order. After earlier contention or cancelled-inflated lengths,
-            // HEAD's remaining Vec order and this enqueue order can differ;
-            // the started set is unchanged, but equal-priority start order is
-            // not guaranteed to be identical in those cases.
-            // Cancelled/superseded entries are dropped here, not by a retain.
-            queue.drain_insertion_order()
+            queue.drain_live()
         } else {
-            // Contended: start the most urgent live tasks first; cancelled and
-            // superseded entries are skipped and released by the pop loop.
             let mut tasks = Vec::with_capacity(available_slots);
             while tasks.len() < available_slots {
                 let Some(task) = queue.pop() else {
@@ -156,16 +142,20 @@ impl ChunkMap {
             return None;
         };
 
-        let old = chunk_holder.swap_load_level(level);
-        if initialize_simulation {
-            chunk_holder.set_simulation_level(self.scheduling.simulation_level(pos));
-        }
+        let simulation = initialize_simulation.then(|| self.scheduling.simulation_level(pos));
+        let old = {
+            let mut queue = self.pending_generation_tasks.lock();
+            let old = chunk_holder.swap_load_level(level);
+            if let Some(simulation) = simulation {
+                chunk_holder.set_simulation_level(simulation);
+            }
+            if old != Some(level) || initialize_simulation {
+                queue.reprioritize(pos);
+            }
+            old
+        };
         if old != Some(level) {
             chunk_holder.update_highest_allowed_status(Some(level));
-        }
-        if old != Some(level) || initialize_simulation {
-            // Keep any queued generation task's priority in step with the new levels.
-            self.reprioritize_pending_generation_task(pos);
         }
         if chunk_holder.try_chunk(ChunkStatus::Empty).is_some() {
             let world = self.world_gen_context.world();

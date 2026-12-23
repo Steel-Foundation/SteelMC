@@ -185,7 +185,7 @@ fn generation_queue_reprioritize_tracks_level_changes() {
 }
 
 #[test]
-fn generation_queue_reprioritize_preserves_equal_priority_order() {
+fn generation_queue_reprioritize_joins_destination_tail() {
     init_vanilla_registry();
     let fixture = fresh_test_world("generation_queue_reprioritize_stability");
     let world = &fixture.world;
@@ -202,8 +202,7 @@ fn generation_queue_reprioritize_preserves_equal_priority_order() {
         queue.push(make_task(world, second_pos));
     }
 
-    // Give the later-enqueued chunk a simulation ticket, then revoke it so both
-    // return to the same normal priority. The original enqueue order must win.
+    // The first task leaves and then rejoins the normal priority queue.
     first_holder.set_simulation_level(Some(ChunkTicketLevel::MAX));
     world
         .chunk_map
@@ -217,7 +216,7 @@ fn generation_queue_reprioritize_preserves_equal_priority_order() {
         .lock()
         .reprioritize(first_pos);
 
-    assert_eq!(pop_all_positions(world), vec![first_pos, second_pos]);
+    assert_eq!(pop_all_positions(world), vec![second_pos, first_pos]);
     stop_chunk_tasks(world);
 }
 
@@ -277,7 +276,7 @@ fn generation_queue_concurrent_push_pop_conserves_tasks() {
 }
 
 #[test]
-fn generation_queue_drain_insertion_order_preserves_enqueue_order() {
+fn generation_queue_drain_live_preserves_priority_order() {
     init_vanilla_registry();
     let fixture = fresh_test_world("generation_queue_drain_insertion");
     let world = &fixture.world;
@@ -304,13 +303,9 @@ fn generation_queue_drain_insertion_order_preserves_enqueue_order() {
         queue.push(make_task(world, simulated_pos));
     }
 
-    let drained = world
-        .chunk_map
-        .pending_generation_tasks
-        .lock()
-        .drain_insertion_order();
+    let drained = world.chunk_map.pending_generation_tasks.lock().drain_live();
     let positions: Vec<ChunkPos> = drained.iter().map(|task| task.pos).collect();
-    assert_eq!(positions, vec![weak_pos, strong_pos, simulated_pos]);
+    assert_eq!(positions, vec![simulated_pos, strong_pos, weak_pos]);
     assert!(world.chunk_map.pending_generation_tasks.lock().is_empty());
     stop_chunk_tasks(world);
 }
@@ -341,7 +336,7 @@ fn generation_queue_pop_skips_superseded_entry() {
 }
 
 #[test]
-fn generation_queue_insertion_drain_skips_superseded_entry() {
+fn generation_queue_live_drain_skips_superseded_entry() {
     init_vanilla_registry();
     let fixture = fresh_test_world("generation_queue_superseded_insertion_drain");
     let world = &fixture.world;
@@ -360,7 +355,7 @@ fn generation_queue_insertion_drain_skips_superseded_entry() {
         queue.push(Arc::clone(&superseded));
         queue.push(Arc::clone(&other));
         queue.push(Arc::clone(&latest));
-        queue.drain_insertion_order()
+        queue.drain_live()
     };
 
     assert_eq!(drained.len(), 2);
@@ -371,7 +366,7 @@ fn generation_queue_insertion_drain_skips_superseded_entry() {
 }
 
 #[test]
-fn generation_queue_drain_cleans_up_superseded_and_latest_entries() {
+fn generation_queue_supersession_releases_the_old_task_immediately() {
     init_vanilla_registry();
     let fixture = fresh_test_world("generation_queue_superseded_drain");
     let world = &fixture.world;
@@ -385,11 +380,11 @@ fn generation_queue_drain_cleans_up_superseded_and_latest_entries() {
         let mut queue = world.chunk_map.pending_generation_tasks.lock();
         queue.push(Arc::clone(&superseded));
         queue.push(Arc::clone(&latest));
+        assert_eq!(Arc::strong_count(&superseded), 1);
     }
 
     world.chunk_map.stop_generation_refill_loop();
 
-    assert!(superseded.is_cancelled());
     assert!(latest.is_cancelled());
     assert!(world.chunk_map.pending_generation_tasks.lock().is_empty());
     stop_chunk_tasks(world);

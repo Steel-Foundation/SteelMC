@@ -1,39 +1,5 @@
-//! Incremental priority queue for pending chunk generation tasks.
-//!
-//! Replaces the per-refill `retain` + full `sort_by_cached_key` + `drain` with
-//! incremental operations. Its scheduling semantics are:
-//! - the most urgent task (lowest [`GenerationTaskPriority`]) pops first;
-//! - equal-priority tasks pop in FIFO enqueue order, because each entry keeps
-//!   the monotonically increasing sequence assigned at enqueue;
-//! - a queued task is re-prioritized when its holder's ticket levels change,
-//!   keeping its original enqueue seniority, and cancelled tasks never run.
-//!
-//! This preserves the started task set, but not every historical tie order:
-//! after an earlier contended refill or a cancelled-inflated queue length, the
-//! old remaining `Vec` could have a different order from original enqueue order.
-//!
-//! This does not mirror vanilla's `ChunkTaskPriorityQueue` exactly; the
-//! intentional differences are:
-//! - Vanilla `resortChunkTasks` removes a chunk from the old priority's
-//!   insertion-ordered map and re-inserts it into the target priority's map,
-//!   giving a not-already-present chunk a fresh tail position (it loses
-//!   seniority). Steel instead keeps the original enqueue seniority across
-//!   re-prioritization. This matches a stable sort of a freshly insertion-ordered
-//!   queue, but not necessarily the tie order left by earlier contended sorts.
-//! - Steel orders by the simulation-aware [`GenerationTaskPriority`] rather
-//!   than vanilla's single per-chunk queue level.
-//! - An all-fit refill (every queued task starts) drains the latest live entries
-//!   in enqueue order via [`GenerationTaskQueue::drain_insertion_order`]. This
-//!   preserves the old fast path on a freshly insertion-ordered queue; after
-//!   earlier contention or cancelled entries, the old remaining `Vec` order can
-//!   differ. Vanilla always pops in strict priority order.
-//!
-//! Priorities are sampled from the payload at enqueue and re-sampled by
-//! [`GenerationTaskQueue::reprioritize`] on the production level-change paths,
-//! so a stored priority never lags the holder state there.
-//!
-//! The queue is generic over the payload so benchmarks can drive the ordering
-//! logic with lightweight entries; production uses `Arc<ChunkGenerationTask>`.
+//! Pending tasks use Steel's simulation-aware priority. As in Java's
+//! `ChunkTaskPriorityQueue`, moving to another priority joins its tail.
 
 use std::collections::BTreeMap;
 use std::mem::take;
@@ -68,19 +34,9 @@ impl GenerationQueueTask for Arc<ChunkGenerationTask> {
     }
 }
 
-/// Queue key: `(priority, enqueue sequence)`. A lower priority value is more
-/// urgent; a lower sequence breaks equal-priority ties toward the earlier
-/// enqueue, which keeps the ordering stable.
 type QueueKey = (GenerationTaskPriority, u64);
 
-/// A pending-generation queue with incremental push/pop/re-prioritize.
-///
-/// `by_priority` holds every enqueued entry ordered by [`QueueKey`];
-/// `by_pos` indexes the latest entry per chunk position so a level change or
-/// a cancellation can find and update or remove exactly that entry. Entries
-/// superseded by a newer enqueue for the same position stay in `by_priority`
-/// until they reach the front and are skipped, so removal is amortized O(log
-/// n) instead of a full-queue retain.
+/// One pending task per chunk, ordered by priority then arrival at that priority.
 pub(crate) struct GenerationTaskQueue<T: GenerationQueueTask> {
     by_priority: BTreeMap<QueueKey, T>,
     by_pos: FxHashMap<ChunkPos, QueueKey>,
@@ -112,44 +68,33 @@ impl<T: GenerationQueueTask> GenerationTaskQueue<T> {
         let key = (task.priority(), self.next_seq);
         self.next_seq = self.next_seq.wrapping_add(1);
         self.by_priority.insert(key, task);
-        // A newer enqueue for the same position supersedes any older entry,
-        // which the pop loop then skips as stale.
-        self.by_pos.insert(pos, key);
+        if let Some(old) = self.by_pos.insert(pos, key) {
+            self.by_priority.remove(&old);
+        }
     }
 
-    /// Re-samples the priority of the pending task at `pos`, preserving its
-    /// original enqueue sequence so the equal-priority order stays stable.
-    /// No-ops when no live task is queued at `pos`.
+    /// Move to the tail only when the effective priority changes.
     pub(crate) fn reprioritize(&mut self, pos: ChunkPos) {
-        let Some(&old_key) = self.by_pos.get(&pos) else {
+        let Some(&key) = self.by_pos.get(&pos) else {
             return;
         };
-        let Some(task) = self.by_priority.remove(&old_key) else {
-            // The entry was already popped; drop the stale index entry.
-            self.by_pos.remove(&pos);
-            return;
-        };
-        if task.is_cancelled() {
-            self.by_pos.remove(&pos);
+        let task = &self.by_priority[&key];
+        if !task.is_cancelled() && task.priority() == key.0 {
             return;
         }
-        let new_key = (task.priority(), old_key.1);
-        self.by_priority.insert(new_key, task);
-        self.by_pos.insert(pos, new_key);
+        self.by_pos.remove(&pos);
+        if let Some(task) = self.by_priority.remove(&key)
+            && !task.is_cancelled()
+        {
+            self.push(task);
+        }
     }
 
-    /// Pops the most urgent live task, skipping cancelled and superseded
-    /// entries. Returns `None` when no live task remains.
+    /// Pops the most urgent live task.
     pub(crate) fn pop(&mut self) -> Option<T> {
         loop {
-            let (key, task) = self.by_priority.pop_first()?;
-            let pos = task.pos();
-            if self.by_pos.get(&pos) != Some(&key) {
-                // Superseded by a newer entry for this position; the index
-                // still points at that newer entry, so leave it alone.
-                continue;
-            }
-            self.by_pos.remove(&pos);
+            let (_, task) = self.by_priority.pop_first()?;
+            self.by_pos.remove(&task.pos());
             if task.is_cancelled() {
                 continue;
             }
@@ -157,31 +102,19 @@ impl<T: GenerationQueueTask> GenerationTaskQueue<T> {
         }
     }
 
-    /// Drains every queued entry, including cancelled and superseded ones.
+    /// Drains all pending tasks, including cancelled ones.
     pub(crate) fn drain(&mut self) -> Vec<T> {
         self.by_pos.clear();
         take(&mut self.by_priority).into_values().collect()
     }
 
-    /// Drains every live task in insertion (enqueue) order, dropping cancelled
-    /// and superseded entries.
-    ///
-    /// Used by the all-fit refill fast path, which historically skipped the
-    /// priority sort and drained the pending list in its current `Vec` order.
-    /// On a freshly insertion-ordered queue this is the same order; after an
-    /// earlier contended sort it can differ. Entries here are ordered by their
-    /// enqueue sequence, so re-prioritized tasks keep their original seniority.
-    /// Costs O(n log n) for the sequence sort while holding the queue lock; the
-    /// all-fit path only runs when the whole queue fits in the free slots.
-    pub(crate) fn drain_insertion_order(&mut self) -> Vec<T> {
-        let by_pos = take(&mut self.by_pos);
-        let mut live: Vec<(u64, T)> = take(&mut self.by_priority)
-            .into_iter()
-            .filter(|(key, task)| by_pos.get(&task.pos()) == Some(key) && !task.is_cancelled())
-            .map(|(key, task)| (key.1, task))
-            .collect();
-        live.sort_by_key(|(seq, _)| *seq);
-        live.into_iter().map(|(_, task)| task).collect()
+    /// Consuming the tree visits entries in priority order without a second sort.
+    pub(crate) fn drain_live(&mut self) -> Vec<T> {
+        self.by_pos.clear();
+        take(&mut self.by_priority)
+            .into_values()
+            .filter(|task| !task.is_cancelled())
+            .collect()
     }
 }
 
@@ -319,7 +252,12 @@ pub mod benchmark_support {
             queue.push(bench_task(index));
         }
         for index in 0..queue_size {
-            queue.reprioritize(ChunkPos::new(index as i32, 0));
+            let pos = ChunkPos::new(index as i32, 0);
+            let key = queue.by_pos[&pos];
+            if let Some(task) = queue.by_priority.get_mut(&key) {
+                task.priority = bench_task(index + 1).priority;
+            }
+            queue.reprioritize(pos);
         }
         black_box(queue.len())
     }
@@ -365,18 +303,7 @@ pub mod benchmark_support {
     /// Drains every task in strict priority order.
     #[must_use]
     pub fn all_fit_queue_priority_drain(fixture: &mut AllFitQueue) -> usize {
-        let mut drained = Vec::new();
-        while let Some(task) = fixture.queue.pop() {
-            drained.push(task);
-        }
-        black_box(drained.as_slice());
-        black_box(drained.len())
-    }
-
-    /// Drains every live task in insertion order.
-    #[must_use]
-    pub fn all_fit_queue_insertion_drain(fixture: &mut AllFitQueue) -> usize {
-        let drained = fixture.queue.drain_insertion_order();
+        let drained = fixture.queue.drain_live();
         black_box(drained.as_slice());
         black_box(drained.len())
     }
