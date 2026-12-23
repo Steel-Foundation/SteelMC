@@ -48,7 +48,7 @@ fn bench_reprioritize(c: &mut Criterion) {
 
 /// All-fit refill (batch >= queue): every queued task starts, so the previous
 /// code skipped the priority sort and drained in insertion order. Fixtures are
-/// built in unmeasured setup so only the three drain strategies are compared.
+/// built outside the timed region to isolate the cost of each drain.
 fn bench_all_fit(c: &mut Criterion) {
     let mut group = c.benchmark_group("generation_queue_all_fit");
     for size in QUEUE_SIZES {
