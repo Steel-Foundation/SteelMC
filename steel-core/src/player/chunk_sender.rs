@@ -148,6 +148,7 @@ pub struct PreparedBatch {
 /// Encoded chunk packet plus the holder and readiness generation it was built from.
 #[derive(Clone)]
 pub struct EncodedChunk {
+    compression_key: Option<(u32, i32)>,
     pos: ChunkPos,
     packet: EncodedPacket,
     content_revision: u64,
@@ -292,6 +293,7 @@ impl ChunkSender {
         compression: Option<CompressionInfo>,
         encoding_pool: &ThreadPool,
     ) -> Vec<EncodedChunk> {
+        let compression_key = compression.map(|info| (info.threshold.get(), info.level));
         let cached_chunks = &*cache;
         let computed = encoding_pool.install(|| {
             batch
@@ -302,6 +304,7 @@ impl ChunkSender {
                     let pos = prepared.pos;
 
                     if let Some(cached) = cached_chunks.get(&pos)
+                        && cached.compression_key == compression_key
                         && cached.is_current_for(prepared)
                     {
                         return (Some(cached.clone()), None);
@@ -331,6 +334,7 @@ impl ChunkSender {
                     {
                         return (
                             Some(EncodedChunk {
+                                compression_key,
                                 pos,
                                 packet,
                                 content_revision: revision_before,
@@ -382,6 +386,7 @@ impl ChunkSender {
                         _ => None,
                     };
                     let encoded = EncodedChunk {
+                        compression_key,
                         pos,
                         packet,
                         content_revision: revision_after,

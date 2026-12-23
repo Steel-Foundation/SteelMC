@@ -192,6 +192,10 @@ fn parallel_chunk_encoding_preserves_batch_order_and_cache_entries() {
     }
 
     let encoded_again = ChunkSender::encode_batch(&batch, &mut cache, None, &encoding_pool);
+    let compressed = ChunkSender::encode_batch(
+        &batch, &mut cache, Some(CompressionInfo::default()), &encoding_pool,
+    );
+    assert_ne!(encoded[0].packet.encoded_data, compressed[0].packet.encoded_data);
     for (first, second) in encoded.iter().zip(&encoded_again) {
         assert_eq!(first.pos, second.pos);
         assert!(Arc::ptr_eq(

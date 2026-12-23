@@ -1263,6 +1263,9 @@ impl FullChunkRef<'_> {
                         .chunk
                         .block_entity_storage()
                         .promote_staged(pos, expected_state, block_entity);
+                    if block_entity.is_some() {
+                        self.chunk.mark_content_changed();
+                    }
                     PendingPromotionCommit::Complete {
                         block_entity,
                         lifecycle_dispatchers,

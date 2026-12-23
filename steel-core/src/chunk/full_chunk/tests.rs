@@ -731,3 +731,19 @@ fn immediate_lookup_recovers_a_missing_implemented_entity() {
     assert_eq!(recovered.get_block_state(), sign);
     assert!(!recovered.is_removed());
 }
+
+#[test]
+fn promoting_a_pending_sign_invalidates_the_initial_chunk_packet() {
+    init_vanilla_registry();
+    init_behaviors();
+    let owner = test_chunk();
+    let chunk = FullChunkRef::from_full_context(&owner);
+    let pos = BlockPos::new(2, 3, 4);
+    let sign = vanilla_blocks::OAK_SIGN.default_state();
+    assert!(chunk.set_block_state(pos, sign, UpdateFlags::UPDATE_NONE).is_some());
+    assert!(chunk.remove_block_entity(pos));
+    chunk.set_pending_block_entity(pos);
+    let revision = owner.content_revision();
+    assert!(chunk.get_block_entity(pos).is_some());
+    assert_ne!(owner.content_revision(), revision);
+}
