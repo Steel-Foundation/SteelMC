@@ -955,10 +955,9 @@ impl FeatureDecorationRunner {
                         config,
                         placement,
                     ) {
-                        let dx = origin.x() - check_start.x();
-                        let dz = origin.z() - check_start.z();
                         let branch_height = f64::from(check_start.y())
-                            - f64::from(dx * dx + dz * dz).sqrt() * FANCY_BRANCH_SLOPE;
+                            - (origin.squared_distance_2d(check_start) as f64).sqrt()
+                                * FANCY_BRANCH_SLOPE;
                         let branch_top = if branch_height > f64::from(trunk_top) {
                             trunk_top
                         } else {

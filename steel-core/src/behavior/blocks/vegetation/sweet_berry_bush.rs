@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
 use rand::RngExt;
 
 use steel_macros::block_behavior;
@@ -207,7 +207,7 @@ impl SweetBerryBushBlock {
             entity.old_position() - entity.position()
         };
 
-        if movement.x * movement.x + movement.z * movement.z > 0.0
+        if movement.xz().length_squared() > 0.0
             && (movement.x.abs() >= DAMAGE_MOVEMENT_THRESHOLD
                 || movement.z.abs() >= DAMAGE_MOVEMENT_THRESHOLD)
         {
