@@ -740,7 +740,11 @@ fn promoting_a_pending_sign_invalidates_the_initial_chunk_packet() {
     let chunk = FullChunkRef::from_full_context(&owner);
     let pos = BlockPos::new(2, 3, 4);
     let sign = vanilla_blocks::OAK_SIGN.default_state();
-    assert!(chunk.set_block_state(pos, sign, UpdateFlags::UPDATE_NONE).is_some());
+    assert!(
+        chunk
+            .set_block_state(pos, sign, UpdateFlags::UPDATE_NONE)
+            .is_some()
+    );
     assert!(chunk.remove_block_entity(pos));
     chunk.set_pending_block_entity(pos);
     let revision = owner.content_revision();
