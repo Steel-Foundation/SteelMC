@@ -4,6 +4,7 @@ use steel_utils::{BlockPos, BlockStateId, ChunkPos};
 
 use crate::chunk::Chunk;
 use crate::chunk::chunk_holder::ChunkHolder;
+use crate::chunk::section::UnpackedBiomes;
 use crate::chunk::status::ChunkStatus;
 
 /// Marker for vanilla's atomic Terrain generation operation.
@@ -87,12 +88,9 @@ impl GenerationChunk<'_, TerrainPhase> {
         GenerationChunk::acquire_input(holder, ChunkStatus::Biomes)
     }
 
-    /// Copies the biomes of one column, indexed by relative Y, into `output`.
-    #[inline]
-    pub fn read_biome_column_into(self, local_x: usize, local_z: usize, output: &mut [u16]) {
-        self.chunk
-            .sections()
-            .read_biome_column_into(local_x, local_z, output);
+    /// Unpacks the chunk's biomes for repeated column reads.
+    pub(super) fn unpack_biomes(self) -> UnpackedBiomes {
+        self.chunk.sections().unpack_biomes()
     }
 
     /// Writes one column of terrain, given as relative Y and state.
@@ -106,6 +104,16 @@ impl GenerationChunk<'_, TerrainPhase> {
             local_z,
             blocks,
         );
+    }
+
+    /// Writes the whole chunk, given by column (X, then Z), then relative Y.
+    ///
+    /// Heightmaps stay unset until [`Self::prime_heightmaps`].
+    pub(super) fn write_blocks(self, columns: &[BlockStateId]) {
+        self.chunk
+            .sections()
+            .write_column_major_blocks(columns, self.height() as usize);
+        self.chunk.mark_dirty();
     }
 
     /// Marks a position for Vanilla generation postprocessing.

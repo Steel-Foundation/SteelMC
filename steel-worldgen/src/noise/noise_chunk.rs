@@ -14,7 +14,9 @@ use std::simd::f32x4;
 use glam::IVec3;
 
 use steel_utils::SIMD_BATCH;
-use steel_worldgen::density::{ColumnCache, DimensionNoises, NoiseSettings};
+use steel_worldgen::density::{
+    ChannelDependencyGates, ColumnCache, DimensionNoises, NoiseSettings,
+};
 
 use crate::noise::{Beardifier, CornerColumnStore};
 
@@ -27,6 +29,14 @@ const INTERPOLATION_LANES: usize = 4;
 const MAX_SLICE_LEN: usize = 256;
 /// The largest Vanilla noise cell height (overworld's is 8).
 const MAX_CELL_HEIGHT: usize = 16;
+/// Mathematically proven upper bound on `|BlendedNoise::compute|` (`sum(amp) < 1.0`, `|smeared_noise| <= 2.0001`).
+const BLENDED_NOISE_MAX_ABS: f32 = 2.01;
+/// Conservative negative margin for `sloped_cheese` air culling, well above f32 trilerp rounding error.
+const SLOPED_CHEESE_AIR_THRESHOLD: f32 = -1e-3;
+/// Corresponding `ch0` (`0.64 * sloped_cheese`) upper bound for guaranteed-air corners.
+const CH0_GUARANTEED_AIR_THRESHOLD: f32 = -6.4e-4;
+/// Exact constant `ch0` value at `y >= 256` (`-0.078125 * 0.64`).
+const OVERWORLD_TOP_CH0: f32 = -0.078_125_f32 * 0.64_f32;
 
 /// Stores density values at cell corners for a single chunk and provides
 /// trilinear interpolation between corners for block-level resolution.
@@ -265,11 +275,49 @@ impl<N: DimensionNoises> NoiseChunk<N> {
     /// at every interpolated block value, and that the beardifier cannot reach,
     /// are skipped without calling `place_block`: their density is non-positive,
     /// which the caller guarantees places nothing and changes no state there.
+    pub fn fill<F>(
+        &mut self,
+        noises: &N,
+        cache: &mut N::ColumnCache,
+        beardifier: Option<&Beardifier>,
+        unsampled_air_min_y: i32,
+        corner_columns: &CornerColumnStore,
+        place_block: F,
+    ) where
+        F: FnMut(usize, i32, usize, f32, &[f32], &mut N::ColumnCache),
+    {
+        if let Some(gates) = N::channel_dependency_gates()
+            && self.corners_y <= u64::BITS as usize
+            && self.cell_count_xz <= 4
+            && self.interp_count == 8
+        {
+            self.fill_tiered(
+                noises,
+                cache,
+                beardifier,
+                unsampled_air_min_y,
+                corner_columns,
+                gates,
+                place_block,
+            );
+        } else {
+            self.fill_every_channel(
+                noises,
+                cache,
+                beardifier,
+                unsampled_air_min_y,
+                corner_columns,
+                place_block,
+            );
+        }
+    }
+
+    /// [`Self::fill`] for dimensions without channel dependencies.
     #[expect(
         clippy::too_many_lines,
         reason = "keeps the cell interpolation and block traversal together"
     )]
-    pub fn fill<F>(
+    fn fill_every_channel<F>(
         &mut self,
         noises: &N,
         cache: &mut N::ColumnCache,
@@ -552,6 +600,913 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "evaluates one masked column pass without extra heap indirection"
+    )]
+    fn eval_masked_column<const CHANNEL_MASK: u16>(
+        noises: &N,
+        cache: &mut N::ColumnCache,
+        block_x: i32,
+        block_z: i32,
+        block_ys: &[i32],
+        blended_col: &[f32],
+        slice_col: &mut [f32],
+        mask: u64,
+        interp_count: usize,
+    ) {
+        if mask == 0 {
+            return;
+        }
+        cache.ensure(block_x, block_z, noises);
+
+        let mut indices = [0u8; 64];
+        let mut count = 0usize;
+        let mut rem = mask;
+        while rem != 0 {
+            let cy = rem.trailing_zeros() as usize;
+            rem &= rem - 1;
+            indices[count] = cy as u8;
+            count += 1;
+        }
+
+        let mut values = [0.0_f32; MAX_INTERP * SIMD_BATCH];
+        let mut offset = 0usize;
+        while offset + SIMD_BATCH <= count {
+            let mut ys = [0i32; SIMD_BATCH];
+            let mut blended = [0.0_f32; SIMD_BATCH];
+            for lane in 0..SIMD_BATCH {
+                let cy = usize::from(indices[offset + lane]);
+                ys[lane] = block_ys[cy];
+                blended[lane] = blended_col[cy];
+            }
+            noises.fill_cell_corner_densities_masked_y_simd::<SIMD_BATCH, CHANNEL_MASK>(
+                cache,
+                block_x,
+                ys,
+                block_z,
+                blended,
+                &mut values[..interp_count * SIMD_BATCH],
+            );
+            for lane in 0..SIMD_BATCH {
+                let base = usize::from(indices[offset + lane]) * MAX_INTERP;
+                let vbase = lane * interp_count;
+                for ch in 0..interp_count {
+                    if CHANNEL_MASK & (1_u16 << ch) != 0 {
+                        slice_col[base + ch] = values[vbase + ch];
+                    }
+                }
+            }
+            offset += SIMD_BATCH;
+        }
+
+        if SIMD_BATCH > 4 && offset + 4 <= count {
+            let mut ys = [0i32; 4];
+            let mut blended = [0.0_f32; 4];
+            for lane in 0..4 {
+                let cy = usize::from(indices[offset + lane]);
+                ys[lane] = block_ys[cy];
+                blended[lane] = blended_col[cy];
+            }
+            noises.fill_cell_corner_densities_masked_y_simd::<4, CHANNEL_MASK>(
+                cache,
+                block_x,
+                ys,
+                block_z,
+                blended,
+                &mut values[..interp_count * 4],
+            );
+            for lane in 0..4 {
+                let base = usize::from(indices[offset + lane]) * MAX_INTERP;
+                let vbase = lane * interp_count;
+                for ch in 0..interp_count {
+                    if CHANNEL_MASK & (1_u16 << ch) != 0 {
+                        slice_col[base + ch] = values[vbase + ch];
+                    }
+                }
+            }
+            offset += 4;
+        }
+
+        while offset < count {
+            let cy = usize::from(indices[offset]);
+            noises.fill_cell_corner_densities_masked::<CHANNEL_MASK>(
+                cache,
+                block_x,
+                block_ys[cy],
+                block_z,
+                blended_col[cy],
+                &mut values[..interp_count],
+            );
+            let base = cy * MAX_INTERP;
+            for ch in 0..interp_count {
+                if CHANNEL_MASK & (1_u16 << ch) != 0 {
+                    slice_col[base + ch] = values[ch];
+                }
+            }
+            offset += 1;
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "tiered dependency-gated noise evaluation keeps all bitmask passes together"
+    )]
+    fn fill_tiered<F>(
+        &mut self,
+        noises: &N,
+        cache: &mut N::ColumnCache,
+        beardifier: Option<&Beardifier>,
+        unsampled_air_min_y: i32,
+        corner_columns: &CornerColumnStore,
+        gates: ChannelDependencyGates,
+        mut place_block: F,
+    ) where
+        F: FnMut(usize, i32, usize, f32, &[f32], &mut N::ColumnCache),
+    {
+        const MAX_COLS: usize = 5;
+        const MAX_CELLS: usize = 4;
+        const MAX_CORNERS_Y: usize = 64;
+        const CH0_MASK: u16 = 1 << 0;
+        const CH1_MASK: u16 = 1 << 1;
+        const CH234_MASK: u16 = (1 << 2) | (1 << 3) | (1 << 4);
+        const CH5_MASK: u16 = 1 << 5;
+        const CH67_MASK: u16 = (1 << 6) | (1 << 7);
+
+        let cell_width = N::Settings::CELL_WIDTH;
+        let cell_height = N::Settings::CELL_HEIGHT;
+        let cell_count_xz = self.cell_count_xz;
+        let cell_count_y = self.cell_count_y;
+        let corners_y = self.corners_y;
+        let interp_count = self.interp_count;
+        let n_cols = cell_count_xz + 1;
+        let first_cell_x = self.first_cell_x;
+        let first_cell_z = self.first_cell_z;
+        let block_ys: &[i32] = &self.block_ys;
+        let y_count = cell_height as usize;
+        let all_cells_mask = (1_u64 << cell_count_y) - 1;
+
+        let mut blended_y_mask = 0_u64;
+        let mut air_cull_y_mask = 0_u64;
+        for (cy, &y) in block_ys.iter().enumerate() {
+            if y < gates.blended_y_max_exclusive {
+                blended_y_mask |= 1_u64 << cy;
+            }
+            if y >= gates.min_air_cull_y {
+                air_cull_y_mask |= 1_u64 << cy;
+            }
+        }
+
+        let mut iron_cell_mask = 0_u64;
+        let mut copper_cell_mask = 0_u64;
+        for cy in 0..cell_count_y {
+            let cell_min_y = (self.cell_min_y + cy as i32) * cell_height;
+            let cell_max_y = cell_min_y + cell_height;
+            if cell_max_y > gates.iron_y_min && cell_min_y < gates.iron_y_max_exclusive {
+                iron_cell_mask |= 1_u64 << cy;
+            }
+            if cell_max_y > gates.copper_y_min && cell_min_y < gates.copper_y_max_exclusive {
+                copper_cell_mask |= 1_u64 << cy;
+            }
+        }
+        let ore_vein_cell_mask = iron_cell_mask | copper_cell_mask;
+
+        let chunk_boundary = |cell: i32| cell.rem_euclid(cell_count_xz as i32) == 0;
+        let mut from_store = [[false; MAX_COLS]; MAX_COLS];
+        let mut users = [[1u8; MAX_COLS]; MAX_COLS];
+        let mut base_density = [[[0.0_f32; MAX_CORNERS_Y]; MAX_COLS]; MAX_COLS];
+        let mut blended_col = [[[0.0_f32; MAX_CORNERS_Y]; MAX_COLS]; MAX_COLS];
+        let mut air_corner = [[0_u64; MAX_COLS]; MAX_COLS];
+
+        // Step 1: Consume shared boundary columns or compute cheap base density (no 3D noise).
+        for cx in 0..n_cols {
+            let cell_x = first_cell_x + cx as i32;
+            let block_x = cell_x * cell_width;
+            let x_users: u8 = if chunk_boundary(cell_x) { 2 } else { 1 };
+            let slice = &mut *self.slices[cx];
+
+            for cz in 0..n_cols {
+                let cell_z = first_cell_z + cz as i32;
+                let block_z = cell_z * cell_width;
+                let col_users = x_users * if chunk_boundary(cell_z) { 2 } else { 1 };
+                users[cx][cz] = col_users;
+                let column_base = cz * corners_y * MAX_INTERP;
+                let column_len = corners_y * MAX_INTERP;
+                let col_slice = &mut slice[column_base..column_base + column_len];
+
+                if col_users > 1
+                    && corner_columns.consume((cell_x, cell_z), |stored| {
+                        for (corner, src) in col_slice
+                            .as_chunks_mut::<MAX_INTERP>()
+                            .0
+                            .iter_mut()
+                            .zip(stored.chunks_exact(interp_count))
+                        {
+                            corner[..interp_count].copy_from_slice(src);
+                        }
+                    })
+                {
+                    from_store[cx][cz] = true;
+                    let mut mask = 0_u64;
+                    for (cy, &y) in block_ys.iter().enumerate() {
+                        let c0 = col_slice[cy * MAX_INTERP];
+                        if y >= gates.min_air_cull_y
+                            && (c0.is_nan() || c0 <= CH0_GUARANTEED_AIR_THRESHOLD)
+                        {
+                            mask |= 1_u64 << cy;
+                        }
+                    }
+                    air_corner[cx][cz] = mask;
+                    continue;
+                }
+
+                for corner in col_slice.as_chunks_mut::<MAX_INTERP>().0 {
+                    corner[..interp_count].fill(f32::NAN);
+                }
+
+                cache.ensure(block_x, block_z, noises);
+                let has_base = noises.fill_sloped_cheese_base_column(
+                    cache,
+                    block_ys,
+                    &mut base_density[cx][cz][..corners_y],
+                );
+                let mut mask = 0_u64;
+                for (cy, &y) in block_ys.iter().enumerate() {
+                    if y >= gates.blended_y_max_exclusive {
+                        col_slice[cy * MAX_INTERP] = OVERWORLD_TOP_CH0;
+                        mask |= 1_u64 << cy;
+                    } else if has_base
+                        && y >= gates.min_air_cull_y
+                        && base_density[cx][cz][cy] + BLENDED_NOISE_MAX_ABS
+                            <= SLOPED_CHEESE_AIR_THRESHOLD
+                        && base_density[cx][cz][cy] >= -999_990.0
+                    {
+                        mask |= 1_u64 << cy;
+                    }
+                }
+                air_corner[cx][cz] = mask;
+            }
+        }
+
+        // Step 2: Cell air-cull eligibility and base-proven air cells.
+        let mut cell_can_air_cull = [[0_u64; MAX_CELLS]; MAX_CELLS];
+        let mut need_blended_corners = [[0_u64; MAX_COLS]; MAX_COLS];
+        let cull_min_y = unsampled_air_min_y.max(gates.min_air_cull_y);
+        for cx in 0..cell_count_xz {
+            let cell_min_x = (first_cell_x + cx as i32) * cell_width;
+            for cz in 0..cell_count_xz {
+                let cell_min_z = (first_cell_z + cz as i32) * cell_width;
+                let mut can_cull = 0_u64;
+                for cy in 0..cell_count_y {
+                    let cell_min_world_y = (self.cell_min_y + cy as i32) * cell_height;
+                    if cell_min_world_y >= cull_min_y
+                        && !beardifier.is_some_and(|beard| {
+                            beard.may_affect(
+                                IVec3::new(cell_min_x, cell_min_world_y, cell_min_z),
+                                IVec3::new(
+                                    cell_min_x + cell_width - 1,
+                                    cell_min_world_y + cell_height - 1,
+                                    cell_min_z + cell_width - 1,
+                                ),
+                            )
+                        })
+                    {
+                        can_cull |= 1_u64 << cy;
+                    }
+                }
+                cell_can_air_cull[cx][cz] = can_cull;
+
+                let corners_air = air_corner[cx][cz]
+                    & air_corner[cx + 1][cz]
+                    & air_corner[cx][cz + 1]
+                    & air_corner[cx + 1][cz + 1];
+                let base_air = corners_air & (corners_air >> 1) & can_cull;
+                let active = all_cells_mask & !base_air;
+                let touched = active | (active << 1);
+                need_blended_corners[cx][cz] |= touched;
+                need_blended_corners[cx + 1][cz] |= touched;
+                need_blended_corners[cx][cz + 1] |= touched;
+                need_blended_corners[cx + 1][cz + 1] |= touched;
+            }
+        }
+
+        // Step 3: Compute BlendedNoise only up to the highest needed Y per column,
+        // and refine air corners using exact sloped_cheese = base_density + blended.
+        for cx in 0..n_cols {
+            let block_x = (first_cell_x + cx as i32) * cell_width;
+            let slice = &*self.slices[cx];
+            for cz in 0..n_cols {
+                let needed = need_blended_corners[cx][cz];
+                if needed == 0 {
+                    continue;
+                }
+                let column_base = cz * corners_y * MAX_INTERP;
+                let mut missing = 0_u64;
+                let mut rem = needed & blended_y_mask;
+                while rem != 0 {
+                    let cy = rem.trailing_zeros() as usize;
+                    rem &= rem - 1;
+                    if slice[column_base + cy * MAX_INTERP].is_nan() {
+                        missing |= 1_u64 << cy;
+                    }
+                }
+                if missing == 0 {
+                    continue;
+                }
+
+                let block_z = (first_cell_z + cz as i32) * cell_width;
+                // Round up to a multiple of 4 (capped at corners_y) so `BlendedNoise::compute_grid_column`
+                // stays 100% on the prepared Y-grid with zero uncached scalar/2-lane tail fallbacks.
+                let raw_end_cy = missing.bit_width() as usize;
+                let max_blended_cy = blended_y_mask.bit_width() as usize;
+                let end_cy = ((raw_end_cy + 3) & !3).min(max_blended_cy);
+                noises.compute_noise_column(
+                    block_x,
+                    &block_ys[..end_cy],
+                    block_z,
+                    &mut blended_col[cx][cz][..end_cy],
+                );
+
+                if !from_store[cx][cz] {
+                    let mut check = missing & air_cull_y_mask;
+                    while check != 0 {
+                        let cy = check.trailing_zeros() as usize;
+                        check &= check - 1;
+                        let sc = base_density[cx][cz][cy] + blended_col[cx][cz][cy];
+                        if (-999_999.0..=SLOPED_CHEESE_AIR_THRESHOLD).contains(&sc) {
+                            air_corner[cx][cz] |= 1_u64 << cy;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Step 4: Recompute sloped-proven air cells and exact ch0 corners needed.
+        let mut sloped_air_cells = [[0_u64; MAX_CELLS]; MAX_CELLS];
+        let mut need_ch0 = [[0_u64; MAX_COLS]; MAX_COLS];
+        for cx in 0..cell_count_xz {
+            for cz in 0..cell_count_xz {
+                let corners_air = air_corner[cx][cz]
+                    & air_corner[cx + 1][cz]
+                    & air_corner[cx][cz + 1]
+                    & air_corner[cx + 1][cz + 1];
+                let air = corners_air & (corners_air >> 1) & cell_can_air_cull[cx][cz];
+                sloped_air_cells[cx][cz] = air;
+                let active = all_cells_mask & !air;
+                let touched = active | (active << 1);
+                need_ch0[cx][cz] |= touched;
+                need_ch0[cx + 1][cz] |= touched;
+                need_ch0[cx][cz + 1] |= touched;
+                need_ch0[cx + 1][cz + 1] |= touched;
+            }
+        }
+
+        // Step 5: Evaluate channel 0 only for corners touching non-sloped-air cells,
+        // partitioning shallow vs deep corners so SIMD batches don't straddle the 1.5625 split.
+        for cx in 0..n_cols {
+            let block_x = (first_cell_x + cx as i32) * cell_width;
+            let slice = &mut *self.slices[cx];
+            for cz in 0..n_cols {
+                let column_base = cz * corners_y * MAX_INTERP;
+                let col_slice = &mut slice[column_base..column_base + corners_y * MAX_INTERP];
+                let mut missing = 0_u64;
+                let mut rem = need_ch0[cx][cz];
+                while rem != 0 {
+                    let cy = rem.trailing_zeros() as usize;
+                    rem &= rem - 1;
+                    if col_slice[cy * MAX_INTERP].is_nan() {
+                        missing |= 1_u64 << cy;
+                    }
+                }
+                if missing == 0 {
+                    continue;
+                }
+                let block_z = (first_cell_z + cz as i32) * cell_width;
+                if from_store[cx][cz] {
+                    Self::eval_masked_column::<CH0_MASK>(
+                        noises,
+                        cache,
+                        block_x,
+                        block_z,
+                        block_ys,
+                        &blended_col[cx][cz],
+                        col_slice,
+                        missing,
+                        interp_count,
+                    );
+                } else {
+                    let mut shallow = 0_u64;
+                    let mut other = 0_u64;
+                    let mut m = missing;
+                    while m != 0 {
+                        let cy = m.trailing_zeros() as usize;
+                        m &= m - 1;
+                        let y = block_ys[cy];
+                        let sc = base_density[cx][cz][cy] + blended_col[cx][cz][cy];
+                        if (-40..=240).contains(&y) && (-1_000_000.0..1.5625).contains(&sc) {
+                            shallow |= 1_u64 << cy;
+                        } else {
+                            other |= 1_u64 << cy;
+                        }
+                    }
+                    Self::eval_masked_column::<CH0_MASK>(
+                        noises,
+                        cache,
+                        block_x,
+                        block_z,
+                        block_ys,
+                        &blended_col[cx][cz],
+                        col_slice,
+                        shallow,
+                        interp_count,
+                    );
+                    Self::eval_masked_column::<CH0_MASK>(
+                        noises,
+                        cache,
+                        block_x,
+                        block_z,
+                        block_ys,
+                        &blended_col[cx][cz],
+                        col_slice,
+                        other,
+                        interp_count,
+                    );
+                }
+            }
+        }
+
+        // Step 6: Compute exact non-positive ch0 air cells and Tier-1 masks for ch1 (noodle) & ch5 (ore vein).
+        let mut nonpos_ch0 = [[0_u64; MAX_COLS]; MAX_COLS];
+        for cx in 0..n_cols {
+            let slice = &*self.slices[cx];
+            for (cz, slot) in nonpos_ch0[cx].iter_mut().enumerate().take(n_cols) {
+                let column_base = cz * corners_y * MAX_INTERP;
+                let mut mask = 0_u64;
+                for cy in 0..corners_y {
+                    let c0 = slice[column_base + cy * MAX_INTERP];
+                    if c0 <= 0.0 {
+                        mask |= 1_u64 << cy;
+                    }
+                }
+                *slot = mask;
+            }
+        }
+
+        let mut exact_air_cells = [[0_u64; MAX_CELLS]; MAX_CELLS];
+        let mut need_ch1 = [[0_u64; MAX_COLS]; MAX_COLS];
+        let mut need_ch5 = [[0_u64; MAX_COLS]; MAX_COLS];
+        for cx in 0..cell_count_xz {
+            let cell_min_x = (first_cell_x + cx as i32) * cell_width;
+            for cz in 0..cell_count_xz {
+                let cell_min_z = (first_cell_z + cz as i32) * cell_width;
+                let mut exact_cull = cell_can_air_cull[cx][cz];
+                if unsampled_air_min_y < gates.min_air_cull_y {
+                    for cy in 0..cell_count_y {
+                        let cell_min_world_y = (self.cell_min_y + cy as i32) * cell_height;
+                        if cell_min_world_y >= unsampled_air_min_y
+                            && cell_min_world_y < gates.min_air_cull_y
+                            && !beardifier.is_some_and(|beard| {
+                                beard.may_affect(
+                                    IVec3::new(cell_min_x, cell_min_world_y, cell_min_z),
+                                    IVec3::new(
+                                        cell_min_x + cell_width - 1,
+                                        cell_min_world_y + cell_height - 1,
+                                        cell_min_z + cell_width - 1,
+                                    ),
+                                )
+                            })
+                        {
+                            exact_cull |= 1_u64 << cy;
+                        }
+                    }
+                }
+                let nonpos_4 = nonpos_ch0[cx][cz]
+                    & nonpos_ch0[cx + 1][cz]
+                    & nonpos_ch0[cx][cz + 1]
+                    & nonpos_ch0[cx + 1][cz + 1];
+                exact_air_cells[cx][cz] =
+                    sloped_air_cells[cx][cz] | (nonpos_4 & (nonpos_4 >> 1) & exact_cull);
+
+                let active = all_cells_mask & !sloped_air_cells[cx][cz];
+                let touched_noodle = active | (active << 1);
+                need_ch1[cx][cz] |= touched_noodle;
+                need_ch1[cx + 1][cz] |= touched_noodle;
+                need_ch1[cx][cz + 1] |= touched_noodle;
+                need_ch1[cx + 1][cz + 1] |= touched_noodle;
+
+                let vein_cells = active & ore_vein_cell_mask;
+                let touched_vein = vein_cells | (vein_cells << 1);
+                need_ch5[cx][cz] |= touched_vein;
+                need_ch5[cx + 1][cz] |= touched_vein;
+                need_ch5[cx][cz + 1] |= touched_vein;
+                need_ch5[cx + 1][cz + 1] |= touched_vein;
+            }
+        }
+
+        // Evaluate ch1 and ch5 only where missing.
+        for cx in 0..n_cols {
+            let block_x = (first_cell_x + cx as i32) * cell_width;
+            let slice = &mut *self.slices[cx];
+            for cz in 0..n_cols {
+                let block_z = (first_cell_z + cz as i32) * cell_width;
+                let column_base = cz * corners_y * MAX_INTERP;
+                let col_slice = &mut slice[column_base..column_base + corners_y * MAX_INTERP];
+
+                let mut m1 = 0_u64;
+                let mut rem = need_ch1[cx][cz];
+                while rem != 0 {
+                    let cy = rem.trailing_zeros() as usize;
+                    rem &= rem - 1;
+                    if col_slice[cy * MAX_INTERP + gates.noodle_gate_channel].is_nan() {
+                        m1 |= 1_u64 << cy;
+                    }
+                }
+                Self::eval_masked_column::<CH1_MASK>(
+                    noises,
+                    cache,
+                    block_x,
+                    block_z,
+                    block_ys,
+                    &blended_col[cx][cz],
+                    col_slice,
+                    m1,
+                    interp_count,
+                );
+
+                let mut m5 = 0_u64;
+                let mut rem = need_ch5[cx][cz];
+                while rem != 0 {
+                    let cy = rem.trailing_zeros() as usize;
+                    rem &= rem - 1;
+                    if col_slice[cy * MAX_INTERP + gates.ore_vein_gate_channel].is_nan() {
+                        m5 |= 1_u64 << cy;
+                    }
+                }
+                Self::eval_masked_column::<CH5_MASK>(
+                    noises,
+                    cache,
+                    block_x,
+                    block_z,
+                    block_ys,
+                    &blended_col[cx][cz],
+                    col_slice,
+                    m5,
+                    interp_count,
+                );
+            }
+        }
+
+        // Step 7: Determine active noodle/vein cells and evaluate Tier-2 channels ch2..=4 & ch6..=7.
+        let mut noodle_inactive_corner = [[0_u64; MAX_COLS]; MAX_COLS];
+        let mut iron_active_corner = [[0_u64; MAX_COLS]; MAX_COLS];
+        let mut copper_active_corner = [[0_u64; MAX_COLS]; MAX_COLS];
+        for cx in 0..n_cols {
+            let slice = &*self.slices[cx];
+            for cz in 0..n_cols {
+                let column_base = cz * corners_y * MAX_INTERP;
+                let mut n_inact = 0_u64;
+                let mut iron_act = 0_u64;
+                let mut copper_act = 0_u64;
+                for cy in 0..corners_y {
+                    let c1 = slice[column_base + cy * MAX_INTERP + gates.noodle_gate_channel];
+                    if (gates.noodle_inactive_min..=gates.noodle_inactive_max).contains(&c1) {
+                        n_inact |= 1_u64 << cy;
+                    }
+                    let c5 = slice[column_base + cy * MAX_INTERP + gates.ore_vein_gate_channel];
+                    if c5 <= -gates.ore_vein_inactive_abs {
+                        iron_act |= 1_u64 << cy;
+                    }
+                    if c5 >= gates.ore_vein_inactive_abs {
+                        copper_act |= 1_u64 << cy;
+                    }
+                }
+                noodle_inactive_corner[cx][cz] = n_inact;
+                iron_active_corner[cx][cz] = iron_act;
+                copper_active_corner[cx][cz] = copper_act;
+            }
+        }
+
+        let mut noodle_active_cells = [[0_u64; MAX_CELLS]; MAX_CELLS];
+        let mut vein_active_cells = [[0_u64; MAX_CELLS]; MAX_CELLS];
+        let mut need_ch234 = [[0_u64; MAX_COLS]; MAX_COLS];
+        let mut need_ch67 = [[0_u64; MAX_COLS]; MAX_COLS];
+        for cx in 0..cell_count_xz {
+            for cz in 0..cell_count_xz {
+                let active = all_cells_mask & !sloped_air_cells[cx][cz];
+                let n_inact_4 = noodle_inactive_corner[cx][cz]
+                    & noodle_inactive_corner[cx + 1][cz]
+                    & noodle_inactive_corner[cx][cz + 1]
+                    & noodle_inactive_corner[cx + 1][cz + 1];
+                let n_act = active & !(n_inact_4 & (n_inact_4 >> 1));
+                noodle_active_cells[cx][cz] = n_act;
+                let touched_n = n_act | (n_act << 1);
+                need_ch234[cx][cz] |= touched_n;
+                need_ch234[cx + 1][cz] |= touched_n;
+                need_ch234[cx][cz + 1] |= touched_n;
+                need_ch234[cx + 1][cz + 1] |= touched_n;
+
+                let iron_4 = iron_active_corner[cx][cz]
+                    | iron_active_corner[cx + 1][cz]
+                    | iron_active_corner[cx][cz + 1]
+                    | iron_active_corner[cx + 1][cz + 1];
+                let copper_4 = copper_active_corner[cx][cz]
+                    | copper_active_corner[cx + 1][cz]
+                    | copper_active_corner[cx][cz + 1]
+                    | copper_active_corner[cx + 1][cz + 1];
+                let v_act = active
+                    & (((iron_4 | (iron_4 >> 1)) & iron_cell_mask)
+                        | ((copper_4 | (copper_4 >> 1)) & copper_cell_mask));
+                vein_active_cells[cx][cz] = v_act;
+                let touched_v = v_act | (v_act << 1);
+                need_ch67[cx][cz] |= touched_v;
+                need_ch67[cx + 1][cz] |= touched_v;
+                need_ch67[cx][cz + 1] |= touched_v;
+                need_ch67[cx + 1][cz + 1] |= touched_v;
+            }
+        }
+
+        for cx in 0..n_cols {
+            let block_x = (first_cell_x + cx as i32) * cell_width;
+            let slice = &mut *self.slices[cx];
+            for cz in 0..n_cols {
+                let block_z = (first_cell_z + cz as i32) * cell_width;
+                let column_base = cz * corners_y * MAX_INTERP;
+                let col_slice = &mut slice[column_base..column_base + corners_y * MAX_INTERP];
+
+                let mut m234 = 0_u64;
+                let mut rem = need_ch234[cx][cz];
+                while rem != 0 {
+                    let cy = rem.trailing_zeros() as usize;
+                    rem &= rem - 1;
+                    if col_slice[cy * MAX_INTERP + 2].is_nan() {
+                        m234 |= 1_u64 << cy;
+                    }
+                }
+                Self::eval_masked_column::<CH234_MASK>(
+                    noises,
+                    cache,
+                    block_x,
+                    block_z,
+                    block_ys,
+                    &blended_col[cx][cz],
+                    col_slice,
+                    m234,
+                    interp_count,
+                );
+
+                let mut m67 = 0_u64;
+                let mut rem = need_ch67[cx][cz];
+                while rem != 0 {
+                    let cy = rem.trailing_zeros() as usize;
+                    rem &= rem - 1;
+                    if col_slice[cy * MAX_INTERP + 6].is_nan() {
+                        m67 |= 1_u64 << cy;
+                    }
+                }
+                Self::eval_masked_column::<CH67_MASK>(
+                    noises,
+                    cache,
+                    block_x,
+                    block_z,
+                    block_ys,
+                    &blended_col[cx][cz],
+                    col_slice,
+                    m67,
+                    interp_count,
+                );
+            }
+        }
+
+        // Step 8: Share newly computed boundary columns with neighboring chunks.
+        for cx in 0..n_cols {
+            let cell_x = first_cell_x + cx as i32;
+            let slice = &*self.slices[cx];
+            for cz in 0..n_cols {
+                if from_store[cx][cz] || users[cx][cz] <= 1 {
+                    continue;
+                }
+                let cell_z = first_cell_z + cz as i32;
+                let column_base = cz * corners_y * MAX_INTERP;
+                let column_len = corners_y * MAX_INTERP;
+                corner_columns.produce((cell_x, cell_z), users[cx][cz], || {
+                    slice[column_base..column_base + column_len]
+                        .as_chunks::<MAX_INTERP>()
+                        .0
+                        .iter()
+                        .flat_map(|corner| &corner[..interp_count])
+                        .copied()
+                        .collect()
+                });
+            }
+        }
+
+        // Step 9: Trilinear interpolation with scalar ch0 fast-path for ~75% of active cells.
+        let inv_height_scalar = 1.0_f32 / cell_height as f32;
+        let inverse_height = f32x4::splat(inv_height_scalar);
+        // Interpolated along X first, matching vanilla's X/Z/Y arithmetic.
+        let mut x_ch0 = [[[0.0_f32; 2]; MAX_CORNERS_Y]; 4];
+        let mut x_vec = [[[[f32x4::splat(0.0); 2]; 2]; MAX_CORNERS_Y]; 4];
+        let mut ch0_ys = [0.0_f32; MAX_CELL_HEIGHT];
+        let mut values_by_y = [[0.0_f32; MAX_INTERP]; MAX_CELL_HEIGHT];
+        let mut beard_column = beardifier.map(|_| vec![0.0_f32; cell_count_y * y_count]);
+
+        for cell_x_idx in 0..cell_count_xz {
+            let s0: &[f32] = &self.slices[cell_x_idx][..];
+            let s1: &[f32] = &self.slices[cell_x_idx + 1][..];
+            let cell_min_x = (first_cell_x + cell_x_idx as i32) * cell_width;
+
+            for cell_z_idx in 0..cell_count_xz {
+                let active = all_cells_mask & !sloped_air_cells[cell_x_idx][cell_z_idx];
+                if active == 0 {
+                    continue;
+                }
+
+                let z0_base = cell_z_idx * corners_y;
+                let z1_base = (cell_z_idx + 1) * corners_y;
+                let cell_min_z = (first_cell_z + cell_z_idx as i32) * cell_width;
+                let noodle_act = noodle_active_cells[cell_x_idx][cell_z_idx];
+                let vein_act = vein_active_cells[cell_x_idx][cell_z_idx];
+                let exact_air = exact_air_cells[cell_x_idx][cell_z_idx];
+
+                let touched_ch0 = active | (active << 1);
+                let touched_b0 = noodle_act | (noodle_act << 1);
+                let touched_b1 = (noodle_act | vein_act) | ((noodle_act | vein_act) << 1);
+
+                for x_in_cell in 0..cell_width as usize {
+                    let end_x = x_in_cell as f32 / cell_width as f32;
+                    let start_x = 1.0 - end_x;
+                    let end_x_v = f32x4::splat(end_x);
+                    let start_x_v = f32x4::splat(start_x);
+
+                    let mut rem = touched_ch0;
+                    while rem != 0 {
+                        let cy = rem.trailing_zeros() as usize;
+                        rem &= rem - 1;
+                        let i0 = (z0_base + cy) * MAX_INTERP;
+                        let i1 = (z1_base + cy) * MAX_INTERP;
+                        let l0 = s0[i0];
+                        let l1 = s0[i1];
+                        let r0 = s1[i0];
+                        let r1 = s1[i1];
+                        x_ch0[x_in_cell][cy] =
+                            [start_x * l0 + end_x * r0, start_x * l1 + end_x * r1];
+                    }
+
+                    let mut rem = touched_b0;
+                    while rem != 0 {
+                        let cy = rem.trailing_zeros() as usize;
+                        rem &= rem - 1;
+                        let i0 = (z0_base + cy) * MAX_INTERP;
+                        let i1 = (z1_base + cy) * MAX_INTERP;
+                        let l0 = f32x4::from_slice(&s0[i0..i0 + 4]);
+                        let l1 = f32x4::from_slice(&s0[i1..i1 + 4]);
+                        let r0 = f32x4::from_slice(&s1[i0..i0 + 4]);
+                        let r1 = f32x4::from_slice(&s1[i1..i1 + 4]);
+                        x_vec[x_in_cell][cy][0] =
+                            [start_x_v * l0 + end_x_v * r0, start_x_v * l1 + end_x_v * r1];
+                    }
+
+                    let mut rem = touched_b1;
+                    while rem != 0 {
+                        let cy = rem.trailing_zeros() as usize;
+                        rem &= rem - 1;
+                        let i0 = (z0_base + cy) * MAX_INTERP + 4;
+                        let i1 = (z1_base + cy) * MAX_INTERP + 4;
+                        let l0 = f32x4::from_slice(&s0[i0..i0 + 4]);
+                        let l1 = f32x4::from_slice(&s0[i1..i1 + 4]);
+                        let r0 = f32x4::from_slice(&s1[i0..i0 + 4]);
+                        let r1 = f32x4::from_slice(&s1[i1..i1 + 4]);
+                        x_vec[x_in_cell][cy][1] =
+                            [start_x_v * l0 + end_x_v * r0, start_x_v * l1 + end_x_v * r1];
+                    }
+                }
+
+                for x_in_cell in 0..cell_width {
+                    let local_x = (cell_x_idx as i32 * cell_width + x_in_cell) as usize;
+                    let x_idx = x_in_cell as usize;
+
+                    for z_in_cell in 0..cell_width {
+                        let end_z = z_in_cell as f32 / cell_width as f32;
+                        let start_z = 1.0 - end_z;
+                        let end_z_v = f32x4::splat(end_z);
+                        let start_z_v = f32x4::splat(start_z);
+                        let local_z = (cell_z_idx as i32 * cell_width + z_in_cell) as usize;
+                        if let Some((beard, samples)) = beardifier.zip(beard_column.as_mut()) {
+                            beard.fill_column(
+                                cell_min_x + x_in_cell,
+                                cell_min_z + z_in_cell,
+                                self.cell_min_y * cell_height,
+                                samples,
+                            );
+                        }
+
+                        // Walk active cells top-to-bottom matching Vanilla's `(0..cell_count_y).rev()`.
+                        let mut rem_cells = active;
+                        while rem_cells != 0 {
+                            let cell_y_idx = (u64::BITS - 1 - rem_cells.leading_zeros()) as usize;
+                            let bit = 1_u64 << cell_y_idx;
+                            rem_cells &= !bit;
+
+                            let cell_world_y = (self.cell_min_y + cell_y_idx as i32) * cell_height;
+                            let has_noodle = noodle_act & bit != 0;
+                            let has_vein = vein_act & bit != 0;
+                            let check_exact_air = exact_air & bit != 0;
+
+                            if !has_noodle && !has_vein {
+                                let [v00, v01] = x_ch0[x_idx][cell_y_idx];
+                                let [v10, v11] = x_ch0[x_idx][cell_y_idx + 1];
+                                let v0 = start_z * v00 + end_z * v01;
+                                let v1 = start_z * v10 + end_z * v11;
+                                let step = (v1 - v0) * inv_height_scalar;
+                                let mut all_nonpos = true;
+                                for (y, slot) in ch0_ys.iter_mut().take(y_count).enumerate() {
+                                    let value = v0 + step * y as f32;
+                                    *slot = value;
+                                    all_nonpos &= value <= 0.0;
+                                }
+                                if check_exact_air && all_nonpos {
+                                    continue;
+                                }
+                                for y_in_cell in (0..y_count).rev() {
+                                    let c = ch0_ys[y_in_cell].clamp(-1.0, 1.0);
+                                    let mut density = (c / 2.0 - c * c * c / 24.0) + 0.0;
+                                    if let Some(samples) = &beard_column {
+                                        density += samples[cell_y_idx * y_count + y_in_cell];
+                                    }
+                                    place_block(
+                                        local_x,
+                                        cell_world_y + y_in_cell as i32,
+                                        local_z,
+                                        density,
+                                        &[],
+                                        cache,
+                                    );
+                                }
+                                continue;
+                            }
+
+                            if has_noodle {
+                                let [v00, v01] = x_vec[x_idx][cell_y_idx][0];
+                                let [v10, v11] = x_vec[x_idx][cell_y_idx + 1][0];
+                                let v0 = start_z_v * v00 + end_z_v * v01;
+                                let v1 = start_z_v * v10 + end_z_v * v11;
+                                let step = (v1 - v0) * inverse_height;
+                                for (y, values) in values_by_y.iter_mut().take(y_count).enumerate()
+                                {
+                                    let value = v0 + step * f32x4::splat(y as f32);
+                                    values[0..4].copy_from_slice(&value.to_array());
+                                }
+                            } else {
+                                let [v00, v01] = x_ch0[x_idx][cell_y_idx];
+                                let [v10, v11] = x_ch0[x_idx][cell_y_idx + 1];
+                                let v0 = start_z * v00 + end_z * v01;
+                                let v1 = start_z * v10 + end_z * v11;
+                                let step = (v1 - v0) * inv_height_scalar;
+                                for (y, values) in values_by_y.iter_mut().take(y_count).enumerate()
+                                {
+                                    values[0] = v0 + step * y as f32;
+                                }
+                            }
+
+                            if check_exact_air
+                                && values_by_y[..y_count].iter().all(|values| values[0] <= 0.0)
+                            {
+                                continue;
+                            }
+
+                            let [v00, v01] = x_vec[x_idx][cell_y_idx][1];
+                            let [v10, v11] = x_vec[x_idx][cell_y_idx + 1][1];
+                            let v0 = start_z_v * v00 + end_z_v * v01;
+                            let v1 = start_z_v * v10 + end_z_v * v11;
+                            let step = (v1 - v0) * inverse_height;
+                            for (y, values) in values_by_y.iter_mut().take(y_count).enumerate() {
+                                let value = v0 + step * f32x4::splat(y as f32);
+                                values[4..8].copy_from_slice(&value.to_array());
+                            }
+
+                            for y_in_cell in (0..y_count).rev() {
+                                let world_y = cell_world_y + y_in_cell as i32;
+                                let interpolated = &values_by_y[y_in_cell][..interp_count];
+                                let mut density = if has_noodle {
+                                    noises.combine_interpolated(cache, interpolated, 0, world_y, 0)
+                                } else {
+                                    let c = interpolated[0].clamp(-1.0, 1.0);
+                                    (c / 2.0 - c * c * c / 24.0) + 0.0
+                                };
+                                if let Some(samples) = &beard_column {
+                                    density += samples[cell_y_idx * y_count + y_in_cell];
+                                }
+                                let vein_slice = if has_vein { interpolated } else { &[] };
+                                place_block(local_x, world_y, local_z, density, vein_slice, cache);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn channels_are_nonpositive(values_by_y: &[[f32; MAX_INTERP]], channels: &[usize]) -> bool {
         values_by_y
             .iter()
@@ -561,14 +1516,17 @@ impl<N: DimensionNoises> NoiseChunk<N> {
 
 #[cfg(test)]
 mod tests {
+    use steel_registry::init_vanilla_registry;
     use steel_utils::random::{Random, legacy_random::LegacyRandom, xoroshiro::Xoroshiro};
 
     use super::NoiseChunk;
     use crate::density::{ColumnCache, DimensionNoises, NoiseSettings};
     use crate::density_functions::{
-        end::EndNoises, nether::NetherNoises, overworld::OverworldNoises,
+        end::EndNoises,
+        nether::NetherNoises,
+        overworld::{OverworldColumnCache, OverworldNoiseSettings, OverworldNoises},
     };
-    use crate::noise::CornerColumnStore;
+    use crate::noise::{CornerColumnStore, OreVeinifier};
     use crate::noise_parameters::get_noise_parameters;
 
     type Visit = ((usize, i32, usize), u32);
@@ -673,6 +1631,72 @@ mod tests {
             &values_by_y,
             &[0],
         ));
+    }
+
+    /// Gating channels on each other must not change any density or ore vein.
+    #[test]
+    fn tiered_fill_matches_evaluating_every_channel() {
+        type Block = ((usize, i32, usize), u32, u32);
+
+        init_vanilla_registry();
+        let seed = 1;
+        let noises = create_noises::<OverworldNoises>();
+        let veinifier = OreVeinifier::new(&Xoroshiro::from_seed(seed).next_positional());
+        let vein_max_y =
+            OverworldNoiseSettings::MIN_Y + OverworldNoises::material_ore_vein_height() as i32;
+
+        let mut vein_blocks = 0;
+        for (chunk_x, chunk_z) in [(0, 0), (-300, -120), (126, 112), (91, 77), (77, 133)] {
+            let (min_x, min_z) = (chunk_x * 16, chunk_z * 16);
+            let [tiered, every_channel] = [true, false].map(|is_tiered| {
+                let mut noise_chunk = NoiseChunk::<OverworldNoises>::new(min_x, min_z);
+                let mut cache = OverworldColumnCache::default();
+                cache.init_terrain_grid(min_x, min_z, &noises);
+                let mut vein_cache = OverworldColumnCache::default();
+                let mut blocks = Vec::<Block>::new();
+                let place_block = |x: usize,
+                                   y: i32,
+                                   z: usize,
+                                   density: f32,
+                                   interpolated: &[f32],
+                                   _: &mut OverworldColumnCache| {
+                    let veins = if interpolated.is_empty() || y >= vein_max_y {
+                        0
+                    } else {
+                        noises.eval_material_ore_vein_decisions(
+                            &mut vein_cache,
+                            &veinifier,
+                            interpolated,
+                            min_x + x as i32,
+                            y,
+                            min_z + z as i32,
+                        )
+                    };
+                    blocks.push(((x, y, z), density.to_bits(), veins));
+                };
+                let corners = CornerColumnStore::default();
+                if is_tiered {
+                    noise_chunk.fill(&noises, &mut cache, None, i32::MAX, &corners, place_block);
+                } else {
+                    noise_chunk.fill_every_channel(
+                        &noises,
+                        &mut cache,
+                        None,
+                        i32::MAX,
+                        &corners,
+                        place_block,
+                    );
+                }
+                blocks
+            });
+
+            assert_eq!(tiered.len(), every_channel.len());
+            for (tiered, expected) in tiered.iter().zip(&every_channel) {
+                assert_eq!(tiered, expected, "chunk ({chunk_x}, {chunk_z})");
+            }
+            vein_blocks += tiered.iter().filter(|(_, _, veins)| *veins != 0).count();
+        }
+        assert!(vein_blocks > 0, "no chunk contained an ore vein");
     }
 
     #[test]

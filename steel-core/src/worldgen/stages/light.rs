@@ -9,8 +9,8 @@ use crate::chunk::{
     chunk_pyramid::ChunkStep,
     light::{
         BlockLightChunkEdgeChecks, LightCacheLayout, LightCacheSetupRadius, LightLayer,
-        LightSectionRange, LightWorkset, SkyLightChunkEdgeChecks, propagate_block_light_chunk,
-        propagate_sky_light_chunk,
+        LightSectionRange, LightWorkset, SkyLightChunkEdgeChecks,
+        propagate_block_light_chunk_with_caches, propagate_sky_light_chunk_with_caches,
     },
     status::ChunkStatus,
 };
@@ -84,18 +84,30 @@ fn run_light_stage(
 
     resolve_generated_leaf_distances(&workset, holder);
 
-    let sky_updates = if has_skylight {
-        match propagate_sky_light_chunk(&workset, SkyLightChunkEdgeChecks::Required) {
-            Ok(result) => result.updated_sections,
-            Err(error) => panic!("sky light chunk propagation failed: {error:?}"),
-        }
-    } else {
-        Vec::new()
-    };
-    let block_result = propagate_block_light_chunk(&workset, BlockLightChunkEdgeChecks::Required)
-        .expect("block light chunk propagation failed");
+    workset.with_chunk_read_cache(|chunk_cache| {
+        chunk_cache.with_section_read_cache(|section_cache| {
+            let sky_updates = if has_skylight {
+                match propagate_sky_light_chunk_with_caches(
+                    chunk_cache,
+                    section_cache,
+                    SkyLightChunkEdgeChecks::Skipped,
+                ) {
+                    Ok(result) => result.updated_sections,
+                    Err(error) => panic!("sky light chunk propagation failed: {error:?}"),
+                }
+            } else {
+                Vec::new()
+            };
+            let block_result = propagate_block_light_chunk_with_caches(
+                chunk_cache,
+                section_cache,
+                BlockLightChunkEdgeChecks::Skipped,
+            )
+            .expect("block light chunk propagation failed");
 
-    (sky_updates, block_result.updated_sections)
+            (sky_updates, block_result.updated_sections)
+        })
+    })
 }
 
 fn publish_light_updates(

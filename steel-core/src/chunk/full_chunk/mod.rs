@@ -289,9 +289,14 @@ impl Chunk {
             }
         }
 
-        // Recalculate section counts for random tick optimization
+        // Recalculate section counts for any section not already finalized by InitializeLight.
         for section in &proto_chunk.sections.sections {
-            section.write().recalculate_counts();
+            if section.needs_recalculate_counts() {
+                let mut guard = section.write();
+                if !guard.counts_valid() {
+                    guard.recalculate_counts();
+                }
+            }
         }
 
         // Vanilla keeps proto ticks pending through Full promotion. Retaining
@@ -302,11 +307,18 @@ impl Chunk {
             "Proto chunk scheduled-tick container was already promoted"
         );
         let pending_entities = proto_chunk.entities.close_and_drain();
-        proto_chunk
+        if !proto_chunk
             .light
-            .write()
-            .refresh_emptiness_maps_from_sections(&proto_chunk.sections)
-            .expect("invalid proto chunk light emptiness map length");
+            .read()
+            .emptiness_maps_match_sections(&proto_chunk.sections)
+            .expect("invalid proto chunk light emptiness map length")
+        {
+            proto_chunk
+                .light
+                .write()
+                .refresh_emptiness_maps_from_sections(&proto_chunk.sections)
+                .expect("invalid proto chunk light emptiness map length");
+        }
 
         FullChunkRef::populate_poi(&level, &proto_chunk.sections, proto_chunk.pos, min_y);
         let game_event_listener_count = level

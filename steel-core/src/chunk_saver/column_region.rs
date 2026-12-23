@@ -57,6 +57,16 @@ impl ColumnStorage {
         matches!(self, Self::RamOnly(_))
     }
 
+    /// Returns whether `pos`'s column is already known absent on disk (either its
+    /// region file does not exist or its cached region header marks the slot empty).
+    #[must_use]
+    pub fn is_column_known_absent(&self, pos: ChunkPos) -> bool {
+        match self {
+            Self::Disk(store) => store.is_column_known_absent(pos),
+            Self::RamOnly(_) => false,
+        }
+    }
+
     /// Loads one column's raw uncompressed payload synchronously, if present.
     pub fn load_column_sync(&self, pos: ChunkPos) -> io::Result<Option<Vec<u8>>> {
         match self {
@@ -275,6 +285,15 @@ impl ColumnRegionStore {
         }
     }
 
+    /// Returns whether `pos`'s column is already known absent on disk (either its
+    /// region file is missing or its open header table shows the slot empty).
+    #[inline]
+    #[must_use]
+    pub fn is_column_known_absent(&self, pos: ChunkPos) -> bool {
+        let (region_pos, index) = region_location(pos);
+        self.core.is_entry_known_absent(region_pos, index)
+    }
+
     /// Loads one column's raw uncompressed payload synchronously, if present.
     pub fn load_column_sync(&self, pos: ChunkPos) -> io::Result<Option<Vec<u8>>> {
         load_column_sync_core(&self.core, pos)
@@ -282,6 +301,9 @@ impl ColumnRegionStore {
 
     /// Loads one column's raw uncompressed payload, if present.
     pub async fn load_column(&self, pos: ChunkPos) -> io::Result<Option<Vec<u8>>> {
+        if self.is_column_known_absent(pos) {
+            return Ok(None);
+        }
         let core = Arc::clone(&self.core);
         run_blocking_io(move || load_column_sync_core(&core, pos)).await
     }
@@ -309,6 +331,9 @@ impl ColumnRegionStore {
 
     /// Deletes one column asynchronously if present.
     pub async fn delete_column(&self, pos: ChunkPos) -> io::Result<()> {
+        if self.is_column_known_absent(pos) {
+            return Ok(());
+        }
         let core = Arc::clone(&self.core);
         run_blocking_io(move || delete_column_sync_core(&core, pos)).await
     }
@@ -351,6 +376,9 @@ impl ColumnRegionStore {
 
 fn load_column_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<Option<Vec<u8>>> {
     let (region_pos, index) = region_location(pos);
+    if core.is_region_missing(region_pos) {
+        return Ok(None);
+    }
     let compressed = core.with_slot(region_pos, |slot| {
         let handle = if let Some(handle) = slot.as_mut() {
             handle
@@ -414,6 +442,9 @@ fn save_compressed_locked(
 
 fn delete_column_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<()> {
     let (region_pos, index) = region_location(pos);
+    if core.is_region_missing(region_pos) {
+        return Ok(());
+    }
     let result = core.with_slot(region_pos, |slot| {
         delete_column_locked(core, region_pos, index, slot)
     });
@@ -430,6 +461,9 @@ fn delete_column_locked(
     let handle = if let Some(handle) = guard.as_mut() {
         handle
     } else {
+        if core.is_region_missing(region_pos) {
+            return Ok(());
+        }
         let Some(opened) = core.open_region_sync(region_pos, false)? else {
             return Ok(());
         };

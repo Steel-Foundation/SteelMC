@@ -172,7 +172,7 @@ impl EntityColumnStorage {
         let mut state = self.inner.state.lock();
         if entities.is_empty()
             && !state.writes.contains_key(&pos)
-            && state.empty_chunks.contains(&pos)
+            && (state.empty_chunks.contains(&pos) || self.inner.backend.is_column_known_absent(pos))
         {
             return None;
         }
@@ -293,7 +293,7 @@ impl EntityColumnStorageInner {
         if let Some(pending) = state.writes.get(&pos) {
             return Some(pending.column.entities.clone());
         }
-        if state.empty_chunks.contains(&pos) {
+        if state.empty_chunks.contains(&pos) || self.backend.is_column_known_absent(pos) {
             return Some(Vec::new());
         }
         None
@@ -313,7 +313,7 @@ impl EntityColumnStorageInner {
                 if let Some(pending) = state.writes.get(&pos) {
                     return Ok(pending.column.entities.clone());
                 }
-                if state.empty_chunks.contains(&pos) {
+                if state.empty_chunks.contains(&pos) || self.backend.is_column_known_absent(pos) {
                     return Ok(Vec::new());
                 }
                 let flag = Arc::new(AtomicBool::new(false));
@@ -542,6 +542,71 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].uuid, [2; 16]);
 
+        let _ = fs::remove_dir_all(&directory).await;
+    }
+
+    #[tokio::test]
+    async fn missing_region_cache_short_circuits_siblings_and_clears_on_create() {
+        let directory = test_directory("missing-region-cache");
+        let storage = EntityColumnStorage::disk(&directory);
+        let first = ChunkPos::new(4, 5);
+        let sibling = ChunkPos::new(6, 7);
+
+        // Before the first probe, sibling isn't cached yet.
+        assert!(
+            storage
+                .try_load_cached_or_ram(sibling)
+                .expect("cache lookup should succeed")
+                .is_none()
+        );
+
+        // Probing `first` observes NotFound and caches the missing region for all siblings.
+        assert!(
+            storage
+                .load_column(first)
+                .await
+                .expect("missing column load should succeed")
+                .is_empty()
+        );
+        assert_eq!(
+            storage
+                .try_load_cached_or_ram(sibling)
+                .expect("sibling should short-circuit via missing-region cache")
+                .expect("sibling should resolve without blocking IO")
+                .len(),
+            0
+        );
+        assert!(
+            storage.queue_save(sibling, Vec::new()).is_none(),
+            "empty save into a known-missing region should be skipped"
+        );
+
+        // Saving an entity into `sibling` must clear its absent status while `first` remains
+        // known absent via the open region header table.
+        storage
+            .save_column_now(sibling, vec![sample_entity(9, 100.5)])
+            .await
+            .expect("saving entity should create region and clear missing cache");
+        assert!(
+            !storage.inner.backend.is_column_known_absent(sibling),
+            "saved column must not be reported absent"
+        );
+        assert!(
+            storage.inner.backend.is_column_known_absent(first),
+            "empty sibling in open region should remain known absent via header table"
+        );
+        assert!(
+            storage.queue_save(first, Vec::new()).is_none(),
+            "empty save for absent sibling in open region should be skipped"
+        );
+        let loaded = storage
+            .load_column(sibling)
+            .await
+            .expect("saved entity column should load");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].uuid, [9; 16]);
+
+        storage.close_all().await.expect("store should close");
         let _ = fs::remove_dir_all(&directory).await;
     }
 }

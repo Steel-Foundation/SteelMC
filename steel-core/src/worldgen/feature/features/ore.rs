@@ -60,7 +60,8 @@ impl FeatureDecorationRunner {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "mirrors vanilla ore vein placement inputs"
+        clippy::too_many_lines,
+        reason = "mirrors vanilla ore vein placement inputs and order"
     )]
     pub(in crate::worldgen::feature) fn do_place_ore(
         region: &mut WorldGenRegion<'_>,
@@ -108,8 +109,8 @@ impl FeatureDecorationRunner {
         let mut placed = 0_u64;
         let targets = ResolvedOreTargets::from_config(registry, config);
         let batch_no_air_exposure = config.discard_chance_on_air_exposure <= 0.0;
-        let mut pending_no_air_sections = SmallVec::<[PendingOreSection; 8]>::new();
         let min_y = region.min_y();
+        let mut pending_no_air_sections = SmallVec::<[PendingOreSection; 8]>::new();
 
         {
             let mut sections = region.bulk_section_access_for_ore(profile.stats());
@@ -150,13 +151,28 @@ impl FeatureDecorationRunner {
 
             if batch_no_air_exposure {
                 let batch_apply_started_at = profile.stats().map(|_| Instant::now());
+                let height_dependent = targets.is_height_dependent();
+                let mut last_lookup: Option<(BlockStateId, Option<BlockStateId>)> = None;
                 for pending_section in &pending_no_air_sections {
                     placed += sections.replace_ore_target_block_states_in_section(
                         pending_section.key.chunk_x,
                         pending_section.key.chunk_z,
                         pending_section.key.section_index,
                         &pending_section.positions,
-                        |block_state, y| targets.matching_replacement(registry, block_state, y),
+                        |block_state, y| {
+                            if !height_dependent
+                                && let Some((cached_state, cached_replacement)) = last_lookup
+                                && cached_state == block_state
+                            {
+                                return cached_replacement;
+                            }
+                            let replacement =
+                                targets.matching_replacement(registry, block_state, y);
+                            if !height_dependent {
+                                last_lookup = Some((block_state, replacement));
+                            }
+                            replacement
+                        },
                     );
                 }
                 if let Some(started_at) = batch_apply_started_at
@@ -189,6 +205,7 @@ impl FeatureDecorationRunner {
         pending_no_air_sections: &mut SmallVec<[PendingOreSection; 8]>,
     ) -> u64 {
         let mut placed = 0_u64;
+        let mut active_section = None;
         for column in columns.iter() {
             let OreColumn { x, z, y_range } = column;
             if batch_no_air_exposure {
@@ -204,7 +221,12 @@ impl FeatureDecorationRunner {
                     ) else {
                         panic!("masked ore section-local position escaped section");
                     };
-                    push_pending_ore_position(pending_no_air_sections, section_key, pos);
+                    push_pending_ore_position_cached(
+                        pending_no_air_sections,
+                        &mut active_section,
+                        section_key,
+                        pos,
+                    );
                 }
                 continue;
             }
@@ -586,6 +608,13 @@ impl ResolvedOreTargets {
             .find(|target| target.matches(block_id, y))
     }
 
+    fn is_height_dependent(&self) -> bool {
+        self.targets
+            .iter()
+            .any(|target| ResolvedOreTarget::rule_is_height_dependent(&target.matcher))
+    }
+
+    #[inline]
     fn matching_replacement(
         &self,
         registry: &Registry,
@@ -596,6 +625,7 @@ impl ResolvedOreTargets {
         self.first_match(block_id, y).map(|target| target.state)
     }
 
+    #[inline]
     fn block_id_for_state(registry: &Registry, state: BlockStateId) -> usize {
         let Some(&block_id) = registry.blocks.state_to_block_id.get(state.0 as usize) else {
             panic!("ore feature received invalid block state id {}", state.0);
@@ -605,10 +635,25 @@ impl ResolvedOreTargets {
 }
 
 impl ResolvedOreTarget {
+    fn rule_is_height_dependent(rule: &ResolvedOreRuleTest) -> bool {
+        match rule {
+            ResolvedOreRuleTest::AlwaysTrue
+            | ResolvedOreRuleTest::Block(_)
+            | ResolvedOreRuleTest::Tag(_) => false,
+            ResolvedOreRuleTest::HeightRange(_, _) => true,
+            ResolvedOreRuleTest::Not(rule) => Self::rule_is_height_dependent(rule),
+            ResolvedOreRuleTest::AllOf(rules) | ResolvedOreRuleTest::AnyOf(rules) => {
+                rules.iter().any(Self::rule_is_height_dependent)
+            }
+        }
+    }
+
+    #[inline]
     fn matches(&self, block_id: usize, y: i32) -> bool {
         Self::matches_rule(&self.matcher, block_id, y)
     }
 
+    #[inline]
     fn matches_rule(rule: &ResolvedOreRuleTest, block_id: usize, y: i32) -> bool {
         match rule {
             ResolvedOreRuleTest::AlwaysTrue => true,
@@ -638,27 +683,46 @@ impl PendingOreSectionKey {
     }
 }
 
-fn push_pending_ore_position(
+#[inline]
+fn push_pending_ore_position_cached(
     sections: &mut SmallVec<[PendingOreSection; 8]>,
+    active: &mut Option<(PendingOreSectionKey, usize)>,
     key: PendingOreSectionKey,
     pos: PackedSectionBlockPos,
 ) {
-    if let Some(section) = sections.last_mut()
-        && section.key == key
+    if let Some((active_key, active_idx)) = *active
+        && active_key == key
+    {
+        sections[active_idx].positions.push(pos);
+        return;
+    }
+
+    push_pending_ore_position_slow(sections, active, key, pos);
+}
+
+#[cold]
+fn push_pending_ore_position_slow(
+    sections: &mut SmallVec<[PendingOreSection; 8]>,
+    active: &mut Option<(PendingOreSectionKey, usize)>,
+    key: PendingOreSectionKey,
+    pos: PackedSectionBlockPos,
+) {
+    if let Some((idx, section)) = sections
+        .iter_mut()
+        .enumerate()
+        .find(|(_, section)| section.key == key)
     {
         section.positions.push(pos);
+        *active = Some((key, idx));
         return;
     }
 
-    if let Some(section) = sections.iter_mut().find(|section| section.key == key) {
-        section.positions.push(pos);
-        return;
-    }
-
+    let idx = sections.len();
     sections.push(PendingOreSection {
         key,
         positions: smallvec::smallvec![pos],
     });
+    *active = Some((key, idx));
 }
 
 #[cfg(test)]

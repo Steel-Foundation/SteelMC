@@ -156,14 +156,40 @@ impl CarveRun<'_> {
 
         let min_x_idx = ((x - horizontal_radius).floor() as i32 - self.chunk_min_x - 1).max(0);
         let max_x_idx = ((x + horizontal_radius).floor() as i32 - self.chunk_min_x).min(15);
+        if min_x_idx > max_x_idx {
+            return false;
+        }
+        let min_z_idx = ((z - horizontal_radius).floor() as i32 - self.chunk_min_z - 1).max(0);
+        let max_z_idx = ((z + horizontal_radius).floor() as i32 - self.chunk_min_z).min(15);
+        if min_z_idx > max_z_idx {
+            return false;
+        }
         let min_y = ((y - vertical_radius).floor() as i32 - 1).max(self.ctx.min_y + 1);
         // Vanilla: `chunk.isUpgrading() ? 0 : 7`. No chunk upgrade path yet,
         // so always 7 — matches extractor config.
         let protected_blocks_on_top = 7;
         let max_y = ((y + vertical_radius).floor() as i32 + 1)
             .min(self.ctx.min_y + self.ctx.gen_depth - 1 - protected_blocks_on_top);
-        let min_z_idx = ((z - horizontal_radius).floor() as i32 - self.chunk_min_z - 1).max(0);
-        let max_z_idx = ((z + horizontal_radius).floor() as i32 - self.chunk_min_z).min(15);
+        let start_y = min_y + 1;
+        if start_y > max_y {
+            return false;
+        }
+
+        // Precompute exact per-Y normalized distances once per ellipsoid instead of
+        // repeating the f64 division for every `(x, z)` column inside the horizontal disk.
+        let y_count = (max_y - start_y + 1) as usize;
+        let mut yd_stack = [0.0_f64; 32];
+        let mut yd_vec = Vec::new();
+        let yd_table: &mut [f64] = if y_count <= yd_stack.len() {
+            &mut yd_stack[..y_count]
+        } else {
+            yd_vec.resize(y_count, 0.0);
+            &mut yd_vec
+        };
+        for (i, slot) in yd_table.iter_mut().enumerate() {
+            let world_y = start_y + i as i32;
+            *slot = (f64::from(world_y) - 0.5 - y) / vertical_radius;
+        }
 
         let mut carved = false;
 
@@ -180,8 +206,8 @@ impl CarveRun<'_> {
 
                 // Scan top-down; range is exclusive of min_y (matches vanilla's
                 // `worldY > minY`).
-                for world_y in (min_y + 1..=max_y).rev() {
-                    let yd = (f64::from(world_y) - 0.5 - y) / vertical_radius;
+                for (i, &yd) in yd_table.iter().enumerate().rev() {
+                    let world_y = start_y + i as i32;
                     if skip_checker.should_skip(xd, yd, zd, world_y) {
                         continue;
                     }

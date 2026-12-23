@@ -1,6 +1,8 @@
 //! Vanilla's randomized zoom from quart biomes to block biomes.
 
 use std::array;
+use std::simd::cmp::SimdPartialOrd;
+use std::simd::{Select, f64x4, i64x4};
 
 use glam::{DVec3, IVec3};
 
@@ -89,58 +91,96 @@ pub(crate) fn fill_block_biomes(
     biome_zoom_seed: i64,
     noise_biome: impl Fn(IVec3) -> u16,
 ) {
-    let pos = chunk.pos();
-    for (section_index, section) in chunk.sections().sections.iter().enumerate() {
-        let section_min = IVec3::new(
-            SectionPos::section_to_block_coord(pos.0.x, 0),
-            chunk.min_y() + (section_index * BiomePalette::SIZE) as i32,
-            SectionPos::section_to_block_coord(pos.0.y, 0),
-        );
-        let quarts = SectionQuarts::new(section_min, &noise_biome);
-        section.write().biomes = quarts.zoom(biome_zoom_seed);
+    let sections = &chunk.sections().sections;
+    let quarts = ChunkQuarts::new(chunk, sections.len(), noise_biome);
+    for (section_index, section) in sections.iter().enumerate() {
+        let biomes = quarts.section(section_index).zoom(biome_zoom_seed);
+        section.write().biomes = biomes;
     }
     chunk.mark_dirty();
 }
 
-/// Quart biomes of one section and the margin its block biomes depend on.
-struct SectionQuarts {
+/// Quart biomes of one Y, indexed by Z, then X.
+type QuartLayer = [[u16; SECTION_QUARTS_WITH_MARGIN]; SECTION_QUARTS_WITH_MARGIN];
+
+/// Quart biomes of one chunk and the margin its block biomes depend on.
+struct ChunkQuarts {
     /// World position of the first margin quart.
     min_quart: IVec3,
-    /// Indexed by X, then Z, then Y.
-    biomes: [[[u16; SECTION_QUARTS_WITH_MARGIN]; SECTION_QUARTS_WITH_MARGIN];
-        SECTION_QUARTS_WITH_MARGIN],
+    layers: Box<[QuartLayer]>,
 }
 
-impl SectionQuarts {
-    fn new(section_min: IVec3, noise_biome: &impl Fn(IVec3) -> u16) -> Self {
-        let min_quart = (section_min >> 2) - 1;
-        let biomes = array::from_fn(|x| {
-            array::from_fn(|z| {
-                array::from_fn(|y| {
-                    noise_biome(min_quart + IVec3::new(x as i32, y as i32, z as i32))
+impl ChunkQuarts {
+    fn new(chunk: &Chunk, section_count: usize, noise_biome: impl Fn(IVec3) -> u16) -> Self {
+        let pos = chunk.pos();
+        let min_block = IVec3::new(
+            SectionPos::section_to_block_coord(pos.0.x, 0),
+            chunk.min_y(),
+            SectionPos::section_to_block_coord(pos.0.y, 0),
+        );
+        let min_quart = (min_block >> 2) - 1;
+        let layer_count = section_count * QUARTS_PER_SECTION + 2;
+        let layers = (0..layer_count)
+            .map(|y| {
+                array::from_fn(|z| {
+                    array::from_fn(|x| {
+                        noise_biome(min_quart + IVec3::new(x as i32, y as i32, z as i32))
+                    })
                 })
             })
-        });
-        Self { min_quart, biomes }
+            .collect();
+        Self { min_quart, layers }
     }
 
+    fn section(&self, section_index: usize) -> SectionQuarts<'_> {
+        let first_layer = section_index * QUARTS_PER_SECTION;
+        SectionQuarts {
+            min_quart: self.min_quart + IVec3::new(0, first_layer as i32, 0),
+            layers: &self.layers[first_layer..first_layer + SECTION_QUARTS_WITH_MARGIN],
+        }
+    }
+}
+
+/// Quart biomes of one section and the margin its block biomes depend on.
+struct SectionQuarts<'a> {
+    /// World position of the first margin quart.
+    min_quart: IVec3,
+    layers: &'a [QuartLayer],
+}
+
+impl SectionQuarts<'_> {
     const fn biome(&self, quart: IVec3) -> u16 {
-        self.biomes[quart.x as usize][quart.z as usize][quart.y as usize]
+        self.layers[quart.y as usize][quart.z as usize][quart.x as usize]
     }
 
     fn zoom(&self, biome_zoom_seed: i64) -> BiomePalette {
         let first = self.biome(IVec3::ZERO);
-        let mut biomes = self.biomes.as_flattened().as_flattened().iter();
-        if biomes.all(|&biome| biome == first) {
+        #[expect(
+            clippy::needless_bitwise_bool,
+            reason = "stopping early would keep the comparison from vectorizing"
+        )]
+        let is_uniform = self
+            .layers
+            .as_flattened()
+            .as_flattened()
+            .iter()
+            .fold(true, |uniform, &biome| uniform & (biome == first));
+        if is_uniform {
             return BiomePalette::Homogeneous(first);
         }
 
+        let mut fiddles = SectionFiddles::new(biome_zoom_seed, self.min_quart);
         let mut blocks =
-            Box::new([[[0; BiomePalette::SIZE]; BiomePalette::SIZE]; BiomePalette::SIZE]);
-        for x in 0..CELLS_PER_SECTION as i32 {
+            Box::new([[[first; BiomePalette::SIZE]; BiomePalette::SIZE]; BiomePalette::SIZE]);
+        for y in 0..CELLS_PER_SECTION as i32 {
             for z in 0..CELLS_PER_SECTION as i32 {
-                for y in 0..CELLS_PER_SECTION as i32 {
-                    self.fill_cell(biome_zoom_seed, IVec3::new(x, y, z), &mut blocks);
+                for x in 0..CELLS_PER_SECTION as i32 {
+                    let cell = IVec3::new(x, y, z);
+                    let corners = array::from_fn(|corner| self.biome(cell + corner_offset(corner)));
+                    if corners == [first; CORNER_COUNT] {
+                        continue;
+                    }
+                    Self::fill_cell(cell, corners, &mut fiddles, &mut blocks);
                 }
             }
         }
@@ -149,44 +189,171 @@ impl SectionQuarts {
 
     /// Fills the blocks whose biome is interpolated between the eight quarts above `cell`.
     fn fill_cell(
-        &self,
-        biome_zoom_seed: i64,
         cell: IVec3,
+        corners: [u16; CORNER_COUNT],
+        fiddles: &mut SectionFiddles,
         blocks: &mut [[[u16; BiomePalette::SIZE]; BiomePalette::SIZE]; BiomePalette::SIZE],
     ) {
         let cell_min = cell * BLOCKS_PER_QUART - HALF_QUART;
         let from = cell_min.max(IVec3::ZERO);
         let to = (cell_min + BLOCKS_PER_QUART).min(IVec3::splat(BiomePalette::SIZE as i32));
+        let block_x = from.x as usize..to.x as usize;
+        let cell_x = (from.x - cell_min.x) as usize..(to.x - cell_min.x) as usize;
 
-        let corners: [u16; CORNER_COUNT] =
-            array::from_fn(|corner| self.biome(cell + corner_offset(corner)));
-        let is_uniform = corners.iter().all(|&biome| biome == corners[0]);
-        let fiddled_corners: Option<[DVec3; CORNER_COUNT]> = (!is_uniform).then(|| {
-            array::from_fn(|corner| {
-                quart_fiddle(
-                    biome_zoom_seed,
-                    self.min_quart + cell + corner_offset(corner),
-                )
-            })
-        });
+        let nearest = (corners != [corners[0]; CORNER_COUNT])
+            .then(|| CellCorners::new(corners, |corner| fiddles.get(cell + corner_offset(corner))));
 
         for y in from.y..to.y {
             for z in from.z..to.z {
-                for x in from.x..to.x {
-                    let biome = if let Some(fiddled_corners) = &fiddled_corners {
-                        let fraction = (IVec3::new(x, y, z) - cell_min).as_dvec3()
-                            / f64::from(BLOCKS_PER_QUART);
-                        corners[nearest_corner(|corner| {
-                            let delta = fraction - corner_offset(corner).as_dvec3()
-                                + fiddled_corners[corner];
-                            delta.x * delta.x + delta.y * delta.y + delta.z * delta.z
-                        })]
-                    } else {
-                        corners[0]
-                    };
-                    blocks[y as usize][z as usize][x as usize] = biome;
+                let row = &mut blocks[y as usize][z as usize][block_x.clone()];
+                if let Some(nearest) = &nearest {
+                    let biomes = nearest.row((y - cell_min.y) as usize, (z - cell_min.z) as usize);
+                    row.copy_from_slice(&biomes[cell_x.clone()]);
+                } else {
+                    row.fill(corners[0]);
                 }
             }
         }
+    }
+}
+
+/// Fiddles of one section's quarts. Only quarts next to another biome are ever computed.
+struct SectionFiddles {
+    biome_zoom_seed: i64,
+    min_quart: IVec3,
+    /// Indexed by Y, then Z, then X.
+    fiddles: [[[Option<DVec3>; SECTION_QUARTS_WITH_MARGIN]; SECTION_QUARTS_WITH_MARGIN];
+        SECTION_QUARTS_WITH_MARGIN],
+}
+
+impl SectionFiddles {
+    const fn new(biome_zoom_seed: i64, min_quart: IVec3) -> Self {
+        Self {
+            biome_zoom_seed,
+            min_quart,
+            fiddles: [[[None; SECTION_QUARTS_WITH_MARGIN]; SECTION_QUARTS_WITH_MARGIN];
+                SECTION_QUARTS_WITH_MARGIN],
+        }
+    }
+
+    fn get(&mut self, quart: IVec3) -> DVec3 {
+        *self.fiddles[quart.y as usize][quart.z as usize][quart.x as usize]
+            .get_or_insert_with(|| quart_fiddle(self.biome_zoom_seed, self.min_quart + quart))
+    }
+}
+
+/// The corners of an interpolation cell, with their squared distance to each block per axis.
+struct CellCorners {
+    biomes: [u16; CORNER_COUNT],
+    x: [f64x4; CORNER_COUNT],
+    y: [f64x4; CORNER_COUNT],
+    z: [f64x4; CORNER_COUNT],
+}
+
+impl CellCorners {
+    /// Distance of each block in a cell from the cell's lowest quart, in quarts.
+    const FRACTIONS: f64x4 = f64x4::from_array([0.0, 0.25, 0.5, 0.75]);
+
+    fn new(biomes: [u16; CORNER_COUNT], mut fiddle: impl FnMut(usize) -> DVec3) -> Self {
+        let fiddles: [DVec3; CORNER_COUNT] = array::from_fn(&mut fiddle);
+        let squared = |axis: usize| {
+            array::from_fn(|corner| {
+                let offset = f64::from(corner_offset(corner)[axis]);
+                let delta =
+                    Self::FRACTIONS - f64x4::splat(offset) + f64x4::splat(fiddles[corner][axis]);
+                delta * delta
+            })
+        };
+        Self {
+            biomes,
+            x: squared(0),
+            y: squared(1),
+            z: squared(2),
+        }
+    }
+
+    /// Biomes of the four blocks along X at `y` and `z` in the cell.
+    fn row(&self, y: usize, z: usize) -> [u16; BLOCKS_PER_QUART as usize] {
+        let mut nearest_distance = f64x4::splat(f64::INFINITY);
+        let mut nearest = i64x4::splat(0);
+        for corner in 0..CORNER_COUNT {
+            // Vanilla's summation order, which decides near ties.
+            let distance =
+                self.x[corner] + f64x4::splat(self.y[corner][y]) + f64x4::splat(self.z[corner][z]);
+            let is_nearer = nearest_distance.simd_gt(distance);
+            nearest_distance = is_nearer.select(distance, nearest_distance);
+            nearest = is_nearer.select(i64x4::splat(i64::from(self.biomes[corner])), nearest);
+        }
+        nearest.to_array().map(|biome| biome as u16)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Weak;
+
+    use steel_registry::init_vanilla_registry;
+    use steel_utils::ChunkPos;
+
+    use super::*;
+    use crate::chunk::section::{ChunkSection, Sections};
+
+    const SEED: i64 = -7_263_481_905_126_734;
+    const MIN_Y: i32 = -32;
+    const SECTION_COUNT: usize = 4;
+
+    /// Vanilla's `CachedChunkBiomeResolver.getBiome`, one block at a time.
+    fn vanilla_biome(pos: IVec3, noise_biome: impl Fn(IVec3) -> u16) -> u16 {
+        let shifted = pos - HALF_QUART;
+        let cell = shifted >> 2;
+        let fraction = (shifted & (BLOCKS_PER_QUART - 1)).as_dvec3() / f64::from(BLOCKS_PER_QUART);
+        let corner = nearest_corner(|corner| {
+            let offset = corner_offset(corner);
+            let delta = fraction - offset.as_dvec3() + quart_fiddle(SEED, cell + offset);
+            delta.x * delta.x + delta.y * delta.y + delta.z * delta.z
+        });
+        noise_biome(cell + corner_offset(corner))
+    }
+
+    fn assert_matches_vanilla(noise_biome: impl Fn(IVec3) -> u16) {
+        init_vanilla_registry();
+        let chunk_pos = ChunkPos::new(-3, 5);
+        let sections = (0..SECTION_COUNT).map(|_| ChunkSection::new_empty());
+        let height = (SECTION_COUNT * BiomePalette::SIZE) as i32;
+        let chunk = Chunk::new(
+            Sections::from_owned(sections.collect()),
+            chunk_pos,
+            MIN_Y,
+            height,
+            Weak::new(),
+        );
+        fill_block_biomes(&chunk, SEED, &noise_biome);
+
+        let min = IVec3::new(chunk_pos.0.x * 16, MIN_Y, chunk_pos.0.y * 16);
+        for y in 0..height {
+            for z in 0..BiomePalette::SIZE as i32 {
+                for x in 0..BiomePalette::SIZE as i32 {
+                    let pos = min + IVec3::new(x, y, z);
+                    assert_eq!(
+                        chunk.biome_id(BlockPos(pos)),
+                        vanilla_biome(pos, &noise_biome),
+                        "biome at {pos}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn block_biomes_match_vanilla_when_every_quart_differs() {
+        assert_matches_vanilla(|quart| {
+            let hash = quart.x.wrapping_mul(31) ^ quart.y.wrapping_mul(17) ^ quart.z;
+            hash.rem_euclid(64) as u16
+        });
+    }
+
+    #[test]
+    fn block_biomes_match_vanilla_around_a_biome_border() {
+        assert_matches_vanilla(|quart| u16::from(quart.x + quart.y + quart.z > 9));
     }
 }

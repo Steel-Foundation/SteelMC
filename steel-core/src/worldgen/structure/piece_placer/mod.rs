@@ -89,6 +89,62 @@ impl StructurePiecePlacer {
         Some(entity)
     }
 
+    /// Returns whether placing `piece` never mutates its payload or bounding box.
+    #[inline]
+    pub(crate) const fn piece_is_read_only(piece: &StructurePiece) -> bool {
+        matches!(
+            piece.payload,
+            StructurePiecePayload::Jigsaw(_)
+                | StructurePiecePayload::Procedural(
+                    ProceduralPieceData::OceanMonument(_) | ProceduralPieceData::Unimplemented
+                )
+        )
+    }
+
+    /// Returns whether `structure` runs a post-placement pass that may mutate pieces.
+    #[inline]
+    pub(crate) fn has_after_place_structure(structure: StructureRef) -> bool {
+        structure.structure_type == Identifier::new_static("minecraft", "desert_pyramid")
+            || structure.structure_type == Identifier::new_static("minecraft", "woodland_mansion")
+    }
+
+    /// Places a read-only structure piece without holding an exclusive write lock on the start.
+    pub(crate) fn place_read_only_piece(
+        region: &mut WorldGenRegion<'_>,
+        registry: &Registry,
+        piece: &StructurePiece,
+        reference_pos: BlockPos,
+        clip: BoundingBox,
+        random: &mut WorldgenRandom,
+    ) -> bool {
+        match &piece.payload {
+            StructurePiecePayload::Jigsaw(data) => Self::place_pool_element(
+                region,
+                registry,
+                &data.pool_element,
+                BlockPos::new(data.position.x, data.position.y, data.position.z),
+                reference_pos,
+                data.rotation,
+                clip,
+                random,
+                data.liquid_settings,
+            ),
+            StructurePiecePayload::Procedural(ProceduralPieceData::OceanMonument(data)) => {
+                Self::place_ocean_monument_piece(
+                    region,
+                    registry,
+                    piece.bounding_box,
+                    piece.orientation,
+                    data,
+                    clip,
+                    random,
+                )
+            }
+            StructurePiecePayload::Procedural(ProceduralPieceData::Unimplemented) => false,
+            _ => unreachable!("place_read_only_piece called for mutable piece payload"),
+        }
+    }
+
     /// Places one already-clipped structure piece.
     ///
     /// Returns whether the vanilla placement call succeeded. Later milestones

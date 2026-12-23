@@ -37,6 +37,39 @@ struct VeinType {
     max_y: i32,
 }
 
+/// A successful material ore rule's choice within its three block states.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum OreVeinMaterial {
+    /// Regular ore.
+    Ore = 0,
+    /// Raw ore block.
+    RawOre = 1,
+    /// The vein's bulk filler.
+    Filler = 2,
+}
+
+impl OreVeinMaterial {
+    /// Encodes this choice as a non-zero 2-bit code (`1..=3`).
+    #[inline]
+    #[must_use]
+    pub const fn to_bits(self) -> u32 {
+        self as u32 + 1
+    }
+
+    /// Decodes a 2-bit code (`0` = none, `1` = ore, `2` = raw ore, `3` = filler).
+    #[inline]
+    #[must_use]
+    pub const fn from_bits(bits: u32) -> Option<Self> {
+        match bits {
+            1 => Some(Self::Ore),
+            2 => Some(Self::RawOre),
+            3 => Some(Self::Filler),
+            _ => None,
+        }
+    }
+}
+
 /// Ore vein generator. Holds cached block state IDs and the positional random
 /// splitter used for per-block randomness.
 pub struct OreVeinifier {
@@ -95,19 +128,17 @@ impl OreVeinifier {
         reason = "matches the Vanilla ore-vein rule inputs"
     )]
     #[must_use]
-    pub fn try_apply_material_rule(
+    pub fn try_apply_material_rule<C>(
         &self,
         x: i32,
         y: i32,
         z: i32,
         density: f32,
-        richness: f32,
-        filler_gap: impl FnOnce() -> f32,
-        ore: BlockStateId,
-        raw_ore: BlockStateId,
-        filler: BlockStateId,
+        cache: &mut C,
+        richness: impl FnOnce(&mut C) -> f32,
+        filler_gap: impl FnOnce(&mut C) -> f32,
         raw_ore_chance: f32,
-    ) -> Option<BlockStateId> {
+    ) -> Option<OreVeinMaterial> {
         if density <= 0.0 {
             return None;
         }
@@ -117,14 +148,15 @@ impl OreVeinifier {
             return None;
         }
 
-        if random.next_f32() < richness && filler_gap() < 0.0 {
+        let richness = richness(cache);
+        if random.next_f32() < richness && filler_gap(cache) < 0.0 {
             if random.next_f32() < raw_ore_chance {
-                Some(raw_ore)
+                Some(OreVeinMaterial::RawOre)
             } else {
-                Some(ore)
+                Some(OreVeinMaterial::Ore)
             }
         } else {
-            Some(filler)
+            Some(OreVeinMaterial::Filler)
         }
     }
 
@@ -234,35 +266,45 @@ impl OreVeinifier {
 
 #[cfg(test)]
 mod tests {
-    use steel_registry::{init_vanilla_registry, vanilla_blocks};
+    use steel_registry::init_vanilla_registry;
+    use steel_utils::random::{PositionalRandom, Random, xoroshiro::Xoroshiro};
 
-    use super::OreVeinifier;
-    use crate::random::{Random, xoroshiro::Xoroshiro};
+    use super::{OreVeinMaterial, OreVeinifier};
 
     #[test]
-    fn rejected_material_rules_do_not_sample_filler_gap() {
+    fn material_rules_sample_richness_and_gap_only_after_their_gates() {
         init_vanilla_registry();
         let splitter = Xoroshiro::from_seed(13579).next_positional();
         let veinifier = OreVeinifier::new(&splitter);
-        let ore = vanilla_blocks::COPPER_ORE.default_state();
-        let raw = vanilla_blocks::RAW_COPPER_BLOCK.default_state();
-        let filler = vanilla_blocks::GRANITE.default_state();
-        for (density, richness, expected) in [(0.0, 1.0, None), (1.0, 0.0, Some(filler))] {
+        let (x, y, z) = (12, 20, -34);
+        let first = veinifier.ore_splitter.at(x, y, z).next_f32();
+        for density in [0.0, first / 2.0] {
             assert_eq!(
                 veinifier.try_apply_material_rule(
-                    12,
-                    20,
-                    -34,
+                    x,
+                    y,
+                    z,
                     density,
-                    richness,
-                    || panic!("Vanilla rejects before sampling the gap"),
-                    ore,
-                    raw,
-                    filler,
+                    &mut (),
+                    |()| panic!("density rejects before richness"),
+                    |()| panic!("density rejects before gap"),
                     0.02,
                 ),
-                expected,
+                None,
             );
         }
+        assert_eq!(
+            veinifier.try_apply_material_rule(
+                x,
+                y,
+                z,
+                1.0,
+                &mut (),
+                |()| 0.0,
+                |()| panic!("richness rejects before gap"),
+                0.02,
+            ),
+            Some(OreVeinMaterial::Filler),
+        );
     }
 }

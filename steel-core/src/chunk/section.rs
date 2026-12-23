@@ -5,7 +5,7 @@ use std::{
     ops::{Deref, DerefMut},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering},
     },
 };
 
@@ -17,10 +17,38 @@ use steel_registry::{REGISTRY, RegistryEntry};
 use steel_registry::{vanilla_biomes, vanilla_blocks};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, locks::SyncRwLock, serial::WriteTo};
 
-use crate::chunk::paletted_container::{BiomePalette, BlockPalette};
+use crate::chunk::paletted_container::{BiomePalette, BlockPalette, BuildingCube};
 use crate::physics::{
     block_state_has_extensible_collision_behavior, block_state_may_expand_collision_cursor,
 };
+
+enum SectionBiomes {
+    Uniform(u16),
+    /// Every biome in Y, Z, X order.
+    Mixed(Vec<u16>),
+}
+
+/// Biomes of a whole chunk, copied out of the section locks and palettes.
+pub(crate) struct UnpackedBiomes(Box<[SectionBiomes]>);
+
+impl UnpackedBiomes {
+    /// Copies the biomes of the column at `(x, z)`, indexed by relative Y, into `column`.
+    pub(crate) fn read_column_into(&self, x: usize, z: usize, column: &mut [u16]) {
+        const DIM: usize = BiomePalette::SIZE;
+        let (segments, _) = column.as_chunks_mut::<DIM>();
+        for (section, segment) in self.0.iter().zip(segments) {
+            match section {
+                SectionBiomes::Uniform(biome) => *segment = [*biome; DIM],
+                SectionBiomes::Mixed(biomes) => {
+                    let layers = biomes.as_chunks::<{ DIM * DIM }>().0;
+                    for (biome, layer) in segment.iter_mut().zip(layers) {
+                        *biome = layer[z * DIM + x];
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// Lock-free index of sections containing randomly-ticking blocks or fluids.
 ///
@@ -97,11 +125,29 @@ impl RandomTickSectionBits {
     }
 }
 
+/// Bitmask extracting the homogeneous block-state ID (`0..=65535`) or
+/// [`TAG_HETEROGENEOUS`] from [`SectionHolder::section_meta`].
+const META_STATE_MASK: u32 = 0x1_FFFF;
+/// Tag stored in the low bits of [`SectionHolder::section_meta`] when a section
+/// is heterogeneous, in building mode, or currently being mutated by a writer.
+const TAG_HETEROGENEOUS: u32 = 1 << 16;
+/// Bit set in [`SectionHolder::section_meta`] when [`META_COUNTS_VALID`] is set
+/// and the section has zero non-air blocks.
+const META_IS_EMPTY: u32 = 1 << 30;
+/// Bit set in [`SectionHolder::section_meta`] when section counters are finalized
+/// and not currently under mutation.
+const META_COUNTS_VALID: u32 = 1 << 31;
+/// Conservative metadata word published while a section write guard is mutating.
+const META_MUTATING: u32 = TAG_HETEROGENEOUS;
+
 /// A wrapper around a chunk section.
 #[derive(Debug)]
 pub struct SectionHolder {
     /// The chunk section data (requires lock to access).
     section: SyncRwLock<ChunkSection>,
+    /// Lock-free mirror of homogeneous block state, finalized-count validity,
+    /// and section emptiness (`META_COUNTS_VALID | META_IS_EMPTY | state_or_tag`).
+    section_meta: AtomicU32,
     /// Shared lock-free random-tick section index.
     randomly_ticking_sections: Arc<RandomTickSectionBits>,
     section_index: usize,
@@ -121,8 +167,10 @@ impl SectionHolder {
         section_index: usize,
     ) -> Self {
         let randomly_ticking = section.is_randomly_ticking();
+        let section_meta = Self::section_meta_tag(&section);
         let result = Self {
             section: SyncRwLock::new(section),
+            section_meta: AtomicU32::new(section_meta),
             randomly_ticking_sections,
             section_index,
         };
@@ -130,6 +178,82 @@ impl SectionHolder {
             result.randomly_ticking_sections.set(section_index, true);
         }
         result
+    }
+
+    #[inline]
+    const fn section_meta_tag(section: &ChunkSection) -> u32 {
+        let state_tag = match &section.states {
+            BlockPalette::Homogeneous(state) => state.0 as u32,
+            BlockPalette::Heterogeneous(_) | BlockPalette::Building(_) => TAG_HETEROGENEOUS,
+        };
+        if section.counts_valid && !matches!(&section.states, BlockPalette::Building(_)) {
+            let empty_bit = if section.is_empty() { META_IS_EMPTY } else { 0 };
+            state_tag | empty_bit | META_COUNTS_VALID
+        } else {
+            state_tag
+        }
+    }
+
+    /// Returns the section's uniform block state lock-free when homogeneous.
+    #[inline]
+    #[must_use]
+    pub fn try_get_homogeneous(&self) -> Option<BlockStateId> {
+        let state = self.section_meta.load(Ordering::Relaxed) & META_STATE_MASK;
+        u16::try_from(state).ok().map(BlockStateId)
+    }
+
+    /// Returns true if this section contains no non-air blocks, using the lock-free
+    /// metadata mirror whenever counts are finalized and no writer is mutating.
+    #[inline]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        let meta = self.section_meta.load(Ordering::Relaxed);
+        if meta & META_COUNTS_VALID != 0 {
+            return meta & META_IS_EMPTY != 0;
+        }
+        self.section.read().is_empty()
+    }
+
+    /// Returns true if `recalculate_counts` may be needed before relying on cached counters.
+    #[inline]
+    #[must_use]
+    pub fn needs_recalculate_counts(&self) -> bool {
+        self.section_meta.load(Ordering::Acquire) & META_COUNTS_VALID == 0
+    }
+
+    /// Reads one block state, taking a lock-free fast path when the section is homogeneous.
+    #[inline]
+    #[must_use]
+    pub fn get_block_state(&self, x: usize, y: usize, z: usize) -> BlockStateId {
+        if let Some(state) = self.try_get_homogeneous() {
+            return state;
+        }
+        self.section.read().states().get(x, y, z)
+    }
+
+    /// Reads one block state and, when the section is in worldgen `Building` mode,
+    /// returns its shared lock-free [`BuildingCube`] so callers can bypass the section
+    /// lock on subsequent reads.
+    #[inline]
+    #[must_use]
+    pub fn get_block_state_or_building(
+        &self,
+        x: usize,
+        y: usize,
+        z: usize,
+    ) -> (BlockStateId, Option<Arc<BuildingCube>>) {
+        let state = self.section_meta.load(Ordering::Relaxed) & META_STATE_MASK;
+        if let Ok(state) = u16::try_from(state) {
+            return (BlockStateId(state), None);
+        }
+        let guard = self.section.read();
+        let states = guard.states();
+        if let Some(cube) = states.building_cube() {
+            let linear = (y << 8) | (z << 4) | x;
+            let raw = cube.as_atomics()[linear].load(Ordering::Relaxed);
+            return (BlockStateId(raw), Some(Arc::clone(cube)));
+        }
+        (states.get(x, y, z), None)
     }
 
     /// Returns true if this section contains any randomly-ticking blocks or fluids.
@@ -160,6 +284,7 @@ impl SectionHolder {
     pub fn write(&self) -> SectionWriteGuard<'_> {
         SectionWriteGuard::new(
             self.section.write(),
+            &self.section_meta,
             &self.randomly_ticking_sections,
             self.section_index,
         )
@@ -169,7 +294,12 @@ impl SectionHolder {
     #[inline]
     pub fn try_write(&self) -> Option<SectionWriteGuard<'_>> {
         self.section.try_write().map(|guard| {
-            SectionWriteGuard::new(guard, &self.randomly_ticking_sections, self.section_index)
+            SectionWriteGuard::new(
+                guard,
+                &self.section_meta,
+                &self.randomly_ticking_sections,
+                self.section_index,
+            )
         })
     }
 }
@@ -177,6 +307,7 @@ impl SectionHolder {
 /// A chunk-section write guard that republishes derived lock-free metadata.
 pub struct SectionWriteGuard<'a> {
     guard: RwLockWriteGuard<'a, ChunkSection>,
+    section_meta: &'a AtomicU32,
     randomly_ticking_sections: &'a RandomTickSectionBits,
     section_index: usize,
     was_randomly_ticking: bool,
@@ -185,15 +316,24 @@ pub struct SectionWriteGuard<'a> {
 impl<'a> SectionWriteGuard<'a> {
     fn new(
         guard: RwLockWriteGuard<'a, ChunkSection>,
+        section_meta: &'a AtomicU32,
         randomly_ticking_sections: &'a RandomTickSectionBits,
         section_index: usize,
     ) -> Self {
         let was_randomly_ticking = guard.is_randomly_ticking();
         Self {
             guard,
+            section_meta,
             randomly_ticking_sections,
             section_index,
             was_randomly_ticking,
+        }
+    }
+
+    #[inline]
+    fn invalidate_meta(&self) {
+        if self.section_meta.load(Ordering::Relaxed) != META_MUTATING {
+            self.section_meta.store(META_MUTATING, Ordering::Release);
         }
     }
 
@@ -208,6 +348,7 @@ impl<'a> SectionWriteGuard<'a> {
         z: usize,
         new_state: BlockStateId,
     ) -> BlockStateId {
+        self.invalidate_meta();
         self.guard.set_block_state(x, y, z, new_state)
     }
 
@@ -219,6 +360,7 @@ impl<'a> SectionWriteGuard<'a> {
         z: usize,
         new_state: BlockStateId,
     ) -> BlockStateId {
+        self.invalidate_meta();
         self.guard
             .set_block_state_for_generation(x, y, z, new_state)
     }
@@ -246,6 +388,7 @@ impl DerefMut for SectionWriteGuard<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         // Arbitrary mutable access can reach the block palette without going through a
         // tracked setter. Keep the exposure certificate conservative until a recount rebuilds it.
+        self.invalidate_meta();
         self.guard.invalidate_stable_air_occupancy();
         &mut self.guard
     }
@@ -253,6 +396,10 @@ impl DerefMut for SectionWriteGuard<'_> {
 
 impl Drop for SectionWriteGuard<'_> {
     fn drop(&mut self) {
+        let new_meta = SectionHolder::section_meta_tag(&self.guard);
+        if self.section_meta.load(Ordering::Relaxed) != new_meta {
+            self.section_meta.store(new_meta, Ordering::Release);
+        }
         let is_randomly_ticking = self.guard.is_randomly_ticking();
         if is_randomly_ticking != self.was_randomly_ticking {
             self.randomly_ticking_sections
@@ -307,34 +454,123 @@ impl StableAirOccupancy {
             BlockPalette::Heterogeneous(data) => data,
             BlockPalette::Building(_) => return Self::Unknown,
         };
-        // Classify each palette entry once instead of every block position.
-        let mut air_states = SmallVec::<[BlockStateId; 3]>::new();
+        // Classify each palette entry once by palette index so row building never touches
+        // the palette array again.
+        let mut air_indices = SmallVec::<[u16; 3]>::new();
         let mut occupied_count = 0_u16;
-        for &(state, count) in data.palette() {
+        for (idx, &(state, count)) in data.palette().iter().enumerate() {
             if is_stable_vanilla_air(state) {
-                air_states.push(state);
+                air_indices.push(idx as u16);
             } else {
                 occupied_count += count;
             }
         }
-        if air_states.is_empty() {
+        if air_indices.is_empty() {
             return Self::Full;
         }
         if occupied_count == 0 {
             return Self::Empty;
         }
 
-        let mut rows = Box::new([0; STABLE_AIR_OCCUPANCY_ROW_COUNT]);
-        // Palette cubes iterate in Y, Z, X order, so each run of 16 values is one row.
-        for (index, state) in data.iter_values().enumerate() {
-            if !air_states.contains(&state) {
-                rows[index / BlockPalette::SIZE] |= 1_u16 << (index % BlockPalette::SIZE);
+        let mut rows = Box::new([0_u16; STABLE_AIR_OCCUPANCY_ROW_COUNT]);
+        let words = data.packed_indices();
+        let air_slice = air_indices.as_slice();
+        match data.bits() {
+            1 => {
+                // Only one of the 2 palette entries can be air when occupied_count > 0.
+                let invert = air_slice[0] == 1;
+                for (word_idx, &word) in words.iter().enumerate() {
+                    let occupied = if invert { !word } else { word };
+                    let base_row = word_idx * 4;
+                    rows[base_row] = occupied as u16;
+                    rows[base_row + 1] = (occupied >> 16) as u16;
+                    rows[base_row + 2] = (occupied >> 32) as u16;
+                    rows[base_row + 3] = (occupied >> 48) as u16;
+                }
+            }
+            2 => {
+                Self::fill_rows_from_packed_words::<2>(words, air_slice, &mut rows);
+            }
+            4 => {
+                Self::fill_rows_from_packed_words::<4>(words, air_slice, &mut rows);
+            }
+            8 => {
+                Self::fill_rows_from_packed_words::<8>(words, air_slice, &mut rows);
+            }
+            16 => {
+                Self::fill_rows_from_packed_words::<16>(words, air_slice, &mut rows);
+            }
+            _ => {
+                for (index, palette_idx) in data.indices_iter().enumerate() {
+                    if !air_slice.contains(&(palette_idx as u16)) {
+                        rows[index / BlockPalette::SIZE] |= 1_u16 << (index % BlockPalette::SIZE);
+                    }
+                }
             }
         }
         debug_assert!(occupied_count < BLOCKS_PER_SECTION);
         Self::Mixed {
             rows,
             occupied_count,
+        }
+    }
+
+    fn fill_rows_from_packed_words<const BITS: usize>(
+        words: &[u64],
+        air_indices: &[u16],
+        rows: &mut [u16; STABLE_AIR_OCCUPANCY_ROW_COUNT],
+    ) {
+        match *air_indices {
+            [a] => Self::fill_rows_with_predicate::<BITS>(words, rows, |idx| idx != a),
+            [a, b] => {
+                Self::fill_rows_with_predicate::<BITS>(words, rows, |idx| idx != a && idx != b);
+            }
+            _ => Self::fill_rows_with_predicate::<BITS>(words, rows, |idx| {
+                !air_indices.contains(&idx)
+            }),
+        }
+    }
+
+    #[inline]
+    fn fill_rows_with_predicate<const BITS: usize>(
+        words: &[u64],
+        rows: &mut [u16; STABLE_AIR_OCCUPANCY_ROW_COUNT],
+        mut is_occupied: impl FnMut(u16) -> bool,
+    ) {
+        let mask = (1_u64 << BITS) - 1;
+        let per_word = (u64::BITS as usize) / BITS;
+
+        if per_word >= BlockPalette::SIZE {
+            let rows_per_word = per_word / BlockPalette::SIZE;
+            for (word_idx, &word) in words.iter().enumerate() {
+                let mut shifted = word;
+                let base_row = word_idx * rows_per_word;
+                for row_offset in 0..rows_per_word {
+                    let mut row = 0_u16;
+                    for x in 0..BlockPalette::SIZE {
+                        let idx = (shifted & mask) as u16;
+                        shifted >>= BITS;
+                        row |= u16::from(is_occupied(idx)) << x;
+                    }
+                    rows[base_row + row_offset] = row;
+                }
+            }
+        } else {
+            let words_per_row = BlockPalette::SIZE / per_word;
+            for (row_idx, row_slot) in rows.iter_mut().enumerate() {
+                let mut row = 0_u16;
+                let base_word = row_idx * words_per_row;
+                for word_offset in 0..words_per_row {
+                    let mut shifted = words[base_word + word_offset];
+                    let base_x = word_offset * per_word;
+                    for lane in 0..per_word {
+                        let idx = (shifted & mask) as u16;
+                        shifted >>= BITS;
+                        row |= u16::from(is_occupied(idx)) << (base_x + lane);
+                    }
+                }
+                *row_slot = row;
+            }
         }
     }
 
@@ -477,12 +713,16 @@ impl Sections {
         &self.randomly_ticking_sections
     }
 
-    /// Copies the biomes of the column at `(x, z)`, indexed by relative Y, into `buf`.
-    pub fn read_biome_column_into(&self, x: usize, z: usize, buf: &mut [u16]) {
-        let (columns, _) = buf.as_chunks_mut::<{ BiomePalette::SIZE }>();
-        for (holder, column) in self.sections.iter().zip(columns) {
-            holder.read().biomes.copy_column_into(x, z, column);
-        }
+    /// Unpacks the biomes of every section for repeated column reads.
+    pub(crate) fn unpack_biomes(&self) -> UnpackedBiomes {
+        let sections = self
+            .sections
+            .iter()
+            .map(|holder| match &holder.read().biomes {
+                BiomePalette::Homogeneous(biome) => SectionBiomes::Uniform(*biome),
+                biomes => SectionBiomes::Mixed(biomes.collect_values()),
+            });
+        UnpackedBiomes(sections.collect())
     }
 
     /// Reads the biome at a relative position in the chunk.
@@ -512,10 +752,7 @@ impl Sections {
     /// Returns whether each real chunk section contains no non-air blocks.
     #[must_use]
     pub fn section_emptiness_map(&self) -> Box<[bool]> {
-        self.sections
-            .iter()
-            .map(|section| section.read().is_empty())
-            .collect()
+        self.sections.iter().map(SectionHolder::is_empty).collect()
     }
 
     /// Returns block-light source positions in `ScalableLux` section/local-index order.
@@ -538,6 +775,52 @@ impl Sections {
         sources
     }
 
+    /// Writes a full chunk's column-major block buffer (`[local_x * 16 + local_z][relative_y]`)
+    /// into sections, locking each non-air section once and keeping homogeneous sections compact.
+    pub(crate) fn write_column_major_blocks(&self, columns: &[BlockStateId], height: usize) {
+        const DIM: usize = BlockPalette::SIZE;
+        let air = BlockStateId::default();
+
+        for (section_idx, holder) in self.sections.iter().enumerate() {
+            let y_base = section_idx * DIM;
+            let first = columns[y_base];
+            let mut homogeneous = true;
+            'check: for col in 0..(DIM * DIM) {
+                let slice = &columns[col * height + y_base..col * height + y_base + DIM];
+                for &state in slice {
+                    if state != first {
+                        homogeneous = false;
+                        break 'check;
+                    }
+                }
+            }
+
+            if homogeneous {
+                if first != air {
+                    let mut guard = holder.write();
+                    guard.states = BlockPalette::Homogeneous(first);
+                    guard.recalculate_counts();
+                }
+                continue;
+            }
+
+            let mut blocks = Vec::with_capacity(BlockPalette::VOLUME);
+            blocks.resize_with(BlockPalette::VOLUME, || AtomicU16::new(0));
+            for local_x in 0..DIM {
+                for local_z in 0..DIM {
+                    let col_slice = &columns[(local_x * DIM + local_z) * height + y_base..];
+                    let xz_base = local_z * DIM + local_x;
+                    for local_y in 0..DIM {
+                        *blocks[local_y * DIM * DIM + xz_base].get_mut() = col_slice[local_y].0;
+                    }
+                }
+            }
+            let mut guard = holder.write();
+            guard.counts_valid = false;
+            guard.states = BlockPalette::Building(BuildingCube::from_atomics(blocks));
+        }
+    }
+
     /// Writes multiple blocks in one column, holding each section's write guard
     /// across all writes to that section. Most efficient when blocks are grouped
     /// by section (e.g. descending `relative_y` from a top-to-bottom scan).
@@ -550,15 +833,16 @@ impl Sections {
         while i < blocks.len() {
             let section_idx = blocks[i].0 / DIM;
             let mut guard = self.sections[section_idx].write();
+            guard.counts_valid = false;
             guard.states.enter_building_mode();
-            let Some(cube) = guard.states.as_building_slice_mut() else {
+            let Some(cube) = guard.states.as_building_atomics() else {
                 unreachable!("just entered building mode")
             };
             let xz_base = z * DIM + x;
             while i < blocks.len() && blocks[i].0 / DIM == section_idx {
                 let (rel_y, value) = blocks[i];
                 let local_y = rel_y % DIM;
-                cube[local_y * DIM * DIM + xz_base] = value;
+                cube[local_y * DIM * DIM + xz_base].store(value.0, Ordering::Relaxed);
                 i += 1;
             }
         }
@@ -569,24 +853,23 @@ impl Sections {
     /// be roughly grouped by section index for best performance.
     ///
     /// Each touched section enters worldgen Building mode (raw cube, no palette
-    /// tracking) so writes are O(1) stores. Per-write goes through a flat
-    /// `&mut [V]` view of the cube — bypasses the 3-arm `set` match and the
-    /// unused old-value load. `recalculate_counts` finalizes.
+    /// tracking) so writes are O(1) stores. `recalculate_counts` finalizes.
     pub fn write_block_batch(&self, blocks: &[(usize, usize, usize, BlockStateId)]) {
         const DIM: usize = BlockPalette::SIZE;
         let mut i = 0;
         while i < blocks.len() {
             let section_idx = blocks[i].1 / DIM;
             let mut guard = self.sections[section_idx].write();
+            guard.counts_valid = false;
             guard.states.enter_building_mode();
-            let Some(cube) = guard.states.as_building_slice_mut() else {
+            let Some(cube) = guard.states.as_building_atomics() else {
                 // enter_building_mode just transitioned to Building.
                 unreachable!("just entered building mode")
             };
             while i < blocks.len() && blocks[i].1 / DIM == section_idx {
                 let (x, rel_y, z, value) = blocks[i];
                 let local_y = rel_y % DIM;
-                cube[local_y * DIM * DIM + z * DIM + x] = value;
+                cube[local_y * DIM * DIM + z * DIM + x].store(value.0, Ordering::Relaxed);
                 i += 1;
             }
         }
@@ -651,6 +934,8 @@ pub struct ChunkSection {
     ticking_fluid_count: u16,
     /// Conservative spatial certificate for immutable Vanilla air.
     stable_air_occupancy: StableAirOccupancy,
+    /// True once cached counters and palette finalization are up to date.
+    counts_valid: bool,
 }
 
 impl ChunkSection {
@@ -668,6 +953,7 @@ impl ChunkSection {
             ticking_block_count: 0,
             ticking_fluid_count: 0,
             stable_air_occupancy: StableAirOccupancy::Unknown,
+            counts_valid: false,
         }
     }
 
@@ -683,6 +969,7 @@ impl ChunkSection {
             ticking_block_count: 0,
             ticking_fluid_count: 0,
             stable_air_occupancy: StableAirOccupancy::Empty,
+            counts_valid: true,
         }
     }
 
@@ -690,6 +977,15 @@ impl ChunkSection {
     #[must_use]
     pub(crate) const fn states(&self) -> &BlockPalette {
         &self.states
+    }
+
+    pub(crate) const fn counts_valid(&self) -> bool {
+        self.counts_valid
+    }
+
+    pub(crate) const fn states_mut(&mut self) -> &mut BlockPalette {
+        self.counts_valid = false;
+        &mut self.states
     }
 
     /// Reads a random-tick sample, skipping certified immutable Vanilla air.
@@ -891,6 +1187,7 @@ impl ChunkSection {
         self.ticking_block_count = ticking_blocks;
         self.ticking_fluid_count = ticking_fluids;
         self.stable_air_occupancy = stable_air_occupancy;
+        self.counts_valid = true;
     }
 
     const fn accumulate_counter_traits(
@@ -973,6 +1270,7 @@ impl ChunkSection {
         z: usize,
         new_state: BlockStateId,
     ) -> BlockStateId {
+        self.counts_valid = false;
         self.invalidate_stable_air_occupancy();
         self.states.enter_building_mode();
         self.states.set(x, y, z, new_state)
@@ -990,13 +1288,13 @@ impl ChunkSection {
     }
 
     pub(crate) fn finalize_generation_counts_if_needed(&mut self) {
-        if matches!(&self.states, BlockPalette::Building(_)) {
+        if !self.counts_valid || matches!(&self.states, BlockPalette::Building(_)) {
             self.recalculate_counts();
         }
     }
 
     fn ensure_counter_ready_for_delta(&mut self) {
-        if matches!(&self.states, BlockPalette::Building(_)) {
+        if !self.counts_valid || matches!(&self.states, BlockPalette::Building(_)) {
             log::debug!(
                 "finalizing worldgen Building palette before applying a counter-aware \
                  block-state delta"
@@ -1066,6 +1364,36 @@ mod tests {
 
     fn plains_biomes() -> BiomePalette {
         BiomePalette::Homogeneous(vanilla_biomes::PLAINS.id() as u16)
+    }
+
+    #[test]
+    fn unpacked_biome_columns_match_single_reads() {
+        const DIM: usize = BiomePalette::SIZE;
+        init_vanilla_registry();
+        let mut mixed = Box::new([[[0; DIM]; DIM]; DIM]);
+        for (index, biome) in mixed
+            .as_flattened_mut()
+            .as_flattened_mut()
+            .iter_mut()
+            .enumerate()
+        {
+            *biome = (index % 61) as u16;
+        }
+        let palettes = [plains_biomes(), BiomePalette::from_cube(mixed)];
+        let height = palettes.len() * DIM;
+        let sections = palettes.map(|biomes| {
+            ChunkSection::new_with_biomes(BlockPalette::Homogeneous(BlockStateId(0)), biomes)
+        });
+        let sections = Sections::from_owned(Box::new(sections));
+
+        let unpacked = sections.unpack_biomes();
+        let mut column = vec![0; height];
+        for (x, z) in (0..DIM).flat_map(|x| (0..DIM).map(move |z| (x, z))) {
+            unpacked.read_column_into(x, z, &mut column);
+            for (y, &biome) in column.iter().enumerate() {
+                assert_eq!(sections.get_relative_biome(x, y, z), Some(biome));
+            }
+        }
     }
 
     fn init_test_behaviors() {
@@ -1328,5 +1656,80 @@ mod tests {
 
         assert_eq!(old_state, air);
         assert_eq!(section.non_empty_block_count(), 1);
+    }
+
+    #[test]
+    fn stable_air_occupancy_from_palette_matches_across_bit_widths() {
+        init_test_behaviors();
+
+        let air = vanilla_blocks::AIR.default_state();
+        let cave_air = vanilla_blocks::CAVE_AIR.default_state();
+        let void_air = vanilla_blocks::VOID_AIR.default_state();
+        let solids = [
+            vanilla_blocks::STONE.default_state(),
+            vanilla_blocks::GRANITE.default_state(),
+            vanilla_blocks::DIORITE.default_state(),
+            vanilla_blocks::ANDESITE.default_state(),
+            vanilla_blocks::DIRT.default_state(),
+            vanilla_blocks::COBBLESTONE.default_state(),
+            vanilla_blocks::OAK_PLANKS.default_state(),
+            vanilla_blocks::SPRUCE_PLANKS.default_state(),
+            vanilla_blocks::BIRCH_PLANKS.default_state(),
+            vanilla_blocks::JUNGLE_PLANKS.default_state(),
+            vanilla_blocks::ACACIA_PLANKS.default_state(),
+            vanilla_blocks::DARK_OAK_PLANKS.default_state(),
+            vanilla_blocks::SAND.default_state(),
+            vanilla_blocks::GRAVEL.default_state(),
+            vanilla_blocks::GOLD_ORE.default_state(),
+            vanilla_blocks::IRON_ORE.default_state(),
+            vanilla_blocks::COAL_ORE.default_state(),
+            vanilla_blocks::OAK_LOG.default_state(),
+        ];
+
+        // Cover bits = 1 (2 states, both air-first and solid-first), 2 (4 states), 4 (8 states),
+        // 8 (20 states, multiple air variants), and 16 (>256 states).
+        let many_solids: Vec<BlockStateId> = (1_u16..=260)
+            .map(BlockStateId)
+            .filter(|&state| !is_stable_vanilla_air(state))
+            .collect();
+        let cases: &[(&[BlockStateId], &[BlockStateId])] = &[
+            (&[air], &solids[..1]),
+            (&[solids[0]], &[air]),
+            (&[air, cave_air], &solids[..2]),
+            (&[air, cave_air, void_air], &solids[..5]),
+            (&[air, cave_air, void_air], &solids[..17]),
+            (&[air, cave_air, void_air], &many_solids),
+        ];
+
+        for &(first_group, second_group) in cases {
+            let mut cube = Box::new([[[first_group[0]; 16]; 16]; 16]);
+            let all: Vec<BlockStateId> = first_group
+                .iter()
+                .chain(second_group.iter())
+                .copied()
+                .collect();
+            for (y, plane) in cube.iter_mut().enumerate() {
+                for (z, row) in plane.iter_mut().enumerate() {
+                    for (x, cell) in row.iter_mut().enumerate() {
+                        *cell = all[(y * 257 + z * 17 + x * 3) % all.len()];
+                    }
+                }
+            }
+
+            let palette = BlockPalette::from_cube(cube);
+            let mut section = ChunkSection::new_with_biomes(palette, plains_biomes());
+            section.recalculate_counts();
+
+            for y in 0..16 {
+                for z in 0..16 {
+                    for x in 0..16 {
+                        let expected_state = all[(y * 257 + z * 17 + x * 3) % all.len()];
+                        let expected_air = is_stable_vanilla_air(expected_state);
+                        assert_eq!(section.states().get(x, y, z), expected_state);
+                        assert_eq!(section.random_tick_sample(x, y, z).is_none(), expected_air);
+                    }
+                }
+            }
+        }
     }
 }

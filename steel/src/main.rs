@@ -137,6 +137,10 @@ fn main() {
     }
 }
 
+/// Minimum blocking pool size for `chunk_runtime`. Region/column I/O serializes per region
+/// file, so bounding the pool prevents Tokio's 512-thread default during bursty unloads.
+const MIN_CHUNK_BLOCKING_THREADS: usize = 16;
+
 /// Why 2 runtimes?
 ///
 /// The chunk runtime is very task heavy as it sometimes spawns thousands of tasks at once. It is also very await heavy in the part where it awaits its current layer.
@@ -173,6 +177,7 @@ fn steel_main() {
     let chunk_runtime = Arc::new(
         Builder::new_multi_thread()
             .worker_threads(chunk_worker_threads)
+            .max_blocking_threads(chunk_worker_threads.max(MIN_CHUNK_BLOCKING_THREADS))
             .thread_name("chunk-worker")
             .enable_all()
             .build()

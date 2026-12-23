@@ -147,15 +147,20 @@ impl SkyLightPropagationContext<'_, '_, '_> {
         let cached_block = self.layout.cached_block(block_pos)?;
         let center_state = self.sections.get_block_state(cached_block);
         let opacity = get_light_opacity(center_state);
+        if opacity >= MAX_LIGHT_LEVEL {
+            return Some(0);
+        }
         let mut level = 0;
 
         for axis_direction in LightAxisDirection::ALL {
-            let neighbor_pos = Self::offset(block_pos, axis_direction);
-            let Some(neighbor_block) = self.layout.cached_block(neighbor_pos) else {
+            let Some(neighbor_block) = self
+                .layout
+                .cached_neighbor_axis(cached_block, axis_direction)
+            else {
                 continue;
             };
             let neighbor_level = self.light.get(neighbor_block);
-            if neighbor_level.saturating_sub(1) <= level {
+            if neighbor_level.saturating_sub(opacity) <= level {
                 continue;
             }
 

@@ -31,7 +31,7 @@ pub use end_islands::EndIslands;
 pub use improved_noise::ImprovedNoise;
 pub use noise_chunk::NoiseChunk;
 pub use normal_noise::NormalNoise;
-pub use ore_veinifier::OreVeinifier;
+pub use ore_veinifier::{OreVeinMaterial, OreVeinifier};
 pub use perlin_noise::PerlinNoise;
 pub use perlin_simplex_noise::PerlinSimplexNoise;
 pub use preliminary_surface_store::PreliminarySurfaceStore;

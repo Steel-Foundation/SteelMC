@@ -1086,10 +1086,10 @@ fn propagate_light_for_positions(
         };
 
         if has_skylight {
-            propagate_sky_light_chunk(&workset, SkyLightChunkEdgeChecks::Required)
+            propagate_sky_light_chunk(&workset, SkyLightChunkEdgeChecks::Skipped)
                 .unwrap_or_else(|error| panic!("sky light chunk propagation failed: {error:?}"));
         }
-        propagate_block_light_chunk(&workset, BlockLightChunkEdgeChecks::Required)
+        propagate_block_light_chunk(&workset, BlockLightChunkEdgeChecks::Skipped)
             .unwrap_or_else(|error| panic!("block light chunk propagation failed: {error:?}"));
         lit_positions.insert((chunk_x, chunk_z));
     }

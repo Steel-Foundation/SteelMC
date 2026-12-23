@@ -3,13 +3,15 @@ use std::{
     fmt::Debug,
     hash::Hash,
     io::{Result, Write},
-    iter::from_fn,
     marker::PhantomData,
     mem,
-    sync::OnceLock,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, AtomicU16, Ordering},
+    },
 };
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::{REGISTRY, RegistryExt as _};
@@ -54,6 +56,118 @@ impl ToGlobalId for u16 {
     }
 }
 
+/// Raw `u16` cell representation used by [`BuildingCube`] for lock-free reads during worldgen.
+pub trait PaletteCellValue: Hash + Eq + Copy + Default + Debug {
+    /// Converts this cell value to its raw `u16` representation.
+    fn to_raw_u16(self) -> u16;
+    /// Reconstructs a cell value from its raw `u16` representation.
+    fn from_raw_u16(raw: u16) -> Self;
+}
+
+impl PaletteCellValue for BlockStateId {
+    #[inline]
+    fn to_raw_u16(self) -> u16 {
+        self.0
+    }
+
+    #[inline]
+    fn from_raw_u16(raw: u16) -> Self {
+        Self(raw)
+    }
+}
+
+impl PaletteCellValue for u16 {
+    #[inline]
+    fn to_raw_u16(self) -> u16 {
+        self
+    }
+
+    #[inline]
+    fn from_raw_u16(raw: u16) -> Self {
+        raw
+    }
+}
+
+/// Shared lock-free readable backing cube for a container in [`PalettedContainer::Building`] mode.
+///
+/// Writers hold the parent section write lock and update standalone `u16` cells with `Relaxed`
+/// ordering (avoiding per-cell ARM64 release barriers). Initial cube publication synchronizes via
+/// the section lock; when [`PalettedContainer::finalize_building`] transitions out of `Building`
+/// mode, it sets `detached` to `true` with `Release` ordering before releasing the write lock so
+/// cached readers fall back to the lock.
+#[derive(Debug)]
+pub struct BuildingCube {
+    blocks: Box<[AtomicU16]>,
+    detached: AtomicBool,
+}
+
+impl BuildingCube {
+    /// Creates a new building cube initialized to `raw` across `volume` entries.
+    #[must_use]
+    pub fn new_filled(raw: u16, volume: usize) -> Arc<Self> {
+        let mut blocks = Vec::with_capacity(volume);
+        blocks.resize_with(volume, || AtomicU16::new(raw));
+        Arc::new(Self {
+            blocks: blocks.into_boxed_slice(),
+            detached: AtomicBool::new(false),
+        })
+    }
+
+    /// Creates a new building cube directly from a pre-populated `Vec<AtomicU16>`.
+    #[must_use]
+    pub fn from_atomics(blocks: Vec<AtomicU16>) -> Arc<Self> {
+        Arc::new(Self {
+            blocks: blocks.into_boxed_slice(),
+            detached: AtomicBool::new(false),
+        })
+    }
+
+    /// Reads one raw cell value lock-free if this cube is still attached to its section.
+    #[inline]
+    #[must_use]
+    pub fn get_if_attached(&self, linear: usize) -> Option<u16> {
+        if self.detached.load(Ordering::Acquire) {
+            return None;
+        }
+        Some(self.blocks[linear].load(Ordering::Relaxed))
+    }
+
+    /// Returns the flat atomic slice backing this cube (`[y * DIM * DIM + z * DIM + x]`).
+    #[inline]
+    #[must_use]
+    pub fn as_atomics(&self) -> &[AtomicU16] {
+        &self.blocks
+    }
+
+    #[inline]
+    fn get_relaxed(&self, linear: usize) -> u16 {
+        self.blocks[linear].load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    fn set_relaxed(&self, linear: usize, raw: u16) {
+        self.blocks[linear].store(raw, Ordering::Relaxed);
+    }
+
+    #[inline]
+    fn detach(&self) {
+        self.detached.store(true, Ordering::Release);
+    }
+
+    fn clone_fresh(&self) -> Arc<Self> {
+        let blocks = self
+            .blocks
+            .iter()
+            .map(|cell| AtomicU16::new(cell.load(Ordering::Relaxed)))
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        Arc::new(Self {
+            blocks,
+            detached: AtomicBool::new(false),
+        })
+    }
+}
+
 /// Widest index a client reads through a section palette instead of the global one.
 const MAX_PALETTE_BITS: u8 = 8;
 
@@ -61,6 +175,9 @@ const MAX_PALETTE_BITS: u8 = 8;
 type Cube<T, const DIM: usize> = [[[T; DIM]; DIM]; DIM];
 
 const BITS_PER_WORD: usize = u64::BITS as usize;
+/// Palette sizes at or below this threshold are scanned linearly in `from_cube`
+/// instead of hashing every run into `FxHashMap`.
+const FROM_CUBE_LINEAR_PALETTE_LIMIT: usize = 16;
 
 /// initial index width using the same widths as the chunk save format
 const fn storage_bits(palette_len: usize) -> u8 {
@@ -79,6 +196,8 @@ const fn storage_bits(palette_len: usize) -> u8 {
 #[derive(Debug, Clone)]
 pub struct HeterogeneousPalette<V: Hash + Eq + Copy + Default, const DIM: usize> {
     palette: Vec<(V, u16)>,
+    /// Lazily populated reverse lookup; stays empty while `palette.len() <= FROM_CUBE_LINEAR_PALETTE_LIMIT`
+    /// or until a larger palette is mutated via `set`, avoiding `FxHashMap` allocations on read-only sections.
     index_by_value: FxHashMap<V, usize>,
     indices: Box<[u64]>,
     bits: u8,
@@ -93,9 +212,42 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> HeterogeneousPalette<V, DI
         &self.palette
     }
 
+    /// Packed index words in y, z, x order.
+    #[inline]
+    pub(crate) const fn packed_indices(&self) -> &[u64] {
+        &self.indices
+    }
+
+    /// Bit width of each packed index (`1`, `2`, `4`, `8`, or `16`).
+    #[inline]
+    pub(crate) const fn bits(&self) -> u8 {
+        self.bits
+    }
+
     /// All values in y, z, x order.
     pub(crate) fn values(&self) -> impl ExactSizeIterator<Item = V> + '_ {
         (0..Self::VOLUME).map(move |linear| self.value_at_index(linear))
+    }
+
+    /// Visits all values in y, z, x order, unpacking whole index words.
+    fn for_each_value(&self, mut visitor: impl FnMut(V)) {
+        let bits = usize::from(self.bits);
+        let mask = (1u64 << bits) - 1;
+        let per_word = BITS_PER_WORD / bits;
+        let mut remaining = Self::VOLUME;
+
+        for &word in &self.indices {
+            let count = per_word.min(remaining);
+            remaining -= count;
+            for slot in 0..count {
+                let index = ((word >> (slot * bits)) & mask) as usize;
+                visitor(
+                    self.palette
+                        .get(index)
+                        .map_or_else(V::default, |(value, _)| *value),
+                );
+            }
+        }
     }
 
     /// Values in y, z, x order.
@@ -162,18 +314,44 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> HeterogeneousPalette<V, DI
         self.bits = new_bits;
     }
 
+    #[inline]
+    fn find_palette_index(&self, value: V) -> Option<usize> {
+        if self.index_by_value.is_empty() {
+            self.palette
+                .iter()
+                .position(|(existing, _)| *existing == value)
+        } else {
+            self.index_by_value.get(&value).copied()
+        }
+    }
+
+    fn ensure_index_map_if_large(&mut self) {
+        if self.index_by_value.is_empty() && self.palette.len() > FROM_CUBE_LINEAR_PALETTE_LIMIT {
+            self.index_by_value =
+                FxHashMap::with_capacity_and_hasher(self.palette.len() * 2, FxBuildHasher);
+            for (idx, &(entry, _)) in self.palette.iter().enumerate() {
+                self.index_by_value.insert(entry, idx);
+            }
+        }
+    }
+
     /// Removes an entry and remaps cells that used the last slot.
     fn remove_palette_entry(&mut self, index: usize) {
         let last = self.palette.len() - 1;
         let removed = self.palette[index].0;
-        self.index_by_value.remove(&removed);
+        let has_index_map = !self.index_by_value.is_empty();
+        if has_index_map {
+            self.index_by_value.remove(&removed);
+        }
         if index == last {
             self.palette.pop();
             return;
         }
         let swapped = self.palette[last].0;
         self.palette.swap_remove(index);
-        self.index_by_value.insert(swapped, index);
+        if has_index_map {
+            self.index_by_value.insert(swapped, index);
+        }
         Self::remap_indices(&mut self.indices, self.bits, last, index);
     }
 
@@ -210,11 +388,13 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> HeterogeneousPalette<V, DI
             return old_value;
         }
 
-        let existing_index = self.index_by_value.get(&value).copied();
+        let existing_index = self.find_palette_index(value);
         if self.palette[old_index].1 == 1 && existing_index.is_none() {
             self.palette[old_index].0 = value;
-            self.index_by_value.remove(&old_value);
-            self.index_by_value.insert(value, old_index);
+            if !self.index_by_value.is_empty() {
+                self.index_by_value.remove(&old_value);
+                self.index_by_value.insert(value, old_index);
+            }
 
             return old_value;
         }
@@ -232,7 +412,11 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> HeterogeneousPalette<V, DI
 
         if existing_index.is_none() {
             self.palette.push((value, 0));
-            self.index_by_value.insert(value, new_index);
+            if self.index_by_value.is_empty() {
+                self.ensure_index_map_if_large();
+            } else {
+                self.index_by_value.insert(value, new_index);
+            }
         }
 
         let new_bits = storage_bits(self.palette.len());
@@ -258,16 +442,26 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> HeterogeneousPalette<V, DI
 /// [`Self::finalize_building`] (or implicitly when the parent section recalculates
 /// its counters) before any serialization or paletted access. Mirrors
 /// `FastNoise`'s `FastChunkSection` write-only fill mode.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum PalettedContainer<V: Hash + Eq + Copy + Default, const DIM: usize> {
     /// A homogeneous container, where all values are the same.
     Homogeneous(V),
     /// A heterogeneous container, where values can be different.
     Heterogeneous(HeterogeneousPalette<V, DIM>),
-    /// Write-only build mode: raw cube without palette tracking.
-    /// `set` is a single store; `get` is a direct read.
+    /// Write-only build mode: lock-free readable atomic cube without palette tracking.
+    /// `set` is an O(1) store; `get` is a direct read.
     /// Convert back via [`Self::finalize_building`].
-    Building(Box<Cube<V, DIM>>),
+    Building(Arc<BuildingCube>),
+}
+
+impl<V: Hash + Eq + Copy + Default, const DIM: usize> Clone for PalettedContainer<V, DIM> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Homogeneous(v) => Self::Homogeneous(*v),
+            Self::Heterogeneous(data) => Self::Heterogeneous(data.clone()),
+            Self::Building(cube) => Self::Building(cube.clone_fresh()),
+        }
+    }
 }
 
 enum PaletteMode {
@@ -275,7 +469,7 @@ enum PaletteMode {
     Global,
 }
 
-impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<V, DIM> {
+impl<V: PaletteCellValue, const DIM: usize> PalettedContainer<V, DIM> {
     /// The size of the container in one dimension.
     pub const SIZE: usize = DIM;
     /// The volume of the container.
@@ -284,88 +478,204 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
     /// Creates a `PalettedContainer` from a pre-built cube.
     ///
     /// Will automatically determine if the result should be homogeneous or heterogeneous.
-    ///
-    /// Walks the cube as a flat slice (it's `[[[V; DIM]; DIM]; DIM]` so memory
-    /// is contiguous) and counts identical cells in runs. The inner "find run
-    /// end" loop is a vectorizable equality scan, so long stone columns collapse
-    /// to a single palette increment.
     #[must_use]
     #[expect(clippy::boxed_local, reason = "callers pass boxed cubes from worldgen")]
     pub fn from_cube(cube: Box<Cube<V, DIM>>) -> Self {
-        let mut palette: Vec<(V, u16)> = Vec::new();
-        let mut index_by_value: FxHashMap<V, usize> = FxHashMap::default();
-        let total = Self::VOLUME;
-        let flat = cube.as_flattened().as_flattened();
-
-        for (start, end, v) in Self::runs(flat) {
-            let run_len = (end - start) as u16;
-            if let Some(&pos) = index_by_value.get(&v) {
-                palette[pos].1 += run_len;
-            } else {
-                index_by_value.insert(v, palette.len());
-                palette.push((v, run_len));
-            }
-        }
-
-        if palette.len() == 1 {
-            Self::Homogeneous(palette[0].0)
-        } else {
-            let bits = storage_bits(palette.len());
-            let bits_per_index = usize::from(bits);
-            let per_word = BITS_PER_WORD / bits_per_index;
-            let mut indices = vec![0u64; total.div_ceil(per_word)];
-            let repeating_index = u64::MAX / ((1u64 << bits) - 1);
-
-            for (start, end, value) in Self::runs(flat) {
-                let index = index_by_value[&value] as u64;
-                let offset = start * bits_per_index;
-                if end - start == 1 {
-                    indices[offset / BITS_PER_WORD] |= index << (offset % BITS_PER_WORD);
-                    continue;
-                }
-
-                let pattern = index * repeating_index;
-                let end_offset = end * bits_per_index;
-                let first = offset / BITS_PER_WORD;
-                let last = (end_offset - 1) / BITS_PER_WORD;
-                let first_mask = u64::MAX << (offset % BITS_PER_WORD);
-                let last_mask =
-                    u64::MAX >> ((BITS_PER_WORD - end_offset % BITS_PER_WORD) % BITS_PER_WORD);
-                if first == last {
-                    indices[first] |= pattern & first_mask & last_mask;
-                } else {
-                    indices[first] |= pattern & first_mask;
-                    indices[first + 1..last].fill(pattern);
-                    indices[last] |= pattern & last_mask;
-                }
-            }
-            Self::Heterogeneous(HeterogeneousPalette {
-                palette,
-                index_by_value,
-                indices: indices.into_boxed_slice(),
-                bits,
-                _dim: PhantomData,
-            })
-        }
+        Self::from_flat_slice(cube.as_flattened().as_flattened())
     }
 
-    fn runs(flat: &[V]) -> impl Iterator<Item = (usize, usize, V)> + '_ {
-        let mut start = 0;
-        from_fn(move || {
-            let value = *flat.get(start)?;
-            let mut end = start + 1;
-            while end < flat.len() && flat[end] == value {
-                end += 1;
+    fn from_building_cube(cube: &BuildingCube) -> Self {
+        let total = Self::VOLUME;
+        let atomics = cube.as_atomics();
+        let mut flat_buf = [V::default(); 4096];
+        let mut flat_vec;
+        let flat: &mut [V] = if total <= flat_buf.len() {
+            &mut flat_buf[..total]
+        } else {
+            flat_vec = vec![V::default(); total];
+            &mut flat_vec
+        };
+        for (dst, src) in flat.iter_mut().zip(atomics) {
+            *dst = V::from_raw_u16(src.load(Ordering::Relaxed));
+        }
+        Self::from_flat_slice(flat)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps L1 palette lookup cache and unrolled 4/8-bit word packing in one hot path"
+    )]
+    fn from_flat_slice(flat: &[V]) -> Self {
+        const CACHE_SIZE: usize = 64;
+        const CACHE_HASH_MUL: u16 = 0x9E37;
+        const CACHE_HASH_SHIFT: u32 = 10;
+        const EMPTY_SLOT: u32 = u32::MAX;
+        /// Cells compared at once to skip the palette lookup inside runs of one value.
+        const RUN_LENGTH: usize = 16;
+
+        let total = Self::VOLUME;
+        debug_assert_eq!(flat.len(), total);
+        debug_assert!(u16::try_from(total).is_ok());
+
+        // Fast path for homogeneous sections: zero heap allocations.
+        let first = flat[0];
+        let mut first_end = 1;
+        while first_end < total && flat[first_end] == first {
+            first_end += 1;
+        }
+        if first_end == total {
+            return Self::Homogeneous(first);
+        }
+
+        let start = first_end - first_end % RUN_LENGTH;
+        let mut palette: Vec<(V, u16)> = Vec::with_capacity(8);
+        let mut index_by_value: FxHashMap<V, usize> = FxHashMap::default();
+        palette.push((first, start as u16));
+
+        // Direct L1-resident index buffer + 64-entry direct-mapped lookup cache (256 B)
+        // resolves 99.7%+ of blocks with one predicted branch and no linear/hash probes.
+        let mut mapped_buf = [0u16; 4096];
+        let mut mapped_vec;
+        let mapped: &mut [u16] = if total <= mapped_buf.len() {
+            &mut mapped_buf[..total]
+        } else {
+            mapped_vec = vec![0u16; total];
+            &mut mapped_vec
+        };
+
+        let mut cache_val = [EMPTY_SLOT; CACHE_SIZE];
+        let mut cache_idx = [0u16; CACHE_SIZE];
+        let first_raw = first.to_raw_u16();
+        let first_slot = (first_raw.wrapping_mul(CACHE_HASH_MUL) >> CACHE_HASH_SHIFT) as usize;
+        cache_val[first_slot] = u32::from(first_raw);
+        cache_idx[first_slot] = 0;
+
+        let mut previous = first;
+        let mut previous_index = 0;
+        for (dst_run, run) in mapped[start..]
+            .chunks_mut(RUN_LENGTH)
+            .zip(flat[start..].chunks(RUN_LENGTH))
+        {
+            #[expect(
+                clippy::needless_bitwise_bool,
+                reason = "stopping early would keep the comparison from vectorizing"
+            )]
+            let continues_run = run
+                .iter()
+                .fold(true, |same, &value| same & (value == previous));
+            if continues_run {
+                palette[usize::from(previous_index)].1 += run.len() as u16;
+                dst_run.fill(previous_index);
+                continue;
             }
+            for (dst, &value) in dst_run.iter_mut().zip(run) {
+                let raw = value.to_raw_u16();
+                let raw_u32 = u32::from(raw);
+                let slot = (raw.wrapping_mul(CACHE_HASH_MUL) >> CACHE_HASH_SHIFT) as usize;
+                let palette_idx = if cache_val[slot] == raw_u32 {
+                    let idx = usize::from(cache_idx[slot]);
+                    palette[idx].1 += 1;
+                    idx
+                } else {
+                    let idx = if index_by_value.is_empty() {
+                        if let Some(pos) =
+                            palette.iter().position(|(existing, _)| *existing == value)
+                        {
+                            palette[pos].1 += 1;
+                            pos
+                        } else {
+                            let pos = palette.len();
+                            palette.push((value, 1));
+                            if palette.len() > FROM_CUBE_LINEAR_PALETTE_LIMIT {
+                                index_by_value = FxHashMap::with_capacity_and_hasher(
+                                    palette.len() * 2,
+                                    FxBuildHasher,
+                                );
+                                for (i, &(entry, _)) in palette.iter().enumerate() {
+                                    index_by_value.insert(entry, i);
+                                }
+                            }
+                            pos
+                        }
+                    } else if let Some(&pos) = index_by_value.get(&value) {
+                        palette[pos].1 += 1;
+                        pos
+                    } else {
+                        let pos = palette.len();
+                        index_by_value.insert(value, pos);
+                        palette.push((value, 1));
+                        pos
+                    };
+                    cache_val[slot] = raw_u32;
+                    cache_idx[slot] = idx as u16;
+                    idx
+                };
+                previous = value;
+                previous_index = palette_idx as u16;
+                *dst = previous_index;
+            }
+        }
 
-            let run = (start, end, value);
-            start = end;
+        let bits = storage_bits(palette.len());
+        let bits_per_index = usize::from(bits);
+        let per_word = BITS_PER_WORD / bits_per_index;
+        let mut indices = vec![0u64; total.div_ceil(per_word)];
 
-            Some(run)
+        match bits {
+            4 if total.is_multiple_of(16) => {
+                for (word, chunk) in indices.iter_mut().zip(mapped.as_chunks::<16>().0) {
+                    *word = u64::from(chunk[0])
+                        | (u64::from(chunk[1]) << 4)
+                        | (u64::from(chunk[2]) << 8)
+                        | (u64::from(chunk[3]) << 12)
+                        | (u64::from(chunk[4]) << 16)
+                        | (u64::from(chunk[5]) << 20)
+                        | (u64::from(chunk[6]) << 24)
+                        | (u64::from(chunk[7]) << 28)
+                        | (u64::from(chunk[8]) << 32)
+                        | (u64::from(chunk[9]) << 36)
+                        | (u64::from(chunk[10]) << 40)
+                        | (u64::from(chunk[11]) << 44)
+                        | (u64::from(chunk[12]) << 48)
+                        | (u64::from(chunk[13]) << 52)
+                        | (u64::from(chunk[14]) << 56)
+                        | (u64::from(chunk[15]) << 60);
+                }
+            }
+            8 if total.is_multiple_of(8) => {
+                for (word, chunk) in indices.iter_mut().zip(mapped.as_chunks::<8>().0) {
+                    *word = u64::from(chunk[0])
+                        | (u64::from(chunk[1]) << 8)
+                        | (u64::from(chunk[2]) << 16)
+                        | (u64::from(chunk[3]) << 24)
+                        | (u64::from(chunk[4]) << 32)
+                        | (u64::from(chunk[5]) << 40)
+                        | (u64::from(chunk[6]) << 48)
+                        | (u64::from(chunk[7]) << 56);
+                }
+            }
+            _ => {
+                for (word, chunk) in indices.iter_mut().zip(mapped.chunks(per_word)) {
+                    let mut w = 0u64;
+                    for (slot, &idx) in chunk.iter().enumerate() {
+                        w |= u64::from(idx) << (slot * bits_per_index);
+                    }
+                    *word = w;
+                }
+            }
+        }
+
+        Self::Heterogeneous(HeterogeneousPalette {
+            palette,
+            index_by_value,
+            indices: indices.into_boxed_slice(),
+            bits,
+            _dim: PhantomData,
         })
     }
 
     /// Gets the value at the given coordinates.
+    #[inline]
     pub fn get(&self, x: usize, y: usize, z: usize) -> V {
         match self {
             Self::Homogeneous(value) => *value,
@@ -374,7 +684,8 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
                 debug_assert!(x < DIM);
                 debug_assert!(y < DIM);
                 debug_assert!(z < DIM);
-                cube[y][z][x]
+                let linear = (y * DIM + z) * DIM + x;
+                V::from_raw_u16(cube.get_relaxed(linear))
             }
         }
     }
@@ -383,43 +694,14 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
     ///
     /// The index layout is `x + z * DIM + y * DIM * DIM`, matching the flat
     /// order used when serializing palette data and by `ScalableLux` light propagation.
+    #[inline]
     pub fn get_at_index(&self, index: usize) -> V {
         debug_assert!(index < Self::VOLUME);
 
         match self {
             Self::Homogeneous(value) => *value,
             Self::Heterogeneous(data) => data.get_at_index(index),
-            Self::Building(cube) => {
-                let y = index / (DIM * DIM);
-                let z = (index / DIM) % DIM;
-                let x = index % DIM;
-                cube[y][z][x]
-            }
-        }
-    }
-
-    /// Copies the full vertical column at `(x, z)` into `out`.
-    pub(crate) fn copy_column_into(&self, x: usize, z: usize, out: &mut [V]) {
-        debug_assert!(x < DIM);
-        debug_assert!(z < DIM);
-        debug_assert!(out.len() >= DIM);
-
-        match self {
-            Self::Homogeneous(value) => {
-                for slot in &mut out[..DIM] {
-                    *slot = *value;
-                }
-            }
-            Self::Heterogeneous(data) => {
-                for (y, slot) in out[..DIM].iter_mut().enumerate() {
-                    *slot = data.get(x, y, z);
-                }
-            }
-            Self::Building(cube) => {
-                for (y, slot) in out[..DIM].iter_mut().enumerate() {
-                    *slot = cube[y][z][x];
-                }
-            }
+            Self::Building(cube) => V::from_raw_u16(cube.get_relaxed(index)),
         }
     }
 
@@ -433,10 +715,9 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
             Self::Homogeneous(value) => predicate(*value),
             Self::Heterogeneous(data) => data.palette.iter().any(|(value, _)| predicate(*value)),
             Self::Building(cube) => cube
+                .as_atomics()
                 .iter()
-                .flatten()
-                .flatten()
-                .any(|value| predicate(*value)),
+                .any(|cell| predicate(V::from_raw_u16(cell.load(Ordering::Relaxed)))),
         }
     }
 
@@ -445,7 +726,11 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
         match self {
             Self::Homogeneous(value) => visitor(*value),
             Self::Heterogeneous(data) => data.palette.iter().for_each(|(value, _)| visitor(*value)),
-            Self::Building(cube) => cube.iter().flatten().flatten().copied().for_each(visitor),
+            Self::Building(cube) => {
+                for cell in cube.as_atomics() {
+                    visitor(V::from_raw_u16(cell.load(Ordering::Relaxed)));
+                }
+            }
         }
     }
 
@@ -454,60 +739,61 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
     pub fn collect_values(&self) -> Vec<V> {
         match self {
             Self::Homogeneous(value) => vec![*value; Self::VOLUME],
-            Self::Heterogeneous(data) => data.iter_values().collect(),
-            Self::Building(cube) => cube.iter().flatten().flatten().copied().collect(),
+            Self::Heterogeneous(data) => {
+                let mut values = Vec::with_capacity(Self::VOLUME);
+                data.for_each_value(|value| values.push(value));
+                values
+            }
+            Self::Building(cube) => cube
+                .as_atomics()
+                .iter()
+                .map(|cell| V::from_raw_u16(cell.load(Ordering::Relaxed)))
+                .collect(),
         }
     }
 
     /// Switches the container into write-only build mode for fast bulk writes.
     /// Idempotent: a no-op if already in [`Self::Building`].
-    ///
-    /// Allocates a `Cube` holding the current values.
     pub fn enter_building_mode(&mut self) {
         match self {
             Self::Building(_) => {}
             Self::Homogeneous(value) => {
-                let cube: Box<Cube<V, DIM>> = Box::new([[[*value; DIM]; DIM]; DIM]);
-                *self = Self::Building(cube);
+                *self = Self::Building(BuildingCube::new_filled(value.to_raw_u16(), Self::VOLUME));
             }
             Self::Heterogeneous(data) => {
-                let mut cube: Box<Cube<V, DIM>> = Box::new([[[V::default(); DIM]; DIM]; DIM]);
-                let bits = usize::from(data.bits);
-                let mask = (1u64 << bits) - 1;
-                let mut cells = cube.as_flattened_mut().as_flattened_mut().iter_mut();
+                let mut blocks = Vec::with_capacity(Self::VOLUME);
+                data.for_each_value(|value| blocks.push(AtomicU16::new(value.to_raw_u16())));
 
-                for &word in &data.indices {
-                    for (slot, cell) in cells.by_ref().take(BITS_PER_WORD / bits).enumerate() {
-                        let index = ((word >> (slot * bits)) & mask) as usize;
-                        *cell = data
-                            .palette
-                            .get(index)
-                            .map_or_else(V::default, |(value, _)| *value);
-                    }
-                }
-
-                *self = Self::Building(cube);
+                *self = Self::Building(BuildingCube::from_atomics(blocks));
             }
         }
     }
 
-    /// Returns the raw cube backing this container as a flat mutable slice if
-    /// it's currently in [`Self::Building`] mode. Indexing is `[y * DIM*DIM + z * DIM + x]`.
-    ///
-    /// Used by the chunk fill path to bypass the 3-arm `set` dispatch and the
-    /// unused old-value load — write-only worldgen never reads back what it
-    /// just wrote, so the read in `set` is wasted memory traffic.
+    /// Returns the shared lock-free building cube if this container is in [`Self::Building`] mode.
     #[inline]
-    pub fn as_building_slice_mut(&mut self) -> Option<&mut [V]> {
+    #[must_use]
+    pub const fn building_cube(&self) -> Option<&Arc<BuildingCube>> {
         if let Self::Building(cube) = self {
-            Some(cube.as_flattened_mut().as_flattened_mut())
+            Some(cube)
         } else {
             None
         }
     }
 
-    /// Finalizes a [`Self::Building`] container by constructing its palette
-    /// and packing the indices for heterogeneous cubes.
+    /// Returns the raw atomic slice backing this container if it is in [`Self::Building`] mode.
+    /// Indexing is `[y * DIM * DIM + z * DIM + x]`.
+    #[inline]
+    #[must_use]
+    pub fn as_building_atomics(&self) -> Option<&[AtomicU16]> {
+        if let Self::Building(cube) = self {
+            Some(cube.as_atomics())
+        } else {
+            None
+        }
+    }
+
+    /// Finalizes a [`Self::Building`] container by detaching any cached readers,
+    /// constructing its palette, and packing the indices for heterogeneous cubes.
     /// No-op if not in build mode.
     pub fn finalize_building(&mut self) {
         if !matches!(self, Self::Building(_)) {
@@ -517,7 +803,8 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
         let Self::Building(cube) = taken else {
             unreachable!()
         };
-        *self = Self::from_cube(cube);
+        cube.detach();
+        *self = Self::from_building_cube(&cube);
     }
 
     /// Writes a bad palette index for tests.
@@ -555,8 +842,9 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
                 original
             }
             Self::Building(cube) => {
-                let old = cube[y][z][x];
-                cube[y][z][x] = value;
+                let linear = (y * DIM + z) * DIM + x;
+                let old = V::from_raw_u16(cube.get_relaxed(linear));
+                cube.set_relaxed(linear, value.to_raw_u16());
                 old
             }
         }
@@ -718,13 +1006,9 @@ impl BlockPalette {
             }
             Self::Building(cube) => {
                 let mut count: u16 = 0;
-                for slab in cube {
-                    for row in slab {
-                        for v in row {
-                            if v.0 != 0 {
-                                count += 1;
-                            }
-                        }
+                for cell in cube.as_atomics() {
+                    if cell.load(Ordering::Relaxed) != 0 {
+                        count += 1;
                     }
                 }
                 count
@@ -740,21 +1024,16 @@ impl BlockPalette {
             //TODO: Use a nonEmpty counter?
             Self::Heterogeneous(_data) => false,
             Self::Building(cube) => cube
+                .as_atomics()
                 .iter()
-                .flatten()
-                .flatten()
-                .all(steel_utils::BlockStateId::is_air),
+                .all(|cell| BlockStateId(cell.load(Ordering::Relaxed)).is_air()),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fmt::Debug,
-        hash::Hash,
-        io::{Cursor, ErrorKind},
-    };
+    use std::io::{Cursor, ErrorKind};
 
     use steel_registry::init_vanilla_registry;
     use steel_utils::{BlockStateId, codec::VarInt, serial::ReadFrom as _};
@@ -763,14 +1042,6 @@ mod tests {
         BiomePalette, BlockPalette, HeterogeneousPalette, PalettedContainer, ToGlobalId,
         biome_global_bits, block_state_global_bits,
     };
-
-    fn assert_column_matches_get(container: &BlockPalette, x: usize, z: usize) {
-        let mut column = [BlockStateId::default(); 16];
-        container.copy_column_into(x, z, &mut column);
-        for (y, state) in column.into_iter().enumerate() {
-            assert_eq!(state, container.get(x, y, z));
-        }
-    }
 
     #[test]
     fn get_at_index_reads_homogeneous_palette_values() {
@@ -823,7 +1094,7 @@ mod tests {
         );
     }
 
-    fn assert_mutation<const DIM: usize, V: Copy + Default + Hash + Eq + Debug>(
+    fn assert_mutation<const DIM: usize, V: super::PaletteCellValue>(
         container: &mut PalettedContainer<V, DIM>,
         expected: &mut [V],
         (x, y, z): (usize, usize, usize),
@@ -834,10 +1105,12 @@ mod tests {
         expected[linear] = value;
         assert_eq!(container.collect_values(), expected);
         if let PalettedContainer::Heterogeneous(data) = container {
-            assert_eq!(data.index_by_value.len(), data.palette.len());
+            assert!(
+                data.index_by_value.is_empty() || data.index_by_value.len() == data.palette.len()
+            );
             for (slot, &(value, count)) in data.palette.iter().enumerate() {
                 assert_ne!(count, 0);
-                assert_eq!(data.index_by_value.get(&value), Some(&slot));
+                assert_eq!(data.find_palette_index(value), Some(slot));
                 assert_eq!(
                     usize::from(count),
                     expected.iter().filter(|&&cell| cell == value).count()
@@ -869,8 +1142,18 @@ mod tests {
         };
         let words = data.indices.to_vec();
         let observers = [
-            (north_pos, north, data.index_by_value[&north]),
-            (east_pos, east, data.index_by_value[&east]),
+            (
+                north_pos,
+                north,
+                data.find_palette_index(north)
+                    .expect("north observer should be in palette"),
+            ),
+            (
+                east_pos,
+                east,
+                data.find_palette_index(east)
+                    .expect("east observer should be in palette"),
+            ),
         ];
         for powered in [true, false] {
             for (pos, state, slot) in observers {
@@ -880,7 +1163,7 @@ mod tests {
                     panic!("observers should keep the section heterogeneous")
                 };
                 assert_eq!(&*data.indices, words);
-                assert_eq!(data.index_by_value[&value], slot);
+                assert_eq!(data.find_palette_index(value), Some(slot));
             }
         }
 
@@ -961,38 +1244,6 @@ mod tests {
         container.set(1, 2, 3, BlockStateId(7));
         assert!(container.maybe_has(|state| state == BlockStateId(7)));
         assert!(!container.maybe_has(|state| state == BlockStateId(9)));
-    }
-
-    #[test]
-    fn copy_column_into_matches_get_for_homogeneous_container() {
-        let container = BlockPalette::Homogeneous(BlockStateId(7));
-        assert_column_matches_get(&container, 3, 12);
-    }
-
-    #[test]
-    fn copy_column_into_matches_get_for_heterogeneous_container() {
-        let x = 5;
-        let z = 9;
-        let mut cube = Box::new([[[BlockStateId::default(); 16]; 16]; 16]);
-        for y in 0..16 {
-            cube[y][z][x] = BlockStateId((y + 1) as u16);
-        }
-
-        let container = BlockPalette::from_cube(cube);
-        assert_column_matches_get(&container, x, z);
-    }
-
-    #[test]
-    fn copy_column_into_matches_get_for_building_container() {
-        let x = 11;
-        let z = 2;
-        let mut container = BlockPalette::Homogeneous(BlockStateId(3));
-        container.enter_building_mode();
-        for y in 0..16 {
-            container.set(x, y, z, BlockStateId((31 + y) as u16));
-        }
-
-        assert_column_matches_get(&container, x, z);
     }
 
     /// Reads `write` output the way the vanilla client does: a bits byte, the palette

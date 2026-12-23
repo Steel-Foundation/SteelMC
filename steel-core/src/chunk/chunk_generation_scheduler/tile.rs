@@ -17,7 +17,7 @@ const STRUCTURE_STARTS_RADIUS: i32 = 8;
 const NEIGHBOR_RADIUS: i32 = 1;
 
 const FEATURES_COLOR_PERIOD: i32 = 3;
-const LIGHT_COLOR_PERIOD: i32 = 5;
+const LIGHT_COLOR_PERIOD: i32 = 3;
 
 /// Farthest distance at which one chunk's load can hold up another chunk.
 pub(super) const MAX_DEPENDENCY_RADIUS: i32 = dependency_radius(ChunkStatus::Full);
@@ -449,15 +449,22 @@ impl RegionTiles {
             | ChunkStatus::NoiseBiomes
             | ChunkStatus::InitializeLight
             | ChunkStatus::Full => Some(ChunkHolderCache::empty()),
-            ChunkStatus::StructureReferences | ChunkStatus::Features => {
+            ChunkStatus::StructureReferences => {
                 self.pin_square(pos, STRUCTURE_STARTS_RADIUS, false)
             }
-            // Terrain only reads the structure starts this chunk references.
-            ChunkStatus::Terrain => {
+            // These only read the structure starts this chunk references, and features also place
+            // blocks in the neighboring chunks.
+            ChunkStatus::Terrain | ChunkStatus::Features => {
                 let reference_radius = holder
                     .try_chunk(ChunkStatus::StructureReferences)
                     .map_or(0, |chunk| i32::from(chunk.max_structure_reference_radius()));
-                self.pin_square(pos, reference_radius.min(STRUCTURE_STARTS_RADIUS), false)
+                let min_radius = if status == ChunkStatus::Features {
+                    NEIGHBOR_RADIUS
+                } else {
+                    0
+                };
+                let radius = reference_radius.clamp(min_radius, STRUCTURE_STARTS_RADIUS);
+                self.pin_square(pos, radius, false)
             }
             // The light window is wider than the step's declared dependencies.
             ChunkStatus::Light => self.pin_square(pos, LIGHT_CACHE_RADIUS, true),
@@ -534,7 +541,7 @@ mod tests {
         assert_eq!(features(0, 0), features(3, 0));
 
         let light = |x, z| spatial_color(ChunkPos::new(x, z), ChunkStatus::Light);
-        assert_ne!(light(0, 0), light(4, 4));
-        assert_eq!(light(0, 0), light(5, 0));
+        assert_ne!(light(0, 0), light(2, 2));
+        assert_eq!(light(0, 0), light(3, 0));
     }
 }
