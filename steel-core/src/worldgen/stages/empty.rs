@@ -2,18 +2,18 @@ use std::sync::Arc;
 
 use crate::chunk::{
     Chunk,
-    chunk_generation_task::ChunkHolderCache,
     chunk_holder::ChunkHolder,
+    chunk_holder_cache::ChunkHolderCache,
     chunk_pyramid::ChunkStep,
     section::{ChunkSection, Sections},
 };
 use crate::worldgen::generator::context::WorldGenContext;
 
 pub(crate) fn generate(
-    context: Arc<WorldGenContext>,
+    context: &WorldGenContext,
     _step: &ChunkStep,
     _cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let sections = (0..context.section_count())
         .map(|_| ChunkSection::new_empty())
@@ -28,6 +28,5 @@ pub(crate) fn generate(
         context.weak_world(),
     );
 
-    // Use no_notify variant so apply_step can notify through the completion channel.
     holder.insert_chunk_no_notify(proto_chunk);
 }

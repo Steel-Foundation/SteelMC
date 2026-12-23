@@ -248,6 +248,10 @@ pub struct JavaTcpClient {
     /// Channel for broadcasting connection state updates.
     pub connection_updates: Sender<ConnectionUpdate>,
     /// Notification for when connection updates are processed.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "single-producer permit ack without a shared state predicate"
+    )]
     pub connection_updated: Arc<Notify>,
 
     pub(crate) pre_play_state: SyncMutex<PrePlayState>,
@@ -319,6 +323,10 @@ impl JavaTcpClient {
             server,
             connection_session,
             connection_updates,
+            #[expect(
+                clippy::disallowed_types,
+                reason = "single-producer permit ack without a shared state predicate"
+            )]
             connection_updated: Arc::new(Notify::new()),
             pre_play_state: SyncMutex::new(PrePlayState::new()),
             login_deadline: AtomicCell::new(None),

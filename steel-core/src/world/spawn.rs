@@ -242,6 +242,6 @@ mod tests {
 
         assert!(!world.level_data.read().data().initialized);
         assert!(world.chunk_map.chunks.is_empty());
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
     }
 }

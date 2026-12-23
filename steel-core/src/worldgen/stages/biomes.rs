@@ -6,7 +6,7 @@ use glam::IVec3;
 use steel_utils::BlockPos;
 
 use crate::chunk::{
-    chunk_generation_task::ChunkHolderCache, chunk_holder::ChunkHolder, chunk_pyramid::ChunkStep,
+    chunk_holder::ChunkHolder, chunk_holder_cache::ChunkHolderCache, chunk_pyramid::ChunkStep,
     status::ChunkStatus,
 };
 use crate::worldgen::biome_zoom::fill_block_biomes;
@@ -17,10 +17,10 @@ use crate::worldgen::generator::context::WorldGenContext;
 const NEIGHBORHOOD_WIDTH: usize = 3;
 
 pub(crate) fn generate_noise_biomes(
-    context: Arc<WorldGenContext>,
+    context: &WorldGenContext,
     _step: &ChunkStep,
     _cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let Some(chunk) = holder.try_chunk(ChunkStatus::StructureReferences) else {
         panic!("Chunk not found at status StructureReferences");
@@ -29,10 +29,10 @@ pub(crate) fn generate_noise_biomes(
 }
 
 pub(crate) fn upscale(
-    context: Arc<WorldGenContext>,
+    context: &WorldGenContext,
     _step: &ChunkStep,
     cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let center = holder.get_pos();
     let min_x = center.0.x - 1;
@@ -59,16 +59,4 @@ pub(crate) fn upscale(
 
     let (chunk, _) = &neighbors[1][1];
     fill_block_biomes(chunk, context.world().obfuscated_seed(), noise_biome);
-}
-
-pub(crate) fn drop_noise_biomes(
-    _context: Arc<WorldGenContext>,
-    _step: &ChunkStep,
-    _cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
-) {
-    let Some(chunk) = holder.try_chunk(ChunkStatus::Terrain) else {
-        panic!("Chunk not found at status Terrain");
-    };
-    chunk.set_noise_biomes(None);
 }

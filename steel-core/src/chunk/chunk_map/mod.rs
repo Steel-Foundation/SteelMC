@@ -1,17 +1,19 @@
 use std::{
     io, mem,
-    sync::{
-        Arc, Weak,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    },
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 
 use arc_swap::ArcSwap;
+#[cfg(feature = "benchmark-support")]
+use futures::future::join_all;
 use rayon::ThreadPool;
+#[cfg(feature = "benchmark-support")]
+use rayon::prelude::*;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use tokio::runtime::Runtime;
-use tokio::sync::Notify;
+#[cfg(feature = "benchmark-support")]
+use tokio::sync::oneshot;
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -28,13 +30,20 @@ use steel_registry::{
     blocks::{BlockRef, block_state_ext::BlockStateExt},
     fluid::FluidRef,
 };
-use steel_utils::{BlockPos, BlockStateId, ChunkPos, PackedChunkPos, SectionPos, locks::SyncMutex};
+use steel_utils::{
+    BlockPos, BlockStateId, ChunkPos, PackedChunkPos, SectionPos,
+    locks::{AsyncNotify, SyncMutex},
+};
 
 use crate::behavior::{BLOCK_BEHAVIORS, FLUID_BEHAVIORS};
 use crate::block_entity::{BlockEntityLifecycleExt as _, ClearedBlockEntities, SharedBlockEntity};
 use crate::chunk::chunk_holder::{
     ChunkHolder, ChunkSaveDependency, PostProcessGenerationError, TickingReadiness,
 };
+#[cfg(feature = "benchmark-support")]
+use crate::chunk::chunk_holder_cache::ChunkHolderCache;
+#[cfg(feature = "benchmark-support")]
+use crate::chunk::chunk_pyramid::ChunkStep;
 use crate::chunk::chunk_request::ChunkRequestLease;
 pub use crate::chunk::chunk_scheduler::ChunkMapSchedulingTimings;
 #[cfg(test)]
@@ -67,7 +76,7 @@ use crate::chunk::player_chunk_view::PlayerChunkView;
 use crate::chunk::simulation_ticket_manager::SimulationLevelChange;
 use crate::chunk::{
     Chunk,
-    chunk_generation_task::{ChunkGenerationTask, GenerationTaskBatch},
+    chunk_generation_scheduler::ChunkGenerationScheduler,
     full_chunk::{BlockRandomPositionGenerator, FullChunkRef},
     section::RandomTickSectionBits,
     status::ChunkStatus,
@@ -95,7 +104,7 @@ use light_update_state::{InFlightLightUpdates, LightUpdateState, PendingChunkLig
 #[cfg(feature = "region-generation")]
 pub use region_generation::RegionGenerationError;
 
-const GENERATION_THREAD_MULTIPLE: usize = 2;
+const GENERATION_LOOKAHEAD_MULTIPLE: usize = 2;
 // Vanilla applies this limit independently to block ticks and fluid ticks.
 const MAX_SCHEDULED_TICKS_PER_TICK: usize = 65_536;
 /// Squared block distance from a chunk center within which a non-spectator
@@ -212,13 +221,6 @@ impl Drop for FluidTickBatchGuard<'_> {
     }
 }
 
-struct TickingReadinessCandidate {
-    pos: ChunkPos,
-    holder: Arc<ChunkHolder>,
-    desired: TickingReadiness,
-    target: TickingReadiness,
-}
-
 #[derive(Default)]
 struct ReadinessReconcileResult {
     snapshot_changed: bool,
@@ -234,8 +236,8 @@ pub struct ChunkMap {
     pub(crate) chunks: scc::HashMap<ChunkPos, Arc<ChunkHolder>, FxBuildHasher>,
     /// Map of chunks currently being unloaded.
     pub(crate) unloading_chunks: scc::HashMap<ChunkPos, Arc<ChunkHolder>, FxBuildHasher>,
-    /// Queue of pending generation tasks.
-    pub pending_generation_tasks: SyncMutex<Vec<Arc<ChunkGenerationTask>>>,
+    /// Reactive 4-ring DAG generation scheduler.
+    pub(crate) generation_scheduler: ChunkGenerationScheduler,
     /// Tracker for generation, save, and unload tasks.
     pub task_tracker: TaskTracker,
     /// Authoritative ticket storage and loading/simulation propagation.
@@ -256,8 +258,6 @@ pub struct ChunkMap {
     pub generation_pool: Arc<ThreadPool>,
     /// The thread pool to use for CPU-heavy chunk persistence work.
     chunk_encoding_pool: Arc<ThreadPool>,
-    /// The thread pool to use for chunk ticking (latency-oriented).
-    //pub tick_pool: Arc<ThreadPool>,
     /// The runtime to use for chunk tasks.
     pub chunk_runtime: Arc<Runtime>,
     /// Storage backend for chunk saving and loading.
@@ -267,66 +267,11 @@ pub struct ChunkMap {
     /// Coalesced light changes and drained-but-not-yet-applied light work.
     light_updates: SyncMutex<LightUpdateState>,
     /// Notifies save barriers when in-flight light propagation state changes.
-    light_updates_progress_notify: Notify,
-    /// Radius-2 work-window gate for light-engine worksets.
+    light_updates_progress_notify: AsyncNotify,
+    /// Work-window gate for overlapping light-engine worksets.
     light_work_window_gate: Arc<LightWorkWindowGate>,
-    /// Number of top-level generation tasks currently running.
-    running_generation_tasks: AtomicUsize,
-    /// Wakes the generation refill loop when pending/running task state changes.
-    generation_refill_notify: Notify,
-    /// Cancels the generation refill loop without cancelling active generation tasks.
-    generation_refill_cancel_token: CancellationToken,
-    /// Fast shutdown flag for the generation refill loop.
-    generation_refill_stopped: AtomicBool,
-    /// Whether the notify-driven refill loop has been started for this map.
-    generation_refill_started: AtomicBool,
-    /// Parent cancellation token for all generation tasks.
-    /// Child tokens are created per-task; cancelling this cancels everything.
+    /// Parent cancellation token for all generation work.
     pub cancel_token: CancellationToken,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct GenerationTaskPriority {
-    simulation_bucket: u8,
-    simulation_level: ChunkTicketLevel,
-    load_level: ChunkTicketLevel,
-}
-
-impl GenerationTaskPriority {
-    const fn for_levels(
-        load_level: Option<ChunkTicketLevel>,
-        simulation_level: Option<ChunkTicketLevel>,
-    ) -> Self {
-        let simulation_bucket = if simulation_level.is_some() { 0 } else { 1 };
-        Self {
-            simulation_bucket,
-            simulation_level: match simulation_level {
-                Some(level) => level,
-                None => ChunkTicketLevel::MAX,
-            },
-            load_level: match load_level {
-                Some(level) => level,
-                None => ChunkTicketLevel::MAX,
-            },
-        }
-    }
-}
-
-struct RunningGenerationTaskPermit {
-    chunk_map: Arc<ChunkMap>,
-    task: Arc<ChunkGenerationTask>,
-}
-
-impl Drop for RunningGenerationTaskPermit {
-    fn drop(&mut self) {
-        self.task
-            .center_holder()
-            .clear_generation_task_if_current(&self.task);
-        self.chunk_map
-            .running_generation_tasks
-            .fetch_sub(1, Ordering::AcqRel);
-        self.chunk_map.notify_generation_refill();
-    }
 }
 
 impl ChunkMap {
@@ -348,7 +293,7 @@ impl ChunkMap {
         storage: Arc<ChunkStorage>,
         generator: Arc<ChunkGeneratorType>,
         generation_pool: Arc<ThreadPool>,
-    ) -> Self {
+    ) -> Arc<Self> {
         let chunk_encoding_pool = Arc::clone(&generation_pool);
         Self::new_with_storage_and_ticket_storage(
             chunk_runtime,
@@ -382,13 +327,13 @@ impl ChunkMap {
         view_distance: u8,
         simulation_distance: u8,
         ticket_storage: ChunkTicketStorage,
-    ) -> Self {
+    ) -> Arc<Self> {
         let full_publications = Arc::new(FullPublicationQueue::default());
 
-        Self {
+        Arc::new_cyclic(|weak_map: &Weak<Self>| Self {
             chunks: scc::HashMap::default(),
             unloading_chunks: scc::HashMap::default(),
-            pending_generation_tasks: SyncMutex::new(Vec::new()),
+            generation_scheduler: ChunkGenerationScheduler::new(),
             task_tracker: TaskTracker::new(),
             scheduling: ChunkSchedulingCoordinator::new(
                 ticket_storage,
@@ -413,68 +358,76 @@ impl ChunkMap {
             storage,
             chunks_to_broadcast: SyncMutex::new(Vec::new()),
             light_updates: SyncMutex::new(LightUpdateState::default()),
-            light_updates_progress_notify: Notify::new(),
-            light_work_window_gate: Arc::new(LightWorkWindowGate::new()),
-            running_generation_tasks: AtomicUsize::new(0),
-            generation_refill_notify: Notify::new(),
-            generation_refill_cancel_token: CancellationToken::new(),
-            generation_refill_stopped: AtomicBool::new(false),
-            generation_refill_started: AtomicBool::new(false),
-            cancel_token: CancellationToken::new(),
-        }
-    }
-
-    pub(crate) fn light_work_window_gate(&self) -> Arc<LightWorkWindowGate> {
-        Arc::clone(&self.light_work_window_gate)
-    }
-
-    /// Starts the notify-driven generation refill loop for this chunk map.
-    pub fn start_generation_refill_loop(self: &Arc<Self>) {
-        if self.generation_refill_started.swap(true, Ordering::AcqRel) {
-            return;
-        }
-
-        let chunk_map = Arc::clone(self);
-        self.task_tracker.spawn_on(
-            async move {
-                loop {
-                    tokio::select! {
-                        () = chunk_map.generation_refill_cancel_token.cancelled() => break,
-                        () = chunk_map.generation_refill_notify.notified() => {
-                            chunk_map.run_generation_tasks_b();
-                        }
+            light_updates_progress_notify: AsyncNotify::new(),
+            light_work_window_gate: Arc::new(LightWorkWindowGate::new({
+                let weak_map = Weak::clone(weak_map);
+                move || {
+                    if let Some(map) = weak_map.upgrade() {
+                        map.generation_scheduler.on_light_window_released(&map);
                     }
                 }
-            },
-            self.chunk_runtime.handle(),
-        );
+            })),
+            cancel_token: CancellationToken::new(),
+        })
     }
 
-    /// Stops the generation refill loop and cancels work that has not started.
-    /// Active generation tasks are left alone for the task tracker to drain.
-    pub fn stop_generation_refill_loop(&self) {
-        self.generation_refill_stopped
-            .store(true, Ordering::Release);
-        self.generation_refill_cancel_token.cancel();
-        self.generation_refill_notify.notify_waiters();
+    pub(crate) const fn light_work_window_gate(&self) -> &Arc<LightWorkWindowGate> {
+        &self.light_work_window_gate
+    }
 
-        let pending = mem::take(&mut *self.pending_generation_tasks.lock());
-        for task in pending {
-            task.cancel();
-            task.center_holder().clear_generation_task_if_current(&task);
+    pub(crate) fn max_running_generation_tasks(&self) -> usize {
+        self.generation_pool.current_num_threads().max(1) * GENERATION_LOOKAHEAD_MULTIPLE
+    }
+
+    #[cfg(feature = "benchmark-support")]
+    #[doc(hidden)]
+    pub fn run_stage_batch_for_bench(
+        self: &Arc<Self>,
+        step: &'static ChunkStep,
+        holders: &[Arc<ChunkHolder>],
+        cache: &Arc<ChunkHolderCache>,
+        generation_pool: &ThreadPool,
+    ) -> bool {
+        if step.target_status == ChunkStatus::Light {
+            let gate = self.light_work_window_gate();
+            return self.chunk_runtime.block_on(async {
+                let mut tasks = Vec::with_capacity(holders.len());
+                for holder in holders {
+                    let holder = Arc::clone(holder);
+                    let map = Arc::clone(self);
+                    let cache = Arc::clone(cache);
+                    let gate = Arc::clone(gate);
+                    let (sender, receiver) = oneshot::channel();
+                    let pos = holder.get_pos();
+                    tasks.push(async move {
+                        let _reservation = gate.reserve_centered(pos).await;
+                        generation_pool.spawn(move || {
+                            let result = holder.run_step(step.target_status, &map, &cache);
+                            let _ = sender.send(result.is_ok());
+                        });
+                        receiver.await.unwrap_or(false)
+                    });
+                }
+                join_all(tasks).await.into_iter().all(|ok| ok)
+            });
         }
+
+        generation_pool.install(|| {
+            holders
+                .par_iter()
+                .all(|holder| holder.run_step(step.target_status, self, cache).is_ok())
+        })
     }
 
-    pub(crate) fn notify_generation_refill(&self) {
-        self.generation_refill_notify.notify_one();
+    /// Starts (or resumes) background chunk generation worker dispatch.
+    pub fn start_generation_scheduler(self: &Arc<Self>) {
+        self.generation_scheduler.start(self);
     }
 
-    fn run_or_notify_generation_refill(&self) {
-        if self.generation_refill_started.load(Ordering::Acquire) {
-            self.notify_generation_refill();
-        } else {
-            self.run_generation_tasks_b();
-        }
+    /// Stops new chunk generation work from starting.
+    /// In-flight generation steps finish and release their `task_tracker` tokens.
+    pub fn stop_generation_scheduler(&self) {
+        self.generation_scheduler.stop();
     }
 
     /// Whether an active holder permits Full status, including pending generation.
@@ -624,14 +577,15 @@ impl ChunkMap {
         self.scheduling.is_receipt_committed(receipt)
     }
 
-    /// Schedules work for a worker's existing holder while its generation
-    /// dependencies are protected against chunk-source lifecycle changes.
+    /// Retries loads that keep an active holder from reaching `status`.
+    ///
+    /// Returns `false` if the holder is inactive or may not reach `status`. The chunk-source
+    /// phase already registered active holders with the scheduler, so nothing else is needed.
     pub(crate) fn schedule_existing_chunk_generation(
         self: &Arc<Self>,
         holder: &Arc<ChunkHolder>,
         status: ChunkStatus,
     ) -> bool {
-        let _source_phase_guard = self.source_phase_guard.lock();
         let active = self
             .chunks
             .read_sync(&holder.get_pos(), |_, active| Arc::ptr_eq(holder, active))
@@ -639,11 +593,8 @@ impl ChunkMap {
         if !active || holder.is_status_disallowed(status) {
             return false;
         }
-        let mut generation_batch = GenerationTaskBatch::new(self);
-        if holder.schedule_chunk_generation_task_b(status, &mut generation_batch) {
-            generation_batch.enqueue();
-            self.notify_generation_refill();
-        }
+        self.generation_scheduler
+            .retry_failed_loads(self, holder.get_pos(), status);
         true
     }
 
@@ -748,6 +699,7 @@ impl ChunkMap {
         self.chunks
             .read_sync(&pos, |_, holder| holder.is_ready_for_saving())
             .unwrap_or(true)
+            && !self.generation_scheduler.is_generation_dependency(pos)
     }
 
     fn full_square_is_ready(&self, center: ChunkPos, radius: i32) -> bool {
@@ -793,7 +745,6 @@ impl ChunkMap {
             holder.clear_broadcast_queued();
 
             let light_changes = holder.take_changed_light_sections();
-            // Take all pending changes from this chunk holder
             let changes_by_section = holder.take_changed_blocks();
             let has_publishable_light_changes =
                 !light_changes.block.is_empty() || (has_skylight && !light_changes.sky.is_empty());
@@ -855,13 +806,11 @@ impl ChunkMap {
                 continue;
             }
 
-            // For each section with changes, send appropriate packet
             for (section_index, changed_positions) in changes_by_section {
                 let section_y = min_y / 16 + section_index as i32;
                 let section_pos = SectionPos::new(chunk_pos.0.x, section_y, chunk_pos.0.y);
 
                 if changed_positions.len() == 1 {
-                    // Single block change - use CBlockUpdate
                     let Some(&packed) = changed_positions.iter().next() else {
                         continue;
                     };
@@ -896,7 +845,6 @@ impl ChunkMap {
                     }
                     world.broadcast_block_entity_if_needed(block_pos);
                 } else {
-                    // Multiple block changes - use CSectionBlocksUpdate
                     let changes: Vec<BlockChange> = changed_positions
                         .iter()
                         .map(|&packed| {
@@ -994,12 +942,9 @@ impl ChunkMap {
         }
     }
 
-    /// Processes chunk updates, ticks chunks, and executes ready scheduled ticks.
-    ///
-    /// # Arguments
-    /// * `world` - The world reference (needed for executing scheduled tick callbacks)
-    /// Game tick: scheduled ticks, the unified chunk-source phase, random ticks,
-    /// broadcasts, and unload handoff. Generation and persistence work remain async.
+    /// Runs one game tick: scheduled ticks, chunk-source updates, random ticks,
+    /// broadcasts, and unload handoff. Background generation and persistence run
+    /// off the tick thread.
     #[instrument(level = "trace", skip(self, world), name = "chunk_map_game_tick")]
     pub fn tick_game(
         self: &Arc<Self>,
@@ -1154,6 +1099,7 @@ impl ChunkMap {
             let readiness = holder.ticking_readiness_snapshot().readiness();
             let previous_visibility = holder.entity_visibility();
             holder.set_simulation_level(change.new_level);
+            self.generation_scheduler.refresh_priority(change.pos);
             let previous_membership = Self::ticking_snapshot_membership(readiness, previous_level);
             let current_membership = Self::ticking_snapshot_membership(readiness, change.new_level);
             snapshot_changed |= previous_membership != current_membership;
@@ -1235,19 +1181,15 @@ impl ChunkMap {
             )
         };
 
-        let holders_to_schedule = {
+        let scheduled_count = {
             let _span = tracing::trace_span!("lifecycle_commit").entered();
             let start = Instant::now();
-            let holders: Vec<(Arc<ChunkHolder>, ChunkTicketLevel)> = batch
-                .load_changes
-                .drain(..)
-                .filter_map(|change| {
-                    self.update_chunk_level(change.pos, change.new_level)
-                        .zip(change.new_level)
-                })
-                .collect();
+            let mut scheduled = 0usize;
+            for change in batch.load_changes.drain(..) {
+                scheduled += usize::from(self.update_chunk_level(change.pos, change.new_level));
+            }
             timings.lifecycle_commit = start.elapsed();
-            holders
+            scheduled
         };
 
         let lookup_cache_scope = GameplayChunkLookupCacheScope::enter(self);
@@ -1288,30 +1230,11 @@ impl ChunkMap {
             timings.ticking_snapshot_rebuild = start.elapsed();
         }
 
-        {
-            let _span = tracing::trace_span!("schedule_generation").entered();
-            let start = Instant::now();
-            timings.scheduled_count = {
-                let mut generation_batch = GenerationTaskBatch::new(self);
-                let requested = holders_to_schedule
-                    .iter()
-                    .filter(|(holder, level)| {
-                        let Some(status) = generation_status(Some(*level)) else {
-                            return false;
-                        };
-                        holder.schedule_chunk_generation_task_b(status, &mut generation_batch)
-                    })
-                    .count();
-                generation_batch.enqueue();
-                requested
-            };
-            timings.schedule_generation = start.elapsed();
-        }
-
+        timings.scheduled_count = scheduled_count;
         {
             let _span = tracing::trace_span!("run_generation").entered();
             let start = Instant::now();
-            self.run_or_notify_generation_refill();
+            self.generation_scheduler.wake_workers(self);
             timings.run_generation = start.elapsed();
         }
 
@@ -1418,13 +1341,11 @@ impl ChunkMap {
         holders: impl IntoIterator<Item = &'a Arc<ChunkHolder>>,
     ) {
         for holder in holders {
-            if !holder.load_level().is_some_and(is_full)
+            if !holder.is_full_contributor()
                 || !self
                     .chunks
                     .read_sync(&holder.get_pos(), |_, active| Arc::ptr_eq(active, holder))
                     .unwrap_or(false)
-                || !holder.is_full_status_initialized()
-                || holder.published_status() != Some(ChunkStatus::Full)
             {
                 continue;
             }

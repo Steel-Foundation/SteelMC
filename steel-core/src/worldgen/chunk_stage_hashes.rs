@@ -31,11 +31,11 @@ use steel_worldgen::density_functions::{
     end::EndNoiseSettings, nether::NetherNoiseSettings, overworld::OverworldNoiseSettings,
 };
 use steel_worldgen::noise::Beardifier;
-use steel_worldgen::structure::StructureStart;
+use steel_worldgen::structure::{StructureReferenceMap, StructureStart};
 
 use crate::chunk::Chunk;
-use crate::chunk::chunk_generation_task::ChunkHolderCache;
 use crate::chunk::chunk_holder::ChunkHolder;
+use crate::chunk::chunk_holder_cache::ChunkHolderCache;
 use crate::chunk::chunk_pyramid::{ChunkStep, GENERATION_PYRAMID};
 use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
 use crate::chunk::light::{
@@ -1369,6 +1369,7 @@ fn chunk_stage_hashes_inner() {
             for &(target_x, target_z) in &reference_target_positions {
                 let target_block_x = target_x * 16;
                 let target_block_z = target_z * 16;
+                let mut references = StructureReferenceMap::default();
 
                 for source_x in (target_x - 8)..=(target_x + 8) {
                     for source_z in (target_z - 8)..=(target_z + 8) {
@@ -1388,8 +1389,7 @@ fn chunk_stage_hashes_inner() {
                                 target_block_x + 15,
                                 target_block_z + 15,
                             ) {
-                                chunk_or_panic(&chunks, (target_x, target_z))
-                                    .structure_references_mut()
+                                references
                                     .entry(structure_id.clone())
                                     .or_default()
                                     .insert(ChunkPos::new(source_x, source_z));
@@ -1397,6 +1397,7 @@ fn chunk_stage_hashes_inner() {
                         }
                     }
                 }
+                chunk_or_panic(&chunks, (target_x, target_z)).add_structure_references(references);
             }
         }
 

@@ -34,7 +34,6 @@ use rustc_hash::FxHashMap;
 use text_components::{Modifier, TextComponent, format::Color};
 use tokio::{
     runtime::Runtime,
-    sync::Notify,
     task::{JoinSet, spawn_blocking},
     time::sleep,
 };
@@ -57,7 +56,7 @@ use steel_registry::{
 };
 use steel_utils::{
     BlockPos, ChunkPos, Identifier,
-    locks::{AsyncMutex, SyncMutex, SyncRwLock},
+    locks::{AsyncMutex, AsyncNotify, SyncMutex, SyncRwLock},
     text::DisplayResolutor,
     threading::{DEBUG_STACK_SIZE, available_worker_threads},
     translations,
@@ -179,12 +178,25 @@ const CHUNK_SENDING_TPS: u64 = 20;
 /// Work duration at which background chunk work is considered slow.
 const SLOW_CHUNK_TICK_THRESHOLD: Duration = Duration::from_millis(50);
 
+const AUTO_CHUNK_ENCODING_DIVISOR: usize = 4;
+const MIN_AUTO_CHUNK_ENCODING_THREADS: usize = 2;
+const MAX_AUTO_CHUNK_ENCODING_THREADS: usize = 8;
+
 fn configured_chunk_generation_threads(configured_threads: Option<usize>) -> Option<usize> {
     cap_positive_thread_count(configured_threads, available_worker_threads())
 }
 
-fn configured_chunk_encoding_threads(configured_threads: Option<usize>) -> Option<usize> {
-    cap_positive_thread_count(configured_threads, available_worker_threads())
+fn configured_chunk_encoding_threads(configured_threads: Option<usize>) -> usize {
+    let available = available_worker_threads().max(1);
+    if let Some(capped) = cap_positive_thread_count(configured_threads, available) {
+        return capped;
+    }
+    (available / AUTO_CHUNK_ENCODING_DIVISOR)
+        .clamp(
+            MIN_AUTO_CHUNK_ENCODING_THREADS,
+            MAX_AUTO_CHUNK_ENCODING_THREADS,
+        )
+        .min(available)
 }
 
 fn cap_positive_thread_count(
@@ -279,8 +291,8 @@ pub async fn test_server_with_worlds_and_config(
         worlds,
         online_players: PlayerMap::new(),
         player_admissions: SyncMutex::new(FxHashMap::default()),
-        player_admission_changed: Notify::new(),
-        server_tick_changed: Notify::new(),
+        player_admission_changed: AsyncNotify::new(),
+        server_tick_changed: AsyncNotify::new(),
         tick_rate_manager: SyncRwLock::new(TickRateManager::new()),
         perf: PerfRecorder::new(),
         scoreboards,
@@ -297,7 +309,7 @@ pub async fn test_server_with_worlds_and_config(
         player_permission_states: SyncRwLock::new(player_permission_states),
         player_permission_updates: AsyncMutex::new(()),
         known_players: SyncMutex::new(KnownPlayerCacheState::new(KnownPlayers::new())),
-        known_player_save_idle: Notify::new(),
+        known_player_save_idle: AsyncNotify::new(),
         profile_lookup_client: reqwest::Client::new(),
         service_keys: Arc::new(service_keys),
         pending_player_joins: PlayerJoinQueue::new(),
@@ -519,9 +531,9 @@ pub struct Server {
     /// UUIDs reserved by a join or disconnect/save lifecycle transition.
     player_admissions: SyncMutex<FxHashMap<Uuid, PlayerAdmissionState>>,
     /// Wakes verified logins waiting for an older session with the same UUID to leave.
-    player_admission_changed: Notify,
+    player_admission_changed: AsyncNotify,
     /// Wakes connection lifecycle work waiting for a specific server tick.
-    server_tick_changed: Notify,
+    server_tick_changed: AsyncNotify,
     /// The tick rate manager for the server.
     pub tick_rate_manager: SyncRwLock<TickRateManager>,
     /// Tick-phase recorder behind `/perf`.
@@ -556,7 +568,7 @@ pub struct Server {
     /// Player identities and coalesced persistence state.
     known_players: SyncMutex<KnownPlayerCacheState>,
     /// Wakes shutdown when the single known-player save worker becomes idle.
-    known_player_save_idle: Notify,
+    known_player_save_idle: AsyncNotify,
     /// HTTP client used by online-mode name-to-profile lookups.
     profile_lookup_client: reqwest::Client,
     /// Cached Mojang service keys used to validate player-key certificates.
@@ -602,17 +614,9 @@ impl Server {
 
     /// Waits until the server reaches `target_tick`.
     pub async fn wait_until_tick(&self, target_tick: u64) {
-        loop {
-            let tick_changed = self.server_tick_changed.notified();
-            tokio::pin!(tick_changed);
-            tick_changed.as_mut().enable();
-
-            if self.current_tick() >= target_tick {
-                return;
-            }
-
-            tick_changed.await;
-        }
+        self.server_tick_changed
+            .wait_for(|| self.current_tick() >= target_tick)
+            .await;
     }
 
     pub(crate) fn permission_rule_suggestions(&self) -> Vec<String> {
@@ -728,14 +732,11 @@ impl Server {
                 .map_err(|e| format!("failed to create generation thread pool: {e}"))?
         });
         let chunk_encoding_pool = Arc::new({
-            let mut builder =
-                ThreadPoolBuilder::new().thread_name(|i| format!("rayon-chunk-encode-{i}"));
-            if let Some(chunk_encoding_threads) =
-                configured_chunk_encoding_threads(config.chunk_encoding_threads)
-            {
-                builder = builder.num_threads(chunk_encoding_threads);
-            }
-            builder
+            let chunk_encoding_threads =
+                configured_chunk_encoding_threads(config.chunk_encoding_threads);
+            ThreadPoolBuilder::new()
+                .thread_name(|i| format!("rayon-chunk-encode-{i}"))
+                .num_threads(chunk_encoding_threads)
                 .build()
                 .map_err(|e| format!("failed to create chunk encoding thread pool: {e}"))?
         });
@@ -901,8 +902,8 @@ impl Server {
             worlds,
             online_players: PlayerMap::new(),
             player_admissions: SyncMutex::new(FxHashMap::default()),
-            player_admission_changed: Notify::new(),
-            server_tick_changed: Notify::new(),
+            player_admission_changed: AsyncNotify::new(),
+            server_tick_changed: AsyncNotify::new(),
             registry_cache,
             tick_rate_manager: SyncRwLock::new(TickRateManager::new()),
             perf: PerfRecorder::new(),
@@ -921,7 +922,7 @@ impl Server {
             player_permission_states: SyncRwLock::new(player_permission_states),
             player_permission_updates: AsyncMutex::new(()),
             known_players: SyncMutex::new(KnownPlayerCacheState::new(known_players)),
-            known_player_save_idle: Notify::new(),
+            known_player_save_idle: AsyncNotify::new(),
             profile_lookup_client: reqwest::Client::new(),
             service_keys,
             pending_player_joins: PlayerJoinQueue::new(),
