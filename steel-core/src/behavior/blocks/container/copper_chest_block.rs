@@ -366,8 +366,6 @@ fn connected_direction(state: BlockStateId) -> Direction {
     }
 }
 
-/// Picks the block both halves of a double chest should use: the less oxidized one,
-/// unwaxed unless both halves are waxed. The connected half adopts it in `update_shape`.
 fn least_oxidized_chest_of_connected_blocks(
     state: BlockStateId,
     connected_state: BlockStateId,

@@ -150,6 +150,16 @@ impl ChestBlock {
             translations::CONTAINER_CHEST.msg().component()
         }
     }
+
+    fn candidate_partner_facing(
+        world: &dyn LevelReader,
+        pos: BlockPos,
+        direction: Direction,
+    ) -> Option<Direction> {
+        let state = world.get_block_state(pos.relative(direction));
+        (state.get_block() == &CHEST && state.get_value(TYPE) == ChestType::Single)
+            .then(|| state.get_value(FACING))
+    }
 }
 
 impl BlockBehavior for ChestBlock {
@@ -194,7 +204,7 @@ impl BlockBehavior for ChestBlock {
         let secondary = context.is_secondary_use_active();
         if clicked.get_axis().is_horizontal()
             && secondary
-            && let Some(neighbor_facing) = candidate_partner_facing(world, pos, clicked.opposite())
+            && let Some(neighbor_facing) = Self::candidate_partner_facing(world, pos, clicked.opposite())
             && neighbor_facing.get_axis() != clicked.get_axis()
         {
             facing = neighbor_facing;
@@ -205,9 +215,9 @@ impl BlockBehavior for ChestBlock {
             };
         }
         if chest_type == ChestType::Single && !secondary {
-            if candidate_partner_facing(world, pos, facing.rotate_y_clockwise()) == Some(facing) {
+            if Self::candidate_partner_facing(world, pos, facing.rotate_y_clockwise()) == Some(facing) {
                 chest_type = ChestType::Left;
-            } else if candidate_partner_facing(world, pos, facing.rotate_y_counter_clockwise())
+            } else if Self::candidate_partner_facing(world, pos, facing.rotate_y_counter_clockwise())
                 == Some(facing)
             {
                 chest_type = ChestType::Right;
@@ -300,16 +310,6 @@ impl BlockBehavior for ChestBlock {
     ) -> OperationResult<i32> {
         get_comparator_output(state, world, pos)
     }
-}
-
-fn candidate_partner_facing(
-    world: &dyn LevelReader,
-    pos: BlockPos,
-    direction: Direction,
-) -> Option<Direction> {
-    let state = world.get_block_state(pos.relative(direction));
-    (state.get_block() == &CHEST && state.get_value(TYPE) == ChestType::Single)
-        .then(|| state.get_value(FACING))
 }
 
 /// Opens the single or double chest menu at `pos` for `player`, shared by all chest blocks.
@@ -406,5 +406,6 @@ pub fn get_comparator_output(
             .filter_map(|container| guard.get(container.container_id())),
     ))
 }
+
 #[cfg(test)]
 mod tests;
