@@ -22,7 +22,11 @@ use crate::chunk_saver::{
 const POI_REGION_MAGIC: [u8; 4] = *b"STLP";
 
 /// POI region format version, independent from the chunk format.
-const POI_FORMAT_VERSION: u16 = 1;
+///
+/// Also increment this when a chunk format change discards old chunks, because
+/// a saved column keeps its regenerated chunk from being scanned for POIs.
+/// v2: Discarded columns saved for chunks older than chunk format v26.
+const POI_FORMAT_VERSION: u16 = 2;
 
 // Each header entry is a sector offset followed by a size, both u32.
 const POI_ENTRY_SIZE: usize = 8;
@@ -301,20 +305,17 @@ impl PoiRegionManager {
 
         let version = u16::from_le_bytes([header_bytes[4], header_bytes[5]]);
         if version != POI_FORMAT_VERSION {
-            if !create {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("POI region version {version} does not match {POI_FORMAT_VERSION}"),
-                ));
-            }
             drop(file);
             let backup_path = path.with_extension(format!("srg.v{version}.bak"));
             tracing::warn!(
-                "POI region file {} has version {version} (expected {POI_FORMAT_VERSION}), backing up to {} and recreating",
+                "POI region file {} has version {version} (expected {POI_FORMAT_VERSION}), backing up to {}",
                 path.display(),
                 backup_path.display()
             );
             fs::rename(&path, &backup_path).await?;
+            if !create {
+                return Ok(None);
+            }
             return self.create_region(pos).await.map(Some);
         }
 
@@ -550,9 +551,10 @@ mod tests {
     use steel_utils::{ChunkPos, Identifier};
 
     use super::{
-        PersistentPoiColumn, PersistentPoiRecord, PoiRegionEntry, PoiRegionHeader, PoiRegionManager,
+        POI_FORMAT_VERSION, PersistentPoiColumn, PersistentPoiRecord, PoiRegionEntry,
+        PoiRegionHeader, PoiRegionManager,
     };
-    use crate::chunk_saver::{FIRST_DATA_SECTOR, SECTOR_SIZE};
+    use crate::chunk_saver::{FIRST_DATA_SECTOR, RegionPos, SECTOR_SIZE};
 
     static NEXT_TEST_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
@@ -599,6 +601,34 @@ mod tests {
         assert_eq!(loaded.records[0].y, 64);
         assert_eq!(loaded.records[0].free_tickets, 1);
         reopened.close_all().await.expect("POI store should close");
+        fs::remove_dir_all(directory)
+            .await
+            .expect("test directory should be removable");
+    }
+
+    #[tokio::test]
+    async fn loading_from_an_outdated_region_finds_no_column() {
+        let directory = test_directory("outdated");
+        let pos = ChunkPos::new(0, 0);
+        let manager = PoiRegionManager::new(&directory);
+        manager
+            .save_column(pos, &column(2, 9))
+            .await
+            .expect("POI column should save");
+        manager.close_all().await.expect("POI store should close");
+
+        let path = manager.region_path(RegionPos::from_chunk(0, 0));
+        let mut region = fs::read(&path).await.expect("region should be readable");
+        region[4..6].copy_from_slice(&(POI_FORMAT_VERSION - 1).to_le_bytes());
+        fs::write(&path, region)
+            .await
+            .expect("region should be writable");
+
+        let loaded = manager
+            .load_column(pos)
+            .await
+            .expect("an outdated region should not fail the load");
+        assert!(loaded.is_none());
         fs::remove_dir_all(directory)
             .await
             .expect("test directory should be removable");

@@ -86,7 +86,7 @@ pub enum ConfiguredFeatureKind {
     CoralClaw { feature: PlacedFeatureRef },
     CoralMushroom,
     CoralTree { feature: PlacedFeatureRef },
-    Crevasse,
+    Crevasse(CrevasseConfiguration),
     DeltaFeature(DeltaFeatureConfiguration),
     DesertWell,
     Disk(DiskConfiguration),
@@ -190,7 +190,7 @@ fn deserialize_configured_feature_kind(
         "minecraft:coral_tree" => ConfiguredFeatureKind::CoralTree {
             feature: parse!(CoralFeatureConfigJson)?.feature,
         },
-        "minecraft:crevasse" => ConfiguredFeatureKind::Crevasse,
+        "minecraft:crevasse" => ConfiguredFeatureKind::Crevasse(parse!(CrevasseConfiguration)?),
         "minecraft:delta_feature" => {
             ConfiguredFeatureKind::DeltaFeature(parse!(DeltaFeatureConfiguration)?)
         }
@@ -1284,6 +1284,25 @@ pub struct HugeFungusConfiguration {
     pub replaceable_blocks: BlockPredicate,
     #[serde(default)]
     pub planted: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CrevasseConfiguration {
+    pub max_width: i32,
+    pub max_length: i32,
+    pub min_footprint: usize,
+    pub cursor_surface_search_range: i32,
+    pub column_surface_search_range: i32,
+    pub twistiness: f32,
+    pub tapering: f32,
+    pub turn_factor: f32,
+    pub carve_depth: IntProvider,
+    pub fill_depth: IntProvider,
+    pub surface_block: BlockStateProviderKind,
+    pub fill_block: BlockStateProviderKind,
+    pub carvable_blocks: BlockPredicate,
+    pub acceptable_barrier: BlockPredicate,
 }
 
 #[derive(Debug, Clone, Deserialize)]

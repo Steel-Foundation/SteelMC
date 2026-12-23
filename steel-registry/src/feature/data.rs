@@ -69,7 +69,7 @@ pub enum ConfiguredFeatureKind {
     CoralTree {
         feature: PlacedFeatureRef,
     },
-    Crevasse,
+    Crevasse(CrevasseConfiguration),
     DeltaFeature(DeltaFeatureConfiguration),
     DesertWell,
     Disk(DiskConfiguration),
@@ -663,6 +663,24 @@ pub struct HugeFungusConfiguration {
     pub decor_state: BlockStateData,
     pub replaceable_blocks: BlockPredicate,
     pub planted: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct CrevasseConfiguration {
+    pub max_width: i32,
+    pub max_length: i32,
+    pub min_footprint: usize,
+    pub cursor_surface_search_range: i32,
+    pub column_surface_search_range: i32,
+    pub twistiness: f32,
+    pub tapering: f32,
+    pub turn_factor: f32,
+    pub carve_depth: IntProvider,
+    pub fill_depth: IntProvider,
+    pub surface_block: BlockStateProviderKind,
+    pub fill_block: BlockStateProviderKind,
+    pub carvable_blocks: BlockPredicate,
+    pub acceptable_barrier: BlockPredicate,
 }
 
 #[derive(Debug, Clone)]

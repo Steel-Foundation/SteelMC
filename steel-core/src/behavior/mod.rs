@@ -86,9 +86,9 @@ use crate::entity::consume_effect::{
     RemoveEffectsBehavior, TeleportRandomlyBehavior,
 };
 use crate::entity::mob_effect::{
-    AbsorptionBehavior, BadOmenBehavior, HealOrHarmBehavior, HungerBehavior, InfestedBehavior,
-    MobEffectBehavior, OozingBehavior, PoisonBehavior, RaidOmenBehavior, RegenerationBehavior,
-    SaturationBehavior, WeavingBehavior, WindChargedBehavior, WitherBehavior,
+    AbsorptionBehavior, BadOmenBehavior, FreezingBehavior, HealOrHarmBehavior, HungerBehavior,
+    InfestedBehavior, MobEffectBehavior, OozingBehavior, PoisonBehavior, RaidOmenBehavior,
+    RegenerationBehavior, SaturationBehavior, WeavingBehavior, WindChargedBehavior, WitherBehavior,
 };
 use crate::fluid::{LavaFluid, WaterFluid};
 pub use block::{
@@ -298,6 +298,9 @@ pub fn init_behaviors() {
 
         let hunger: Box<dyn MobEffectBehavior> = Box::new(HungerBehavior);
         mob_effect_behaviors.set_behavior(vanilla_mob_effects::HUNGER, hunger);
+
+        let freezing: Box<dyn MobEffectBehavior> = Box::new(FreezingBehavior);
+        mob_effect_behaviors.set_behavior(vanilla_mob_effects::FREEZING, freezing);
 
         let absorption: Box<dyn MobEffectBehavior> = Box::new(AbsorptionBehavior);
         mob_effect_behaviors.set_behavior(vanilla_mob_effects::ABSORPTION, absorption);

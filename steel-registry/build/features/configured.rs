@@ -82,7 +82,40 @@ pub(super) fn generate_configured_feature_kind(kind: &ConfiguredFeatureKind) -> 
             let feature = generate_placed_feature_ref(feature);
             quote! { ConfiguredFeatureKind::CoralTree { feature: #feature } }
         }
-        ConfiguredFeatureKind::Crevasse => quote! { ConfiguredFeatureKind::Crevasse },
+        ConfiguredFeatureKind::Crevasse(config) => {
+            let max_width = config.max_width;
+            let max_length = config.max_length;
+            let min_footprint = config.min_footprint;
+            let cursor_surface_search_range = config.cursor_surface_search_range;
+            let column_surface_search_range = config.column_surface_search_range;
+            let twistiness = config.twistiness;
+            let tapering = config.tapering;
+            let turn_factor = config.turn_factor;
+            let carve_depth = generate_int_provider(&config.carve_depth);
+            let fill_depth = generate_int_provider(&config.fill_depth);
+            let surface_block = generate_block_state_provider(&config.surface_block);
+            let fill_block = generate_block_state_provider(&config.fill_block);
+            let carvable_blocks = generate_block_predicate(&config.carvable_blocks);
+            let acceptable_barrier = generate_block_predicate(&config.acceptable_barrier);
+            quote! {
+                ConfiguredFeatureKind::Crevasse(CrevasseConfiguration {
+                    max_width: #max_width,
+                    max_length: #max_length,
+                    min_footprint: #min_footprint,
+                    cursor_surface_search_range: #cursor_surface_search_range,
+                    column_surface_search_range: #column_surface_search_range,
+                    twistiness: #twistiness,
+                    tapering: #tapering,
+                    turn_factor: #turn_factor,
+                    carve_depth: #carve_depth,
+                    fill_depth: #fill_depth,
+                    surface_block: #surface_block,
+                    fill_block: #fill_block,
+                    carvable_blocks: #carvable_blocks,
+                    acceptable_barrier: #acceptable_barrier,
+                })
+            }
+        }
         ConfiguredFeatureKind::DeltaFeature(config) => {
             let contents = generate_block_state_data(&config.contents);
             let rim = generate_block_state_data(&config.rim);

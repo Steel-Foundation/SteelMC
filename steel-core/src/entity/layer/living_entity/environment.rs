@@ -3,6 +3,11 @@
 use super::*;
 use crate::player::Player;
 
+/// Damage per hit while fully frozen by powder snow alone.
+const POWDER_SNOW_DAMAGE: f32 = 1.0;
+/// Damage per hit while fully frozen under the freezing effect.
+const FREEZING_EFFECT_DAMAGE: f32 = 1.5;
+
 impl Living<'_> {
     /// Returns whether vanilla effects keep this entity from drowning.
     #[must_use]
@@ -189,11 +194,12 @@ impl Living<'_> {
         );
     }
 
-    /// Ticks freeze-related state each AI step: cools `ticks_frozen` when not
-    /// in powder snow (or unable to freeze), then refreshes the powder-snow
-    /// speed penalty.
+    /// Ticks freeze-related state each AI step: thaws unless powder snow or the
+    /// freezing effect keeps the entity cold, then refreshes the speed penalty
+    /// and applies freeze damage.
     pub fn tick_freezing(&self) {
-        if !self.is_in_powder_snow() || !self.can_freeze() {
+        let has_freezing_effect = self.has_mob_effect(vanilla_mob_effects::FREEZING);
+        if !self.can_freeze() || !self.is_in_powder_snow() && !has_freezing_effect {
             self.set_ticks_frozen((self.ticks_frozen() - 2).max(0));
         }
 
@@ -203,10 +209,15 @@ impl Living<'_> {
             && self.can_freeze()
             && let Some(world) = self.level()
         {
+            let damage = if has_freezing_effect {
+                FREEZING_EFFECT_DAMAGE
+            } else {
+                POWDER_SNOW_DAMAGE
+            };
             self.hurt(
                 &world,
                 &DamageSource::environment(&vanilla_damage_types::FREEZE),
-                1.0,
+                damage,
             );
         }
     }

@@ -9,6 +9,7 @@ mod blue_ice;
 mod bonus_chest;
 mod chorus_plant;
 mod coral;
+mod crevasse;
 mod delta;
 mod desert_well;
 mod disk;

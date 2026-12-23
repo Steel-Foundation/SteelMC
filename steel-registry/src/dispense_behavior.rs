@@ -1,8 +1,8 @@
 //! `minecraft:dispense_behavior` registry entries.
 //!
 //! Clients require this registry during configuration and every item references an entry through
-//! its `minecraft:dispense_behavior` component. Entries only carry their sync data; dispensers do
-//! not execute them.
+//! its `minecraft:dispense_behavior` component. Entries only carry their sync data.
+// TODO: Execute these entries once dispensers and droppers are implemented.
 
 use std::io::{Cursor, Error, Result, Write};
 use std::str::FromStr;

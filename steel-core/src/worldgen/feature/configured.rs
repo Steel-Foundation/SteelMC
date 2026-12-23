@@ -81,7 +81,7 @@ impl FeatureDecorationRunner {
             ConfiguredFeatureKind::CoralClaw { .. } => place_coral_claw,
             ConfiguredFeatureKind::CoralMushroom => place_coral_mushroom,
             ConfiguredFeatureKind::CoralTree { .. } => place_coral_tree,
-            ConfiguredFeatureKind::Crevasse => place_crevasse,
+            ConfiguredFeatureKind::Crevasse(_) => place_crevasse,
             ConfiguredFeatureKind::DeltaFeature(_) => place_delta_feature,
             ConfiguredFeatureKind::DesertWell => place_desert_well,
             ConfiguredFeatureKind::Disk(_) => place_disk,
@@ -162,12 +162,20 @@ const fn place_no_op(
     true
 }
 
-// TODO: Port the crevasse feature; until then ice caves generate without it.
-const fn place_crevasse(
-    _context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
-    _kind: &ConfiguredFeatureKind,
+fn place_crevasse(
+    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+    kind: &ConfiguredFeatureKind,
 ) -> bool {
-    false
+    let ConfiguredFeatureKind::Crevasse(config) = kind else {
+        panic!("crevasse placer received wrong configured feature kind");
+    };
+    FeatureDecorationRunner::place_crevasse_feature(
+        context.region,
+        context.registry,
+        context.random,
+        config,
+        context.origin,
+    )
 }
 
 fn place_projected_random_patchy_square(

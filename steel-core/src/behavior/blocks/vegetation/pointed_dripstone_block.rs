@@ -129,6 +129,8 @@ impl BlockBehavior for PointedDripstoneBlock {
     }
 }
 
+// TODO: Implement `IcicleBlock`: support checks, growth, melting, falling and landing damage.
+
 /// Sulfur spike block behavior.
 #[block_behavior]
 pub struct SulfurSpikeBlock {
