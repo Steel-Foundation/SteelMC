@@ -18,7 +18,7 @@ use steel_worldgen::density::NoiseParameters;
 use steel_worldgen::noise::{NormalNoise, PerlinSimplexNoise};
 use steel_worldgen::surface::SurfaceNoiseProvider;
 
-use crate::worldgen::generator::{GenerationChunk, TerrainPhase};
+use crate::worldgen::generator::noise_column::{NoiseBlock, NoiseColumn};
 
 const CLAY_BAND_LENGTH: usize = 192;
 
@@ -26,7 +26,7 @@ const CLAY_BAND_LENGTH: usize = 192;
 ///
 /// All three noise samples used by `get_temperature` (frozen large/edge/small,
 /// height-based temperature) are 2D — they only depend on `(block_x, block_z)`.
-/// The `build_surface` column scan calls `cold_enough_to_snow` once per Y, so
+/// The terrain column scan calls `cold_enough_to_snow` once per Y, so
 /// reusing these noise values across the whole column saves one sample per
 /// rare-modifier hit and one per height-adjusted block.
 ///
@@ -95,8 +95,6 @@ pub struct SurfaceSystem {
     /// Biome info noise for frozen patches (seed 2345, octave 0).
     biome_info_noise: PerlinSimplexNoise,
 
-    /// Default block state for this dimension.
-    pub default_block: BlockStateId,
     /// Sea level for this dimension.
     pub sea_level: i32,
 }
@@ -112,7 +110,6 @@ impl SurfaceSystem {
         noise_params: &FxHashMap<String, NoiseParameters>,
         condition_noise_ids: &[&str],
         vertical_gradient_ids: &[&str],
-        default_block: BlockStateId,
         sea_level: i32,
     ) -> Self {
         // Clay band generation: vanilla does noiseRandom.fromHashOf("minecraft:clay_bands")
@@ -194,7 +191,6 @@ impl SurfaceSystem {
                 let mut rng = RandomSource::Legacy(LegacyRandom::from_seed(2345));
                 PerlinSimplexNoise::new(&mut rng, &[0])
             },
-            default_block,
             sea_level,
         }
     }
@@ -424,24 +420,13 @@ impl SurfaceSystem {
 }
 
 impl SurfaceSystem {
-    /// Eroded badlands extension — adds terracotta pillars above the surface.
-    ///
-    /// Returns the new `start_height` if blocks were added above the original surface.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "matches vanilla SurfaceSystem.erodedBadlandsExtension signature"
-    )]
-    #[must_use]
-    pub fn eroded_badlands_extension(
+    /// Adds terracotta pillars above the surface of eroded badlands.
+    pub(crate) fn extend_eroded_badlands(
         &self,
-        chunk: GenerationChunk<'_, TerrainPhase>,
-        local_x: usize,
-        local_z: usize,
+        column: &mut NoiseColumn<'_>,
         block_x: i32,
         block_z: i32,
-        height: i32,
-        min_y: i32,
-    ) -> i32 {
+    ) {
         let pillar_buffer = f64::min(
             (f64::from(self.badlands_surface_noise.get_value(
                 f64::from(block_x),
@@ -459,7 +444,7 @@ impl SurfaceSystem {
         );
 
         if pillar_buffer <= 0.0 {
-            return height;
+            return;
         }
 
         let pillar_floor = (f64::from(self.badlands_pillar_roof_noise.get_value(
@@ -474,137 +459,43 @@ impl SurfaceSystem {
                 pillar_buffer * pillar_buffer * 2.5,
                 (pillar_floor * 50.0).ceil() + 24.0,
             );
-        let start_y = extension_top.floor() as i32;
-
-        if height > start_y {
-            return height;
+        let start_y = (extension_top.floor() as i32).min(column.max_y());
+        if column.top_y() >= start_y {
+            return;
         }
 
-        // Scan down from start_y: break on defaultBlock, return on water
-        for y in (min_y..=start_y).rev() {
-            let rel_y = (y - min_y) as usize;
-            let state = chunk
-                .get_relative_block(local_x, rel_y, local_z)
-                .unwrap_or(BlockStateId(0));
-            if state == self.default_block {
+        for y in (column.min_y()..=start_y).rev() {
+            match column.get(y) {
+                NoiseBlock::Solid => break,
+                NoiseBlock::Fluid { state, .. } if state.get_block() == &vanilla_blocks::WATER => {
+                    return;
+                }
+                NoiseBlock::Fluid { .. } | NoiseBlock::Air => {}
+            }
+        }
+
+        for y in (column.min_y()..=start_y).rev() {
+            if column.get(y) != NoiseBlock::Air {
                 break;
             }
-            if state.get_block().config.liquid {
-                return height; // Water found — no extension
-            }
+            column.set_solid(y);
         }
-
-        // Fill air from start_y downward with defaultBlock
-        for y in (min_y..=start_y).rev() {
-            let rel_y = (y - min_y) as usize;
-            let state = chunk
-                .get_relative_block(local_x, rel_y, local_z)
-                .unwrap_or(BlockStateId(0));
-            if !state.is_air() {
-                break;
-            }
-            chunk.set_relative_block(local_x, rel_y, local_z, self.default_block);
-        }
-
-        // Return updated start height (one above the extension top)
-        start_y + 1
     }
 
-    /// Eroded badlands extension operating directly on a flat column buffer.
-    ///
-    /// Writes `default_block` into `column` and appends `(relative_y, state)` writes
-    /// to `written` so callers can update local heightmaps without touching chunk locks.
-    pub(crate) fn eroded_badlands_extension_in_column(
-        &self,
-        column: &mut [BlockStateId],
-        block_x: i32,
-        block_z: i32,
-        height: i32,
-        min_y: i32,
-        written: &mut Vec<(usize, BlockStateId)>,
-    ) -> i32 {
-        let pillar_buffer = f64::min(
-            (f64::from(self.badlands_surface_noise.get_value(
-                f64::from(block_x),
-                0.0,
-                f64::from(block_z),
-            )) * 8.25)
-                .abs(),
-            f64::from(
-                self.badlands_pillar_noise.get_value(
-                    f64::from(block_x) * 0.2,
-                    0.0,
-                    f64::from(block_z) * 0.2,
-                ) * 15.0_f32,
-            ),
-        );
-
-        if pillar_buffer <= 0.0 {
-            return height;
-        }
-
-        let pillar_floor = (f64::from(self.badlands_pillar_roof_noise.get_value(
-            f64::from(block_x) * 0.75,
-            0.0,
-            f64::from(block_z) * 0.75,
-        )) * 1.5)
-            .abs();
-
-        let extension_top = 64.0
-            + f64::min(
-                pillar_buffer * pillar_buffer * 2.5,
-                (pillar_floor * 50.0).ceil() + 24.0,
-            );
-        let start_y = extension_top.floor() as i32;
-
-        if height > start_y {
-            return height;
-        }
-
-        for y in (min_y..=start_y).rev() {
-            let rel_y = (y - min_y) as usize;
-            let state = column.get(rel_y).copied().unwrap_or(BlockStateId(0));
-            if state == self.default_block {
-                break;
-            }
-            if state.get_block().config.liquid {
-                return height;
-            }
-        }
-
-        for y in (min_y..=start_y).rev() {
-            let rel_y = (y - min_y) as usize;
-            let Some(slot) = column.get_mut(rel_y) else {
-                break;
-            };
-            if !slot.is_air() {
-                break;
-            }
-            *slot = self.default_block;
-            written.push((rel_y, self.default_block));
-        }
-
-        start_y + 1
-    }
-
-    /// Frozen ocean iceberg extension — adds packed ice and snow blocks.
-    ///
-    /// Collects the same writes as vanilla's `SurfaceSystem.frozenOceanExtension()`.
-    /// Called after surface rules for frozen ocean / deep frozen ocean biomes.
+    /// Adds icebergs of packed ice and snow above and below the surface of frozen oceans.
     #[expect(
         clippy::too_many_arguments,
-        reason = "keeps the vanilla frozenOceanExtension inputs explicit"
+        reason = "keeps the vanilla extendFrozenOcean inputs explicit"
     )]
-    pub fn collect_frozen_ocean_extension_writes(
+    pub(crate) fn extend_frozen_ocean(
         &self,
         biome_id: u16,
         block_x: i32,
         block_z: i32,
         height: i32,
         min_surface_level: i32,
-        min_y: i32,
-        column: &[BlockStateId],
-        writes: &mut Vec<(usize, BlockStateId)>,
+        block_at: impl Fn(i32) -> BlockStateId,
+        mut set_block: impl FnMut(i32, BlockStateId),
     ) {
         let iceberg = f64::min(
             (f64::from(self.iceberg_surface_noise.get_value(
@@ -639,16 +530,12 @@ impl SurfaceSystem {
             top -= 2.0;
         }
 
-        let extension_bottom;
-        if top > 2.0 {
-            extension_bottom = f64::from(self.sea_level) - top - 7.0;
-            top += f64::from(self.sea_level);
-        } else {
-            top = 0.0;
-            extension_bottom = 0.0;
+        if top <= 2.0 {
+            return;
         }
 
-        let extension_top = top;
+        let extension_bottom = (f64::from(self.sea_level) - top - 7.0) as i32;
+        let extension_top = (top + f64::from(self.sea_level)) as i32;
         let mut random = self.noise_random.at(block_x, 0, block_z);
         let max_snow_depth = 2 + random.next_i32_bounded(4);
         let min_snow_height = self.sea_level + 18 + random.next_i32_bounded(10);
@@ -656,28 +543,22 @@ impl SurfaceSystem {
 
         let snow_block = vanilla_blocks::SNOW_BLOCK.default_state();
         let packed_ice = vanilla_blocks::PACKED_ICE.default_state();
-        let air = vanilla_blocks::AIR.default_state();
 
-        let start_y = i32::max(height, top as i32 + 1);
-        for y in (min_surface_level..=start_y).rev() {
-            let rel_y = (y - min_y) as usize;
-            let state = column.get(rel_y).copied().unwrap_or(air);
-
-            let is_air = state.is_air();
+        for y in (min_surface_level..=height.max(extension_top + 1)).rev() {
+            let state = block_at(y);
             let is_water = state.get_block() == &vanilla_blocks::WATER;
 
-            if (is_air && y < extension_top as i32 && random.next_f64() > 0.01)
+            if (state.is_air() && y < extension_top && random.next_f64() > 0.01)
                 || (is_water
-                    && y > extension_bottom as i32
+                    && y > extension_bottom
                     && y < self.sea_level
-                    && extension_bottom != 0.0
                     && random.next_f64() > 0.15)
             {
                 if snow_depth <= max_snow_depth && y > min_snow_height {
-                    writes.push((rel_y, snow_block));
+                    set_block(y, snow_block);
                     snow_depth += 1;
                 } else {
-                    writes.push((rel_y, packed_ice));
+                    set_block(y, packed_ice);
                 }
             }
         }

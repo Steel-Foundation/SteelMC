@@ -43,6 +43,15 @@ impl SmallDripleafBlock {
                 && fluid.is_water()
                 && <Self as Vegetation>::may_place_on(self, state, world, pos))
     }
+
+    fn has_other_half(&self, state: BlockStateId, world: &dyn LevelReader, pos: BlockPos) -> bool {
+        let (other_pos, other_half) = match state.get_value(HALF) {
+            DoubleBlockHalf::Lower => (pos.above(), DoubleBlockHalf::Upper),
+            DoubleBlockHalf::Upper => (pos.below(), DoubleBlockHalf::Lower),
+        };
+        let other_state = world.get_block_state(other_pos);
+        other_state.get_block() == self.base.block && other_state.get_value(HALF) == other_half
+    }
 }
 
 impl Vegetation for SmallDripleafBlock {}
@@ -111,11 +120,11 @@ impl BlockBehavior for SmallDripleafBlock {
 impl Bonemealable for SmallDripleafBlock {
     fn is_valid_bonemeal_target(
         &self,
-        _state: BlockStateId,
-        _world: &dyn LevelReader,
-        _pos: BlockPos,
+        state: BlockStateId,
+        world: &dyn LevelReader,
+        pos: BlockPos,
     ) -> bool {
-        true
+        self.has_other_half(state, world, pos)
     }
 
     fn perform_bonemeal(
@@ -125,6 +134,9 @@ impl Bonemealable for SmallDripleafBlock {
         rng: &mut dyn Rng,
         pos: BlockPos,
     ) {
+        if !self.has_other_half(state, world, pos) {
+            return;
+        }
         if state.get_value(HALF) == DoubleBlockHalf::Lower {
             let above = pos.above();
             world.set_block(

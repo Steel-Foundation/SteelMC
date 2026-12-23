@@ -41,13 +41,22 @@ impl ChunkStatusTasks {
         stages::structures::generate_references(context, step, cache, holder);
     }
 
-    pub fn generate_biomes(
+    pub fn generate_noise_biomes(
         context: &WorldGenContext,
         step: &ChunkStep,
         cache: &Arc<ChunkHolderCache>,
         holder: &Arc<ChunkHolder>,
     ) {
-        stages::biomes::generate(context, step, cache, holder);
+        stages::biomes::generate_noise_biomes(context, step, cache, holder);
+    }
+
+    pub fn upscale_biomes(
+        context: &WorldGenContext,
+        step: &ChunkStep,
+        cache: &Arc<ChunkHolderCache>,
+        holder: &Arc<ChunkHolder>,
+    ) {
+        stages::biomes::upscale(context, step, cache, holder);
     }
 
     pub fn build_terrain(

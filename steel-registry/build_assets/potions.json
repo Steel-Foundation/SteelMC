@@ -541,5 +541,29 @@
         "amplifier": 0
       }
     ]
+  },
+  {
+    "id": 46,
+    "key": "freezing",
+    "name": "freezing",
+    "effects": [
+      {
+        "effect": "freezing",
+        "duration": 900,
+        "amplifier": 0
+      }
+    ]
+  },
+  {
+    "id": 47,
+    "key": "long_freezing",
+    "name": "freezing",
+    "effects": [
+      {
+        "effect": "freezing",
+        "duration": 1800,
+        "amplifier": 0
+      }
+    ]
   }
 ]

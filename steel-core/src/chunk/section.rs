@@ -685,91 +685,35 @@ impl Sections {
         &self.randomly_ticking_sections
     }
 
-    /// Gets a block at a relative position in the chunk.
+    /// Copies the biomes of the column at `(x, z)`, indexed by relative Y, into `buf`.
+    pub fn read_biome_column_into(&self, x: usize, z: usize, buf: &mut [u16]) {
+        let (columns, _) = buf.as_chunks_mut::<{ BiomePalette::SIZE }>();
+        for (holder, column) in self.sections.iter().zip(columns) {
+            holder.read().biomes.copy_column_into(x, z, column);
+        }
+    }
+
+    /// Reads the biome at a relative position in the chunk.
     #[must_use]
-    pub fn get_relative_block(
+    pub fn get_relative_biome(
         &self,
         relative_x: usize,
         relative_y: usize,
         relative_z: usize,
-    ) -> Option<BlockStateId> {
-        debug_assert!(relative_x < BlockPalette::SIZE);
-        debug_assert!(relative_z < BlockPalette::SIZE);
-
-        let section_index = relative_y / BlockPalette::SIZE;
-        let relative_y = relative_y % BlockPalette::SIZE;
-        self.sections.get(section_index).map(|section| {
+    ) -> Option<u16> {
+        let section = self.sections.get(relative_y / BiomePalette::SIZE)?;
+        Some(
             section
                 .read()
-                .states
-                .get(relative_x, relative_y, relative_z)
-        })
+                .biomes
+                .get(relative_x, relative_y % BiomePalette::SIZE, relative_z),
+        )
     }
 
-    /// Reads an entire column at `(x, z)` across all sections into a caller-owned buffer.
-    ///
-    /// Holds each section's read lock once for 16 Y reads instead of acquiring
-    /// a lock per block. Indexed by `relative_y` (0 = chunk min-y).
-    /// The buffer is resized if needed and reused across calls to avoid allocation.
-    pub fn read_column_into(&self, x: usize, z: usize, buf: &mut Vec<BlockStateId>) {
-        debug_assert!(x < BlockPalette::SIZE);
-        debug_assert!(z < BlockPalette::SIZE);
-
-        let total = self.sections.len() * 16;
-        if buf.len() != total {
-            buf.resize(total, BlockStateId::default());
-        }
-        self.read_column_prefix_into(x, z, self.sections.len(), buf);
-    }
-
-    /// Copies the first `section_count` sections of the column into reusable scratch
-    pub(crate) fn read_column_prefix_into<'a>(
-        &self,
-        x: usize,
-        z: usize,
-        section_count: usize,
-        scratch: &'a mut [BlockStateId],
-    ) -> &'a mut [BlockStateId] {
-        const DIM: usize = BlockPalette::SIZE;
-        let sections = &self.sections[..section_count];
-        let output = &mut scratch[..section_count * DIM];
-
-        let (columns, _) = output.as_chunks_mut::<DIM>();
-        for (holder, column) in sections.iter().zip(columns) {
-            holder.read().states.copy_column_into(x, z, column);
-        }
-
-        output
-    }
-
-    /// Reads all biome palette values into a flat array.
-    ///
-    /// Indexed as `[section_idx * 64 + qy * 16 + qz * 4 + qx]`.
-    /// Holds each section's read lock once for all 64 biome reads.
-    #[must_use]
-    pub fn read_all_biomes(&self) -> Box<[u16]> {
-        let total = self.sections.len() * 64;
-        let mut biomes = vec![0u16; total];
-        for (i, holder) in self.sections.iter().enumerate() {
-            let guard = holder.read();
-            let base = i * 64;
-            for qy in 0..4 {
-                for qz in 0..4 {
-                    for qx in 0..4 {
-                        biomes[base + qy * 16 + qz * 4 + qx] = guard.biomes.get(qx, qy, qz);
-                    }
-                }
-            }
-        }
-        biomes.into_boxed_slice()
-    }
-
-    /// Visits every biome palette value in section order while holding each
-    /// section's read lock once.
-    /// Visits every distinct biome ID stored in this chunk's sections.
-    pub fn for_each_unique_biome_id(&self, mut visitor: impl FnMut(u16)) {
+    /// Visits the distinct biomes of every section. A biome may be visited once per section.
+    pub fn for_each_biome_id(&self, mut visitor: impl FnMut(u16)) {
         for holder in &self.sections {
-            holder.read().biomes.for_each_unique_value(&mut visitor);
+            holder.read().biomes.for_each_in_palette(&mut visitor);
         }
     }
 
@@ -933,26 +877,6 @@ impl Sections {
         let relative_y = relative_y % BlockPalette::SIZE;
         let mut guard = self.sections[idx].write();
         guard.set_block_state(relative_x, relative_y, relative_z, value);
-    }
-
-    /// Sets a block during worldgen using the raw building palette path.
-    ///
-    /// Callers must finalize by recounting touched sections before save,
-    /// promotion, or packet serialization.
-    pub(crate) fn set_relative_block_for_generation(
-        &self,
-        relative_x: usize,
-        relative_y: usize,
-        relative_z: usize,
-        value: BlockStateId,
-    ) {
-        debug_assert!(relative_x < BlockPalette::SIZE);
-        debug_assert!(relative_z < BlockPalette::SIZE);
-
-        let idx = relative_y / BlockPalette::SIZE;
-        let relative_y = relative_y % BlockPalette::SIZE;
-        let mut guard = self.sections[idx].write();
-        guard.set_block_state_for_generation(relative_x, relative_y, relative_z, value);
     }
 }
 

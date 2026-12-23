@@ -107,11 +107,11 @@ pub trait FlowingFluid: FluidBehavior {
                     below_fluid,
                     world,
                     below,
-                    new_below_fluid.fluid_id,
+                    new_below_fluid,
                     Direction::Down,
                 );
 
-                if can_replace && can_hold_specific_fluid(below_state, new_below_fluid.fluid_id) {
+                if can_replace && can_hold_specific_fluid(below_state, new_below_fluid) {
                     self.spread_to(world, below, new_below_fluid, Direction::Down);
 
                     if self.source_neighbor_count(world, pos) >= 3 {
@@ -154,6 +154,7 @@ pub trait FlowingFluid: FluidBehavior {
         let target_block = target_state.get_block();
         if !target_block.config.is_air {
             self.before_destroying_block(world, pos, target_state);
+            world.destroy_block(pos, true);
         }
 
         let block_state = fluid_state_to_block(fluid_state);
@@ -200,7 +201,7 @@ pub trait FlowingFluid: FluidBehavior {
     ) {
         // Vanilla: neighbor = amount - dropOff; if (falling) neighbor = 7; if (neighbor <= 0) skip
         let mut neighbor = fluid_state.amount.saturating_sub(self.drop_off(world));
-        if fluid_state.falling {
+        if fluid_state.is_falling() {
             neighbor = 7;
         }
         if neighbor == 0 {

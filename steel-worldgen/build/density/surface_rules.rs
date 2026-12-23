@@ -307,7 +307,7 @@ impl SurfaceRuleTranspiler {
                 if is_floor {
                     quote! { ctx.stone_depth_above <= #threshold }
                 } else {
-                    quote! { ctx.stone_depth_below_le(#threshold) }
+                    quote! { ctx.stone_depth_below <= #threshold }
                 }
             }
             SurfaceConditionJson::AbovePreliminarySurface {} => {

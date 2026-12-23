@@ -7,8 +7,8 @@ use glam::DVec3;
 
 use steel_utils::{BlockPos, Identifier, random::get_seed};
 
+use crate::block_sound_set::{self, BlockSoundSetRef};
 pub use crate::blocks::properties::NoteBlockInstrument;
-use crate::sound_types::SoundType;
 
 /// How a block reacts when pushed by a piston.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +56,7 @@ pub struct BlockConfig {
     pub requires_correct_tool_for_drops: bool,
     pub instrument: NoteBlockInstrument,
     pub replaceable: bool,
-    pub sound_type: SoundType,
+    pub block_sound_set: BlockSoundSetRef,
     /// Key resolved by the loot registry in `steel-core`.
     pub loot_table: Option<&'static Identifier>,
 }
@@ -89,7 +89,7 @@ impl BlockConfig {
             requires_correct_tool_for_drops: false,
             instrument: NoteBlockInstrument::Harp,
             replaceable: false,
-            sound_type: crate::sound_types::STONE,
+            block_sound_set: &block_sound_set::EMPTY,
             loot_table: None,
         }
     }
@@ -233,8 +233,8 @@ impl BlockConfig {
     }
 
     #[must_use]
-    pub const fn sound_type(mut self, sound_type: SoundType) -> Self {
-        self.sound_type = sound_type;
+    pub const fn block_sound_set(mut self, block_sound_set: BlockSoundSetRef) -> Self {
+        self.block_sound_set = block_sound_set;
         self
     }
 

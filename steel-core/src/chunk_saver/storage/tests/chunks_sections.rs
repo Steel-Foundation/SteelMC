@@ -1,3 +1,5 @@
+use glam::IVec3;
+
 use steel_registry::RegistryEntry as _;
 use steel_registry::vanilla_biomes;
 
@@ -221,6 +223,7 @@ fn full_chunk_postprocessing_roundtrips_through_persistent_chunk() {
     let packed = Chunk::pack_postprocessing_offset(marked);
     let persistent = ChunkStorage::to_persistent(
         &single_empty_section(),
+        None,
         &[],
         &[],
         &[],
@@ -265,11 +268,11 @@ fn heterogeneous_biome_section_roundtrips_through_persistent_chunk() {
     let pos = ChunkPos::new(0, 0);
     let mut section = ChunkSection::new_empty();
     let desert = vanilla_biomes::DESERT.id() as u16;
-    // Change both ends of the 4x4x4 biome cube while leaving the other cells at
+    // Change both ends of the biome cube while leaving the other cells at
     // their default biome. Saving and loading this heterogeneous section checks
     // the packed length and preserves the biome values across the whole cube.
     section.biomes.set(0, 0, 0, desert);
-    section.biomes.set(3, 3, 3, desert);
+    section.biomes.set(15, 15, 15, desert);
     let chunk = Chunk::new(
         Sections::from_owned(vec![section].into_boxed_slice()),
         pos,
@@ -277,8 +280,15 @@ fn heterogeneous_biome_section_roundtrips_through_persistent_chunk() {
         16,
         Weak::new(),
     );
-    let expected = chunk.sections.read_all_biomes();
-    assert!(expected.contains(&desert));
+    let biomes = |chunk: &Chunk| chunk.sections.sections[0].read().biomes.collect_values();
+    let expected = biomes(&chunk);
+    let mut noise_biome_cube = Box::new([[[0; 4]; 4]; 4]);
+    noise_biome_cube[3][2][1] = desert;
+    let noise_biome_section = NoiseBiomePalette::from_cube(noise_biome_cube);
+    chunk.set_noise_biomes(Some(NoiseBiomeChunk::new(
+        0,
+        vec![noise_biome_section].into_boxed_slice(),
+    )));
 
     let Some(prepared) = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::Empty, true) else {
         panic!("forced chunk save should produce a payload");
@@ -286,11 +296,14 @@ fn heterogeneous_biome_section_roundtrips_through_persistent_chunk() {
     let Some(section) = prepared.persistent.sections.first() else {
         panic!("a saved chunk keeps every section");
     };
-    let biomes = match section {
+    let persistent_biomes = match section {
         PersistentSection::Homogeneous { biomes, .. }
         | PersistentSection::Heterogeneous { biomes, .. } => biomes,
     };
-    assert!(matches!(biomes, PersistentBiomeData::Heterogeneous { .. }));
+    assert!(matches!(
+        persistent_biomes,
+        PersistentBiomeData::Heterogeneous { .. }
+    ));
 
     let loaded = ChunkStorage::try_persistent_to_chunk(
         &prepared.persistent,
@@ -301,10 +314,13 @@ fn heterogeneous_biome_section_roundtrips_through_persistent_chunk() {
         Weak::new(),
     );
     let loaded = loaded.expect("heterogeneous biome data must keep its exact packed entry count");
-    assert_eq!(
-        loaded.chunk.sections.read_all_biomes().as_ref(),
-        expected.as_ref()
-    );
+    assert_eq!(biomes(&loaded.chunk), expected);
+    let noise_biomes = loaded
+        .chunk
+        .noise_biomes()
+        .expect("noise biomes are saved until features generate");
+    assert_eq!(noise_biomes.get(IVec3::new(1, 3, 2)), desert);
+    assert_ne!(noise_biomes.get(IVec3::new(1, 2, 2)), desert);
 }
 
 /// Saving a section whose palette lost a block panics instead of writing another block in its

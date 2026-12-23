@@ -36,6 +36,8 @@ pub(crate) enum ParticleOptionsType {
     Shriek,
     Trail,
     Vibration,
+    WaterCurrentDown,
+    BubbleColumnUp,
 }
 
 /// Reads the extracted particle types in file order.
@@ -72,6 +74,8 @@ pub(crate) fn build() -> TokenStream {
             ParticleOptionsType::Shriek => quote! { ShriekParticleOption },
             ParticleOptionsType::Trail => quote! { TrailParticleOption },
             ParticleOptionsType::Vibration => quote! { VibrationParticleOption },
+            ParticleOptionsType::WaterCurrentDown => quote! { WaterCurrentDownParticleOptions },
+            ParticleOptionsType::BubbleColumnUp => quote! { BubbleColumnUpParticleOptions },
         };
 
         constants.extend(quote! {
@@ -86,11 +90,12 @@ pub(crate) fn build() -> TokenStream {
 
     quote! {
         use crate::particle_type::{
-            BlockParticleOption, ColorParticleOption, DustColorTransitionOptions,
+            BlockParticleOption, BubbleColumnUpParticleOptions, ColorParticleOption, DustColorTransitionOptions,
             DustParticleOptions, GeyserBaseParticleOptions, GeyserParticleOptions,
             ItemParticleOption, ParticleType, ParticleTypeRegistry, PowerParticleOption,
             SculkChargeParticleOptions, ShriekParticleOption, SimpleParticleOptions,
             SpellParticleOption, TrailParticleOption, VibrationParticleOption,
+            WaterCurrentDownParticleOptions,
         };
         use std::borrow::Cow;
         use steel_utils::Identifier;

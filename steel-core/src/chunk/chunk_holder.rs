@@ -772,7 +772,8 @@ impl ChunkHolder {
         context: &Arc<WorldGenContext>,
         storage: &ChunkStorage,
     ) -> Result<Option<ChunkStatus>, ChunkStepError> {
-        if let Err(error) = context.world().load_poi_column_sync(self.pos) {
+        let poi_loaded = context.world().load_poi_column_sync(self.pos);
+        if let Err(error) = poi_loaded {
             tracing::error!(
                 chunk = ?self.pos,
                 "Failed to load POI column before chunk load: {error}"

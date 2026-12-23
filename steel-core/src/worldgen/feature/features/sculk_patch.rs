@@ -735,12 +735,11 @@ impl FeatureDecorationRunner {
         let offsets = Self::sculk_randomized_non_corner_neighbor_offsets(random);
         for offset in offsets {
             let neighbor = pos.offset(offset.x(), offset.y(), offset.z());
-            if spreader.is_world_generation {
-                let dx = i64::from(origin.x()) - i64::from(neighbor.x());
-                let dz = i64::from(origin.z()) - i64::from(neighbor.z());
-                if dx * dx + dz * dz > SculkChargeCursor::MAX_WORLDGEN_SPREAD_SQUARED {
-                    continue;
-                }
+            if spreader.is_world_generation
+                && origin.squared_distance_2d(neighbor)
+                    > SculkChargeCursor::MAX_WORLDGEN_SPREAD_SQUARED
+            {
+                continue;
             }
             let transferee = region.block_state(neighbor);
             if matches!(Self::sculk_behavior(transferee), SculkBehaviorKind::Default)
@@ -936,10 +935,7 @@ impl FeatureDecorationRunner {
         charge: i32,
     ) -> i32 {
         let no_growth_radius = spreader.no_growth_radius as f32;
-        let dx = f64::from(pos.x()) - f64::from(origin.x());
-        let dy = f64::from(pos.y()) - f64::from(origin.y());
-        let dz = f64::from(pos.z()) - f64::from(origin.z());
-        let distance = (dx * dx + dy * dy + dz * dz).sqrt() as f32;
+        let distance = (pos.squared_distance(origin) as f64).sqrt() as f32;
         let outer_distance_squared = (distance - no_growth_radius) * (distance - no_growth_radius);
         let max_reach = (24 - spreader.no_growth_radius) as f32;
         let max_reach_squared = max_reach * max_reach;
@@ -949,14 +945,7 @@ impl FeatureDecorationRunner {
 
     fn sculk_closer_than(pos: BlockPos, origin: BlockPos, radius: i32) -> bool {
         let radius_squared = i64::from(radius) * i64::from(radius);
-        Self::sculk_distance_squared(pos, origin) < radius_squared
-    }
-
-    fn sculk_distance_squared(left: BlockPos, right: BlockPos) -> i64 {
-        let dx = i64::from(left.x()) - i64::from(right.x());
-        let dy = i64::from(left.y()) - i64::from(right.y());
-        let dz = i64::from(left.z()) - i64::from(right.z());
-        dx * dx + dy * dy + dz * dz
+        pos.squared_distance(origin) < radius_squared
     }
 
     fn sculk_cursor_is_pos_unreasonable(pos: BlockPos, origin: BlockPos) -> bool {

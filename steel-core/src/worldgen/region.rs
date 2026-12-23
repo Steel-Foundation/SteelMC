@@ -16,8 +16,8 @@ use simdnbt::owned::NbtCompound;
 use small_map::FxSmallMap;
 
 use steel_registry::{
-    REGISTRY, block_entity_type::BlockEntityTypeRef, blocks::BlockRef,
-    blocks::block_state_ext::BlockStateExt as _, blocks::properties::Direction,
+    REGISTRY, RegistryExt as _, biome::BiomeRef, block_entity_type::BlockEntityTypeRef,
+    blocks::BlockRef, blocks::block_state_ext::BlockStateExt as _, blocks::properties::Direction,
     blocks::shapes::SupportType, fluid::FluidRef, vanilla_blocks,
 };
 use steel_utils::random::RandomSource;
@@ -37,7 +37,7 @@ use crate::chunk::{
     full_chunk::FullChunkRef,
     heightmap::{Heightmap, HeightmapType},
     light::{ChunkLightData, LightLayer, MAX_LIGHT_LEVEL},
-    paletted_container::{BiomePalette, BlockPalette, BuildingCube},
+    paletted_container::{BlockPalette, BuildingCube},
     section::{SectionHolder, SectionWriteGuard, Sections},
     status::ChunkStatus,
 };
@@ -46,7 +46,6 @@ use crate::world::tick_scheduler::TickPriority;
 use crate::world::{LevelAccessor, LevelReader, ScheduledTickAccess, World};
 use crate::worldgen::feature::instrumentation::OreFeatureStats;
 use crate::worldgen::generator::context::WorldGenContext;
-use crate::worldgen::generator::vanilla::fuzzed_biome_at_block;
 
 /// Chunk-cache backed worldgen view for the current generation step.
 ///
@@ -611,68 +610,22 @@ impl<'a> WorldGenRegion<'a> {
         })
     }
 
-    /// Gets the biome id at quart coordinates through the region dependency contract.
-    ///
-    /// The vertical quart coordinate is clamped to the chunk's biome section range,
-    /// matching vanilla `ChunkAccess.getNoiseBiome`.
+    /// Returns the biome at a position, clamping Y to the chunk's height.
     ///
     /// # Panics
-    /// Panics if the position's chunk is outside this step's direct dependencies.
+    /// Panics if the position's chunk is outside this step's direct dependencies, or if it
+    /// holds an unregistered biome.
     #[must_use]
-    pub fn noise_biome_id(&self, quart_x: i32, quart_y: i32, quart_z: i32) -> u16 {
-        let chunk_x = quart_x >> 2;
-        let chunk_z = quart_z >> 2;
-        let local_quart_x = (quart_x & 3) as usize;
-        let local_quart_z = (quart_z & 3) as usize;
-
-        self.with_cached_chunk(chunk_x, chunk_z, ChunkStatus::Biomes, |chunk| {
-            let sections = chunk.chunk.sections();
-            let (section_index, local_quart_y) =
-                Self::biome_quart_y_indices(self.min_y(), sections.sections.len(), quart_y);
-            let section = &sections.sections[section_index];
-
-            section
-                .read()
-                .biomes
-                .get(local_quart_x, local_quart_y, local_quart_z)
-        })
-    }
-
-    /// Gets the vanilla-fuzzed biome id at a block position, short-circuiting Voronoi
-    /// fuzzing when all 8 candidate quart corners lie inside homogeneous sections of
-    /// the same biome within the containing chunk.
-    #[must_use]
-    pub(crate) fn fuzzed_biome_id(&self, biome_zoom_seed: i64, pos: BlockPos) -> u16 {
-        let local_x = pos.x() & 15;
-        let local_z = pos.z() & 15;
-        if (2..=13).contains(&local_x) && (2..=13).contains(&local_z) {
-            let chunk_x = SectionPos::block_to_section_coord(pos.x());
-            let chunk_z = SectionPos::block_to_section_coord(pos.z());
-            let uniform_biome =
-                self.with_cached_chunk(chunk_x, chunk_z, ChunkStatus::Biomes, |chunk| {
-                    let sections = chunk.chunk.sections();
-                    let section_count = sections.sections.len();
-                    let parent_y = (pos.y() - 2) >> 2;
-                    let (sec0, _) =
-                        Self::biome_quart_y_indices(self.min_y(), section_count, parent_y);
-                    let (sec1, _) =
-                        Self::biome_quart_y_indices(self.min_y(), section_count, parent_y + 1);
-                    let uniform_in = |section: usize| match sections.sections[section].read().biomes
-                    {
-                        BiomePalette::Homogeneous(id) => Some(id),
-                        _ => None,
-                    };
-                    let id = uniform_in(sec0)?;
-                    (sec0 == sec1 || uniform_in(sec1) == Some(id)).then_some(id)
-                });
-            if let Some(id) = uniform_biome {
-                return id;
-            }
-        }
-
-        fuzzed_biome_at_block(biome_zoom_seed, pos, |quart| {
-            self.noise_biome_id(quart.x, quart.y, quart.z)
-        })
+    pub fn biome(&self, pos: BlockPos) -> BiomeRef {
+        let chunk_x = SectionPos::block_to_section_coord(pos.x());
+        let chunk_z = SectionPos::block_to_section_coord(pos.z());
+        let biome_id = self.with_cached_chunk(chunk_x, chunk_z, ChunkStatus::Biomes, |chunk| {
+            chunk.chunk.biome_id(pos)
+        });
+        let Some(biome) = REGISTRY.biomes.by_id(usize::from(biome_id)) else {
+            panic!("biome {biome_id} at {pos:?} is not registered");
+        };
+        biome
     }
 
     /// Sets a block state if the position is inside the step's write radius.
@@ -1159,28 +1112,6 @@ impl<'a> WorldGenRegion<'a> {
         let dz = abs_diff(center.0.y, chunk_z);
         if dx > dz { dx as usize } else { dz as usize }
     }
-
-    fn biome_quart_y_indices(min_y: i32, section_count: usize, quart_y: i32) -> (usize, usize) {
-        let Some(total_quart_y) = section_count.checked_mul(4) else {
-            panic!("Worldgen chunk section count {section_count} overflows biome quart range");
-        };
-        assert!(
-            total_quart_y > 0,
-            "Worldgen chunk must have at least one biome section"
-        );
-
-        let relative_quart_y = i64::from(quart_y) - i64::from(min_y >> 2);
-        let max_relative_quart_y = total_quart_y - 1;
-        let clamped_relative_quart_y = if relative_quart_y <= 0 {
-            0
-        } else {
-            usize::try_from(relative_quart_y).map_or(max_relative_quart_y, |relative| {
-                relative.min(max_relative_quart_y)
-            })
-        };
-
-        (clamped_relative_quart_y / 4, clamped_relative_quart_y & 3)
-    }
 }
 
 impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'profile> {
@@ -1199,10 +1130,6 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
 
     pub(crate) fn record_ore_candidate_position(&mut self) {
         self.with_ore_profile(OreFeatureStats::record_candidate_position);
-    }
-
-    pub(crate) fn record_ore_unique_position(&mut self) {
-        self.with_ore_profile(OreFeatureStats::record_unique_position);
     }
 
     pub(crate) fn record_ore_write_allowed_position(&mut self) {
@@ -1366,49 +1293,42 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
             let Some(published_status) = chunk.holder.published_status() else {
                 panic!("worldgen chunk data cannot lose its published status");
             };
-            if !chunk.chunk.tracks_generation_writes(published_status) {
-                if let BlockPalette::Homogeneous(old_state) = section_guard.states() {
-                    let old_state = *old_state;
-                    let mut first_match = None;
-                    for (idx, &pos) in positions.iter().enumerate() {
-                        let local_y = usize::from(pos.y());
-                        if let Some(state) = replacement(old_state, section_base_y + local_y as i32)
-                        {
-                            first_match = Some((idx, pos, state));
-                            break;
-                        }
-                    }
-                    if let Some((start_idx, first_pos, first_state)) = first_match {
-                        section_guard.states_mut().enter_building_mode();
-                        let Some(cube) = section_guard.states().as_building_atomics() else {
-                            unreachable!("just entered building mode");
-                        };
-                        let first_linear = (usize::from(first_pos.y()) << 8)
-                            | (usize::from(first_pos.z()) << 4)
-                            | usize::from(first_pos.x());
-                        cube[first_linear].store(first_state.0, Ordering::Relaxed);
-                        dirty |= old_state != first_state;
+            if chunk.chunk.tracks_generation_writes(published_status) {
+                for &pos in positions {
+                    let local_x = usize::from(pos.x());
+                    let local_y = usize::from(pos.y());
+                    let local_z = usize::from(pos.z());
+                    let old_state = section_guard.states().get(local_x, local_y, local_z);
+                    if let Some(state) = replacement(old_state, section_base_y + local_y as i32) {
+                        section_guard.finalize_generation_counts_if_needed();
+                        let old_state =
+                            section_guard.set_block_state(local_x, local_y, local_z, state);
+                        dirty |= old_state != state;
                         placed += 1;
-                        for &pos in &positions[start_idx + 1..] {
-                            let local_y = usize::from(pos.y());
-                            let linear =
-                                (local_y << 8) | (usize::from(pos.z()) << 4) | usize::from(pos.x());
-                            let prev = BlockStateId(cube[linear].load(Ordering::Relaxed));
-                            if let Some(state) = replacement(prev, section_base_y + local_y as i32)
-                            {
-                                cube[linear].store(state.0, Ordering::Relaxed);
-                                dirty |= prev != state;
-                                placed += 1;
-                            }
-                        }
                     }
-                } else if matches!(section_guard.states(), BlockPalette::Building(_)) {
-                    // Trigger DerefMut once so stable_air_occupancy is invalidated before mutation.
-                    let _ = section_guard.states_mut();
+                }
+            } else if let BlockPalette::Homogeneous(old_state) = section_guard.states() {
+                let old_state = *old_state;
+                let mut first_match = None;
+                for (idx, &pos) in positions.iter().enumerate() {
+                    let local_y = usize::from(pos.y());
+                    if let Some(state) = replacement(old_state, section_base_y + local_y as i32) {
+                        first_match = Some((idx, pos, state));
+                        break;
+                    }
+                }
+                if let Some((start_idx, first_pos, first_state)) = first_match {
+                    section_guard.states_mut().enter_building_mode();
                     let Some(cube) = section_guard.states().as_building_atomics() else {
-                        unreachable!("checked Building variant");
+                        unreachable!("just entered building mode");
                     };
-                    for &pos in positions {
+                    let first_linear = (usize::from(first_pos.y()) << 8)
+                        | (usize::from(first_pos.z()) << 4)
+                        | usize::from(first_pos.x());
+                    cube[first_linear].store(first_state.0, Ordering::Relaxed);
+                    dirty |= old_state != first_state;
+                    placed += 1;
+                    for &pos in &positions[start_idx + 1..] {
                         let local_y = usize::from(pos.y());
                         let linear =
                             (local_y << 8) | (usize::from(pos.z()) << 4) | usize::from(pos.x());
@@ -1419,19 +1339,22 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
                             placed += 1;
                         }
                     }
-                } else {
-                    for &pos in positions {
-                        let local_x = usize::from(pos.x());
-                        let local_y = usize::from(pos.y());
-                        let local_z = usize::from(pos.z());
-                        let old_state = section_guard.states().get(local_x, local_y, local_z);
-                        if let Some(state) = replacement(old_state, section_base_y + local_y as i32)
-                        {
-                            let old_state = section_guard
-                                .set_block_state_for_generation(local_x, local_y, local_z, state);
-                            dirty |= old_state != state;
-                            placed += 1;
-                        }
+                }
+            } else if matches!(section_guard.states(), BlockPalette::Building(_)) {
+                // Trigger DerefMut once so stable_air_occupancy is invalidated before mutation.
+                let _ = section_guard.states_mut();
+                let Some(cube) = section_guard.states().as_building_atomics() else {
+                    unreachable!("checked Building variant");
+                };
+                for &pos in positions {
+                    let local_y = usize::from(pos.y());
+                    let linear =
+                        (local_y << 8) | (usize::from(pos.z()) << 4) | usize::from(pos.x());
+                    let prev = BlockStateId(cube[linear].load(Ordering::Relaxed));
+                    if let Some(state) = replacement(prev, section_base_y + local_y as i32) {
+                        cube[linear].store(state.0, Ordering::Relaxed);
+                        dirty |= prev != state;
+                        placed += 1;
                     }
                 }
             } else {
@@ -1441,9 +1364,8 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
                     let local_z = usize::from(pos.z());
                     let old_state = section_guard.states().get(local_x, local_y, local_z);
                     if let Some(state) = replacement(old_state, section_base_y + local_y as i32) {
-                        section_guard.finalize_generation_counts_if_needed();
-                        let old_state =
-                            section_guard.set_block_state(local_x, local_y, local_z, state);
+                        let old_state = section_guard
+                            .set_block_state_for_generation(local_x, local_y, local_z, state);
                         dirty |= old_state != state;
                         placed += 1;
                     }
@@ -1980,42 +1902,6 @@ mod tests {
         assert_eq!(WorldGenRegion::chessboard_distance(center, 4, -2), 0);
         assert_eq!(WorldGenRegion::chessboard_distance(center, 5, -3), 1);
         assert_eq!(WorldGenRegion::chessboard_distance(center, -4, 6), 8);
-    }
-
-    #[test]
-    fn biome_quart_y_indices_clamp_to_vertical_biome_range() {
-        let min_y = OverworldNoiseSettings::MIN_Y;
-        let section_count = (OverworldNoiseSettings::HEIGHT / 16) as usize;
-        let min_quart_y = OverworldNoiseSettings::MIN_Y >> 2;
-        let max_quart_y = min_quart_y + section_count as i32 * 4 - 1;
-        assert_eq!(
-            WorldGenRegion::biome_quart_y_indices(min_y, section_count, min_quart_y - 1),
-            (0, 0)
-        );
-        assert_eq!(
-            WorldGenRegion::biome_quart_y_indices(min_y, section_count, min_quart_y),
-            (0, 0)
-        );
-        assert_eq!(
-            WorldGenRegion::biome_quart_y_indices(min_y, section_count, min_quart_y + 3),
-            (0, 3)
-        );
-        assert_eq!(
-            WorldGenRegion::biome_quart_y_indices(min_y, section_count, min_quart_y + 4),
-            (1, 0)
-        );
-        assert_eq!(
-            WorldGenRegion::biome_quart_y_indices(min_y, section_count, max_quart_y),
-            (section_count - 1, 3)
-        );
-        assert_eq!(
-            WorldGenRegion::biome_quart_y_indices(min_y, section_count, max_quart_y + 1),
-            (section_count - 1, 3)
-        );
-        assert_eq!(
-            WorldGenRegion::biome_quart_y_indices(min_y, section_count, max_quart_y + 2),
-            (section_count - 1, 3)
-        );
     }
 
     #[test]

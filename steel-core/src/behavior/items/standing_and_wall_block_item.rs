@@ -154,7 +154,11 @@ impl ItemBehavior for StandingAndWallBlockItem {
             Some,
             SurvivalCheck::Skipped,
             BlockItem::place_block,
-            self.standing_block.config.sound_type.place_sound,
+            self.standing_block
+                .config
+                .block_sound_set
+                .place_sound
+                .as_ref(),
             |context| self.get_placement_state(context, |_, _, _| true),
         )
     }

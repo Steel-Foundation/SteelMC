@@ -67,10 +67,11 @@ pub const REGION_MAGIC: [u8; 4] = *b"STLR";
 /// v23: Replaced Noise, Surface, and Carvers with Terrain status; removed persisted carving masks.
 /// v24: Added chunk inhabited-time persistence.
 /// v25: Moved POI persistence to a dedicated column store.
-/// v26: Moved Full-chunk runtime entity persistence to a dedicated entity column store,
+/// v26: Stored biomes per block and added the biomes sampled during generation.
+/// v27: Moved Full-chunk runtime entity persistence to a dedicated entity column store,
 ///      page-aligned the 16-byte unified region table at offset 4096 with per-store sector
 ///      size in Sector 0, and enabled zstd frame checksums.
-pub const FORMAT_VERSION: u16 = 26;
+pub const FORMAT_VERSION: u16 = 27;
 
 /// Number of chunks per region side (32×32 = 1024 chunks per region).
 pub const REGION_SIZE: usize = 32;
@@ -83,12 +84,6 @@ pub const SECTION_SIZE: usize = 16;
 
 /// Total blocks in a section.
 pub const BLOCKS_PER_SECTION: usize = SECTION_SIZE * SECTION_SIZE * SECTION_SIZE;
-
-/// Number of biome cells per section side (4×4×4 = 64 biomes per section).
-pub const BIOME_SIZE: usize = 4;
-
-/// Total biome cells in a section.
-pub const BIOMES_PER_SECTION: usize = BIOME_SIZE * BIOME_SIZE * BIOME_SIZE;
 
 /// Sector size in bytes for terrain chunk regions (4KB, matches disk physical pages).
 pub const CHUNK_SECTOR_SIZE: usize = 4096;
@@ -535,6 +530,8 @@ pub struct PersistentChunk<'a> {
     pub biomes: Vec<Identifier>,
     /// Vertical sections (typically 24 for -64 to 319).
     pub sections: Vec<PersistentSection>,
+    /// Quart biomes per section, or empty when generation no longer needs them.
+    pub noise_biomes: Vec<PersistentBiomeData>,
     /// Block entities (chests, signs, etc.).
     pub block_entities: Vec<PersistentBlockEntity>,
     /// Proto-chunk worldgen entities (empty for Full chunks; runtime entities live in `entities/`).
@@ -578,10 +575,10 @@ pub enum PersistentSection {
     },
 }
 
-/// Biome data for a section (4×4×4 = 64 cells).
+/// Biome data for a section, with one cell per block or per quart.
 #[derive(SchemaWrite, SchemaRead)]
 pub enum PersistentBiomeData {
-    /// All 64 biome cells are the same.
+    /// All biome cells are the same.
     Homogeneous {
         /// Index into chunk's `biomes` palette.
         biome: u16,
@@ -590,9 +587,9 @@ pub enum PersistentBiomeData {
     Heterogeneous {
         /// Section-local palette: indices into chunk's `biomes` palette.
         palette: Vec<u16>,
-        /// Bits per entry (1, 2, 4, or 8).
+        /// Bits per entry (1, 2, 4, 8, or 16).
         bits_per_entry: u8,
-        /// Packed biome indices into section-local palette. 64 entries.
+        /// Packed biome indices into section-local palette.
         biome_data: Box<[u64]>,
     },
 }

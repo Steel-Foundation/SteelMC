@@ -1,7 +1,7 @@
 #![feature(portable_simd)]
 // Auto-trait (`Send`/`Sync`) proofs through the World/chunk type graph exceed the default depth of 128.
 #![recursion_limit = "256"]
-#![expect(missing_docs, clippy::similar_names, reason = "benchmarks")]
+#![expect(missing_docs, reason = "benchmarks")]
 
 use std::cell::OnceCell;
 use std::cmp::Reverse;
@@ -16,7 +16,6 @@ use std::time::{Duration, Instant};
 
 use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, Throughput, criterion_group, criterion_main};
-use glam::IVec3;
 use tokio::runtime::Builder as RuntimeBuilder;
 use toml::map::Map;
 
@@ -34,7 +33,7 @@ use steel_core::chunk::status::ChunkStatus;
 use steel_core::entity::damage::DamageHistory;
 use steel_core::level_data::{GameTimeSource, WorldGenerationSettings};
 use steel_core::world::{World, WorldConfig, WorldStorageConfig};
-use steel_core::worldgen::generator::generation_benchmark_support;
+use steel_core::worldgen::generator::generation_benchmark_support::{self, NoiseBiomeNeighborhood};
 use steel_core::worldgen::spawn_benchmark_support::{PLAINS_SPAWN_SEED, prepare_plains_spawn};
 use steel_core::worldgen::{
     ChunkGenerator, ChunkGeneratorType, EndGenerator, GeneratorOutput, NetherGenerator,
@@ -81,17 +80,27 @@ static BENCH_GENERATION_POOL: LazyLock<Arc<rayon::ThreadPool>> = LazyLock::new(|
 });
 const BENCH_HOLDER_LOAD_LEVEL: ChunkTicketLevel = ChunkTicketLevel::STRONGEST;
 
+/// World seed for the biome zoom of isolated benchmark chunks.
+const BIOME_ZOOM_BENCH_SEED: i64 = 0;
+
 trait BenchmarkChunkGeneratorExt: ChunkGenerator {
-    fn benchmark_fill_from_noise(&self, chunk: &Chunk, beardifier: Option<&Beardifier>) {
-        generation_benchmark_support::fill_from_noise(self, chunk, beardifier);
+    fn benchmark_create_biomes(&self, chunk: &Chunk) {
+        let neighborhood = NoiseBiomeNeighborhood::new(self, chunk);
+        self.benchmark_create_biomes_in(chunk, &neighborhood);
     }
 
-    fn benchmark_build_surface(&self, chunk: &Chunk, neighbor_biomes: &dyn Fn(IVec3) -> u16) {
-        generation_benchmark_support::build_surface(self, chunk, neighbor_biomes);
+    /// Creates biomes without timing the neighbors, which generation shares between chunks.
+    fn benchmark_create_biomes_in(&self, chunk: &Chunk, neighborhood: &NoiseBiomeNeighborhood) {
+        generation_benchmark_support::create_biomes(
+            self,
+            chunk,
+            neighborhood,
+            BIOME_ZOOM_BENCH_SEED,
+        );
     }
 
-    fn benchmark_apply_carvers(&self, chunk: &Chunk) {
-        generation_benchmark_support::apply_carvers(self, chunk);
+    fn benchmark_build_terrain(&self, chunk: &Chunk, beardifier: Option<&Beardifier>) {
+        generation_benchmark_support::build_terrain(self, chunk, beardifier);
     }
 }
 
@@ -121,28 +130,6 @@ fn make_proto_chunk(chunk_x: i32, chunk_z: i32, dim: &DimensionType) -> Chunk {
     let sections = Sections::from_owned(sections);
     let pos = ChunkPos::new(chunk_x, chunk_z);
     Chunk::new(sections, pos, dim.min_y, dim.height, Weak::new())
-}
-
-/// Builds a neighbor-biome lookup from the benchmark chunk itself.
-///
-/// Real generation reads a neighbor cache. Single-chunk benchmarks wrap edge
-/// lookups into the center chunk because only the stage timing matters here.
-fn self_neighbor_biomes(chunk: &Chunk) -> impl Fn(IVec3) -> u16 + '_ {
-    let sections = chunk.sections();
-    let min_qy = chunk.min_y() >> 2;
-    let total_quarts_y = (sections.sections.len() * 4) as i32;
-
-    move |q: IVec3| -> u16 {
-        let local_qx = q.x.rem_euclid(4) as usize;
-        let local_qz = q.z.rem_euclid(4) as usize;
-        let qy_clamped = (q.y - min_qy).clamp(0, total_quarts_y - 1) as usize;
-        let section_idx = qy_clamped / 4;
-        let local_qy = qy_clamped % 4;
-        sections.sections[section_idx]
-            .read()
-            .biomes
-            .get(local_qx, local_qy, local_qz)
-    }
 }
 
 /// Sample all biome positions for a chunk using column-major iteration.
@@ -224,116 +211,60 @@ fn bench_end_biome(c: &mut Criterion) {
     });
 }
 
-// ── Noise benchmarks ────────────────────────────────────────────────────────
+// ── Terrain benchmarks ──────────────────────────────────────────────────────
 
-fn bench_overworld_noise(c: &mut Criterion) {
+fn bench_overworld_terrain(c: &mut Criterion) {
     init_globals();
     let dim = &vanilla_dimension_types::OVERWORLD;
     let source = BiomeSourceKind::overworld(0);
     let generator = OverworldGenerator::new(None, source, 0, BENCH_GENERATION_POOL.as_ref());
 
-    c.bench_function("overworld_fill_from_noise", |b| {
-        b.iter(|| {
-            let chunk = make_proto_chunk(black_box(0), black_box(0), dim);
-            generator.benchmark_fill_from_noise(&chunk, None);
-        });
-    });
-}
-
-fn bench_nether_noise(c: &mut Criterion) {
-    init_globals();
-    let dim = &vanilla_dimension_types::THE_NETHER;
-    let source = BiomeSourceKind::nether(0);
-    let generator = NetherGenerator::new(None, source, 0, BENCH_GENERATION_POOL.as_ref());
-
-    c.bench_function("nether_fill_from_noise", |b| {
-        b.iter(|| {
-            let chunk = make_proto_chunk(black_box(0), black_box(0), dim);
-            generator.benchmark_fill_from_noise(&chunk, None);
-        });
-    });
-}
-
-fn bench_end_noise(c: &mut Criterion) {
-    init_globals();
-    let dim = &vanilla_dimension_types::THE_END;
-    let source = BiomeSourceKind::end(0);
-    let generator = EndGenerator::new(None, source, 0, BENCH_GENERATION_POOL.as_ref());
-
-    c.bench_function("end_fill_from_noise", |b| {
-        b.iter(|| {
-            let chunk = make_proto_chunk(black_box(0), black_box(0), dim);
-            generator.benchmark_fill_from_noise(&chunk, None);
-        });
-    });
-}
-
-// ── Surface benchmarks ──────────────────────────────────────────────────────
-
-fn bench_overworld_surface(c: &mut Criterion) {
-    init_globals();
-    let dim = &vanilla_dimension_types::OVERWORLD;
-    let source = BiomeSourceKind::overworld(0);
-    let generator = OverworldGenerator::new(None, source, 0, BENCH_GENERATION_POOL.as_ref());
-
-    c.bench_function("overworld_build_surface", |b| {
+    c.bench_function("overworld_build_terrain", |b| {
         b.iter_batched(
             || {
                 let chunk = make_proto_chunk(0, 0, dim);
-                generator.create_biomes(&chunk);
-                generator.benchmark_fill_from_noise(&chunk, None);
+                generator.benchmark_create_biomes(&chunk);
                 chunk
             },
-            |chunk| {
-                let neighbor_biomes = self_neighbor_biomes(&chunk);
-                generator.benchmark_build_surface(black_box(&chunk), &neighbor_biomes);
-            },
+            |chunk| generator.benchmark_build_terrain(black_box(&chunk), None),
             criterion::BatchSize::SmallInput,
         );
     });
 }
 
-fn bench_nether_surface(c: &mut Criterion) {
+fn bench_nether_terrain(c: &mut Criterion) {
     init_globals();
     let dim = &vanilla_dimension_types::THE_NETHER;
     let source = BiomeSourceKind::nether(0);
     let generator = NetherGenerator::new(None, source, 0, BENCH_GENERATION_POOL.as_ref());
 
-    c.bench_function("nether_build_surface", |b| {
+    c.bench_function("nether_build_terrain", |b| {
         b.iter_batched(
             || {
                 let chunk = make_proto_chunk(0, 0, dim);
-                generator.create_biomes(&chunk);
-                generator.benchmark_fill_from_noise(&chunk, None);
+                generator.benchmark_create_biomes(&chunk);
                 chunk
             },
-            |chunk| {
-                let neighbor_biomes = self_neighbor_biomes(&chunk);
-                generator.benchmark_build_surface(black_box(&chunk), &neighbor_biomes);
-            },
+            |chunk| generator.benchmark_build_terrain(black_box(&chunk), None),
             criterion::BatchSize::SmallInput,
         );
     });
 }
 
-fn bench_end_surface(c: &mut Criterion) {
+fn bench_end_terrain(c: &mut Criterion) {
     init_globals();
     let dim = &vanilla_dimension_types::THE_END;
     let source = BiomeSourceKind::end(0);
     let generator = EndGenerator::new(None, source, 0, BENCH_GENERATION_POOL.as_ref());
 
-    c.bench_function("end_build_surface", |b| {
+    c.bench_function("end_build_terrain", |b| {
         b.iter_batched(
             || {
                 let chunk = make_proto_chunk(0, 0, dim);
-                generator.create_biomes(&chunk);
-                generator.benchmark_fill_from_noise(&chunk, None);
+                generator.benchmark_create_biomes(&chunk);
                 chunk
             },
-            |chunk| {
-                let neighbor_biomes = self_neighbor_biomes(&chunk);
-                generator.benchmark_build_surface(black_box(&chunk), &neighbor_biomes);
-            },
+            |chunk| generator.benchmark_build_terrain(black_box(&chunk), None),
             criterion::BatchSize::SmallInput,
         );
     });
@@ -354,8 +285,8 @@ fn bench_overworld_recalculate_counts(c: &mut Criterion) {
         b.iter_batched(
             || {
                 let chunk = make_proto_chunk(0, 0, dim);
-                generator.create_biomes(&chunk);
-                generator.benchmark_fill_from_noise(&chunk, None);
+                generator.benchmark_create_biomes(&chunk);
+                generator.benchmark_build_terrain(&chunk, None);
                 chunk
             },
             |chunk| {
@@ -368,89 +299,9 @@ fn bench_overworld_recalculate_counts(c: &mut Criterion) {
     });
 }
 
-// ── Carvers benchmarks ──────────────────────────────────────────────────────
-
-fn bench_overworld_carvers(c: &mut Criterion) {
-    init_globals();
-    let dim = &vanilla_dimension_types::OVERWORLD;
-    let source = BiomeSourceKind::overworld(0);
-    let generator = OverworldGenerator::new(None, source, 0, BENCH_GENERATION_POOL.as_ref());
-
-    c.bench_function("overworld_apply_carvers", |b| {
-        b.iter_batched(
-            || {
-                let chunk = make_proto_chunk(0, 0, dim);
-                generator.create_biomes(&chunk);
-                generator.benchmark_fill_from_noise(&chunk, None);
-                {
-                    let neighbor_biomes = self_neighbor_biomes(&chunk);
-                    generator.benchmark_build_surface(&chunk, &neighbor_biomes);
-                }
-                chunk
-            },
-            |chunk| {
-                generator.benchmark_apply_carvers(black_box(&chunk));
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-}
-
-fn bench_nether_carvers(c: &mut Criterion) {
-    init_globals();
-    let dim = &vanilla_dimension_types::THE_NETHER;
-    let source = BiomeSourceKind::nether(0);
-    let generator = NetherGenerator::new(None, source, 0, BENCH_GENERATION_POOL.as_ref());
-
-    c.bench_function("nether_apply_carvers", |b| {
-        b.iter_batched(
-            || {
-                let chunk = make_proto_chunk(0, 0, dim);
-                generator.create_biomes(&chunk);
-                generator.benchmark_fill_from_noise(&chunk, None);
-                {
-                    let neighbor_biomes = self_neighbor_biomes(&chunk);
-                    generator.benchmark_build_surface(&chunk, &neighbor_biomes);
-                }
-                chunk
-            },
-            |chunk| {
-                generator.benchmark_apply_carvers(black_box(&chunk));
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-}
-
-fn bench_end_carvers(c: &mut Criterion) {
-    init_globals();
-    let dim = &vanilla_dimension_types::THE_END;
-    let source = BiomeSourceKind::end(0);
-    let generator = EndGenerator::new(None, source, 0, BENCH_GENERATION_POOL.as_ref());
-
-    c.bench_function("end_apply_carvers", |b| {
-        b.iter_batched(
-            || {
-                let chunk = make_proto_chunk(0, 0, dim);
-                generator.create_biomes(&chunk);
-                generator.benchmark_fill_from_noise(&chunk, None);
-                {
-                    let neighbor_biomes = self_neighbor_biomes(&chunk);
-                    generator.benchmark_build_surface(&chunk, &neighbor_biomes);
-                }
-                chunk
-            },
-            |chunk| {
-                generator.benchmark_apply_carvers(black_box(&chunk));
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-}
-
 // ── Feature benchmarks ─────────────────────────────────────────────────────
 
-fn make_chunk_through_carvers(
+fn make_chunk_through_terrain(
     chunk_x: i32,
     chunk_z: i32,
     dim: &DimensionType,
@@ -458,13 +309,8 @@ fn make_chunk_through_carvers(
 ) -> Chunk {
     let chunk = make_proto_chunk(chunk_x, chunk_z, dim);
     generator.create_structures(&chunk);
-    generator.create_biomes(&chunk);
-    generator.benchmark_fill_from_noise(&chunk, None);
-    {
-        let neighbor_biomes = self_neighbor_biomes(&chunk);
-        generator.benchmark_build_surface(&chunk, &neighbor_biomes);
-    }
-    generator.benchmark_apply_carvers(&chunk);
+    generator.benchmark_create_biomes(&chunk);
+    generator.benchmark_build_terrain(&chunk, None);
     chunk
 }
 
@@ -488,7 +334,7 @@ fn make_holder_for_features(
         .max((chunk_z - center.0.y).abs());
     if distance <= 1 {
         holder.insert_chunk(
-            make_chunk_through_carvers(chunk_x, chunk_z, dim, generator),
+            make_chunk_through_terrain(chunk_x, chunk_z, dim, generator),
             ChunkStatus::Terrain,
         );
     } else {
@@ -515,15 +361,15 @@ fn make_holder_for_feature_centers(
         dim.height,
     ));
 
-    let needs_carvers = centers.iter().any(|center| {
+    let needs_terrain = centers.iter().any(|center| {
         (chunk_x - center.0.x)
             .abs()
             .max((chunk_z - center.0.y).abs())
             <= 1
     });
-    if needs_carvers {
+    if needs_terrain {
         holder.insert_chunk(
-            make_chunk_through_carvers(chunk_x, chunk_z, dim, generator),
+            make_chunk_through_terrain(chunk_x, chunk_z, dim, generator),
             ChunkStatus::Terrain,
         );
     } else {
@@ -711,10 +557,11 @@ const CONCURRENT_FEATURE_GRID_MAX: i32 = 2;
 const CONCURRENT_FEATURE_THREAD_COUNT: usize = 8;
 const FULL_PIPELINE_THREAD_COUNT: usize = CONCURRENT_FEATURE_THREAD_COUNT;
 const LIGHT_THREAD_COUNT: usize = CONCURRENT_FEATURE_THREAD_COUNT;
-const FULL_PIPELINE_STATUSES: [ChunkStatus; 10] = [
+const FULL_PIPELINE_STATUSES: [ChunkStatus; 11] = [
     ChunkStatus::Empty,
     ChunkStatus::StructureStarts,
     ChunkStatus::StructureReferences,
+    ChunkStatus::NoiseBiomes,
     ChunkStatus::Biomes,
     ChunkStatus::Terrain,
     ChunkStatus::Features,
@@ -723,10 +570,11 @@ const FULL_PIPELINE_STATUSES: [ChunkStatus; 10] = [
     ChunkStatus::Spawn,
     ChunkStatus::Full,
 ];
-const LIGHT_SETUP_STATUSES: [ChunkStatus; 7] = [
+const LIGHT_SETUP_STATUSES: [ChunkStatus; 8] = [
     ChunkStatus::Empty,
     ChunkStatus::StructureStarts,
     ChunkStatus::StructureReferences,
+    ChunkStatus::NoiseBiomes,
     ChunkStatus::Biomes,
     ChunkStatus::Terrain,
     ChunkStatus::Features,
@@ -1838,7 +1686,7 @@ fn bench_end_structure_references(c: &mut Criterion) {
     );
 }
 
-// ── Full-pipeline benchmarks (biomes + noise + surface + carvers) ──────────
+// ── Full-pipeline benchmarks (biomes + terrain) ────────────────────────────
 
 fn bench_overworld_full(c: &mut Criterion) {
     init_globals();
@@ -1846,16 +1694,13 @@ fn bench_overworld_full(c: &mut Criterion) {
     let source = BiomeSourceKind::overworld(0);
     let generator = OverworldGenerator::new(None, source, 0, BENCH_GENERATION_POOL.as_ref());
 
-    c.bench_function("overworld_full_through_carvers", |b| {
+    let neighborhood = NoiseBiomeNeighborhood::new(&generator, &make_proto_chunk(0, 0, dim));
+
+    c.bench_function("overworld_full_through_terrain", |b| {
         b.iter(|| {
             let chunk = make_proto_chunk(black_box(0), black_box(0), dim);
-            generator.create_biomes(&chunk);
-            generator.benchmark_fill_from_noise(&chunk, None);
-            {
-                let neighbor_biomes = self_neighbor_biomes(&chunk);
-                generator.benchmark_build_surface(&chunk, &neighbor_biomes);
-            }
-            generator.benchmark_apply_carvers(&chunk);
+            generator.benchmark_create_biomes_in(&chunk, &neighborhood);
+            generator.benchmark_build_terrain(&chunk, None);
         });
     });
 }
@@ -1866,16 +1711,13 @@ fn bench_nether_full(c: &mut Criterion) {
     let source = BiomeSourceKind::nether(0);
     let generator = NetherGenerator::new(None, source, 0, BENCH_GENERATION_POOL.as_ref());
 
-    c.bench_function("nether_full_through_carvers", |b| {
+    let neighborhood = NoiseBiomeNeighborhood::new(&generator, &make_proto_chunk(0, 0, dim));
+
+    c.bench_function("nether_full_through_terrain", |b| {
         b.iter(|| {
             let chunk = make_proto_chunk(black_box(0), black_box(0), dim);
-            generator.create_biomes(&chunk);
-            generator.benchmark_fill_from_noise(&chunk, None);
-            {
-                let neighbor_biomes = self_neighbor_biomes(&chunk);
-                generator.benchmark_build_surface(&chunk, &neighbor_biomes);
-            }
-            generator.benchmark_apply_carvers(&chunk);
+            generator.benchmark_create_biomes_in(&chunk, &neighborhood);
+            generator.benchmark_build_terrain(&chunk, None);
         });
     });
 }
@@ -1886,16 +1728,13 @@ fn bench_end_full(c: &mut Criterion) {
     let source = BiomeSourceKind::end(0);
     let generator = EndGenerator::new(None, source, 0, BENCH_GENERATION_POOL.as_ref());
 
-    c.bench_function("end_full_through_carvers", |b| {
+    let neighborhood = NoiseBiomeNeighborhood::new(&generator, &make_proto_chunk(0, 0, dim));
+
+    c.bench_function("end_full_through_terrain", |b| {
         b.iter(|| {
             let chunk = make_proto_chunk(black_box(0), black_box(0), dim);
-            generator.create_biomes(&chunk);
-            generator.benchmark_fill_from_noise(&chunk, None);
-            {
-                let neighbor_biomes = self_neighbor_biomes(&chunk);
-                generator.benchmark_build_surface(&chunk, &neighbor_biomes);
-            }
-            generator.benchmark_apply_carvers(&chunk);
+            generator.benchmark_create_biomes_in(&chunk, &neighborhood);
+            generator.benchmark_build_terrain(&chunk, None);
         });
     });
 }
@@ -2075,20 +1914,12 @@ criterion_group!(
     bench_overworld_biome,
     bench_nether_biome,
     bench_end_biome,
-    // Noise
-    bench_overworld_noise,
-    bench_nether_noise,
-    bench_end_noise,
-    // Surface
-    bench_overworld_surface,
-    bench_nether_surface,
-    bench_end_surface,
+    // Terrain
+    bench_overworld_terrain,
+    bench_nether_terrain,
+    bench_end_terrain,
     // Recalc counts (chunk-finalize / chunk-load path)
     bench_overworld_recalculate_counts,
-    // Carvers
-    bench_overworld_carvers,
-    bench_nether_carvers,
-    bench_end_carvers,
     // Features
     bench_overworld_features,
     bench_nether_features,
@@ -2101,7 +1932,7 @@ criterion_group!(
     bench_overworld_structure_references,
     bench_nether_structure_references,
     bench_end_structure_references,
-    // Full pipeline (biomes → noise → surface → carvers)
+    // Full pipeline (biomes → terrain)
     bench_overworld_full,
     bench_nether_full,
     bench_end_full,

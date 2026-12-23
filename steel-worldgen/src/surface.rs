@@ -2,10 +2,8 @@
 
 use std::cell::Cell;
 
-use steel_registry::blocks::block_state_ext::BlockStateExt as _;
-
+use crate::BlockStateId;
 use crate::noise::OreVeinMaterial;
-use crate::{BlockStateId, surface_partial::PartialSurfaceOutcome};
 
 /// Context data passed to transpiled surface rule functions.
 ///
@@ -33,10 +31,8 @@ pub struct SurfaceRuleContext<'a> {
     pub stone_depth_below: i32,
     /// Y of water surface above this block, or `i32::MIN` if no water.
     pub water_height: i32,
-    /// Cached numeric biome ID at the current position, if already known.
+    /// Numeric biome ID at the current position, if the dimension's rule reads it.
     biome_id: Option<u16>,
-    /// Lazy biome lookup for rules that need the biome at this Y position.
-    biome_provider: Option<&'a mut dyn SurfaceBiomeProvider>,
     /// Reference to the surface system for noise lookups and band generation.
     pub system: &'a dyn SurfaceNoiseProvider,
     /// Lazily populated column cache for surface condition noise values.
@@ -47,19 +43,8 @@ pub struct SurfaceRuleContext<'a> {
     ore_vein_decisions: u32,
     /// Lazily computed temperature condition value.
     cold_enough_to_snow: Option<bool>,
-    /// Optional per-biome bitmask of `surface_rule_biome_sets` memberships.
-    biome_set_masks: &'a [u64],
-    /// Cached bitmask for the current block's biome ID.
+    /// Which of the dimension's `surface_rule_biome_sets` contain the current biome.
     biome_set_mask: Option<u64>,
-    /// Optional column slice for lazy bounded `stone_depth_below_le` checks.
-    /// When empty, `stone_depth_below` is used directly.
-    column_blocks: &'a [BlockStateId],
-    /// Minimum Y corresponding to `column_blocks[0]`.
-    column_min_y: i32,
-    /// Dimension default solid block (skipped without block-config lookup during ceiling scan).
-    column_default_block: BlockStateId,
-    /// Whether `column_default_block` is known solid (non-air, non-liquid).
-    column_default_is_solid: bool,
 }
 
 impl<'a> SurfaceRuleContext<'a> {
@@ -80,7 +65,6 @@ impl<'a> SurfaceRuleContext<'a> {
         stone_depth_below: i32,
         water_height: i32,
         biome_id: Option<u16>,
-        biome_provider: Option<&'a mut dyn SurfaceBiomeProvider>,
         system: &'a dyn SurfaceNoiseProvider,
         condition_noises: &'a SurfaceConditionNoiseCache<'a>,
         block_states: &'a [BlockStateId],
@@ -97,124 +81,28 @@ impl<'a> SurfaceRuleContext<'a> {
             stone_depth_below,
             water_height,
             biome_id,
-            biome_provider,
             system,
             condition_noises,
             block_states,
             ore_vein_decisions: 0,
             cold_enough_to_snow: None,
-            biome_set_masks: &[],
             biome_set_mask: None,
-            column_blocks: &[],
-            column_min_y: 0,
-            column_default_block: BlockStateId(0),
-            column_default_is_solid: false,
         }
     }
 
-    /// Attaches precomputed per-biome bitmasks for `surface_rule_biome_sets`.
+    /// Supplies the precomputed `surface_rule_biome_sets` memberships of the current biome.
     #[inline]
     #[must_use]
-    pub fn with_biome_set_masks(mut self, masks: &'a [u64]) -> Self {
-        self.biome_set_masks = masks;
-        self.biome_set_mask = self
-            .biome_id
-            .and_then(|id| masks.get(usize::from(id)).copied());
+    pub const fn with_biome_set_mask(mut self, mask: Option<u64>) -> Self {
+        self.biome_set_mask = mask;
         self
     }
 
-    /// Attaches a column slice so ceiling `stone_depth_below_le` checks scan lazily and boundedly.
+    /// Returns the biome-set memberships, if the caller supplied them.
     #[inline]
     #[must_use]
-    pub const fn with_column_blocks(
-        mut self,
-        column_blocks: &'a [BlockStateId],
-        column_min_y: i32,
-        column_default_block: BlockStateId,
-        column_default_is_solid: bool,
-    ) -> Self {
-        self.column_blocks = column_blocks;
-        self.column_min_y = column_min_y;
-        self.column_default_block = column_default_block;
-        self.column_default_is_solid = column_default_is_solid;
-        self
-    }
-
-    /// Updates per-Y fields in place so one context can be reused across an entire column.
-    #[inline]
-    pub const fn set_block(
-        &mut self,
-        block_y: i32,
-        stone_depth_above: i32,
-        water_height: i32,
-        biome_id: Option<u16>,
-        biome_set_mask: Option<u64>,
-        ore_vein_decisions: u32,
-    ) {
-        self.block_y = block_y;
-        self.stone_depth_above = stone_depth_above;
-        self.water_height = water_height;
-        self.biome_id = biome_id;
-        self.biome_set_mask = biome_set_mask;
-        self.ore_vein_decisions = ore_vein_decisions;
-        self.cold_enough_to_snow = None;
-    }
-
-    /// Resolves and caches the biome-set bitmask for the current block position.
-    #[inline]
-    #[must_use]
-    pub fn biome_set_mask(&mut self) -> Option<u64> {
-        if self.biome_set_mask.is_some() {
-            return self.biome_set_mask;
-        }
-        if self.biome_set_masks.is_empty() {
-            return None;
-        }
-        let id = self.biome_id()?;
-        let mask = self.biome_set_masks.get(usize::from(id)).copied()?;
-        self.biome_set_mask = Some(mask);
-        Some(mask)
-    }
-
-    /// Resolves the below-preliminary-surface shortcut through the attached biome provider.
-    #[inline]
-    #[must_use]
-    pub fn below_preliminary_outcome(&mut self, block_y: i32) -> PartialSurfaceOutcome {
-        self.biome_provider
-            .as_mut()
-            .map_or(PartialSurfaceOutcome::Evaluate, |provider| {
-                provider.below_preliminary_outcome(block_y)
-            })
-    }
-
-    /// Returns whether `stone_depth_below <= limit`.
-    ///
-    /// When column blocks are attached, scans at most `limit` blocks downward instead of
-    /// scanning to `min_y` on every solid block.
-    #[inline]
-    #[must_use]
-    pub fn stone_depth_below_le(&self, limit: i32) -> bool {
-        if self.column_blocks.is_empty() {
-            return self.stone_depth_below <= limit;
-        }
-        if limit <= 0 {
-            return false;
-        }
-        let rel_y = self.block_y - self.column_min_y;
-        if rel_y < limit {
-            return true;
-        }
-        let default_block = self.column_default_block;
-        let skip_default = self.column_default_is_solid;
-        for step in 1..=limit {
-            let state = self.column_blocks[(rel_y - step) as usize];
-            if (!skip_default || state != default_block)
-                && (state.is_air() || state.get_block().config.liquid)
-            {
-                return true;
-            }
-        }
-        false
+    pub const fn biome_set_mask(&self) -> Option<u64> {
+        self.biome_set_mask
     }
 
     /// Supplies the already-evaluated packed ore-vein decisions for this material-rule evaluation.
@@ -256,23 +144,10 @@ impl<'a> SurfaceRuleContext<'a> {
         OreVeinMaterial::from_bits((self.ore_vein_decisions >> shift) & 0b11)
     }
 
-    /// Returns a biome ID already supplied by the caller.
-    #[must_use]
-    pub const fn known_biome_id(&self) -> Option<u16> {
-        self.biome_id
-    }
-
     /// Returns the current biome ID if this context was built with one.
     #[must_use]
-    pub fn biome_id(&mut self) -> Option<u16> {
-        if self.biome_id.is_some() {
-            return self.biome_id;
-        }
-
-        let provider = self.biome_provider.as_mut()?;
-        let biome_id = provider.biome_id(self.block_y);
-        self.biome_id = Some(biome_id);
-        Some(biome_id)
+    pub const fn biome_id(&self) -> Option<u16> {
+        self.biome_id
     }
 
     /// Evaluates a vertical gradient condition, short-circuiting outside the
@@ -317,17 +192,6 @@ impl<'a> SurfaceRuleContext<'a> {
                 .cold_enough_to_snow(biome_id, self.block_x, self.block_y, self.block_z);
         self.cold_enough_to_snow = Some(value);
         value
-    }
-}
-
-/// Supplies vanilla-fuzzed biome IDs to generated surface rules on demand.
-pub trait SurfaceBiomeProvider {
-    /// Returns the biome ID for the given block Y in the current X/Z column.
-    fn biome_id(&mut self, block_y: i32) -> u16;
-
-    /// Optional below-preliminary-surface shortcut for this column at `block_y`.
-    fn below_preliminary_outcome(&mut self, _block_y: i32) -> PartialSurfaceOutcome {
-        PartialSurfaceOutcome::Evaluate
     }
 }
 

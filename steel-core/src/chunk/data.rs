@@ -1,6 +1,5 @@
 //! Chunk data retained from generation through Full runtime use.
 use std::collections::hash_map::Entry;
-use std::fmt::{self, Formatter};
 use std::sync::{
     Arc, OnceLock, Weak,
     atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering},
@@ -16,7 +15,7 @@ use steel_registry::{
     vanilla_blocks,
 };
 use steel_utils::{
-    BlockPos, BlockStateId, ChunkPos, Downcast as _, DowncastType, ErasedType, SectionPos,
+    BlockPos, BlockStateId, ChunkPos, SectionPos,
     locks::{SyncMutex, SyncRwLock},
     types::UpdateFlags,
 };
@@ -31,6 +30,7 @@ use crate::chunk::{
         ChunkLightData, ChunkSkyLightSources, LightSectionEmptinessChange,
         has_different_light_properties,
     },
+    noise_biomes::NoiseBiomeChunk,
     section::Sections,
     status::ChunkStatus,
 };
@@ -53,23 +53,6 @@ pub(crate) fn postprocessing_from_disk(
     postprocessing.resize_with(section_count, Vec::new);
     postprocessing.truncate(section_count);
     postprocessing.into_boxed_slice()
-}
-
-#[derive(Default)]
-struct TransientGenerationState {
-    value: Option<Box<dyn ErasedType + Send + Sync>>,
-}
-
-impl fmt::Debug for TransientGenerationState {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("TransientGenerationState")
-            .field(
-                "type_key",
-                &self.value.as_deref().map(ErasedType::downcast_type_key),
-            )
-            .finish()
-    }
 }
 
 /// Canonical chunk storage retained across generation and Full runtime phases.
@@ -117,8 +100,8 @@ pub struct Chunk {
     pub light: SyncRwLock<ChunkLightData>,
     /// Full-only runtime state, installed once before Full publication.
     full_runtime: OnceLock<Box<FullChunkRuntime>>,
-    /// Generator-owned state retained only between generation stages.
-    transient_generation_state: SyncMutex<TransientGenerationState>,
+    /// Quart biomes that this chunk and its neighbors still need for their block biomes.
+    noise_biomes: SyncMutex<Option<Arc<NoiseBiomeChunk>>>,
 }
 
 enum PendingPromotionCommit {
@@ -162,7 +145,7 @@ impl Chunk {
             tracks_light: AtomicBool::new(false),
             light: SyncRwLock::new(ChunkLightData::for_valid_world_height(min_y, height)),
             full_runtime: OnceLock::new(),
-            transient_generation_state: SyncMutex::new(TransientGenerationState::default()),
+            noise_biomes: SyncMutex::new(None),
         }
     }
 
@@ -191,6 +174,7 @@ impl Chunk {
         inhabited_time: i64,
         level: Weak<World>,
         mut light: ChunkLightData,
+        noise_biomes: Option<NoiseBiomeChunk>,
     ) -> Self {
         light
             .refresh_emptiness_maps_from_sections(&sections)
@@ -231,7 +215,7 @@ impl Chunk {
             tracks_light: AtomicBool::new(false),
             light: SyncRwLock::new(light),
             full_runtime: OnceLock::new(),
-            transient_generation_state: SyncMutex::new(TransientGenerationState::default()),
+            noise_biomes: SyncMutex::new(noise_biomes.map(Arc::new)),
         };
 
         if status >= ChunkStatus::InitializeLight {
@@ -297,45 +281,6 @@ impl Chunk {
         self.inhabited_time.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Reads a block using coordinates relative to the chunk's minimum Y.
-    #[must_use]
-    pub fn get_relative_block(
-        &self,
-        relative_x: usize,
-        relative_y: usize,
-        relative_z: usize,
-    ) -> Option<BlockStateId> {
-        self.sections
-            .get_relative_block(relative_x, relative_y, relative_z)
-    }
-
-    /// Writes one generation block while preserving the current stage's side effects.
-    pub(crate) fn set_relative_block_for_generation(
-        &self,
-        status: ChunkStatus,
-        relative_x: usize,
-        relative_y: usize,
-        relative_z: usize,
-        value: BlockStateId,
-    ) {
-        if status >= ChunkStatus::InitializeLight {
-            self.sections
-                .set_relative_block(relative_x, relative_y, relative_z, value);
-            self.refresh_light_emptiness_maps();
-        } else {
-            self.sections
-                .set_relative_block_for_generation(relative_x, relative_y, relative_z, value);
-        }
-        self.mark_dirty();
-        self.update_status_heightmaps_after_block_change(
-            status,
-            relative_x,
-            self.min_y + relative_y as i32,
-            relative_z,
-            value,
-        );
-    }
-
     /// Writes a batch of generation blocks.
     pub(crate) fn write_block_batch_for_generation(
         &self,
@@ -386,6 +331,15 @@ impl Chunk {
         );
     }
 
+    /// Primes the final heightmaps from the finished terrain and copies them to their
+    /// worldgen counterparts.
+    pub(crate) fn prime_terrain_heightmaps(&self) {
+        self.prime_final_heightmaps();
+        let mut heightmaps = self.heightmaps.write();
+        heightmaps.copy(HeightmapType::WorldSurface, HeightmapType::WorldSurfaceWg);
+        heightmaps.copy(HeightmapType::OceanFloor, HeightmapType::OceanFloorWg);
+    }
+
     /// Ensures every final heightmap exists before feature generation or promotion.
     pub fn prime_final_heightmaps(&self) {
         self.prime_heightmaps(HeightmapType::final_types());
@@ -411,27 +365,6 @@ impl Chunk {
             panic!("heightmap {heightmap_type:?} missing after priming");
         };
         heightmap.get_first_available(local_x, local_z)
-    }
-
-    /// Returns the generation heightmaps retained by this chunk.
-    pub(crate) fn generation_heightmaps(&self) -> RwLockReadGuard<'_, ChunkHeightmaps> {
-        self.heightmaps.read()
-    }
-
-    /// Applies generation heightmap maintenance after direct writes in one column.
-    pub(crate) fn update_heightmaps_after_direct_column_writes(
-        &self,
-        status: ChunkStatus,
-        local_x: usize,
-        local_z: usize,
-        relative_writes: &[(usize, BlockStateId)],
-    ) {
-        self.update_heightmaps_after_column_block_changes(
-            status.heightmaps_after(),
-            local_x,
-            local_z,
-            relative_writes,
-        );
     }
 
     /// Returns a read guard for the skylight-source cache.
@@ -485,6 +418,42 @@ impl Chunk {
             }
         }
         max_radius
+    }
+
+    /// Reads the biome at a world position, clamping Y to the chunk's height.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the chunk has no sections.
+    #[must_use]
+    pub fn biome_id(&self, pos: BlockPos) -> u16 {
+        let relative_y = pos
+            .y()
+            .clamp(self.min_y, self.min_y + self.height - 1)
+            .abs_diff(self.min_y) as usize;
+        let Some(biome) = self.sections.get_relative_biome(
+            (pos.x() & 15) as usize,
+            relative_y,
+            (pos.z() & 15) as usize,
+        ) else {
+            panic!(
+                "chunk {:?} has no section at relative Y {relative_y}",
+                self.pos
+            );
+        };
+        biome
+    }
+
+    /// Returns the quart biomes, while generation still needs them.
+    #[must_use]
+    pub(crate) fn noise_biomes(&self) -> Option<Arc<NoiseBiomeChunk>> {
+        self.noise_biomes.lock().as_ref().map(Arc::clone)
+    }
+
+    /// Installs or drops the quart biomes.
+    pub(crate) fn set_noise_biomes(&self, noise_biomes: Option<NoiseBiomeChunk>) {
+        *self.noise_biomes.lock() = noise_biomes.map(Arc::new);
+        self.mark_dirty();
     }
 
     /// Returns structure starts originating in this chunk.
@@ -546,89 +515,6 @@ impl Chunk {
     #[must_use]
     pub(crate) fn full_runtime(&self) -> Option<&FullChunkRuntime> {
         self.full_runtime.get().map(Box::as_ref)
-    }
-
-    /// Installs generator-owned state for reuse by later generation stages.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the current generator has already installed transient state.
-    pub(crate) fn install_transient_generation_state<T>(&self, state: T)
-    where
-        T: DowncastType + Send + Sync,
-    {
-        let mut slot = self.transient_generation_state.lock();
-        if let Some(current) = slot.value.as_deref() {
-            panic!(
-                "chunk transient generation state {} was not consumed before installing {}",
-                current.downcast_type_key(),
-                T::TYPE_KEY
-            );
-        }
-        slot.value = Some(Box::new(state));
-    }
-
-    /// Borrows generator-owned state without extending its lifetime beyond the callback.
-    ///
-    /// Returns `None` when no state was installed, such as after reloading a partially
-    /// generated chunk from disk.
-    ///
-    /// # Panics
-    ///
-    /// Panics if another generator's state occupies this chunk.
-    pub(crate) fn with_transient_generation_state_mut<T, R>(
-        &self,
-        f: impl FnOnce(&mut T) -> R,
-    ) -> Option<R>
-    where
-        T: DowncastType + Send + Sync,
-    {
-        let mut slot = self.transient_generation_state.lock();
-        let state = slot.value.as_deref_mut()?;
-        let actual_key = state.downcast_type_key();
-        let Some(state) = state.downcast_mut::<T>() else {
-            panic!(
-                "chunk transient generation state type mismatch: expected {}, found {}",
-                T::TYPE_KEY,
-                actual_key
-            );
-        };
-        Some(f(state))
-    }
-
-    /// Removes generator-owned state and passes it to `f` before dropping it.
-    ///
-    /// The erased allocation is moved out before the callback, so it is also dropped if
-    /// the callback unwinds. `None` represents a cold continuation loaded from disk.
-    ///
-    /// # Panics
-    ///
-    /// Panics if another generator's state occupies this chunk.
-    pub(crate) fn consume_transient_generation_state<T, R>(
-        &self,
-        f: impl FnOnce(Option<&mut T>) -> R,
-    ) -> R
-    where
-        T: DowncastType + Send + Sync,
-    {
-        let state = self.transient_generation_state.lock().value.take();
-        let Some(mut state) = state else {
-            return f(None);
-        };
-        let actual_key = state.downcast_type_key();
-        let Some(state) = state.downcast_mut::<T>() else {
-            panic!(
-                "chunk transient generation state type mismatch: expected {}, found {}",
-                T::TYPE_KEY,
-                actual_key
-            );
-        };
-        f(Some(state))
-    }
-
-    /// Drops any generator-owned state that is no longer needed by the pipeline.
-    pub(crate) fn clear_transient_generation_state(&self) {
-        self.transient_generation_state.lock().value = None;
     }
 
     /// Packs chunk-relative block coordinates `(x, y, z)` into a 12-bit postprocessing offset.
@@ -1127,50 +1013,6 @@ impl Chunk {
         }
     }
 
-    fn update_heightmaps_after_column_block_changes(
-        &self,
-        heightmap_types: &[HeightmapType],
-        local_x: usize,
-        local_z: usize,
-        relative_writes: &[(usize, BlockStateId)],
-    ) {
-        if relative_writes.is_empty() {
-            return;
-        }
-
-        let min_y = self.min_y;
-        let height = self.height;
-        let sections = &self.sections;
-
-        let get_block = |lx: usize, scan_y: i32, lz: usize| {
-            let scan_section_index = ((scan_y - min_y) as usize) >> 4;
-            let scan_local_y = (scan_y & 15) as usize;
-            sections.sections[scan_section_index]
-                .read()
-                .states()
-                .get(lx, scan_local_y, lz)
-        };
-
-        let mut heightmaps = self.heightmaps.write();
-        heightmaps.prime_from_sections(heightmap_types, min_y, height, &sections.sections);
-
-        for &hm_type in heightmap_types {
-            let Some(heightmap) = heightmaps.get_mut(hm_type) else {
-                panic!("heightmap {hm_type:?} missing after priming");
-            };
-            let mut first_available = heightmap.get_first_available(local_x, local_z);
-            for &(relative_y, state) in relative_writes {
-                let y = min_y + relative_y as i32;
-                if y <= first_available - 2 {
-                    continue;
-                }
-                if heightmap.update(local_x, y, local_z, state, get_block) {
-                    first_available = heightmap.get_first_available(local_x, local_z);
-                }
-            }
-        }
-    }
-
     /// Gets a block state at the given position.
     #[inline]
     #[must_use]
@@ -1208,15 +1050,10 @@ impl Chunk {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{
-        Arc, Weak,
-        atomic::{AtomicUsize, Ordering},
-    };
+    use std::sync::{Arc, Weak};
 
     use steel_registry::{init_vanilla_registry, vanilla_block_entity_types, vanilla_blocks};
-    use steel_utils::{
-        BlockPos, ChunkPos, DowncastType, DowncastTypeKey, Identifier, types::UpdateFlags,
-    };
+    use steel_utils::{BlockPos, ChunkPos, Identifier, types::UpdateFlags};
     use steel_worldgen::structure::StructureReferenceMap;
 
     use super::{Chunk, PendingPromotionCommit};
@@ -1231,70 +1068,6 @@ mod tests {
         status::ChunkStatus,
     };
     use crate::world::tick_scheduler::TickPriority;
-
-    struct DropSentinel(Arc<AtomicUsize>);
-
-    // SAFETY: This key uniquely identifies the test-only sentinel type.
-    unsafe impl DowncastType for DropSentinel {
-        const TYPE_KEY: DowncastTypeKey =
-            DowncastTypeKey::new("steel:test/chunk/transient_generation_state");
-    }
-
-    impl Drop for DropSentinel {
-        fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-
-    #[test]
-    fn transient_generation_state_survives_borrow_and_is_consumed_once() {
-        init_vanilla_registry();
-        let chunk = Chunk::new(
-            Sections::from_owned(vec![ChunkSection::new_empty()].into_boxed_slice()),
-            ChunkPos::new(0, 0),
-            0,
-            16,
-            Weak::new(),
-        );
-        let drops = Arc::new(AtomicUsize::new(0));
-        chunk.install_transient_generation_state(DropSentinel(Arc::clone(&drops)));
-
-        assert!(
-            chunk
-                .with_transient_generation_state_mut::<DropSentinel, _>(|_| ())
-                .is_some()
-        );
-        assert_eq!(drops.load(Ordering::Relaxed), 0);
-
-        let present =
-            chunk.consume_transient_generation_state::<DropSentinel, _>(|state| state.is_some());
-        assert!(present);
-        assert_eq!(drops.load(Ordering::Relaxed), 1);
-        assert!(
-            !chunk
-                .consume_transient_generation_state::<DropSentinel, _>(|state| { state.is_some() })
-        );
-        assert_eq!(drops.load(Ordering::Relaxed), 1);
-    }
-
-    #[test]
-    fn full_promotion_drops_leftover_transient_generation_state() {
-        init_vanilla_registry();
-        init_behaviors();
-        let chunk = Chunk::new(
-            Sections::from_owned(vec![ChunkSection::new_empty()].into_boxed_slice()),
-            ChunkPos::new(0, 0),
-            0,
-            16,
-            Weak::new(),
-        );
-        let drops = Arc::new(AtomicUsize::new(0));
-        chunk.install_transient_generation_state(DropSentinel(Arc::clone(&drops)));
-
-        let _ = chunk.promote_to_full();
-
-        assert_eq!(drops.load(Ordering::Relaxed), 1);
-    }
 
     #[test]
     fn postprocessing_offset_pack_unpack_matches_vanilla_layout() {
@@ -1410,9 +1183,7 @@ mod tests {
         let stone = vanilla_blocks::STONE.default_state();
         let air = vanilla_blocks::AIR.default_state();
 
-        proto
-            .sections
-            .set_relative_block_for_generation(3, 4, 5, stone);
+        proto.sections.write_column_blocks(3, 5, &[(4, stone)]);
         assert_eq!(proto.sections.sections[0].read().non_empty_block_count(), 0);
 
         assert_eq!(

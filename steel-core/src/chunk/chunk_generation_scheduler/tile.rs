@@ -43,7 +43,7 @@ pub(super) const fn chebyshev_distance(left: ChunkPos, right: ChunkPos) -> i32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Ring {
     StructureStarts,
-    Biomes,
+    NoiseBiomes,
     Terrain,
     InitializeLight,
 }
@@ -51,7 +51,7 @@ pub(super) enum Ring {
 impl Ring {
     pub(super) const ALL: [Self; 4] = [
         Self::StructureStarts,
-        Self::Biomes,
+        Self::NoiseBiomes,
         Self::Terrain,
         Self::InitializeLight,
     ];
@@ -60,7 +60,7 @@ impl Ring {
     pub(super) const fn status(self) -> ChunkStatus {
         match self {
             Self::StructureStarts => ChunkStatus::StructureStarts,
-            Self::Biomes => ChunkStatus::Biomes,
+            Self::NoiseBiomes => ChunkStatus::NoiseBiomes,
             Self::Terrain => ChunkStatus::Terrain,
             Self::InitializeLight => ChunkStatus::InitializeLight,
         }
@@ -69,7 +69,7 @@ impl Ring {
     pub(super) const fn radius(self) -> i32 {
         match self {
             Self::StructureStarts => STRUCTURE_STARTS_RADIUS,
-            Self::Biomes | Self::Terrain | Self::InitializeLight => NEIGHBOR_RADIUS,
+            Self::NoiseBiomes | Self::Terrain | Self::InitializeLight => NEIGHBOR_RADIUS,
         }
     }
 
@@ -94,13 +94,13 @@ impl Ring {
     /// Returns whether the step producing `status` needs this ring to be complete.
     pub(super) const fn is_required_by(self, status: ChunkStatus) -> bool {
         match status {
-            ChunkStatus::StructureReferences | ChunkStatus::Biomes => {
+            ChunkStatus::StructureReferences | ChunkStatus::NoiseBiomes | ChunkStatus::Terrain => {
                 matches!(self, Self::StructureStarts)
             }
-            ChunkStatus::Terrain => matches!(self, Self::StructureStarts | Self::Biomes),
+            ChunkStatus::Biomes => matches!(self, Self::NoiseBiomes),
             ChunkStatus::Features => matches!(self, Self::StructureStarts | Self::Terrain),
-            ChunkStatus::Light => matches!(self, Self::InitializeLight),
-            ChunkStatus::Spawn => matches!(self, Self::Biomes),
+            // Spawn only needs Features, which Light already waited past.
+            ChunkStatus::Light | ChunkStatus::Spawn => matches!(self, Self::InitializeLight),
             ChunkStatus::Empty
             | ChunkStatus::StructureStarts
             | ChunkStatus::InitializeLight
@@ -446,7 +446,7 @@ impl RegionTiles {
         match status {
             ChunkStatus::Empty
             | ChunkStatus::StructureStarts
-            | ChunkStatus::Biomes
+            | ChunkStatus::NoiseBiomes
             | ChunkStatus::InitializeLight
             | ChunkStatus::Full => Some(ChunkHolderCache::empty()),
             ChunkStatus::StructureReferences => {
@@ -457,12 +457,13 @@ impl RegionTiles {
                 let reference_radius = holder
                     .try_chunk(ChunkStatus::StructureReferences)
                     .map_or(0, |chunk| i32::from(chunk.max_structure_reference_radius()));
-                let radius = reference_radius.clamp(NEIGHBOR_RADIUS, STRUCTURE_STARTS_RADIUS);
-                self.pin_square(pos, radius, false)
+                self.pin_square(pos, reference_radius.min(STRUCTURE_STARTS_RADIUS), false)
             }
             // The light window is wider than the step's declared dependencies.
             ChunkStatus::Light => self.pin_square(pos, LIGHT_CACHE_RADIUS, true),
-            ChunkStatus::Spawn => self.pin_square(pos, NEIGHBOR_RADIUS, false),
+            ChunkStatus::Biomes | ChunkStatus::Spawn => {
+                self.pin_square(pos, NEIGHBOR_RADIUS, false)
+            }
         }
     }
 

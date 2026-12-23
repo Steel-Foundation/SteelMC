@@ -86,10 +86,10 @@ pub enum ConfiguredFeatureKind {
     CoralClaw { feature: PlacedFeatureRef },
     CoralMushroom,
     CoralTree { feature: PlacedFeatureRef },
+    Crevasse(CrevasseConfiguration),
     DeltaFeature(DeltaFeatureConfiguration),
     DesertWell,
     Disk(DiskConfiguration),
-    DripstoneCluster(DripstoneClusterConfiguration),
     EndGateway(EndGatewayConfiguration),
     EndIsland,
     EndPlatform,
@@ -106,7 +106,7 @@ pub enum ConfiguredFeatureKind {
     Iceberg(BlockStateData),
     Kelp,
     Lake(LakeConfiguration),
-    LargeDripstone(LargeDripstoneConfiguration),
+    LargeSpeleothem(LargeSpeleothemConfiguration),
     MonsterRoom,
     NoOp,
     MultifaceGrowth(MultifaceGrowthConfiguration),
@@ -114,7 +114,6 @@ pub enum ConfiguredFeatureKind {
     NetherrackReplaceBlobs(NetherrackReplaceBlobsConfiguration),
     Overlay { features: Vec<PlacedFeatureRef> },
     Ore(OreConfiguration),
-    PointedDripstone(PointedDripstoneConfiguration),
     RandomNeighborSpread(RandomNeighborSpreadConfiguration),
     ProjectedRandomPatchySquare(ProjectedRandomPatchySquareConfiguration),
     RandomBooleanSelector(RandomBooleanSelectorConfiguration),
@@ -191,14 +190,12 @@ fn deserialize_configured_feature_kind(
         "minecraft:coral_tree" => ConfiguredFeatureKind::CoralTree {
             feature: parse!(CoralFeatureConfigJson)?.feature,
         },
+        "minecraft:crevasse" => ConfiguredFeatureKind::Crevasse(parse!(CrevasseConfiguration)?),
         "minecraft:delta_feature" => {
             ConfiguredFeatureKind::DeltaFeature(parse!(DeltaFeatureConfiguration)?)
         }
         "minecraft:desert_well" => ConfiguredFeatureKind::DesertWell,
         "minecraft:disk" => ConfiguredFeatureKind::Disk(parse!(DiskConfiguration)?),
-        "minecraft:dripstone_cluster" => {
-            ConfiguredFeatureKind::DripstoneCluster(parse!(DripstoneClusterConfiguration)?)
-        }
         "minecraft:end_gateway" => {
             ConfiguredFeatureKind::EndGateway(parse!(EndGatewayConfiguration)?)
         }
@@ -242,8 +239,8 @@ fn deserialize_configured_feature_kind(
         }
         "minecraft:kelp" => ConfiguredFeatureKind::Kelp,
         "minecraft:lake" => ConfiguredFeatureKind::Lake(parse!(LakeConfiguration)?),
-        "minecraft:large_dripstone" => {
-            ConfiguredFeatureKind::LargeDripstone(parse!(LargeDripstoneConfiguration)?)
+        "minecraft:large_speleothem" => {
+            ConfiguredFeatureKind::LargeSpeleothem(parse!(LargeSpeleothemConfiguration)?)
         }
         "minecraft:monster_room" => ConfiguredFeatureKind::MonsterRoom,
         "minecraft:no_op" => ConfiguredFeatureKind::NoOp,
@@ -268,9 +265,6 @@ fn deserialize_configured_feature_kind(
             }
         }
         "minecraft:ore" => ConfiguredFeatureKind::Ore(parse!(OreConfiguration)?),
-        "minecraft:pointed_dripstone" => {
-            ConfiguredFeatureKind::PointedDripstone(parse!(PointedDripstoneConfiguration)?)
-        }
         "minecraft:random_neighbor_spread" => {
             ConfiguredFeatureKind::RandomNeighborSpread(parse!(RandomNeighborSpreadConfiguration)?)
         }
@@ -470,6 +464,8 @@ pub enum BlockPredicate {
         fluids: IdentifierList,
         #[serde(default = "default_offset")]
         offset: Offset,
+        #[serde(default)]
+        state: FluidStatePredicate,
     },
     #[serde(rename = "minecraft:solid")]
     Solid {
@@ -511,6 +507,25 @@ pub enum BlockPredicate {
         #[serde(rename = "match")]
         matches: Box<BlockPredicate>,
     },
+    #[serde(rename = "minecraft:below_heightmap")]
+    BelowHeightmap { heightmap: FeatureHeightmap },
+}
+
+/// The fluid state properties vanilla block predicates match on.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FluidStatePredicate {
+    #[serde(default, deserialize_with = "deserialize_bool_property")]
+    pub source: Option<bool>,
+}
+
+fn deserialize_bool_property<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    String::deserialize(deserializer)?
+        .parse()
+        .map(Some)
+        .map_err(D::Error::custom)
 }
 
 /// Block-state provider used by features.
@@ -823,6 +838,19 @@ pub enum FeatureHeightmap {
     OceanFloorWg,
 }
 
+impl FeatureHeightmap {
+    pub const fn serialized_name(self) -> &'static str {
+        match self {
+            Self::WorldSurface => "WORLD_SURFACE",
+            Self::MotionBlocking => "MOTION_BLOCKING",
+            Self::MotionBlockingNoLeaves => "MOTION_BLOCKING_NO_LEAVES",
+            Self::OceanFloor => "OCEAN_FLOOR",
+            Self::WorldSurfaceWg => "WORLD_SURFACE_WG",
+            Self::OceanFloorWg => "OCEAN_FLOOR_WG",
+        }
+    }
+}
+
 impl<'de> Deserialize<'de> for FeatureHeightmap {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = String::deserialize(deserializer)?;
@@ -962,22 +990,6 @@ const fn default_chance_to_continue() -> f32 {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct DripstoneClusterConfiguration {
-    pub floor_to_ceiling_search_range: i32,
-    pub height: IntProvider,
-    pub radius: IntProvider,
-    pub max_stalagmite_stalactite_height_diff: i32,
-    pub height_deviation: i32,
-    pub dripstone_block_layer_thickness: IntProvider,
-    pub density: FloatProvider,
-    pub wetness: FloatProvider,
-    pub chance_of_dripstone_column_at_max_distance_from_center: f32,
-    pub max_distance_from_center_affecting_height_bias: i32,
-    pub max_distance_from_edge_affecting_chance_of_dripstone_column: i32,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SpeleothemClusterConfiguration {
     pub base_block: BlockStateData,
     pub pointed_block: BlockStateData,
@@ -993,6 +1005,41 @@ pub struct SpeleothemClusterConfiguration {
     pub chance_of_speleothem_at_max_distance_from_center: f32,
     pub max_distance_from_edge_affecting_chance_of_speleothem: i32,
     pub max_distance_from_center_affecting_height_bias: i32,
+    #[serde(default)]
+    pub placement_options: SpeleothemPlacementOptions,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeleothemPlacementOptions {
+    pub placement_mode: SpeleothemPlacementMode,
+    pub base_block_transformer: SpeleothemBaseBlockTransformer,
+    pub allow_water_placement: bool,
+}
+
+impl Default for SpeleothemPlacementOptions {
+    fn default() -> Self {
+        Self {
+            placement_mode: SpeleothemPlacementMode::FloorAndCeiling,
+            base_block_transformer: SpeleothemBaseBlockTransformer::None,
+            allow_water_placement: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeleothemPlacementMode {
+    FloorAndCeiling,
+    FloorOnly,
+    CeilingOnly,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeleothemBaseBlockTransformer {
+    None,
+    SetAttached,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1241,6 +1288,25 @@ pub struct HugeFungusConfiguration {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct CrevasseConfiguration {
+    pub max_width: i32,
+    pub max_length: i32,
+    pub min_footprint: usize,
+    pub cursor_surface_search_range: i32,
+    pub column_surface_search_range: i32,
+    pub twistiness: f32,
+    pub tapering: f32,
+    pub turn_factor: f32,
+    pub carve_depth: IntProvider,
+    pub fill_depth: IntProvider,
+    pub surface_block: BlockStateProviderKind,
+    pub fill_block: BlockStateProviderKind,
+    pub carvable_blocks: BlockPredicate,
+    pub acceptable_barrier: BlockPredicate,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LakeConfiguration {
     pub fluid: BlockStateProviderKind,
     pub barrier: BlockStateProviderKind,
@@ -1251,9 +1317,10 @@ pub struct LakeConfiguration {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LargeDripstoneConfiguration {
+pub struct LargeSpeleothemConfiguration {
+    pub base_block: BlockStateData,
     pub replaceable_blocks: BlockHolderSet,
-    #[serde(default = "default_large_dripstone_floor_to_ceiling_search_range")]
+    #[serde(default = "default_large_speleothem_floor_to_ceiling_search_range")]
     pub floor_to_ceiling_search_range: i32,
     pub column_radius: IntProvider,
     pub height_scale: FloatProvider,
@@ -1265,7 +1332,7 @@ pub struct LargeDripstoneConfiguration {
     pub min_bluntness_for_wind: f32,
 }
 
-const fn default_large_dripstone_floor_to_ceiling_search_range() -> i32 {
+const fn default_large_speleothem_floor_to_ceiling_search_range() -> i32 {
     30
 }
 
@@ -1324,15 +1391,6 @@ pub struct OreConfiguration {
 pub struct OreTarget {
     pub target: crate::structure_processor_data::StructureRuleTestData,
     pub state: BlockStateData,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PointedDripstoneConfiguration {
-    pub chance_of_taller_dripstone: f32,
-    pub chance_of_directional_spread: f32,
-    pub chance_of_spread_radius2: f32,
-    pub chance_of_spread_radius3: f32,
 }
 
 #[derive(Debug, Clone, Deserialize)]

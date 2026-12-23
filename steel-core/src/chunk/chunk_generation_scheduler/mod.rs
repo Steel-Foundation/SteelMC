@@ -255,6 +255,7 @@ impl ChunkGenerationScheduler {
             | ChunkStatus::Features
             | ChunkStatus::Spawn => reached.next(),
             ChunkStatus::StructureStarts
+            | ChunkStatus::NoiseBiomes
             | ChunkStatus::Biomes
             | ChunkStatus::Terrain
             | ChunkStatus::InitializeLight

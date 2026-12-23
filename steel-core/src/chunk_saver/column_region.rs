@@ -501,6 +501,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn loading_from_an_outdated_region_finds_no_column() {
+        let directory = test_directory("outdated");
+        let pos = ChunkPos::new(0, 0);
+        let region_path = directory.join(RegionPos::from_chunk(0, 0).filename());
+        let old_store = ColumnRegionStore::new(&directory, *b"STLT", 1);
+        old_store
+            .save_column(pos, b"old column".to_vec())
+            .await
+            .expect("column should save");
+        old_store.close_all().await.expect("store should close");
+
+        let store = ColumnRegionStore::new(&directory, *b"STLT", 2);
+        assert_eq!(
+            store
+                .load_column(pos)
+                .await
+                .expect("an outdated region should not fail the load"),
+            None
+        );
+        assert!(!region_path.exists());
+        assert!(region_path.with_extension("srg.v1.bak").exists());
+
+        fs::remove_dir_all(directory)
+            .await
+            .expect("test directory should be removable");
+    }
+
+    #[tokio::test]
     async fn columns_round_trip_delete_and_truncate_trailing_sectors() {
         let directory = test_directory("roundtrip-delete");
         let pos = ChunkPos::new(-3, 7);

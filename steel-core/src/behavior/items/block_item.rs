@@ -1,9 +1,10 @@
 //! Block item behavior implementation.
 
 use steel_macros::item_behavior;
+use steel_protocol::packets::game::SoundSource;
 use steel_registry::{
     blocks::{BlockRef, block_state_ext::BlockStateExt, shapes::OffsetVoxelShape},
-    sound_event::SoundEventRef,
+    sound_event::SoundEventHolder,
     vanilla_blocks, vanilla_game_events,
 };
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
@@ -50,7 +51,7 @@ impl BlockItem {
             Some,
             SurvivalCheck::Required,
             place_block,
-            self.block.config.sound_type.place_sound,
+            self.block.config.block_sound_set.place_sound.as_ref(),
             |place_context| self.get_state_for_placement(place_context),
         )
     }
@@ -59,7 +60,7 @@ impl BlockItem {
         &self,
         context: BlockPlaceContext<'_>,
         place_block: impl FnOnce(&BlockPlaceContext<'_>, BlockStateId) -> bool,
-        place_sound: SoundEventRef,
+        place_sound: Option<&SoundEventHolder>,
     ) -> InteractionResult {
         self.place_with_policy(
             context,
@@ -81,7 +82,7 @@ impl BlockItem {
         update_context: impl FnOnce(BlockPlaceContext<'a>) -> Option<BlockPlaceContext<'a>>,
         survival_check: SurvivalCheck,
         place_block: impl FnOnce(&BlockPlaceContext<'a>, BlockStateId) -> bool,
-        place_sound: SoundEventRef,
+        place_sound: Option<&SoundEventHolder>,
         get_state_for_placement: impl FnOnce(&BlockPlaceContext<'a>) -> Option<BlockStateId>,
     ) -> InteractionResult {
         if !context.can_place() {
@@ -139,13 +140,17 @@ impl BlockItem {
         }
 
         // Play place sound (exclude the placing player, they hear it client-side)
-        context.world.play_block_sound(
-            place_sound,
-            place_pos,
-            (self.block.config.sound_type.volume + 1.0) / 2.0,
-            self.block.config.sound_type.pitch * 0.8,
-            context.player().map(Entity::id),
-        );
+        if let Some(place_sound) = place_sound {
+            let sounds = self.block.config.block_sound_set;
+            context.world.play_sound_holder_at(
+                place_sound,
+                SoundSource::Blocks,
+                place_pos.get_center(),
+                (sounds.volume + 1.0) / 2.0,
+                sounds.pitch * 0.8,
+                context.player().map(Entity::id),
+            );
+        }
         context.world.game_event(
             &vanilla_game_events::BLOCK_PLACE,
             place_pos,

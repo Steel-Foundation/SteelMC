@@ -13,8 +13,12 @@ use crate::save::SaveDurability;
 const POI_REGION_MAGIC: [u8; 4] = *b"STLP";
 
 /// POI region format version, independent from the chunk format.
-/// v2: Page-aligned 16-byte unified region table and 512-byte sidecar sectors.
-const POI_FORMAT_VERSION: u16 = 2;
+///
+/// Also increment this when a chunk format change discards old chunks, because
+/// a saved column keeps its regenerated chunk from being scanned for POIs.
+/// v2: Discarded columns saved for chunks older than chunk format v26.
+/// v3: Page-aligned 16-byte unified region table and 512-byte sidecar sectors.
+const POI_FORMAT_VERSION: u16 = 3;
 
 /// Every POI saved for one chunk column.
 #[derive(Debug, Clone, SchemaWrite, SchemaRead)]

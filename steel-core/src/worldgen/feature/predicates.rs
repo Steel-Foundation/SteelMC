@@ -4,11 +4,6 @@ use super::prelude::*;
 use super::runner::FeatureDecorationRunner;
 use super::sorter::BiomeBitset;
 
-/// Block offsets relative to a chunk origin whose 8 fuzzed biome-quart corners all lie
-/// inside the 3x3 chunk neighborhood `[center - 1, center + 1]`.
-const FUZZED_NEIGHBORHOOD_MIN_OFFSET: i32 = -12;
-const FUZZED_NEIGHBORHOOD_MAX_OFFSET: i32 = 27;
-
 impl FeatureDecorationRunner {
     pub(super) fn test_optional_block_predicate(
         level: &impl LevelReader,
@@ -21,54 +16,35 @@ impl FeatureDecorationRunner {
         })
     }
 
-    #[inline]
-    const fn pos_in_fuzzed_neighborhood(center: ChunkPos, pos: BlockPos) -> bool {
-        let min_x = center.0.x * 16 + FUZZED_NEIGHBORHOOD_MIN_OFFSET;
-        let max_x = center.0.x * 16 + FUZZED_NEIGHBORHOOD_MAX_OFFSET;
-        let min_z = center.0.y * 16 + FUZZED_NEIGHBORHOOD_MIN_OFFSET;
-        let max_z = center.0.y * 16 + FUZZED_NEIGHBORHOOD_MAX_OFFSET;
-        pos.x() >= min_x && pos.x() <= max_x && pos.z() >= min_z && pos.z() <= max_z
-    }
-
+    /// Checks the biome filter against the precomputed biomes of a registered feature.
+    ///
+    /// `all_neighborhood_biomes_allow` covers the 3x3 chunks around the region's center.
     pub(super) fn biome_allows_precomputed_feature(
         region: &WorldGenRegion<'_>,
-        registry: &Registry,
-        biome_zoom_seed: i64,
         origin: BlockPos,
         allowed_biomes: &BiomeBitset,
         all_neighborhood_biomes_allow: bool,
     ) -> bool {
-        if all_neighborhood_biomes_allow
-            && Self::pos_in_fuzzed_neighborhood(region.center(), origin)
-        {
+        let distance = (ChunkPos::from_block_pos(origin).0 - region.center().0).abs();
+        if all_neighborhood_biomes_allow && distance.max_element() <= 1 {
             return true;
         }
-        let biome_id = usize::from(region.fuzzed_biome_id(biome_zoom_seed, origin));
-        assert!(
-            registry.biomes.by_id(biome_id).is_some(),
-            "biome filter resolved unknown biome id {biome_id}"
-        );
-        allowed_biomes.contains(biome_id)
+        allowed_biomes.contains(region.biome(origin).id())
     }
 
     pub(super) fn biome_allows_feature(
         region: &WorldGenRegion<'_>,
-        registry: &Registry,
-        biome_zoom_seed: i64,
         origin: BlockPos,
         biome_filter_feature_key: Option<&Identifier>,
     ) -> bool {
-        let biome_id = region.fuzzed_biome_id(biome_zoom_seed, origin);
-        let Some(biome) = registry.biomes.by_id(usize::from(biome_id)) else {
-            panic!("biome filter resolved unknown biome id {biome_id}");
-        };
         let Some(target_feature_key) = biome_filter_feature_key else {
             panic!(
                 "Tried to biome check an unregistered feature, or a feature that should not restrict the biome"
             );
         };
 
-        biome
+        region
+            .biome(origin)
             .features
             .iter()
             .flatten()

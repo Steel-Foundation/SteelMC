@@ -292,26 +292,6 @@ impl ChunkBiomeSampler<'_> {
             Self::End(_) | Self::Fixed(_) => {}
         }
     }
-
-    /// Extracts the populated Overworld column cache (along with its world seed)
-    /// so the subsequent Terrain stage can reuse shared interior 2D noise values.
-    #[must_use]
-    pub fn into_overworld_column_cache(self) -> Option<(u64, OverworldColumnCache)> {
-        match self {
-            Self::Overworld(s) => Some((s.source.seed, s.column_cache)),
-            _ => None,
-        }
-    }
-
-    /// Extracts the populated Nether column cache (along with its world seed)
-    /// so the subsequent Terrain stage can reuse shared interior 2D noise values.
-    #[must_use]
-    pub fn into_nether_column_cache(self) -> Option<(u64, NetherColumnCache)> {
-        match self {
-            Self::Nether(s) => Some((s.source.seed, s.column_cache)),
-            _ => None,
-        }
-    }
 }
 
 /// One biome everywhere: vanilla's `FixedBiomeSource`, used by the single-biome preset and

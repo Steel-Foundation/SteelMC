@@ -22,6 +22,7 @@ use uuid::Uuid;
 use steel_math::{DEGREE_90, DEGREE_360};
 use steel_registry::entity_data::EntityPose;
 use steel_registry::entity_type::EntityDimensions;
+use steel_registry::fluid::FluidRef;
 use steel_registry::vanilla_entities;
 use steel_utils::locks::SyncMutex;
 use steel_utils::{BlockPos, BlockStateId, WorldAabb};
@@ -45,6 +46,7 @@ pub use relationships::PendingWorldChangeToken;
 use relationships::{EntityLifecycleState, EntityRelationshipState};
 
 const BOARDING_COOLDOWN: i32 = 60;
+const EXTINGUISH_SOUND_COOLDOWN_TICKS: i32 = 20;
 const STUCK_SPEED_MULTIPLIER_EPSILON: f64 = 1.0e-7;
 
 mod piston {
@@ -244,7 +246,7 @@ pub struct EntityBaseState {
     fire_freeze: EntityFireFreezeState,
     in_block_state: Option<BlockStateId>,
     fluid_contact: EntityFluidContact,
-    was_eye_in_water: bool,
+    extinguish_sound_cooldown: i32,
     was_touching_water: bool,
     piston_movement: EntityPistonMovement,
     fall_distance: f64,
@@ -286,7 +288,7 @@ impl EntityBaseState {
             fire_freeze: EntityFireFreezeState::new(),
             in_block_state: None,
             fluid_contact: EntityFluidContact::default(),
-            was_eye_in_water: false,
+            extinguish_sound_cooldown: 0,
             was_touching_water: false,
             piston_movement: EntityPistonMovement::new(),
             fall_distance: 0.0,
@@ -794,12 +796,7 @@ impl EntityBase {
         self.state.lock().fluid_contact
     }
 
-    /// Returns vanilla `wasEyeInWater` from the previous fluid refresh.
-    pub fn was_eye_in_water(&self) -> bool {
-        self.state.lock().was_eye_in_water
-    }
-
-    /// Returns whether the last base-tick fluid refresh found water.
+    /// Returns whether the last fluid interaction update found water.
     pub fn was_touching_water(&self) -> bool {
         self.state.lock().was_touching_water
     }
@@ -1089,6 +1086,7 @@ impl EntityBase {
             let mut state = self.state.lock();
             state.in_block_state = None;
             state.old_rotation = state.rotation;
+            state.extinguish_sound_cooldown = (state.extinguish_sound_cooldown - 1).max(0);
             state.compute_known_speed();
         }
 
@@ -1643,9 +1641,13 @@ impl EntityBase {
         self.state.lock().fall_distance = fall_distance;
     }
 
-    /// Adds vertical movement to accumulated fall distance using vanilla precision.
-    pub fn accumulate_fall_distance(&self, vertical_movement: f64) {
-        self.state.lock().fall_distance -= f64::from(vertical_movement as f32);
+    /// Adds downward movement to the fall distance, then lets touched fluids break the fall.
+    pub fn update_fall_distance(&self, vertical_movement: f64) {
+        let mut state = self.state.lock();
+        if vertical_movement < 0.0 {
+            state.fall_distance -= vertical_movement;
+        }
+        state.fall_distance *= f64::from(state.fluid_contact.fall_distance_multiplier());
     }
 
     /// Resets accumulated vanilla fall distance.
@@ -1873,22 +1875,6 @@ impl EntityBase {
         remaining_fire_ticks_cap.map_or(remaining_fire_ticks, |cap| remaining_fire_ticks.min(cap))
     }
 
-    /// Applies vanilla base-tick fall-distance damping while touching lava.
-    pub fn dampen_fall_distance_in_lava(&self) {
-        let mut state = self.state.lock();
-        if !state.first_tick && state.fluid_contact.lava_height() > 0.0 {
-            state.fall_distance *= 0.5;
-        }
-    }
-
-    /// Applies vanilla fluid-interaction fall-distance reset while touching water.
-    pub fn reset_fall_distance_in_water(&self) {
-        let mut state = self.state.lock();
-        if state.fluid_contact.water_height() > 0.0 {
-            state.fall_distance = 0.0;
-        }
-    }
-
     /// Sets whether this entity is touching the ground.
     pub fn set_on_ground(&self, on_ground: bool) {
         let mut state = self.state.lock();
@@ -1919,18 +1905,22 @@ impl EntityBase {
         self.state.lock().fluid_contact = fluid_contact;
     }
 
-    /// Returns whether the entity is currently touching lava.
-    #[inline]
-    pub fn is_in_lava(&self) -> bool {
-        let state = self.state.lock();
-        !state.first_tick && state.fluid_contact.lava_height() > 0.0
+    /// Records that this entity passed through `fluid` during its movement.
+    pub(crate) fn mark_fluid_touched_while_moving(&self, fluid: FluidRef) {
+        self.state
+            .lock()
+            .fluid_contact
+            .mark_touched_while_moving(fluid);
     }
 
-    /// Records eye-water history from the cached fluid contact. Vanilla does
-    /// this only in `baseTick`, before refreshing fluid interaction.
-    pub fn update_was_eye_in_water(&self) {
+    /// Starts the pause between extinguish sounds, returning `false` if one is running.
+    pub(crate) fn start_extinguish_sound_cooldown(&self) -> bool {
         let mut state = self.state.lock();
-        state.was_eye_in_water = state.fluid_contact.eye_in_water();
+        if state.extinguish_sound_cooldown > 0 {
+            return false;
+        }
+        state.extinguish_sound_cooldown = EXTINGUISH_SOUND_COOLDOWN_TICKS;
+        true
     }
 
     /// Stores fluid contact from a vanilla `updateFluidInteraction` refresh,

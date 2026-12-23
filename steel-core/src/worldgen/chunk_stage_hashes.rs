@@ -15,7 +15,6 @@ use std::mem;
 use std::sync::{Arc, Weak};
 
 use flate2::read::GzDecoder;
-use glam::IVec3;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use serde::Deserialize;
 use tokio::runtime::Runtime;
@@ -23,7 +22,9 @@ use toml::map::Map;
 
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::structure::TerrainAdjustment;
-use steel_registry::{dimension_type::DimensionTypeRef, vanilla_dimension_types};
+use steel_registry::{
+    REGISTRY, RegistryExt, dimension_type::DimensionTypeRef, vanilla_dimension_types,
+};
 use steel_utils::types::{Difficulty, GameType};
 use steel_utils::{ChunkPos, Identifier};
 use steel_worldgen::density_functions::{
@@ -42,6 +43,7 @@ use crate::chunk::light::{
     LightLayer, LightSection, LightSectionRange, LightWorkset, SkyLightChunkEdgeChecks,
     propagate_block_light_chunk, propagate_sky_light_chunk,
 };
+use crate::chunk::paletted_container::BiomePalette;
 use crate::chunk::section::{ChunkSection, Sections};
 use crate::chunk::status::ChunkStatus;
 use crate::entity::damage::DamageHistory;
@@ -95,7 +97,12 @@ struct ChunkStageHashesJson {
 }
 
 /// Stages to verify in vanilla generation order.
-const STAGES: &[&str] = &["minecraft:terrain", "minecraft:features", "minecraft:light"];
+const STAGES: &[&str] = &[
+    BIOME_STAGE,
+    "minecraft:terrain",
+    "minecraft:features",
+    "minecraft:light",
+];
 
 /// Match the extractor run's structure setting.
 ///
@@ -118,6 +125,7 @@ const DEBUG_DIMENSION_ENV: &str = "STEEL_HASH_DEBUG_DIMENSION";
 const DEBUG_STAGE_ENV: &str = "STEEL_HASH_DEBUG_STAGE";
 const DEBUG_STOP_AFTER_FIRST_MISMATCH_ENV: &str = "STEEL_HASH_STOP_AFTER_FIRST_MISMATCH";
 
+const BIOME_STAGE: &str = "minecraft:biomes";
 const FEATURE_STAGE: &str = "minecraft:features";
 const LIGHT_STAGE: &str = "minecraft:light";
 const CHUNK_GENERATION_ORDER_X_Z_ASCENDING: &str = "x_z_ascending";
@@ -299,6 +307,27 @@ fn build_feature_holders(
         holders.insert(pos, holder);
     }
     holders
+}
+
+/// Hashes the block-resolution biome names of every section in YZX order.
+fn compute_biome_hash(sections: &Sections) -> String {
+    let mut ctx = md5::Context::new();
+    for section_holder in &sections.sections {
+        let section = section_holder.read();
+        for y in 0..BiomePalette::SIZE {
+            for z in 0..BiomePalette::SIZE {
+                for x in 0..BiomePalette::SIZE {
+                    let biome_id = usize::from(section.biomes.get(x, y, z));
+                    let biome = REGISTRY
+                        .biomes
+                        .by_id(biome_id)
+                        .expect("generated biomes are registered");
+                    ctx.consume(biome.key.path.as_bytes());
+                }
+            }
+        }
+    }
+    format!("{:x}", ctx.finalize())
 }
 
 fn compute_block_hash(sections: &Sections) -> String {
@@ -906,7 +935,7 @@ const DIMENSION_ORDER: &[&str] = &[
 ];
 
 /// Build a beardifier for `chunk` using `chunks` as the chunk source. Mirrors the
-/// production logic in `worldgen::stages::noise` but reads from a `HashMap` instead
+/// production logic in `worldgen::stages::terrain` but reads from a `HashMap` instead
 /// of a chunk cache.
 fn build_test_beardifier(
     chunk: &Chunk,
@@ -980,7 +1009,7 @@ fn generate_features_for_positions(
             let Some(chunk) = center_holder.try_chunk(ChunkStatus::Terrain) else {
                 panic!("Feature center chunk ({chunk_x}, {chunk_z}) missing");
             };
-            chunk.prime_final_heightmaps();
+            chunk.set_noise_biomes(None);
         }
         let cache_holders = Arc::clone(inputs.holders);
         let cache = Arc::new(ChunkHolderCache::create(
@@ -1068,13 +1097,13 @@ fn propagate_light_for_positions(
 
 #[expect(
     clippy::too_many_lines,
-    clippy::similar_names,
     reason = "large test with many hash assertions"
 )]
 fn chunk_stage_hashes_inner() {
-    use steel_worldgen::biomes::BiomeSourceKind;
+    use steel_worldgen::biomes::{BiomeSourceKind, obfuscate_biome_seed};
 
     use crate::bootstrap::init_globals;
+    use crate::worldgen::biome_zoom::fill_block_biomes;
     use crate::worldgen::{EndGenerator, NetherGenerator, OverworldGenerator};
 
     init_globals();
@@ -1167,8 +1196,6 @@ fn chunk_stage_hashes_inner() {
         let min_y = dim_type.min_y;
         let height = dim_type.height;
         let section_count = (height / 16) as usize;
-        let min_qy = min_y >> 2;
-        let total_quarts_y = (section_count * 4) as i32;
 
         let thread_pool = Arc::new(
             rayon::ThreadPoolBuilder::new()
@@ -1232,16 +1259,14 @@ fn chunk_stage_hashes_inner() {
             .collect();
 
         // Pre-pass: replicate vanilla's STRUCTURE_STARTS → STRUCTURE_REFERENCES →
-        // BIOMES → NOISE pipeline before the per-stage hash loop. The beardifier in
+        // BIOMES → TERRAIN pipeline before the per-stage hash loop. The beardifier in
         // production reads structure starts from referenced neighbor chunks, so the
         // test must populate those references the same way `generate_references` does
         // in `worldgen::stages::structures`.
 
-        // 17×17 around each test chunk feeds STRUCTURE_REFERENCES. Surface and
-        // feature dependency chunks add their required biome rings below.
+        // 17×17 around each test chunk feeds STRUCTURE_REFERENCES.
         let mut starts_positions: FxHashSet<(i32, i32)> =
             FxHashSet::with_capacity_and_hasher(test_entries.len() * 289, FxBuildHasher);
-        let mut biome_positions: FxHashSet<(i32, i32)> = FxHashSet::default();
         let light_stage_has_entries = test_entries
             .iter()
             .any(|entry| entry.stages.contains_key(LIGHT_STAGE));
@@ -1282,13 +1307,6 @@ fn chunk_stage_hashes_inner() {
         } else {
             starts_positions.extend(tracked_positions.iter().copied());
         }
-        for entry in &test_entries {
-            for dx in -1i32..=1 {
-                for dz in -1i32..=1 {
-                    biome_positions.insert((entry.x + dx, entry.z + dz));
-                }
-            }
-        }
 
         let reference_target_positions = if includes_features {
             sorted_positions(&feature_carver_positions)
@@ -1307,18 +1325,9 @@ fn chunk_stage_hashes_inner() {
                 }
             }
         }
-        if includes_features {
-            for &(x, z) in &feature_carver_positions {
-                for dx in -1i32..=1 {
-                    for dz in -1i32..=1 {
-                        biome_positions.insert((x + dx, z + dz));
-                    }
-                }
-            }
-        }
-        if !GENERATE_STRUCTURES {
-            starts_positions.extend(biome_positions.iter().copied());
-        }
+        let biome_positions = reference_target_positions.iter().copied().collect();
+        let noise_biome_positions = expanded_positions(&biome_positions, 1);
+        starts_positions.extend(noise_biome_positions.iter().copied());
 
         let mut chunks: FxHashMap<(i32, i32), Chunk> =
             FxHashMap::with_capacity_and_hasher(starts_positions.len(), FxBuildHasher);
@@ -1338,9 +1347,19 @@ fn chunk_stage_hashes_inner() {
             }
         }
 
-        // BIOMES — only for the 3×3 around each test chunk (surface stage's lookup).
+        // NOISE_BIOMES and BIOMES — every terrain chunk zooms the 3×3 around it.
+        for pos in sorted_positions(&noise_biome_positions) {
+            let chunk = chunk_or_panic(&chunks, pos);
+            chunk.set_noise_biomes(Some(generator.create_noise_biomes(chunk)));
+        }
+        let biome_zoom_seed = obfuscate_biome_seed(seed as i64);
         for pos in sorted_positions(&biome_positions) {
-            generator.create_biomes(chunk_or_panic(&chunks, pos));
+            fill_block_biomes(chunk_or_panic(&chunks, pos), biome_zoom_seed, |quart| {
+                chunk_or_panic(&chunks, (quart.x >> 2, quart.z >> 2))
+                    .noise_biomes()
+                    .expect("noise biomes are generated around every biome chunk")
+                    .get(quart)
+            });
         }
 
         // STRUCTURE_REFERENCES — mirror of `generate_references`: scan 17×17 for each
@@ -1382,40 +1401,16 @@ fn chunk_stage_hashes_inner() {
             }
         }
 
-        let terrain_positions = if includes_features {
-            sorted_positions(&feature_carver_positions)
-        } else {
-            test_entries
-                .iter()
-                .map(|entry| (entry.x, entry.z))
-                .collect()
-        };
-        for pos in terrain_positions {
+        for pos in reference_target_positions {
             let chunk = chunk_or_panic(&chunks, pos);
             let beardifier = if GENERATE_STRUCTURES {
                 build_test_beardifier(chunk, &chunks)
             } else {
                 None
             };
-            let neighbor_biomes = |quart_pos: IVec3| -> u16 {
-                let neighbor_chunk_x = quart_pos.x >> 2;
-                let neighbor_chunk_z = quart_pos.z >> 2;
-                let neighbor = chunk_or_panic(&chunks, (neighbor_chunk_x, neighbor_chunk_z));
-                let local_quart_x = (quart_pos.x - neighbor_chunk_x * 4) as usize;
-                let local_quart_z = (quart_pos.z - neighbor_chunk_z * 4) as usize;
-                let local_quart_y = (quart_pos.y - min_qy).clamp(0, total_quarts_y - 1) as usize;
-                let section_index = local_quart_y / 4;
-                neighbor.sections.sections[section_index].read().biomes.get(
-                    local_quart_x,
-                    local_quart_y % 4,
-                    local_quart_z,
-                )
-            };
-            generator.build_terrain(
-                GenerationChunk::<TerrainPhase>::for_test(chunk),
-                beardifier.as_ref(),
-                &neighbor_biomes,
-            );
+            let terrain_chunk = GenerationChunk::<TerrainPhase>::for_test(chunk);
+            generator.build_terrain(terrain_chunk, beardifier.as_ref());
+            terrain_chunk.prime_heightmaps();
         }
 
         let mut feature_holders: Option<FeatureHolderMap> = None;
@@ -1558,6 +1553,8 @@ fn chunk_stage_hashes_inner() {
                         panic!("Light center chunk ({chunk_x}, {chunk_z}) missing");
                     };
                     compute_light_hash(chunk)
+                } else if stage == BIOME_STAGE {
+                    compute_biome_hash(&chunk_or_panic(&chunks, (chunk_x, chunk_z)).sections)
                 } else {
                     let chunk = chunk_or_panic(&chunks, (chunk_x, chunk_z));
 

@@ -626,11 +626,12 @@ mod tests {
     #[test]
     fn steel_time_argument_projects_its_minimum() {
         let (argument, suggestions) = SteelArgumentType::time(1).protocol_argument();
-        let ProtocolArgumentType::Time { min } = argument else {
+        let ProtocolArgumentType::Time { min, max } = argument else {
             panic!("Steel time parser should project as the protocol time argument");
         };
 
-        assert_eq!(min, 1);
+        assert_eq!(min, Some(1));
+        assert_eq!(max, None);
         assert!(suggestions.is_none());
     }
 
@@ -641,11 +642,21 @@ mod tests {
         assert!(block_pos_suggestions.is_none());
 
         let (vec3, vec3_suggestions) = SteelArgumentType::vec3(true).protocol_argument();
-        assert!(matches!(vec3, ProtocolArgumentType::Vec3));
+        assert!(matches!(
+            vec3,
+            ProtocolArgumentType::Vec3 {
+                center_correct: true
+            }
+        ));
         assert!(vec3_suggestions.is_none());
 
         let (vec2, vec2_suggestions) = SteelArgumentType::vec2(true).protocol_argument();
-        assert!(matches!(vec2, ProtocolArgumentType::Vec2));
+        assert!(matches!(
+            vec2,
+            ProtocolArgumentType::Vec2 {
+                center_correct: true
+            }
+        ));
         assert!(vec2_suggestions.is_none());
 
         let (rotation, rotation_suggestions) = SteelArgumentType::rotation().protocol_argument();
@@ -664,7 +675,7 @@ mod tests {
         let mut encoded_heightmap = Vec::new();
         assert!(matches!(heightmap, ProtocolArgumentType::Heightmap));
         assert!(heightmap.write(&mut encoded_heightmap).is_ok());
-        assert_eq!(encoded_heightmap, [51]);
+        assert_eq!(encoded_heightmap, [21]);
         assert!(heightmap_suggestions.is_none());
     }
 
@@ -687,14 +698,14 @@ mod tests {
 
     #[test]
     fn steel_scoreboard_arguments_project_vanilla_parsers() {
-        for (argument, expected_flags) in [
-            (SteelArgumentType::score_holder(), 0),
-            (SteelArgumentType::score_holders(), 1),
+        for (argument, expected_multiple) in [
+            (SteelArgumentType::score_holder(), false),
+            (SteelArgumentType::score_holders(), true),
         ] {
             let (argument, suggestions) = argument.protocol_argument();
             assert!(matches!(
                 argument,
-                ProtocolArgumentType::ScoreHolder { flags } if flags == expected_flags
+                ProtocolArgumentType::ScoreHolder { multiple } if multiple == expected_multiple
             ));
             assert!(matches!(suggestions, Some(SuggestionType::AskServer)));
         }
@@ -725,12 +736,12 @@ mod tests {
     }
 
     #[test]
-    fn steel_structure_argument_projects_vanilla_resource_or_tag_key_parser() {
-        let (argument, suggestions) = SteelArgumentType::structure_or_tag_key().protocol_argument();
+    fn steel_structure_argument_projects_vanilla_resource_or_tag_parser() {
+        let (argument, suggestions) = SteelArgumentType::structure_or_tag().protocol_argument();
 
         assert!(matches!(
             argument,
-            ProtocolArgumentType::ResourceOrTagKey {
+            ProtocolArgumentType::ResourceOrTag {
                 identifier: "minecraft:worldgen/structure"
             }
         ));

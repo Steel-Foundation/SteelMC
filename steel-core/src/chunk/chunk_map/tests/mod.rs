@@ -252,6 +252,7 @@ fn unloaded_light_holder(pos: ChunkPos) -> Arc<ChunkHolder> {
         0,
         Weak::new(),
         ChunkLightData::for_valid_world_height(0, 16),
+        None,
     );
     let holder = Arc::new(ChunkHolder::new(
         pos,

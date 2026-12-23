@@ -17,13 +17,14 @@ use steel_registry::{
 use steel_utils::types::{GameType, InteractionHand, UpdateFlags};
 use steel_utils::{BlockPos, BlockStateId, translations};
 
+use crate::behavior::items::{FireChargeItem, FlintAndSteelItem};
 use crate::behavior::{
     BlockBehavior, BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess,
 };
 use crate::entity::EntityCast;
 use crate::entity::Living;
 use crate::entity::projectile::Projectile;
-use crate::entity::{Entity, entities::PrimedTntEntity, next_entity_id};
+use crate::entity::{Entity, EntityMethods as _, entities::PrimedTntEntity, next_entity_id};
 use crate::player::Player;
 use crate::player::game_mode::can_break;
 use crate::world::game_event::GameEventContext;
@@ -212,6 +213,11 @@ impl BlockBehavior for TntBlock {
             vanilla_blocks::AIR.default_state(),
             UpdateFlags::UPDATE_ALL_IMMEDIATE,
         );
+        if is_flint_and_steel {
+            FlintAndSteelItem::play_sound(world, pos, player.sound_source());
+        } else {
+            FireChargeItem::play_sound(world, pos);
+        }
         let has_infinite_materials = player.has_infinite_materials();
         let used_item = inv.with_item(|item| {
             let used_item = item.item();

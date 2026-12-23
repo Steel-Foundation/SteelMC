@@ -3,11 +3,11 @@ use smallvec::SmallVec;
 use steel_registry::vanilla_block_tags::BlockTag;
 
 use super::{TreeBounds, TreePlacement};
-use crate::java_block_pos_set::JavaBlockPosSet;
 use crate::worldgen::feature::prelude::*;
 use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
-const LEAF_DISTANCE_LIMIT: usize = 7;
+/// Distance of leaves too far from any log to survive.
+const LEAF_DISTANCE_LIMIT: u8 = 7;
 /// Inline bitset capacity (1024 bits = 128 B) covers typical trees without heap allocation.
 const TREE_BITSET_INLINE_WORDS: usize = 16;
 
@@ -82,73 +82,46 @@ impl FeatureDecorationRunner {
     ) {
         let mut shape = TreeShapeBitset::new(bounds);
         for pos in placement
-            .decorations
+            .trunks
             .java_order()
+            .chain(placement.decorations.java_order())
+            .chain(placement.roots.java_order())
             .copied()
-            .chain(placement.roots.java_order().copied())
         {
             shape.insert_pos(pos);
         }
 
-        let mut frontiers = (0..LEAF_DISTANCE_LIMIT)
-            .map(|_| JavaBlockPosSet::default())
-            .collect::<Vec<_>>();
-        for pos in placement.trunks.java_order().copied() {
-            frontiers[0].insert(pos);
-        }
-        let mut smallest_distance = 0;
+        let mut frontier: Vec<BlockPos> = placement.trunks.java_order().copied().collect();
+        for distance in 1..LEAF_DISTANCE_LIMIT {
+            let mut next_frontier = Vec::new();
+            for pos in frontier {
+                for direction in Self::VANILLA_DIRECTION_VALUES {
+                    let neighbor_pos = pos.relative(direction);
+                    if !bounds.contains(neighbor_pos) || shape.contains_pos(neighbor_pos) {
+                        continue;
+                    }
 
-        loop {
-            while smallest_distance < LEAF_DISTANCE_LIMIT && frontiers[smallest_distance].is_empty()
-            {
-                smallest_distance += 1;
-            }
-            if smallest_distance >= LEAF_DISTANCE_LIMIT {
-                break;
-            }
-
-            let Some(pos) = take_frontier_position(&mut frontiers[smallest_distance]) else {
-                continue;
-            };
-            if !bounds.contains(pos) {
-                continue;
-            }
-
-            if smallest_distance != 0 {
-                let state = region.get_block_state(pos);
-                if state
-                    .try_get_value(&BlockStateProperties::DISTANCE)
-                    .is_some()
-                {
-                    let distance = smallest_distance as u8;
+                    let state = region.get_block_state(neighbor_pos);
+                    if Self::tree_optional_leaf_distance_at(state)
+                        .is_none_or(|existing_distance| existing_distance < distance)
+                    {
+                        continue;
+                    }
                     Self::set_tree_block(
                         region,
-                        pos,
+                        neighbor_pos,
                         state.set_value(&BlockStateProperties::DISTANCE, distance),
                     );
+                    shape.insert_pos(neighbor_pos);
+                    next_frontier.push(neighbor_pos);
                 }
             }
-
-            shape.insert_pos(pos);
-
-            for direction in Self::VANILLA_DIRECTION_VALUES {
-                let neighbor_pos = pos.relative(direction);
-                if !bounds.contains(neighbor_pos) || shape.contains_pos(neighbor_pos) {
-                    continue;
-                }
-
-                let state = region.get_block_state(neighbor_pos);
-                let Some(distance) = Self::tree_optional_leaf_distance_at(state) else {
-                    continue;
-                };
-                let new_distance = distance.min((smallest_distance + 1) as u8);
-                if new_distance < LEAF_DISTANCE_LIMIT as u8 {
-                    frontiers[usize::from(new_distance)].insert(neighbor_pos);
-                    smallest_distance = smallest_distance.min(usize::from(new_distance));
-                }
-            }
+            frontier = next_frontier;
         }
 
+        for &pos in placement.foliage.java_order() {
+            shape.insert_pos(pos);
+        }
         Self::update_tree_shape_at_edge(region, bounds, &shape);
     }
 
@@ -364,8 +337,4 @@ impl FeatureDecorationRunner {
             SectionPos::block_to_section_coord(pos.z()),
         )
     }
-}
-
-fn take_frontier_position(frontier: &mut JavaBlockPosSet) -> Option<BlockPos> {
-    frontier.pop_java_ordered_position()
 }

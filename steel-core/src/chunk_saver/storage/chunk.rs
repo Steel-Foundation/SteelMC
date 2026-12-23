@@ -1,15 +1,45 @@
 use super::{
-    BlockStateId, BlockTickList, Chunk, ChunkBuilder, ChunkHeightmaps, ChunkPos, ChunkSection,
-    ChunkStatus, ChunkStorage, DATA_LAYER_SIZE, FluidTickList, FullChunkRef, FxHashSet, Heightmap,
-    HeightmapType, LoadedChunk, Ordering, PalettedContainer, PersistentBiomeData, PersistentChunk,
-    PersistentHeightmap, PersistentLightSection, PersistentSection, REGISTRY, RegistryExt,
-    SectionHolder, Sections, Weak, World, bits_for_palette_len, io, pack_indices_from_iter,
-    unpack_indices,
+    BiomePalette, BlockStateId, BlockTickList, Chunk, ChunkBuilder, ChunkHeightmaps, ChunkPos,
+    ChunkSection, ChunkStatus, ChunkStorage, DATA_LAYER_SIZE, FluidTickList, FullChunkRef,
+    FxHashSet, Heightmap, HeightmapType, LoadedChunk, NoiseBiomeChunk, NoiseBiomePalette, Ordering,
+    PalettedContainer, PersistentBiomeData, PersistentChunk, PersistentHeightmap,
+    PersistentLightSection, PersistentSection, REGISTRY, RegistryExt, SectionHolder, Sections,
+    Weak, World, bits_for_palette_len, io, pack_indices_from_iter, unpack_indices,
 };
 
 impl ChunkStorage {
     fn invalid_chunk_data(message: impl Into<String>) -> io::Error {
         io::Error::new(io::ErrorKind::InvalidData, message.into())
+    }
+
+    fn validate_biomes(
+        persistent: &PersistentChunk<'_>,
+        section_index: usize,
+        biomes: &PersistentBiomeData,
+        cell_count: usize,
+    ) -> io::Result<()> {
+        match biomes {
+            PersistentBiomeData::Homogeneous { biome } => {
+                if usize::from(*biome) >= persistent.biomes.len() {
+                    return Err(Self::invalid_chunk_data(format!(
+                        "section {section_index} references missing biome entry {biome}"
+                    )));
+                }
+                Ok(())
+            }
+            PersistentBiomeData::Heterogeneous {
+                palette,
+                bits_per_entry,
+                biome_data,
+            } => Self::validate_packed_palette(
+                palette,
+                *bits_per_entry,
+                biome_data,
+                cell_count,
+                persistent.biomes.len(),
+                "biome",
+            ),
+        }
     }
 
     fn validate_packed_palette(
@@ -112,27 +142,18 @@ impl ChunkStorage {
                     biomes
                 }
             };
-            match biomes {
-                PersistentBiomeData::Homogeneous { biome } => {
-                    if usize::from(*biome) >= persistent.biomes.len() {
-                        return Err(Self::invalid_chunk_data(format!(
-                            "section {section_index} references missing biome entry {biome}"
-                        )));
-                    }
-                }
-                PersistentBiomeData::Heterogeneous {
-                    palette,
-                    bits_per_entry,
-                    biome_data,
-                } => Self::validate_packed_palette(
-                    palette,
-                    *bits_per_entry,
-                    biome_data,
-                    64,
-                    persistent.biomes.len(),
-                    "biome",
-                )?,
-            }
+            Self::validate_biomes(persistent, section_index, biomes, BiomePalette::VOLUME)?;
+        }
+
+        if !persistent.noise_biomes.is_empty() && persistent.noise_biomes.len() != expected_sections
+        {
+            return Err(Self::invalid_chunk_data(format!(
+                "chunk has {} noise biome sections, expected {expected_sections}",
+                persistent.noise_biomes.len()
+            )));
+        }
+        for (section_index, biomes) in persistent.noise_biomes.iter().enumerate() {
+            Self::validate_biomes(persistent, section_index, biomes, NoiseBiomePalette::VOLUME)?;
         }
 
         let mut heightmap_types = FxHashSet::default();
@@ -387,8 +408,8 @@ impl ChunkStorage {
     /// # Panics
     /// If the container is still in worldgen Building mode or holds a value missing from its
     /// palette.
-    pub(super) fn biomes_to_persistent(
-        biomes: &PalettedContainer<u16, 4>,
+    pub(super) fn biomes_to_persistent<const DIM: usize>(
+        biomes: &PalettedContainer<u16, DIM>,
         builder: &mut ChunkBuilder,
     ) -> PersistentBiomeData {
         match biomes {
@@ -526,6 +547,16 @@ impl ChunkStorage {
             let fluid_ticks = FluidTickList::from_proto_saved_ticks(
                 Self::persistent_to_fluid_saved_ticks(&persistent.fluid_ticks, pos),
             );
+            let noise_biomes = if persistent.noise_biomes.is_empty() {
+                None
+            } else {
+                let sections = persistent
+                    .noise_biomes
+                    .iter()
+                    .map(|biomes| Self::persistent_to_biomes(biomes, persistent))
+                    .collect::<io::Result<_>>()?;
+                Some(NoiseBiomeChunk::new(min_y, sections))
+            };
             let chunk = Chunk::from_disk(
                 sections,
                 pos,
@@ -541,6 +572,7 @@ impl ChunkStorage {
                 persistent.inhabited_time,
                 Weak::clone(&level),
                 light,
+                noise_biomes,
             );
 
             for persistent_be in &persistent.block_entities {
@@ -682,10 +714,10 @@ impl ChunkStorage {
     }
 
     /// Converts persistent biome data to runtime format.
-    pub(super) fn persistent_to_biomes(
+    pub(super) fn persistent_to_biomes<const DIM: usize>(
         persistent: &PersistentBiomeData,
         chunk: &PersistentChunk<'_>,
-    ) -> io::Result<PalettedContainer<u16, 4>> {
+    ) -> io::Result<PalettedContainer<u16, DIM>> {
         match persistent {
             PersistentBiomeData::Homogeneous { biome } => {
                 let biome_id = Self::resolve_biome(chunk, *biome)?;
@@ -701,8 +733,8 @@ impl ChunkStorage {
                     .iter()
                     .map(|&idx| Self::resolve_biome(chunk, idx))
                     .collect::<io::Result<_>>()?;
-                let mut cube = [[[0u16; 4]; 4]; 4];
-                for plane in &mut cube {
+                let mut cube = Box::new([[[0u16; DIM]; DIM]; DIM]);
+                for plane in &mut *cube {
                     for row in plane {
                         for cell in row {
                             *cell = runtime_palette[indices.next().expect(
@@ -711,7 +743,7 @@ impl ChunkStorage {
                         }
                     }
                 }
-                Ok(PalettedContainer::from_cube(Box::new(cube)))
+                Ok(PalettedContainer::from_cube(cube))
             }
         }
     }

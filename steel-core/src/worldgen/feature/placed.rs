@@ -18,10 +18,6 @@ enum BiomeFilterMode<'a> {
 }
 
 impl FeatureDecorationRunner {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "passes precomputed biome-filter bitset alongside vanilla decoration inputs"
-    )]
     pub(super) fn place_placed_feature_entry(
         region: &mut WorldGenRegion<'_>,
         registry: &Registry,
@@ -30,7 +26,6 @@ impl FeatureDecorationRunner {
         feature: PlacedFeatureEntryRef,
         allowed_biomes: &BiomeBitset,
         all_neighborhood_biomes_allow: bool,
-        biome_zoom_seed: i64,
     ) -> bool {
         assert!(
             feature.try_id().is_some(),
@@ -47,7 +42,6 @@ impl FeatureDecorationRunner {
                 allowed_biomes,
                 all_neighborhood_biomes_allow,
             },
-            biome_zoom_seed,
             0,
         )
     }
@@ -59,7 +53,6 @@ impl FeatureDecorationRunner {
         origin: BlockPos,
         feature: &PlacedFeatureData,
         biome_filter: Option<&Identifier>,
-        biome_zoom_seed: i64,
     ) -> bool {
         Self::place_placed_feature_from_modifier(
             region,
@@ -68,15 +61,10 @@ impl FeatureDecorationRunner {
             origin,
             feature,
             BiomeFilterMode::Check(biome_filter),
-            biome_zoom_seed,
             0,
         )
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "threading vanilla placed-feature stream state explicitly"
-    )]
     fn place_placed_feature_from_modifier(
         region: &mut WorldGenRegion<'_>,
         registry: &Registry,
@@ -84,7 +72,6 @@ impl FeatureDecorationRunner {
         origin: BlockPos,
         feature: &PlacedFeatureData,
         biome_filter: BiomeFilterMode<'_>,
-        biome_zoom_seed: i64,
         modifier_index: usize,
     ) -> bool {
         let Some(modifier) = feature.placement.get(modifier_index) else {
@@ -94,7 +81,6 @@ impl FeatureDecorationRunner {
                 random,
                 &feature.feature,
                 origin,
-                biome_zoom_seed,
             );
         };
 
@@ -108,19 +94,13 @@ impl FeatureDecorationRunner {
                         all_neighborhood_biomes_allow,
                     } => Self::biome_allows_precomputed_feature(
                         region,
-                        registry,
-                        biome_zoom_seed,
                         origin,
                         allowed_biomes,
                         all_neighborhood_biomes_allow,
                     ),
-                    BiomeFilterMode::Check(feature_key) => Self::biome_allows_feature(
-                        region,
-                        registry,
-                        biome_zoom_seed,
-                        origin,
-                        feature_key,
-                    ),
+                    BiomeFilterMode::Check(feature_key) => {
+                        Self::biome_allows_feature(region, origin, feature_key)
+                    }
                     BiomeFilterMode::Ignore => true,
                 };
 
@@ -132,7 +112,6 @@ impl FeatureDecorationRunner {
                         origin,
                         feature,
                         biome_filter,
-                        biome_zoom_seed,
                         modifier_index + 1,
                     );
                 }
@@ -148,7 +127,6 @@ impl FeatureDecorationRunner {
                         origin,
                         feature,
                         biome_filter,
-                        biome_zoom_seed,
                         modifier_index + 1,
                     );
                 }
@@ -163,7 +141,6 @@ impl FeatureDecorationRunner {
                             origin,
                             feature,
                             biome_filter,
-                            biome_zoom_seed,
                             modifier_index + 1,
                         ) {
                             placed = true;
@@ -181,7 +158,6 @@ impl FeatureDecorationRunner {
                         position,
                         feature,
                         biome_filter,
-                        biome_zoom_seed,
                         modifier_index + 1,
                     ) {
                         placed = true;
@@ -210,7 +186,6 @@ impl FeatureDecorationRunner {
                         position,
                         feature,
                         biome_filter,
-                        biome_zoom_seed,
                         modifier_index + 1,
                     );
                 }
@@ -232,7 +207,6 @@ impl FeatureDecorationRunner {
                         position,
                         feature,
                         biome_filter,
-                        biome_zoom_seed,
                         modifier_index + 1,
                     ) {
                         placed = true;
@@ -257,16 +231,12 @@ impl FeatureDecorationRunner {
                     position,
                     feature,
                     biome_filter,
-                    biome_zoom_seed,
                     modifier_index + 1,
                 );
             }
             PlacementModifier::Heightmap { heightmap } => {
-                let height = region.height_at(
-                    Self::feature_heightmap_type(*heightmap),
-                    origin.x(),
-                    origin.z(),
-                );
+                let height =
+                    region.height_at(HeightmapType::from(*heightmap), origin.x(), origin.z());
                 if height > region.min_y() {
                     placed = Self::place_placed_feature_from_modifier(
                         region,
@@ -275,7 +245,6 @@ impl FeatureDecorationRunner {
                         BlockPos::new(origin.x(), height, origin.z()),
                         feature,
                         biome_filter,
-                        biome_zoom_seed,
                         modifier_index + 1,
                     );
                 }
@@ -293,7 +262,6 @@ impl FeatureDecorationRunner {
                     position,
                     feature,
                     biome_filter,
-                    biome_zoom_seed,
                     modifier_index + 1,
                 );
             }
@@ -317,7 +285,6 @@ impl FeatureDecorationRunner {
                             origin,
                             feature,
                             biome_filter,
-                            biome_zoom_seed,
                             modifier_index + 1,
                         ) {
                             placed = true;
@@ -348,7 +315,6 @@ impl FeatureDecorationRunner {
                             origin,
                             feature,
                             biome_filter,
-                            biome_zoom_seed,
                             modifier_index + 1,
                         ) {
                             placed = true;
@@ -372,7 +338,6 @@ impl FeatureDecorationRunner {
                     position,
                     feature,
                     biome_filter,
-                    biome_zoom_seed,
                     modifier_index + 1,
                 );
             }
@@ -389,7 +354,6 @@ impl FeatureDecorationRunner {
                         origin,
                         feature,
                         biome_filter,
-                        biome_zoom_seed,
                         modifier_index + 1,
                     );
                 }
@@ -400,7 +364,7 @@ impl FeatureDecorationRunner {
                 max_inclusive,
             } => {
                 let surface_y = i64::from(region.height_at(
-                    Self::feature_heightmap_type(*heightmap),
+                    HeightmapType::from(*heightmap),
                     origin.x(),
                     origin.z(),
                 ));
@@ -415,7 +379,6 @@ impl FeatureDecorationRunner {
                         origin,
                         feature,
                         biome_filter,
-                        biome_zoom_seed,
                         modifier_index + 1,
                     );
                 }
@@ -432,7 +395,6 @@ impl FeatureDecorationRunner {
                         origin,
                         feature,
                         biome_filter,
-                        biome_zoom_seed,
                         modifier_index + 1,
                     );
                 }
@@ -450,7 +412,6 @@ impl FeatureDecorationRunner {
                     position,
                     feature,
                     biome_filter,
-                    biome_zoom_seed,
                     modifier_index + 1,
                 );
             }
@@ -463,7 +424,6 @@ impl FeatureDecorationRunner {
                         origin,
                         feature,
                         biome_filter,
-                        biome_zoom_seed,
                         modifier_index + 1,
                     );
                 }
@@ -489,7 +449,6 @@ impl FeatureDecorationRunner {
                             position,
                             feature,
                             biome_filter,
-                            biome_zoom_seed,
                             modifier_index + 1,
                         );
                     }
@@ -535,7 +494,6 @@ impl FeatureDecorationRunner {
                                 position,
                                 feature,
                                 biome_filter,
-                                biome_zoom_seed,
                                 modifier_index + 1,
                             ) {
                                 placed = true;
@@ -555,22 +513,13 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         origin: BlockPos,
         feature: &PlacedFeatureRef,
-        biome_zoom_seed: i64,
     ) -> bool {
         let feature_data = match feature {
             PlacedFeatureRef::Reference(feature) => &feature.data,
             PlacedFeatureRef::Inline(feature) => feature,
         };
 
-        Self::place_placed_feature_data(
-            region,
-            registry,
-            random,
-            origin,
-            feature_data,
-            None,
-            biome_zoom_seed,
-        )
+        Self::place_placed_feature_data(region, registry, random, origin, feature_data, None)
     }
 
     pub(crate) fn place_structure_pool_feature(
@@ -579,7 +528,6 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         origin: BlockPos,
         feature_key: &Identifier,
-        biome_zoom_seed: i64,
     ) -> bool {
         let Some(feature) = registry.placed_features.by_key(feature_key) else {
             panic!("template pool references unknown placed feature {feature_key}");
@@ -592,7 +540,6 @@ impl FeatureDecorationRunner {
             origin,
             &feature.data,
             BiomeFilterMode::Ignore,
-            biome_zoom_seed,
             0,
         )
     }

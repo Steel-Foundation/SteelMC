@@ -9,7 +9,6 @@ use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::BlockStateProperties;
-use steel_registry::level_events;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_blocks;
 use steel_registry::vanilla_damage_types;
@@ -29,7 +28,6 @@ use crate::entity::damage::DamageSource;
 use crate::entity::{
     Entity, EntityMethods as _, InsideBlockEffectCollector, InsideBlockEffectType,
 };
-use crate::player::Player;
 use crate::portal::portal_shape::{PortalShape, nether_portal_config};
 use crate::world::{LevelReader, ScheduledTickAccess, World};
 
@@ -119,7 +117,7 @@ impl FireBlock {
         if !world.get_block_state(pos).is_air() {
             return false;
         }
-        Self::selected_fire_can_survive_at(world.as_ref(), pos)
+        (world.is_in_valid_bounds(pos) && Self::selected_fire_can_survive_at(world.as_ref(), pos))
             || Self::is_portal(world, pos, forward_dir)
     }
 
@@ -586,16 +584,6 @@ impl BlockBehavior for FireBlock {
             );
         }
     }
-    fn player_will_destroy(
-        &self,
-        state: BlockStateId,
-        world: &Arc<World>,
-        pos: BlockPos,
-        _player: &Player,
-    ) -> BlockStateId {
-        world.level_event(level_events::SOUND_EXTINGUISH_FIRE, pos, 0, None);
-        state
-    }
 }
 
 /// Saturates a computed age to the property's range.
@@ -663,16 +651,6 @@ impl BlockBehavior for SoulFireBlock {
         _is_precise: bool,
     ) {
         FireBlock::queue_entity_contact_effects(effect_collector, 2.0);
-    }
-    fn player_will_destroy(
-        &self,
-        state: BlockStateId,
-        world: &Arc<World>,
-        pos: BlockPos,
-        _player: &Player,
-    ) -> BlockStateId {
-        world.level_event(level_events::SOUND_EXTINGUISH_FIRE, pos, 0, None);
-        state
     }
 }
 

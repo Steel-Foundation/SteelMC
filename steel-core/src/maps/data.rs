@@ -160,11 +160,11 @@ impl MapItemSavedData {
     }
 
     pub(super) fn register_holder(&mut self, player: &Arc<Player>) -> usize {
-        if let Some(index) = self
+        let existing_index = self
             .carried_by
             .iter()
-            .position(|holder| holder.player.ptr_eq(&Arc::downgrade(player)))
-        {
+            .position(|holder| holder.player.ptr_eq(&Arc::downgrade(player)));
+        if let Some(index) = existing_index {
             return index;
         }
         self.carried_by.push(HoldingPlayer {

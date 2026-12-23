@@ -1,3 +1,5 @@
+use steel_registry::vanilla_fluid_tags::FluidTag;
+
 use crate::entity::ai::goal::selector::{Goal, GoalControls};
 use crate::entity::prelude::*;
 use crate::entity::{Mob, MobBase};
@@ -20,7 +22,8 @@ impl Goal for FloatGoal {
     }
 
     fn can_use(&mut self, mob: &Mob<'_>) -> bool {
-        mob.is_in_water() && mob.fluid_contact().water_height() > mob.fluid_jump_threshold()
+        mob.living()
+            .is_fluid_deep_enough_to_swim(FluidTag::ENTITY_FLOATABLE)
             || mob.is_in_lava()
     }
 

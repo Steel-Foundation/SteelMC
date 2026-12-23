@@ -28,6 +28,7 @@ simdnbt.workspace = true
 thiserror.workspace = true
 
 # Data structures
+bitflags.workspace = true
 glam.workspace = true
 rustc-hash.workspace = true
 

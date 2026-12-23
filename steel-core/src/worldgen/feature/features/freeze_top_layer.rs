@@ -23,9 +23,7 @@ fn min_possible_temperature(base_temp: f32, max_y: i32, snow_level: i32) -> f32 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_freeze_top_layer_feature(
         region: &mut WorldGenRegion<'_>,
-        registry: &Registry,
         origin: BlockPos,
-        biome_zoom_seed: i64,
     ) -> bool {
         let origin_chunk = ChunkPos::new(
             SectionPos::block_to_section_coord(origin.x()),
@@ -44,24 +42,22 @@ impl FeatureDecorationRunner {
             let mut has_frozen_modifier = false;
             let mut single_biome_id: Option<Option<u16>> = None;
 
-            for chunk_z in origin_chunk.0.y - 1..=origin_chunk.0.y + 1 {
-                for chunk_x in origin_chunk.0.x - 1..=origin_chunk.0.x + 1 {
-                    let chunk = region.chunk(chunk_x, chunk_z, ChunkStatus::Biomes);
-                    chunk.sections().for_each_unique_biome_id(|biome_id| {
-                        single_biome_id = match single_biome_id {
-                            None => Some(Some(biome_id)),
-                            Some(Some(prev)) if prev == biome_id => Some(Some(prev)),
-                            _ => Some(None),
-                        };
-                        if let Some(biome) = registry.biomes.by_id(usize::from(biome_id)) {
-                            min_base_temp = min_base_temp.min(biome.temperature);
-                            if matches!(biome.temperature_modifier, TemperatureModifier::Frozen) {
-                                has_frozen_modifier = true;
-                            }
+            region
+                .chunk(origin_chunk.0.x, origin_chunk.0.y, ChunkStatus::Biomes)
+                .sections()
+                .for_each_biome_id(|biome_id| {
+                    single_biome_id = match single_biome_id {
+                        None => Some(Some(biome_id)),
+                        Some(Some(prev)) if prev == biome_id => Some(Some(prev)),
+                        _ => Some(None),
+                    };
+                    if let Some(biome) = REGISTRY.biomes.by_id(usize::from(biome_id)) {
+                        min_base_temp = min_base_temp.min(biome.temperature);
+                        if matches!(biome.temperature_modifier, TemperatureModifier::Frozen) {
+                            has_frozen_modifier = true;
                         }
-                    });
-                }
-            }
+                    }
+                });
 
             let snow_level = region.sea_level() + SNOW_LEVEL_OFFSET;
             let max_world_y = region.min_y() + region.height() - 1;
@@ -92,7 +88,7 @@ impl FeatureDecorationRunner {
 
             uniform_biome = single_biome_id
                 .flatten()
-                .and_then(|id| registry.biomes.by_id(usize::from(id)));
+                .and_then(|id| REGISTRY.biomes.by_id(usize::from(id)));
         }
 
         let ice = vanilla_blocks::ICE.default_state();
@@ -109,9 +105,7 @@ impl FeatureDecorationRunner {
                 };
                 let top_pos = BlockPos::new(x, y, z);
                 let below_pos = top_pos.below();
-                let biome = uniform_biome.unwrap_or_else(|| {
-                    Self::biome_at_block(region, registry, biome_zoom_seed, top_pos)
-                });
+                let biome = uniform_biome.unwrap_or_else(|| region.biome(top_pos));
 
                 if Self::should_freeze_in_biome(region, biome, below_pos, false) {
                     let _ = region.set_block_state(below_pos, ice, UpdateFlags::UPDATE_CLIENTS);

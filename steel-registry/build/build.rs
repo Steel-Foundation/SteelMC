@@ -41,6 +41,7 @@ mod attributes;
 mod banner_patterns;
 mod biomes;
 mod block_entity_types;
+mod block_sound_sets;
 mod block_spawn_rules;
 mod block_transformers;
 mod blocks;
@@ -48,11 +49,13 @@ mod carvers;
 mod cat_variants;
 mod chat_types;
 mod chicken_variants;
+mod command_types;
 mod cow_variants;
 mod damage_types;
 mod decorated_pot_patterns;
 mod dialogs;
 mod dimension_types;
+mod dispense_behaviors;
 mod entities;
 mod entity_data;
 mod entity_spawn_placements;
@@ -85,7 +88,6 @@ mod position_source_types;
 mod potions;
 mod recipes;
 mod sound_events;
-mod sound_types;
 mod structure;
 mod suspicious_stew_effects;
 mod timelines;
@@ -102,6 +104,7 @@ mod enchantments;
 
 mod advancements;
 mod generator_functions;
+mod nbt;
 mod shared_structs;
 mod tags;
 
@@ -112,6 +115,8 @@ const BLOCK_TAGS: &str = "block_tags";
 const ITEMS: &str = "items";
 const ITEM_TAGS: &str = "item_tags";
 const PACKETS: &str = "packets";
+const COMMAND_ARGUMENT_TYPES: &str = "command_argument_types";
+const COMMAND_SUGGESTION_TYPES: &str = "command_suggestion_types";
 const BANNER_PATTERNS: &str = "banner_patterns";
 const BIOMES: &str = "biomes";
 const BIOME_TAGS: &str = "biome_tags";
@@ -138,9 +143,12 @@ const VILLAGER_PROFESSIONS: &str = "villager_professions";
 const DIMENSIONS: &str = "dimension_types";
 const DAMAGE_TYPES: &str = "damage_types";
 const BLOCK_TRANSFORMERS: &str = "block_transformers";
+const BLOCK_SOUND_SETS: &str = "block_sound_sets";
+const DISPENSE_BEHAVIORS: &str = "dispense_behaviors";
 const DAMAGE_TYPE_TAGS: &str = "damage_type_tags";
 const BANNER_PATTERN_TAGS: &str = "banner_pattern_tags";
 const ENTITY_TYPE_TAGS: &str = "entity_type_tags";
+const BLOCK_SOUND_SET_TAGS: &str = "block_sound_set_tags";
 const INSTRUMENT_TAGS: &str = "instrument_tags";
 const PAINTING_VARIANT_TAGS: &str = "painting_variant_tags";
 const POI_TYPE_TAGS: &str = "poi_type_tags";
@@ -173,7 +181,6 @@ const GAME_RULES: &str = "game_rules";
 const GAME_EVENTS: &str = "game_events";
 const LEVEL_EVENTS: &str = "level_events";
 const SOUND_EVENTS: &str = "sound_events";
-const SOUND_TYPES: &str = "sound_types";
 const STRUCTURE_SETS: &str = "structure_sets";
 const STRUCTURE_TAGS: &str = "structure_tags";
 const STRUCTURES: &str = "structures";
@@ -209,6 +216,8 @@ pub fn main() {
         (items::build(), ITEMS),
         (tags::item(), ITEM_TAGS),
         (packets::build(), PACKETS),
+        (command_types::argument_types(), COMMAND_ARGUMENT_TYPES),
+        (command_types::suggestion_types(), COMMAND_SUGGESTION_TYPES),
         (banner_patterns::build(), BANNER_PATTERNS),
         (biomes::build(), BIOMES),
         (tags::biome(), BIOME_TAGS),
@@ -235,6 +244,8 @@ pub fn main() {
         (dimension_types::build(), DIMENSIONS),
         (damage_types::build(), DAMAGE_TYPES),
         (block_transformers::build(), BLOCK_TRANSFORMERS),
+        (block_sound_sets::build(), BLOCK_SOUND_SETS),
+        (dispense_behaviors::build(), DISPENSE_BEHAVIORS),
         (tags::damage_type(), DAMAGE_TYPE_TAGS),
         (jukebox_songs::build(), JUKEBOX_SONGS),
         (instruments::build(), INSTRUMENTS),
@@ -260,7 +271,6 @@ pub fn main() {
         (game_events::build(), GAME_EVENTS),
         (level_events::build(), LEVEL_EVENTS),
         (sound_events::build(), SOUND_EVENTS),
-        (sound_types::build(), SOUND_TYPES),
         (world_clocks::build(), WORLD_CLOCKS),
         (poi_types::build(), POI_TYPES),
         (structure::structures(), STRUCTURES),
@@ -270,6 +280,7 @@ pub fn main() {
         (structure::template_pools(), TEMPLATE_POOLS),
         (tags::banner_pattern(), BANNER_PATTERN_TAGS),
         (tags::entity_type(), ENTITY_TYPE_TAGS),
+        (tags::block_sound_set(), BLOCK_SOUND_SET_TAGS),
         (tags::instrument(), INSTRUMENT_TAGS),
         (tags::painting_variant(), PAINTING_VARIANT_TAGS),
         (tags::poi_type(), POI_TYPE_TAGS),

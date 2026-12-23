@@ -2,7 +2,7 @@ use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{BlockStateProperties, BoolProperty, Direction};
-use steel_registry::fluid::FluidRef;
+use steel_registry::fluid::FluidState;
 use steel_registry::vanilla_fluids;
 use steel_utils::types::GameType;
 use steel_utils::{BlockPos, BlockStateId};
@@ -51,19 +51,19 @@ impl BlockBehavior for BarrierBlock {
         state
     }
 
-    fn can_place_liquid(&self, _state: BlockStateId, _fluid: FluidRef) -> bool {
+    fn can_place_liquid(&self, _state: BlockStateId, _fluid_state: FluidState) -> bool {
         false
     }
 
     fn can_place_liquid_with_player(
         &self,
         state: BlockStateId,
-        fluid: FluidRef,
+        fluid_state: FluidState,
         player: Option<&Player>,
     ) -> bool {
         player.is_some_and(|player| player.game_mode() == GameType::Creative)
             && state.try_get_value(WATERLOGGED).is_some()
-            && fluid == &vanilla_fluids::WATER
+            && fluid_state.is_source_of_type(&vanilla_fluids::WATER)
     }
 }
 
@@ -85,7 +85,9 @@ mod tests {
             .set_value(WATERLOGGED, false);
 
         assert!(behavior.is_liquid_container(dry_barrier));
-        assert!(!behavior.can_place_liquid(dry_barrier, &vanilla_fluids::WATER));
+        assert!(
+            !behavior.can_place_liquid(dry_barrier, FluidState::source(&vanilla_fluids::WATER))
+        );
     }
 
     #[test]

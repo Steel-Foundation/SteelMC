@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use steel_math::{clamp, map, map_clamped};
+use steel_math::{clamp, length_squared_2d, map, map_clamped};
 use steel_registry::{REGISTRY, vanilla_blocks};
 use steel_utils::BlockStateId;
 use steel_utils::random::name_hash::NameHash;
@@ -85,8 +85,8 @@ const SAMPLE_OFFSET_Y: i32 = 1;
 const SAMPLE_OFFSET_Z: i32 = -5;
 
 const LAVA_LEVEL: i32 = -54;
-/// Sentinel for "no fluid" — well below any real Y coordinate.
-const WAY_BELOW_MIN_Y: i32 = -32512;
+/// Sentinel well below any real Y coordinate.
+pub const WAY_BELOW_MIN_Y: i32 = -32512;
 const FLOWING_UPDATE_SIMILARITY: f64 = 1.0 - ((12 * 12 - 10 * 10) as f64) / 25.0;
 
 /// Chunk offsets (in chunks, ×16 for blocks) used when sampling
@@ -565,7 +565,7 @@ impl<N: DimensionNoises> Aquifer<N> {
                     let dx = unpack_x(loc) - world_x;
                     let dz = unpack_z(loc) - world_z;
                     self.col_cache.cell_loc_y[i] = unpack_y(loc);
-                    self.col_cache.cell_xz_dist_sq[i] = dx * dx + dz * dz;
+                    self.col_cache.cell_xz_dist_sq[i] = length_squared_2d(dx, dz);
                     self.col_cache.cell_idx[i] = idx as u32;
                     i += 1;
                 }

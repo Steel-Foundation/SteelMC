@@ -28,7 +28,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.17.3+mc26.3"
+version = "0.17.3+mc26.4.1"
 edition = "2024"
 authors = ["Alve Jeansson"]
 license = "AGPL-3.0-or-later"
@@ -115,6 +115,9 @@ cfb8 = "0.9.1"
 sha1 = "0.11.0"
 sha2 = "0.11.3"
 hmac = "0.13.0"
+hkdf = "0.13.0"
+x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
+data-encoding = "2.11.1"
 subtle = "2.6.1"
 md5 = "0.8.1"
 base64 = "0.23.1"

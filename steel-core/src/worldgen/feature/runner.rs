@@ -142,13 +142,7 @@ impl FeatureDecorationRunner {
         }
     }
 
-    pub(crate) fn decorate(
-        &self,
-        region: &mut WorldGenRegion<'_>,
-        registry: &Registry,
-        seed: i64,
-        biome_zoom_seed: i64,
-    ) {
+    pub(crate) fn decorate(&self, region: &mut WorldGenRegion<'_>, registry: &Registry, seed: i64) {
         let center = region.center();
         let origin = BlockPos::new(center.0.x * 16, region.min_y(), center.0.y * 16);
         let (possible_biomes, neighborhood_biomes) = self.collect_possible_biome_ids(region);
@@ -158,14 +152,7 @@ impl FeatureDecorationRunner {
         let step_count = DECORATION_STEP_COUNT.max(self.sorter.step_count());
 
         for step in 0..step_count {
-            Self::place_structures_for_step(
-                region,
-                registry,
-                decoration_seed,
-                &mut random,
-                step,
-                biome_zoom_seed,
-            );
+            Self::place_structures_for_step(region, registry, decoration_seed, &mut random, step);
 
             let Some(step_features) = self.sorter.step(step) else {
                 continue;
@@ -180,7 +167,6 @@ impl FeatureDecorationRunner {
                 step_features,
                 &possible_biomes,
                 &neighborhood_biomes,
-                biome_zoom_seed,
             );
         }
     }
@@ -197,7 +183,7 @@ impl FeatureDecorationRunner {
         for chunk_z in center.0.y - 1..=center.0.y + 1 {
             for chunk_x in center.0.x - 1..=center.0.x + 1 {
                 let chunk = region.chunk(chunk_x, chunk_z, ChunkStatus::Biomes);
-                chunk.sections().for_each_unique_biome_id(|biome_id| {
+                chunk.sections().for_each_biome_id(|biome_id| {
                     let biome_id = usize::from(biome_id);
                     neighborhood_biomes.insert(biome_id);
                     if self
@@ -289,7 +275,6 @@ impl FeatureDecorationRunner {
         decoration_seed: i64,
         random: &mut WorldgenRandom,
         step: usize,
-        biome_zoom_seed: i64,
     ) {
         let writable_box = Self::center_chunk_writable_box(region);
 
@@ -343,7 +328,6 @@ impl FeatureDecorationRunner {
                                     reference_pos,
                                     writable_box,
                                     random,
-                                    biome_zoom_seed,
                                 );
                             }
                         }
@@ -370,7 +354,6 @@ impl FeatureDecorationRunner {
                             reference_pos,
                             writable_box,
                             random,
-                            biome_zoom_seed,
                         );
                     }
                 }
@@ -415,7 +398,6 @@ impl FeatureDecorationRunner {
         step_features: &FeatureStepData,
         possible_biomes: &[usize],
         neighborhood_biomes: &BiomeBitset,
-        biome_zoom_seed: i64,
     ) {
         let mut feature_indices = SmallVec::<[usize; 64]>::new();
 
@@ -453,7 +435,6 @@ impl FeatureDecorationRunner {
                 feature,
                 allowed_biomes,
                 all_neighborhood_biomes_allow,
-                biome_zoom_seed,
             );
         }
     }

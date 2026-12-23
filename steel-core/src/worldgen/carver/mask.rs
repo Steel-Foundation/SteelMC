@@ -1,9 +1,4 @@
-//! Per-chunk bitset marking which block positions have already been visited
-//! by a carver.
-//!
-//! Mirrors vanilla's `net.minecraft.world.level.chunk.CarvingMask`. Used by
-//! `WorldCarver` to avoid repeatedly processing the same position when
-//! multiple carver steps overlap.
+//! Per-chunk bitset marking which block positions carvers remove.
 
 use std::cell::RefCell;
 use std::mem;
@@ -66,26 +61,13 @@ impl CarvingMask {
         self.bits[lane] |= 1u64 << bit;
     }
 
-    /// Marks `(x, y, z)` as carved if it was not already marked.
-    ///
-    /// Returns `true` when this call set the bit, or `false` when a previous
-    /// carver step had already visited the position.
-    #[inline]
-    pub fn set_if_unset(&mut self, x: i32, y: i32, z: i32) -> bool {
-        let idx = self.index(x, y, z);
-        let lane = idx / 64;
-        let bit = 1u64 << (idx % 64);
-        if self.bits[lane] & bit != 0 {
-            return false;
-        }
-        self.bits[lane] |= bit;
-        true
-    }
-
-    /// Returns whether `(x, y, z)` has been carved.
+    /// Returns whether `(x, y, z)` has been carved. Protected heights never are.
     #[inline]
     #[must_use]
     pub fn get(&self, x: i32, y: i32, z: i32) -> bool {
+        if y < self.min_y() || y > self.max_y() {
+            return false;
+        }
         let idx = self.index(x, y, z);
         let lane = idx / 64;
         let bit = idx % 64;
@@ -96,76 +78,6 @@ impl CarvingMask {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.bits.iter().all(|&word| word == 0)
-    }
-
-    /// Visits the marked vertical ranges in vanilla's bitset order.
-    pub fn visit(&self, mut visitor: impl FnMut(i32, i32, i32, i32)) {
-        let Some(mut start_index) = self.next_set_bit(0) else {
-            return;
-        };
-
-        loop {
-            let end_index = self.next_clear_bit(start_index) - 1;
-            self.visit_segment(&mut visitor, start_index, end_index);
-
-            let Some(next_start) = self.next_set_bit(end_index + 1) else {
-                return;
-            };
-            start_index = next_start;
-        }
-    }
-
-    fn visit_segment(
-        &self,
-        visitor: &mut impl FnMut(i32, i32, i32, i32),
-        start_index: usize,
-        end_index: usize,
-    ) {
-        let height = self.height as usize;
-        for column in start_index / height..=end_index / height {
-            let column_base = column * height;
-            let bottom_y = (start_index.saturating_sub(column_base)).min(height - 1) as i32;
-            let top_y = (end_index.saturating_sub(column_base)).min(height - 1) as i32;
-            visitor(
-                ((column >> 4) & 15) as i32,
-                (column & 15) as i32,
-                self.min_y + bottom_y,
-                self.min_y + top_y,
-            );
-        }
-    }
-
-    fn next_set_bit(&self, from: usize) -> Option<usize> {
-        let mut lane = from / 64;
-        if lane >= self.bits.len() {
-            return None;
-        }
-        let mut word = self.bits[lane] & (u64::MAX << (from % 64));
-        loop {
-            if word != 0 {
-                return Some(lane * 64 + word.trailing_zeros() as usize);
-            }
-            lane += 1;
-            word = *self.bits.get(lane)?;
-        }
-    }
-
-    fn next_clear_bit(&self, from: usize) -> usize {
-        let mut lane = from / 64;
-        if lane >= self.bits.len() {
-            return from;
-        }
-        let mut word = !self.bits[lane] & (u64::MAX << (from % 64));
-        loop {
-            if word != 0 {
-                return lane * 64 + word.trailing_zeros() as usize;
-            }
-            lane += 1;
-            let Some(next_word) = self.bits.get(lane) else {
-                return self.bits.len() * 64;
-            };
-            word = !next_word;
-        }
     }
 
     /// Y range bound at construction.
@@ -216,6 +128,8 @@ mod test {
         assert!(!mask.get(4, 10, 7));
         assert!(!mask.get(5, 11, 7));
         assert!(!mask.get(5, 10, 8));
+        assert!(!mask.get(5, OVERWORLD_CARVER_MIN_Y - 1, 7));
+        assert!(!mask.get(5, OVERWORLD_CARVER_MAX_Y + 1, 7));
     }
 
     #[test]
@@ -235,14 +149,6 @@ mod test {
         let reused = CarvingMask::new(OVERWORLD_CARVER_MIN_Y, OVERWORLD_CARVER_MAX_Y);
         assert!(reused.is_empty());
         assert!(!reused.get(5, 10, 7));
-    }
-
-    #[test]
-    fn set_if_unset_reports_first_visit() {
-        let mut mask = CarvingMask::new(OVERWORLD_CARVER_MIN_Y, OVERWORLD_CARVER_MAX_Y);
-        assert!(mask.set_if_unset(5, 10, 7));
-        assert!(!mask.set_if_unset(5, 10, 7));
-        assert!(mask.get(5, 10, 7));
     }
 
     #[test]
@@ -290,24 +196,6 @@ mod test {
         assert_eq!(
             nether.max_y(),
             NetherNoiseSettings::MIN_Y + NetherNoiseSettings::HEIGHT - 8
-        );
-    }
-
-    #[test]
-    fn visit_splits_ranges_at_clear_bits_and_columns() {
-        let mut mask = CarvingMask::new(-4, 3);
-        mask.set(0, 3, 0);
-        mask.set(0, -4, 1);
-        mask.set(1, -3, 2);
-        mask.set(1, -2, 2);
-        mask.set(1, 0, 2);
-
-        let mut visited = Vec::new();
-        mask.visit(|x, z, bottom, top| visited.push((x, z, bottom, top)));
-
-        assert_eq!(
-            visited,
-            vec![(0, 0, 3, 3), (0, 1, -4, -4), (1, 2, -3, -2), (1, 2, 0, 0)]
         );
     }
 }

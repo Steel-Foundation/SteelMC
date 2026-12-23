@@ -22,6 +22,7 @@ use steel_protocol::packets::game::{
     AttributeSnapshot, CDamageEvent, CEntityEvent, CSwingAnimation, CTeleportEntity,
     EquipmentSlotItem, RelativeMovement, SoundSource,
 };
+use steel_registry::blocks::shapes::OffsetVoxelShape;
 use steel_registry::blocks::{
     behavior::PushReaction, block_state_ext::BlockStateExt as _, properties::BlockStateProperties,
     shapes::is_shape_full_block,
@@ -33,7 +34,7 @@ use steel_registry::data_components::vanilla_components::{
 use steel_registry::enchantment_effect::EnchantmentEffectComponent;
 use steel_registry::entity_data::{DataValue, EntityPose, HumanoidArm};
 use steel_registry::entity_type::{EntityAttachment, EntityDimensions, EntityTypeRef};
-use steel_registry::fluid::{FluidState, FluidStateExt as _};
+use steel_registry::fluid::FluidState;
 use steel_registry::game_events::GameEventRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
@@ -51,7 +52,7 @@ use steel_registry::{
     vanilla_game_events, vanilla_particle_types,
 };
 use steel_registry::{RegistryEntry, RegistryExt};
-use steel_registry::{vanilla_attributes, vanilla_fluid_tags, vanilla_items, vanilla_mob_effects};
+use steel_registry::{vanilla_attributes, vanilla_items, vanilla_mob_effects};
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
 use steel_utils::random::RandomSource;
@@ -68,7 +69,7 @@ use crate::behavior::{
 };
 use crate::chunk_saver::ChunkStorage;
 use crate::entity::attribute::{AttributeMap, AttributeModifier, AttributeModifierOperation};
-use crate::fluid::{LavaFluid, get_fluid_state, get_height};
+use crate::fluid::{get_fluid_state, get_height};
 use crate::inventory::equipment::EquipmentSlot;
 use crate::loot::{
     DamageSourceInfo, EntityEquipmentRef, EntityEquipmentSlots, EntityRef, EntityRefFlags,
@@ -78,7 +79,7 @@ use crate::physics::{
     WorldCollisionProvider, move_entity as resolve_entity_movement,
 };
 use crate::world::game_event::GameEventContext;
-use crate::world::{ClipBlockShape, ClipFluid, Explosion, LevelReader, World};
+use crate::world::{Explosion, LevelReader, World};
 use crate::{enchantment_helper, entity::damage::DamageSource, player::Player};
 pub use container_user::ContainerUser;
 use entities::ExperienceOrbEntity;
@@ -144,7 +145,6 @@ static ENTITY_COUNTER: LazyLock<SyncMutex<i32>> = LazyLock::new(|| SyncMutex::ne
 const MOVEMENT_RECORD_EPSILON: f64 = 1.0e-7;
 const NO_PHYSICS_COLLISION_EPSILON: f64 = 1.0e-7;
 const IN_WALL_EYE_BOX_HEIGHT: f64 = 1.0e-6;
-const WATER_ENTITY_FLOW_SCALE: f64 = 0.014;
 const BUBBLE_COLUMN_INSIDE_DOWN_MIN_SPEED: f64 = -0.3;
 const BUBBLE_COLUMN_INSIDE_UP_MAX_SPEED: f64 = 0.7;
 const BUBBLE_COLUMN_ABOVE_DOWN_MIN_SPEED: f64 = -0.9;
@@ -187,9 +187,9 @@ const SPEED_MODIFIER_POWDER_SNOW_ID: Identifier = Identifier::vanilla_static("po
 pub(crate) struct SwimmingEnvironment {
     pub(crate) sprinting: bool,
     pub(crate) passenger: bool,
-    pub(crate) in_water: bool,
-    pub(crate) under_water: bool,
-    pub(crate) block_fluid_is_water: bool,
+    pub(crate) in_swimmable_fluid: bool,
+    pub(crate) eye_in_swimmable_fluid: bool,
+    pub(crate) block_fluid_is_swimmable: bool,
 }
 
 #[must_use]
@@ -202,14 +202,10 @@ pub(crate) const fn select_swimming_state(
     }
 
     if currently_swimming {
-        env.sprinting && env.in_water
+        env.sprinting && env.in_swimmable_fluid
     } else {
-        env.sprinting && env.under_water && env.block_fluid_is_water
+        env.sprinting && env.eye_in_swimmable_fluid && env.block_fluid_is_swimmable
     }
-}
-
-fn horizontal_distance(vector: DVec3) -> f64 {
-    (vector.x * vector.x + vector.z * vector.z).sqrt()
 }
 
 const fn world_aabb_center(aabb: WorldAabb) -> DVec3 {
@@ -315,12 +311,7 @@ impl BlockEffectFireSnapshot {
     }
 }
 
-fn finish_inside_block_effects(
-    entity: &dyn Entity,
-    effect_collector: &mut InsideBlockEffectCollector,
-    before_effects: BlockEffectFireSnapshot,
-) {
-    effect_collector.apply_and_clear(entity);
+fn finish_inside_block_effects(entity: &dyn Entity, before_effects: BlockEffectFireSnapshot) {
     if entity.is_removed() {
         return;
     }
@@ -389,19 +380,6 @@ const fn direction_step(direction: Direction) -> f64 {
     }
 }
 
-fn fall_damage_reset_clip_target(
-    position: DVec3,
-    movement: DVec3,
-    fall_distance: f64,
-) -> Option<DVec3> {
-    if fall_distance == 0.0 || movement.length_squared() < 1.0 {
-        return None;
-    }
-
-    let check_distance = movement.length().min(8.0);
-    Some(position + movement.normalize() * check_distance)
-}
-
 fn trapdoor_usable_as_ladder_state(
     trapdoor_state: BlockStateId,
     below_state: BlockStateId,
@@ -435,7 +413,7 @@ pub(crate) fn get_input_vector(input: DVec3, speed: f32, yaw_degrees: f32) -> DV
     )
 }
 
-fn collided_with_fluid(
+pub(crate) fn collided_with_fluid(
     world: &Arc<World>,
     fluid_state: FluidState,
     block_pos: BlockPos,
@@ -591,10 +569,22 @@ fn apply_block_effect_segment(
             let is_precise = moved_far || aabb.intersects_block(pos);
             effect_collector.advance_step(iteration);
             behavior.entity_inside(state, world, pos, entity, effect_collector, is_precise);
+            entity.on_inside_block(state, &|| {
+                World::clip_shape(
+                    pos,
+                    from,
+                    to,
+                    OffsetVoxelShape::without_offset(entity_inside_shape),
+                )
+                .is_some()
+            });
         }
 
         if inside_fluid {
             effect_collector.advance_step(iteration);
+            entity
+                .base()
+                .mark_fluid_touched_while_moving(fluid_state.fluid_id);
             FLUID_BEHAVIORS
                 .get_behavior(fluid_state.fluid_id)
                 .entity_inside(world, pos, entity, effect_collector);
@@ -637,19 +627,6 @@ fn should_apply_resolved_movement(requested_movement: DVec3, actual_movement: DV
         || requested_movement.length_squared() - movement_length < MOVEMENT_RECORD_EPSILON
 }
 
-fn apply_step_on_block(entity: &dyn Entity, world: &Arc<World>) {
-    if !entity.on_ground() {
-        return;
-    }
-
-    let Some(effect_pos) = entity.on_pos_legacy() else {
-        return;
-    };
-    let effect_state = world.get_block_state(effect_pos);
-    let behavior = BLOCK_BEHAVIORS.get_behavior(effect_state.get_block());
-    behavior.step_on(effect_state, world, effect_pos, entity);
-}
-
 fn apply_effects_from_block_movements(entity: &dyn Entity, movements: &[EntityMovement]) {
     if !entity.is_affected_by_blocks() {
         return;
@@ -659,7 +636,15 @@ fn apply_effects_from_block_movements(entity: &dyn Entity, movements: &[EntityMo
         return;
     };
 
-    apply_step_on_block(entity, &world);
+    let Some(effect_pos) = entity.on_pos_legacy() else {
+        return;
+    };
+    let effect_state = world.get_block_state(effect_pos);
+    if entity.on_ground() {
+        BLOCK_BEHAVIORS
+            .get_behavior(effect_state.get_block())
+            .step_on(effect_state, &world, effect_pos, entity);
+    }
 
     // Deduplicates effects across every movement segment of this tick.
     let mut visited_blocks = block_effects::VisitedBlockPositions::default();
@@ -700,13 +685,27 @@ fn apply_effects_from_block_movements(entity: &dyn Entity, movements: &[EntityMo
         }
     }
 
-    finish_inside_block_effects(entity, &mut effect_collector, before_effects);
+    effect_collector.apply_and_clear(entity);
+    if entity.is_server_driven_movement() {
+        let vertical_movement = movements
+            .iter()
+            .map(|movement| movement.to().y - movement.from().y)
+            .sum();
+        entity.update_fall_distance_and_check_fall_damage(
+            vertical_movement,
+            entity.on_ground(),
+            effect_state,
+            effect_pos,
+            &world,
+        );
+    }
+    finish_inside_block_effects(entity, before_effects);
 }
 
 pub(crate) mod ai;
 pub mod attribute;
 mod base;
-mod block_effects;
+pub(crate) mod block_effects;
 pub(crate) mod blocks_attacks;
 mod callback;
 mod cast;

@@ -553,78 +553,8 @@ impl TranspileContext {
                 terrain_inline_set.contains(&i)
             });
 
-        let shared_flat_load_stmts = filter_flat_stmts(&grid_load_stmts, &|n| {
-            biome_flat_set.contains(n) && terrain_flat_set.contains(n)
-        });
-        let terrain_only_ensure_stmts = filter_flat_stmts(&grid_ensure_stmts, &|n| {
-            terrain_flat_set.contains(n) && !biome_flat_set.contains(n)
-        });
-        let terrain_only_store_stmts = filter_flat_stmts(&grid_store_stmts, &|n| {
-            terrain_flat_set.contains(n) && !biome_flat_set.contains(n)
-        });
-        let terrain_only_router_ensure_stmts = filter_router_stmts(&router_ensure_stmts, &|n| {
-            terrain_router_set.contains(n) && !biome_router_set.contains(n)
-        });
-        let terrain_only_router_store_stmts = filter_router_stmts(&router_grid_store_stmts, &|n| {
-            terrain_router_set.contains(n) && !biome_router_set.contains(n)
-        });
-        let terrain_only_inline_ensure_stmts =
-            filter_inline_stmts(&inline_noise_ensure_stmts, &|i| {
-                terrain_inline_set.contains(&i) && !biome_inline_set.contains(&i)
-            });
-        let terrain_only_inline_store_stmts =
-            filter_inline_stmts(&inline_noise_grid_store_stmts, &|i| {
-                terrain_inline_set.contains(&i) && !biome_inline_set.contains(&i)
-            });
-
         let biome_grid_side = grid_side.min(4);
         let biome_grid_side_lit = Literal::i32_unsuffixed(biome_grid_side);
-        let can_upgrade_from_biome = batched_flat_names.is_empty();
-
-        let complete_from_biome_body = if can_upgrade_from_biome {
-            quote! {
-                let first_qx = chunk_block_x >> 2;
-                let first_qz = chunk_block_z >> 2;
-                if self.grid_limit < #biome_grid_side_lit
-                    || self.grid_first_quart_x != first_qx
-                    || self.grid_first_quart_z != first_qz
-                {
-                    self.init_terrain_grid(chunk_block_x, chunk_block_z, noises);
-                    return;
-                }
-                self.grid_limit = Self::GRID_SIDE;
-                self.valid = false;
-
-                for rel_z in 0..Self::GRID_SIDE {
-                    for rel_x in 0..Self::GRID_SIDE {
-                        let x = ((self.grid_first_quart_x + rel_x) << 2) as f64;
-                        let z = ((self.grid_first_quart_z + rel_z) << 2) as f64;
-                        let idx = (rel_z * Self::GRID_SIDE + rel_x) as usize;
-                        if rel_x < #biome_grid_side_lit && rel_z < #biome_grid_side_lit {
-                            #(#shared_flat_load_stmts)*
-                            #(#terrain_only_ensure_stmts)*
-                            #(#terrain_only_store_stmts)*
-                            #(#terrain_only_router_ensure_stmts)*
-                            #(#terrain_only_router_store_stmts)*
-                            #(#terrain_only_inline_ensure_stmts)*
-                            #(#terrain_only_inline_store_stmts)*
-                        } else {
-                            #(#terrain_grid_ensure_stmts)*
-                            #(#terrain_grid_store_stmts)*
-                            #(#terrain_router_ensure_stmts)*
-                            #(#terrain_router_store_stmts)*
-                            #(#terrain_inline_ensure_stmts)*
-                            #(#terrain_inline_store_stmts)*
-                        }
-                    }
-                }
-            }
-        } else {
-            quote! {
-                self.init_terrain_grid(chunk_block_x, chunk_block_z, noises);
-            }
-        };
-
         let noises = &self.noises_ident;
         let cache = &self.cache_ident;
         quote! {
@@ -772,13 +702,6 @@ impl TranspileContext {
                             #(#terrain_inline_store_stmts)*
                         }
                     }
-                }
-
-                /// Upgrade a 4×4 biome grid into a full terrain grid, reusing shared interior
-                /// noise values and computing only terrain-only interior fields and border columns.
-                pub fn complete_terrain_grid_from_biome(&mut self, chunk_block_x: i32,
-                                                        chunk_block_z: i32, noises: &#noises) {
-                    #complete_from_biome_body
                 }
 
                 /// Ensure the cache is populated for the given `(x, z)` block coordinates.
