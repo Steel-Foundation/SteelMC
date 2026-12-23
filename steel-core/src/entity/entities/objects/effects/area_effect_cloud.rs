@@ -1,5 +1,6 @@
 //! Lingering cloud that applies its potion effects to living entities standing inside it.
 
+use glam::Vec3Swizzles;
 use rustc_hash::FxHashMap;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
@@ -307,7 +308,7 @@ impl AreaEffectCloudEntity {
             }
 
             let offset = entity.position() - position;
-            let dist = offset.x * offset.x + offset.z * offset.z;
+            let dist = offset.xz().length_squared();
             if dist > f64::from(radius * radius) {
                 continue;
             }
