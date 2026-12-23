@@ -452,12 +452,19 @@ impl RegionTiles {
             ChunkStatus::StructureReferences => {
                 self.pin_square(pos, STRUCTURE_STARTS_RADIUS, false)
             }
-            // These only read the structure starts this chunk references.
+            // These only read the structure starts this chunk references, and features also place
+            // blocks in the neighboring chunks.
             ChunkStatus::Terrain | ChunkStatus::Features => {
                 let reference_radius = holder
                     .try_chunk(ChunkStatus::StructureReferences)
                     .map_or(0, |chunk| i32::from(chunk.max_structure_reference_radius()));
-                self.pin_square(pos, reference_radius.min(STRUCTURE_STARTS_RADIUS), false)
+                let min_radius = if status == ChunkStatus::Features {
+                    NEIGHBOR_RADIUS
+                } else {
+                    0
+                };
+                let radius = reference_radius.clamp(min_radius, STRUCTURE_STARTS_RADIUS);
+                self.pin_square(pos, radius, false)
             }
             // The light window is wider than the step's declared dependencies.
             ChunkStatus::Light => self.pin_square(pos, LIGHT_CACHE_RADIUS, true),

@@ -5,6 +5,7 @@ use std::{
     time::Duration,
 };
 
+use steel_registry::init_vanilla_registry;
 use steel_utils::ChunkPos;
 
 use super::{ChunkGenerationScheduler, DispatchedJob, FinishedJob, ReadyStep};
@@ -12,6 +13,7 @@ use crate::chunk::{
     Chunk,
     chunk_holder::ChunkHolder,
     chunk_holder_cache::ChunkHolderCache,
+    chunk_pyramid::GENERATION_PYRAMID,
     chunk_request::{ChunkRequestState, ChunkTicketKind},
     chunk_ticket_manager::ChunkTicketLevel,
     light::LightWorkWindowGate,
@@ -120,6 +122,51 @@ fn ready_step_prefers_simulation_then_deeper_status_then_load_level() {
         None,
     );
     assert!(stronger_load < weaker_load);
+}
+
+/// Steps that skip far neighbors holding no referenced structure must still get the ones they
+/// read other data from.
+#[test]
+fn step_caches_cover_the_neighbors_of_chunks_without_structure_references() {
+    init_vanilla_registry();
+    let scheduler = ChunkGenerationScheduler::new();
+    let center = ChunkPos::new(0, 0);
+    let radius = GENERATION_PYRAMID
+        .get_step_to(ChunkStatus::Features)
+        .direct_dependencies
+        .get_radius() as i32;
+    let mut center_holder = None;
+    for x in -radius..=radius {
+        for z in -radius..=radius {
+            let pos = ChunkPos::new(x, z);
+            let holder = holder_at_status(pos, ChunkStatus::Spawn);
+            scheduler.register_or_update_chunk(pos, &holder, ChunkStatus::Full);
+            if pos == center {
+                center_holder = Some(holder);
+            }
+        }
+    }
+    let center_holder = center_holder.expect("the square contains its center");
+
+    let mut status = Some(ChunkStatus::Empty);
+    while let Some(current) = status {
+        let cache = scheduler
+            .build_cache(center, current, &center_holder)
+            .expect("every neighbor is registered");
+        let dependencies = &GENERATION_PYRAMID.get_step_to(current).direct_dependencies;
+        for distance in 1..=dependencies.get_radius() {
+            if dependencies
+                .get(distance)
+                .is_some_and(|required| required > ChunkStatus::StructureStarts)
+            {
+                assert!(
+                    cache.try_get(distance as i32, 0).is_some(),
+                    "{current:?} cannot access its neighbor at distance {distance}"
+                );
+            }
+        }
+        status = current.next();
+    }
 }
 
 #[test]
