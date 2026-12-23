@@ -113,11 +113,11 @@ impl ActiveCache {
     }
 
     fn insert(&mut self, pos: ChunkPos, holder: Option<Arc<ChunkHolder>>) {
-        if let Some(index) = self
+        let cached_index = self
             .entries
             .iter()
-            .position(|entry| entry.as_ref().is_some_and(|entry| entry.pos == pos))
-        {
+            .position(|entry| entry.as_ref().is_some_and(|entry| entry.pos == pos));
+        if let Some(index) = cached_index {
             self.entries[index] = Some(CacheEntry { pos, holder });
             self.promote(index);
             return;
@@ -283,11 +283,11 @@ impl LocalFullChunkHolderCache {
             return chunk_map.full_chunk_block_state(pos);
         };
 
-        if let Some(index) = self
+        let cached_index = self
             .entries
             .iter()
-            .position(|entry| entry.as_ref().is_some_and(|entry| entry.pos == chunk_pos))
-        {
+            .position(|entry| entry.as_ref().is_some_and(|entry| entry.pos == chunk_pos));
+        if let Some(index) = cached_index {
             let state = {
                 let entry = self.entries[index].as_ref()?;
                 live_full_block_state(&entry.holder, pos)

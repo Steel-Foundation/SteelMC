@@ -53,7 +53,12 @@ pub enum VecDelta {
         dz: PackedEntityDelta,
     },
     /// Intermediate deltas the client replays in order.
-    Stepped(Vec<DeltaStep>),
+    Stepped {
+        /// Deltas between the positions reached along the way, in order.
+        steps: Vec<DeltaStep>,
+        /// Whether the client drops its pending interpolation and starts this path at once.
+        start_immediately: bool,
+    },
 }
 
 impl VecDelta {
@@ -69,7 +74,7 @@ impl VecDelta {
     pub const fn step_count(&self) -> i32 {
         match self {
             Self::Linear { .. } => 0,
-            Self::Stepped(steps) => steps.len() as i32,
+            Self::Stepped { steps, .. } => steps.len() as i32,
         }
     }
 
@@ -87,7 +92,11 @@ impl steel_utils::serial::WriteTo for VecDelta {
                 dy.write(writer)?;
                 dz.write(writer)
             }
-            Self::Stepped(steps) => {
+            Self::Stepped {
+                steps,
+                start_immediately,
+            } => {
+                start_immediately.write(writer)?;
                 for step in steps {
                     VarInt(step.ticks).write(writer)?;
                     step.dx.write(writer)?;
@@ -281,20 +290,23 @@ mod tests {
     fn pos_packet_writes_stepped_delta_with_packed_step_count() {
         let packet = CMoveEntityPos {
             entity_id: 5,
-            delta: VecDelta::Stepped(vec![
-                DeltaStep {
-                    dx: PackedEntityDelta::from_raw(1),
-                    dy: PackedEntityDelta::from_raw(0),
-                    dz: PackedEntityDelta::from_raw(0),
-                    ticks: 2,
-                },
-                DeltaStep {
-                    dx: PackedEntityDelta::from_raw(0),
-                    dy: PackedEntityDelta::from_raw(-1),
-                    dz: PackedEntityDelta::from_raw(0),
-                    ticks: 3,
-                },
-            ]),
+            delta: VecDelta::Stepped {
+                steps: vec![
+                    DeltaStep {
+                        dx: PackedEntityDelta::from_raw(1),
+                        dy: PackedEntityDelta::from_raw(0),
+                        dz: PackedEntityDelta::from_raw(0),
+                        ticks: 2,
+                    },
+                    DeltaStep {
+                        dx: PackedEntityDelta::from_raw(0),
+                        dy: PackedEntityDelta::from_raw(-1),
+                        dz: PackedEntityDelta::from_raw(0),
+                        ticks: 3,
+                    },
+                ],
+                start_immediately: true,
+            },
             on_ground: true,
         };
         let mut buf = Vec::new();
@@ -305,6 +317,7 @@ mod tests {
             vec![
                 5, // entity_id VarInt
                 5, // properties VarInt: on_ground=1, step_count=2
+                1, // start_immediately
                 2, // step 0 ticks
                 0, 1, 0, 0, 0, 0, // step 0 dx/dy/dz
                 3, // step 1 ticks

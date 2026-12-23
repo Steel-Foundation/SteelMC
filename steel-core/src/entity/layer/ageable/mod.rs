@@ -421,7 +421,9 @@ fn toggle_age_lock<E: Parts>(
     if age_locked {
         entity.mob().set_persistence_required();
     }
-    if let Some(world) = entity.level() {
+    if !entity.is_silent()
+        && let Some(world) = entity.level()
+    {
         let sound = if age_locked {
             &sound_events::ITEM_GOLDEN_DANDELION_USE
         } else {

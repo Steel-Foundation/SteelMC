@@ -594,6 +594,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "curve25519-dalek"
+version = "5.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+ "curve25519-dalek-derive",
+ "fiat-crypto",
+ "rustc_version",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "curve25519-dalek-derive"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f46882e17999c6cc590af592290432be3bce0428cb0d5f8b6715e4dc7b383eb3"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "darling"
 version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -626,6 +652,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "data-encoding"
+version = "2.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "der"
@@ -760,6 +792,12 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+
+[[package]]
+name = "fiat-crypto"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "find-msvc-tools"
@@ -1044,6 +1082,15 @@ name = "hex"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+
+[[package]]
+name = "hkdf"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018"
+dependencies = [
+ "hmac",
+]
 
 [[package]]
 name = "hmac"
@@ -2870,7 +2917,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "steel"
-version = "0.17.3+mc26.3"
+version = "0.17.3+mc26.4.1"
 dependencies = [
  "chrono",
  "crossterm",
@@ -2900,7 +2947,7 @@ dependencies = [
 
 [[package]]
 name = "steel-core"
-version = "0.17.3+mc26.3"
+version = "0.17.3+mc26.4.1"
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
@@ -2953,18 +3000,26 @@ dependencies = [
 
 [[package]]
 name = "steel-crypto"
-version = "0.17.3+mc26.3"
+version = "0.17.3+mc26.4.1"
 dependencies = [
- "log",
+ "data-encoding",
+ "hex",
+ "hkdf",
+ "hmac",
  "rand 0.10.5",
  "rsa",
+ "serde",
+ "serde_json",
  "sha1",
+ "sha2",
+ "steel-utils",
  "thiserror",
+ "x25519-dalek",
 ]
 
 [[package]]
 name = "steel-flint"
-version = "0.17.3+mc26.3"
+version = "0.17.3+mc26.4.1"
 dependencies = [
  "anyhow",
  "dotenvy",
@@ -2988,19 +3043,16 @@ dependencies = [
 
 [[package]]
 name = "steel-login"
-version = "0.17.3+mc26.3"
+version = "0.17.3+mc26.4.1"
 dependencies = [
  "base64 0.23.1",
  "crossbeam",
- "hex",
  "hmac",
  "log",
  "rand 0.10.5",
  "reqwest",
- "rsa",
  "serde",
  "serde_json",
- "sha1",
  "sha2",
  "steel-core",
  "steel-crypto",
@@ -3017,7 +3069,7 @@ dependencies = [
 
 [[package]]
 name = "steel-macros"
-version = "0.17.3+mc26.3"
+version = "0.17.3+mc26.4.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3026,16 +3078,17 @@ dependencies = [
 
 [[package]]
 name = "steel-math"
-version = "0.17.3+mc26.3"
+version = "0.17.3+mc26.4.1"
 dependencies = [
  "glam",
 ]
 
 [[package]]
 name = "steel-protocol"
-version = "0.17.3+mc26.3"
+version = "0.17.3+mc26.4.1"
 dependencies = [
  "aes",
+ "bitflags",
  "cfb8",
  "criterion",
  "flate2",
@@ -3058,7 +3111,7 @@ dependencies = [
 
 [[package]]
 name = "steel-registry"
-version = "0.17.3+mc26.3"
+version = "0.17.3+mc26.4.1"
 dependencies = [
  "arc-swap",
  "bitflags",
@@ -3085,7 +3138,7 @@ dependencies = [
 
 [[package]]
 name = "steel-utils"
-version = "0.17.3+mc26.3"
+version = "0.17.3+mc26.4.1"
 dependencies = [
  "bitflags",
  "chrono",
@@ -3124,7 +3177,7 @@ dependencies = [
 
 [[package]]
 name = "steel-worldgen"
-version = "0.17.3+mc26.3"
+version = "0.17.3+mc26.4.1"
 dependencies = [
  "criterion",
  "glam",
@@ -4045,6 +4098,17 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "x25519-dalek"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
+dependencies = [
+ "curve25519-dalek",
+ "rand_core 0.10.1",
+ "zeroize",
+]
 
 [[package]]
 name = "yoke"

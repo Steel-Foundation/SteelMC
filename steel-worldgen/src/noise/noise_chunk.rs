@@ -2,10 +2,9 @@
 //!
 //! Matches vanilla's `NoiseChunk` + `NoiseBasedChunkGenerator.doFill()` flow.
 //!
-//! Vanilla wraps density functions with `Interpolated` markers. Only the inner
-//! functions (arguments to `Interpolated`) are evaluated at cell corners; the
-//! outer operations (squeeze, min, etc.) are applied per-block after trilinear
-//! interpolation. Markers with identical evaluations share a channel.
+//! Only the arguments of interpolated density functions are evaluated at cell
+//! corners; the outer operations (squeeze, min, etc.) are applied per-block after
+//! trilinear interpolation. Identical arguments share a channel.
 //!
 //! Cell dimensions depend on the dimension's noise settings.
 
@@ -330,8 +329,8 @@ impl<N: DimensionNoises> NoiseChunk<N> {
             })
         });
 
-        // Reuse Z partials across X without changing vanilla's Z/X/Y arithmetic.
-        let mut z_partials =
+        // Reuse X partials across Z without changing vanilla's X/Z/Y arithmetic.
+        let mut x_partials =
             vec![[f32x4::splat(0.0); 2]; cell_width as usize * corners_y * channel_batches];
         let mut values_by_y = [[0.0_f32; MAX_INTERP]; MAX_CELL_HEIGHT];
         let mut beard_column = beardifier.map(|_| vec![0.0_f32; cell_count_y * y_count]);
@@ -370,12 +369,14 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                     });
                 }
 
-                for z_in_cell in 0..cell_width as usize {
-                    let factor_z = f32x4::splat(z_in_cell as f32 / cell_width as f32);
+                for x_in_cell in 0..cell_width as usize {
+                    let factor_x = x_in_cell as f32 / cell_width as f32;
+                    let start_weight = f32x4::splat(1.0 - factor_x);
+                    let end_weight = f32x4::splat(factor_x);
                     for corner_y in 0..corners_y {
                         let i0 = (z0_base + corner_y) * MAX_INTERP;
                         let i1 = (z1_base + corner_y) * MAX_INTERP;
-                        let row = (z_in_cell * corners_y + corner_y) * channel_batches;
+                        let row = (x_in_cell * corners_y + corner_y) * channel_batches;
                         for (batch, channel) in
                             (0..interp_count).step_by(INTERPOLATION_LANES).enumerate()
                         {
@@ -396,20 +397,21 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                             let left1 = corner(s0, i1);
                             let right0 = corner(s1, i0);
                             let right1 = corner(s1, i1);
-                            z_partials[row + batch] = [
-                                left0 + factor_z * (left1 - left0),
-                                right0 + factor_z * (right1 - right0),
+                            x_partials[row + batch] = [
+                                start_weight * left0 + end_weight * right0,
+                                start_weight * left1 + end_weight * right1,
                             ];
                         }
                     }
                 }
 
                 for x_in_cell in 0..cell_width {
-                    let factor_x = x_in_cell as f32 / cell_width as f32;
-                    let factor_x_v = f32x4::splat(factor_x);
                     let local_x = (cell_x_idx as i32 * cell_width + x_in_cell) as usize;
 
                     for z_in_cell in 0..cell_width {
+                        let factor_z = z_in_cell as f32 / cell_width as f32;
+                        let start_weight = f32x4::splat(1.0 - factor_z);
+                        let end_weight = f32x4::splat(factor_z);
                         let local_z = (cell_z_idx as i32 * cell_width + z_in_cell) as usize;
                         if let Some((beard, samples)) = beardifier.zip(beard_column.as_mut()) {
                             beard.fill_column(
@@ -423,22 +425,23 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                         for cell_y_idx in (0..cell_count_y).rev() {
                             let cell_world_y = (self.cell_min_y + cell_y_idx as i32) * cell_height;
                             let row =
-                                (z_in_cell as usize * corners_y + cell_y_idx) * channel_batches;
+                                (x_in_cell as usize * corners_y + cell_y_idx) * channel_batches;
                             if N::interpolated_count() <= INTERPOLATION_LANES {
                                 for (batch, channel) in
                                     (0..interp_count).step_by(INTERPOLATION_LANES).enumerate()
                                 {
-                                    let [v00, v10] = z_partials[row + batch];
-                                    let [v01, v11] = z_partials[row + channel_batches + batch];
-                                    let v0 = v00 + factor_x_v * (v10 - v00);
-                                    let v1 = v01 + factor_x_v * (v11 - v01);
+                                    let [v00, v01] = x_partials[row + batch];
+                                    let [v10, v11] = x_partials[row + channel_batches + batch];
+                                    let v0 = start_weight * v00 + end_weight * v01;
+                                    let v1 = start_weight * v10 + end_weight * v11;
                                     let step = (v1 - v0) * inverse_height;
-                                    let mut value = v0 + step * f32x4::splat(0.0);
 
-                                    for values in values_by_y.iter_mut().take(y_count) {
+                                    for (y, values) in
+                                        values_by_y.iter_mut().take(y_count).enumerate()
+                                    {
+                                        let value = v0 + step * f32x4::splat(y as f32);
                                         values[channel..channel + INTERPOLATION_LANES]
                                             .copy_from_slice(&value.to_array());
-                                        value += step;
                                     }
                                 }
 
@@ -463,18 +466,19 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                                                 continue;
                                             }
 
-                                            let [v00, v10] = z_partials[row + batch];
-                                            let [v01, v11] =
-                                                z_partials[row + channel_batches + batch];
-                                            let v0 = v00 + factor_x_v * (v10 - v00);
-                                            let v1 = v01 + factor_x_v * (v11 - v01);
+                                            let [v00, v01] = x_partials[row + batch];
+                                            let [v10, v11] =
+                                                x_partials[row + channel_batches + batch];
+                                            let v0 = start_weight * v00 + end_weight * v01;
+                                            let v1 = start_weight * v10 + end_weight * v11;
                                             let step = (v1 - v0) * inverse_height;
-                                            let mut value = v0 + step * f32x4::splat(0.0);
 
-                                            for values in values_by_y.iter_mut().take(y_count) {
+                                            for (y, values) in
+                                                values_by_y.iter_mut().take(y_count).enumerate()
+                                            {
+                                                let value = v0 + step * f32x4::splat(y as f32);
                                                 values[channel..channel + INTERPOLATION_LANES]
                                                     .copy_from_slice(&value.to_array());
-                                                value += step;
                                             }
                                         }
                                     };
@@ -552,116 +556,6 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         values_by_y
             .iter()
             .all(|values| channels.iter().all(|&channel| values[channel] <= 0.0))
-    }
-
-    /// Pre-fills the density/richness buffers used by material ore rules.
-    ///
-    /// `MaterialRuleContext.getDensitiesInChunk` samples these functions over
-    /// complete chunk volume before the surface scan begins. Steel keeps the
-    /// dense Y prefix where a rule may accept a block. Compact `f32` results
-    /// avoid retaining the noise chunk across generation stages.
-    /// The result has `256 * material_ore_vein_value_height() *
-    /// material_ore_vein_value_count()` entries, ordered by Y, Z, X, then value.
-    #[must_use]
-    pub fn prefill_material_ore_vein_values(
-        &self,
-        noises: &N,
-        cache: &mut N::ColumnCache,
-    ) -> Box<[f32]> {
-        let value_count = N::material_ore_vein_value_count();
-        if value_count == 0 {
-            return Box::default();
-        }
-
-        let cell_width = N::Settings::CELL_WIDTH;
-        let cell_height = N::Settings::CELL_HEIGHT;
-        let min_y = N::Settings::MIN_Y;
-        let value_height = N::material_ore_vein_value_height();
-        let mut values = vec![0.0; 16 * 16 * value_height * value_count];
-        let mut interpolated = [0.0_f32; MAX_INTERP];
-
-        for cell_x_idx in 0..self.cell_count_xz {
-            for cell_z_idx in 0..self.cell_count_xz {
-                let z0_base = cell_z_idx * self.corners_y;
-                let z1_base = (cell_z_idx + 1) * self.corners_y;
-                let s0 = &*self.slices[cell_x_idx];
-                let s1 = &*self.slices[cell_x_idx + 1];
-
-                for x_in_cell in 0..cell_width {
-                    let factor_x = x_in_cell as f32 / cell_width as f32;
-                    let local_x = (cell_x_idx as i32 * cell_width + x_in_cell) as usize;
-                    let world_x =
-                        self.first_cell_x * cell_width + cell_x_idx as i32 * cell_width + x_in_cell;
-
-                    for z_in_cell in 0..cell_width {
-                        let factor_z = z_in_cell as f32 / cell_width as f32;
-                        let local_z = (cell_z_idx as i32 * cell_width + z_in_cell) as usize;
-                        let world_z = self.first_cell_z * cell_width
-                            + cell_z_idx as i32 * cell_width
-                            + z_in_cell;
-
-                        for cell_y_idx in (0..self.cell_count_y).rev() {
-                            let i0_base = (z0_base + cell_y_idx) * MAX_INTERP;
-                            let i1_base = (z1_base + cell_y_idx) * MAX_INTERP;
-                            let i0_next = i0_base + MAX_INTERP;
-                            let i1_next = i1_base + MAX_INTERP;
-                            let mut values_by_y = [[0.0_f32; MAX_INTERP]; MAX_CELL_HEIGHT];
-                            let y_count = cell_height as usize;
-                            debug_assert!(y_count <= MAX_CELL_HEIGHT);
-
-                            for channel in 0..self.interp_count {
-                                let n000 = s0[i0_base + channel];
-                                let n001 = s0[i1_base + channel];
-                                let n100 = s1[i0_base + channel];
-                                let n101 = s1[i1_base + channel];
-                                let n010 = s0[i0_next + channel];
-                                let n011 = s0[i1_next + channel];
-                                let n110 = s1[i0_next + channel];
-                                let n111 = s1[i1_next + channel];
-                                let v00 = n000 + factor_z * (n001 - n000);
-                                let v01 = n010 + factor_z * (n011 - n010);
-                                let v10 = n100 + factor_z * (n101 - n100);
-                                let v11 = n110 + factor_z * (n111 - n110);
-                                let v0 = v00 + factor_x * (v10 - v00);
-                                let v1 = v01 + factor_x * (v11 - v01);
-                                let step = (v1 - v0) * (1.0_f32 / cell_height as f32);
-                                let mut value = v0 + step * 0.0;
-                                for values in values_by_y.iter_mut().take(y_count) {
-                                    values[channel] = value;
-                                    value += step;
-                                }
-                            }
-
-                            for y_in_cell in (0..cell_height).rev() {
-                                let world_y =
-                                    (self.cell_min_y + cell_y_idx as i32) * cell_height + y_in_cell;
-                                let relative_y = (world_y - min_y) as usize;
-                                if relative_y >= value_height {
-                                    continue;
-                                }
-
-                                interpolated[..self.interp_count].copy_from_slice(
-                                    &values_by_y[y_in_cell as usize][..self.interp_count],
-                                );
-
-                                let offset =
-                                    (relative_y * 16 * 16 + local_z * 16 + local_x) * value_count;
-                                noises.fill_material_ore_vein_values(
-                                    cache,
-                                    &interpolated[..self.interp_count],
-                                    world_x,
-                                    world_y,
-                                    world_z,
-                                    &mut values[offset..offset + value_count],
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        values.into_boxed_slice()
     }
 }
 
@@ -770,11 +664,9 @@ mod tests {
         let upper = 0.0_f32;
         assert!(lower <= 0.0 && upper <= 0.0);
         let step = (upper - lower) * (1.0 / 8.0);
-        let mut value = lower + step * 0.0;
         let mut values_by_y = [[0.0; super::MAX_INTERP]; 8];
-        for values in &mut values_by_y {
-            values[0] = value;
-            value += step;
+        for (y, values) in values_by_y.iter_mut().enumerate() {
+            values[0] = lower + step * y as f32;
         }
         assert!(values_by_y[7][0] > 0.0);
         assert!(!NoiseChunk::<OverworldNoises>::channels_are_nonpositive(

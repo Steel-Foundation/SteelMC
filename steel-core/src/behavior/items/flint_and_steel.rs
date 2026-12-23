@@ -1,8 +1,8 @@
 //! Flint and steel item behavior with portal ignition.
 
 use steel_macros::item_behavior;
+use steel_protocol::packets::game::SoundSource;
 use steel_registry::item_stack::ItemStack;
-use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::{
     blocks::{block_state_ext::BlockStateExt, properties::BlockStateProperties},
@@ -14,25 +14,34 @@ use steel_utils::{BlockPos, BlockStateId};
 use crate::behavior::blocks::FireBlock;
 use crate::behavior::context::{InteractionResult, UseOnContext};
 use crate::behavior::item::ItemBehavior;
-use crate::entity::Entity;
 use crate::entity::prelude::*;
+use crate::world::World;
 use crate::world::game_event::GameEventContext;
 
 /// Behavior for flint and steel items.
 #[item_behavior]
 pub struct FlintAndSteelItem;
 
+impl FlintAndSteelItem {
+    pub(crate) fn play_sound(world: &World, pos: BlockPos, source: SoundSource) {
+        world.play_sound(
+            &sound_events::ITEM_FLINTANDSTEEL_USE,
+            source,
+            pos,
+            1.0,
+            rand::random_range(0.8..1.2),
+            None,
+        );
+    }
+}
+
 impl ItemBehavior for FlintAndSteelItem {
     fn use_on(&self, context: &mut UseOnContext) -> InteractionResult {
         let click_pos = context.hit_result.block_pos;
         let clicked_state = context.world.get_block_state(click_pos);
-        if try_light_block(
-            context,
-            click_pos,
-            clicked_state,
-            &sound_events::ITEM_FLINTANDSTEEL_USE,
-            flint_and_steel_pitch(),
-        ) {
+        if try_light_block(context, click_pos, clicked_state, || {
+            Self::play_sound(context.world, click_pos, context.player.sound_source());
+        }) {
             let has_infinite_materials = context.player.has_infinite_materials();
             context
                 .inv
@@ -47,14 +56,6 @@ impl ItemBehavior for FlintAndSteelItem {
             return InteractionResult::Fail;
         }
 
-        context.world.play_block_sound(
-            &sound_events::ITEM_FLINTANDSTEEL_USE,
-            fire_pos,
-            1.0,
-            rand::random_range(0.8..1.2),
-            Some(context.player.id()),
-        );
-
         context.world.set_block(
             fire_pos,
             FireBlock::get_state(context.world.as_ref(), fire_pos),
@@ -65,6 +66,7 @@ impl ItemBehavior for FlintAndSteelItem {
             click_pos,
             &GameEventContext::new(Some(context.player.as_ref()), None),
         );
+        Self::play_sound(context.world, fire_pos, context.player.sound_source());
 
         let has_infinite_materials = context.player.has_infinite_materials();
         context
@@ -79,17 +81,20 @@ impl ItemBehavior for FlintAndSteelItem {
 #[item_behavior]
 pub struct FireChargeItem;
 
+impl FireChargeItem {
+    pub(crate) fn play_sound(world: &World, pos: BlockPos) {
+        let pitch = (rand::random::<f32>() - rand::random::<f32>()) * 0.2 + 1.0;
+        world.play_block_sound(&sound_events::ITEM_FIRECHARGE_USE, pos, 1.0, pitch, None);
+    }
+}
+
 impl ItemBehavior for FireChargeItem {
     fn use_on(&self, context: &mut UseOnContext) -> InteractionResult {
         let click_pos = context.hit_result.block_pos;
         let clicked_state = context.world.get_block_state(click_pos);
-        if try_light_block(
-            context,
-            click_pos,
-            clicked_state,
-            &sound_events::ITEM_FIRECHARGE_USE,
-            fire_charge_pitch(),
-        ) {
+        if try_light_block(context, click_pos, clicked_state, || {
+            Self::play_sound(context.world, click_pos);
+        }) {
             context.inv.with_item(ItemStack::shrink_one);
             return InteractionResult::Success;
         }
@@ -101,13 +106,7 @@ impl ItemBehavior for FireChargeItem {
             return InteractionResult::Fail;
         }
 
-        context.world.play_block_sound(
-            &sound_events::ITEM_FIRECHARGE_USE,
-            fire_pos,
-            1.0,
-            fire_charge_pitch(),
-            Some(context.player.id()),
-        );
+        Self::play_sound(context.world, fire_pos);
 
         context.world.set_block(
             fire_pos,
@@ -130,16 +129,13 @@ fn try_light_block(
     context: &UseOnContext<'_>,
     pos: BlockPos,
     state: BlockStateId,
-    sound: SoundEventRef,
-    pitch: f32,
+    play_sound: impl FnOnce(),
 ) -> bool {
     if !can_light(state) {
         return false;
     }
 
-    context
-        .world
-        .play_block_sound(sound, pos, 1.0, pitch, Some(context.player.id()));
+    play_sound();
     context.world.set_block(
         pos,
         state.set_value(&BlockStateProperties::LIT, true),
@@ -172,14 +168,6 @@ fn can_light(state: BlockStateId) -> bool {
     }
 
     block.has_tag(BlockTag::CANDLE_CAKES)
-}
-
-fn flint_and_steel_pitch() -> f32 {
-    rand::random_range(0.8..1.2)
-}
-
-fn fire_charge_pitch() -> f32 {
-    (rand::random::<f32>() - rand::random::<f32>()) * 0.2 + 1.0
 }
 
 #[cfg(test)]

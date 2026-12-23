@@ -289,9 +289,9 @@ mod tests {
             SwimmingEnvironment {
                 sprinting: true,
                 passenger: false,
-                in_water: true,
-                under_water: false,
-                block_fluid_is_water: false,
+                in_swimmable_fluid: true,
+                eye_in_swimmable_fluid: false,
+                block_fluid_is_swimmable: false,
             },
         ));
     }
@@ -303,9 +303,9 @@ mod tests {
             SwimmingEnvironment {
                 sprinting: false,
                 passenger: false,
-                in_water: true,
-                under_water: true,
-                block_fluid_is_water: true,
+                in_swimmable_fluid: true,
+                eye_in_swimmable_fluid: true,
+                block_fluid_is_swimmable: true,
             },
         ));
     }
@@ -317,9 +317,9 @@ mod tests {
             SwimmingEnvironment {
                 sprinting: true,
                 passenger: false,
-                in_water: true,
-                under_water: true,
-                block_fluid_is_water: true,
+                in_swimmable_fluid: true,
+                eye_in_swimmable_fluid: true,
+                block_fluid_is_swimmable: true,
             },
         ));
     }
@@ -331,9 +331,9 @@ mod tests {
             SwimmingEnvironment {
                 sprinting: true,
                 passenger: false,
-                in_water: true,
-                under_water: false,
-                block_fluid_is_water: true,
+                in_swimmable_fluid: true,
+                eye_in_swimmable_fluid: false,
+                block_fluid_is_swimmable: true,
             },
         ));
     }
@@ -345,9 +345,9 @@ mod tests {
             SwimmingEnvironment {
                 sprinting: true,
                 passenger: true,
-                in_water: true,
-                under_water: true,
-                block_fluid_is_water: true,
+                in_swimmable_fluid: true,
+                eye_in_swimmable_fluid: true,
+                block_fluid_is_swimmable: true,
             },
         ));
     }

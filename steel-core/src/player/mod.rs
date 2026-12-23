@@ -904,7 +904,7 @@ impl Player {
             }
         }
 
-        if amount == 0.0 {
+        if amount == 0.0 && !source.knocks_back_players_without_damage() {
             return false;
         }
 

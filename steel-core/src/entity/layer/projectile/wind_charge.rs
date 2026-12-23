@@ -12,11 +12,10 @@ use crate::entity::entity;
 use crate::entity::prelude::*;
 use crate::entity::projectile::{self, ProjectileHit, ProjectileProps, hurting};
 use crate::entity::{EntityMoveError, EntityProps, RemovalReason, SharedEntity};
-use crate::world::{ClipHitResult, LevelReader as _};
+use crate::world::ClipHitResult;
 
 const ENTITY_HIT_DAMAGE: f32 = 1.0;
 const BLOCK_HIT_EXPLOSION_OFFSET: f64 = 0.25;
-const MAX_HEIGHT_ABOVE_BUILD_LIMIT: i32 = 30;
 const BOUNDING_BOX_Y_OFFSET: f64 = 0.15_f32 as f64;
 
 /// An entity in the shared vanilla wind charge hierarchy.
@@ -30,7 +29,6 @@ pub trait AbstractWindCharge: Entity {
 pub const fn entity_props<E: AbstractWindCharge + hurting::HurtingProjectile>()
 -> EntityProps<E, AbstractWindChargeLayer> {
     EntityProps {
-        tick: tick::<E>,
         can_collide_with: can_collide_with::<E>,
         push_impulse: |_, _| (),
         make_bounding_box_at: make_bounding_box_at::<E>,
@@ -49,20 +47,6 @@ pub const fn projectile_props<E: AbstractWindCharge + hurting::HurtingProjectile
         on_hit_entity: on_hit_entity::<E>,
         on_hit_block: on_hit_block::<E>,
         ..hurting::projectile_props().inherited()
-    }
-}
-
-/// Explodes above the build limit, otherwise ticks as a hurting projectile.
-pub fn tick<E: AbstractWindCharge + hurting::HurtingProjectile>(charge: &E) {
-    let Some(world) = charge.level() else {
-        return;
-    };
-    let max_y = world.max_y_exclusive() - 1;
-    if charge.block_position().y() > max_y + MAX_HEIGHT_ABOVE_BUILD_LIMIT {
-        charge.explode(charge.position());
-        charge.set_removed(RemovalReason::Discarded);
-    } else {
-        hurting::tick(charge);
     }
 }
 

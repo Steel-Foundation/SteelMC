@@ -38,9 +38,6 @@ pub trait NoiseSettings: Send + Sync {
     /// whether the generator skips original mob spawning
     const DISABLE_MOB_GENERATION: bool;
 
-    /// Get the default block state ID for this dimension.
-    fn default_block_id() -> BlockStateId;
-
     /// Get the default fluid state ID for this dimension.
     fn default_fluid_id() -> BlockStateId;
 }

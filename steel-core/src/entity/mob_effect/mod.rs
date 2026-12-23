@@ -3,6 +3,7 @@
 
 mod absorption;
 mod bad_omen;
+mod freezing;
 mod heal_or_harm;
 mod hunger;
 mod infested;
@@ -24,6 +25,7 @@ use crate::world::World;
 pub(crate) use absorption::ABSORPTION_PER_LEVEL;
 pub use absorption::AbsorptionBehavior;
 pub use bad_omen::BadOmenBehavior;
+pub use freezing::FreezingBehavior;
 pub use heal_or_harm::HealOrHarmBehavior;
 pub use hunger::HungerBehavior;
 pub use infested::InfestedBehavior;

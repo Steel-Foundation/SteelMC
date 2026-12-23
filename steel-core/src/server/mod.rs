@@ -41,7 +41,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use steel_crypto::{key_store::KeyStore, signature::ProfileKeyValidator};
+use steel_crypto::{session::SessionKeyStore, signature::ProfileKeyValidator};
 use steel_protocol::packet_traits::{ClientPacket, EncodedPacket};
 use steel_protocol::packets::game::{
     CCommandSuggestions, CEntityEvent, CLogin, CPlayerInfoUpdate, CRemovePlayerInfo,
@@ -274,7 +274,7 @@ pub async fn test_server_with_worlds_and_config(
         config,
         permissions: permission_groups,
         cancel_token: CancellationToken::new(),
-        key_store: KeyStore::create(),
+        session_keys: SessionKeyStore::create(),
         registry_cache,
         worlds,
         online_players: PlayerMap::new(),
@@ -508,8 +508,8 @@ pub struct Server {
     pub permissions: PermissionManager,
     /// The cancellation token for graceful shutdown.
     pub cancel_token: CancellationToken,
-    /// The key store for the server.
-    pub key_store: KeyStore,
+    /// The key pair for encrypted connections.
+    pub session_keys: SessionKeyStore,
     /// The registry cache for the server.
     pub registry_cache: RegistryCache,
     /// A list of all the worlds on the server.
@@ -897,7 +897,7 @@ impl Server {
             config,
             permissions,
             cancel_token,
-            key_store: KeyStore::create(),
+            session_keys: SessionKeyStore::create(),
             worlds,
             online_players: PlayerMap::new(),
             player_admissions: SyncMutex::new(FxHashMap::default()),

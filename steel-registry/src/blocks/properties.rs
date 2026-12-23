@@ -1002,7 +1002,6 @@ impl BlockStateProperties {
     pub const ENABLED: BoolProperty = BoolProperty::new("enabled");
     pub const EXTENDED: BoolProperty = BoolProperty::new("extended");
     pub const EYE: BoolProperty = BoolProperty::new("eye");
-    pub const FALLING: BoolProperty = BoolProperty::new("falling");
     pub const HANGING: BoolProperty = BoolProperty::new("hanging");
     pub const HAS_BOTTLE_0: BoolProperty = BoolProperty::new("has_bottle_0");
     pub const HAS_BOTTLE_1: BoolProperty = BoolProperty::new("has_bottle_1");
@@ -1017,6 +1016,7 @@ impl BlockStateProperties {
     pub const OCCUPIED: BoolProperty = BoolProperty::new("occupied");
     pub const OPEN: BoolProperty = BoolProperty::new("open");
     pub const PERSISTENT: BoolProperty = BoolProperty::new("persistent");
+    pub const PLAYLIST_MODE: BoolProperty = BoolProperty::new("playlist_mode");
     pub const POWERED: BoolProperty = BoolProperty::new("powered");
     pub const SHORT: BoolProperty = BoolProperty::new("short");
     pub const SHRIEKING: BoolProperty = BoolProperty::new("shrieking");

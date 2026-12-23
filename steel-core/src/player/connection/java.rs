@@ -201,6 +201,7 @@ impl ScheduledPlayPacket {
                 | PlayerAction::StopDestroyBlock
                 | PlayerAction::DropAllItems
                 | PlayerAction::DropItem => ScheduledPacketExecution::Serialized,
+                PlayerAction::CancelUseItem => ScheduledPacketExecution::PlayerLocal,
                 // Active-use release may invoke item behavior and mutate inventory, while stab
                 // spans independently locked targets; neither can overlap player-local work.
                 PlayerAction::ReleaseUseItem | PlayerAction::Stab => {

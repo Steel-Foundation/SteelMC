@@ -50,13 +50,31 @@ impl ChunkStatusTasks {
         stages::structures::load_starts(context, step, cache, holder);
     }
 
-    pub fn generate_biomes(
+    pub fn generate_noise_biomes(
         context: Arc<WorldGenContext>,
         step: &ChunkStep,
         cache: &Arc<ChunkHolderCache>,
         holder: Arc<ChunkHolder>,
     ) {
-        stages::biomes::generate(context, step, cache, holder);
+        stages::biomes::generate_noise_biomes(context, step, cache, holder);
+    }
+
+    pub fn upscale_biomes(
+        context: Arc<WorldGenContext>,
+        step: &ChunkStep,
+        cache: &Arc<ChunkHolderCache>,
+        holder: Arc<ChunkHolder>,
+    ) {
+        stages::biomes::upscale(context, step, cache, holder);
+    }
+
+    pub fn drop_noise_biomes(
+        context: Arc<WorldGenContext>,
+        step: &ChunkStep,
+        cache: &Arc<ChunkHolderCache>,
+        holder: Arc<ChunkHolder>,
+    ) {
+        stages::biomes::drop_noise_biomes(context, step, cache, holder);
     }
 
     pub fn build_terrain(

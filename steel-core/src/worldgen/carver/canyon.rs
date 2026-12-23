@@ -5,11 +5,10 @@
 
 use std::f32::consts::{PI, TAU};
 
-use steel_math::trig;
+use steel_math::{length_squared_2d, trig};
 use steel_registry::carver::CanyonCarverConfiguration;
+use steel_utils::ChunkPos;
 use steel_utils::random::{Random, legacy_random::LegacyRandom};
-use steel_utils::{BlockPos, ChunkPos};
-use steel_worldgen::density::DimensionNoises;
 
 use crate::worldgen::carver::{CarveRun, can_reach, horizontal_tunnel_radius};
 
@@ -39,11 +38,7 @@ struct CanyonTunnel {
     y_scale: f64,
 }
 
-impl<N, F> CarveRun<'_, '_, N, F>
-where
-    N: DimensionNoises,
-    F: FnMut(BlockPos) -> u16,
-{
+impl CarveRun<'_> {
     /// Runs a canyon carver pass rooted in `source_pos`. `random` must have
     /// been seeded by the caller via
     /// `set_large_feature_seed(seed + carver_index, source.x, source.z)`
@@ -176,5 +171,5 @@ fn should_skip_canyon(
 ) -> bool {
     let y_index = (world_y - min_y - 1) as usize;
     let factor = width_factors[y_index];
-    (xd * xd + zd * zd) * f64::from(factor) + yd * yd / 6.0 >= 1.0
+    length_squared_2d(xd, zd) * f64::from(factor) + yd * yd / 6.0 >= 1.0
 }

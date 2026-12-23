@@ -93,6 +93,11 @@ pub fn should_block_explode<E: Entity + ?Sized>(
     true
 }
 
+/// `Entity`'s [`EntityProps::is_pushed_by_explosions`].
+pub fn is_pushed_by_explosions<E: Entity + ?Sized>(entity: &E) -> bool {
+    !entity.is_passenger()
+}
+
 /// `Entity`'s [`EntityProps::on_explosion_hit`].
 pub fn on_explosion_hit<E: Entity + ?Sized>(_entity: &E, _explosion_source: Option<&dyn Entity>) {}
 

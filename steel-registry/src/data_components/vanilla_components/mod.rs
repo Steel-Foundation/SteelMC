@@ -40,6 +40,7 @@ pub use crate::chicken_sound_variant::ChickenSoundVariant;
 pub use crate::chicken_variant::ChickenVariant;
 pub use crate::cow_sound_variant::CowSoundVariant;
 pub use crate::cow_variant::CowVariant;
+pub use crate::dispense_behavior::DispenseBehaviorComponent;
 pub use crate::frog_variant::FrogVariant;
 pub use crate::game_profile::{GameProfile, ProfileProperty};
 pub use crate::item_predicate::{AdventureModePredicate, BlockPredicate, ItemPredicate, LockCode};
@@ -198,6 +199,9 @@ pub const BLOCK_TRANSFORMER: DataComponentType<BlockTransformerComponent> =
 
 pub const VILLAGER_FOOD: DataComponentType<VillagerFood> =
     DataComponentType::new(Identifier::vanilla_static("villager_food"));
+
+pub const DISPENSE_BEHAVIOR: DataComponentType<DispenseBehaviorComponent> =
+    DataComponentType::new(Identifier::vanilla_static("dispense_behavior"));
 
 pub const COMPOSTABLE: DataComponentType<Compostable> =
     DataComponentType::new(Identifier::vanilla_static("compostable"));
@@ -859,25 +863,27 @@ pub fn register_vanilla_data_components(registry: &mut DataComponentRegistry) {
     registry.register(BLOCK_TRANSFORMER);
     // 44: villager_food
     registry.register(VILLAGER_FOOD);
-    // 45: stored_enchantments
+    // 45: dispense_behavior
+    registry.register(DISPENSE_BEHAVIOR);
+    // 46: stored_enchantments
     registry.register(STORED_ENCHANTMENTS);
-    // 46: dye
+    // 47: dye
     registry.register(DYE);
-    // 47: dyed_color
+    // 48: dyed_color
     registry.register(DYED_COLOR);
-    // 48: map_id
+    // 49: map_id
     registry.register(MAP_ID);
-    // 49: map_decorations
+    // 50: map_decorations
     registry.register(MAP_DECORATIONS);
-    // 50: map_post_processing
+    // 51: map_post_processing
     registry.register_transient(MAP_POST_PROCESSING);
-    // 51: charged_projectiles
+    // 52: charged_projectiles
     registry.register_validated(CHARGED_PROJECTILES);
-    // 52: bundle_contents
+    // 53: bundle_contents
     registry.register_validated(BUNDLE_CONTENTS);
-    // 53: potion_contents
+    // 54: potion_contents
     registry.register(POTION_CONTENTS);
-    // 54: potion_duration_scale
+    // 55: potion_duration_scale
     registry.register_with_codecs(
         POTION_DURATION_SCALE,
         float_reader,
@@ -885,29 +891,29 @@ pub fn register_vanilla_data_components(registry: &mut DataComponentRegistry) {
         potion_duration_scale_nbt_reader,
         potion_duration_scale_nbt_writer,
     );
-    // 55: suspicious_stew_effects
+    // 56: suspicious_stew_effects
     registry.register(SUSPICIOUS_STEW_EFFECTS);
-    // 56: writable_book_content
+    // 57: writable_book_content
     registry.register(WRITABLE_BOOK_CONTENT);
-    // 57: written_book_content
+    // 58: written_book_content
     registry.register(WRITTEN_BOOK_CONTENT);
-    // 58: trim
+    // 59: trim
     registry.register(TRIM);
-    // 59: debug_stick_state
+    // 60: debug_stick_state
     registry.register(DEBUG_STICK_STATE);
-    // 60: entity_data
+    // 61: entity_data
     registry.register(ENTITY_DATA);
-    // 61: bucket_entity_data
+    // 62: bucket_entity_data
     registry.register(BUCKET_ENTITY_DATA);
-    // 62: block_entity_data
+    // 63: block_entity_data
     registry.register(BLOCK_ENTITY_DATA);
-    // 63: instrument
+    // 64: instrument
     registry.register(INSTRUMENT);
-    // 64: provides_trim_material
+    // 65: provides_trim_material
     registry.register(PROVIDES_TRIM_MATERIAL);
-    // 65: ominous_bottle_amplifier
+    // 66: ominous_bottle_amplifier
     registry.register(OMINOUS_BOTTLE_AMPLIFIER);
-    // 66: jukebox_playable
+    // 67: jukebox_playable
     registry.register_with_codecs(
         JUKEBOX_PLAYABLE,
         jukebox_playable_network_reader,
@@ -915,15 +921,15 @@ pub fn register_vanilla_data_components(registry: &mut DataComponentRegistry) {
         jukebox_playable_nbt_reader,
         jukebox_playable_nbt_writer,
     );
-    // 67: provides_banner_patterns
+    // 68: provides_banner_patterns
     registry.register(PROVIDES_BANNER_PATTERNS);
-    // 68: recipes
+    // 69: recipes
     registry.register(RECIPES);
-    // 69: lodestone_tracker
+    // 70: lodestone_tracker
     registry.register(LODESTONE_TRACKER);
-    // 70: firework_explosion
+    // 71: firework_explosion
     registry.register(FIREWORK_EXPLOSION);
-    // 71: fireworks
+    // 72: fireworks
     registry.register_with_codecs(
         FIREWORKS,
         fireworks_network_reader,
@@ -931,81 +937,81 @@ pub fn register_vanilla_data_components(registry: &mut DataComponentRegistry) {
         fireworks_nbt_reader,
         fireworks_nbt_writer,
     );
-    // 72: profile
+    // 73: profile
     registry.register(PROFILE);
-    // 73: note_block_sound
+    // 74: note_block_sound
     registry.register(NOTE_BLOCK_SOUND);
-    // 74: banner_patterns
+    // 75: banner_patterns
     registry.register(BANNER_PATTERNS);
-    // 75: base_color
+    // 76: base_color
     registry.register(BASE_COLOR);
-    // 76: pot_decorations
+    // 77: pot_decorations
     registry.register(POT_DECORATIONS);
-    // 77: container
+    // 78: container
     registry.register_validated(CONTAINER);
-    // 78: block_state
+    // 79: block_state
     registry.register(BLOCK_STATE);
-    // 79: bees
+    // 80: bees
     registry.register(BEES);
-    // 80: sulfur_cube_content
+    // 81: sulfur_cube_content
     registry.register_validated(SULFUR_CUBE_CONTENT);
-    // 81: lock
+    // 82: lock
     registry.register(LOCK);
-    // 82: container_loot
+    // 83: container_loot
     registry.register(CONTAINER_LOOT);
-    // 83: break_sound
+    // 84: break_sound
     registry.register(BREAK_SOUND);
-    // 84: compostable
+    // 85: compostable
     registry.register(COMPOSTABLE);
-    // 85: cooking_fuel
+    // 86: cooking_fuel
     registry.register(COOKING_FUEL);
-    // 86: brewing_fuel
+    // 87: brewing_fuel
     registry.register(BREWING_FUEL);
-    // 87: mob_visibility
+    // 88: mob_visibility
     registry.register(MOB_VISIBILITY);
-    // 88: villager/variant
+    // 89: villager/variant
     registry.register(VILLAGER_VARIANT);
-    // 89: wolf/variant
+    // 90: wolf/variant
     registry.register(WOLF_VARIANT);
-    // 90: wolf/sound_variant
+    // 91: wolf/sound_variant
     registry.register(WOLF_SOUND_VARIANT);
-    // 91: wolf/collar
+    // 92: wolf/collar
     registry.register(WOLF_COLLAR);
-    // 92: fox/variant
+    // 93: fox/variant
     registry.register(FOX_VARIANT);
-    // 93: salmon/size
+    // 94: salmon/size
     registry.register(SALMON_SIZE);
-    // 94: parrot/variant
+    // 95: parrot/variant
     registry.register(PARROT_VARIANT);
-    // 95: tropical_fish/pattern
+    // 96: tropical_fish/pattern
     registry.register(TROPICAL_FISH_PATTERN);
-    // 96: tropical_fish/base_color
+    // 97: tropical_fish/base_color
     registry.register(TROPICAL_FISH_BASE_COLOR);
-    // 97: tropical_fish/pattern_color
+    // 98: tropical_fish/pattern_color
     registry.register(TROPICAL_FISH_PATTERN_COLOR);
-    // 98: mooshroom/variant
+    // 99: mooshroom/variant
     registry.register(MOOSHROOM_VARIANT);
-    // 99: rabbit/variant
+    // 100: rabbit/variant
     registry.register(RABBIT_VARIANT);
-    // 100: pig/variant
+    // 101: pig/variant
     registry.register(PIG_VARIANT);
-    // 101: pig/sound_variant
+    // 102: pig/sound_variant
     registry.register(PIG_SOUND_VARIANT);
-    // 102: cow/variant
+    // 103: cow/variant
     registry.register(COW_VARIANT);
-    // 103: cow/sound_variant
+    // 104: cow/sound_variant
     registry.register(COW_SOUND_VARIANT);
-    // 104: chicken/variant
+    // 105: chicken/variant
     registry.register(CHICKEN_VARIANT);
-    // 105: chicken/sound_variant
+    // 106: chicken/sound_variant
     registry.register(CHICKEN_SOUND_VARIANT);
-    // 106: zombie_nautilus/variant
+    // 107: zombie_nautilus/variant
     registry.register(ZOMBIE_NAUTILUS_VARIANT);
-    // 107: frog/variant
+    // 108: frog/variant
     registry.register(FROG_VARIANT);
-    // 108: horse/variant
+    // 109: horse/variant
     registry.register(HORSE_VARIANT);
-    // 109: painting/variant
+    // 110: painting/variant
     registry.register_with_codecs(
         PAINTING_VARIANT,
         painting_variant_network_reader,
@@ -1013,29 +1019,29 @@ pub fn register_vanilla_data_components(registry: &mut DataComponentRegistry) {
         painting_variant_nbt_reader,
         painting_variant_nbt_writer,
     );
-    // 110: llama/variant
+    // 111: llama/variant
     registry.register(LLAMA_VARIANT);
-    // 111: axolotl/variant
+    // 112: axolotl/variant
     registry.register(AXOLOTL_VARIANT);
-    // 112: cat/variant
+    // 113: cat/variant
     registry.register(CAT_VARIANT);
-    // 113: cat/sound_variant
+    // 114: cat/sound_variant
     registry.register(CAT_SOUND_VARIANT);
-    // 114: cat/collar
+    // 115: cat/collar
     registry.register(CAT_COLLAR);
-    // 115: sheep/color
+    // 116: sheep/color
     registry.register(SHEEP_COLOR);
-    // 116: shulker/color
+    // 117: shulker/color
     registry.register(SHULKER_COLOR);
-    // 117: provides_pottery_pattern
+    // 118: provides_pottery_pattern
     registry.register(PROVIDES_POTTERY_PATTERN);
-    // 118: sign_text_front
+    // 119: sign_text_front
     registry.register(SIGN_TEXT_FRONT);
-    // 119: sign_text_back
+    // 120: sign_text_back
     registry.register(SIGN_TEXT_BACK);
-    // 120: waxed
+    // 121: waxed
     register_stream_unit!(registry, WAXED);
-    // 121: cushion/color
+    // 122: cushion/color
     registry.register(CUSHION_COLOR);
 }
 

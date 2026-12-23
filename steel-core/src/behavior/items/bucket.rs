@@ -180,7 +180,11 @@ fn use_filled_bucket(fluid: FluidRef, context: &mut UseItemContext) -> Interacti
         let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
         let is_liquid_container = state.is_liquid_container();
         let can_place_liquid = is_liquid_container
-            && behavior.can_place_liquid_with_player(state, fluid, Some(context.player));
+            && behavior.can_place_liquid_with_player(
+                state,
+                FluidState::source(fluid),
+                Some(context.player),
+            );
         let can_replace = state.can_be_replaced_by_fluid(fluid);
 
         if !can_replace && !can_place_liquid {
@@ -190,6 +194,9 @@ fn use_filled_bucket(fluid: FluidRef, context: &mut UseItemContext) -> Interacti
         // Water-tagged fluids fizz out where water evaporates (e.g. the Nether).
         // TODO: Read the per-position WATER_EVAPORATES attribute once Steel has environment attributes.
         if is_water_fluid(fluid) && context.world.dimension_type.water_evaporates {
+            if !context.world.is_in_valid_bounds(pos) {
+                return false;
+            }
             context
                 .world
                 .level_event(level_events::PARTICLES_WATER_EVAPORATING, pos, 0, None);

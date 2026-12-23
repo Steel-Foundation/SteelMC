@@ -4878,7 +4878,7 @@
       "is_pickable": false,
       "can_be_collided_with": false,
       "is_pushed_by_fluid": true,
-      "can_freeze": true,
+      "can_freeze": false,
       "can_be_hit_by_projectile": false,
       "piston_push_reaction": "PUSH_PULL",
       "is_sensitive_to_water": false,
@@ -6142,7 +6142,7 @@
       "is_pickable": false,
       "can_be_collided_with": false,
       "is_pushed_by_fluid": true,
-      "can_freeze": true,
+      "can_freeze": false,
       "can_be_hit_by_projectile": false,
       "piston_push_reaction": "PUSH_PULL",
       "is_sensitive_to_water": false,
@@ -11884,6 +11884,14 @@
               "serializer_id": 8,
               "serializer": "boolean",
               "default_value": false
+            },
+            {
+              "index": 19,
+              "name": "frostbite_conversion_id",
+              "accessor_field": "DATA_FROSTBITE_CONVERSION_ID",
+              "serializer_id": 8,
+              "serializer": "boolean",
+              "default_value": false
             }
           ]
         }
@@ -11926,7 +11934,7 @@
       "is_pickable": false,
       "can_be_collided_with": false,
       "is_pushed_by_fluid": true,
-      "can_freeze": true,
+      "can_freeze": false,
       "can_be_hit_by_projectile": false,
       "piston_push_reaction": "PUSH_PULL",
       "is_sensitive_to_water": false,
@@ -16176,6 +16184,394 @@
   },
   {
     "id": 57,
+    "name": "frostbite",
+    "width": 0.6,
+    "height": 1.95,
+    "eye_height": 1.74,
+    "fixed": false,
+    "attachments": {
+      "passenger": [
+        {
+          "x": 0.0,
+          "y": 2.012500047683716,
+          "z": 0.0
+        }
+      ],
+      "vehicle": [
+        {
+          "x": 0.0,
+          "y": 0.699999988079071,
+          "z": 0.0
+        }
+      ],
+      "name_tag": [
+        {
+          "x": 0.0,
+          "y": 1.9500000476837158,
+          "z": 0.0
+        }
+      ],
+      "warden_chest": [
+        {
+          "x": 0.0,
+          "y": 0.9750000238418579,
+          "z": 0.0
+        }
+      ]
+    },
+    "java_class": "net.minecraft.world.entity.monster.zombie.Frostbite",
+    "class_hierarchy": [
+      {
+        "java_class": "net.minecraft.world.entity.Entity",
+        "simple_name": "Entity"
+      },
+      {
+        "java_class": "net.minecraft.world.entity.LivingEntity",
+        "simple_name": "LivingEntity"
+      },
+      {
+        "java_class": "net.minecraft.world.entity.Mob",
+        "simple_name": "Mob"
+      },
+      {
+        "java_class": "net.minecraft.world.entity.PathfinderMob",
+        "simple_name": "PathfinderMob"
+      },
+      {
+        "java_class": "net.minecraft.world.entity.monster.Monster",
+        "simple_name": "Monster"
+      },
+      {
+        "java_class": "net.minecraft.world.entity.monster.zombie.Zombie",
+        "simple_name": "Zombie"
+      },
+      {
+        "java_class": "net.minecraft.world.entity.monster.zombie.RangedZombie",
+        "simple_name": "RangedZombie"
+      },
+      {
+        "java_class": "net.minecraft.world.entity.monster.zombie.Frostbite",
+        "simple_name": "Frostbite"
+      }
+    ],
+    "baby_dimensions": {
+      "width": 0.49,
+      "height": 0.98,
+      "eye_height": 0.775,
+      "attachments": {
+        "passenger": [
+          {
+            "x": 0.0,
+            "y": 0.9800000190734863,
+            "z": 0.0
+          }
+        ],
+        "vehicle": [
+          {
+            "x": 0.0,
+            "y": 0.1875,
+            "z": 0.0
+          }
+        ],
+        "name_tag": [
+          {
+            "x": 0.0,
+            "y": 0.9800000190734863,
+            "z": 0.0
+          }
+        ],
+        "warden_chest": [
+          {
+            "x": 0.0,
+            "y": 0.49000000953674316,
+            "z": 0.0
+          }
+        ]
+      }
+    },
+    "mob_category": "MONSTER",
+    "client_tracking_range": 8,
+    "update_interval": 3,
+    "fire_immune": false,
+    "summonable": true,
+    "allowed_in_peaceful": false,
+    "can_serialize": true,
+    "only_op_can_set_nbt": false,
+    "can_spawn_far_from_player": false,
+    "synched_data": {
+      "java_class": "net.minecraft.world.entity.monster.zombie.Frostbite",
+      "class_hierarchy": [
+        {
+          "java_class": "net.minecraft.world.entity.Entity",
+          "simple_name": "Entity"
+        },
+        {
+          "java_class": "net.minecraft.world.entity.LivingEntity",
+          "simple_name": "LivingEntity"
+        },
+        {
+          "java_class": "net.minecraft.world.entity.Mob",
+          "simple_name": "Mob"
+        },
+        {
+          "java_class": "net.minecraft.world.entity.PathfinderMob",
+          "simple_name": "PathfinderMob"
+        },
+        {
+          "java_class": "net.minecraft.world.entity.monster.Monster",
+          "simple_name": "Monster"
+        },
+        {
+          "java_class": "net.minecraft.world.entity.monster.zombie.Zombie",
+          "simple_name": "Zombie"
+        },
+        {
+          "java_class": "net.minecraft.world.entity.monster.zombie.RangedZombie",
+          "simple_name": "RangedZombie"
+        },
+        {
+          "java_class": "net.minecraft.world.entity.monster.zombie.Frostbite",
+          "simple_name": "Frostbite"
+        }
+      ],
+      "layers": [
+        {
+          "java_class": "net.minecraft.world.entity.Entity",
+          "simple_name": "Entity",
+          "fields": [
+            {
+              "index": 0,
+              "name": "shared_flags_id",
+              "accessor_field": "DATA_SHARED_FLAGS_ID",
+              "serializer_id": 0,
+              "serializer": "byte",
+              "default_value": 0
+            },
+            {
+              "index": 1,
+              "name": "air_supply_id",
+              "accessor_field": "DATA_AIR_SUPPLY_ID",
+              "serializer_id": 1,
+              "serializer": "int",
+              "default_value": 300
+            },
+            {
+              "index": 2,
+              "name": "custom_name",
+              "accessor_field": "DATA_CUSTOM_NAME",
+              "serializer_id": 6,
+              "serializer": "optional_component",
+              "default_value": {
+                "present": false
+              }
+            },
+            {
+              "index": 3,
+              "name": "custom_name_visible",
+              "accessor_field": "DATA_CUSTOM_NAME_VISIBLE",
+              "serializer_id": 8,
+              "serializer": "boolean",
+              "default_value": false
+            },
+            {
+              "index": 4,
+              "name": "silent",
+              "accessor_field": "DATA_SILENT",
+              "serializer_id": 8,
+              "serializer": "boolean",
+              "default_value": false
+            },
+            {
+              "index": 5,
+              "name": "no_gravity",
+              "accessor_field": "DATA_NO_GRAVITY",
+              "serializer_id": 8,
+              "serializer": "boolean",
+              "default_value": false
+            },
+            {
+              "index": 6,
+              "name": "pose",
+              "accessor_field": "DATA_POSE",
+              "serializer_id": 20,
+              "serializer": "pose",
+              "default_value": "STANDING"
+            },
+            {
+              "index": 7,
+              "name": "ticks_frozen",
+              "accessor_field": "DATA_TICKS_FROZEN",
+              "serializer_id": 1,
+              "serializer": "int",
+              "default_value": 0
+            }
+          ]
+        },
+        {
+          "java_class": "net.minecraft.world.entity.LivingEntity",
+          "simple_name": "LivingEntity",
+          "fields": [
+            {
+              "index": 8,
+              "name": "living_entity_flags",
+              "accessor_field": "DATA_LIVING_ENTITY_FLAGS",
+              "serializer_id": 0,
+              "serializer": "byte",
+              "default_value": 0
+            },
+            {
+              "index": 9,
+              "name": "health_id",
+              "accessor_field": "DATA_HEALTH_ID",
+              "serializer_id": 3,
+              "serializer": "float",
+              "default_value": 1.0
+            },
+            {
+              "index": 10,
+              "name": "effect_particles",
+              "accessor_field": "DATA_EFFECT_PARTICLES",
+              "serializer_id": 17,
+              "serializer": "particles",
+              "default_value": []
+            },
+            {
+              "index": 11,
+              "name": "effect_ambience_id",
+              "accessor_field": "DATA_EFFECT_AMBIENCE_ID",
+              "serializer_id": 8,
+              "serializer": "boolean",
+              "default_value": false
+            },
+            {
+              "index": 12,
+              "name": "arrow_count_id",
+              "accessor_field": "DATA_ARROW_COUNT_ID",
+              "serializer_id": 1,
+              "serializer": "int",
+              "default_value": 0
+            },
+            {
+              "index": 13,
+              "name": "stinger_count_id",
+              "accessor_field": "DATA_STINGER_COUNT_ID",
+              "serializer_id": 1,
+              "serializer": "int",
+              "default_value": 0
+            },
+            {
+              "index": 14,
+              "name": "sleeping_pos_id",
+              "accessor_field": "SLEEPING_POS_ID",
+              "serializer_id": 11,
+              "serializer": "optional_block_pos",
+              "default_value": {
+                "present": false
+              }
+            }
+          ]
+        },
+        {
+          "java_class": "net.minecraft.world.entity.Mob",
+          "simple_name": "Mob",
+          "fields": [
+            {
+              "index": 15,
+              "name": "mob_flags_id",
+              "accessor_field": "DATA_MOB_FLAGS_ID",
+              "serializer_id": 0,
+              "serializer": "byte",
+              "default_value": 0
+            }
+          ]
+        },
+        {
+          "java_class": "net.minecraft.world.entity.monster.zombie.Zombie",
+          "simple_name": "Zombie",
+          "fields": [
+            {
+              "index": 16,
+              "name": "baby_id",
+              "accessor_field": "DATA_BABY_ID",
+              "serializer_id": 8,
+              "serializer": "boolean",
+              "default_value": false
+            },
+            {
+              "index": 17,
+              "name": "special_type_id",
+              "accessor_field": "DATA_SPECIAL_TYPE_ID",
+              "serializer_id": 1,
+              "serializer": "int",
+              "default_value": 0
+            },
+            {
+              "index": 18,
+              "name": "drowned_conversion_id",
+              "accessor_field": "DATA_DROWNED_CONVERSION_ID",
+              "serializer_id": 8,
+              "serializer": "boolean",
+              "default_value": false
+            },
+            {
+              "index": 19,
+              "name": "frostbite_conversion_id",
+              "accessor_field": "DATA_FROSTBITE_CONVERSION_ID",
+              "serializer_id": 8,
+              "serializer": "boolean",
+              "default_value": false
+            }
+          ]
+        }
+      ]
+    },
+    "attributes": {
+      "max_health": 24.0,
+      "follow_range": 35.0,
+      "knockback_resistance": 0.0,
+      "movement_speed": 0.20999999344348907,
+      "attack_damage": 3.0,
+      "attack_knockback": 0.0,
+      "armor": 2.0,
+      "armor_toughness": 0.0,
+      "max_absorption": 0.0,
+      "spawn_reinforcements": 0.0,
+      "jump_strength": 0.41999998688697815,
+      "gravity": 0.08,
+      "safe_fall_distance": 3.0,
+      "fall_damage_multiplier": 1.0,
+      "scale": 1.0,
+      "step_height": 0.6,
+      "entity_interaction_range": 3.0,
+      "oxygen_bonus": 0.0,
+      "water_movement_efficiency": 0.0,
+      "burning_time": 1.0,
+      "explosion_knockback_resistance": 0.0,
+      "movement_efficiency": 0.0,
+      "camera_distance": 4.0,
+      "waypoint_transmit_range": 0.0,
+      "bounciness": 0.0,
+      "air_drag_modifier": 1.0,
+      "friction_modifier": 1.0,
+      "name_tag_distance": 64.0,
+      "below_name_distance": 10.0
+    },
+    "flags": {
+      "is_pushable": false,
+      "is_attackable": true,
+      "is_pickable": false,
+      "can_be_collided_with": false,
+      "is_pushed_by_fluid": true,
+      "can_freeze": false,
+      "can_be_hit_by_projectile": false,
+      "piston_push_reaction": "PUSH_PULL",
+      "is_sensitive_to_water": false,
+      "can_breathe_underwater": true,
+      "can_be_seen_as_enemy": false
+    }
+  },
+  {
+    "id": 58,
     "name": "furnace_minecart",
     "width": 0.98,
     "height": 0.7,
@@ -16414,7 +16810,7 @@
     }
   },
   {
-    "id": 58,
+    "id": 59,
     "name": "ghast",
     "width": 4.0,
     "height": 4.0,
@@ -16710,7 +17106,7 @@
     }
   },
   {
-    "id": 59,
+    "id": 60,
     "name": "happy_ghast",
     "width": 4.0,
     "height": 4.0,
@@ -17126,7 +17522,7 @@
     }
   },
   {
-    "id": 60,
+    "id": 61,
     "name": "giant",
     "width": 3.6,
     "height": 12.0,
@@ -17424,7 +17820,7 @@
     }
   },
   {
-    "id": 61,
+    "id": 62,
     "name": "glow_item_frame",
     "width": 0.5,
     "height": 0.5,
@@ -17639,7 +18035,7 @@
     }
   },
   {
-    "id": 62,
+    "id": 63,
     "name": "glow_squid",
     "width": 0.8,
     "height": 0.8,
@@ -18023,7 +18419,7 @@
     }
   },
   {
-    "id": 63,
+    "id": 64,
     "name": "goat",
     "width": 0.9,
     "height": 1.3,
@@ -18417,7 +18813,7 @@
     }
   },
   {
-    "id": 64,
+    "id": 65,
     "name": "guardian",
     "width": 0.85,
     "height": 0.85,
@@ -18737,7 +19133,7 @@
     }
   },
   {
-    "id": 65,
+    "id": 66,
     "name": "hoglin",
     "width": 1.3964844,
     "height": 1.4,
@@ -19114,7 +19510,7 @@
     }
   },
   {
-    "id": 66,
+    "id": 67,
     "name": "hopper_minecart",
     "width": 0.98,
     "height": 0.7,
@@ -19347,7 +19743,7 @@
     }
   },
   {
-    "id": 67,
+    "id": 68,
     "name": "horse",
     "width": 1.3964844,
     "height": 1.6,
@@ -19746,7 +20142,7 @@
     }
   },
   {
-    "id": 68,
+    "id": 69,
     "name": "husk",
     "width": 0.6,
     "height": 1.95,
@@ -20067,6 +20463,14 @@
               "serializer_id": 8,
               "serializer": "boolean",
               "default_value": false
+            },
+            {
+              "index": 19,
+              "name": "frostbite_conversion_id",
+              "accessor_field": "DATA_FROSTBITE_CONVERSION_ID",
+              "serializer_id": 8,
+              "serializer": "boolean",
+              "default_value": false
             }
           ]
         }
@@ -20109,7 +20513,7 @@
       "is_pickable": false,
       "can_be_collided_with": false,
       "is_pushed_by_fluid": true,
-      "can_freeze": true,
+      "can_freeze": false,
       "can_be_hit_by_projectile": false,
       "piston_push_reaction": "PUSH_PULL",
       "is_sensitive_to_water": false,
@@ -20118,7 +20522,211 @@
     }
   },
   {
-    "id": 69,
+    "id": 70,
+    "name": "ice_ball",
+    "width": 0.25,
+    "height": 0.25,
+    "eye_height": 0.2125,
+    "fixed": false,
+    "attachments": {
+      "passenger": [
+        {
+          "x": 0.0,
+          "y": 0.25,
+          "z": 0.0
+        }
+      ],
+      "vehicle": [
+        {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        }
+      ],
+      "name_tag": [
+        {
+          "x": 0.0,
+          "y": 0.25,
+          "z": 0.0
+        }
+      ],
+      "warden_chest": [
+        {
+          "x": 0.0,
+          "y": 0.125,
+          "z": 0.0
+        }
+      ]
+    },
+    "java_class": "net.minecraft.world.entity.projectile.throwableitemprojectile.IceBall",
+    "class_hierarchy": [
+      {
+        "java_class": "net.minecraft.world.entity.Entity",
+        "simple_name": "Entity"
+      },
+      {
+        "java_class": "net.minecraft.world.entity.projectile.Projectile",
+        "simple_name": "Projectile"
+      },
+      {
+        "java_class": "net.minecraft.world.entity.projectile.ThrowableProjectile",
+        "simple_name": "ThrowableProjectile"
+      },
+      {
+        "java_class": "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile",
+        "simple_name": "ThrowableItemProjectile"
+      },
+      {
+        "java_class": "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableBallProjectile",
+        "simple_name": "ThrowableBallProjectile"
+      },
+      {
+        "java_class": "net.minecraft.world.entity.projectile.throwableitemprojectile.IceBall",
+        "simple_name": "IceBall"
+      }
+    ],
+    "mob_category": "MISC",
+    "client_tracking_range": 4,
+    "update_interval": 10,
+    "fire_immune": false,
+    "summonable": true,
+    "allowed_in_peaceful": true,
+    "can_serialize": true,
+    "only_op_can_set_nbt": false,
+    "can_spawn_far_from_player": true,
+    "synched_data": {
+      "java_class": "net.minecraft.world.entity.projectile.throwableitemprojectile.IceBall",
+      "class_hierarchy": [
+        {
+          "java_class": "net.minecraft.world.entity.Entity",
+          "simple_name": "Entity"
+        },
+        {
+          "java_class": "net.minecraft.world.entity.projectile.Projectile",
+          "simple_name": "Projectile"
+        },
+        {
+          "java_class": "net.minecraft.world.entity.projectile.ThrowableProjectile",
+          "simple_name": "ThrowableProjectile"
+        },
+        {
+          "java_class": "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile",
+          "simple_name": "ThrowableItemProjectile"
+        },
+        {
+          "java_class": "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableBallProjectile",
+          "simple_name": "ThrowableBallProjectile"
+        },
+        {
+          "java_class": "net.minecraft.world.entity.projectile.throwableitemprojectile.IceBall",
+          "simple_name": "IceBall"
+        }
+      ],
+      "layers": [
+        {
+          "java_class": "net.minecraft.world.entity.Entity",
+          "simple_name": "Entity",
+          "fields": [
+            {
+              "index": 0,
+              "name": "shared_flags_id",
+              "accessor_field": "DATA_SHARED_FLAGS_ID",
+              "serializer_id": 0,
+              "serializer": "byte",
+              "default_value": 0
+            },
+            {
+              "index": 1,
+              "name": "air_supply_id",
+              "accessor_field": "DATA_AIR_SUPPLY_ID",
+              "serializer_id": 1,
+              "serializer": "int",
+              "default_value": 300
+            },
+            {
+              "index": 2,
+              "name": "custom_name",
+              "accessor_field": "DATA_CUSTOM_NAME",
+              "serializer_id": 6,
+              "serializer": "optional_component",
+              "default_value": {
+                "present": false
+              }
+            },
+            {
+              "index": 3,
+              "name": "custom_name_visible",
+              "accessor_field": "DATA_CUSTOM_NAME_VISIBLE",
+              "serializer_id": 8,
+              "serializer": "boolean",
+              "default_value": false
+            },
+            {
+              "index": 4,
+              "name": "silent",
+              "accessor_field": "DATA_SILENT",
+              "serializer_id": 8,
+              "serializer": "boolean",
+              "default_value": false
+            },
+            {
+              "index": 5,
+              "name": "no_gravity",
+              "accessor_field": "DATA_NO_GRAVITY",
+              "serializer_id": 8,
+              "serializer": "boolean",
+              "default_value": false
+            },
+            {
+              "index": 6,
+              "name": "pose",
+              "accessor_field": "DATA_POSE",
+              "serializer_id": 20,
+              "serializer": "pose",
+              "default_value": "STANDING"
+            },
+            {
+              "index": 7,
+              "name": "ticks_frozen",
+              "accessor_field": "DATA_TICKS_FROZEN",
+              "serializer_id": 1,
+              "serializer": "int",
+              "default_value": 0
+            }
+          ]
+        },
+        {
+          "java_class": "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile",
+          "simple_name": "ThrowableItemProjectile",
+          "fields": [
+            {
+              "index": 8,
+              "name": "item_stack",
+              "accessor_field": "DATA_ITEM_STACK",
+              "serializer_id": 7,
+              "serializer": "item_stack",
+              "default_value": {
+                "item": "minecraft:ice_ball",
+                "count": 1
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "flags": {
+      "is_pushable": false,
+      "is_attackable": true,
+      "is_pickable": false,
+      "can_be_collided_with": false,
+      "is_pushed_by_fluid": true,
+      "can_freeze": true,
+      "can_be_hit_by_projectile": false,
+      "piston_push_reaction": "PUSH_PULL"
+    }
+  },
+  {
+    "id": 71,
     "name": "illusioner",
     "width": 0.6,
     "height": 1.95,
@@ -20476,7 +21084,7 @@
     }
   },
   {
-    "id": 70,
+    "id": 72,
     "name": "interaction",
     "width": 0.0,
     "height": 0.0,
@@ -20661,7 +21269,7 @@
     }
   },
   {
-    "id": 71,
+    "id": 73,
     "name": "iron_golem",
     "width": 1.4,
     "height": 2.7,
@@ -20973,7 +21581,7 @@
     }
   },
   {
-    "id": 72,
+    "id": 74,
     "name": "item",
     "width": 0.25,
     "height": 0.25,
@@ -21142,7 +21750,7 @@
     }
   },
   {
-    "id": 73,
+    "id": 75,
     "name": "item_display",
     "width": 0.0,
     "height": 0.0,
@@ -21471,7 +22079,7 @@
     }
   },
   {
-    "id": 74,
+    "id": 76,
     "name": "item_frame",
     "width": 0.5,
     "height": 0.5,
@@ -21678,7 +22286,7 @@
     }
   },
   {
-    "id": 75,
+    "id": 77,
     "name": "jungle_boat",
     "width": 1.375,
     "height": 0.5625,
@@ -21909,7 +22517,7 @@
     }
   },
   {
-    "id": 76,
+    "id": 78,
     "name": "jungle_chest_boat",
     "width": 1.375,
     "height": 0.5625,
@@ -22148,7 +22756,7 @@
     }
   },
   {
-    "id": 77,
+    "id": 79,
     "name": "leash_knot",
     "width": 0.375,
     "height": 0.5,
@@ -22311,7 +22919,7 @@
     }
   },
   {
-    "id": 78,
+    "id": 80,
     "name": "lightning_bolt",
     "width": 0.0,
     "height": 0.0,
@@ -22466,7 +23074,7 @@
     }
   },
   {
-    "id": 79,
+    "id": 81,
     "name": "llama",
     "width": 0.9,
     "height": 1.87,
@@ -22895,7 +23503,7 @@
     }
   },
   {
-    "id": 80,
+    "id": 82,
     "name": "llama_spit",
     "width": 0.25,
     "height": 0.25,
@@ -23058,7 +23666,7 @@
     }
   },
   {
-    "id": 81,
+    "id": 83,
     "name": "magma_cube",
     "width": 0.52,
     "height": 0.52,
@@ -23126,7 +23734,7 @@
       }
     ],
     "mob_category": "MONSTER",
-    "client_tracking_range": 8,
+    "client_tracking_range": 10,
     "update_interval": 3,
     "fire_immune": true,
     "summonable": true,
@@ -23400,7 +24008,7 @@
     }
   },
   {
-    "id": 82,
+    "id": 84,
     "name": "mangrove_boat",
     "width": 1.375,
     "height": 0.5625,
@@ -23631,7 +24239,7 @@
     }
   },
   {
-    "id": 83,
+    "id": 85,
     "name": "mangrove_chest_boat",
     "width": 1.375,
     "height": 0.5625,
@@ -23870,7 +24478,7 @@
     }
   },
   {
-    "id": 84,
+    "id": 86,
     "name": "mannequin",
     "width": 0.6,
     "height": 1.8,
@@ -24191,7 +24799,7 @@
     }
   },
   {
-    "id": 85,
+    "id": 87,
     "name": "marker",
     "width": 0.0,
     "height": 0.0,
@@ -24346,7 +24954,7 @@
     }
   },
   {
-    "id": 86,
+    "id": 88,
     "name": "minecart",
     "width": 0.98,
     "height": 0.7,
@@ -24571,7 +25179,7 @@
     }
   },
   {
-    "id": 87,
+    "id": 89,
     "name": "mooshroom",
     "width": 0.9,
     "height": 1.4,
@@ -24956,7 +25564,7 @@
     }
   },
   {
-    "id": 88,
+    "id": 90,
     "name": "mule",
     "width": 1.3964844,
     "height": 1.6,
@@ -25363,7 +25971,7 @@
     }
   },
   {
-    "id": 89,
+    "id": 91,
     "name": "nautilus",
     "width": 0.875,
     "height": 0.95,
@@ -25781,7 +26389,7 @@
     }
   },
   {
-    "id": 90,
+    "id": 92,
     "name": "oak_boat",
     "width": 1.375,
     "height": 0.5625,
@@ -26012,7 +26620,7 @@
     }
   },
   {
-    "id": 91,
+    "id": 93,
     "name": "oak_chest_boat",
     "width": 1.375,
     "height": 0.5625,
@@ -26251,7 +26859,7 @@
     }
   },
   {
-    "id": 92,
+    "id": 94,
     "name": "ocelot",
     "width": 0.6,
     "height": 0.7,
@@ -26629,7 +27237,7 @@
     }
   },
   {
-    "id": 93,
+    "id": 95,
     "name": "ominous_item_spawner",
     "width": 0.25,
     "height": 0.25,
@@ -26798,7 +27406,7 @@
     }
   },
   {
-    "id": 94,
+    "id": 96,
     "name": "painting",
     "width": 0.5,
     "height": 0.5,
@@ -26997,7 +27605,7 @@
     }
   },
   {
-    "id": 95,
+    "id": 97,
     "name": "pale_oak_boat",
     "width": 1.375,
     "height": 0.5625,
@@ -27228,7 +27836,7 @@
     }
   },
   {
-    "id": 96,
+    "id": 98,
     "name": "pale_oak_chest_boat",
     "width": 1.375,
     "height": 0.5625,
@@ -27467,7 +28075,7 @@
     }
   },
   {
-    "id": 97,
+    "id": 99,
     "name": "panda",
     "width": 1.3,
     "height": 1.25,
@@ -27885,7 +28493,7 @@
     }
   },
   {
-    "id": 98,
+    "id": 100,
     "name": "parched",
     "width": 0.6,
     "height": 1.99,
@@ -28182,7 +28790,7 @@
       "is_pickable": false,
       "can_be_collided_with": false,
       "is_pushed_by_fluid": true,
-      "can_freeze": true,
+      "can_freeze": false,
       "can_be_hit_by_projectile": false,
       "piston_push_reaction": "PUSH_PULL",
       "is_sensitive_to_water": false,
@@ -28191,7 +28799,7 @@
     }
   },
   {
-    "id": 99,
+    "id": 101,
     "name": "parrot",
     "width": 0.5,
     "height": 0.9,
@@ -28575,7 +29183,7 @@
     }
   },
   {
-    "id": 100,
+    "id": 102,
     "name": "phantom",
     "width": 0.9,
     "height": 0.5,
@@ -28862,7 +29470,7 @@
       "is_pickable": false,
       "can_be_collided_with": false,
       "is_pushed_by_fluid": true,
-      "can_freeze": true,
+      "can_freeze": false,
       "can_be_hit_by_projectile": false,
       "piston_push_reaction": "PUSH_PULL",
       "is_sensitive_to_water": false,
@@ -28871,7 +29479,7 @@
     }
   },
   {
-    "id": 101,
+    "id": 103,
     "name": "pig",
     "width": 0.9,
     "height": 0.9,
@@ -29264,7 +29872,7 @@
     }
   },
   {
-    "id": 102,
+    "id": 104,
     "name": "piglin",
     "width": 0.6,
     "height": 1.95,
@@ -29649,7 +30257,7 @@
     }
   },
   {
-    "id": 103,
+    "id": 105,
     "name": "piglin_brute",
     "width": 0.6,
     "height": 1.95,
@@ -29969,7 +30577,7 @@
     }
   },
   {
-    "id": 104,
+    "id": 106,
     "name": "pillager",
     "width": 0.6,
     "height": 1.95,
@@ -30319,7 +30927,7 @@
     }
   },
   {
-    "id": 105,
+    "id": 107,
     "name": "polar_bear",
     "width": 1.4,
     "height": 1.4,
@@ -30697,7 +31305,7 @@
     }
   },
   {
-    "id": 106,
+    "id": 108,
     "name": "poplar_boat",
     "width": 1.375,
     "height": 0.5625,
@@ -30928,7 +31536,7 @@
     }
   },
   {
-    "id": 107,
+    "id": 109,
     "name": "poplar_chest_boat",
     "width": 1.375,
     "height": 0.5625,
@@ -31167,7 +31775,7 @@
     }
   },
   {
-    "id": 108,
+    "id": 110,
     "name": "splash_potion",
     "width": 0.25,
     "height": 0.25,
@@ -31371,7 +31979,7 @@
     }
   },
   {
-    "id": 109,
+    "id": 111,
     "name": "lingering_potion",
     "width": 0.25,
     "height": 0.25,
@@ -31575,7 +32183,7 @@
     }
   },
   {
-    "id": 110,
+    "id": 112,
     "name": "pufferfish",
     "width": 0.7,
     "height": 0.7,
@@ -31908,7 +32516,7 @@
     }
   },
   {
-    "id": 111,
+    "id": 113,
     "name": "rabbit",
     "width": 0.49,
     "height": 0.6,
@@ -32286,7 +32894,7 @@
     }
   },
   {
-    "id": 112,
+    "id": 114,
     "name": "ravager",
     "width": 1.95,
     "height": 2.2,
@@ -32614,7 +33222,7 @@
     }
   },
   {
-    "id": 113,
+    "id": 115,
     "name": "salmon",
     "width": 0.7,
     "height": 0.4,
@@ -32955,7 +33563,7 @@
     }
   },
   {
-    "id": 114,
+    "id": 116,
     "name": "sheep",
     "width": 0.9,
     "height": 1.3,
@@ -33332,7 +33940,7 @@
     }
   },
   {
-    "id": 115,
+    "id": 117,
     "name": "shulker",
     "width": 1.0,
     "height": 1.0,
@@ -33659,7 +34267,7 @@
     }
   },
   {
-    "id": 116,
+    "id": 118,
     "name": "shulker_bullet",
     "width": 0.3125,
     "height": 0.3125,
@@ -33822,7 +34430,7 @@
     }
   },
   {
-    "id": 117,
+    "id": 119,
     "name": "silverfish",
     "width": 0.4,
     "height": 0.3,
@@ -34120,7 +34728,7 @@
     }
   },
   {
-    "id": 118,
+    "id": 120,
     "name": "skeleton",
     "width": 0.6,
     "height": 1.99,
@@ -34440,7 +35048,7 @@
     }
   },
   {
-    "id": 119,
+    "id": 121,
     "name": "skeleton_horse",
     "width": 1.3964844,
     "height": 1.6,
@@ -34816,7 +35424,7 @@
       "is_pickable": false,
       "can_be_collided_with": false,
       "is_pushed_by_fluid": true,
-      "can_freeze": true,
+      "can_freeze": false,
       "can_be_hit_by_projectile": false,
       "piston_push_reaction": "PUSH_PULL",
       "is_sensitive_to_water": false,
@@ -34825,7 +35433,7 @@
     }
   },
   {
-    "id": 120,
+    "id": 122,
     "name": "slime",
     "width": 0.52,
     "height": 0.52,
@@ -35167,7 +35775,7 @@
     }
   },
   {
-    "id": 121,
+    "id": 123,
     "name": "small_fireball",
     "width": 0.3125,
     "height": 0.3125,
@@ -35363,7 +35971,7 @@
     }
   },
   {
-    "id": 122,
+    "id": 124,
     "name": "sniffer",
     "width": 1.9,
     "height": 1.75,
@@ -35748,7 +36356,7 @@
     }
   },
   {
-    "id": 123,
+    "id": 125,
     "name": "snowball",
     "width": 0.25,
     "height": 0.25,
@@ -35803,6 +36411,10 @@
         "simple_name": "ThrowableItemProjectile"
       },
       {
+        "java_class": "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableBallProjectile",
+        "simple_name": "ThrowableBallProjectile"
+      },
+      {
         "java_class": "net.minecraft.world.entity.projectile.throwableitemprojectile.Snowball",
         "simple_name": "Snowball"
       }
@@ -35834,6 +36446,10 @@
         {
           "java_class": "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile",
           "simple_name": "ThrowableItemProjectile"
+        },
+        {
+          "java_class": "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableBallProjectile",
+          "simple_name": "ThrowableBallProjectile"
         },
         {
           "java_class": "net.minecraft.world.entity.projectile.throwableitemprojectile.Snowball",
@@ -35944,7 +36560,7 @@
     }
   },
   {
-    "id": 124,
+    "id": 126,
     "name": "snow_golem",
     "width": 0.7,
     "height": 1.9,
@@ -36255,7 +36871,7 @@
     }
   },
   {
-    "id": 125,
+    "id": 127,
     "name": "spawner_minecart",
     "width": 0.98,
     "height": 0.7,
@@ -36480,7 +37096,7 @@
     }
   },
   {
-    "id": 126,
+    "id": 128,
     "name": "spectral_arrow",
     "width": 0.5,
     "height": 0.5,
@@ -36681,7 +37297,7 @@
     }
   },
   {
-    "id": 127,
+    "id": 129,
     "name": "spider",
     "width": 1.4,
     "height": 0.9,
@@ -36993,7 +37609,7 @@
     }
   },
   {
-    "id": 128,
+    "id": 130,
     "name": "spruce_boat",
     "width": 1.375,
     "height": 0.5625,
@@ -37224,7 +37840,7 @@
     }
   },
   {
-    "id": 129,
+    "id": 131,
     "name": "spruce_chest_boat",
     "width": 1.375,
     "height": 0.5625,
@@ -37463,7 +38079,7 @@
     }
   },
   {
-    "id": 130,
+    "id": 132,
     "name": "squid",
     "width": 0.8,
     "height": 0.8,
@@ -37825,7 +38441,7 @@
     }
   },
   {
-    "id": 131,
+    "id": 133,
     "name": "stray",
     "width": 0.6,
     "height": 1.99,
@@ -38131,7 +38747,7 @@
     }
   },
   {
-    "id": 132,
+    "id": 134,
     "name": "strider",
     "width": 0.9,
     "height": 1.7,
@@ -38516,7 +39132,7 @@
     }
   },
   {
-    "id": 133,
+    "id": 135,
     "name": "sulfur_cube",
     "width": 0.49,
     "height": 0.49,
@@ -38915,7 +39531,7 @@
     }
   },
   {
-    "id": 134,
+    "id": 136,
     "name": "tadpole",
     "width": 0.4,
     "height": 0.3,
@@ -39249,7 +39865,7 @@
     }
   },
   {
-    "id": 135,
+    "id": 137,
     "name": "text_display",
     "width": 0.0,
     "height": 0.0,
@@ -39602,7 +40218,7 @@
     }
   },
   {
-    "id": 136,
+    "id": 138,
     "name": "tnt",
     "width": 0.98,
     "height": 0.98,
@@ -39779,7 +40395,7 @@
     }
   },
   {
-    "id": 137,
+    "id": 139,
     "name": "tnt_minecart",
     "width": 0.98,
     "height": 0.7,
@@ -40004,7 +40620,7 @@
     }
   },
   {
-    "id": 138,
+    "id": 140,
     "name": "trader_llama",
     "width": 0.9,
     "height": 1.87,
@@ -40441,7 +41057,7 @@
     }
   },
   {
-    "id": 139,
+    "id": 141,
     "name": "trident",
     "width": 0.5,
     "height": 0.5,
@@ -40664,7 +41280,7 @@
     }
   },
   {
-    "id": 140,
+    "id": 142,
     "name": "tropical_fish",
     "width": 0.5,
     "height": 0.4,
@@ -41005,7 +41621,7 @@
     }
   },
   {
-    "id": 141,
+    "id": 143,
     "name": "turtle",
     "width": 1.2,
     "height": 0.4,
@@ -41390,7 +42006,7 @@
     }
   },
   {
-    "id": 142,
+    "id": 144,
     "name": "vex",
     "width": 0.4,
     "height": 0.8,
@@ -41702,7 +42318,7 @@
     }
   },
   {
-    "id": 143,
+    "id": 145,
     "name": "villager",
     "width": 0.6,
     "height": 1.95,
@@ -42104,7 +42720,7 @@
     }
   },
   {
-    "id": 144,
+    "id": 146,
     "name": "vindicator",
     "width": 0.6,
     "height": 1.95,
@@ -42440,7 +43056,7 @@
     }
   },
   {
-    "id": 145,
+    "id": 147,
     "name": "wandering_trader",
     "width": 0.6,
     "height": 1.95,
@@ -42816,7 +43432,7 @@
     }
   },
   {
-    "id": 146,
+    "id": 148,
     "name": "warden",
     "width": 0.9,
     "height": 2.9,
@@ -43128,7 +43744,7 @@
     }
   },
   {
-    "id": 147,
+    "id": 149,
     "name": "wind_charge",
     "width": 0.3125,
     "height": 0.3125,
@@ -43307,7 +43923,7 @@
     }
   },
   {
-    "id": 148,
+    "id": 150,
     "name": "witch",
     "width": 0.6,
     "height": 1.95,
@@ -43649,7 +44265,7 @@
     }
   },
   {
-    "id": 149,
+    "id": 151,
     "name": "wither",
     "width": 0.9,
     "height": 3.5,
@@ -43986,7 +44602,7 @@
     }
   },
   {
-    "id": 150,
+    "id": 152,
     "name": "wither_skeleton",
     "width": 0.7,
     "height": 2.4,
@@ -44283,7 +44899,7 @@
       "is_pickable": false,
       "can_be_collided_with": false,
       "is_pushed_by_fluid": true,
-      "can_freeze": true,
+      "can_freeze": false,
       "can_be_hit_by_projectile": false,
       "piston_push_reaction": "PUSH_PULL",
       "is_sensitive_to_water": false,
@@ -44292,7 +44908,7 @@
     }
   },
   {
-    "id": 151,
+    "id": 153,
     "name": "wither_skull",
     "width": 0.3125,
     "height": 0.3125,
@@ -44477,7 +45093,7 @@
     }
   },
   {
-    "id": 152,
+    "id": 154,
     "name": "wolf",
     "width": 0.6,
     "height": 0.85,
@@ -44919,7 +45535,7 @@
     }
   },
   {
-    "id": 153,
+    "id": 155,
     "name": "zoglin",
     "width": 1.3964844,
     "height": 1.4,
@@ -45257,7 +45873,7 @@
       "is_pickable": false,
       "can_be_collided_with": false,
       "is_pushed_by_fluid": true,
-      "can_freeze": true,
+      "can_freeze": false,
       "can_be_hit_by_projectile": false,
       "piston_push_reaction": "PUSH_PULL",
       "is_sensitive_to_water": false,
@@ -45266,7 +45882,7 @@
     }
   },
   {
-    "id": 154,
+    "id": 156,
     "name": "zombie",
     "width": 0.6,
     "height": 1.95,
@@ -45579,6 +46195,14 @@
               "serializer_id": 8,
               "serializer": "boolean",
               "default_value": false
+            },
+            {
+              "index": 19,
+              "name": "frostbite_conversion_id",
+              "accessor_field": "DATA_FROSTBITE_CONVERSION_ID",
+              "serializer_id": 8,
+              "serializer": "boolean",
+              "default_value": false
             }
           ]
         }
@@ -45621,7 +46245,7 @@
       "is_pickable": false,
       "can_be_collided_with": false,
       "is_pushed_by_fluid": true,
-      "can_freeze": true,
+      "can_freeze": false,
       "can_be_hit_by_projectile": false,
       "piston_push_reaction": "PUSH_PULL",
       "is_sensitive_to_water": false,
@@ -45630,7 +46254,7 @@
     }
   },
   {
-    "id": 155,
+    "id": 157,
     "name": "zombie_horse",
     "width": 1.3964844,
     "height": 1.6,
@@ -46006,7 +46630,7 @@
       "is_pickable": false,
       "can_be_collided_with": false,
       "is_pushed_by_fluid": true,
-      "can_freeze": true,
+      "can_freeze": false,
       "can_be_hit_by_projectile": false,
       "piston_push_reaction": "PUSH_PULL",
       "is_sensitive_to_water": false,
@@ -46015,7 +46639,7 @@
     }
   },
   {
-    "id": 156,
+    "id": 158,
     "name": "zombie_nautilus",
     "width": 0.875,
     "height": 0.95,
@@ -46403,7 +47027,7 @@
       "is_pickable": false,
       "can_be_collided_with": false,
       "is_pushed_by_fluid": false,
-      "can_freeze": true,
+      "can_freeze": false,
       "can_be_hit_by_projectile": false,
       "piston_push_reaction": "PUSH_PULL",
       "is_sensitive_to_water": false,
@@ -46412,7 +47036,7 @@
     }
   },
   {
-    "id": 157,
+    "id": 159,
     "name": "zombie_villager",
     "width": 0.6,
     "height": 1.95,
@@ -46733,6 +47357,14 @@
               "serializer_id": 8,
               "serializer": "boolean",
               "default_value": false
+            },
+            {
+              "index": 19,
+              "name": "frostbite_conversion_id",
+              "accessor_field": "DATA_FROSTBITE_CONVERSION_ID",
+              "serializer_id": 8,
+              "serializer": "boolean",
+              "default_value": false
             }
           ]
         },
@@ -46741,7 +47373,7 @@
           "simple_name": "ZombieVillager",
           "fields": [
             {
-              "index": 19,
+              "index": 20,
               "name": "converting_id",
               "accessor_field": "DATA_CONVERTING_ID",
               "serializer_id": 8,
@@ -46749,7 +47381,7 @@
               "default_value": false
             },
             {
-              "index": 20,
+              "index": 21,
               "name": "villager_data",
               "accessor_field": "DATA_VILLAGER_DATA",
               "serializer_id": 18,
@@ -46762,7 +47394,7 @@
               "runtime_initializer": "random_villager_profession"
             },
             {
-              "index": 21,
+              "index": 22,
               "name": "villager_data_finalized",
               "accessor_field": "DATA_VILLAGER_DATA_FINALIZED",
               "serializer_id": 8,
@@ -46810,7 +47442,7 @@
       "is_pickable": false,
       "can_be_collided_with": false,
       "is_pushed_by_fluid": true,
-      "can_freeze": true,
+      "can_freeze": false,
       "can_be_hit_by_projectile": false,
       "piston_push_reaction": "PUSH_PULL",
       "is_sensitive_to_water": false,
@@ -46819,7 +47451,7 @@
     }
   },
   {
-    "id": 158,
+    "id": 160,
     "name": "zombified_piglin",
     "width": 0.6,
     "height": 1.95,
@@ -47140,6 +47772,14 @@
               "serializer_id": 8,
               "serializer": "boolean",
               "default_value": false
+            },
+            {
+              "index": 19,
+              "name": "frostbite_conversion_id",
+              "accessor_field": "DATA_FROSTBITE_CONVERSION_ID",
+              "serializer_id": 8,
+              "serializer": "boolean",
+              "default_value": false
             }
           ]
         }
@@ -47182,7 +47822,7 @@
       "is_pickable": false,
       "can_be_collided_with": false,
       "is_pushed_by_fluid": true,
-      "can_freeze": true,
+      "can_freeze": false,
       "can_be_hit_by_projectile": false,
       "piston_push_reaction": "PUSH_PULL",
       "is_sensitive_to_water": false,
@@ -47191,7 +47831,7 @@
     }
   },
   {
-    "id": 159,
+    "id": 161,
     "name": "player",
     "width": 0.6,
     "height": 1.8,
@@ -47518,7 +48158,7 @@
     }
   },
   {
-    "id": 160,
+    "id": 162,
     "name": "fishing_bobber",
     "width": 0.25,
     "height": 0.25,

@@ -272,462 +272,468 @@
     },
     {
       "id": 45,
-      "key": "minecraft:stored_enchantments",
+      "key": "minecraft:dispense_behavior",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
       "id": 46,
-      "key": "minecraft:dye",
+      "key": "minecraft:stored_enchantments",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
       "id": 47,
-      "key": "minecraft:dyed_color",
+      "key": "minecraft:dye",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
       "id": 48,
-      "key": "minecraft:map_id",
+      "key": "minecraft:dyed_color",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
       "id": 49,
-      "key": "minecraft:map_decorations",
+      "key": "minecraft:map_id",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
       "id": 50,
+      "key": "minecraft:map_decorations",
+      "persistent": true,
+      "ignore_swap_animation": false
+    },
+    {
+      "id": 51,
       "key": "minecraft:map_post_processing",
       "persistent": false,
       "ignore_swap_animation": false
     },
     {
-      "id": 51,
+      "id": 52,
       "key": "minecraft:charged_projectiles",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 52,
+      "id": 53,
       "key": "minecraft:bundle_contents",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 53,
+      "id": 54,
       "key": "minecraft:potion_contents",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 54,
+      "id": 55,
       "key": "minecraft:potion_duration_scale",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 55,
+      "id": 56,
       "key": "minecraft:suspicious_stew_effects",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 56,
+      "id": 57,
       "key": "minecraft:writable_book_content",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 57,
+      "id": 58,
       "key": "minecraft:written_book_content",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 58,
+      "id": 59,
       "key": "minecraft:trim",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 59,
+      "id": 60,
       "key": "minecraft:debug_stick_state",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 60,
+      "id": 61,
       "key": "minecraft:entity_data",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 61,
+      "id": 62,
       "key": "minecraft:bucket_entity_data",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 62,
+      "id": 63,
       "key": "minecraft:block_entity_data",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 63,
+      "id": 64,
       "key": "minecraft:instrument",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 64,
+      "id": 65,
       "key": "minecraft:provides_trim_material",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 65,
+      "id": 66,
       "key": "minecraft:ominous_bottle_amplifier",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 66,
+      "id": 67,
       "key": "minecraft:jukebox_playable",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 67,
+      "id": 68,
       "key": "minecraft:provides_banner_patterns",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 68,
+      "id": 69,
       "key": "minecraft:recipes",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 69,
+      "id": 70,
       "key": "minecraft:lodestone_tracker",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 70,
+      "id": 71,
       "key": "minecraft:firework_explosion",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 71,
+      "id": 72,
       "key": "minecraft:fireworks",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 72,
+      "id": 73,
       "key": "minecraft:profile",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 73,
+      "id": 74,
       "key": "minecraft:note_block_sound",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 74,
+      "id": 75,
       "key": "minecraft:banner_patterns",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 75,
+      "id": 76,
       "key": "minecraft:base_color",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 76,
+      "id": 77,
       "key": "minecraft:pot_decorations",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 77,
+      "id": 78,
       "key": "minecraft:container",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 78,
+      "id": 79,
       "key": "minecraft:block_state",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 79,
+      "id": 80,
       "key": "minecraft:bees",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 80,
+      "id": 81,
       "key": "minecraft:sulfur_cube_content",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 81,
+      "id": 82,
       "key": "minecraft:lock",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 82,
+      "id": 83,
       "key": "minecraft:container_loot",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 83,
+      "id": 84,
       "key": "minecraft:break_sound",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 84,
+      "id": 85,
       "key": "minecraft:compostable",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 85,
+      "id": 86,
       "key": "minecraft:cooking_fuel",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 86,
+      "id": 87,
       "key": "minecraft:brewing_fuel",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 87,
+      "id": 88,
       "key": "minecraft:mob_visibility",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 88,
+      "id": 89,
       "key": "minecraft:villager/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 89,
+      "id": 90,
       "key": "minecraft:wolf/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 90,
+      "id": 91,
       "key": "minecraft:wolf/sound_variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 91,
+      "id": 92,
       "key": "minecraft:wolf/collar",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 92,
+      "id": 93,
       "key": "minecraft:fox/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 93,
+      "id": 94,
       "key": "minecraft:salmon/size",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 94,
+      "id": 95,
       "key": "minecraft:parrot/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 95,
+      "id": 96,
       "key": "minecraft:tropical_fish/pattern",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 96,
+      "id": 97,
       "key": "minecraft:tropical_fish/base_color",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 97,
+      "id": 98,
       "key": "minecraft:tropical_fish/pattern_color",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 98,
+      "id": 99,
       "key": "minecraft:mooshroom/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 99,
+      "id": 100,
       "key": "minecraft:rabbit/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 100,
+      "id": 101,
       "key": "minecraft:pig/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 101,
+      "id": 102,
       "key": "minecraft:pig/sound_variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 102,
+      "id": 103,
       "key": "minecraft:cow/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 103,
+      "id": 104,
       "key": "minecraft:cow/sound_variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 104,
+      "id": 105,
       "key": "minecraft:chicken/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 105,
+      "id": 106,
       "key": "minecraft:chicken/sound_variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 106,
+      "id": 107,
       "key": "minecraft:zombie_nautilus/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 107,
+      "id": 108,
       "key": "minecraft:frog/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 108,
+      "id": 109,
       "key": "minecraft:horse/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 109,
+      "id": 110,
       "key": "minecraft:painting/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 110,
+      "id": 111,
       "key": "minecraft:llama/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 111,
+      "id": 112,
       "key": "minecraft:axolotl/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 112,
+      "id": 113,
       "key": "minecraft:cat/variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 113,
+      "id": 114,
       "key": "minecraft:cat/sound_variant",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 114,
+      "id": 115,
       "key": "minecraft:cat/collar",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 115,
+      "id": 116,
       "key": "minecraft:sheep/color",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 116,
+      "id": 117,
       "key": "minecraft:shulker/color",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 117,
+      "id": 118,
       "key": "minecraft:provides_pottery_pattern",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 118,
+      "id": 119,
       "key": "minecraft:sign_text_front",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 119,
+      "id": 120,
       "key": "minecraft:sign_text_back",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 120,
+      "id": 121,
       "key": "minecraft:waxed",
       "persistent": true,
       "ignore_swap_animation": false
     },
     {
-      "id": 121,
+      "id": 122,
       "key": "minecraft:cushion/color",
       "persistent": true,
       "ignore_swap_animation": false

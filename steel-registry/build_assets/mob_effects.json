@@ -605,5 +605,17 @@
       "regular_alpha": 255,
       "ambient_alpha": 38
     }
+  },
+  {
+    "id": 40,
+    "name": "freezing",
+    "category": "HARMFUL",
+    "color": 10415854,
+    "instantaneous": false,
+    "particle": {
+      "type": "minecraft:freezing",
+      "options_type": "simple"
+    },
+    "sound_on_added": "minecraft:event.mob_effect.freezing"
   }
 ]

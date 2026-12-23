@@ -8,7 +8,6 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         config: &SingleBlockPillarConfiguration,
         origin: BlockPos,
-        biome_zoom_seed: i64,
     ) -> bool {
         let mut pos = origin;
         while BlockStateProviderEvaluator::test_block_predicate(
@@ -32,14 +31,7 @@ impl FeatureDecorationRunner {
 
         pos = pos.relative(config.direction.opposite());
         if let Some(cap_feature) = &config.cap_feature {
-            Self::place_placed_feature_ref(
-                region,
-                registry,
-                random,
-                pos,
-                cap_feature,
-                biome_zoom_seed,
-            );
+            Self::place_placed_feature_ref(region, registry, random, pos, cap_feature);
         }
 
         true

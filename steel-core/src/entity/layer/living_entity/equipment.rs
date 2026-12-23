@@ -236,7 +236,7 @@ pub fn equip_sound<E: Parts>(
 ) -> Option<SoundEventRef> {
     let equippable = stack.get_equippable()?;
     (slot == equippable.slot)
-        .then(|| equippable.equip_sound.registry_ref())
+        .then(|| equippable.equip_sound.as_ref()?.registry_ref())
         .flatten()
 }
 
