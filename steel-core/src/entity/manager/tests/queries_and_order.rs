@@ -189,11 +189,12 @@ fn hard_collision_broad_phase_matches_full_scan_with_source_dependent_targets() 
         DVec3::new(2.0, 64.0, 1.0),
         source.id(),
     );
-    for entity in [
+    let insertion_order = [
         Arc::clone(&later_section),
         Arc::clone(&first_same_section),
         Arc::clone(&second_same_section),
-    ] {
+    ];
+    for entity in insertion_order {
         let entity: SharedEntity = entity;
         assert!(
             manager
