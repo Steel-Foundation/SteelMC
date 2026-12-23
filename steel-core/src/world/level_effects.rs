@@ -78,10 +78,7 @@ impl World {
     pub(super) fn recipient_within_64_blocks(player_pos: DVec3, event_pos: BlockPos) -> bool {
         const MAX_DISTANCE_SQ: f64 = 64.0 * 64.0;
 
-        let dx = f64::from(event_pos.x()) - player_pos.x;
-        let dy = f64::from(event_pos.y()) - player_pos.y;
-        let dz = f64::from(event_pos.z()) - player_pos.z;
-        dx * dx + dy * dy + dz * dz < MAX_DISTANCE_SQ
+        event_pos.0.as_dvec3().distance_squared(player_pos) < MAX_DISTANCE_SQ
     }
 
     /// Sends a particle distribution to every player within Vanilla's normal
@@ -557,11 +554,7 @@ impl World {
                 continue;
             }
             if let Some(player) = self.players.get_by_entity_id(entity_id) {
-                let player_pos = player.position();
-                let dx = player_pos.x - pos.x;
-                let dy = player_pos.y - pos.y;
-                let dz = player_pos.z - pos.z;
-                let dist_sq = dx * dx + dy * dy + dz * dz;
+                let dist_sq = player.position().distance_squared(pos);
 
                 if sound_is_within_range(sound, volume, dist_sq) {
                     player.connection.send_encoded(encoded.clone());

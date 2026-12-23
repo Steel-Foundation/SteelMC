@@ -1,6 +1,6 @@
 use std::f32::consts::{PI, TAU};
 
-use steel_math::trig;
+use steel_math::{length_squared_2d, trig};
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::value_providers::FloatProvider;
 
@@ -221,7 +221,7 @@ impl LargeDripstone {
     ) {
         for dx in -self.radius..=self.radius {
             for dz in -self.radius..=self.radius {
-                let current_radius = ((dx * dx + dz * dz) as f32).sqrt();
+                let current_radius = (length_squared_2d(dx, dz) as f32).sqrt();
                 if current_radius > self.radius as f32 {
                     continue;
                 }
