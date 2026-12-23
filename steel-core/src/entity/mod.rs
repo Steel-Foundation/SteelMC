@@ -208,10 +208,6 @@ pub(crate) const fn select_swimming_state(
     }
 }
 
-fn horizontal_distance(vector: DVec3) -> f64 {
-    (vector.x * vector.x + vector.z * vector.z).sqrt()
-}
-
 const fn world_aabb_center(aabb: WorldAabb) -> DVec3 {
     DVec3::new(
         f64::midpoint(aabb.min_x(), aabb.max_x()),
