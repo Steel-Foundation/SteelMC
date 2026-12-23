@@ -1,3 +1,5 @@
+use glam::Vec3Swizzles;
+
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::BlockStateProperties;
 use steel_utils::BlockPos;
@@ -131,7 +133,8 @@ impl DoorInteractGoal {
                 continue;
             };
             let door_pos = BlockPos::new(node.x, node.y + 1, node.z);
-            if distance_to_door_sqr(mob, door_pos) > DOOR_REACH_DISTANCE_SQR {
+            let offset = door_pos.0.as_dvec3() - mob.position();
+            if offset.xz().length_squared() > DOOR_REACH_DISTANCE_SQR {
                 continue;
             }
 
@@ -172,13 +175,6 @@ impl Goal for DoorInteractGoal {
     fn tick(&mut self, mob: &Mob<'_>) {
         Self::tick(self, mob);
     }
-}
-
-fn distance_to_door_sqr(mob: &Mob<'_>, door_pos: BlockPos) -> f64 {
-    let position = mob.position();
-    let dx = f64::from(door_pos.x()) - position.x;
-    let dz = f64::from(door_pos.z()) - position.z;
-    dx * dx + dz * dz
 }
 
 #[cfg(test)]
