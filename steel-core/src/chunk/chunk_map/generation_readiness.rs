@@ -6,6 +6,7 @@ use super::{
     is_entity_ticking, is_full,
 };
 use crate::chunk::chunk_ticket_manager::full_status;
+use crate::entity::EntityVisibility;
 use crate::world::World;
 
 struct TickingReadinessCandidate {
@@ -65,9 +66,8 @@ impl ChunkMap {
         if old != Some(level) {
             chunk_holder.update_highest_allowed_status(Some(level));
         }
-        if chunk_holder.try_chunk(ChunkStatus::Empty).is_some() {
+        if chunk_holder.try_chunk(ChunkStatus::Full).is_some() {
             let world = self.world_gen_context.world();
-            world.on_entity_chunk_loaded(pos);
             world.update_entity_chunk_visibility(pos, chunk_holder.entity_visibility());
         }
         if is_full(level) && !old.is_some_and(is_full) && chunk_holder.is_full_ready() {
@@ -88,9 +88,9 @@ impl ChunkMap {
         chunk_holder.set_simulation_level(None);
         chunk_holder.update_highest_allowed_status(None);
 
-        // Save dirty POIs, but leave the columns loaded (as vanilla does).
+        // Hide entities (queued for save+unload on tick) and flush dirty POIs.
         let world = self.world_gen_context.world();
-        world.on_entity_chunk_unload_start(pos);
+        world.update_entity_chunk_visibility(pos, EntityVisibility::Hidden);
         world.flush_poi_column(pos);
 
         if let Some(chunk) = chunk_holder.try_full_chunk() {
@@ -186,14 +186,24 @@ impl ChunkMap {
             neighborhood.take_dirty_counts()
         };
 
-        let mut activation_holders = activation_holders.into_values().collect::<Vec<_>>();
+        let activation_holders = activation_holders.into_values().collect::<Vec<_>>();
+        self.activate_full_holders(activation_holders);
+        Ok(self.apply_final_readiness(dirty))
+    }
+
+    fn activate_full_holders(&self, mut activation_holders: Vec<Arc<ChunkHolder>>) {
         // Vanilla runs each Full-load callback from the main-executor task whose
         // ordering depends on asynchronous completion history. Steel deliberately
         // stabilizes this load-only cross-chunk tie by packed chunk position while
         // retaining each chunk's native block-entity map order.
         activation_holders.sort_unstable_by_key(|holder| PackedChunkPos::from(holder.get_pos()));
+        let world = self.world_gen_context.world();
+        for holder in &activation_holders {
+            if holder.try_full_chunk().is_some() {
+                world.update_entity_chunk_visibility(holder.get_pos(), holder.entity_visibility());
+            }
+        }
         self.activate_block_entities(&activation_holders);
-        Ok(self.apply_final_readiness(dirty))
     }
 
     /// Rebuilds every gameplay ticking view from one optimized SCC traversal.
@@ -475,9 +485,11 @@ impl ChunkMap {
         }
         let dirty = rebuilt.take_dirty_counts();
         *self.full_neighborhood.lock() = rebuilt;
-        let mut activation_holders = active.iter().map(|(_, holder)| holder).collect::<Vec<_>>();
-        activation_holders.sort_unstable_by_key(|holder| PackedChunkPos::from(holder.get_pos()));
-        self.activate_block_entities(activation_holders);
+        let activation_holders = active
+            .into_iter()
+            .map(|(_, holder)| holder)
+            .collect::<Vec<_>>();
+        self.activate_full_holders(activation_holders);
         Ok(self.apply_final_readiness(dirty))
     }
 

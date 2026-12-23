@@ -9,7 +9,7 @@ use super::*;
 use crate::config::{DomainConfig, StorageSelection, WorldEntryConfig};
 use crate::level_data::LevelData;
 use crate::server::world_tick_workers::WorldTickWorkers;
-use crate::test_support::{TestEntity, test_domain};
+use crate::test_support::{TestEntity, save_and_close_world, test_domain};
 use crate::world::tick_scheduler::TickPriority;
 
 #[test]
@@ -253,9 +253,8 @@ fn game_time_startup_and_chunk_reload_use_the_configured_primary() {
                 server.worlds.advance_domain_game_times();
             }
             stop_game_time_test_worlds(&server).await;
-            let mut saved_chunks = 0;
             for world in server.worlds.values() {
-                world.cleanup(&mut saved_chunks).await;
+                save_and_close_world(world).await;
             }
             server.cancel_token.cancel();
             drop(server);

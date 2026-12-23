@@ -23,6 +23,8 @@ undescore = "undescore"
 convertable = "convertable"
 # Vanilla block name: OCHRE_FROGLIGHT.
 OCHRE = "OCHRE"
+# Entity region file magic bytes ("STLE" = Steel Entities).
+STLE = "STLE"
 
 [default.extend-identifiers]
 player_mode_customisation = "player_mode_customisation"

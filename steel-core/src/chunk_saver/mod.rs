@@ -5,20 +5,22 @@
 //!
 //! ## Format Overview
 //!
-//! Region files use a fixed 8KB header containing chunk locations, followed by
-//! 4KB-aligned sectors for chunk data. Only the header is kept in memory; chunk
-//! data is read on-demand via file seeking.
+//! Region files use a page-aligned 20KB header (4KB file header + 16KB unified location
+//! table) followed by `sector_size`-aligned payload sectors (4KB for chunks, 512B for
+//! POI/entity sidecars). Only the table is kept in memory; payloads are read on-demand via
+//! file seeking.
 //!
 //! ```text
-//! ┌─────────────────────────────────────────────────────┐
-//! │ Magic (4 bytes): "STLR"                             │
-//! │ Version (2 bytes) + Padding (2 bytes)               │
-//! ├─────────────────────────────────────────────────────┤
-//! │ Header: 1024 entries × 8 bytes = 8KB                │
-//! │   Each entry: offset (u32) + size (u24) + flags (u8)│
-//! ├─────────────────────────────────────────────────────┤
-//! │ Chunk data in 4KB sectors (zstd compressed)         │
-//! └─────────────────────────────────────────────────────┘
+//! ┌─────────────────────────────────────────────────────────────┐
+//! │ Sector 0 (4KB): Magic ("STLR"/"STLE"/"STLP") + Version +    │
+//! │                 Sector Size + Reserved                      │
+//! ├─────────────────────────────────────────────────────────────┤
+//! │ Sectors 1..=4 (16KB, page-aligned at offset 4096):          │
+//! │   1024 entries × 16 bytes:                                  │
+//! │   offset (u32) + size (u32) + timestamp (u32) + flags (u32) │
+//! ├─────────────────────────────────────────────────────────────┤
+//! │ Payload data in `sector_size` sectors (zstd + xxhash32)     │
+//! └─────────────────────────────────────────────────────────────┘
 //! ```
 //!
 //! ### Key Features
@@ -31,13 +33,16 @@
 //! - **zstd compression** per-chunk for good compression ratios
 
 mod bit_pack;
+pub mod column_region;
 mod format;
 mod ram_only;
+pub(crate) mod region_file;
 mod region_manager;
 pub mod registry;
 mod storage;
 mod structure_info;
 
+pub use column_region::{ColumnRegionStore, ColumnStorage};
 pub use format::*;
 pub use ram_only::*;
 pub use region_manager::*;

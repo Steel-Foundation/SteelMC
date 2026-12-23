@@ -67,8 +67,8 @@ impl EntityTable for BenchEntity {
 pub fn manager_with_entities(count: usize) -> WorldEntityManager {
     let manager = WorldEntityManager::new();
     let chunk = ChunkPos::new(0, 0);
-    let _ = manager.on_chunk_loaded(chunk);
     let _ = manager.update_chunk_visibility(chunk, EntityVisibility::Ticking);
+    manager.mark_chunk_loaded(chunk);
 
     for index in 0..count {
         let index = i32::try_from(index).expect("benchmark entity count fits in i32");

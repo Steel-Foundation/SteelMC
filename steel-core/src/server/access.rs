@@ -16,14 +16,19 @@ use rustc_hash::FxHashMap;
 use serde::de::Error as DeError;
 use serde::{Deserialize, Serialize};
 use text_components::{Modifier, TextComponent};
+use tokio::fs as async_fs;
 use uuid::Uuid;
 
-use steel_utils::locks::SyncRwLock;
+use steel_utils::atomic_file;
+use steel_utils::locks::{AsyncMutex, SyncRwLock};
+use steel_utils::saved_data::{DirtyRevision, SaveRevision};
 use steel_utils::translations::{
     MULTIPLAYER_DISCONNECT_BANNED, MULTIPLAYER_DISCONNECT_BANNED_EXPIRATION,
     MULTIPLAYER_DISCONNECT_BANNED_IP_EXPIRATION, MULTIPLAYER_DISCONNECT_BANNED_IP_REASON,
     MULTIPLAYER_DISCONNECT_BANNED_REASON, MULTIPLAYER_DISCONNECT_IP_BANNED,
 };
+
+use crate::save::SaveOutcome;
 
 const DATETIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S %z";
 const DISPLAY_DATETIME_FORMAT: &str = "%Y-%m-%d %H:%M %Z";
@@ -167,15 +172,15 @@ impl<K> Default for BanListFile<K> {
 pub struct BanList<K> {
     /// Active and not-yet-purged ban entries indexed by target.
     entries: FxHashMap<K, BanEntry<K>>,
-    /// Whether the list has been modified in memory since the last disk sync.
-    dirty: bool,
+    /// Revision-tracked dirty state so cancelled or failed saves stay dirty automatically.
+    dirty: DirtyRevision,
 }
 
 impl<K: Eq + Hash + Clone> Default for BanList<K> {
     fn default() -> Self {
         Self {
             entries: FxHashMap::default(),
-            dirty: false,
+            dirty: DirtyRevision::clean(),
         }
     }
 }
@@ -184,7 +189,7 @@ impl<K: Eq + Hash + Clone> BanList<K> {
     /// Insert ta new ban in the banList.
     ///
     /// Return false is a similar [`BanEntry`] already exist,
-    /// else, return true and set [`Self::dirty`] to true
+    /// else, return true and mark the list dirty.
     pub fn insert(&mut self, entry: BanEntry<K>) -> bool {
         let key = entry.target.clone();
         if let Some(existing) = self.entries.get(&key)
@@ -193,17 +198,17 @@ impl<K: Eq + Hash + Clone> BanList<K> {
             return false;
         }
         self.entries.insert(key, entry);
-        self.dirty = true;
+        self.dirty.mark_dirty();
         true
     }
 
     /// Remove a Ban Entry.
     ///
     /// Return false if `target` is not in an entry in [`Self::entries`].
-    /// Else, return true and set [`Self::dirty`] to true
+    /// Else, return true and mark the list dirty.
     pub fn remove(&mut self, target: &K) -> bool {
         if self.entries.remove(target).is_some() {
-            self.dirty = true;
+            self.dirty.mark_dirty();
             true
         } else {
             false
@@ -220,6 +225,25 @@ impl<K: Eq + Hash + Clone> BanList<K> {
         } else {
             Some(entry)
         }
+    }
+
+    /// Serializes the list along with its current revision when it has unsaved changes.
+    fn pending_toml(&self) -> io::Result<Option<(SaveRevision, String)>>
+    where
+        BanListFile<K>: Serialize,
+    {
+        let Some(revision) = self.dirty.pending() else {
+            return Ok(None);
+        };
+        let content = toml::to_string_pretty(&BanListFile {
+            entries: self.values(),
+        })
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        Ok(Some((revision, content)))
+    }
+
+    const fn mark_saved(&mut self, revision: SaveRevision) {
+        self.dirty.mark_saved(revision);
     }
 
     /// Get all the [`BanEntry<K>`], except the one who are expired.
@@ -250,6 +274,8 @@ struct AccessControlState {
 pub struct AccessControl {
     /// Read-write locked state containing the player and IP ban lists.
     state: SyncRwLock<AccessControlState>,
+    /// Serializes disk writes so concurrent saves cannot overwrite newer snapshots with older ones.
+    save_lock: AsyncMutex<()>,
 }
 
 impl Default for AccessControl {
@@ -267,6 +293,7 @@ impl AccessControl {
                 player_bans: BanList::default(),
                 ip_bans: BanList::default(),
             }),
+            save_lock: AsyncMutex::new(()),
         }
     }
 
@@ -278,27 +305,62 @@ impl AccessControl {
         state.ip_bans = Self::load_ban_list(BANNED_IPS_FILE);
     }
 
-    /// Saves only modified lists to disk. Intended for `/save-all` and server shutdown.
-    pub fn save_dirty(&self) {
-        let mut state = self.state.write();
+    /// Writes modified ban lists without holding the state lock across I/O.
+    ///
+    /// Each list saves independently; a failed write leaves that list dirty for the next save.
+    pub async fn save_dirty(&self) -> io::Result<()> {
+        let _save_guard = self.save_lock.lock().await;
+        let player_bans = self
+            .save_list_locked(BANNED_PLAYERS_FILE, |state| &mut state.player_bans)
+            .await;
+        let ip_bans = self
+            .save_list_locked(BANNED_IPS_FILE, |state| &mut state.ip_bans)
+            .await;
+        player_bans.and(ip_bans)
+    }
 
-        if state.player_bans.dirty {
-            let file = BanListFile {
-                entries: state.player_bans.values(),
-            };
-            if Self::write_toml(BANNED_PLAYERS_FILE, &file) {
-                state.player_bans.dirty = false;
-            }
-        }
+    /// Writes modified ban lists and records each list independently in [`SaveOutcome`].
+    pub(crate) async fn save_dirty_outcome(&self) -> SaveOutcome {
+        let _save_guard = self.save_lock.lock().await;
+        let mut outcome = SaveOutcome::default();
+        let player_bans = self
+            .save_list_locked(BANNED_PLAYERS_FILE, |state| &mut state.player_bans)
+            .await;
+        outcome.record("player ban list", player_bans);
+        let ip_bans = self
+            .save_list_locked(BANNED_IPS_FILE, |state| &mut state.ip_bans)
+            .await;
+        outcome.record("IP ban list", ip_bans);
+        outcome
+    }
 
-        if state.ip_bans.dirty {
-            let file = BanListFile {
-                entries: state.ip_bans.values(),
-            };
-            if Self::write_toml(BANNED_IPS_FILE, &file) {
-                state.ip_bans.dirty = false;
-            }
+    async fn save_list_locked<K>(
+        &self,
+        path: &str,
+        list: impl Fn(&mut AccessControlState) -> &mut BanList<K>,
+    ) -> io::Result<()>
+    where
+        K: Eq + Hash + Clone,
+        BanListFile<K>: Serialize,
+    {
+        let pending = {
+            let mut state = self.state.write();
+            list(&mut state).pending_toml()?
+        };
+        let Some((revision, content)) = pending else {
+            return Ok(());
+        };
+        let file_path = Path::new(path);
+        if let Some(parent) = file_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            async_fs::create_dir_all(parent)
+                .await
+                .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
         }
+        atomic_file::write(file_path, content.as_bytes())
+            .await
+            .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
+        list(&mut self.state.write()).mark_saved(revision);
+        Ok(())
     }
 
     /// Checks IP ban early (during handshake / login start before profile resolution).
@@ -453,7 +515,7 @@ impl AccessControl {
                         .collect();
                     BanList {
                         entries,
-                        dirty: false,
+                        dirty: DirtyRevision::clean(),
                     }
                 }
                 Err(e) => {
@@ -462,32 +524,12 @@ impl AccessControl {
                 }
             },
             Err(e) if e.kind() == io::ErrorKind::NotFound => BanList {
-                dirty: true, // Will create the empty file on first save
+                dirty: DirtyRevision::dirty(), // Will create the empty file on first save
                 ..BanList::default()
             },
             Err(e) => {
                 tracing::error!("Failed to read {path:?}: {e}");
                 BanList::default()
-            }
-        }
-    }
-
-    /// Serializes `data` as pretty-printed TOML and writes it to `path`.
-    ///
-    /// Logs an error and returns `false` if serialization or disk I/O fails.
-    fn write_toml<T: Serialize>(path: impl AsRef<Path> + Debug, data: &T) -> bool {
-        let path = path.as_ref();
-        match toml::to_string_pretty(data) {
-            Ok(content) => match fs::write(path, content) {
-                Ok(()) => true,
-                Err(e) => {
-                    tracing::error!("Failed to write {path:?}: {e}");
-                    false
-                }
-            },
-            Err(e) => {
-                tracing::error!("Failed to serialize data for {path:?}: {e}");
-                false
             }
         }
     }

@@ -9,7 +9,7 @@ use crate::entity::clamp_loaded_entity_position;
 use crate::entity::prelude::*;
 
 impl ChunkStorage {
-    pub(super) fn entities_to_persistent(entities: &[SharedEntity]) -> Vec<PersistentEntity> {
+    pub(crate) fn entities_to_persistent(entities: &[SharedEntity]) -> Vec<PersistentEntity> {
         let mut visited = FxHashSet::default();
         entities
             .iter()
@@ -489,16 +489,21 @@ impl ChunkStorage {
             return None;
         }
 
-        // Clamp motion values > 10.0 to 0 (vanilla behavior to prevent corruption)
-        if velocity.x.abs() > 10.0 {
+        // Clamp non-finite or > 10.0 motion values to 0 (vanilla behavior to prevent corruption)
+        if !velocity.x.is_finite() || velocity.x.abs() > 10.0 {
             velocity.x = 0.0;
         }
-        if velocity.y.abs() > 10.0 {
+        if !velocity.y.is_finite() || velocity.y.abs() > 10.0 {
             velocity.y = 0.0;
         }
-        if velocity.z.abs() > 10.0 {
+        if !velocity.z.is_finite() || velocity.z.abs() > 10.0 {
             velocity.z = 0.0;
         }
+        let fall_distance = if persistent.fall_distance.is_finite() {
+            persistent.fall_distance
+        } else {
+            0.0
+        };
 
         Some(EntityLoadRequest {
             entity_type: REGISTRY.entity_types.by_key(&persistent.entity_type)?,
@@ -506,7 +511,7 @@ impl ChunkStorage {
             uuid,
             velocity,
             rotation,
-            fall_distance: persistent.fall_distance,
+            fall_distance,
             fire_freeze: EntityFireFreezeState::from_parts(
                 persistent.remaining_fire_ticks,
                 persistent.ticks_frozen,

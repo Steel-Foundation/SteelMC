@@ -1,41 +1,57 @@
-use std::{fs::File as StdFile, io, sync::Arc};
+use std::{io, sync::Arc};
 
 use tokio::sync::oneshot;
 
 use steel_utils::ChunkPos;
 
-use super::{CorruptChunkData, RegionManager, RegionManagerInner, chunk_location, run_blocking_io};
-use crate::{chunk::status::ChunkStatus, chunk_saver::ChunkStructureInfo};
+use super::{CorruptChunkData, RegionManager};
+use crate::{
+    chunk::status::ChunkStatus,
+    chunk_saver::{
+        ChunkStructureInfo,
+        region_file::{region_location, run_blocking_io},
+    },
+};
 
-impl RegionManagerInner {
-    fn structure_payload_sync(&self, pos: ChunkPos) -> io::Result<Option<(Vec<u8>, ChunkStatus)>> {
-        let (region, index) = chunk_location(pos);
+enum StructureScanPayload {
+    Unknown,
+    CompletedEmpty,
+    Encoded(Vec<u8>, ChunkStatus),
+}
+
+impl RegionManager {
+    fn structure_payload_sync(&self, pos: ChunkPos) -> io::Result<StructureScanPayload> {
+        let (region, index) = region_location(pos);
         // Serializes the read with writes to this region even when the file is not cached.
-        self.with_region_slot(region, |slot| {
+        self.core.with_slot(region, |slot| {
             let mut uncached_handle;
             let handle = if let Some(handle) = slot.as_mut() {
                 handle
             } else {
-                let file = match StdFile::open(self.region_path(region)) {
-                    Ok(file) => file,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-                    Err(error) => return Err(error),
+                let Some(opened) = self.core.open_existing_readonly_sync(region)? else {
+                    return Ok(StructureScanPayload::Unknown);
                 };
-                uncached_handle = Self::read_region_file_sync(file)?;
+                uncached_handle = opened;
                 &mut uncached_handle
             };
-            let entry = handle.header.entries[index];
-            if !entry.exists() || entry.status < ChunkStatus::StructureStarts {
-                Ok(None)
+            let entry = handle.table.entries[index];
+            let Some(status) = entry.chunk_status() else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("region chunk table entry {index} has invalid chunk flags"),
+                ));
+            };
+            if !entry.exists() || status < ChunkStatus::StructureStarts {
+                Ok(StructureScanPayload::Unknown)
+            } else if !entry.has_structures() {
+                Ok(StructureScanPayload::CompletedEmpty)
             } else {
-                let bytes = Self::read_chunk_data_sync(handle, entry)?;
-                Ok(Some((bytes, entry.status)))
+                let bytes = self.core.read_entry_bytes_sync(handle, entry)?;
+                Ok(StructureScanPayload::Encoded(bytes, status))
             }
         })
     }
-}
 
-impl RegionManager {
     /// Scans structure metadata using an owned payload, with no region lease or
     /// gameplay chunk. Cancelled reads therefore cannot retain loading tickets.
     pub async fn read_structure_info(
@@ -43,12 +59,17 @@ impl RegionManager {
         pos: ChunkPos,
         thread_pool: &rayon::ThreadPool,
     ) -> io::Result<Option<ChunkStructureInfo>> {
-        let inner = Arc::clone(&self.inner);
-        let Some((compressed, status)) =
-            run_blocking_io(move || inner.structure_payload_sync(pos)).await?
-        else {
-            return Ok(None);
+        let manager = RegionManager {
+            core: Arc::clone(&self.core),
         };
+        let (compressed, status) =
+            match run_blocking_io(move || manager.structure_payload_sync(pos)).await? {
+                StructureScanPayload::Unknown => return Ok(None),
+                StructureScanPayload::CompletedEmpty => {
+                    return Ok(Some(ChunkStructureInfo::empty()));
+                }
+                StructureScanPayload::Encoded(bytes, status) => (bytes, status),
+            };
         let (sender, receiver) = oneshot::channel();
         thread_pool.spawn(move || {
             let result = Self::decode_structure_info(&compressed, status);
@@ -93,8 +114,8 @@ mod tests {
         section::{ChunkSection, Sections},
     };
     use crate::chunk_saver::{
-        ChunkStorage,
-        format::{RegionPos, SECTOR_SIZE},
+        CHUNK_FLAG_HAS_STRUCTURES, ChunkStorage,
+        format::{CHUNK_SECTOR_SIZE, RegionPos},
     };
 
     #[tokio::test]
@@ -118,26 +139,27 @@ mod tests {
             16,
             Weak::new(),
         );
-        let prepared =
-            ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::StructureStarts, &[], true)
-                .expect("snapshot");
+        let prepared = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::StructureStarts, true)
+            .expect("snapshot");
         manager
             .save_chunk_data(prepared, &pool)
             .await
             .expect("save");
         {
             let slot = manager
-                .inner
+                .core
                 .regions
                 .read_sync(&RegionPos::from_chunk(0, 0), |_, slot| Arc::clone(slot))
                 .expect("cached region");
             let mut guard = slot.lock();
             let handle = guard.as_mut().expect("open region handle");
-            let entry = handle.header.entries[0];
+            // Mark the entry as having structures so structure_info reads and decodes the payload.
+            handle.table.entries[0].flags |= CHUNK_FLAG_HAS_STRUCTURES;
+            let entry = handle.table.entries[0];
             handle
                 .file
                 .seek(io::SeekFrom::Start(
-                    u64::from(entry.sector_offset) * SECTOR_SIZE as u64,
+                    u64::from(entry.sector_offset) * CHUNK_SECTOR_SIZE as u64,
                 ))
                 .expect("seek");
             handle
