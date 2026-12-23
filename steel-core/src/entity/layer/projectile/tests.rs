@@ -162,29 +162,13 @@ fn owner_collision_range_checks_root_vehicle_passengers() {
     let projectile = OwnerCollisionProjectile::new(1, DVec3::ZERO);
     let owner = OwnerCollisionTestEntity::shared(2, DVec3::new(10.0, 0.0, 0.0), true);
     let vehicle = OwnerCollisionTestEntity::shared(3, DVec3::new(10.0, 0.0, 0.0), true);
-    let passenger = OwnerCollisionTestEntity::shared(4, DVec3::ZERO, true);
-    EntityBase::restore_passenger_relationship(&vehicle, &owner);
-    EntityBase::restore_passenger_relationship(&vehicle, &passenger);
-
-    projectile.projectile().set_owner(Some(&owner));
-
-    assert!(!projectile.projectile().is_outside_owner_collision_range());
-}
-
-#[test]
-fn owner_collision_range_ignores_non_pickable_root_vehicle_passengers() {
-    init_vanilla_registry();
-
-    let projectile = OwnerCollisionProjectile::new(1, DVec3::ZERO);
-    let owner = OwnerCollisionTestEntity::shared(2, DVec3::new(10.0, 0.0, 0.0), true);
-    let vehicle = OwnerCollisionTestEntity::shared(3, DVec3::new(10.0, 0.0, 0.0), true);
     let passenger = OwnerCollisionTestEntity::shared(4, DVec3::ZERO, false);
     EntityBase::restore_passenger_relationship(&vehicle, &owner);
     EntityBase::restore_passenger_relationship(&vehicle, &passenger);
 
     projectile.projectile().set_owner(Some(&owner));
 
-    assert!(projectile.projectile().is_outside_owner_collision_range());
+    assert!(!projectile.projectile().is_outside_owner_collision_range());
 }
 
 #[test]

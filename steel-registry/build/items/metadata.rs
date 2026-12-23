@@ -1,6 +1,11 @@
+use serde::Deserialize;
+
 use super::{
     FromStr, Ident, Identifier, Span, ToShoutySnakeCase, TokenStream, Value, dye_color_token,
-    generate_sound_event_ref, identifier_token, quote, split_identifier,
+    identifier_token, quote, split_identifier,
+};
+use crate::generator_functions::{
+    SoundEventHolderJson, generate_option, generate_sound_event_holder,
 };
 
 pub(super) fn item_name_component_token(value: &Value) -> TokenStream {
@@ -31,53 +36,17 @@ pub(super) fn entity_type_ref_token(s: &str) -> Option<TokenStream> {
     Some(quote! { &vanilla_entities::#ident })
 }
 
-pub(super) fn registry_sound_event_holder_token(sound: &str, field: &str) -> TokenStream {
-    let id = Identifier::from_str(sound).unwrap_or_else(|error| {
-        panic!("invalid sound event id {sound:?} in item component field {field}: {error}")
-    });
-    let sound = generate_sound_event_ref(&id);
-    quote! { crate::sound_event::SoundEventHolder::registry(#sound) }
-}
-
 pub(super) fn sound_event_value_token(value: &Value, field: &str) -> TokenStream {
-    if let Some(sound) = value.as_str() {
-        return registry_sound_event_holder_token(sound, field);
-    }
-
-    let Some(sound) = value.as_object() else {
-        panic!("equippable field {field} must be a sound id string or direct sound object");
-    };
-    let sound_id_value = sound
-        .get("sound_id")
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| panic!("direct equippable sound field {field} missing sound_id"));
-    Identifier::from_str(sound_id_value).unwrap_or_else(|error| {
-        panic!("invalid direct equippable sound id {sound_id_value:?} in field {field}: {error}")
+    let sound = SoundEventHolderJson::deserialize(value).unwrap_or_else(|error| {
+        panic!("invalid sound event {value} in item component field {field}: {error}")
     });
-    let sound_id = identifier_token(sound_id_value);
-    let fixed_range = sound.get("range").map_or_else(
-        || quote! { None },
-        |range| {
-            let range = range.as_f64().unwrap_or_else(|| {
-                panic!("direct equippable sound field {field} range must be a number")
-            }) as f32;
-            quote! { Some(#range) }
-        },
-    );
-
-    quote! {
-        crate::sound_event::SoundEventHolder::Direct {
-            sound_id: #sound_id,
-            fixed_range: #fixed_range,
-        }
-    }
+    generate_sound_event_holder(&sound)
 }
 
-pub(super) fn sound_event_holder_token(value: &Value, field: &str, default: &str) -> TokenStream {
-    value.get(field).map_or_else(
-        || registry_sound_event_holder_token(default, field),
-        |value| sound_event_value_token(value, field),
-    )
+pub(super) fn optional_sound_event_holder_token(value: &Value, field: &str) -> TokenStream {
+    generate_option(&value.get(field), |sound| {
+        sound_event_value_token(sound, field)
+    })
 }
 
 pub(super) fn rarity_component_token(value: &Value) -> Option<TokenStream> {
@@ -369,6 +338,20 @@ pub(super) fn block_transformer_ref_token(value: &Value) -> TokenStream {
     quote! {
         vanilla_components::BlockTransformerComponent::new(
             &*crate::vanilla_block_transformers::#ident,
+        )
+    }
+}
+
+pub(super) fn dispense_behavior_ref_token(value: &Value) -> TokenStream {
+    let key = value
+        .as_str()
+        .unwrap_or_else(|| panic!("dispense_behavior component must be an identifier: {value}"));
+    let id = Identifier::from_str(key)
+        .unwrap_or_else(|error| panic!("invalid dispense_behavior component id {key:?}: {error}"));
+    let ident = Ident::new(&id.path.to_shouty_snake_case(), Span::call_site());
+    quote! {
+        vanilla_components::DispenseBehaviorComponent::new(
+            &crate::vanilla_dispense_behaviors::#ident,
         )
     }
 }

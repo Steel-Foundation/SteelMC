@@ -20,7 +20,7 @@ mod trunk;
 
 /// Places a nested configured feature during tree decoration.
 pub(crate) type NestedFeaturePlacer<L> =
-    fn(&mut L, &Registry, &mut WorldgenRandom, &ConfiguredFeatureKind, BlockPos, i64) -> bool;
+    fn(&mut L, &Registry, &mut WorldgenRandom, &ConfiguredFeatureKind, BlockPos) -> bool;
 
 pub(crate) const fn no_nested_features<L>(
     _level: &mut L,
@@ -28,7 +28,6 @@ pub(crate) const fn no_nested_features<L>(
     _random: &mut WorldgenRandom,
     _kind: &ConfiguredFeatureKind,
     _origin: BlockPos,
-    _biome_zoom_seed: i64,
 ) -> bool {
     false
 }
@@ -40,7 +39,6 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         config: &TreeConfiguration,
         origin: BlockPos,
-        biome_zoom_seed: i64,
         place_nested: NestedFeaturePlacer<L>,
     ) -> bool {
         if region.requires_live_write_preflight() {
@@ -73,7 +71,6 @@ impl FeatureDecorationRunner {
                 random,
                 &config.decorators,
                 &mut placement,
-                biome_zoom_seed,
                 place_nested,
             );
         }

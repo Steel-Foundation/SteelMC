@@ -7,7 +7,7 @@ use std::sync::Arc;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::Direction;
-use steel_registry::fluid::{FluidRef, FluidState};
+use steel_registry::fluid::FluidState;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_blocks;
 use steel_utils::{BlockPos, BlockStateId};
@@ -76,26 +76,26 @@ fn is_fluid_excluded_block(block: BlockRef) -> bool {
         || block.has_tag(BlockTag::DOORS)
 }
 
-/// Vanilla equivalent: `FlowingFluid.canHoldSpecificFluid(BlockGetter, BlockPos, BlockState, Fluid)`.
+/// Vanilla equivalent: `FlowingFluid.canHoldSpecificFluid(BlockGetter, BlockPos, BlockState, FluidState)`.
 ///
 /// For `LiquidBlockContainer` blocks, delegates to `canPlaceLiquid(null, ...)`.
 /// For other blocks, always returns true.
 #[must_use]
-pub fn can_hold_specific_fluid(state: BlockStateId, fluid: FluidRef) -> bool {
+pub fn can_hold_specific_fluid(state: BlockStateId, fluid_state: FluidState) -> bool {
     if state.is_liquid_container() {
         let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
-        behavior.can_place_liquid(state, fluid)
+        behavior.can_place_liquid(state, fluid_state)
     } else {
         true
     }
 }
 
-/// Vanilla equivalent: `FlowingFluid.canHoldFluid(BlockGetter, BlockPos, BlockState, Fluid)`.
+/// Vanilla equivalent: `FlowingFluid.canHoldFluid(BlockGetter, BlockPos, BlockState, FluidState)`.
 ///
-/// Combined check: `canHoldAnyFluid(state) && canHoldSpecificFluid(state, fluid)`.
+/// Combined check: `canHoldAnyFluid(state) && canHoldSpecificFluid(state, fluidState)`.
 #[must_use]
-pub fn can_hold_fluid(state: BlockStateId, fluid: FluidRef) -> bool {
-    can_hold_any_fluid_state(state) && can_hold_specific_fluid(state, fluid)
+pub fn can_hold_fluid(state: BlockStateId, fluid_state: FluidState) -> bool {
+    can_hold_any_fluid_state(state) && can_hold_specific_fluid(state, fluid_state)
 }
 
 /// Core passability logic for horizontal fluid spread.
@@ -124,7 +124,7 @@ mod tests {
     use crate::behavior::{FLUID_BEHAVIORS, init_behaviors};
 
     #[test]
-    fn waterlogged_source_blocks_block_same_fluid_flowing_variant_spread() {
+    fn waterlogged_source_blocks_block_same_fluid_spread() {
         init_vanilla_registry();
         init_behaviors();
 
@@ -132,11 +132,6 @@ mod tests {
             .default_state()
             .set_value(&BlockStateProperties::WATERLOGGED, true);
 
-        assert!(!can_pass_horizontally_internal(
-            waterlogged,
-            waterlogged.get_fluid_state(),
-            FLUID_BEHAVIORS.get_behavior(&vanilla_fluids::FLOWING_WATER),
-        ));
         assert!(!can_pass_horizontally_internal(
             waterlogged,
             waterlogged.get_fluid_state(),
@@ -154,10 +149,13 @@ mod tests {
             .set_value(&BlockStateProperties::SLAB_TYPE, SlabType::Bottom)
             .set_value(&BlockStateProperties::WATERLOGGED, false);
 
-        assert!(can_hold_specific_fluid(dry, &vanilla_fluids::WATER));
+        assert!(can_hold_specific_fluid(
+            dry,
+            FluidState::source(&vanilla_fluids::WATER)
+        ));
         assert!(!can_hold_specific_fluid(
             dry,
-            &vanilla_fluids::FLOWING_WATER
+            FluidState::flowing(&vanilla_fluids::WATER, FluidState::AMOUNT_FULL)
         ));
     }
 
@@ -174,7 +172,13 @@ mod tests {
         );
         assert!(kelp.is_liquid_container());
         assert!(can_hold_any_fluid_state(kelp));
-        assert!(!can_hold_specific_fluid(kelp, &vanilla_fluids::WATER));
-        assert!(!can_hold_specific_fluid(kelp, &vanilla_fluids::LAVA));
+        assert!(!can_hold_specific_fluid(
+            kelp,
+            FluidState::source(&vanilla_fluids::WATER)
+        ));
+        assert!(!can_hold_specific_fluid(
+            kelp,
+            FluidState::source(&vanilla_fluids::LAVA)
+        ));
     }
 }

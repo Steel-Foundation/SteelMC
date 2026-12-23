@@ -1,3 +1,4 @@
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use super::{
@@ -154,25 +155,25 @@ pub(super) fn generate_block_state_data(data: &BlockStateData) -> TokenStream {
     }
 }
 
-pub(super) fn generate_fluid_state_data(data: &FluidStateData) -> TokenStream {
-    let fluid = generate_fluid_ref(&data.name);
-    let properties = if data.properties.is_empty() {
-        quote! { &[] }
-    } else {
-        let entries = data.properties.iter().map(|(key, value)| {
-            let key = key.as_str();
-            let value = value.as_str();
-            quote! { (#key, #value) }
-        });
-        quote! { &[#(#entries),*] }
-    };
+pub(super) fn generate_fluid_state(data: &FluidStateData) -> TokenStream {
+    const LEVELS: RangeInclusive<u8> = 1..=8;
 
-    quote! {
-        FluidStateData {
-            fluid: #fluid,
-            properties: #properties,
-        }
-    }
+    let property = |name: &str| {
+        data.properties
+            .get(name)
+            .unwrap_or_else(|| panic!("fluid state of {} has no {name}", data.name))
+    };
+    let level: u8 = property("level")
+        .parse()
+        .ok()
+        .filter(|level| LEVELS.contains(level))
+        .unwrap_or_else(|| panic!("fluid state of {} has an invalid level", data.name));
+    let source: bool = property("source")
+        .parse()
+        .unwrap_or_else(|e| panic!("fluid state of {} has an invalid source: {e}", data.name));
+
+    let fluid = generate_fluid_ref(&data.name);
+    quote! { crate::fluid::FluidState::new(#fluid, #level, #source) }
 }
 
 pub(super) fn generate_direction(direction: Direction) -> TokenStream {

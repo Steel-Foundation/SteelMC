@@ -2,14 +2,18 @@ use std::borrow::Cow;
 use std::io::{Result, Write};
 
 use steel_macros::{ClientPacket, WriteTo};
-use steel_registry::packets::play::C_COMMANDS;
+use steel_registry::packets::{config, play};
+use steel_registry::{
+    vanilla_command_argument_types as argument_types,
+    vanilla_command_suggestion_types as suggestion_types,
+};
 use steel_utils::{
     codec::VarInt,
     serial::{PrefixedWrite, WriteTo},
 };
 
 #[derive(ClientPacket, WriteTo)]
-#[packet_id(Play = C_COMMANDS)]
+#[packet_id(Config = config::C_COMMANDS, Play = play::C_COMMANDS)]
 pub struct CCommands {
     pub nodes: Vec<CommandNode>,
     #[write(as = VarInt)]
@@ -182,7 +186,7 @@ impl WriteTo for CommandNode {
             parser.write(writer)?;
 
             if let Some(suggestions_type) = suggestions_type {
-                suggestions_type.as_str().write_prefixed::<VarInt>(writer)?;
+                VarInt(suggestions_type.id()).write(writer)?;
             }
         }
 
@@ -285,8 +289,12 @@ pub enum ArgumentType {
     GameProfile,
     BlockPos,
     ColumnPos,
-    Vec3,
-    Vec2,
+    Vec3 {
+        center_correct: bool,
+    },
+    Vec2 {
+        center_correct: bool,
+    },
     BlockState,
     BlockPredicate,
     ItemStack,
@@ -307,7 +315,7 @@ pub enum ArgumentType {
     Rotation,
     ScoreboardSlot,
     ScoreHolder {
-        flags: u8,
+        multiple: bool,
     },
     Swizzle,
     Team,
@@ -321,18 +329,13 @@ pub enum ArgumentType {
     Dimension,
     Gamemode,
     Time {
-        min: i32,
+        min: Option<i32>,
+        max: Option<i32>,
     },
     ResourceOrTag {
         identifier: &'static str,
     },
-    ResourceOrTagKey {
-        identifier: &'static str,
-    },
     Resource {
-        identifier: &'static str,
-    },
-    ResourceKey {
         identifier: &'static str,
     },
     ResourceSelector {
@@ -359,64 +362,70 @@ pub enum ArgumentStringTypeBehavior {
 impl ArgumentType {
     const fn discriminant(&self) -> i32 {
         match self {
-            Self::Bool => 0,
-            Self::Float { .. } => 1,
-            Self::Double { .. } => 2,
-            Self::Integer { .. } => 3,
-            Self::Long { .. } => 4,
-            Self::String { .. } => 5,
-            Self::Entity { .. } => 6,
-            Self::GameProfile => 7,
-            Self::BlockPos => 8,
-            Self::ColumnPos => 9,
-            Self::Vec3 => 10,
-            Self::Vec2 => 11,
-            Self::BlockState => 12,
-            Self::BlockPredicate => 13,
-            Self::ItemStack => 14,
-            Self::ItemPredicate => 15,
-            Self::Color => 16,
-            Self::HexColor => 17,
-            Self::Component => 18,
-            Self::Style => 19,
-            Self::Message => 20,
-            Self::Nbt => 21,
-            Self::NbtTag => 22,
-            Self::NbtPath => 23,
-            Self::Objective => 24,
-            Self::ObjectiveCriteria => 25,
-            Self::Operation => 26,
-            Self::Particle => 27,
-            Self::Angle => 28,
-            Self::Rotation => 29,
-            Self::ScoreboardSlot => 30,
-            Self::ScoreHolder { .. } => 31,
-            Self::Swizzle => 32,
-            Self::Team => 33,
-            Self::ItemSlot => 34,
-            Self::ItemSlots => 35,
-            Self::ResourceLocation => 36,
-            Self::Function => 37,
-            Self::EntityAnchor => 38,
-            Self::IntRange => 39,
-            Self::FloatRange => 40,
-            Self::Dimension => 41,
-            Self::Gamemode => 42,
-            Self::Time { .. } => 43,
-            Self::ResourceOrTag { .. } => 44,
-            Self::ResourceOrTagKey { .. } => 45,
-            Self::Resource { .. } => 46,
-            Self::ResourceKey { .. } => 47,
-            Self::ResourceSelector { .. } => 48,
-            Self::TemplateMirror => 49,
-            Self::TemplateRotation => 50,
-            Self::Heightmap => 51,
-            Self::LootTable => 52,
-            Self::LootPredicate => 53,
-            Self::LootModifier => 54,
-            Self::Dialog => 58,
-            Self::SwingAnimation => 60,
-            Self::Uuid => 61,
+            Self::Angle => argument_types::ANGLE,
+            Self::BlockPos => argument_types::BLOCK_POS,
+            Self::BlockPredicate => argument_types::BLOCK_PREDICATE,
+            Self::BlockState => argument_types::BLOCK_STATE,
+            Self::Bool => argument_types::BOOL,
+            Self::ColumnPos => argument_types::COLUMN_POS,
+            Self::Component => argument_types::COMPONENT,
+            Self::Dialog => argument_types::DIALOG,
+            Self::Dimension => argument_types::DIMENSION,
+            Self::Double { .. } => argument_types::DOUBLE,
+            Self::Entity { .. } => argument_types::ENTITY,
+            Self::EntityAnchor => argument_types::ENTITY_ANCHOR,
+            Self::Float { .. } => argument_types::FLOAT,
+            Self::FloatRange => argument_types::FLOAT_RANGE,
+            Self::Function => argument_types::FUNCTION,
+            Self::GameProfile => argument_types::GAME_PROFILE,
+            Self::Gamemode => argument_types::GAMEMODE,
+            Self::String {
+                behavior: ArgumentStringTypeBehavior::GreedyPhrase,
+            } => argument_types::GREEDY_STRING,
+            Self::Heightmap => argument_types::HEIGHTMAP,
+            Self::HexColor => argument_types::HEX_COLOR,
+            Self::IntRange => argument_types::INT_RANGE,
+            Self::Integer { .. } => argument_types::INTEGER,
+            Self::ItemPredicate => argument_types::ITEM_PREDICATE,
+            Self::ItemSlot => argument_types::ITEM_SLOT,
+            Self::ItemSlots => argument_types::ITEM_SLOTS,
+            Self::ItemStack => argument_types::ITEM_STACK,
+            Self::Long { .. } => argument_types::LONG,
+            Self::LootModifier => argument_types::LOOT_MODIFIER,
+            Self::LootPredicate => argument_types::LOOT_PREDICATE,
+            Self::LootTable => argument_types::LOOT_TABLE,
+            Self::Message => argument_types::MESSAGE,
+            Self::Nbt => argument_types::NBT_COMPOUND_TAG,
+            Self::NbtPath => argument_types::NBT_PATH,
+            Self::NbtTag => argument_types::NBT_TAG,
+            Self::Objective => argument_types::OBJECTIVE,
+            Self::ObjectiveCriteria => argument_types::OBJECTIVE_CRITERIA,
+            Self::Operation => argument_types::OPERATION,
+            Self::Particle => argument_types::PARTICLE,
+            Self::String {
+                behavior: ArgumentStringTypeBehavior::QuotablePhrase,
+            } => argument_types::QUOTED_STRING,
+            Self::Resource { .. } => argument_types::RESOURCE,
+            Self::ResourceLocation => argument_types::RESOURCE_LOCATION,
+            Self::ResourceOrTag { .. } => argument_types::RESOURCE_OR_TAG,
+            Self::ResourceSelector { .. } => argument_types::RESOURCE_SELECTOR,
+            Self::Rotation => argument_types::ROTATION,
+            Self::ScoreHolder { .. } => argument_types::SCORE_HOLDER,
+            Self::ScoreboardSlot => argument_types::SCOREBOARD_SLOT,
+            Self::Style => argument_types::STYLE,
+            Self::SwingAnimation => argument_types::SWING_ANIMATION,
+            Self::Swizzle => argument_types::SWIZZLE,
+            Self::Team => argument_types::TEAM,
+            Self::Color => argument_types::TEAM_COLOR,
+            Self::TemplateMirror => argument_types::TEMPLATE_MIRROR,
+            Self::TemplateRotation => argument_types::TEMPLATE_ROTATION,
+            Self::Time { .. } => argument_types::TIME,
+            Self::Uuid => argument_types::UUID,
+            Self::Vec2 { .. } => argument_types::VEC2,
+            Self::Vec3 { .. } => argument_types::VEC3,
+            Self::String {
+                behavior: ArgumentStringTypeBehavior::SingleWord,
+            } => argument_types::WORD,
         }
     }
 }
@@ -430,21 +439,14 @@ impl WriteTo for ArgumentType {
             Self::Double { min, max } => Self::write_min_max(*min, *max, writer),
             Self::Integer { min, max } => Self::write_min_max(*min, *max, writer),
             Self::Long { min, max } => Self::write_min_max(*min, *max, writer),
-            Self::String { behavior } => {
-                let i = match behavior {
-                    ArgumentStringTypeBehavior::SingleWord => 0,
-                    ArgumentStringTypeBehavior::QuotablePhrase => 1,
-                    ArgumentStringTypeBehavior::GreedyPhrase => 2,
-                };
-                VarInt(i).write(writer)
-            }
             Self::Entity { flags } => flags.write(writer),
-            Self::ScoreHolder { flags } => flags.write(writer),
-            Self::Time { min } => min.write(writer),
+            Self::Vec3 { center_correct } | Self::Vec2 { center_correct } => {
+                center_correct.write(writer)
+            }
+            Self::ScoreHolder { multiple } => multiple.write(writer),
+            Self::Time { min, max } => Self::write_min_max(*min, *max, writer),
             Self::ResourceOrTag { identifier } => identifier.write_prefixed::<VarInt>(writer),
-            Self::ResourceOrTagKey { identifier } => identifier.write_prefixed::<VarInt>(writer),
             Self::Resource { identifier } => identifier.write_prefixed::<VarInt>(writer),
-            Self::ResourceKey { identifier } => identifier.write_prefixed::<VarInt>(writer),
             Self::ResourceSelector { identifier } => identifier.write_prefixed::<VarInt>(writer),
             _ => Ok(()),
         }
@@ -477,18 +479,16 @@ impl ArgumentType {
 
 pub enum SuggestionType {
     AskServer,
-    AllRecipes,
     AvailableSounds,
     SummonableEntities,
 }
 
 impl SuggestionType {
-    const fn as_str(&self) -> &str {
+    const fn id(&self) -> i32 {
         match self {
-            SuggestionType::AskServer => "minecraft:ask_server",
-            SuggestionType::AllRecipes => "minecraft:all_recipes",
-            SuggestionType::AvailableSounds => "minecraft:available_sounds",
-            SuggestionType::SummonableEntities => "minecraft:summonable_entities",
+            Self::AskServer => suggestion_types::ASK_SERVER,
+            Self::AvailableSounds => suggestion_types::AVAILABLE_SOUNDS,
+            Self::SummonableEntities => suggestion_types::SUMMONABLE_ENTITIES,
         }
     }
 }
@@ -497,10 +497,10 @@ impl SuggestionType {
 mod tests {
     use steel_utils::serial::WriteTo;
 
-    use super::{ArgumentType, CommandNode, CommandNodeInfo};
+    use super::{ArgumentStringTypeBehavior, ArgumentType, CommandNode, CommandNodeInfo};
 
     #[test]
-    fn restricted_nodes_set_the_26_2_protocol_flag() {
+    fn restricted_nodes_set_the_protocol_flag() {
         let node = CommandNode::new_literal(CommandNodeInfo::new(Vec::new()).restricted(), "op");
         let mut encoded = Vec::new();
 
@@ -522,21 +522,39 @@ mod tests {
     }
 
     #[test]
-    fn command_argument_tail_uses_the_26_3_registry_ids() {
+    fn arguments_write_their_registry_id_and_properties() {
         for (argument, expected) in [
-            (ArgumentType::TemplateMirror, 49),
-            (ArgumentType::TemplateRotation, 50),
-            (ArgumentType::Heightmap, 51),
-            (ArgumentType::LootTable, 52),
-            (ArgumentType::LootPredicate, 53),
-            (ArgumentType::LootModifier, 54),
-            (ArgumentType::Dialog, 58),
-            (ArgumentType::SwingAnimation, 60),
-            (ArgumentType::Uuid, 61),
+            (ArgumentType::Uuid, vec![59]),
+            (
+                ArgumentType::String {
+                    behavior: ArgumentStringTypeBehavior::GreedyPhrase,
+                },
+                vec![20],
+            ),
+            (
+                ArgumentType::Vec3 {
+                    center_correct: true,
+                },
+                vec![61, 1],
+            ),
+            (
+                ArgumentType::Time {
+                    min: Some(5),
+                    max: None,
+                },
+                vec![58, 1, 0, 0, 0, 5],
+            ),
+            (
+                ArgumentType::Integer {
+                    min: None,
+                    max: Some(7),
+                },
+                vec![24, 2, 0, 0, 0, 7],
+            ),
         ] {
             let mut encoded = Vec::new();
             assert!(argument.write(&mut encoded).is_ok());
-            assert_eq!(encoded, [expected]);
+            assert_eq!(encoded, expected);
         }
     }
 
@@ -548,7 +566,7 @@ mod tests {
         };
 
         assert!(argument.write(&mut encoded).is_ok());
-        assert_eq!(&encoded[..2], [48, 23]);
+        assert_eq!(&encoded[..2], [46, 23]);
         assert_eq!(&encoded[2..], b"minecraft:test_instance");
     }
 }

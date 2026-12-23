@@ -144,7 +144,7 @@ mod tests {
             "new loot should wait while a save barrier is waiting"
         );
 
-        // Dropping the waiting save must release waiting_saves and wake blocked loot.
+        // Dropping the waiting save must give up its place in the queue and wake blocked loot.
         drop(waiting_save);
         let _second_loot = blocked_loot.await;
         drop(active_loot);

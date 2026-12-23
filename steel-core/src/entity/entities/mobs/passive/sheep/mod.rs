@@ -10,7 +10,7 @@ use simdnbt::owned::NbtCompound;
 
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::SoundSource;
-use steel_registry::data_components::vanilla_components::SHEEP_COLOR;
+use steel_registry::data_components::vanilla_components::{DYE, SHEEP_COLOR};
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_entity_data::SheepEntityData;
@@ -208,6 +208,39 @@ impl SheepEntity {
         })
     }
 
+    /// Dyes the wool with a held `sheep_wool_dyes` item, consuming the click even
+    /// when the color would not change.
+    fn dye_by_player(&self, player: &Player, hand: InteractionHand) -> Option<InteractionResult> {
+        let mut inventory = player.inventory.lock();
+        let stack = inventory.get_item_in_hand_mut(hand);
+        if !stack.item().has_tag(ItemTag::SHEEP_WOOL_DYES) || !self.is_alive() || self.is_sheared()
+        {
+            return None;
+        }
+        let Some(color) = stack
+            .get(DYE)
+            .copied()
+            .filter(|color| *color != self.color())
+        else {
+            return Some(InteractionResult::Consume);
+        };
+        stack.shrink_one();
+        drop(inventory);
+
+        self.set_color(color);
+        if let Some(world) = self.level() {
+            world.play_sound_at(
+                &sound_events::ITEM_DYE_USE,
+                SoundSource::Players,
+                self.position(),
+                1.0,
+                1.0,
+                Some(player.id()),
+            );
+        }
+        Some(InteractionResult::Success)
+    }
+
     /// `Sheep.ate`: after `super`, eating grass regrows the wool and speeds up
     /// a lamb's growth.
     fn mob_ate(&self) {
@@ -242,9 +275,12 @@ impl SheepEntity {
         Some(offspring)
     }
 
-    /// `Sheep.mobInteract`: shearing comes before `super`.
+    /// `Sheep.mobInteract`: shearing and dyeing come before `super`.
     fn mob_interact(&self, player: &Player, hand: InteractionHand) -> InteractionResult {
         if let Some(result) = self.shear_by_player(player, hand) {
+            return result;
+        }
+        if let Some(result) = self.dye_by_player(player, hand) {
             return result;
         }
         animal::mob_interact(self, player, hand)

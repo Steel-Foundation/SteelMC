@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 
-use steel_math::{trig, vector};
+use steel_math::{length_squared_2d, trig, vector};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{Direction, RailShape};
 use steel_registry::entity_data::EntityPose;
@@ -252,8 +252,20 @@ pub fn move_entity<E: Parts>(
     mover_type: MoverType,
     delta: DVec3,
 ) -> Option<MoveResult> {
+    let old_position = minecart.position();
     let result = entity::move_entity(minecart, mover_type, delta);
     minecart.abstract_minecart().apply_effects_from_blocks();
+    if let Some(world) = minecart.level()
+        && let Some(effect_pos) = minecart.on_pos_legacy()
+    {
+        minecart.update_fall_distance_and_check_fall_damage(
+            minecart.position().y - old_position.y,
+            minecart.on_ground(),
+            world.get_block_state(effect_pos),
+            effect_pos,
+            &world,
+        );
+    }
     result
 }
 
@@ -550,7 +562,7 @@ impl AbstractMinecart<'_> {
 
         let mut xa = other.position().x - self.position().x;
         let mut za = other.position().z - self.position().z;
-        let dd = xa * xa + za * za;
+        let dd = length_squared_2d(xa, za);
         if !(dd >= f64::from(MIN_PUSH_DISTANCE_SQUARED)) {
             return;
         }

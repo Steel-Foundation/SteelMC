@@ -304,6 +304,17 @@ pub fn apply_inside_block_effect<E: Entity + ?Sized>(
     entity.sync_base_fire_freeze_entity_data();
 }
 
+/// `Entity`'s [`EntityProps::on_inside_block`].
+pub fn on_inside_block<E: Entity + ?Sized>(
+    entity: &E,
+    state: BlockStateId,
+    center_passed_through: &dyn Fn() -> bool,
+) {
+    if state.get_block().has_tag(BlockTag::FALL_DAMAGE_RESETTING) && center_passed_through() {
+        entity.reset_fall_distance();
+    }
+}
+
 /// `Entity`'s [`EntityProps::is_stepping_carefully`].
 pub fn is_stepping_carefully<E: Entity + ?Sized>(entity: &E) -> bool {
     entity.is_suppressing_bounce()

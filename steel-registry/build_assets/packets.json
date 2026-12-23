@@ -1,5 +1,5 @@
 {
-  "version": 777,
+  "version": 779,
   "serverbound": {
     "handshake": [
       "intention"
@@ -13,7 +13,8 @@
       "key",
       "custom_query_answer",
       "login_acknowledged",
-      "cookie_response"
+      "cookie_response",
+      "options_applied"
     ],
     "config": [
       "client_information",
@@ -106,11 +107,12 @@
     ],
     "login": [
       "login_disconnect",
-      "hello",
+      "key",
       "login_finished",
-      "login_compression",
+      "setup_compression",
       "custom_query",
-      "cookie_request"
+      "cookie_request",
+      "apply_options"
     ],
     "config": [
       "cookie_request",
@@ -133,11 +135,13 @@
       "server_links",
       "clear_dialog",
       "show_dialog",
-      "code_of_conduct"
+      "code_of_conduct",
+      "commands"
     ],
     "play": [
       "bundle_delimiter",
       "add_entity",
+      "add_entity_motion",
       "animate",
       "award_stats",
       "block_changed_ack",

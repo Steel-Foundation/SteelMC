@@ -1,14 +1,17 @@
-use super::{Literal, TokenStream, quote};
+//! Generates `NbtTag` expressions from JSON data.
+
+use proc_macro2::{Literal, TokenStream};
+use quote::quote;
 
 #[derive(Clone, Copy)]
-pub(super) enum NbtNumberHint {
+enum NbtNumberHint {
     Infer,
     Float,
     Double,
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum NbtValueHint {
+pub(crate) enum NbtValueHint {
     Infer,
     Float,
     Double,
@@ -28,18 +31,18 @@ impl NbtValueHint {
     }
 }
 
-pub(super) fn generate_nbt_number(number: &serde_json::Number, hint: NbtNumberHint) -> TokenStream {
+fn generate_nbt_number(number: &serde_json::Number, hint: NbtNumberHint) -> TokenStream {
     match hint {
         NbtNumberHint::Float => {
             let Some(value) = number.as_f64() else {
-                panic!("unsupported enchantment effect NBT float: {number}");
+                panic!("unsupported NBT float: {number}");
             };
             let value = Literal::f32_unsuffixed(value as f32);
             return quote! { NbtTag::Float(#value) };
         }
         NbtNumberHint::Double => {
             let Some(value) = number.as_f64() else {
-                panic!("unsupported enchantment effect NBT double: {number}");
+                panic!("unsupported NBT double: {number}");
             };
             let value = Literal::f64_unsuffixed(value);
             return quote! { NbtTag::Double(#value) };
@@ -67,23 +70,23 @@ pub(super) fn generate_nbt_number(number: &serde_json::Number, hint: NbtNumberHi
             return quote! { NbtTag::Long(#value) };
         }
 
-        panic!("enchantment effect NBT integer out of i64 range: {value}");
+        panic!("NBT integer out of i64 range: {value}");
     }
 
     let Some(value) = number.as_f64() else {
-        panic!("unsupported enchantment effect NBT number: {number}");
+        panic!("unsupported NBT number: {number}");
     };
     let value = Literal::f32_unsuffixed(value as f32);
     quote! { NbtTag::Float(#value) }
 }
 
-pub(super) fn generate_nbt_compound(
+pub(crate) fn generate_nbt_compound(
     value: &serde_json::Value,
     context: &str,
     hint: NbtValueHint,
 ) -> TokenStream {
     let Some(object) = value.as_object() else {
-        panic!("enchantment effect NBT {context} must be an object");
+        panic!("NBT {context} must be an object");
     };
     let object_type = object.get("type").and_then(serde_json::Value::as_str);
     let entries = object.iter().map(|(key, value)| {
@@ -101,7 +104,7 @@ pub(super) fn generate_nbt_compound(
     }}
 }
 
-pub(super) fn nbt_child_value_hint(
+fn nbt_child_value_hint(
     parent: NbtValueHint,
     object_type: Option<&str>,
     key: &str,
@@ -135,7 +138,7 @@ pub(super) fn nbt_child_value_hint(
     }
 }
 
-pub(super) fn nbt_object_child_hint(object_type: Option<&str>, key: &str) -> NbtValueHint {
+fn nbt_object_child_hint(object_type: Option<&str>, key: &str) -> NbtValueHint {
     match object_type {
         Some("minecraft:apply_impulse") => match key {
             "direction" | "coordinate_scale" => NbtValueHint::Double,
@@ -225,7 +228,7 @@ pub(super) fn nbt_object_child_hint(object_type: Option<&str>, key: &str) -> Nbt
     }
 }
 
-pub(super) fn is_float_provider_object(object_type: Option<&str>) -> bool {
+fn is_float_provider_object(object_type: Option<&str>) -> bool {
     matches!(
         object_type,
         Some(
@@ -239,10 +242,10 @@ pub(super) fn is_float_provider_object(object_type: Option<&str>) -> bool {
     )
 }
 
-pub(super) fn generate_nbt_tag(value: &serde_json::Value, hint: NbtValueHint) -> TokenStream {
+pub(crate) fn generate_nbt_tag(value: &serde_json::Value, hint: NbtValueHint) -> TokenStream {
     match value {
         serde_json::Value::Null => {
-            panic!("enchantment effect NBT cannot contain null values");
+            panic!("NBT cannot contain null values");
         }
         serde_json::Value::Bool(value) => {
             let value = i8::from(*value);

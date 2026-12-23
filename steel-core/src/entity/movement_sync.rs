@@ -87,9 +87,15 @@ impl EntityRotationSyncState {
         PackedEntityRotation::from_degrees(rotation) != self.last_body_rotation
     }
 
-    /// Marks a body rotation as sent because a full position sync includes it.
+    /// Marks a body rotation as sent because another movement packet includes it.
     pub const fn mark_body_rotation_sent(&mut self, rotation: (f32, f32)) {
         self.last_body_rotation = PackedEntityRotation::from_degrees(rotation);
+    }
+
+    /// Marks body rotation and head yaw as sent by a full position sync.
+    pub const fn mark_full_sent(&mut self, body_rotation: (f32, f32), head_yaw: f32) {
+        self.mark_body_rotation_sent(body_rotation);
+        self.last_head_yaw = to_angle_byte(head_yaw);
     }
 
     /// Records a head-rotation packet if the packed yaw changed.
@@ -233,6 +239,7 @@ pub struct EntityPositionSyncSnapshot {
     entity_id: i32,
     position: DVec3,
     rotation: (f32, f32),
+    head_yaw: f32,
     on_ground: bool,
 }
 
@@ -243,12 +250,14 @@ impl EntityPositionSyncSnapshot {
         entity_id: i32,
         position: DVec3,
         rotation: (f32, f32),
+        head_yaw: f32,
         on_ground: bool,
     ) -> Self {
         Self {
             entity_id,
             position,
             rotation,
+            head_yaw,
             on_ground,
         }
     }
@@ -263,6 +272,7 @@ impl EntityPositionSyncSnapshot {
             path,
             y_rot: self.rotation.0,
             x_rot: self.rotation.1,
+            y_head_rot: self.head_yaw,
             on_ground: self.on_ground,
         }
     }
@@ -402,6 +412,7 @@ impl EntityPositionSyncState {
         self,
         position: DVec3,
         tracker: Option<&SteppedInterpolationTracker>,
+        start_immediately: bool,
     ) -> Option<VecDelta> {
         let (steps, current_step) = tracker.map_or((&[][..], None), |tracker| {
             (tracker.steps.as_slice(), tracker.current_step(position))
@@ -426,7 +437,10 @@ impl EntityPositionSyncState {
             });
         }
 
-        Some(VecDelta::Stepped(encoded))
+        Some(VecDelta::Stepped {
+            steps: encoded,
+            start_immediately,
+        })
     }
 
     /// Marks a delta movement packet as sent.
@@ -573,7 +587,7 @@ impl SteppedInterpolationTracker {
         }
     }
 
-    fn take_path(&mut self, position: DVec3) -> PositionPath {
+    fn take_path(&mut self, position: DVec3, start_immediately: bool) -> PositionPath {
         let current_step = self.current_step(position);
         self.ticks_since_last_step = 0;
 
@@ -582,7 +596,10 @@ impl SteppedInterpolationTracker {
         } else {
             let mut steps = mem::take(&mut self.steps);
             steps.extend(current_step);
-            PositionPath::Stepped(steps)
+            PositionPath::Stepped {
+                steps,
+                start_immediately,
+            }
         }
     }
 
@@ -882,8 +899,11 @@ impl ServerEntityMovementSyncState {
         let delta = if force_full {
             None
         } else {
-            self.position
-                .encode_path(update.position, self.interpolation_tracker.as_ref())
+            self.position.encode_path(
+                update.position,
+                self.interpolation_tracker.as_ref(),
+                update.needs_velocity_sync,
+            )
         };
 
         if force_full {
@@ -895,6 +915,7 @@ impl ServerEntityMovementSyncState {
             update.entity_id,
             update.position,
             update.body_rotation,
+            update.head_yaw,
             update.on_ground,
         );
         if let Some(delta) =
@@ -918,12 +939,13 @@ impl ServerEntityMovementSyncState {
             .interpolation_tracker
             .as_mut()
             .map_or(PositionPath::Linear(update.position), |tracker| {
-                tracker.take_path(update.position)
+                tracker.take_path(update.position, update.needs_velocity_sync)
             });
 
         self.position
             .mark_full_sent(update.position, update.on_ground);
-        self.rotation.mark_body_rotation_sent(update.body_rotation);
+        self.rotation
+            .mark_full_sent(update.body_rotation, update.head_yaw);
 
         EntityMovementSyncPacket::PositionSync(snapshot.full_sync_packet_with_path(path))
     }
@@ -973,16 +995,6 @@ impl EntityMovementSyncState {
         update: EntityMovementSyncUpdate,
         full_sync_delay: i32,
     ) -> EntityMovementSyncPackets {
-        let head_rotation = if update.has_rotation {
-            self.record_head_yaw(update.head_yaw)
-                .map(|head_y_rot| CRotateHead {
-                    entity_id: update.entity_id,
-                    head_y_rot,
-                })
-        } else {
-            None
-        };
-
         let primary = if update.has_position {
             let decision = self.record_position_sync_with_full_delay(
                 update.position,
@@ -991,7 +1003,8 @@ impl EntityMovementSyncState {
             );
             let position_includes_rotation = matches!(decision, EntityPositionSyncDecision::Full);
             let body_rotation = if position_includes_rotation {
-                self.mark_body_rotation_sent(update.body_rotation);
+                self.rotation
+                    .mark_full_sent(update.body_rotation, update.head_yaw);
                 None
             } else if update.has_rotation {
                 self.record_body_rotation(update.body_rotation)
@@ -1002,6 +1015,7 @@ impl EntityMovementSyncState {
                 update.entity_id,
                 update.position,
                 update.body_rotation,
+                update.head_yaw,
                 update.on_ground,
             );
 
@@ -1023,6 +1037,16 @@ impl EntityMovementSyncState {
                         x_rot: body_rotation.pitch(),
                         on_ground: update.on_ground,
                     })
+                })
+        } else {
+            None
+        };
+
+        let head_rotation = if update.has_rotation {
+            self.record_head_yaw(update.head_yaw)
+                .map(|head_y_rot| CRotateHead {
+                    entity_id: update.entity_id,
+                    head_y_rot,
                 })
         } else {
             None
@@ -1259,15 +1283,10 @@ mod tests {
         let mut emitted = Vec::new();
         packets.for_each(|packet| emitted.push(packet));
 
-        assert_eq!(emitted.len(), 2);
-        assert!(matches!(
-            emitted[0],
-            EntityMovementSyncPacket::PositionSync(_)
-        ));
-        assert!(matches!(
-            emitted[1],
-            EntityMovementSyncPacket::HeadRotation(_)
-        ));
+        let [EntityMovementSyncPacket::PositionSync(packet)] = emitted.as_slice() else {
+            panic!("expected one full position sync, got {emitted:?}");
+        };
+        assert_eq!(packet.y_head_rot.to_bits(), 90.0_f32.to_bits());
 
         let rotation_only_update = EntityMovementSyncUpdate {
             has_position: false,
@@ -1552,10 +1571,10 @@ mod tests {
         };
         assert_eq!(
             packet.delta,
-            VecDelta::Stepped(vec![
-                delta_step(2048, 0, 4096, 1),
-                delta_step(0, 8192, 0, 2)
-            ])
+            VecDelta::Stepped {
+                steps: vec![delta_step(2048, 0, 4096, 1), delta_step(0, 8192, 0, 2)],
+                start_immediately: false,
+            }
         );
     }
 
@@ -1575,7 +1594,13 @@ mod tests {
                 position,
                 tick_offset,
             });
-        assert_eq!(packet.path, PositionPath::Stepped(expected.to_vec()));
+        assert_eq!(
+            packet.path,
+            PositionPath::Stepped {
+                steps: expected.to_vec(),
+                start_immediately: false,
+            }
+        );
         assert_eq!(state.teleport_delay, 2);
     }
 
@@ -1603,6 +1628,7 @@ mod tests {
             12,
             position,
             (90.0, 45.0),
+            30.0,
             true,
         ));
 
@@ -1634,6 +1660,7 @@ mod tests {
             12,
             position,
             (90.0, 45.0),
+            30.0,
             true,
         ));
 
@@ -1656,8 +1683,13 @@ mod tests {
 
     #[test]
     fn sync_decision_builds_full_position_sync_packet() {
-        let snapshot =
-            EntityPositionSyncSnapshot::new(12, DVec3::new(10.0, 20.0, 30.0), (90.0, 45.0), true);
+        let snapshot = EntityPositionSyncSnapshot::new(
+            12,
+            DVec3::new(10.0, 20.0, 30.0),
+            (90.0, 45.0),
+            30.0,
+            true,
+        );
 
         let packet = EntityPositionSyncDecision::Full.into_position_packet(snapshot);
 

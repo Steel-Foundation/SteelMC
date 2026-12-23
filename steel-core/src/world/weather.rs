@@ -13,8 +13,8 @@ pub struct Weather {
 use super::{
     ADVANCE_WEATHER, BiomeRef, BlockPos, CGameEvent, ChunkGenerator, ChunkPos, GameEventType,
     HeightmapType, LazyLock, LegacyRandom, LightLayer, PerlinSimplexNoise, REGISTRY, RandomSource,
-    RegistryEntry, RegistryExt, TemperatureModifier, World, environment, fuzzed_biome_at_block,
-    obfuscate_biome_seed, vanilla_dimension_types,
+    RegistryExt, TemperatureModifier, World, environment, fuzzed_biome_quart_position,
+    vanilla_dimension_types,
 };
 use crate::chunk::{light::MAX_LIGHT_LEVEL, status::ChunkStatus};
 
@@ -312,79 +312,21 @@ impl World {
             .is_some_and(|height| height <= pos.y())
     }
 
+    /// Returns the biome at a position without loading its chunk.
+    ///
+    /// Chunks without biomes fall back to what the generator would produce.
     pub(crate) fn biome_at(&self, pos: BlockPos) -> Option<BiomeRef> {
-        let biome_zoom_seed = obfuscate_biome_seed(self.seed());
-        let mut missing_chunk = false;
-        let biome_id = fuzzed_biome_at_block(biome_zoom_seed, pos, |quart| {
-            self.noise_biome_id(quart.x, quart.y, quart.z)
-                .unwrap_or_else(|| {
-                    missing_chunk = true;
-                    0
-                })
-        });
-
-        if missing_chunk {
-            return None;
-        }
-
-        REGISTRY.biomes.by_id(usize::from(biome_id))
-    }
-
-    pub(super) fn noise_biome_id(&self, quart_x: i32, quart_y: i32, quart_z: i32) -> Option<u16> {
-        let chunk_pos = ChunkPos::new(quart_x >> 2, quart_z >> 2);
-        let local_quart_x = (quart_x & 3) as usize;
-        let local_quart_z = (quart_z & 3) as usize;
-
-        if let Some(Some(biome_id)) =
+        let chunk_pos = ChunkPos::from_block_pos(pos);
+        if let Some(biome_id) =
             self.chunk_map
-                .with_chunk_at_status(chunk_pos, ChunkStatus::Biomes, |chunk| {
-                    let sections = chunk.sections();
-                    let (section_index, local_quart_y) = Self::biome_quart_y_indices(
-                        chunk.min_y(),
-                        sections.sections.len(),
-                        quart_y,
-                    )?;
-                    let section = sections.sections.get(section_index)?;
-                    Some(
-                        section
-                            .read()
-                            .biomes
-                            .get(local_quart_x, local_quart_y, local_quart_z),
-                    )
-                })
+                .with_chunk_at_status(chunk_pos, ChunkStatus::Biomes, |chunk| chunk.biome_id(pos))
         {
-            return Some(biome_id);
+            return REGISTRY.biomes.by_id(usize::from(biome_id));
         }
 
-        let biome = self
-            .chunk_map
-            .world_gen_context
-            .generator
-            .noise_biome(quart_x, quart_y, quart_z);
-        u16::try_from(biome.try_id()?).ok()
-    }
-
-    pub(super) fn biome_quart_y_indices(
-        min_y: i32,
-        section_count: usize,
-        quart_y: i32,
-    ) -> Option<(usize, usize)> {
-        let total_quart_y = section_count.checked_mul(4)?;
-        if total_quart_y == 0 {
-            return None;
-        }
-
-        let relative_quart_y = i64::from(quart_y) - i64::from(min_y >> 2);
-        let max_relative_quart_y = total_quart_y - 1;
-        let clamped_relative_quart_y = if relative_quart_y <= 0 {
-            0
-        } else {
-            usize::try_from(relative_quart_y).map_or(max_relative_quart_y, |relative| {
-                relative.min(max_relative_quart_y)
-            })
-        };
-
-        Some((clamped_relative_quart_y / 4, clamped_relative_quart_y & 3))
+        let quart = fuzzed_biome_quart_position(self.obfuscated_seed(), pos);
+        let generator = &self.chunk_map.world_gen_context.generator;
+        Some(generator.noise_biome(quart.x, quart.y, quart.z))
     }
 
     pub(super) fn biome_temperature(&self, biome: BiomeRef, pos: BlockPos) -> f32 {

@@ -50,11 +50,11 @@ struct UpdateLease {
 impl Drop for UpdateLease {
     fn drop(&mut self) {
         let mut data = self.data.lock();
-        if let Some(holder) = data
+        let holder = data
             .carried_by
             .iter_mut()
-            .find(|holder| holder.player.ptr_eq(&self.player))
-        {
+            .find(|holder| holder.player.ptr_eq(&self.player));
+        if let Some(holder) = holder {
             holder.updating = false;
         }
     }

@@ -1,0 +1,254 @@
+[
+  {
+    "id": 0,
+    "key": "minecraft:angle"
+  },
+  {
+    "id": 1,
+    "key": "minecraft:block_pos"
+  },
+  {
+    "id": 2,
+    "key": "minecraft:block_predicate"
+  },
+  {
+    "id": 3,
+    "key": "minecraft:block_state"
+  },
+  {
+    "id": 4,
+    "key": "minecraft:bool"
+  },
+  {
+    "id": 5,
+    "key": "minecraft:column_pos"
+  },
+  {
+    "id": 6,
+    "key": "minecraft:component"
+  },
+  {
+    "id": 7,
+    "key": "minecraft:context_float_provider"
+  },
+  {
+    "id": 8,
+    "key": "minecraft:context_int_provider"
+  },
+  {
+    "id": 9,
+    "key": "minecraft:dialog"
+  },
+  {
+    "id": 10,
+    "key": "minecraft:dimension"
+  },
+  {
+    "id": 11,
+    "key": "minecraft:double"
+  },
+  {
+    "id": 12,
+    "key": "minecraft:entity"
+  },
+  {
+    "id": 13,
+    "key": "minecraft:entity_anchor"
+  },
+  {
+    "id": 14,
+    "key": "minecraft:feature"
+  },
+  {
+    "id": 15,
+    "key": "minecraft:float"
+  },
+  {
+    "id": 16,
+    "key": "minecraft:float_range"
+  },
+  {
+    "id": 17,
+    "key": "minecraft:function"
+  },
+  {
+    "id": 18,
+    "key": "minecraft:game_profile"
+  },
+  {
+    "id": 19,
+    "key": "minecraft:gamemode"
+  },
+  {
+    "id": 20,
+    "key": "minecraft:greedy_string"
+  },
+  {
+    "id": 21,
+    "key": "minecraft:heightmap"
+  },
+  {
+    "id": 22,
+    "key": "minecraft:hex_color"
+  },
+  {
+    "id": 23,
+    "key": "minecraft:int_range"
+  },
+  {
+    "id": 24,
+    "key": "minecraft:integer"
+  },
+  {
+    "id": 25,
+    "key": "minecraft:item_predicate"
+  },
+  {
+    "id": 26,
+    "key": "minecraft:item_slot"
+  },
+  {
+    "id": 27,
+    "key": "minecraft:item_slots"
+  },
+  {
+    "id": 28,
+    "key": "minecraft:item_stack"
+  },
+  {
+    "id": 29,
+    "key": "minecraft:long"
+  },
+  {
+    "id": 30,
+    "key": "minecraft:loot_modifier"
+  },
+  {
+    "id": 31,
+    "key": "minecraft:loot_predicate"
+  },
+  {
+    "id": 32,
+    "key": "minecraft:loot_table"
+  },
+  {
+    "id": 33,
+    "key": "minecraft:message"
+  },
+  {
+    "id": 34,
+    "key": "minecraft:nbt_compound_tag"
+  },
+  {
+    "id": 35,
+    "key": "minecraft:nbt_path"
+  },
+  {
+    "id": 36,
+    "key": "minecraft:nbt_tag"
+  },
+  {
+    "id": 37,
+    "key": "minecraft:objective"
+  },
+  {
+    "id": 38,
+    "key": "minecraft:objective_criteria"
+  },
+  {
+    "id": 39,
+    "key": "minecraft:operation"
+  },
+  {
+    "id": 40,
+    "key": "minecraft:particle"
+  },
+  {
+    "id": 41,
+    "key": "minecraft:pattern"
+  },
+  {
+    "id": 42,
+    "key": "minecraft:quoted_string"
+  },
+  {
+    "id": 43,
+    "key": "minecraft:resource"
+  },
+  {
+    "id": 44,
+    "key": "minecraft:resource_location"
+  },
+  {
+    "id": 45,
+    "key": "minecraft:resource_or_tag"
+  },
+  {
+    "id": 46,
+    "key": "minecraft:resource_selector"
+  },
+  {
+    "id": 47,
+    "key": "minecraft:rotation"
+  },
+  {
+    "id": 48,
+    "key": "minecraft:score_holder"
+  },
+  {
+    "id": 49,
+    "key": "minecraft:scoreboard_slot"
+  },
+  {
+    "id": 50,
+    "key": "minecraft:slot_source"
+  },
+  {
+    "id": 51,
+    "key": "minecraft:style"
+  },
+  {
+    "id": 52,
+    "key": "minecraft:swing_animation"
+  },
+  {
+    "id": 53,
+    "key": "minecraft:swizzle"
+  },
+  {
+    "id": 54,
+    "key": "minecraft:team"
+  },
+  {
+    "id": 55,
+    "key": "minecraft:team_color"
+  },
+  {
+    "id": 56,
+    "key": "minecraft:template_mirror"
+  },
+  {
+    "id": 57,
+    "key": "minecraft:template_rotation"
+  },
+  {
+    "id": 58,
+    "key": "minecraft:time"
+  },
+  {
+    "id": 59,
+    "key": "minecraft:uuid"
+  },
+  {
+    "id": 60,
+    "key": "minecraft:vec2"
+  },
+  {
+    "id": 61,
+    "key": "minecraft:vec3"
+  },
+  {
+    "id": 62,
+    "key": "minecraft:word"
+  }
+]

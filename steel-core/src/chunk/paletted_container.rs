@@ -17,23 +17,45 @@ use steel_utils::{BlockStateId, codec::VarInt, mth::ceil_log2, serial::WriteTo};
 
 mod encode;
 
-/// A trait for converting a value to a global ID.
+/// A value whose section palettes can be sent to clients.
 pub trait ToGlobalId {
+    /// Smallest index width a client reads for a palette with several values.
+    const MIN_PALETTE_BITS: u8;
+
     /// Converts the value to a global ID.
     fn to_global_id(&self) -> u32;
+
+    /// Bits per entry of the global palette.
+    fn global_bits() -> u8;
 }
 
 impl ToGlobalId for BlockStateId {
+    const MIN_PALETTE_BITS: u8 = 4;
+
     fn to_global_id(&self) -> u32 {
         u32::from(self.0)
     }
+
+    fn global_bits() -> u8 {
+        block_state_global_bits()
+    }
 }
 
+/// Biome registry IDs.
 impl ToGlobalId for u16 {
+    const MIN_PALETTE_BITS: u8 = 1;
+
     fn to_global_id(&self) -> u32 {
         u32::from(*self)
     }
+
+    fn global_bits() -> u8 {
+        biome_global_bits()
+    }
 }
+
+/// Widest index a client reads through a section palette instead of the global one.
+const MAX_PALETTE_BITS: u8 = 8;
 
 /// 3d array indexed by y,z,x
 type Cube<T, const DIM: usize> = [[[T; DIM]; DIM]; DIM];
@@ -249,8 +271,7 @@ pub enum PalettedContainer<V: Hash + Eq + Copy + Default, const DIM: usize> {
 }
 
 enum PaletteMode {
-    Linear,
-    Hash,
+    Section,
     Global,
 }
 
@@ -416,6 +437,15 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
                 .flatten()
                 .flatten()
                 .any(|value| predicate(*value)),
+        }
+    }
+
+    /// Visits every distinct value once. A [`Self::Building`] container may repeat values.
+    pub fn for_each_in_palette(&self, mut visitor: impl FnMut(V)) {
+        match self {
+            Self::Homogeneous(value) => visitor(*value),
+            Self::Heterogeneous(data) => data.palette.iter().for_each(|(value, _)| visitor(*value)),
+            Self::Building(cube) => cube.iter().flatten().flatten().copied().for_each(visitor),
         }
     }
 
@@ -585,7 +615,7 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
                             )?
                         }
                     }
-                    PaletteMode::Linear | PaletteMode::Hash => encode::pack_local(
+                    PaletteMode::Section => encode::pack_local(
                         &data.indices,
                         Self::VOLUME,
                         data.bits,
@@ -600,7 +630,7 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
 
                 // Write Palette
                 match mode {
-                    PaletteMode::Linear | PaletteMode::Hash => {
+                    PaletteMode::Section => {
                         VarInt(data.palette.len() as i32).write(writer)?;
                         for (val, _) in &data.palette {
                             VarInt(val.to_global_id() as i32).write(writer)?;
@@ -622,27 +652,16 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
         Ok(())
     }
 
-    fn calculate_strategy(count: usize) -> (u8, PaletteMode) {
-        if DIM == BlockPalette::SIZE {
-            // Block states
-            match count {
-                0..=1 => unreachable!("Homogeneous handled separately"),
-                2..=16 => (4, PaletteMode::Linear),
-                17..=32 => (5, PaletteMode::Hash),
-                33..=64 => (6, PaletteMode::Hash),
-                65..=128 => (7, PaletteMode::Hash),
-                129..=256 => (8, PaletteMode::Hash),
-                _ => (block_state_global_bits(), PaletteMode::Global),
-            }
+    /// Index width and palette kind for a container with several values.
+    fn calculate_strategy(count: usize) -> (u8, PaletteMode)
+    where
+        V: ToGlobalId,
+    {
+        let bits = ceil_log2(count).max(V::MIN_PALETTE_BITS);
+        if bits <= MAX_PALETTE_BITS {
+            (bits, PaletteMode::Section)
         } else {
-            // Biomes
-            match count {
-                0..=1 => unreachable!("Homogeneous handled separately"),
-                2 => (1, PaletteMode::Linear),
-                3..=4 => (2, PaletteMode::Linear),
-                5..=8 => (3, PaletteMode::Hash),
-                _ => (biome_global_bits(), PaletteMode::Global),
-            }
+            (V::global_bits(), PaletteMode::Global)
         }
     }
 }
@@ -665,8 +684,10 @@ fn biome_global_bits() -> u8 {
 
 /// A palette container for blocks.
 pub type BlockPalette = PalettedContainer<BlockStateId, 16>;
-/// A palette container for biomes.
-pub type BiomePalette = PalettedContainer<u16, 4>;
+/// A palette container for biomes, one per block.
+pub type BiomePalette = PalettedContainer<u16, 16>;
+/// A palette container for the biomes sampled during generation, one per quart.
+pub type NoiseBiomePalette = PalettedContainer<u16, 4>;
 
 impl BlockPalette {
     /// Gets the number of non-empty blocks in the container.
@@ -892,7 +913,7 @@ mod tests {
             .write(&mut written)
             .expect("the retained width should encode");
         assert_eq!(
-            decode_written(&written, BiomePalette::VOLUME, 3),
+            decode_written(&written, BiomePalette::VOLUME, 8),
             expected.iter().copied().map(u32::from).collect::<Vec<_>>()
         );
         assert_mutation(&mut container, &mut expected, point(17), 18);
@@ -1058,8 +1079,8 @@ mod tests {
     #[test]
     fn written_biome_sections_decode_to_their_values_for_every_strategy() {
         init_vanilla_registry();
-        for distinct in [1u16, 2, 3, 4, 5, 8, 9, 64] {
-            let mut cube = Box::new([[[0u16; 4]; 4]; 4]);
+        for distinct in [1u16, 2, 3, 4, 5, 16, 17, 33, 64] {
+            let mut cube = Box::new([[[0u16; 16]; 16]; 16]);
             for (index, value) in cube.iter_mut().flatten().flatten().enumerate() {
                 *value = index as u16 % distinct;
             }
@@ -1069,16 +1090,13 @@ mod tests {
                 .write(&mut written)
                 .expect("a valid container should encode");
 
-            if distinct > 8 {
-                assert_eq!(written[0], biome_global_bits());
-            }
             let expected: Vec<u32> = container
                 .collect_values()
                 .iter()
                 .map(|v| u32::from(*v))
                 .collect();
             assert_eq!(
-                decode_written(&written, BiomePalette::VOLUME, 3),
+                decode_written(&written, BiomePalette::VOLUME, 8),
                 expected,
                 "{distinct} distinct biomes"
             );
@@ -1091,7 +1109,7 @@ mod tests {
     fn write_rejects_global_id_too_wide_for_the_global_palette() {
         init_vanilla_registry();
         let global_bits = biome_global_bits();
-        let mut cube = Box::new([[[0u16; 4]; 4]; 4]);
+        let mut cube = Box::new([[[0u16; 16]; 16]; 16]);
         for (index, value) in cube.iter_mut().flatten().flatten().enumerate() {
             *value = index as u16;
         }

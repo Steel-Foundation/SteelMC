@@ -2,7 +2,7 @@ use std::f64::consts::PI;
 
 use glam::DVec3;
 
-use steel_math::DEGREE_360;
+use steel_math::{DEGREE_360, length_squared_2d};
 use steel_registry::vanilla_entities;
 
 use crate::entity::prelude::*;
@@ -120,7 +120,7 @@ impl FeatureDecorationRunner {
     ) -> bool {
         let dx = f64::from(pos.x() - spike.center_x);
         let dz = f64::from(pos.z() - spike.center_z);
-        dx * dx + dz * dz <= f64::from(radius_squared_plus_one)
+        length_squared_2d(dx, dz) <= f64::from(radius_squared_plus_one)
     }
 
     fn place_end_spike_cage(region: &mut WorldGenRegion<'_>, spike: &EndSpike) {

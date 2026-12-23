@@ -27,7 +27,7 @@ fn registry_matches_extracted_vanilla_catalog() {
     let mut registry = DataComponentRegistry::new();
     register_vanilla_data_components(&mut registry);
 
-    assert_eq!(catalog.components.len(), 122);
+    assert_eq!(catalog.components.len(), 123);
     assert_eq!(registry.len(), catalog.components.len());
     for (expected_id, component) in catalog.components.into_iter().enumerate() {
         assert_eq!(component.id, expected_id, "{}", component.key);
@@ -374,7 +374,9 @@ fn registry_validation_uses_concrete_downcast_keys() {
             Consumable::new(
                 Consumable::DEFAULT_CONSUME_SECONDS,
                 ItemUseAnimation::Eat,
-                SoundEventHolder::registry(&crate::sound_events::ENTITY_GENERIC_EAT),
+                Some(SoundEventHolder::registry(
+                    &crate::sound_events::ENTITY_GENERIC_EAT,
+                )),
                 true,
                 Vec::new(),
             )

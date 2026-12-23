@@ -21,7 +21,11 @@ use crate::save::SaveDurability;
 const ENTITY_REGION_MAGIC: [u8; 4] = *b"STLE";
 
 /// Entity region format version, independent from the terrain chunk format.
-const ENTITY_FORMAT_VERSION: u16 = 1;
+///
+/// Also increment this when a chunk format change discards old chunks, because
+/// their saved entities would join the ones spawned in the regenerated chunk.
+/// v2: Discarded columns saved for chunks older than chunk format v27.
+const ENTITY_FORMAT_VERSION: u16 = 2;
 
 /// Upper bound on cached empty entity columns to prevent unbounded growth on long-lived worlds.
 const MAX_EMPTY_CHUNK_CACHE: usize = 65_536;

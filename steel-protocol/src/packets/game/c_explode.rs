@@ -77,11 +77,9 @@ pub struct CExplode {
     pub center: DVec3,
     pub radius: f32,
     pub block_count: i32,
-    pub player_knockback: Option<DVec3>,
-    pub explosion_particle: ParticleData,
-    pub explosion_sound: SoundEventHolder,
+    pub explosion_particle: Option<ParticleData>,
+    pub explosion_sound: Option<SoundEventHolder>,
     pub block_particles: ExplosionParticlePalette,
-    pub play_sound: bool,
 }
 
 #[cfg(test)]
@@ -105,9 +103,10 @@ mod tests {
             center: DVec3::new(1.25, -2.5, 3.75),
             radius: 4.0,
             block_count: 17,
-            player_knockback: Some(DVec3::new(-0.25, 0.5, 1.0)),
-            explosion_particle: ParticleData::simple(&vanilla_particle_types::EXPLOSION),
-            explosion_sound: SoundEventHolder::registry(&sound_events::ENTITY_GENERIC_EXPLODE),
+            explosion_particle: Some(ParticleData::simple(&vanilla_particle_types::EXPLOSION)),
+            explosion_sound: Some(SoundEventHolder::registry(
+                &sound_events::ENTITY_GENERIC_EXPLODE,
+            )),
             block_particles: palette(vec![
                 (
                     ExplosionParticleInfo {
@@ -126,7 +125,6 @@ mod tests {
                     3,
                 ),
             ]),
-            play_sound: true,
         };
 
         let mut encoded = Vec::new();
@@ -139,10 +137,8 @@ mod tests {
         expected.extend_from_slice(&4.0_f32.to_be_bytes());
         expected.extend_from_slice(&17_i32.to_be_bytes());
         expected.push(1);
-        expected.extend_from_slice(&(-0.25_f64).to_be_bytes());
-        expected.extend_from_slice(&0.5_f64.to_be_bytes());
-        expected.extend_from_slice(&1.0_f64.to_be_bytes());
         write_registry_id(&mut expected, vanilla_particle_types::EXPLOSION.id());
+        expected.push(1);
         assert!(
             VarInt(sound_events::ENTITY_GENERIC_EXPLODE.packet_holder_id())
                 .write(&mut expected)
@@ -158,7 +154,6 @@ mod tests {
         expected.extend_from_slice(&1.0_f32.to_be_bytes());
         expected.extend_from_slice(&0.75_f32.to_be_bytes());
         assert!(VarInt(3).write(&mut expected).is_ok());
-        expected.push(1);
 
         assert_eq!(encoded, expected);
     }
@@ -171,14 +166,12 @@ mod tests {
             center: DVec3::ZERO,
             radius: 0.0,
             block_count: 0,
-            player_knockback: None,
-            explosion_particle: ParticleData::simple(&vanilla_particle_types::EXPLOSION),
-            explosion_sound: SoundEventHolder::Direct {
+            explosion_particle: None,
+            explosion_sound: Some(SoundEventHolder::Direct {
                 sound_id: sound_id.clone(),
                 fixed_range: Some(24.0),
-            },
+            }),
             block_particles: palette(Vec::new()),
-            play_sound: false,
         };
 
         let mut encoded = Vec::new();
@@ -188,14 +181,13 @@ mod tests {
         expected.extend_from_slice(&0.0_f32.to_be_bytes());
         expected.extend_from_slice(&0_i32.to_be_bytes());
         expected.push(0);
-        write_registry_id(&mut expected, vanilla_particle_types::EXPLOSION.id());
+        expected.push(1);
         assert!(VarInt(0).write(&mut expected).is_ok());
         assert!(sound_id.write(&mut expected).is_ok());
         expected.push(1);
         expected.extend_from_slice(&24.0_f32.to_be_bytes());
         assert!(VarInt(0).write(&mut expected).is_ok());
 
-        expected.push(0);
         assert_eq!(encoded, expected);
     }
 

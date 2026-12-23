@@ -16,9 +16,9 @@ pub(crate) fn generate(
     cache: &Arc<ChunkHolderCache>,
     holder: &Arc<ChunkHolder>,
 ) {
-    let Some(biome_zoom_seed) = context.generator.original_mob_spawn_biome_seed() else {
+    if !context.generator.spawns_original_mobs() {
         return;
-    };
+    }
 
     let world = context.world();
     let world_seed = {
@@ -35,5 +35,5 @@ pub(crate) fn generate(
         .create_worldgen_region_random(world_seed, center);
 
     let mut region = WorldGenRegion::new(context, step, cache, center, region_random);
-    spawn_original_mobs(&mut region, &world, world_seed, biome_zoom_seed);
+    spawn_original_mobs(&mut region, &world, world_seed);
 }

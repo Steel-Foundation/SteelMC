@@ -16,25 +16,20 @@ use crate::data_components::DataComponentType;
 use crate::{REGISTRY, RegistryEntry, RegistryExt};
 
 /// Global tooltip visibility and the ordered set of hidden component types.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TooltipDisplay {
+    /// Whether long tooltip lines wrap.
+    pub split_lines: bool,
     pub hide_tooltip: bool,
     hidden_components: Vec<Identifier>,
 }
 
 impl TooltipDisplay {
     pub const DEFAULT: Self = Self {
+        split_lines: true,
         hide_tooltip: false,
         hidden_components: Vec::new(),
     };
-
-    #[must_use]
-    pub const fn new(hide_tooltip: bool) -> Self {
-        Self {
-            hide_tooltip,
-            hidden_components: Vec::new(),
-        }
-    }
 
     #[must_use]
     pub fn hidden_components(&self) -> &[Identifier] {
@@ -68,26 +63,17 @@ impl TooltipDisplay {
     pub fn shows<T>(&self, component: DataComponentType<T>) -> bool {
         !self.hide_tooltip && !self.hidden_components.contains(&component.key)
     }
+}
 
-    fn from_hidden_components(
-        hide_tooltip: bool,
-        components: impl IntoIterator<Item = Identifier>,
-    ) -> Self {
-        let mut hidden_components = Vec::new();
-        for component in components {
-            if !hidden_components.contains(&component) {
-                hidden_components.push(component);
-            }
-        }
-        Self {
-            hide_tooltip,
-            hidden_components,
-        }
+impl Default for TooltipDisplay {
+    fn default() -> Self {
+        Self::DEFAULT
     }
 }
 
 impl WriteTo for TooltipDisplay {
     fn write(&self, writer: &mut impl Write) -> Result<()> {
+        self.split_lines.write(writer)?;
         self.hide_tooltip.write(writer)?;
         let count = i32::try_from(self.hidden_components.len())
             .map_err(|_| Error::other("Too many hidden tooltip components"))?;
@@ -110,6 +96,7 @@ impl WriteTo for TooltipDisplay {
 
 impl ReadFrom for TooltipDisplay {
     fn read(data: &mut Cursor<&[u8]>) -> Result<Self> {
+        let split_lines = bool::read(data)?;
         let hide_tooltip = bool::read(data)?;
         let count = usize::try_from(VarInt::read(data)?.0)
             .map_err(|_| Error::other("Negative hidden tooltip component count"))?;
@@ -126,6 +113,7 @@ impl ReadFrom for TooltipDisplay {
             }
         }
         Ok(Self {
+            split_lines,
             hide_tooltip,
             hidden_components,
         })
@@ -135,6 +123,9 @@ impl ReadFrom for TooltipDisplay {
 impl ToNbtTag for TooltipDisplay {
     fn to_nbt_tag(self) -> NbtTag {
         let mut compound = NbtCompound::new();
+        if !self.split_lines {
+            compound.insert("split_lines", false);
+        }
         if self.hide_tooltip {
             compound.insert("hide_tooltip", true);
         }
@@ -156,40 +147,41 @@ impl ToNbtTag for TooltipDisplay {
 impl FromNbtTag for TooltipDisplay {
     fn from_nbt_tag(tag: simdnbt::borrow::NbtTag) -> Option<Self> {
         let compound = tag.compound()?;
+        let split_lines = compound
+            .get("split_lines")
+            .map_or(Some(true), |tag| tag.codec_bool())?;
         let hide_tooltip = compound
             .get("hide_tooltip")
             .map_or(Some(false), |tag| tag.codec_bool())?;
+        let mut display = Self {
+            split_lines,
+            hide_tooltip,
+            hidden_components: Vec::new(),
+        };
         let Some(tag) = compound.get("hidden_components") else {
-            return Some(Self::new(hide_tooltip));
+            return Some(display);
         };
         let list = tag.list()?;
         if list.empty() {
-            return Some(Self::new(hide_tooltip));
+            return Some(display);
         }
-        let strings = list.strings()?;
-        if strings.is_empty() {
-            return Some(Self::new(hide_tooltip));
+        for value in list.strings()? {
+            let key = Identifier::from_str(&value.to_str()).ok()?;
+            REGISTRY.data_components.by_key(&key)?;
+            if !display.hidden_components.contains(&key) {
+                display.hidden_components.push(key);
+            }
         }
-        let hidden_components = strings
-            .iter()
-            .map(|value| Identifier::from_str(&value.to_str()).ok())
-            .collect::<Option<Vec<_>>>()?;
-        if hidden_components
-            .iter()
-            .any(|key| REGISTRY.data_components.by_key(key).is_none())
-        {
-            return None;
-        }
-        Some(Self::from_hidden_components(
-            hide_tooltip,
-            hidden_components,
-        ))
+        Some(display)
     }
 }
 
 impl HashComponent for TooltipDisplay {
     fn hash_component(&self, hasher: &mut ComponentHasher) {
         let mut entries = Vec::new();
+        if !self.split_lines {
+            push_hash_entry(&mut entries, "split_lines", &false);
+        }
         if self.hide_tooltip {
             push_hash_entry(&mut entries, "hide_tooltip", &true);
         }
@@ -251,9 +243,12 @@ mod tests {
     fn codecs_round_trip_registered_component_types() {
         init_vanilla_registry();
 
-        let display = TooltipDisplay::DEFAULT
-            .with_hidden(LORE, true)
-            .with_hidden(DAMAGE, true);
+        let display = TooltipDisplay {
+            split_lines: false,
+            ..TooltipDisplay::DEFAULT
+        }
+        .with_hidden(LORE, true)
+        .with_hidden(DAMAGE, true);
 
         let mut network = Vec::new();
         display.write(&mut network).expect("display should encode");

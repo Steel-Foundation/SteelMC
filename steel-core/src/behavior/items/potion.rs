@@ -13,8 +13,7 @@ use steel_registry::items::ItemRef;
 use steel_registry::particle_type::ParticleData;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::{
-    sound_events, vanilla_blocks, vanilla_game_events, vanilla_items, vanilla_particle_types,
-    vanilla_potions,
+    sound_events, vanilla_blocks, vanilla_game_events, vanilla_particle_types, vanilla_potions,
 };
 use steel_utils::Direction;
 use steel_utils::types::UpdateFlags;
@@ -98,14 +97,10 @@ pub(super) fn potion_use_on(context: &mut UseOnContext) -> InteractionResult {
         1.0,
         None,
     );
-    context.inv.with_inventory(|inv| {
-        inv.apply_filled_result(
-            context.hand,
-            ItemStack::new(&vanilla_items::GLASS_BOTTLE),
-            context.player.has_infinite_materials(),
-            true,
-        );
-    });
+    let has_infinite_materials = context.player.has_infinite_materials();
+    context
+        .inv
+        .with_item(|item| item.consume_one(has_infinite_materials));
     for _ in 0..MUD_SPLASH_PARTICLE_COUNT {
         context.world.send_particles(
             ParticleData::simple(&vanilla_particle_types::SPLASH),

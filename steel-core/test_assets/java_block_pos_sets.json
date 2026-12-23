@@ -1,7 +1,7 @@
 {
-  "minecraft_version": "26.3",
+  "minecraft_version": "26.4.1",
   "java_feature_version": 25,
-  "java_runtime_version": "25.0.4.1+1",
+  "java_runtime_version": "25.0.5.1",
   "identity_hash_code_mode": "sequential",
   "cases": [
     {

@@ -1330,21 +1330,18 @@ pub trait BlockBehavior: Send + Sync {
 
     /// Vanilla parity: `LiquidBlockContainer.canPlaceLiquid()`.
     ///
-    /// Returns `true` if the given fluid type may be placed into this block at the
+    /// Returns `true` if the given fluid may be placed into this block at the
     /// given state.  Called by the fluid-spread logic; there is no player context
     /// here (fluid spreading has no associated player).
     ///
     /// Default (`SimpleWaterloggedBlock`): accepts source water for blocks with
     /// a `WATERLOGGED` property. Override for blocks that need different
     /// restrictions (e.g. double-slabs, barriers).
-    ///
-    /// Vanilla signature: `canPlaceLiquid(@Nullable LivingEntity, BlockGetter, BlockPos, BlockState, Fluid)`
-    /// — the Fluid parameter is a type, not a state.
-    fn can_place_liquid(&self, state: BlockStateId, fluid: FluidRef) -> bool {
+    fn can_place_liquid(&self, state: BlockStateId, fluid_state: FluidState) -> bool {
         state
             .try_get_value(&BlockStateProperties::WATERLOGGED)
             .is_some()
-            && fluid == &vanilla_fluids::WATER
+            && fluid_state.is_source_of_type(&vanilla_fluids::WATER)
     }
 
     /// Vanilla parity: `LiquidBlockContainer.canPlaceLiquid()` with a user.
@@ -1356,10 +1353,10 @@ pub trait BlockBehavior: Send + Sync {
     fn can_place_liquid_with_player(
         &self,
         state: BlockStateId,
-        fluid: FluidRef,
+        fluid_state: FluidState,
         _player: Option<&Player>,
     ) -> bool {
-        self.can_place_liquid(state, fluid)
+        self.can_place_liquid(state, fluid_state)
     }
 
     /// Vanilla parity: `BlockBehaviour.BlockStateBase.canBeReplaced(Fluid)`.

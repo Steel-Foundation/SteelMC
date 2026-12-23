@@ -90,11 +90,11 @@ impl<R: AsyncRead + Unpin> TCPNetworkDecoder<R> {
     /// # Panics
     /// - If the reader is already decrypting data.
     /// - If the key is invalid.
-    pub fn set_encryption(&mut self, key: &[u8; 16]) {
+    pub fn set_encryption(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
         if matches!(self.reader, DecryptionReader::Decrypt(_)) {
             panic!("Cannot upgrade a stream that already has a cipher!");
         }
-        let cipher = Aes128Cfb8Dec::new_from_slices(key, key).expect("invalid key");
+        let cipher = Aes128Cfb8Dec::new_from_slices(key, iv).expect("invalid key");
         replace_with::replace_with_or_abort(&mut self.reader, |decoder| decoder.upgrade(cipher));
     }
 

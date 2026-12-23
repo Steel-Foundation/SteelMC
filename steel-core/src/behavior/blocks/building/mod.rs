@@ -1,4 +1,6 @@
 mod amethyst_block;
+// TODO: Implement `IceCrystalBlock`, which shares `AbstractCrystalClusterBlock` with
+// amethyst clusters.
 mod amethyst_cluster;
 mod bar_block;
 mod barrier_block;
@@ -13,6 +15,8 @@ mod door_block;
 mod drop_experience_block;
 mod fence_block;
 mod fence_gate_block;
+// TODO: Implement `BrittleIceBlock`, which cracks under living entities and shares
+// `CrackingIceBlock` with frosted ice.
 mod frosted_ice_block;
 mod glazed_terracotta_block;
 mod hay_block;

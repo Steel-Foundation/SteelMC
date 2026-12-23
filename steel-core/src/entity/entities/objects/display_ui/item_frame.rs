@@ -32,6 +32,8 @@ const FRAME_WALL_OFFSET: f64 = 0.46875;
 const FRAME_WIDTH: f64 = 0.75;
 const FRAME_THICKNESS: f64 = 0.0625;
 const FRAME_DROP_OFFSET: f64 = 0.15_f32 as f64;
+/// Keeps drops of frames hanging below a block from spawning inside that block.
+const CEILING_FRAME_DROP_Y_OFFSET: f64 = -0.25;
 
 /// Displayed items, including map hit bounds, shared markers, and comparator output.
 #[entity_behavior(class = "ItemFrame")]
@@ -197,12 +199,18 @@ impl ItemFrameEntity {
     }
 
     fn drop_at_frame_location(&self, item: ItemStack) -> Option<Arc<ItemEntity>> {
-        let direction = self.direction().offset_vec().as_dvec3();
+        let direction = self.direction();
+        let y_offset = if direction == Direction::Down {
+            CEILING_FRAME_DROP_Y_OFFSET
+        } else {
+            0.0
+        };
+        let direction = direction.offset_vec().as_dvec3();
         self.spawn_at_location_with_offset(
             item,
             DVec3::new(
                 direction.x * FRAME_DROP_OFFSET,
-                0.0,
+                y_offset,
                 direction.z * FRAME_DROP_OFFSET,
             ),
         )
@@ -362,15 +370,11 @@ impl ItemFrame for ItemFrameEntity {
 mod entity_impl;
 
 impl block_attached::BlockAttached for ItemFrameEntity {
-    fn on_killed(&self) {
-        self.remove_framed_map(&self.item());
-    }
-
     fn survives(&self) -> bool {
         if self.frame_state.lock().fixed {
             return true;
         }
-        if self.has_level_collision() {
+        if self.collides_with_blocks() {
             return false;
         }
         let Some(world) = self.level() else {

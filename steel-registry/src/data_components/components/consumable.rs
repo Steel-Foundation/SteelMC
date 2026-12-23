@@ -122,7 +122,7 @@ impl ReadFrom for ItemUseAnimation {
 pub struct Consumable {
     consume_seconds: f32,
     animation: ItemUseAnimation,
-    sound: SoundEventHolder,
+    sound: Option<SoundEventHolder>,
     has_consume_particles: bool,
     on_consume_effects: Vec<ConsumeEffectData>,
 }
@@ -133,7 +133,7 @@ impl Consumable {
     pub fn new(
         consume_seconds: f32,
         animation: ItemUseAnimation,
-        sound: SoundEventHolder,
+        sound: Option<SoundEventHolder>,
         has_consume_particles: bool,
         on_consume_effects: Vec<ConsumeEffectData>,
     ) -> Result<Self> {
@@ -152,7 +152,7 @@ impl Consumable {
     pub(crate) fn from_extracted(
         consume_seconds: f32,
         animation: ItemUseAnimation,
-        sound: SoundEventHolder,
+        sound: Option<SoundEventHolder>,
         has_consume_particles: bool,
         on_consume_effects: Vec<ConsumeEffectData>,
     ) -> Self {
@@ -185,8 +185,8 @@ impl Consumable {
     }
 
     #[must_use]
-    pub const fn sound(&self) -> &SoundEventHolder {
-        &self.sound
+    pub const fn sound(&self) -> Option<&SoundEventHolder> {
+        self.sound.as_ref()
     }
 
     #[must_use]
@@ -207,8 +207,8 @@ impl Consumable {
         if self.animation != ItemUseAnimation::Eat {
             compound.insert("animation", self.animation.serialized_name());
         }
-        if !is_default_eat_sound(&self.sound) {
-            compound.insert("sound", self.sound.clone().to_nbt_tag());
+        if let Some(sound) = &self.sound {
+            compound.insert("sound", sound.clone().to_nbt_tag());
         }
         if !self.has_consume_particles {
             compound.insert("has_consume_particles", false);
@@ -237,8 +237,8 @@ impl Consumable {
             None => ItemUseAnimation::Eat,
         };
         let sound = match compound.get("sound") {
-            Some(tag) => SoundEventHolder::from_owned_nbt(tag)?,
-            None => default_eat_sound(),
+            Some(tag) => Some(SoundEventHolder::from_owned_nbt(tag)?),
+            None => None,
         };
         let has_consume_particles = match compound.get("has_consume_particles") {
             Some(tag) => tag.codec_bool()?,
@@ -292,7 +292,7 @@ impl ReadFrom for Consumable {
         Self::new(
             f32::read(data)?,
             ItemUseAnimation::read(data)?,
-            SoundEventHolder::read(data)?,
+            Option::<SoundEventHolder>::read(data)?,
             bool::read(data)?,
             read_effect_list(data)?,
         )
@@ -320,8 +320,8 @@ impl HashComponent for Consumable {
         if self.animation != ItemUseAnimation::Eat {
             push_hash_entry(&mut entries, "animation", self.animation.serialized_name());
         }
-        if !is_default_eat_sound(&self.sound) {
-            push_hash_entry(&mut entries, "sound", &self.sound);
+        if let Some(sound) = &self.sound {
+            push_hash_entry(&mut entries, "sound", sound);
         }
         if !self.has_consume_particles {
             push_hash_entry(&mut entries, "has_consume_particles", &false);
@@ -429,14 +429,6 @@ impl HashComponent for ConsumeEffectList<'_> {
         }
         hasher.end_list();
     }
-}
-
-fn default_eat_sound() -> SoundEventHolder {
-    SoundEventHolder::registry(&crate::sound_events::ENTITY_GENERIC_EAT)
-}
-
-fn is_default_eat_sound(sound: &SoundEventHolder) -> bool {
-    sound == &default_eat_sound()
 }
 
 fn write_effect_list(effects: &[ConsumeEffectData], writer: &mut impl Write) -> Result<()> {
@@ -617,33 +609,17 @@ mod tests {
                 .expect("unknown id should decode"),
             ItemUseAnimation::None
         );
-        assert!(
-            Consumable::new(
-                -1.0,
-                ItemUseAnimation::Eat,
-                crate::sound_event::SoundEventHolder::Direct {
-                    sound_id: steel_utils::Identifier::vanilla_static("test"),
-                    fixed_range: None,
-                },
-                true,
-                Vec::new(),
-            )
-            .is_err()
-        );
+        assert!(Consumable::new(-1.0, ItemUseAnimation::Eat, None, true, Vec::new(),).is_err());
     }
 
     #[test]
     fn persistent_float_ranges_match_vanilla_float_compare_bounds() {
-        let sound = || crate::sound_event::SoundEventHolder::Direct {
-            sound_id: steel_utils::Identifier::vanilla_static("test"),
-            fixed_range: None,
-        };
         for invalid in [-0.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
             assert!(
-                Consumable::new(invalid, ItemUseAnimation::Eat, sound(), true, Vec::new()).is_err()
+                Consumable::new(invalid, ItemUseAnimation::Eat, None, true, Vec::new()).is_err()
             );
         }
-        assert!(Consumable::new(0.0, ItemUseAnimation::Eat, sound(), true, Vec::new()).is_ok());
+        assert!(Consumable::new(0.0, ItemUseAnimation::Eat, None, true, Vec::new()).is_ok());
 
         for invalid in [0.0, -0.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
             assert!(TeleportRandomlyConsumeEffect::new(invalid).is_err());

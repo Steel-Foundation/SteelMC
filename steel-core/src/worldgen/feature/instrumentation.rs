@@ -53,7 +53,6 @@ pub(crate) struct OreFeatureStats {
     started_at: Instant,
     config_size: i32,
     candidate_positions: u64,
-    unique_positions: u64,
     write_allowed_positions: u64,
     target_reads: u64,
     neighbor_reads: u64,
@@ -80,7 +79,6 @@ impl OreFeatureStats {
             started_at: Instant::now(),
             config_size,
             candidate_positions: 0,
-            unique_positions: 0,
             write_allowed_positions: 0,
             target_reads: 0,
             neighbor_reads: 0,
@@ -104,10 +102,6 @@ impl OreFeatureStats {
 
     pub(crate) const fn record_candidate_position(&mut self) {
         self.candidate_positions += 1;
-    }
-
-    pub(crate) const fn record_unique_position(&mut self) {
-        self.unique_positions += 1;
     }
 
     pub(crate) const fn record_write_allowed_position(&mut self) {
@@ -197,7 +191,6 @@ struct OreProfileTotals {
     placed_blocks: AtomicU64,
     config_size_total: AtomicU64,
     candidate_positions: AtomicU64,
-    unique_positions: AtomicU64,
     write_allowed_positions: AtomicU64,
     target_reads: AtomicU64,
     neighbor_reads: AtomicU64,
@@ -229,7 +222,6 @@ impl OreProfileTotals {
             placed_blocks: AtomicU64::new(0),
             config_size_total: AtomicU64::new(0),
             candidate_positions: AtomicU64::new(0),
-            unique_positions: AtomicU64::new(0),
             write_allowed_positions: AtomicU64::new(0),
             target_reads: AtomicU64::new(0),
             neighbor_reads: AtomicU64::new(0),
@@ -265,8 +257,6 @@ impl OreProfileTotals {
             .fetch_add(stats.config_size.max(0) as u64, Ordering::Relaxed);
         self.candidate_positions
             .fetch_add(stats.candidate_positions, Ordering::Relaxed);
-        self.unique_positions
-            .fetch_add(stats.unique_positions, Ordering::Relaxed);
         self.write_allowed_positions
             .fetch_add(stats.write_allowed_positions, Ordering::Relaxed);
         self.target_reads
@@ -326,7 +316,6 @@ impl OreProfileTotals {
         let placed_veins = self.placed_veins.load(Ordering::Relaxed);
         let placed_blocks = self.placed_blocks.load(Ordering::Relaxed);
         let candidate_positions = self.candidate_positions.load(Ordering::Relaxed);
-        let unique_positions = self.unique_positions.load(Ordering::Relaxed);
         let write_allowed_positions = self.write_allowed_positions.load(Ordering::Relaxed);
         let target_reads = self.target_reads.load(Ordering::Relaxed);
         let neighbor_reads = self.neighbor_reads.load(Ordering::Relaxed);
@@ -356,7 +345,7 @@ impl OreProfileTotals {
 
         let message = format!(
             "ore profile veins={veins} placed_veins={placed_veins} placed_blocks={placed_blocks} \
-             avg_size={avg_config_size:.2} candidates={candidate_positions} unique={unique_positions} \
+             avg_size={avg_config_size:.2} candidates={candidate_positions} \
              write_allowed={write_allowed_positions} writes={writes} target_reads={target_reads} \
              neighbor_reads={neighbor_reads} read_locks={section_read_attempts} \
              read_contentions={section_read_contentions} write_locks={section_write_attempts} \

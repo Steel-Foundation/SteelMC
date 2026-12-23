@@ -1,6 +1,8 @@
 use std::ops::Add;
 use std::sync::Arc;
 
+use glam::Vec3Swizzles;
+
 use steel_math::{round_f32, trig};
 use steel_protocol::packets::game::CAnimate;
 use steel_registry::particle_type::ParticleData;
@@ -82,7 +84,7 @@ impl Player {
         .component()
     }
 
-    fn eye_position(&self) -> DVec3 {
+    pub(super) fn eye_position(&self) -> DVec3 {
         let position = self.position();
         DVec3::new(position.x, self.eye_y(), position.z)
     }
@@ -214,9 +216,11 @@ impl Player {
             self.living().set_sprinting(false);
         }
 
-        if entity.entity_type() == &vanilla_entities::PLAYER
-            && entity.hurt_marked()
-            && let Some(player) = self.get_world().players.get_by_entity_id(entity.id())
+        let controller_id = entity
+            .controlling_passenger()
+            .map_or_else(|| entity.id(), |passenger| passenger.id());
+        if entity.hurt_marked()
+            && let Some(player) = self.get_world().players.get_by_entity_id(controller_id)
         {
             let velocity = entity.velocity();
             player.send_packet(CSetEntityMotion::new(entity.id(), velocity));
@@ -654,8 +658,7 @@ impl Player {
         }
 
         let known_movement = self.known_movement();
-        let approximate_speed_sq =
-            known_movement.x * known_movement.x + known_movement.z * known_movement.z;
+        let approximate_speed_sq = known_movement.xz().length_squared();
         let movement_speed = self
             .living()
             .attributes()
@@ -702,7 +705,7 @@ impl Player {
                 || nearby.id() == target.id()
                 || self.is_allied_to(nearby.as_ref())
                 || nearby.is_marker_armor_stand()
-                || nearby.distance_to_sqr(position) >= SWEEP_MAX_DISTANCE_SQ
+                || nearby.position().distance_squared(position) >= SWEEP_MAX_DISTANCE_SQ
             {
                 continue;
             }
@@ -844,6 +847,9 @@ impl Player {
         }
 
         let inventory_access = InventoryAccess::new(Arc::clone(&self.inventory), hand);
+        if inventory_access.with_item(|item| self.is_item_on_cooldown(item)) {
+            return InteractionResult::Pass;
+        }
         let original_count = inventory_access.with_item(|item| item.count);
         let result = entity.interact(self, hand, location);
 

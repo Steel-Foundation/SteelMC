@@ -1,8 +1,14 @@
 //! `Player`'s overrides of the entity properties.
 
+use steel_registry::blocks::shapes::OffsetVoxelShape;
+use steel_registry::vanilla_blocks;
+use steel_registry::vanilla_game_rules::PLAYERS_NETHER_PORTAL_DEFAULT_DELAY;
 use steel_utils::TICKS_PER_SECOND;
 
 use super::*;
+use crate::behavior::BLOCK_BEHAVIORS;
+use crate::entity::block_effects::for_each_block_intersected_between;
+use crate::entity::collided_with_fluid;
 use crate::entity::entity;
 use crate::entity::prelude::*;
 use crate::entity::{EntityTable, RiderMove};
@@ -24,7 +30,9 @@ impl EntityTable for Player {
         hurt: Self::entity_hurt,
         ride_tick: Self::entity_ride_tick,
         remove_vehicle: Self::entity_remove_vehicle,
+        check_client_controlled_fall_damage: Self::entity_check_client_controlled_fall_damage,
         check_fall_damage: Self::entity_check_fall_damage,
+        on_inside_block: Self::entity_on_inside_block,
         cause_fall_damage: Self::entity_cause_fall_damage,
         block_speed_factor: Self::entity_block_speed_factor,
         // `Player.canFreeze`: spectators never freeze.
@@ -33,6 +41,7 @@ impl EntityTable for Player {
         update_swimming: Self::entity_update_swimming,
         make_stuck_in_block: Self::entity_make_stuck_in_block,
         dimension_changing_delay: |_| DIMENSION_CHANGE_COOLDOWN_TICKS,
+        is_pushed_by_explosions: Self::entity_is_pushed_by_explosions,
         on_explosion_hit: Self::entity_on_explosion_hit,
         swim_splash_sound: |_| &sound_events::ENTITY_PLAYER_SPLASH,
         swim_high_speed_splash_sound: |_| &sound_events::ENTITY_PLAYER_SPLASH_HIGH_SPEED,
@@ -137,6 +146,12 @@ impl Player {
         }
     }
 
+    fn entity_is_pushed_by_explosions(&self) -> bool {
+        let is_flying_in_creative =
+            self.game_mode() == GameType::Creative && self.abilities.lock().flying;
+        !self.is_spectator() && !is_flying_in_creative && entity::is_pushed_by_explosions(self)
+    }
+
     fn entity_on_explosion_hit(&self, explosion_source: Option<&dyn Entity>) {
         let from_wind_charge = explosion_source
             .is_some_and(|source| source.entity_type() == &vanilla_entities::WIND_CHARGE);
@@ -146,11 +161,73 @@ impl Player {
 }
 
 impl Player {
+    /// Scans the blocks a client-side fall passed through for anything that breaks it,
+    /// since the server does not simulate that movement.
+    fn entity_check_client_controlled_fall_damage(
+        &self,
+        movement: DVec3,
+        on_ground: bool,
+        world: &Arc<World>,
+    ) {
+        if movement.y < 0.0 {
+            self.reset_fall_distance_along(self.position() - movement, world);
+        }
+        entity::check_client_controlled_fall_damage(self, movement, on_ground, world);
+    }
+
+    fn reset_fall_distance_along(&self, from: DVec3, world: &Arc<World>) {
+        let to = self.position();
+        let inside_shape = |state: BlockStateId, pos| {
+            let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
+            OffsetVoxelShape::without_offset(behavior.get_entity_inside_collision_shape(
+                state,
+                world.as_ref(),
+                pos,
+                self,
+            ))
+        };
+        for_each_block_intersected_between(from, to, self.bounding_box(), |pos, _| {
+            let state = world.get_block_state(pos);
+            if Self::is_fall_damage_resetting_portal(state, world)
+                || state.get_block().has_tag(BlockTag::FALL_DAMAGE_RESETTING)
+                    && World::clip_shape(pos, from, to, inside_shape(state, pos)).is_some()
+            {
+                self.reset_fall_distance();
+            }
+
+            let fluid_state = state.get_fluid_state();
+            if collided_with_fluid(world, fluid_state, pos, from, to, self) {
+                self.base()
+                    .mark_fluid_touched_while_moving(fluid_state.fluid_id);
+            }
+            true
+        });
+    }
+
+    fn is_fall_damage_resetting_portal(state: BlockStateId, world: &World) -> bool {
+        let block = state.get_block();
+        block == &vanilla_blocks::END_PORTAL
+            || block == &vanilla_blocks::END_GATEWAY
+            || block == &vanilla_blocks::NETHER_PORTAL
+                && world.get_game_rule(&PLAYERS_NETHER_PORTAL_DEFAULT_DELAY) == 0
+    }
+
+    /// `ServerPlayer.onInsideBlock`: `super`, then portals that teleport at once break the fall.
+    fn entity_on_inside_block(
+        &self,
+        state: BlockStateId,
+        center_passed_through: &dyn Fn() -> bool,
+    ) {
+        entity::on_inside_block(self, state, center_passed_through);
+        if Self::is_fall_damage_resetting_portal(state, &self.get_world()) {
+            self.reset_fall_distance();
+        }
+    }
+
     /// `ServerPlayer.checkFallDamage`: the mace smash burst on landing, then
     /// `super`.
     fn entity_check_fall_damage(
         &self,
-        vertical_movement: f64,
         on_ground: bool,
         on_state: BlockStateId,
         pos: BlockPos,
@@ -172,7 +249,7 @@ impl Player {
             );
             self.set_spawn_extra_particles_on_fall(false);
         }
-        living_entity::check_fall_damage(self, vertical_movement, on_ground, on_state, pos, world);
+        living_entity::check_fall_damage(self, on_ground, on_state, pos, world);
     }
 
     /// Whether the next landing sends the mace smash burst.

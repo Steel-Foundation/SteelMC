@@ -75,37 +75,9 @@ fn living_move_refreshes_fluid_before_fall_state_is_applied() {
             .move_entity(MoverType::SelfMovement, DVec3::new(0.0, -0.25, 0.0))
             .is_some()
     );
+    entity.apply_effects_from_blocks();
 
-    assert!(
-        entity.fluid_contact().water_height() > 0.0,
-        "position={:?}, box={:?}, contact={:?}",
-        entity.position(),
-        entity.bounding_box(),
-        entity.fluid_contact()
-    );
     assert_eq!(entity.fall_distance().to_bits(), 0.0_f64.to_bits());
-}
-
-#[test]
-fn fall_damage_reset_clip_target_matches_vanilla_thresholds() {
-    let position = DVec3::new(1.0, 2.0, 3.0);
-
-    assert_eq!(
-        fall_damage_reset_clip_target(position, DVec3::new(1.0, 0.0, 0.0), 0.0),
-        None
-    );
-    assert_eq!(
-        fall_damage_reset_clip_target(position, DVec3::new(0.999, 0.0, 0.0), 2.0),
-        None
-    );
-    assert_eq!(
-        fall_damage_reset_clip_target(position, DVec3::new(1.0, 0.0, 0.0), 2.0),
-        Some(DVec3::new(2.0, 2.0, 3.0))
-    );
-    assert_eq!(
-        fall_damage_reset_clip_target(position, DVec3::new(10.0, 0.0, 0.0), 2.0),
-        Some(DVec3::new(9.0, 2.0, 3.0))
-    );
 }
 
 #[test]

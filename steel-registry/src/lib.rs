@@ -22,6 +22,7 @@ pub mod attribute;
 pub mod banner_pattern;
 pub mod biome;
 pub mod block_entity_type;
+pub mod block_sound_set;
 pub mod block_transformer;
 pub mod blocks;
 pub mod carver;
@@ -39,6 +40,7 @@ pub mod data_components;
 pub mod decorated_pot_pattern;
 pub mod dialog;
 pub mod dimension_type;
+pub mod dispense_behavior;
 pub mod dye_color;
 pub mod enchantment;
 pub use enchantment::effect as enchantment_effect;
@@ -268,6 +270,21 @@ pub mod vanilla_damage_types;
 
 #[expect(warnings)]
 #[rustfmt::skip]
+#[path = "generated/vanilla_block_sound_sets.rs"]
+pub mod vanilla_block_sound_sets;
+
+#[expect(warnings)]
+#[rustfmt::skip]
+#[path = "generated/vanilla_block_sound_set_tags.rs"]
+pub mod vanilla_block_sound_set_tags;
+
+#[expect(warnings)]
+#[rustfmt::skip]
+#[path = "generated/vanilla_dispense_behaviors.rs"]
+pub mod vanilla_dispense_behaviors;
+
+#[expect(warnings)]
+#[rustfmt::skip]
 #[path = "generated/vanilla_block_transformers.rs"]
 pub mod vanilla_block_transformers;
 
@@ -431,11 +448,6 @@ pub mod sound_events;
 
 #[expect(warnings)]
 #[rustfmt::skip]
-#[path = "generated/vanilla_sound_types.rs"]
-pub mod sound_types;
-
-#[expect(warnings)]
-#[rustfmt::skip]
 #[path = "generated/vanilla_structures.rs"]
 pub mod vanilla_structures;
 
@@ -467,6 +479,16 @@ pub mod vanilla_template_pools;
 #[rustfmt::skip]
 #[path = "generated/vanilla_packets.rs"]
 pub mod packets;
+
+#[expect(warnings)]
+#[rustfmt::skip]
+#[path = "generated/vanilla_command_argument_types.rs"]
+pub mod vanilla_command_argument_types;
+
+#[expect(warnings)]
+#[rustfmt::skip]
+#[path = "generated/vanilla_command_suggestion_types.rs"]
+pub mod vanilla_command_suggestion_types;
 
 #[allow(warnings)]
 #[rustfmt::skip]

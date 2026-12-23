@@ -213,7 +213,7 @@ mod tests {
                 .level_data
                 .write()
                 .world_clocks_mut()
-                .set_total_ticks(&vanilla_world_clocks::OVERWORLD, 680),
+                .set_total_ticks(&vanilla_world_clocks::OVERWORLD, 2447),
             Some(())
         );
         let sun_angle_degrees = world.sun_angle_degrees();
@@ -221,10 +221,10 @@ mod tests {
         let mut adjusted_angle = sun_angle_degrees * DEG_TO_RAD;
         let offset = if adjusted_angle < PI { 0.0 } else { TAU };
         adjusted_angle += (offset - adjusted_angle) * 0.2;
-        assert_eq!(round_f32(11.0 * adjusted_angle.cos()), 7);
+        assert_eq!(round_f32(15.0 * adjusted_angle.cos()), 13);
         assert_eq!(
-            DaylightDetectorBlock::calculate_signal_strength(11, sun_angle_degrees, false),
-            6
+            DaylightDetectorBlock::calculate_signal_strength(15, sun_angle_degrees, false),
+            12
         );
     }
 }

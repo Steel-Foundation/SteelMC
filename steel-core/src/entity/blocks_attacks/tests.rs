@@ -3,13 +3,16 @@ use std::sync::Arc;
 use glam::DVec3;
 
 use steel_registry::item_stack::ItemStack;
-use steel_registry::{init_vanilla_registry, vanilla_damage_types, vanilla_items};
+use steel_registry::{
+    init_vanilla_registry, vanilla_damage_types, vanilla_entities, vanilla_items,
+};
 use steel_utils::ChunkPos;
 use steel_utils::types::InteractionHand;
 
 use crate::behavior::init_behaviors;
 use crate::entity::SharedEntity;
 use crate::entity::damage::DamageSource;
+use crate::entity::entities::SnowballEntity;
 use crate::entity::prelude::*;
 use crate::player::Player;
 use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
@@ -113,4 +116,31 @@ fn axe_hit_disables_raised_shield() {
 
     assert!(!defender.living().is_using_item());
     assert!(defender.is_item_on_cooldown(&offhand(&defender)));
+}
+
+#[test]
+fn harmless_snowball_pushes_a_player_unless_blocked() {
+    init_vanilla_registry();
+    init_behaviors();
+    let fixture = fresh_test_world("harmless_snowball_pushes_a_player_unless_blocked");
+    let world = &fixture.world;
+    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+    let defender = raise_shield(world);
+    let snowball = SnowballEntity::new(
+        &vanilla_entities::SNOWBALL,
+        2,
+        DVec3::new(0.5, 65.0, 2.5),
+        Arc::downgrade(world),
+    );
+    snowball.set_velocity(DVec3::NEG_Z);
+    let source = DamageSource::direct(&vanilla_damage_types::THROWN, snowball);
+
+    wait_for_block_delay(&defender);
+    assert!(!defender.hurt(world, &source, 0.0));
+    assert_eq!(defender.velocity(), DVec3::ZERO);
+
+    let unprotected = player_at(world, 3, DVec3::new(0.5, 64.0, 0.5), 0.0);
+    assert!(unprotected.hurt(world, &source, 0.0));
+    assert!(unprotected.velocity().z < 0.0);
+    assert_eq!(unprotected.living().health(), 20.0);
 }

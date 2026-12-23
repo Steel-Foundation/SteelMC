@@ -402,8 +402,8 @@ impl RegionStoreCore {
 
     /// Opens an existing region file read+write, or creates one if `create` is true.
     ///
-    /// When `create` is true and an existing file has an unsupported version or sector size,
-    /// the old file is renamed to `.srg.v<version>.bak` and a fresh region is created.
+    /// An existing file with an unsupported version or sector size is renamed to
+    /// `.srg.v<version>.bak` or `.srg.s<size>.bak` and then treated as missing.
     pub(crate) fn open_region_sync(
         &self,
         pos: RegionPos,
@@ -421,33 +421,29 @@ impl RegionStoreCore {
             Err(error) => return Err(error),
         };
 
-        match self.read_region_file_sync(file) {
-            Ok(handle) => Ok(Some(handle)),
-            Err(RegionReadError::UnsupportedVersion { found, .. }) if create => {
-                let backup_path = path.with_extension(format!("srg.v{found}.bak"));
-                tracing::warn!(
-                    "Region file {} has version {found} (expected {}), backing up to {} and recreating",
-                    path.display(),
-                    self.config.format_version,
-                    backup_path.display()
-                );
-                std_fs::rename(&path, &backup_path)?;
-                self.dir_needs_sync.store(true, Ordering::Release);
-                self.create_region_sync(pos).map(Some)
+        let (error, backup_extension) = match self.read_region_file_sync(file) {
+            Ok(handle) => return Ok(Some(handle)),
+            Err(error @ RegionReadError::UnsupportedVersion { found, .. }) => {
+                (error, format!("srg.v{found}.bak"))
             }
-            Err(RegionReadError::UnsupportedSectorSize { found, expected }) if create => {
-                let backup_path = path.with_extension(format!("srg.s{found}.bak"));
-                tracing::warn!(
-                    "Region file {} has sector size {found} (expected {expected}), backing up to {} and recreating",
-                    path.display(),
-                    backup_path.display()
-                );
-                std_fs::rename(&path, &backup_path)?;
-                self.dir_needs_sync.store(true, Ordering::Release);
-                self.create_region_sync(pos).map(Some)
+            Err(error @ RegionReadError::UnsupportedSectorSize { found, .. }) => {
+                (error, format!("srg.s{found}.bak"))
             }
-            Err(error) => Err(error.into()),
+            Err(error) => return Err(error.into()),
+        };
+
+        let backup_path = path.with_extension(backup_extension);
+        tracing::warn!(
+            "Region file {}: {error}, backing up to {}",
+            path.display(),
+            backup_path.display()
+        );
+        std_fs::rename(&path, &backup_path)?;
+        self.dir_needs_sync.store(true, Ordering::Release);
+        if !create {
+            return Ok(None);
         }
+        self.create_region_sync(pos).map(Some)
     }
 
     pub(crate) fn read_region_file_sync(

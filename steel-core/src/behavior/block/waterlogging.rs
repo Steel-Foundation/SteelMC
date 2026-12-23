@@ -81,7 +81,7 @@ pub(crate) fn place_simple_waterlogged_liquid(
     fluid_state: FluidState,
 ) -> bool {
     if state.try_get_value(&BlockStateProperties::WATERLOGGED) != Some(false)
-        || fluid_state.fluid_id != &vanilla_fluids::WATER
+        || !fluid_state.is_source_of_type(&vanilla_fluids::WATER)
     {
         return false;
     }
