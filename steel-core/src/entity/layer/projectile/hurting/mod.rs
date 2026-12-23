@@ -2,6 +2,8 @@
 
 mod component;
 
+use glam::Vec3Swizzles;
+
 use steel_math::{DEGREE_90, DEGREE_180, DEGREE_360};
 use steel_math::{trig, vector};
 use steel_utils::TICKS_PER_SECOND;
@@ -116,7 +118,7 @@ fn rotate_towards_movement(projectile: &Projectile<'_>) {
     if movement.length_squared() == 0.0 {
         return;
     }
-    let horizontal = (movement.x * movement.x + movement.z * movement.z).sqrt();
+    let horizontal = movement.xz().length();
     let yaw = trig::atan2_degrees(movement.z, movement.x) + DEGREE_90;
     let pitch = trig::atan2_degrees(horizontal, movement.y) - DEGREE_90;
     let (mut yaw_old, mut pitch_old) = projectile.base().old_rotation();
