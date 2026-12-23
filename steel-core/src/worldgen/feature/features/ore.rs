@@ -261,13 +261,10 @@ impl FeatureDecorationRunner {
                 distance * distance
             }));
 
-            let Ok(z_start_offset) = usize::try_from(i64::from(z_min) - i64::from(z_start)) else {
-                continue;
-            };
+            // Coordinates are clamped to the search origin, so offsets are non-negative.
+            let z_start_offset = (z_min - z_start) as usize;
             for x in x_min..=x_max {
-                let Ok(x_offset) = usize::try_from(i64::from(x) - i64::from(x_start)) else {
-                    continue;
-                };
+                let x_offset = (x - x_start) as usize;
                 let x_distance = (f64::from(x) + 0.5 - node[0]) / radius;
                 let x_distance_squared = x_distance * x_distance;
                 if x_distance_squared >= 1.0 {
@@ -279,11 +276,8 @@ impl FeatureDecorationRunner {
                     if x_y_distance_squared >= 1.0 {
                         continue;
                     }
-                    let Ok(y_offset) = usize::try_from(i64::from(y) - i64::from(y_start)) else {
-                        continue;
-                    };
-                    // All coordinates are clamped to the search origin, so the
-                    // BitSet index is non-negative and can be advanced per Z.
+                    let y_offset = (y - y_start) as usize;
+                    // The BitSet index advances by the z stride for consecutive z values.
                     let xy_index = x_offset + y_offset * search_volume.size_xz;
                     let mut z_index = xy_index + z_start_offset * search_volume.size_xz_y;
                     let z_step = search_volume.size_xz_y;
@@ -508,7 +502,7 @@ impl FeatureDecorationRunner {
 }
 
 struct OreTestedPositions {
-    words: Vec<u64>,
+    words: SmallVec<[u64; 16]>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -729,7 +723,7 @@ impl OreTestedPositions {
     fn with_capacity(bit_count: usize) -> Self {
         let words = bit_count.div_ceil(u64::BITS as usize);
         Self {
-            words: vec![0; words],
+            words: smallvec::smallvec![0; words],
         }
     }
 
