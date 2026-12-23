@@ -14,8 +14,8 @@ use std::{
 use glam::IVec3;
 use smallvec::SmallVec;
 
-use steel_math::lerp2;
 use steel_math::trig;
+use steel_math::{length_squared_2d, lerp2};
 use steel_registry::REGISTRY;
 use steel_registry::biome::BiomeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -411,7 +411,7 @@ where
             for z_idx in min_z_idx..=max_z_idx {
                 let world_z = self.chunk_min_z + z_idx;
                 let zd = (f64::from(world_z) + 0.5 - z) / horizontal_radius;
-                if xd * xd + zd * zd >= 1.0 {
+                if length_squared_2d(xd, zd) >= 1.0 {
                     continue;
                 }
 
@@ -547,7 +547,7 @@ pub fn can_reach(
     let zd = z - z_mid;
     let remaining = f64::from(total_steps - current_step);
     let rr = f64::from(thickness + 2.0_f32 + 16.0_f32);
-    xd * xd + zd * zd - remaining * remaining <= rr * rr
+    length_squared_2d(xd, zd) - remaining * remaining <= rr * rr
 }
 
 #[cfg(test)]

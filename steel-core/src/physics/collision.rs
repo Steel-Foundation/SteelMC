@@ -547,7 +547,7 @@ impl<'a> WorldCollisionProvider<'a> {
                     return ControlFlow::<()>::Continue(());
                 }
 
-                let distance = block_pos_center_distance_sq(block_pos, entity_position);
+                let distance = block_pos.squared_distance_center(entity_position);
                 let should_replace = distance < main_support_distance
                     || distance == main_support_distance
                         && main_support
@@ -716,13 +716,6 @@ fn closest_point_to_boxes(boxes: &[WorldAabb], preferred_center: DVec3) -> Optio
         }
     }
     closest
-}
-
-fn block_pos_center_distance_sq(pos: BlockPos, point: DVec3) -> f64 {
-    let dx = f64::from(pos.x()) + 0.5 - point.x;
-    let dy = f64::from(pos.y()) + 0.5 - point.y;
-    let dz = f64::from(pos.z()) + 0.5 - point.z;
-    dx * dx + dy * dy + dz * dz
 }
 
 const fn vanilla_block_pos_less(left: BlockPos, right: BlockPos) -> bool {
@@ -1390,8 +1383,7 @@ mod tests {
 
     #[test]
     fn supporting_block_distance_uses_block_center() {
-        let distance =
-            block_pos_center_distance_sq(BlockPos::new(1, 2, 3), DVec3::new(1.5, 1.5, 5.5));
+        let distance = BlockPos::new(1, 2, 3).squared_distance_center(DVec3::new(1.5, 1.5, 5.5));
 
         assert!((distance - 5.0).abs() < f64::EPSILON);
     }

@@ -92,6 +92,18 @@ impl ChestBlockEntity {
         }
     }
 
+    /// Whether any non-spectator user currently has this chest open.
+    #[must_use]
+    pub fn has_entities_with_container_open(&self) -> bool {
+        self.get_level().is_some_and(|world| {
+            self.openers.has_entities_with_container_open(
+                &world,
+                self.get_block_pos(),
+                self.storage.container_ref.container_id(),
+            )
+        })
+    }
+
     fn schedule_recheck(&self, world: &World) {
         world.schedule_block_tick_default(
             self.get_block_pos(),
