@@ -381,10 +381,8 @@ impl BlockEntity for SignBlockEntity {
             .is_none_or(|player| {
                 let pos = self.get_block_pos();
                 let player_pos = player.position();
-                let dx = player_pos.x - f64::from(pos.0.x) - 0.5;
-                let dy = player_pos.y - f64::from(pos.0.y) - 0.5;
-                let dz = player_pos.z - f64::from(pos.0.z) - 0.5;
-                let distance_sq = dx * dx + dy * dy + dz * dz;
+                let delta = player_pos - pos.0.as_dvec3() - glam::DVec3::splat(0.5);
+                let distance_sq = delta.length_squared();
                 distance_sq > MAX_EDIT_DISTANCE * MAX_EDIT_DISTANCE
             });
 
