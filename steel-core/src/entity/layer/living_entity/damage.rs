@@ -2,7 +2,7 @@
 
 use text_components::TextComponent;
 
-use steel_math::round_f32;
+use steel_math::{length_squared_2d, round_f32};
 use steel_registry::data_components::vanilla_components::BLOCKS_ATTACKS;
 
 use super::*;
@@ -410,7 +410,7 @@ impl Living<'_> {
             return;
         }
 
-        while xd * xd + zd * zd < KNOCKBACK_DIRECTION_EPSILON_SQ {
+        while length_squared_2d(xd, zd) < KNOCKBACK_DIRECTION_EPSILON_SQ {
             xd = (rand::random::<f64>() - rand::random::<f64>()) * 0.01;
             zd = (rand::random::<f64>() - rand::random::<f64>()) * 0.01;
         }

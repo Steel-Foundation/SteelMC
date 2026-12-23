@@ -31,7 +31,7 @@ use crate::{
     world::World,
     worldgen::{
         generator::ChunkGenerator,
-        structure::{StructureLocateCandidate, StructureLocatePlan, squared_distance},
+        structure::{StructureLocateCandidate, StructureLocatePlan},
     },
 };
 
@@ -374,7 +374,7 @@ impl LocateStructureSearch {
                 .map(|found_structure| LocatedStructure {
                     candidate,
                     found_structure,
-                    distance_sqr: squared_distance(candidate.locate_pos, self.origin),
+                    distance_sqr: candidate.locate_pos.squared_distance(self.origin),
                 })
         })
     }
@@ -403,7 +403,7 @@ impl LocateStructureSearch {
             let located = LocatedStructure {
                 candidate: *candidate,
                 found_structure,
-                distance_sqr: squared_distance(candidate.locate_pos, self.origin),
+                distance_sqr: candidate.locate_pos.squared_distance(self.origin),
             };
             if best
                 .as_ref()
@@ -515,10 +515,7 @@ fn horizontal_distance(a: BlockPos, b: BlockPos) -> i32 {
 }
 
 fn distance_3d(a: BlockPos, b: BlockPos) -> i32 {
-    let dx = f64::from(b.0.x) - f64::from(a.0.x);
-    let dy = f64::from(b.0.y) - f64::from(a.0.y);
-    let dz = f64::from(b.0.z) - f64::from(a.0.z);
-    let squared = dx * dx + dy * dy + dz * dz;
+    let squared = a.squared_distance(b);
     // Vanilla narrows the squared distance to f32 before the square root.
     (f64::from(squared as f32).sqrt() as f32).floor() as i32
 }

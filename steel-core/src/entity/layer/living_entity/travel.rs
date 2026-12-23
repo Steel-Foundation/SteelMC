@@ -1,5 +1,7 @@
 //! `LivingEntity.travel` and its fluid, air and gliding variants.
 
+use glam::Vec3Swizzles;
+
 use steel_registry::TagQuery;
 use steel_registry::fluid::Fluid;
 use steel_registry::vanilla_fluid_tags::FluidTag;
@@ -352,8 +354,8 @@ impl Living<'_> {
     pub fn update_fall_flying_movement(&self, mut movement: DVec3) -> DVec3 {
         let look_angle = self.look_angle();
         let pitch_radians = self.rotation().1.to_radians();
-        let look_horizontal_length = horizontal_distance(look_angle);
-        let move_horizontal_length = horizontal_distance(movement);
+        let look_horizontal_length = look_angle.xz().length();
+        let move_horizontal_length = movement.xz().length();
         let gravity = self.effective_gravity();
         let lift_force = f64::from(pitch_radians).cos().powi(2);
         movement.y += gravity * (-1.0 + lift_force * 0.75);
@@ -432,10 +434,10 @@ impl Living<'_> {
         }
 
         let previous_movement = self.velocity();
-        let previous_horizontal_speed = horizontal_distance(previous_movement);
+        let previous_horizontal_speed = previous_movement.xz().length();
         self.set_velocity(self.update_fall_flying_movement(previous_movement));
         let result = self.move_entity(MoverType::SelfMovement, self.velocity());
-        let new_horizontal_speed = horizontal_distance(self.velocity());
+        let new_horizontal_speed = self.velocity().xz().length();
         self.handle_fall_flying_collisions(previous_horizontal_speed, new_horizontal_speed);
         result
     }

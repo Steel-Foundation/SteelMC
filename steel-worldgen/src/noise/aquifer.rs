@@ -10,7 +10,7 @@
 use std::simd::i32x4;
 use std::sync::Arc;
 
-use steel_math::{clamp, map, map_clamped};
+use steel_math::{clamp, length_squared_2d, map, map_clamped};
 use steel_registry::{REGISTRY, vanilla_blocks};
 use steel_utils::BlockStateId;
 use steel_utils::random::name_hash::NameHash;
@@ -566,7 +566,7 @@ impl<N: DimensionNoises> Aquifer<N> {
                     let dx = unpack_x(loc) - world_x;
                     let dz = unpack_z(loc) - world_z;
                     self.col_cache.cell_loc_y[i] = unpack_y(loc);
-                    self.col_cache.cell_xz_dist_sq[i] = dx * dx + dz * dz;
+                    self.col_cache.cell_xz_dist_sq[i] = length_squared_2d(dx, dz);
                     self.col_cache.cell_idx[i] = idx as u32;
                     i += 1;
                 }

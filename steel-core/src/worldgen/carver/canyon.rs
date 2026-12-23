@@ -5,7 +5,7 @@
 
 use std::f32::consts::{PI, TAU};
 
-use steel_math::trig;
+use steel_math::{length_squared_2d, trig};
 use steel_registry::carver::CanyonCarverConfiguration;
 use steel_utils::ChunkPos;
 use steel_utils::random::{Random, legacy_random::LegacyRandom};
@@ -171,5 +171,5 @@ fn should_skip_canyon(
 ) -> bool {
     let y_index = (world_y - min_y - 1) as usize;
     let factor = width_factors[y_index];
-    (xd * xd + zd * zd) * f64::from(factor) + yd * yd / 6.0 >= 1.0
+    length_squared_2d(xd, zd) * f64::from(factor) + yd * yd / 6.0 >= 1.0
 }

@@ -1,5 +1,7 @@
 //! Falling, jumping, gliding, climbing, impulses and pushing.
 
+use glam::Vec3Swizzles;
+
 use super::*;
 use crate::entity::block_effects;
 use crate::entity::layer::PathfinderLayer;
@@ -263,7 +265,7 @@ impl Living<'_> {
         let mut dz = movement.z;
 
         if self.entity_type() == &vanilla_entities::PLAYER {
-            if movement.x * movement.x + movement.z * movement.z < 9.0E-6 {
+            if movement.xz().length_squared() < 9.0E-6 {
                 dx = 0.0;
                 dz = 0.0;
             }
