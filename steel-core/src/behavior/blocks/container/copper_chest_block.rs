@@ -14,14 +14,16 @@ use steel_registry::blocks::properties::{
 };
 use steel_registry::items::item::BlockHitResult;
 use steel_registry::sound_event::SoundEventRef;
-use steel_registry::vanilla_block_entity_types;
 use steel_registry::vanilla_block_tags::BlockTag;
+use steel_registry::{REGISTRY, vanilla_block_entity_types};
 use steel_utils::{BlockPos, BlockStateId, Direction, Downcast};
 
 use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
 use crate::behavior::blocks::{
     WeatherState, WeatheringCopper, get_comparator_output, use_without_item,
 };
+use crate::behavior::waxables::get_normal_from_waxed_variant;
+use crate::behavior::weathering::get_weather_state;
 use crate::behavior::{BlockEntityCreation, BlockPlaceContext, InteractionResult, InventoryAccess};
 use crate::block_entity::BLOCK_ENTITIES;
 use crate::block_entity::entities::ChestBlockEntity;
@@ -38,6 +40,7 @@ const WATERLOGGED: &BoolProperty = &BlockStateProperties::WATERLOGGED;
 #[block_behavior]
 pub struct CopperChestBlock {
     block: BlockRef,
+    #[allow(unused)]
     #[json_arg(r#enum = "WeatherState", json = "weather_state")]
     weathering: WeatheringCopper,
     #[json_arg(sound_events)]
@@ -79,8 +82,12 @@ impl BlockBehavior for CopperChestBlock {
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
-        // TODO: Normalize connected halves to the least oxidized state and reconcile waxing
-        state_for_placement(context, self.block)
+        let state = state_for_placement(context, self.block)?;
+        let connected_pos = context.place_pos().relative(connected_direction(state));
+        Some(least_oxidized_chest_of_connected_blocks(
+            state,
+            context.world.get_block_state(connected_pos),
+        ))
     }
 
     fn affect_neighbors_after_removal(
@@ -207,8 +214,12 @@ impl BlockBehavior for WeatheringCopperChestBlock {
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
-        // TODO: Normalize connected halves to the least oxidized state and reconcile waxing
-        state_for_placement(context, self.block)
+        let state = state_for_placement(context, self.block)?;
+        let connected_pos = context.place_pos().relative(connected_direction(state));
+        Some(least_oxidized_chest_of_connected_blocks(
+            state,
+            context.world.get_block_state(connected_pos),
+        ))
     }
 
     fn affect_neighbors_after_removal(
@@ -353,6 +364,46 @@ fn connected_direction(state: BlockStateId) -> Direction {
     } else {
         facing.rotate_y_counter_clockwise()
     }
+}
+
+/// Picks the block both halves of a double chest should use: the less oxidized one,
+/// unwaxed unless both halves are waxed. The connected half adopts it in `update_shape`.
+fn least_oxidized_chest_of_connected_blocks(
+    state: BlockStateId,
+    connected_state: BlockStateId,
+) -> BlockStateId {
+    let block = state.get_block();
+    let connected_block = connected_state.get_block();
+    if state.get_value(CHEST_TYPE) == ChestType::Single
+        || !connected_block.has_tag(BlockTag::COPPER_CHESTS)
+    {
+        return state;
+    }
+
+    let normal = get_normal_from_waxed_variant(block);
+    let connected_normal = get_normal_from_waxed_variant(connected_block);
+    let unwaxed = normal.unwrap_or(block);
+    let connected_unwaxed = connected_normal.unwrap_or(connected_block);
+    let (Some(weather_state), Some(connected_weather_state)) = (
+        get_weather_state(unwaxed),
+        get_weather_state(connected_unwaxed),
+    ) else {
+        return state;
+    };
+
+    let (candidate, connected_candidate) = if normal.is_some() == connected_normal.is_some() {
+        (block, connected_block)
+    } else {
+        (unwaxed, connected_unwaxed)
+    };
+    let least_oxidized = if weather_state <= connected_weather_state {
+        candidate
+    } else {
+        connected_candidate
+    };
+    REGISTRY
+        .blocks
+        .copy_matching_properties(state, least_oxidized)
 }
 
 fn candidate_partner_facing(

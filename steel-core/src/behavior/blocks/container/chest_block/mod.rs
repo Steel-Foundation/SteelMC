@@ -312,6 +312,10 @@ fn candidate_partner_facing(
         .then(|| state.get_value(FACING))
 }
 
+/// Opens the single or double chest menu at `pos` for `player`, shared by all chest blocks.
+///
+/// A locked chest shows the locked message and sound instead. Always returns
+/// [`InteractionResult::Success`], even when the chest is blocked or locked.
 pub(crate) fn use_without_item(
     state: BlockStateId,
     world: &Arc<World>,
@@ -379,6 +383,13 @@ pub(crate) fn use_without_item(
     InteractionResult::Success
 }
 
+/// Returns the comparator signal for the chest at `pos`, counting both halves of a double chest.
+///
+/// Returns `0` when the chest is blocked or has no container.
+///
+/// # Errors
+///
+/// Returns a loot preparation error if generating a container's pending loot fails.
 pub fn get_comparator_output(
     state: BlockStateId,
     world: &World,
