@@ -363,28 +363,23 @@ impl ChunkSender {
                     // The dedicated-revision double-read catches mutations that skip client
                     // publication (for example UPDATE_NONE), which packet_content_revision
                     // alone would miss.
-                    let dedicated_changed = match (dedicated_before, dedicated_after) {
-                        (Some(before), Some(after)) => before != after,
-                        _ => false,
-                    };
                     if revision_before != revision_after
-                        || dedicated_changed
+                        || dedicated_before != dedicated_after
                         || holder.ticking_readiness_snapshot() != prepared.readiness
                     {
                         return (None, None);
                     }
 
-                    let pending = match (persistent, dedicated_after) {
-                        (Some(_), Some(after)) => Some(PendingChunkEncode::new(
+                    let pending = dedicated_after.map(|revision| {
+                        PendingChunkEncode::new(
                             pos,
                             holder,
                             prepared.readiness,
-                            after,
+                            revision,
                             compression,
                             packet.clone(),
-                        )),
-                        _ => None,
-                    };
+                        )
+                    });
                     let encoded = EncodedChunk {
                         compression_key,
                         pos,
