@@ -9,7 +9,9 @@ use steel_registry::{vanilla_entities, vanilla_items};
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
 
+use crate::enchantment_helper::{self, EnchantmentPostAttackContext};
 use crate::entity::EntityTable;
+use crate::entity::Living;
 use crate::entity::ProjectileHit;
 use crate::entity::SharedEntity;
 use crate::entity::prelude::*;
@@ -51,7 +53,10 @@ impl FromEntityBase for SnowballEntity {
 
 impl EntityTable for SnowballEntity {
     type Layer = ThrowableLayer;
-    const ENTITY: EntityProps<Self> = throwable::entity_props();
+    const ENTITY: EntityProps<Self> = EntityProps {
+        with_weapon_item: |snowball, visitor| visitor(Some(&snowball.throwable_item().item())),
+        ..throwable::entity_props()
+    };
 }
 
 impl SnowballEntity {
@@ -70,10 +75,20 @@ impl SnowballEntity {
         } else {
             0.0
         };
-        if let Some(world) = target.level()
-            && let Some(source) = self.projectile().thrown_damage()
-        {
-            target.hurt(&world, &source, damage);
+        let Some(world) = target.level() else {
+            return;
+        };
+        let Some(source) = self.projectile().thrown_damage() else {
+            return;
+        };
+        if target.hurt(&world, &source, damage) && damage > 0.0 && target.is_type::<Living<'_>>() {
+            let context = EnchantmentPostAttackContext::new(target, &source);
+            enchantment_helper::do_post_attack_effects_with_item_source(
+                &world,
+                target.as_ref(),
+                Some(self.throwable_item().item()),
+                &context,
+            );
         }
     }
 }

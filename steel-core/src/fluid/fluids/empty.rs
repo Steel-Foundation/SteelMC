@@ -71,7 +71,7 @@ impl FluidBehavior for EmptyFluid {
         _fluid_state: FluidState,
         _world: &Arc<World>,
         _pos: BlockPos,
-        _other_fluid: FluidRef,
+        _other_fluid: FluidState,
         _direction: Direction,
     ) -> bool {
         // Empty can always be replaced by any fluid

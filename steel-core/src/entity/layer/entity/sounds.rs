@@ -1,5 +1,7 @@
 //! Entity sounds: steps, swimming, splashes and flapping.
 
+use steel_registry::sound_event::SoundEventHolder;
+
 use super::*;
 
 /// Entity sounds: steps, swimming, splashes and flapping.
@@ -22,22 +24,39 @@ pub trait EntitySounds: Entity {
 
     /// Plays a vanilla block step sound at this entity's current position.
     fn play_block_step_sound(&self, block_state: BlockStateId) {
-        let sound_type = block_state.get_block().config.sound_type;
-        self.play_sound(
-            sound_type.step_sound,
-            sound_type.volume * 0.15,
-            sound_type.pitch,
+        let sounds = block_state.get_block().config.block_sound_set;
+        self.play_optional_sound(
+            sounds.step_sound.as_ref(),
+            sounds.volume * 0.15,
+            sounds.pitch,
         );
     }
 
     /// Plays vanilla's muffled secondary step sound.
     fn play_muffled_step_sound(&self, block_state: BlockStateId) {
-        let sound_type = block_state.get_block().config.sound_type;
-        self.play_sound(
-            sound_type.step_sound,
-            sound_type.volume * 0.05,
-            sound_type.pitch * 0.8,
+        let sounds = block_state.get_block().config.block_sound_set;
+        self.play_optional_sound(
+            sounds.step_sound.as_ref(),
+            sounds.volume * 0.05,
+            sounds.pitch * 0.8,
         );
+    }
+
+    /// Plays the sound of falling onto `block_state` at this entity's current position.
+    fn play_fall_on_block_sound(&self, block_state: BlockStateId) {
+        let sounds = block_state.get_block().config.block_sound_set;
+        self.play_optional_sound(
+            sounds.fall_sound.as_ref(),
+            sounds.volume * 0.5,
+            sounds.pitch * 0.75,
+        );
+    }
+
+    /// Plays a data-driven sound, staying silent when it is absent.
+    fn play_optional_sound(&self, sound: Option<&SoundEventHolder>, volume: f32, pitch: f32) {
+        if let Some(sound) = sound.and_then(SoundEventHolder::registry_ref) {
+            self.play_sound(sound, volume, pitch);
+        }
     }
 
     /// Plays vanilla's combination primary and secondary step sounds.

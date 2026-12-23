@@ -378,12 +378,16 @@ define_pyramid! {
             requirements: [(StructureStarts, 8)],
             task: ChunkStatusTasks::generate_structure_references,
         },
+        NoiseBiomes => {
+            requirements: [(Empty, 8)],
+            task: ChunkStatusTasks::generate_noise_biomes,
+        },
         Biomes => {
-            requirements: [(StructureStarts, 8)],
-            task: ChunkStatusTasks::generate_biomes,
+            requirements: [(NoiseBiomes, 1)],
+            task: ChunkStatusTasks::upscale_biomes,
         },
         Terrain => {
-            requirements: [(StructureStarts, 8), (Biomes, 1)],
+            requirements: [(StructureStarts, 8)],
             block_state_write_radius: 0,
             task: ChunkStatusTasks::build_terrain,
         },
@@ -401,7 +405,7 @@ define_pyramid! {
             task: ChunkStatusTasks::light,
         },
         Spawn => {
-            requirements: [(Biomes, 1)],
+            requirements: [(Features, 1)],
             task: ChunkStatusTasks::generate_spawn,
         },
         Full => {

@@ -439,13 +439,13 @@ mod tests {
         init_vanilla_registry();
 
         assert_eq!(REGISTRY.recipe_types.len(), 7);
-        assert_eq!(REGISTRY.recipes.len(), 1_763);
+        assert_eq!(REGISTRY.recipes.len(), 1_815);
         assert_eq!(
             REGISTRY
                 .recipes
                 .by_type(&vanilla_recipe_types::CRAFTING)
                 .len(),
-            1_266
+            1_287
         );
         assert_eq!(
             REGISTRY
@@ -480,7 +480,7 @@ mod tests {
                 .recipes
                 .by_type(&vanilla_recipe_types::STONECUTTING)
                 .len(),
-            351
+            382
         );
         assert_eq!(
             REGISTRY

@@ -8,7 +8,6 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         config: &RootSystemConfiguration,
         origin: BlockPos,
-        biome_zoom_seed: i64,
     ) -> bool {
         if !region.block_state(origin).is_air() {
             return false;
@@ -22,7 +21,6 @@ impl FeatureDecorationRunner {
             config,
             &mut tree_pos,
             origin,
-            biome_zoom_seed,
         ) {
             Self::place_root_system_hanging_roots(region, registry, random, config, origin);
         }
@@ -37,7 +35,6 @@ impl FeatureDecorationRunner {
         config: &RootSystemConfiguration,
         tree_pos: &mut BlockPos,
         origin: BlockPos,
-        biome_zoom_seed: i64,
     ) -> bool {
         for y in 0..config.root_column_max_height {
             *tree_pos = tree_pos.above();
@@ -63,14 +60,8 @@ impl FeatureDecorationRunner {
                 return false;
             }
 
-            if Self::place_placed_feature_ref(
-                region,
-                registry,
-                random,
-                *tree_pos,
-                &config.feature,
-                biome_zoom_seed,
-            ) {
+            if Self::place_placed_feature_ref(region, registry, random, *tree_pos, &config.feature)
+            {
                 Self::place_root_system_dirt(
                     region,
                     registry,

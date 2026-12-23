@@ -170,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    fn waterlogged_ladder_contains_non_falling_source_water() {
+    fn waterlogged_ladder_contains_source_water() {
         init_vanilla_registry();
         let state = vanilla_blocks::LADDER
             .default_state()
@@ -180,6 +180,5 @@ mod tests {
 
         assert_eq!(fluid.fluid_id, &vanilla_fluids::WATER);
         assert!(fluid.is_source());
-        assert!(!fluid.falling);
     }
 }

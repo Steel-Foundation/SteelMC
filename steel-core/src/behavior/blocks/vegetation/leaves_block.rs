@@ -92,11 +92,10 @@ impl BlockBehavior for LeavesBlock {
         }
     }
     fn tick(&self, state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
-        world.set_block(
-            pos,
-            Self::update_distance(state, world, pos),
-            UpdateFlags::UPDATE_ALL,
-        );
+        let new_state = Self::update_distance(state, world, pos);
+        if new_state != state {
+            world.set_block(pos, new_state, UpdateFlags::UPDATE_ALL);
+        }
     }
     fn update_shape(
         &self,
@@ -110,7 +109,7 @@ impl BlockBehavior for LeavesBlock {
         schedule_water_tick_if_waterlogged(state, world, pos);
 
         let distance_from_neighbor = Self::get_distance_at(neighbor_state) + 1;
-        if distance_from_neighbor != 1 || state.get_value(DISTANCE) != distance_from_neighbor {
+        if state.get_value(DISTANCE) != distance_from_neighbor {
             world.schedule_block_tick_default(pos, self.block, 1);
         }
         state

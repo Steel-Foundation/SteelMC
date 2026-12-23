@@ -247,15 +247,28 @@ pub(super) fn generate_block_predicate_nbt(predicate: &BlockPredicate) -> TokenS
                 NbtTag::Compound(compound)
             }}
         }
-        BlockPredicate::MatchingFluids { fluids, offset } => {
+        BlockPredicate::MatchingFluids {
+            fluids,
+            offset,
+            state,
+        } => {
             let fluids = generate_identifier_list_nbt(&fluids.0);
             let offset = generate_predicate_offset(offset);
+            let state = state.source.map(|source| {
+                let source = source.to_string();
+                quote! {
+                    let mut state = NbtCompound::new();
+                    state.insert("source", #source);
+                    compound.insert("state", NbtTag::Compound(state));
+                }
+            });
 
             quote! {{
                 let mut compound = NbtCompound::new();
                 compound.insert("type", "minecraft:matching_fluids");
                 compound.insert("fluids", #fluids);
                 #offset
+                #state
                 NbtTag::Compound(compound)
             }}
         }
@@ -337,6 +350,15 @@ pub(super) fn generate_block_predicate_nbt(predicate: &BlockPredicate) -> TokenS
                 compound.insert("min", #min);
                 compound.insert("max", #max);
                 compound.insert("match", #matches);
+                NbtTag::Compound(compound)
+            }}
+        }
+        BlockPredicate::BelowHeightmap { heightmap } => {
+            let heightmap = heightmap.serialized_name();
+            quote! {{
+                let mut compound = NbtCompound::new();
+                compound.insert("type", "minecraft:below_heightmap");
+                compound.insert("heightmap", #heightmap);
                 NbtTag::Compound(compound)
             }}
         }

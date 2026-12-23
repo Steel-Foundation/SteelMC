@@ -289,7 +289,7 @@ mod tests {
                 .iter()
                 .map(|tick| (tick.fluid, tick.delay))
                 .collect::<Vec<_>>(),
-            vec![(&vanilla_fluids::FLOWING_WATER, 5)]
+            vec![(&vanilla_fluids::WATER, 5)]
         );
     }
 

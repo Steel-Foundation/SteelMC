@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tracing::instrument;
 
+use steel_math::length_squared_2d;
 use steel_protocol::packet_traits::EncodedPacket;
 use steel_protocol::packets::game::{
     BlockChange, CBlockUpdate, CLightUpdate, CSectionBlocksUpdate, CSetChunkCenter,
@@ -917,8 +918,7 @@ impl ChunkMap {
                     let pos = ChunkPos::new(x, z);
                     let delta_x = f64::from(pos.middle_block_x()) - position.x;
                     let delta_z = f64::from(pos.middle_block_z()) - position.z;
-                    if delta_x * delta_x + delta_z * delta_z
-                        < SPAWN_CANDIDATE_PLAYER_DISTANCE_SQUARED
+                    if length_squared_2d(delta_x, delta_z) < SPAWN_CANDIDATE_PLAYER_DISTANCE_SQUARED
                         && spawning_chunks.insert(pos)
                     {
                         self.tick_spawning_chunk(pos);

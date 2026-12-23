@@ -9,9 +9,8 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         config: &FallenTreeConfiguration,
         origin: BlockPos,
-        biome_zoom_seed: i64,
     ) -> bool {
-        Self::place_fallen_tree_stump(region, registry, random, config, origin, biome_zoom_seed);
+        Self::place_fallen_tree_stump(region, registry, random, config, origin);
 
         let direction = Self::random_horizontal_direction(random);
         let log_length = config.log_length.sample(random) - 2;
@@ -26,7 +25,6 @@ impl FeatureDecorationRunner {
                 log_length,
                 log_start_pos,
                 direction,
-                biome_zoom_seed,
             );
         }
 
@@ -54,7 +52,6 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         config: &FallenTreeConfiguration,
         origin: BlockPos,
-        biome_zoom_seed: i64,
     ) {
         let mut placement = TreePlacement::default();
         Self::place_fallen_log_block(
@@ -72,15 +69,10 @@ impl FeatureDecorationRunner {
             random,
             &config.stump_decorators,
             &mut placement,
-            biome_zoom_seed,
             Self::place_configured_feature_kind,
         );
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "mirrors vanilla FallenTreeFeature.placeFallenLog state"
-    )]
     fn place_fallen_log(
         region: &mut WorldGenRegion<'_>,
         registry: &Registry,
@@ -89,7 +81,6 @@ impl FeatureDecorationRunner {
         log_length: i32,
         mut log_start_pos: BlockPos,
         direction: Direction,
-        biome_zoom_seed: i64,
     ) {
         let mut placement = TreePlacement::default();
 
@@ -112,7 +103,6 @@ impl FeatureDecorationRunner {
             random,
             &config.log_decorators,
             &mut placement,
-            biome_zoom_seed,
             Self::place_configured_feature_kind,
         );
     }

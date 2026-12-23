@@ -8,6 +8,10 @@ use serde::Deserialize;
 #[derive(Deserialize, Debug, Clone)]
 struct BehaviorProperties {
     is_empty: bool,
+    #[expect(
+        dead_code,
+        reason = "extracted fluid behavior field is retained for validation context"
+    )]
     is_source: bool,
     is_randomly_ticking: bool,
     #[expect(
@@ -15,10 +19,6 @@ struct BehaviorProperties {
         reason = "extracted fluid behavior field is retained for validation context"
     )]
     is_flowing_fluid: bool,
-    #[serde(default)]
-    source_fluid: Option<String>,
-    #[serde(default)]
-    flowing_fluid: Option<String>,
     #[serde(default)]
     tick_delay: Option<u32>,
     #[serde(default)]
@@ -35,6 +35,8 @@ struct BehaviorProperties {
     slope_find_distance: Option<u32>,
     #[serde(default)]
     explosion_resistance: Option<f32>,
+    drag: f32,
+    fall_distance_multiplier: f32,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -77,7 +79,6 @@ pub(crate) fn build() -> TokenStream {
         let fluid_ident = Ident::new(&fluid.name.to_shouty_snake_case(), Span::call_site());
         let fluid_name = &fluid.name;
         let is_empty = fluid.behavior_properties.is_empty;
-        let is_source = fluid.behavior_properties.is_source;
         let is_randomly_ticking = fluid.behavior_properties.is_randomly_ticking;
         let block = &fluid.block;
         let tick_delay = fluid.behavior_properties.tick_delay.unwrap_or(0);
@@ -85,30 +86,19 @@ pub(crate) fn build() -> TokenStream {
             .behavior_properties
             .explosion_resistance
             .unwrap_or(0.0);
-
-        let source_fluid = if let Some(s) = &fluid.behavior_properties.source_fluid {
-            quote! { Some(Identifier::vanilla_static(#s)) }
-        } else {
-            quote! { None }
-        };
-
-        let flowing_fluid = if let Some(s) = &fluid.behavior_properties.flowing_fluid {
-            quote! { Some(Identifier::vanilla_static(#s)) }
-        } else {
-            quote! { None }
-        };
+        let drag = fluid.behavior_properties.drag;
+        let fall_distance_multiplier = fluid.behavior_properties.fall_distance_multiplier;
 
         stream.extend(quote! {
             pub static #fluid_ident: Fluid = Fluid {
                 key: Identifier::vanilla_static(#fluid_name),
                 is_empty: #is_empty,
-                is_source: #is_source,
                 is_randomly_ticking: #is_randomly_ticking,
                 block: Identifier::vanilla_static(#block),
-                source_fluid: #source_fluid,
-                flowing_fluid: #flowing_fluid,
                 tick_delay: #tick_delay,
                 explosion_resistance: #explosion_resistance,
+                drag: #drag,
+                fall_distance_multiplier: #fall_distance_multiplier,
             };
         });
     }

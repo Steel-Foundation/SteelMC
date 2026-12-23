@@ -1,6 +1,8 @@
 use std::time::Instant;
 
-use steel_utils::TICKS_PER_SECOND;
+use text_components::TextComponent;
+
+use steel_utils::{TICKS_PER_SECOND, translations};
 
 /// Number of tick samples to keep for averaging (matches vanilla).
 const TICK_STATS_SPAN: usize = 100;
@@ -24,6 +26,19 @@ pub struct SprintReport {
     pub ticks_per_second: i32,
     /// Milliseconds per tick during the sprint.
     pub ms_per_tick: f64,
+}
+
+impl SprintReport {
+    /// Returns the chat message describing the finished sprint.
+    #[must_use]
+    pub fn message(&self) -> TextComponent {
+        translations::COMMANDS_TICK_SPRINT_REPORT
+            .message([
+                TextComponent::from(self.ticks_per_second.to_string()),
+                TextComponent::from(format!("{:.2}", self.ms_per_tick)),
+            ])
+            .into()
+    }
 }
 
 /// Manages the server tick rate, including freezing, stepping, and sprinting.

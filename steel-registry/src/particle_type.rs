@@ -483,6 +483,72 @@ impl ParticleOptions for GeyserBaseParticleOptions {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WaterCurrentDownParticleOptions {
+    radius: f32,
+}
+
+impl WaterCurrentDownParticleOptions {
+    #[must_use]
+    pub const fn new(radius: f32) -> Self {
+        Self { radius }
+    }
+
+    #[must_use]
+    pub const fn radius(&self) -> f32 {
+        self.radius
+    }
+}
+
+// SAFETY: This Steel-owned key uniquely identifies the concrete particle payload.
+unsafe impl DowncastType for WaterCurrentDownParticleOptions {
+    const TYPE_KEY: DowncastTypeKey =
+        DowncastTypeKey::new("steel:particle_options/water_current_down");
+}
+
+impl ParticleOptions for WaterCurrentDownParticleOptions {
+    fn read_network(data: &mut Cursor<&[u8]>) -> Result<Self> {
+        f32::read(data).map(Self::new)
+    }
+
+    fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
+        self.radius.write(writer)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BubbleColumnUpParticleOptions {
+    pop_chance: f32,
+}
+
+impl BubbleColumnUpParticleOptions {
+    #[must_use]
+    pub const fn new(pop_chance: f32) -> Self {
+        Self { pop_chance }
+    }
+
+    #[must_use]
+    pub const fn pop_chance(&self) -> f32 {
+        self.pop_chance
+    }
+}
+
+// SAFETY: This Steel-owned key uniquely identifies the concrete particle payload.
+unsafe impl DowncastType for BubbleColumnUpParticleOptions {
+    const TYPE_KEY: DowncastTypeKey =
+        DowncastTypeKey::new("steel:particle_options/bubble_column_up");
+}
+
+impl ParticleOptions for BubbleColumnUpParticleOptions {
+    fn read_network(data: &mut Cursor<&[u8]>) -> Result<Self> {
+        f32::read(data).map(Self::new)
+    }
+
+    fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
+        self.pop_chance.write(writer)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PowerParticleOption {
     power: f32,
 }
@@ -778,11 +844,12 @@ mod tests {
     use steel_utils::{ArgbColor, BlockPos, BlockStateId, Identifier, RgbColor};
 
     use super::{
-        BlockParticleOption, ColorParticleOption, DustColorTransitionOptions, DustParticleOptions,
-        GeyserBaseParticleOptions, GeyserParticleOptions, ItemParticleOption, ParticleData,
-        ParticleOptions, ParticleType, ParticleTypeRegistry, PowerParticleOption,
-        SculkChargeParticleOptions, ShriekParticleOption, SpellParticleOption, TrailParticleOption,
-        VibrationParticleOption,
+        BlockParticleOption, BubbleColumnUpParticleOptions, ColorParticleOption,
+        DustColorTransitionOptions, DustParticleOptions, GeyserBaseParticleOptions,
+        GeyserParticleOptions, ItemParticleOption, ParticleData, ParticleOptions, ParticleType,
+        ParticleTypeRegistry, PowerParticleOption, SculkChargeParticleOptions,
+        ShriekParticleOption, SpellParticleOption, TrailParticleOption, VibrationParticleOption,
+        WaterCurrentDownParticleOptions,
     };
     use crate::item_stack_template::ItemStackTemplate;
     use crate::position_source::{BlockPositionSource, EntityPositionSource, PositionSource};
@@ -837,6 +904,14 @@ mod tests {
         assert_round_trip(ParticleData::new(
             &vanilla_particle_types::GEYSER_BASE,
             GeyserBaseParticleOptions::new(7, 0.75),
+        ));
+        assert_round_trip(ParticleData::new(
+            &vanilla_particle_types::CURRENT_DOWN,
+            WaterCurrentDownParticleOptions::new(0.5),
+        ));
+        assert_round_trip(ParticleData::new(
+            &vanilla_particle_types::BUBBLE_COLUMN_UP,
+            BubbleColumnUpParticleOptions::new(0.25),
         ));
         assert_round_trip(ParticleData::new(
             &vanilla_particle_types::DRAGON_BREATH,

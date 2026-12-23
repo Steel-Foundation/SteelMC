@@ -1,64 +1,27 @@
-//! Vanilla `DyeItem` behavior: dyes an alive, unsheared sheep and sign text.
+//! Dye items: color sign text.
 
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::data_components::vanilla_components::DYE;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::sound_events::ITEM_DYE_USE;
-use steel_utils::Downcast as _;
-use steel_utils::types::{InteractionHand, SignTextSlot};
+use steel_utils::types::SignTextSlot;
 
-use crate::behavior::{InteractionResult, ItemBehavior, SignApplicator};
+use crate::behavior::{ItemBehavior, SignApplicator};
 use crate::block_entity::{BlockEntity as _, entities::SignBlockEntity};
-use crate::entity::Living;
-use crate::entity::entities::SheepEntity;
-use crate::entity::prelude::*;
 use crate::player::Player;
 use crate::world::World;
 
 /// Behavior for the sixteen dye items (`DyeItem`).
 ///
-/// Ports vanilla `DyeItem.interactLivingEntity` and `DyeItem.tryApplyToSign`:
-/// - Dying a sheep plays `DYE_USE`, sets the sheep's wool color, and consumes one dye.
-/// - Dyeing a sign updates the facing text color and plays `DYE_USE` at `SoundSource::Blocks`.
+/// Dyeing a sign updates the facing text color and plays `DYE_USE` at `SoundSource::Blocks`.
+/// Sheep handle being dyed themselves.
 #[item_behavior(class = "DyeItem")]
 pub struct DyeItem;
 
 impl ItemBehavior for DyeItem {
     fn as_sign_applicator(&self) -> Option<&dyn SignApplicator> {
         Some(self)
-    }
-
-    fn interact_living_entity(
-        &self,
-        stack: &mut ItemStack,
-        player: &Player,
-        target: &Living<'_>,
-        _hand: InteractionHand,
-    ) -> InteractionResult {
-        let Some(dye_color) = stack.get(DYE).copied() else {
-            return InteractionResult::Pass;
-        };
-        let Some(sheep) = target.downcast_ref::<SheepEntity>() else {
-            return InteractionResult::Pass;
-        };
-        if !sheep.is_alive() || sheep.is_sheared() || sheep.color() == dye_color {
-            return InteractionResult::Pass;
-        }
-
-        if let Some(world) = sheep.level() {
-            world.play_sound_at(
-                &ITEM_DYE_USE,
-                SoundSource::Players,
-                sheep.position(),
-                1.0,
-                1.0,
-                Some(player.id()),
-            );
-        }
-        sheep.set_color(dye_color);
-        stack.shrink_one();
-        InteractionResult::Success
     }
 }
 

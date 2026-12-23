@@ -235,11 +235,11 @@ impl ChunkMap {
             true
         });
 
-        if let Err(error) = self
+        let reconciled = self
             .world_gen_context
             .world()
-            .reconcile_active_scheduled_tick_chunks(block.iter().map(|chunk| chunk.pos))
-        {
+            .reconcile_active_scheduled_tick_chunks(block.iter().map(|chunk| chunk.pos));
+        if let Err(error) = reconciled {
             panic!(
                 "Full chunk scheduled-tick ownership invariant failed during ticking snapshot rebuild: {error:?}"
             );

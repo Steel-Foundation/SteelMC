@@ -53,10 +53,7 @@ pub use damage::{
 };
 pub use dismount::dismount_poses;
 pub use effects::can_be_affected;
-pub use environment::{
-    can_freeze, can_stand_on_fluid, is_affected_by_fluids, is_on_non_air_block_for_frost,
-    scaled_ignite_ticks,
-};
+pub use environment::{can_freeze, can_stand_on_fluid, is_affected_by_fluids, scaled_ignite_ticks};
 pub use equipment::{
     does_emit_equip_event, equip_sound, handle_extra_items_created_on_use, has_infinite_materials,
     interact_living_entity_with_equippable, is_blocking, is_using_item, on_equipped_item_broken,
@@ -152,8 +149,6 @@ layer_props! {
         fn can_be_affected(effect: &MobEffectInstance) -> bool;
         /// `LivingEntity.canStandOnFluid`.
         fn can_stand_on_fluid(fluid_state: FluidState) -> bool;
-        /// Whether Frost Walker may act under this entity.
-        fn is_on_non_air_block_for_frost() -> bool;
         /// All attributes clients see, for spawning.
         fn pack_syncable_attributes() -> Vec<AttributeSnapshot>;
         /// Changed attributes clients see.
@@ -892,7 +887,9 @@ impl<'a> Living<'a> {
         if let Some(mob) = self.cast::<Mob<'_>>() {
             mob.reset_ambient_sound_time();
         }
-        self.make_sound(self.hurt_sound(source));
+        if !source.is(vanilla_damage_type_tags::DamageTypeTag::NO_HURT_SOUND) {
+            self.make_sound(self.hurt_sound(source));
+        }
     }
 
     /// Plays vanilla's death sound for this living entity.

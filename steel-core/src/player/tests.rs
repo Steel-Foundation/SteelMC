@@ -2056,11 +2056,11 @@ fn mace_landing_burst_waits_for_a_landing_with_fall_distance() {
     let pos = BlockPos::new(0, 63, 0);
     player.set_spawn_extra_particles_on_fall(true);
 
-    Arc::clone(&entity).check_fall_damage(0.0, true, state, pos, world);
+    Arc::clone(&entity).check_fall_damage(true, state, pos, world);
     assert!(player.spawn_extra_particles_on_fall());
 
     player.set_fall_distance(3.0);
-    Arc::clone(&entity).check_fall_damage(0.0, true, state, pos, world);
+    Arc::clone(&entity).check_fall_damage(true, state, pos, world);
     assert!(!player.spawn_extra_particles_on_fall());
 }
 

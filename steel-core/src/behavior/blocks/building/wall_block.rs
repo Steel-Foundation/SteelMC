@@ -226,7 +226,14 @@ fn update_wall_state(
     south: bool,
     west: bool,
 ) -> BlockStateId {
-    let above_shape = top_neighbor.get_collision_shape_at(top_pos);
+    let above_shape = if top_neighbor
+        .get_block()
+        .has_tag(BlockTag::WALL_SIDE_SHAPE_OVERRIDE)
+    {
+        top_neighbor.get_outline_shape_at(top_pos)
+    } else {
+        top_neighbor.get_collision_shape_at(top_pos)
+    };
     let sides = update_sides(state, above_shape, north, east, south, west);
     sides.set_value(UP, should_raise_post(sides, top_neighbor, above_shape))
 }

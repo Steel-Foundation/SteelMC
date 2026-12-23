@@ -49,6 +49,14 @@ pub trait EntityFireAndFreeze: Entity {
         self.sync_base_fire_freeze_entity_data();
     }
 
+    /// Freezes this entity for `ticks` more ticks, unless it is immune to freezing.
+    fn freeze_for_ticks(&self, ticks: i32) {
+        if self.can_freeze() {
+            let ticks_frozen = self.ticks_frozen() + ticks;
+            self.set_ticks_frozen(ticks_frozen.min(self.ticks_required_to_freeze()));
+        }
+    }
+
     /// Ignites this entity in lava.
     fn lava_ignite(&self) {
         self.apply_inside_block_effect(InsideBlockEffectType::LavaIgnite);
@@ -176,8 +184,8 @@ pub const fn scaled_ignite_ticks<E: Entity + ?Sized>(_entity: &E, number_of_tick
 
 /// `Entity`'s [`EntityProps::can_freeze`].
 pub fn can_freeze<E: Entity + ?Sized>(entity: &E) -> bool {
-    !REGISTRY.entity_types.is_in_tag(
-        entity.entity_type(),
-        EntityTypeTag::FREEZE_IMMUNE_ENTITY_TYPES,
-    )
+    !REGISTRY
+        .entity_types
+        .is_in_tag(entity.entity_type(), EntityTypeTag::IMMUNE_TO_FREEZING)
+        && !entity.is_on_fire()
 }

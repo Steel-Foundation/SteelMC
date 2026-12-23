@@ -66,7 +66,8 @@ use crate::chunk::heightmap::{ChunkHeightmaps, Heightmap, HeightmapType};
 use crate::chunk::light::{
     ChunkLightData, ChunkLightLayerStorage, DATA_LAYER_SIZE, LightSection, LightSectionData,
 };
-use crate::chunk::paletted_container::PalettedContainer;
+use crate::chunk::noise_biomes::NoiseBiomeChunk;
+use crate::chunk::paletted_container::{BiomePalette, NoiseBiomePalette, PalettedContainer};
 use crate::chunk::section::{ChunkSection, SectionHolder, Sections};
 use crate::chunk::{Chunk, status::ChunkStatus};
 use crate::chunk_saver::bit_pack::{bits_for_palette_len, pack_indices_from_iter, unpack_indices};
@@ -691,6 +692,7 @@ impl ChunkStorage {
 
         let persistent = Self::to_persistent(
             chunk.sections(),
+            chunk.noise_biomes().as_deref(),
             &block_entities,
             &pending_block_entities,
             &entities,
@@ -745,6 +747,7 @@ impl ChunkStorage {
     )]
     fn to_persistent(
         sections: &Sections,
+        noise_biomes: Option<&NoiseBiomeChunk>,
         block_entities: &[SharedBlockEntity],
         pending_block_entities: &[BlockPos],
         entities: &[SharedEntity],
@@ -764,6 +767,11 @@ impl ChunkStorage {
             .sections
             .iter()
             .map(|section| Self::section_to_persistent(section, &mut builder))
+            .collect();
+        let persistent_noise_biomes = noise_biomes
+            .map_or(&[][..], NoiseBiomeChunk::sections)
+            .iter()
+            .map(|biomes| Self::biomes_to_persistent(biomes, &mut builder))
             .collect();
 
         // Serialize block entities
@@ -808,6 +816,7 @@ impl ChunkStorage {
             block_states: builder.block_states,
             biomes: builder.biomes,
             sections: persistent_sections,
+            noise_biomes: persistent_noise_biomes,
             block_entities: persistent_block_entities,
             entities: persistent_entities,
             block_ticks,

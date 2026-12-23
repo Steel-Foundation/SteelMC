@@ -10,9 +10,9 @@ use super::{
     GLOBAL_SOUND_EVENTS, GameEventContext, ItemStack, LevelReader, LootContext, NetworkConnection,
     ParticleData, Player, RandomizationType, RegistryExt, SectionPos, SoundEventRef, SoundSource,
     UpdateFlags, World, WorldEntityManager, entity_loot_ref, fluid_state_to_block, level_events,
-    vanilla_blocks, vanilla_game_events,
+    vanilla_game_events,
 };
-use crate::entity::loot_equipment;
+use crate::entity::{EntitySounds as _, loot_equipment};
 use crate::loot::{DynamicDrops, LOOT_TABLES};
 
 pub(super) fn sound_is_within_range(
@@ -78,10 +78,7 @@ impl World {
     pub(super) fn recipient_within_64_blocks(player_pos: DVec3, event_pos: BlockPos) -> bool {
         const MAX_DISTANCE_SQ: f64 = 64.0 * 64.0;
 
-        let dx = f64::from(event_pos.x()) - player_pos.x;
-        let dy = f64::from(event_pos.y()) - player_pos.y;
-        let dz = f64::from(event_pos.z()) - player_pos.z;
-        dx * dx + dy * dy + dz * dz < MAX_DISTANCE_SQ
+        event_pos.0.as_dvec3().distance_squared(player_pos) < MAX_DISTANCE_SQ
     }
 
     /// Sends a particle distribution to every player within Vanilla's normal
@@ -307,10 +304,31 @@ impl World {
         );
     }
 
+    /// Broadcasts the destruction of `state` caused by `entity`, without the break
+    /// sound when that entity is silent.
+    pub fn destroy_block_effect_by_entity(
+        &self,
+        entity: &dyn Entity,
+        pos: BlockPos,
+        state: BlockStateId,
+    ) {
+        let event = if entity.is_silent() {
+            level_events::PARTICLES_DESTROY_BLOCK
+        } else {
+            level_events::PARTICLES_AND_SOUND_DESTROY_BLOCK
+        };
+        self.level_event(
+            event,
+            pos,
+            level_events::encode_block_state_data(u32::from(state.0)),
+            None,
+        );
+    }
+
     /// Destroys a block at the given position, optionally dropping its loot.
     ///
-    /// Sends destruction particles (skipping fire blocks), optionally drops
-    /// resources via loot table, then replaces with air.
+    /// Sends destruction particles, optionally drops resources via loot table,
+    /// then replaces with air.
     ///
     /// Defaults to [`Self::UPDATE_LIMIT`].
     pub fn destroy_block(self: &Arc<Self>, pos: BlockPos, drop_items: bool) -> bool {
@@ -342,8 +360,8 @@ impl World {
 
     /// Destroys a block at the given position, optionally dropping its loot.
     ///
-    /// Sends destruction particles (skipping fire blocks), optionally drops
-    /// resources via loot table, then replaces with air.
+    /// Sends destruction particles, optionally drops resources via loot table,
+    /// then replaces with air.
     pub fn destroy_block_with_limit(
         self: &Arc<Self>,
         pos: BlockPos,
@@ -365,11 +383,7 @@ impl World {
             return false;
         }
 
-        let block = state.get_block();
-        let is_fire = block == &vanilla_blocks::FIRE || block == &vanilla_blocks::SOUL_FIRE;
-        if !is_fire {
-            self.destroy_block_effect(pos, u32::from(state.0), None);
-        }
+        self.destroy_block_effect(pos, u32::from(state.0), None);
 
         if drop_items {
             self.drop_resources_with_entity(state, pos, entity);
@@ -557,11 +571,7 @@ impl World {
                 continue;
             }
             if let Some(player) = self.players.get_by_entity_id(entity_id) {
-                let player_pos = player.position();
-                let dx = player_pos.x - pos.x;
-                let dy = player_pos.y - pos.y;
-                let dz = player_pos.z - pos.z;
-                let dist_sq = dx * dx + dy * dy + dz * dz;
+                let dist_sq = player.position().distance_squared(pos);
 
                 if sound_is_within_range(sound, volume, dist_sq) {
                     player.connection.send_encoded(encoded.clone());

@@ -105,7 +105,6 @@ impl StructurePiecePlacer {
         reference_pos: BlockPos,
         clip: BoundingBox,
         random: &mut WorldgenRandom,
-        biome_zoom_seed: i64,
     ) -> bool {
         let mut piece_bounding_box = piece.bounding_box;
         let piece_orientation = piece.orientation;
@@ -120,7 +119,6 @@ impl StructurePiecePlacer {
                 clip,
                 random,
                 data.liquid_settings,
-                biome_zoom_seed,
             ),
             StructurePiecePayload::Template(data) => Self::place_template_piece(
                 region,
@@ -134,13 +132,11 @@ impl StructurePiecePlacer {
             StructurePiecePayload::Procedural(ProceduralPieceData::Mineshaft(data)) => {
                 Self::place_mineshaft_piece(
                     region,
-                    registry,
                     piece_bounding_box,
                     piece_orientation,
                     data,
                     clip,
                     random,
-                    biome_zoom_seed,
                 )
             }
             StructurePiecePayload::Procedural(ProceduralPieceData::NetherFortress(data)) => {

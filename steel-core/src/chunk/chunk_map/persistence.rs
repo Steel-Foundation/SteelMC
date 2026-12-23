@@ -336,6 +336,9 @@ impl ChunkMap {
 
     /// Saves all dirty active and unloading chunks to disk and closes region handles.
     ///
+    /// The save barrier does not exclude unload saves that are already running, so callers
+    /// must drain `task_tracker` first or an older snapshot could overwrite a newer one.
+    ///
     /// Returns the number of chunks saved.
     #[instrument(level = "info", skip(self), name = "save_all_chunks")]
     pub async fn save_all_chunks(self: &Arc<Self>) -> io::Result<usize> {

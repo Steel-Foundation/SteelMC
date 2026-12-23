@@ -5,8 +5,7 @@ use rustc_hash::FxHashMap;
 use steel_utils::Identifier;
 
 use crate::{
-    RegistryExt, RegistryTags, TagQuery, TaggedRegistryExt, vanilla_fluid_tags::FluidTag,
-    vanilla_fluids,
+    RegistryTags, TagQuery, TaggedRegistryExt, vanilla_fluid_tags::FluidTag, vanilla_fluids,
 };
 
 /// A fluid type definition (e.g., water, lava, empty).
@@ -16,20 +15,18 @@ pub struct Fluid {
     pub key: Identifier,
     /// Whether this fluid is empty (air).
     pub is_empty: bool,
-    /// Whether this is a source fluid (vs flowing).
-    pub is_source: bool,
     /// Whether this fluid receives random ticks.
     pub is_randomly_ticking: bool,
     /// The block this fluid places.
     pub block: Identifier,
-    /// The source fluid identifier (for flowing fluids).
-    pub source_fluid: Option<Identifier>,
-    /// The flowing fluid identifier (for source fluids).
-    pub flowing_fluid: Option<Identifier>,
     /// Tick delay for fluid updates.
     pub tick_delay: u32,
     /// Explosion resistance.
     pub explosion_resistance: f32,
+    /// Factor kept each tick of the velocity of entities moving through this fluid.
+    pub drag: f32,
+    /// Factor kept each tick of the fall distance of entities touching this fluid.
+    pub fall_distance_multiplier: f32,
 }
 
 impl Fluid {
@@ -38,94 +35,52 @@ impl Fluid {
     pub fn has_tag(&'static self, tag: &(impl TagQuery<Self> + ?Sized)) -> bool {
         REGISTRY.fluids.is_in_tag(self, tag)
     }
-
-    /// Returns this fluid's source variant.
-    ///
-    /// Vanilla's source and flowing fluids are distinct registry entries. Liquid
-    /// blocks store a single block id plus a level property, so state decoding
-    /// resolves the correct fluid variant from extracted fluid relationship data.
-    #[must_use]
-    pub fn source_variant(&'static self) -> FluidRef {
-        let Some(source_key) = &self.source_fluid else {
-            return self;
-        };
-
-        match REGISTRY.fluids.by_key(source_key) {
-            Some(fluid) => fluid,
-            None => panic!(
-                "fluid `{}` references missing source fluid `{source_key}`",
-                self.key
-            ),
-        }
-    }
-
-    /// Returns this fluid's flowing variant.
-    #[must_use]
-    pub fn flowing_variant(&'static self) -> FluidRef {
-        let Some(flowing_key) = &self.flowing_fluid else {
-            return self;
-        };
-
-        match REGISTRY.fluids.by_key(flowing_key) {
-            Some(fluid) => fluid,
-            None => panic!(
-                "fluid `{}` references missing flowing fluid `{flowing_key}`",
-                self.key
-            ),
-        }
-    }
 }
 
 pub type FluidRef = &'static Fluid;
 
-/// A fluid state instance with amount and falling properties.
+/// A fluid state instance.
 ///
 /// Registered block states cache this value in their immutable state metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FluidState {
     /// The fluid type (water, lava, empty).
     pub fluid_id: FluidRef,
-    /// The fluid amount (1-8, where 8 is a full block/source).
+    /// The fluid amount, up to [`Self::AMOUNT_FULL`].
     pub amount: u8,
-    /// Whether the fluid is falling (flows downward faster).
-    pub falling: bool,
+    source: bool,
 }
 
 impl FluidState {
+    /// The amount held by source and falling fluids.
+    pub const AMOUNT_FULL: u8 = 8;
+
     /// The empty fluid state.
     pub const EMPTY: Self = Self {
         fluid_id: &vanilla_fluids::EMPTY,
         amount: 0,
-        falling: false,
+        source: false,
     };
 
-    /// Creates a new fluid state.
-    #[must_use]
-    pub const fn new(fluid: FluidRef, amount: u8, falling: bool) -> Self {
-        Self {
-            fluid_id: fluid,
-            amount,
-            falling,
-        }
-    }
-
-    /// Creates a source fluid state (amount=8, not falling).
+    /// Creates a source fluid state.
     #[must_use]
     pub const fn source(fluid: FluidRef) -> Self {
-        Self {
-            fluid_id: fluid,
-            amount: 8,
-            falling: false,
-        }
+        Self::new(fluid, Self::AMOUNT_FULL, true)
     }
 
-    /// Creates a flowing fluid state.
+    /// Creates a flowing fluid state. A full flowing fluid is falling.
     #[must_use]
-    pub const fn flowing(fluid: FluidRef, amount: u8, falling: bool) -> Self {
+    pub const fn flowing(fluid: FluidRef, amount: u8) -> Self {
+        Self::new(fluid, amount, false)
+    }
+
+    /// Creates a fluid state from its vanilla `level` and `source` properties.
+    #[must_use]
+    pub const fn new(fluid: FluidRef, amount: u8, source: bool) -> Self {
         Self {
             fluid_id: fluid,
             amount,
-            falling,
+            source,
         }
     }
 
@@ -135,23 +90,33 @@ impl FluidState {
         self.fluid_id.is_empty || self.amount == 0
     }
 
-    /// Returns true if this state is owned by a source fluid type.
-    ///
-    /// Vanilla `FluidState.isSource()` delegates to the owning fluid. Source
-    /// fluids can still carry `FALLING=true` through `FlowingFluid.getSource`.
     #[must_use]
     pub const fn is_source(&self) -> bool {
-        self.fluid_id.is_source
+        self.source
+    }
+
+    /// Returns whether this is a source state of `fluid`.
+    #[must_use]
+    #[expect(
+        clippy::missing_const_for_fn,
+        reason = "false positive: `Fluid`'s `PartialEq` is not const"
+    )]
+    pub fn is_source_of_type(&self, fluid: FluidRef) -> bool {
+        self.source && self.fluid_id == fluid
+    }
+
+    /// Returns whether this is a full flowing state, fed from above.
+    #[must_use]
+    pub const fn is_falling(&self) -> bool {
+        !self.source && self.is_full()
     }
 
     /// Returns true if this fluid has vanilla's full amount (`8`).
     ///
-    /// This intentionally does not require a source fluid type. Vanilla
-    /// `FluidState.isFull()` is `getAmount() == 8`, so a falling full fluid is
-    /// full without being a source.
+    /// A falling fluid is full without being a source.
     #[must_use]
     pub const fn is_full(&self) -> bool {
-        self.amount == 8
+        self.amount == Self::AMOUNT_FULL
     }
 
     /// Returns whether this fluid receives random ticks.
@@ -172,20 +137,13 @@ impl FluidState {
 
     /// Decodes a fluid state from a liquid block's LEVEL property (0-15).
     ///
-    /// - LEVEL 0 = source (amount=8, falling=false)
-    /// - LEVEL 1-7 = flowing levels 7-1 (amount = 8 - level)
-    /// - LEVEL 8-15 = falling fluid (amount=8, falling=true, but clamped)
+    /// Level 0 is a source, 1-7 count down from amount 7, and 8-15 are all falling.
     #[must_use]
-    pub fn from_block_level(fluid: FluidRef, level: u8) -> Self {
-        if level == 0 {
-            // Source block
-            Self::source(fluid.source_variant())
-        } else if level <= 7 {
-            // Flowing fluid: level 1 = amount 7, level 7 = amount 1
-            Self::flowing(fluid.flowing_variant(), 8 - level, false)
-        } else {
-            // LiquidBlock clamps LEVEL 8-15 to the single cached falling state.
-            Self::flowing(fluid.flowing_variant(), 8, true)
+    pub const fn from_block_level(fluid: FluidRef, level: u8) -> Self {
+        match level {
+            0 => Self::source(fluid),
+            1..Self::AMOUNT_FULL => Self::flowing(fluid, Self::AMOUNT_FULL - level),
+            _ => Self::flowing(fluid, Self::AMOUNT_FULL),
         }
     }
 
@@ -194,11 +152,10 @@ impl FluidState {
     pub const fn to_block_level(self) -> u8 {
         if self.is_source() {
             0
-        } else if self.falling {
-            8
+        } else if self.is_falling() {
+            Self::AMOUNT_FULL
         } else {
-            // amount 7 -> level 1, amount 1 -> level 7
-            8 - self.amount
+            Self::AMOUNT_FULL - self.amount
         }
     }
 }
@@ -256,13 +213,13 @@ crate::impl_tagged_registry!(FluidRegistry, "fluid");
 
 use crate::REGISTRY;
 
-/// Returns true if the given `FluidRef` is water (including flowing water).
+/// Returns true if the given `FluidRef` is water.
 #[must_use]
 pub fn is_water_fluid(fluid: FluidRef) -> bool {
     !fluid.is_empty && fluid.has_tag(FluidTag::WATER)
 }
 
-/// Returns true if the given `FluidRef` is lava (including flowing lava).
+/// Returns true if the given `FluidRef` is lava.
 #[must_use]
 pub fn is_lava_fluid(fluid: FluidRef) -> bool {
     !fluid.is_empty && fluid.has_tag(FluidTag::LAVA)
@@ -288,57 +245,36 @@ impl FluidStateExt for FluidState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{init_vanilla_registry, vanilla_fluids};
 
     #[test]
-    fn from_block_level_uses_source_variant_for_level_zero() {
-        init_vanilla_registry();
-
+    fn block_level_zero_is_a_source() {
         let water = FluidState::from_block_level(&vanilla_fluids::WATER, 0);
-        let lava = FluidState::from_block_level(&vanilla_fluids::LAVA, 0);
 
-        assert_eq!(water.fluid_id, &vanilla_fluids::WATER);
-        assert_eq!(lava.fluid_id, &vanilla_fluids::LAVA);
-        assert!(water.is_source());
-        assert!(lava.is_source());
+        assert_eq!(water, FluidState::source(&vanilla_fluids::WATER));
+        assert!(!water.is_falling());
     }
 
     #[test]
-    fn from_block_level_uses_flowing_variant_for_non_source_levels() {
-        init_vanilla_registry();
-
-        let water = FluidState::from_block_level(&vanilla_fluids::WATER, 1);
-        let lava = FluidState::from_block_level(&vanilla_fluids::LAVA, 8);
-
-        assert_eq!(water.fluid_id, &vanilla_fluids::FLOWING_WATER);
-        assert_eq!(lava.fluid_id, &vanilla_fluids::FLOWING_LAVA);
-        assert!(!water.is_source());
-        assert!(!lava.is_source());
-        assert!(lava.falling);
-    }
-
-    #[test]
-    fn from_block_level_clamps_all_falling_liquid_levels_to_full_amount() {
-        init_vanilla_registry();
-
-        for level in 8..=15 {
+    fn low_block_levels_count_down_from_seven() {
+        for level in 1..=7 {
             let water = FluidState::from_block_level(&vanilla_fluids::WATER, level);
 
-            assert_eq!(water.fluid_id, &vanilla_fluids::FLOWING_WATER);
-            assert_eq!(water.amount, 8);
-            assert!(water.falling);
-            assert!(water.is_full());
+            assert_eq!(water.amount, 8 - level);
             assert!(!water.is_source());
+            assert!(!water.is_falling());
+            assert_eq!(water.to_block_level(), level);
         }
     }
 
     #[test]
-    fn source_fluid_type_is_source_even_when_falling() {
-        init_vanilla_registry();
+    fn high_block_levels_clamp_to_the_falling_state() {
+        for level in 8..=15 {
+            let water = FluidState::from_block_level(&vanilla_fluids::WATER, level);
 
-        let falling_source = FluidState::new(&vanilla_fluids::WATER, 8, true);
-
-        assert!(falling_source.is_source());
-        assert!(falling_source.is_full());
+            assert!(water.is_full());
+            assert!(water.is_falling());
+            assert!(!water.is_source());
+            assert_eq!(water.to_block_level(), 8);
+        }
     }
 }

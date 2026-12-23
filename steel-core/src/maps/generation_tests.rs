@@ -348,7 +348,7 @@ fn biome_preview_keeps_the_hint_in_pixel_order() {
 
     use crate::maps::{HALF_MAP_SIZE, MAP_SIZE};
     use crate::world::LevelReader;
-    use crate::worldgen::generator::vanilla::fuzzed_biome_quart_position;
+    use crate::worldgen::biome_zoom::fuzzed_biome_quart_position;
 
     // This coastline has biome ties at repeated quart positions.
     const CENTER_X: i32 = 896;

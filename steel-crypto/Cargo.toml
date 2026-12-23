@@ -9,13 +9,23 @@ authors.workspace = true
 # Error handling
 thiserror.workspace = true
 
-# Logging
-log.workspace = true
-
 # Cryptography
-rsa.workspace = true
+data-encoding.workspace = true
+hkdf.workspace = true
+hmac.workspace = true
 rand.workspace = true
+rsa.workspace = true
 sha1.workspace = true
+sha2.workspace = true
+x25519-dalek.workspace = true
+
+# Internal
+steel-utils.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

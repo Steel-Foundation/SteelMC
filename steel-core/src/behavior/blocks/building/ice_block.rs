@@ -5,7 +5,9 @@ use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_enchantment_tags::EnchantmentTag;
-use steel_registry::{REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_blocks};
+use steel_registry::{
+    REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_blocks, vanilla_game_events,
+};
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
 
@@ -14,6 +16,7 @@ use crate::block_entity::SharedBlockEntity;
 use crate::chunk::light::LightLayer;
 use crate::player::Player;
 use crate::world::World;
+use crate::world::game_event::GameEventContext;
 
 /// Ice block behavior.
 #[block_behavior]
@@ -37,7 +40,12 @@ impl IceBlock {
     }
 
     /// Melts the ice block at the given position.
-    pub fn melt(_state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
+    pub fn melt(state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
+        world.game_event(
+            &vanilla_game_events::BLOCK_DESTROY,
+            pos,
+            &GameEventContext::new(None, Some(state)),
+        );
         if world.dimension_type.water_evaporates {
             world.set_block(
                 pos,

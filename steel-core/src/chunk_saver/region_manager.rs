@@ -964,6 +964,7 @@ mod tests {
             block_states: Vec::new(),
             biomes: Vec::new(),
             sections: Vec::new(),
+            noise_biomes: Vec::new(),
             block_entities: Vec::new(),
             entities: Vec::new(),
             block_ticks: Vec::new(),

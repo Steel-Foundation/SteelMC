@@ -79,7 +79,7 @@ fn walk(
     next_channel: &mut usize,
 ) -> Option<Condition> {
     match df {
-        DensityFunction::Marker(m) if m.kind == MarkerType::Interpolated => {
+        DensityFunction::Marker(m) if m.kind == MarkerType::Upscale => {
             let channel = *next_channel;
             *next_channel += 1;
             Some(Condition {

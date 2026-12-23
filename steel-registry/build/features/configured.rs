@@ -1,9 +1,10 @@
 use super::{
-    ConfiguredFeatureKind, Ident, Span, TokenStream, VegetationPatchConfiguration,
+    ConfiguredFeatureKind, Ident, Span, SpeleothemBaseBlockTransformer, SpeleothemPlacementMode,
+    SpeleothemPlacementOptions, TokenStream, VegetationPatchConfiguration,
     generate_block_column_layer, generate_block_holder_set, generate_block_predicate,
     generate_block_ref, generate_block_state_data, generate_block_state_provider,
     generate_block_tag, generate_direction, generate_end_spike, generate_feature_size,
-    generate_float_provider, generate_fluid_state_data, generate_foliage_placer,
+    generate_float_provider, generate_fluid_state, generate_foliage_placer,
     generate_geode_block_settings, generate_geode_crack_settings, generate_geode_layer_settings,
     generate_huge_mushroom_kind, generate_identifier, generate_int_provider, generate_offset,
     generate_option, generate_ore_target, generate_placed_feature_ref, generate_root_placer,
@@ -81,6 +82,40 @@ pub(super) fn generate_configured_feature_kind(kind: &ConfiguredFeatureKind) -> 
             let feature = generate_placed_feature_ref(feature);
             quote! { ConfiguredFeatureKind::CoralTree { feature: #feature } }
         }
+        ConfiguredFeatureKind::Crevasse(config) => {
+            let max_width = config.max_width;
+            let max_length = config.max_length;
+            let min_footprint = config.min_footprint;
+            let cursor_surface_search_range = config.cursor_surface_search_range;
+            let column_surface_search_range = config.column_surface_search_range;
+            let twistiness = config.twistiness;
+            let tapering = config.tapering;
+            let turn_factor = config.turn_factor;
+            let carve_depth = generate_int_provider(&config.carve_depth);
+            let fill_depth = generate_int_provider(&config.fill_depth);
+            let surface_block = generate_block_state_provider(&config.surface_block);
+            let fill_block = generate_block_state_provider(&config.fill_block);
+            let carvable_blocks = generate_block_predicate(&config.carvable_blocks);
+            let acceptable_barrier = generate_block_predicate(&config.acceptable_barrier);
+            quote! {
+                ConfiguredFeatureKind::Crevasse(CrevasseConfiguration {
+                    max_width: #max_width,
+                    max_length: #max_length,
+                    min_footprint: #min_footprint,
+                    cursor_surface_search_range: #cursor_surface_search_range,
+                    column_surface_search_range: #column_surface_search_range,
+                    twistiness: #twistiness,
+                    tapering: #tapering,
+                    turn_factor: #turn_factor,
+                    carve_depth: #carve_depth,
+                    fill_depth: #fill_depth,
+                    surface_block: #surface_block,
+                    fill_block: #fill_block,
+                    carvable_blocks: #carvable_blocks,
+                    acceptable_barrier: #acceptable_barrier,
+                })
+            }
+        }
         ConfiguredFeatureKind::DeltaFeature(config) => {
             let contents = generate_block_state_data(&config.contents);
             let rim = generate_block_state_data(&config.rim);
@@ -110,39 +145,6 @@ pub(super) fn generate_configured_feature_kind(kind: &ConfiguredFeatureKind) -> 
                 })
             }
         }
-        ConfiguredFeatureKind::DripstoneCluster(config) => {
-            let floor_to_ceiling_search_range = config.floor_to_ceiling_search_range;
-            let height = generate_int_provider(&config.height);
-            let radius = generate_int_provider(&config.radius);
-            let max_stalagmite_stalactite_height_diff =
-                config.max_stalagmite_stalactite_height_diff;
-            let height_deviation = config.height_deviation;
-            let dripstone_block_layer_thickness =
-                generate_int_provider(&config.dripstone_block_layer_thickness);
-            let density = generate_float_provider(config.density);
-            let wetness = generate_float_provider(config.wetness);
-            let chance_of_dripstone_column_at_max_distance_from_center =
-                config.chance_of_dripstone_column_at_max_distance_from_center;
-            let max_distance_from_center_affecting_height_bias =
-                config.max_distance_from_center_affecting_height_bias;
-            let max_distance_from_edge_affecting_chance_of_dripstone_column =
-                config.max_distance_from_edge_affecting_chance_of_dripstone_column;
-            quote! {
-                ConfiguredFeatureKind::DripstoneCluster(DripstoneClusterConfiguration {
-                    floor_to_ceiling_search_range: #floor_to_ceiling_search_range,
-                    height: #height,
-                    radius: #radius,
-                    max_stalagmite_stalactite_height_diff: #max_stalagmite_stalactite_height_diff,
-                    height_deviation: #height_deviation,
-                    dripstone_block_layer_thickness: #dripstone_block_layer_thickness,
-                    density: #density,
-                    wetness: #wetness,
-                    chance_of_dripstone_column_at_max_distance_from_center: #chance_of_dripstone_column_at_max_distance_from_center,
-                    max_distance_from_center_affecting_height_bias: #max_distance_from_center_affecting_height_bias,
-                    max_distance_from_edge_affecting_chance_of_dripstone_column: #max_distance_from_edge_affecting_chance_of_dripstone_column,
-                })
-            }
-        }
         ConfiguredFeatureKind::SpeleothemCluster(config) => {
             let base_block = generate_block_state_data(&config.base_block);
             let pointed_block = generate_block_state_data(&config.pointed_block);
@@ -163,6 +165,8 @@ pub(super) fn generate_configured_feature_kind(kind: &ConfiguredFeatureKind) -> 
                 config.max_distance_from_edge_affecting_chance_of_speleothem;
             let max_distance_from_center_affecting_height_bias =
                 config.max_distance_from_center_affecting_height_bias;
+            let placement_options =
+                generate_speleothem_placement_options(&config.placement_options);
             quote! {
                 ConfiguredFeatureKind::SpeleothemCluster(SpeleothemClusterConfiguration {
                     base_block: #base_block,
@@ -179,6 +183,7 @@ pub(super) fn generate_configured_feature_kind(kind: &ConfiguredFeatureKind) -> 
                     chance_of_speleothem_at_max_distance_from_center: #chance_of_speleothem_at_max_distance_from_center,
                     max_distance_from_edge_affecting_chance_of_speleothem: #max_distance_from_edge_affecting_chance_of_speleothem,
                     max_distance_from_center_affecting_height_bias: #max_distance_from_center_affecting_height_bias,
+                    placement_options: #placement_options,
                 })
             }
         }
@@ -320,7 +325,8 @@ pub(super) fn generate_configured_feature_kind(kind: &ConfiguredFeatureKind) -> 
                 })
             }
         }
-        ConfiguredFeatureKind::LargeDripstone(config) => {
+        ConfiguredFeatureKind::LargeSpeleothem(config) => {
+            let base_block = generate_block_state_data(&config.base_block);
             let replaceable_blocks = generate_block_holder_set(&config.replaceable_blocks);
             let floor_to_ceiling_search_range = config.floor_to_ceiling_search_range;
             let column_radius = generate_int_provider(&config.column_radius);
@@ -333,7 +339,8 @@ pub(super) fn generate_configured_feature_kind(kind: &ConfiguredFeatureKind) -> 
             let min_radius_for_wind = config.min_radius_for_wind;
             let min_bluntness_for_wind = config.min_bluntness_for_wind;
             quote! {
-                ConfiguredFeatureKind::LargeDripstone(LargeDripstoneConfiguration {
+                ConfiguredFeatureKind::LargeSpeleothem(LargeSpeleothemConfiguration {
+                    base_block: #base_block,
                     replaceable_blocks: #replaceable_blocks,
                     floor_to_ceiling_search_range: #floor_to_ceiling_search_range,
                     column_radius: #column_radius,
@@ -406,20 +413,6 @@ pub(super) fn generate_configured_feature_kind(kind: &ConfiguredFeatureKind) -> 
                     targets: #targets,
                     size: #size,
                     discard_chance_on_air_exposure: #discard_chance_on_air_exposure,
-                })
-            }
-        }
-        ConfiguredFeatureKind::PointedDripstone(config) => {
-            let chance_of_taller_dripstone = config.chance_of_taller_dripstone;
-            let chance_of_directional_spread = config.chance_of_directional_spread;
-            let chance_of_spread_radius2 = config.chance_of_spread_radius2;
-            let chance_of_spread_radius3 = config.chance_of_spread_radius3;
-            quote! {
-                ConfiguredFeatureKind::PointedDripstone(PointedDripstoneConfiguration {
-                    chance_of_taller_dripstone: #chance_of_taller_dripstone,
-                    chance_of_directional_spread: #chance_of_directional_spread,
-                    chance_of_spread_radius2: #chance_of_spread_radius2,
-                    chance_of_spread_radius3: #chance_of_spread_radius3,
                 })
             }
         }
@@ -661,7 +654,7 @@ pub(super) fn generate_configured_feature_kind(kind: &ConfiguredFeatureKind) -> 
             }
         }
         ConfiguredFeatureKind::SpringFeature(config) => {
-            let state = generate_fluid_state_data(&config.state);
+            let state = generate_fluid_state(&config.state);
             let requires_block_below = config.requires_block_below;
             let rock_count = config.rock_count;
             let hole_count = config.hole_count;
@@ -779,5 +772,25 @@ pub(super) fn generate_vegetation_patch_kind(
             xz_radius: #xz_radius,
             extra_edge_column_chance: #extra_edge_column_chance,
         })
+    }
+}
+
+fn generate_speleothem_placement_options(options: &SpeleothemPlacementOptions) -> TokenStream {
+    let placement_mode = match options.placement_mode {
+        SpeleothemPlacementMode::FloorAndCeiling => quote! { FloorAndCeiling },
+        SpeleothemPlacementMode::FloorOnly => quote! { FloorOnly },
+        SpeleothemPlacementMode::CeilingOnly => quote! { CeilingOnly },
+    };
+    let base_block_transformer = match options.base_block_transformer {
+        SpeleothemBaseBlockTransformer::None => quote! { None },
+        SpeleothemBaseBlockTransformer::SetAttached => quote! { SetAttached },
+    };
+    let allow_water_placement = options.allow_water_placement;
+    quote! {
+        SpeleothemPlacementOptions {
+            placement_mode: SpeleothemPlacementMode::#placement_mode,
+            base_block_transformer: SpeleothemBaseBlockTransformer::#base_block_transformer,
+            allow_water_placement: #allow_water_placement,
+        }
     }
 }
