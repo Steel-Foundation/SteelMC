@@ -261,7 +261,6 @@ impl FeatureDecorationRunner {
                 distance * distance
             }));
 
-            // Coordinates are clamped to the search origin, so offsets are non-negative.
             let z_start_offset = (z_min - z_start) as usize;
             for x in x_min..=x_max {
                 let x_offset = (x - x_start) as usize;
