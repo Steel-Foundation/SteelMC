@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use glam::Vec3Swizzles;
 use rand::{RngExt, rng};
 
 use steel_math::DEGREE_90;
@@ -673,15 +674,6 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
         let owner = self.as_entity();
         self.for_each_component(&mut |component| component.load(owner, nbt));
     }
-
-    /// Calculates the squared Euclidean distance from this entity's position to the given position.
-    fn distance_to_sqr(&self, pos: DVec3) -> f64 {
-        let dx = self.position().x - pos.x;
-        let dy = self.position().y - pos.y;
-        let dz = self.position().z - pos.z;
-
-        dx * dx + dy * dy + dz * dz
-    }
 }
 
 /// `Entity`'s [`EntityProps::is_always_ticking`].
@@ -988,7 +980,7 @@ pub(crate) fn apply_entity_look_at(entity: &dyn Entity, from_anchor: EntityAncho
 
 fn look_at_rotation(from: DVec3, target: DVec3) -> (f32, f32) {
     let delta = target - from;
-    let horizontal = (delta.x * delta.x + delta.z * delta.z).sqrt();
+    let horizontal = delta.xz().length();
     let pitch = wrap_degrees(-trig::atan2_degrees(delta.y, horizontal));
     let yaw = wrap_degrees(trig::atan2_degrees(delta.z, delta.x) - DEGREE_90);
     (yaw, pitch)

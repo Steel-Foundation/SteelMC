@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use glam::Vec3Swizzles;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 
@@ -263,7 +264,7 @@ impl TntMinecartEntity {
 
     fn horizontal_velocity_sqr(&self) -> f64 {
         let velocity = self.velocity();
-        velocity.x * velocity.x + velocity.z * velocity.z
+        velocity.xz().length_squared()
     }
 
     fn is_explosive_horizontal_velocity(velocity_sqr: f64) -> bool {

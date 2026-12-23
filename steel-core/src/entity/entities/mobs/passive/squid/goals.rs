@@ -79,7 +79,8 @@ impl Goal for SquidFleeGoal {
     fn can_use(&mut self, mob: &Mob<'_>) -> bool {
         mob.is_in_water()
             && mob.last_hurt_by_mob().is_some_and(|attacker| {
-                mob.distance_to_sqr(attacker.position()) < flee::MAX_ATTACKER_DISTANCE_SQR
+                mob.position().distance_squared(attacker.position())
+                    < flee::MAX_ATTACKER_DISTANCE_SQR
             })
     }
 
