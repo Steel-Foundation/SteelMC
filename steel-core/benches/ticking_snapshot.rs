@@ -1,26 +1,5 @@
-//! Compares full ticking-snapshot rebuilds against incremental updates on
-//! identical fixtures.
-//!
-//! The `full_rebuild` benches exercise the pre-S5 code path (kept for error
-//! recovery and fixture setup); the `incremental` benches exercise the S5
-//! incremental path. Both variants publish the same membership change on the
-//! same fixture (same member count, same changed positions), so each group
-//! reads as a before/after comparison in one binary. The incremental path
-//! measured here is the whole publish — the O(n) scan and Arc-copy of
-//! surviving entries, the index-list rebuild, and the proportional scheduler
-//! update — not just the scheduler delta. The `noop_publish_floor` group
-//! isolates the scan/copy floor of an invoked no-op publish (see its doc:
-//! production never invokes either path without a reported membership delta).
-//!
-//! Reproduce with:
-//! ```sh
-//! cargo bench -p steel-core --bench ticking_snapshot --features benchmark-support
-//! ```
-//! Criterion baselines for run-to-run comparison:
-//! ```sh
-//! cargo bench -p steel-core --bench ticking_snapshot --features benchmark-support -- --save-baseline s5
-//! cargo bench -p steel-core --bench ticking_snapshot --features benchmark-support -- --baseline s5
-//! ```
+//! Compare full and incremental publication with block and fluid deadlines.
+//! Each timed iteration starts from a freshly restored membership set.
 
 use std::hint::black_box;
 use std::sync::Arc;
@@ -46,7 +25,7 @@ use steel_utils::{ChunkPos, Identifier};
 use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
 const MEMBER_COUNT: usize = 2048;
-const CHANGE_COUNTS: [usize; 3] = [1, 16, 256];
+const CHANGE_COUNTS: [usize; 4] = [1, 16, 256, MEMBER_COUNT / 2];
 
 struct Fixture {
     _runtime: Arc<Runtime>,
@@ -184,7 +163,7 @@ fn bench_removal(c: &mut Criterion) {
                         black_box(rebuild_ticking_snapshot(black_box(fixture.chunk_map())));
                         black_box(dirty);
                     },
-                    criterion::BatchSize::SmallInput,
+                    criterion::BatchSize::PerIteration,
                 );
             },
         );
@@ -206,7 +185,7 @@ fn bench_removal(c: &mut Criterion) {
                             black_box(&dirty),
                         ));
                     },
-                    criterion::BatchSize::SmallInput,
+                    criterion::BatchSize::PerIteration,
                 );
             },
         );
@@ -234,7 +213,7 @@ fn bench_append(c: &mut Criterion) {
                         black_box(rebuild_ticking_snapshot(black_box(fixture.chunk_map())));
                         black_box(dirty);
                     },
-                    criterion::BatchSize::SmallInput,
+                    criterion::BatchSize::PerIteration,
                 );
             },
         );
@@ -256,7 +235,7 @@ fn bench_append(c: &mut Criterion) {
                             black_box(&dirty),
                         ));
                     },
-                    criterion::BatchSize::SmallInput,
+                    criterion::BatchSize::PerIteration,
                 );
             },
         );

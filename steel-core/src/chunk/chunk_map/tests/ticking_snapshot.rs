@@ -28,7 +28,7 @@ fn snapshot_membership(world: &Arc<World>) -> Vec<(ChunkPos, bool, bool)> {
 }
 
 #[test]
-fn incremental_update_preserves_survivor_order_and_appends_rejoined_members() {
+fn incremental_update_restores_traversal_order_after_rejoin() {
     init_vanilla_registry();
     init_behaviors();
     let world_fixture = fresh_test_world("incremental_snapshot_order");
@@ -63,7 +63,6 @@ fn incremental_update_preserves_survivor_order_and_appends_rejoined_members() {
         "survivors must keep their relative order"
     );
 
-    // Rejoining appends at the end of the published order.
     assert_eq!(
         second.transition_ticking_readiness(TickingReadiness::BlockTicking),
         Some(TickingReadiness::Unready)
@@ -71,13 +70,7 @@ fn incremental_update_preserves_survivor_order_and_appends_rejoined_members() {
     world
         .chunk_map
         .apply_ticking_snapshot_updates(&[second_pos]);
-    let mut expected = survivors;
-    expected.push(second_pos);
-    assert_eq!(
-        snapshot_positions(world),
-        expected,
-        "rejoined members must append at the end"
-    );
+    assert_eq!(snapshot_positions(world), before);
 }
 
 #[test]
@@ -156,7 +149,6 @@ fn incremental_update_keeps_scheduled_tick_tie_order_coherent() {
         "an inactive chunk's deadline must not drain"
     );
 
-    // Rejoining appends: on exact ties the survivor drains first.
     assert_eq!(
         second.transition_ticking_readiness(TickingReadiness::BlockTicking),
         Some(TickingReadiness::Unready)
@@ -182,8 +174,8 @@ fn incremental_update_keeps_scheduled_tick_tie_order_coherent() {
     let batch = world.begin_scheduled_tick_phase(3, MAX_SCHEDULED_TICKS_PER_TICK);
     assert_eq!(
         batch.ticks.iter().map(|tick| tick.pos).collect::<Vec<_>>(),
-        [first_tick_pos, second_tick_pos],
-        "a rejoined chunk must lose exact ties against surviving chunks"
+        expected,
+        "rejoining must restore the original tie order"
     );
 }
 
@@ -285,7 +277,7 @@ fn incremental_update_removes_unloaded_chunks_and_resumes_aged_deadlines_on_reen
         "an unloaded chunk's deadline must leave the active index"
     );
 
-    // Reentry appends the chunk and resumes its aged deadline.
+    // Reentry resumes the aged deadline.
     world
         .chunk_map
         .update_chunk_level(unloaded_pos, Some(ChunkTicketLevel::BLOCK_TICKING_CHUNK));
@@ -438,7 +430,7 @@ fn incremental_update_from_empty_snapshot_uses_full_traversal_order() {
 }
 
 #[test]
-fn incremental_update_appends_multiple_members_in_dirty_order() {
+fn incremental_update_matches_full_rebuild_with_reversed_dirty_order() {
     init_vanilla_registry();
     init_behaviors();
     let world_fixture = fresh_test_world("incremental_snapshot_dual_append");
@@ -467,8 +459,8 @@ fn incremental_update_appends_multiple_members_in_dirty_order() {
         .chunk_map
         .apply_ticking_snapshot_updates(&[third_pos, second_pos]);
 
-    let mut expected = survivors;
-    expected.extend([third_pos, second_pos]);
+    let expected = snapshot_positions(world);
+    world.chunk_map.rebuild_ticking_chunk_snapshot();
     assert_eq!(snapshot_positions(world), expected);
 }
 

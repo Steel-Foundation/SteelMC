@@ -364,97 +364,58 @@ impl ChunkMap {
         ticking_chunk_count
     }
 
-    /// Incrementally republishes the ticking snapshot after a lifecycle boundary.
-    ///
-    /// Callers push a position exactly where a membership delta is reported
-    /// (simulation-level changes and readiness transitions), which is equivalent
-    /// to the previous full-rebuild trigger: every membership input change
-    /// reaches the snapshot through one of those deltas — Full presence gains
-    /// promote readiness, unloads demote it or arrive as simulation changes, and
-    /// active-presence changes ride along with them. The publish nevertheless
-    /// re-derives membership from current holder state for the pushed positions,
-    /// which absorbs net-zero delta chains and confirms each change against the
-    /// published snapshot.
-    ///
-    /// Only `snapshot_dirty` positions are re-derived; every other entry is
-    /// copied unchanged without re-reading its holder. Surviving entries keep
-    /// their relative order, departed members are removed without reordering,
-    /// and new members are appended at the end in dirty-list order, so
-    /// scheduled-tick tie-break ranks stay stable for untouched chunks. The
-    /// scheduler's active set and deadline indexes are updated for exactly the
-    /// affected positions. Falls back to a full rebuild when publishing from an
-    /// empty snapshot (preserving HEAD's initial traversal order), when holder
-    /// identity at a position changed within one boundary, or when the scheduler
-    /// reports an ownership-invariant violation.
-    /// As with [`ChunkMap::advance_scheduling`], callers must not overlap
-    /// [`ChunkMap::tick_game`].
+    /// Keep the full traversal order for random ticks and scheduled-tick ties.
+    /// Only changed holders need new membership checks and deadline updates.
     pub(crate) fn apply_ticking_snapshot_updates(&self, snapshot_dirty: &[ChunkPos]) -> usize {
         let current = self.ticking_chunks.load();
-        if current.block.is_empty() && !snapshot_dirty.is_empty() {
-            // Dirty-append order cannot reproduce HEAD's initial SCC traversal
-            // order. Use the full traversal for the first publication and whenever
-            // a previously emptied snapshot gains members again.
+        if current.block.is_empty() {
             return self.rebuild_ticking_chunk_snapshot();
         }
         let dirty = snapshot_dirty.iter().copied().collect::<FxHashSet<_>>();
+        let mut previous = current
+            .block
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.pos, (index, entry)))
+            .collect::<FxHashMap<_, _>>();
         let mut block = Vec::with_capacity(current.block.len());
-        let mut removed = Vec::new();
         let mut shifted = Vec::new();
         let mut added = Vec::new();
-        let mut seen = FxHashSet::default();
         let mut changed = false;
-
-        for (old_index, entry) in current.block.iter().enumerate() {
-            let new_index = block.len();
-            if dirty.contains(&entry.pos) {
-                seen.insert(entry.pos);
-                let fresh = self
-                    .chunks
-                    .read_sync(&entry.pos, |_, holder| Arc::clone(holder))
-                    .and_then(|holder| Self::tickable_chunk_if_member(entry.pos, &holder));
-                match fresh {
-                    Some(fresh) if Arc::ptr_eq(&fresh.holder, &entry.holder) => {
-                        changed |= fresh.random != entry.random || fresh.entity != entry.entity;
-                        block.push(fresh);
-                    }
-                    // Holder identity at one position only changes across
-                    // publishes; re-derive everything rather than risk a
-                    // partially updated snapshot.
-                    Some(_) => return self.rebuild_ticking_chunk_snapshot(),
-                    None => {
-                        changed = true;
-                        removed.push(entry.pos);
-                        continue;
-                    }
+        let mut replaced = false;
+        self.chunks.iter_sync(|pos, holder| {
+            if let Some(&(old_index, entry)) = previous.get(pos) {
+                if !Arc::ptr_eq(holder, &entry.holder) {
+                    replaced = true;
+                    return false;
                 }
-            } else {
-                block.push(entry.clone());
+                let next = if dirty.contains(pos) {
+                    let Some(fresh) = Self::tickable_chunk_if_member(*pos, holder) else {
+                        return true;
+                    };
+                    changed |= fresh.random != entry.random || fresh.entity != entry.entity;
+                    fresh
+                } else {
+                    entry.clone()
+                };
+                previous.remove(pos);
+                if old_index != block.len() {
+                    shifted.push((*pos, block.len()));
+                }
+                block.push(next);
+            } else if dirty.contains(pos)
+                && let Some(fresh) = Self::tickable_chunk_if_member(*pos, holder)
+            {
+                added.push((*pos, block.len()));
+                block.push(fresh);
             }
-            if new_index != old_index {
-                shifted.push((entry.pos, new_index));
-            }
+            true
+        });
+        if replaced {
+            return self.rebuild_ticking_chunk_snapshot();
         }
-
-        // Append new members in dirty-list order so multi-member publishes stay
-        // deterministic for scheduled-tick tie-breaks.
-        let mut processed = FxHashSet::default();
-        for &pos in snapshot_dirty {
-            if seen.contains(&pos) || !processed.insert(pos) {
-                continue;
-            }
-            let fresh = self
-                .chunks
-                .read_sync(&pos, |_, holder| Arc::clone(holder))
-                .and_then(|holder| Self::tickable_chunk_if_member(pos, &holder));
-            let Some(fresh) = fresh else {
-                continue;
-            };
-            changed = true;
-            added.push((pos, block.len()));
-            block.push(fresh);
-        }
-
-        if !changed {
+        let removed = previous.into_keys().collect::<Vec<_>>();
+        if !changed && removed.is_empty() && shifted.is_empty() && added.is_empty() {
             return current.block.len();
         }
 

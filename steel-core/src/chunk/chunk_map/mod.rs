@@ -150,13 +150,8 @@ struct TickableChunk {
 
 /// Immutable views of the chunk sets consumed during a game tick.
 ///
-/// Entries keep the order captured at the last full rebuild (the optimized SCC
-/// traversal). Incremental updates preserve the relative order of surviving
-/// entries, remove departed entries without reordering, and append new members
-/// at the end, so a chunk's position only changes when it leaves and later
-/// rejoins the snapshot. This stable order is Steel's documented final order
-/// for the implementation-specific cross-chunk ties that Vanilla derives from
-/// its fastutil map state.
+/// Full and incremental publications both follow the current SCC traversal.
+/// Random ticks and cross-chunk scheduled-tick ties depend on this order.
 #[derive(Default)]
 struct TickingChunkSnapshot {
     block: Box<[TickableChunk]>,
