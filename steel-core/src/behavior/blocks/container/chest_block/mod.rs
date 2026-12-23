@@ -204,7 +204,8 @@ impl BlockBehavior for ChestBlock {
         let secondary = context.is_secondary_use_active();
         if clicked.get_axis().is_horizontal()
             && secondary
-            && let Some(neighbor_facing) = Self::candidate_partner_facing(world, pos, clicked.opposite())
+            && let Some(neighbor_facing) =
+                Self::candidate_partner_facing(world, pos, clicked.opposite())
             && neighbor_facing.get_axis() != clicked.get_axis()
         {
             facing = neighbor_facing;
@@ -215,10 +216,15 @@ impl BlockBehavior for ChestBlock {
             };
         }
         if chest_type == ChestType::Single && !secondary {
-            if Self::candidate_partner_facing(world, pos, facing.rotate_y_clockwise()) == Some(facing) {
-                chest_type = ChestType::Left;
-            } else if Self::candidate_partner_facing(world, pos, facing.rotate_y_counter_clockwise())
+            if Self::candidate_partner_facing(world, pos, facing.rotate_y_clockwise())
                 == Some(facing)
+            {
+                chest_type = ChestType::Left;
+            } else if Self::candidate_partner_facing(
+                world,
+                pos,
+                facing.rotate_y_counter_clockwise(),
+            ) == Some(facing)
             {
                 chest_type = ChestType::Right;
             }
