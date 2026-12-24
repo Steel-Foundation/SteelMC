@@ -1,3 +1,5 @@
+//! Entity tracking benchmarks.
+
 use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 
 use steel_core::entity::entity_tracker_benchmark_support::EntityTrackerFixture;
