@@ -187,13 +187,13 @@ fn track_entity_for_player(tracker: &EntityTracker, entity: &SharedEntity, playe
             .is_ok()
     );
     tracker.index_entity_chunk(registered_chunk, entity.id());
-    tracker.index_player_seen(player_id, entity.id());
+    tracker.update_players_seen(&[], &[player_id], entity.id());
 }
 
 fn mark_seen_by_player(tracker: &EntityTracker, entity_id: i32, player_id: i32) {
     tracker.entities.update_sync(&entity_id, |_, tracked| {
         if tracked.seen_by.write().insert(player_id) {
-            tracker.index_player_seen(player_id, entity_id);
+            tracker.update_players_seen(&[], &[player_id], entity_id);
         }
     });
 }

@@ -49,8 +49,8 @@ impl PlayerChunkView {
 
     /// Returns the number of chunk positions in the bounding square of this view.
     #[must_use]
-    pub const fn bounding_box_len(&self) -> usize {
-        let side = (self.view_distance as usize) * 2 + 3;
+    pub(crate) fn bounding_box_len(&self) -> usize {
+        let side = self.max_x().abs_diff(self.min_x()) as usize + 1;
         side * side
     }
 

@@ -1,18 +1,5 @@
-//! Fixtures for benchmarking [`EntityTracker`] player visibility refreshes and leave
-//! cleanup, in a reproducible before/after setup.
-//!
-//! Each benchmark runs two fixture kinds in the same Criterion binary:
-//!
-//! - [`EntityTrackerFixture::distributed`] maintains the spatial (`entities_by_chunk`)
-//!   and reverse-player (`player_seen_entities`) indexes and is driven through the
-//!   indexed tracker methods (the optimized side).
-//! - [`EntityTrackerFixture::baseline_distributed`] reproduces the pre-index HEAD
-//!   state: entities are inserted without index maintenance and only the `baseline_*`
-//!   methods may drive it (see `baseline`). The baseline therefore never pays index
-//!   maintenance, and its unpopulated indexes cannot skew its setups.
-//!
-//! The two kinds must never be mixed on one fixture: the baseline routines deliberately
-//! do not maintain the indexes, so indexed methods would read stale state.
+//! Both fixtures use the same unmeasured setup. The baseline discards the
+//! indexes before warming visibility and runs the original full scans.
 
 use std::cell::Cell;
 use std::sync::{
@@ -28,8 +15,7 @@ use toml::map::Map;
 use uuid::Uuid;
 
 use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
-use steel_registry::entity_type::EntityTypeRef;
-use steel_registry::{vanilla_dimension_types, vanilla_entities};
+use steel_registry::vanilla_dimension_types;
 use steel_utils::types::{Difficulty, GameType};
 use steel_utils::{ChunkPos, Identifier};
 use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
@@ -38,9 +24,9 @@ use super::EntityTracker;
 use crate::bootstrap::init_globals;
 use crate::chunk::player_chunk_view::PlayerChunkView;
 use crate::config::RuntimeConfig;
+use crate::entity::SharedEntity;
 use crate::entity::damage::DamageHistory;
-use crate::entity::layer::EntityLayer;
-use crate::entity::{Entity, EntityBase, EntityProps, EntityTable, SharedEntity, WeakSelf};
+use crate::entity::entity_manager_benchmark_support::BenchEntity;
 use crate::level_data::{GameTimeSource, WorldGenerationSettings};
 use crate::player::connection::NetworkConnection;
 use crate::player::{ClientInformation, GameProfile, Player, PlayerConnection, PlayerSession};
@@ -87,59 +73,19 @@ impl NetworkConnection for BenchConnection {
     }
 }
 
-struct BenchEntity {
-    base: EntityBase,
-}
-
-impl BenchEntity {
-    fn shared(id: i32, position: DVec3) -> SharedEntity {
-        WeakSelf::build(|this| Self {
-            base: EntityBase::with_uuid(
-                id,
-                Uuid::from_u128(u128::try_from(id).expect("positive benchmark entity id") + 1),
-                position,
-                vanilla_entities::ITEM.dimensions,
-                Weak::new(),
-                this,
-            ),
-        })
-    }
-}
-
-// SAFETY: The key is unique to this benchmark-only type.
-unsafe impl steel_utils::DowncastType for BenchEntity {
-    const TYPE_KEY: steel_utils::DowncastTypeKey =
-        steel_utils::DowncastTypeKey::new("steel:bench/entity_tracker/BenchEntity");
-}
-
-impl Entity for BenchEntity {
-    fn base(&self) -> &EntityBase {
-        &self.base
-    }
-
-    fn entity_type(&self) -> EntityTypeRef {
-        &vanilla_entities::ITEM
-    }
-}
-
-impl EntityTable for BenchEntity {
-    type Layer = EntityLayer;
-    const ENTITY: EntityProps<Self> = EntityProps::new();
-}
-
 /// Which tracker algorithms a fixture is built and driven with.
 #[derive(Clone, Copy)]
 enum FixtureKind {
     /// Indexed tracker methods, maintaining the spatial and reverse-player indexes.
     Indexed,
-    /// HEAD full-scan reproductions, without any index maintenance.
+    /// Original full scans without index maintenance.
     Baseline,
 }
 
 /// Deterministic fixture holding a populated [`EntityTracker`] and a player at the origin.
 ///
 /// Construct through [`EntityTrackerFixture::distributed`] (indexed) or
-/// [`EntityTrackerFixture::baseline_distributed`] (HEAD baseline) and drive it only
+/// [`EntityTrackerFixture::baseline_distributed`] (full-scan baseline) and drive it only
 /// through the matching method family.
 pub struct EntityTrackerFixture {
     tracker: EntityTracker,
@@ -167,9 +113,7 @@ impl EntityTrackerFixture {
         Self::build(entity_count, FixtureKind::Indexed, WORLD_HALF_SPAN_CHUNKS)
     }
 
-    /// Builds a baseline fixture reproducing the pre-index HEAD tracker state: entities
-    /// are inserted without index maintenance and the initial tracking state is warmed
-    /// with the HEAD full-scan refresh. Only drive it through `baseline_*` methods.
+    /// Builds a distributed fixture for the original full-scan methods.
     ///
     /// # Panics
     ///
@@ -297,18 +241,11 @@ impl EntityTrackerFixture {
                     f64::from(chunk_z * CHUNK_WIDTH) + BLOCK_CENTER,
                 ),
             );
-            match kind {
-                FixtureKind::Indexed => {
-                    tracker.add(&entity, |_| Vec::new(), |_| None);
-                }
-                FixtureKind::Baseline => {
-                    tracker.baseline_add(&entity, |_| Vec::new(), |_| None);
-                }
-            }
+            tracker.add(&entity, |_| Vec::new(), |_| None);
             entities.push(entity);
         }
 
-        let fixture = Self {
+        let mut fixture = Self {
             tracker,
             player,
             view,
@@ -323,9 +260,21 @@ impl EntityTrackerFixture {
                 fixture.refresh_player();
             }
             FixtureKind::Baseline => {
+                fixture.tracker.entities_by_chunk.write().clear();
                 fixture.baseline_refresh_player();
             }
         }
+        // Keep only batches that restore a real pairing on the timed refresh.
+        let mut visible_chunks = FxHashSet::default();
+        fixture.tracker.entities.iter_sync(|_, tracked| {
+            if !tracked.seen_by.read().is_empty() {
+                visible_chunks.insert(tracked.registered_chunk);
+            }
+            true
+        });
+        fixture
+            .batches
+            .retain(|batch| batch.iter().any(|pos| visible_chunks.contains(pos)));
         fixture
     }
 
@@ -335,10 +284,7 @@ impl EntityTrackerFixture {
         self.player.chunk_sender().lock().sent_chunks_snapshot()
     }
 
-    /// Snapshot of the player's sent chunks for the baseline paths: HEAD's
-    /// `sent_chunks_snapshot` deep-cloned the set on every call, and the baseline
-    /// must pay that copy cost inside the measured routine, like every HEAD call
-    /// site did before invoking the full-scan refresh.
+    /// Include the original per-refresh copy in the baseline timing.
     fn baseline_sent_chunks(&self) -> FxHashSet<ChunkPos> {
         self.player
             .chunk_sender()
@@ -369,10 +315,10 @@ impl EntityTrackerFixture {
 
     /// Returns the next chunk batch in the rotation, advancing the rotation so
     /// consecutive measured iterations use different batches until the rotation wraps.
-    fn rotate_batch(&self) -> Vec<ChunkPos> {
+    fn rotate_batch(&self) -> &[ChunkPos] {
         let index = self.next_batch.get();
         self.next_batch.set((index + 1) % self.batches.len());
-        self.batches[index].clone()
+        &self.batches[index]
     }
 
     /// Runs the player-movement tracker refresh path (steady state).
@@ -395,22 +341,13 @@ impl EntityTrackerFixture {
     pub fn prepare_batch_spawn(&self) {
         let batch = self.rotate_batch();
         self.tracker.on_player_leave(&self.player);
-        self.replace_sent_chunks(self.view_chunks_outside(&batch));
+        self.replace_sent_chunks(self.view_chunks_outside(batch));
         self.refresh_player();
         self.replace_sent_chunks(self.all_view_chunks());
     }
 
-    /// Measured post-batch refresh after [`EntityTrackerFixture::prepare_batch_spawn`]
-    /// reset the batch's visibility. Like HEAD, this re-evaluates every candidate in
-    /// the sent view plus already-seen entities, not only entities in the new batch.
-    pub fn refresh_after_chunk_batch(&self) {
-        let sent_chunks = self.sent_chunks();
-        self.tracker
-            .update_player_with_sent_chunks(&self.player, &self.view, &sent_chunks);
-    }
-
-    /// Runs the HEAD full-scan player-movement refresh (steady state), including the
-    /// deep-cloned sent-chunk snapshot every HEAD call site took before the scan.
+    /// Runs the original full-scan player-movement refresh (steady state), including the
+    /// deep-cloned sent-chunk snapshot each call site took before the scan.
     pub fn baseline_refresh_player(&self) {
         let sent_chunks = self.baseline_sent_chunks();
         self.tracker
@@ -419,7 +356,7 @@ impl EntityTrackerFixture {
             });
     }
 
-    /// Runs the HEAD full-scan `on_player_leave` and returns the tracked entity count.
+    /// Runs the original full-scan `on_player_leave` and returns the tracked entity count.
     #[must_use]
     pub fn baseline_leave_world(&self) -> usize {
         self.tracker
@@ -428,13 +365,13 @@ impl EntityTrackerFixture {
     }
 
     /// Unmeasured setup mirroring [`EntityTrackerFixture::prepare_batch_spawn`] with the
-    /// HEAD full-scan routines, so the measured HEAD post-batch refresh (which re-ran
+    /// original full-scan routines, so the measured original post-batch refresh (which re-ran
     /// the full scan after every committed batch) performs real spawns.
     pub fn baseline_prepare_batch_spawn(&self) {
         let batch = self.rotate_batch();
         self.tracker
             .baseline_on_player_leave_full_scan(&self.player);
-        self.replace_sent_chunks(self.view_chunks_outside(&batch));
+        self.replace_sent_chunks(self.view_chunks_outside(batch));
         self.baseline_refresh_player();
         self.replace_sent_chunks(self.all_view_chunks());
     }

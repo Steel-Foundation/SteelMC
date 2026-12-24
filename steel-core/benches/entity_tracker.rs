@@ -1,17 +1,5 @@
-//! Before/after benchmarks for `EntityTracker` player visibility refreshes and leave cleanup.
-//!
-//! Each group compares the pre-index HEAD full-scan algorithms (`baseline`) against the
-//! indexed tracker (`optimized`) in the same Criterion binary, on distinct fixtures:
-//! baseline fixtures reproduce HEAD state (no index maintenance, full scans, deep-cloned
-//! sent-chunk snapshots), while optimized fixtures maintain the spatial and reverse-player
-//! indexes and take the O(1) copy-on-write snapshot. Post-batch and leave setups reset
-//! visibility outside the measured routine so every measured iteration performs real
-//! spawns or teardowns instead of no-ops.
-//!
-//! Run with:
-//! ```sh
-//! cargo bench -p steel-core --features benchmark-support --bench entity_tracker
-//! ```
+//! Compare full scans and indexed refreshes with identical entity distributions.
+//! Batch and leave setup restores visibility outside each timed iteration.
 
 use std::hint::black_box;
 
@@ -53,13 +41,12 @@ fn bench_entity_tracker(c: &mut Criterion) {
         batch_group.bench_function(BenchmarkId::new("optimized", count), |b| {
             b.iter_batched(
                 || optimized.prepare_batch_spawn(),
-                |()| optimized.refresh_after_chunk_batch(),
+                |()| optimized.refresh_player(),
                 BatchSize::PerIteration,
             );
         });
         let baseline = EntityTrackerFixture::baseline_distributed(count);
         batch_group.bench_function(BenchmarkId::new("baseline", count), |b| {
-            // HEAD's run loop re-ran the full-scan refresh after every committed batch.
             b.iter_batched(
                 || baseline.baseline_prepare_batch_spawn(),
                 |()| baseline.baseline_refresh_player(),

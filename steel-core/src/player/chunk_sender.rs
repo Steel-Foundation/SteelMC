@@ -186,8 +186,10 @@ impl ChunkSender {
     /// Clears chunk membership from the previous world while preserving connection pacing.
     pub(crate) fn clear_world_chunks(&mut self) {
         self.pending_chunks.clear();
-        if !self.sent_chunks.is_empty() {
-            Arc::make_mut(&mut self.sent_chunks).clear();
+        if let Some(sent) = Arc::get_mut(&mut self.sent_chunks) {
+            sent.clear();
+        } else {
+            self.sent_chunks = Arc::default();
         }
     }
 

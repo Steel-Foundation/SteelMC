@@ -106,8 +106,7 @@ fn post_batch_refresh_rechecks_seen_entities_outside_newly_sent_chunks() {
     assert_eq!(tracker.tracking_player_ids(20), [1]);
     assert_eq!(tracker.tracking_player_ids(21), [1]);
 
-    // A later batch may not contain chunk_a. HEAD still re-evaluated entity_a's
-    // entity-side visibility, so the indexed post-batch path must do the same.
+    // A later batch must still recheck entities outside that batch.
     entity_a.set_removed(RemovalReason::Discarded);
     tracker.update_player_with_sent_chunks(&player, &view, &sent);
     assert!(tracker.tracking_player_ids(20).is_empty());
@@ -170,4 +169,29 @@ fn initial_viewer_lookup_happens_after_chunk_index_publication() {
         },
         |_| None,
     );
+}
+
+#[test]
+fn fully_sent_view_still_checks_exact_range_and_tracks_departures() {
+    init_vanilla_registry();
+    let fixture = fresh_test_world("tracker_dense_range");
+    let player = TestPlayerBuilder::new(Arc::clone(&fixture.world), "Viewer", 1).build();
+    let tracker = EntityTracker::new();
+    let view = PlayerChunkView::new(ChunkPos::new(0, 0), 2);
+    let radius = f64::from(view.view_distance) * BLOCKS_PER_CHUNK;
+    let at_limit = entity_at(10, DVec3::new(radius, 64.0, 0.0));
+    let beyond = entity_at(11, DVec3::new(radius + 1.0, 64.0, 0.0));
+    tracker.add(&at_limit, |_| Vec::new(), |_| None);
+    tracker.add(&beyond, |_| Vec::new(), |_| None);
+    let mut sent = FxHashSet::default();
+    sent.insert(ChunkPos::from_entity_pos(at_limit.position()));
+
+    tracker.update_player_with_sent_chunks(&player, &view, &sent);
+    assert_eq!(tracker.tracking_player_ids(10), [player.id()]);
+    assert!(tracker.tracking_player_ids(11).is_empty());
+
+    sent.clear();
+    tracker.update_player_with_sent_chunks(&player, &view, &sent);
+    assert!(tracker.tracking_player_ids(10).is_empty());
+    assert!(tracker.player_seen_entities.read().is_empty());
 }
