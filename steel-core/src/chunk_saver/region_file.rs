@@ -5,12 +5,12 @@ use std::{
     cell::RefCell,
     fs::{self as std_fs, File as StdFile, OpenOptions as StdOpenOptions},
     io::{self, Read, Seek, Write},
-    path::PathBuf,
+    mem,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use rustc_hash::{FxBuildHasher, FxHashSet};
@@ -20,25 +20,24 @@ use zstd::bulk::Compressor;
 use steel_utils::{ChunkPos, locks::SyncMutex};
 
 use super::format::{
-    CHUNK_SECTOR_SIZE, CHUNKS_PER_REGION, MAX_CHUNK_SIZE, REGION_ENTRY_SIZE,
-    REGION_FILE_HEADER_SIZE, REGION_HEADER_END, REGION_TABLE_OFFSET, REGION_TABLE_SIZE,
-    RegionEntry, RegionPos, RegionTable, first_data_sector,
+    FIRST_DATA_SECTOR, MAX_CHUNK_SIZE, REGION_ENTRY_SIZE, REGION_FILE_HEADER_SIZE,
+    REGION_HEADER_END, REGION_TABLE_OFFSET, REGION_TABLE_SIZE, RegionEntry, RegionPos, RegionTable,
+    SECTOR_SIZE,
 };
 use crate::save::SaveDurability;
 
-const ZSTD_COMPRESSION_LEVEL: i32 = 3;
-const TARGETED_HEADER_WRITE_THRESHOLD: u32 = 8;
-const DIRTY_BITMAP_WORDS: usize = CHUNKS_PER_REGION / 64;
-static ZERO_SECTOR: [u8; CHUNK_SECTOR_SIZE] = [0u8; CHUNK_SECTOR_SIZE];
+/// The lowest level using zstd's lazy match finder. It makes chunks about 9% smaller than the
+/// default level 3 for about 0.15 ms more CPU time per chunk; higher levels gain little more.
+const ZSTD_COMPRESSION_LEVEL: i32 = 6;
 
 thread_local! {
     static ZSTD_COMPRESSOR: RefCell<Option<Compressor<'static>>> = const { RefCell::new(None) };
 }
 
 /// Compresses a region payload using a thread-local zstd compressor with frame checksums
-/// enabled, enforcing [`MAX_CHUNK_SIZE`].
+/// enabled.
 pub(crate) fn compress_payload(data: &[u8]) -> io::Result<Vec<u8>> {
-    let compressed = ZSTD_COMPRESSOR.with(|cell| {
+    ZSTD_COMPRESSOR.with(|cell| {
         let mut compressor = cell.borrow_mut();
         let compressor = if let Some(existing) = compressor.as_mut() {
             existing
@@ -48,19 +47,7 @@ pub(crate) fn compress_payload(data: &[u8]) -> io::Result<Vec<u8>> {
             compressor.insert(created)
         };
         compressor.compress(data)
-    })?;
-
-    if compressed.len() > MAX_CHUNK_SIZE {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "region payload too large: {} bytes (max {MAX_CHUNK_SIZE})",
-                compressed.len()
-            ),
-        ));
-    }
-
-    Ok(compressed)
+    })
 }
 
 /// Decompresses a zstd-compressed region payload, validating its frame checksum if present.
@@ -79,16 +66,6 @@ where
         .map_err(|error| io::Error::other(format!("region I/O task failed: {error}")))?
 }
 
-/// Returns the current Unix timestamp in seconds (0 if system clock is before epoch).
-#[must_use]
-pub(crate) fn current_unix_timestamp() -> u32 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|duration| u32::try_from(duration.as_secs()).ok())
-        .unwrap_or(0)
-}
-
 /// Maps a chunk coordinate to its region coordinate and 0..1024 table index.
 #[inline]
 #[must_use]
@@ -102,8 +79,6 @@ pub(crate) const fn region_location(pos: ChunkPos) -> (RegionPos, usize) {
 pub(crate) enum RegionReadError {
     #[error("unsupported region file version {found} (expected {expected})")]
     UnsupportedVersion { found: u16, expected: u16 },
-    #[error("unsupported region sector size {found} (expected {expected})")]
-    UnsupportedSectorSize { found: u16, expected: u16 },
     #[error(transparent)]
     Io(#[from] io::Error),
 }
@@ -112,8 +87,7 @@ impl From<RegionReadError> for io::Error {
     fn from(error: RegionReadError) -> Self {
         match error {
             RegionReadError::Io(error) => error,
-            error @ (RegionReadError::UnsupportedVersion { .. }
-            | RegionReadError::UnsupportedSectorSize { .. }) => {
+            error @ RegionReadError::UnsupportedVersion { .. } => {
                 Self::new(io::ErrorKind::InvalidData, error)
             }
         }
@@ -125,70 +99,76 @@ impl From<RegionReadError> for io::Error {
 pub(crate) struct RegionStoreConfig {
     pub(crate) magic: [u8; 4],
     pub(crate) format_version: u16,
-    pub(crate) sector_size: u16,
     pub(crate) max_open_handles: Option<usize>,
     pub(crate) validate_flags: fn(usize, RegionEntry) -> io::Result<()>,
 }
 
-impl RegionStoreConfig {
-    pub(crate) fn validate(self) {
-        let sector = usize::from(self.sector_size);
-        assert!(
-            sector.is_power_of_two()
-                && (512..=CHUNK_SECTOR_SIZE).contains(&sector)
-                && REGION_HEADER_END.is_multiple_of(sector),
-            "invalid region sector size {sector}"
-        );
-    }
-
-    #[inline]
-    pub(crate) const fn sector_size_usize(self) -> usize {
-        self.sector_size as usize
-    }
-
-    #[inline]
-    pub(crate) const fn first_data_sector(self) -> u32 {
-        first_data_sector(self.sector_size as usize)
-    }
-}
-
-/// Open handle to one `.srg` region file with copy-on-write header tracking.
+/// Open handle to one `.srg` region file.
+///
+/// `table` always matches the table in the file: every write or delete updates the file first.
 pub(crate) struct RegionFileHandle {
     pub(crate) file: StdFile,
     pub(crate) table: RegionTable,
-    pub(crate) committed_table: RegionTable,
-    dirty_bitmap: [u64; DIRTY_BITMAP_WORDS],
     pub(crate) loaded_chunk_count: usize,
-    pub(crate) file_sectors: u32,
-    pub(crate) has_free_gaps: bool,
-    pub(crate) needs_sync: bool,
-    pub(crate) last_used: u64,
+    file_sectors: u32,
+    has_free_gaps: bool,
+    needs_sync: bool,
+    last_used: u64,
 }
 
 impl RegionFileHandle {
-    #[inline]
-    pub(crate) fn dirty_count(&self) -> u32 {
-        self.dirty_bitmap.iter().map(|word| word.count_ones()).sum()
+    /// Writes one table entry to the file, then to memory.
+    fn write_table_entry(&mut self, index: usize, entry: RegionEntry) -> io::Result<()> {
+        self.needs_sync = true;
+        let offset = REGION_TABLE_OFFSET + index * REGION_ENTRY_SIZE;
+        self.file.seek(io::SeekFrom::Start(offset as u64))?;
+        self.file.write_all(&entry.to_bytes())?;
+        self.table.entries[index] = entry;
+        Ok(())
     }
 
-    #[inline]
-    const fn is_entry_dirty(&self, index: usize) -> bool {
-        (self.dirty_bitmap[index / 64] & (1u64 << (index % 64))) != 0
-    }
-
-    #[inline]
-    const fn set_entry_dirty(&mut self, index: usize, dirty: bool) {
-        let mask = 1u64 << (index % 64);
-        if dirty {
-            self.dirty_bitmap[index / 64] |= mask;
-        } else {
-            self.dirty_bitmap[index / 64] &= !mask;
+    /// Clears entries whose payload lies past the end of the file.
+    ///
+    /// A power loss can persist a table entry without the appended payload it points to. That
+    /// payload is gone, but the rest of the region is still readable. The entries must also be
+    /// cleared in the file, or they would overlap payloads appended later.
+    fn clear_lost_entries(&mut self, path: &Path) -> io::Result<()> {
+        for index in self.table.entries_past_end(self.file_sectors) {
+            tracing::error!(
+                index,
+                "Region file {} ends before a payload in its table; clearing the entry",
+                path.display()
+            );
+            self.write_table_entry(index, RegionEntry::empty())?;
+            self.has_free_gaps = true;
         }
+        Ok(())
     }
 
-    #[inline]
-    const fn clear_dirty(&mut self) {
-        self.dirty_bitmap = [0; DIRTY_BITMAP_WORDS];
+    /// Cuts off free sectors at the end of the file.
+    fn truncate_free_tail(&mut self) -> io::Result<()> {
+        let max_end = self.table.max_end_sector();
+        if max_end >= self.file_sectors {
+            return Ok(());
+        }
+        // The table must be durable before the file shrinks, or a crash can leave an old
+        // table pointing past the new end of the file.
+        if self.needs_sync {
+            self.file.sync_data()?;
+        }
+        self.file.set_len(u64::from(max_end) * SECTOR_SIZE as u64)?;
+        self.file_sectors = max_end;
+        self.needs_sync = true;
+        Ok(())
+    }
+
+    /// Makes everything written so far durable.
+    fn sync(&mut self) -> io::Result<()> {
+        if self.needs_sync {
+            self.file.sync_all()?;
+            self.needs_sync = false;
+        }
+        Ok(())
     }
 }
 
@@ -208,7 +188,6 @@ pub(crate) struct RegionStoreCore {
 impl RegionStoreCore {
     #[must_use]
     pub(crate) fn new(base_path: impl Into<PathBuf>, config: RegionStoreConfig) -> Self {
-        config.validate();
         Self {
             base_path: base_path.into(),
             config,
@@ -304,10 +283,10 @@ impl RegionStoreCore {
         guard.insert(handle)
     }
 
-    /// Closes a cached handle, flushing any dirty header and optionally syncing/truncating.
+    /// Closes a cached handle after truncating it, and syncs it if `sync` is true.
     ///
-    /// If `sync` is `false` and the handle had unsynced writes, `region_pos` is recorded so
-    /// a later `flush_all(SaveDurability::Synced)` still fsyncs the file.
+    /// Unsynced writes are recorded so a later `flush_all(SaveDurability::Synced)` still
+    /// fsyncs the file.
     pub(crate) fn close_cached_handle(
         &self,
         region_pos: RegionPos,
@@ -319,24 +298,14 @@ impl RegionStoreCore {
         };
         self.open_handle_count.fetch_sub(1, Ordering::Relaxed);
 
-        let mut first_error = None;
-        if let Err(error) = self.flush_header_and_truncate_sync(&mut handle, true, sync) {
-            first_error = Some(error);
-        }
+        let mut result = handle.truncate_free_tail();
         if sync {
-            if let Err(error) = handle.file.sync_all()
-                && first_error.is_none()
-            {
-                first_error = Some(error);
-            } else if first_error.is_none() {
-                handle.needs_sync = false;
-                self.unsynced_closed_regions.lock().remove(&region_pos);
-            }
+            result = result.and(handle.sync());
         }
         if handle.needs_sync {
-            self.unsynced_closed_regions.lock().insert(region_pos);
+            self.mark_closed_region_unsynced(region_pos);
         }
-        first_error.map_or(Ok(()), Err)
+        result
     }
 
     /// Records that an uncached handle wrote data without fsyncing.
@@ -376,10 +345,7 @@ impl RegionStoreCore {
                     .is_some_and(|handle| handle.loaded_chunk_count == 0)
                 && let Err(error) = self.close_cached_handle(pos, &mut guard, false)
             {
-                tracing::error!(
-                    ?pos,
-                    "Error flushing region header during handle eviction: {error}"
-                );
+                tracing::error!(?pos, "Error closing region during handle eviction: {error}");
             }
             self.release_slot(pos, slot);
         }
@@ -402,8 +368,8 @@ impl RegionStoreCore {
 
     /// Opens an existing region file read+write, or creates one if `create` is true.
     ///
-    /// An existing file with an unsupported version or sector size is renamed to
-    /// `.srg.v<version>.bak` or `.srg.s<size>.bak` and then treated as missing.
+    /// An existing file with an unsupported version is renamed to `.srg.v<version>.bak` and then
+    /// treated as missing.
     pub(crate) fn open_region_sync(
         &self,
         pos: RegionPos,
@@ -422,12 +388,12 @@ impl RegionStoreCore {
         };
 
         let (error, backup_extension) = match self.read_region_file_sync(file) {
-            Ok(handle) => return Ok(Some(handle)),
+            Ok(mut handle) => {
+                handle.clear_lost_entries(&path)?;
+                return Ok(Some(handle));
+            }
             Err(error @ RegionReadError::UnsupportedVersion { found, .. }) => {
                 (error, format!("srg.v{found}.bak"))
-            }
-            Err(error @ RegionReadError::UnsupportedSectorSize { found, .. }) => {
-                (error, format!("srg.s{found}.bak"))
             }
             Err(error) => return Err(error.into()),
         };
@@ -467,36 +433,22 @@ impl RegionStoreCore {
             });
         }
 
-        let sector_size = u16::from_le_bytes([header_bytes[6], header_bytes[7]]);
-        if sector_size != self.config.sector_size {
-            return Err(RegionReadError::UnsupportedSectorSize {
-                found: sector_size,
-                expected: self.config.sector_size,
-            });
-        }
-
         let mut table_bytes = vec![0u8; REGION_TABLE_SIZE];
         file.read_exact(&mut table_bytes)?;
         let table = RegionTable::from_bytes(&table_bytes);
 
-        let file_size = file.metadata()?.len();
-        let sector_bytes = self.config.sector_size_usize();
-        let file_sectors =
-            u32::try_from(file_size.div_ceil(sector_bytes as u64)).map_err(|_| {
+        let file_sectors = u32::try_from(file.metadata()?.len().div_ceil(SECTOR_SIZE as u64))
+            .map_err(|_| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
                     "region file exceeds sector range",
                 )
             })?;
-        let has_free_gaps =
-            table.validate_entries(file_sectors, sector_bytes, self.config.validate_flags)?;
-        let committed_table = table.clone();
+        let has_free_gaps = table.validate_entries(file_sectors, self.config.validate_flags)?;
 
         Ok(RegionFileHandle {
             file,
             table,
-            committed_table,
-            dirty_bitmap: [0; DIRTY_BITMAP_WORDS],
             loaded_chunk_count: 0,
             file_sectors,
             has_free_gaps,
@@ -505,24 +457,23 @@ impl RegionStoreCore {
         })
     }
 
-    /// Creates a new region file atomically by writing a complete 20KB header to a temporary
-    /// file and renaming it into place.
+    /// Creates a new region file atomically by writing a complete header to a temporary file
+    /// and renaming it into place.
     fn create_region_sync(&self, pos: RegionPos) -> io::Result<RegionFileHandle> {
         std_fs::create_dir_all(&self.base_path)?;
 
         let path = self.region_path(pos);
         let temp_path = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-        let mut header_page = vec![0u8; REGION_HEADER_END];
-        header_page[0..4].copy_from_slice(&self.config.magic);
-        header_page[4..6].copy_from_slice(&self.config.format_version.to_le_bytes());
-        header_page[6..8].copy_from_slice(&self.config.sector_size.to_le_bytes());
+        let mut header = vec![0u8; REGION_HEADER_END];
+        header[0..4].copy_from_slice(&self.config.magic);
+        header[4..6].copy_from_slice(&self.config.format_version.to_le_bytes());
 
         let create_result = (|| -> io::Result<()> {
             let mut temp_file = StdOpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&temp_path)?;
-            temp_file.write_all(&header_page)?;
+            temp_file.write_all(&header)?;
             temp_file.sync_all()?;
             drop(temp_file);
             std_fs::rename(&temp_path, &path)?;
@@ -535,16 +486,12 @@ impl RegionStoreCore {
 
         self.dir_needs_sync.store(true, Ordering::Release);
         let file = StdOpenOptions::new().read(true).write(true).open(&path)?;
-        let table = RegionTable::new();
-        let committed_table = table.clone();
 
         Ok(RegionFileHandle {
             file,
-            table,
-            committed_table,
-            dirty_bitmap: [0; DIRTY_BITMAP_WORDS],
+            table: RegionTable::new(),
             loaded_chunk_count: 0,
-            file_sectors: self.config.first_data_sector(),
+            file_sectors: FIRST_DATA_SECTOR,
             has_free_gaps: false,
             needs_sync: true,
             last_used: self.next_access_tick(),
@@ -558,229 +505,109 @@ impl RegionStoreCore {
         entry: RegionEntry,
     ) -> io::Result<Vec<u8>> {
         handle.last_used = self.next_access_tick();
-        let byte_offset = u64::from(entry.sector_offset) * self.config.sector_size_usize() as u64;
+        let byte_offset = u64::from(entry.sector_offset) * SECTOR_SIZE as u64;
         handle.file.seek(io::SeekFrom::Start(byte_offset))?;
         let mut compressed = vec![0u8; entry.size_bytes as usize];
         handle.file.read_exact(&mut compressed)?;
         Ok(compressed)
     }
 
-    /// Writes `compressed` using strict copy-on-write sector allocation so neither committed
-    /// nor uncommitted live entries are ever overwritten in place before the header updates.
+    /// Writes `compressed` to free sectors, then points the table entry at it.
+    ///
+    /// The previous payload stays intact until its entry is replaced, so a server crash at any
+    /// point leaves either the old or the new payload readable.
     pub(crate) fn write_entry_locked(
         &self,
         handle: &mut RegionFileHandle,
         index: usize,
         compressed: &[u8],
-        last_modified: u32,
-        flags: u32,
-        flush_immediately: bool,
+        flags: u8,
     ) -> io::Result<()> {
         handle.last_used = self.next_access_tick();
-        let sector_size = self.config.sector_size_usize();
-        let first_sector = self.config.first_data_sector();
-        let compressed_len = u32::try_from(compressed.len()).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "compressed region payload exceeds u32 length",
-            )
-        })?;
-        let sectors_needed =
-            u32::try_from(compressed.len().div_ceil(sector_size)).map_err(|_| {
+        let size_bytes = u32::try_from(compressed.len())
+            .ok()
+            .filter(|&size| size as usize <= MAX_CHUNK_SIZE)
+            .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "compressed region payload exceeds sector count range",
+                    format!(
+                        "region payload too large: {} bytes (max {MAX_CHUNK_SIZE})",
+                        compressed.len()
+                    ),
                 )
             })?;
 
-        let old_entry = handle.table.entries[index];
-        let committed_entry = handle.committed_table.entries[index];
+        let sectors_needed = RegionEntry::new(0, size_bytes, flags).sector_count();
+        let sector_offset = if handle.has_free_gaps {
+            handle.table.find_free_sectors(sectors_needed)
+        } else {
+            Some(handle.file_sectors)
+        };
+        let allocation = sector_offset
+            .map(|offset| RegionEntry::new(offset, size_bytes, flags))
+            .and_then(|entry| Some((entry, entry.end_sector()?)));
+        let Some((entry, end_sector)) = allocation else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "region sector range exhausted",
+            ));
+        };
 
-        let (sector_offset, end_sector) =
-            if !handle.has_free_gaps && !old_entry.exists() && !committed_entry.exists() {
-                let start = handle.file_sectors.max(first_sector);
-                let end = start.checked_add(sectors_needed).ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidData, "region sector range exhausted")
-                })?;
-                (start, end)
-            } else {
-                let start = handle
-                    .table
-                    .find_free_sectors(&handle.committed_table, sectors_needed, sector_size)
-                    .ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::InvalidData, "region sector range exhausted")
-                    })?;
-                let end = start.checked_add(sectors_needed).ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidData, "region sector range exhausted")
-                })?;
-                (start, end)
-            };
-
-        let byte_offset = u64::from(sector_offset) * sector_size as u64;
-        handle.file.seek(io::SeekFrom::Start(byte_offset))?;
-        handle.file.write_all(compressed)?;
-        let padding = (sector_size - (compressed.len() % sector_size)) % sector_size;
-        if padding > 0 {
-            handle.file.write_all(&ZERO_SECTOR[..padding])?;
-        }
-        if end_sector > handle.file_sectors {
-            handle.file_sectors = end_sector;
-        }
-
-        let prev_dirty = handle.is_entry_dirty(index);
-        let prev_gaps = handle.has_free_gaps;
-        handle.table.entries[index] =
-            RegionEntry::new(sector_offset, compressed_len, last_modified, flags);
-        handle.set_entry_dirty(index, true);
-        if old_entry.exists() || committed_entry.exists() {
-            handle.has_free_gaps = true;
-        }
+        // A failed write below leaves the sectors it allocated free.
+        let replaces_entry = handle.table.entries[index].exists();
+        let had_free_gaps = mem::replace(&mut handle.has_free_gaps, true);
+        handle.file_sectors = handle.file_sectors.max(end_sector);
         handle.needs_sync = true;
 
-        if flush_immediately
-            && let Err(error) = self.flush_header_and_truncate_sync(handle, false, false)
-        {
-            handle.table.entries[index] = old_entry;
-            handle.set_entry_dirty(index, prev_dirty);
-            handle.has_free_gaps = prev_gaps;
-            return Err(error);
-        }
+        let byte_offset = u64::from(entry.sector_offset) * SECTOR_SIZE as u64;
+        handle.file.seek(io::SeekFrom::Start(byte_offset))?;
+        handle.file.write_all(compressed)?;
+        handle.write_table_entry(index, entry)?;
 
+        handle.has_free_gaps = had_free_gaps || replaces_entry;
         Ok(())
     }
 
-    /// Clears an entry in `handle`, rolling back in-memory state if an immediate header write fails.
+    /// Clears an entry, freeing its sectors.
     pub(crate) fn delete_entry_locked(
         &self,
         handle: &mut RegionFileHandle,
         index: usize,
-        flush_immediately: bool,
     ) -> io::Result<()> {
         handle.last_used = self.next_access_tick();
-        let old_entry = handle.table.entries[index];
-        if !old_entry.exists() {
+        if !handle.table.entries[index].exists() {
+            return Ok(());
+        }
+        handle.write_table_entry(index, RegionEntry::empty())?;
+        handle.has_free_gaps = true;
+        Ok(())
+    }
+
+    /// For [`SaveDurability::Synced`], truncates and fsyncs open regions, fsyncs previously
+    /// closed unsynced regions, and fsyncs the region directory if new files were created.
+    ///
+    /// Writes reach the OS as they happen, so [`SaveDurability::Written`] needs no work.
+    pub(crate) fn flush_all_sync(&self, durability: SaveDurability) -> io::Result<()> {
+        if !durability.syncs() {
             return Ok(());
         }
 
-        let prev_dirty = handle.is_entry_dirty(index);
-        let prev_gaps = handle.has_free_gaps;
-        handle.table.entries[index] = RegionEntry::empty();
-        handle.set_entry_dirty(index, true);
-        handle.has_free_gaps = true;
-        handle.needs_sync = true;
-
-        if flush_immediately
-            && let Err(error) = self.flush_header_and_truncate_sync(handle, false, false)
-        {
-            handle.table.entries[index] = old_entry;
-            handle.set_entry_dirty(index, prev_dirty);
-            handle.has_free_gaps = prev_gaps;
-            return Err(error);
-        }
-
-        Ok(())
-    }
-
-    /// Flushes dirty table entries (using targeted 16-byte writes when few entries changed, or
-    /// one contiguous 16KB write otherwise) and optionally truncates trailing unused sectors.
-    ///
-    /// When `sync_data_before_header` is true, issues a `sync_data()` barrier before updating
-    /// the on-disk header so copy-on-write data sectors reach stable storage before header pointers flip.
-    pub(crate) fn flush_header_and_truncate_sync(
-        &self,
-        handle: &mut RegionFileHandle,
-        truncate: bool,
-        sync_data_before_header: bool,
-    ) -> io::Result<()> {
-        let dirty_count = handle.dirty_count();
-        let header_written = dirty_count > 0;
-        if header_written {
-            if sync_data_before_header {
-                handle.file.sync_data()?;
-            }
-            if dirty_count <= TARGETED_HEADER_WRITE_THRESHOLD {
-                for (word_index, &word) in handle.dirty_bitmap.iter().enumerate() {
-                    let mut remaining = word;
-                    while remaining != 0 {
-                        let bit = remaining.trailing_zeros() as usize;
-                        remaining &= remaining - 1;
-                        let entry_index = word_index * 64 + bit;
-                        let offset =
-                            REGION_TABLE_OFFSET as u64 + (entry_index * REGION_ENTRY_SIZE) as u64;
-                        handle.file.seek(io::SeekFrom::Start(offset))?;
-                        handle
-                            .file
-                            .write_all(&handle.table.entries[entry_index].to_bytes())?;
-                    }
-                }
-            } else {
-                handle
-                    .file
-                    .seek(io::SeekFrom::Start(REGION_TABLE_OFFSET as u64))?;
-                handle.file.write_all(&handle.table.to_bytes())?;
-            }
-            handle.committed_table = handle.table.clone();
-            handle.clear_dirty();
-            handle.needs_sync = true;
-        }
-
-        if truncate {
-            let sector_size = self.config.sector_size_usize();
-            let max_end = handle.committed_table.max_end_sector(sector_size);
-            if max_end < handle.file_sectors {
-                // The rewritten header must be durable before the file shrinks, or a crash
-                // can leave the old table pointing past the new end of the file.
-                if header_written {
-                    handle.file.sync_data()?;
-                }
-                handle
-                    .file
-                    .set_len(u64::from(max_end) * sector_size as u64)?;
-                handle.file_sectors = max_end;
-                handle.needs_sync = true;
-            }
-        }
-
-        Ok(())
-    }
-
-    /// Writes dirty headers across all open regions; for [`SaveDurability::Synced`], also
-    /// truncates trailing sectors, fsyncs open and previously-closed unsynced regions, and
-    /// fsyncs the region directory if new files were created.
-    pub(crate) fn flush_all_sync(&self, durability: SaveDurability) -> io::Result<()> {
-        let sync = durability.syncs();
-        let mut first_error = None;
+        let mut result = Ok(());
         for region_pos in self.slot_positions() {
-            let flushed = self.with_existing_slot(region_pos, |slot| {
+            let synced = self.with_existing_slot(region_pos, |slot| {
                 let Some(handle) = slot.as_mut() else {
                     return Ok(());
                 };
-                self.flush_header_and_truncate_sync(handle, sync, sync)?;
-                if sync && handle.needs_sync {
-                    handle.file.sync_all()?;
-                    handle.needs_sync = false;
-                    self.unsynced_closed_regions.lock().remove(&region_pos);
-                }
-                Ok(())
+                handle.truncate_free_tail()?;
+                handle.sync()
             });
-            if let Some(Err(error)) = flushed
-                && first_error.is_none()
-            {
-                first_error = Some(error);
-            }
+            result = result.and(synced.unwrap_or(Ok(())));
         }
 
-        if durability.syncs()
-            && let Err(error) = self.sync_closed_regions_and_dir()
-            && first_error.is_none()
-        {
-            first_error = Some(error);
-        }
-
-        first_error.map_or(Ok(()), Err)
+        result.and(self.sync_closed_regions_and_dir())
     }
 
-    /// Flushes, truncates, fsyncs, and closes all open region handles, plus any previously
+    /// Truncates, fsyncs, and closes all open region handles, plus any previously
     /// closed unsynced regions and newly created directory entries.
     pub(crate) fn close_all_sync(&self) -> io::Result<()> {
         let mut first_error = None;
@@ -814,9 +641,9 @@ impl RegionStoreCore {
         for region_pos in pending {
             let synced = self.with_slot(region_pos, |slot| {
                 if let Some(handle) = slot.as_mut() {
-                    handle.file.sync_all()?;
-                    handle.needs_sync = false;
-                    return Ok(());
+                    // It may have been reopened after `pending` was drained.
+                    handle.needs_sync = true;
+                    return handle.sync();
                 }
                 let opened = StdOpenOptions::new()
                     .read(true)

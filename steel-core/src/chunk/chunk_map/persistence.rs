@@ -372,7 +372,7 @@ impl ChunkMap {
         }
     }
 
-    /// Saves all dirty active and unloading chunks and writes open region headers.
+    /// Saves all dirty active and unloading chunks.
     ///
     /// Keeps region handles open so this is safe for both live `/save-all` and shutdown.
     ///

@@ -7,10 +7,10 @@ use rustc_hash::FxHashMap;
 use steel_utils::{ChunkPos, locks::SyncRwLock};
 
 use super::{
-    COLUMN_SECTOR_SIZE, RegionEntry, RegionPos,
+    RegionEntry, RegionPos,
     region_file::{
-        RegionFileHandle, RegionStoreConfig, RegionStoreCore, compress_payload,
-        current_unix_timestamp, decompress_payload, region_location, run_blocking_io,
+        RegionFileHandle, RegionStoreConfig, RegionStoreCore, compress_payload, decompress_payload,
+        region_location, run_blocking_io,
     },
 };
 use crate::save::SaveDurability;
@@ -241,8 +241,7 @@ impl Default for RamOnlyColumnStorage {
     }
 }
 
-/// Per-region locked disk store for 32×32 chunk columns using 512-byte sectors and bounded
-/// LRU open-handle caching.
+/// Per-region locked disk store for 32×32 chunk columns with bounded LRU open-handle caching.
 pub struct ColumnRegionStore {
     core: Arc<RegionStoreCore>,
 }
@@ -267,7 +266,6 @@ impl ColumnRegionStore {
                 RegionStoreConfig {
                     magic,
                     format_version,
-                    sector_size: COLUMN_SECTOR_SIZE as u16,
                     max_open_handles: Some(max_open_handles),
                     validate_flags: validate_column_flags,
                 },
@@ -335,14 +333,14 @@ impl ColumnRegionStore {
         result
     }
 
-    /// Flushes dirty entries and, for [`SaveDurability::Synced`], truncates trailing free
-    /// sectors and fsyncs open and recently closed region files. Handles stay open.
+    /// For [`SaveDurability::Synced`], truncates trailing free sectors and fsyncs open and
+    /// recently closed region files. Handles stay open.
     pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
         let core = Arc::clone(&self.core);
         run_blocking_io(move || core.flush_all_sync(durability)).await
     }
 
-    /// Flushes, truncates, fsyncs, and closes all open region handles.
+    /// Truncates, fsyncs, and closes all open region handles.
     pub async fn close_all(&self) -> io::Result<()> {
         let core = Arc::clone(&self.core);
         run_blocking_io(move || core.close_all_sync()).await
@@ -409,7 +407,7 @@ fn save_compressed_locked(
         core.cache_handle(region_pos, guard, opened)
     };
 
-    core.write_entry_locked(handle, index, compressed, current_unix_timestamp(), 0, true)
+    core.write_entry_locked(handle, index, compressed, 0)
 }
 
 fn delete_column_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<()> {
@@ -436,13 +434,13 @@ fn delete_column_locked(
         core.cache_handle(region_pos, guard, opened)
     };
 
-    core.delete_entry_locked(handle, index, true)
+    core.delete_entry_locked(handle, index)
 }
 
 #[cfg(test)]
 mod tests {
     use std::{
-        env,
+        env, fs as std_fs,
         path::PathBuf,
         process,
         sync::atomic::{AtomicU64, Ordering},
@@ -453,7 +451,7 @@ mod tests {
     use steel_utils::ChunkPos;
 
     use super::ColumnRegionStore;
-    use crate::chunk_saver::{REGION_HEADER_END, RegionPos};
+    use crate::chunk_saver::{REGION_HEADER_END, RegionPos, SECTOR_SIZE};
     use crate::save::SaveDurability;
 
     static NEXT_TEST_DIRECTORY: AtomicU64 = AtomicU64::new(0);
@@ -543,6 +541,105 @@ mod tests {
                 .await
                 .expect("deleted column should load as None"),
             None
+        );
+
+        fs::remove_dir_all(directory)
+            .await
+            .expect("test directory should be removable");
+    }
+
+    #[tokio::test]
+    async fn saved_columns_are_readable_without_flushing_or_closing_the_store() {
+        let directory = test_directory("crash");
+        let pos = ChunkPos::new(4, 4);
+        let crashed = ColumnRegionStore::new(&directory, *b"STLT", 1);
+        for payload in [b"first".as_slice(), b"second"] {
+            crashed
+                .save_column_sync(pos, payload)
+                .expect("column should save");
+        }
+
+        let restarted = ColumnRegionStore::new(&directory, *b"STLT", 1);
+        assert_eq!(
+            restarted.load_column_sync(pos).expect("column should load"),
+            Some(b"second".to_vec())
+        );
+
+        fs::remove_dir_all(directory)
+            .await
+            .expect("test directory should be removable");
+    }
+
+    #[tokio::test]
+    async fn a_lost_payload_at_the_end_of_the_file_only_loses_its_own_column() {
+        let directory = test_directory("lost-tail");
+        let kept = ChunkPos::new(0, 0);
+        let lost = ChunkPos::new(1, 0);
+        let region_path = directory.join(RegionPos::from_chunk(0, 0).filename());
+        let store = ColumnRegionStore::new(&directory, *b"STLT", 1);
+        for pos in [kept, lost] {
+            store
+                .save_column_sync(pos, b"column")
+                .expect("column should save");
+        }
+        store.close_all().await.expect("store should close");
+
+        // The entry reached the disk before a power loss, but its appended payload did not.
+        std_fs::OpenOptions::new()
+            .write(true)
+            .open(&region_path)
+            .and_then(|file| file.set_len((REGION_HEADER_END + SECTOR_SIZE) as u64))
+            .expect("region should shrink");
+
+        let reopened = ColumnRegionStore::new(&directory, *b"STLT", 1);
+        assert_eq!(
+            reopened.load_column_sync(lost).expect("region should open"),
+            None
+        );
+        let replacement = ChunkPos::new(2, 0);
+        reopened
+            .save_column_sync(replacement, b"column")
+            .expect("the freed sectors should be usable");
+
+        let reopened_again = ColumnRegionStore::new(&directory, *b"STLT", 1);
+        for (pos, expected) in [
+            (kept, Some(b"column".to_vec())),
+            (lost, None),
+            (replacement, Some(b"column".to_vec())),
+        ] {
+            assert_eq!(
+                reopened_again
+                    .load_column_sync(pos)
+                    .expect("region should open"),
+                expected
+            );
+        }
+
+        fs::remove_dir_all(directory)
+            .await
+            .expect("test directory should be removable");
+    }
+
+    #[tokio::test]
+    async fn rewriting_a_column_reuses_its_freed_sectors() {
+        const TWO_COPIES: u64 = 2;
+        let directory = test_directory("rewrite");
+        let pos = ChunkPos::new(0, 0);
+        let region_path = directory.join(RegionPos::from_chunk(0, 0).filename());
+        let store = ColumnRegionStore::new(&directory, *b"STLT", 1);
+        for generation in 0..10_u8 {
+            store
+                .save_column_sync(pos, &[generation])
+                .expect("column should save");
+        }
+
+        let length = std_fs::metadata(&region_path)
+            .expect("region metadata")
+            .len();
+        assert!(length <= REGION_HEADER_END as u64 + TWO_COPIES * SECTOR_SIZE as u64);
+        assert_eq!(
+            store.load_column_sync(pos).expect("column should load"),
+            Some(vec![9])
         );
 
         fs::remove_dir_all(directory)

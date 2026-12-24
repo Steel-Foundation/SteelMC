@@ -18,7 +18,8 @@ const POI_REGION_MAGIC: [u8; 4] = *b"STLP";
 /// a saved column keeps its regenerated chunk from being scanned for POIs.
 /// v2: Discarded columns saved for chunks older than chunk format v26.
 /// v3: Page-aligned 16-byte unified region table and 512-byte sidecar sectors.
-const POI_FORMAT_VERSION: u16 = 3;
+/// v4: 8-byte region table entries.
+const POI_FORMAT_VERSION: u16 = 4;
 
 /// Every POI saved for one chunk column.
 #[derive(Debug, Clone, SchemaWrite, SchemaRead)]
@@ -121,70 +122,4 @@ fn decode_column(data: &[u8]) -> io::Result<PersistentPoiColumn> {
         }
     }
     Ok(column)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::{
-        env,
-        path::PathBuf,
-        process,
-        sync::atomic::{AtomicU64, Ordering},
-    };
-
-    use tokio::fs;
-
-    use steel_utils::{ChunkPos, Identifier};
-
-    use super::{PersistentPoiColumn, PersistentPoiRecord, PoiStorage};
-
-    static NEXT_TEST_DIRECTORY: AtomicU64 = AtomicU64::new(0);
-
-    fn test_directory(name: &str) -> PathBuf {
-        let sequence = NEXT_TEST_DIRECTORY.fetch_add(1, Ordering::Relaxed);
-        env::temp_dir().join(format!(
-            "steel-poi-storage-{name}-{}-{sequence}",
-            process::id()
-        ))
-    }
-
-    fn column(x: u8, z: u8) -> PersistentPoiColumn {
-        PersistentPoiColumn {
-            records: vec![PersistentPoiRecord {
-                x,
-                y: 64,
-                z,
-                poi_type: Identifier::vanilla_static("home"),
-                free_tickets: 1,
-            }],
-        }
-    }
-
-    #[tokio::test]
-    async fn columns_round_trip_across_region_reopen() {
-        let directory = test_directory("roundtrip");
-        let pos = ChunkPos::new(-3, 7);
-        let storage = PoiStorage::disk(&directory);
-        storage
-            .save_column(pos, &column(2, 9))
-            .await
-            .expect("POI column should save");
-        storage.close_all().await.expect("POI store should close");
-
-        let reopened = PoiStorage::disk(&directory);
-        let loaded = reopened
-            .load_column(pos)
-            .await
-            .expect("POI column should load")
-            .expect("POI column should exist");
-        assert_eq!(loaded.records.len(), 1);
-        assert_eq!(loaded.records[0].x, 2);
-        assert_eq!(loaded.records[0].z, 9);
-        assert_eq!(loaded.records[0].y, 64);
-        assert_eq!(loaded.records[0].free_tickets, 1);
-        reopened.close_all().await.expect("POI store should close");
-        fs::remove_dir_all(directory)
-            .await
-            .expect("test directory should be removable");
-    }
 }

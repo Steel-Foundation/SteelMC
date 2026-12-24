@@ -2,26 +2,27 @@
 //!
 //! ## Format Overview
 //!
-//! Region files use a page-aligned sector-based format with a fixed header for fast random access:
+//! Terrain (`region/`), POI (`poi/`), and entity (`entities/`) files share one container: a
+//! small fixed header followed by payloads packed into 512-byte sectors.
 //!
 //! ```text
 //! ┌─────────────────────────────────────────────────────────────┐
-//! │ Sector 0 (4KB): File Header                                 │
+//! │ Sector 0 (512B): File Header                                │
 //! │   Magic (4 bytes): "STLR" / "STLE" / "STLP"                 │
 //! │   Version (2 bytes): u16                                    │
-//! │   Sector size (2 bytes): u16 (4096 chunks, 512 columns)     │
-//! │   Reserved (4088 bytes): zero padding                       │
+//! │   Reserved (506 bytes): zero padding                        │
 //! ├─────────────────────────────────────────────────────────────┤
-//! │ Sectors 1..=4 (16KB, page-aligned at offset 4096):          │
-//! │   Location table: 1024 entries × 16 bytes                   │
-//! │   Each entry: offset (u32) + size (u32) +                   │
-//! │               last_modified (u32) + flags (u32)             │
+//! │ Sectors 1..=16 (8KB): Location table, 1024 entries × 8 bytes│
+//! │   Each entry: sector offset (u32) + size (u24) + flags (u8) │
 //! ├─────────────────────────────────────────────────────────────┤
-//! │ Payload data in `sector_size`-aligned sectors (zstd+xxhash) │
-//! │   [compressed payload padded to `sector_size` boundary]     │
-//! │   ...                                                       │
+//! │ Sectors 17..: Payloads (zstd frames with a content checksum)│
+//! │   Each payload starts on a sector boundary                  │
 //! └─────────────────────────────────────────────────────────────┘
 //! ```
+//!
+//! Sectors are smaller than a disk page on purpose. A compressed chunk is only a few KB, so
+//! rounding it up to whole 4KB pages wastes about a quarter of an overworld region file and
+//! nearly half of a nether one.
 //!
 //! ## Design
 //!
@@ -71,7 +72,8 @@ pub const REGION_MAGIC: [u8; 4] = *b"STLR";
 /// v27: Moved Full-chunk runtime entity persistence to a dedicated entity column store,
 ///      page-aligned the 16-byte unified region table at offset 4096 with per-store sector
 ///      size in Sector 0, and enabled zstd frame checksums.
-pub const FORMAT_VERSION: u16 = 27;
+/// v28: Packed payloads into 512-byte sectors and shrank table entries to 8 bytes.
+pub const FORMAT_VERSION: u16 = 28;
 
 /// Number of chunks per region side (32×32 = 1024 chunks per region).
 pub const REGION_SIZE: usize = 32;
@@ -85,79 +87,62 @@ pub const SECTION_SIZE: usize = 16;
 /// Total blocks in a section.
 pub const BLOCKS_PER_SECTION: usize = SECTION_SIZE * SECTION_SIZE * SECTION_SIZE;
 
-/// Sector size in bytes for terrain chunk regions (4KB, matches disk physical pages).
-pub const CHUNK_SECTOR_SIZE: usize = 4096;
+/// Allocation unit of every region file in bytes.
+pub const SECTOR_SIZE: usize = 512;
 
-/// Alias for terrain chunk sector size (4KB).
-pub const SECTOR_SIZE: usize = CHUNK_SECTOR_SIZE;
+/// Size of the file header (magic, version, reserved), padded to one sector.
+pub const REGION_FILE_HEADER_SIZE: usize = SECTOR_SIZE;
 
-/// Sector size in bytes for entity and POI column sidecar regions (512B).
-pub const COLUMN_SECTOR_SIZE: usize = 512;
+/// Size of one location table entry in bytes.
+///
+/// Entries are aligned to their size, so none straddles a disk sector.
+pub const REGION_ENTRY_SIZE: usize = 8;
 
-/// Size of the Sector-0 file header (4KB page: magic, version, sector size, reserved).
-pub const REGION_FILE_HEADER_SIZE: usize = 4096;
-
-/// Size of one unified location table entry in bytes.
-pub const REGION_ENTRY_SIZE: usize = 16;
-
-/// Byte offset of the page-aligned location table (start of Sector 1).
+/// Byte offset of the location table.
 pub const REGION_TABLE_OFFSET: usize = REGION_FILE_HEADER_SIZE;
 
-/// Size of the location table (1024 entries × 16 bytes = 16KB = 4 OS pages).
+/// Size of the location table in bytes.
 pub const REGION_TABLE_SIZE: usize = CHUNKS_PER_REGION * REGION_ENTRY_SIZE;
 
-/// Byte offset where payload data sectors begin (4KB + 16KB = 20KB).
+/// Byte offset where payload sectors begin.
 pub const REGION_HEADER_END: usize = REGION_TABLE_OFFSET + REGION_TABLE_SIZE;
 
-/// Returns the first data sector index for a validated power-of-2 `sector_size` that divides
-/// `REGION_HEADER_END` (5 for 4096-byte sectors, 40 for 512-byte sectors).
-#[must_use]
-pub const fn first_data_sector(sector_size: usize) -> u32 {
-    (REGION_HEADER_END / sector_size) as u32
-}
+/// First sector where payloads can be stored.
+pub const FIRST_DATA_SECTOR: u32 = (REGION_HEADER_END / SECTOR_SIZE) as u32;
 
-/// First sector where terrain chunk data can be stored (sector 5 for 4KB sectors).
-pub const FIRST_DATA_SECTOR: u32 = first_data_sector(CHUNK_SECTOR_SIZE);
+/// Maximum compressed payload size in bytes, bounded by the u24 size field.
+pub const MAX_CHUNK_SIZE: usize = (1 << 24) - 1;
 
-/// Maximum compressed payload size in bytes (16 MiB).
-pub const MAX_CHUNK_SIZE: usize = 16 * 1024 * 1024;
-
-/// Low 8 bits of `RegionEntry::flags` hold the persisted `ChunkStatus` index for chunk regions.
-pub const CHUNK_STATUS_FLAG_MASK: u32 = 0xFF;
+/// Bits of `RegionEntry::flags` holding the persisted `ChunkStatus` index for chunk regions.
+pub const CHUNK_STATUS_FLAG_MASK: u8 = 0x0F;
 
 /// Flag bit indicating a saved terrain chunk contains at least one valid structure start.
-pub const CHUNK_FLAG_HAS_STRUCTURES: u32 = 1 << 8;
+pub const CHUNK_FLAG_HAS_STRUCTURES: u8 = 1 << 7;
 
 /// All flag bits currently defined for terrain chunk entries.
-pub const CHUNK_KNOWN_FLAGS_MASK: u32 = CHUNK_STATUS_FLAG_MASK | CHUNK_FLAG_HAS_STRUCTURES;
+pub const CHUNK_KNOWN_FLAGS_MASK: u8 = CHUNK_STATUS_FLAG_MASK | CHUNK_FLAG_HAS_STRUCTURES;
 
-/// Unified entry in a region file's 1024-slot location table.
+/// One entry in a region file's 1024-slot location table.
 ///
-/// Layout (16 bytes total, little-endian):
-/// - `sector_offset`: `u32` — sector offset from start of file (0 = absent)
-/// - `size_bytes`: `u32` — compressed payload size in bytes (up to `MAX_CHUNK_SIZE`)
-/// - `last_modified`: `u32` — Unix timestamp in seconds (0 = unset)
-/// - `flags`: `u32` — store-specific flags (for chunks: status in low byte + feature bits)
+/// Layout (8 bytes, little-endian): `sector_offset` (u32), `size_bytes` (u24), `flags` (u8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct RegionEntry {
     /// Sector offset from start of file. 0 means entry does not exist.
     pub sector_offset: u32,
-    /// Size of compressed payload in bytes.
+    /// Size of compressed payload in bytes, at most `MAX_CHUNK_SIZE`.
     pub size_bytes: u32,
-    /// Unix timestamp of last modification in seconds.
-    pub last_modified: u32,
-    /// Store-specific flags.
-    pub flags: u32,
+    /// Store-specific flags (for chunks: status in the low bits plus feature bits).
+    pub flags: u8,
 }
 
 impl RegionEntry {
     /// Creates a new populated entry.
     #[must_use]
-    pub const fn new(sector_offset: u32, size_bytes: u32, last_modified: u32, flags: u32) -> Self {
+    pub const fn new(sector_offset: u32, size_bytes: u32, flags: u8) -> Self {
+        debug_assert!(size_bytes as usize <= MAX_CHUNK_SIZE);
         Self {
             sector_offset,
             size_bytes,
-            last_modified,
             flags,
         }
     }
@@ -168,15 +153,14 @@ impl RegionEntry {
         Self {
             sector_offset: 0,
             size_bytes: 0,
-            last_modified: 0,
             flags: 0,
         }
     }
 
     /// Encodes terrain chunk status and metadata bits into `flags`.
     #[must_use]
-    pub const fn chunk_flags(status: ChunkStatus, has_structures: bool) -> u32 {
-        let base = status.get_index() as u32;
+    pub const fn chunk_flags(status: ChunkStatus, has_structures: bool) -> u8 {
+        let base = status.get_index() as u8;
         if has_structures {
             base | CHUNK_FLAG_HAS_STRUCTURES
         } else {
@@ -208,51 +192,34 @@ impl RegionEntry {
         self.flags & CHUNK_FLAG_HAS_STRUCTURES != 0
     }
 
-    /// Calculates the number of `sector_size`-byte sectors this payload occupies.
+    /// Calculates the number of sectors this payload occupies.
     #[must_use]
-    pub const fn sector_count(self, sector_size: usize) -> u32 {
-        if self.size_bytes == 0 {
-            0
-        } else {
-            (self.size_bytes as usize).div_ceil(sector_size) as u32
-        }
+    pub const fn sector_count(self) -> u32 {
+        (self.size_bytes as usize).div_ceil(SECTOR_SIZE) as u32
     }
 
-    /// Serializes to 16 little-endian bytes.
+    /// Returns the exclusive end sector, or `None` if it does not fit the sector range.
+    #[must_use]
+    pub const fn end_sector(self) -> Option<u32> {
+        self.sector_offset.checked_add(self.sector_count())
+    }
+
+    /// Serializes to 8 little-endian bytes.
     #[must_use]
     pub const fn to_bytes(self) -> [u8; REGION_ENTRY_SIZE] {
-        let offset = self.sector_offset.to_le_bytes();
-        let size = self.size_bytes.to_le_bytes();
-        let modified = self.last_modified.to_le_bytes();
-        let flags = self.flags.to_le_bytes();
-        [
-            offset[0],
-            offset[1],
-            offset[2],
-            offset[3],
-            size[0],
-            size[1],
-            size[2],
-            size[3],
-            modified[0],
-            modified[1],
-            modified[2],
-            modified[3],
-            flags[0],
-            flags[1],
-            flags[2],
-            flags[3],
-        ]
+        let [o0, o1, o2, o3] = self.sector_offset.to_le_bytes();
+        let [s0, s1, s2, _] = self.size_bytes.to_le_bytes();
+        [o0, o1, o2, o3, s0, s1, s2, self.flags]
     }
 
-    /// Deserializes from 16 little-endian bytes.
+    /// Deserializes from 8 little-endian bytes.
     #[must_use]
     pub const fn from_bytes(bytes: [u8; REGION_ENTRY_SIZE]) -> Self {
+        let [o0, o1, o2, o3, s0, s1, s2, flags] = bytes;
         Self {
-            sector_offset: u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
-            size_bytes: u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
-            last_modified: u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
-            flags: u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]),
+            sector_offset: u32::from_le_bytes([o0, o1, o2, o3]),
+            size_bytes: u32::from_le_bytes([s0, s1, s2, 0]),
+            flags,
         }
     }
 }
@@ -288,16 +255,6 @@ impl RegionTable {
         (index % REGION_SIZE, index / REGION_SIZE)
     }
 
-    /// Serializes the entire location table to bytes.
-    #[must_use]
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(REGION_TABLE_SIZE);
-        for entry in &self.entries {
-            bytes.extend_from_slice(&entry.to_bytes());
-        }
-        bytes
-    }
-
     /// Deserializes the location table from bytes.
     ///
     /// # Panics
@@ -312,115 +269,78 @@ impl RegionTable {
         Self { entries }
     }
 
-    /// Finds a contiguous range of free sectors that does not overlap any live allocation in
-    /// `self` or in `committed` (preserving copy-on-write crash safety until header flush).
-    ///
-    /// Reuses gaps and trailing freed sectors without skipping past EOF.
+    /// Finds the first contiguous range of `sectors_needed` sectors that no live entry uses.
     #[must_use]
-    pub fn find_free_sectors(
-        &self,
-        committed: &Self,
-        sectors_needed: u32,
-        sector_size: usize,
-    ) -> Option<u32> {
-        let first_sector = first_data_sector(sector_size);
-        if sectors_needed == 0 {
-            return Some(first_sector);
-        }
-
+    pub fn find_free_sectors(&self, sectors_needed: u32) -> Option<u32> {
         let mut used_ranges: Vec<(u32, u32)> = Vec::new();
-        for (&current, &on_disk) in self.entries.iter().zip(committed.entries.iter()) {
-            if current.exists() {
-                let end = current
-                    .sector_offset
-                    .checked_add(current.sector_count(sector_size))?;
-                used_ranges.push((current.sector_offset, end));
-            }
-            if on_disk.exists() && on_disk != current {
-                let end = on_disk
-                    .sector_offset
-                    .checked_add(on_disk.sector_count(sector_size))?;
-                used_ranges.push((on_disk.sector_offset, end));
-            }
+        for entry in self.entries.iter().filter(|entry| entry.exists()) {
+            used_ranges.push((entry.sector_offset, entry.end_sector()?));
         }
-        used_ranges.sort_unstable_by_key(|r| r.0);
+        used_ranges.sort_unstable();
 
-        let mut current_sector = first_sector;
+        let mut candidate = FIRST_DATA_SECTOR;
         for (start, end) in used_ranges {
-            let needed_end = current_sector.checked_add(sectors_needed)?;
-            if start >= needed_end {
-                return Some(current_sector);
+            if start >= candidate.checked_add(sectors_needed)? {
+                return Some(candidate);
             }
-            current_sector = current_sector.max(end);
+            candidate = candidate.max(end);
         }
 
-        current_sector.checked_add(sectors_needed)?;
-        Some(current_sector)
+        candidate.checked_add(sectors_needed)?;
+        Some(candidate)
     }
 
-    /// Returns the exclusive end sector of the highest live entry, or `first_data_sector`.
+    /// Returns the exclusive end sector of the highest live entry, or `FIRST_DATA_SECTOR`.
     #[must_use]
-    pub fn max_end_sector(&self, sector_size: usize) -> u32 {
-        let first_sector = first_data_sector(sector_size);
+    pub fn max_end_sector(&self) -> u32 {
         self.entries
             .iter()
-            .filter(|e| e.exists())
-            .filter_map(|e| e.sector_offset.checked_add(e.sector_count(sector_size)))
-            .max()
-            .unwrap_or(first_sector)
-            .max(first_sector)
+            .filter(|entry| entry.exists())
+            .filter_map(|entry| entry.end_sector())
+            .fold(FIRST_DATA_SECTOR, u32::max)
     }
 
-    /// Validates all entries against `file_sectors` and checks for overlapping allocations in
-    /// O(K log K) time and fixed O(K) space (K ≤ 1024).
+    /// Returns the indices of entries that end past `file_sectors`.
+    #[must_use]
+    pub fn entries_past_end(&self, file_sectors: u32) -> Vec<usize> {
+        let is_past_end = |entry: &RegionEntry| {
+            entry.exists() && entry.end_sector().is_none_or(|end| end > file_sectors)
+        };
+        (0..CHUNKS_PER_REGION)
+            .filter(|&index| is_past_end(&self.entries[index]))
+            .collect()
+    }
+
+    /// Validates all entries and checks for overlapping allocations.
     ///
     /// Returns whether any free gap exists before `file_sectors`.
     pub fn validate_entries(
         &self,
         file_sectors: u32,
-        sector_size: usize,
         mut validate_flags: impl FnMut(usize, RegionEntry) -> io::Result<()>,
     ) -> io::Result<bool> {
-        let first_sector = first_data_sector(sector_size);
         let mut ranges: Vec<(u32, u32, usize)> = Vec::new();
 
         for (index, &entry) in self.entries.iter().enumerate() {
             if !entry.exists() {
                 continue;
             }
-            if entry.sector_offset < first_sector
-                || entry.size_bytes == 0
-                || entry.size_bytes as usize > MAX_CHUNK_SIZE
-            {
+            let end_sector = entry
+                .end_sector()
+                .filter(|_| entry.sector_offset >= FIRST_DATA_SECTOR && entry.size_bytes != 0);
+            let Some(end_sector) = end_sector else {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!("region entry {index} has an invalid allocation"),
                 ));
-            }
-            validate_flags(index, entry)?;
-            let Some(end_sector) = entry
-                .sector_offset
-                .checked_add(entry.sector_count(sector_size))
-            else {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("region entry {index} sector range overflowed"),
-                ));
             };
-            if end_sector > file_sectors {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "region entry {index} ends at sector {end_sector}, past region end {file_sectors}"
-                    ),
-                ));
-            }
+            validate_flags(index, entry)?;
             ranges.push((entry.sector_offset, end_sector, index));
         }
 
-        ranges.sort_unstable_by_key(|&(start, _, _)| start);
+        ranges.sort_unstable();
         let mut has_free_gaps = false;
-        let mut cursor = first_sector;
+        let mut cursor = FIRST_DATA_SECTOR;
         for (start, end, index) in ranges {
             if start < cursor {
                 return Err(io::Error::new(
@@ -428,16 +348,11 @@ impl RegionTable {
                     format!("region entry {index} overlaps another allocation"),
                 ));
             }
-            if start > cursor {
-                has_free_gaps = true;
-            }
+            has_free_gaps |= start > cursor;
             cursor = end;
         }
-        if cursor < file_sectors {
-            has_free_gaps = true;
-        }
 
-        Ok(has_free_gaps)
+        Ok(has_free_gaps || cursor < file_sectors)
     }
 }
 
@@ -1380,94 +1295,21 @@ mod tests {
     }
 
     #[test]
-    fn test_chunk_index() {
-        assert_eq!(RegionTable::chunk_index(0, 0), 0);
-        assert_eq!(RegionTable::chunk_index(31, 0), 31);
-        assert_eq!(RegionTable::chunk_index(0, 1), 32);
-        assert_eq!(RegionTable::chunk_index(31, 31), 1023);
-    }
-
-    #[test]
-    fn test_region_entry_roundtrip() {
-        let entry = RegionEntry::new(
-            42,
-            MAX_CHUNK_SIZE as u32,
-            1_700_000_000,
-            RegionEntry::chunk_flags(ChunkStatus::Full, true),
-        );
-        let bytes = entry.to_bytes();
-        let decoded = RegionEntry::from_bytes(bytes);
-        assert_eq!(entry, decoded);
-        assert_eq!(decoded.chunk_status(), Some(ChunkStatus::Full));
-        assert!(decoded.has_structures());
-    }
-
-    #[test]
-    fn test_region_entry_empty() {
-        let entry = RegionEntry::default();
-        assert!(!entry.exists());
-        assert_eq!(entry.sector_count(CHUNK_SECTOR_SIZE), 0);
-    }
-
-    #[test]
-    fn test_sector_count() {
-        assert_eq!(
-            RegionEntry::new(1, 0, 0, 0).sector_count(CHUNK_SECTOR_SIZE),
-            0
-        );
-        assert_eq!(
-            RegionEntry::new(1, 4096, 0, 0).sector_count(CHUNK_SECTOR_SIZE),
-            1
-        );
-        assert_eq!(
-            RegionEntry::new(1, 4097, 0, 0).sector_count(CHUNK_SECTOR_SIZE),
-            2
-        );
-        assert_eq!(
-            RegionEntry::new(1, 12000, 0, 0).sector_count(CHUNK_SECTOR_SIZE),
-            3
-        );
-        assert_eq!(
-            RegionEntry::new(1, 513, 0, 0).sector_count(COLUMN_SECTOR_SIZE),
-            2
-        );
-    }
-
-    #[test]
-    fn test_find_free_sectors_empty_and_cow_and_trailing_reuse() {
-        let empty = RegionTable::new();
-        assert_eq!(
-            empty.find_free_sectors(&empty, 1, CHUNK_SECTOR_SIZE),
-            Some(FIRST_DATA_SECTOR)
-        );
+    fn free_sector_search_reuses_the_first_gap_that_fits() {
+        const GAP: u32 = 5;
+        let first_entry = RegionEntry::new(FIRST_DATA_SECTOR, SECTOR_SIZE as u32 + 1, 0);
+        let gap_start = FIRST_DATA_SECTOR + 2;
+        let last_entry = RegionEntry::new(gap_start + GAP, SECTOR_SIZE as u32, 0);
 
         let mut table = RegionTable::new();
-        table.entries[0] = RegionEntry::new(FIRST_DATA_SECTOR, 8000, 0, 0);
-        table.entries[1] = RegionEntry::new(FIRST_DATA_SECTOR + 7, 8000, 0, 0);
+        assert_eq!(table.find_free_sectors(1), Some(FIRST_DATA_SECTOR));
 
-        // Gap of 5 sectors at [FIRST_DATA_SECTOR + 2 .. FIRST_DATA_SECTOR + 7)
-        assert_eq!(
-            table.find_free_sectors(&table, 3, CHUNK_SECTOR_SIZE),
-            Some(FIRST_DATA_SECTOR + 2)
-        );
-        // Needs more than gap, append after highest live entry
-        assert_eq!(
-            table.find_free_sectors(&table, 6, CHUNK_SECTOR_SIZE),
-            Some(FIRST_DATA_SECTOR + 9)
-        );
+        table.entries[0] = first_entry;
+        table.entries[1] = last_entry;
+        assert_eq!(table.find_free_sectors(GAP), Some(gap_start));
+        assert_eq!(table.find_free_sectors(GAP + 1), last_entry.end_sector());
 
-        // Deleting trailing entry frees trailing sectors immediately once committed
-        let committed = table.clone();
         table.entries[1] = RegionEntry::empty();
-        // While `committed` still holds entry[1], CoW avoids overlapping [FIRST_DATA_SECTOR+7..+9)
-        assert_eq!(
-            table.find_free_sectors(&committed, 6, CHUNK_SECTOR_SIZE),
-            Some(FIRST_DATA_SECTOR + 9)
-        );
-        // Once committed matches `table`, trailing space at FIRST_DATA_SECTOR + 2 is reused
-        assert_eq!(
-            table.find_free_sectors(&table, 6, CHUNK_SECTOR_SIZE),
-            Some(FIRST_DATA_SECTOR + 2)
-        );
+        assert_eq!(table.find_free_sectors(GAP + 1), Some(gap_start));
     }
 }

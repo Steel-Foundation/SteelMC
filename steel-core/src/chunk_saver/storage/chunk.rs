@@ -4,7 +4,7 @@ use super::{
     FxHashSet, Heightmap, HeightmapType, LoadedChunk, NoiseBiomeChunk, NoiseBiomePalette, Ordering,
     PalettedContainer, PersistentBiomeData, PersistentChunk, PersistentHeightmap,
     PersistentLightSection, PersistentSection, REGISTRY, RegistryExt, SectionHolder, Sections,
-    Weak, World, bits_for_palette_len, io, pack_indices_from_iter, unpack_indices,
+    Weak, World, bits_for_palette_len, indices_below, io,
 };
 
 impl ChunkStorage {
@@ -76,12 +76,9 @@ impl ChunkStorage {
                 "{name} palette references missing global entry {invalid}"
             )));
         }
-        if let Some(invalid) = unpack_indices(data, bits_per_entry)
-            .take(entry_count)
-            .find(|&index| index as usize >= palette.len())
-        {
+        if !indices_below(data, bits_per_entry, palette.len()) {
             return Err(Self::invalid_chunk_data(format!(
-                "{name} data references missing local palette entry {invalid}"
+                "{name} data references an entry missing from its local palette"
             )));
         }
         Ok(())
@@ -293,21 +290,9 @@ impl ChunkStorage {
                     .map(|(block_id, _)| builder.ensure_block_state(*block_id))
                     .collect();
 
-                // Pack block indices (indices into section-local palette),
-                // inverting the palette once instead of scanning it per block.
                 let bits = bits_for_palette_len(palette.len())
                     .expect("Heterogeneous section should have palette length >= 2");
-                let palette_len = palette.len();
-                let block_data = pack_indices_from_iter(
-                    data.indices_iter().map(|index| {
-                        assert!(
-                            index < palette_len,
-                            "section block state is missing from its palette"
-                        );
-                        index as u32
-                    }),
-                    bits,
-                );
+                let block_data = data.to_packed_indices();
 
                 PersistentSection::Heterogeneous {
                     palette,
@@ -346,17 +331,7 @@ impl ChunkStorage {
 
                 let bits = bits_for_palette_len(palette.len())
                     .expect("Heterogeneous biome data should have palette length >= 2");
-                let palette_len = palette.len();
-                let biome_data = pack_indices_from_iter(
-                    data.indices_iter().map(|index| {
-                        assert!(
-                            index < palette_len,
-                            "section biome is missing from its palette"
-                        );
-                        index as u32
-                    }),
-                    bits,
-                );
+                let biome_data = data.to_packed_indices();
 
                 PersistentBiomeData::Heterogeneous {
                     palette,
@@ -609,26 +584,15 @@ impl ChunkStorage {
             }
             PersistentSection::Heterogeneous {
                 palette,
-                bits_per_entry,
                 block_data,
                 biomes,
+                ..
             } => {
-                let mut indices = unpack_indices(block_data, *bits_per_entry);
                 let runtime_palette: Vec<BlockStateId> = palette
                     .iter()
                     .map(|&idx| Self::resolve_block_state(chunk, idx))
                     .collect::<io::Result<_>>()?;
-                let mut cube = Box::new([[[BlockStateId(0); 16]; 16]; 16]);
-                for plane in &mut cube {
-                    for row in plane {
-                        for cell in row {
-                            *cell = runtime_palette[indices.next().expect(
-                                "this should never fail, we know the iterator is long enough",
-                            ) as usize];
-                        }
-                    }
-                }
-                let states = PalettedContainer::from_cube(cube);
+                let states = PalettedContainer::from_packed(&runtime_palette, block_data);
                 let biome_data = Self::persistent_to_biomes(biomes, chunk)?;
                 Ok(ChunkSection::new_with_biomes(states, biome_data))
             }
@@ -647,25 +611,14 @@ impl ChunkStorage {
             }
             PersistentBiomeData::Heterogeneous {
                 palette,
-                bits_per_entry,
                 biome_data,
+                ..
             } => {
-                let mut indices = unpack_indices(biome_data, *bits_per_entry);
                 let runtime_palette: Vec<u16> = palette
                     .iter()
                     .map(|&idx| Self::resolve_biome(chunk, idx))
                     .collect::<io::Result<_>>()?;
-                let mut cube = Box::new([[[0u16; DIM]; DIM]; DIM]);
-                for plane in &mut *cube {
-                    for row in plane {
-                        for cell in row {
-                            *cell = runtime_palette[indices.next().expect(
-                                "this should never fail, we know the iterator is long enough",
-                            ) as usize];
-                        }
-                    }
-                }
-                Ok(PalettedContainer::from_cube(cube))
+                Ok(PalettedContainer::from_packed(&runtime_palette, biome_data))
             }
         }
     }

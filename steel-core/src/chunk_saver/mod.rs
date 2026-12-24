@@ -5,34 +5,19 @@
 //!
 //! ## Format Overview
 //!
-//! Region files use a page-aligned 20KB header (4KB file header + 16KB unified location
-//! table) followed by `sector_size`-aligned payload sectors (4KB for chunks, 512B for
-//! POI/entity sidecars). Only the table is kept in memory; payloads are read on-demand via
-//! file seeking.
-//!
-//! ```text
-//! ┌─────────────────────────────────────────────────────────────┐
-//! │ Sector 0 (4KB): Magic ("STLR"/"STLE"/"STLP") + Version +    │
-//! │                 Sector Size + Reserved                      │
-//! ├─────────────────────────────────────────────────────────────┤
-//! │ Sectors 1..=4 (16KB, page-aligned at offset 4096):          │
-//! │   1024 entries × 16 bytes:                                  │
-//! │   offset (u32) + size (u32) + timestamp (u32) + flags (u32) │
-//! ├─────────────────────────────────────────────────────────────┤
-//! │ Payload data in `sector_size` sectors (zstd + xxhash32)     │
-//! └─────────────────────────────────────────────────────────────┘
-//! ```
+//! See the `format` module for the file layout. Only the location table is kept in memory; payloads are
+//! read on demand.
 //!
 //! ### Key Features
 //! - **No memory duplication**: chunks are loaded directly to runtime format
 //! - **Lazy loading**: only reads chunks when needed, not entire regions
-//! - **Fast existence checks**: just read 8 bytes from header
+//! - **Fast existence checks**: just read the table entry
 //! - **Per-chunk block state and biome palettes** for self-contained chunks
 //! - **Power-of-2 bit packing** for efficient storage (1, 2, 4, 8, 16 bits)
 //! - **Homogeneous section optimization** (single block type = no bit array)
 //! - **zstd compression** per-chunk for good compression ratios
 
-mod bit_pack;
+pub(crate) mod bit_pack;
 pub mod column_region;
 mod format;
 mod ram_only;

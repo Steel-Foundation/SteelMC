@@ -70,7 +70,7 @@ use crate::chunk::noise_biomes::NoiseBiomeChunk;
 use crate::chunk::paletted_container::{BiomePalette, NoiseBiomePalette, PalettedContainer};
 use crate::chunk::section::{ChunkSection, SectionHolder, Sections};
 use crate::chunk::{Chunk, status::ChunkStatus};
-use crate::chunk_saver::bit_pack::{bits_for_palette_len, pack_indices_from_iter, unpack_indices};
+use crate::chunk_saver::bit_pack::{bits_for_palette_len, indices_below};
 use crate::entity::{
     ENTITIES, Entity, EntityBase, EntityBaseSaveData, EntityFireFreezeState, EntityLoadRequest,
     MAX_ENTITY_TAGS, RemovalReason, SharedEntity,
@@ -550,7 +550,7 @@ impl ChunkStorage {
         }
     }
 
-    /// Writes dirty headers, syncing open files for [`SaveDurability::Synced`]. Handles stay open.
+    /// Syncs open files for [`SaveDurability::Synced`]. Handles stay open.
     pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
         match self {
             Self::Disk(rm) => rm.flush_all(durability).await,
