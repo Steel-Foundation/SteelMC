@@ -34,9 +34,6 @@ const EXPOSED_POTION_DECAY_TIME: i32 = 600;
 /// Effect color used when the arrow carries no potion effect.
 const NO_EFFECT_COLOR: i32 = -1;
 
-/// Spawn offset below the shooter's eye.
-const SPAWN_EYE_OFFSET: f64 = 0.1;
-
 /// A plain (possibly tipped) arrow.
 #[entity_behavior(class = "Arrow")]
 #[derive(Entity)]
@@ -130,7 +127,7 @@ impl ArrowEntity {
         let position = shooter.entity().position();
         let spawn_position = DVec3::new(
             position.x,
-            shooter.entity().eye_y() - SPAWN_EYE_OFFSET,
+            shooter.entity().eye_y() - arrow::SPAWN_EYE_OFFSET,
             position.z,
         );
 
