@@ -8,7 +8,7 @@ use std::sync::{
 };
 
 use glam::DVec3;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use text_components::TextComponent;
 use tokio::runtime::Builder;
 use toml::map::Map;
@@ -73,63 +73,75 @@ impl NetworkConnection for BenchConnection {
     }
 }
 
-/// Which tracker algorithms a fixture is built and driven with.
 #[derive(Clone, Copy)]
 enum FixtureKind {
-    /// Indexed tracker methods, maintaining the spatial and reverse-player indexes.
     Indexed,
-    /// Original full scans without index maintenance.
     Baseline,
 }
 
-/// Deterministic fixture holding a populated [`EntityTracker`] and a player at the origin.
-///
-/// Construct through [`EntityTrackerFixture::distributed`] (indexed) or
-/// [`EntityTrackerFixture::baseline_distributed`] (full-scan baseline) and drive it only
-/// through the matching method family.
+/// A tracker and a single player at the origin. Both variants use the same setup.
 pub struct EntityTrackerFixture {
+    kind: FixtureKind,
     tracker: EntityTracker,
     player: Arc<Player>,
     view: PlayerChunkView,
-    /// Every chunk of the player's view, in deterministic iteration order.
     view_chunks: Vec<ChunkPos>,
-    /// Rotation of newly-sent chunk batches for the post-batch benchmark.
     batches: Vec<Vec<ChunkPos>>,
-    /// Next batch to send; setup rotates it so consecutive measured iterations use
-    /// different batches until the rotation wraps.
     next_batch: Cell<usize>,
     _entities: Vec<SharedEntity>,
 }
 
 impl EntityTrackerFixture {
-    /// Builds an indexed tracker populated with `entity_count` entities distributed across a
-    /// 100x100-chunk area and warms the player's initial tracking state.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `entity_count` exceeds `i32::MAX` or the benchmark world fails to initialize.
+    /// Compare trackers across a 100×100 chunk area.
     #[must_use]
-    pub fn distributed(entity_count: usize) -> Self {
-        Self::build(entity_count, FixtureKind::Indexed, WORLD_HALF_SPAN_CHUNKS)
+    pub fn distributed(count: usize) -> [(&'static str, Self); 2] {
+        let [indexed, baseline] = Self::pair(count, WORLD_HALF_SPAN_CHUNKS);
+        [("optimized", indexed), ("baseline", baseline)]
     }
 
-    /// Builds a distributed fixture for the original full-scan methods.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `entity_count` exceeds `i32::MAX` or the benchmark world fails to initialize.
+    /// Compare trackers with all entities in the four chunks around the player.
     #[must_use]
-    pub fn baseline_distributed(entity_count: usize) -> Self {
-        Self::build(entity_count, FixtureKind::Baseline, WORLD_HALF_SPAN_CHUNKS)
+    pub fn dense(count: usize) -> [(&'static str, Self); 2] {
+        let [indexed, baseline] = Self::pair(count, 1);
+        [("dense_indexed", indexed), ("dense_baseline", baseline)]
     }
 
-    /// Builds both trackers with all entities in the four chunks around the player.
-    #[must_use]
-    pub fn dense_pair(entity_count: usize) -> (Self, Self) {
-        (
-            Self::build(entity_count, FixtureKind::Indexed, 1),
-            Self::build(entity_count, FixtureKind::Baseline, 1),
-        )
+    fn pair(count: usize, half_span: i32) -> [Self; 2] {
+        let mut indexed = Self::build(count, FixtureKind::Indexed, half_span);
+        let mut baseline = Self::build(count, FixtureKind::Baseline, half_span);
+        let expected = baseline.visible_entities();
+        assert!(!expected.is_empty(), "fixture needs visible entities");
+        assert_eq!(indexed.visible_entities(), expected);
+        let visible: FxHashSet<_> = expected.values().copied().collect();
+        for fixture in [&mut indexed, &mut baseline] {
+            fixture.leave_world();
+            assert!(fixture.visible_entities().is_empty());
+            // Only time batches that restore at least one visible entity.
+            fixture.batches = fixture
+                .view_chunks
+                .chunks(BATCH_CHUNK_COUNT)
+                .filter(|batch| batch.iter().any(|pos| visible.contains(pos)))
+                .map(<[ChunkPos]>::to_vec)
+                .collect();
+            for _ in &fixture.batches {
+                fixture.prepare_batch_spawn();
+                assert!(fixture.visible_entities().len() < expected.len());
+                fixture.refresh_player();
+                assert_eq!(fixture.visible_entities(), expected);
+            }
+        }
+        [indexed, baseline]
+    }
+
+    fn visible_entities(&self) -> FxHashMap<i32, ChunkPos> {
+        let mut visible = FxHashMap::default();
+        self.tracker.entities.iter_sync(|id, tracked| {
+            if !tracked.seen_by.read().is_empty() {
+                visible.insert(*id, tracked.registered_chunk);
+            }
+            true
+        });
+        visible
     }
 
     fn build_player() -> Arc<Player> {
@@ -214,17 +226,6 @@ impl EntityTrackerFixture {
         let view = PlayerChunkView::new(ChunkPos::new(0, 0), VIEW_DISTANCE);
         let mut view_chunks = Vec::new();
         view.for_each(|pos| view_chunks.push(pos));
-        // Mark every chunk in view as sent.
-        player
-            .chunk_sender()
-            .lock()
-            .replace_sent_chunks_for_bench(view_chunks.iter().copied().collect());
-
-        let batches: Vec<Vec<ChunkPos>> = view_chunks
-            .chunks(BATCH_CHUNK_COUNT)
-            .map(<[ChunkPos]>::to_vec)
-            .collect();
-
         let tracker = EntityTracker::new();
         let span = half_span * 2;
         let mut entities = Vec::with_capacity(entity_count);
@@ -245,135 +246,74 @@ impl EntityTrackerFixture {
             entities.push(entity);
         }
 
-        let mut fixture = Self {
+        if matches!(kind, FixtureKind::Baseline) {
+            tracker.entities_by_chunk.write().clear();
+        }
+        let fixture = Self {
+            kind,
             tracker,
             player,
             view,
             view_chunks,
-            batches,
+            batches: Vec::new(),
             next_batch: Cell::new(0),
             _entities: entities,
         };
-        // Warm initial seen_by pairings so steady-state refreshes match live movement.
-        match kind {
-            FixtureKind::Indexed => {
-                fixture.refresh_player();
-            }
-            FixtureKind::Baseline => {
-                fixture.tracker.entities_by_chunk.write().clear();
-                fixture.baseline_refresh_player();
-            }
-        }
-        // Keep only batches that restore a real pairing on the timed refresh.
-        let mut visible_chunks = FxHashSet::default();
-        fixture.tracker.entities.iter_sync(|_, tracked| {
-            if !tracked.seen_by.read().is_empty() {
-                visible_chunks.insert(tracked.registered_chunk);
-            }
-            true
-        });
-        fixture
-            .batches
-            .retain(|batch| batch.iter().any(|pos| visible_chunks.contains(pos)));
+        fixture.send_view_except(&[]);
+        fixture.refresh_player();
+
         fixture
     }
 
-    /// Snapshot of the player's sent chunks for the optimized paths: the O(1)
-    /// copy-on-write `Arc` snapshot the indexed call sites take.
-    fn sent_chunks(&self) -> Arc<FxHashSet<ChunkPos>> {
-        self.player.chunk_sender().lock().sent_chunks_snapshot()
-    }
-
-    /// Include the original per-refresh copy in the baseline timing.
-    fn baseline_sent_chunks(&self) -> FxHashSet<ChunkPos> {
-        self.player
-            .chunk_sender()
-            .lock()
-            .sent_chunks_snapshot()
-            .as_ref()
-            .clone()
-    }
-
-    fn replace_sent_chunks(&self, sent: FxHashSet<ChunkPos>) {
+    fn send_view_except(&self, excluded: &[ChunkPos]) {
+        let sent = self
+            .view_chunks
+            .iter()
+            .copied()
+            .filter(|pos| !excluded.contains(pos))
+            .collect();
         self.player
             .chunk_sender()
             .lock()
             .replace_sent_chunks_for_bench(sent);
     }
 
-    fn all_view_chunks(&self) -> FxHashSet<ChunkPos> {
-        self.view_chunks.iter().copied().collect()
+    /// Refresh visibility with the snapshot cost of the corresponding implementation.
+    pub fn refresh_player(&self) {
+        let sent = self.player.chunk_sender().lock().sent_chunks_snapshot();
+        match self.kind {
+            FixtureKind::Indexed => {
+                self.tracker
+                    .update_player_with_sent_chunks(&self.player, &self.view, &sent);
+            }
+            FixtureKind::Baseline => {
+                let sent = sent.as_ref().clone();
+                self.tracker
+                    .baseline_update_player_full_scan(&self.player, &self.view, |pos| {
+                        sent.contains(&pos)
+                    });
+            }
+        }
     }
 
-    fn view_chunks_outside(&self, excluded: &[ChunkPos]) -> FxHashSet<ChunkPos> {
-        self.view_chunks
-            .iter()
-            .copied()
-            .filter(|chunk| !excluded.contains(chunk))
-            .collect()
+    /// Remove all pairings for this player.
+    pub fn leave_world(&self) {
+        match self.kind {
+            FixtureKind::Indexed => self.tracker.on_player_leave(&self.player),
+            FixtureKind::Baseline => self
+                .tracker
+                .baseline_on_player_leave_full_scan(&self.player),
+        }
     }
 
-    /// Returns the next chunk batch in the rotation, advancing the rotation so
-    /// consecutive measured iterations use different batches until the rotation wraps.
-    fn rotate_batch(&self) -> &[ChunkPos] {
+    /// Restore visibility outside the next batch before timing the newly sent chunks.
+    pub fn prepare_batch_spawn(&self) {
         let index = self.next_batch.get();
         self.next_batch.set((index + 1) % self.batches.len());
-        &self.batches[index]
-    }
-
-    /// Runs the player-movement tracker refresh path (steady state).
-    pub fn refresh_player(&self) {
-        let sent_chunks = self.sent_chunks();
-        self.tracker
-            .update_player_with_sent_chunks(&self.player, &self.view, &sent_chunks);
-    }
-
-    /// Runs `on_player_leave` and returns the number of entities left tracked.
-    #[must_use]
-    pub fn leave_world(&self) -> usize {
-        self.tracker.on_player_leave(&self.player);
-        self.tracker.count()
-    }
-
-    /// Unmeasured setup for the post-batch benchmark: rotates to the next chunk batch,
-    /// clears the player's pairings, and re-warms visibility with the batch chunks still
-    /// unsent, so the measured refresh performs real spawns instead of no-ops.
-    pub fn prepare_batch_spawn(&self) {
-        let batch = self.rotate_batch();
-        self.tracker.on_player_leave(&self.player);
-        self.replace_sent_chunks(self.view_chunks_outside(batch));
+        self.leave_world();
+        self.send_view_except(&self.batches[index]);
         self.refresh_player();
-        self.replace_sent_chunks(self.all_view_chunks());
-    }
-
-    /// Runs the original full-scan player-movement refresh (steady state), including the
-    /// deep-cloned sent-chunk snapshot each call site took before the scan.
-    pub fn baseline_refresh_player(&self) {
-        let sent_chunks = self.baseline_sent_chunks();
-        self.tracker
-            .baseline_update_player_full_scan(&self.player, &self.view, |chunk| {
-                sent_chunks.contains(&chunk)
-            });
-    }
-
-    /// Runs the original full-scan `on_player_leave` and returns the tracked entity count.
-    #[must_use]
-    pub fn baseline_leave_world(&self) -> usize {
-        self.tracker
-            .baseline_on_player_leave_full_scan(&self.player);
-        self.tracker.count()
-    }
-
-    /// Unmeasured setup mirroring [`EntityTrackerFixture::prepare_batch_spawn`] with the
-    /// original full-scan routines, so the measured original post-batch refresh (which re-ran
-    /// the full scan after every committed batch) performs real spawns.
-    pub fn baseline_prepare_batch_spawn(&self) {
-        let batch = self.rotate_batch();
-        self.tracker
-            .baseline_on_player_leave_full_scan(&self.player);
-        self.replace_sent_chunks(self.view_chunks_outside(batch));
-        self.baseline_refresh_player();
-        self.replace_sent_chunks(self.all_view_chunks());
+        self.send_view_except(&[]);
     }
 }
 
