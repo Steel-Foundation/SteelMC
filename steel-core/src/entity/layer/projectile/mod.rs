@@ -17,7 +17,7 @@ pub mod wind_charge;
 use std::ops::Deref;
 use std::sync::{Arc, Weak};
 
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
 use parking_lot::MutexGuard;
 use uuid::Uuid;
 
@@ -589,7 +589,7 @@ impl<'a> Projectile<'a> {
     /// `Projectile.updateRotation`: lerps the rotation toward the movement.
     pub fn update_rotation(&self) {
         let movement = self.velocity();
-        let horizontal = (movement.x * movement.x + movement.z * movement.z).sqrt();
+        let horizontal = movement.xz().length();
         let (yaw_old, pitch_old) = self.base().old_rotation();
         let yaw = lerp_rotation(yaw_old, trig::atan2_degrees(movement.x, movement.z));
         let pitch = lerp_rotation(pitch_old, trig::atan2_degrees(movement.y, horizontal));
@@ -812,7 +812,7 @@ pub fn shoot<E: Parts>(entity: &E, direction: DVec3, power: f32, uncertainty: f3
     projectile.set_velocity(movement);
     projectile.mark_velocity_sync();
 
-    let horizontal = (movement.x * movement.x + movement.z * movement.z).sqrt();
+    let horizontal = movement.xz().length();
     let yaw = trig::atan2_degrees(movement.x, movement.z);
     let pitch = trig::atan2_degrees(movement.y, horizontal);
     projectile.set_rotation((yaw, pitch));

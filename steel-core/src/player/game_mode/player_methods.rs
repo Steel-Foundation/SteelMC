@@ -239,20 +239,7 @@ impl Player {
         pos: BlockPos,
         buffer: f64,
     ) -> bool {
-        let player_pos = self.position();
-        let eye_y = player_pos.y + self.eye_height();
-
-        let min_x = f64::from(pos.x());
-        let min_y = f64::from(pos.y());
-        let min_z = f64::from(pos.z());
-        let max_x = min_x + 1.0;
-        let max_y = min_y + 1.0;
-        let max_z = min_z + 1.0;
-
-        let dx = f64::max(f64::max(min_x - player_pos.x, player_pos.x - max_x), 0.0);
-        let dy = f64::max(f64::max(min_y - eye_y, eye_y - max_y), 0.0);
-        let dz = f64::max(f64::max(min_z - player_pos.z, player_pos.z - max_z), 0.0);
-        let dist_sq = dx * dx + dy * dy + dz * dz;
+        let dist_sq = WorldAabb::single(pos.0).distance_to_sqr(self.eye_position());
 
         let base_range = self.block_interaction_range();
         let max_range = base_range + buffer;
@@ -262,19 +249,7 @@ impl Player {
     /// Returns true if the player's eye position is within entity interaction range.
     #[must_use]
     pub fn is_within_entity_interaction_range(&self, aabb: WorldAabb, buffer: f64) -> bool {
-        let player_pos = self.position();
-        let eye_y = player_pos.y + self.eye_height();
-
-        let dx = f64::max(
-            f64::max(aabb.min_x() - player_pos.x, player_pos.x - aabb.max_x()),
-            0.0,
-        );
-        let dy = f64::max(f64::max(aabb.min_y() - eye_y, eye_y - aabb.max_y()), 0.0);
-        let dz = f64::max(
-            f64::max(aabb.min_z() - player_pos.z, player_pos.z - aabb.max_z()),
-            0.0,
-        );
-        let dist_sq = dx * dx + dy * dy + dz * dz;
+        let dist_sq = aabb.distance_to_sqr(self.eye_position());
 
         let base_range = self
             .living()

@@ -10,7 +10,7 @@ mod component;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
 use parking_lot::MappedMutexGuard;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
@@ -299,7 +299,7 @@ pub fn tick<E: AbstractArrow>(arrow: &E) {
         // crit particles.
     }
 
-    let horizontal = (movement.x * movement.x + movement.z * movement.z).sqrt();
+    let horizontal = movement.xz().length();
     let y_rot = if physics_enabled {
         movement.x.atan2(movement.z)
     } else {

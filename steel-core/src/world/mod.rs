@@ -80,7 +80,7 @@ use crate::entity::ai::path::PathTypeCache;
 use crate::entity::damage::DamageHistory;
 use crate::loot::{LootContext, LootLifecycle, RandomStream, random_sequences::RandomSequences};
 use crate::maps::MapStorage;
-use crate::poi::{OccupationStatus, poi_storage::distance_sq};
+use crate::poi::OccupationStatus;
 use crate::portal::WorldChangeRequest;
 use crate::server::jobs::ServerJobQueue;
 use crate::world::game_event::{
@@ -864,7 +864,7 @@ impl World {
         {
             return;
         }
-        let distance = distance_sq(pos, center);
+        let distance = pos.squared_distance(center);
         if distance > radius_sq {
             return;
         }

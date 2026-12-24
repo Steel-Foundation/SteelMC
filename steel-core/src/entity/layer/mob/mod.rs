@@ -7,12 +7,14 @@ mod spawn_armor;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 
-use steel_math::trig;
-use steel_math::{DEG_TO_RAD, DEGREE_90, DEGREE_360, fast_floor, wrap_degrees};
+use steel_math::{
+    DEG_TO_RAD, DEGREE_90, DEGREE_360, fast_floor, length_2d, length_squared_2d, wrap_degrees,
+};
+use steel_math::{length_squared, trig};
 use steel_protocol::packets::game::CTakeItemEntity;
 use steel_registry::attribute::AttributeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -1259,13 +1261,13 @@ impl<'a> Mob<'a> {
     pub fn is_within_home_pos(&self, pos: BlockPos) -> bool {
         let home = self.mob_base().state.lock().home_restriction;
         home.radius == -1
-            || block_pos_distance_sqr(home.position, pos) < home_radius_sqr(home.radius)
+            || (home.position.squared_distance(pos) as f64) < home_radius_sqr(home.radius)
     }
 
     pub fn is_within_home_vec(&self, pos: DVec3) -> bool {
         let home = self.mob_base().state.lock().home_restriction;
         home.radius == -1
-            || block_center_distance_sqr(home.position, pos) < home_radius_sqr(home.radius)
+            || home.position.squared_distance_center(pos) < home_radius_sqr(home.radius)
     }
 
     pub fn set_home_to(&self, position: BlockPos, radius: i32) {
@@ -1656,7 +1658,7 @@ impl<'a> Mob<'a> {
             f64::midpoint(aabb.min(Axis::Y), aabb.max(Axis::Y)) - self.eye_y()
         };
 
-        let horizontal = (xd * xd + zd * zd).sqrt();
+        let horizontal = length_2d(xd, zd);
         let wanted_yaw = y_rot_towards(xd, zd);
         let wanted_pitch = -trig::atan2_degrees(yd, horizontal);
         let (yaw, pitch) = self.rotation();
@@ -1669,7 +1671,7 @@ impl<'a> Mob<'a> {
         let xd = wanted_position.x - position.x;
         let yd = wanted_position.y - position.y;
         let zd = wanted_position.z - position.z;
-        let dd = xd * xd + yd * yd + zd * zd;
+        let dd = length_squared(xd, yd, zd);
         if dd < MIN_MOVEMENT_DISTANCE_SQUARED {
             let input = self.travel_input();
             self.set_travel_input(LivingTravelInput::new(
@@ -1704,7 +1706,7 @@ impl<'a> Mob<'a> {
         let mut strafe_forward = forward;
         let mut strafe_right = right;
 
-        let mut distance = (strafe_forward * strafe_forward + strafe_right * strafe_right).sqrt();
+        let mut distance = length_2d(strafe_forward, strafe_right);
         if distance < 1.0 {
             distance = 1.0;
         }
@@ -1768,7 +1770,7 @@ impl<'a> Mob<'a> {
             let xd = wanted_position.x - position.x;
             let yd = wanted_position.y - self.eye_y();
             let zd = wanted_position.z - position.z;
-            let horizontal = (xd * xd + zd * zd).sqrt();
+            let horizontal = length_2d(xd, zd);
             if horizontal > LOOK_CONTROL_MIN_DELTA || yd.abs() > LOOK_CONTROL_MIN_DELTA {
                 let target_pitch = -trig::atan2_degrees(yd, horizontal);
                 pitch = rotate_towards(0.0, target_pitch, look_control.x_max_rot_angle());
@@ -1823,7 +1825,7 @@ impl<'a> Mob<'a> {
     pub fn tick_body_rotation_control(&self) {
         let moving = {
             let delta = self.position() - self.old_position();
-            delta.x * delta.x + delta.z * delta.z > MIN_MOVEMENT_DISTANCE_SQUARED
+            delta.xz().length_squared() > MIN_MOVEMENT_DISTANCE_SQUARED
         };
         let carrying_mob_passenger = self
             .first_passenger()
@@ -2008,7 +2010,9 @@ fn default_attack_reach() -> f64 {
 
 fn should_jump_to_wanted_position(mob: &Mob<'_>, xd: f64, yd: f64, zd: f64) -> bool {
     let max_up_step = f64::from(mob.max_up_step());
-    if yd > max_up_step && xd * xd + zd * zd < f64::from(mob.base().dimensions().width.max(1.0)) {
+    if yd > max_up_step
+        && length_squared_2d(xd, zd) < f64::from(mob.base().dimensions().width.max(1.0))
+    {
         return true;
     }
 
@@ -2034,17 +2038,6 @@ fn should_jump_to_wanted_position(mob: &Mob<'_>, xd: f64, yd: f64, zd: f64) -> b
 
 fn position_shape_top(pos: BlockPos, local_y: f64) -> f64 {
     f64::from(pos.y()) + local_y
-}
-
-pub fn block_pos_distance_sqr(a: BlockPos, b: BlockPos) -> f64 {
-    let dx = f64::from(a.x() - b.x());
-    let dy = f64::from(a.y() - b.y());
-    let dz = f64::from(a.z() - b.z());
-    dx * dx + dy * dy + dz * dz
-}
-
-pub fn block_center_distance_sqr(pos: BlockPos, target: DVec3) -> f64 {
-    pos.get_center().distance_squared(target)
 }
 
 fn home_radius_sqr(radius: i32) -> f64 {
