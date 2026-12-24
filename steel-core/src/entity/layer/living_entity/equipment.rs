@@ -122,6 +122,13 @@ impl Living<'_> {
         Some(item)
     }
 
+    /// Applies the used stack's `use_cooldown`, which only players track.
+    fn apply_item_use_cooldown(&self, stack: &ItemStack) {
+        if let Some(player) = self.cast::<Player>() {
+            player.apply_item_use_cooldown(stack);
+        }
+    }
+
     /// Emits event when use effects allow interaction vibrations.
     pub fn cause_use_vibration(&self, stack: &ItemStack, event: GameEventRef) {
         if stack
@@ -256,49 +263,8 @@ impl Living<'_> {
 
         let use_on_release = behavior.use_on_release(&self.living_base().use_item());
         if self.living_base().decrement_use_item_remaining() == 0 && !use_on_release {
-            self.complete_using_item(hand);
+            self.complete_using_item();
         }
-    }
-
-    fn complete_using_item(&self, hand: InteractionHand) {
-        let use_item = self.living_base().use_item();
-        let (holds_use_item, hand_item) = {
-            let equipment = self.living_base().equipment().lock();
-            let hand_item = equipment.get_ref(hand.into());
-            (
-                equipment.holds_use_item(hand),
-                hand_item.copy_with_count(hand_item.count()),
-            )
-        };
-        if !holds_use_item || !ItemStack::matches(&use_item, &hand_item) {
-            self.release_using_item();
-            return;
-        }
-        if use_item.is_empty() || !self.is_using_item() {
-            return;
-        }
-
-        let Some(world) = self.level() else {
-            return;
-        };
-        let Some(shared) = self.shared() else {
-            return;
-        };
-        let Some(user) = LivingEntityRef::new(&shared) else {
-            return;
-        };
-
-        self.send_use_item_complete();
-        let behavior = ITEM_BEHAVIORS.get_behavior(use_item.item());
-        let mut item = hand_item;
-        let stack_before_finish = item.copy_with_count(item.count());
-        let result = behavior.finish_using(&mut item, &world, user);
-        self.apply_item_use_cooldown(&stack_before_finish);
-        self.living_base()
-            .equipment()
-            .lock()
-            .write_use_result(hand, item, result);
-        self.stop_using_item();
     }
 
     /// Releases the active item and invokes its release hook.
@@ -449,11 +415,49 @@ pub const fn tick_kinetic_weapon<E: Parts>(
 ) {
 }
 
-/// The item-use completion packet is specific to server players.
-pub const fn send_use_item_complete<E: Parts>(_entity: &E) {}
+/// Finishes using the active item, or releases it when the hand stack changed.
+pub fn complete_using_item<E: Parts>(entity: &E) {
+    let living = &entity.living();
+    let hand = living.get_used_item_hand();
+    let use_item = living.living_base().use_item();
+    let (holds_use_item, hand_item) = {
+        let equipment = living.living_base().equipment().lock();
+        let hand_item = equipment.get_ref(hand.into());
+        (
+            equipment.holds_use_item(hand),
+            hand_item.copy_with_count(hand_item.count()),
+        )
+    };
+    if !holds_use_item || !ItemStack::matches(&use_item, &hand_item) {
+        living.release_using_item();
+        return;
+    }
+    if use_item.is_empty() || !living.is_using_item() {
+        return;
+    }
 
-/// Item-use cooldowns apply only to players.
-pub const fn apply_item_use_cooldown<E: Parts>(_entity: &E, _stack: &ItemStack) {}
+    let Some(world) = living.level() else {
+        return;
+    };
+    let Some(shared) = living.shared() else {
+        return;
+    };
+    let Some(user) = LivingEntityRef::new(&shared) else {
+        return;
+    };
+
+    let behavior = ITEM_BEHAVIORS.get_behavior(use_item.item());
+    let mut item = hand_item;
+    let stack_before_finish = item.copy_with_count(item.count());
+    let result = behavior.finish_using(&mut item, &world, user);
+    living.apply_item_use_cooldown(&stack_before_finish);
+    living
+        .living_base()
+        .equipment()
+        .lock()
+        .write_use_result(hand, item, result);
+    living.stop_using_item();
+}
 
 /// Checks if the entity is blocking with a shield or similar item.
 #[must_use]

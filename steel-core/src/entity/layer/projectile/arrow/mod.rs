@@ -210,7 +210,6 @@ pub const fn entity_props<E: AbstractArrow>() -> EntityProps<E, AbstractArrowLay
 pub const fn projectile_props<E: AbstractArrow>() -> ProjectileProps<E, AbstractArrowLayer> {
     ProjectileProps {
         shoot: shoot::<E>,
-        set_base_damage_from_mob: set_base_damage_from_mob::<E>,
         set_owner: set_owner::<E>,
         apply_on_projectile_spawned: apply_on_projectile_spawned::<E>,
         can_hit_entity: can_hit_entity::<E>,

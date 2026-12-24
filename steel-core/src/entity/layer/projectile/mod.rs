@@ -217,8 +217,6 @@ layer_props! {
         fn set_owner(owner: Option<&SharedEntity>);
         /// `Projectile.shoot`.
         fn shoot(direction: DVec3, power: f32, uncertainty: f32);
-        /// Sets arrow base damage from draw power. No op for other projectiles.
-        fn set_base_damage_from_mob(power: f32);
         /// `Projectile.applyOnProjectileSpawned`.
         fn apply_on_projectile_spawned(world: &World, pickup_item_stack: &mut ItemStack);
         /// `Projectile.onItemBreak`.
@@ -820,9 +818,6 @@ pub fn shoot<E: Parts>(entity: &E, direction: DVec3, power: f32, uncertainty: f3
     projectile.set_rotation((yaw, pitch));
     projectile.base().set_old_rotation_to_current();
 }
-
-/// No op. This projectile carries no arrow damage.
-pub const fn set_base_damage_from_mob<E: Parts>(_entity: &E, _power: f32) {}
 
 pub fn apply_on_projectile_spawned<E: Parts>(
     entity: &E,

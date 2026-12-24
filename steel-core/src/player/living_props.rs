@@ -148,15 +148,15 @@ impl Player {
         }
     }
 
-    fn living_send_use_item_complete(&self) {
+    fn living_complete_using_item(&self) {
+        if self.living_base.use_item().is_empty() || !self.living().is_using_item() {
+            return;
+        }
         self.send_packet(CEntityEvent {
             entity_id: self.id(),
             event: EntityStatus::UseItemComplete,
         });
-    }
-
-    fn living_apply_item_use_cooldown(&self, stack: &ItemStack) {
-        Player::apply_item_use_cooldown(self, stack);
+        living_entity::complete_using_item(self);
     }
 
     fn living_block_using_item(
@@ -500,8 +500,7 @@ impl LivingTable for Player {
         },
         indicate_damage: Self::living_indicate_damage,
         tick_kinetic_weapon: Self::living_tick_kinetic_weapon,
-        send_use_item_complete: Self::living_send_use_item_complete,
-        apply_item_use_cooldown: Self::living_apply_item_use_cooldown,
+        complete_using_item: Self::living_complete_using_item,
         block_using_item: Self::living_block_using_item,
         luck: Self::living_get_luck,
         hurt_armor: Self::living_hurt_armor,

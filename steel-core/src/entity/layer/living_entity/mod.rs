@@ -59,10 +59,10 @@ pub use environment::{
     scaled_ignite_ticks,
 };
 pub use equipment::{
-    apply_item_use_cooldown, does_emit_equip_event, equip_sound, handle_extra_items_created_on_use,
+    complete_using_item, does_emit_equip_event, equip_sound, handle_extra_items_created_on_use,
     has_infinite_materials, interact_living_entity_with_equippable, is_blocking,
-    on_equipped_item_broken, send_use_item_complete, tick_equipment, tick_kinetic_weapon,
-    with_equipment_slot, with_equipment_slot_mut,
+    on_equipped_item_broken, tick_equipment, tick_kinetic_weapon, with_equipment_slot,
+    with_equipment_slot_mut,
 };
 pub use movement::{
     ai_step, block_speed_factor, can_glide, can_glide_using, cause_fall_damage, check_fall_damage,
@@ -95,10 +95,8 @@ layer_props! {
         fn indicate_damage(xd: f64, zd: f64);
         /// Runs kinetic weapon contact damage for one active use tick.
         fn tick_kinetic_weapon(kinetic_weapon: &KineticWeapon, stack: &ItemStack, hand: InteractionHand, ticks_used: i32);
-        /// Notifies the client that active item use completed.
-        fn send_use_item_complete();
-        /// Applies the used stack's `use_cooldown`.
-        fn apply_item_use_cooldown(stack: &ItemStack);
+        /// Finishes using the active item once its use duration has elapsed.
+        fn complete_using_item();
         /// Reacts on the defender after an item blocks an attack.
         fn block_using_item(world: &World, attacker: &Living<'_>, source: &DamageSource, damage: f32, fully_blocked: bool);
         /// Reacts on the attacker after the defender blocks its attack.
