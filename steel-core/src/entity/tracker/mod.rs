@@ -999,19 +999,23 @@ fn effective_tracking_range(
     entity: &dyn Entity,
     base_range: EntityTrackingRange,
 ) -> EntityTrackingRange {
+    let passengers = entity.passengers();
+    if passengers.is_empty() {
+        return base_range;
+    }
     let mut range = base_range;
     let mut visited = FxHashSet::default();
     visited.insert(entity.id());
-    add_passenger_tracking_ranges(entity, &mut range, &mut visited);
+    add_passenger_tracking_ranges(passengers, &mut range, &mut visited);
     range
 }
 
 fn add_passenger_tracking_ranges(
-    entity: &dyn Entity,
+    passengers: Vec<SharedEntity>,
     range: &mut EntityTrackingRange,
     visited: &mut FxHashSet<i32>,
 ) {
-    for passenger in entity.passengers() {
+    for passenger in passengers {
         if !visited.insert(passenger.id()) {
             continue;
         }
@@ -1019,7 +1023,7 @@ fn add_passenger_tracking_ranges(
             passenger.entity_type().client_tracking_range,
         );
         range.block_radius = range.block_radius.max(passenger_range.block_radius);
-        add_passenger_tracking_ranges(passenger.as_ref(), range, visited);
+        add_passenger_tracking_ranges(passenger.passengers(), range, visited);
     }
 }
 

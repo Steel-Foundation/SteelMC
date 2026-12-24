@@ -2,15 +2,28 @@
 
 use std::sync::Arc;
 
+use rustc_hash::FxHashSet;
+
 use steel_protocol::packets::game::CRemoveEntities;
 use steel_utils::ChunkPos;
 
 use crate::chunk::player_chunk_view::PlayerChunkView;
 use crate::entity::prelude::*;
 use crate::entity::tracker::{
-    EntityTracker, effective_tracking_range, is_within_tracking_distance,
+    EntityTracker, EntityTrackingRange, add_passenger_tracking_ranges, is_within_tracking_distance,
 };
 use crate::player::Player;
+
+// The original traversal allocated its cycle guard even for empty passenger lists.
+fn effective_tracking_range(
+    entity: &dyn Entity,
+    mut range: EntityTrackingRange,
+) -> EntityTrackingRange {
+    let mut visited = FxHashSet::default();
+    visited.insert(entity.id());
+    add_passenger_tracking_ranges(entity.passengers(), &mut range, &mut visited);
+    range
+}
 
 impl EntityTracker {
     pub(super) fn baseline_update_player_full_scan(
