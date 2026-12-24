@@ -44,6 +44,11 @@ pub mod block_behaviors;
 #[path = "generated/candle_cakes.rs"]
 pub mod candle_cakes;
 
+#[expect(warnings)]
+#[rustfmt::skip]
+#[path = "generated/fire_flammables.rs"]
+pub mod fire_flammables;
+
 #[allow(warnings)]
 #[rustfmt::skip]
 #[path = "generated/items.rs"]

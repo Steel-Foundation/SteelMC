@@ -18,7 +18,7 @@ impl ReadFrom for SSpectatorAction {
             })
         } else {
             Ok(Self {
-                spectate_entity_id: Some(raw - 1),
+                spectate_entity_id: Some(raw.wrapping_sub(1)),
             })
         }
     }
