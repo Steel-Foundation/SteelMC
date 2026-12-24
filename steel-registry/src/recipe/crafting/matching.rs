@@ -10,7 +10,6 @@ use crate::data_components::vanilla_components::{
     BANNER_PATTERNS, DAMAGE, DYE, MAX_DAMAGE, WRITTEN_BOOK_CONTENT,
 };
 use crate::item_stack::ItemStack;
-use crate::item_stack_template::ItemStackTemplate;
 
 const CRAFTING_TABLE_GRID_SIZE: usize = 3;
 const CRAFTING_TABLE_SLOT_COUNT: usize = CRAFTING_TABLE_GRID_SIZE * CRAFTING_TABLE_GRID_SIZE;
@@ -137,13 +136,7 @@ fn transmute(recipe: &TransmuteRecipe, input: &CraftingInput) -> bool {
     if !(recipe.min_material_count..=recipe.max_material_count).contains(&material_count) {
         return false;
     }
-    let base_count = recipe.result.as_ref().map_or(1, ItemStackTemplate::count);
-    let result_count = if recipe.add_material_count_to_result {
-        base_count + i32::try_from(material_count).unwrap_or(i32::MAX)
-    } else {
-        base_count
-    };
-    if result_count != 1 {
+    if recipe.result_count(material_count) != 1 {
         return true;
     }
     // Without a result override the transmuted stack is the input stack.

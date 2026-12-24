@@ -65,8 +65,9 @@ use crate::{
     position_source::PositionSourceTypeRegistry,
     potion::PotionRegistry,
     recipe::{
-        RecipeBookCategoryRegistry, RecipePropertySets, RecipeRegistry, RecipeTypeRegistry,
-        StonecutterRecipeSet, vanilla_recipe_book_categories, vanilla_recipe_types,
+        RecipeBookCategoryRegistry, RecipeDisplaySet, RecipePropertySets, RecipeRegistry,
+        RecipeTypeRegistry, StonecutterRecipeSet, vanilla_recipe_book_categories,
+        vanilla_recipe_types,
     },
     sound_event::SoundEventRegistry,
     sound_events, steel_ticket_types,
@@ -324,6 +325,7 @@ pub struct Registry {
     pub recipes: RecipeRegistry,
     pub recipe_property_sets: RecipePropertySets,
     pub stonecutter_recipes: StonecutterRecipeSet,
+    pub recipe_displays: RecipeDisplaySet,
     pub entity_types: EntityTypeRegistry,
     pub block_entity_types: BlockEntityTypeRegistry,
     pub game_rules: GameRuleRegistry,
@@ -539,6 +541,7 @@ impl Registry {
         self.recipes.freeze(&self.recipe_types);
         self.recipe_property_sets = RecipePropertySets::from_recipes(&self.recipes, &self.items);
         self.stonecutter_recipes = StonecutterRecipeSet::from_recipes(&self.recipes, &self.items);
+        self.recipe_displays = RecipeDisplaySet::from_recipes(&self.recipes, &self.items);
         self.entity_types.freeze();
         self.block_entity_types.freeze();
         self.game_rules.freeze();
@@ -805,6 +808,7 @@ impl Registry {
             recipes: RecipeRegistry::new(),
             recipe_property_sets: RecipePropertySets::default(),
             stonecutter_recipes: StonecutterRecipeSet::default(),
+            recipe_displays: RecipeDisplaySet::default(),
             entity_types: EntityTypeRegistry::new(),
             block_entity_types: BlockEntityTypeRegistry::new(),
             game_rules: GameRuleRegistry::new(),
