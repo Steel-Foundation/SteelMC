@@ -333,7 +333,6 @@ impl FireworkRocketEntity {
             if !can_see {
                 continue;
             }
-            // Entity.distanceTo narrows each coordinate delta before squaring and summing.
             let distance = f64::from(delta.as_vec3().length_squared()).sqrt() as f32;
             let distance_scale =
                 ((EXPLOSION_RADIUS - f64::from(distance)) / EXPLOSION_RADIUS).sqrt();
