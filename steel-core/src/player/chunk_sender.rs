@@ -175,9 +175,6 @@ pub struct ChunkSender {
     /// A list of chunks that are waiting to be sent to the client.
     pub pending_chunks: FxHashSet<ChunkPos>,
     /// Chunks whose initial chunk packet has been queued for this client.
-    ///
-    /// Stored behind an `Arc` so movement ticks can snapshot sent chunks in O(1)
-    /// via copy-on-write without cloning the full set on every player move.
     sent_chunks: Arc<FxHashSet<ChunkPos>>,
     pacing: ChunkBatchPacing,
 }

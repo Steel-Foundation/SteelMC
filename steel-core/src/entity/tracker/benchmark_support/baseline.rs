@@ -1,5 +1,3 @@
-//! Full scans from before spatial indexing, isolated from the production path.
-
 use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
@@ -14,7 +12,6 @@ use crate::entity::tracker::{
 };
 use crate::player::Player;
 
-// The original traversal allocated its cycle guard even for empty passenger lists.
 fn effective_tracking_range(
     entity: &dyn Entity,
     mut range: EntityTrackingRange,
@@ -91,7 +88,6 @@ impl EntityTracker {
             self.send_spawn_packets(&entity, player);
         }
 
-        // Clean up dead entities we encountered
         for entity_id in dead_entities {
             let _ = self.entities.remove_sync(&entity_id);
         }

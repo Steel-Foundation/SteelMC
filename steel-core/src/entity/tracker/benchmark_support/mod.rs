@@ -1,5 +1,4 @@
-//! Both fixtures use the same unmeasured setup. The baseline discards the
-//! indexes before warming visibility and runs the original full scans.
+//! Entity tracker benchmarks.
 
 use std::cell::Cell;
 use std::sync::{
@@ -79,7 +78,7 @@ enum FixtureKind {
     Baseline,
 }
 
-/// A tracker and a single player at the origin. Both variants use the same setup.
+/// A tracker with one player at the origin.
 pub struct EntityTrackerFixture {
     kind: FixtureKind,
     tracker: EntityTracker,
@@ -92,14 +91,14 @@ pub struct EntityTrackerFixture {
 }
 
 impl EntityTrackerFixture {
-    /// Compare trackers across a 100×100 chunk area.
+    /// Spread entities across 100×100 chunks.
     #[must_use]
     pub fn distributed(count: usize) -> [(&'static str, Self); 2] {
         let [indexed, baseline] = Self::pair(count, WORLD_HALF_SPAN_CHUNKS);
         [("optimized", indexed), ("baseline", baseline)]
     }
 
-    /// Compare trackers with all entities in the four chunks around the player.
+    /// Place entities in the four nearest chunks.
     #[must_use]
     pub fn dense(count: usize) -> [(&'static str, Self); 2] {
         let [indexed, baseline] = Self::pair(count, 1);
@@ -116,7 +115,6 @@ impl EntityTrackerFixture {
         for fixture in [&mut indexed, &mut baseline] {
             fixture.leave_world();
             assert!(fixture.visible_entities().is_empty());
-            // Only time batches that restore at least one visible entity.
             fixture.batches = fixture
                 .view_chunks
                 .chunks(BATCH_CHUNK_COUNT)
@@ -278,7 +276,7 @@ impl EntityTrackerFixture {
             .replace_sent_chunks_for_bench(sent);
     }
 
-    /// Refresh visibility with the snapshot cost of the corresponding implementation.
+    /// Refresh player visibility.
     pub fn refresh_player(&self) {
         let sent = self.player.chunk_sender().lock().sent_chunks_snapshot();
         match self.kind {
@@ -306,7 +304,7 @@ impl EntityTrackerFixture {
         }
     }
 
-    /// Restore visibility outside the next batch before timing the newly sent chunks.
+    /// Reset visibility for the next chunk batch.
     pub fn prepare_batch_spawn(&self) {
         let index = self.next_batch.get();
         self.next_batch.set((index + 1) % self.batches.len());
