@@ -1,12 +1,12 @@
 use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
 
 use steel_registry::particle_type::ParticleData;
 use steel_registry::{REGISTRY, RegistryExt as _};
-use steel_utils::nbt::parse_snbt_compound_argument;
-use steel_utils::translations;
-use steel_utils::translations::PARTICLE_INVALID_OPTIONS;
+use steel_utils::translations::{PARTICLE_INVALID_OPTIONS, PARTICLE_NOT_FOUND};
 
 use super::argument::parse_identifier;
+use super::compound_tag::parse_compound_tag;
 use crate::command::brigadier::{CommandSyntaxError, CommandSyntaxErrorKind, StringReader};
 
 pub(super) fn parse_particle(
@@ -24,7 +24,7 @@ fn parse_particle_inner(reader: &mut StringReader<'_>) -> Result<ParticleData, C
     let particle_key = parse_identifier(reader)?;
 
     let Some(particle_type) = REGISTRY.particle_types.by_key(&particle_key) else {
-        let message = translations::PARTICLE_NOT_FOUND
+        let message = PARTICLE_NOT_FOUND
             .message([particle_key.to_string()])
             .component();
 
@@ -32,30 +32,24 @@ fn parse_particle_inner(reader: &mut StringReader<'_>) -> Result<ParticleData, C
     };
 
     let nbt = if reader.peek() == Some('{') {
-        let (compound, consumed) =
-            parse_snbt_compound_argument(reader.remaining()).map_err(|error| {
-                reader.advance_bytes(error.cursor());
-                reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(
-                    PARTICLE_INVALID_OPTIONS
-                        .message([error.component()])
-                        .component(),
-                )))
-            })?;
-        if !reader.advance_bytes(consumed) {
-            return Err(reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(
-                PARTICLE_INVALID_OPTIONS
-                    .message(["SNBT ended at an invalid UTF-8 boundary".to_owned()])
-                    .component(),
-            ))));
-        }
-        compound
+        parse_compound_tag(reader)
+            .map_err(|error| invalid_particle_options(reader, error.message_component()))?
     } else {
         NbtCompound::new()
     };
 
-    particle_type.parse_nbt(&nbt).map_err(|err| {
-        reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(
-            PARTICLE_INVALID_OPTIONS.message([err]).component(),
-        )))
-    })
+    particle_type
+        .parse_nbt(&nbt)
+        .map_err(|error| invalid_particle_options(reader, error))
+}
+
+fn invalid_particle_options(
+    reader: &StringReader<'_>,
+    reason: impl Into<TextComponent>,
+) -> CommandSyntaxError {
+    reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(
+        PARTICLE_INVALID_OPTIONS
+            .message([reason.into()])
+            .component(),
+    )))
 }
