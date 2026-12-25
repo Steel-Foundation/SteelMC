@@ -14,7 +14,7 @@ use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use simdnbt::{FromNbtTag as _, ToNbtTag as _};
 
-use steel_math::vector;
+use steel_math::{trig, vector};
 use steel_protocol::packets::game::{CGameEvent, GameEventType, SoundSource};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::item_stack::ItemStack;
@@ -54,6 +54,9 @@ pub(crate) const ARROW_AIR_DRAG: f64 = 0.99;
 
 pub(crate) const ARROW_GRAVITY: f64 = 0.05;
 
+/// Spawn offset below the shooter's eye, widened from the vanilla float.
+pub(crate) const SPAWN_EYE_OFFSET: f64 = 0.1_f32 as f64;
+
 /// Inertia applied while the arrow is in water.
 const DEFAULT_WATER_INERTIA: f32 = 0.6;
 
@@ -64,7 +67,7 @@ const ARROW_LIFETIME_TICKS: i32 = 1200;
 const HIT_SHAKE_TICKS: i32 = 7;
 
 /// Ground offset applied against the hit direction.
-const GROUND_HIT_OFFSET: f64 = 0.05;
+const GROUND_HIT_OFFSET: f64 = 0.05_f32 as f64;
 
 /// Probe inflation used to check whether a landed arrow lost its support.
 const FALL_PROBE_INFLATION: f64 = 0.06;
@@ -307,12 +310,11 @@ pub fn tick<E: AbstractArrow>(arrow: &E) {
 
     let horizontal = movement.xz().length();
     let y_rot = if physics_enabled {
-        movement.x.atan2(movement.z)
+        trig::atan2_degrees(movement.x, movement.z)
     } else {
-        (-movement.x).atan2(-movement.z)
-    }
-    .to_degrees() as f32;
-    let x_rot = movement.y.atan2(horizontal).to_degrees() as f32;
+        trig::atan2_degrees(-movement.x, -movement.z)
+    };
+    let x_rot = trig::atan2_degrees(movement.y, horizontal);
     let (yaw, pitch) = arrow.rotation();
     arrow.set_rotation((lerp_rotation(yaw, y_rot), lerp_rotation(pitch, x_rot)));
 
