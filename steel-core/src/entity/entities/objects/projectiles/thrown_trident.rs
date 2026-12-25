@@ -93,7 +93,7 @@ impl ThrownTridentEntity {
     ) -> Arc<Self> {
         let spawn_position = owner
             .position()
-            .with_y(owner.eye_y() - f64::from(THROWN_ITEM_SPAWN_EYE_OFFSET));
+            .with_y(owner.eye_y() - THROWN_ITEM_SPAWN_EYE_OFFSET);
         let entity = Self::new(&vanilla_entities::TRIDENT, id, spawn_position, world);
         entity.set_pickup_item_stack(trident_item.clone());
         entity.apply_components_from_item_stack(trident_item);

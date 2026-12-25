@@ -63,7 +63,7 @@ const WORLD_BORDER_REVERSE_POWER: DVec3 = DVec3::splat(0.2);
 /// Per-axis spread scale in `Projectile.shoot` (`0.0172275 * uncertainty`).
 const SHOOT_INACCURACY_SCALE: f64 = 0.0172_275;
 /// Spawn offset below the shooter's eye for thrown item projectiles.
-pub(crate) const THROWN_ITEM_SPAWN_EYE_OFFSET: f32 = 0.1;
+pub(crate) const THROWN_ITEM_SPAWN_EYE_OFFSET: f64 = 0.1_f32 as f64;
 const ROTATION_LERP_FACTOR: f32 = 0.2;
 
 mod hit_margin {
@@ -868,7 +868,7 @@ pub fn spawn_throwable_item_projectile<E: throwable_item::Parts>(
     let player_pos = player.position();
     let spawn_pos = DVec3::new(
         player_pos.x,
-        player.eye_y() - f64::from(THROWN_ITEM_SPAWN_EYE_OFFSET),
+        player.eye_y() - THROWN_ITEM_SPAWN_EYE_OFFSET,
         player_pos.z,
     );
 
