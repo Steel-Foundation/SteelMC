@@ -27,6 +27,15 @@ pub trait ServerPacket: ReadFrom {
         ensure_fully_read(data)?;
         Ok(packet)
     }
+
+    /// Validates a packet whose contents the caller has no use for.
+    ///
+    /// # Errors
+    /// - If [`Self::read_packet`] rejects the data.
+    fn validate_packet(data: &mut Cursor<&[u8]>) -> Result<(), PacketError> {
+        Self::read_packet(data)?;
+        Ok(())
+    }
 }
 
 /// Rejects a packet with bytes left over after its last field.
