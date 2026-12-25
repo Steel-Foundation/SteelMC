@@ -444,40 +444,44 @@ impl FeatureDecorationRunner {
                 let height = y_size.sample(random);
                 let width = xz_size.sample(random);
                 let length = xz_size.sample(random);
-                for x in 0..=width {
-                    for y in 0..=height {
-                        for z in 0..=length {
-                            let included =
-                                (*include_edges || x != 0 && x != width || y != 0 && y != height)
-                                    && (*include_edges
-                                        || z != 0 && z != length
-                                        || y != 0 && y != height)
-                                    && (*include_edges
-                                        || x != 0 && x != width
-                                        || z != 0 && z != length)
-                                    && (*include_interior
-                                        || x == 0
-                                        || x == width
-                                        || y == 0
-                                        || y == height
-                                        || z == 0
-                                        || z == length);
-                            if !included {
-                                continue;
+                if width <= 0 || height <= 0 || length <= 0 {
+                    return false;
+                }
+
+                let last_z = length - 1;
+                let mut visit = |x, y, z| {
+                    placed |= Self::place_placed_feature_from_modifier(
+                        region,
+                        registry,
+                        random,
+                        origin.offset(x, y, z),
+                        feature,
+                        biome_filter,
+                        modifier_index + 1,
+                    );
+                };
+
+                for x in 0..width {
+                    let x_face = x == 0 || x == width - 1;
+                    for y in 0..height {
+                        let y_face = y == 0 || y == height - 1;
+                        let xy_face = x_face || y_face;
+                        let include_endpoints = *include_edges || !xy_face;
+                        let include_middle = (*include_edges || !(x_face && y_face))
+                            && (*include_interior || xy_face);
+
+                        if include_endpoints {
+                            visit(x, y, 0);
+                        }
+
+                        if include_middle {
+                            for z in 1..last_z {
+                                visit(x, y, z);
                             }
-                            let position =
-                                BlockPos::new(origin.x() + x, origin.y() + y, origin.z() + z);
-                            if Self::place_placed_feature_from_modifier(
-                                region,
-                                registry,
-                                random,
-                                position,
-                                feature,
-                                biome_filter,
-                                modifier_index + 1,
-                            ) {
-                                placed = true;
-                            }
+                        }
+
+                        if include_endpoints && last_z > 0 {
+                            visit(x, y, last_z);
                         }
                     }
                 }
