@@ -45,6 +45,13 @@ impl ParticleOptions for GeyserParticleOptions {
         let water_blocks = tag
             .codec_i32()
             .ok_or_else(|| "'water_blocks' value is not a number".to_owned())?;
+
+        if water_blocks <= 0 {
+            return Err(format!(
+                "'water_blocks' value must be positive: {water_blocks}"
+            ));
+        }
+
         Ok(Self::new(water_blocks))
     }
 }
