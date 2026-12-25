@@ -44,11 +44,7 @@ impl ItemBehavior for TridentItem {
                 enchantment_helper::get_trident_spin_attack_strength(item),
             )
         });
-        if will_break {
-            return InteractionResult::Fail;
-        }
-
-        if spin_attack_strength > 0.0 && !context.player.is_in_water_or_rain() {
+        if will_break || (spin_attack_strength > 0.0 && !context.player.is_in_water_or_rain()) {
             return InteractionResult::Fail;
         }
 
@@ -82,11 +78,7 @@ impl ItemBehavior for TridentItem {
 
         let riptide_strength = enchantment_helper::get_trident_spin_attack_strength(stack);
         let can_riptide = player.is_in_water_or_rain() && !player.is_passenger();
-        if riptide_strength > 0.0 && !can_riptide {
-            return false;
-        }
-
-        if stack.next_damage_will_break() {
+        if (riptide_strength > 0.0 && !can_riptide) || stack.next_damage_will_break() {
             return false;
         }
 
