@@ -52,7 +52,7 @@ impl ItemBehavior for PlaceOnFluidBlockItem {
             context
                 .player
                 .award_stat(&vanilla_stat_types::ITEM_USED, item);
-        } else if !result.consumes_action() && place_at.y() > max_y {
+        } else if matches!(result, InteractionResult::Fail) && place_at.y() > max_y {
             context.player.send_build_limit_too_high_message(max_y);
         }
 
