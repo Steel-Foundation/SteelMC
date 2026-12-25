@@ -15,10 +15,11 @@ use steel_registry::enchantment_effect::{
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::particle_type::ParticleData;
-use steel_registry::sound_event::SoundEventHolder;
+use steel_registry::sound_event::{SoundEventHolder, SoundEventRef};
 use steel_registry::{
     REGISTRY, RegistryExt, TagRef, TaggedRegistryExt, vanilla_entities, vanilla_items,
 };
+use steel_utils::random::xoroshiro::Xoroshiro;
 use steel_utils::{Identifier, TICKS_PER_SECOND};
 
 use crate::entity::attribute::AttributeModifier;
@@ -263,6 +264,16 @@ pub(crate) fn do_post_attack_effects_with_item_source(
     source: Option<ItemStack>,
     context: &EnchantmentPostAttackContext<'_>,
 ) {
+    do_post_attack_effects_with_item_source_on_break(world, victim, source, context, None);
+}
+
+pub(crate) fn do_post_attack_effects_with_item_source_on_break(
+    world: &World,
+    victim: &(impl Entity + ?Sized),
+    source: Option<ItemStack>,
+    context: &EnchantmentPostAttackContext<'_>,
+    attackerless_on_break: Option<&dyn Fn(&ItemStack)>,
+) {
     if let Some(living_victim) = victim.cast::<Living<'_>>() {
         for slot in EquipmentSlot::ALL {
             let mut item = EnchantedItemInUse::Equipped {
@@ -286,33 +297,30 @@ pub(crate) fn do_post_attack_effects_with_item_source(
     let Some(mut source) = source else {
         return;
     };
-    let Some(attacker) = context
+    let attacker = context
         .attacker
-        .and_then(|entity| entity.cast::<Living<'_>>())
-    else {
+        .and_then(|entity| entity.cast::<Living<'_>>());
+    if attacker.is_none() && attackerless_on_break.is_none() {
         return;
-    };
+    }
 
     let source_item = source.item;
     let source_broke = apply_post_attack_effects(
         world,
         &mut EnchantedItemInUse::Stack(&mut source),
-        Some(EquipmentSlot::MainHand),
+        attacker.is_some().then_some(EquipmentSlot::MainHand),
         EnchantmentTarget::Attacker,
         context,
     );
-    if source_broke {
-        attacker.on_equipped_item_broken(source_item, EquipmentSlot::MainHand);
+    if !source_broke {
+        return;
     }
-}
 
-pub(crate) fn modify_crossbow_charging_time(crossbow: &ItemStack, time: f32) -> f32 {
-    crossbow
-        .apply_unconditional_enchantment_value_effects(
-            EnchantmentEffectComponent::CrossbowChargeTime,
-            time,
-        )
-        .max(0.0)
+    if let Some(attacker) = attacker {
+        attacker.on_equipped_item_broken(source_item, EquipmentSlot::MainHand);
+    } else if let Some(on_break) = attackerless_on_break {
+        on_break(&source);
+    }
 }
 
 fn for_each_enchantment(item: &ItemStack, mut visitor: impl FnMut(&'static Enchantment, i32)) {
@@ -327,26 +335,71 @@ fn for_each_enchantment(item: &ItemStack, mut visitor: impl FnMut(&'static Encha
     }
 }
 
-pub(crate) fn get_crossbow_charging_sounds(
-    crossbow: &ItemStack,
-) -> Option<&'static CrossbowChargingSounds> {
-    let mut picked: Option<(&'static [CrossbowChargingSounds], i32)> = None;
-    for_each_enchantment(crossbow, |enchantment, level| {
+pub(crate) fn get_trident_return_to_owner_acceleration(
+    weapon: &ItemStack,
+    trident: &dyn Entity,
+) -> i32 {
+    let value = process_value_effects(
+        weapon,
+        EnchantmentEffectComponent::TridentReturnAcceleration,
+        0.0,
+        |requirements, level| entity_requirements_match(Some(requirements), trident, level),
+    );
+    // Java truncates with MutableFloat.intValue().
+    (value as i32).max(0)
+}
+
+pub(crate) fn get_trident_spin_attack_strength(trident: &ItemStack) -> f32 {
+    let mut random = Xoroshiro::from_entropy();
+    trident.apply_unconditional_enchantment_value_effects_with_random(
+        EnchantmentEffectComponent::TridentSpinAttackStrength,
+        0.0,
+        &mut random,
+    )
+}
+
+pub(crate) fn get_trident_sound(trident: &ItemStack) -> Option<SoundEventRef> {
+    pick_highest_level(trident, |enchantment| enchantment.effects.trident_sound).copied()
+}
+
+/// Picks the effect list of the highest-level enchantment and indexes it by level.
+fn pick_highest_level<T>(
+    item: &ItemStack,
+    effects: impl Fn(&'static Enchantment) -> &'static [T],
+) -> Option<&'static T> {
+    let mut picked: Option<(&'static [T], i32)> = None;
+    for_each_enchantment(item, |enchantment, level| {
         if level == 0 {
             return;
         }
-        let sounds = enchantment.effects.crossbow_charging_sounds;
-        if sounds.is_empty() {
+        let candidates = effects(enchantment);
+        if candidates.is_empty() {
             return;
         }
         if picked.is_none_or(|(_, best)| best < level) {
-            picked = Some((sounds, level));
+            picked = Some((candidates, level));
         }
     });
 
-    let (sounds, level) = picked?;
-    let index = ((level - 1) as usize).min(sounds.len() - 1);
-    sounds.get(index)
+    let (candidates, level) = picked?;
+    candidates.get(((level - 1) as usize).min(candidates.len() - 1))
+}
+
+pub(crate) fn modify_crossbow_charging_time(crossbow: &ItemStack, time: f32) -> f32 {
+    crossbow
+        .apply_unconditional_enchantment_value_effects(
+            EnchantmentEffectComponent::CrossbowChargeTime,
+            time,
+        )
+        .max(0.0)
+}
+
+pub(crate) fn get_crossbow_charging_sounds(
+    crossbow: &ItemStack,
+) -> Option<&'static CrossbowChargingSounds> {
+    pick_highest_level(crossbow, |enchantment| {
+        enchantment.effects.crossbow_charging_sounds
+    })
 }
 
 pub(crate) fn process_ammo_use(weapon: &ItemStack, ammo: &ItemStack, amount: i32) -> i32 {
@@ -396,17 +449,14 @@ pub(crate) fn get_piercing_count(weapon: &ItemStack, ammo: &ItemStack) -> i32 {
     (value as i32).max(0)
 }
 
-/// Applies a weapon's value effects for `component` in enchantment iteration
-/// order.
-///
-/// `remove_binomial` effects are skipped because Steel's value-effect pipeline
-/// has no per-entity random source; no projectile enchantment uses them.
+/// Applies matching value effects in enchantment order.
 fn process_value_effects(
     item: &ItemStack,
     component: EnchantmentEffectComponent,
     input: f32,
     mut requirements_match: impl FnMut(&'static EnchantmentEffectRequirements, i32) -> bool,
 ) -> f32 {
+    let mut random = Xoroshiro::from_entropy();
     let mut value = input;
     for_each_enchantment(item, |enchantment, level| {
         if level == 0 {
@@ -418,9 +468,7 @@ fn process_value_effects(
             {
                 continue;
             }
-            if let Some(updated) = effect.effect.process_without_random(level, value) {
-                value = updated;
-            }
+            value = effect.effect.process_with_random(level, &mut random, value);
         }
     });
 
@@ -483,20 +531,12 @@ fn apply_value_effects_for_slot(
     if slot.is_some() && item.is_empty() {
         return input;
     }
-    let Some(enchantments) = item.get_enchantments() else {
-        return input;
-    };
 
     let mut value = input;
-    for (key, level) in enchantments.iter() {
-        let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
-            continue;
-        };
+    for_each_enchantment(item, |enchantment, level| {
         if slot.is_some_and(|slot| !enchantment.matching_slot(slot)) {
-            continue;
+            return;
         }
-        let level = *level as i32;
-
         for effect in enchantment.effects.value_effects(component) {
             if !requirements_match(effect.requirements, context) {
                 continue;
@@ -507,12 +547,12 @@ fn apply_value_effects_for_slot(
         }
 
         let Some(effect) = enchantment.effects.single_value_effect(component) else {
-            continue;
+            return;
         };
         if let Some(updated) = effect.process_without_random(level, value) {
             value = updated;
         }
-    }
+    });
 
     value
 }
@@ -525,28 +565,20 @@ fn item_damage_immunity_matches(
     if item.is_empty() {
         return false;
     }
-    let Some(enchantments) = item.get_enchantments() else {
-        return false;
-    };
 
-    for key in enchantments.levels.keys() {
-        let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
-            continue;
-        };
-        if !enchantment.matching_slot(slot) {
-            continue;
+    let mut matches = false;
+    for_each_enchantment(item, |enchantment, _level| {
+        if matches || !enchantment.matching_slot(slot) {
+            return;
         }
-        if enchantment
+        matches = enchantment
             .effects
             .damage_immunity
             .iter()
-            .any(|effect| requirements_match(effect.requirements, context))
-        {
-            return true;
-        }
-    }
+            .any(|effect| requirements_match(effect.requirements, context));
+    });
 
-    false
+    matches
 }
 
 fn apply_post_attack_effects(
@@ -649,21 +681,12 @@ pub(crate) fn do_post_piercing_attack_effects(world: &World, user: &Living<'_>) 
     user.with_equipment_slot(EquipmentSlot::MainHand, &mut |stack| {
         item_stack = stack.copy_with_count(stack.count());
     });
-    let enchantments = item_stack.get_enchantments().cloned();
-    let Some(enchantments) = enchantments else {
-        return;
-    };
-
     let item_ref = item_stack.item;
-    for (key, level) in enchantments.iter() {
-        let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
-            continue;
-        };
+    for_each_enchantment(&item_stack, |enchantment, level| {
         if !enchantment.matching_slot(EquipmentSlot::MainHand) {
-            continue;
+            return;
         }
 
-        let level = *level as i32;
         for effect in enchantment.effects.post_piercing_attack {
             if !entity_requirements_match(effect.requirements, user.entity(), level) {
                 continue;
@@ -672,7 +695,7 @@ pub(crate) fn do_post_piercing_attack_effects(world: &World, user: &Living<'_>) 
                 user.on_equipped_item_broken(item_ref, EquipmentSlot::MainHand);
             }
         }
-    }
+    });
 }
 
 fn apply_entity_effect(
