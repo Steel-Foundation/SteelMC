@@ -21,7 +21,6 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::sound_event::SoundEventHolder;
 use steel_registry::vanilla_entity_data::AbstractArrowEntityData;
 use steel_registry::vanilla_entity_type_tags::EntityTypeTag;
-use steel_registry::vanilla_game_rules::PVP;
 use steel_registry::{REGISTRY, TaggedRegistryExt as _, sound_events, vanilla_damage_types};
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::{BlockPos, WorldAabb};
@@ -708,11 +707,10 @@ fn find_hit_entities<E: AbstractArrow>(arrow: &E, from: DVec3, to: DVec3) -> Vec
 
 /// `AbstractArrow`'s [`ProjectileProps::can_hit_entity`].
 pub fn can_hit_entity<E: AbstractArrow>(arrow: &E, entity: &dyn Entity) -> bool {
-    // TODO: respect team friendly fire once scoreboard teams are supported
-    if entity.is_type::<Player>()
+    if let Some(target) = entity.cast::<Player>()
         && let Some(owner) = arrow.projectile().owner()
         && let Some(owner_player) = owner.cast::<Player>()
-        && !owner_player.get_world().get_game_rule(&PVP)
+        && !owner_player.can_harm_player(target)
     {
         return false;
     }

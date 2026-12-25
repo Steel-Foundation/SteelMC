@@ -844,11 +844,28 @@ impl Player {
         self.movement.lock().finish_client_tick();
     }
 
-    /// Returns whether this player and `target` may damage each other.
+    /// returns whether pvp and team rules allow this player to damage `target`
     #[must_use]
-    pub fn can_harm_player(&self, _target: &Player) -> bool {
-        // TODO: Check scoreboard team friendly fire once teams exist.
-        self.get_world().get_game_rule(&PVP)
+    pub fn can_harm_player(&self, target: &Player) -> bool {
+        let world = self.get_world();
+        if !world.get_game_rule(&PVP) {
+            return false;
+        }
+
+        let Some(server) = self.server.upgrade() else {
+            return true;
+        };
+
+        if world.domain() != target.get_world().domain() {
+            return true;
+        }
+
+        server
+            .scoreboards
+            .get(world.domain())
+            .is_none_or(|scoreboard| {
+                scoreboard.do_teams_allow_damage(self.gameprofile.name(), target.gameprofile.name())
+            })
     }
 
     /// `Player.hurtServer`: player-specific guards and the difficulty scaling
