@@ -21,13 +21,13 @@ pub(super) fn parse_particle(
 }
 
 fn parse_particle_inner(reader: &mut StringReader<'_>) -> Result<ParticleData, CommandSyntaxError> {
-    let particle_start = reader.checkpoint();
     let particle_key = parse_identifier(reader)?;
+
     let Some(particle_type) = REGISTRY.particle_types.by_key(&particle_key) else {
-        reader.restore(particle_start);
         let message = translations::PARTICLE_NOT_FOUND
             .message([particle_key.to_string()])
             .component();
+
         return Err(reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(message))));
     };
 
