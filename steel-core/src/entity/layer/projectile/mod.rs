@@ -1036,7 +1036,7 @@ fn hit_result_on_segment(
     })
 }
 
-fn get_entity_hit_result(
+pub(crate) fn get_entity_hit_result(
     world: &World,
     source: &dyn Entity,
     from: DVec3,

@@ -2384,4 +2384,36 @@ fn grounded_sword_attack_sweeps_nearby_entities_within_three_blocks() {
     );
 }
 
+#[test]
+fn offhand_riptide_keeps_main_hand_attack_strength() {
+    init_vanilla_registry();
+    init_behaviors();
+
+    let world_fixture = fresh_test_world("offhand_riptide_attack_strength");
+    let player = TestPlayerBuilder::new(
+        Arc::clone(&world_fixture.world),
+        "Riptide",
+        next_entity_id(),
+    )
+    .build();
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::new(&vanilla_items::IRON_SWORD));
+    for _ in 0..40 {
+        player.tick_attack_strength();
+    }
+    assert!((player.attack_strength_scale(0.5) - 1.0).abs() < f32::EPSILON);
+
+    player.living().start_auto_spin_attack(
+        20,
+        8.0,
+        &ItemStack::new(&vanilla_items::TRIDENT),
+        InteractionHand::OffHand,
+    );
+    player.tick_attack_strength();
+
+    assert!((player.attack_strength_scale(0.5) - 1.0).abs() < f32::EPSILON);
+}
+
 mod spear;

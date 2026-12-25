@@ -28,7 +28,7 @@ use steel_utils::{BlockPos, WorldAabb};
 
 use super::{
     self as projectile, ProjectileDeflection, ProjectileHit, ProjectileProps, compute_margin,
-    get_many_entity_hits, lerp_rotation,
+    get_entity_hit_result, get_many_entity_hits, lerp_rotation,
 };
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::block_entity::block_state_nbt;
@@ -740,15 +740,20 @@ pub(crate) fn find_hit_entity<E: AbstractArrow>(
     from: DVec3,
     to: DVec3,
 ) -> Option<EntityHitResult> {
-    find_hit_entities(arrow, from, to)
-        .into_iter()
-        .min_by(|a, b| {
-            let a_distance = from.distance_squared(a.location);
-            let b_distance = from.distance_squared(b.location);
-            a_distance
-                .partial_cmp(&b_distance)
-                .unwrap_or(Ordering::Equal)
-        })
+    let world = arrow.level()?;
+    let search_box = arrow
+        .bounding_box()
+        .expand_towards(arrow.velocity())
+        .inflate(ENTITY_SEARCH_INFLATE);
+    get_entity_hit_result(
+        world.as_ref(),
+        arrow.as_entity(),
+        from,
+        to,
+        search_box,
+        compute_margin(arrow.tick_count()),
+        |entity| arrow.projectile().can_hit_entity(entity),
+    )
 }
 
 /// `AbstractArrow`'s [`ProjectileProps::can_hit_entity`].

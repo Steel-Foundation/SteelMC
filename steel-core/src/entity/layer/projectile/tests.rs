@@ -10,8 +10,9 @@ use crate::block_entity::init_block_entities;
 use crate::entity::EntityProps;
 use crate::entity::EntityTable;
 use crate::entity::WeakSelf;
-use crate::entity::entities::{ArrowEntity, FireworkRocketEntity};
+use crate::entity::entities::{ArrowEntity, FireworkRocketEntity, PigEntity, ThrownTridentEntity};
 use crate::entity::projectile;
+use crate::entity::projectile::arrow::AbstractArrow as _;
 use crate::test_support::{
     TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk,
     world_border_projectile_test_world,
@@ -451,4 +452,38 @@ fn deflected_arrow_leaves_an_invulnerable_creative_player() {
     );
     assert!(!arrow.is_removed());
     assert_eq!(player.living().health(), health_before);
+}
+
+#[test]
+fn trident_hit_location_is_on_the_margin_inflated_box() {
+    init_vanilla_registry();
+    init_behaviors();
+
+    let world_fixture = fresh_test_world("trident_margin_hit");
+    let world = &world_fixture.world;
+    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+
+    let pig = PigEntity::new(
+        &vanilla_entities::PIG,
+        1,
+        DVec3::new(4.0, 64.0, 4.0),
+        Arc::downgrade(world),
+    );
+    let pig_box = pig.bounding_box();
+    world
+        .try_add_entity(pig as SharedEntity)
+        .expect("pig should attach to the loaded chunk");
+
+    let from = DVec3::new(2.0, 64.4, 4.0);
+    let trident =
+        ThrownTridentEntity::new(&vanilla_entities::TRIDENT, 2, from, Arc::downgrade(world));
+    trident.set_velocity(DVec3::X * 3.0);
+    trident.base().set_tick_count(100);
+
+    let hit = trident
+        .find_hit_entity(from, from + trident.velocity())
+        .expect("trident should hit the pig");
+
+    let expected_x = pig_box.min_x() - compute_margin(100);
+    assert!((hit.location.x - expected_x).abs() < 1.0e-6);
 }

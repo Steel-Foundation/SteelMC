@@ -127,7 +127,7 @@ impl Player {
     pub(in crate::player) fn tick_attack_strength(&self) {
         self.tick_state.lock().advance_attack_strength_ticker();
 
-        let main_hand_item = self.weapon_item();
+        let main_hand_item = self.item_in_hand(InteractionHand::MainHand);
 
         let mut last_item = self.last_item_in_main_hand.lock();
         if ItemStack::matches(&last_item, &main_hand_item) {
