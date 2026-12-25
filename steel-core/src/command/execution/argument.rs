@@ -1107,7 +1107,7 @@ unit_argument_parser!(
         ProtocolArgumentType::ResourceOrTag {
             identifier: "minecraft:worldgen/biome",
         },
-        Some(ProtocolSuggestionType::AskServer),
+        None,
     )
 );
 unit_argument_parser!(
@@ -1124,7 +1124,7 @@ unit_argument_parser!(
         ProtocolArgumentType::ResourceOrTag {
             identifier: "minecraft:point_of_interest_type",
         },
-        Some(ProtocolSuggestionType::AskServer),
+        None,
     )
 );
 unit_argument_parser!(
@@ -1141,7 +1141,7 @@ unit_argument_parser!(
         ProtocolArgumentType::ResourceOrTag {
             identifier: "minecraft:worldgen/structure",
         },
-        Some(ProtocolSuggestionType::AskServer),
+        None,
     )
 );
 unit_argument_parser!(
@@ -1314,7 +1314,7 @@ unit_argument_parser!(
         ProtocolArgumentType::ResourceOrTag {
             identifier: "minecraft:mob_effect",
         },
-        Some(ProtocolSuggestionType::AskServer),
+        None,
     )
 );
 unit_argument_parser!(
@@ -1332,7 +1332,7 @@ unit_argument_parser!(
         ProtocolArgumentType::Resource {
             identifier: "minecraft:advancement",
         },
-        Some(ProtocolSuggestionType::AskServer),
+        None,
     )
 );
 unit_argument_parser!(

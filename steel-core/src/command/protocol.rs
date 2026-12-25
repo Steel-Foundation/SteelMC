@@ -212,6 +212,10 @@ mod tests {
         ArgumentStringTypeBehavior, ArgumentType as ProtocolArgumentType,
         CommandNode as ProtocolCommandNode, SuggestionType,
     };
+    use steel_registry::{
+        ADVANCEMENT_REGISTRY, BIOMES_REGISTRY, MOB_EFFECT_REGISTRY, POI_TYPE_REGISTRY,
+        STRUCTURE_REGISTRY,
+    };
     use steel_utils::serial::WriteTo;
 
     use super::{
@@ -723,29 +727,48 @@ mod tests {
     }
 
     #[test]
-    fn steel_biome_argument_projects_vanilla_resource_or_tag_parser() {
-        let (argument, suggestions) = SteelArgumentType::biome_or_tag().protocol_argument();
+    fn registry_arguments_project_vanillas_default_suggestions() {
+        for (argument, registry, accepts_tags) in [
+            (SteelArgumentType::biome_or_tag(), BIOMES_REGISTRY, true),
+            (
+                SteelArgumentType::structure_or_tag(),
+                STRUCTURE_REGISTRY,
+                true,
+            ),
+            (SteelArgumentType::poi_or_tag(), POI_TYPE_REGISTRY, true),
+            (
+                SteelArgumentType::mob_effect_or_tag(),
+                MOB_EFFECT_REGISTRY,
+                true,
+            ),
+            (
+                SteelArgumentType::advancement(),
+                ADVANCEMENT_REGISTRY,
+                false,
+            ),
+        ] {
+            let mut dispatcher = CommandDispatcher::<SteelTestSource, SteelCommandRuntime>::new();
+            let command = steel_literal("registry")
+                .then(steel_argument("entry", argument).executes(|_| Ok(1)));
+            assert!(dispatcher.register(command).is_ok());
 
-        assert!(matches!(
-            argument,
-            ProtocolArgumentType::ResourceOrTag {
-                identifier: "minecraft:worldgen/biome"
-            }
-        ));
-        assert!(matches!(suggestions, Some(SuggestionType::AskServer)));
-    }
-
-    #[test]
-    fn steel_structure_argument_projects_vanilla_resource_or_tag_parser() {
-        let (argument, suggestions) = SteelArgumentType::structure_or_tag().protocol_argument();
-
-        assert!(matches!(
-            argument,
-            ProtocolArgumentType::ResourceOrTag {
-                identifier: "minecraft:worldgen/structure"
-            }
-        ));
-        assert!(matches!(suggestions, Some(SuggestionType::AskServer)));
+            let packet = command_tree_packet(&dispatcher, &SteelTestSource)
+                .expect("registry command tree should project");
+            let Some(ProtocolCommandNode::Argument {
+                parser,
+                suggestions_type: None,
+                ..
+            }) = packet.nodes.last()
+            else {
+                panic!("{registry} should use its default argument suggestions");
+            };
+            let identifier = match (parser, accepts_tags) {
+                (ProtocolArgumentType::ResourceOrTag { identifier }, true)
+                | (ProtocolArgumentType::Resource { identifier }, false) => identifier,
+                _ => panic!("unexpected resource parser for {registry}"),
+            };
+            assert_eq!(*identifier, registry.to_string());
+        }
     }
 
     #[test]
