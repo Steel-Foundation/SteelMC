@@ -7,6 +7,7 @@ use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{BlockStateProperties, IntProperty};
 use steel_registry::item_stack::ItemStack;
+use steel_registry::vanilla_game_events;
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
@@ -15,6 +16,7 @@ use crate::behavior::{BlockBehavior, BlockPlaceContext};
 use crate::block_entity::SharedBlockEntity;
 use crate::chunk::light::LightLayer;
 use crate::player::Player;
+use crate::world::game_event::GameEventContext;
 use crate::world::{LevelReader, World};
 
 const AGE: &IntProperty = &BlockStateProperties::AGE_3;
@@ -62,6 +64,13 @@ impl FrostedIceBlock {
                 state.set_value(AGE, age + 1),
                 UpdateFlags::UPDATE_CLIENTS,
             );
+
+            world.game_event(
+                &vanilla_game_events::BLOCK_CHANGE,
+                pos,
+                &GameEventContext::new(None, Some(state)),
+            );
+
             false
         } else {
             IceBlock::melt(state, world, pos);
