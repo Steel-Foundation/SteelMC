@@ -107,14 +107,6 @@ pub(super) fn parse_dvec3(tag: &NbtTag) -> Result<DVec3, String> {
 }
 
 fn parse_identifier(raw: &str) -> Result<Identifier, String> {
-    let (namespace, path) = match raw.split_once(':') {
-        Some((ns, path)) => (ns, path),
-        None => ("minecraft", raw),
-    };
-
-    if !Identifier::validate(namespace, path) {
-        return Err(format!("Not a valid resource location: {raw}"));
-    }
-
-    Ok(Identifier::new(namespace.to_owned(), path.to_owned()))
+    raw.parse::<Identifier>()
+        .map_err(|_| format!("Not a valid resource location: {raw}"))
 }
