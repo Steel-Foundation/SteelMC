@@ -1,10 +1,9 @@
 //! Vanilla particle command.
 
 use glam::DVec3;
-use text_components::TextComponent;
 
+use steel_utils::Identifier;
 use steel_utils::translations::{COMMANDS_PARTICLE_FAILED, COMMANDS_PARTICLE_SUCCESS};
-use steel_utils::{Identifier, translations};
 
 use crate::command::brigadier::{ArgumentType, CommandNodeBuilder, CommandSyntaxError};
 use crate::command::execution::{
@@ -72,33 +71,31 @@ fn send_particle(
         Ok(coordinates) => coordinates.position(ctx.source()),
         Err(_) => DVec3::ZERO,
     };
-    let speed = ctx.float("speed").unwrap_or(0.0);
+
+    let speed = f64::from(ctx.float("speed").unwrap_or(0.0));
     let count = ctx.integer("count").unwrap_or(0);
-    let viewers = match ctx.players("viewers") {
-        Ok(players) => players,
-        Err(_) => vec![ctx.source().player().cloned().ok_or_else(|| {
-            CommandSyntaxError::dynamic(TextComponent::from(
-                &translations::PERMISSIONS_REQUIRES_ENTITY,
-            ))
-        })?],
-    };
+    let world = ctx.source().world();
 
-    let mut result = 0;
-
-    for player in &viewers {
-        if ctx.source().world().send_particles_to(
-            player,
-            particle.clone(),
-            force,
-            false,
-            pos,
-            count,
-            delta,
-            f64::from(speed),
-        ) {
-            result += 1;
+    let result = if ctx.argument("viewers").is_ok() {
+        let mut result = 0;
+        for player in ctx.players("viewers")? {
+            if world.send_particles_to(
+                &player,
+                particle.clone(),
+                force,
+                false,
+                pos,
+                count,
+                delta,
+                speed,
+            ) {
+                result += 1;
+            }
         }
-    }
+        result
+    } else {
+        world.send_particles_with_options(particle.clone(), force, false, pos, count, delta, speed)
+    };
 
     if result == 0 {
         return Err(CommandSyntaxError::dynamic(
