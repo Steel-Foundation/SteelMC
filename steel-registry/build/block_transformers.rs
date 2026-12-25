@@ -54,10 +54,7 @@ fn block_transform_token(value: &Value) -> TokenStream {
     let transform = object(value, "block transformer transform");
     let provider = parse_provider(required(transform, "block_state_provider"));
     let provider = generate_block_state_provider(&provider);
-    let sound = transform.get("sound").map(|sound| {
-        SoundEventHolderJson::deserialize(sound)
-            .unwrap_or_else(|error| panic!("invalid block_transformer sound {sound}: {error}"))
-    });
+    let sound = transform.get("sound").map(parse_sound);
     let sound = generate_option(&sound, generate_sound_event_holder);
     let particle = particle_token(transform.get("particle"));
     let disallowed_faces = transform
@@ -117,6 +114,11 @@ fn parse_provider(value: &Value) -> BlockStateProviderKind {
         .unwrap_or_else(|error| panic!("invalid block transformer state provider: {error}"))
 }
 
+fn parse_sound(value: &Value) -> SoundEventHolderJson {
+    SoundEventHolderJson::deserialize(value)
+        .unwrap_or_else(|error| panic!("invalid block_transformer sound {value}: {error}"))
+}
+
 fn block_transform_nbt_token(value: &Value) -> TokenStream {
     let transform = object(value, "block transformer transform");
     let provider = parse_provider(required(transform, "block_state_provider"));
@@ -127,7 +129,11 @@ fn block_transform_nbt_token(value: &Value) -> TokenStream {
     for (name, value) in transform {
         let field = match name.as_str() {
             "block_state_provider" => continue,
-            "sound" | "particle" | "loot" | "drop_strategy" | "transform_type" => {
+            "sound" => {
+                let sound = generate_sound_event_holder(&parse_sound(value));
+                quote! { compound.insert("sound", simdnbt::ToNbtTag::to_nbt_tag(#sound)); }
+            }
+            "particle" | "loot" | "drop_strategy" | "transform_type" => {
                 let value = string(value, name);
                 quote! { compound.insert(#name, #value); }
             }
