@@ -85,32 +85,17 @@ impl ParticleOptions for BlockParticleOption {
         })?;
 
         let mut state = block.default_state();
-        if let Some(props_tag) = compound
-            .get("Properties")
-            .or_else(|| compound.get("properties"))
-        {
-            let props = props_tag
-                .compound()
-                .ok_or_else(|| "'properties' is not a map".to_owned())?;
-            for (prop_name, prop_val) in props.iter() {
-                let prop_name = prop_name.to_str();
-                let val_str = prop_val
-                    .string()
-                    .ok_or_else(|| {
-                        format!("value '{prop_val:?}' for property '{prop_name}' is not a string")
-                    })?
-                    .to_str();
+        if let Some(properties) = compound.compound("properties") {
+            for property in block.properties {
+                let name = property.get_name();
+                let Some(value) = properties.string(name) else {
+                    continue;
+                };
 
                 state = REGISTRY
                     .blocks
-                    .try_set_property_by_name(state, &prop_name, &val_str)
-                    .ok_or_else(|| {
-                        if block.properties.iter().any(|p| p.get_name() == prop_name.as_ref()) {
-                            format!("Invalid value '{val_str}' for property '{prop_name}' on block '{id}'")
-                        } else {
-                            format!("Unknown property '{prop_name}' for block '{id}'")
-                        }
-                    })?;
+                    .try_set_property_by_name(state, name, &value.to_str())
+                    .unwrap_or(state);
             }
         }
 
