@@ -36,6 +36,35 @@ pub(super) struct EntityLoadQueue {
     reader_running: bool,
 }
 
+/// Resets `EntityLoadQueue::reader_running` and fails any unstarted queued chunks if the reader
+/// task exits abnormally (cancellation or panic).
+struct EntityLoadReaderGuard {
+    world: Arc<World>,
+    finished_cleanly: bool,
+}
+
+impl Drop for EntityLoadReaderGuard {
+    fn drop(&mut self) {
+        if self.finished_cleanly {
+            return;
+        }
+        let remaining = {
+            let mut queue = self.world.entity_load_queue.lock();
+            queue.reader_running = false;
+            mem::take(&mut queue.positions)
+        };
+        if remaining.is_empty() {
+            return;
+        }
+        let error = io::Error::other("entity column reader stopped unexpectedly");
+        for pos in remaining {
+            if self.world.entity_manager.is_chunk_pending(pos) {
+                self.world.fail_entity_chunk_load(pos, &error, false);
+            }
+        }
+    }
+}
+
 pub(super) struct NavigatingMobTracker {
     ids: SyncMutex<FxHashSet<i32>>,
 }
@@ -350,9 +379,14 @@ impl World {
         let world = Arc::clone(self);
         self.chunk_map.task_tracker.spawn_on(
             async move {
+                let mut guard = EntityLoadReaderGuard {
+                    world: Arc::clone(&world),
+                    finished_cleanly: false,
+                };
                 while let Some(positions) = world.next_entity_load_batch() {
                     world.read_entity_columns(positions).await;
                 }
+                guard.finished_cleanly = true;
             },
             self.chunk_map.chunk_runtime.handle(),
         );

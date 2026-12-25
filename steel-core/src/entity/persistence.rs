@@ -455,6 +455,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn columns_round_trip_and_clear_when_saved_empty() {
+        let directory = test_directory("roundtrip");
+        let pos = ChunkPos::new(-2, 5);
+        let storage = EntityColumnStorage::disk(&directory);
+
+        storage
+            .save_column_now(pos, vec![sample_entity(7, -24.5)])
+            .await
+            .expect("entity column should save");
+        storage.close_all().await.expect("store should close");
+
+        let reopened = EntityColumnStorage::disk(&directory);
+        let loaded = reopened
+            .load_column(pos)
+            .await
+            .expect("entity column should load");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].uuid, [7; 16]);
+
+        reopened
+            .save_column_now(pos, Vec::new())
+            .await
+            .expect("clearing entity column should succeed");
+        // Second empty save should be skipped by the empty-chunk cache.
+        assert!(reopened.queue_save(pos, Vec::new()).is_none());
+        reopened.close_all().await.expect("store should close");
+
+        let reopened_again = EntityColumnStorage::disk(&directory);
+        assert!(
+            reopened_again
+                .inner
+                .backend
+                .load_column_sync(pos)
+                .expect("raw column lookup should succeed")
+                .is_none(),
+            "saving an empty column should delete the region entry"
+        );
+        assert!(
+            reopened_again
+                .load_column(pos)
+                .await
+                .expect("empty column load should succeed")
+                .is_empty()
+        );
+
+        let _ = fs::remove_dir_all(&directory).await;
+    }
+
+    #[tokio::test]
     async fn read_your_own_writes_and_superseded_flush_order() {
         let directory = test_directory("ryow");
         let pos = ChunkPos::new(1, 3);

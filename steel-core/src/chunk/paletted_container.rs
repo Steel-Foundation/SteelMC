@@ -371,13 +371,24 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
     /// Creates a container from indices into `values`, packed at the narrowest width that fits.
     ///
     /// # Panics
-    /// If an index is past the end of `values` or `indices` holds fewer than [`Self::VOLUME`] cells.
+    /// If `values` is empty, an index is past the end of `values`, or `indices` does not hold
+    /// exactly [`Self::VOLUME`] cells.
     #[must_use]
     pub(crate) fn from_packed(values: &[V], indices: &[u64]) -> Self {
+        assert!(!values.is_empty(), "packed palette must not be empty");
         let bits = storage_bits(values.len());
         let bits_per_index = u32::from(bits);
         let per_word = BITS_PER_WORD / usize::from(bits);
+        assert_eq!(
+            indices.len() * per_word,
+            Self::VOLUME,
+            "packed indices length must match container volume"
+        );
         let mask = (1u64 << bits) - 1;
+
+        if values.len() == 1 {
+            return Self::Homogeneous(values[0]);
+        }
 
         let mut palette: Vec<(V, u16)> = values.iter().map(|&value| (value, 0)).collect();
         for &word in indices {

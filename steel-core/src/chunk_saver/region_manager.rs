@@ -294,14 +294,15 @@ impl RegionManager {
         run_blocking_io(move || chunk_exists_sync_core(&core, pos)).await
     }
 
-    /// Syncs open and recently closed region files for [`SaveDurability::Synced`]. Handles stay
-    /// open.
+    /// Writes all dirty headers, syncing open and recently closed region files for
+    /// [`SaveDurability::Synced`]. Handles stay open.
     pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
         let core = Arc::clone(&self.core);
         run_blocking_io(move || core.flush_all_sync(durability)).await
     }
 
-    /// Truncates trailing free sectors, fsyncs, and closes all region file handles.
+    /// Flushes all dirty headers, truncates trailing free sectors, fsyncs, and closes all
+    /// region file handles.
     pub async fn close_all(&self) -> io::Result<()> {
         let core = Arc::clone(&self.core);
         run_blocking_io(move || core.close_all_sync()).await
@@ -317,16 +318,16 @@ fn write_encoded_chunk_sync(
     let (region_pos, index) = region_location(pos);
     core.with_slot(region_pos, |slot| {
         if let Some(handle) = slot.as_mut() {
-            core.write_entry_locked(handle, index, compressed, flags)
+            core.write_entry_locked(handle, index, compressed, flags, false)
         } else {
-            // Keep newly opened handles local so a write error never leaves
+            // Keep newly opened handles local so a write or header error never leaves
             // an unacquired handle cached in `slot`.
             let Some(mut uncached_handle) = core.open_region_sync(region_pos, true)? else {
                 return Err(io::Error::other(
                     "creating a chunk region returned no handle",
                 ));
             };
-            core.write_entry_locked(&mut uncached_handle, index, compressed, flags)?;
+            core.write_entry_locked(&mut uncached_handle, index, compressed, flags, true)?;
             core.mark_closed_region_unsynced(region_pos);
             Ok(())
         }
@@ -368,7 +369,7 @@ fn clear_corrupt_chunk_if_unchanged_sync(
         else {
             return Ok(false);
         };
-        core.delete_entry_locked(handle, index)?;
+        core.delete_entry_locked(handle, index, true)?;
         Ok(true)
     })
     .unwrap_or(Ok(false))

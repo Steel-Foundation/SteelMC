@@ -550,7 +550,7 @@ impl ChunkStorage {
         }
     }
 
-    /// Syncs open files for [`SaveDurability::Synced`]. Handles stay open.
+    /// Writes dirty headers, syncing open files for [`SaveDurability::Synced`]. Handles stay open.
     pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
         match self {
             Self::Disk(rm) => rm.flush_all(durability).await,

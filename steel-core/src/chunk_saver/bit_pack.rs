@@ -24,6 +24,10 @@ pub const fn bits_for_palette_len(palette_len: usize) -> Option<u8> {
 /// `bits` must be 1, 2, 4, 8, or 16, and `data` must have no unused high bits set.
 #[must_use]
 pub fn indices_below(data: &[u64], bits: u8, limit: usize) -> bool {
+    debug_assert!(
+        bits.is_power_of_two() && bits <= 16,
+        "bits must be 1, 2, 4, 8, or 16"
+    );
     let index_range = 1u64 << bits;
     let limit = limit as u64;
     if limit >= index_range {
