@@ -5,7 +5,7 @@ use glam::DVec3;
 use simdnbt::owned::NbtCompound;
 use text_components::TextComponent;
 
-use steel_math::round_f32;
+use steel_math::round_f64;
 use steel_protocol::packets::game::{
     ArgumentStringTypeBehavior, ArgumentType as ProtocolArgumentType,
     SuggestionType as ProtocolSuggestionType,
@@ -20,7 +20,8 @@ use steel_registry::{
     world_clock::WorldClockRef,
 };
 use steel_utils::{
-    Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier,
+    Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier, TICKS_PER_DAY,
+    TICKS_PER_SECOND,
     nbt::{NbtPath, parse_snbt_argument},
     translations,
     types::GameType,
@@ -1841,28 +1842,38 @@ fn parse_time(
     reader: &mut StringReader<'_>,
     minimum: Option<i32>,
 ) -> Result<i32, CommandSyntaxError> {
-    let value = reader.read_float()?;
+    let value = reader.read_double()?;
     let unit = reader.read_unquoted_string();
+
     let factor = match unit {
-        "d" => 24_000.0,
-        "s" => 20.0,
-        "t" | "" => 1.0,
+        "d" => TICKS_PER_DAY,
+        "s" => TICKS_PER_SECOND,
+        "t" | "" => 1,
         _ => {
             return Err(reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(
                 TextComponent::from(&translations::ARGUMENT_TIME_INVALID_UNIT),
             ))));
         }
     };
-    let ticks = round_f32(value * factor);
-    if let Some(minimum) = minimum
-        && ticks < minimum
-    {
+
+    let ticks = round_f64(value * f64::from(factor));
+    let minimum = minimum.unwrap_or(i32::MIN);
+
+    if ticks < i64::from(minimum) {
         let message = translations::ARGUMENT_TIME_TICK_COUNT_TOO_LOW
             .message([minimum.to_string(), ticks.to_string()])
             .component();
+
         return Err(reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(message))));
     }
-    Ok(ticks)
+
+    i32::try_from(ticks).map_err(|_| {
+        let message = translations::ARGUMENT_TIME_TICK_COUNT_TOO_HIGH
+            .message([i32::MAX.to_string(), ticks.to_string()])
+            .component();
+
+        reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(message)))
+    })
 }
 
 fn suggest_time_units(builder: &mut SuggestionsBuilder<'_>) {
