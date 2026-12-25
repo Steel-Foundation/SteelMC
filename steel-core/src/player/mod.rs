@@ -376,13 +376,25 @@ impl Player {
     }
 
     fn stop_using_item(&self) {
-        self.living_base.stop_using_item();
+        let active = self.living_base.stop_using_item();
+
         let mut entity_data = self.entity_data.lock();
         let flags = *entity_data.living_entity().living_entity_flags.get();
+
         entity_data
             .living_entity_mut()
             .living_entity_flags
             .set(flags & !Self::USING_ITEM_FLAG);
+
+        drop(entity_data);
+
+        if active.is_some_and(|active| {
+            self.inventory
+                .lock()
+                .use_item_interact_vibrations(active.hand())
+        }) {
+            self.game_event(&vanilla_game_events::ITEM_INTERACT_FINISH);
+        }
     }
 
     /// Releases the currently used item and invokes its release hook.
