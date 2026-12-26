@@ -102,6 +102,14 @@ impl ItemStackTemplate {
         template
     }
 
+    #[must_use]
+    pub(crate) fn copy_with_count(&self, count: i32) -> Self {
+        let mut template = Self::with_count(self.item, count);
+        template.components = self.components.clone();
+        template.components_hash = self.components_hash;
+        template
+    }
+
     /// Creates a template after validating its complete persistent codec shape.
     pub fn try_with_count_and_patch(
         item: ItemRef,

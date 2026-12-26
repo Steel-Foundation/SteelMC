@@ -4,7 +4,7 @@ use rustc_hash::FxHashMap;
 
 use steel_utils::Identifier;
 
-use super::Ingredient;
+use super::{Ingredient, RecipeTypeEntryRef, vanilla_recipe_types};
 
 /// Recipe-book grouping used by crafting recipes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +34,43 @@ pub enum RecipeBookCategoryKind {
     Cooking(CookingBookCategory),
     Stonecutter,
     Smithing,
+}
+
+impl RecipeBookCategoryKind {
+    pub(super) fn resolve(self, recipe_type: RecipeTypeEntryRef) -> Option<RecipeBookCategoryRef> {
+        use vanilla_recipe_book_categories as categories;
+
+        Some(match self {
+            Self::Crafting(CraftingBookCategory::Building) => &categories::CRAFTING_BUILDING_BLOCKS,
+            Self::Crafting(CraftingBookCategory::Redstone) => &categories::CRAFTING_REDSTONE,
+            Self::Crafting(CraftingBookCategory::Equipment) => &categories::CRAFTING_EQUIPMENT,
+            Self::Crafting(CraftingBookCategory::Misc) => &categories::CRAFTING_MISC,
+            Self::Stonecutter => &categories::STONECUTTER,
+            Self::Smithing => &categories::SMITHING,
+            Self::Cooking(category) => {
+                if recipe_type == vanilla_recipe_types::SMELTING.entry() {
+                    match category {
+                        CookingBookCategory::Food => &categories::FURNACE_FOOD,
+                        CookingBookCategory::Blocks => &categories::FURNACE_BLOCKS,
+                        CookingBookCategory::Misc => &categories::FURNACE_MISC,
+                    }
+                } else if recipe_type == vanilla_recipe_types::BLASTING.entry() {
+                    match category {
+                        CookingBookCategory::Blocks => &categories::BLAST_FURNACE_BLOCKS,
+                        CookingBookCategory::Food | CookingBookCategory::Misc => {
+                            &categories::BLAST_FURNACE_MISC
+                        }
+                    }
+                } else if recipe_type == vanilla_recipe_types::SMOKING.entry() {
+                    &categories::SMOKER_FOOD
+                } else if recipe_type == vanilla_recipe_types::CAMPFIRE_COOKING.entry() {
+                    &categories::CAMPFIRE
+                } else {
+                    return None;
+                }
+            }
+        })
+    }
 }
 
 /// Recipe-book metadata which is not part of matching or processing.

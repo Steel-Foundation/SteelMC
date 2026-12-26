@@ -1,6 +1,8 @@
 //! Typed, plugin-extensible recipe registries and vanilla recipe data.
 
 mod crafting;
+mod display;
+mod display_set;
 mod ingredient;
 mod properties;
 mod property_sets;
@@ -20,6 +22,8 @@ pub use crafting::{
     MapExtendingRecipe, MapRecipeData, PositionedCraftingInput, RepairItemRecipe, ShapedRecipe,
     ShapelessRecipe, ShieldDecorationRecipe, TransmuteRecipe,
 };
+pub use display::{RecipeDisplay, SlotDisplay, vanilla_recipe_display_types};
+pub use display_set::{RecipeDisplayEntry, RecipeDisplaySet};
 pub use ingredient::Ingredient;
 pub use properties::{
     CookingBookCategory, CraftingBookCategory, PlacementInfo, RecipeBookCategory,
