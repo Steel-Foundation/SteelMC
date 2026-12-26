@@ -467,10 +467,10 @@ impl MenuKind for DomainMenuKind {
 
 #[cfg(test)]
 mod tests {
-    use super::super::create_dispatcher;
-    use super::{DOMAINS_PER_PAGE, WORLDS_PER_PAGE, page_range};
     use steel_registry::init_vanilla_registry;
 
+    use super::{DOMAINS_PER_PAGE, WORLDS_PER_PAGE, page_range};
+    use crate::command::builtins::create_dispatcher;
     use crate::command::builtins::create_dispatcher;
     use crate::command::{
         brigadier::{CommandDispatcher, NodeId},
