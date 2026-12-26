@@ -4,16 +4,25 @@
 //! Chunk data is read on-demand from disk and converted directly to runtime
 //! format, avoiding memory duplication.
 
-use std::{io, path::PathBuf, sync::Weak};
+use std::{
+    collections::hash_map::Entry,
+    io,
+    path::PathBuf,
+    sync::{Arc, Weak},
+};
 
+use futures::future::join_all;
 use rustc_hash::FxHashMap;
 use tokio::{
     fs::{self, File, OpenOptions},
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
-    sync::oneshot,
+    sync::{OwnedMutexGuard, oneshot},
 };
 
-use steel_utils::{ChunkPos, locks::AsyncRwLock};
+use steel_utils::{
+    ChunkPos,
+    locks::{AsyncMutex, SyncMutex},
+};
 
 use super::{
     ChunkStorage, LoadedChunk, PersistentChunk,
@@ -60,11 +69,100 @@ enum CorruptChunkData {
 ///
 /// Only keeps region headers (8KB each) in memory, not chunk data.
 /// Chunks are loaded on-demand and converted directly to runtime format.
+///
+/// Lock hierarchy (never reversed):
+/// 1. Per-region `AsyncMutex<RegionSlot>` (held across disk I/O for that region only)
+/// 2. `regions: SyncMutex<...>` (brief table lookup/insert/remove, never held across `.await`)
 pub struct RegionManager {
     /// Base directory for region files (e.g., "world/region").
     base_path: PathBuf,
-    /// Open region file handles with their headers.
-    regions: AsyncRwLock<FxHashMap<RegionPos, RegionHandle>>,
+    /// Table of per-region synchronized slots.
+    regions: SyncMutex<FxHashMap<RegionPos, Arc<AsyncMutex<RegionSlot>>>>,
+}
+
+/// Lifecycle state of an entry in [`RegionManager::regions`].
+enum RegionSlot {
+    /// Slot was claimed by the task holding its lock, which will open the region file.
+    Unopened,
+    /// Region file is open and ready for I/O.
+    Open(RegionHandle),
+    /// Slot was closed and evicted from the table; callers holding a stale handle must re-lookup.
+    Closed,
+}
+
+/// A claimed region slot with its per-region lock held across this region's I/O.
+///
+/// Lock hierarchy (never reversed): the per-region slot lock first, the regions
+/// table lock second; the table lock is never held across an `.await`.
+///
+/// Drop evicts the slot when it must not outlive this guard:
+/// - still `Unopened`: the claim was abandoned (cancelled or failed open);
+/// - `Open` with no referencing chunks and a clean header: a temporary open whose
+///   operation was cancelled must not pin the slot. A dirty header is kept instead
+///   so `flush_all`/`close_all` still persist it.
+struct RegionSlotGuard<'a> {
+    manager: &'a RegionManager,
+    region_pos: RegionPos,
+    slot_arc: Arc<AsyncMutex<RegionSlot>>,
+    guard: OwnedMutexGuard<RegionSlot>,
+}
+
+impl RegionSlotGuard<'_> {
+    /// Whether this slot was evicted from the table while its lock was waited on.
+    fn is_closed(&self) -> bool {
+        matches!(&*self.guard, RegionSlot::Closed)
+    }
+
+    /// Whether this guard holds a fresh claim that still needs the region opened.
+    fn is_unopened(&self) -> bool {
+        matches!(&*self.guard, RegionSlot::Unopened)
+    }
+
+    /// Returns the open region handle, if the slot is open.
+    fn handle_mut(&mut self) -> Option<&mut RegionHandle> {
+        match &mut *self.guard {
+            RegionSlot::Open(handle) => Some(handle),
+            RegionSlot::Unopened | RegionSlot::Closed => None,
+        }
+    }
+
+    /// Returns the region handle, opening the region file first when this guard
+    /// holds a fresh `Unopened` claim. The per-region lock stays held across the I/O.
+    async fn open_handle(&mut self) -> io::Result<&mut RegionHandle> {
+        if self.is_unopened() {
+            let manager = self.manager;
+            let handle = manager.open_region(self.region_pos).await?;
+            self.finish_open(handle);
+        }
+        let RegionSlot::Open(handle) = &mut *self.guard else {
+            unreachable!("slot is open after the check above");
+        };
+        Ok(handle)
+    }
+
+    /// Transitions a claimed slot to `Open` after the region file was opened.
+    fn finish_open(&mut self, handle: RegionHandle) {
+        *self.guard = RegionSlot::Open(handle);
+    }
+
+    /// Closes the slot and evicts it from the table if it is still the current entry.
+    fn close(&mut self) {
+        self.manager
+            .close_slot(self.region_pos, &self.slot_arc, &mut self.guard);
+    }
+}
+
+impl Drop for RegionSlotGuard<'_> {
+    fn drop(&mut self) {
+        let evict = match &*self.guard {
+            RegionSlot::Unopened => true,
+            RegionSlot::Open(handle) => handle.loaded_chunk_count == 0 && !handle.header_dirty,
+            RegionSlot::Closed => false,
+        };
+        if evict {
+            self.close();
+        }
+    }
 }
 
 /// Prepared chunk data ready to be saved asynchronously.
@@ -103,7 +201,64 @@ impl RegionManager {
     pub fn new(base_path: impl Into<PathBuf>) -> Self {
         Self {
             base_path: base_path.into(),
-            regions: AsyncRwLock::new(FxHashMap::default()),
+            regions: SyncMutex::new(FxHashMap::default()),
+        }
+    }
+
+    fn get_slot(&self, region_pos: RegionPos) -> Option<Arc<AsyncMutex<RegionSlot>>> {
+        self.regions.lock().get(&region_pos).map(Arc::clone)
+    }
+
+    /// Locks the slot for `region_pos`, claiming it with a fresh `Unopened` slot when
+    /// the region has none. A fresh slot is locked before it is published, so an
+    /// `Unopened` slot in the table is always held by the task that will open it.
+    ///
+    /// The returned slot may be `Closed` when its generation was evicted while its
+    /// lock was waited on; callers must then look the region up again.
+    async fn lock_slot(&self, region_pos: RegionPos) -> RegionSlotGuard<'_> {
+        loop {
+            if let Some(slot_arc) = self.get_slot(region_pos) {
+                let guard = Arc::clone(&slot_arc).lock_owned().await;
+                return RegionSlotGuard {
+                    manager: self,
+                    region_pos,
+                    slot_arc,
+                    guard,
+                };
+            }
+            let fresh = Arc::new(AsyncMutex::new(RegionSlot::Unopened));
+            let guard = Arc::clone(&fresh).lock_owned().await;
+            let mut regions = self.regions.lock();
+            match regions.entry(region_pos) {
+                Entry::Occupied(_) => {}
+                Entry::Vacant(entry) => {
+                    entry.insert(Arc::clone(&fresh));
+                    return RegionSlotGuard {
+                        manager: self,
+                        region_pos,
+                        slot_arc: fresh,
+                        guard,
+                    };
+                }
+            }
+        }
+    }
+
+    /// Marks `slot` closed (dropping any open `File`) and removes it from `self.regions`
+    /// if it is still the active entry for `region_pos`.
+    fn close_slot(
+        &self,
+        region_pos: RegionPos,
+        slot_arc: &Arc<AsyncMutex<RegionSlot>>,
+        slot: &mut RegionSlot,
+    ) {
+        *slot = RegionSlot::Closed;
+        let mut regions = self.regions.lock();
+        if regions
+            .get(&region_pos)
+            .is_some_and(|existing| Arc::ptr_eq(existing, slot_arc))
+        {
+            regions.remove(&region_pos);
         }
     }
 
@@ -299,8 +454,13 @@ impl RegionManager {
         index: usize,
         expected_entry: ChunkEntry,
     ) -> io::Result<bool> {
-        let mut regions = self.regions.write().await;
-        let Some(handle) = regions.get_mut(&region_pos) else {
+        let Some(slot_arc) = self.get_slot(region_pos) else {
+            return Err(io::Error::other(
+                "region was released while clearing corrupt chunk data",
+            ));
+        };
+        let mut slot = slot_arc.lock().await;
+        let RegionSlot::Open(handle) = &mut *slot else {
             return Err(io::Error::other(
                 "region was released while clearing corrupt chunk data",
             ));
@@ -309,9 +469,13 @@ impl RegionManager {
             return Ok(false);
         }
 
+        // Mark the header dirty before writing so a cancelled write leaves the slot
+        // dirty and a later flush persists the cleared entry instead of losing it.
         handle.header.entries[index] = ChunkEntry::empty();
+        handle.header_dirty = true;
         if let Err(error) = Self::write_header(&mut handle.file, &handle.header).await {
             handle.header.entries[index] = expected_entry;
+            // A partial header write also needs repair on retry.
             return Err(error);
         }
         handle.header_dirty = false;
@@ -347,10 +511,11 @@ impl RegionManager {
     }
 
     /// Saves prepared chunk data to disk after the snapshot-preparation phase has ended.
-    #[expect(
-        clippy::missing_panics_doc,
-        reason = "panic on `just inserted` is unreachable"
-    )]
+    ///
+    /// # Cancellation
+    ///
+    /// Keep the file in its slot until pending writes are flushed. A dropped
+    /// Tokio file can otherwise finish a write after the region is reopened.
     pub async fn save_chunk_data(
         &self,
         prepared: PreparedChunkSave,
@@ -376,56 +541,38 @@ impl RegionManager {
             io::Error::other("chunk encode task ended without returning a result")
         })??;
 
-        let mut regions = self.regions.write().await;
-
-        // Track if we opened the region (so we can close it after)
-        let we_opened_region = !regions.contains_key(&region_pos);
-
-        // Get or open the region
-        let handle = if let Some(handle) = regions.get_mut(&region_pos) {
-            handle
-        } else {
-            let handle = self.open_region(region_pos).await?;
-            regions.insert(region_pos, handle);
-            regions.get_mut(&region_pos).expect("just inserted")
-        };
-
-        // Find space for the chunk
-        let sectors_needed = compressed.len().div_ceil(SECTOR_SIZE) as u32;
-        let old_entry = handle.header.entries[index];
-
-        // Try to reuse existing space if it fits
-        let sector_offset = if old_entry.exists() && old_entry.sector_count() >= sectors_needed {
-            old_entry.sector_offset
-        } else {
-            handle
+        loop {
+            let mut slot = self.lock_slot(region_pos).await;
+            if slot.is_closed() {
+                continue;
+            }
+            let handle = slot.open_handle().await?;
+            // Keep the previous payload intact until the new data is complete.
+            let sectors_needed = compressed.len().div_ceil(SECTOR_SIZE) as u32;
+            let sector_offset = handle
                 .header
-                .find_free_sectors(sectors_needed, handle.file_sectors)
-        };
+                .find_free_sectors(sectors_needed, handle.file_sectors);
 
-        // Write chunk data
-        Self::write_chunk_data(
-            &mut handle.file,
-            sector_offset,
-            &compressed,
-            &mut handle.file_sectors,
-        )
-        .await?;
-
-        // Update header entry
-        handle.header.entries[index] =
-            super::format::ChunkEntry::new(sector_offset, compressed.len() as u32, status);
-
-        // If we opened this region and no chunks are loaded from it,
-        // write the header and close it immediately
-        if we_opened_region && handle.loaded_chunk_count == 0 {
-            Self::write_header(&mut handle.file, &handle.header).await?;
-            regions.remove(&region_pos);
-        } else {
             handle.header_dirty = true;
-        }
+            Self::write_chunk_data(
+                &mut handle.file,
+                sector_offset,
+                &compressed,
+                &mut handle.file_sectors,
+            )
+            .await?;
+            handle.header.entries[index] =
+                super::format::ChunkEntry::new(sector_offset, compressed.len() as u32, status);
 
-        Ok(true)
+            // Include retries that inherited an unreferenced dirty slot.
+            if handle.loaded_chunk_count == 0 {
+                Self::write_header(&mut handle.file, &handle.header).await?;
+                handle.header_dirty = false;
+                slot.close();
+            }
+
+            return Ok(true);
+        }
     }
 
     fn encode_chunk(prepared: PreparedChunkSave) -> io::Result<Vec<u8>> {
@@ -482,10 +629,12 @@ impl RegionManager {
         let index = RegionHeader::chunk_index(local_x, local_z);
 
         let (compressed, entry) = {
-            let mut regions = self.regions.write().await;
-
-            // Get the region (should already be open via acquire_chunk)
-            let Some(handle) = regions.get_mut(&region_pos) else {
+            let Some(slot_arc) = self.get_slot(region_pos) else {
+                log::warn!("load_chunk called without acquire_chunk for region {region_pos:?}");
+                return Ok(None);
+            };
+            let mut slot = slot_arc.lock().await;
+            let RegionSlot::Open(handle) = &mut *slot else {
                 log::warn!("load_chunk called without acquire_chunk for region {region_pos:?}");
                 return Ok(None);
             };
@@ -570,34 +719,21 @@ impl RegionManager {
     /// generating a chunk, and call `release_chunk` when done with the chunk.
     ///
     /// Returns `Ok(true)` if the chunk exists on disk, `Ok(false)` if it doesn't.
-    #[expect(
-        clippy::missing_panics_doc,
-        reason = "panic on `just inserted` is unreachable"
-    )]
     pub async fn acquire_chunk(&self, pos: ChunkPos) -> io::Result<bool> {
         let region_pos = RegionPos::from_chunk(pos.0.x, pos.0.y);
         let (local_x, local_z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
         let index = RegionHeader::chunk_index(local_x, local_z);
 
-        let mut regions = self.regions.write().await;
-
-        // Get or open/create the region
-        let handle = if let Some(handle) = regions.get_mut(&region_pos) {
-            handle
-        } else {
-            // open_region creates the file if it doesn't exist
-            let handle = self.open_region(region_pos).await?;
-            regions.insert(region_pos, handle);
-            regions.get_mut(&region_pos).expect("just inserted")
-        };
-
-        // Check if chunk exists
-        let exists = handle.header.entries[index].exists();
-
-        // Increment ref count
-        handle.loaded_chunk_count += 1;
-
-        Ok(exists)
+        loop {
+            let mut slot = self.lock_slot(region_pos).await;
+            if slot.is_closed() {
+                continue;
+            }
+            let handle = slot.open_handle().await?;
+            let exists = handle.header.entries[index].exists();
+            handle.loaded_chunk_count += 1;
+            return Ok(exists);
+        }
     }
 
     /// Releases a loaded chunk, decrementing the region's reference count.
@@ -609,20 +745,33 @@ impl RegionManager {
     pub async fn release_chunk(&self, pos: ChunkPos) -> io::Result<()> {
         let region_pos = RegionPos::from_chunk(pos.0.x, pos.0.y);
 
-        let mut regions = self.regions.write().await;
-
-        let should_close = if let Some(handle) = regions.get_mut(&region_pos) {
-            handle.loaded_chunk_count = handle.loaded_chunk_count.saturating_sub(1);
-            handle.loaded_chunk_count == 0
-        } else {
+        let Some(slot_arc) = self.get_slot(region_pos) else {
+            return Ok(());
+        };
+        let mut slot = slot_arc.lock().await;
+        let RegionSlot::Open(handle) = &mut *slot else {
             return Ok(());
         };
 
-        if should_close
-            && let Some(mut handle) = regions.remove(&region_pos)
-            && handle.header_dirty
-        {
-            Self::write_header(&mut handle.file, &handle.header).await?;
+        handle.loaded_chunk_count = handle.loaded_chunk_count.saturating_sub(1);
+        if handle.loaded_chunk_count == 0 {
+            // Clear the dirty flag only once the header reached disk, so a cancelled
+            // write leaves the slot dirty and a later flush retries the persistence.
+            let header_result = if handle.header_dirty {
+                let result = Self::write_header(&mut handle.file, &handle.header).await;
+                if result.is_ok() {
+                    handle.header_dirty = false;
+                }
+                result
+            } else {
+                Ok(())
+            };
+            // Evict only when the header is clean after the attempt; on error the slot
+            // stays open and dirty so a later flush_all/close_all retries the write.
+            if !handle.header_dirty {
+                self.close_slot(region_pos, &slot_arc, &mut slot);
+            }
+            header_result?;
         }
 
         Ok(())
@@ -634,68 +783,116 @@ impl RegionManager {
         let (local_x, local_z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
         let index = RegionHeader::chunk_index(local_x, local_z);
 
-        let regions = self.regions.write().await;
+        loop {
+            let mut slot = self.lock_slot(region_pos).await;
+            if slot.is_closed() {
+                continue;
+            }
+            if let Some(handle) = slot.handle_mut() {
+                return Ok(handle.header.entries[index].exists());
+            }
 
-        // Check cached header first
-        if let Some(handle) = regions.get(&region_pos) {
-            return Ok(handle.header.entries[index].exists());
+            // This check holds the region claim, so the read below is serialized
+            // with opens of the same region; the guard evicts the claim on drop.
+            let path = self.region_path(region_pos);
+            if !path.exists() {
+                return Ok(false);
+            }
+
+            let mut file = File::open(&path).await?;
+
+            // Skip magic + version
+            file.seek(io::SeekFrom::Start(FILE_HEADER_SIZE as u64))
+                .await?;
+
+            // Read just the one entry we need (8 bytes at index * 8)
+            file.seek(io::SeekFrom::Current((index * 8) as i64)).await?;
+            let mut entry_bytes = [0u8; 8];
+            file.read_exact(&mut entry_bytes).await?;
+
+            let Some(entry) = super::format::ChunkEntry::from_bytes(entry_bytes) else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "chunk table entry has an invalid status byte",
+                ));
+            };
+            return Ok(entry.exists());
         }
-
-        drop(regions);
-
-        // Need to read header from disk
-        let path = self.region_path(region_pos);
-        if !path.exists() {
-            return Ok(false);
-        }
-
-        let mut file = File::open(&path).await?;
-
-        // Skip magic + version
-        file.seek(io::SeekFrom::Start(FILE_HEADER_SIZE as u64))
-            .await?;
-
-        // Read just the one entry we need (8 bytes at index * 8)
-        file.seek(io::SeekFrom::Current((index * 8) as i64)).await?;
-        let mut entry_bytes = [0u8; 8];
-        file.read_exact(&mut entry_bytes).await?;
-
-        let Some(entry) = super::format::ChunkEntry::from_bytes(entry_bytes) else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "chunk table entry has an invalid status byte",
-            ));
-        };
-        Ok(entry.exists())
     }
 
     /// Flushes all dirty headers to disk.
     pub async fn flush_all(&self) -> io::Result<()> {
-        let mut regions = self.regions.write().await;
+        let slots: Vec<Arc<AsyncMutex<RegionSlot>>> =
+            self.regions.lock().values().map(Arc::clone).collect();
 
-        for handle in regions.values_mut() {
-            if handle.header_dirty {
+        // Every sibling flush runs to completion even when one fails; only then is
+        // the first error reported, so one bad region cannot cancel the others.
+        let results = join_all(slots.into_iter().map(|slot_arc| async move {
+            let mut slot = slot_arc.lock().await;
+            if let RegionSlot::Open(handle) = &mut *slot
+                && handle.header_dirty
+            {
                 Self::write_header(&mut handle.file, &handle.header).await?;
                 handle.header_dirty = false;
             }
-        }
+            io::Result::Ok(())
+        }))
+        .await;
+        results.into_iter().collect::<io::Result<Vec<_>>>()?;
 
         Ok(())
     }
 
-    /// Flushes all dirty headers and closes all region file handles.
+    /// Flushes all dirty headers and closes every unreferenced region file handle.
     ///
     /// This should be called during graceful shutdown after all chunks have been saved.
-    /// It ensures all data is persisted and file handles are properly closed.
+    /// Regions with outstanding acquires keep their slot open so those acquires keep a
+    /// stable generation; they close when their last chunk is released (or at process
+    /// exit). Their dirty headers are still flushed here.
     pub async fn close_all(&self) -> io::Result<()> {
-        let mut regions = self.regions.write().await;
+        let entries: Vec<(RegionPos, Arc<AsyncMutex<RegionSlot>>)> = self
+            .regions
+            .lock()
+            .iter()
+            .map(|(&pos, slot)| (pos, Arc::clone(slot)))
+            .collect();
 
-        for (_, mut handle) in regions.drain() {
-            if handle.header_dirty {
-                Self::write_header(&mut handle.file, &handle.header).await?;
-            }
-            // File handle is dropped here, closing the file
-        }
+        // Every sibling close runs to completion even when one fails; only then is
+        // the first error reported, so one bad region cannot cancel the others.
+        let results = join_all(
+            entries
+                .into_iter()
+                .map(|(region_pos, slot_arc)| async move {
+                    let mut slot = slot_arc.lock().await;
+                    if !matches!(&*slot, RegionSlot::Open(_)) {
+                        // Closed slots are already evicted; drop stale entries anyway.
+                        self.close_slot(region_pos, &slot_arc, &mut slot);
+                        return io::Result::Ok(());
+                    }
+                    let RegionSlot::Open(handle) = &mut *slot else {
+                        unreachable!("slot state checked above");
+                    };
+                    // Clear the dirty flag only once the header reached disk.
+                    let header_result = if handle.header_dirty {
+                        let result = Self::write_header(&mut handle.file, &handle.header).await;
+                        if result.is_ok() {
+                            handle.header_dirty = false;
+                        }
+                        result
+                    } else {
+                        Ok(())
+                    };
+                    // Evict only when the header is clean after the attempt; on error
+                    // the slot stays open and dirty so a later flush_all/close_all
+                    // retries the write instead of losing the only handle that could.
+                    if handle.loaded_chunk_count == 0 && !handle.header_dirty {
+                        self.close_slot(region_pos, &slot_arc, &mut slot);
+                    }
+                    header_result
+                }),
+        )
+        .await;
+        results.into_iter().collect::<io::Result<Vec<_>>>()?;
 
         Ok(())
     }
@@ -713,8 +910,16 @@ mod tests {
         },
     };
 
+    use tokio::task::yield_now;
+
+    use steel_registry::init_vanilla_registry;
+
     use super::*;
-    use crate::chunk_saver::{PersistentChunk, PersistentLightData};
+    use crate::chunk::{
+        Chunk,
+        section::{ChunkSection, Sections},
+    };
+    use crate::chunk_saver::{PersistentChunk, PersistentLightData, REGION_SIZE};
 
     static NEXT_TEST_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
@@ -1021,6 +1226,430 @@ mod tests {
             .expect("status byte should remain readable");
         assert_eq!(status[0], u8::MAX);
 
+        fs::remove_dir_all(directory)
+            .await
+            .expect("test directory should be removable");
+    }
+
+    #[tokio::test]
+    async fn unrelated_region_io_proceeds_while_another_region_is_locked() {
+        let directory = test_directory("per-region-concurrency");
+        let manager = Arc::new(RegionManager::new(&directory));
+        let first_chunk = ChunkPos::new(0, 0);
+        let second_chunk = ChunkPos::new(32, 0);
+
+        assert!(
+            !manager
+                .acquire_chunk(first_chunk)
+                .await
+                .expect("region A should open")
+        );
+
+        // Hold region A's per-region lock across an operation on region B.
+        let first_slot = manager
+            .get_slot(RegionPos::from_chunk(0, 0))
+            .expect("region A should have a slot");
+        let first_guard = first_slot.lock().await;
+
+        assert!(
+            !manager
+                .acquire_chunk(second_chunk)
+                .await
+                .expect("region B should open while region A is locked")
+        );
+        assert!(
+            !manager
+                .chunk_exists(second_chunk)
+                .await
+                .expect("region B should answer chunk_exists while region A is locked")
+        );
+        manager
+            .release_chunk(second_chunk)
+            .await
+            .expect("region B should release while region A is locked");
+
+        drop(first_guard);
+        manager
+            .release_chunk(first_chunk)
+            .await
+            .expect("region A should release");
+        assert!(manager.regions.lock().is_empty());
+
+        fs::remove_dir_all(directory)
+            .await
+            .expect("test directory should be removable");
+    }
+
+    #[tokio::test]
+    async fn concurrent_same_region_acquire_and_release_preserves_slot_lifecycle() {
+        let directory = test_directory("same-region-race");
+        let manager = Arc::new(RegionManager::new(&directory));
+
+        let mut tasks = Vec::new();
+        for task_index in 0..8 {
+            let manager = Arc::clone(&manager);
+            tasks.push(tokio::spawn(async move {
+                let pos = ChunkPos::new(task_index, 0);
+                for _ in 0..16 {
+                    let _ = manager.acquire_chunk(pos).await.expect("acquire");
+                    yield_now().await;
+                    manager.release_chunk(pos).await.expect("release");
+                }
+            }));
+        }
+
+        for task in tasks {
+            task.await.expect("worker task should not panic");
+        }
+
+        assert!(manager.regions.lock().is_empty());
+        fs::remove_dir_all(directory)
+            .await
+            .expect("test directory should be removable");
+    }
+
+    /// Builds a forced save of a one-section proto chunk at `pos`.
+    fn prepared_test_save(pos: ChunkPos) -> PreparedChunkSave {
+        let chunk = Chunk::new(
+            Sections::from_owned(vec![ChunkSection::new_empty()].into_boxed_slice()),
+            pos,
+            0,
+            16,
+            Weak::new(),
+        );
+        ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::StructureStarts, &[], true)
+            .expect("forced test save should prepare")
+    }
+
+    #[tokio::test]
+    async fn concurrent_same_region_saves_keep_the_region_coherent() {
+        init_vanilla_registry();
+        let directory = test_directory("same-region-saves");
+        let manager = Arc::new(RegionManager::new(&directory));
+        let pool = Arc::new(test_thread_pool());
+
+        // Distinct chunks of one region, saved concurrently without a prior acquire:
+        // every save claims the region, so the per-region lock must serialize them.
+        let mut tasks = Vec::new();
+        for task_index in 0..8 {
+            let manager = Arc::clone(&manager);
+            let pool = Arc::clone(&pool);
+            tasks.push(tokio::spawn(async move {
+                let pos = ChunkPos::new(task_index, 0);
+                for _ in 0..4 {
+                    manager
+                        .save_chunk_data(prepared_test_save(pos), &pool)
+                        .await
+                        .expect("save");
+                }
+            }));
+        }
+        for task in tasks {
+            task.await.expect("worker task should not panic");
+        }
+        assert!(
+            manager.regions.lock().is_empty(),
+            "unacquired saves should evict the region after each write"
+        );
+
+        // A fresh manager re-opens the region: the header must validate (no overlapping
+        // sector allocations) and every saved chunk must be present and load back.
+        let reopened = RegionManager::new(&directory);
+        for task_index in 0..8 {
+            let pos = ChunkPos::new(task_index, 0);
+            assert!(
+                reopened.chunk_exists(pos).await.expect("chunk exists"),
+                "chunk {pos:?} should exist after concurrent saves"
+            );
+        }
+        let pos = ChunkPos::new(0, 0);
+        assert!(reopened.acquire_chunk(pos).await.expect("region opens"));
+        let loaded = reopened
+            .load_chunk(pos, 0, 16, Weak::new(), &pool)
+            .await
+            .expect("saved chunk should load")
+            .expect("saved chunk should be present");
+        assert_eq!(loaded.status, ChunkStatus::StructureStarts);
+        reopened.release_chunk(pos).await.expect("release");
+        assert!(reopened.regions.lock().is_empty());
+        fs::remove_dir_all(directory)
+            .await
+            .expect("test directory should be removable");
+    }
+
+    #[tokio::test]
+    async fn save_without_acquire_persists_the_header_and_evicts_the_region() {
+        init_vanilla_registry();
+        let directory = test_directory("unacquired-save");
+        let manager = RegionManager::new(&directory);
+        let pos = ChunkPos::new(0, 0);
+
+        manager
+            .save_chunk_data(prepared_test_save(pos), &test_thread_pool())
+            .await
+            .expect("save");
+        assert!(
+            manager.regions.lock().is_empty(),
+            "a save that opened the region should close it again"
+        );
+
+        // The header was written before the eviction, so a fresh manager sees the chunk,
+        // and the uncached existence checks leave no region claimed.
+        let reopened = RegionManager::new(&directory);
+        assert!(reopened.chunk_exists(pos).await.expect("chunk exists"));
+        assert!(
+            !reopened
+                .chunk_exists(ChunkPos::new(64, 0))
+                .await
+                .expect("missing chunk")
+        );
+        assert!(reopened.regions.lock().is_empty());
+        fs::remove_dir_all(directory)
+            .await
+            .expect("test directory should be removable");
+    }
+
+    #[tokio::test]
+    async fn dropped_guard_evicts_abandoned_claim_and_temporary_open() {
+        let directory = test_directory("guard-drop-evict");
+        let manager = RegionManager::new(&directory);
+        let region_pos = RegionPos::from_chunk(0, 0);
+
+        // An abandoned claim is evicted on drop.
+        {
+            let slot = manager.lock_slot(region_pos).await;
+            assert!(slot.is_unopened());
+        }
+        assert!(manager.regions.lock().is_empty());
+
+        // A temporary open with no referencing chunks and a clean header is evicted on
+        // drop, so a cancelled operation cannot pin the slot open.
+        {
+            let mut slot = manager.lock_slot(region_pos).await;
+            slot.open_handle().await.expect("region opens");
+        }
+        assert!(
+            manager.regions.lock().is_empty(),
+            "a dropped temporary open must not pin the slot"
+        );
+        assert!(manager.region_path(region_pos).exists());
+
+        // The evicted region reopens cleanly on the next claim.
+        assert!(
+            !manager
+                .chunk_exists(ChunkPos::new(0, 0))
+                .await
+                .expect("exists check")
+        );
+        assert!(manager.regions.lock().is_empty());
+        fs::remove_dir_all(directory)
+            .await
+            .expect("test directory should be removable");
+    }
+
+    #[tokio::test]
+    async fn dropped_guard_keeps_referenced_or_dirty_slots() {
+        let directory = test_directory("guard-drop-keep");
+        let manager = RegionManager::new(&directory);
+        let region_pos = RegionPos::from_chunk(0, 0);
+
+        // A slot referenced by an acquire survives the guard drop.
+        {
+            let mut slot = manager.lock_slot(region_pos).await;
+            let handle = slot.open_handle().await.expect("region opens");
+            handle.loaded_chunk_count += 1;
+        }
+        assert_eq!(manager.regions.lock().len(), 1);
+
+        // A dirty header survives too, so a later flush still persists it.
+        {
+            let mut slot = manager.lock_slot(region_pos).await;
+            let handle = slot.handle_mut().expect("region open");
+            handle.loaded_chunk_count = 0;
+            handle.header_dirty = true;
+        }
+        assert_eq!(
+            manager.regions.lock().len(),
+            1,
+            "a dirty slot must stay for a later flush"
+        );
+
+        // close_all flushes the dirty header and evicts the unreferenced region.
+        manager.close_all().await.expect("close_all");
+        assert!(manager.regions.lock().is_empty());
+        fs::remove_dir_all(directory)
+            .await
+            .expect("test directory should be removable");
+    }
+
+    #[tokio::test]
+    async fn aborted_unacquired_save_leaves_no_pinned_slot() {
+        init_vanilla_registry();
+        let directory = test_directory("aborted-save");
+        let manager = Arc::new(RegionManager::new(&directory));
+        let pool = Arc::new(test_thread_pool());
+
+        // A cancelled write may retain the file until its pending I/O is flushed.
+        for round in 0..16 {
+            let task_manager = Arc::clone(&manager);
+            let task_pool = Arc::clone(&pool);
+            let task = tokio::spawn(async move {
+                // A fresh region per round so a torn header from a cancelled write
+                // cannot affect the next round.
+                let pos = ChunkPos::new(round * REGION_SIZE as i32, 0);
+                task_manager
+                    .save_chunk_data(prepared_test_save(pos), &task_pool)
+                    .await
+                    .expect("save");
+            });
+            yield_now().await;
+            task.abort();
+            let _ = task.await;
+            manager.close_all().await.expect("finish pending writes");
+            assert!(
+                manager.regions.lock().is_empty(),
+                "an aborted save must not pin a region slot (round {round})"
+            );
+        }
+
+        // The manager still works normally afterwards, on a region no round touched.
+        let pos = ChunkPos::new(16 * REGION_SIZE as i32, 0);
+        manager
+            .save_chunk_data(prepared_test_save(pos), &pool)
+            .await
+            .expect("save after aborts");
+        assert!(manager.chunk_exists(pos).await.expect("chunk exists"));
+        assert!(manager.regions.lock().is_empty());
+        fs::remove_dir_all(directory)
+            .await
+            .expect("test directory should be removable");
+    }
+
+    #[tokio::test]
+    async fn close_all_flushes_and_keeps_outstanding_acquires_on_a_stable_generation() {
+        init_vanilla_registry();
+        let directory = test_directory("close-all-generation");
+        let manager = RegionManager::new(&directory);
+        let pool = test_thread_pool();
+        let pos_a = ChunkPos::new(0, 0);
+        let pos_b = ChunkPos::new(1, 0);
+
+        assert!(!manager.acquire_chunk(pos_a).await.expect("acquire A"));
+        manager
+            .save_chunk_data(prepared_test_save(pos_a), &pool)
+            .await
+            .expect("save A");
+
+        // close_all flushes the dirty header but must not evict a region with
+        // outstanding acquires, so those acquires keep a stable generation.
+        manager.close_all().await.expect("close_all");
+        assert_eq!(manager.regions.lock().len(), 1);
+        {
+            let slot_arc = manager
+                .get_slot(RegionPos::from_chunk(0, 0))
+                .expect("cached region");
+            let slot = slot_arc.lock().await;
+            let RegionSlot::Open(handle) = &*slot else {
+                panic!("referenced region should stay open");
+            };
+            assert!(!handle.header_dirty, "close_all must flush dirty headers");
+        }
+
+        // Releases after close_all decrement the same generation they acquired.
+        assert!(!manager.acquire_chunk(pos_b).await.expect("acquire B"));
+        manager.release_chunk(pos_a).await.expect("release A");
+        assert_eq!(
+            manager.regions.lock().len(),
+            1,
+            "B still references the region"
+        );
+        manager.release_chunk(pos_b).await.expect("release B");
+        assert!(manager.regions.lock().is_empty());
+
+        // The flushed header reached disk: a fresh manager sees the saved chunk.
+        let reopened = RegionManager::new(&directory);
+        assert!(reopened.chunk_exists(pos_a).await.expect("chunk exists"));
+        fs::remove_dir_all(directory)
+            .await
+            .expect("test directory should be removable");
+    }
+
+    #[tokio::test]
+    async fn failed_header_write_keeps_the_dirty_slot_for_a_later_retry() {
+        init_vanilla_registry();
+        let directory = test_directory("header-write-failure");
+        let manager = RegionManager::new(&directory);
+        let pool = test_thread_pool();
+        let pos = ChunkPos::new(0, 0);
+        let region_pos = RegionPos::from_chunk(0, 0);
+        let path = manager.region_path(region_pos);
+
+        assert!(!manager.acquire_chunk(pos).await.expect("acquire"));
+        manager
+            .save_chunk_data(prepared_test_save(pos), &pool)
+            .await
+            .expect("save");
+
+        // Inject a failure without any production hook: swap the region file for a
+        // read-only handle so the next header write fails.
+        {
+            let slot_arc = manager.get_slot(region_pos).expect("cached region");
+            let mut slot = slot_arc.lock().await;
+            let RegionSlot::Open(handle) = &mut *slot else {
+                panic!("cached region should be open");
+            };
+            handle.file = File::open(&path).await.expect("read-only handle");
+        }
+
+        // The release decrements to zero and its header write fails: the error is
+        // reported and the slot stays open and dirty for a later retry.
+        assert!(manager.release_chunk(pos).await.is_err());
+        assert_eq!(
+            manager.regions.lock().len(),
+            1,
+            "a failed header write must not evict the slot"
+        );
+        {
+            let slot_arc = manager.get_slot(region_pos).expect("cached region");
+            let slot = slot_arc.lock().await;
+            let RegionSlot::Open(handle) = &*slot else {
+                panic!("slot should stay open after a failed write");
+            };
+            assert!(
+                handle.header_dirty,
+                "failed write must leave the slot dirty"
+            );
+            assert_eq!(handle.loaded_chunk_count, 0);
+        }
+
+        // close_all hits the same failure, reports it, and still keeps the slot.
+        assert!(manager.close_all().await.is_err());
+        assert_eq!(manager.regions.lock().len(), 1);
+
+        // Restore a writable handle: the retried write persists the header and the
+        // unreferenced region is evicted.
+        {
+            let slot_arc = manager.get_slot(region_pos).expect("cached region");
+            let mut slot = slot_arc.lock().await;
+            let RegionSlot::Open(handle) = &mut *slot else {
+                panic!("slot should stay open after a failed write");
+            };
+            handle.file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .await
+                .expect("writable handle");
+        }
+        manager
+            .save_chunk_data(prepared_test_save(pos), &pool)
+            .await
+            .expect("retry save on dirty slot");
+        assert!(manager.regions.lock().is_empty());
+
+        // The retried write reached disk: a fresh manager sees the saved chunk.
+        let reopened = RegionManager::new(&directory);
+        assert!(reopened.chunk_exists(pos).await.expect("chunk exists"));
         fs::remove_dir_all(directory)
             .await
             .expect("test directory should be removable");
