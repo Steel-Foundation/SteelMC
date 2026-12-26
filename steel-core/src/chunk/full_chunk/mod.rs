@@ -1053,9 +1053,17 @@ impl FullChunkRef<'_> {
         min_y.div_euclid(16) + index as i32
     }
 
-    /// Marks the chunk as unsaved.
+    /// Marks the chunk as unsaved and its packet-serialized content as changed.
+    ///
+    /// Every `FullChunkRef` mutation that reaches this point alters bytes in the
+    /// client chunk packet (block state, heightmaps, light emptiness, block
+    /// entities), so the dedicated content revision bumps alongside the save-dirty
+    /// flag regardless of client-notification flags. This is what lets the
+    /// persistent encode cache invalidate on mutations that skip client publication
+    /// (for example `UpdateFlags::UPDATE_NONE`).
     fn mark_unsaved(&self) {
         self.chunk.dirty.store(true, Ordering::Release);
+        self.chunk.mark_content_changed();
     }
 
     /// Gets a block entity at the given position.
@@ -1255,6 +1263,9 @@ impl FullChunkRef<'_> {
                         .chunk
                         .block_entity_storage()
                         .promote_staged(pos, expected_state, block_entity);
+                    if block_entity.is_some() {
+                        self.chunk.mark_content_changed();
+                    }
                     PendingPromotionCommit::Complete {
                         block_entity,
                         lifecycle_dispatchers,

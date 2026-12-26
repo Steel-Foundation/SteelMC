@@ -32,6 +32,7 @@ use steel_utils::{BlockPos, BlockStateId, ChunkPos, PackedChunkPos, SectionPos, 
 
 use crate::behavior::{BLOCK_BEHAVIORS, FLUID_BEHAVIORS};
 use crate::block_entity::{BlockEntityLifecycleExt as _, ClearedBlockEntities, SharedBlockEntity};
+use crate::chunk::chunk_encode_cache::{CHUNK_ENCODE_CACHE_MAX_BYTES, ChunkEncodeCache};
 use crate::chunk::chunk_holder::{
     ChunkHolder, ChunkSaveDependency, PostProcessGenerationError, TickingReadiness,
 };
@@ -256,6 +257,8 @@ pub struct ChunkMap {
     pub generation_pool: Arc<ThreadPool>,
     /// The thread pool to use for CPU-heavy chunk persistence work.
     chunk_encoding_pool: Arc<ThreadPool>,
+    /// Persistent bounded cache of encoded chunk packets reused across sending ticks.
+    chunk_encode_cache: ChunkEncodeCache,
     /// The thread pool to use for chunk ticking (latency-oriented).
     //pub tick_pool: Arc<ThreadPool>,
     /// The runtime to use for chunk tasks.
@@ -409,6 +412,7 @@ impl ChunkMap {
             )),
             generation_pool,
             chunk_encoding_pool,
+            chunk_encode_cache: ChunkEncodeCache::new(CHUNK_ENCODE_CACHE_MAX_BYTES),
             chunk_runtime,
             storage,
             chunks_to_broadcast: SyncMutex::new(Vec::new()),
@@ -426,6 +430,11 @@ impl ChunkMap {
 
     pub(crate) fn light_work_window_gate(&self) -> Arc<LightWorkWindowGate> {
         Arc::clone(&self.light_work_window_gate)
+    }
+
+    /// Returns the persistent bounded cache of encoded chunk packets for this world.
+    pub(crate) const fn chunk_encode_cache(&self) -> &ChunkEncodeCache {
+        &self.chunk_encode_cache
     }
 
     /// Starts the notify-driven generation refill loop for this chunk map.
