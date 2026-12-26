@@ -450,12 +450,13 @@ pub fn complete_using_item<E: Parts>(entity: &E) {
     let mut item = hand_item;
     let stack_before_finish = item.copy_with_count(item.count());
     let result = behavior.finish_using(&mut item, &world, user);
+    living.living_base().set_use_item(item);
     living.apply_item_use_cooldown(&stack_before_finish);
     living
         .living_base()
         .equipment()
         .lock()
-        .write_use_result(hand, item, result);
+        .write_use_result(hand, stack_before_finish, result);
     living.stop_using_item();
 }
 
