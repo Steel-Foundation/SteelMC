@@ -398,6 +398,11 @@ pub fn interact<E: Parts>(
     interaction_result
 }
 
+/// Returns the default spawn egg for this mob's type.
+pub fn get_pick_result<E: Parts>(entity: &E) -> Option<ItemStack> {
+    SpawnEggItem::by_id(entity.entity_type()).map(ItemStack::new)
+}
+
 /// `Mob`'s [`EntityProps::controlling_passenger`].
 pub fn controlling_passenger<E: Parts>(entity: &E) -> Option<SharedEntity> {
     let mob = &entity.mob();
@@ -431,6 +436,7 @@ pub const fn entity_props<E: Parts>() -> EntityProps<E, MobLayer> {
         tick: tick::<E>,
         base_tick: base_tick::<E>,
         interact: interact::<E>,
+        get_pick_result: get_pick_result::<E>,
         controlling_passenger: controlling_passenger::<E>,
         check_despawn: check_despawn::<E>,
         is_effective_ai: is_effective_ai::<E>,
