@@ -88,14 +88,18 @@ impl ChunkMap {
         world: Arc<World>,
     ) {
         let chunk_pos = chunk_holder.get_pos();
-        let lifecycle = Arc::clone(&world.loot_lifecycle.read());
-        let _barrier = lifecycle.save_barrier().await;
-        self.flush_queued_light_changes_touching_chunk_for_save(chunk_pos)
-            .await;
+        let prepared = {
+            let lifecycle = Arc::clone(&world.loot_lifecycle.read());
+            let _barrier = lifecycle.save_barrier().await;
+            self.flush_queued_light_changes_touching_chunk_for_save(chunk_pos)
+                .await;
 
-        // Save chunk data if dirty. Preparation runs on the shared chunk encoding
-        // pool so snapshot locking and persistence conversion never block Tokio workers.
-        if let Some(mut prepared) = self.prepare_chunk_save_on_pool(chunk_holder, &world).await {
+            // Save chunk data if dirty. Preparation runs on the shared chunk encoding
+            // pool so snapshot locking and persistence conversion never block Tokio workers.
+            self.prepare_chunk_save_on_pool(chunk_holder, &world).await
+        };
+
+        if let Some(mut prepared) = prepared {
             let handled_runtime_entity_ids = mem::take(&mut prepared.handled_runtime_entity_ids);
             match self
                 .storage
