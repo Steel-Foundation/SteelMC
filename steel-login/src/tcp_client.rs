@@ -624,6 +624,8 @@ impl JavaTcpClient {
             drop(connection_updates_recv);
 
             if let Some(connection) = connection {
+                self_clone.last_read.stop_tracking();
+
                 let server = Arc::clone(&self_clone.server);
                 drop(self_clone);
 
