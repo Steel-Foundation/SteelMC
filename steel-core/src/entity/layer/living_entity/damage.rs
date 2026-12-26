@@ -34,7 +34,7 @@ impl Living<'_> {
     /// [`RecentDamageSource`] retention semantics.
     #[must_use]
     pub fn last_damage_source(&self) -> Option<RecentDamageSource> {
-        self.base().damage_history().last_damage_source()
+        self.entity().last_damage_source()
     }
 
     /// Records a successful hit using the victim's own level clock.

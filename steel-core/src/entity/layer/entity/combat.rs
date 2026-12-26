@@ -2,12 +2,19 @@
 
 use super::*;
 use crate::entity::Living;
+use crate::entity::damage::RecentDamageSource;
 
 /// Explosions, damage, kills and projectile hits.
 ///
 /// Implemented for every [`Entity`]; entity types change behavior through
 /// [`EntityProps`], never by implementing this trait.
 pub trait EntityCombat: Entity {
+    /// returns the recorded source of this entity last damage
+    #[must_use]
+    fn last_damage_source(&self) -> Option<RecentDamageSource> {
+        self.base().damage_history().last_damage_source()
+    }
+
     /// Returns this entity's Vanilla projectile deflection behavior.
     fn deflection(&self, _projectile: &Projectile<'_>) -> ProjectileDeflection {
         if REGISTRY

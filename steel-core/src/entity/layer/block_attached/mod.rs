@@ -132,6 +132,11 @@ pub fn hurt<E: BlockAttached>(
         return false;
     }
     if !entity.is_removed() {
+        let Some(history) = world.damage_history.upgrade() else {
+            panic!("recording block-attached damage requires a live server damage history");
+        };
+
+        history.record_death_source(entity.base(), source);
         entity.kill(world);
         entity.mark_hurt();
         entity.drop_item(world, causing_entity);

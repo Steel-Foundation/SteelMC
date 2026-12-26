@@ -45,7 +45,7 @@ impl DamageHistoryBinding {
         history: &Arc<DamageHistory>,
         generation: EntityGeneration,
         source: &DamageSource,
-        clock: &Arc<GameTime>,
+        clock: Option<&Arc<GameTime>>,
     ) {
         let descriptor = WeakDamageSource::new(source);
         let replaced = {
@@ -70,9 +70,9 @@ impl DamageHistoryBinding {
                 retained: (!state.removed && state.owner.strong_count() > 0)
                     .then(|| source.clone()),
                 source: descriptor,
-                timestamp: clock.ticks(),
-                clock: Arc::clone(clock),
+                recorded_at: clock.map(|clock| (Arc::clone(clock), clock.ticks())),
             };
+
             history.records.lock().insert(generation, record)
         };
         // Dropping sources can destroy entities; release both locks first.
