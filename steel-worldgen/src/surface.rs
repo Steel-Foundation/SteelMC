@@ -3,6 +3,31 @@
 use std::cell::Cell;
 
 use crate::BlockStateId;
+use crate::noise::{MaterialOreColumn, OreVeinMaterial};
+
+/// The material ore decisions available to the rule tree at one block.
+#[derive(Default)]
+pub enum MaterialOreResults<'a> {
+    /// An empty column or a dimension without material ore rules.
+    #[default]
+    Empty,
+    /// One resolved decision per rule, including singleton calculations by Carvers.
+    PerRule(&'a [Option<OreVeinMaterial>]),
+    /// Retained column words and the block's Y offset from the world minimum.
+    Packed(MaterialOreColumn<'a>, usize),
+}
+
+impl MaterialOreResults<'_> {
+    /// Returns the decision selected for the given rule.
+    #[must_use]
+    pub fn get(&self, rule: usize) -> Option<OreVeinMaterial> {
+        match *self {
+            Self::Empty => None,
+            Self::PerRule(results) => results.get(rule).copied().flatten(),
+            Self::Packed(column, y) => column.get(y, rule),
+        }
+    }
+}
 
 /// Context data passed to transpiled surface rule functions.
 ///
@@ -41,7 +66,8 @@ pub struct SurfaceRuleContext<'a> {
     /// Pre-resolved block states returned by generated surface rules.
     block_states: &'a [BlockStateId],
     /// Results of material ore-vein rules at this exact block position.
-    ore_vein_results: &'a [Option<BlockStateId>],
+    /// The material ore decisions consulted by generated rules.
+    pub ore_vein_results: MaterialOreResults<'a>,
     /// Lazily computed temperature condition value.
     cold_enough_to_snow: Option<bool>,
 }
@@ -85,14 +111,14 @@ impl<'a> SurfaceRuleContext<'a> {
             system,
             condition_noises,
             block_states,
-            ore_vein_results: &[],
+            ore_vein_results: MaterialOreResults::Empty,
             cold_enough_to_snow: None,
         }
     }
 
     /// Supplies the already-evaluated ore-vein nodes for this material-rule evaluation.
     #[must_use]
-    pub const fn with_ore_vein_results(mut self, results: &'a [Option<BlockStateId>]) -> Self {
+    pub const fn with_ore_vein_results(mut self, results: MaterialOreResults<'a>) -> Self {
         self.ore_vein_results = results;
         self
     }
@@ -115,15 +141,6 @@ impl<'a> SurfaceRuleContext<'a> {
     #[must_use]
     pub const fn block_state(&self, block_state_index: usize) -> BlockStateId {
         self.block_states[block_state_index]
-    }
-
-    /// Returns the result of an ore-vein node, if that node matched.
-    #[must_use]
-    pub fn ore_vein_result(&self, ore_vein_index: usize) -> Option<BlockStateId> {
-        match self.ore_vein_results.get(ore_vein_index) {
-            Some(result) => *result,
-            None => None,
-        }
     }
 
     /// Returns a biome ID already supplied by the caller.

@@ -29,7 +29,8 @@ pub use flat::FlatChunkGenerator;
 pub use generation_chunk::benchmark_support as generation_benchmark_support;
 pub use generation_chunk::{GenerationChunk, TerrainPhase};
 pub use vanilla::{
-    NoiseSpawnTarget, SteelPostNoiseState, VanillaGenerator, VanillaPostNoiseStateType,
+    MaterialOreVeins, NoiseSpawnTarget, SteelPostNoiseState, VanillaGenerator,
+    VanillaPostNoiseStateType,
 };
 
 /// A trait for generating chunks.

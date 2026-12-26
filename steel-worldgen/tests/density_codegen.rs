@@ -6,6 +6,8 @@
 )]
 #[path = "../build/density/types.rs"]
 mod density;
+#[path = "../src/material_ore_layout.rs"]
+mod material_ore_layout;
 #[expect(
     dead_code,
     reason = "build-time entry points are included for their bounds tests"

@@ -256,8 +256,10 @@ impl SurfaceRuleTranspiler {
                 let ore_vein_index = self.ore_vein_index;
                 self.ore_vein_index += 1;
                 quote! {
-                    if let Some(state) = ctx.ore_vein_result(#ore_vein_index) {
-                        return Some(state);
+                    if let Some(material) = ctx.ore_vein_results.get(#ore_vein_index) {
+                        return Some(<Self as steel_worldgen::density::DimensionNoises>::material_ore_vein_state(
+                            #ore_vein_index, material,
+                        ));
                     }
                 }
             }
