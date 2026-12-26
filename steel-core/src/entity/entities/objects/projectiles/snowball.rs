@@ -6,21 +6,16 @@ use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::vanilla_entity_data::SnowballEntityData;
 use steel_registry::{vanilla_entities, vanilla_items};
-use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
 
-use crate::enchantment_helper::{self, EnchantmentPostAttackContext};
 use crate::entity::EntityTable;
-use crate::entity::Living;
-use crate::entity::ProjectileHit;
 use crate::entity::SharedEntity;
 use crate::entity::prelude::*;
-use crate::entity::projectile;
 use crate::entity::projectile::ProjectileTable;
-use crate::entity::projectile::throwable;
 use crate::entity::projectile::throwable_item::ThrownItem;
 use crate::entity::projectile::{ProjectileBase, ProjectileProps};
-use crate::entity::{Entity, EntityBase, EntityProps, RemovalReason};
+use crate::entity::projectile::{throwable, throwable_ball};
+use crate::entity::{Entity, EntityBase, EntityProps};
 
 const BLAZE_HIT_DAMAGE: f32 = 3.0;
 
@@ -53,49 +48,24 @@ impl FromEntityBase for SnowballEntity {
 
 impl EntityTable for SnowballEntity {
     type Layer = ThrowableLayer;
-    const ENTITY: EntityProps<Self> = EntityProps {
-        with_weapon_item: |snowball, visitor| visitor(Some(&snowball.throwable_item().item())),
-        ..throwable::entity_props()
-    };
+    const ENTITY: EntityProps<Self> = throwable_ball::entity_props();
 }
 
 impl SnowballEntity {
-    /// `Snowball.onHit`: breaks into particles on clients and disappears.
-    fn projectile_on_hit(&self, hit: &ProjectileHit) {
-        projectile::on_hit(self, hit);
-        // VANILLA CLIENT-LOCAL: entity event 3 shows the break particles.
-        self.broadcast_entity_event(EntityStatus::Death);
-        self.set_removed(RemovalReason::Discarded);
-    }
-
     fn projectile_on_hit_entity(&self, target: &SharedEntity, location: DVec3) {
-        projectile::on_hit_entity(self, target, location);
         let damage = if target.entity_type() == &vanilla_entities::BLAZE {
             BLAZE_HIT_DAMAGE
         } else {
             0.0
         };
-        let Some(world) = target.level() else {
-            return;
-        };
-        let Some(source) = self.projectile().thrown_damage() else {
-            return;
-        };
-        if target.hurt(&world, &source, damage) && damage > 0.0 && target.is_type::<Living<'_>>() {
-            let context = EnchantmentPostAttackContext::new(target, &source);
-            enchantment_helper::do_post_attack_effects_with_item_source(
-                &world,
-                target.as_ref(),
-                Some(self.throwable_item().item()),
-                &context,
-            );
-        }
+
+        throwable_ball::on_hit_entity(self, target, location, damage);
     }
 }
 
 impl ProjectileTable for SnowballEntity {
     const PROJECTILE: ProjectileProps<Self> = ProjectileProps {
-        on_hit: Self::projectile_on_hit,
+        on_hit: |ball, hit| throwable_ball::on_hit(ball, hit, None),
         on_hit_entity: Self::projectile_on_hit_entity,
         ..throwable::projectile_props()
     };

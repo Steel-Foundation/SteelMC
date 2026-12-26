@@ -14,6 +14,7 @@ mod component;
 pub mod fireball;
 pub mod hurting;
 pub mod throwable;
+pub(crate) mod throwable_ball;
 pub mod throwable_item;
 pub mod thrown_potion;
 pub mod wind_charge;
@@ -82,6 +83,16 @@ mod reverse_deflection {
 #[must_use]
 pub fn triangle_random(mode: f64, deviation: f64) -> f64 {
     mode + deviation * (rand::random::<f64>() - rand::random::<f64>())
+}
+
+const THROW_SOUND_PITCH_NUMERATOR: f32 = 0.4;
+const THROW_SOUND_PITCH_DIVISOR_MIN: f32 = 0.8;
+const THROW_SOUND_PITCH_VARIATION: f32 = 0.4;
+
+/// Pitch variation shared by projectile throws and ice ball impacts
+pub(crate) fn throw_sound_pitch() -> f32 {
+    THROW_SOUND_PITCH_NUMERATOR
+        / (rand::random::<f32>() * THROW_SOUND_PITCH_VARIATION + THROW_SOUND_PITCH_DIVISOR_MIN)
 }
 
 /// Result of a projectile move-vector raycast (vanilla `HitResult`).

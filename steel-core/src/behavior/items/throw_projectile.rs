@@ -11,19 +11,10 @@ use steel_registry::stat::vanilla_stat_types;
 
 use crate::behavior::context::UseItemContext;
 use crate::entity::prelude::*;
-use crate::entity::projectile::throwable_item;
+use crate::entity::projectile::{throw_sound_pitch, throwable_item};
 use crate::entity::{SharedEntity, spawn_throwable_item_projectile};
 use crate::player::Player;
 use crate::world::World;
-
-const THROW_PITCH_NUMERATOR: f32 = 0.4;
-const THROW_PITCH_DIVISOR_MIN: f32 = 0.8;
-const THROW_PITCH_VARIATION: f32 = 0.4;
-
-pub(super) fn throw_sound_pitch() -> f32 {
-    THROW_PITCH_NUMERATOR
-        / (rand::random::<f32>() * THROW_PITCH_VARIATION + THROW_PITCH_DIVISOR_MIN)
-}
 
 /// The per-item constants of vanilla's throw `use`.
 pub(super) struct ThrowParams {
