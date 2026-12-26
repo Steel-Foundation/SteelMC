@@ -230,11 +230,12 @@ fn domain_menu(
 ) -> Menu {
     let mut b = MenuBuilder::new(&vanilla_menu_types::GENERIC_9X6, container_id);
 
-    let domain_names: Vec<String> = server
+    let mut domain_names: Vec<String> = server
         .worlds
         .domain_names()
         .map(ToOwned::to_owned)
         .collect();
+    domain_names.sort_unstable();
     state.world_pages.resize(domain_names.len(), 0);
     let domain_range = page_range(&mut state.domain_page, domain_names.len(), DOMAINS_PER_PAGE);
     let domain_page = state.domain_page;
@@ -279,18 +280,13 @@ fn domain_menu(
 
                     g.paint(Rect::cell(0, 0), sign);
 
-                    let worlds = server.worlds.worlds_in_domain(domain_name);
+                    let worlds = sorted_worlds(server, domain_name);
                     let world_range = page_range(
                         &mut state.world_pages[domain_index],
                         worlds.len(),
                         WORLDS_PER_PAGE,
                     );
-                    let visible_worlds: Vec<Arc<World>> = worlds
-                        .iter()
-                        .skip(world_range.start)
-                        .take(WORLDS_PER_PAGE)
-                        .cloned()
-                        .collect();
+                    let visible_worlds = worlds[world_range.clone()].to_vec();
 
                     if world_range.start > 0 {
                         g.paint(
@@ -339,6 +335,30 @@ fn domain_menu(
         player,
         state,
     })
+}
+
+/// Returns the domain's worlds by dimension type, then by name.
+fn sorted_worlds(server: &Server, domain_name: &str) -> Vec<Arc<World>> {
+    let order = [
+        &vanilla_dimension_types::OVERWORLD,
+        &vanilla_dimension_types::OVERWORLD_CAVES,
+        &vanilla_dimension_types::THE_NETHER,
+        &vanilla_dimension_types::THE_END,
+    ];
+    let rank = |world: &World| {
+        order
+            .iter()
+            .position(|dimension_type| *dimension_type == world.dimension_type)
+            .unwrap_or(order.len())
+    };
+
+    let mut worlds = server.worlds.worlds_in_domain(domain_name);
+    worlds.sort_unstable_by(|a, b| {
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| a.key.path.cmp(&b.key.path))
+    });
+    worlds
 }
 
 fn icon(world: &Arc<World>, current_world: &Arc<World>) -> ItemStack {
