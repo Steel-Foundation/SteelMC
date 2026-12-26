@@ -135,7 +135,7 @@ pub fn atan2(mut y: f64, mut x: f64) -> f64 {
     theta
 }
 
-/// Heading in degrees using vanilla's double arithmetic with float-precision π.
+/// Heading in degrees using vanilla double arithmetic with floatprecision pi
 #[inline]
 #[must_use]
 pub fn atan2_degrees(y: f64, x: f64) -> f32 {
