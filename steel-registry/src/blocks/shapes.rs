@@ -1031,6 +1031,20 @@ pub fn face_rectangles_cover(
     )
 }
 
+#[inline]
+fn single_rect_covers_target(
+    rect: FaceRect,
+    target_min_a: f64,
+    target_max_a: f64,
+    target_min_b: f64,
+    target_max_b: f64,
+) -> bool {
+    rect.min_a <= target_min_a + FACE_EPSILON
+        && rect.max_a >= target_max_a - FACE_EPSILON
+        && rect.min_b <= target_min_b + FACE_EPSILON
+        && rect.max_b >= target_max_b - FACE_EPSILON
+}
+
 fn block_local_face_rectangles_cover(
     boxes: &[BlockLocalAabb],
     direction: Direction,
@@ -1039,6 +1053,25 @@ fn block_local_face_rectangles_cover(
     target_min_b: f64,
     target_max_b: f64,
 ) -> bool {
+    if boxes.is_empty() {
+        return false;
+    }
+    if boxes.len() == 1 {
+        let Some(rect) = face_rect_for_aabb(boxes[0], direction) else {
+            return false;
+        };
+        return rect.max_a > target_min_a
+            && rect.min_a < target_max_a
+            && rect.max_b > target_min_b
+            && rect.min_b < target_max_b
+            && single_rect_covers_target(
+                rect,
+                target_min_a,
+                target_max_a,
+                target_min_b,
+                target_max_b,
+            );
+    }
     let mut rects = FaceRectList::new();
     for &aabb in boxes {
         let Some(rect) = face_rect_for_aabb(aabb, direction) else {
@@ -1077,6 +1110,28 @@ pub fn offset_face_rectangles_cover(
     target_min_b: f64,
     target_max_b: f64,
 ) -> bool {
+    if shape.shape().is_empty() {
+        return false;
+    }
+    if shape.shape().len() == 1 {
+        let Some(aabb) = shape.iter().next() else {
+            return false;
+        };
+        let Some(rect) = face_rect_for_aabb(aabb, direction) else {
+            return false;
+        };
+        return rect.max_a > target_min_a
+            && rect.min_a < target_max_a
+            && rect.max_b > target_min_b
+            && rect.min_b < target_max_b
+            && single_rect_covers_target(
+                rect,
+                target_min_a,
+                target_max_a,
+                target_min_b,
+                target_max_b,
+            );
+    }
     let mut rects = FaceRectList::new();
     for aabb in shape.iter() {
         let Some(rect) = face_rect_for_aabb(aabb, direction) else {

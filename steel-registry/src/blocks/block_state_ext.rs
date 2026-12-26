@@ -96,6 +96,7 @@ impl BlockStateExt for BlockStateId {
         REGISTRY.blocks.get_map_color(*self)
     }
 
+    #[inline]
     fn get_block(&self) -> BlockRef {
         REGISTRY
             .blocks
@@ -107,6 +108,7 @@ impl BlockStateExt for BlockStateId {
         REGISTRY.blocks.with_properties_of(*self, source)
     }
 
+    #[inline]
     fn is_air(&self) -> bool {
         self.get_ticking_metadata().is_air()
     }
@@ -200,10 +202,12 @@ impl BlockStateExt for BlockStateId {
         REGISTRY.blocks.get_visual_shape_at(*self, pos)
     }
 
+    #[inline]
     fn get_light_emission(&self) -> u8 {
         REGISTRY.blocks.get_light_properties(*self).light_emission
     }
 
+    #[inline]
     fn get_light_dampening(&self) -> u8 {
         REGISTRY.blocks.get_light_properties(*self).light_dampening
     }
@@ -275,6 +279,7 @@ impl BlockStateExt for BlockStateId {
         REGISTRY.blocks.is_static_redstone_conductor(*self)
     }
 
+    #[inline]
     fn is_replaceable(&self) -> bool {
         self.get_block().config.replaceable
     }
