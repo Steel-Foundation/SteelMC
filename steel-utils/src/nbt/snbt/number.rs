@@ -46,22 +46,30 @@ fn parse_float_token(token: &str) -> Result<NbtTag, SnbtErrorKind> {
     };
     validate_float_underscore_placement(body)?;
     let body = normalize_number_digits(body)?;
-    let value = body
-        .parse::<f64>()
-        .map_err(|_| SnbtErrorKind::InvalidFloatingPoint)?;
-    if !value.is_finite() {
-        return Err(SnbtErrorKind::NonFiniteNumber);
-    }
 
     match kind {
         FloatKind::Float => {
-            let value = value as f32;
+            let value = body
+                .parse::<f32>()
+                .map_err(|_| SnbtErrorKind::InvalidFloatingPoint)?;
+
             if !value.is_finite() {
                 return Err(SnbtErrorKind::NonFiniteNumber);
             }
-            Ok(NbtTag::Float(value))
+
+            Ok(NbtTag::Float(if value == 0.0 { 0.0 } else { value }))
         }
-        FloatKind::Double => Ok(NbtTag::Double(value)),
+        FloatKind::Double => {
+            let value = body
+                .parse::<f64>()
+                .map_err(|_| SnbtErrorKind::InvalidFloatingPoint)?;
+
+            if !value.is_finite() {
+                return Err(SnbtErrorKind::NonFiniteNumber);
+            }
+
+            Ok(NbtTag::Double(if value == 0.0 { 0.0 } else { value }))
+        }
     }
 }
 

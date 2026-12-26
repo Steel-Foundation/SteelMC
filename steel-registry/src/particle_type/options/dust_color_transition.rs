@@ -2,12 +2,11 @@ use std::io::{Cursor, Result as IoResult};
 
 use simdnbt::owned::NbtCompound;
 
-use steel_utils::nbt::NbtNumeric;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, DowncastTypeKey, RgbColor};
 
 use crate::particle_type::ParticleOptions;
-use crate::particle_type::options::{MAX_SCALE, MIN_SCALE, get_tag, parse_rgb_color};
+use crate::particle_type::options::{MAX_SCALE, MIN_SCALE, get_tag, parse_rgb_color, parse_scale};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DustColorTransitionOptions {
@@ -22,7 +21,7 @@ impl DustColorTransitionOptions {
         Self {
             from_color,
             to_color,
-            scale: scale.clamp(0.01, 4.0),
+            scale: scale.clamp(MIN_SCALE, MAX_SCALE),
         }
     }
 
@@ -66,19 +65,11 @@ impl ParticleOptions for DustColorTransitionOptions {
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
         let from_color = parse_rgb_color(get_tag(nbt, "from_color")?)?;
         let to_color = parse_rgb_color(get_tag(nbt, "to_color")?)?;
-        let scale_tag = get_tag(nbt, "scale")?;
-        let scale = scale_tag
-            .codec_f32()
-            .ok_or_else(|| "'scale' value is not a number".to_owned())?;
-        if !scale.is_finite() || !(MIN_SCALE..=MAX_SCALE).contains(&scale) {
-            return Err(format!(
-                "'scale' value must be within range [{MIN_SCALE};{MAX_SCALE}]: {scale}"
-            ));
-        }
+
         Ok(Self::new(
             RgbColor::new(from_color),
             RgbColor::new(to_color),
-            scale,
+            parse_scale(nbt)?,
         ))
     }
 }

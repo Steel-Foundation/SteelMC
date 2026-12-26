@@ -20,6 +20,7 @@ use simdnbt::owned::{NbtCompound, NbtTag};
 use text_components::nbt::ToSNBT;
 
 use steel_utils::Identifier;
+use steel_utils::java::float_to_string;
 use steel_utils::nbt::{NbtNumeric, nbt_collection_values};
 
 pub use block::BlockParticleOption;
@@ -50,6 +51,25 @@ fn get_tag<'a>(nbt: &'a NbtCompound, key: &str) -> Result<&'a NbtTag, String> {
     };
     Ok(tag)
 }
+
+fn parse_scale(nbt: &NbtCompound) -> Result<f32, String> {
+    let scale = get_tag(nbt, "scale")?
+        .codec_f32()
+        .ok_or_else(|| "Not a number".to_owned())?;
+
+    if !(MIN_SCALE..=MAX_SCALE).contains(&scale) {
+        let min = float_to_string(MIN_SCALE);
+        let max = float_to_string(MAX_SCALE);
+
+        return Err(format!(
+            "Value must be within range [{min};{max}]: {}",
+            float_to_string(scale)
+        ));
+    }
+
+    Ok(scale)
+}
+
 fn parse_packed_color(tag: &NbtTag, has_alpha: bool) -> Result<i32, String> {
     if let Some(packed) = tag.codec_i32() {
         return Ok(packed);
