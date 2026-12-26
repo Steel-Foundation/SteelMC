@@ -30,6 +30,7 @@ const DEFAULT_PREGEN_WINDOW_SIZE: i32 = 32;
 const PREGEN_ACTIVE_WINDOWS: usize = 2;
 const PREGEN_UNLOAD_BACKPRESSURE_HIGH: usize = 8192;
 const PREGEN_UNLOAD_BACKPRESSURE_LOW: usize = 4096;
+const PREGEN_SCHEDULING_INTERVAL: Duration = Duration::from_millis(10);
 const FULL_DEPENDENCY_RADIUS: i32 = GENERATION_PYRAMID
     .get_step_to(ChunkStatus::Full)
     .accumulated_dependencies
@@ -414,6 +415,8 @@ async fn generate_pregen(
     let mut completed = 0usize;
     let mut unload_backpressure = false;
     let mut peak_unloading_chunks = 0usize;
+    let mut needs_scheduling = true;
+    let mut last_scheduling = Instant::now();
     let start = Instant::now();
 
     log::info!(
@@ -428,39 +431,48 @@ async fn generate_pregen(
             return false;
         }
 
-        drain_pregen_broadcasts(world);
-        world.chunk_map.advance_scheduling();
-        peak_unloading_chunks = peak_unloading_chunks.max(world.chunk_map.unloading_chunks.len());
-        update_unload_backpressure(world, &mut unload_backpressure);
+        // Register before polling so any Full publication during this pass wakes us immediately.
+        let full_published = world.chunk_map.full_publication_notified();
+        tokio::pin!(full_published);
+        full_published.as_mut().enable();
+
+        if needs_scheduling || last_scheduling.elapsed() >= PREGEN_SCHEDULING_INTERVAL {
+            advance_pregen_scheduling(
+                world,
+                &mut last_scheduling,
+                &mut peak_unloading_chunks,
+                &mut unload_backpressure,
+            );
+            needs_scheduling = false;
+        }
 
         for active in &mut active_windows {
             active.poll(world);
         }
 
-        if !unload_backpressure {
-            let newly_ready_count = active_windows
-                .iter()
-                .filter(|active| active.ready && !active.counted)
-                .count();
-            for _ in 0..newly_ready_count {
-                activate_next_window(world, &mut pending_windows, &mut active_windows);
-            }
-        }
-
+        let mut windows_changed = false;
         for active in &mut active_windows {
             if active.ready && !active.counted {
                 completed += active.window.chunk_count();
                 active.counted = true;
+                windows_changed = true;
             }
         }
         if !unload_backpressure {
-            fill_active_windows(world, &mut pending_windows, &mut active_windows);
+            windows_changed |=
+                fill_active_windows(world, &mut pending_windows, &mut active_windows);
         }
-        drain_pregen_broadcasts(world);
-        world.chunk_map.advance_scheduling();
-        release_unneeded_completed_windows(world, &mut active_windows);
-        peak_unloading_chunks = peak_unloading_chunks.max(world.chunk_map.unloading_chunks.len());
-        update_unload_backpressure(world, &mut unload_backpressure);
+        if windows_changed {
+            windows_changed |= release_unneeded_completed_windows(&mut active_windows);
+        }
+        if windows_changed {
+            advance_pregen_scheduling(
+                world,
+                &mut last_scheduling,
+                &mut peak_unloading_chunks,
+                &mut unload_backpressure,
+            );
+        }
 
         if completed == total_chunks {
             break;
@@ -469,39 +481,26 @@ async fn generate_pregen(
         if pregen_size.side_length > VANILLA_PLAYER_SPAWN_SIZE_CHUNKS
             && last_report.elapsed() >= Duration::from_secs(5)
         {
-            let report_elapsed = last_report.elapsed().as_secs_f64();
-            let ready_in_active = active_windows
-                .iter()
-                .filter(|active| !active.counted)
-                .map(|active| active.ready_chunks)
-                .sum::<usize>();
-            let current_completed = (completed + ready_in_active).min(total_chunks);
-            let elapsed = start.elapsed().as_secs_f64();
-            let chunks_per_sec = if elapsed > 0.0 {
-                (current_completed.saturating_sub(last_completed)) as f64 / report_elapsed
-            } else {
-                0.0
-            };
-            let percent = (current_completed as f64 / total_chunks as f64) * 100.0;
-            let remaining = total_chunks.saturating_sub(current_completed);
-            let eta = if chunks_per_sec > 0.0 && remaining > 0 {
-                remaining as f64 / chunks_per_sec
-            } else {
-                0.0
-            };
-            log::info!(
-                "Progress: {current_completed}/{total_chunks} ({percent:.1}%), {chunks_per_sec:.1} chunks/s, ETA: {eta:.0}s",
+            report_pregen_progress(
+                &active_windows,
+                completed,
+                total_chunks,
+                start,
+                &mut last_report,
+                &mut last_completed,
             );
-            last_report = Instant::now();
-            last_completed = current_completed;
         }
 
+        let remaining_sched = PREGEN_SCHEDULING_INTERVAL.saturating_sub(last_scheduling.elapsed());
         tokio::select! {
             () = cancel_token.cancelled() => {
                 release_all_windows(world, &mut active_windows);
                 return false;
             }
-            () = sleep(Duration::from_millis(10)) => {}
+            () = &mut full_published => {}
+            () = sleep(remaining_sched) => {
+                needs_scheduling = true;
+            }
         }
     }
 
@@ -531,8 +530,58 @@ fn update_unload_backpressure(world: &Arc<World>, unload_backpressure: &mut bool
     }
 }
 
+fn report_pregen_progress(
+    active_windows: &[ActivePregenWindow],
+    completed: usize,
+    total_chunks: usize,
+    start: Instant,
+    last_report: &mut Instant,
+    last_completed: &mut usize,
+) {
+    let report_elapsed = last_report.elapsed().as_secs_f64();
+    let ready_in_active = active_windows
+        .iter()
+        .filter(|active| !active.counted)
+        .map(|active| active.ready_chunks)
+        .sum::<usize>();
+    let current_completed = (completed + ready_in_active).min(total_chunks);
+    let elapsed = start.elapsed().as_secs_f64();
+    let chunks_per_sec = if elapsed > 0.0 {
+        (current_completed.saturating_sub(*last_completed)) as f64 / report_elapsed
+    } else {
+        0.0
+    };
+    let percent = (current_completed as f64 / total_chunks as f64) * 100.0;
+    let remaining = total_chunks.saturating_sub(current_completed);
+    let eta = if chunks_per_sec > 0.0 && remaining > 0 {
+        remaining as f64 / chunks_per_sec
+    } else {
+        0.0
+    };
+    log::info!(
+        "Progress: {current_completed}/{total_chunks} ({percent:.1}%), {chunks_per_sec:.1} chunks/s, ETA: {eta:.0}s",
+    );
+    *last_report = Instant::now();
+    *last_completed = current_completed;
+}
+
+fn advance_pregen_scheduling(
+    world: &Arc<World>,
+    last_scheduling: &mut Instant,
+    peak_unloading_chunks: &mut usize,
+    unload_backpressure: &mut bool,
+) {
+    world.chunk_map.advance_scheduling();
+    drain_pregen_broadcasts(world);
+    *last_scheduling = Instant::now();
+    *peak_unloading_chunks = (*peak_unloading_chunks).max(world.chunk_map.unloading_chunks.len());
+    update_unload_backpressure(world, unload_backpressure);
+}
+
 fn drain_pregen_broadcasts(world: &Arc<World>) {
-    world.chunk_map.broadcast_changed_chunks();
+    if !world.chunk_map.chunks_to_broadcast.lock().is_empty() {
+        world.chunk_map.broadcast_changed_chunks();
+    }
 }
 
 fn total_chunks(side_length: i32) -> usize {
@@ -544,12 +593,15 @@ fn fill_active_windows(
     world: &Arc<World>,
     pending_windows: &mut VecDeque<PregenWindow>,
     active_windows: &mut Vec<ActivePregenWindow>,
-) {
+) -> bool {
+    let mut activated = false;
     while active_windows.iter().filter(|active| !active.ready).count() < PREGEN_ACTIVE_WINDOWS {
         if !activate_next_window(world, pending_windows, active_windows) {
             break;
         }
+        activated = true;
     }
+    activated
 }
 
 fn activate_next_window(
@@ -565,10 +617,8 @@ fn activate_next_window(
     true
 }
 
-fn release_unneeded_completed_windows(
-    world: &Arc<World>,
-    active_windows: &mut Vec<ActivePregenWindow>,
-) {
+fn release_unneeded_completed_windows(active_windows: &mut Vec<ActivePregenWindow>) -> bool {
+    let before = active_windows.len();
     let incomplete_windows = active_windows
         .iter()
         .filter(|active| !active.ready)
@@ -587,7 +637,7 @@ fn release_unneeded_completed_windows(
             .any(|window| protected.overlaps(window.protected_rect()))
     });
 
-    world.chunk_map.advance_scheduling();
+    active_windows.len() != before
 }
 
 fn release_all_windows(world: &Arc<World>, active_windows: &mut Vec<ActivePregenWindow>) {
