@@ -6,6 +6,7 @@ use std::{
 };
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use tokio::sync::{Notify, futures::Notified};
 
 use steel_utils::{ChunkPos, locks::SyncMutex};
 
@@ -21,6 +22,7 @@ const ENTITY_TICKING_FULL_COUNT: u8 = 25;
 #[derive(Default)]
 pub(crate) struct FullPublicationQueue {
     pending: SyncMutex<Vec<FullPublication>>,
+    notify: Notify,
 }
 
 impl FullPublicationQueue {
@@ -29,6 +31,11 @@ impl FullPublicationQueue {
             pos: holder.get_pos(),
             holder: Arc::downgrade(holder),
         });
+        self.notify.notify_one();
+    }
+
+    pub(crate) fn notified(&self) -> Notified<'_> {
+        self.notify.notified()
     }
 
     pub(crate) fn drain(&self) -> Vec<FullPublication> {
