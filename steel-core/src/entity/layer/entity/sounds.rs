@@ -54,8 +54,8 @@ pub trait EntitySounds: Entity {
 
     /// Plays a data-driven sound, staying silent when it is absent.
     fn play_optional_sound(&self, sound: Option<&SoundEventHolder>, volume: f32, pitch: f32) {
-        if let Some(sound) = sound.and_then(SoundEventHolder::registry_ref) {
-            self.play_sound(sound, volume, pitch);
+        if let Some(sound) = sound {
+            self.play_sound_holder(sound, volume, pitch);
         }
     }
 
@@ -148,14 +148,24 @@ pub fn swim_sound<E: Entity + ?Sized>(_entity: &E) -> SoundEventRef {
     &sound_events::ENTITY_GENERIC_SWIM
 }
 
-/// `Entity`'s [`EntityProps::play_sound`].
+/// Adapts a registered sound to the entity holder playback
 pub fn play_sound<E: Entity + ?Sized>(entity: &E, sound: SoundEventRef, volume: f32, pitch: f32) {
+    entity.play_sound_holder(&SoundEventHolder::registry(sound), volume, pitch);
+}
+
+/// Base playback for registered and inline sounds.
+pub fn play_sound_holder<E: Entity + ?Sized>(
+    entity: &E,
+    sound: &SoundEventHolder,
+    volume: f32,
+    pitch: f32,
+) {
     if entity.is_silent() {
         return;
     }
 
     if let Some(world) = entity.level() {
-        world.play_sound_at(
+        world.play_sound_holder_at(
             sound,
             entity.sound_source(),
             entity.position(),

@@ -1,6 +1,7 @@
 //! `Player`'s overrides of the entity properties.
 
 use steel_registry::blocks::shapes::OffsetVoxelShape;
+use steel_registry::sound_event::SoundEventHolder;
 use steel_registry::vanilla_blocks;
 use steel_registry::vanilla_game_rules::PLAYERS_NETHER_PORTAL_DEFAULT_DELAY;
 use steel_utils::TICKS_PER_SECOND;
@@ -83,7 +84,7 @@ impl EntityTable for Player {
         may_interact: |entity, world, pos| world.may_interact(entity, pos),
         is_swimming: Self::is_swimming,
         sound_source: |_| SoundSource::Players,
-        play_sound: Self::entity_play_sound,
+        play_sound_holder: Self::entity_play_sound_holder,
         swim_sound: |_| &sound_events::ENTITY_PLAYER_SWIM,
         play_step_sound: Self::entity_play_step_sound,
         movement_emission: Self::entity_movement_emission,
@@ -423,9 +424,9 @@ impl Player {
     }
 
     /// Matches vanilla `Player.playSound`, which excludes the source player.
-    fn entity_play_sound(&self, sound: SoundEventRef, volume: f32, pitch: f32) {
+    fn entity_play_sound_holder(&self, sound: &SoundEventHolder, volume: f32, pitch: f32) {
         if let Some(world) = self.level() {
-            world.play_sound_at(
+            world.play_sound_holder_at(
                 sound,
                 self.sound_source(),
                 self.position(),

@@ -243,17 +243,18 @@ fn removed_entity_ids(packet: &EncodedPacket) -> Vec<i32> {
     entity_ids
 }
 
+fn sound_packet_payload(packet: &EncodedPacket) -> Option<Cursor<&[u8]>> {
+    let mut cursor = Cursor::new(packet.encoded_data.as_slice());
+    VarInt::read(&mut cursor).ok()?;
+
+    (VarInt::read(&mut cursor).ok()?.0 == C_SOUND).then_some(cursor)
+}
+
 fn sound_packet_ids(packets: &[EncodedPacket]) -> Vec<i32> {
     packets
         .iter()
-        .filter_map(|packet| {
-            let mut cursor = Cursor::new(packet.encoded_data.as_slice());
-            VarInt::read(&mut cursor).ok()?;
-            if VarInt::read(&mut cursor).ok()?.0 != C_SOUND {
-                return None;
-            }
-            Some(VarInt::read(&mut cursor).ok()?.0)
-        })
+        .filter_map(sound_packet_payload)
+        .filter_map(|mut cursor| VarInt::read(&mut cursor).ok().map(|id| id.0))
         .collect()
 }
 

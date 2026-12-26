@@ -66,7 +66,6 @@ use steel_registry::game_rules::GameRuleRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
 use steel_registry::particle_type::{BlockParticleOption, ParticleData};
-use steel_registry::sound_event::SoundEventRef;
 use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_entity_data::PlayerEntityData;
