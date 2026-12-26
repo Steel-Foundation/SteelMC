@@ -1,10 +1,10 @@
 use super::{
     Arc, ChunkGenerationTask, ChunkHolder, ChunkMap, ChunkPos, ChunkStatus, ChunkTicketLevel,
     FullNeighborhoodCounts, FullNeighborhoodError, FullNeighborhoodIndex, FullPublication,
-    FxHashMap, GENERATION_THREAD_MULTIPLE, GenerationTaskPriority, Instant, LoadLevelChange,
-    Ordering, PackedChunkPos, PostProcessGenerationError, ReadinessReconcileResult,
-    RunningGenerationTaskPermit, TickableChunk, TickingChunkSnapshot, TickingReadiness,
-    TickingReadinessCandidate, instrument, is_block_ticking, is_entity_ticking, is_full,
+    FxHashMap, GENERATION_THREAD_MULTIPLE, Instant, LoadLevelChange, Ordering, PackedChunkPos,
+    PostProcessGenerationError, ReadinessReconcileResult, RunningGenerationTaskPermit,
+    TickableChunk, TickingChunkSnapshot, TickingReadiness, TickingReadinessCandidate, instrument,
+    is_block_ticking, is_entity_ticking, is_full,
 };
 use crate::chunk::{chunk_generation_task::GenerationTaskBatch, chunk_ticket_manager::full_status};
 
@@ -36,13 +36,8 @@ impl ChunkMap {
             return;
         }
 
-        let mut pending = self.pending_generation_tasks.lock();
-        if pending.is_empty() {
-            return;
-        }
-
-        pending.retain(|task| !task.is_cancelled());
-        if pending.is_empty() {
+        let mut queue = self.pending_generation_tasks.lock();
+        if queue.is_empty() {
             return;
         }
 
@@ -51,7 +46,7 @@ impl ChunkMap {
         let available_slots = max_running_tasks.saturating_sub(running_tasks);
         if available_slots == 0 {
             tracing::trace!(
-                pending = pending.len(),
+                pending = queue.len(),
                 running_tasks,
                 max_running_tasks,
                 "Generation task cap reached"
@@ -59,22 +54,33 @@ impl ChunkMap {
             return;
         }
 
-        let task_count = pending.len().min(available_slots);
-        if task_count < pending.len() {
-            pending.sort_by_cached_key(|task| Self::generation_task_priority(task));
+        let tasks = if queue.len() <= available_slots {
+            queue.drain_live()
+        } else {
+            let mut tasks = Vec::with_capacity(available_slots);
+            while tasks.len() < available_slots {
+                let Some(task) = queue.pop() else {
+                    break;
+                };
+                tasks.push(task);
+            }
+            tasks
+        };
+        let task_count = tasks.len();
+        if task_count == 0 {
+            return;
         }
 
         tracing::trace!(
             task_count,
-            pending = pending.len(),
+            pending = queue.len(),
             running_tasks,
             max_running_tasks,
             "Running generation tasks"
         );
-        let tasks = pending.drain(..task_count).collect::<Vec<_>>();
         self.running_generation_tasks
-            .fetch_add(tasks.len(), Ordering::AcqRel);
-        drop(pending); // Release lock before spawning
+            .fetch_add(task_count, Ordering::AcqRel);
+        drop(queue); // Release lock before spawning
 
         for task in tasks {
             let permit = RunningGenerationTaskPermit {
@@ -93,11 +99,6 @@ impl ChunkMap {
 
     pub(crate) fn max_running_generation_tasks(&self) -> usize {
         self.generation_pool.current_num_threads().max(1) * GENERATION_THREAD_MULTIPLE
-    }
-
-    pub(super) fn generation_task_priority(task: &ChunkGenerationTask) -> GenerationTaskPriority {
-        let holder = task.center_holder();
-        GenerationTaskPriority::for_levels(holder.load_level(), holder.simulation_level())
     }
 
     /// Updates scheduling for a chunk based on its new level.
@@ -141,10 +142,18 @@ impl ChunkMap {
             return None;
         };
 
-        let old = chunk_holder.swap_load_level(level);
-        if initialize_simulation {
-            chunk_holder.set_simulation_level(self.scheduling.simulation_level(pos));
-        }
+        let simulation = initialize_simulation.then(|| self.scheduling.simulation_level(pos));
+        let old = {
+            let mut queue = self.pending_generation_tasks.lock();
+            let old = chunk_holder.swap_load_level(level);
+            if let Some(simulation) = simulation {
+                chunk_holder.set_simulation_level(simulation);
+            }
+            if old != Some(level) || initialize_simulation {
+                queue.reprioritize(pos);
+            }
+            old
+        };
         if old != Some(level) {
             chunk_holder.update_highest_allowed_status(Some(level));
         }
@@ -167,7 +176,11 @@ impl ChunkMap {
     /// Tears an active holder down and moves it to `unloading_chunks` for deferred unload.
     fn begin_chunk_unload(&self, pos: ChunkPos, chunk_holder: &Arc<ChunkHolder>) {
         chunk_holder.begin_unloading();
-        chunk_holder.cancel_generation_task();
+        if let Some(task) = chunk_holder.cancel_generation_task() {
+            // Eagerly drop the cancelled task from the pending queue so its
+            // holder cache is released now, not when it reaches the front.
+            self.remove_pending_generation_task(&task);
+        }
         chunk_holder.clear_load_level();
         chunk_holder.set_simulation_level(None);
         chunk_holder.update_highest_allowed_status(None);
