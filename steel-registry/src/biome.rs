@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use simdnbt::ToNbtTag;
 use simdnbt::owned::NbtTag;
 
@@ -26,12 +26,21 @@ pub struct Biome {
     pub features: Vec<Vec<Identifier>>,
     /// Cached registry ID, set during registration for O(1) lookup on hot paths.
     pub id: OnceLock<usize>,
+    /// Feature keys flattened for O(1) membership checks in feature decoration.
+    pub feature_lookup: OnceLock<FxHashSet<Identifier>>,
 }
 
 impl Biome {
     /// Returns `true` if this biome is tagged with the given tag.
     pub fn has_tag(&'static self, tag: &(impl TagQuery<Self> + ?Sized)) -> bool {
         REGISTRY.biomes.is_in_tag(self, tag)
+    }
+
+    /// Returns whether this biome's feature lists contain `feature`.
+    pub fn has_feature(&self, feature: &Identifier) -> bool {
+        self.feature_lookup
+            .get_or_init(|| self.features.iter().flatten().cloned().collect())
+            .contains(feature)
     }
 }
 

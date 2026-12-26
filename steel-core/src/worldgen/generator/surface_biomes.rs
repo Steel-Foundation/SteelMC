@@ -384,15 +384,28 @@ impl<'a, 'b> FuzzedBiomeColumn<'a, 'b> {
         }
     }
 
-    /// resolve below the preliminary surface using y and a shared biome class
-    pub(super) fn below_preliminary_outcome(&mut self, block_y: i32) -> PartialSurfaceOutcome {
+    /// Resolve below the preliminary surface using y and a shared biome class.
+    /// Also returns a biome id equivalent to [`Self::get_for_surface_rule`].
+    pub(super) fn below_preliminary_outcome(
+        &mut self,
+        block_y: i32,
+    ) -> (PartialSurfaceOutcome, Option<u16>) {
         let Some(classes) = self.quarts.classes else {
-            return PartialSurfaceOutcome::Evaluate;
+            return (PartialSurfaceOutcome::Evaluate, None);
         };
-        self.uniform_group_biome(block_y)
-            .map_or(PartialSurfaceOutcome::Evaluate, |biome| {
-                classes.below_preliminary_outcome(biome.class, block_y)
-            })
+        let biome = if let Some(biome) = self.uniform_group_biome(block_y) {
+            biome
+        } else {
+            let id = self.get(block_y);
+            let Some(class) = classes.class(id) else {
+                return (PartialSurfaceOutcome::Evaluate, Some(id));
+            };
+            UniformBiome { id, class }
+        };
+        (
+            classes.below_preliminary_outcome(biome.class, block_y),
+            Some(biome.id),
+        )
     }
 
     /// The group's shared-class candidate biome, if its 8 candidates agree.

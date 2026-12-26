@@ -44,6 +44,8 @@ pub struct SurfaceRuleContext<'a> {
     ore_vein_results: &'a [Option<BlockStateId>],
     /// Lazily computed temperature condition value.
     cold_enough_to_snow: Option<bool>,
+    /// Cached 3D condition noise for this block position.
+    condition_noise_3d: Cell<Option<(usize, f64)>>,
 }
 
 impl<'a> SurfaceRuleContext<'a> {
@@ -87,6 +89,7 @@ impl<'a> SurfaceRuleContext<'a> {
             block_states,
             ore_vein_results: &[],
             cold_enough_to_snow: None,
+            condition_noise_3d: Cell::new(None),
         }
     }
 
@@ -104,11 +107,19 @@ impl<'a> SurfaceRuleContext<'a> {
             .get(noise_index, self.system, self.block_x, self.block_z)
     }
 
-    /// Returns an uncached surface condition noise value sampled at this block.
+    /// Returns a surface condition noise value sampled at this block.
     #[must_use]
     pub fn condition_noise_3d(&self, noise_index: usize) -> f64 {
-        self.system
-            .condition_noise_3d(noise_index, self.block_x, self.block_y, self.block_z)
+        if let Some((cached_index, value)) = self.condition_noise_3d.get()
+            && cached_index == noise_index
+        {
+            return value;
+        }
+        let value =
+            self.system
+                .condition_noise_3d(noise_index, self.block_x, self.block_y, self.block_z);
+        self.condition_noise_3d.set(Some((noise_index, value)));
+        value
     }
 
     /// Returns a pre-resolved block state emitted by the generated surface rule.

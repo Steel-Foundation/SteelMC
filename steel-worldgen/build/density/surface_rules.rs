@@ -492,7 +492,8 @@ impl SurfaceRuleTranspiler {
                 let then_run = self.partial_rule(then_run);
                 quote! { #path::Condition(#condition, &#then_run) }
             }
-            SurfaceRuleJson::OreVein(_) | SurfaceRuleJson::Bandlands {} => quote! { #path::Opaque },
+            SurfaceRuleJson::OreVein(_) => quote! { #path::OreVein },
+            SurfaceRuleJson::Bandlands {} => quote! { #path::Opaque },
         }
     }
 
