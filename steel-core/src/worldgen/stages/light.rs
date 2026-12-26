@@ -4,24 +4,23 @@ use steel_utils::SectionPos;
 
 use super::leaf_distance::resolve_generated_leaf_distances;
 use crate::chunk::{
-    chunk_generation_task::ChunkHolderCache,
     chunk_holder::ChunkHolder,
+    chunk_holder_cache::ChunkHolderCache,
     chunk_pyramid::ChunkStep,
     light::{
         BlockLightChunkEdgeChecks, LightCacheLayout, LightCacheSetupRadius, LightLayer,
-        LightSectionRange, LightWorkset, SkyLightChunkEdgeChecks, check_block_light_chunk_edges,
-        check_sky_light_chunk_edges, force_load_block_light_chunk, force_load_sky_light_chunk,
-        propagate_block_light_chunk, propagate_sky_light_chunk,
+        LightSectionRange, LightWorkset, SkyLightChunkEdgeChecks, propagate_block_light_chunk,
+        propagate_sky_light_chunk,
     },
     status::ChunkStatus,
 };
 use crate::worldgen::generator::context::WorldGenContext;
 
 pub(crate) fn initialize(
-    _context: Arc<WorldGenContext>,
+    _context: &WorldGenContext,
     _step: &ChunkStep,
     _cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let Some(chunk) = holder.try_chunk(ChunkStatus::Features) else {
         panic!("Chunk not found at status Features");
@@ -31,33 +30,18 @@ pub(crate) fn initialize(
 }
 
 pub(crate) fn generate(
-    context: Arc<WorldGenContext>,
+    context: &WorldGenContext,
     _step: &ChunkStep,
     cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
+    holder: &Arc<ChunkHolder>,
 ) {
     let (sky_updates, block_updates) = run_light_stage(
         cache,
         holder.as_ref(),
         context.world().dimension_type.has_skylight,
     );
-    publish_light_updates(&context, LightLayer::Sky, sky_updates);
-    publish_light_updates(&context, LightLayer::Block, block_updates);
-}
-
-pub(crate) fn load(
-    context: Arc<WorldGenContext>,
-    _step: &ChunkStep,
-    cache: &Arc<ChunkHolderCache>,
-    holder: Arc<ChunkHolder>,
-) {
-    let (sky_updates, block_updates) = run_loaded_light_stage(
-        cache,
-        holder.as_ref(),
-        context.world().dimension_type.has_skylight,
-    );
-    publish_light_updates(&context, LightLayer::Sky, sky_updates);
-    publish_light_updates(&context, LightLayer::Block, block_updates);
+    publish_light_updates(context, LightLayer::Sky, sky_updates);
+    publish_light_updates(context, LightLayer::Block, block_updates);
 }
 
 fn run_light_stage(
@@ -114,65 +98,6 @@ fn run_light_stage(
     (sky_updates, block_result.updated_sections)
 }
 
-fn run_loaded_light_stage(
-    cache: &ChunkHolderCache,
-    holder: &ChunkHolder,
-    has_skylight: bool,
-) -> (Vec<SectionPos>, Vec<SectionPos>) {
-    let center = holder.get_pos();
-    assert!(
-        holder.try_chunk(ChunkStatus::Light).is_some(),
-        "Chunk not found at status Light"
-    );
-
-    let Ok(range) = LightSectionRange::from_world_height(holder.min_y(), holder.height()) else {
-        panic!("invalid world height for loaded light stage");
-    };
-
-    let layout = LightCacheLayout::new(center, range);
-    let Ok(workset) = LightWorkset::setup(
-        layout,
-        LightCacheSetupRadius::Full,
-        true,
-        |pos| {
-            let holder = cache.try_get(pos.0.x, pos.0.y)?;
-            holder
-                .try_chunk(ChunkStatus::Light)
-                .is_some()
-                .then(|| Arc::clone(holder))
-        },
-        |_| true,
-    ) else {
-        panic!("required loaded light-stage chunk is missing");
-    };
-
-    let mut sky_updates = if has_skylight {
-        match force_load_sky_light_chunk(&workset) {
-            Ok(result) => result.updated_sections,
-            Err(error) => panic!("loaded sky light force-load failed: {error:?}"),
-        }
-    } else {
-        Vec::new()
-    };
-    let mut block_updates = match force_load_block_light_chunk(&workset) {
-        Ok(result) => result.updated_sections,
-        Err(error) => panic!("loaded block light force-load failed: {error:?}"),
-    };
-
-    if has_skylight {
-        match check_sky_light_chunk_edges(&workset) {
-            Ok(result) => sky_updates.extend(result.updated_sections),
-            Err(error) => panic!("loaded sky light edge validation failed: {error:?}"),
-        }
-    }
-    match check_block_light_chunk_edges(&workset) {
-        Ok(result) => block_updates.extend(result.updated_sections),
-        Err(error) => panic!("loaded block light edge validation failed: {error:?}"),
-    }
-
-    (sky_updates, block_updates)
-}
-
 fn publish_light_updates(
     context: &WorldGenContext,
     layer: LightLayer,
@@ -203,7 +128,6 @@ mod tests {
     use crate::chunk::{
         Chunk,
         chunk_ticket_manager::ChunkTicketLevel,
-        light::{LightSection, LightSectionData},
         section::{ChunkSection, Sections},
         status::ChunkStatus,
     };
@@ -258,31 +182,6 @@ mod tests {
             panic!("test chunk should be available");
         };
         chunk.light().get_light_value(layer, pos)
-    }
-
-    fn set_visible_light(
-        holder: &ChunkHolder,
-        layer: LightLayer,
-        section_y: i32,
-        x: usize,
-        y: usize,
-        z: usize,
-        level: u8,
-    ) {
-        let Some(chunk) = holder.try_chunk(ChunkStatus::Empty) else {
-            panic!("test chunk should be available");
-        };
-        let mut light = chunk.light_mut();
-        let storage = match layer {
-            LightLayer::Sky => &mut light.sky,
-            LightLayer::Block => &mut light.block,
-        };
-        let Some(target) = storage.section_mut(section_y) else {
-            panic!("test section should be inside light range");
-        };
-        let mut data = LightSectionData::homogeneous(0);
-        data.set(x, y, z, level);
-        *target = LightSection::visible(data);
     }
 
     fn schedule_proto_ticks(holder: &ChunkHolder, leaf_pos: BlockPos, other_pos: BlockPos) {
@@ -408,63 +307,5 @@ mod tests {
         };
         assert_eq!(fluid_ticks.len(), 1);
         assert!(!chunk.sections.sections[0].read().is_randomly_ticking());
-    }
-
-    #[test]
-    fn loaded_light_stage_preserves_persisted_interior_block_light() {
-        init_tests();
-        let center_pos = ChunkPos::new(0, 0);
-        let block_pos = BlockPos::new(8, 1, 8);
-        let mut section = ChunkSection::new_empty();
-        section.set_block_state(0, 0, 0, vanilla_blocks::STONE.default_state());
-        let center_holder = holder_with_section(center_pos, ChunkStatus::Light, section);
-        set_visible_light(&center_holder, LightLayer::Block, 0, 8, 1, 8, 7);
-        let cache = cache_with_center(center_pos, &center_holder, ChunkStatus::Light);
-
-        let (sky_updates, _block_updates) = run_loaded_light_stage(&cache, &center_holder, false);
-
-        assert_eq!(sky_updates.len(), 0);
-        assert_eq!(light_value(&center_holder, LightLayer::Block, block_pos), 7);
-    }
-
-    #[test]
-    fn loaded_light_stage_keeps_pending_leaf_ticks() {
-        init_tests();
-        let center_pos = ChunkPos::new(0, 0);
-        let leaf_pos = BlockPos::new(8, 8, 8);
-        let mut section = ChunkSection::new_empty();
-        section.set_block_state(8, 8, 8, vanilla_blocks::OAK_LEAVES.default_state());
-        let center_holder = holder_with_section(center_pos, ChunkStatus::Light, section);
-        let Some(chunk) = center_holder.try_chunk(ChunkStatus::Empty) else {
-            panic!("test chunk should be available");
-        };
-        chunk.schedule_block_tick(leaf_pos, &vanilla_blocks::OAK_LEAVES, TickPriority::Normal);
-        let cache = cache_with_center(center_pos, &center_holder, ChunkStatus::Light);
-
-        let _ = run_loaded_light_stage(&cache, &center_holder, false);
-
-        let Some(chunk) = center_holder.try_chunk(ChunkStatus::Empty) else {
-            panic!("test chunk should be available");
-        };
-        let Some(block_ticks) = chunk.scheduled_ticks.pending_block_snapshot() else {
-            panic!("proto chunk scheduled ticks should remain pending");
-        };
-        assert_eq!(block_ticks.len(), 1);
-    }
-
-    #[test]
-    fn loaded_light_stage_validates_persisted_sky_light() {
-        init_tests();
-        let center_pos = ChunkPos::new(0, 0);
-        let sky_pos = BlockPos::new(8, 15, 8);
-        let mut section = ChunkSection::new_empty();
-        section.set_block_state(0, 0, 0, vanilla_blocks::STONE.default_state());
-        let center_holder = holder_with_section(center_pos, ChunkStatus::Light, section);
-        set_visible_light(&center_holder, LightLayer::Sky, 0, 8, 15, 8, 15);
-        let cache = cache_with_center(center_pos, &center_holder, ChunkStatus::Light);
-
-        let _ = run_loaded_light_stage(&cache, &center_holder, true);
-
-        assert_eq!(light_value(&center_holder, LightLayer::Sky, sky_pos), 15);
     }
 }

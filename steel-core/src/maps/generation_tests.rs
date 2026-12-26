@@ -186,7 +186,7 @@ impl MapWorld {
             .expect("world");
         let jobs = Arc::new(ServerJobQueue::new());
         *world.loot_jobs.write() = Arc::downgrade(&jobs);
-        world.chunk_map.start_generation_refill_loop();
+        world.chunk_map.start_generation_scheduler();
         Self {
             world,
             runtime,
@@ -254,7 +254,7 @@ impl MapWorld {
     }
 
     async fn stop_generation(&self) {
-        self.world.chunk_map.stop_generation_refill_loop();
+        self.world.chunk_map.stop_generation_scheduler();
         self.world.chunk_map.task_tracker.close();
         self.world.chunk_map.task_tracker.wait().await;
     }
@@ -337,7 +337,7 @@ impl MapWorld {
         *world.maps.write() = Arc::new(maps);
         *world.loot_jobs.write() = Arc::downgrade(&self.jobs);
         self.world = world;
-        self.world.chunk_map.start_generation_refill_loop();
+        self.world.chunk_map.start_generation_scheduler();
     }
 }
 

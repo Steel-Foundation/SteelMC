@@ -107,12 +107,34 @@ impl ChunkMap {
     }
 
     pub(super) async fn flush_queued_light_changes_for_save(&self) {
+        self.flush_queued_light_changes_matching(None).await;
+    }
+
+    pub(super) async fn flush_queued_light_changes_touching_chunk_for_save(
+        &self,
+        chunk_pos: ChunkPos,
+    ) {
+        self.flush_queued_light_changes_matching(Some(chunk_pos))
+            .await;
+    }
+
+    async fn flush_queued_light_changes_matching(&self, chunk_filter: Option<ChunkPos>) {
         loop {
-            let Some(center) = self.next_pending_light_update_center() else {
-                if !self.has_in_flight_light_updates() {
+            let next_center = match chunk_filter {
+                Some(chunk_pos) => self.next_pending_light_update_center_touching_chunk(chunk_pos),
+                None => self.next_pending_light_update_center(),
+            };
+            let Some(center) = next_center else {
+                let has_in_flight = || match chunk_filter {
+                    Some(chunk_pos) => self.has_in_flight_light_update_touching_chunk(chunk_pos),
+                    None => self.has_in_flight_light_updates(),
+                };
+                if !has_in_flight() {
                     return;
                 }
-                self.wait_for_in_flight_light_updates().await;
+                self.light_updates_progress_notify
+                    .wait_for(|| !has_in_flight())
+                    .await;
                 continue;
             };
 
@@ -202,71 +224,6 @@ impl ChunkMap {
         self.light_updates
             .lock()
             .has_in_flight_update_touching_chunk(chunk_pos)
-    }
-
-    pub(super) async fn wait_for_in_flight_light_updates(&self) {
-        loop {
-            if !self.has_in_flight_light_updates() {
-                return;
-            }
-
-            let progress = self.light_updates_progress_notify.notified();
-            if !self.has_in_flight_light_updates() {
-                return;
-            }
-            progress.await;
-        }
-    }
-
-    pub(super) async fn wait_for_in_flight_light_update_touching_chunk(&self, chunk_pos: ChunkPos) {
-        loop {
-            if !self.has_in_flight_light_update_touching_chunk(chunk_pos) {
-                return;
-            }
-
-            let progress = self.light_updates_progress_notify.notified();
-            if !self.has_in_flight_light_update_touching_chunk(chunk_pos) {
-                return;
-            }
-            progress.await;
-        }
-    }
-
-    pub(super) async fn flush_queued_light_changes_touching_chunk_for_save(
-        &self,
-        chunk_pos: ChunkPos,
-    ) {
-        loop {
-            let Some(center) = self.next_pending_light_update_center_touching_chunk(chunk_pos)
-            else {
-                if !self.has_in_flight_light_update_touching_chunk(chunk_pos) {
-                    return;
-                }
-                self.wait_for_in_flight_light_update_touching_chunk(chunk_pos)
-                    .await;
-                continue;
-            };
-
-            let light_work_window_reservation =
-                self.light_work_window_gate.reserve_centered(center).await;
-
-            let Some((task, in_flight_updates)) =
-                self.drain_pending_light_update_for_center(center)
-            else {
-                drop(light_work_window_reservation);
-                continue;
-            };
-
-            if task.is_empty() {
-                drop(light_work_window_reservation);
-                drop(in_flight_updates);
-                continue;
-            }
-
-            self.propagate_queued_light_change(center, task);
-            drop(light_work_window_reservation);
-            drop(in_flight_updates);
-        }
     }
 
     #[cfg(test)]

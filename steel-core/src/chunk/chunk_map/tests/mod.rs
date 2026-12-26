@@ -103,7 +103,7 @@ fn advance_until_receipt(chunk_map: &Arc<ChunkMap>, receipt: ChunkTicketReceipt)
 }
 
 fn stop_chunk_tasks(world: &Arc<World>) {
-    world.chunk_map.stop_generation_refill_loop();
+    world.chunk_map.stop_generation_scheduler();
     world.chunk_map.task_tracker.close();
     world
         .chunk_map
@@ -218,7 +218,7 @@ fn assert_postprocessing_drained(holder: &ChunkHolder) {
 fn test_chunk_map() -> Arc<ChunkMap> {
     init_vanilla_registry();
     init_behaviors();
-    Arc::new(ChunkMap::new_with_storage(
+    ChunkMap::new_with_storage(
         Arc::new(Runtime::new().expect("test runtime should initialize")),
         Weak::new(),
         &OVERWORLD,
@@ -233,7 +233,7 @@ fn test_chunk_map() -> Arc<ChunkMap> {
                 .build()
                 .expect("test generation pool should initialize"),
         ),
-    ))
+    )
 }
 
 fn unloaded_light_holder(pos: ChunkPos) -> Arc<ChunkHolder> {

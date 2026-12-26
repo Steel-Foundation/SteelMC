@@ -745,7 +745,7 @@ fn domain_restore_jobs_do_not_follow_a_different_player_session() {
 
         world.remove_player_for_world_change(&old_player);
         assert!(server.remove_online_player_sync(&foreign_player).is_some());
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
         world.chunk_map.task_tracker.close();
         world.chunk_map.task_tracker.wait().await;
         drop((old_player, foreign_player, server));
@@ -2128,8 +2128,8 @@ fn same_domain_world_selection_waits_for_safe_spawn_and_full_chunk_square() {
 
         target_world.remove_player_for_world_change(&player);
         assert!(server.online_players.remove_player_sync(&player).is_some());
-        source_world.chunk_map.stop_generation_refill_loop();
-        target_world.chunk_map.stop_generation_refill_loop();
+        source_world.chunk_map.stop_generation_scheduler();
+        target_world.chunk_map.stop_generation_scheduler();
         source_world.chunk_map.task_tracker.close();
         target_world.chunk_map.task_tracker.close();
         tokio::join!(
@@ -2248,8 +2248,8 @@ fn same_domain_world_selection_applies_a_world_entry() {
             assert!(server.online_players.remove_player_sync(&player).is_some());
         }
 
-        source_world.chunk_map.stop_generation_refill_loop();
-        target_world.chunk_map.stop_generation_refill_loop();
+        source_world.chunk_map.stop_generation_scheduler();
+        target_world.chunk_map.stop_generation_scheduler();
         source_world.chunk_map.task_tracker.close();
         target_world.chunk_map.task_tracker.close();
         tokio::join!(
@@ -3752,7 +3752,7 @@ fn death_respawn_replaces_the_live_player_incarnation() {
 
         world.remove_player_for_world_change(&replacement);
         assert!(server.remove_online_player_sync(&replacement).is_some());
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
         world.chunk_map.task_tracker.close();
         world.chunk_map.task_tracker.wait().await;
         drop((source, old_player, replacement, server));
@@ -4719,8 +4719,8 @@ fn end_credits_respawn_replaces_the_detached_player_incarnation() {
         target_world.remove_player_for_world_change(&replacement);
         assert!(server.remove_online_player_sync(&replacement).is_some());
         pearl.set_removed(RemovalReason::Discarded);
-        source_world.chunk_map.stop_generation_refill_loop();
-        target_world.chunk_map.stop_generation_refill_loop();
+        source_world.chunk_map.stop_generation_scheduler();
+        target_world.chunk_map.stop_generation_scheduler();
         source_world.chunk_map.task_tracker.close();
         target_world.chunk_map.task_tracker.close();
         tokio::join!(
@@ -4831,7 +4831,7 @@ fn domain_restore_jobs_follow_same_session_player_replacement() {
 
         world.remove_player_for_world_change(&replacement);
         assert!(server.remove_online_player_sync(&replacement).is_some());
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
         world.chunk_map.task_tracker.close();
         world.chunk_map.task_tracker.wait().await;
         drop((old_player, replacement, server));

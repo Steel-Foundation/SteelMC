@@ -376,7 +376,7 @@ mod tests {
 
         let still_pending = jobs.has_required_shutdown_work();
         jobs.cancel_all();
-        world.chunk_map.stop_generation_refill_loop();
+        world.chunk_map.stop_generation_scheduler();
         world.chunk_map.task_tracker.close();
         world
             .chunk_map

@@ -2,16 +2,22 @@
 //!
 //! The region layout matches chunk storage: fixed sectors, indexed by a header.
 
-use std::{io, path::PathBuf};
+use std::{
+    collections::hash_map::Entry,
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Seek, Write},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use rustc_hash::FxHashMap;
-use tokio::{
-    fs::{self, File, OpenOptions},
-    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
-};
+use tokio::task::spawn_blocking;
 use wincode::{SchemaRead, SchemaWrite};
 
-use steel_utils::{ChunkPos, Identifier, locks::AsyncRwLock};
+use steel_utils::{
+    ChunkPos, Identifier,
+    locks::{SyncMutex, SyncRwLock},
+};
 
 use crate::chunk_saver::{
     CHUNKS_PER_REGION, FILE_HEADER_SIZE, FIRST_DATA_SECTOR, MAX_CHUNK_SIZE, REGION_SIZE, RegionPos,
@@ -34,6 +40,32 @@ const POI_ENTRY_SIZE: usize = 8;
 const POI_TABLE_SIZE: usize = CHUNKS_PER_REGION * POI_ENTRY_SIZE;
 
 const ZERO_PADDING: [u8; SECTOR_SIZE] = [0; SECTOR_SIZE];
+
+async fn run_blocking_io<T, F>(f: F) -> io::Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> io::Result<T> + Send + 'static,
+{
+    spawn_blocking(f)
+        .await
+        .map_err(|error| io::Error::other(format!("POI region I/O task failed: {error}")))?
+}
+
+fn encode_column(column: &PersistentPoiColumn) -> io::Result<Vec<u8>> {
+    let data = wincode::serialize(column)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    let compressed = zstd::encode_all(&data[..], 3)?;
+    if compressed.len() > MAX_CHUNK_SIZE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "POI column too large: {} bytes (max {MAX_CHUNK_SIZE})",
+                compressed.len()
+            ),
+        ));
+    }
+    Ok(compressed)
+}
 
 /// Every POI saved for one chunk column.
 #[derive(Debug, Clone, SchemaWrite, SchemaRead)]
@@ -78,11 +110,19 @@ impl PoiStorage {
         Self::RamOnly(RamOnlyPoiStorage::new())
     }
 
+    /// Loads a POI column synchronously, if it exists.
+    pub fn load_column_sync(&self, pos: ChunkPos) -> io::Result<Option<PersistentPoiColumn>> {
+        match self {
+            Self::Disk(manager) => manager.load_column_sync(pos),
+            Self::RamOnly(storage) => Ok(storage.load_column_sync(pos)),
+        }
+    }
+
     /// Loads a POI column, if it exists.
     pub async fn load_column(&self, pos: ChunkPos) -> io::Result<Option<PersistentPoiColumn>> {
         match self {
             Self::Disk(manager) => manager.load_column(pos).await,
-            Self::RamOnly(storage) => storage.load_column(pos).await,
+            Self::RamOnly(storage) => Ok(storage.load_column_sync(pos)),
         }
     }
 
@@ -90,7 +130,10 @@ impl PoiStorage {
     pub async fn save_column(&self, pos: ChunkPos, column: &PersistentPoiColumn) -> io::Result<()> {
         match self {
             Self::Disk(manager) => manager.save_column(pos, column).await,
-            Self::RamOnly(storage) => storage.save_column(pos, column).await,
+            Self::RamOnly(storage) => {
+                storage.save_column_sync(pos, column);
+                Ok(())
+            }
         }
     }
 
@@ -105,7 +148,7 @@ impl PoiStorage {
 
 /// RAM-only POI storage.
 pub struct RamOnlyPoiStorage {
-    columns: AsyncRwLock<FxHashMap<ChunkPos, PersistentPoiColumn>>,
+    columns: SyncRwLock<FxHashMap<ChunkPos, PersistentPoiColumn>>,
 }
 
 impl RamOnlyPoiStorage {
@@ -113,17 +156,16 @@ impl RamOnlyPoiStorage {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            columns: AsyncRwLock::new(FxHashMap::default()),
+            columns: SyncRwLock::new(FxHashMap::default()),
         }
     }
 
-    async fn load_column(&self, pos: ChunkPos) -> io::Result<Option<PersistentPoiColumn>> {
-        Ok(self.columns.read().await.get(&pos).cloned())
+    fn load_column_sync(&self, pos: ChunkPos) -> Option<PersistentPoiColumn> {
+        self.columns.read().get(&pos).cloned()
     }
 
-    async fn save_column(&self, pos: ChunkPos, column: &PersistentPoiColumn) -> io::Result<()> {
-        self.columns.write().await.insert(pos, column.clone());
-        Ok(())
+    fn save_column_sync(&self, pos: ChunkPos, column: &PersistentPoiColumn) {
+        self.columns.write().insert(pos, column.clone());
     }
 }
 
@@ -135,8 +177,12 @@ impl Default for RamOnlyPoiStorage {
 
 /// POI storage in region files.
 pub struct PoiRegionManager {
+    inner: Arc<PoiRegionManagerInner>,
+}
+
+struct PoiRegionManagerInner {
     base_path: PathBuf,
-    regions: AsyncRwLock<FxHashMap<RegionPos, PoiRegionHandle>>,
+    regions: SyncMutex<FxHashMap<RegionPos, PoiRegionHandle>>,
 }
 
 struct PoiRegionHandle {
@@ -266,36 +312,56 @@ impl PoiRegionManager {
     #[must_use]
     pub fn new(base_path: impl Into<PathBuf>) -> Self {
         Self {
-            base_path: base_path.into(),
-            regions: AsyncRwLock::new(FxHashMap::default()),
+            inner: Arc::new(PoiRegionManagerInner {
+                base_path: base_path.into(),
+                regions: SyncMutex::new(FxHashMap::default()),
+            }),
         }
     }
 
+    fn load_column_sync(&self, pos: ChunkPos) -> io::Result<Option<PersistentPoiColumn>> {
+        self.inner.load_column_sync(pos)
+    }
+
+    async fn load_column(&self, pos: ChunkPos) -> io::Result<Option<PersistentPoiColumn>> {
+        let inner = Arc::clone(&self.inner);
+        run_blocking_io(move || inner.load_column_sync(pos)).await
+    }
+
+    async fn save_column(&self, pos: ChunkPos, column: &PersistentPoiColumn) -> io::Result<()> {
+        let compressed = encode_column(column)?;
+        let inner = Arc::clone(&self.inner);
+        run_blocking_io(move || inner.save_encoded_column_sync(pos, &compressed)).await
+    }
+
+    async fn close_all(&self) -> io::Result<()> {
+        let inner = Arc::clone(&self.inner);
+        run_blocking_io(move || {
+            inner.regions.lock().clear();
+            Ok(())
+        })
+        .await
+    }
+}
+
+impl PoiRegionManagerInner {
     fn region_path(&self, pos: RegionPos) -> PathBuf {
         self.base_path.join(pos.filename())
     }
 
-    async fn open_region(
-        &self,
-        pos: RegionPos,
-        create: bool,
-    ) -> io::Result<Option<PoiRegionHandle>> {
+    fn open_region(&self, pos: RegionPos, create: bool) -> io::Result<Option<PoiRegionHandle>> {
         let path = self.region_path(pos);
         if !path.exists() {
             if !create {
                 return Ok(None);
             }
-            return self.create_region(pos).await.map(Some);
+            return self.create_region(pos).map(Some);
         }
 
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .await?;
+        let mut file = OpenOptions::new().read(true).write(true).open(&path)?;
 
         let mut header_bytes = [0u8; FILE_HEADER_SIZE];
-        file.read_exact(&mut header_bytes).await?;
+        file.read_exact(&mut header_bytes)?;
         if header_bytes[0..4] != POI_REGION_MAGIC {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -312,18 +378,18 @@ impl PoiRegionManager {
                 path.display(),
                 backup_path.display()
             );
-            fs::rename(&path, &backup_path).await?;
+            fs::rename(&path, &backup_path)?;
             if !create {
                 return Ok(None);
             }
-            return self.create_region(pos).await.map(Some);
+            return self.create_region(pos).map(Some);
         }
 
         let mut table_bytes = vec![0u8; POI_TABLE_SIZE];
-        file.read_exact(&mut table_bytes).await?;
+        file.read_exact(&mut table_bytes)?;
         let header = PoiRegionHeader::from_bytes(&table_bytes);
 
-        let file_size = file.seek(io::SeekFrom::End(0)).await?;
+        let file_size = file.seek(io::SeekFrom::End(0))?;
         let file_sectors = file_size.div_ceil(SECTOR_SIZE as u64) as u32;
         Self::validate_entries(&header, file_sectors)?;
 
@@ -334,8 +400,8 @@ impl PoiRegionManager {
         }))
     }
 
-    async fn create_region(&self, pos: RegionPos) -> io::Result<PoiRegionHandle> {
-        fs::create_dir_all(&self.base_path).await?;
+    fn create_region(&self, pos: RegionPos) -> io::Result<PoiRegionHandle> {
+        fs::create_dir_all(&self.base_path)?;
 
         let path = self.region_path(pos);
         let mut file = OpenOptions::new()
@@ -343,17 +409,16 @@ impl PoiRegionManager {
             .write(true)
             .create(true)
             .truncate(true)
-            .open(&path)
-            .await?;
+            .open(&path)?;
 
         let mut header_bytes = [0u8; FILE_HEADER_SIZE];
         header_bytes[0..4].copy_from_slice(&POI_REGION_MAGIC);
         header_bytes[4..6].copy_from_slice(&POI_FORMAT_VERSION.to_le_bytes());
-        file.write_all(&header_bytes).await?;
+        file.write_all(&header_bytes)?;
 
         let header = PoiRegionHeader::new();
-        file.write_all(&header.to_bytes()).await?;
-        file.flush().await?;
+        file.write_all(&header.to_bytes())?;
+        file.flush()?;
 
         Ok(PoiRegionHandle {
             file,
@@ -409,27 +474,26 @@ impl PoiRegionManager {
         Ok(())
     }
 
-    async fn write_header(file: &mut File, header: &PoiRegionHeader) -> io::Result<()> {
-        file.seek(io::SeekFrom::Start(FILE_HEADER_SIZE as u64))
-            .await?;
-        file.write_all(&header.to_bytes()).await?;
-        file.flush().await?;
+    fn write_header(file: &mut File, header: &PoiRegionHeader) -> io::Result<()> {
+        file.seek(io::SeekFrom::Start(FILE_HEADER_SIZE as u64))?;
+        file.write_all(&header.to_bytes())?;
+        file.flush()?;
         Ok(())
     }
 
-    async fn write_column_data(
+    fn write_column_data(
         file: &mut File,
         sector_offset: u32,
         data: &[u8],
         file_sectors: &mut u32,
     ) -> io::Result<()> {
         let byte_offset = u64::from(sector_offset) * SECTOR_SIZE as u64;
-        file.seek(io::SeekFrom::Start(byte_offset)).await?;
-        file.write_all(data).await?;
+        file.seek(io::SeekFrom::Start(byte_offset))?;
+        file.write_all(data)?;
 
         let padding = (SECTOR_SIZE - (data.len() % SECTOR_SIZE)) % SECTOR_SIZE;
         if padding > 0 {
-            file.write_all(&ZERO_PADDING[..padding]).await?;
+            file.write_all(&ZERO_PADDING[..padding])?;
         }
 
         let sectors_used = data.len().div_ceil(SECTOR_SIZE) as u32;
@@ -438,36 +502,36 @@ impl PoiRegionManager {
             *file_sectors = end_sector;
         }
 
-        file.flush().await?;
+        file.flush()?;
         Ok(())
     }
 
-    #[expect(clippy::map_entry, reason = "region opening is async")]
-    async fn load_column(&self, pos: ChunkPos) -> io::Result<Option<PersistentPoiColumn>> {
+    fn load_column_sync(&self, pos: ChunkPos) -> io::Result<Option<PersistentPoiColumn>> {
         let (region_pos, index) = region_slot(pos);
 
-        let mut regions = self.regions.write().await;
-        if !regions.contains_key(&region_pos) {
-            let Some(handle) = self.open_region(region_pos, false).await? else {
-                return Ok(None);
+        let compressed = {
+            let mut regions = self.regions.lock();
+            let handle = match regions.entry(region_pos) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let Some(handle) = self.open_region(region_pos, false)? else {
+                        return Ok(None);
+                    };
+                    entry.insert(handle)
+                }
             };
-            regions.insert(region_pos, handle);
-        }
-        let Some(handle) = regions.get_mut(&region_pos) else {
-            return Err(io::Error::other(
-                "POI region handle disappeared after opening",
-            ));
+
+            let entry = handle.header.entries[index];
+            if !entry.exists() {
+                return Ok(None);
+            }
+
+            let byte_offset = u64::from(entry.sector_offset) * SECTOR_SIZE as u64;
+            handle.file.seek(io::SeekFrom::Start(byte_offset))?;
+            let mut compressed = vec![0u8; entry.size_bytes as usize];
+            handle.file.read_exact(&mut compressed)?;
+            compressed
         };
-
-        let entry = handle.header.entries[index];
-        if !entry.exists() {
-            return Ok(None);
-        }
-
-        let byte_offset = u64::from(entry.sector_offset) * SECTOR_SIZE as u64;
-        handle.file.seek(io::SeekFrom::Start(byte_offset)).await?;
-        let mut compressed = vec![0u8; entry.size_bytes as usize];
-        handle.file.read_exact(&mut compressed).await?;
 
         let data = zstd::decode_all(&compressed[..])
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
@@ -476,34 +540,18 @@ impl PoiRegionManager {
         Ok(Some(column))
     }
 
-    #[expect(clippy::map_entry, reason = "region opening is async")]
-    async fn save_column(&self, pos: ChunkPos, column: &PersistentPoiColumn) -> io::Result<()> {
-        let data = wincode::serialize(column)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-        let compressed = zstd::encode_all(&data[..], 3)?;
-        if compressed.len() > MAX_CHUNK_SIZE {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "POI column too large: {} bytes (max {MAX_CHUNK_SIZE})",
-                    compressed.len()
-                ),
-            ));
-        }
-
+    fn save_encoded_column_sync(&self, pos: ChunkPos, compressed: &[u8]) -> io::Result<()> {
         let (region_pos, index) = region_slot(pos);
 
-        let mut regions = self.regions.write().await;
-        if !regions.contains_key(&region_pos) {
-            let Some(handle) = self.open_region(region_pos, true).await? else {
-                return Err(io::Error::other("creating a POI region returned no handle"));
-            };
-            regions.insert(region_pos, handle);
-        }
-        let Some(handle) = regions.get_mut(&region_pos) else {
-            return Err(io::Error::other(
-                "POI region handle disappeared after opening",
-            ));
+        let mut regions = self.regions.lock();
+        let handle = match regions.entry(region_pos) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let Some(handle) = self.open_region(region_pos, true)? else {
+                    return Err(io::Error::other("creating a POI region returned no handle"));
+                };
+                entry.insert(handle)
+            }
         };
 
         let sectors_needed = compressed.len().div_ceil(SECTOR_SIZE) as u32;
@@ -521,18 +569,12 @@ impl PoiRegionManager {
         Self::write_column_data(
             &mut handle.file,
             sector_offset,
-            &compressed,
+            compressed,
             &mut handle.file_sectors,
-        )
-        .await?;
+        )?;
 
         handle.header.entries[index] = PoiRegionEntry::new(sector_offset, compressed.len() as u32);
-        Self::write_header(&mut handle.file, &handle.header).await?;
-        Ok(())
-    }
-
-    async fn close_all(&self) -> io::Result<()> {
-        self.regions.write().await.clear();
+        Self::write_header(&mut handle.file, &handle.header)?;
         Ok(())
     }
 }
@@ -617,7 +659,7 @@ mod tests {
             .expect("POI column should save");
         manager.close_all().await.expect("POI store should close");
 
-        let path = manager.region_path(RegionPos::from_chunk(0, 0));
+        let path = manager.inner.region_path(RegionPos::from_chunk(0, 0));
         let mut region = fs::read(&path).await.expect("region should be readable");
         region[4..6].copy_from_slice(&(POI_FORMAT_VERSION - 1).to_le_bytes());
         fs::write(&path, region)

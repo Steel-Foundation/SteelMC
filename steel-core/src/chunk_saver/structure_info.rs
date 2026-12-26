@@ -45,7 +45,7 @@ impl ChunkStorage {
     ) -> io::Result<Option<ChunkStructureInfo>> {
         match self {
             Self::Disk(storage) => storage.read_structure_info(pos, thread_pool).await,
-            Self::RamOnly(storage) => Ok(storage.read_structure_info(pos).await),
+            Self::RamOnly(storage) => Ok(storage.read_structure_info(pos)),
         }
     }
 }
