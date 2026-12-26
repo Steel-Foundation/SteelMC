@@ -2,12 +2,11 @@ use std::io::{Cursor, Result as IoResult};
 
 use simdnbt::owned::NbtCompound;
 
-use steel_utils::nbt::NbtNumeric;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, DowncastTypeKey};
 
 use crate::particle_type::ParticleOptions;
-use crate::particle_type::options::get_tag;
+use crate::particle_type::options::{combine_fields, get_tag, parse_float, parse_positive_int};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GeyserBaseParticleOptions {
@@ -51,21 +50,9 @@ impl ParticleOptions for GeyserBaseParticleOptions {
     }
 
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
-        let tag = get_tag(nbt, "water_blocks")?;
-        let water_blocks = tag
-            .codec_i32()
-            .ok_or_else(|| "'water_blocks' value is not a number".to_owned())?;
-
-        if water_blocks <= 0 {
-            return Err(format!(
-                "'water_blocks' value must be positive: {water_blocks}"
-            ));
-        }
-
-        let tag = get_tag(nbt, "burst_impulse_base")?;
-        let burst_impulse_base = tag
-            .codec_f32()
-            .ok_or_else(|| "'burst_impulse_base' value is not a number".to_owned())?;
+        let water_blocks = get_tag(nbt, "water_blocks").and_then(parse_positive_int);
+        let burst_impulse_base = get_tag(nbt, "burst_impulse_base").and_then(parse_float);
+        let (water_blocks, burst_impulse_base) = combine_fields(water_blocks, burst_impulse_base)?;
 
         Ok(Self::new(water_blocks, burst_impulse_base))
     }

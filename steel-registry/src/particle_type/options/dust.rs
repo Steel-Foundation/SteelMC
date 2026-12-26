@@ -6,7 +6,9 @@ use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, DowncastTypeKey, RgbColor};
 
 use crate::particle_type::ParticleOptions;
-use crate::particle_type::options::{MAX_SCALE, MIN_SCALE, get_tag, parse_rgb_color, parse_scale};
+use crate::particle_type::options::{
+    MAX_SCALE, MIN_SCALE, combine_fields, get_tag, parse_rgb_color, parse_scale,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DustParticleOptions {
@@ -50,8 +52,9 @@ impl ParticleOptions for DustParticleOptions {
     }
 
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
-        let color = parse_rgb_color(get_tag(nbt, "color")?)?;
+        let color = get_tag(nbt, "color").and_then(parse_rgb_color);
+        let (color, scale) = combine_fields(color, parse_scale(nbt))?;
 
-        Ok(Self::new(RgbColor::new(color), parse_scale(nbt)?))
+        Ok(Self::new(RgbColor::new(color), scale))
     }
 }

@@ -4,12 +4,13 @@ use glam::DVec3;
 use simdnbt::owned::NbtCompound;
 
 use steel_utils::codec::VarInt;
-use steel_utils::nbt::NbtNumeric;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, DowncastTypeKey, RgbColor};
 
 use crate::particle_type::ParticleOptions;
-use crate::particle_type::options::{get_tag, parse_dvec3, parse_rgb_color};
+use crate::particle_type::options::{
+    combine_fields, get_tag, parse_dvec3, parse_positive_int, parse_rgb_color,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrailParticleOption {
@@ -65,14 +66,10 @@ impl ParticleOptions for TrailParticleOption {
     }
 
     fn from_nbt(nbt: &NbtCompound) -> Result<Self, String> {
-        let target = parse_dvec3(get_tag(nbt, "target")?)?;
-        let color = parse_rgb_color(get_tag(nbt, "color")?)?;
-        let duration = get_tag(nbt, "duration")?
-            .codec_i32()
-            .ok_or_else(|| "'duration' value is not a number".to_owned())?;
-        if duration < 1 {
-            return Err(format!("duration' value must be positive: {duration}"));
-        }
+        let target = get_tag(nbt, "target").and_then(parse_dvec3);
+        let color = get_tag(nbt, "color").and_then(parse_rgb_color);
+        let duration = get_tag(nbt, "duration").and_then(parse_positive_int);
+        let ((target, color), duration) = combine_fields(combine_fields(target, color), duration)?;
 
         Ok(Self::new(target, RgbColor::new(color), duration))
     }
