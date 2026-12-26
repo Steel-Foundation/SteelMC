@@ -116,9 +116,9 @@ impl World {
     }
 
     /// Checks if a player may interact with the world at the given position.
-    /// Spawn protection is not implemented yet.
     #[must_use]
     pub fn may_interact(&self, _player: &Player, pos: BlockPos) -> bool {
+        // TODO: Add spawn protection.
         self.is_in_valid_bounds(pos) && self.is_block_within_world_border(pos)
     }
 
