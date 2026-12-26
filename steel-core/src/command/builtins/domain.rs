@@ -471,7 +471,6 @@ mod tests {
 
     use super::{DOMAINS_PER_PAGE, WORLDS_PER_PAGE, page_range};
     use crate::command::builtins::create_dispatcher;
-    use crate::command::builtins::create_dispatcher;
     use crate::command::{
         brigadier::{CommandDispatcher, NodeId},
         execution::{CommandSource, SteelArgumentType, SteelCommandRuntime},
