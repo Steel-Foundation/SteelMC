@@ -41,25 +41,31 @@ impl RegionManager {
         let (x, z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
         let index = RegionHeader::chunk_index(x, z);
         // Serializes the read with region writes even when the file is not cached.
-        let mut regions = self.regions.write().await;
-        let mut uncached_handle;
-        let handle = if let Some(handle) = regions.get_mut(&region) {
-            handle
-        } else {
-            let file = match File::open(self.region_path(region)).await {
-                Ok(file) => file,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Err(error) => return Err(error),
+        let slot = self.region_slot(region);
+        let mut guard = slot.lock().await;
+        let result = async {
+            let mut uncached_handle;
+            let handle = if let Some(handle) = guard.as_mut() {
+                handle
+            } else {
+                let file = match File::open(self.region_path(region)).await {
+                    Ok(file) => file,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                uncached_handle = Self::read_region_file(file).await?;
+                &mut uncached_handle
             };
-            uncached_handle = Self::read_region_file(file).await?;
-            &mut uncached_handle
-        };
-        let entry = handle.header.entries[index];
-        if !entry.exists() || entry.status < ChunkStatus::StructureStarts {
-            return Ok(None);
+            let entry = handle.header.entries[index];
+            if !entry.exists() || entry.status < ChunkStatus::StructureStarts {
+                return Ok(None);
+            }
+            let bytes = Self::read_chunk_data(handle, entry).await?;
+            Ok(Some((bytes, entry.status)))
         }
-        let bytes = Self::read_chunk_data(handle, entry).await?;
-        Ok(Some((bytes, entry.status)))
+        .await;
+        self.prune_empty_slot(region, &slot, guard.as_ref());
+        result
     }
 
     fn decode_structure_info(
@@ -123,10 +129,11 @@ mod tests {
             .await
             .expect("save");
         {
-            let mut regions = manager.regions.write().await;
-            let handle = regions
-                .get_mut(&RegionPos::from_chunk(0, 0))
-                .expect("cached region");
+            let slot = manager
+                .get_region_slot(RegionPos::from_chunk(0, 0))
+                .expect("cached region slot");
+            let mut guard = slot.lock().await;
+            let handle = guard.as_mut().expect("cached region");
             let entry = handle.header.entries[0];
             handle
                 .file
