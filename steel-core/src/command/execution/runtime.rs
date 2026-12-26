@@ -14,6 +14,7 @@ use text_components::TextComponent;
 
 use steel_registry::damage_type::DamageTypeRef;
 use steel_registry::data_components::vanilla_components::SwingAnimationType;
+use steel_registry::particle_type::ParticleData;
 use steel_registry::{
     enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
     timeline::TimelineRef, world_clock::WorldClockRef,
@@ -38,7 +39,7 @@ use crate::command::brigadier::{
     ArgumentSuggestionContext, CommandContext, CommandNodeBuilder, CommandRedirectTarget,
     CommandRuntime, CommandSyntaxError, ContextChain,
 };
-use crate::command::execution::argument::{CompoundTagValue, DurationValue};
+use crate::command::execution::argument::{CompoundTagValue, DurationValue, ParticleDataValue};
 use crate::command::incorrectly_typed_argument;
 use crate::{
     chunk::heightmap::HeightmapType,
@@ -359,6 +360,11 @@ where
         name: &str,
     ) -> Result<&MobEffectOrTag, CommandSyntaxError> {
         self.typed_argument(name)
+    }
+
+    pub(crate) fn particle_data(&self, name: &str) -> Result<&ParticleData, CommandSyntaxError> {
+        self.typed_argument::<ParticleDataValue>(name)
+            .map(|value| &value.0)
     }
 
     pub(crate) fn item_stack(&self, name: &str) -> Result<&ItemStack, CommandSyntaxError> {

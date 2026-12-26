@@ -7,6 +7,7 @@ use glam::DVec3;
 use steel_macros::entity_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::entity_type::EntityTypeRef;
+use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_game_events::BLOCK_ATTACH;
 use steel_registry::{sound_events, vanilla_entities, vanilla_items};
@@ -42,6 +43,7 @@ impl EntityTable for LeashFenceKnotEntity {
     type Layer = BlockAttachedLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         interact: Self::entity_interact,
+        get_pick_result: |_| Some(ItemStack::new(&vanilla_items::LEAD)),
         notify_leashee_removed: Self::entity_notify_leashee_removed,
         ..block_attached::entity_props()
     };

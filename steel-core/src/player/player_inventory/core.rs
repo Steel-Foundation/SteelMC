@@ -354,17 +354,9 @@ impl PlayerInventory {
         self.selected
     }
 
-    /// Finds a slot containing an item matching the given stack (same item type).
+    /// Finds the first inventory slot with a matching item and components.
     #[must_use]
     pub fn find_slot_matching_item(&self, stack: &ItemStack) -> Option<u8> {
-        (0..Self::INVENTORY_SIZE)
-            .find(|&i| !self.items[i].is_empty() && ItemStack::is_same_item(&self.items[i], stack))
-            .map(|i| i as u8)
-    }
-
-    /// Finds a slot containing an item matching the exact given stack (same item type).
-    #[must_use]
-    pub fn find_slot_matching_item_with_same_components(&self, stack: &ItemStack) -> Option<u8> {
         (0..Self::INVENTORY_SIZE)
             .find(|&i| {
                 !self.items[i].is_empty()
@@ -374,33 +366,30 @@ impl PlayerInventory {
     }
 
     /// Swaps items between selected hotbar slot and the given slot.
-    /// Used for pick block when item is in main inventory but not hotbar.
     pub fn pick_slot(&mut self, slot: u8) {
-        let slot = slot as usize;
+        let slot = usize::from(slot);
         if slot >= Self::INVENTORY_SIZE {
             return;
         }
-        let selected = self.selected as usize;
+        self.set_selected_slot(self.get_suitable_hotbar_slot());
+        let selected = usize::from(self.selected);
+        if selected == slot {
+            return;
+        }
         self.items.swap(selected, slot);
+        self.mark_hand_written(selected);
         self.set_changed();
     }
 
-    /// Adds an item to the hotbar (for creative pick block) and selects it.
-    /// Returns true if successful.
-    pub fn add_and_pick_item(&mut self, stack: ItemStack) -> bool {
-        // Find first empty hotbar slot
-        for i in 0..Self::SELECTION_SIZE {
-            let j = usize::from(i);
-            if self.items[j].is_empty() {
-                self.items[j] = stack;
-                self.selected = i;
-                self.set_changed();
-                return true;
-            }
+    /// Adds the picked item to the hotbar and moves the displaced stack to the inventory if possible.
+    pub fn add_and_pick_item(&mut self, stack: ItemStack) {
+        self.set_selected_slot(self.get_suitable_hotbar_slot());
+        if !self.get_selected_item().is_empty()
+            && let Some(free) = self.get_free_slot()
+        {
+            self.items
+                .swap(usize::from(self.selected), usize::from(free));
         }
-        // No empty slot, replace current slot
-        self.items[self.selected as usize] = stack;
-        self.set_changed();
-        true
+        self.set_selected_item(stack);
     }
 }

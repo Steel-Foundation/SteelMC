@@ -4,6 +4,7 @@ use std::array;
 
 use glam::{DVec3, IVec3};
 
+use steel_math::length_squared;
 use steel_utils::{BlockPos, SectionPos};
 
 use crate::chunk::Chunk;
@@ -78,7 +79,7 @@ pub(crate) fn fuzzed_biome_quart_position(biome_zoom_seed: i64, pos: BlockPos) -
     let corner = nearest_corner(|corner| {
         let offset = corner_offset(corner);
         let delta = fraction - offset.as_dvec3() + quart_fiddle(biome_zoom_seed, cell + offset);
-        delta.z * delta.z + delta.y * delta.y + delta.x * delta.x
+        length_squared(delta.z, delta.y, delta.x)
     });
     cell + corner_offset(corner)
 }

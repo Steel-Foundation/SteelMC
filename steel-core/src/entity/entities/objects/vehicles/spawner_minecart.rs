@@ -5,6 +5,7 @@ use simdnbt::owned::NbtCompound;
 
 use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
+use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
 use steel_registry::vanilla_entity_data::SpawnerMinecartEntityData;
 use steel_registry::{vanilla_blocks, vanilla_items};
@@ -20,7 +21,6 @@ use crate::entity::prelude::*;
 use crate::entity::{EntityBase, EntityProps};
 
 /// A minecart carrying a mob spawner.
-// TODO: implement getPickResult.
 #[entity_behavior(class = "MinecartSpawner")]
 #[derive(Entity)]
 #[entity(save = Self::save_spawner, load = Self::load_spawner)]
@@ -55,6 +55,7 @@ impl EntityTable for SpawnerMinecartEntity {
     type Layer = AbstractMinecartLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: Self::entity_tick,
+        get_pick_result: |_| Some(ItemStack::new(&vanilla_items::MINECART)),
         ..abstract_minecart::entity_props()
     };
 }

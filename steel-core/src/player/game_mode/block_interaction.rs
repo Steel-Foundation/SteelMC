@@ -216,40 +216,7 @@ impl Player {
 
         // TODO: If include_data, copy the block entity data into the picked item stack.
 
-        let mut inventory = self.inventory.lock();
-
-        match inventory.find_slot_matching_item_with_same_components(&item_stack) {
-            Some(slot_with_item) => {
-                if PlayerInventory::is_hotbar_slot(slot_with_item) {
-                    inventory.set_selected_slot(slot_with_item);
-                } else {
-                    let slot = inventory.get_suitable_hotbar_slot();
-
-                    inventory.set_selected_slot(slot);
-                    inventory.pick_slot(slot_with_item);
-                }
-            }
-            None => {
-                if self.has_infinite_materials() {
-                    let slot = inventory.get_suitable_hotbar_slot();
-
-                    inventory.set_selected_slot(slot);
-                    inventory.add_and_pick_item(item_stack);
-                } else {
-                    return;
-                }
-            }
-        }
-
-        self.send_packet(CSetHeldSlot {
-            slot: i32::from(inventory.get_selected_slot()),
-        });
-
-        drop(inventory);
-        self.inventory_menu
-            .lock()
-            .behavior_mut()
-            .broadcast_changes(&self.connection);
+        self.try_pick_item(item_stack);
     }
 
     /// Handles a sign update packet from the client.

@@ -52,7 +52,16 @@ impl Living<'_> {
         if blocks_attacks.is_bypassed_by(source.damage_type) {
             return None;
         }
-        // TODO: Piercing arrows bypass blocking once AbstractArrow exists.
+        if source.direct_entity().is_some_and(|entity| {
+            entity.is_type::<AbstractArrowLayer>()
+                && entity.synced_data().is_some_and(|data| {
+                    data.lock_data()
+                        .abstract_arrow_layer()
+                        .is_some_and(|arrow| *arrow.pierce_level.get() > 0)
+                })
+        }) {
+            return None;
+        }
 
         let angle = source
             .source_position()

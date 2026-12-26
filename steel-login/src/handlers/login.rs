@@ -56,7 +56,12 @@ impl JavaTcpClient {
     }
 
     async fn finish_verified_login(&self, profile: GameProfile) -> ConnectionAction {
-        if let Err(denial) = self.server.access_control.check_player(&profile.id()) {
+        // A forwarded address is only known by now; check it before evicting an existing session.
+        let access_control = &self.server.access_control;
+        if let Err(denial) = access_control
+            .check_player(&profile.id())
+            .and_then(|()| access_control.check_ip(&self.address().ip()))
+        {
             self.kick(*denial).await;
             return ConnectionAction::none();
         }
