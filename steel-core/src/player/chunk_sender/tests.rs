@@ -70,6 +70,26 @@ fn encode_positions(positions: &[ChunkPos]) -> (PreparedBatch, Vec<EncodedChunk>
 }
 
 #[test]
+fn sent_snapshot_survives_resends_and_world_changes() {
+    let mut sender = ChunkSender::default();
+    let first = ChunkPos::new(0, 0);
+    let second = ChunkPos::new(1, 0);
+    sender.mark_chunk_sent_for_test(first);
+    sender.mark_chunk_sent_for_test(second);
+    let initial = sender.sent_chunks_snapshot();
+
+    sender.mark_chunk_pending_to_send(first);
+    let before_transfer = sender.sent_chunks_snapshot();
+    sender.clear_world_chunks();
+
+    assert!(initial.contains(&first));
+    assert!(!before_transfer.contains(&first));
+    assert!(before_transfer.contains(&second));
+    assert!(!sender.is_chunk_sent(second));
+    assert!(sender.pending_chunks.is_empty());
+}
+
+#[test]
 fn batch_resolution_keeps_every_still_pending_chunk_in_batch_order() {
     let positions = [
         ChunkPos::new(3, -2),

@@ -81,15 +81,14 @@ impl ChunkMap {
 
             *last_view_guard = Some(new_view);
         }
-        drop(last_view_guard);
 
-        // Entity visibility also depends on exact player position, not only
-        // chunk-view changes. Vanilla refreshes tracked entities for accepted
-        // movement within the same chunk as well.
+        // Even movement within a chunk can change visibility. Keep the view
+        // locked so this snapshot cannot undo a newer chunk commit.
         let sent_chunks = player.chunk_sender().lock().sent_chunks_snapshot();
         world
             .entity_tracker()
-            .update_player(player, &new_view, |chunk| sent_chunks.contains(&chunk));
+            .update_player_with_sent_chunks(player, &new_view, &sent_chunks);
+        drop(last_view_guard);
     }
 
     /// Removes a player from the chunk map.

@@ -18,12 +18,12 @@ const CHUNK_WIDTH: i32 = 16;
 const ENTITY_Y: f64 = 64.0;
 const BLOCK_CENTER: f64 = 0.5;
 
-struct BenchEntity {
+pub(in crate::entity) struct BenchEntity {
     base: EntityBase,
 }
 
 impl BenchEntity {
-    fn shared(id: i32, position: DVec3) -> SharedEntity {
+    pub(in crate::entity) fn shared(id: i32, position: DVec3) -> SharedEntity {
         WeakSelf::build(|this| Self {
             base: EntityBase::with_uuid(
                 id,

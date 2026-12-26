@@ -862,6 +862,8 @@ pub(crate) use spawn_placements::SpawnPlacements;
 pub(crate) use storage::{EntityStorage, EntityStorageAddResult};
 pub use synced_data::EntitySyncedData;
 pub(crate) use ticking::{snapshot_old_pos_and_rot_for_tick, tick_vehicle_passengers_if};
+#[cfg(feature = "benchmark-support")]
+pub use tracker::benchmark_support as entity_tracker_benchmark_support;
 pub use tracker::{EntityChangeSenders, EntityTracker};
 
 #[cfg(test)]

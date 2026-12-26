@@ -164,7 +164,6 @@ impl EntityLevelCallback for PlayerEntityCallback {
         if update.section_changed() {
             world.entity_tracker().on_entity_section_change(
                 self.entity_id,
-                update.old_chunk,
                 update.new_chunk,
                 |chunk| world.get_packet_tracking_players(chunk),
                 |player_id| world.players.get_by_entity_id(player_id),
@@ -176,7 +175,7 @@ impl EntityLevelCallback for PlayerEntityCallback {
                 let sent_chunks = player.chunk_sender().lock().sent_chunks_snapshot();
                 world
                     .entity_tracker()
-                    .update_player(&player, &view, |chunk| sent_chunks.contains(&chunk));
+                    .update_player_with_sent_chunks(&player, &view, &sent_chunks);
             }
         }
 
@@ -257,7 +256,6 @@ impl EntityLevelCallback for EntityChunkCallback {
             } else if update.new_accessible {
                 world.entity_tracker().on_entity_section_change(
                     self.entity_id,
-                    update.old_chunk,
                     update.new_chunk,
                     |chunk| world.get_packet_tracking_players(chunk),
                     |player_id| world.players.get_by_entity_id(player_id),

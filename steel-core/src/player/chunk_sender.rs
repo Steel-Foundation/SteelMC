@@ -175,7 +175,7 @@ pub struct ChunkSender {
     /// A list of chunks that are waiting to be sent to the client.
     pub pending_chunks: FxHashSet<ChunkPos>,
     /// Chunks whose initial chunk packet has been queued for this client.
-    sent_chunks: FxHashSet<ChunkPos>,
+    sent_chunks: Arc<FxHashSet<ChunkPos>>,
     pacing: ChunkBatchPacing,
 }
 
@@ -183,12 +183,18 @@ impl ChunkSender {
     /// Clears chunk membership from the previous world while preserving connection pacing.
     pub(crate) fn clear_world_chunks(&mut self) {
         self.pending_chunks.clear();
-        self.sent_chunks.clear();
+        if let Some(sent) = Arc::get_mut(&mut self.sent_chunks) {
+            sent.clear();
+        } else {
+            self.sent_chunks = Arc::default();
+        }
     }
 
     /// Marks a chunk as pending to be sent to the client.
     pub fn mark_chunk_pending_to_send(&mut self, pos: ChunkPos) {
-        self.sent_chunks.remove(&pos);
+        if self.sent_chunks.contains(&pos) {
+            Arc::make_mut(&mut self.sent_chunks).remove(&pos);
+        }
         self.pending_chunks.insert(pos);
     }
 
@@ -197,13 +203,16 @@ impl ChunkSender {
     /// A forget packet is only sent for a chunk already delivered to a living player.
     pub fn drop_chunk(&mut self, player: &Player, pos: ChunkPos) {
         self.pending_chunks.remove(&pos);
-        if self.sent_chunks.remove(&pos) && !player.connection.closed() && player.is_alive() {
-            Self::send_packet(
-                &player.connection,
-                CForgetLevelChunk {
-                    pos: PackedChunkPos::from(pos),
-                },
-            );
+        if self.sent_chunks.contains(&pos) {
+            Arc::make_mut(&mut self.sent_chunks).remove(&pos);
+            if !player.connection.closed() && player.is_alive() {
+                Self::send_packet(
+                    &player.connection,
+                    CForgetLevelChunk {
+                        pos: PackedChunkPos::from(pos),
+                    },
+                );
+            }
         }
     }
 
@@ -359,9 +368,10 @@ impl ChunkSender {
         );
 
         let mut sent_chunks = Vec::with_capacity(valid_chunks.len());
+        let sent_set = Arc::make_mut(&mut self.sent_chunks);
         for encoded in valid_chunks {
             self.pending_chunks.remove(&encoded.pos);
-            self.sent_chunks.insert(encoded.pos);
+            sent_set.insert(encoded.pos);
             sent_chunks.push(encoded.pos);
         }
         sent_chunks
@@ -450,16 +460,22 @@ impl ChunkSender {
         self.sent_chunks.contains(&pos)
     }
 
-    /// Returns a snapshot of all sent chunks for this player.
+    /// Returns an O(1) copy-on-write snapshot of all sent chunks for this player.
     #[must_use]
-    pub fn sent_chunks_snapshot(&self) -> FxHashSet<ChunkPos> {
-        self.sent_chunks.clone()
+    pub fn sent_chunks_snapshot(&self) -> Arc<FxHashSet<ChunkPos>> {
+        Arc::clone(&self.sent_chunks)
     }
 
     #[cfg(test)]
     pub(crate) fn mark_chunk_sent_for_test(&mut self, pos: ChunkPos) {
         self.pending_chunks.remove(&pos);
-        self.sent_chunks.insert(pos);
+        Arc::make_mut(&mut self.sent_chunks).insert(pos);
+    }
+
+    #[cfg(feature = "benchmark-support")]
+    pub(crate) fn replace_sent_chunks_for_bench(&mut self, sent: FxHashSet<ChunkPos>) {
+        self.pending_chunks.clear();
+        self.sent_chunks = Arc::new(sent);
     }
 
     #[cfg(test)]
