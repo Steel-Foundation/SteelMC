@@ -226,11 +226,9 @@ impl BrewingStandContainer {
         }
 
         let brewable = self.is_brewable();
-        let is_brewing = self.brew_time > 0;
-        if is_brewing {
+        if self.brew_time > 0 {
             self.brew_time -= 1;
-            let done_brewing = self.brew_time == 0;
-            if done_brewing && brewable {
+            if self.brew_time == 0 && brewable {
                 self.do_brew(&mut dropped);
                 brewed = true;
             } else if !brewable || !self.items[SLOT_INGREDIENT].is(self.ingredient) {
