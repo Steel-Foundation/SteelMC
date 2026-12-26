@@ -12,7 +12,7 @@ use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::pig_sound_variant::{PigAge, PigSoundVariantRef, PigSoundVariantRegistry};
 use steel_registry::pig_variant::{PigVariantRef, PigVariantRegistry};
-use steel_registry::sound_event::SoundEventRef;
+use steel_registry::sound_event::SoundEventHolder;
 use steel_registry::vanilla_entity_data::PigEntityData;
 use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::{
@@ -279,13 +279,10 @@ impl PigEntity {
         living_entity::can_use_slot(self, slot)
     }
 
-    fn living_equip_sound(&self, slot: EquipmentSlot, stack: &ItemStack) -> Option<SoundEventRef> {
-        let equip_sound = living_entity::equip_sound(self, slot, stack)?;
-        if slot == EquipmentSlot::Saddle && equip_sound.key == sound_events::ENTITY_HORSE_SADDLE.key
-        {
-            return Some(&sound_events::ENTITY_PIG_SADDLE);
-        }
-        Some(equip_sound)
+    fn living_saddle_equip_sound(&self) -> Option<&'static SoundEventHolder> {
+        static SADDLE_SOUND: SoundEventHolder =
+            SoundEventHolder::registry(&sound_events::ENTITY_PIG_SADDLE);
+        Some(&SADDLE_SOUND)
     }
 
     fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
@@ -337,7 +334,7 @@ impl LivingTable for PigEntity {
         can_dispenser_equip_into_slot: |pig, slot| {
             slot == EquipmentSlot::Saddle || mob::can_dispenser_equip_into_slot(pig, slot)
         },
-        equip_sound: Self::living_equip_sound,
+        saddle_equip_sound: Self::living_saddle_equip_sound,
         tick_ridden: Self::living_tick_ridden,
         ..animal::living_props()
     };

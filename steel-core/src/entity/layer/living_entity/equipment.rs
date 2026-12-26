@@ -1,9 +1,12 @@
 //! Equipment slots, equipping and item use.
 
+use steel_registry::sound_event::SoundEventHolder;
+use steel_registry::sound_events;
+
 use super::Parts;
 use super::{
     CEntityEvent, EntityStatus, EquipmentSlot, EquipmentSlotItem, InteractionHand,
-    InteractionResult, InventoryTickContext, ItemRef, ItemStack, Living, Player, SoundEventRef,
+    InteractionResult, InventoryTickContext, ItemRef, ItemStack, Living, Player,
     equipment_items_to_packet_items, vanilla_game_events,
 };
 use crate::entity::Mob;
@@ -72,6 +75,29 @@ impl Living<'_> {
             && equippable.can_be_equipped_by(self.entity_type())
     }
 
+    /// Resolves the sound holder for equipping the stack in its designated slot.
+    #[must_use]
+    pub fn equip_sound<'item>(
+        &self,
+        slot: EquipmentSlot,
+        stack: &'item ItemStack,
+    ) -> Option<&'item SoundEventHolder> {
+        let equippable = stack.get_equippable()?;
+        if slot != equippable.slot {
+            return None;
+        }
+
+        let sound = equippable.equip_sound.as_ref()?;
+        if slot == EquipmentSlot::Saddle
+            && sound.registry_ref() == Some(&sound_events::ENTITY_HORSE_SADDLE)
+            && let Some(saddle_sound) = self.saddle_equip_sound()
+        {
+            return Some(saddle_sound);
+        }
+
+        Some(sound)
+    }
+
     /// `LivingEntity.onEquipItem`: the equip sound and the equip game event.
     pub fn on_equip_item(&self, slot: EquipmentSlot, previous: &ItemStack, stack: &ItemStack) {
         if self.is_spectator()
@@ -85,7 +111,7 @@ impl Living<'_> {
             && let Some(sound) = self.equip_sound(slot, stack)
             && let Some(world) = self.level()
         {
-            world.play_sound_at(sound, self.sound_source(), self.position(), 1.0, 1.0, None);
+            world.play_sound_holder_at(sound, self.sound_source(), self.position(), 1.0, 1.0, None);
         }
 
         if self.does_emit_equip_event(slot) {
@@ -225,19 +251,10 @@ pub fn with_equipment_slot_mut<E: Parts>(
     visitor(equipment.get_mut(slot));
 }
 
-/// `LivingEntity`'s [`LivingProps::equip_sound`].
-///
-/// Returns the equip sound Steel can currently resolve for this entity.
+/// Default for entities without a saddle sound override.
 #[must_use]
-pub fn equip_sound<E: Parts>(
-    _entity: &E,
-    slot: EquipmentSlot,
-    stack: &ItemStack,
-) -> Option<SoundEventRef> {
-    let equippable = stack.get_equippable()?;
-    (slot == equippable.slot)
-        .then(|| equippable.equip_sound.as_ref()?.registry_ref())
-        .flatten()
+pub const fn saddle_equip_sound<E: Parts>(_entity: &E) -> Option<&'static SoundEventHolder> {
+    None
 }
 
 /// `LivingEntity`'s [`LivingProps::does_emit_equip_event`].
