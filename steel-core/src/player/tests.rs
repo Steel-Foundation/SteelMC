@@ -1945,6 +1945,40 @@ fn releasing_a_bow_adopts_the_replacement_held_stack() {
 }
 
 #[test]
+fn potion_effect_keeps_its_full_duration_on_the_tick_it_is_applied() {
+    use steel_registry::data_components::components::PotionContents;
+    use steel_registry::vanilla_potions;
+
+    init_vanilla_registry();
+    init_behaviors();
+    let fixture = fresh_loaded_test_world("potion_effect_duration_on_finish");
+    let player = test_player(Arc::clone(&fixture.world));
+    let living = player.living();
+    let potion = &vanilla_potions::SWIFTNESS;
+    player
+        .inventory
+        .lock()
+        .set_selected_item(PotionContents::create_item_stack(
+            &vanilla_items::POTION,
+            potion,
+        ));
+    living.start_using_item(InteractionHand::MainHand);
+    for _ in 1..living.living_base().use_item_remaining() {
+        living.updating_using_item();
+    }
+
+    let remaining = || {
+        living
+            .mob_effect(vanilla_mob_effects::SPEED)
+            .map(|effect| effect.duration())
+    };
+    player.tick();
+    assert_eq!(remaining(), Some(potion.effects[0].duration));
+    player.tick();
+    assert_eq!(remaining(), Some(potion.effects[0].duration - 1));
+}
+
+#[test]
 fn powder_snow_extinguishes_a_burning_entity_without_freezing_it() {
     init_vanilla_registry();
     let world_fixture = fresh_test_world("powder_snow_extinguishes_burning_entity");

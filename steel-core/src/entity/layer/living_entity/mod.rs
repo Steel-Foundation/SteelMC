@@ -280,8 +280,6 @@ impl Deref for Living<'_> {
 pub fn tick<E: Parts>(entity: &E) {
     let living = &entity.living();
     entity::tick(entity);
-    living.updating_using_item();
-    living.tick_stuck_arrow_count();
     living.living_base().decrement_invulnerable_time();
 
     if living.is_dead_or_dying() {
@@ -289,6 +287,8 @@ pub fn tick<E: Parts>(entity: &E) {
     }
 
     living.tick_mob_effects();
+    living.updating_using_item();
+    living.tick_stuck_arrow_count();
     living.detect_equipment_updates();
     if living.tick_count() % TICKS_PER_SECOND == 0 {
         living.recheck_combat_status();
