@@ -20,10 +20,10 @@
 //! already-Full dependency chunk. Vanilla's final order for these exact ties
 //! follows iteration of fastutil's `Long2LongOpenHashMap` and then Java's
 //! `PriorityQueue` heap behavior. Minecraft supplies no custom hash strategy
-//! for that map. As an intentional performance tradeoff, Steel keeps the
-//! optimized `scc` chunk traversal as the final tie order instead of reproducing
-//! implementation-specific Java collection state. Ordinary live-world ticks
-//! still use a world-global sub-tick counter.
+//! for that map. As an intentional performance tradeoff, Steel uses the ticking
+//! snapshot order as the final tie order. Both publication paths follow the
+//! current SCC traversal.
+//! Ordinary live-world ticks still use a world-global sub-tick counter.
 //!
 //! ## Exact intra-chunk ties
 //!

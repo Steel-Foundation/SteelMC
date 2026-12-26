@@ -300,4 +300,5 @@ mod request_cleanup;
 mod scheduled_ticks;
 mod simulation_tickets;
 mod tickets_generation_readiness;
+mod ticking_snapshot;
 mod timed_simulation;
