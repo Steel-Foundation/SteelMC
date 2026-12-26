@@ -6,7 +6,7 @@ use std::f32::consts::{PI, TAU};
 use std::f64::consts::TAU as TAU_F64;
 use std::sync::Arc;
 
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
 
 use steel_macros::entity_behavior;
 use steel_math::{DEGREE_90, RAD_TO_DEG, trig, vector};
@@ -33,11 +33,11 @@ use crate::entity::mob::{self};
 use crate::entity::prelude::*;
 use crate::entity::{
     EntityBase, EntityMovementEmission, EntityProps, LivingEntityBase, LivingProps, MobBase,
-    MobProps, SharedEntity, SpawnRule, horizontal_distance, next_entity_id,
+    MobProps, SharedEntity, SpawnRule, next_entity_id,
 };
 use crate::physics::MoveResult;
 use crate::physics::MoverType;
-use crate::world::World;
+use crate::world::{LevelReader, World};
 use goals::{SquidFleeGoal, SquidRandomMovementGoal};
 
 const MOVEMENT_THRESHOLD_SQR: f64 = 1.0e-5_f32 as f64;
@@ -146,7 +146,7 @@ impl SquidEntity {
     /// Vanilla `SpawnPlacements` predicate:
     /// `AgeableWaterCreature.checkSurfaceAgeableWaterCreatureSpawnRules`.
     pub(crate) const SPAWN_RULE: SpawnRule = |_, level, _, pos, _| {
-        let sea_level = level.sea_level();
+        let sea_level = LevelReader::sea_level(level);
         (sea_level - 13..=sea_level).contains(&pos.y())
             && level
                 .get_block_state(pos.below())
@@ -284,7 +284,7 @@ impl SquidEntity {
             living.set_y_body_rot(y_body_rot);
             self.base().set_y_rot(y_body_rot);
 
-            let horizontal = horizontal_distance(movement);
+            let horizontal = movement.xz().length();
             let mut swimming = self.swimming.lock();
 
             swimming.x_body_rot += (-(trig::atan2(horizontal, movement.y) as f32) * RAD_TO_DEG

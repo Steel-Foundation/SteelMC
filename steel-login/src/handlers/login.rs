@@ -57,6 +57,16 @@ impl JavaTcpClient {
         profile: GameProfile,
         reader_encryption: Option<[u8; 16]>,
     ) -> ConnectionAction {
+        // A forwarded address is only known by now; check it before evicting an existing session.
+        let access_control = &self.server.access_control;
+        if let Err(denial) = access_control
+            .check_player(&profile.id())
+            .and_then(|()| access_control.check_ip(&self.address().ip()))
+        {
+            self.kick(*denial).await;
+            return ConnectionAction::none();
+        }
+
         // Reject full-server logins before evicting an existing session.
         if self.server.is_player_limit_reached(profile.id()) {
             self.kick(TextComponent::translated(

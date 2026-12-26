@@ -1,4 +1,4 @@
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
 
 use steel_utils::BlockPos;
 
@@ -295,10 +295,7 @@ impl EntityMovementProgress {
     /// Adds movement distance from a completed movement pass.
     pub fn add_movement(&mut self, clipped_movement: DVec3, climbing: bool) {
         let moved_distance = (clipped_movement.length() * 0.6) as f32;
-        let horizontal_moved_distance = ((clipped_movement.x * clipped_movement.x
-            + clipped_movement.z * clipped_movement.z)
-            .sqrt()
-            * 0.6) as f32;
+        let horizontal_moved_distance = (clipped_movement.xz().length() * 0.6) as f32;
 
         self.move_dist += if climbing {
             moved_distance

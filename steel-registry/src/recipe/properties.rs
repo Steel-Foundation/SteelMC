@@ -124,6 +124,14 @@ impl RecipeProperties {
             recipe_book: None,
         }
     }
+
+    pub(super) fn is_collectable(&self) -> bool {
+        self.special
+            || self
+                .placement
+                .as_ref()
+                .is_some_and(|placement| !placement.is_impossible_to_place())
+    }
 }
 
 /// A registered protocol recipe-book category.
