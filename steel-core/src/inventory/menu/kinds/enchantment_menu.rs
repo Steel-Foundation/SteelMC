@@ -16,7 +16,7 @@ use crate::behavior::blocks::EnchantingTableBlock;
 use crate::enchantment_helper::{EnchantmentInstance, get_enchantment_cost, select_enchantment};
 use crate::inventory::prelude::*;
 use crate::inventory::slots::EnchantItemSlot;
-use crate::player::player_inventory::{PlayerInventory, Prediction};
+use crate::player::player_inventory::PlayerInventory;
 use crate::world::World;
 
 const OFFER_COUNT: usize = 3;
@@ -362,14 +362,9 @@ impl MenuKind for EnchantmentKind {
         slot_index: usize,
         player: &Player,
     ) -> Option<ItemStack> {
-        if slot_index >= behavior.slots().len() {
+        let Some((clicked, mut remaining)) = behavior.quick_move_stacks(guard, slot_index) else {
             return Some(ItemStack::empty());
-        }
-        let clicked = behavior.slots()[slot_index].get_item(guard).clone();
-        if clicked.is_empty() {
-            return Some(ItemStack::empty());
-        }
-        let mut remaining = clicked.clone();
+        };
 
         let moved = if self.item.contains(slot_index) || self.lapis.contains(slot_index) {
             behavior.move_item_stack_to(
@@ -402,14 +397,7 @@ impl MenuKind for EnchantmentKind {
         if !moved {
             return Some(ItemStack::empty());
         }
-        behavior.update_quick_move_source(guard, slot_index, &remaining, &clicked);
-        if remaining.count() == clicked.count() {
-            return Some(ItemStack::empty());
-        }
-        if let Some(remainder) = behavior.slots()[slot_index].on_take(guard, &remaining, player) {
-            player.add_item_or_drop_with_guard(guard, remainder, Prediction::Predicted);
-        }
-        Some(clicked)
+        Some(behavior.finish_quick_move(guard, slot_index, player, &clicked, &remaining))
     }
 }
 
