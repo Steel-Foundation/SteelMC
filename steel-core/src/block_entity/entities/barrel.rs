@@ -1,4 +1,20 @@
 //! Barrel block entity.
+use std::sync::{Arc, Weak};
+
+use glam::DVec3;
+use simdnbt::{borrow::BaseNbtCompound, owned::NbtCompound};
+use text_components::TextComponent;
+
+use steel_protocol::packets::game::SoundSource;
+use steel_registry::{
+    blocks::{block_state_ext::BlockStateExt as _, properties::BlockStateProperties},
+    data_components::{DataComponentMap, vanilla_components::SeededContainerLoot},
+    sound_events, vanilla_block_entity_types, vanilla_game_events,
+};
+use steel_utils::{
+    BlockPos, BlockStateId, DowncastType, DowncastTypeKey, translations, types::UpdateFlags,
+};
+
 use crate::{
     block_entity::{
         BlockEntity, BlockEntityBase, BlockEntityLifecycleExt as _, ImplicitComponentGetter,
@@ -6,26 +22,13 @@ use crate::{
         container_properties::ContainerProperties,
         randomizable_container::RandomizableContainerStorage,
     },
-    entity::{ContainerUser, Entity},
+    entity::{ContainerUser, Entity, EntityMethods as _},
     inventory::lock::ContainerRef,
-    loot::LootResult,
+    loot::OperationResult,
     nameable::Nameable,
     player::Player,
     world::{World, game_event::GameEventContext},
 };
-use glam::DVec3;
-use simdnbt::{borrow::BaseNbtCompound, owned::NbtCompound};
-use std::sync::{Arc, Weak};
-use steel_protocol::packets::game::SoundSource;
-use steel_registry::{
-    blocks::{block_state_ext::BlockStateExt as _, properties::BlockStateProperties},
-    data_components::vanilla_components::SeededContainerLoot,
-    sound_events, vanilla_block_entity_types, vanilla_game_events,
-};
-use steel_utils::{
-    BlockPos, BlockStateId, DowncastType, DowncastTypeKey, translations, types::UpdateFlags,
-};
-use text_components::TextComponent;
 
 /// Number of slots in a barrel.
 pub const BARREL_SLOTS: usize = 27;
@@ -160,6 +163,11 @@ impl BlockEntity for BarrelBlockEntity {
         self.storage.apply_implicit_components(components);
     }
 
+    fn collect_implicit_components(&self, components: &mut DataComponentMap) {
+        self.properties.collect_components(components);
+        self.storage.collect_implicit_components(components);
+    }
+
     fn container_ref(&self) -> Option<ContainerRef> {
         Some(self.storage.container_ref.clone())
     }
@@ -209,7 +217,7 @@ impl RandomizableContainer for BarrelBlockEntity {
         self.storage.set_loot_table(loot);
     }
 
-    fn unpack_loot_table(&self, player: Option<&Player>) -> LootResult<()> {
+    fn unpack_loot_table(&self, player: Option<&Player>) -> OperationResult<()> {
         self.storage.unpack_loot_table(player)
     }
 }

@@ -8,6 +8,14 @@ use std::{
     sync::Arc,
 };
 
+use parking_lot::Condvar;
+use rustc_hash::{FxHashMap, FxHashSet};
+use tokio::sync::Notify;
+use tokio::task::yield_now;
+
+use steel_utils::{locks::SyncMutex, translations};
+
+use super::Server;
 use crate::{
     entity::Entity,
     player::{
@@ -16,13 +24,6 @@ use crate::{
         connection::{ScheduledPacketExecution, ScheduledPlayPacket},
     },
 };
-use parking_lot::Condvar;
-use rustc_hash::{FxHashMap, FxHashSet};
-use steel_utils::{locks::SyncMutex, translations};
-use tokio::sync::Notify;
-use tokio::task::yield_now;
-
-use super::Server;
 
 // Per-session count limits bound tick-drain work; byte limits bound retained decoded payloads.
 // Vanilla's optional connection rate limit is disabled by default. This higher safety ceiling is
@@ -1054,18 +1055,18 @@ mod tests {
         time::Duration,
     };
 
-    use steel_utils::TICKS_PER_SECOND;
     use tokio::time::timeout;
 
-    use crate::{
-        entity::{Entity as _, LivingEntity as _},
-        player::{ClientInformation, Player, connection::ScheduledPlayPacket},
-        test_support::{TestPlayerBuilder, fresh_test_world},
-    };
+    use steel_utils::TICKS_PER_SECOND;
 
     use super::{
         PACKET_ADMISSION_OVERHEAD, PacketAdmissionError, PacketAdmissionLimits, PacketProcessor,
         PacketQueue, PendingPlayPacket, ScheduledPacketExecution,
+    };
+    use crate::entity::prelude::*;
+    use crate::{
+        player::{Player, connection::ScheduledPlayPacket},
+        test_support::{TestPlayerBuilder, fresh_test_world},
     };
 
     const fn limits(per_player_packets: usize, per_player_bytes: usize) -> PacketAdmissionLimits {
@@ -1076,7 +1077,7 @@ mod tests {
     }
 
     fn replacement_for(player: &Arc<Player>) -> Arc<Player> {
-        Arc::new(Player::new(
+        Player::new(
             player.gameprofile.clone(),
             Arc::clone(&player.connection),
             Arc::clone(&player.session),
@@ -1084,8 +1085,7 @@ mod tests {
             Weak::clone(&player.server),
             Arc::clone(&player.config),
             player.id(),
-            ClientInformation::default(),
-        ))
+        )
     }
 
     #[test]
@@ -1121,7 +1121,7 @@ mod tests {
             panic!("test player should acquire a world-change token");
         };
         assert!(player.begin_domain_switch(token));
-        player.set_health(0.0);
+        player.living().set_health(0.0);
 
         assert!(!PacketProcessor::packet_is_runnable(
             &player, &packet, false

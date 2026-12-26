@@ -4,6 +4,7 @@ use std::io::{Cursor, Error, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::{
     BlockStateId,
     codec::VarInt,
@@ -357,12 +358,13 @@ mod tests {
     use simdnbt::borrow::{NbtTag as BorrowedNbtTag, read_tag};
     use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
     use simdnbt::{FromNbtTag, ToNbtTag};
-    use steel_utils::Identifier;
+
     use steel_utils::hash::HashComponent;
     use steel_utils::serial::{ReadFrom, WriteTo};
 
     use super::{Tool, ToolRule, ToolRuleBlocks};
     use crate::init_vanilla_registry;
+    use crate::vanilla_block_tags::BlockTag;
     use crate::vanilla_blocks::{COBWEB, STONE};
 
     fn with_borrowed_tag<R>(tag: NbtTag, visitor: impl FnOnce(BorrowedNbtTag<'_, '_>) -> R) -> R {
@@ -381,7 +383,7 @@ mod tests {
         Tool {
             rules: vec![
                 ToolRule {
-                    blocks: ToolRuleBlocks::Tag(Identifier::vanilla_static("mineable/pickaxe")),
+                    blocks: ToolRuleBlocks::from_tag(BlockTag::MINEABLE_PICKAXE),
                     speed: Some(4.0),
                     correct_for_drops: Some(true),
                 },

@@ -1,18 +1,6 @@
+use steel_math::length_squared_2d;
+
 use super::*;
-
-pub(super) fn portal_candidate_distance_sqr(candidate: BlockPos, center: BlockPos) -> i64 {
-    let dx = i64::from(candidate.x()) - i64::from(center.x());
-    let dy = i64::from(candidate.y()) - i64::from(center.y());
-    let dz = i64::from(candidate.z()) - i64::from(center.z());
-    dx * dx + dy * dy + dz * dz
-}
-
-pub(super) fn dist_to_origin_center_sqr(pos: BlockPos) -> f64 {
-    let x = f64::from(pos.x()) + 0.5;
-    let y = f64::from(pos.y()) + 0.5;
-    let z = f64::from(pos.z()) + 0.5;
-    x * x + y * y + z * z
-}
 
 pub(super) fn closest_portal_candidate(
     candidates: impl IntoIterator<Item = BlockPos>,
@@ -22,12 +10,7 @@ pub(super) fn closest_portal_candidate(
     candidates
         .into_iter()
         .filter(|pos| is_valid(*pos))
-        .min_by_key(|pos| {
-            (
-                portal_candidate_distance_sqr(*pos, approximate_exit_pos),
-                pos.y(),
-            )
-        })
+        .min_by_key(|pos| (pos.squared_distance(approximate_exit_pos), pos.y()))
 }
 
 const NETHER_PORTAL_CREATE_RADIUS: i32 = 16;
@@ -66,10 +49,6 @@ impl World {
     /// Finds the closest existing Nether portal POI using vanilla `PortalForcer` ordering.
     ///
     /// `to_nether` selects vanilla's 16-block Nether search radius; non-Nether targets use 128.
-    ///
-    /// # Panics
-    ///
-    /// Panics if vanilla POI registries were not initialized before portal lookup.
     #[must_use]
     pub fn find_closest_nether_portal_position(
         &self,
@@ -77,11 +56,9 @@ impl World {
         to_nether: bool,
     ) -> Option<BlockPos> {
         let radius = if to_nether { 16 } else { 128 };
-        let nether_portal_type = vanilla_poi_types::NETHER_PORTAL
-            .try_id()
-            .expect("vanilla nether portal POI type should be registered");
+        let nether_portal_type = &vanilla_poi_types::NETHER_PORTAL;
         let candidates = self.poi_storage.lock().get_in_horizontal_square(
-            &|type_id| type_id == nether_portal_type,
+            &|poi_type| poi_type == nether_portal_type,
             approximate_exit_pos,
             radius,
             OccupationStatus::Any,
@@ -205,7 +182,7 @@ impl World {
                         if (delta_y <= 0 || delta_y >= 3)
                             && self.can_host_nether_portal_frame(column_pos, direction, 0)?
                         {
-                            let distance = portal_candidate_distance_sqr(column_pos, origin);
+                            let distance = column_pos.squared_distance(origin);
                             let full_frame = self
                                 .can_host_nether_portal_frame(column_pos, direction, -1)?
                                 && self.can_host_nether_portal_frame(column_pos, direction, 1)?;
@@ -278,9 +255,7 @@ impl World {
             return Some(REGISTRY.blocks.get_base_state_id(&vanilla_blocks::AIR));
         }
 
-        let chunk_pos = Self::chunk_pos_for_block(pos);
-        self.chunk_map
-            .with_full_chunk(chunk_pos, |chunk| chunk.get_block_state(pos))
+        self.chunk_map.full_chunk_block_state(pos)
     }
 
     pub(super) fn fallback_nether_portal_position(
@@ -421,7 +396,7 @@ impl World {
                                 continue;
                             }
 
-                            let dist = dist_to_origin_center_sqr(pos);
+                            let dist = pos.squared_distance_center(DVec3::ZERO);
                             if closest.is_none() || dist < closest_dist {
                                 closest = Some(pos);
                                 closest_dist = dist;
@@ -486,7 +461,7 @@ impl World {
             let max = size.ceil() as i32;
             for x in min..=max {
                 for z in min..=max {
-                    if (x * x + z * z) as f32 <= (size + 1.0) * (size + 1.0)
+                    if length_squared_2d(x, z) as f32 <= (size + 1.0) * (size + 1.0)
                         && !self.set_block(
                             origin.offset(x, y, z),
                             end_stone,

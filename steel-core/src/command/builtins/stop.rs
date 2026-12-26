@@ -1,7 +1,8 @@
-use steel_utils::{Identifier, translations::COMMANDS_STOP_STOPPING};
 use text_components::TextComponent;
 
-use super::super::{
+use steel_utils::{Identifier, translations::COMMANDS_STOP_STOPPING};
+
+use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{CommandSource, SteelCommandContext, SteelCommandRuntime, literal},
     registration::CommandRegistration,

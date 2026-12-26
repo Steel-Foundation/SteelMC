@@ -1,8 +1,10 @@
 //! Ingredient matching for recipes.
 
-use steel_utils::Identifier;
-
-use crate::{REGISTRY, TaggedRegistryExt, item_stack::ItemStack, items::ItemRef};
+use crate::{
+    REGISTRY, TagRef, TaggedRegistryExt,
+    item_stack::ItemStack,
+    items::{Item, ItemRef, ItemRegistry},
+};
 
 /// Represents what items can satisfy a recipe slot.
 /// Matches Java's `Ingredient` class.
@@ -13,7 +15,7 @@ pub enum Ingredient {
     /// Matches a single specific item.
     Item(ItemRef),
     /// Matches any item in a tag.
-    Tag(Identifier),
+    Tag(TagRef<Item>),
     /// Matches any of the listed items (OR).
     Choice(&'static [ItemRef]),
 }
@@ -29,7 +31,7 @@ impl Ingredient {
                 if stack.is_empty() {
                     return false;
                 }
-                REGISTRY.items.is_in_tag(stack.item, tag)
+                REGISTRY.items.is_in_tag(stack.item, *tag)
             }
             Self::Choice(items) => {
                 if stack.is_empty() {
@@ -49,10 +51,18 @@ impl Ingredient {
     /// Returns all items that could satisfy this ingredient (for recipe book display).
     #[must_use]
     pub fn get_items(&self) -> Vec<ItemRef> {
+        self.collect_items(|tag| REGISTRY.items.get_tag(tag).unwrap_or_default())
+    }
+
+    pub(super) fn items_in(&self, items: &ItemRegistry) -> Vec<ItemRef> {
+        self.collect_items(|tag| items.get_tag(tag).unwrap_or_default())
+    }
+
+    fn collect_items(&self, tag_items: impl FnOnce(TagRef<Item>) -> Vec<ItemRef>) -> Vec<ItemRef> {
         match self {
             Self::Empty => Vec::new(),
             Self::Item(item) => vec![*item],
-            Self::Tag(tag) => REGISTRY.items.get_tag(tag).unwrap_or_default(),
+            Self::Tag(tag) => tag_items(tag),
             Self::Choice(items) => items.to_vec(),
         }
     }

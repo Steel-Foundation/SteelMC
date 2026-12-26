@@ -735,12 +735,13 @@ mod tests {
         io::{Cursor, ErrorKind},
     };
 
+    use steel_registry::init_vanilla_registry;
+    use steel_utils::{BlockStateId, codec::VarInt, serial::ReadFrom as _};
+
     use super::{
         BiomePalette, BlockPalette, HeterogeneousPalette, PalettedContainer, ToGlobalId,
         biome_global_bits, block_state_global_bits,
     };
-    use steel_registry::init_vanilla_registry;
-    use steel_utils::{BlockStateId, codec::VarInt, serial::ReadFrom as _};
 
     fn assert_column_matches_get(container: &BlockPalette, x: usize, z: usize) {
         let mut column = [BlockStateId::default(); 16];

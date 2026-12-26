@@ -3,11 +3,12 @@ use std::sync::OnceLock;
 use rustc_hash::FxHashMap;
 use simdnbt::ToNbtTag;
 use simdnbt::owned::NbtTag;
+
 use steel_utils::Identifier;
 
-use crate::TaggedRegistryExt;
 use crate::sound_event::SoundEventRef;
 use crate::{REGISTRY, RegistryTags};
+use crate::{TagQuery, TaggedRegistryExt};
 
 #[derive(Debug)]
 pub struct Biome {
@@ -29,7 +30,7 @@ pub struct Biome {
 
 impl Biome {
     /// Returns `true` if this biome is tagged with the given tag.
-    pub fn has_tag(&'static self, tag: &Identifier) -> bool {
+    pub fn has_tag(&'static self, tag: &(impl TagQuery<Self> + ?Sized)) -> bool {
         REGISTRY.biomes.is_in_tag(self, tag)
     }
 }
@@ -319,7 +320,7 @@ impl Default for BiomeRegistry {
 }
 
 crate::impl_registry_ext!(BiomeRegistry, Biome, biomes_by_id, biomes_by_key);
-crate::impl_tagged_registry!(BiomeRegistry, biomes_by_key, "biome");
+crate::impl_tagged_registry!(BiomeRegistry, "biome");
 
 crate::impl_registry_entry_eq!(Biome);
 

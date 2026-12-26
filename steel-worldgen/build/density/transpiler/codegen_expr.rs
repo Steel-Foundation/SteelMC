@@ -7,15 +7,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
-
 use proc_macro2::{Ident, Literal, TokenStream};
 use quote::{format_ident, quote};
-
-use crate::density::{
-    Axis, CubicSpline, DensityFunction, DistanceMetric, MappedType, MarkerType, RarityValueMapper,
-    SplineValue, TwoArgType,
-};
+use rustc_hash::FxHashMap;
 
 use super::TranspilerInput;
 use super::bounds::compute_bounds;
@@ -23,6 +17,10 @@ use super::context::TranspileContext;
 use super::fingerprint::{collect_expensive_subexprs, fingerprint, is_cse_candidate};
 use super::graph::collect_interpolated_inners;
 use super::naming::{named_fn_field_ident, named_fn_ident, named_fn_ident_simd, noise_field_ident};
+use crate::density::{
+    Axis, CubicSpline, DensityFunction, DistanceMetric, MappedType, MarkerType, RarityValueMapper,
+    SplineValue, TwoArgType,
+};
 
 impl TranspileContext {
     #[expect(

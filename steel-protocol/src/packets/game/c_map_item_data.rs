@@ -1,12 +1,13 @@
 use std::io::{self, Write};
 
+use text_components::TextComponent;
+
 use steel_macros::{ClientPacket, WriteTo};
 use steel_registry::{
     RegistryReference, data_components::vanilla_components::MapId,
     map_decoration_type::MapDecorationType, packets::play::C_MAP_ITEM_DATA,
 };
 use steel_utils::{codec::VarInt, serial::WriteTo};
-use text_components::TextComponent;
 
 const MAP_SIZE: usize = 128;
 

@@ -1,4 +1,5 @@
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
+
 use steel_utils::BlockPos;
 
 /// A vanilla movement segment used by block-contact effects.
@@ -294,10 +295,7 @@ impl EntityMovementProgress {
     /// Adds movement distance from a completed movement pass.
     pub fn add_movement(&mut self, clipped_movement: DVec3, climbing: bool) {
         let moved_distance = (clipped_movement.length() * 0.6) as f32;
-        let horizontal_moved_distance = ((clipped_movement.x * clipped_movement.x
-            + clipped_movement.z * clipped_movement.z)
-            .sqrt()
-            * 0.6) as f32;
+        let horizontal_moved_distance = (clipped_movement.xz().length() * 0.6) as f32;
 
         self.move_dist += if climbing {
             moved_distance
@@ -339,4 +337,28 @@ impl Default for EntityMovementProgress {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The movement state the entity tracker reads every tick, taken under one
+/// lock by [`EntityBase::tracker_snapshot`](super::EntityBase::tracker_snapshot).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EntityTrackerSnapshot {
+    /// Current position.
+    pub position: DVec3,
+    /// Current velocity in blocks per tick.
+    pub velocity: DVec3,
+    /// Yaw and pitch in degrees.
+    pub rotation: (f32, f32),
+    /// Collision and ground-contact flags from the last move.
+    pub movement_flags: EntityMovementFlags,
+    /// Whether the velocity changed enough to need syncing.
+    pub needs_velocity_sync: bool,
+    /// Whether a hurt-marked velocity sync is pending.
+    pub hurt_marked: bool,
+    /// Whether movement sync must send a full position packet.
+    pub requires_precise_position: bool,
+    /// Movement both sides already simulated since the last snapshot.
+    pub predicted_movement: DVec3,
+    /// Whether the current position needs its own interpolation step.
+    pub sync_position: bool,
 }

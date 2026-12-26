@@ -90,14 +90,15 @@ impl World {
     ///
     /// Mirrors vanilla's `Containers.dropItemStack`. Splits large stacks into
     /// multiple item entities (10-30 items each) and scatters them with random
-    /// positions and velocities.
+    /// positions and velocities. The dropped items have no pickup delay.
     ///
     /// # Arguments
     /// * `pos` - The block position to drop the item at
     /// * `item` - The item stack to drop
     pub fn drop_item_stack(self: &Arc<Self>, pos: BlockPos, mut item: ItemStack) {
-        use crate::entity::next_entity_id;
         use steel_registry::vanilla_entities;
+
+        use crate::entity::next_entity_id;
 
         // Random velocity using triangle distribution (vanilla uses random.triangle)
         // Vanilla constant: 0.05F * Mth.SQRT_OF_TWO (sqrt(2) * 0.05 ≈ 0.1148...)
@@ -136,15 +137,14 @@ impl World {
             let vz = triangle_random(0.0, VELOCITY_SPREAD);
 
             let entity_id = next_entity_id();
-            let entity = Arc::new(ItemEntity::with_item_and_velocity(
+            let entity = ItemEntity::with_item_and_velocity(
                 &vanilla_entities::ITEM,
                 entity_id,
                 DVec3::new(x, y, z),
                 split_stack,
                 DVec3::new(vx, vy, vz),
                 Arc::downgrade(self),
-            ));
-            entity.set_default_pickup_delay();
+            );
             if let Err(error) = self.try_add_entity(entity) {
                 log::warn!("Failed to drop item stack entity: {error}");
             }

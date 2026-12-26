@@ -13,22 +13,23 @@ use std::{
 
 use glam::IVec3;
 use smallvec::SmallVec;
-use steel_math::lerp2;
+
 use steel_math::trig;
+use steel_math::{length_squared_2d, lerp2};
 use steel_registry::REGISTRY;
 use steel_registry::biome::BiomeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_utils::ChunkPos;
 use steel_utils::{BlockPos, BlockStateId, Identifier};
 use steel_worldgen::density::DimensionNoises;
+use steel_worldgen::noise::OreVeinifier;
+use steel_worldgen::noise::{Aquifer, AquiferResult};
 use steel_worldgen::surface::{SurfaceConditionNoiseCache, SurfaceRuleContext};
 
 use crate::chunk::heightmap::Heightmap;
 use crate::worldgen::generator::{GenerationChunk, TerrainPhase};
 use crate::worldgen::material_ore_vein_column_range;
 use crate::worldgen::surface::SurfaceSystem;
-use steel_worldgen::noise::OreVeinifier;
-use steel_worldgen::noise::{Aquifer, AquiferResult};
 
 pub mod canyon;
 pub mod cave;
@@ -406,7 +407,7 @@ where
             for z_idx in min_z_idx..=max_z_idx {
                 let world_z = self.chunk_min_z + z_idx;
                 let zd = (f64::from(world_z) + 0.5 - z) / horizontal_radius;
-                if xd * xd + zd * zd >= 1.0 {
+                if length_squared_2d(xd, zd) >= 1.0 {
                     continue;
                 }
 
@@ -542,15 +543,15 @@ pub fn can_reach(
     let zd = z - z_mid;
     let remaining = f64::from(total_steps - current_step);
     let rr = f64::from(thickness + 2.0_f32 + 16.0_f32);
-    xd * xd + zd * zd - remaining * remaining <= rr * rr
+    length_squared_2d(xd, zd) - remaining * remaining <= rr * rr
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::chunk::heightmap::{Heightmap, HeightmapType};
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
     use super::steep_material_condition;
+    use crate::chunk::heightmap::{Heightmap, HeightmapType};
 
     fn flat_world_surface(highest_taken: i32) -> Heightmap {
         let mut heightmap = Heightmap::new(

@@ -3,12 +3,14 @@
     reason = "sculk spreading helpers mirror vanilla cursor state"
 )]
 
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
-use crate::behavior::blocks::multiface_face_property;
 use core::mem;
+
 use steel_registry::vanilla_block_entity_types;
 use steel_registry::vanilla_block_tags::BlockTag;
+
+use crate::behavior::blocks::multiface_face_property;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 const SCULK_DEFAULT_SPREAD_TYPES: [SculkSpreadType; 3] = [
     SculkSpreadType::SamePosition,
@@ -38,7 +40,7 @@ enum SculkBehaviorKind {
 
 struct SculkSpreader {
     is_world_generation: bool,
-    replaceable_blocks: Identifier,
+    replaceable_blocks: TagRef<Block>,
     growth_spawn_cost: i32,
     no_growth_radius: i32,
     charge_decay_rate: i32,
@@ -401,7 +403,7 @@ impl FeatureDecorationRunner {
             let support_state = region.block_state(support_pos);
             if !registry
                 .blocks
-                .is_in_tag(support_state.get_block(), &spreader.replaceable_blocks)
+                .is_in_tag(support_state.get_block(), spreader.replaceable_blocks)
             {
                 continue;
             }
@@ -598,7 +600,7 @@ impl FeatureDecorationRunner {
             return false;
         }
 
-        if existing_state.get_block().has_tag(&BlockTag::FIRE) {
+        if existing_state.get_block().has_tag(BlockTag::FIRE) {
             return false;
         }
 
@@ -726,12 +728,11 @@ impl FeatureDecorationRunner {
         let offsets = Self::sculk_randomized_non_corner_neighbor_offsets(random);
         for offset in offsets {
             let neighbor = pos.offset(offset.x(), offset.y(), offset.z());
-            if spreader.is_world_generation {
-                let dx = i64::from(origin.x()) - i64::from(neighbor.x());
-                let dz = i64::from(origin.z()) - i64::from(neighbor.z());
-                if dx * dx + dz * dz > SculkChargeCursor::MAX_WORLDGEN_SPREAD_SQUARED {
-                    continue;
-                }
+            if spreader.is_world_generation
+                && origin.squared_distance_2d(neighbor)
+                    > SculkChargeCursor::MAX_WORLDGEN_SPREAD_SQUARED
+            {
+                continue;
             }
             let transferee = region.block_state(neighbor);
             if matches!(Self::sculk_behavior(transferee), SculkBehaviorKind::Default)
@@ -839,7 +840,7 @@ impl FeatureDecorationRunner {
                 && region
                     .block_state(pos.relative(direction))
                     .get_block()
-                    .has_tag(&BlockTag::SCULK_REPLACEABLE)
+                    .has_tag(BlockTag::SCULK_REPLACEABLE)
         })
     }
 
@@ -928,10 +929,7 @@ impl FeatureDecorationRunner {
         charge: i32,
     ) -> i32 {
         let no_growth_radius = spreader.no_growth_radius as f32;
-        let dx = f64::from(pos.x()) - f64::from(origin.x());
-        let dy = f64::from(pos.y()) - f64::from(origin.y());
-        let dz = f64::from(pos.z()) - f64::from(origin.z());
-        let distance = (dx * dx + dy * dy + dz * dz).sqrt() as f32;
+        let distance = (pos.squared_distance(origin) as f64).sqrt() as f32;
         let outer_distance_squared = (distance - no_growth_radius) * (distance - no_growth_radius);
         let max_reach = (24 - spreader.no_growth_radius) as f32;
         let max_reach_squared = max_reach * max_reach;
@@ -941,14 +939,7 @@ impl FeatureDecorationRunner {
 
     fn sculk_closer_than(pos: BlockPos, origin: BlockPos, radius: i32) -> bool {
         let radius_squared = i64::from(radius) * i64::from(radius);
-        Self::sculk_distance_squared(pos, origin) < radius_squared
-    }
-
-    fn sculk_distance_squared(left: BlockPos, right: BlockPos) -> i64 {
-        let dx = i64::from(left.x()) - i64::from(right.x());
-        let dy = i64::from(left.y()) - i64::from(right.y());
-        let dz = i64::from(left.z()) - i64::from(right.z());
-        dx * dx + dy * dy + dz * dz
+        pos.squared_distance(origin) < radius_squared
     }
 
     fn sculk_cursor_is_pos_unreasonable(pos: BlockPos, origin: BlockPos) -> bool {

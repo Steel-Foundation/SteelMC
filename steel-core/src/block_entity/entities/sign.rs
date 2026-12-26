@@ -10,6 +10,9 @@ use simdnbt::borrow::{
     BaseNbtCompound as BorrowedNbtCompound, NbtCompound as BorrowedNbtCompoundView,
 };
 use simdnbt::owned::{NbtCompound, NbtList};
+use text_components::{TextComponent, content::Content};
+use uuid::Uuid;
+
 use steel_registry::block_entity_type::BlockEntityTypeRef;
 use steel_registry::data_components::vanilla_components::{
     SIGN_TEXT_BACK, SIGN_TEXT_FRONT, SignText as SignTextComponent, WAXED,
@@ -24,8 +27,6 @@ use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::{
     BlockPos, BlockStateId, DowncastType, DowncastTypeKey, locks::SyncMutex, types::SignTextSlot,
 };
-use text_components::{TextComponent, content::Content};
-use uuid::Uuid;
 
 use crate::block_entity::{BlockEntity, BlockEntityBase, ImplicitComponentGetter};
 use crate::entity::Entity;
@@ -380,10 +381,8 @@ impl BlockEntity for SignBlockEntity {
             .is_none_or(|player| {
                 let pos = self.get_block_pos();
                 let player_pos = player.position();
-                let dx = player_pos.x - f64::from(pos.0.x) - 0.5;
-                let dy = player_pos.y - f64::from(pos.0.y) - 0.5;
-                let dz = player_pos.z - f64::from(pos.0.z) - 0.5;
-                let distance_sq = dx * dx + dy * dy + dz * dz;
+                let delta = player_pos - pos.0.as_dvec3() - glam::DVec3::splat(0.5);
+                let distance_sq = delta.length_squared();
                 distance_sq > MAX_EDIT_DISTANCE * MAX_EDIT_DISTANCE
             });
 
@@ -402,12 +401,13 @@ mod tests {
 
     use simdnbt::borrow::read_tag;
     use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
+    use text_components::{Modifier as _, TextComponent};
+    use uuid::Uuid;
+
     use steel_registry::{
         init_vanilla_registry, item_stack::ItemStack, vanilla_blocks, vanilla_items,
     };
     use steel_utils::{BlockPos, translations, types::SignTextSlot};
-    use text_components::{Modifier as _, TextComponent};
-    use uuid::Uuid;
 
     use super::{DyeColor, SIGN_TEXT_FRONT, SignBlockEntity, SignText, SignTextComponent, WAXED};
     use crate::block_entity::BlockEntity as _;

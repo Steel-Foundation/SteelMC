@@ -4,6 +4,7 @@ use std::io::{Cursor, Error, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::nbt::NbtNumeric as _;
@@ -122,6 +123,11 @@ impl ChargedProjectiles {
     #[must_use]
     pub fn items(&self) -> &[ItemStackTemplate] {
         &self.items
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.items.is_empty()
     }
 }
 
@@ -379,6 +385,24 @@ impl ItemContainerContents {
             )));
         }
         Ok(Self { items })
+    }
+
+    /// Copies the inventory through its last occupied slot, retaining gaps between items.
+    pub fn from_items(items: &[ItemStack]) -> Result<Self> {
+        let Some(last) = items.iter().rposition(|item| !item.is_empty()) else {
+            return Ok(Self::empty());
+        };
+        let items = items[..=last]
+            .iter()
+            .map(|item| {
+                if item.is_empty() {
+                    Ok(None)
+                } else {
+                    ItemStackTemplate::from_stack(item).map(Some)
+                }
+            })
+            .collect::<Result<_>>()?;
+        Self::new(items)
     }
 
     #[must_use]
@@ -676,6 +700,7 @@ mod tests {
     use simdnbt::borrow::read_tag;
     use simdnbt::owned::NbtList;
     use simdnbt::{FromNbtTag, ToNbtTag};
+
     use steel_utils::hash::HashComponent;
     use steel_utils::serial::{ReadFrom, WriteTo};
 

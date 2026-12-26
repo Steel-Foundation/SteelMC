@@ -1,6 +1,8 @@
+use std::net::IpAddr;
 use std::ptr;
 
-use crate::player::connection::NetworkConnection;
+use steel_protocol::packets::game::CUpdateRecipes;
+use steel_registry::REGISTRY;
 
 use super::{
     Arc, CLogin, CSetDefaultSpawnPosition, CommonPlayerSpawnInfo, DVec3, DomainPlayerData,
@@ -10,6 +12,7 @@ use super::{
     UnpreparedDomainPlayerData, UnpreparedDomainPlayerState, Uuid, World, apply_default_spawn,
     local_respawn_data_for_world,
 };
+use crate::player::connection::NetworkConnection;
 
 pub(super) struct PreparedDomainRestores {
     pub(super) target_world: Arc<World>,
@@ -138,7 +141,7 @@ impl Server {
         } = state;
         let (data, spawn_position) = match data {
             UnpreparedDomainPlayerData::SavedRestored { data } => {
-                let spawn_position = DVec3::new(data.pos[0], data.pos[1], data.pos[2]);
+                let spawn_position = DVec3::from_array(data.entity.pos);
                 (DomainPlayerData::SavedRestored { data }, spawn_position)
             }
             UnpreparedDomainPlayerData::SavedWithoutLocation { data } => {
@@ -420,8 +423,12 @@ impl Server {
                 portal_cooldown: 0,
                 sea_level: world.sea_level,
             },
-            online_mode: self.config.online_mode,
+            online_mode: self.config.uses_authentication(),
             enforces_secure_chat: self.enforces_secure_chat(),
+        });
+        player.send_packet(CUpdateRecipes {
+            property_sets: &REGISTRY.recipe_property_sets,
+            stonecutter_recipes: &REGISTRY.stonecutter_recipes,
         });
     }
 
@@ -433,6 +440,26 @@ impl Server {
             true
         });
         players
+    }
+
+    /// Return a single player by his `UUID`
+    pub fn get_specific_players_by_uuid(&self, uuid: &Uuid) -> Option<Arc<Player>> {
+        self.online_players.get_by_uuid(uuid)
+    }
+
+    /// Returns a single connected player by their `username`.
+    pub fn get_specific_players_by_name(&self, name: &str) -> Option<Arc<Player>> {
+        self.get_players()
+            .into_iter()
+            .find(|p| p.gameprofile.name().eq_ignore_ascii_case(name))
+    }
+
+    /// Return all the players connected with the given `ip`
+    pub fn get_players_with_ip(&self, ip: &IpAddr) -> Vec<Arc<Player>> {
+        self.get_players()
+            .into_iter()
+            .filter(|p| &p.connection.ip_address() == ip)
+            .collect()
     }
 
     /// Returns whether this exact player owns the online session for its UUID.
@@ -478,6 +505,7 @@ impl Server {
     #[must_use]
     pub fn player_sample(&self) -> Vec<(String, String)> {
         const MAX_SAMPLE: usize = 12;
+        const ANONYMOUS_SAMPLE_NAME: &str = "Anonymous Player";
 
         let players = self.get_players();
         if players.is_empty() {
@@ -495,6 +523,12 @@ impl Server {
         let mut sample: Vec<(String, String)> = players[offset..offset + sample_size]
             .iter()
             .map(|p| {
+                if !p.client_information().allows_listing {
+                    return (
+                        ANONYMOUS_SAMPLE_NAME.to_owned(),
+                        Uuid::nil().hyphenated().to_string(),
+                    );
+                }
                 (
                     p.gameprofile.name().to_owned(),
                     p.gameprofile.id().hyphenated().to_string(),

@@ -6,11 +6,27 @@
     )
 )]
 
+use std::sync::Arc;
+
+use chrono::{DateTime, Utc};
+use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
+
+use steel_registry::damage_type::DamageTypeRef;
+use steel_registry::data_components::vanilla_components::SwingAnimationType;
+use steel_registry::mob_effect::MobEffectRef;
+use steel_registry::particle_type::ParticleData;
+use steel_registry::{
+    enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
+    timeline::TimelineRef, world_clock::WorldClockRef,
+};
+use steel_utils::{DowncastType, Identifier, nbt::NbtPath, translations, types::GameType};
+
 use super::{
     BiomeOrTag, BlockInput, BlockPredicate, ChainModifiers, CommandResultSuspension, CommandSource,
     Coordinates, ExecutionCommandSource, ExecutionControl, GameProfileArgument, IntRange,
-    ItemPredicate, PermissionGroupName, ScoreHolderArgument, ScoreHolderWildcard,
-    SteelArgumentType, StructureOrTagKey, WorldArgument,
+    ItemPredicate, PermissionCollectionName, PermissionGroupName, PoiOrTag, ScoreHolderArgument,
+    ScoreHolderWildcard, SteelArgumentType, StructureOrTagKey, WorldArgument,
     argument::{
         AdvancementValue, ComponentValue, CoordinateAxes, DamageTypeValue, DomainValue,
         EnchantmentValue, EntityTypeValue, GameModeValue, IdentifierValue, ItemStackValue,
@@ -20,30 +36,24 @@ use super::{
     message::Message,
     selector::EntitySelector,
 };
-use simdnbt::owned::NbtCompound;
-use std::sync::Arc;
-
 use crate::command::brigadier::{
     ArgumentSuggestionContext, CommandContext, CommandNodeBuilder, CommandRedirectTarget,
     CommandRuntime, CommandSyntaxError, ContextChain,
 };
-use crate::command::execution::argument::CompoundTagValue;
+use crate::command::execution::argument::{
+    CompoundTagValue, DurationValue, MobEffectValue, ParticleDataValue,
+};
 use crate::command::incorrectly_typed_argument;
 use crate::{
     chunk::heightmap::HeightmapType,
     entity::{EntityAnchor, SharedEntity},
-    permission::{PermissionMetadataExpression, PermissionRuleExpression},
+    permission::{
+        PermissionCollectionMember, PermissionGroupRule, PermissionMetadataExpression,
+        PermissionRuleExpression,
+    },
     player::Player,
     scoreboard::ScoreHolder,
 };
-use steel_registry::damage_type::DamageTypeRef;
-use steel_registry::data_components::vanilla_components::SwingAnimationType;
-use steel_registry::{
-    enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
-    timeline::TimelineRef, world_clock::WorldClockRef,
-};
-use steel_utils::{DowncastType, Identifier, nbt::NbtPath, translations, types::GameType};
-use text_components::TextComponent;
 
 /// Runtime model interpreted by Steel's tick-owned command scheduler.
 pub(crate) struct SteelCommandRuntime;
@@ -243,6 +253,12 @@ where
         self.typed_argument::<TimeValue>(name).map(|value| value.0)
     }
 
+    /// Returns a parsed duration
+    pub(crate) fn duration(&self, name: &str) -> Result<DateTime<Utc>, CommandSyntaxError> {
+        self.typed_argument::<DurationValue>(name)
+            .map(|value| value.0)
+    }
+
     pub(crate) fn swing_animation(
         &self,
         name: &str,
@@ -286,6 +302,10 @@ where
     }
 
     pub(crate) fn biome_or_tag(&self, name: &str) -> Result<&BiomeOrTag, CommandSyntaxError> {
+        self.typed_argument(name)
+    }
+
+    pub(crate) fn poi_or_tag(&self, name: &str) -> Result<&PoiOrTag, CommandSyntaxError> {
         self.typed_argument(name)
     }
 
@@ -335,6 +355,16 @@ where
 
     pub(crate) fn damage_type(&self, name: &str) -> Result<DamageTypeRef, CommandSyntaxError> {
         self.typed_argument::<DamageTypeValue>(name)
+            .map(|value| value.0)
+    }
+
+    pub(crate) fn particle_data(&self, name: &str) -> Result<&ParticleData, CommandSyntaxError> {
+        self.typed_argument::<ParticleDataValue>(name)
+            .map(|value| &value.0)
+    }
+
+    pub(crate) fn mob_effect(&self, name: &str) -> Result<MobEffectRef, CommandSyntaxError> {
+        self.typed_argument::<MobEffectValue>(name)
             .map(|value| value.0)
     }
 
@@ -414,6 +444,27 @@ where
         &self,
         name: &str,
     ) -> Result<&PermissionGroupName, CommandSyntaxError> {
+        self.typed_argument(name)
+    }
+
+    pub(crate) fn permission_group_rule(
+        &self,
+        name: &str,
+    ) -> Result<&PermissionGroupRule, CommandSyntaxError> {
+        self.typed_argument(name)
+    }
+
+    pub(crate) fn permission_collection(
+        &self,
+        name: &str,
+    ) -> Result<&PermissionCollectionName, CommandSyntaxError> {
+        self.typed_argument(name)
+    }
+
+    pub(crate) fn permission_collection_member(
+        &self,
+        name: &str,
+    ) -> Result<&PermissionCollectionMember, CommandSyntaxError> {
         self.typed_argument(name)
     }
 

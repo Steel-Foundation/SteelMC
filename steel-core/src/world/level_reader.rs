@@ -13,12 +13,11 @@ use steel_registry::game_events::GameEventRef;
 use steel_registry::sound_event::SoundEventRef;
 use steel_utils::{BlockPos, BlockStateId, WorldAabb, types::UpdateFlags};
 
+use super::World;
 use crate::block_entity::SharedBlockEntity;
 use crate::chunk::heightmap::HeightmapType;
 use crate::chunk::light::MAX_LIGHT_LEVEL;
 use crate::world::game_event::GameEventContext;
-
-use super::World;
 
 /// Read-only level access needed by block behavior and worldgen predicates.
 pub trait LevelReader {
@@ -112,7 +111,7 @@ pub trait LevelReader {
     fn light_level_dependent_magic_value(&self, pos: BlockPos) -> f32 {
         let value = f32::from(self.max_local_raw_brightness(pos, self.sky_darkening()))
             / f32::from(MAX_LIGHT_LEVEL);
-        let curved_value = value / value.mul_add(-3.0, 4.0);
+        let curved_value = value / (4.0 - 3.0 * value);
         curved_value + self.ambient_light() * (1.0 - curved_value)
     }
 
@@ -217,6 +216,7 @@ pub trait LevelAccessor: ScheduledTickAccess {
 #[cfg(test)]
 mod tests {
     use glam::DVec3;
+
     use steel_registry::vanilla_blocks;
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 

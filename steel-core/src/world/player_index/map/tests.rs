@@ -50,6 +50,34 @@ fn replacement_updates_both_indexes_without_reordering() {
 }
 
 #[test]
+fn iteration_retains_its_order_when_the_callback_changes_the_map() {
+    let first_uuid = Uuid::from_u128(1);
+    let removed_uuid = Uuid::from_u128(2);
+    let added_uuid = Uuid::from_u128(3);
+    let map = PlayerMap::new();
+    assert!(map.insert(player(first_uuid, "First", 10)));
+    assert!(map.insert(player(removed_uuid, "Removed", 20)));
+
+    let mut visited = Vec::new();
+    map.iter_players(|uuid, _| {
+        visited.push(*uuid);
+        if *uuid == first_uuid {
+            assert!(map.remove_sync(&removed_uuid).is_some());
+            assert!(map.insert(player(added_uuid, "Added", 30)));
+        }
+        true
+    });
+    assert_eq!(visited, [first_uuid, removed_uuid]);
+
+    visited.clear();
+    map.iter_players(|uuid, _| {
+        visited.push(*uuid);
+        true
+    });
+    assert_eq!(visited, [first_uuid, added_uuid]);
+}
+
+#[test]
 fn stale_expected_player_cannot_replace_current_player() {
     let uuid = Uuid::from_u128(3);
     let original = player(uuid, "Original", 30);

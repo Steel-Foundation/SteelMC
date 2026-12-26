@@ -228,9 +228,8 @@ impl PositionalRandom for LegacyRandomSplitter {
 
 #[cfg(test)]
 mod test {
-    use crate::random::{PositionalRandom, Random, RandomSplitter, name_hash::NameHash};
-
     use super::LegacyRandom;
+    use crate::random::{PositionalRandom, Random, RandomSplitter, name_hash::NameHash};
 
     #[test]
     fn test_next_i32() {

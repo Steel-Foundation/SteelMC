@@ -5,11 +5,12 @@
     reason = "foliage dispatch keeps vanilla variant behavior explicit"
 )]
 
+use steel_math::length_squared_2d;
 use steel_registry::vanilla_block_tags::BlockTag;
 
-use super::super::super::prelude::*;
-use super::super::super::runner::FeatureDecorationRunner;
 use super::{FoliageAttachment, TreePlacement, abs_i32};
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(super) fn tree_foliage_height(
@@ -1178,7 +1179,7 @@ impl FeatureDecorationRunner {
     fn fancy_foliage_should_skip_location(dx: i32, dz: i32, current_radius: i32) -> bool {
         let dx = dx as f32 + 0.5;
         let dz = dz as f32 + 0.5;
-        dx * dx + dz * dz > (current_radius * current_radius) as f32
+        length_squared_2d(dx, dz) > (current_radius * current_radius) as f32
     }
 
     fn dark_oak_foliage_should_skip_location(
@@ -1276,7 +1277,7 @@ impl FeatureDecorationRunner {
         let valid_tree_pos = current_state.is_air()
             || current_state
                 .get_block()
-                .has_tag(&BlockTag::REPLACEABLE_BY_TREES);
+                .has_tag(BlockTag::REPLACEABLE_BY_TREES);
         if is_persistent || !valid_tree_pos {
             return false;
         }

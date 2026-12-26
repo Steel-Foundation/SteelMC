@@ -8,22 +8,19 @@ mod message_validator;
 pub mod profile_key;
 mod signature_cache;
 
-pub use message_validator::LastSeenMessagesValidator;
-pub use signature_cache::{LastSeen, MessageCache};
-
-use crate::command::execution::CommandSource;
-use crate::command::sender::CommandSender;
-use crate::command::signing_context::{CommandSigningContext, SignedArgument};
-use crate::player::Player;
-use crate::player::spam_throttler::TickThrottler;
-use crate::server::Server;
-use log::warn;
-use message_chain::SignedMessageChain;
-use profile_key::RemoteChatSession;
-use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
+
+use log::warn;
+use rustc_hash::FxHashMap;
+use text_components::Modifier;
+use text_components::TextComponent;
+use text_components::content::Content;
+use text_components::format::{Color, Format};
+use text_components::interactivity::Interactivity;
+use uuid::Uuid;
+
 use steel_crypto::{SignatureValidator, public_key_from_bytes};
 use steel_protocol::packets::common::ChatVisibility;
 use steel_protocol::packets::game::{
@@ -40,12 +37,17 @@ use steel_utils::translations::{
     CHAT_DISABLED_MISSING_PROFILE_KEY, CHAT_DISABLED_OUT_OF_ORDER_CHAT,
     MULTIPLAYER_DISCONNECT_CHAT_VALIDATION_FAILED, MULTIPLAYER_DISCONNECT_ILLEGAL_CHARACTERS,
 };
-use text_components::Modifier;
-use text_components::TextComponent;
-use text_components::content::Content;
-use text_components::format::{Color, Format};
-use text_components::interactivity::Interactivity;
-use uuid::Uuid;
+
+use crate::command::execution::CommandSource;
+use crate::command::sender::CommandSender;
+use crate::command::signing_context::{CommandSigningContext, SignedArgument};
+use crate::player::Player;
+use crate::player::spam_throttler::TickThrottler;
+use crate::server::Server;
+use message_chain::SignedMessageChain;
+pub use message_validator::LastSeenMessagesValidator;
+use profile_key::RemoteChatSession;
+pub use signature_cache::{LastSeen, MessageCache};
 
 const MESSAGE_EXPIRES_AFTER_SERVER: Duration = Duration::from_mins(5);
 const TRACKED_MESSAGE_DISCONNECT_THRESHOLD: usize = 4096;
@@ -216,7 +218,7 @@ impl OutgoingChatMessage {
     /// Dispatches the appropriate packet to the given recipient.
     pub fn send_to_player(&self, recipient: &Player, chat_type: &ChatTypeBound) {
         if !matches!(
-            recipient.client_information.lock().chat_visibility,
+            recipient.session.client_information.lock().chat_visibility,
             ChatVisibility::Full
         ) {
             return;
@@ -262,6 +264,11 @@ impl OutgoingChatMessage {
                     drop(chat);
 
                     if pending_count > TRACKED_MESSAGE_DISCONNECT_THRESHOLD {
+                        tracing::warn!(
+                            player = %recipient.gameprofile.name(),
+                            pending_count,
+                            "Too many unacknowledged chat messages"
+                        );
                         recipient.disconnect(
                             translations::MULTIPLAYER_DISCONNECT_TOO_MANY_PENDING_CHATS.msg(),
                         );
@@ -509,7 +516,7 @@ impl Player {
         }
 
         if matches!(
-            self.client_information.lock().chat_visibility,
+            self.session.client_information.lock().chat_visibility,
             ChatVisibility::Hidden
         ) {
             self.send_message(
@@ -935,7 +942,16 @@ impl Player {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Player;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use uuid::Uuid;
+
+    use steel_crypto::{
+        CryptError, SignatureValidator, generate_key_pair, signature::SignatureUpdater,
+    };
+    use steel_protocol::packets::game::MessageSignature;
+
+    use crate::player::Player;
     use crate::player::chat::{
         ChatSessionUpdateOutcome, ChatState, ChatValidationError,
         message_chain::SignedMessageChain,
@@ -946,12 +962,6 @@ mod tests {
         signature_cache::LastSeen,
         validate_chat_session_update,
     };
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
-    use steel_crypto::{
-        CryptError, SignatureValidator, generate_key_pair, signature::SignatureUpdater,
-    };
-    use steel_protocol::packets::game::MessageSignature;
-    use uuid::Uuid;
 
     struct FixedValidator(bool);
 

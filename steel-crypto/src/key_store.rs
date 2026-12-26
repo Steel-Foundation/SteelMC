@@ -31,7 +31,10 @@ impl KeyStore {
         }
     }
 
-    /// Decrypts a PKCS#1 v1.5 ciphertext. Failures carry no cause on purpose.
+    /// Decrypts a PKCS#1 v1.5 ciphertext with implicit rejection.
+    ///
+    /// Invalid padding can produce synthetic plaintext. The calling protocol
+    /// must authenticate the result. Errors carry no failure details.
     pub fn decrypt(&self, ciphertext: &[u8]) -> Result<Vec<u8>, DecryptError> {
         self.private_key
             .decrypt(Pkcs1v15Encrypt, ciphertext)
@@ -62,8 +65,7 @@ mod tests {
         assert_eq!(ks.decrypt(&ciphertext).unwrap(), secret);
 
         assert!(ks.decrypt(&[]).is_err());
-        // Bad padding uses implicit rejection: deterministic synthetic plaintext, not an error.
-        // Login rejects it through the challenge check.
+        // Implicit rejection provides deterministic synthetic plaintext for invalid padding.
         let synthetic = ks.decrypt(&[0; 128]).unwrap();
         assert_eq!(ks.decrypt(&[0; 128]).unwrap(), synthetic);
         assert_ne!(synthetic, secret);

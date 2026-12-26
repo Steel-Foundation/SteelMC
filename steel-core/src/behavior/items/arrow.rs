@@ -15,14 +15,14 @@ pub(crate) fn create_arrow_entity(
     weapon: Option<&ItemStack>,
     is_crit: bool,
 ) -> SharedEntity {
-    Arc::new(ArrowEntity::from_owner(
+    ArrowEntity::from_owner(
         next_entity_id(),
         Arc::downgrade(world),
         shooter,
         pickup_item_stack,
         weapon,
         is_crit,
-    ))
+    )
 }
 
 /// Behavior for the plain arrow item.

@@ -13,13 +13,12 @@
 
 use std::io;
 
+use steel_utils::Identifier;
 use steel_utils::{
     PackedBlockPos,
     codec::{VarInt, VarLong},
     serial::{PrefixedWrite, WriteTo},
 };
-
-use steel_utils::Identifier;
 
 use super::{EntityData, EntityDataSerializerRegistry, ParticleData};
 
@@ -345,11 +344,10 @@ pub fn register_vanilla_entity_data_serializers(registry: &mut EntityDataSeriali
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::entity_data::ResolvableProfile;
     use crate::init_vanilla_registry;
     use crate::{REGISTRY, RegistryExt, RegistryReference, vanilla_pig_variants};
-
-    use super::*;
 
     macro_rules! id {
         ($name:expr) => {

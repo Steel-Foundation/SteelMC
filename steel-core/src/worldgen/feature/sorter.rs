@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_hash::FxHashMap;
+
 use steel_registry::biome::BiomeRef;
 use steel_registry::feature::PlacedFeatureEntryRef;
 use steel_registry::{Registry, RegistryEntry as _, RegistryExt as _};

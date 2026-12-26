@@ -14,7 +14,7 @@ use super::throw_projectile::{ThrowParams, throw_item_projectile};
 use crate::behavior::context::{InteractionResult, UseItemContext};
 use crate::behavior::item::ItemBehavior;
 use crate::entity::entities::EnderPearlEntity;
-use crate::entity::next_entity_id;
+use crate::entity::{FromEntityBase as _, next_entity_id};
 
 /// Sound, shoot power and spread used when throwing an ender pearl.
 const THROW: ThrowParams = ThrowParams {

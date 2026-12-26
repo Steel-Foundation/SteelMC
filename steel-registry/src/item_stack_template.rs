@@ -1,16 +1,18 @@
 //! Non-empty item stack templates used by recursive Vanilla codecs.
 
-use simdnbt::owned::{NbtCompound, NbtTag};
-use simdnbt::{FromNbtTag, ToNbtTag};
 use std::cell::Cell;
 use std::io::{Cursor, Error, Result, Write};
-use std::str::FromStr;
+
+use simdnbt::borrow::{NbtCompound as BorrowedNbtCompound, NbtTag as BorrowedNbtTag, read_tag};
+use simdnbt::owned::{NbtCompound, NbtTag};
+use simdnbt::{FromNbtTag, ToNbtTag};
+use text_components::{EncodedNbt, interactivity::HoverEvent};
+
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{DowncastType, Identifier};
-use text_components::{EncodedNbt, interactivity::HoverEvent};
 
 use crate::data_components::vanilla_components::MAX_STACK_SIZE;
 use crate::data_components::{
@@ -237,27 +239,80 @@ impl ItemStackTemplate {
     }
 
     pub(crate) fn from_nbt_identifier(value: &str) -> Option<Self> {
-        let _depth = TemplateDepthGuard::enter().ok()?;
-        let key = Identifier::from_str(value).ok()?;
-        let item = REGISTRY.items.by_key(&key)?;
-        (item != &*vanilla_items::AIR).then(|| Self::new(item))
+        Self::decode_nbt_identifier(value).ok()
     }
 
-    pub(crate) fn from_nbt_compound(
-        compound: simdnbt::borrow::NbtCompound<'_, '_>,
-    ) -> Option<Self> {
-        let _depth = TemplateDepthGuard::enter().ok()?;
-        let key = Identifier::from_str(&compound.get("id")?.string()?.to_str()).ok()?;
-        let item = REGISTRY.items.by_key(&key)?;
+    pub(crate) fn from_nbt_compound(compound: BorrowedNbtCompound<'_, '_>) -> Option<Self> {
+        Self::decode_nbt_compound(compound).ok()
+    }
+
+    pub(crate) fn from_owned_nbt(tag: &NbtTag) -> Result<Self> {
+        if let Some(value) = tag.string() {
+            return Self::decode_nbt_identifier(&value.to_str());
+        }
+
+        let mut bytes = Vec::new();
+        tag.write(&mut bytes);
+        let borrowed = read_tag(&mut Cursor::new(bytes.as_slice())).map_err(Error::other)?;
+        Self::decode_nbt(borrowed.as_tag())
+    }
+
+    fn decode_nbt_identifier(value: &str) -> Result<Self> {
+        let _depth = TemplateDepthGuard::enter()?;
+        Ok(Self::new(Self::resolve_nbt_item(value)?))
+    }
+
+    fn resolve_nbt_item(value: &str) -> Result<ItemRef> {
+        let key = value
+            .parse::<Identifier>()
+            .map_err(|_| Error::other(format!("Not a valid resource location: {value}")))?;
+
+        let item = REGISTRY
+            .items
+            .by_key(&key)
+            .ok_or_else(|| Error::other(format!("Unknown item: {key}")))?;
+
+        if item == &*vanilla_items::AIR {
+            return Err(Error::other("minecraft:air cannot be used here"));
+        }
+
+        Ok(item)
+    }
+
+    fn decode_nbt(tag: BorrowedNbtTag<'_, '_>) -> Result<Self> {
+        if let Some(value) = tag.string() {
+            return Self::decode_nbt_identifier(&value.to_str());
+        }
+
+        let compound = tag
+            .compound()
+            .ok_or_else(|| Error::other("Item stack template must be an item ID or a compound"))?;
+        Self::decode_nbt_compound(compound)
+    }
+
+    fn decode_nbt_compound(compound: BorrowedNbtCompound<'_, '_>) -> Result<Self> {
+        let _depth = TemplateDepthGuard::enter()?;
+        let id = compound
+            .get("id")
+            .ok_or_else(|| Error::other("Missing 'id' in item stack template"))?
+            .string()
+            .ok_or_else(|| Error::other("'id' value is not a string"))?;
+
+        let item = Self::resolve_nbt_item(&id.to_str())?;
         let count = match compound.get("count") {
-            Some(count) => count.codec_i32()?,
+            Some(count) => count
+                .codec_i32()
+                .ok_or_else(|| Error::other("'count' value is not a number"))?,
             None => 1,
         };
+
         let components = match compound.get("components") {
-            Some(components) => DataComponentPatch::from_nbt_tag(components)?,
+            Some(components) => DataComponentPatch::from_nbt_tag(components)
+                .ok_or_else(|| Error::other("Invalid data component patch"))?,
             None => DataComponentPatch::new(),
         };
-        Self::try_with_count_and_patch(item, count, components).ok()
+
+        Self::try_with_count_and_patch(item, count, components)
     }
 
     fn from_stream(item: ItemRef, count: i32, components: DataComponentPatch) -> Result<Self> {
@@ -329,11 +384,8 @@ impl ToNbtTag for ItemStackTemplate {
 }
 
 impl FromNbtTag for ItemStackTemplate {
-    fn from_nbt_tag(tag: simdnbt::borrow::NbtTag) -> Option<Self> {
-        if let Some(value) = tag.string() {
-            return Self::from_nbt_identifier(&value.to_str());
-        }
-        Self::from_nbt_compound(tag.compound()?)
+    fn from_nbt_tag(tag: BorrowedNbtTag<'_, '_>) -> Option<Self> {
+        Self::decode_nbt(tag).ok()
     }
 }
 
@@ -385,6 +437,8 @@ mod tests {
     use simdnbt::borrow::read_tag;
     use simdnbt::owned::{NbtCompound, NbtTag};
     use simdnbt::{FromNbtTag as _, ToNbtTag as _};
+    use text_components::{Modifier as _, TextComponent};
+
     use steel_utils::hash::HashComponent as _;
     use steel_utils::serial::{ReadFrom as _, WriteTo as _};
 
@@ -401,7 +455,6 @@ mod tests {
     use crate::init_vanilla_registry;
     use crate::vanilla_items;
     use crate::{REGISTRY, RegistryExt as _};
-    use text_components::{Modifier as _, TextComponent};
 
     fn parse(tag: NbtTag) -> Option<ItemStackTemplate> {
         let mut bytes = Vec::new();

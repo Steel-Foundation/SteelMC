@@ -5,10 +5,13 @@ pub mod holder_set;
 pub mod reference;
 mod tags;
 
-pub use holder::{RegistryHolder, RegistryHolderEntry};
-pub use holder_set::{RegistryHolderSet, RegistryHolderSetEntry};
-pub use reference::{RegistryReference, RegistryReferenceEntry};
-pub use tags::RegistryTags;
+use std::{
+    fmt::Debug,
+    ops::Deref,
+    sync::{Once, OnceLock},
+};
+
+use steel_utils::Identifier;
 
 use crate::advancement::registry::AdvancementRegistry;
 use crate::game_events::GameEventRegistry;
@@ -62,8 +65,8 @@ use crate::{
     position_source::PositionSourceTypeRegistry,
     potion::PotionRegistry,
     recipe::{
-        RecipeBookCategoryRegistry, RecipeRegistry, RecipeTypeRegistry,
-        vanilla_recipe_book_categories, vanilla_recipe_types,
+        RecipeBookCategoryRegistry, RecipePropertySets, RecipeRegistry, RecipeTypeRegistry,
+        StonecutterRecipeSet, vanilla_recipe_book_categories, vanilla_recipe_types,
     },
     sound_event::SoundEventRegistry,
     sound_events, steel_ticket_types,
@@ -99,12 +102,10 @@ use crate::{
     wolf_variant::WolfVariantRegistry,
     zombie_nautilus_variant::ZombieNautilusVariantRegistry,
 };
-use std::{
-    fmt::Debug,
-    ops::Deref,
-    sync::{Once, OnceLock},
-};
-use steel_utils::Identifier;
+pub use holder::{RegistryHolder, RegistryHolderEntry};
+pub use holder_set::{RegistryHolderSet, RegistryHolderSetEntry};
+pub use reference::{RegistryReference, RegistryReferenceEntry};
+pub use tags::{RegistryTags, Tag, TagQuery, TagRef};
 
 pub struct RegistryLock(OnceLock<Registry>);
 
@@ -165,13 +166,49 @@ pub trait RegistryExt {
     fn is_empty(&self) -> bool;
 }
 
+/// Registries of mob variants chosen by spawn conditions, such as the biome
+/// (vanilla `VariantUtils.selectVariantToSpawn`).
+pub trait SpawnVariantRegistry: RegistryExt {
+    /// Picks the variant for a mob spawning in `biome`.
+    fn select_spawn_variant(
+        &self,
+        biome: crate::biome::BiomeRef,
+        random: &mut impl steel_utils::random::Random,
+    ) -> Option<&'static Self::Entry>;
+}
+
+/// Registries of mob sound variants picked at random when the mob spawns.
+pub trait SoundVariantRegistry: RegistryExt {
+    /// Picks a random sound variant.
+    fn pick_random(
+        &self,
+        random: &mut impl steel_utils::random::Random,
+    ) -> Option<&'static Self::Entry> {
+        let bound = i32::try_from(self.len()).ok()?;
+        if bound == 0 {
+            return None;
+        }
+        self.by_id(random.next_i32_bounded(bound) as usize)
+    }
+}
+
 /// Trait for registries that support tagging entries.
 pub trait TaggedRegistryExt: RegistryExt {
-    fn register_tag(&mut self, tag: Identifier, keys: &[&'static str]);
+    fn register_tag(&mut self, tag: TagRef<Self::Entry>, keys: &[&'static str]);
     fn modify_tag(&mut self, tag: &Identifier, f: impl FnOnce(Vec<Identifier>) -> Vec<Identifier>);
-    fn is_in_tag(&self, entry: &'static Self::Entry, tag: &Identifier) -> bool;
-    fn get_tag(&self, tag: &Identifier) -> Option<Vec<&'static Self::Entry>>;
-    fn iter_tag(&self, tag: &Identifier) -> impl Iterator<Item = &'static Self::Entry> + '_;
+    fn is_in_tag(
+        &self,
+        entry: &'static Self::Entry,
+        tag: &(impl TagQuery<Self::Entry> + ?Sized),
+    ) -> bool;
+    fn get_tag(
+        &self,
+        tag: &(impl TagQuery<Self::Entry> + ?Sized),
+    ) -> Option<Vec<&'static Self::Entry>>;
+    fn iter_tag(
+        &self,
+        tag: &(impl TagQuery<Self::Entry> + ?Sized),
+    ) -> impl Iterator<Item = &'static Self::Entry> + '_;
     fn tag_keys(&self) -> impl Iterator<Item = &Identifier> + '_;
 }
 
@@ -285,6 +322,8 @@ pub struct Registry {
     pub recipe_types: RecipeTypeRegistry,
     pub recipe_book_categories: RecipeBookCategoryRegistry,
     pub recipes: RecipeRegistry,
+    pub recipe_property_sets: RecipePropertySets,
+    pub stonecutter_recipes: StonecutterRecipeSet,
     pub entity_types: EntityTypeRegistry,
     pub block_entity_types: BlockEntityTypeRegistry,
     pub game_rules: GameRuleRegistry,
@@ -498,6 +537,8 @@ impl Registry {
         self.recipe_types.freeze();
         self.recipe_book_categories.freeze();
         self.recipes.freeze(&self.recipe_types);
+        self.recipe_property_sets = RecipePropertySets::from_recipes(&self.recipes, &self.items);
+        self.stonecutter_recipes = StonecutterRecipeSet::from_recipes(&self.recipes, &self.items);
         self.entity_types.freeze();
         self.block_entity_types.freeze();
         self.game_rules.freeze();
@@ -762,6 +803,8 @@ impl Registry {
             recipe_types: RecipeTypeRegistry::new(),
             recipe_book_categories: RecipeBookCategoryRegistry::new(),
             recipes: RecipeRegistry::new(),
+            recipe_property_sets: RecipePropertySets::default(),
+            stonecutter_recipes: StonecutterRecipeSet::default(),
             entity_types: EntityTypeRegistry::new(),
             block_entity_types: BlockEntityTypeRegistry::new(),
             game_rules: GameRuleRegistry::new(),
@@ -790,11 +833,11 @@ mod tests {
     use std::sync::OnceLock;
 
     use rustc_hash::FxHashMap;
+
     use steel_utils::Identifier;
 
-    use crate::biome::{Biome, BiomeEffects, GrassColorModifier, TemperatureModifier};
-
     use super::{Registry, RegistryExt};
+    use crate::biome::{Biome, BiomeEffects, GrassColorModifier, TemperatureModifier};
 
     fn biome_with_refs(carvers: Vec<Identifier>, features: Vec<Vec<Identifier>>) -> &'static Biome {
         Box::leak(Box::new(Biome {

@@ -1,4 +1,3 @@
-use crate::block_entity::BlockEntity;
 use steel_math::lerp;
 
 use super::{
@@ -6,8 +5,14 @@ use super::{
     ItemStack, SharedBlockEntity, SmallVec, SoundEventRef, VoxelShape, World, vanilla_damage_types,
     vanilla_entities,
 };
-
+use crate::block_entity::BlockEntity;
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
+use crate::entity::SharedEntity;
 use crate::entity::entities::FallingBlockEntity;
+use crate::loot::DynamicDrops;
+
+const NON_LIVING_BLOCK_RESTITUTION_MULTIPLIER: f32 = 0.8;
 
 pub struct PickupResult {
     pub filled_bucket: ItemStack,
@@ -81,11 +86,8 @@ pub trait Fallable: Send + Sync {
     }
 
     /// Returns the damage source used when this falling block hurts entities.
-    fn get_fall_damage_source(&self, entity: &Arc<FallingBlockEntity>) -> DamageSource {
-        DamageSource::direct(
-            &vanilla_damage_types::FALLING_BLOCK,
-            Arc::<FallingBlockEntity>::clone(entity),
-        )
+    fn get_fall_damage_source(&self, entity: &SharedEntity) -> DamageSource {
+        DamageSource::direct(&vanilla_damage_types::FALLING_BLOCK, Arc::clone(entity))
     }
 
     /// Returns whether this behavior is in vanilla's `ConcretePowderBlock` hierarchy.
@@ -106,14 +108,17 @@ pub type BlockCollisionBoxes = SmallVec<[BlockLocalAabb; 4]>;
 /// This is the Steel counterpart to vanilla's block `LootParams`. Behaviors can
 /// override loot generation while retaining the original tool, entity, luck,
 /// and position when delegating to another block state.
+#[derive(Clone, Copy)]
 pub struct BlockLootContext<'a> {
     world: &'a Arc<World>,
     pos: BlockPos,
     entity: Option<&'a dyn Entity>,
     block_entity: Option<&'a dyn BlockEntity>,
+    lookup_block_entity: bool,
     tool: Option<&'a ItemStack>,
     explosion_radius: Option<f32>,
     luck: f32,
+    origin: Option<DVec3>,
 }
 
 impl<'a> BlockLootContext<'a> {
@@ -125,9 +130,11 @@ impl<'a> BlockLootContext<'a> {
             pos,
             entity: None,
             block_entity: None,
+            lookup_block_entity: true,
             tool: None,
             explosion_radius: None,
             luck: 0.0,
+            origin: None,
         }
     }
 
@@ -142,6 +149,14 @@ impl<'a> BlockLootContext<'a> {
     #[must_use]
     pub const fn with_block_entity(mut self, block_entity: Option<&'a dyn BlockEntity>) -> Self {
         self.block_entity = block_entity;
+        self
+    }
+
+    /// Resolves loot without a block entity or a lookup at the loot position
+    #[must_use]
+    pub(crate) const fn without_block_entity(mut self) -> Self {
+        self.block_entity = None;
+        self.lookup_block_entity = false;
         self
     }
 
@@ -166,6 +181,20 @@ impl<'a> BlockLootContext<'a> {
         self
     }
 
+    /// Overrides the loot origin, used when a block's drops originate from a
+    /// live entity rather than the block position.
+    #[must_use]
+    pub const fn with_origin(mut self, origin: DVec3) -> Self {
+        self.origin = Some(origin);
+        self
+    }
+
+    /// Returns the loot origin, defaulting to this block's center.
+    #[must_use]
+    pub fn origin(&self) -> DVec3 {
+        self.origin.unwrap_or_else(|| self.pos.get_center())
+    }
+
     /// Returns the world containing the block.
     #[must_use]
     pub const fn world(&self) -> &'a Arc<World> {
@@ -178,17 +207,25 @@ impl<'a> BlockLootContext<'a> {
         self.pos
     }
 
-    /// Resolves loot for another state with the same vanilla loot parameters.
+    /// Resolves a block's loot using this break's parameters.
     #[must_use]
     pub fn get_drops(&self, state: BlockStateId) -> Vec<ItemStack> {
-        World::block_drops(state, self)
+        let live_block_entity = if self.lookup_block_entity && self.block_entity.is_none() {
+            self.world.get_block_entity(self.pos)
+        } else {
+            None
+        };
+        let context = self.with_block_entity(self.block_entity.or(live_block_entity.as_deref()));
+        World::block_drops(state, &context, &mut DynamicDrops::default())
     }
 
     pub(crate) const fn entity(&self) -> Option<&'a dyn Entity> {
         self.entity
     }
 
-    pub(crate) const fn block_entity(&self) -> Option<&'a dyn BlockEntity> {
+    /// Returns the block entity captured for this break, if available.
+    #[must_use]
+    pub const fn block_entity(&self) -> Option<&'a dyn BlockEntity> {
         self.block_entity
     }
 
@@ -345,7 +382,7 @@ impl BlockCollisionContext {
     }
 }
 
-/// Entity facts needed by `Block.updateEntityMovementAfterFallOn`.
+/// Entity state on vertical impact
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EntityLandingContext {
     /// Entity velocity before the block landing hook adjusts it (`currentMovement` in vanilla).
@@ -354,6 +391,10 @@ pub struct EntityLandingContext {
     pub achieved_movement_y: f64,
     /// Whether the entity uses vanilla living-entity bounce behavior.
     pub is_living_entity: bool,
+    /// true for floor impacts
+    pub vertical_collision_below: bool,
+    /// entity restitution zero while suppressing bounce
+    pub entity_restitution: f64,
     /// Whether vanilla bounce behavior should be suppressed.
     pub suppresses_bounce: bool,
     /// The gravity applied to the entity.
@@ -402,7 +443,7 @@ impl EntityFallOnFacts {
         let bounding_box = entity.bounding_box();
         Self::new(
             entity.entity_type(),
-            entity.is_living_entity(),
+            entity.is_type::<Living<'_>>(),
             bounding_box.width(),
             bounding_box.height(),
             entity.fall_sounds(),
@@ -502,47 +543,42 @@ impl EntityFallDamage {
 }
 
 impl EntityLandingContext {
-    /// Creates a landing context for a vertical movement collision.
-    #[must_use]
-    pub const fn new(
-        velocity: DVec3,
-        achieved_movement_y: f64,
-        is_living_entity: bool,
-        suppresses_bounce: bool,
-        gravity: f64,
-        air_drag: f64,
-    ) -> Self {
-        Self {
-            velocity,
-            achieved_movement_y,
-            is_living_entity,
-            suppresses_bounce,
-            gravity,
-            air_drag,
-        }
-    }
-
     /// Vanilla default `Block.updateEntityMovementAfterFallOn` result.
     #[must_use]
     pub const fn default_velocity_after_fall_on(self) -> DVec3 {
-        DVec3::new(self.velocity.x, 0.0, self.velocity.z)
+        DVec3::new(
+            self.velocity.x,
+            (0.0 - self.velocity.y) * 0.0,
+            self.velocity.z,
+        )
     }
 
-    /// Computes the Y velocity after bouncing on a block.
-    /// doesn't test if the bounce is valid
+    /// effective restitution for this impact
     #[must_use]
-    pub fn velocity_after_bounce(&self, restitution: f32) -> DVec3 {
-        let portion_with_movement = if self.velocity.y == 0.0 {
-            1.0
+    pub fn restitution(self, block_restitution: f32, suppresses_bounce: bool) -> f64 {
+        if !self.vertical_collision_below {
+            return self.entity_restitution;
+        }
+
+        if self.suppresses_bounce || suppresses_bounce || -self.velocity.y <= self.gravity {
+            return 0.0;
+        }
+
+        let block_restitution = if self.is_living_entity {
+            block_restitution
         } else {
-            self.achieved_movement_y / self.velocity.y
+            block_restitution * NON_LIVING_BLOCK_RESTITUTION_MULTIPLIER
         };
 
+        self.entity_restitution.max(f64::from(block_restitution))
+    }
+
+    /// bounce velocity after preimpact gravity and drag
+    #[must_use]
+    pub fn velocity_after_bounce(self, restitution: f64) -> DVec3 {
+        let portion_with_movement = self.achieved_movement_y / self.velocity.y;
         let gravity_compensation = portion_with_movement * self.gravity;
         let effective_drag = lerp(portion_with_movement, 1.0, self.air_drag);
-
-        let entity_factor: f32 = if self.is_living_entity { 1.0 } else { 0.8 };
-        let restitution = f64::from(restitution * entity_factor);
 
         DVec3::new(
             self.velocity.x,
@@ -557,14 +593,16 @@ mod tests {
     use super::{DVec3, EntityLandingContext};
 
     fn landing(velocity_y: f64, achieved_movement_y: f64) -> EntityLandingContext {
-        EntityLandingContext::new(
-            DVec3::new(0.25, velocity_y, -0.5),
+        EntityLandingContext {
+            velocity: DVec3::new(0.25, velocity_y, -0.5),
             achieved_movement_y,
-            true,
-            false,
-            0.08,
-            0.98,
-        )
+            is_living_entity: true,
+            vertical_collision_below: true,
+            entity_restitution: 0.0,
+            suppresses_bounce: false,
+            gravity: 0.08,
+            air_drag: 0.98,
+        }
     }
 
     #[test]
@@ -580,16 +618,13 @@ mod tests {
 
     #[test]
     fn non_living_entities_bounce_lower() {
-        let living = landing(-1.5, -0.75).velocity_after_bounce(1.0);
-        let non_living = EntityLandingContext::new(
-            DVec3::new(0.25, -1.5, -0.5),
-            -0.75,
-            false,
-            false,
-            0.08,
-            0.98,
-        )
-        .velocity_after_bounce(1.0);
+        let living = landing(-1.5, -0.75);
+        let non_living = EntityLandingContext {
+            is_living_entity: false,
+            ..living
+        };
+        let living = living.velocity_after_bounce(living.restitution(1.0, false));
+        let non_living = non_living.velocity_after_bounce(non_living.restitution(1.0, false));
 
         assert!(
             (non_living.y - living.y * 0.8).abs() < 1.0e-6,

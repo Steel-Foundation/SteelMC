@@ -1,11 +1,16 @@
-use super::{LootError, LootResult, LootTableBehaviorRegistry};
-use crate::{block_entity::BlockEntity, entity::Entity, world::World};
 use glam::DVec3;
+
 use steel_registry::{
     DyeColor, REGISTRY, RegistryExt, entity_variant::MooshroomVariant, equipment::EquipmentSlot,
     item_stack::ItemStack,
 };
-use steel_utils::{BlockStateId, Identifier, random::RandomSource};
+use steel_utils::{BlockStateId, Identifier, random::Random};
+
+use super::visitation::LootVisitation;
+use super::{DynamicDrops, LootTableBehaviorRegistry, OperationError, OperationResult};
+use crate::entity::EntityCast;
+use crate::entity::Living;
+use crate::{block_entity::BlockEntity, entity::Entity, world::World};
 
 /// Entity target for loot context lookups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,12 +34,14 @@ pub struct LootContext<'a> {
     /// World access for compiled gameplay operations.
     pub world: Option<&'a World>,
     /// Random number generator.
-    pub rng: &'a mut RandomSource,
-    pub(super) visited: Vec<Identifier>,
+    pub rng: &'a mut (dyn Random + Send),
+    pub(super) visited: LootVisitation,
     /// Optional callable registry override, useful for custom compiled tables.
     pub tables: Option<&'a LootTableBehaviorRegistry>,
     /// Luck value (e.g., from Luck of the Sea enchantment).
     pub luck: f32,
+    /// Whether this caller permits item modifiers to attach an additional trade cost.
+    pub additional_cost_component_allowed: bool,
     /// The block state being broken (for block loot tables).
     pub block_state: Option<BlockStateId>,
     /// The tool used to break the block.
@@ -65,6 +72,7 @@ pub struct LootContext<'a> {
     pub block_entity: Option<&'a dyn BlockEntity>,
     /// The entity interacting with a block/entity (e.g., player opening a chest).
     pub interacting_entity: Option<EntityRef<'a>>,
+    dynamic_drops: Option<&'a DynamicDrops<'a>>,
 }
 
 /// Weather state for `WeatherCheck` condition.
@@ -170,13 +178,14 @@ pub struct DamageSourceInfo<'a> {
 
 impl<'a> LootContext<'a> {
     /// Create a new loot context with just an RNG.
-    pub const fn new(rng: &'a mut RandomSource) -> Self {
+    pub fn new(rng: &'a mut (dyn Random + Send)) -> Self {
         Self {
             world: None,
             rng,
-            visited: Vec::new(),
+            visited: LootVisitation::default(),
             tables: None,
             luck: 0.0,
+            additional_cost_component_allowed: false,
             block_state: None,
             tool: None,
             explosion_radius: None,
@@ -191,7 +200,20 @@ impl<'a> LootContext<'a> {
             damage_source: None,
             block_entity: None,
             interacting_entity: None,
+            dynamic_drops: None,
         }
+    }
+
+    /// Supplies named item sources for dynamic entries in this evaluation.
+    #[must_use]
+    pub const fn with_dynamic_drops(mut self, drops: &'a DynamicDrops<'a>) -> Self {
+        self.dynamic_drops = Some(drops);
+        self
+    }
+
+    pub(super) fn dynamic_items(&self, name: &Identifier) -> Vec<ItemStack> {
+        self.dynamic_drops
+            .map_or_else(Vec::new, |drops| drops.items(name))
     }
 
     /// Provides world access without acquiring or retaining a world lock.
@@ -330,9 +352,9 @@ impl<'a> LootContext<'a> {
 
 impl LootContext<'_> {
     /// Fails an unsupported operation with the currently evaluating table.
-    pub fn unsupported<T>(&self, operation: &'static str) -> LootResult<T> {
-        Err(LootError::Unsupported {
-            table: self.visited.last().cloned(),
+    pub fn unsupported<T>(&self, operation: &'static str) -> OperationResult<T> {
+        Err(OperationError::Unsupported {
+            table: self.visited.current(),
             operation,
         })
     }
@@ -346,7 +368,7 @@ impl LootContext<'_> {
         let Some(entity) = self
             .killer_entity
             .and_then(|entity| entity.entity)
-            .and_then(Entity::as_living_entity)
+            .and_then(EntityCast::cast::<Living<'_>>)
         else {
             return 0;
         };
@@ -370,8 +392,9 @@ impl LootContext<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_registry::{init_vanilla_registry, vanilla_enchantments, vanilla_items};
+
+    use super::*;
 
     #[test]
     fn equipment_enchantment_level_ignores_empty_stacks() {

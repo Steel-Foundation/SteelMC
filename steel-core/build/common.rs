@@ -3,11 +3,12 @@
 //! Used by the `blocks.rs`, `items.rs` and `entities.rs` build scripts to parse
 //! `#[json_arg]` attributes and generate constructor arguments from `classes.json`.
 
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{env, fs};
+
 use heck::ToPascalCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::{env, fs};
 
 use crate::{to_block_ident, to_item_ident};
 
@@ -110,6 +111,7 @@ pub(crate) struct DiscoveredObject {
     pub(crate) struct_name: String,
     pub(crate) class_name: String,
     pub(crate) fields: Vec<JsonArgField>,
+    pub(crate) unit_struct: bool,
     pub(crate) spawn_rule: bool,
     /// How many sub-entities the type owns, from `parts = N`. Declared on the struct, not
     /// in `classes.json`, since it describes the Rust type rather than vanilla data.
@@ -137,6 +139,7 @@ fn parse_object_behavior(
         struct_name: s.ident.to_string(),
         class_name,
         fields,
+        unit_struct: matches!(s.fields, syn::Fields::Unit),
         spawn_rule: args.spawn_rule,
         part_count: args.part_count,
     }

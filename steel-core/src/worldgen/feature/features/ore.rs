@@ -1,12 +1,15 @@
-use super::super::instrumentation::OreFeatureProfile;
-use super::super::prelude::*;
-use super::super::runner::FeatureDecorationRunner;
-use smallvec::SmallVec;
 use std::f32::consts::PI;
 use std::time::Instant;
-use steel_math::{round_f32, trig};
+
+use smallvec::SmallVec;
+
+use steel_math::{length_squared, round_f32, trig};
 use steel_utils::PackedSectionBlockPos;
 use steel_worldgen::state_resolver::WorldgenStateResolver;
+
+use crate::worldgen::feature::instrumentation::OreFeatureProfile;
+use crate::worldgen::feature::prelude::*;
+use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_ore_feature(
@@ -106,7 +109,7 @@ impl FeatureDecorationRunner {
                 let dy = vein_nodes[i1][1] - vein_nodes[i2][1];
                 let dz = vein_nodes[i1][2] - vein_nodes[i2][2];
                 let dr = vein_nodes[i1][3] - vein_nodes[i2][3];
-                if dr * dr > dx * dx + dy * dy + dz * dz {
+                if dr * dr > length_squared(dx, dy, dz) {
                     if dr > 0.0 {
                         vein_nodes[i2][3] = -1.0;
                     } else {

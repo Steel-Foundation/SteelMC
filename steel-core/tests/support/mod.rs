@@ -1,12 +1,15 @@
-use crate::config::ResolvedDomainConfig;
-use crate::entity::damage::DamageHistory;
-use crate::server::worlds::WorldMap;
 use std::cell::{Cell, RefCell};
+use std::io::Cursor;
 use std::ops::Deref;
 use std::slice;
 use std::sync::{Arc, OnceLock, Weak};
 
 use glam::DVec3;
+use simdnbt::borrow::read_compound;
+use simdnbt::owned::NbtCompound;
+use tokio::runtime::{Builder, Runtime};
+use toml::map::Map;
+
 use steel_registry::blocks::{BlockRef, block_state_ext::BlockStateExt};
 use steel_registry::data_components::vanilla_components::ENCHANTMENTS;
 use steel_registry::dimension_type::DimensionTypeRef;
@@ -16,32 +19,37 @@ use steel_registry::game_events::GameEventRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
 use steel_registry::sound_event::SoundEventRef;
+use steel_registry::vanilla_entity_data::VanillaEntityData;
 use steel_registry::{
     init_vanilla_registry, vanilla_blocks, vanilla_dimension_types, vanilla_entities,
     vanilla_fluids,
 };
+use steel_utils::ChunkPos;
 use steel_utils::types::{Difficulty, GameType, UpdateFlags};
 use steel_utils::{BlockPos, BlockStateId, Identifier, WorldAabb};
 use steel_worldgen::density_functions::{
     end::EndNoiseSettings, nether::NetherNoiseSettings, overworld::OverworldNoiseSettings,
 };
-use tokio::runtime::{Builder, Runtime};
-use toml::map::Map;
 
 use crate::chunk::Chunk;
 use crate::chunk::chunk_holder::{ChunkHolder, TickingReadiness};
 use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
 use crate::chunk::section::{ChunkSection, Sections};
 use crate::chunk::status::ChunkStatus;
+use crate::config::ResolvedDomainConfig;
+use crate::entity::WeakSelf;
+use crate::entity::damage::DamageHistory;
+use crate::entity::layer::EntityLayer;
 use crate::entity::{Entity, EntityBase, SharedEntity};
+use crate::entity::{EntityProps, EntityTable};
 use crate::level_data::{GameTimeSource, WorldGenerationSettings};
 use crate::player::Player;
+use crate::server::worlds::WorldMap;
 use crate::world::game_event::GameEventContext;
 use crate::world::{
     LevelAccessor, LevelReader, ScheduledTickAccess, World, WorldConfig, WorldStorageConfig,
 };
 use crate::worldgen::{ChunkGeneratorType, EmptyChunkGenerator};
-use steel_utils::ChunkPos;
 
 mod connection;
 mod player;
@@ -65,7 +73,13 @@ impl TestEntity {
         entity_type: EntityTypeRef,
     ) -> Self {
         Self {
-            base: EntityBase::new(id, position, entity_type.dimensions, world),
+            base: EntityBase::new(
+                id,
+                position,
+                entity_type.dimensions,
+                world,
+                WeakSelf::detached(),
+            ),
             entity_type,
         }
     }
@@ -90,6 +104,11 @@ impl Entity for TestEntity {
     fn entity_type(&self) -> EntityTypeRef {
         self.entity_type
     }
+}
+
+impl EntityTable for TestEntity {
+    type Layer = EntityLayer;
+    const ENTITY: EntityProps<Self> = EntityProps::new();
 }
 
 pub(crate) fn test_world() -> &'static Arc<World> {
@@ -129,6 +148,14 @@ pub(crate) fn fresh_test_world(key: &'static str) -> TestWorld {
     create_test_world(key)
 }
 
+/// A fresh test world with the full chunk at (0, 0) ready, where most
+/// entity tests place their entities.
+pub(crate) fn fresh_loaded_test_world(key: &'static str) -> TestWorld {
+    let fixture = fresh_test_world(key);
+    insert_ready_full_chunk(&fixture.world, ChunkPos::new(0, 0));
+    fixture
+}
+
 pub(crate) fn fresh_disk_test_world(key: &'static str, path: String) -> Arc<World> {
     create_test_world_with_storage(
         Identifier::vanilla_static(key),
@@ -154,6 +181,16 @@ pub(crate) fn fresh_test_world_with_dimension_type(
         Difficulty::Normal,
         dimension_type,
     )
+}
+
+/// Loads `nbt` into `entity` as its saved additional data, through the
+/// borrowed NBT view a chunk load reads.
+pub(crate) fn load_additional(entity: &dyn Entity, nbt: &NbtCompound) {
+    let mut bytes = Vec::new();
+    nbt.write(&mut bytes);
+    let borrowed = read_compound(&mut Cursor::new(&bytes))
+        .unwrap_or_else(|error| panic!("test NBT should reborrow: {error}"));
+    entity.load_additional((&borrowed).into());
 }
 
 pub(crate) fn insert_ready_full_chunk(world: &Arc<World>, pos: ChunkPos) -> Arc<ChunkHolder> {
@@ -360,6 +397,13 @@ fn create_test_world_with_storage(
 ) -> Arc<World> {
     use crate::loot::random_sequences::RandomSequences;
 
+    // Test worlds with disk storage keep level data beside their region files
+    // because POI storage needs a level data directory.
+    let level_data_path = match &storage {
+        WorldStorageConfig::Disk { path } => Some(path.clone()),
+        WorldStorageConfig::RamOnly => None,
+    };
+
     init_vanilla_registry();
     let resources = test_world_resources();
     let generator = Arc::new(ChunkGeneratorType::Empty(EmptyChunkGenerator::new()));
@@ -390,7 +434,7 @@ fn create_test_world_with_storage(
                 damage_history: Arc::clone(history),
                 game_time_source,
                 storage,
-                level_data_path: None,
+                level_data_path,
                 generator,
                 generation_settings,
                 view_distance: 2,
@@ -714,10 +758,20 @@ pub(crate) fn fresh_test_derived_world(primary: &Arc<World>, name: &'static str)
     )
 }
 
+/// Generated synced data for a test entity, with `health` stored where the
+/// living view reads it.
+pub(crate) fn synced_with_health<D: VanillaEntityData>(mut data: D, health: f32) -> D {
+    if let Some(living) = data.living_entity_layer_mut() {
+        living.health.set(health);
+    }
+    data
+}
+
 /// Uses the block at `pos` with an empty main hand, clicking its top face center.
 pub(crate) fn use_block(world: &Arc<World>, pos: BlockPos, player: &Player) {
-    use crate::behavior::{BLOCK_BEHAVIORS, BlockHitResult, InventoryAccess};
     use steel_utils::{Direction, types::InteractionHand};
+
+    use crate::behavior::{BLOCK_BEHAVIORS, BlockHitResult, InventoryAccess};
     let state = world.get_block_state(pos);
     let hit = BlockHitResult {
         location: pos.get_center(),

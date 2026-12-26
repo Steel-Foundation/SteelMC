@@ -176,10 +176,10 @@ impl BlockBehavior for ScaffoldingBlock {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_entities, vanilla_fluids};
     use steel_utils::{ChunkPos, WorldAabb};
 
+    use super::*;
     use crate::behavior::init_behaviors;
     use crate::test_support::{TestLevel, fresh_test_world, insert_ready_full_chunk};
 
