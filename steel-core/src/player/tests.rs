@@ -243,17 +243,18 @@ fn removed_entity_ids(packet: &EncodedPacket) -> Vec<i32> {
     entity_ids
 }
 
+fn sound_packet_payload(packet: &EncodedPacket) -> Option<Cursor<&[u8]>> {
+    let mut cursor = Cursor::new(packet.encoded_data.as_slice());
+    VarInt::read(&mut cursor).ok()?;
+
+    (VarInt::read(&mut cursor).ok()?.0 == C_SOUND).then_some(cursor)
+}
+
 fn sound_packet_ids(packets: &[EncodedPacket]) -> Vec<i32> {
     packets
         .iter()
-        .filter_map(|packet| {
-            let mut cursor = Cursor::new(packet.encoded_data.as_slice());
-            VarInt::read(&mut cursor).ok()?;
-            if VarInt::read(&mut cursor).ok()?.0 != C_SOUND {
-                return None;
-            }
-            Some(VarInt::read(&mut cursor).ok()?.0)
-        })
+        .filter_map(sound_packet_payload)
+        .filter_map(|mut cursor| VarInt::read(&mut cursor).ok().map(|id| id.0))
         .collect()
 }
 
@@ -2056,11 +2057,11 @@ fn mace_landing_burst_waits_for_a_landing_with_fall_distance() {
     let pos = BlockPos::new(0, 63, 0);
     player.set_spawn_extra_particles_on_fall(true);
 
-    Arc::clone(&entity).check_fall_damage(0.0, true, state, pos, world);
+    Arc::clone(&entity).check_fall_damage(true, state, pos, world);
     assert!(player.spawn_extra_particles_on_fall());
 
     player.set_fall_distance(3.0);
-    Arc::clone(&entity).check_fall_damage(0.0, true, state, pos, world);
+    Arc::clone(&entity).check_fall_damage(true, state, pos, world);
     assert!(!player.spawn_extra_particles_on_fall());
 }
 

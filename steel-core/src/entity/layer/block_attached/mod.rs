@@ -11,7 +11,6 @@ use std::sync::Arc;
 use glam::DVec3;
 
 use steel_registry::vanilla_damage_types;
-use steel_registry::vanilla_game_events;
 use steel_registry::vanilla_game_rules::MOB_GRIEFING;
 use steel_utils::BlockPos;
 
@@ -37,9 +36,6 @@ pub trait BlockAttached:
 
     /// Drops what the entity leaves behind when it pops off.
     fn drop_item(&self, world: &World, caused_by: Option<&dyn Entity>);
-
-    /// Called before this block-attached entity is killed.
-    fn on_killed(&self) {}
 
     /// Places the entity and its bounding box around its block.
     fn recalculate_bounding_box(&self) -> Result<(), EntityMoveError>;
@@ -82,7 +78,6 @@ pub const fn entity_props<E: BlockAttached>() -> EntityProps<E, BlockAttachedLay
     EntityProps {
         tick: tick::<E>,
         hurt: hurt::<E>,
-        kill: kill::<E>,
         is_pickable: is_pickable::<E>,
         skip_attack_interaction: skip_attack_interaction::<E>,
         ignore_explosion: ignore_explosion::<E>,
@@ -137,27 +132,16 @@ pub fn hurt<E: BlockAttached>(
         return false;
     }
     if !entity.is_removed() {
-        kill_attributed(entity, causing_entity);
+        let Some(history) = world.damage_history.upgrade() else {
+            panic!("recording block-attached damage requires a live server damage history");
+        };
+
+        history.record_death_source(entity.base(), source);
+        entity.kill(world);
         entity.mark_hurt();
         entity.drop_item(world, causing_entity);
     }
     true
-}
-
-/// `BlockAttachedEntity`'s [`EntityProps::kill`].
-pub fn kill<E: BlockAttached>(entity: &E, _world: &World) {
-    kill_attributed(entity, None);
-}
-
-/// Vanilla `BlockAttachedEntity.kill(level, attributedTo)`: the death game
-/// event names the attacker instead of the entity itself.
-fn kill_attributed<E: BlockAttached>(entity: &E, attributed_to: Option<&dyn Entity>) {
-    entity.on_killed();
-    entity.set_removed(RemovalReason::Killed);
-    entity.game_event_with_source_entity(
-        &vanilla_game_events::ENTITY_DIE,
-        Some(attributed_to.unwrap_or(entity)),
-    );
 }
 
 /// `BlockAttachedEntity`'s [`EntityProps::ignore_explosion`].

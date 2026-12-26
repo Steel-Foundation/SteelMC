@@ -1,4 +1,5 @@
 mod block;
+mod bubble_column_up;
 mod color;
 mod dust;
 mod dust_color_transition;
@@ -12,6 +13,7 @@ mod simple;
 mod spell;
 mod trail;
 mod vibration;
+mod water_current_down;
 
 use glam::DVec3;
 use simdnbt::owned::{NbtCompound, NbtTag};
@@ -21,6 +23,7 @@ use steel_utils::Identifier;
 use steel_utils::nbt::{NbtNumeric, nbt_collection_values};
 
 pub use block::BlockParticleOption;
+pub use bubble_column_up::BubbleColumnUpParticleOptions;
 pub use color::ColorParticleOption;
 pub use dust::DustParticleOptions;
 pub use dust_color_transition::DustColorTransitionOptions;
@@ -34,6 +37,7 @@ pub use simple::SimpleParticleOptions;
 pub use spell::SpellParticleOption;
 pub use trail::TrailParticleOption;
 pub use vibration::VibrationParticleOption;
+pub use water_current_down::WaterCurrentDownParticleOptions;
 
 const MIN_SCALE: f32 = 0.01;
 const MAX_SCALE: f32 = 4.0;

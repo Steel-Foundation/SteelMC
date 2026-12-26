@@ -1,11 +1,10 @@
 //! Vanilla command to give an effect to an entity.
 
-use std::borrow::Cow;
 use std::slice;
 
 use text_components::TextComponent;
-use text_components::translation::TranslatedMessage;
 
+use steel_registry::REGISTRY;
 use steel_registry::mob_effect::MobEffectRef;
 use steel_registry::mob_effect_instance::INFINITE_EFFECT_DURATION;
 use steel_utils::{Identifier, TICKS_PER_SECOND, translations};
@@ -23,9 +22,9 @@ use crate::entity::{
     Living, MAX_EFFECT_AMPLIFIER, MIN_EFFECT_AMPLIFIER, MobEffectInstance, SharedEntity,
 };
 
-const BASE_DURATION: i32 = 600;
-const BASE_AMPLIFIER: i32 = 0;
-const BASE_HIDE_PARTICLES: bool = true;
+const DEFAULT_DURATION_TICKS: i32 = 600;
+const DEFAULT_AMPLIFIER: i32 = 0;
+const DEFAULT_VISIBLE: bool = true;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("effect"), |_| command())
@@ -42,8 +41,7 @@ fn clear_subcommand() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> 
         argument("targets", SteelArgumentType::entities())
             .executes(clear_multiple)
             .then(
-                argument("effect", SteelArgumentType::mob_effect())
-                    .executes(clear_multiple_with_effect),
+                argument("effect", SteelArgumentType::mob_effect_or_tag()).executes(clear_specific),
             ),
     )
 }
@@ -51,16 +49,16 @@ fn clear_subcommand() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> 
 fn give_subcommand() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
     literal("give").then(
         argument("targets", SteelArgumentType::entities()).then(
-            argument("effect", SteelArgumentType::mob_effect())
-                .executes(|ctx| give(ctx, BASE_DURATION, BASE_AMPLIFIER, BASE_HIDE_PARTICLES))
+            argument("effect", SteelArgumentType::mob_effect_or_tag())
+                .executes(|ctx| give(ctx, None, DEFAULT_AMPLIFIER, DEFAULT_VISIBLE))
                 .then(
                     argument("seconds", ArgumentType::integer(1, 1_000_000))
                         .executes(|ctx| {
                             give(
                                 ctx,
-                                ctx.integer("seconds")?,
-                                BASE_AMPLIFIER,
-                                BASE_HIDE_PARTICLES,
+                                Some(ctx.integer("seconds")?),
+                                DEFAULT_AMPLIFIER,
+                                DEFAULT_VISIBLE,
                             )
                         })
                         .then(
@@ -71,16 +69,16 @@ fn give_subcommand() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
                             .executes(|ctx| {
                                 give(
                                     ctx,
-                                    ctx.integer("seconds")?,
+                                    Some(ctx.integer("seconds")?),
                                     ctx.integer("amplifier")?,
-                                    BASE_HIDE_PARTICLES,
+                                    DEFAULT_VISIBLE,
                                 )
                             })
                             .then(
                                 argument("hideParticles", ArgumentType::bool()).executes(|ctx| {
                                     give(
                                         ctx,
-                                        ctx.integer("seconds")?,
+                                        Some(ctx.integer("seconds")?),
                                         ctx.integer("amplifier")?,
                                         !ctx.boolean("hideParticles")?,
                                     )
@@ -93,9 +91,9 @@ fn give_subcommand() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
                         .executes(|ctx| {
                             give(
                                 ctx,
-                                INFINITE_EFFECT_DURATION,
-                                BASE_AMPLIFIER,
-                                BASE_HIDE_PARTICLES,
+                                Some(INFINITE_EFFECT_DURATION),
+                                DEFAULT_AMPLIFIER,
+                                DEFAULT_VISIBLE,
                             )
                         })
                         .then(
@@ -106,16 +104,16 @@ fn give_subcommand() -> CommandNodeBuilder<CommandSource, SteelCommandRuntime> {
                             .executes(|ctx| {
                                 give(
                                     ctx,
-                                    INFINITE_EFFECT_DURATION,
+                                    Some(INFINITE_EFFECT_DURATION),
                                     ctx.integer("amplifier")?,
-                                    BASE_HIDE_PARTICLES,
+                                    DEFAULT_VISIBLE,
                                 )
                             })
                             .then(
                                 argument("hideParticles", ArgumentType::bool()).executes(|ctx| {
                                     give(
                                         ctx,
-                                        INFINITE_EFFECT_DURATION,
+                                        Some(INFINITE_EFFECT_DURATION),
                                         ctx.integer("amplifier")?,
                                         !ctx.boolean("hideParticles")?,
                                     )
@@ -133,173 +131,177 @@ fn clear_self(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, CommandSy
             &translations::PERMISSIONS_REQUIRES_ENTITY,
         )));
     };
-    clear(ctx, slice::from_ref(entity), None)
+    clear_all(ctx, slice::from_ref(entity))
 }
 
 fn clear_multiple(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, CommandSyntaxError> {
     let entities = ctx.entities("targets")?;
-    clear(ctx, entities.as_slice(), None)
+    clear_all(ctx, entities.as_slice())
 }
 
-fn clear_multiple_with_effect(
-    ctx: &SteelCommandContext<CommandSource>,
-) -> Result<i32, CommandSyntaxError> {
-    let entities = ctx.entities("targets")?;
-    let effect = ctx.mob_effect("effect")?;
-    clear(ctx, entities.as_slice(), Some(effect))
-}
-fn clear(
+fn clear_all(
     ctx: &SteelCommandContext<CommandSource>,
     entities: &[SharedEntity],
-    effect: Option<MobEffectRef>,
 ) -> Result<i32, CommandSyntaxError> {
-    let (message, target_count) = if let Some(eff) = effect {
-        let mut target_count = 0;
-        for living_entity in entities
-            .iter()
-            .filter_map(|entity| entity.cast::<Living<'_>>())
-        {
-            if living_entity.remove_mob_effect(eff) {
-                target_count += 1;
-            }
-        }
-
-        if target_count == 0 {
-            return Err(CommandSyntaxError::dynamic(TextComponent::from(
-                &translations::COMMANDS_EFFECT_CLEAR_SPECIFIC_FAILED,
-            )));
-        }
-
-        let effect_component = create_effect_component(eff);
-
-        let msg = if target_count == 1 {
-            translations::COMMANDS_EFFECT_CLEAR_SPECIFIC_SUCCESS_SINGLE
-                .message([
-                    effect_component,
-                    entities
-                        .first()
-                        .expect("At least one entity should exist")
-                        .display_name(),
-                ])
-                .component()
-        } else {
-            translations::COMMANDS_EFFECT_CLEAR_SPECIFIC_SUCCESS_MULTIPLE
-                .message([
-                    effect_component,
-                    TextComponent::plain(target_count.to_string()),
-                ])
-                .component()
-        };
-
-        (msg, target_count)
-    } else {
-        let target_count = entities
-            .iter()
-            .filter_map(|entity| entity.cast::<Living<'_>>())
-            .filter(Living::remove_all_mob_effect)
-            .count() as i32;
-
-        if target_count == 0 {
+    let changes =
+        EffectChanges::apply(entities, |living| i32::from(living.remove_all_mob_effect()));
+    let message = match changes.changed_entities.as_slice() {
+        [] => {
             return Err(CommandSyntaxError::dynamic(TextComponent::from(
                 &translations::COMMANDS_EFFECT_CLEAR_EVERYTHING_FAILED,
             )));
         }
-
-        let msg = if target_count == 1 {
-            translations::COMMANDS_EFFECT_CLEAR_EVERYTHING_SUCCESS_SINGLE
-                .message([entities
-                    .first()
-                    .expect("At least one entity should exist")
-                    .display_name()])
-                .component()
-        } else {
-            translations::COMMANDS_EFFECT_CLEAR_EVERYTHING_SUCCESS_MULTIPLE
-                .message([TextComponent::plain(target_count.to_string())])
-                .component()
-        };
-
-        (msg, target_count)
+        [entity] => translations::COMMANDS_EFFECT_CLEAR_EVERYTHING_SUCCESS_SINGLE
+            .message([entity.display_name()])
+            .component(),
+        several => translations::COMMANDS_EFFECT_CLEAR_EVERYTHING_SUCCESS_MULTIPLE
+            .message([count_component(several.len())])
+            .component(),
     };
 
     ctx.source().send_success(&message, true);
+    Ok(changes.total)
+}
 
-    Ok(target_count)
+fn clear_specific(ctx: &SteelCommandContext<CommandSource>) -> Result<i32, CommandSyntaxError> {
+    let entities = ctx.entities("targets")?;
+    let effects = requested_effects(ctx)?;
+
+    let changes = EffectChanges::apply(&entities, |living| {
+        effects
+            .iter()
+            .filter(|effect| living.remove_mob_effect(effect))
+            .count() as i32
+    });
+    let removed = TextComponent::plain(changes.total.to_string());
+    let message = match changes.changed_entities.as_slice() {
+        [] => {
+            return Err(CommandSyntaxError::dynamic(match entities.as_slice() {
+                [entity] => translations::COMMANDS_EFFECT_CLEAR_SPECIFIC_FAILED_SINGLE
+                    .message([entity.display_name()])
+                    .component(),
+                _ => translations::COMMANDS_EFFECT_CLEAR_SPECIFIC_FAILED_MULTIPLE
+                    .message([count_component(entities.len())])
+                    .component(),
+            }));
+        }
+        [entity] => translations::COMMANDS_EFFECT_CLEAR_SPECIFIC_SUCCESS_SINGLE
+            .message([removed, entity.display_name()])
+            .component(),
+        several => translations::COMMANDS_EFFECT_CLEAR_SPECIFIC_SUCCESS_MULTIPLE
+            .message([removed, count_component(several.len())])
+            .component(),
+    };
+
+    ctx.source().send_success(&message, true);
+    Ok(changes.total)
 }
 
 fn give(
     ctx: &SteelCommandContext<CommandSource>,
-    duration_in_tick: i32,
+    seconds: Option<i32>,
     amplifier: i32,
-    hide_particles: bool,
+    visible: bool,
 ) -> Result<i32, CommandSyntaxError> {
     let entities = ctx.entities("targets")?;
-    let effect = ctx.mob_effect("effect")?;
+    let effects = requested_effects(ctx)?;
 
+    let changes = EffectChanges::apply(&entities, |living| {
+        effects
+            .iter()
+            .filter(|effect| {
+                let duration = duration_in_ticks(seconds, effect);
+                living.add_mob_effect(
+                    MobEffectInstance::with_duration(effect, duration, amplifier)
+                        .with_visible(visible)
+                        .with_show_icon(visible),
+                )
+            })
+            .count() as i32
+    });
+    let applied = TextComponent::plain(changes.total.to_string());
+    let message = match changes.changed_entities.as_slice() {
+        [] => {
+            let requested = count_component(effects.len());
+            return Err(CommandSyntaxError::dynamic(match entities.as_slice() {
+                [entity] => translations::COMMANDS_EFFECT_GIVE_FAILED_SINGLE
+                    .message([requested, entity.display_name()])
+                    .component(),
+                _ => translations::COMMANDS_EFFECT_GIVE_FAILED_MULTIPLE
+                    .message([requested, count_component(entities.len())])
+                    .component(),
+            }));
+        }
+        [entity] => translations::COMMANDS_EFFECT_GIVE_SUCCESS_SINGLE
+            .message([applied, entity.display_name()])
+            .component(),
+        several => translations::COMMANDS_EFFECT_GIVE_SUCCESS_MULTIPLE
+            .message([applied, count_component(several.len())])
+            .component(),
+    };
+
+    ctx.source().send_success(&message, true);
+    Ok(changes.total)
+}
+
+fn requested_effects(
+    ctx: &SteelCommandContext<CommandSource>,
+) -> Result<Vec<MobEffectRef>, CommandSyntaxError> {
+    let effects = ctx
+        .mob_effect_or_tag("effect")?
+        .resolve(&REGISTRY.mob_effects);
+    if effects.is_empty() {
+        return Err(CommandSyntaxError::dynamic(TextComponent::from(
+            &translations::COMMANDS_EFFECT_NO_EFFECTS,
+        )));
+    }
+    Ok(effects)
+}
+
+fn duration_in_ticks(seconds: Option<i32>, effect: MobEffectRef) -> i32 {
     let is_instant = MOB_EFFECT_BEHAVIORS
         .get_behavior(effect)
         .as_instantaneous()
         .is_some();
 
-    let duration = match duration_in_tick {
-        INFINITE_EFFECT_DURATION => -1,
-        BASE_DURATION if is_instant => 1,
-        BASE_DURATION => BASE_DURATION,
-        val if is_instant => val,
-        val => val * TICKS_PER_SECOND,
-    };
-
-    let target_count = entities
-        .iter()
-        .filter_map(|entity| entity.cast::<Living<'_>>())
-        .filter(|living| {
-            living.add_mob_effect(
-                MobEffectInstance::with_duration(effect, duration, amplifier)
-                    .with_visible(hide_particles)
-                    .with_show_icon(hide_particles),
-            )
-        })
-        .count() as i32;
-
-    if target_count == 0 {
-        return Err(CommandSyntaxError::dynamic(
-            translations::COMMANDS_EFFECT_GIVE_FAILED.msg().component(),
-        ));
+    match seconds {
+        None if is_instant => 1,
+        None => DEFAULT_DURATION_TICKS,
+        Some(INFINITE_EFFECT_DURATION) => INFINITE_EFFECT_DURATION,
+        Some(seconds) if is_instant => seconds,
+        Some(seconds) => seconds * TICKS_PER_SECOND,
     }
-
-    let effect_component = create_effect_component(effect);
-    let message = if target_count == 1 {
-        translations::COMMANDS_EFFECT_GIVE_SUCCESS_SINGLE
-            .message([
-                effect_component,
-                entities
-                    .first()
-                    .expect("entities should contain exactly one element")
-                    .display_name(),
-            ])
-            .component()
-    } else {
-        translations::COMMANDS_EFFECT_GIVE_SUCCESS_MULTIPLE
-            .message([
-                effect_component,
-                TextComponent::plain(entities.len().to_string()),
-            ])
-            .component()
-    };
-
-    ctx.source().send_success(&message, true);
-
-    Ok(target_count)
 }
 
-fn create_effect_component(effect: MobEffectRef) -> TextComponent {
-    TextComponent::translated(TranslatedMessage {
-        key: Cow::Owned(format!(
-            "effect.{}.{}",
-            effect.key.namespace, effect.key.path
-        )),
-        args: None,
-        fallback: None,
-    })
+fn count_component(count: usize) -> TextComponent {
+    TextComponent::plain(count.to_string())
+}
+
+/// Effects changed by one command, summed over its targets.
+struct EffectChanges<'a> {
+    total: i32,
+    /// Targets with at least one changed effect.
+    changed_entities: Vec<&'a SharedEntity>,
+}
+
+impl<'a> EffectChanges<'a> {
+    /// Runs `change` on every living target; it returns how many effects changed.
+    fn apply(entities: &'a [SharedEntity], change: impl Fn(&Living<'_>) -> i32) -> Self {
+        let mut changes = Self {
+            total: 0,
+            changed_entities: Vec::new(),
+        };
+        for entity in entities {
+            let count = entity
+                .cast::<Living<'_>>()
+                .map_or(0, |living| change(&living));
+            if count > 0 {
+                changes.total += count;
+                changes.changed_entities.push(entity);
+            }
+        }
+        changes
+    }
 }
 
 #[cfg(test)]
@@ -365,7 +367,7 @@ mod tests {
             dispatcher
                 .node(effect)
                 .and_then(|node| node.argument_type()),
-            Some(&SteelArgumentType::mob_effect())
+            Some(&SteelArgumentType::mob_effect_or_tag())
         );
         assert!(matches!(
             dispatcher.node(effect),
@@ -385,7 +387,7 @@ mod tests {
             dispatcher
                 .node(effect)
                 .and_then(|node| node.argument_type()),
-            Some(&SteelArgumentType::mob_effect())
+            Some(&SteelArgumentType::mob_effect_or_tag())
         );
         assert!(matches!(
             dispatcher.node(effect),

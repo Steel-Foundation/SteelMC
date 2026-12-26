@@ -254,7 +254,7 @@ impl World {
         self.level_data.read().data().seed
     }
 
-    /// Returns the obfuscated seed sent to clients for biome-derived visuals.
+    /// Returns the seed that randomizes the borders between biomes.
     #[must_use]
     pub fn obfuscated_seed(&self) -> i64 {
         obfuscate_biome_seed(self.seed())

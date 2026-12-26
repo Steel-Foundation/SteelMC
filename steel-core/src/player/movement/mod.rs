@@ -434,7 +434,7 @@ impl Player {
                 );
             }
             self.refresh_supporting_block_for_fall_damage(DVec3::ZERO, is_on_ground);
-            Arc::clone(self).do_check_fall_damage(DVec3::ZERO, is_on_ground, &world);
+            self.check_client_controlled_fall_damage(DVec3::ZERO, is_on_ground, &world);
             self.remove_latest_movement_recording();
             return;
         }
@@ -444,7 +444,7 @@ impl Player {
         let floating_check = Some((player_stands_on_something, move_delta.y));
 
         let client_delta = target_pos - start_pos;
-        match Arc::clone(self).apply_accepted_client_movement(
+        let outcome = Arc::clone(self).apply_accepted_client_movement(
             &world,
             AcceptedClientMovement {
                 position: Some(target_pos),
@@ -454,7 +454,8 @@ impl Player {
                 movement: client_delta,
                 reset_fall_distance: moved_upwards,
             },
-        ) {
+        );
+        match outcome {
             Ok(AcceptedClientMovementOutcome::Applied) => {}
             Ok(AcceptedClientMovementOutcome::Handled) => return,
             Err(error) => {

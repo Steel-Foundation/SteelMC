@@ -1,3 +1,6 @@
+use steel_registry::data_components::vanilla_components::EQUIPPABLE;
+use steel_utils::Identifier;
+
 use super::*;
 use crate::test_support::load_additional;
 
@@ -57,26 +60,43 @@ fn saddle_slot_requires_an_alive_adult() {
 }
 
 #[test]
-fn saddle_equips_with_the_pig_saddle_sound() {
+fn pig_replaces_only_the_registered_default_saddle_sound() {
     init_vanilla_registry();
     let pig = pig(1);
-    let saddle = ItemStack::new(&vanilla_items::SADDLE);
+    let living = pig.living();
+    let mut saddle = ItemStack::new(&vanilla_items::SADDLE);
+    let default_sound = SoundEventHolder::registry(&sound_events::ENTITY_PIG_SADDLE);
 
     assert_eq!(
-        pig.living()
-            .equip_sound(EquipmentSlot::Saddle, &saddle)
-            .map(|sound| &sound.key),
-        Some(&sound_events::ENTITY_PIG_SADDLE.key)
+        living.equip_sound(EquipmentSlot::Saddle, &saddle),
+        Some(&default_sound)
+    );
+
+    let mut equippable = saddle
+        .get_equippable()
+        .cloned()
+        .expect("saddle is equippable");
+    equippable.equip_sound = Some(SoundEventHolder::Direct {
+        sound_id: Identifier::vanilla_static("entity.horse.saddle"),
+        fixed_range: Some(32.0),
+    });
+    saddle.set(EQUIPPABLE, equippable);
+    let equippable = saddle.get_equippable().expect("saddle is equippable");
+    assert_eq!(
+        living.equip_sound(EquipmentSlot::Saddle, &saddle),
+        equippable.equip_sound.as_ref()
     );
 }
 
 #[test]
-fn pig_saves_and_loads_its_saddle_and_variants() {
+fn pig_saves_and_loads_its_saddle_variants_and_boost() {
     init_vanilla_registry();
     let pig = pig(1);
     saddle(&pig);
     pig.set_variant(&vanilla_pig_variants::COLD);
     pig.set_sound_variant(&vanilla_pig_sound_variants::BIG);
+    assert!(pig.boost());
+    pig.tick_boost();
 
     let mut nbt = NbtCompound::new();
     pig.save_additional(&mut nbt);
@@ -88,6 +108,11 @@ fn pig_saves_and_loads_its_saddle_and_variants() {
     assert_eq!(
         loaded.sound_variant().key,
         vanilla_pig_sound_variants::BIG.key
+    );
+    assert_eq!(loaded.boost_time_total(), pig.boost_time_total());
+    assert_eq!(
+        loaded.boost_factor().to_bits(),
+        pig.boost_factor().to_bits()
     );
 }
 

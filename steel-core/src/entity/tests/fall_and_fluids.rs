@@ -122,36 +122,6 @@ fn pig_records_a_climbable_block_through_entity_dispatch() {
 }
 
 #[test]
-fn lava_contact_is_ignored_until_after_first_tick() {
-    init_vanilla_registry();
-    init_behaviors();
-
-    let world_fixture = fresh_loaded_test_world("first_tick_lava_contact");
-    let world = &world_fixture.world;
-
-    let block_pos = BlockPos::new(8, 80, 8);
-    assert!(world.set_block(
-        block_pos,
-        vanilla_blocks::LAVA.default_state(),
-        UpdateFlags::UPDATE_NONE,
-    ));
-
-    let entity = Arc::new(LivingFluidTestEntity::new_in_world(0.0, 0.0, true, world));
-    entity.base().set_position_local(DVec3::new(8.5, 80.0, 8.5));
-
-    let contact = entity.refresh_fluid_contact();
-
-    assert!(contact.lava_height() > 0.0);
-    assert!(entity.is_first_tick());
-    assert!(!entity.is_in_lava());
-
-    entity.tick();
-
-    assert!(!entity.is_first_tick());
-    assert!(entity.is_in_lava());
-}
-
-#[test]
 fn fluid_falling_adjustment_matches_vanilla_special_falling_case() {
     init_vanilla_registry();
     let entity = LivingFluidTestEntity::new(0.0, 0.0, true);
@@ -188,7 +158,7 @@ fn water_float_while_ridden_uses_vanilla_entity_type_tag_and_threshold() {
     let passenger: SharedEntity = Arc::new(LivingFluidTestEntity::new(0.0, 0.0, true));
     EntityBase::restore_passenger_relationship(&vehicle, &passenger);
 
-    entity.living().float_in_water_while_ridden();
+    entity.living().float_in_liquid_while_ridden();
 
     assert_vec3_close(entity.velocity(), DVec3::new(0.0, f64::from(0.04_f32), 0.0));
 }
@@ -199,7 +169,7 @@ fn water_float_while_ridden_ignores_non_vehicle_tagged_entity() {
     let entity =
         LivingFluidTestEntity::new(0.5, 0.0, true).with_entity_type(&vanilla_entities::HORSE);
 
-    entity.living().float_in_water_while_ridden();
+    entity.living().float_in_liquid_while_ridden();
 
     assert_vec3_close(entity.velocity(), DVec3::ZERO);
 }
@@ -385,4 +355,29 @@ fn living_base_tick_skips_in_wall_damage_while_sleeping() {
     entity.base_tick();
 
     assert_f32_close(entity.living().health(), 20.0);
+}
+
+#[test]
+fn passing_through_a_ladder_breaks_a_fall() {
+    init_vanilla_registry();
+    init_behaviors();
+    let fixture = fresh_loaded_test_world("ladder_breaks_fall");
+    let world = &fixture.world;
+    assert!(
+        world.set_block(
+            BlockPos::new(8, 80, 8),
+            vanilla_blocks::VINE
+                .default_state()
+                .set_value(&BlockStateProperties::UP, true),
+            UpdateFlags::UPDATE_NONE,
+        )
+    );
+    let entity = LivingFluidTestEntity::new_in_world(0.0, 0.0, true, world);
+    entity.set_fall_distance(8.0);
+
+    entity
+        .apply_effects_from_blocks_between(DVec3::new(8.5, 82.0, 8.5), DVec3::new(8.5, 79.0, 8.5));
+
+    // The scan resets the distance; the movement itself is counted afterwards.
+    assert_f64_close(entity.fall_distance(), 3.0);
 }

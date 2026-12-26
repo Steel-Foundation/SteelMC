@@ -1,5 +1,7 @@
 //! Entity sounds: steps, swimming, splashes and flapping.
 
+use steel_registry::sound_event::SoundEventHolder;
+
 use super::*;
 
 /// Entity sounds: steps, swimming, splashes and flapping.
@@ -22,22 +24,39 @@ pub trait EntitySounds: Entity {
 
     /// Plays a vanilla block step sound at this entity's current position.
     fn play_block_step_sound(&self, block_state: BlockStateId) {
-        let sound_type = block_state.get_block().config.sound_type;
-        self.play_sound(
-            sound_type.step_sound,
-            sound_type.volume * 0.15,
-            sound_type.pitch,
+        let sounds = block_state.get_block().config.block_sound_set;
+        self.play_optional_sound(
+            sounds.step_sound.as_ref(),
+            sounds.volume * 0.15,
+            sounds.pitch,
         );
     }
 
     /// Plays vanilla's muffled secondary step sound.
     fn play_muffled_step_sound(&self, block_state: BlockStateId) {
-        let sound_type = block_state.get_block().config.sound_type;
-        self.play_sound(
-            sound_type.step_sound,
-            sound_type.volume * 0.05,
-            sound_type.pitch * 0.8,
+        let sounds = block_state.get_block().config.block_sound_set;
+        self.play_optional_sound(
+            sounds.step_sound.as_ref(),
+            sounds.volume * 0.05,
+            sounds.pitch * 0.8,
         );
+    }
+
+    /// Plays the sound of falling onto `block_state` at this entity's current position.
+    fn play_fall_on_block_sound(&self, block_state: BlockStateId) {
+        let sounds = block_state.get_block().config.block_sound_set;
+        self.play_optional_sound(
+            sounds.fall_sound.as_ref(),
+            sounds.volume * 0.5,
+            sounds.pitch * 0.75,
+        );
+    }
+
+    /// Plays a data-driven sound, staying silent when it is absent.
+    fn play_optional_sound(&self, sound: Option<&SoundEventHolder>, volume: f32, pitch: f32) {
+        if let Some(sound) = sound {
+            self.play_sound_holder(sound, volume, pitch);
+        }
     }
 
     /// Plays vanilla's combination primary and secondary step sounds.
@@ -129,14 +148,24 @@ pub fn swim_sound<E: Entity + ?Sized>(_entity: &E) -> SoundEventRef {
     &sound_events::ENTITY_GENERIC_SWIM
 }
 
-/// `Entity`'s [`EntityProps::play_sound`].
+/// Adapts a registered sound to the entity holder playback
 pub fn play_sound<E: Entity + ?Sized>(entity: &E, sound: SoundEventRef, volume: f32, pitch: f32) {
+    entity.play_sound_holder(&SoundEventHolder::registry(sound), volume, pitch);
+}
+
+/// Base playback for registered and inline sounds.
+pub fn play_sound_holder<E: Entity + ?Sized>(
+    entity: &E,
+    sound: &SoundEventHolder,
+    volume: f32,
+    pitch: f32,
+) {
     if entity.is_silent() {
         return;
     }
 
     if let Some(world) = entity.level() {
-        world.play_sound_at(
+        world.play_sound_holder_at(
             sound,
             entity.sound_source(),
             entity.position(),

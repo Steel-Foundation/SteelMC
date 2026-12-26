@@ -71,6 +71,9 @@ pub const MC_VERSION: &str = version::MINECRAFT_VERSION;
 /// Fixed game ticks per second for duration conversions and the default tick rate.
 pub const TICKS_PER_SECOND: i32 = 20;
 
+/// Fixed game ticks per minute for duration conversions
+pub const TICKS_PER_DAY: i32 = 24_000;
+
 /// Number of Y values processed by the density SIMD batch.
 pub const SIMD_BATCH: usize = 8;
 

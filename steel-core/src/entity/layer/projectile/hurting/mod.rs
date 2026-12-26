@@ -17,6 +17,7 @@ pub use component::{HurtingProjectileBase, INITIAL_ACCELERATION_POWER};
 const DEFAULT_INERTIA: f32 = 0.95;
 const DEFAULT_LIQUID_INERTIA: f32 = 0.8;
 const ROTATION_SPEED: f32 = 0.2;
+const MAX_HEIGHT_ABOVE_BUILD_LIMIT: i32 = 30;
 
 /// A concrete type in the `AbstractHurtingProjectile` hierarchy.
 pub trait HurtingProjectile:
@@ -28,6 +29,11 @@ pub trait HurtingProjectile:
     const INERTIA: f32 = DEFAULT_INERTIA;
     /// Velocity multiplier applied in water.
     const LIQUID_INERTIA: f32 = DEFAULT_LIQUID_INERTIA;
+
+    /// Removes the projectile once it has flown too far above the build limit.
+    fn kill_from_height(&self) {
+        self.set_removed(RemovalReason::Discarded);
+    }
 }
 
 /// Property overrides shared by hurting projectiles.
@@ -73,6 +79,10 @@ pub fn tick<E: HurtingProjectile>(entity: &E) {
         || !world.is_full_chunk_loaded_at(projectile.block_position())
     {
         projectile.set_removed(RemovalReason::Discarded);
+        return;
+    }
+    if projectile.block_position().y() > world.get_max_y() + MAX_HEIGHT_ABOVE_BUILD_LIMIT {
+        entity.kill_from_height();
         return;
     }
 

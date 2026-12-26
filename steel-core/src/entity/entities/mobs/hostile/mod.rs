@@ -1,5 +1,7 @@
 //! Hostile mobs.
 
+// TODO: Implement `Frostbite` once the zombie family exists.
+
 mod blaze;
 mod enderman;
 mod endermite;

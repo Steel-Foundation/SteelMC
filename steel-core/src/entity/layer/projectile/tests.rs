@@ -1,3 +1,5 @@
+use steel_math::DEGREE_90;
+use steel_protocol::packets::game::to_angle_byte;
 use steel_registry::blocks::properties::{BlockStateProperties, Tilt};
 use steel_registry::vanilla_blocks;
 use steel_registry::{entity_type::EntityTypeRef, init_vanilla_registry, vanilla_entities};
@@ -13,7 +15,7 @@ use crate::entity::WeakSelf;
 use crate::entity::entities::{ArrowEntity, FireworkRocketEntity};
 use crate::entity::projectile;
 use crate::test_support::{
-    TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk,
+    TestPlayerBuilder, fresh_loaded_test_world, fresh_test_world, insert_ready_full_chunk,
     world_border_projectile_test_world,
 };
 use crate::{entity::EntityBase, test_support::test_world};
@@ -156,23 +158,28 @@ fn shooting_with_a_subthreshold_direction_keeps_the_projectile_still() {
 }
 
 #[test]
-fn owner_collision_range_checks_root_vehicle_passengers() {
-    init_vanilla_registry();
+fn arrow_yaw_matches_vanilla_when_shooting_along_x() {
+    let fixture = fresh_loaded_test_world("arrow_yaw");
+    init_behaviors();
+    let arrow = ArrowEntity::new(
+        &vanilla_entities::ARROW,
+        1,
+        DVec3::new(0.0, 64.0, 0.0),
+        Arc::downgrade(&fixture.world),
+    );
 
-    let projectile = OwnerCollisionProjectile::new(1, DVec3::ZERO);
-    let owner = OwnerCollisionTestEntity::shared(2, DVec3::new(10.0, 0.0, 0.0), true);
-    let vehicle = OwnerCollisionTestEntity::shared(3, DVec3::new(10.0, 0.0, 0.0), true);
-    let passenger = OwnerCollisionTestEntity::shared(4, DVec3::ZERO, true);
-    EntityBase::restore_passenger_relationship(&vehicle, &owner);
-    EntityBase::restore_passenger_relationship(&vehicle, &passenger);
+    arrow.projectile().shoot(DVec3::X, 1.0, 0.0);
+    let yaw = arrow.rotation().0;
+    assert_eq!(yaw.to_bits(), DEGREE_90.to_bits());
+    assert_eq!(to_angle_byte(yaw), 0x40);
 
-    projectile.projectile().set_owner(Some(&owner));
-
-    assert!(!projectile.projectile().is_outside_owner_collision_range());
+    arrow.set_rotation((0.0, 0.0));
+    arrow.tick();
+    assert_eq!(arrow.rotation().0.to_bits(), 18.0_f32.to_bits());
 }
 
 #[test]
-fn owner_collision_range_ignores_non_pickable_root_vehicle_passengers() {
+fn owner_collision_range_checks_root_vehicle_passengers() {
     init_vanilla_registry();
 
     let projectile = OwnerCollisionProjectile::new(1, DVec3::ZERO);
@@ -184,7 +191,7 @@ fn owner_collision_range_ignores_non_pickable_root_vehicle_passengers() {
 
     projectile.projectile().set_owner(Some(&owner));
 
-    assert!(projectile.projectile().is_outside_owner_collision_range());
+    assert!(!projectile.projectile().is_outside_owner_collision_range());
 }
 
 #[test]

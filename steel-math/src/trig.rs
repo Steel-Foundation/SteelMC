@@ -5,27 +5,18 @@
 //! block-level determinism with vanilla requires using the same 65536-entry
 //! `float` table instead of the precise FPU sine.
 //!
-//! # Vanilla reference
-//! ```java
-//! private static final float[] SIN = new float[65536];
-//! static {
-//!     for (int i = 0; i < 65536; i++)
-//!         SIN[i] = (float) Math.sin(i * (Math.PI * 2.0 / 65536.0));
-//! }
-//! public static float sin(double i)  { return SIN[(int)((long)(i * 10430.378350470453) & 65535L)]; }
-//! public static float cos(double i)  { return SIN[(int)((long)(i * 10430.378350470453 + 16384.0) & 65535L)]; }
-//! ```
-//! Note that the multiplier `10430.378350470453` is exactly
-//! `65536 / (2π)` rounded to a double, and the table is indexed by the
-//! low 16 bits of the scaled angle.
+//! Angles are rounded to the nearest table entry. The table is indexed by the low 16 bits of the
+//! scaled angle.
 
-use std::{array, f64::consts::PI, mem, sync::LazyLock};
+use std::{array, f32::consts::PI as F32_PI, f64::consts::PI, mem, sync::LazyLock};
 
 const ATAN_TABLE_LEN: usize = 257;
 const FRAC_BIAS: f64 = f64::from_bits(4_805_340_802_404_319_232);
 /// `65536 / (2π)` — Mojang's stored constant.
 const INDEX_SCALE: f64 = 10_430.378_350_470_453;
 const ONE_SIXTH: f64 = 0.166_666_666_666_666_66;
+/// Table entries per quarter turn.
+const QUADRANT_LEN: usize = TABLE_LEN / 4;
 const TABLE_LEN: usize = 65_536;
 const TABLE_MASK: i64 = 0xFFFF;
 
@@ -39,6 +30,11 @@ static SIN_TABLE: LazyLock<Box<[f32; TABLE_LEN]>> = LazyLock::new(|| {
     for (i, slot) in table.iter_mut().enumerate() {
         *slot = (i as f64 / INDEX_SCALE).sin() as f32;
     }
+    // The rounded constant leaves the quadrant angles slightly off their exact values.
+    table[0] = 0.0;
+    table[QUADRANT_LEN] = 1.0;
+    table[2 * QUADRANT_LEN] = 0.0;
+    table[3 * QUADRANT_LEN] = -1.0;
     table
 });
 
@@ -54,24 +50,30 @@ static ASIN_TAB: LazyLock<[f64; ATAN_TABLE_LEN]> = LazyLock::new(|| {
 static COS_TAB: LazyLock<[f64; ATAN_TABLE_LEN]> =
     LazyLock::new(|| array::from_fn(|index| ASIN_TAB[index].cos()));
 
-/// Vanilla `Mth.sin(double)` — returns the float from the 65536-entry sine
-/// table indexed by the angle's low-16-bit bucket.
+/// Looks up the table entry nearest to a non-negative angle, `offset` entries further on.
+#[inline]
+fn nearest_sin(angle: f64, offset: usize) -> f32 {
+    let index = (angle * INDEX_SCALE + offset as f64 + 0.5) as i64 & TABLE_MASK;
+    SIN_TABLE[index as usize]
+}
+
+/// Returns vanilla's table-based sine of an angle in radians.
 #[inline]
 #[must_use]
 pub fn sin(angle: impl Into<f64>) -> f32 {
     let angle = angle.into();
-    let idx = (((angle * INDEX_SCALE) as i64) & TABLE_MASK) as usize;
-    SIN_TABLE[idx]
+    if angle >= 0.0 {
+        nearest_sin(angle, 0)
+    } else {
+        -nearest_sin(-angle, 0)
+    }
 }
 
-/// Vanilla `Mth.cos(double)` — like [`sin`] but phase-shifted by +π/2 using
-/// the same table.
+/// Returns vanilla's table-based cosine of an angle in radians.
 #[inline]
 #[must_use]
 pub fn cos(angle: impl Into<f64>) -> f32 {
-    let angle = angle.into();
-    let idx = (((angle * INDEX_SCALE + 16_384.0) as i64) & TABLE_MASK) as usize;
-    SIN_TABLE[idx]
+    nearest_sin(angle.into().abs(), QUADRANT_LEN)
 }
 
 /// Approximates `1 / sqrt(value)` using a fast inverse square root algorithm.
@@ -133,42 +135,41 @@ pub fn atan2(mut y: f64, mut x: f64) -> f64 {
     theta
 }
 
-/// Heading in degrees using vanilla's widened f32 multiplier.
+/// Heading in degrees using vanilla double arithmetic with floatprecision pi
 #[inline]
 #[must_use]
 pub fn atan2_degrees(y: f64, x: f64) -> f32 {
-    (atan2(y, x) * f64::from(crate::RAD_TO_DEG)) as f32
+    (atan2(y, x) * f64::from(crate::DEGREE_180) / f64::from(F32_PI)) as f32
 }
 
 #[cfg(test)]
 mod test {
+    use std::f64::consts::FRAC_PI_2;
+
     use super::*;
 
     #[test]
-    fn sin_at_zero_is_zero() {
-        assert_eq!(sin(0.0), 0.0);
-        assert_eq!(cos(0.0), 1.0);
+    fn quadrant_angles_are_exact() {
+        assert_eq!(
+            [0.0, FRAC_PI_2, PI, 3.0 * FRAC_PI_2].map(sin),
+            [0.0, 1.0, 0.0, -1.0]
+        );
+        assert_eq!(
+            [0.0, FRAC_PI_2, PI, 3.0 * FRAC_PI_2].map(cos),
+            [1.0, 0.0, -1.0, 0.0]
+        );
     }
 
     #[test]
-    fn sin_matches_table_entries() {
-        // Index 0 is sin(0), should be 0.
-        // Index 16384 is sin(π/2), should be 1.
-        // Verify a few well-known table entries.
-        for &i in &[0usize, 1000, 16_384, 32_768, 49_152] {
-            let expected = (i as f64 / INDEX_SCALE).sin() as f32;
-            assert_eq!(SIN_TABLE[i], expected);
-        }
+    fn angles_round_to_the_nearest_table_entry() {
+        assert_eq!(sin(999.6 / INDEX_SCALE), SIN_TABLE[1000]);
+        assert_eq!(sin(1000.4 / INDEX_SCALE), SIN_TABLE[1000]);
     }
 
     #[test]
-    fn cos_is_sin_shifted() {
-        // cos(x) == sin(x + π/2) via the same table.
-        let angle = 0.7;
-        let expected = {
-            let idx = (((angle * INDEX_SCALE + 16_384.0) as i64) & TABLE_MASK) as usize;
-            SIN_TABLE[idx]
-        };
-        assert_eq!(cos(angle), expected);
+    fn negative_angles_mirror_positive_ones() {
+        let angle = 999.6 / INDEX_SCALE;
+        assert_eq!(sin(-angle), -sin(angle));
+        assert_eq!(cos(-angle), cos(angle));
     }
 }

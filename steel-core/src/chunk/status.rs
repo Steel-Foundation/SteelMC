@@ -13,7 +13,9 @@ pub enum ChunkStatus {
     StructureStarts,
     /// The chunk is being processed for structure references.
     StructureReferences,
-    /// The chunk is being processed for biomes.
+    /// The biome source is being sampled for the chunk.
+    NoiseBiomes,
+    /// The block biomes are being derived from the sampled biomes.
     Biomes,
     /// The chunk terrain is being generated.
     Terrain,
@@ -43,13 +45,14 @@ impl ChunkStatus {
             0 => Some(Self::Empty),
             1 => Some(Self::StructureStarts),
             2 => Some(Self::StructureReferences),
-            3 => Some(Self::Biomes),
-            4 => Some(Self::Terrain),
-            5 => Some(Self::Features),
-            6 => Some(Self::InitializeLight),
-            7 => Some(Self::Light),
-            8 => Some(Self::Spawn),
-            9 => Some(Self::Full),
+            3 => Some(Self::NoiseBiomes),
+            4 => Some(Self::Biomes),
+            5 => Some(Self::Terrain),
+            6 => Some(Self::Features),
+            7 => Some(Self::InitializeLight),
+            8 => Some(Self::Light),
+            9 => Some(Self::Spawn),
+            10 => Some(Self::Full),
             _ => None,
         }
     }
@@ -60,7 +63,8 @@ impl ChunkStatus {
         match self {
             Self::Empty => Some(Self::StructureStarts),
             Self::StructureStarts => Some(Self::StructureReferences),
-            Self::StructureReferences => Some(Self::Biomes),
+            Self::StructureReferences => Some(Self::NoiseBiomes),
+            Self::NoiseBiomes => Some(Self::Biomes),
             Self::Biomes => Some(Self::Terrain),
             Self::Terrain => Some(Self::Features),
             Self::Features => Some(Self::InitializeLight),
@@ -78,7 +82,8 @@ impl ChunkStatus {
             Self::Empty => None,
             Self::StructureStarts => Some(Self::Empty),
             Self::StructureReferences => Some(Self::StructureStarts),
-            Self::Biomes => Some(Self::StructureReferences),
+            Self::NoiseBiomes => Some(Self::StructureReferences),
+            Self::Biomes => Some(Self::NoiseBiomes),
             Self::Terrain => Some(Self::Biomes),
             Self::Features => Some(Self::Terrain),
             Self::InitializeLight => Some(Self::Features),
@@ -95,9 +100,11 @@ impl ChunkStatus {
     #[must_use]
     pub const fn heightmaps_after(self) -> &'static [HeightmapType] {
         match self {
-            Self::Empty | Self::StructureStarts | Self::StructureReferences | Self::Biomes => {
-                HeightmapType::worldgen_types()
-            }
+            Self::Empty
+            | Self::StructureStarts
+            | Self::StructureReferences
+            | Self::NoiseBiomes
+            | Self::Biomes => HeightmapType::worldgen_types(),
             Self::Terrain
             | Self::Features
             | Self::InitializeLight

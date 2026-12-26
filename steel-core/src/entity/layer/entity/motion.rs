@@ -8,6 +8,11 @@ use crate::entity::Living;
 /// Implemented for every [`Entity`]; entity types change behavior through
 /// [`EntityProps`], never by implementing this trait.
 pub trait EntityMotion: Entity {
+    /// Seed for motion that clients simulate in step with the server.
+    fn synchronized_random_seed(&self, world: &World) -> i64 {
+        self.uuid().as_u64_pair().1 as i64 ^ world.game_time()
+    }
+
     /// Returns whether the bounding box shifted by `delta` is free of block
     /// collisions and liquids.
     fn is_free(&self, delta: DVec3) -> bool {
@@ -281,7 +286,8 @@ pub trait EntityMotion: Entity {
             accepted.horizontal_collision,
             accepted.movement,
         );
-        if self.do_check_fall_damage(accepted.movement, accepted.on_ground, world) {
+        self.check_client_controlled_fall_damage(accepted.movement, accepted.on_ground, world);
+        if self.is_removed() {
             return Ok(AcceptedClientMovementOutcome::Handled);
         }
         if accepted.reset_fall_distance {
@@ -399,44 +405,19 @@ pub trait EntityMotion: Entity {
         })
     }
 
-    /// Applies vanilla fall-distance bookkeeping after accepted movement.
-    fn apply_fall_damage_after_move(&self, result: &MoveResult, world: &Arc<World>) -> bool {
-        self.do_check_fall_damage(result.actual_movement, result.on_ground, world)
-    }
-
-    /// Resets fall distance when vanilla's fall-damage-resetting clip hits.
-    fn reset_fall_distance_on_resetting_clip(&self, world: &Arc<World>, movement: DVec3) {
-        let Some(check_to) =
-            fall_damage_reset_clip_target(self.position(), movement, self.fall_distance())
-        else {
-            return;
-        };
-
-        let hit = world.clip(
-            self.position(),
-            check_to,
-            ClipBlockShape::FallDamageResetting {
-                entity_is_player: self.entity_type() == &vanilla_entities::PLAYER,
-            },
-            ClipFluid::Water,
-            BlockCollisionContext::entity(self.position().y, self.is_descending()),
-        );
-        if !hit.is_miss() {
-            self.reset_fall_distance();
-        }
-    }
-
-    /// Applies fall damage from the block fallen on, then returns whether the
-    /// entity was removed (e.g. killed) as a result.
+    /// Updates the fall distance after a movement, then lands on `on_state` if grounded.
     ///
     /// Callers update on-ground/supporting-block state before this method.
-    fn do_check_fall_damage(&self, movement: DVec3, on_ground: bool, world: &Arc<World>) -> bool {
-        let Some(effect_pos) = self.on_pos_legacy() else {
-            return false;
-        };
-        let effect_state = world.get_block_state(effect_pos);
-        self.check_fall_damage(movement.y, on_ground, effect_state, effect_pos, world);
-        self.is_removed()
+    fn update_fall_distance_and_check_fall_damage(
+        &self,
+        vertical_movement: f64,
+        on_ground: bool,
+        on_state: BlockStateId,
+        pos: BlockPos,
+        world: &Arc<World>,
+    ) {
+        self.base().update_fall_distance(vertical_movement);
+        self.check_fall_damage(on_ground, on_state, pos, world);
     }
 
     /// Refreshes vanilla supporting-block state before fall-damage side effects.
@@ -685,7 +666,6 @@ pub fn move_entity<E: Entity + ?Sized>(
 
     // Update entity state
     if should_apply_resolved_movement(movement, result.actual_movement) {
-        this.reset_fall_distance_on_resetting_clip(&world, result.actual_movement);
         if let Err(error) = this.try_set_position(result.final_position) {
             log::debug!(
                 "Rejected resolved movement for entity {}: {error}",
@@ -718,10 +698,6 @@ pub fn move_entity<E: Entity + ?Sized>(
     };
     this.base()
         .set_movement_flags(movement_flags, ground_contact);
-
-    if this.is_server_driven_movement() && this.apply_fall_damage_after_move(&result, &world) {
-        return Some(result);
-    }
 
     if this.can_simulate_movement()
         && (result.horizontal_collision || result.vertical_collision && movement.y != 0.0)
@@ -803,19 +779,28 @@ fn restitute_movement_after_collisions(
     entity.set_velocity(velocity);
 }
 
+/// `Entity`'s [`EntityProps::check_client_controlled_fall_damage`].
+pub fn check_client_controlled_fall_damage<E: Entity + ?Sized>(
+    entity: &E,
+    movement: DVec3,
+    on_ground: bool,
+    world: &Arc<World>,
+) {
+    let Some(pos) = entity.on_pos_legacy() else {
+        return;
+    };
+    let state = world.get_block_state(pos);
+    entity.update_fall_distance_and_check_fall_damage(movement.y, on_ground, state, pos, world);
+}
+
 /// `Entity`'s [`EntityProps::check_fall_damage`].
 pub fn check_fall_damage<E: Entity + ?Sized>(
     entity: &E,
-    vertical_movement: f64,
     on_ground: bool,
     on_state: BlockStateId,
     pos: BlockPos,
     world: &Arc<World>,
 ) {
-    if !entity.is_in_water() && vertical_movement < 0.0 {
-        entity.base().accumulate_fall_distance(vertical_movement);
-    }
-
     if !on_ground {
         return;
     }

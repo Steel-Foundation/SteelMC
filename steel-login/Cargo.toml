@@ -35,21 +35,16 @@ log.workspace = true
 reqwest.workspace = true
 
 # Cryptography
-sha1.workspace = true
 sha2.workspace = true
 hmac.workspace = true
 subtle.workspace = true
 rand.workspace = true
-hex.workspace = true
 
 # Error handling
 thiserror.workspace = true
 
 # Texts components
 text_components.workspace = true
-
-[dev-dependencies]
-rsa.workspace = true
 
 [lints]
 workspace = true

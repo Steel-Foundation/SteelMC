@@ -1,5 +1,7 @@
 //! Water, lava, rain, bubble columns, swimming and air supply.
 
+use steel_registry::vanilla_fluid_tags::FluidTag;
+
 use super::*;
 use crate::entity::Living;
 
@@ -58,7 +60,7 @@ pub trait EntityFluids: Entity {
 
     /// Returns true if this entity is currently touching lava.
     fn is_in_lava(&self) -> bool {
-        self.base().is_in_lava()
+        self.fluid_contact().lava_height() > 0.0
     }
 
     /// Returns true if this entity's eyes are currently inside water.
@@ -69,11 +71,6 @@ pub trait EntityFluids: Entity {
     /// Returns true if this entity's eyes are currently inside lava.
     fn is_eye_in_lava(&self) -> bool {
         self.fluid_contact().eye_in_lava()
-    }
-
-    /// Returns vanilla underwater state.
-    fn is_under_water(&self) -> bool {
-        self.base().was_eye_in_water() && self.is_in_water()
     }
 
     /// Returns cached fluid contact from the last entity fluid refresh.
@@ -87,22 +84,17 @@ pub trait EntityFluids: Entity {
     }
 
     /// Runs vanilla `Entity.updateFluidInteraction`: refreshes cached contact,
-    /// emits the water-entry splash on transition, resets fall distance in
-    /// water, and applies fluid currents.
+    /// emits the water-entry splash on transition, and applies fluid currents.
     ///
     /// Returns whether any fluid touches the entity.
     fn update_fluid_interaction(&self) -> bool {
         let was_touching_water = self.base().was_touching_water();
         let contact = self.scan_and_store_fluid_contact(true);
-        let in_water = contact.water_height() > 0.0;
-        if in_water {
-            self.base().reset_fall_distance_in_water();
-            if !was_touching_water && !self.is_first_tick() {
-                self.do_water_splash_effect();
-            }
+        if contact.water_height() > 0.0 && !was_touching_water && !self.is_first_tick() {
+            self.do_water_splash_effect();
         }
         if let Some(world) = self.level() {
-            self.apply_fluid_current_impulses(&world, contact);
+            self.apply_fluid_currents(&world, contact);
         }
 
         contact.any_fluid()
@@ -110,12 +102,12 @@ pub trait EntityFluids: Entity {
 
     /// Scans current fluid contact and stores it on the entity base.
     ///
-    /// `advance_eye_water_history` scans currents and records `wasTouchingWater` for
-    /// vanilla `updateFluidInteraction`.
-    fn scan_and_store_fluid_contact(&self, advance_eye_water_history: bool) -> EntityFluidContact {
+    /// `is_interaction_update` also scans currents and records whether the entity
+    /// was in water, as vanilla's `updateFluidInteraction` does.
+    fn scan_and_store_fluid_contact(&self, is_interaction_update: bool) -> EntityFluidContact {
         let Some(world) = self.level() else {
             let contact = EntityFluidContact::default();
-            if advance_eye_water_history {
+            if is_interaction_update {
                 self.base().set_fluid_interaction(contact);
             } else {
                 self.base().set_fluid_contact(contact);
@@ -123,7 +115,7 @@ pub trait EntityFluids: Entity {
             return contact;
         };
 
-        let contact = if advance_eye_water_history {
+        let contact = if is_interaction_update {
             EntityFluidContact::scan_with_currents(
                 &world,
                 self.position(),
@@ -134,7 +126,7 @@ pub trait EntityFluids: Entity {
         } else {
             EntityFluidContact::scan(&world, self.position(), self.eye_y(), self.bounding_box())
         };
-        if advance_eye_water_history {
+        if is_interaction_update {
             self.base().set_fluid_interaction(contact);
         } else {
             self.base().set_fluid_contact(contact);
@@ -142,31 +134,18 @@ pub trait EntityFluids: Entity {
         contact
     }
 
-    /// Applies vanilla water/lava current impulses from a fluid interaction update.
-    fn apply_fluid_current_impulses(&self, world: &Arc<World>, contact: EntityFluidContact) {
+    /// Pushes this entity along the currents of the fluids it touches.
+    fn apply_fluid_currents(&self, world: &Arc<World>, contact: EntityFluidContact) {
         if !self.is_pushed_by_fluid() {
             return;
         }
 
         let is_player = self.entity_type() == &vanilla_entities::PLAYER;
-        let old_velocity = self.velocity();
-        let water_impulse =
-            contact.water_current_impulse(is_player, old_velocity, WATER_ENTITY_FLOW_SCALE);
-        self.apply_fluid_current_impulse(water_impulse);
-
-        let old_velocity = old_velocity + water_impulse;
-        let lava_impulse = contact.lava_current_impulse(
-            is_player,
-            old_velocity,
-            LavaFluid::entity_flow_scale(world),
-        );
-        self.apply_fluid_current_impulse(lava_impulse);
-    }
-
-    /// Applies a non-zero fluid current impulse and marks velocity sync.
-    fn apply_fluid_current_impulse(&self, impulse: DVec3) {
+        let impulse = contact.current_impulse(is_player, self.velocity(), |fluid| {
+            FLUID_BEHAVIORS.get_behavior(fluid).entity_flow_scale(world)
+        });
         if impulse.length_squared() > 0.0 {
-            self.push_impulse(impulse);
+            self.set_velocity(self.velocity() + impulse);
         }
     }
 
@@ -229,6 +208,7 @@ pub fn update_swimming<E: Entity + ?Sized>(entity: &E) {
         return;
     };
 
+    let contact = entity.fluid_contact();
     let block_fluid = get_fluid_state(&world, entity.block_position());
     let swimming = select_swimming_state(
         entity.is_swimming(),
@@ -237,9 +217,9 @@ pub fn update_swimming<E: Entity + ?Sized>(entity: &E) {
                 .cast::<Living<'_>>()
                 .is_some_and(|living| living.is_sprinting()),
             passenger: entity.is_passenger(),
-            in_water: entity.is_in_water(),
-            under_water: entity.is_under_water(),
-            block_fluid_is_water: block_fluid.is_water(),
+            in_swimmable_fluid: contact.is_in_fluid(FluidTag::SWIMMABLE),
+            eye_in_swimmable_fluid: contact.is_eye_in_fluid(FluidTag::SWIMMABLE),
+            block_fluid_is_swimmable: block_fluid.fluid_id.has_tag(FluidTag::SWIMMABLE),
         },
     );
     entity.set_shared_swimming(swimming);

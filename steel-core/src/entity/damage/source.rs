@@ -7,7 +7,7 @@ use text_components::{TextComponent, translation::TranslatedMessage};
 use steel_registry::{
     REGISTRY, TagQuery, TaggedRegistryExt, damage_type::DamageScaling, damage_type::DamageType,
     data_components::vanilla_components::CUSTOM_NAME, vanilla_damage_type_tags,
-    vanilla_damage_types,
+    vanilla_damage_types, vanilla_item_tags::ItemTag,
 };
 
 use crate::behavior::ITEM_BEHAVIORS;
@@ -201,6 +201,23 @@ impl DamageSource {
             ),
             _ => translated_message(death_message, vec![victim_name, name]),
         }
+    }
+
+    /// Returns whether this hit knocks players back even when it deals no damage.
+    #[must_use]
+    pub fn knocks_back_players_without_damage(&self) -> bool {
+        let Some(direct_entity) = &self.direct_entity else {
+            return false;
+        };
+        let mut knocks_back = false;
+        direct_entity.with_weapon_item(&mut |weapon| {
+            knocks_back = weapon.is_some_and(|weapon| {
+                weapon
+                    .item()
+                    .has_tag(ItemTag::KNOCKS_BACK_PLAYERS_EVEN_WITH_ZERO_DAMAGE)
+            });
+        });
+        knocks_back
     }
 
     /// Whether this damage scales with difficulty for the retained causing entity.

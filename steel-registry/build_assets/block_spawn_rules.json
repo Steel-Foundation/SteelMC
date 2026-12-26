@@ -99,6 +99,9 @@
     "minecraft:frosted_ice": [
       "minecraft:polar_bear"
     ],
+    "minecraft:brittle_ice": [
+      "minecraft:polar_bear"
+    ],
     "minecraft:magma_block": [
       "minecraft:area_effect_cloud",
       "minecraft:blaze",
@@ -119,6 +122,7 @@
     "minecraft:scaffolding": [],
     "minecraft:crimson_trapdoor": [],
     "minecraft:warped_trapdoor": [],
+    "minecraft:honey_block": [],
     "minecraft:tinted_glass": [],
     "minecraft:copper_trapdoor": [],
     "minecraft:exposed_copper_trapdoor": [],
@@ -198,6 +202,10 @@
     "minecraft:waxed_oxidized_lightning_rod"
   ],
   "land_pathfinding": {
+    "minecraft:lava": {
+      "default": false,
+      "overwrites": []
+    },
     "minecraft:white_bed": {
       "default": false,
       "overwrites": []
@@ -816,6 +824,18 @@
           "value": true
         }
       ]
+    },
+    "minecraft:snow_brick_slab": {
+      "default": false,
+      "overwrites": []
+    },
+    "minecraft:snow_brick_stairs": {
+      "default": false,
+      "overwrites": []
+    },
+    "minecraft:snow_brick_wall": {
+      "default": false,
+      "overwrites": []
     },
     "minecraft:cactus": {
       "default": false,
@@ -2995,6 +3015,18 @@
       "overwrites": []
     },
     "minecraft:dark_prismarine_slab": {
+      "default": false,
+      "overwrites": []
+    },
+    "minecraft:packed_ice_brick_slab": {
+      "default": false,
+      "overwrites": []
+    },
+    "minecraft:packed_ice_brick_stairs": {
+      "default": false,
+      "overwrites": []
+    },
+    "minecraft:packed_ice_brick_wall": {
       "default": false,
       "overwrites": []
     },
@@ -6484,6 +6516,42 @@
       "default": false,
       "overwrites": []
     },
+    "minecraft:calcite_slab": {
+      "default": false,
+      "overwrites": []
+    },
+    "minecraft:calcite_stairs": {
+      "default": false,
+      "overwrites": []
+    },
+    "minecraft:calcite_wall": {
+      "default": false,
+      "overwrites": []
+    },
+    "minecraft:polished_calcite_slab": {
+      "default": false,
+      "overwrites": []
+    },
+    "minecraft:polished_calcite_stairs": {
+      "default": false,
+      "overwrites": []
+    },
+    "minecraft:polished_calcite_wall": {
+      "default": false,
+      "overwrites": []
+    },
+    "minecraft:polished_calcite_brick_slab": {
+      "default": false,
+      "overwrites": []
+    },
+    "minecraft:polished_calcite_brick_stairs": {
+      "default": false,
+      "overwrites": []
+    },
+    "minecraft:polished_calcite_brick_wall": {
+      "default": false,
+      "overwrites": []
+    },
     "minecraft:sculk_sensor": {
       "default": false,
       "overwrites": []
@@ -8777,6 +8845,10 @@
       "overwrites": []
     },
     "minecraft:waxed_oxidized_lightning_rod": {
+      "default": false,
+      "overwrites": []
+    },
+    "minecraft:icicle": {
       "default": false,
       "overwrites": []
     },

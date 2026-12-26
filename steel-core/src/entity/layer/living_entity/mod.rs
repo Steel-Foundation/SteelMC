@@ -7,6 +7,7 @@ use steel_math::{DEGREE_90, trig};
 use steel_registry::data_components::vanilla_components::{DEATH_PROTECTION, USE_EFFECTS};
 use steel_registry::entity_data::ParticleList;
 use steel_registry::entity_variant::MooshroomVariant;
+use steel_registry::sound_event::SoundEventHolder;
 use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_entity_data::LivingEntityData;
 use steel_registry::{DyeColor, vanilla_custom_stats};
@@ -53,14 +54,12 @@ pub use damage::{
 };
 pub use dismount::dismount_poses;
 pub use effects::can_be_affected;
-pub use environment::{
-    can_freeze, can_stand_on_fluid, is_affected_by_fluids, is_on_non_air_block_for_frost,
-    scaled_ignite_ticks,
-};
+pub use environment::{can_freeze, can_stand_on_fluid, is_affected_by_fluids, scaled_ignite_ticks};
 pub use equipment::{
-    does_emit_equip_event, equip_sound, handle_extra_items_created_on_use, has_infinite_materials,
+    does_emit_equip_event, handle_extra_items_created_on_use, has_infinite_materials,
     interact_living_entity_with_equippable, is_blocking, is_using_item, on_equipped_item_broken,
-    stop_using_item, tick_equipment, with_equipment_slot, with_equipment_slot_mut,
+    saddle_equip_sound, stop_using_item, tick_equipment, with_equipment_slot,
+    with_equipment_slot_mut,
 };
 pub use movement::{
     ai_step, block_speed_factor, can_glide, can_glide_using, cause_fall_damage, check_fall_damage,
@@ -152,8 +151,6 @@ layer_props! {
         fn can_be_affected(effect: &MobEffectInstance) -> bool;
         /// `LivingEntity.canStandOnFluid`.
         fn can_stand_on_fluid(fluid_state: FluidState) -> bool;
-        /// Whether Frost Walker may act under this entity.
-        fn is_on_non_air_block_for_frost() -> bool;
         /// All attributes clients see, for spawning.
         fn pack_syncable_attributes() -> Vec<AttributeSnapshot>;
         /// Changed attributes clients see.
@@ -211,8 +208,8 @@ layer_props! {
         fn can_be_seen_as_enemy() -> bool;
         /// `LivingEntity.getVoicePitch`.
         fn voice_pitch() -> f32;
-        /// `LivingEntity.getEquipSound`, as far as Steel resolves it.
-        fn equip_sound(slot: EquipmentSlot, stack: &ItemStack) -> Option<SoundEventRef>;
+        /// Replaces the default saddle sound for entities with their own saddle sound.
+        fn saddle_equip_sound() -> Option<&'static SoundEventHolder>;
         /// `LivingEntity.getBaseExperienceReward`.
         fn base_experience_reward() -> i32;
         /// `LivingEntity.canUseSlot`.
@@ -892,7 +889,9 @@ impl<'a> Living<'a> {
         if let Some(mob) = self.cast::<Mob<'_>>() {
             mob.reset_ambient_sound_time();
         }
-        self.make_sound(self.hurt_sound(source));
+        if !source.is(vanilla_damage_type_tags::DamageTypeTag::NO_HURT_SOUND) {
+            self.make_sound(self.hurt_sound(source));
+        }
     }
 
     /// Plays vanilla's death sound for this living entity.

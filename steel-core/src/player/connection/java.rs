@@ -178,7 +178,6 @@ impl ScheduledPlayPacket {
             | ScheduledPlayPacketKind::SetCreativeModeSlot(_)
             | ScheduledPlayPacketKind::PlayerInput(_)
             | ScheduledPlayPacketKind::PlayerAbilities(_)
-            | ScheduledPlayPacketKind::SetCarriedItem(_)
             | ScheduledPlayPacketKind::Punch(_)
             | ScheduledPlayPacketKind::PickItemFromBlock(_)
             | ScheduledPlayPacketKind::ClientCommand(_) => ScheduledPacketExecution::PlayerLocal,
@@ -194,14 +193,14 @@ impl ScheduledPlayPacket {
                 | PlayerCommandAction::OpenVehicleInventory => ScheduledPacketExecution::Exclusive,
             },
             ScheduledPlayPacketKind::PlayerAction(packet) => match packet.action {
-                PlayerAction::AbortDestroyBlock | PlayerAction::SwapItemWithOffhand => {
-                    ScheduledPacketExecution::PlayerLocal
-                }
+                PlayerAction::AbortDestroyBlock => ScheduledPacketExecution::PlayerLocal,
                 PlayerAction::StartDestroyBlock
                 | PlayerAction::ChangeDestroyDirection
                 | PlayerAction::StopDestroyBlock
                 | PlayerAction::DropAllItems
-                | PlayerAction::DropItem => ScheduledPacketExecution::Serialized,
+                | PlayerAction::DropItem
+                | PlayerAction::CancelUseItem
+                | PlayerAction::SwapItemWithOffhand => ScheduledPacketExecution::Serialized,
                 // Active-use release may invoke item behavior and mutate inventory, while stab
                 // spans independently locked targets; neither can overlap player-local work.
                 PlayerAction::ReleaseUseItem | PlayerAction::Stab => {
@@ -217,6 +216,7 @@ impl ScheduledPlayPacket {
             | ScheduledPlayPacketKind::MoveVehicle(_)
             | ScheduledPlayPacketKind::ContainerClick(_)
             | ScheduledPlayPacketKind::ContainerClose(_)
+            | ScheduledPlayPacketKind::SetCarriedItem(_)
             | ScheduledPlayPacketKind::RenameItem(_)
             | ScheduledPlayPacketKind::UseItemOn(_)
             | ScheduledPlayPacketKind::UseItem(_)
@@ -1291,7 +1291,11 @@ mod tests {
         );
         assert_eq!(
             action(PlayerAction::SwapItemWithOffhand),
-            ScheduledPacketExecution::PlayerLocal
+            ScheduledPacketExecution::Serialized
+        );
+        assert_eq!(
+            action(PlayerAction::CancelUseItem),
+            ScheduledPacketExecution::Serialized
         );
         assert_eq!(
             action(PlayerAction::StartDestroyBlock),

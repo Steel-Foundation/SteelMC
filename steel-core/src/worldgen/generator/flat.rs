@@ -1,4 +1,3 @@
-use glam::IVec3;
 use rustc_hash::FxHashMap;
 
 use steel_registry::biome::BiomeRef;
@@ -12,6 +11,8 @@ use steel_worldgen::noise::Beardifier;
 use steel_worldgen::structure::{ColumnBlock, StructureGenerationContext};
 
 use crate::chunk::Chunk;
+use crate::chunk::noise_biomes::NoiseBiomeChunk;
+use crate::chunk::paletted_container::BlockPalette;
 use crate::worldgen::generator::{
     ChunkGenerator, GenerationChunk, TerrainPhase, xoroshiro_worldgen_region_random,
 };
@@ -282,55 +283,33 @@ impl ChunkGenerator for FlatChunkGenerator {
         create_structures(structure_generator, chunk, &mut ctx);
     }
 
-    fn create_biomes(&self, chunk: &Chunk) {
-        let section_count = chunk.sections().sections.len();
-
-        for section_index in 0..section_count {
-            let section = &chunk.sections().sections[section_index];
-            let mut section_guard = section.write();
-
-            for local_quart_x in 0..4usize {
-                for local_quart_y in 0..4usize {
-                    for local_quart_z in 0..4usize {
-                        section_guard.biomes.set(
-                            local_quart_x,
-                            local_quart_y,
-                            local_quart_z,
-                            self.biome_id,
-                        );
-                    }
-                }
-            }
-            drop(section_guard);
-        }
-
-        chunk.mark_dirty();
+    fn create_noise_biomes(&self, chunk: &Chunk) -> NoiseBiomeChunk {
+        NoiseBiomeChunk::uniform(
+            chunk.min_y(),
+            chunk.sections().sections.len(),
+            self.biome_id,
+        )
     }
 
-    fn fill_from_noise(
+    fn build_terrain(
         &self,
         chunk: GenerationChunk<'_, TerrainPhase>,
         _beardifier: Option<&Beardifier>,
     ) {
-        let max_relative_y = chunk.section_count() * 16;
+        let column: Vec<_> = self
+            .layers
+            .iter()
+            .copied()
+            .enumerate()
+            .take(chunk.height() as usize)
+            .collect();
 
-        for x in 0..16 {
-            for z in 0..16 {
-                for (relative_y, block) in self.layers.iter().enumerate().take(max_relative_y) {
-                    chunk.set_relative_block(x, relative_y, z, *block);
-                }
+        for x in 0..BlockPalette::SIZE {
+            for z in 0..BlockPalette::SIZE {
+                chunk.write_column(x, z, &column);
             }
         }
     }
-
-    fn build_surface(
-        &self,
-        _chunk: GenerationChunk<'_, TerrainPhase>,
-        _neighbor_biomes: &dyn Fn(IVec3) -> u16,
-    ) {
-    }
-
-    fn apply_carvers(&self, _chunk: GenerationChunk<'_, TerrainPhase>) {}
 
     fn create_worldgen_region_random(&self, world_seed: i64, center: ChunkPos) -> RandomSource {
         xoroshiro_worldgen_region_random(world_seed, center)

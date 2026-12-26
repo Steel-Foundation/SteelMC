@@ -38,7 +38,7 @@ use crate::entity::{
     EntityBase, EntityMovementEmission, EntityProps, RemovalReason, SharedEntity, entity_loot_ref,
     next_entity_id,
 };
-use crate::fluid::get_height;
+use crate::fluid::{get_fluid_state, get_height};
 use crate::loot::{LootContext, vanilla_loot_tables};
 use crate::physics::MoverType;
 use crate::player::Player;
@@ -333,10 +333,10 @@ impl FishingHookEntity {
                     return;
                 };
 
-                let splash_block_state =
-                    world.get_block_state(BlockPos::containing(fish_x, fish_y - 1.0, fish_z));
+                let splash_fluid_state =
+                    get_fluid_state(&world, BlockPos::containing(fish_x, fish_y - 1.0, fish_z));
 
-                if splash_block_state.get_block() == &vanilla_blocks::WATER {
+                if splash_fluid_state.is_water() {
                     if rng().random::<f32>() < fishing::BUBBLE_PARTICLE_CHANCE {
                         world.send_particles(
                             ParticleData::simple(&BUBBLE),
@@ -426,10 +426,10 @@ impl FishingHookEntity {
                 let fish_y = self.position().y.floor() + 1.0;
                 let fish_z = self.position().z + f64::from(trig::cos(angle)) * dist * 0.1;
 
-                let splash_block_state =
-                    world.get_block_state(BlockPos::containing(fish_x, fish_y - 1.0, fish_z));
+                let splash_fluid_state =
+                    get_fluid_state(&world, BlockPos::containing(fish_x, fish_y - 1.0, fish_z));
 
-                if splash_block_state.get_block() == &vanilla_blocks::WATER {
+                if splash_fluid_state.is_water() {
                     world.send_particles(
                         ParticleData::simple(&SPLASH),
                         DVec3::new(fish_x, fish_y, fish_z),
@@ -716,6 +716,7 @@ impl FishingHookEntity {
                     state.out_of_water_time = (state.out_of_water_time - 1).max(0);
                     if *self.entity_data.lock().fishing_hook.biting.get() {
                         let mut random = self.synchronized_random.lock();
+                        random.set_seed(self.synchronized_random_seed(world));
                         let pull =
                             -0.1 * f64::from(random.next_f32()) * f64::from(random.next_f32());
                         self.set_velocity(self.velocity() + DVec3::new(0.0, pull, 0.0));
@@ -747,19 +748,8 @@ impl FishingHookEntity {
         expired
     }
 
-    /// `FishingHook.tick` before `super.tick()`: reseeds the random the
-    /// client mirrors.
-    fn seed_synchronized_random(&self) {
-        if let Some(world) = self.level() {
-            let seed = self.uuid().as_u64_pair().1 as i64 ^ world.game_time();
-            self.synchronized_random.lock().set_seed(seed);
-        }
-    }
-
-    /// `FishingHook.tick`: seeds the synchronized random, runs `super`, then
-    /// the hook's own state machine.
+    /// `FishingHook.tick`: runs `super`, then the hook's own state machine.
     fn entity_tick(&self) {
-        self.seed_synchronized_random();
         projectile::tick(self);
         let Some(owner) = self.player_owner() else {
             self.set_removed(RemovalReason::Discarded);

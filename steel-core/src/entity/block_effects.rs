@@ -49,7 +49,7 @@ impl VisitedBlockPositions {
     }
 }
 
-pub(super) fn for_each_block_intersected_between(
+pub(crate) fn for_each_block_intersected_between(
     from: DVec3,
     to: DVec3,
     aabb_at_target: WorldAabb,

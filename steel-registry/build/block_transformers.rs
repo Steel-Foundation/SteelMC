@@ -8,19 +8,19 @@
 //! sources, not carried over from an older schema.
 
 use std::fs;
-use std::str::FromStr;
 
 use heck::ToShoutySnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
+use serde::Deserialize;
 use serde_json::Value;
-
-use steel_utils::Identifier;
 
 use crate::features::{
     BlockStateProviderKind, generate_block_state_provider, generate_block_state_provider_kind_nbt,
 };
-use crate::generator_functions::generate_sound_event_ref;
+use crate::generator_functions::{
+    SoundEventHolderJson, generate_option, generate_sound_event_holder,
+};
 
 fn path(type_name: &str) -> TokenStream {
     let type_name = Ident::new(type_name, Span::call_site());
@@ -54,7 +54,8 @@ fn block_transform_token(value: &Value) -> TokenStream {
     let transform = object(value, "block transformer transform");
     let provider = parse_provider(required(transform, "block_state_provider"));
     let provider = generate_block_state_provider(&provider);
-    let sound = sound_token(transform.get("sound"));
+    let sound = transform.get("sound").map(parse_sound);
+    let sound = generate_option(&sound, generate_sound_event_holder);
     let particle = particle_token(transform.get("particle"));
     let disallowed_faces = transform
         .get("disallowed_faces")
@@ -108,24 +109,14 @@ fn block_transform_token(value: &Value) -> TokenStream {
     }
 }
 
-fn sound_token(value: Option<&Value>) -> TokenStream {
-    let sound_holder = quote! { crate::sound_event::SoundEventHolder };
-    let Some(value) = value else {
-        // Vanilla's `SoundEvents.EMPTY`.
-        return quote! {
-            #sound_holder::Direct { sound_id: Identifier::vanilla_static("empty"), fixed_range: None }
-        };
-    };
-    let sound = string(value, "sound");
-    let id = Identifier::from_str(sound)
-        .unwrap_or_else(|error| panic!("invalid sound event id {sound:?}: {error}"));
-    let sound_ref = generate_sound_event_ref(&id);
-    quote! { #sound_holder::Registry(#sound_ref) }
-}
-
 fn parse_provider(value: &Value) -> BlockStateProviderKind {
     serde_json::from_value(value.clone())
         .unwrap_or_else(|error| panic!("invalid block transformer state provider: {error}"))
+}
+
+fn parse_sound(value: &Value) -> SoundEventHolderJson {
+    SoundEventHolderJson::deserialize(value)
+        .unwrap_or_else(|error| panic!("invalid block_transformer sound {value}: {error}"))
 }
 
 fn block_transform_nbt_token(value: &Value) -> TokenStream {
@@ -138,7 +129,11 @@ fn block_transform_nbt_token(value: &Value) -> TokenStream {
     for (name, value) in transform {
         let field = match name.as_str() {
             "block_state_provider" => continue,
-            "sound" | "particle" | "loot" | "drop_strategy" | "transform_type" => {
+            "sound" => {
+                let sound = generate_sound_event_holder(&parse_sound(value));
+                quote! { compound.insert("sound", simdnbt::ToNbtTag::to_nbt_tag(#sound)); }
+            }
+            "particle" | "loot" | "drop_strategy" | "transform_type" => {
                 let value = string(value, name);
                 quote! { compound.insert(#name, #value); }
             }

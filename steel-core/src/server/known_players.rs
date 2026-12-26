@@ -177,10 +177,11 @@ impl Server {
 
     fn cached_player_profile(self: &Arc<Self>, name: &str) -> Option<KnownPlayer> {
         let uuid = Uuid::parse_str(name).ok();
-        if let Some(player) = self.get_players().into_iter().find(|player| {
+        let online_player = self.get_players().into_iter().find(|player| {
             player.gameprofile.name().eq_ignore_ascii_case(name)
                 || uuid.is_some_and(|uuid| player.gameprofile.id() == uuid)
-        }) {
+        });
+        if let Some(player) = online_player {
             return Some(KnownPlayer::new(
                 player.gameprofile.id(),
                 player.gameprofile.name().to_owned(),

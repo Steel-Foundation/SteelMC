@@ -3,6 +3,8 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
+use simdnbt::owned::NbtCompound;
 
 use steel_macros::entity_behavior;
 use steel_registry::data_components::vanilla_components::{PIG_SOUND_VARIANT, PIG_VARIANT};
@@ -10,7 +12,7 @@ use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::pig_sound_variant::{PigAge, PigSoundVariantRef, PigSoundVariantRegistry};
 use steel_registry::pig_variant::{PigVariantRef, PigVariantRegistry};
-use steel_registry::sound_event::SoundEventRef;
+use steel_registry::sound_event::SoundEventHolder;
 use steel_registry::vanilla_entity_data::PigEntityData;
 use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::{
@@ -53,12 +55,15 @@ use crate::worldgen::spawn::finalize::{
 };
 use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 
+static SADDLE_SOUND: SoundEventHolder =
+    SoundEventHolder::registry(&sound_events::ENTITY_PIG_SADDLE);
+
 /// Vanilla pig entity.
 // TODO: `Pig.thunderHit` turns pigs into zombified piglins once lightning bolts and
 // `ZombifiedPiglin` are ported.
 #[entity_behavior(class = "Pig", spawn_rule)]
 #[derive(Entity)]
-#[entity(save = variant::save, load = variant::load)]
+#[entity(save = Self::save_pig, load = Self::load_pig)]
 pub struct PigEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
@@ -136,6 +141,16 @@ impl PigEntity {
     fn construct(mob_base: &MobBase) {
         Self::register_goals(mob_base);
         animal::construct(mob_base);
+    }
+
+    fn save_pig(&self, nbt: &mut NbtCompound) {
+        variant::save(self, nbt);
+        self.save_steering(nbt);
+    }
+
+    fn load_pig(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        variant::load(self, nbt);
+        self.load_steering(nbt);
     }
 
     /// `Pig.isFood`.
@@ -267,13 +282,6 @@ impl PigEntity {
         living_entity::can_use_slot(self, slot)
     }
 
-    fn living_equip_sound(&self, slot: EquipmentSlot, stack: &ItemStack) -> Option<SoundEventRef> {
-        if slot == EquipmentSlot::Saddle {
-            return Some(&sound_events::ENTITY_PIG_SADDLE);
-        }
-        living_entity::equip_sound(self, slot, stack)
-    }
-
     fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
         if let Some(variant) = item_stack.get(PIG_VARIANT) {
             self.set_variant(variant.value());
@@ -323,7 +331,7 @@ impl LivingTable for PigEntity {
         can_dispenser_equip_into_slot: |pig, slot| {
             slot == EquipmentSlot::Saddle || mob::can_dispenser_equip_into_slot(pig, slot)
         },
-        equip_sound: Self::living_equip_sound,
+        saddle_equip_sound: |_| Some(&SADDLE_SOUND),
         tick_ridden: Self::living_tick_ridden,
         ..animal::living_props()
     };

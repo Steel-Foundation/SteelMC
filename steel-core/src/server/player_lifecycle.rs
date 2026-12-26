@@ -398,9 +398,6 @@ impl Server {
         let immediate_respawn = world.get_game_rule(&IMMEDIATE_RESPAWN);
         let do_limited_crafting = world.get_game_rule(&LIMITED_CRAFTING);
 
-        // Get world data
-        let hashed_seed = world.obfuscated_seed();
-
         player.send_packet(CLogin {
             player_id: player.id(),
             hardcore: false,
@@ -414,10 +411,8 @@ impl Server {
             common_player_spawn_info: CommonPlayerSpawnInfo {
                 dimension_type: world.dimension_type.id() as i32,
                 dimension: world.key.clone(),
-                seed: hashed_seed,
                 game_type: player.game_mode(),
                 previous_game_type: player.previous_game_mode(),
-                is_debug: false,
                 is_flat: world.is_flat,
                 last_death_location: None,
                 portal_cooldown: 0,

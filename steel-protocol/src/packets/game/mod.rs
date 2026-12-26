@@ -1,4 +1,5 @@
 mod c_add_entity;
+mod c_add_entity_motion;
 mod c_animate;
 mod c_award_stats;
 mod c_block_changed_ack;
@@ -112,6 +113,7 @@ mod s_use_item_on;
 mod world_border;
 
 pub use c_add_entity::{CAddEntity, write_lp_vec3};
+pub use c_add_entity_motion::CAddEntityMotion;
 pub use c_animate::{AnimateAction, CAnimate};
 pub use c_award_stats::CAwardStats;
 pub use c_block_changed_ack::CBlockChangedAck;

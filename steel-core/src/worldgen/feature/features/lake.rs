@@ -10,7 +10,6 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         config: &LakeConfiguration,
         origin: BlockPos,
-        biome_zoom_seed: i64,
     ) -> bool {
         if origin.y() <= region.min_y() + 4 {
             return false;
@@ -37,7 +36,7 @@ impl FeatureDecorationRunner {
         Self::place_lake_contents(region, registry, config, &grid, origin, fluid);
         Self::place_lake_barrier(region, registry, random, config, &grid, origin);
         if get_fluid_state_from_block(fluid).is_water() {
-            Self::freeze_lake_surface(region, registry, config, biome_zoom_seed, origin);
+            Self::freeze_lake_surface(region, registry, config, origin);
         }
 
         true
@@ -192,14 +191,13 @@ impl FeatureDecorationRunner {
         region: &mut WorldGenRegion<'_>,
         registry: &Registry,
         config: &LakeConfiguration,
-        biome_zoom_seed: i64,
         origin: BlockPos,
     ) {
         let ice = vanilla_blocks::ICE.default_state();
         for x in 0..16 {
             for z in 0..16 {
                 let pos = origin.offset(x, 4, z);
-                if Self::should_freeze(region, registry, biome_zoom_seed, pos, false)
+                if Self::should_freeze(region, pos, false)
                     && BlockStateProviderEvaluator::test_block_predicate(
                         region,
                         registry,

@@ -4,10 +4,12 @@ use steel_math::{length_squared_2d, trig};
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::value_providers::FloatProvider;
 
+use super::Column;
 use crate::worldgen::feature::prelude::*;
 use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
-struct LargeDripstone {
+struct LargeSpeleothem {
+    base_block: BlockRef,
     root: BlockPos,
     pointing_up: bool,
     radius: i32,
@@ -22,26 +24,25 @@ struct WindOffsetter {
 }
 
 impl FeatureDecorationRunner {
-    pub(in crate::worldgen::feature) fn place_large_dripstone_feature(
+    pub(in crate::worldgen::feature) fn place_large_speleothem_feature(
         region: &mut WorldGenRegion<'_>,
         random: &mut WorldgenRandom,
-        config: &LargeDripstoneConfiguration,
+        config: &LargeSpeleothemConfiguration,
         origin: BlockPos,
     ) -> bool {
         if !Self::is_empty_or_water(region.block_state(origin)) {
             return false;
         }
 
-        let Some(column) = Self::scan_dripstone_column(
+        let base_block = config.base_block.block;
+        let Some(column) = Column::scan(
             region,
             origin,
             config.floor_to_ceiling_search_range,
             Self::is_empty_or_water,
             |state| {
-                let block = state.get_block();
-                block == &vanilla_blocks::DRIPSTONE_BLOCK
-                    || Self::block_matches_holder_set(block, &config.replaceable_blocks)
-                    || block == &vanilla_blocks::LAVA
+                Self::is_speleothem_base(state, base_block, &config.replaceable_blocks)
+                    || state.get_block() == &vanilla_blocks::LAVA
             },
         ) else {
             return false;
@@ -61,7 +62,8 @@ impl FeatureDecorationRunner {
         let max_radius = max_radius_from_height.clamp(min_radius, config.column_radius.max());
         let radius = random.next_i32_between(min_radius, max_radius);
 
-        let mut stalactite = LargeDripstone::new(
+        let mut stalactite = LargeSpeleothem::new(
+            base_block,
             origin.at_y(ceiling - 1),
             false,
             random,
@@ -69,7 +71,8 @@ impl FeatureDecorationRunner {
             config.stalactite_bluntness,
             config.height_scale,
         );
-        let mut stalagmite = LargeDripstone::new(
+        let mut stalagmite = LargeSpeleothem::new(
+            base_block,
             origin.at_y(floor + 1),
             true,
             random,
@@ -99,9 +102,9 @@ impl FeatureDecorationRunner {
         true
     }
 
-    pub(in crate::worldgen::feature) fn dripstone_height(
+    fn speleothem_height(
         mut xz_distance_from_center: f64,
-        dripstone_radius: f64,
+        speleothem_radius: f64,
         scale: f64,
         bluntness: f64,
     ) -> f64 {
@@ -110,12 +113,12 @@ impl FeatureDecorationRunner {
         }
 
         let cutoff = 0.384;
-        let r = xz_distance_from_center / dripstone_radius * cutoff;
+        let r = xz_distance_from_center / speleothem_radius * cutoff;
         let part1 = 0.75 * r.powf(4.0 / 3.0);
         let part2 = r.powf(2.0 / 3.0);
         let part3 = (1.0 / 3.0) * r.ln();
         let height_relative_to_max_radius = (scale * (part1 - part2 - part3)).max(0.0);
-        height_relative_to_max_radius / cutoff * dripstone_radius
+        height_relative_to_max_radius / cutoff * speleothem_radius
     }
 
     fn is_circle_mostly_embedded_in_stone(
@@ -146,8 +149,9 @@ impl FeatureDecorationRunner {
     }
 }
 
-impl LargeDripstone {
+impl LargeSpeleothem {
     fn new(
+        base_block: BlockRef,
         root: BlockPos,
         pointing_up: bool,
         random: &mut WorldgenRandom,
@@ -156,6 +160,7 @@ impl LargeDripstone {
         height_scale: FloatProvider,
     ) -> Self {
         Self {
+            base_block,
             root,
             pointing_up,
             radius,
@@ -205,7 +210,7 @@ impl LargeDripstone {
     }
 
     fn height_at_radius(&self, check_radius: f32) -> i32 {
-        FeatureDecorationRunner::dripstone_height(
+        FeatureDecorationRunner::speleothem_height(
             f64::from(check_radius),
             f64::from(self.radius),
             self.scale,
@@ -256,7 +261,7 @@ impl LargeDripstone {
                         has_been_out_of_stone = true;
                         let _ = region.set_block_state(
                             wind_adjusted_pos,
-                            vanilla_blocks::DRIPSTONE_BLOCK.default_state(),
+                            self.base_block.default_state(),
                             UpdateFlags::UPDATE_CLIENTS,
                         );
                     } else if has_been_out_of_stone
@@ -275,7 +280,7 @@ impl LargeDripstone {
         }
     }
 
-    fn is_suitable_for_wind(&self, config: &LargeDripstoneConfiguration) -> bool {
+    fn is_suitable_for_wind(&self, config: &LargeSpeleothemConfiguration) -> bool {
         self.radius >= config.min_radius_for_wind
             && self.bluntness >= f64::from(config.min_bluntness_for_wind)
     }

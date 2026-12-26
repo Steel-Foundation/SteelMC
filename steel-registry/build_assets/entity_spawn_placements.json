@@ -1,5 +1,5 @@
 {
-  "minecraft_version": "26.3",
+  "minecraft_version": "26.4.1",
   "placements": [
     {
       "entity_type": "minecraft:armadillo",
@@ -123,6 +123,11 @@
     },
     {
       "entity_type": "minecraft:frog",
+      "placement_type": "on_ground",
+      "heightmap": "motion_blocking_no_leaves"
+    },
+    {
+      "entity_type": "minecraft:frostbite",
       "placement_type": "on_ground",
       "heightmap": "motion_blocking_no_leaves"
     },

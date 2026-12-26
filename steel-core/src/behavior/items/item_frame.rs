@@ -9,8 +9,8 @@ use steel_registry::{
 use crate::{
     behavior::{InteractionResult, ItemBehavior, UseOnContext},
     entity::{
-        SharedEntity, apply_item_stack_components, entities::ItemFrameEntity, next_entity_id,
-        prelude::*,
+        HangingEntity as _, SharedEntity, apply_item_stack_components, entities::ItemFrameEntity,
+        next_entity_id, prelude::*,
     },
     world::game_event::GameEventContext,
 };
@@ -54,7 +54,7 @@ impl ItemBehavior for ItemFrameItem {
             log::warn!("Could not apply frame item data at {pos:?}: {error:?}");
             return InteractionResult::Fail;
         }
-        if !frame.survives() {
+        if frame.crosses_world_border() || !frame.survives() {
             return InteractionResult::Consume;
         }
         frame.play_sound(

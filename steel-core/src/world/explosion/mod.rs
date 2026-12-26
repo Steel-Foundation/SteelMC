@@ -4,9 +4,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 
-use steel_protocol::packet_traits::EncodedPacket;
 use steel_protocol::packets::game::{CExplode, ExplosionParticleInfo, ExplosionParticlePalette};
-use steel_protocol::utils::ConnectionProtocol;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::fluid::FluidState;
 use steel_registry::game_rules::GameRule;
@@ -21,9 +19,7 @@ use steel_utils::{BlockPos, BlockStateId};
 
 use crate::behavior::FLUID_BEHAVIORS;
 use crate::entity::damage::DamageSource;
-use crate::entity::prelude::*;
-use crate::entity::{Entity, SharedEntity};
-use crate::player::connection::NetworkConnection as _;
+use crate::entity::{Entity, EntitySounds, SharedEntity};
 use crate::world::World;
 use server::ServerExplosion;
 pub use simple::SimpleExplosionDamageCalculator;
@@ -31,7 +27,8 @@ pub use simple::SimpleExplosionDamageCalculator;
 mod server;
 mod simple;
 
-const MAX_PACKET_DISTANCE_SQUARED: f64 = 64.0 * 64.0;
+/// Distance in blocks within which players receive explosion effects.
+const PACKET_RADIUS: f64 = 64.0;
 
 /// How an explosion interacts with blocks after its affected positions are calculated.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -385,13 +382,13 @@ pub struct ExplosionOptions<'a> {
     /// High-level block interaction category.
     pub interaction: ExplosionInteraction,
     /// Particle used for small or non-block-interacting explosions.
-    pub small_explosion_particle: ParticleData,
+    pub small_explosion_particle: Option<ParticleData>,
     /// Particle used for large block-interacting explosions.
-    pub large_explosion_particle: ParticleData,
+    pub large_explosion_particle: Option<ParticleData>,
     /// Weighted client-side block debris particle palette.
     pub block_particles: ExplosionParticlePalette,
     /// Client-side explosion sound.
-    pub explosion_sound: SoundEventHolder,
+    pub explosion_sound: Option<SoundEventHolder>,
 }
 
 impl ExplosionOptions<'_> {
@@ -407,12 +404,16 @@ impl ExplosionOptions<'_> {
             radius,
             fire: false,
             interaction,
-            small_explosion_particle: ParticleData::simple(&vanilla_particle_types::EXPLOSION),
-            large_explosion_particle: ParticleData::simple(
+            small_explosion_particle: Some(ParticleData::simple(
+                &vanilla_particle_types::EXPLOSION,
+            )),
+            large_explosion_particle: Some(ParticleData::simple(
                 &vanilla_particle_types::EXPLOSION_EMITTER,
-            ),
+            )),
             block_particles: default_block_particles(),
-            explosion_sound: SoundEventHolder::registry(&sound_events::ENTITY_GENERIC_EXPLODE),
+            explosion_sound: Some(SoundEventHolder::registry(
+                &sound_events::ENTITY_GENERIC_EXPLODE,
+            )),
         }
     }
 }
@@ -446,43 +447,23 @@ impl World {
             options.large_explosion_particle
         };
 
-        let play_sound = explosion
+        let is_silent = explosion
             .direct_source_entity()
-            .is_none_or(|source| !source.is_silent());
+            .is_some_and(EntitySounds::is_silent);
         let packet_block_count = i32::try_from(affected_block_count).unwrap_or(i32::MAX);
 
-        let packet = |player_knockback| CExplode {
-            center: options.center,
-            radius: options.radius,
-            block_count: packet_block_count,
-            player_knockback,
-            explosion_particle: explosion_particle.clone(),
-            explosion_sound: options.explosion_sound.clone(),
-            block_particles: options.block_particles.clone(),
-            play_sound,
-        };
-        // Players without knockback receive identical bytes, so that packet is encoded once.
-        let mut shared = None;
-        self.players.iter_players(|_, player| {
-            if player.position().distance_squared(options.center) >= MAX_PACKET_DISTANCE_SQUARED {
-                return true;
-            }
-            if let Some(&knockback) = explosion.hit_players.get(&player.id()) {
-                player.send_packet(packet(Some(knockback)));
-                return true;
-            }
-            let encoded = shared.get_or_insert_with(|| {
-                EncodedPacket::from_bare(packet(None), self.compression, ConnectionProtocol::Play)
-                    .inspect_err(|error| {
-                        tracing::warn!(?error, "Failed to encode explosion packet");
-                    })
-                    .ok()
-            });
-            if let Some(encoded) = encoded {
-                player.connection.send_encoded(encoded.clone());
-            }
-            true
-        });
+        self.broadcast_within(
+            options.center,
+            PACKET_RADIUS,
+            CExplode {
+                center: options.center,
+                radius: options.radius,
+                block_count: packet_block_count,
+                explosion_particle,
+                explosion_sound: options.explosion_sound.filter(|_| !is_silent),
+                block_particles: options.block_particles,
+            },
+        );
 
         ExplosionOutcome {
             affected_block_count,

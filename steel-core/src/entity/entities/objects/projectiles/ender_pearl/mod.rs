@@ -9,15 +9,18 @@ use glam::DVec3;
 
 use steel_macros::entity_behavior;
 use steel_protocol::packets::game::{RelativeMovement, SoundSource};
+use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::vanilla_entity_data::EnderPearlEntityData;
 use steel_registry::vanilla_game_rules::{
     ENDER_PEARLS_VANISH_ON_DEATH, SPAWN_MOBS, SPAWN_MONSTERS,
 };
-use steel_registry::{sound_events, vanilla_damage_types, vanilla_entities, vanilla_items};
-use steel_utils::ChunkPos;
+use steel_registry::{
+    sound_events, vanilla_blocks, vanilla_damage_types, vanilla_entities, vanilla_items,
+};
 use steel_utils::locks::SyncMutex;
 use steel_utils::types::Difficulty;
+use steel_utils::{BlockStateId, ChunkPos};
 
 use crate::chunk::chunk_map::ENDER_PEARL_TICKET_TIMEOUT;
 use crate::entity::EntityTable;
@@ -78,6 +81,7 @@ impl EntityTable for EnderPearlEntity {
         // Unlike other projectiles, pearls move through bubble columns like any entity.
         on_above_bubble_column: entity::on_above_bubble_column,
         on_inside_bubble_column: entity::on_inside_bubble_column,
+        on_inside_block: Self::entity_on_inside_block,
         ..throwable::entity_props()
     };
 }
@@ -87,6 +91,19 @@ impl EnderPearlEntity {
         // Pearls saved with their player stay registered for the next login.
         if reason != RemovalReason::StoredWithPlayer {
             self.deregister_from_owner();
+        }
+    }
+
+    fn entity_on_inside_block(
+        &self,
+        state: BlockStateId,
+        center_passed_through: &dyn Fn() -> bool,
+    ) {
+        entity::on_inside_block(self, state, center_passed_through);
+        if state.get_block() == &vanilla_blocks::END_GATEWAY
+            && let Some(owner) = self.owner_player()
+        {
+            owner.on_inside_block(state, center_passed_through);
         }
     }
 

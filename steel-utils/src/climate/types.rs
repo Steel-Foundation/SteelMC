@@ -127,12 +127,12 @@ impl Parameter {
 
     /// Calculate the distance from a target value to this parameter range.
     ///
-    /// Returns 0 if the target is within the range, otherwise the distance
-    /// to the nearest edge.
+    /// The range excludes its upper bound: the distance is 0 for targets in
+    /// `min..max` and 1 for a target equal to `max`.
     #[inline]
     #[must_use]
     pub const fn distance(&self, target: i64) -> i64 {
-        let above = target - self.max;
+        let above = target - self.max + 1;
         let below = self.min - target;
         if above > 0 {
             above
@@ -257,24 +257,27 @@ mod tests {
 
         // Inside range
         assert_eq!(param.distance(0), 0);
-        assert_eq!(param.distance(5000), 0);
+        assert_eq!(param.distance(4999), 0);
         assert_eq!(param.distance(-5000), 0);
 
+        // The upper bound is exclusive
+        assert_eq!(param.distance(5000), 1);
+
         // Outside range
-        assert_eq!(param.distance(6000), 1000);
+        assert_eq!(param.distance(6000), 1001);
         assert_eq!(param.distance(-6000), 1000);
-        assert_eq!(param.distance(10000), 5000);
+        assert_eq!(param.distance(10000), 5001);
     }
 
     #[test]
     fn test_parameter_point_fitness() {
         let params = ParameterPoint::new(
-            Parameter::new(0, 0),
-            Parameter::new(0, 0),
-            Parameter::new(0, 0),
-            Parameter::new(0, 0),
-            Parameter::new(0, 0),
-            Parameter::new(0, 0),
+            Parameter::new(0, 1),
+            Parameter::new(0, 1),
+            Parameter::new(0, 1),
+            Parameter::new(0, 1),
+            Parameter::new(0, 1),
+            Parameter::new(0, 1),
             0,
         );
 

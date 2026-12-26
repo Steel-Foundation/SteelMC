@@ -24,8 +24,8 @@ use crate::entity::EntityFireAndFreeze;
 use crate::entity::{Entity, InsideBlockEffectCollector, InsideBlockEffectType};
 use crate::fluid::{FlowingFluid, FluidBehavior, get_flow as flowing_fluid_flow};
 use crate::fluid::{
-    FluidRef, FluidState, FluidStateExt, get_fluid_state, get_height, is_lava_fluid,
-    is_water_fluid, lava_id, liquid_block_state,
+    FluidRef, FluidState, FluidStateExt, get_fluid_state, get_height, is_lava_fluid, lava_id,
+    liquid_block_state,
 };
 use crate::world::World;
 const NORMAL_LAVA_ENTITY_FLOW_SCALE: f64 = 0.002_333_333_333_333_333_5;
@@ -43,18 +43,17 @@ impl LavaFluid {
     fn is_fast_lava(world: &Arc<World>) -> bool {
         world.dimension_type.fast_lava
     }
+}
 
-    /// Returns the lava current scale for entity fluid pushing.
-    pub(crate) fn entity_flow_scale(world: &Arc<World>) -> f64 {
+impl FluidBehavior for LavaFluid {
+    fn entity_flow_scale(&self, world: &Arc<World>) -> f64 {
         if Self::is_fast_lava(world) {
             FAST_LAVA_ENTITY_FLOW_SCALE
         } else {
             NORMAL_LAVA_ENTITY_FLOW_SCALE
         }
     }
-}
 
-impl FluidBehavior for LavaFluid {
     fn pickup_sound(&self) -> Option<SoundEventRef> {
         Some(&sound_events::ITEM_BUCKET_FILL_LAVA)
     }
@@ -108,10 +107,10 @@ impl FluidBehavior for LavaFluid {
         fluid_state: FluidState,
         world: &Arc<World>,
         pos: BlockPos,
-        other_fluid: FluidRef,
+        other_fluid: FluidState,
         _direction: Direction,
     ) -> bool {
-        get_height(world, pos, fluid_state) >= 0.444_444_45 && is_water_fluid(other_fluid)
+        get_height(world, pos, fluid_state) >= 0.444_444_45 && other_fluid.is_water()
     }
 
     /// Uphill lava spreads 4× slower with 3/4 probability.
@@ -129,8 +128,8 @@ impl FluidBehavior for LavaFluid {
         let base = self.tick_delay(world);
         if !old_state.is_empty()
             && !new_state.is_empty()
-            && !old_state.falling
-            && !new_state.falling
+            && !old_state.is_falling()
+            && !new_state.is_falling()
             && get_height(world, pos, new_state) > get_height(world, pos, old_state)
             && rand::random_range(0u32..4) != 0
         {
@@ -140,7 +139,6 @@ impl FluidBehavior for LavaFluid {
         }
     }
 
-    /// Plays the fizz sound. Lava does NOT drop block items (unlike water).
     fn before_destroying_block(&self, world: &Arc<World>, pos: BlockPos, _state: BlockStateId) {
         world.level_event(level_events::LAVA_FIZZ, pos, 0, None);
     }

@@ -1,17 +1,17 @@
 //! Login state packet handlers.
 
-use sha1::Sha1;
-use sha2::Digest;
 use text_components::TextComponent;
 
 use steel_core::{player::GameProfile, server::DuplicatePlayerWaitError};
-use steel_crypto::key_store::{DecryptError, KeyStore};
+use steel_crypto::session::{SessionKeys, SessionParameters};
 use steel_protocol::{
     packets::login::{
-        CCustomQuery, CHello, CLoginCompression, CLoginFinished, SCustomQueryAnswer, SHello, SKey,
+        CApplyOptions, CCustomQuery, CKey, CLoginFinished, CSetupCompression, ConnectionOptions,
+        SCustomQueryAnswer, SHello, SKey,
     },
     utils::ConnectionProtocol,
 };
+use steel_registry::packets::CURRENT_MC_PROTOCOL;
 use steel_utils::translations;
 
 use crate::{
@@ -19,9 +19,12 @@ use crate::{
     forwarding::{
         ForwardedPlayer, ForwardedProfile, ForwardingRejection, ForwardingStep, LoginQuery,
     },
-    is_valid_player_name, mojang_authenticate, offline_uuid, signed_bytes_be_to_hex,
+    is_valid_player_name, mojang_authenticate, offline_uuid,
     tcp_client::{ConnectionAction, ConnectionUpdate, JavaTcpClient, LoginDeadline},
 };
+
+/// The name vanilla servers use in the key exchange.
+const KEY_EXCHANGE_SERVER_NAME: &str = "server";
 
 impl JavaTcpClient {
     async fn disconnect_duplicate_player(&self, profile: &GameProfile) -> bool {
@@ -52,11 +55,7 @@ impl JavaTcpClient {
         }
     }
 
-    async fn finish_verified_login(
-        &self,
-        profile: GameProfile,
-        reader_encryption: Option<[u8; 16]>,
-    ) -> ConnectionAction {
+    async fn finish_verified_login(&self, profile: GameProfile) -> ConnectionAction {
         // A forwarded address is only known by now; check it before evicting an existing session.
         let access_control = &self.server.access_control;
         if let Err(denial) = access_control
@@ -75,7 +74,7 @@ impl JavaTcpClient {
             .await;
             return ConnectionAction::none();
         }
-        let action = self.send_login_compression().await;
+        self.send_setup_compression().await;
         if !self.disconnect_duplicate_player(&profile).await {
             return ConnectionAction::none();
         }
@@ -84,10 +83,7 @@ impl JavaTcpClient {
         if let Err(error) = sequence_result {
             return self.reject_unexpected_packet(error).await;
         }
-        match reader_encryption {
-            Some(key) => action.with_reader_encryption(key),
-            None => action,
-        }
+        ConnectionAction::none()
     }
 
     /// Handles the hello packet during the login state.
@@ -121,22 +117,7 @@ impl JavaTcpClient {
         }
 
         if self.server.config.encryption {
-            let sequence_result = self.pre_play_state.lock().wait_for_key(requested_username);
-            if let Err(error) = sequence_result {
-                return self.reject_unexpected_packet(error).await;
-            }
-
-            let challenge: [u8; 4] = rand::random();
-            self.challenge.store(challenge);
-
-            self.send_bare_packet_now(CHello::new(
-                String::new(),
-                &self.server.key_store.public_key_der,
-                challenge,
-                self.server.config.online_mode,
-            ))
-            .await;
-            return ConnectionAction::none();
+            return self.start_key_exchange(requested_username).await;
         }
 
         let Ok(profile) = GameProfile::new(
@@ -147,7 +128,36 @@ impl JavaTcpClient {
             self.kick("Invalid player name".into()).await;
             return ConnectionAction::none();
         };
-        self.finish_verified_login(profile, None).await
+        self.finish_verified_login(profile).await
+    }
+
+    /// Offers the server's half of the key exchange to the client.
+    async fn start_key_exchange(&self, requested_username: String) -> ConnectionAction {
+        let authenticate = self.server.config.online_mode;
+        let key_exchange = self.server.session_keys.begin_exchange(SessionParameters {
+            server_name: KEY_EXCHANGE_SERVER_NAME,
+            protocol_version: CURRENT_MC_PROTOCOL,
+            authentication_requested: authenticate,
+        });
+        let salt = key_exchange.salt();
+        let public_key = *key_exchange.public_key_der();
+
+        let sequence_result = self
+            .pre_play_state
+            .lock()
+            .wait_for_key(requested_username, key_exchange);
+        if let Err(error) = sequence_result {
+            return self.reject_unexpected_packet(error).await;
+        }
+
+        self.send_bare_packet_now(CKey::new(
+            salt,
+            KEY_EXCHANGE_SERVER_NAME,
+            &public_key,
+            authenticate,
+        ))
+        .await;
+        ConnectionAction::none()
     }
 
     /// Sends the forwarder's login query to the proxy, with a fresh transaction id.
@@ -231,49 +241,34 @@ impl JavaTcpClient {
             }
         };
         self.set_forwarded_ip(address);
-        self.finish_verified_login(profile, None).await
+        self.finish_verified_login(profile).await
     }
 
-    /// Handles the key packet during the login state, used for encryption.
+    /// Handles the client's half of the key exchange and authenticates the player.
     pub(crate) async fn handle_key(&self, packet: SKey) -> ConnectionAction {
         let sequence_result = self.pre_play_state.lock().begin_authentication();
-        let requested_username = match sequence_result {
-            Ok(requested_username) => requested_username,
+        let (requested_username, key_exchange) = match sequence_result {
+            Ok(accepted) => accepted,
             Err(error) => return self.reject_unexpected_packet(error).await,
         };
-        let challenge = self.challenge.load();
 
-        let Ok(secret_key) =
-            Self::decrypt_shared_secret(&self.server.key_store, &packet, challenge)
-        else {
-            self.kick("Invalid key".into()).await;
-            return ConnectionAction::none();
+        let session_keys = match key_exchange.finish(
+            &requested_username,
+            &packet.public_key,
+            &packet.integrity_digest,
+        ) {
+            Ok(session_keys) => session_keys,
+            Err(error) => {
+                log::warn!("Client {} failed the key exchange: {error}", self.id);
+                self.kick("Invalid key".into()).await;
+                return ConnectionAction::none();
+            }
         };
-
-        let Ok(_) = self
-            .connection_updates
-            .send(ConnectionUpdate::EnableEncryption(secret_key))
-        else {
-            self.kick("Failed to send connection update".into()).await;
-            return ConnectionAction::none();
-        };
-
-        tokio::select! {
-            () = self.connection_updated.notified() => {}
-            () = self.cancel_token.cancelled() => return ConnectionAction::none(),
-        }
 
         let profile = if self.server.config.online_mode {
-            let server_hash = &Sha1::new()
-                .chain_update(secret_key)
-                .chain_update(&self.server.key_store.public_key_der)
-                .finalize();
-
-            let server_hash = signed_bytes_be_to_hex(server_hash);
-
             match mojang_authenticate(
                 &requested_username,
-                &server_hash,
+                &session_keys.authentication_digest,
                 self.server.config.auth_server.as_deref(),
             )
             .await
@@ -313,60 +308,80 @@ impl JavaTcpClient {
             profile
         };
 
-        self.finish_verified_login(profile, Some(secret_key)).await
+        self.request_encryption(profile, session_keys).await
     }
 
-    /// Decrypts the shared secret and checks the challenge response.
-    ///
-    /// Every failure must get the same disconnect to avoid a padding oracle.
-    /// Both are decrypted up front so rejections cost equal RSA work (not constant time).
-    fn decrypt_shared_secret(
-        key_store: &KeyStore,
-        packet: &SKey,
-        challenge: [u8; 4],
-    ) -> Result<[u8; 16], DecryptError> {
-        let challenge_response = key_store.decrypt(&packet.challenge);
-        let secret_key = key_store.decrypt(&packet.key);
-
-        if challenge_response? != challenge {
-            return Err(DecryptError);
+    /// Asks the client to encrypt the connection with the exchanged keys.
+    async fn request_encryption(
+        &self,
+        profile: GameProfile,
+        session_keys: SessionKeys,
+    ) -> ConnectionAction {
+        let sequence_result = self
+            .pre_play_state
+            .lock()
+            .wait_for_encryption(profile, session_keys);
+        if let Err(error) = sequence_result {
+            return self.reject_unexpected_packet(error).await;
         }
-
-        secret_key?.try_into().map_err(|_| DecryptError)
-    }
-
-    /// Negotiates packet compression before the successful login response.
-    ///
-    /// # Panics
-    /// This function will panic if the compression threshold cannot be converted to an i32.
-    async fn send_login_compression(&self) -> ConnectionAction {
-        let mut action = ConnectionAction::none();
-        if let Some(compression) = self.server.config.compression {
-            self.send_bare_packet_now(CLoginCompression::new(
-                compression
-                    .threshold
-                    .get()
-                    .try_into()
-                    .expect("Failed to convert compression threshold to i32"),
-            ))
+        self.send_bare_packet_now(CApplyOptions::new(ConnectionOptions::ENCRYPTION))
             .await;
-            self.compression.store(Some(compression));
-            action = ConnectionAction::reader_compression(compression);
+        ConnectionAction::none()
+    }
+
+    /// Encrypts both directions once the client has done the same, then finishes the login.
+    pub(crate) async fn handle_options_applied(&self) -> ConnectionAction {
+        let sequence_result = self.pre_play_state.lock().finish_encryption();
+        let (profile, session_keys) = match sequence_result {
+            Ok(accepted) => accepted,
+            Err(error) => return self.reject_unexpected_packet(error).await,
+        };
+
+        let Ok(_) = self
+            .connection_updates
+            .send(ConnectionUpdate::EnableEncryption(session_keys.outbound))
+        else {
+            self.kick("Failed to send connection update".into()).await;
+            return ConnectionAction::none();
+        };
+
+        tokio::select! {
+            () = self.connection_updated.notified() => {}
+            () = self.cancel_token.cancelled() => return ConnectionAction::none(),
         }
 
-        action
+        self.finish_verified_login(profile)
+            .await
+            .with_reader_encryption(session_keys.inbound)
+    }
+
+    /// Announces the compression threshold before the successful login response.
+    async fn send_setup_compression(&self) {
+        let Some(compression) = self.server.config.compression else {
+            return;
+        };
+        // No packet reaches `i32::MAX` bytes, so saturating never changes which ones are compressed.
+        let threshold = i32::try_from(compression.threshold.get()).unwrap_or(i32::MAX);
+        self.send_bare_packet_now(CSetupCompression::new(threshold))
+            .await;
     }
 
     /// Sends the successful login response.
     async fn send_login_finished(&self, profile: &GameProfile) {
+        let options = if self.server.config.compression.is_some() {
+            ConnectionOptions::COMPRESSION
+        } else {
+            ConnectionOptions::empty()
+        };
         self.send_bare_packet_now(CLoginFinished::new(
             profile,
             self.connection_session.session_id(),
+            options,
         ))
         .await;
     }
 
-    /// Handles the login acknowledged packet and transitions to the configuration state.
+    /// Starts compression and the configuration state once the client acknowledged the login.
     pub(crate) async fn handle_login_acknowledged(&self) -> ConnectionAction {
         let sequence_result = self.pre_play_state.lock().acknowledge_login();
         if let Err(error) = sequence_result {
@@ -378,72 +393,9 @@ impl JavaTcpClient {
             )));
         self.protocol.store(ConnectionProtocol::Config);
 
+        let compression = self.server.config.compression;
+        self.compression.store(compression);
         self.start_configuration().await;
-        ConnectionAction::none()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use rsa::Pkcs1v15Encrypt;
-
-    use super::*;
-
-    const CHALLENGE: [u8; 4] = [1, 2, 3, 4];
-    const SECRET: [u8; 16] = [7; 16];
-
-    fn encrypt(key_store: &KeyStore, data: &[u8]) -> Vec<u8> {
-        steel_crypto::public_key_from_bytes(&key_store.public_key_der)
-            .expect("server public key should parse")
-            .encrypt(&mut rand::rng(), Pkcs1v15Encrypt, data)
-            .expect("encryption should succeed")
-    }
-
-    #[test]
-    fn decrypt_shared_secret_accepts_valid_packet() {
-        let key_store = KeyStore::create();
-        let packet = SKey {
-            key: encrypt(&key_store, &SECRET),
-            challenge: encrypt(&key_store, &CHALLENGE),
-        };
-
-        let secret = JavaTcpClient::decrypt_shared_secret(&key_store, &packet, CHALLENGE)
-            .expect("valid packet should decrypt");
-        assert_eq!(secret, SECRET);
-    }
-
-    // Implicit rejection can return synthetic plaintext for invalid padding.
-    // Use invalid ciphertext lengths to exercise the RSA error path.
-    #[test]
-    fn decrypt_shared_secret_rejects_all_failures_alike() {
-        let key_store = KeyStore::create();
-        let cases = [
-            (
-                "invalid secret ciphertext length",
-                Vec::new(),
-                encrypt(&key_store, &CHALLENGE),
-            ),
-            (
-                "invalid challenge ciphertext length",
-                encrypt(&key_store, &SECRET),
-                Vec::new(),
-            ),
-            (
-                "wrong challenge",
-                encrypt(&key_store, &SECRET),
-                encrypt(&key_store, &[9, 9, 9, 9]),
-            ),
-            (
-                "wrong secret length",
-                encrypt(&key_store, &[7; 8]),
-                encrypt(&key_store, &CHALLENGE),
-            ),
-        ];
-
-        for (case, key, challenge) in cases {
-            let packet = SKey { key, challenge };
-            let result = JavaTcpClient::decrypt_shared_secret(&key_store, &packet, CHALLENGE);
-            assert!(matches!(result, Err(DecryptError)), "{case}");
-        }
+        compression.map_or_else(ConnectionAction::none, ConnectionAction::reader_compression)
     }
 }

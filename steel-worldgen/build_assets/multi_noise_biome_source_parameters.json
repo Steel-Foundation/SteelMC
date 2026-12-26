@@ -227709,7 +227709,7 @@
         ],
         "humidity": [
           -1.0,
-          1.0
+          0.7
         ],
         "continentalness": [
           0.8,
@@ -227769,7 +227769,7 @@
         ],
         "humidity": [
           -1.0,
-          1.0
+          0.7
         ],
         "continentalness": [
           -0.19,
@@ -227816,6 +227816,36 @@
         "weirdness": [
           -1.0,
           1.0
+        ],
+        "offset": 0.0
+      }
+    },
+    {
+      "biome": "minecraft:ice_caves",
+      "parameters": {
+        "temperature": [
+          -1.0,
+          -0.8
+        ],
+        "humidity": [
+          -1.0,
+          0.7
+        ],
+        "continentalness": [
+          -1.05,
+          -0.19
+        ],
+        "erosion": [
+          -1.0,
+          1.0
+        ],
+        "depth": [
+          0.2,
+          0.9
+        ],
+        "weirdness": [
+          0.5,
+          1.1
         ],
         "offset": 0.0
       }

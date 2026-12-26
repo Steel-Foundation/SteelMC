@@ -34,7 +34,7 @@ impl Living<'_> {
     /// [`RecentDamageSource`] retention semantics.
     #[must_use]
     pub fn last_damage_source(&self) -> Option<RecentDamageSource> {
-        self.base().damage_history().last_damage_source()
+        self.entity().last_damage_source()
     }
 
     /// Records a successful hit using the victim's own level clock.
@@ -722,8 +722,8 @@ pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: 
         .active_item_use()
         .filter(|_| living.is_using_item());
     let damage_blocked = living.apply_item_blocking(world, source, damage);
-    damage -= damage_blocked;
-    let blocked = damage_blocked > 0.0;
+    damage -= damage_blocked.unwrap_or(0.0);
+    let blocked = damage_blocked.is_some();
 
     damage = damage_after_source_effects(living, source, damage);
     if !damage.is_finite() {
@@ -786,7 +786,7 @@ pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: 
         living.record_last_damage_source(source);
     }
     if let Some(player) = living.cast::<Player>()
-        && damage_blocked > 0.0
+        && let Some(damage_blocked) = damage_blocked
         && damage_blocked < DAMAGE_STAT_LIMIT
     {
         player.award_custom_stat_with_count(

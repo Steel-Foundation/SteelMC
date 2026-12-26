@@ -3,7 +3,7 @@ use glam::DVec3;
 use steel_macros::item_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{BlockStateProperties, RailShape};
-use steel_registry::entity_type::EntityTypeRef;
+use steel_registry::data_components::vanilla_components::{ENTITY_DATA, EntityData};
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_game_events;
@@ -17,18 +17,7 @@ const SLOPED_RAIL_HEIGHT_OFFSET: f64 = 0.5;
 
 /// Item behavior for minecart entity.
 #[item_behavior(class = "MinecartItem")]
-pub struct MinecartItem {
-    #[json_arg(vanilla_entities, json = "type")]
-    entity_type: EntityTypeRef,
-}
-
-impl MinecartItem {
-    /// Creates a minecart item behavior.
-    #[must_use]
-    pub const fn new(entity_type: EntityTypeRef) -> Self {
-        Self { entity_type }
-    }
-}
+pub struct MinecartItem;
 
 impl ItemBehavior for MinecartItem {
     fn use_on(&self, context: &mut UseOnContext) -> InteractionResult {
@@ -58,28 +47,31 @@ impl ItemBehavior for MinecartItem {
         );
 
         let stack = context.inv.with_item(|stack| stack.clone());
+        let Some(entity_type) = stack.get(ENTITY_DATA).map(EntityData::entity_type) else {
+            return InteractionResult::Fail;
+        };
         let cart = match create_minecart(
             context.world,
             position,
-            self.entity_type,
+            entity_type,
             &stack,
             Some(context.player),
         ) {
             Ok(cart) => cart,
             // TODO: Place chest, furnace, hopper, and command block minecarts once
             // their entities implement `AbstractMinecart`.
-            Err(CreateMinecartError::Unsupported) => return InteractionResult::Pass,
+            Err(CreateMinecartError::Unsupported) if entity_type.is_abstract_minecart => {
+                return InteractionResult::Pass;
+            }
+            Err(CreateMinecartError::Unsupported) => return InteractionResult::Fail,
             Err(CreateMinecartError::Spawn(error)) => {
-                log::warn!(
-                    "Failed to create minecart {}: {error:?}",
-                    self.entity_type.key
-                );
+                log::warn!("Failed to create minecart {}: {error:?}", entity_type.key);
                 return InteractionResult::Fail;
             }
         };
 
         if let Err(error) = context.world.try_add_entity(cart) {
-            log::warn!("Failed to add minecart {}: {error}", self.entity_type.key);
+            log::warn!("Failed to add minecart {}: {error}", entity_type.key);
             return InteractionResult::Fail;
         }
 

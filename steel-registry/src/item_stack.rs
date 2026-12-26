@@ -410,6 +410,13 @@ impl ItemStack {
                 self.count
             )));
         }
+        if self.is_broken() {
+            return Err(std::io::Error::other(format!(
+                "Item stack damage {} was equal to or greater than maximum: {}",
+                self.get_damage_value(),
+                self.get_max_damage()
+            )));
+        }
         Ok(())
     }
 
