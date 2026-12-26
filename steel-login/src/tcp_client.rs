@@ -62,6 +62,7 @@ use steel_utils::{
 use crate::{
     forwarding::{PlayerInfoForwarder, builtin_forwarder},
     pre_play_state::{PacketSequenceError, PrePlayPacket, PrePlayState},
+    read_timeout::LastRead,
 };
 
 const MAX_TICKS_BEFORE_LOGIN: u64 = 600;
@@ -253,6 +254,7 @@ pub struct JavaTcpClient {
 
     pub(crate) pre_play_state: SyncMutex<PrePlayState>,
     pub(crate) login_deadline: AtomicCell<Option<LoginDeadline>>,
+    last_read: LastRead,
     status_requested: AtomicCell<bool>,
     task_tracker: TaskTracker,
 }
@@ -305,6 +307,7 @@ impl JavaTcpClient {
     ) -> (Self, UnboundedReceiver<OutboundPacket>, JavaNetworkReader) {
         let (outgoing_queue, recv) = mpsc::unbounded_channel();
         let (connection_updates, _) = broadcast::channel(128);
+        let (last_read, read) = LastRead::track(read);
 
         let client = Self {
             id,
@@ -325,6 +328,7 @@ impl JavaTcpClient {
             connection_updated: Arc::new(Notify::new()),
             pre_play_state: SyncMutex::new(PrePlayState::new()),
             login_deadline: AtomicCell::new(None),
+            last_read,
             status_requested: AtomicCell::new(false),
             task_tracker,
         };
@@ -553,25 +557,9 @@ impl JavaTcpClient {
         self.task_tracker.spawn(async move {
             let mut connection = None;
             loop {
-                let incoming_event = if self_clone.login_deadline_expired() {
-                    LoginOperationResult::TimedOut
-                } else {
-                    let incoming_event = async {
-                        select! {
-                            packet = reader.get_raw_packet() => IncomingEvent::Packet(packet),
-                            connection_update = connection_updates_recv.recv() => {
-                                IncomingEvent::ConnectionUpdate(connection_update)
-                            }
-                        }
-                    };
-                    await_login_operation(
-                        &cancel_token,
-                        &self_clone.login_deadline,
-                        incoming_event,
-                        self_clone.wait_for_login_deadline(),
-                    )
-                    .await
-                };
+                let incoming_event = self_clone
+                    .next_incoming_event(&mut reader, &mut connection_updates_recv)
+                    .await;
 
                 match incoming_event {
                     LoginOperationResult::Completed(IncomingEvent::Packet(Ok(packet))) => {
@@ -647,6 +635,50 @@ impl JavaTcpClient {
                 }
             }
         });
+    }
+
+    async fn wait_for_read_timeout(&self) {
+        // TODO: Cover configuration once it sends keep-alives; until then a vanilla
+        // client may stay silent there for longer than the timeout.
+        if self.protocol.load() == ConnectionProtocol::Config {
+            pending::<()>().await;
+        }
+        self.last_read.timed_out().await;
+    }
+
+    async fn next_incoming_event(
+        &self,
+        reader: &mut JavaNetworkReader,
+        connection_updates_recv: &mut broadcast::Receiver<ConnectionUpdate>,
+    ) -> LoginOperationResult<IncomingEvent> {
+        if self.login_deadline_expired() {
+            return LoginOperationResult::TimedOut;
+        }
+
+        let incoming_event = async {
+            select! {
+                packet = reader.get_raw_packet() => IncomingEvent::Packet(packet),
+                connection_update = connection_updates_recv.recv() => {
+                    IncomingEvent::ConnectionUpdate(connection_update)
+                }
+            }
+        };
+        let login_operation = await_login_operation(
+            &self.cancel_token,
+            &self.login_deadline,
+            incoming_event,
+            self.wait_for_login_deadline(),
+        );
+        select! {
+            // Polled first so that bytes already waiting restart the timeout.
+            biased;
+            result = login_operation => result,
+            () = self.wait_for_read_timeout() => {
+                log::debug!("Client {} timed out", self.id);
+                self.close();
+                LoginOperationResult::Cancelled
+            }
+        }
     }
 
     fn login_deadline_expired(&self) -> bool {
