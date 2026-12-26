@@ -8,7 +8,7 @@
 //! Angles are rounded to the nearest table entry. The table is indexed by the low 16 bits of the
 //! scaled angle.
 
-use std::{array, f64::consts::PI, mem, sync::LazyLock};
+use std::{array, f32::consts::PI as F32_PI, f64::consts::PI, mem, sync::LazyLock};
 
 const ATAN_TABLE_LEN: usize = 257;
 const FRAC_BIAS: f64 = f64::from_bits(4_805_340_802_404_319_232);
@@ -135,11 +135,11 @@ pub fn atan2(mut y: f64, mut x: f64) -> f64 {
     theta
 }
 
-/// Heading in degrees using vanilla's widened f32 multiplier.
+/// Heading in degrees using vanilla's double arithmetic with float-precision π.
 #[inline]
 #[must_use]
 pub fn atan2_degrees(y: f64, x: f64) -> f32 {
-    (atan2(y, x) * f64::from(crate::RAD_TO_DEG)) as f32
+    (atan2(y, x) * f64::from(crate::DEGREE_180) / f64::from(F32_PI)) as f32
 }
 
 #[cfg(test)]
