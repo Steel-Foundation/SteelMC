@@ -30,7 +30,7 @@ pub struct BrushItem;
 impl ItemBehavior for BrushItem {
     fn use_on(&self, context: &mut UseOnContext) -> InteractionResult {
         if calculate_block_hit(context.world, context.player).is_some() {
-            context.player.start_using_item(context.hand);
+            context.player.living().start_using_item(context.hand);
         }
         InteractionResult::Consume
     }
@@ -59,7 +59,7 @@ impl ItemBehavior for BrushItem {
             return;
         };
         let Some((pos, direction)) = calculate_block_hit(world, player) else {
-            player.release_using_item();
+            player.living().release_using_item();
             return;
         };
 
@@ -105,7 +105,7 @@ fn calculate_block_hit(world: &World, player: &Player) -> Option<(BlockPos, Dire
 }
 
 fn equipped_brush_slot(player: &Player, _stack: &ItemStack) -> EquipmentSlot {
-    match player.active_item_use_hand() {
+    match player.living().active_item_use_hand() {
         Some(InteractionHand::OffHand) => EquipmentSlot::OffHand,
         Some(InteractionHand::MainHand) | None => EquipmentSlot::MainHand,
     }
@@ -113,6 +113,6 @@ fn equipped_brush_slot(player: &Player, _stack: &ItemStack) -> EquipmentSlot {
 
 fn release_player_use(user: LivingEntityRef<'_>) {
     if let Some(player) = user.living().cast::<Player>() {
-        player.release_using_item();
+        player.living().release_using_item();
     }
 }

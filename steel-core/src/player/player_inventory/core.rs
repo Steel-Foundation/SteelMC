@@ -2,7 +2,6 @@ use std::{array, ops::Range};
 
 use simdnbt::owned::{NbtList, NbtTag};
 
-use steel_registry::data_components::vanilla_components::USE_EFFECTS;
 use steel_registry::{enchantment_effect::EnchantmentEffectComponent, item_stack::ItemStack};
 use steel_utils::{DowncastType, DowncastTypeKey, types::InteractionHand};
 
@@ -11,12 +10,6 @@ use crate::inventory::{
     container::Container,
     equipment::{EntityEquipment, EquipmentSlot},
 };
-
-#[derive(Clone, Copy, Default)]
-struct AdoptedUseItem {
-    generation: u32,
-    interact_vibrations: bool,
-}
 
 /// Player inventory container managing the main inventory and equipment.
 ///
@@ -31,8 +24,8 @@ pub struct PlayerInventory {
     pub(super) times_changed: u32,
     /// Per-hand counters bumped when a hand slot is replaced, indexed by `InteractionHand`.
     pub(super) hand_write_generation: [u32; Self::HAND_COUNT],
-    /// Hand generations and effects of the stacks adopted as vanilla `LivingEntity.useItem`.
-    adopted_use_items: [AdoptedUseItem; Self::HAND_COUNT],
+    /// Hand generations adopted as vanilla `LivingEntity.useItem`, which is compared by identity.
+    pub(super) use_item_generation: [u32; Self::HAND_COUNT],
 }
 
 impl Default for PlayerInventory {
@@ -85,7 +78,7 @@ impl PlayerInventory {
             selected: 0,
             times_changed: 0,
             hand_write_generation: [0; Self::HAND_COUNT],
-            adopted_use_items: [AdoptedUseItem::default(); Self::HAND_COUNT],
+            use_item_generation: [0; Self::HAND_COUNT],
         }
     }
 
@@ -100,7 +93,7 @@ impl PlayerInventory {
             selected: self.selected,
             times_changed: 0,
             hand_write_generation: [0; Self::HAND_COUNT],
-            adopted_use_items: [AdoptedUseItem::default(); Self::HAND_COUNT],
+            use_item_generation: [0; Self::HAND_COUNT],
         }
     }
 
@@ -209,62 +202,6 @@ impl PlayerInventory {
     /// Sets the offhand item.
     pub fn set_offhand_item(&mut self, item: ItemStack) {
         let _ = EntityEquipment::set(self, EquipmentSlot::OffHand, item);
-    }
-
-    /// Adopts the stack in `hand` as the used item, like vanilla `useItem = getItemInHand(hand)`.
-    pub(in crate::player) fn adopt_use_item(&mut self, hand: InteractionHand) {
-        self.adopted_use_items[hand as usize] = AdoptedUseItem {
-            generation: self.hand_write_generation[hand as usize],
-            interact_vibrations: Self::item_interact_vibrations(self.get_item_in_hand(hand)),
-        };
-    }
-
-    /// Returns whether `hand` still holds the adopted used item.
-    #[must_use]
-    pub(crate) const fn holds_use_item(&self, hand: InteractionHand) -> bool {
-        self.adopted_use_items[hand as usize].generation
-            == self.hand_write_generation[hand as usize]
-    }
-
-    pub(in crate::player) fn use_item_interact_vibrations(&self, hand: InteractionHand) -> bool {
-        if self.holds_use_item(hand) {
-            Self::item_interact_vibrations(self.get_item_in_hand(hand))
-        } else {
-            self.adopted_use_items[hand as usize].interact_vibrations
-        }
-    }
-
-    fn item_interact_vibrations(item: &ItemStack) -> bool {
-        item.get(USE_EFFECTS)
-            .is_some_and(|effects| effects.interact_vibrations)
-    }
-
-    /// Writes back in-place changes to the used item, which vanilla makes directly
-    /// on the hand stack; they are lost if the hand stack was replaced meanwhile.
-    pub(in crate::player) fn write_use_item(&mut self, hand: InteractionHand, item: ItemStack) {
-        if self.holds_use_item(hand) {
-            self.mutate_item_in_hand(hand, |current| *current = item);
-            self.adopt_use_item(hand);
-        } else {
-            self.adopted_use_items[hand as usize].interact_vibrations =
-                Self::item_interact_vibrations(&item);
-        }
-    }
-
-    /// Vanilla `if (result != useItem) setItemInHand(hand, result)`.
-    pub(in crate::player) fn write_use_result(
-        &mut self,
-        hand: InteractionHand,
-        used: ItemStack,
-        result: ItemStack,
-    ) {
-        if result == used {
-            self.write_use_item(hand, used);
-        } else {
-            self.adopted_use_items[hand as usize].interact_vibrations =
-                Self::item_interact_vibrations(&used);
-            self.set_item_in_hand(hand, result);
-        }
     }
 
     /// Bumps the hand generation if `index` is the main-hand or off-hand slot.

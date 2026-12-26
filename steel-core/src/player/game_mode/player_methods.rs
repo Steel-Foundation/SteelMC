@@ -60,7 +60,7 @@ impl Player {
         if gamemode == GameType::Spectator {
             self.stop_riding();
             // TODO: Remove shoulder entities once player shoulder storage is implemented.
-            self.stop_using_item();
+            self.living().stop_using_item();
             // TODO: Stop location-based enchantment effects once those effects are implemented.
         } else if was_spectator {
             self.set_camera(self.id());
