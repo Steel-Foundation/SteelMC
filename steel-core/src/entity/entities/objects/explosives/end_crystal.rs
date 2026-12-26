@@ -7,9 +7,11 @@ use simdnbt::owned::{NbtCompound, NbtTag};
 
 use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
+use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
 use steel_registry::vanilla_entities;
 use steel_registry::vanilla_entity_data::EndCrystalEntityData;
+use steel_registry::vanilla_items;
 use steel_utils::BlockPos;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
@@ -52,6 +54,7 @@ impl EntityTable for EndCrystalEntity {
         hurt: |crystal, _, source, _| crystal.hurt_crystal(source),
         movement_emission: |_| EntityMovementEmission::None,
         is_pickable: |_| true,
+        get_pick_result: |_| Some(ItemStack::new(&vanilla_items::END_CRYSTAL)),
         blocks_building: |_| true,
         ..EntityProps::new()
     };

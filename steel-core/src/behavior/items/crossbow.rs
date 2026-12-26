@@ -227,7 +227,7 @@ impl ItemBehavior for CrossbowItem {
         }
 
         *self.loading_sounds.lock() = LoadingSoundState::default();
-        context.player.start_using_item(context.hand);
+        context.player.living().start_using_item(context.hand);
         InteractionResult::Consume
     }
 
