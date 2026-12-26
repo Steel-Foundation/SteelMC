@@ -60,7 +60,7 @@ impl IceBallEntity {
 impl ProjectileTable for IceBallEntity {
     const PROJECTILE: ProjectileProps<Self> = ProjectileProps {
         on_hit: |ball, hit| {
-            throwable_ball::on_hit(ball, hit, Some(&sound_events::ENTITY_ICE_BALL_BREAK))
+            throwable_ball::on_hit(ball, hit, Some(&sound_events::ENTITY_ICE_BALL_BREAK));
         },
         on_hit_entity: Self::projectile_on_hit_entity,
         ..throwable::projectile_props()

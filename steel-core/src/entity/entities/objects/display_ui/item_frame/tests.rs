@@ -4,13 +4,9 @@ use std::string::ToString;
 use simdnbt::borrow::read_compound;
 use simdnbt::owned::NbtCompound;
 
-use steel_registry::{game_events::GameEventRef, vanilla_entities, vanilla_items};
-use steel_utils::SectionPos;
+use steel_registry::{vanilla_entities, vanilla_items};
 
 use super::*;
-use crate::entity::{EntityGeneration, SharedEntity, next_entity_id};
-use crate::test_support::{TestPlayerBuilder, advance_test_game_time_to, fresh_loaded_test_world};
-use crate::world::game_event::{GameEventContext, GameEventListener};
 
 fn frame_loaded_from(nbt: &NbtCompound) -> Arc<ItemFrameEntity> {
     let frame = ItemFrameEntity::new_attached(
@@ -88,41 +84,6 @@ fn item_frame_is_pickable_like_vanilla() {
     );
 
     assert!(frame.is_pickable());
-}
-
-struct DeathListener {
-    pos: DVec3,
-    deaths: SyncMutex<Vec<(EntityGeneration, EntityGeneration)>>,
-}
-
-impl GameEventListener for DeathListener {
-    fn listener_pos(&self) -> Option<DVec3> {
-        Some(self.pos)
-    }
-
-    fn listener_radius(&self) -> i32 {
-        1
-    }
-
-    fn handle_game_event(
-        &self,
-        _world: &Arc<World>,
-        event: GameEventRef,
-        context: &GameEventContext<'_>,
-        _source_pos: DVec3,
-    ) -> bool {
-        if event == &vanilla_game_events::ENTITY_DIE
-            && let Some(source) = context.source_entity()
-            && let Some(damage) = source.last_damage_source()
-            && let Some(attacker) = damage.causing_entity()
-        {
-            self.deaths
-                .lock()
-                .push((source.generation(), attacker.generation()));
-            return true;
-        }
-        false
-    }
 }
 
 #[test]

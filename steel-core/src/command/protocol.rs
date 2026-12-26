@@ -762,10 +762,10 @@ mod tests {
             else {
                 panic!("{registry} should use its default argument suggestions");
             };
-            let identifier = match (parser, accepts_tags) {
-                (ProtocolArgumentType::ResourceOrTag { identifier }, true)
-                | (ProtocolArgumentType::Resource { identifier }, false) => identifier,
-                _ => panic!("unexpected resource parser for {registry}"),
+            let ((ProtocolArgumentType::ResourceOrTag { identifier }, true)
+            | (ProtocolArgumentType::Resource { identifier }, false)) = (parser, accepts_tags)
+            else {
+                panic!("unexpected resource parser for {registry}");
             };
             assert_eq!(*identifier, registry.to_string());
         }

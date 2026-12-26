@@ -5,11 +5,12 @@ use steel_utils::types::UpdateFlags;
 use super::*;
 use crate::behavior::blocks::vegetation::speleothem::VERTICAL_DIRECTION;
 use crate::behavior::{BLOCK_BEHAVIORS, BlockItem, InteractionResult};
+use crate::bootstrap::init_globals;
 use crate::test_support::{fresh_loaded_test_world, tick_test_world};
 
 #[test]
 fn attached_icicle_survives_heat_and_falls_after_support_loss() {
-    crate::bootstrap::init_globals();
+    init_globals();
     let fixture = fresh_loaded_test_world("icicle_attachment");
     let world = &fixture.world;
     let base = BlockPos::new(8, 70, 8);
@@ -46,7 +47,7 @@ fn attached_icicle_survives_heat_and_falls_after_support_loss() {
 
 #[test]
 fn natural_icicle_growth_stops_at_five_segments() {
-    crate::bootstrap::init_globals();
+    init_globals();
     let fixture = fresh_loaded_test_world("icicle_growth");
     let world = &fixture.world;
     let root = BlockPos::new(8, 71, 8);

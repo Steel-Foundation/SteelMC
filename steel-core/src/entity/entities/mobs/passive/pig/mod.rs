@@ -55,6 +55,9 @@ use crate::worldgen::spawn::finalize::{
 };
 use crate::worldgen::spawn::rules::WorldgenSpawnRule;
 
+static SADDLE_SOUND: SoundEventHolder =
+    SoundEventHolder::registry(&sound_events::ENTITY_PIG_SADDLE);
+
 /// Vanilla pig entity.
 // TODO: `Pig.thunderHit` turns pigs into zombified piglins once lightning bolts and
 // `ZombifiedPiglin` are ported.
@@ -279,12 +282,6 @@ impl PigEntity {
         living_entity::can_use_slot(self, slot)
     }
 
-    fn living_saddle_equip_sound(&self) -> Option<&'static SoundEventHolder> {
-        static SADDLE_SOUND: SoundEventHolder =
-            SoundEventHolder::registry(&sound_events::ENTITY_PIG_SADDLE);
-        Some(&SADDLE_SOUND)
-    }
-
     fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
         if let Some(variant) = item_stack.get(PIG_VARIANT) {
             self.set_variant(variant.value());
@@ -334,7 +331,7 @@ impl LivingTable for PigEntity {
         can_dispenser_equip_into_slot: |pig, slot| {
             slot == EquipmentSlot::Saddle || mob::can_dispenser_equip_into_slot(pig, slot)
         },
-        saddle_equip_sound: Self::living_saddle_equip_sound,
+        saddle_equip_sound: |_| Some(&SADDLE_SOUND),
         tick_ridden: Self::living_tick_ridden,
         ..animal::living_props()
     };

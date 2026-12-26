@@ -465,10 +465,10 @@ impl FeatureDecorationRunner {
                     let x_face = x == 0 || x == width - 1;
                     for y in 0..height {
                         let y_face = y == 0 || y == height - 1;
-                        let xy_face = x_face || y_face;
-                        let include_endpoints = *include_edges || !xy_face;
+                        let on_x_or_y_face = x_face || y_face;
+                        let include_endpoints = *include_edges || !on_x_or_y_face;
                         let include_middle = (*include_edges || !(x_face && y_face))
-                            && (*include_interior || xy_face);
+                            && (*include_interior || on_x_or_y_face);
 
                         if include_endpoints {
                             visit(x, y, 0);
