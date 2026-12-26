@@ -33,6 +33,7 @@ mod perf;
 mod perms;
 mod playsound;
 mod position;
+mod random;
 mod reload;
 mod return_command;
 mod ride;
@@ -130,6 +131,7 @@ pub(crate) fn create_registered_dispatcher(
     builder.register(perf::registration())?;
     builder.register(perms::registration())?;
     builder.register(playsound::registration())?;
+    builder.register(random::registration())?;
     builder.register(reload::registration())?;
     builder.register(return_command::registration())?;
     builder.register(ride::registration())?;
@@ -244,6 +246,7 @@ mod tests {
                 "perf",
                 "perms",
                 "playsound",
+                "random",
                 "reload",
                 "return",
                 "ride",

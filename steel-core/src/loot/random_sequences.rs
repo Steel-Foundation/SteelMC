@@ -1,11 +1,12 @@
 //! Named vanilla random streams, shared and saved at Steel's domain boundary.
 
+use std::sync::atomic::AtomicI32;
 use std::{
     collections::BTreeMap,
     io,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -54,9 +55,9 @@ impl Default for PersistentRandomSequences {
 pub(crate) struct RandomSequences {
     pub(super) lifecycle: Arc<LootLifecycle>,
     seed: i64,
-    salt: i32,
-    include_world_seed: bool,
-    include_sequence_id: bool,
+    salt: AtomicI32,
+    include_world_seed: AtomicBool,
+    include_sequence_id: AtomicBool,
     sequences: SyncRwLock<FxHashMap<Identifier, Arc<RandomStream>>>,
     revision: Arc<AtomicU64>,
     saved_revision: AtomicU64,
@@ -88,9 +89,9 @@ impl RandomSequences {
         Ok(Self {
             lifecycle: Arc::new(LootLifecycle::default()),
             seed,
-            salt: persistent.salt,
-            include_world_seed: persistent.include_world_seed,
-            include_sequence_id: persistent.include_sequence_id,
+            salt: AtomicI32::new(persistent.salt),
+            include_world_seed: AtomicBool::new(persistent.include_world_seed),
+            include_sequence_id: AtomicBool::new(persistent.include_sequence_id),
             sequences: SyncRwLock::new(sequences),
             revision,
             saved_revision: AtomicU64::new(0),
@@ -98,12 +99,23 @@ impl RandomSequences {
     }
 
     fn create_sequence(&self, key: &Identifier) -> RandomSource {
-        let seed = (if self.include_world_seed {
-            self.seed
-        } else {
-            0
-        }) ^ i64::from(self.salt);
-        let random = if self.include_sequence_id {
+        self.create_sequence_with(
+            key,
+            self.salt.load(Ordering::Relaxed),
+            self.include_world_seed.load(Ordering::Relaxed),
+            self.include_sequence_id.load(Ordering::Relaxed),
+        )
+    }
+
+    fn create_sequence_with(
+        &self,
+        key: &Identifier,
+        salt: i32,
+        include_world_seed: bool,
+        include_sequence_id: bool,
+    ) -> RandomSource {
+        let seed = (if include_world_seed { self.seed } else { 0 }) ^ i64::from(salt);
+        let random = if include_sequence_id {
             let digest = md5::compute(key.to_string());
             let mut lo = [0; 8];
             let mut hi = [0; 8];
@@ -148,6 +160,20 @@ impl RandomSequences {
         self.sequence(key).try_with_random(use_random)
     }
 
+    pub(crate) fn set_seed_defaults(
+        &self,
+        salt: i32,
+        include_world_seed: bool,
+        include_sequence_id: bool,
+    ) {
+        self.salt.store(salt, Ordering::Relaxed);
+        self.include_world_seed
+            .store(include_world_seed, Ordering::Relaxed);
+        self.include_sequence_id
+            .store(include_sequence_id, Ordering::Relaxed);
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
     fn pending_save(&self) -> io::Result<Option<(u64, PersistentRandomSequences)>> {
         // Capture the revision before reading any stream. A concurrent draw must
         // stay dirty even when it occurs between snapshotting different streams.
@@ -173,12 +199,51 @@ impl RandomSequences {
         Ok(Some((
             revision,
             PersistentRandomSequences {
-                salt: self.salt,
-                include_world_seed: self.include_world_seed,
-                include_sequence_id: self.include_sequence_id,
+                salt: self.salt.load(Ordering::Relaxed),
+                include_world_seed: self.include_world_seed.load(Ordering::Relaxed),
+                include_sequence_id: self.include_sequence_id.load(Ordering::Relaxed),
                 sequences,
             },
         )))
+    }
+
+    /// Returns all currently instantiated sequence identifiers for command suggestions.
+    pub(crate) fn sequence_keys(&self) -> Vec<Identifier> {
+        self.sequences.read().keys().cloned().collect()
+    }
+
+    /// Resets a single sequence using the current global defaults.
+    pub(crate) fn reset(&self, key: &Identifier) {
+        self.insert_sequence(key, self.create_sequence(key));
+    }
+
+    /// Resets a single sequence with explicit seed parameters (without changing global defaults).
+    pub(crate) fn reset_with(
+        &self,
+        key: &Identifier,
+        salt: i32,
+        include_world_seed: bool,
+        include_sequence_id: bool,
+    ) {
+        let source = self.create_sequence_with(key, salt, include_world_seed, include_sequence_id);
+        self.insert_sequence(key, source);
+    }
+
+    /// Clears all sequences (used by `/random reset *`).
+    pub(crate) fn reset_all(&self) -> usize {
+        let mut sequences = self.sequences.write();
+        let count = sequences.len();
+        sequences.clear();
+        self.revision.fetch_add(1, Ordering::Release);
+        count
+    }
+
+    fn insert_sequence(&self, key: &Identifier, source: RandomSource) {
+        self.sequences.write().insert(
+            key.clone(),
+            Arc::new(RandomStream::new(source, Arc::clone(&self.revision))),
+        );
+        self.revision.fetch_add(1, Ordering::Release);
     }
 }
 
