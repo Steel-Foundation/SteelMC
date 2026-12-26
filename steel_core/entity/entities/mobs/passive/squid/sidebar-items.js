@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_AIR_SUPPLY","MOVEMENT_THRESHOLD_SQR","STROKE_PUSH_START","STROKE_SPEED_ROLL_CHANCE","WATER_DRAG"],"mod":["goals","ink"],"struct":["SquidEntity","Swimming"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["OFF_DIAGONAL_FACTOR"],"fn":["from_angle_axis","transform_vector"]};

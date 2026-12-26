@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_INERTIA","DEFAULT_LIQUID_INERTIA","ROTATION_SPEED"],"fn":["can_hit_entity","entity_props","on_deflection","projectile_props","rotate_towards_movement","tick"],"mod":["component"],"trait":["HurtingProjectile"]};

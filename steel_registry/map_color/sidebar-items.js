@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BRIGHTNESS_BITS","BRIGHTNESS_MASK"],"struct":["MapBrightness","MapColor"]};

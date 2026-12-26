@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DELAY","HORIZONTAL_FACING","MODE_COMPARATOR","POWERED"],"enum":["InputContinuation"],"struct":["ComparatorBlock"]};

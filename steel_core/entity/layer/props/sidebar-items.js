@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"macro":[["layer_props",1]]};

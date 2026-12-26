@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CHEST_TYPE","FACING","WATERLOGGED"],"fn":["candidate_partner_facing","connected_direction","least_oxidized_chest_of_connected_blocks","state_for_placement","update_shape"],"struct":["CopperChestBlock","WeatheringCopperChestBlock"]};

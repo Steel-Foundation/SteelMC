@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FREEZE_MAX_DISTANCE_SQR"],"struct":["EndermanFreezeWhenLookedAt"]};

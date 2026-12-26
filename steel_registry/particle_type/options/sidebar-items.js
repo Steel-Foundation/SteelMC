@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["COLOR_CHANNEL_MASK","COLOR_CHANNEL_SCALE","MAX_SCALE","MIN_SCALE"],"fn":["get_tag","parse_argb_color","parse_dvec3","parse_identifier","parse_packed_color","parse_rgb_color"],"mod":["block","color","dust","dust_color_transition","geyser","geyser_base","item","power","sculk_charge","shriek","simple","spell","trail","vibration"]};

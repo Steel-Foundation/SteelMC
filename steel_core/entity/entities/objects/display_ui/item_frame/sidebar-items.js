@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FRAME_DROP_OFFSET","FRAME_THICKNESS","FRAME_WALL_OFFSET","FRAME_WIDTH"],"fn":["direction_2d_data_value"],"mod":["entity_impl"],"struct":["FrameState","ItemFrameEntity"]};

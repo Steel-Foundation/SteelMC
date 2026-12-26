@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_DIMENSIONS","DEFAULT_HEIGHT","DEFAULT_WIDTH"],"struct":["InteractionEntity","InteractionEntityDataView","PlayerAction","RecordedActions"]};

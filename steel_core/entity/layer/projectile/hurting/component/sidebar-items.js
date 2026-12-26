@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ACCELERATION_POWER_TAG","DEFLECTION_SCALE","INITIAL_ACCELERATION_POWER"],"struct":["HurtingProjectileBase"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["entity_props","hurt","ignore_explosion","is_pickable","kill","kill_attributed","move_entity","pop_off_if_moved","push_impulse","refresh_dimensions","skip_attack_interaction","spawn_position","tick","try_set_position"],"mod":["component"],"trait":["BlockAttached"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["METHOD_ADD","METHOD_CHANGE","METHOD_JOIN","METHOD_LEAVE","METHOD_REMOVE","OPTION_FRIENDLY_FIRE","OPTION_SEE_INVISIBLES"],"enum":["PlayerTeamMethod","TeamCollisionRule","TeamColor","TeamVisibility"],"fn":["write_players"],"struct":["CSetPlayerTeam","PlayerTeamOptions","PlayerTeamParameters"]};

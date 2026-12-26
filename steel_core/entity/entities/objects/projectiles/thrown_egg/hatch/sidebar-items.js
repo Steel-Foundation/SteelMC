@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CHANCE","QUAD_CHANCE","QUAD_COUNT"]};

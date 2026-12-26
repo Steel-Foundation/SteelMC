@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BASE_SCALE","COLUMN_LANES","LIMIT_OCTAVES","MAIN_OCTAVES","TOTAL_OCTAVES"],"struct":["BlendedNoise","PreparedYGrid","SmearedLayer","SmearedStack"],"type":["PreparedColumnY"]};

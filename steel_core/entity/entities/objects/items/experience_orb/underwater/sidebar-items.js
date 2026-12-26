@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DRAG","MAX_Y","VERTICAL_ACCEL"]};

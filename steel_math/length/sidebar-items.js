@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["length","length_2d","length_squared","length_squared_2d"],"trait":["Sqrt"]};

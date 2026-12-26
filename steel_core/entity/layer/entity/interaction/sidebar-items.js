@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["interact","may_interact","notify_leash_holder","notify_leashee_removed","player_touch"],"trait":["EntityInteraction"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["PARTIAL_BLOCK_KNOCKBACK"],"fn":["block_using_item","blocked_by_item"]};

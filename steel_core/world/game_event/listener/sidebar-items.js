@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["GameEventDeliveryMode"],"fn":["contains_listener"],"struct":["GameEventDispatcher","GameEventListenerCount","GameEventListenerStorage","QueuedListener","SectionListeners","SectionProcessingGuard","SectionProcessingResult"],"trait":["GameEventListener"],"type":["SharedGameEventListener"]};

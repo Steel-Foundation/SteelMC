@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["set_damage","set_enchantment","set_potion","smelt","uniform_bonus"]};

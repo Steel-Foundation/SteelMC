@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["COLLISION_CONTEXT_ABOVE_EPSILON","NON_LIVING_BLOCK_RESTITUTION_MULTIPLIER"],"enum":["BlockEntityCreation"],"struct":["BlockCollisionContext","BlockLootContext","EntityFallDamage","EntityFallOnContext","EntityFallOnFacts","EntityLandingContext","PickupResult"],"trait":["Fallable","RailBehavior"],"type":["BlockCollisionBoxes"]};

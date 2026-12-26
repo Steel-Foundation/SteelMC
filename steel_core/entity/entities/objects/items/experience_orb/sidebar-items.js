@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BOUNCE_SCALE","DEFAULT_HEALTH","ENTITY_SCAN_PERIOD","FOLLOW_ACCELERATION","LIFETIME","MAX_FOLLOW_DIST","MAX_FOLLOW_DIST_SQR","ORB_GROUPS_PER_AREA","ORB_MERGE_DISTANCE"],"mod":["underwater"],"struct":["ExperienceOrbEntity","ExperienceOrbState"]};

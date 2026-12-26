@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["PermissionCollectionError"],"struct":["PermissionCollection","PermissionCollections","PermissionCollectionsConfig"],"type":["PermissionCollectionMember"]};

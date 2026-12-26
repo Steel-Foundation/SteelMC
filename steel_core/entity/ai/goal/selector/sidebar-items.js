@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["GoalControl"],"struct":["CheckedOutGoal","GoalControls","GoalId","GoalSelector","GoalSet","WrappedGoal"],"trait":["Goal"]};

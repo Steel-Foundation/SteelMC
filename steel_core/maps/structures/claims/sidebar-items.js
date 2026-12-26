@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["ClaimTarget"],"struct":["ClaimRequest","StructureClaims"]};

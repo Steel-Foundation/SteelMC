@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["collection","context","expression","generated_collections","groups","key","manager","metadata","rule_expression","set","subject"]};

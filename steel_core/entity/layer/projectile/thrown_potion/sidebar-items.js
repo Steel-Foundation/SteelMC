@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["SPLASH_HORIZONTAL_REACH","SPLASH_RANGE_SQ","SPLASH_VERTICAL_REACH"],"fn":["affect_entities_around","default_gravity","douse_fire","douse_lit_campfire","entity_props","horizontal_hurt_knockback_direction","on_hit","on_hit_block","potion_has_instant_effects","projectile_props"],"trait":["ThrownPotion","ThrownPotionMethods"]};

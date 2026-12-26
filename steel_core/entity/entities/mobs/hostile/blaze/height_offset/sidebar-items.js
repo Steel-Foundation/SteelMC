@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CHANGE_INTERVAL","DEVIATION","INITIAL","MODE"]};

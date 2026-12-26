@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["PERSONAL_RESPAWN_SEARCH_BLOCK_RADIUS"],"enum":["PlayerRespawnJobPhase","RespawnFinish","RespawnRequestKind"],"struct":["DeathRespawnSpawn","PlayerRespawnConfig","PlayerRespawnJob"]};

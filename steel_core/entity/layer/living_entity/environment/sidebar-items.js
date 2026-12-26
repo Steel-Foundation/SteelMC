@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["can_freeze","can_stand_on_fluid","is_affected_by_fluids","is_on_non_air_block_for_frost","scaled_ignite_ticks"]};
