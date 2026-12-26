@@ -15,6 +15,8 @@ use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::{REGISTRY, RegistryExt as _};
 use steel_utils::{BlockStateId, codec::VarInt, mth::ceil_log2, serial::WriteTo};
 
+use crate::chunk_saver::bit_pack::indices_below;
+
 mod encode;
 
 /// A value whose section palettes can be sent to clients.
@@ -103,8 +105,21 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> HeterogeneousPalette<V, DI
         self.values()
     }
 
-    pub(crate) fn indices_iter(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
-        (0..Self::VOLUME).map(|linear| self.index_at(linear))
+    /// Copies the packed palette indices at the narrowest width that fits the palette.
+    ///
+    /// # Panics
+    /// If a cell holds an index past the end of the palette.
+    pub(crate) fn to_packed_indices(&self) -> Box<[u64]> {
+        assert!(
+            indices_below(&self.indices, self.bits, self.palette.len()),
+            "section value is missing from its palette"
+        );
+        let bits = storage_bits(self.palette.len());
+        if bits == self.bits {
+            self.indices.clone()
+        } else {
+            self.repacked(bits)
+        }
     }
 
     #[inline]
@@ -143,6 +158,11 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> HeterogeneousPalette<V, DI
 
     /// Repacks indices at a new width.
     fn repack(&mut self, new_bits: u8) {
+        self.indices = self.repacked(new_bits);
+        self.bits = new_bits;
+    }
+
+    fn repacked(&self, new_bits: u8) -> Box<[u64]> {
         let new_bits_usize = usize::from(new_bits);
         let per_word = BITS_PER_WORD / new_bits_usize;
         let mut packed = vec![0u64; Self::VOLUME.div_ceil(per_word)];
@@ -158,8 +178,7 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> HeterogeneousPalette<V, DI
             *word = accumulator;
         }
 
-        self.indices = packed.into_boxed_slice();
-        self.bits = new_bits;
+        packed.into_boxed_slice()
     }
 
     /// Removes an entry and remaps cells that used the last slot.
@@ -347,6 +366,70 @@ impl<V: Hash + Eq + Copy + Default + Debug, const DIM: usize> PalettedContainer<
                 _dim: PhantomData,
             })
         }
+    }
+
+    /// Creates a container from indices into `values`, packed at the narrowest width that fits.
+    ///
+    /// # Panics
+    /// If `values` is empty, an index is past the end of `values`, or `indices` does not hold
+    /// exactly [`Self::VOLUME`] cells.
+    #[must_use]
+    pub(crate) fn from_packed(values: &[V], indices: &[u64]) -> Self {
+        assert!(!values.is_empty(), "packed palette must not be empty");
+        let bits = storage_bits(values.len());
+        let bits_per_index = u32::from(bits);
+        let per_word = BITS_PER_WORD / usize::from(bits);
+        assert_eq!(
+            indices.len() * per_word,
+            Self::VOLUME,
+            "packed indices length must match container volume"
+        );
+        let mask = (1u64 << bits) - 1;
+
+        if values.len() == 1 {
+            return Self::Homogeneous(values[0]);
+        }
+
+        let mut palette: Vec<(V, u16)> = values.iter().map(|&value| (value, 0)).collect();
+        for &word in indices {
+            if word.rotate_left(bits_per_index) == word {
+                palette[(word & mask) as usize].1 += per_word as u16;
+                continue;
+            }
+            for slot in 0..per_word {
+                let index = (word >> (slot * usize::from(bits))) & mask;
+                palette[index as usize].1 += 1;
+            }
+        }
+        let index_by_value: FxHashMap<V, usize> = values
+            .iter()
+            .enumerate()
+            .map(|(index, &value)| (value, index))
+            .collect();
+
+        let has_unused_values = palette.iter().any(|&(_, count)| count == 0);
+        if has_unused_values || index_by_value.len() != values.len() {
+            let mut cube = Box::new([[[V::default(); DIM]; DIM]; DIM]);
+            for (linear, cell) in cube
+                .as_flattened_mut()
+                .as_flattened_mut()
+                .iter_mut()
+                .enumerate()
+            {
+                let word = indices[linear / per_word];
+                let index = (word >> (linear % per_word * usize::from(bits))) & mask;
+                *cell = values[index as usize];
+            }
+            return Self::from_cube(cube);
+        }
+
+        Self::Heterogeneous(HeterogeneousPalette {
+            palette,
+            index_by_value,
+            indices: indices.into(),
+            bits,
+            _dim: PhantomData,
+        })
     }
 
     fn runs(flat: &[V]) -> impl Iterator<Item = (usize, usize, V)> + '_ {
@@ -961,6 +1044,52 @@ mod tests {
         container.set(1, 2, 3, BlockStateId(7));
         assert!(container.maybe_has(|state| state == BlockStateId(7)));
         assert!(!container.maybe_has(|state| state == BlockStateId(9)));
+    }
+
+    #[test]
+    fn packed_indices_restore_the_same_container() {
+        for distinct in [2, 3, 5, 17, 257] {
+            let mut cube = Box::new([[[BlockStateId(0); 16]; 16]; 16]);
+            for (i, value) in cube
+                .as_flattened_mut()
+                .as_flattened_mut()
+                .iter_mut()
+                .enumerate()
+            {
+                // The upper half is one value so both uniform and mixed words are counted.
+                *value = BlockStateId(if i < 2048 { i % distinct } else { 0 } as u16);
+            }
+            let mut original = BlockPalette::from_cube(cube);
+            let BlockPalette::Heterogeneous(data) = &mut original else {
+                panic!("mixed section");
+            };
+            let values: Vec<_> = data.palette().iter().map(|&(value, _)| value).collect();
+            let expected = data.to_packed_indices();
+            data.repack(16);
+            let packed = data.to_packed_indices();
+            assert_eq!(packed, expected, "{distinct} states");
+
+            let restored = BlockPalette::from_packed(&values, &packed);
+            assert_eq!(restored.collect_values(), original.collect_values());
+            let (BlockPalette::Heterogeneous(restored), BlockPalette::Heterogeneous(original)) =
+                (&restored, &original)
+            else {
+                panic!("mixed section");
+            };
+            assert_eq!(restored.palette(), original.palette());
+        }
+    }
+
+    #[test]
+    fn packed_palettes_with_repeated_or_unused_values_are_rebuilt() {
+        // Every cell uses index 0 or 1, which hold the same value; index 2 is unused.
+        let values = [BlockStateId(7), BlockStateId(7), BlockStateId(9)];
+        let alternating = 0x4444_4444_4444_4444;
+        let container = BlockPalette::from_packed(&values, &[alternating; 128]);
+        assert!(matches!(
+            container,
+            BlockPalette::Homogeneous(BlockStateId(7))
+        ));
     }
 
     #[test]

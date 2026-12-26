@@ -11,6 +11,7 @@ mod tests;
 
 use std::{io::Cursor, path::PathBuf, sync::Arc};
 
+use rustc_hash::FxHashMap;
 use simdnbt::{
     ToNbtTag,
     borrow::{NbtCompound, read_compound as read_borrowed_compound},
@@ -21,7 +22,10 @@ use uuid::Uuid;
 use wincode::{SchemaRead, SchemaWrite};
 
 use steel_registry::item_stack::ItemStack;
-use steel_utils::{BlockPos, Identifier};
+use steel_utils::{
+    BlockPos, Identifier,
+    locks::{AsyncMutex, SyncMutex},
+};
 
 #[cfg(test)]
 use self::permissions::set_permission_subject;
@@ -37,7 +41,6 @@ use crate::permission::PermissionSubjectIndex;
 #[cfg(test)]
 use crate::permission::PermissionSubjectState;
 use crate::player::KnownPlayers;
-use crate::player::Player;
 use crate::player::player_data_storage::file_storage::FilePlayerDataStorage;
 use crate::player::player_data_storage::memory_storage::MemoryPlayerDataStorage;
 
@@ -54,9 +57,59 @@ pub struct GlobalPlayerData {
     pub last_active_domain: String,
 }
 
+/// One captured player snapshot, ordered against every other save of the same player.
+///
+/// Snapshots are captured on the tick thread but written asynchronously, so a slow
+/// live `/save-all` write could otherwise land after a newer disconnect or domain-switch save.
+/// Dropping the ticket releases its reference on the player's ordering slot, even if a caller
+/// is cancelled or skips writing before calling `save_*_if_current`.
+#[must_use]
+#[derive(Debug)]
+pub struct PlayerSaveTicket {
+    uuid: Uuid,
+    seq: u64,
+    ordering: Arc<SyncMutex<PlayerSaveOrdering>>,
+}
+
+impl PlayerSaveTicket {
+    /// The player this snapshot belongs to.
+    #[must_use]
+    pub const fn uuid(&self) -> Uuid {
+        self.uuid
+    }
+}
+
+impl Drop for PlayerSaveTicket {
+    fn drop(&mut self) {
+        let mut ordering = self.ordering.lock();
+        if let Some(slot) = ordering.slots.get_mut(&self.uuid) {
+            slot.active_tickets = slot.active_tickets.saturating_sub(1);
+            if slot.active_tickets == 0 {
+                ordering.slots.remove(&self.uuid);
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct PlayerSaveSlot {
+    lock: Arc<AsyncMutex<()>>,
+    latest_seq: u64,
+    active_tickets: usize,
+}
+
+#[derive(Debug, Default)]
+struct PlayerSaveOrdering {
+    /// Server-wide, so a slot dropped after its latest write never reissues a stale ticket's sequence.
+    next_seq: u64,
+    /// Only players with at least one live reservation ticket have a slot.
+    slots: FxHashMap<Uuid, PlayerSaveSlot>,
+}
+
 /// Manages player data persistence.
 pub struct PlayerDataStorage {
     backend: PlayerDataStorageBackend,
+    save_ordering: Arc<SyncMutex<PlayerSaveOrdering>>,
 }
 
 enum PlayerDataStorageBackend {
@@ -158,7 +211,10 @@ impl PlayerDataStorage {
     /// Creates player data storage backed by files under `save_root`.
     pub async fn on_disk(save_root: PathBuf) -> io::Result<Self> {
         let backend = PlayerDataStorageBackend::File(FilePlayerDataStorage::new(save_root).await?);
-        Ok(Self { backend })
+        Ok(Self {
+            backend,
+            save_ordering: Arc::new(SyncMutex::default()),
+        })
     }
 
     /// Creates player data storage that keeps everything in RAM.
@@ -166,38 +222,116 @@ impl PlayerDataStorage {
     pub fn in_memory() -> Self {
         Self {
             backend: PlayerDataStorageBackend::Memory(MemoryPlayerDataStorage::default()),
+            save_ordering: Arc::new(SyncMutex::default()),
         }
     }
 
-    /// Saves a player's current domain data and global last-active-domain.
-    pub async fn save(&self, player: &Player) -> io::Result<()> {
-        let domain = player.get_world().domain().to_owned();
-        self.save_domain(&domain, player).await?;
-        self.save_global(
-            player.gameprofile.id(),
-            &GlobalPlayerData {
-                last_active_domain: domain,
-            },
-        )
+    /// Reserves the newest save slot for `uuid`; call when capturing its snapshot.
+    ///
+    /// Any older ticket for the same player is invalidated and its write is skipped.
+    pub fn reserve_player_save(&self, uuid: Uuid) -> PlayerSaveTicket {
+        let mut ordering = self.save_ordering.lock();
+        ordering.next_seq += 1;
+        let seq = ordering.next_seq;
+        ordering
+            .slots
+            .entry(uuid)
+            .and_modify(|slot| {
+                slot.latest_seq = seq;
+                slot.active_tickets += 1;
+            })
+            .or_insert_with(|| PlayerSaveSlot {
+                lock: Arc::new(AsyncMutex::new(())),
+                latest_seq: seq,
+                active_tickets: 1,
+            });
+        PlayerSaveTicket {
+            uuid,
+            seq,
+            ordering: Arc::clone(&self.save_ordering),
+        }
+    }
+
+    /// Returns the player's write lock while `ticket` is still the newest reservation.
+    fn current_save_lock(&self, ticket: &PlayerSaveTicket) -> Option<Arc<AsyncMutex<()>>> {
+        self.save_ordering
+            .lock()
+            .slots
+            .get(&ticket.uuid)
+            .filter(|slot| slot.latest_seq == ticket.seq)
+            .map(|slot| Arc::clone(&slot.lock))
+    }
+
+    /// Runs `write` only if `ticket` is still the newest snapshot once the player's lock is held.
+    ///
+    /// Returns `Ok(false)` when a newer snapshot superseded this one.
+    async fn write_if_current(
+        &self,
+        ticket: PlayerSaveTicket,
+        write: impl Future<Output = io::Result<()>>,
+    ) -> io::Result<bool> {
+        let Some(lock) = self.current_save_lock(&ticket) else {
+            return Ok(false);
+        };
+        let _guard = lock.lock().await;
+        if self.current_save_lock(&ticket).is_none() {
+            return Ok(false);
+        }
+
+        // `write` runs while `_guard` serializes per-player I/O; on completion, error, or
+        // cancellation `_guard` drops before `ticket` releases the slot refcount.
+        write.await.map(|()| true)
+    }
+
+    /// Saves a player's domain data if `ticket` is still the newest snapshot.
+    pub async fn save_domain_data_if_current(
+        &self,
+        domain: &str,
+        ticket: PlayerSaveTicket,
+        data: &PersistentPlayerData,
+    ) -> io::Result<bool> {
+        let uuid = ticket.uuid;
+        self.write_if_current(ticket, self.save_domain_data(domain, uuid, data))
+            .await
+    }
+
+    /// Saves a player's global data if `ticket` is still the newest snapshot.
+    pub async fn save_global_if_current(
+        &self,
+        ticket: PlayerSaveTicket,
+        data: &GlobalPlayerData,
+    ) -> io::Result<bool> {
+        let uuid = ticket.uuid;
+        self.write_if_current(ticket, self.save_global(uuid, data))
+            .await
+    }
+
+    /// Saves a player's domain data and marks `domain` as last active if `ticket` is still
+    /// the newest snapshot.
+    pub async fn save_domain_and_global_if_current(
+        &self,
+        domain: &str,
+        ticket: PlayerSaveTicket,
+        data: &PersistentPlayerData,
+    ) -> io::Result<bool> {
+        let uuid = ticket.uuid;
+        self.write_if_current(ticket, async {
+            self.save_domain_data(domain, uuid, data).await?;
+            self.save_global(
+                uuid,
+                &GlobalPlayerData {
+                    last_active_domain: domain.to_owned(),
+                },
+            )
+            .await
+        })
         .await
     }
 
-    /// Saves a player's data for a specific domain.
-    pub async fn save_domain(&self, domain: &str, player: &Player) -> io::Result<()> {
-        let world = player.get_world();
-        let lifecycle = Arc::clone(&world.loot_lifecycle.read());
-        let _barrier = lifecycle.save_barrier().await;
-        match &self.backend {
-            PlayerDataStorageBackend::File(storage) => storage.save_domain(domain, player).await,
-            PlayerDataStorageBackend::Memory(storage) => {
-                storage.save_domain(domain, player);
-                Ok(())
-            }
-        }
-    }
-
-    /// Saves an already captured player data snapshot for a specific domain.
-    pub async fn save_domain_data(
+    /// Writes a captured domain snapshot immediately, bypassing save ordering.
+    ///
+    /// Live code must use the ticketed `*_if_current` methods instead.
+    pub(crate) async fn save_domain_data(
         &self,
         domain: &str,
         uuid: Uuid,
@@ -268,8 +402,10 @@ impl PlayerDataStorage {
         }
     }
 
-    /// Saves server-wide player data.
-    pub async fn save_global(&self, uuid: Uuid, data: &GlobalPlayerData) -> io::Result<()> {
+    /// Writes server-wide player data immediately, bypassing save ordering.
+    ///
+    /// Live code must use the ticketed `*_if_current` methods instead.
+    pub(crate) async fn save_global(&self, uuid: Uuid, data: &GlobalPlayerData) -> io::Result<()> {
         match &self.backend {
             PlayerDataStorageBackend::File(storage) => storage.save_global(uuid, data).await,
             PlayerDataStorageBackend::Memory(storage) => {
@@ -296,15 +432,32 @@ impl PlayerDataStorage {
     }
 }
 
+fn encode_slots(slots: &[PersistentSlot]) -> io::Result<Vec<SlotFile>> {
+    let mut encoded = Vec::with_capacity(slots.len());
+    for slot in slots {
+        encoded.push(SlotFile {
+            slot: slot.slot,
+            item_nbt: item_to_nbt_bytes(&slot.item)?,
+        });
+    }
+    Ok(encoded)
+}
+
+fn decode_slots(slots: Vec<SlotFile>) -> io::Result<Vec<PersistentSlot>> {
+    let mut decoded = Vec::with_capacity(slots.len());
+    for slot in slots {
+        decoded.push(PersistentSlot {
+            slot: slot.slot,
+            item: item_from_nbt_bytes(&slot.item_nbt)?,
+        });
+    }
+    Ok(decoded)
+}
+
 impl PlayerDataFile {
     fn from_persistent(data: &PersistentPlayerData) -> io::Result<Self> {
-        let mut inventory = Vec::with_capacity(data.inventory.len());
-        for slot in &data.inventory {
-            inventory.push(SlotFile {
-                slot: slot.slot,
-                item_nbt: item_to_nbt_bytes(&slot.item)?,
-            });
-        }
+        let inventory = encode_slots(&data.inventory)?;
+        let ender_items = encode_slots(&data.ender_items)?;
 
         Ok(Self {
             data_version: data.data_version,
@@ -353,14 +506,7 @@ impl PlayerDataFile {
                     entity: pearl.entity.clone(),
                 })
                 .collect(),
-            ender_items: data
-                .ender_items
-                .iter()
-                .map(|slot| SlotFile {
-                    slot: slot.slot,
-                    item_nbt: item_to_nbt_bytes(&slot.item).unwrap_or_default(),
-                })
-                .collect(),
+            ender_items,
         })
     }
 
@@ -375,13 +521,8 @@ impl PlayerDataFile {
             ));
         }
 
-        let mut inventory = Vec::with_capacity(self.inventory.len());
-        for slot in self.inventory {
-            inventory.push(PersistentSlot {
-                slot: slot.slot,
-                item: item_from_nbt_bytes(&slot.item_nbt)?,
-            });
-        }
+        let inventory = decode_slots(self.inventory)?;
+        let ender_items = decode_slots(self.ender_items)?;
 
         Ok(PersistentPlayerData {
             entity: self.entity,
@@ -427,16 +568,7 @@ impl PlayerDataFile {
                     entity: pearl.entity,
                 })
                 .collect(),
-            ender_items: {
-                let mut items = Vec::with_capacity(self.ender_items.len());
-                for slot in self.ender_items {
-                    items.push(PersistentSlot {
-                        slot: slot.slot,
-                        item: item_from_nbt_bytes(&slot.item_nbt)?,
-                    });
-                }
-                items
-            },
+            ender_items,
             stats: Vec::new(),
             advancements: Vec::new(),
         })

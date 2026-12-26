@@ -15,6 +15,12 @@ pub struct ChunkStructureInfo {
 }
 
 impl ChunkStructureInfo {
+    pub(super) fn empty() -> Self {
+        Self {
+            starts: FxHashMap::default(),
+        }
+    }
+
     pub(super) fn from_persistent(data: &PersistentChunk<'_>, status: ChunkStatus) -> Option<Self> {
         (status >= ChunkStatus::StructureStarts).then(|| Self {
             starts: data
@@ -101,7 +107,7 @@ mod tests {
             );
             for status in [ChunkStatus::Empty, ChunkStatus::StructureStarts] {
                 let prepared =
-                    ChunkStorage::prepare_chunk_save(&chunk, status, &[], true).expect("snapshot");
+                    ChunkStorage::prepare_chunk_save(&chunk, status, true).expect("snapshot");
                 storage
                     .save_chunk_data(prepared, &pool)
                     .await

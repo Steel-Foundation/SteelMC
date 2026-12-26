@@ -81,13 +81,16 @@ impl DomainSwitchJob {
         let source_data = Arc::new(source_data);
         let task_source_data = Arc::clone(&source_data);
         let task_target_domain = target_domain.clone();
+        let save_ticket = server
+            .player_data_storage
+            .reserve_player_save(player.gameprofile.id());
         let task = tokio::spawn(async move {
             let result = async {
                 task_server
                     .player_data_storage
-                    .save_domain_data(
+                    .save_domain_data_if_current(
                         &task_source_domain,
-                        task_player.gameprofile.id(),
+                        save_ticket,
                         task_source_data.as_ref(),
                     )
                     .await
@@ -370,16 +373,18 @@ impl DomainSwitchJob {
         let task_server = Arc::clone(server);
         let task_target_domain = self.target_domain.clone();
         let uuid = self.player.gameprofile.id();
+        let save_ticket = server.player_data_storage.reserve_player_save(uuid);
         let task = tokio::spawn(async move {
             let result = task_server
                 .player_data_storage
-                .save_global(
-                    uuid,
+                .save_global_if_current(
+                    save_ticket,
                     &GlobalPlayerData {
                         last_active_domain: task_target_domain,
                     },
                 )
                 .await
+                .map(|_| ())
                 .map_err(|error| format!("failed to save active domain: {error}"));
             let _ = sender.send(result);
         });

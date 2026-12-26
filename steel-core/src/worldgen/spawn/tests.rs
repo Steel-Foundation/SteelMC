@@ -307,8 +307,7 @@ impl SpawnTestWorld {
 
         let map = &self.world.chunk_map;
         let storage = &map.storage;
-        let prepared =
-            ChunkStorage::prepare_chunk_save(chunk, ChunkStatus::Spawn, &[], true).unwrap();
+        let prepared = ChunkStorage::prepare_chunk_save(chunk, ChunkStatus::Spawn, true).unwrap();
         storage
             .save_chunk_data(prepared, &map.generation_pool)
             .await
@@ -325,7 +324,6 @@ impl SpawnTestWorld {
             .unwrap()
             .unwrap();
         assert_eq!(loaded.status, ChunkStatus::Spawn);
-        assert!(loaded.pending_entities.is_empty());
         let saved_trace = |entities: &[SharedEntity]| {
             let mut trace = entities
                 .iter()
