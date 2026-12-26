@@ -33,13 +33,13 @@ fn raise_shield(world: &Arc<World>) -> Arc<Player> {
         .inventory
         .lock()
         .set_offhand_item(ItemStack::new(&vanilla_items::SHIELD));
-    defender.start_using_item(InteractionHand::OffHand);
+    defender.living().start_using_item(InteractionHand::OffHand);
     defender
 }
 
 fn wait_for_block_delay(player: &Player) {
     for _ in 0..SHIELD_BLOCK_DELAY_TICKS {
-        player.living().living_base().decrement_active_item_use();
+        player.living().living_base().decrement_use_item_remaining();
     }
 }
 
@@ -66,7 +66,10 @@ fn shield_blocks_frontal_hits_only_after_block_delay() {
     let defender = raise_shield(world);
     let front = player_at(world, 2, DVec3::new(0.5, 64.0, 2.5), 180.0);
 
-    defender.living().living_base().decrement_active_item_use();
+    defender
+        .living()
+        .living_base()
+        .decrement_use_item_remaining();
     assert!(!defender.living().is_blocking());
     wait_for_block_delay(&defender);
     assert!(defender.living().is_blocking());
@@ -76,6 +79,28 @@ fn shield_blocks_frontal_hits_only_after_block_delay() {
     // Item damage function: floor(1 + 1 * 4).
     assert_eq!(offhand(&defender).get_damage_value(), 5);
     assert!(defender.living().is_using_item());
+}
+
+#[test]
+fn shield_that_breaks_cannot_block_a_second_hit_in_the_same_tick() {
+    init_vanilla_registry();
+    init_behaviors();
+    let fixture = fresh_test_world("broken_shield_cannot_block_again");
+    let world = &fixture.world;
+    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+    let defender = raise_shield(world);
+    let front = player_at(world, 2, DVec3::new(0.5, 64.0, 2.5), 180.0);
+    let mut shield = ItemStack::new(&vanilla_items::SHIELD);
+    shield.set_damage_value(shield.get_max_damage() - 1);
+    defender.inventory.lock().set_offhand_item(shield);
+    defender.living().updating_using_item();
+    wait_for_block_delay(&defender);
+
+    assert!(!defender.hurt(world, &melee(&front), 4.0));
+    assert!(offhand(&defender).is_empty());
+    assert!(!defender.living().is_blocking());
+    assert!(defender.hurt(world, &melee(&front), 4.0));
+    assert_eq!(defender.living().health(), 16.0);
 }
 
 #[test]

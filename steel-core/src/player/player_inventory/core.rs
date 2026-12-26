@@ -25,7 +25,7 @@ pub struct PlayerInventory {
     /// Per-hand counters bumped when a hand slot is replaced, indexed by `InteractionHand`.
     pub(super) hand_write_generation: [u32; 2],
     /// Hand generations adopted as vanilla `LivingEntity.useItem`, which is compared by identity.
-    use_item_generation: [u32; 2],
+    pub(super) use_item_generation: [u32; 2],
 }
 
 impl Default for PlayerInventory {
@@ -201,40 +201,6 @@ impl PlayerInventory {
     /// Sets the offhand item.
     pub fn set_offhand_item(&mut self, item: ItemStack) {
         let _ = EntityEquipment::set(self, EquipmentSlot::OffHand, item);
-    }
-
-    /// Adopts the stack in `hand` as the used item, like vanilla `useItem = getItemInHand(hand)`.
-    pub(in crate::player) const fn adopt_use_item(&mut self, hand: InteractionHand) {
-        self.use_item_generation[hand as usize] = self.hand_write_generation[hand as usize];
-    }
-
-    /// Returns whether `hand` still holds the adopted used item.
-    #[must_use]
-    pub(crate) const fn holds_use_item(&self, hand: InteractionHand) -> bool {
-        self.use_item_generation[hand as usize] == self.hand_write_generation[hand as usize]
-    }
-
-    /// Writes back in-place changes to the used item, which vanilla makes directly
-    /// on the hand stack; they are lost if the hand stack was replaced meanwhile.
-    pub(in crate::player) fn write_use_item(&mut self, hand: InteractionHand, item: ItemStack) {
-        if self.holds_use_item(hand) {
-            self.mutate_item_in_hand(hand, |current| *current = item);
-            self.adopt_use_item(hand);
-        }
-    }
-
-    /// Vanilla `if (result != useItem) setItemInHand(hand, result)`.
-    pub(in crate::player) fn write_use_result(
-        &mut self,
-        hand: InteractionHand,
-        used: ItemStack,
-        result: ItemStack,
-    ) {
-        if result == used {
-            self.write_use_item(hand, used);
-        } else {
-            self.set_item_in_hand(hand, result);
-        }
     }
 
     /// Bumps the hand generation if `index` is the main-hand or off-hand slot.

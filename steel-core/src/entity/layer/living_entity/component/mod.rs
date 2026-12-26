@@ -1,8 +1,4 @@
-//! Shared fields for all living entities.
-//!
-//! Mirrors the runtime fields that vanilla defines on `LivingEntity` (and
-//! `Entity` for `invulnerableTime`). The [`Living`] view uses this component
-//! for shared state such as health, equipment and active effects.
+//! Shared runtime fields for all living entities.
 
 use std::{
     array, mem,
@@ -25,7 +21,6 @@ use steel_registry::data_components::vanilla_components::{KINETIC_WEAPON, SwingA
 use steel_registry::entity_data::ParticleList;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
-use steel_registry::items::ItemRef;
 use steel_registry::mob_effect::MobEffectRef;
 use steel_registry::mob_effect_instance::{
     INFINITE_EFFECT_DURATION, MobEffectInstance as SavedMobEffect, MobEffectInstanceDetails,
@@ -645,52 +640,6 @@ impl Default for LivingSwingState {
     }
 }
 
-/// Vanilla active item-use state stored on `LivingEntity`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ActiveItemUseState {
-    hand: InteractionHand,
-    item: ItemRef,
-    duration: i32,
-    remaining_ticks: i32,
-}
-
-impl ActiveItemUseState {
-    /// Creates active item-use state from the hand, stack snapshot, and duration.
-    #[must_use]
-    pub const fn new(hand: InteractionHand, item: ItemRef, duration: i32) -> Self {
-        Self {
-            hand,
-            item,
-            duration,
-            remaining_ticks: duration,
-        }
-    }
-
-    /// Returns the hand being used.
-    #[must_use]
-    pub const fn hand(&self) -> InteractionHand {
-        self.hand
-    }
-
-    /// Returns the item snapshot captured when use started.
-    #[must_use]
-    pub const fn item(&self) -> ItemRef {
-        self.item
-    }
-
-    /// Returns the original use duration.
-    #[must_use]
-    pub const fn duration(&self) -> i32 {
-        self.duration
-    }
-
-    /// Returns the remaining active-use ticks.
-    #[must_use]
-    pub const fn remaining_ticks(&self) -> i32 {
-        self.remaining_ticks
-    }
-}
-
 #[derive(Debug)]
 struct LivingEntityState {
     death_processed: bool,
@@ -722,7 +671,8 @@ struct LivingEntityState {
     travel_input: LivingTravelInput,
     rotation: LivingRotationState,
     swing: LivingSwingState,
-    active_item_use: Option<ActiveItemUseState>,
+    use_item: ItemStack,
+    use_item_remaining: i32,
     recent_kinetic_enemies: Option<FxHashMap<i32, i64>>,
     no_jump_delay: i32,
     no_action_time: i32,
@@ -730,7 +680,7 @@ struct LivingEntityState {
 }
 
 impl LivingEntityState {
-    const fn new(speed: f32) -> Self {
+    fn new(speed: f32) -> Self {
         Self {
             death_processed: false,
             invulnerable_time: 0,
@@ -761,7 +711,8 @@ impl LivingEntityState {
             travel_input: LivingTravelInput::ZERO,
             rotation: LivingRotationState::new(),
             swing: LivingSwingState::new(),
-            active_item_use: None,
+            use_item: ItemStack::empty(),
+            use_item_remaining: 0,
             recent_kinetic_enemies: None,
             no_jump_delay: 0,
             no_action_time: 0,
@@ -1009,40 +960,39 @@ impl LivingEntityBase {
         self.state.lock().swing
     }
 
-    /// Returns a snapshot of vanilla active item-use state.
+    /// Returns the item snapshot driving vanilla active item use.
     #[must_use]
-    pub fn active_item_use(&self) -> Option<ActiveItemUseState> {
-        self.state.lock().active_item_use
+    pub fn use_item(&self) -> ItemStack {
+        self.state.lock().use_item.clone()
     }
 
-    /// Returns whether this living entity is actively using an item.
+    /// Returns the remaining use ticks.
     #[must_use]
-    pub fn is_using_item(&self) -> bool {
-        self.state.lock().active_item_use.is_some()
+    pub fn use_item_remaining(&self) -> i32 {
+        self.state.lock().use_item_remaining
     }
 
-    /// Starts vanilla active item use.
-    pub fn start_using_item(&self, hand: InteractionHand, item: &ItemStack, duration: i32) -> bool {
-        if item.is_empty() || duration <= 0 {
-            return false;
-        }
-
+    /// Starts the active use countdown.
+    pub fn start_using_item(&self, item: &ItemStack, duration: i32) {
         let mut state = self.state.lock();
-        if state.active_item_use.is_some() {
-            return false;
-        }
-        state.active_item_use = Some(ActiveItemUseState::new(hand, item.item(), duration));
+        state.use_item = item.copy_with_count(item.count());
+        state.use_item_remaining = duration;
         if item.has(KINETIC_WEAPON) {
             state.recent_kinetic_enemies = Some(FxHashMap::default());
         }
-        true
     }
 
-    /// Stops vanilla active item use without calling item hooks.
-    pub fn stop_using_item(&self) -> Option<ActiveItemUseState> {
+    /// Replaces the use item snapshot.
+    pub fn set_use_item(&self, item: ItemStack) {
+        self.state.lock().use_item = item;
+    }
+
+    /// Clears active use state. The caller owns the synced flags.
+    pub fn clear_use_item(&self) {
         let mut state = self.state.lock();
         state.recent_kinetic_enemies = None;
-        state.active_item_use.take()
+        state.use_item = ItemStack::empty();
+        state.use_item_remaining = 0;
     }
 
     /// Returns whether the active kinetic-weapon use stabbed `target_id` less than
@@ -1064,12 +1014,11 @@ impl LivingEntityBase {
         }
     }
 
-    /// Decrements active-use remaining ticks and returns the updated state.
-    pub fn decrement_active_item_use(&self) -> Option<ActiveItemUseState> {
+    /// Decrements remaining use ticks and returns the new value.
+    pub fn decrement_use_item_remaining(&self) -> i32 {
         let mut state = self.state.lock();
-        let active = state.active_item_use.as_mut()?;
-        active.remaining_ticks -= 1;
-        Some(*active)
+        state.use_item_remaining -= 1;
+        state.use_item_remaining
     }
 
     /// Returns the entity's body yaw, used for turning smoothing separate from head yaw.

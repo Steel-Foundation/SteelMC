@@ -164,6 +164,8 @@ layer_props! {
         fn pickup_reach() -> DVec3;
         /// `Mob.canHoldItem`: whether this mob is willing to hold the item.
         fn can_hold_item(item_stack: &ItemStack) -> bool;
+        /// Whether this mob wants the item it walked over.
+        fn wants_to_pick_up(world: &Arc<World>, item_stack: &ItemStack) -> bool;
         /// `Mob.getMaxFallDistance`: blocks fallen before taking damage.
         fn max_fall_distance() -> i32;
         /// `Mob.getMaxHeadXRot`: degrees the head may pitch independently of the body.
@@ -267,7 +269,6 @@ impl<'a> Mob<'a> {
     }
 }
 
-/// `Mob`'s [`LivingProps::server_ai_step`].
 pub fn server_ai_step<E: Parts>(entity: &E) {
     let mob = &entity.mob();
     mob.increment_no_action_time();
@@ -280,8 +281,6 @@ pub fn server_ai_step<E: Parts>(entity: &E) {
     mob.tick_jump_control();
 }
 
-/// `Mob`'s [`LivingProps::ai_step`].
-///
 /// `Mob.aiStep`: after `super`, daylight burning and item pickup. They sit
 /// outside the `serverAiStep` AI gate, so mobs with `NoAI` still burn and
 /// collect loot as in vanilla.
@@ -298,7 +297,6 @@ pub fn ai_step<E: Parts>(entity: &E) -> Option<MoveResult> {
     movement
 }
 
-/// `Mob`'s [`LivingProps::base_experience_reward`].
 pub fn base_experience_reward<E: Parts>(entity: &E) -> i32 {
     let mob = &entity.mob();
     let xp_reward = mob.xp_reward();
@@ -323,7 +321,6 @@ pub fn base_experience_reward<E: Parts>(entity: &E) -> i32 {
     result
 }
 
-/// `Mob`'s [`LivingProps::can_dispenser_equip_into_slot`].
 pub fn can_dispenser_equip_into_slot<E: Parts>(mob: &E, _: EquipmentSlot) -> bool {
     mob.mob().can_pick_up_loot()
 }
@@ -341,8 +338,6 @@ pub const fn living_props<E: Parts>() -> LivingProps<E, MobLayer> {
     }
 }
 
-/// `Mob`'s [`EntityProps::tick`].
-///
 /// `Mob.tick` updates the goal control flags every 5 ticks, whether or
 /// not the AI runs.
 pub fn tick<E: Parts>(mob: &E) {
@@ -352,14 +347,11 @@ pub fn tick<E: Parts>(mob: &E) {
     }
 }
 
-/// `Mob`'s [`EntityProps::base_tick`].
 pub fn base_tick<E: Parts>(mob: &E) {
     living_entity::base_tick(mob);
     mob.mob().mob_base_tick();
 }
 
-/// `Mob`'s [`EntityProps::interact`].
-///
 /// Dispatches held-item, entity, and mob-specific interactions in order.
 /// `Mob.interact` around its `super.interact()`.
 pub fn interact<E: Parts>(
@@ -398,7 +390,6 @@ pub fn interact<E: Parts>(
     interaction_result
 }
 
-/// `Mob`'s [`EntityProps::controlling_passenger`].
 pub fn controlling_passenger<E: Parts>(entity: &E) -> Option<SharedEntity> {
     let mob = &entity.mob();
     let first_passenger = mob.first_passenger()?;
@@ -412,13 +403,11 @@ pub fn controlling_passenger<E: Parts>(entity: &E) -> Option<SharedEntity> {
     Some(first_passenger)
 }
 
-/// `Mob`'s [`EntityProps::check_despawn`].
 pub fn check_despawn<E: Parts>(entity: &E) {
     let mob = &entity.mob();
     mob.check_mob_despawn_with(mob.nearest_player_distance_sqr());
 }
 
-/// `Mob`'s [`EntityProps::is_effective_ai`].
 pub fn is_effective_ai<E: Parts>(mob: &E) -> bool {
     mob.is_server_driven_movement() && !mob.mob().is_no_ai()
 }
@@ -459,39 +448,32 @@ impl<E: MobTable + Leashable> Parts for E {
     }
 }
 
-/// `Mob`'s [`MobProps::ambient_sound`].
 pub const fn ambient_sound<E: Parts>(_entity: &E) -> Option<SoundEventRef> {
     None
 }
 
-/// `Mob`'s [`MobProps::ambient_sound_interval`].
 pub const fn ambient_sound_interval<E: Parts>(_entity: &E) -> i32 {
     80
 }
 
-/// `Mob`'s [`MobProps::remove_when_far_away`].
 pub const fn remove_when_far_away<E: Parts>(_entity: &E, _dist_sqr: f64) -> bool {
     true
 }
 
-/// `Mob`'s [`MobProps::ate`].
 pub fn ate<E: Parts>(entity: &E) {
     let mob = &entity.mob();
     mob.game_event(&vanilla_game_events::EAT);
 }
 
-/// `Mob`'s [`MobProps::mob_can_be_leashed`].
 pub fn mob_can_be_leashed<E: Parts>(entity: &E) -> bool {
     let mob = &entity.mob();
     !mob.is_type::<dyn Enemy>()
 }
 
-/// `Mob`'s [`MobProps::preferred_weapon_type`].
 pub const fn preferred_weapon_type<E: Parts>(_entity: &E) -> Option<TagRef<Item>> {
     None
 }
 
-/// `Mob`'s [`MobProps::check_spawn_rules`].
 pub const fn check_spawn_rules<E: Parts>(
     _entity: &E,
     _world: &Arc<World>,
@@ -500,56 +482,50 @@ pub const fn check_spawn_rules<E: Parts>(
     true
 }
 
-/// `Mob`'s [`MobProps::pickup_reach`].
 pub const fn pickup_reach<E: Parts>(_entity: &E) -> DVec3 {
     ITEM_PICKUP_REACH
 }
 
-/// `Mob`'s [`MobProps::can_hold_item`].
 pub const fn can_hold_item<E: Parts>(_entity: &E, _item_stack: &ItemStack) -> bool {
     true
 }
 
-/// `Mob`'s [`MobProps::max_fall_distance`].
+pub fn wants_to_pick_up<E: Parts>(entity: &E, _world: &Arc<World>, item_stack: &ItemStack) -> bool {
+    entity.mob().can_hold_item(item_stack)
+}
+
 pub const fn max_fall_distance<E: Parts>(_entity: &E) -> i32 {
     3
 }
 
-/// `Mob`'s [`MobProps::max_head_x_rot`].
 pub const fn max_head_x_rot<E: Parts>(_entity: &E) -> f32 {
     40.0
 }
 
-/// `Mob`'s [`MobProps::max_head_y_rot`].
 pub const fn max_head_y_rot<E: Parts>(_entity: &E) -> f32 {
     75.0
 }
 
-/// `Mob`'s [`MobProps::play_attack_sound`].
 pub const fn play_attack_sound<E: Parts>(_entity: &E) {}
 
-/// `Mob`'s [`MobProps::sun_protection_slot`].
 pub const fn sun_protection_slot<E: Parts>(_entity: &E) -> EquipmentSlot {
     EquipmentSlot::Head
 }
 
-/// `Mob`'s [`MobProps::should_stay_close_to_leash_holder`].
 pub const fn should_stay_close_to_leash_holder<E: Parts>(_entity: &E) -> bool {
     true
 }
 
-/// `Mob`'s [`MobProps::follow_leash_speed`].
 pub const fn follow_leash_speed<E: Parts>(_entity: &E) -> f64 {
     1.0
 }
 
-/// `Mob`'s [`MobProps::requires_custom_persistence`].
 pub fn requires_custom_persistence<E: Parts>(entity: &E) -> bool {
     let mob = entity.mob();
     mob.is_passenger() || mob.leashable().is_leashed()
 }
 
-/// `Mob`'s [`MobProps::set_target`]: validates and stores the attack target.
+/// Stores the validated attack target.
 ///
 /// Returns `false` when the supplied entity is not a living entity.
 pub fn set_target<E: Parts>(entity: &E, target: Option<&SharedEntity>) -> bool {
@@ -558,17 +534,14 @@ pub fn set_target<E: Parts>(entity: &E, target: Option<&SharedEntity>) -> bool {
         .set_target(target, |target| mob.is_valid_target(target))
 }
 
-/// `Mob`'s [`MobProps::is_pathfinder`].
 pub const fn is_pathfinder<E: Parts>(_entity: &E) -> bool {
     false
 }
 
-/// `Mob`'s [`MobProps::walk_target_value`].
 pub const fn walk_target_value<E: Parts>(_entity: &E, _pos: BlockPos) -> f32 {
     0.0
 }
 
-/// `Mob`'s [`MobProps::is_preventing_player_rest`].
 pub const fn is_preventing_player_rest<E: Parts>(
     _entity: &E,
     _world: &World,
@@ -853,12 +826,6 @@ impl<'a> Mob<'a> {
             .set_guaranteed_drop(slot);
     }
 
-    /// Vanilla `Mob.wantsToPickUp`: whether this mob wants to collect the item it
-    /// just walked over. Defaults to whatever the mob is willing to hold.
-    pub fn wants_to_pick_up(&self, item_stack: &ItemStack) -> bool {
-        self.can_hold_item(item_stack)
-    }
-
     /// Vanilla `Mob.pickUpItem`: take a dropped item into this mob's equipment.
     ///
     /// Delegates the slot routing and gear-swap decision to
@@ -1124,7 +1091,7 @@ impl<'a> Mob<'a> {
             if item_entity.is_removed()
                 || item.is_empty()
                 || item_entity.has_pickup_delay()
-                || !self.wants_to_pick_up(&item)
+                || !self.wants_to_pick_up(&world, &item)
             {
                 continue;
             }
@@ -1882,7 +1849,6 @@ impl<'a> Mob<'a> {
     }
 }
 
-/// `Mob`'s [`MobProps::custom_server_ai_step`].
 pub const fn custom_server_ai_step<E: Parts>(_entity: &E) {}
 
 /// Default body for `Mob.doHurtTarget`.
@@ -1963,7 +1929,6 @@ pub const fn on_offspring_spawned_from_egg<E: Parts>(
 ) {
 }
 
-/// `Mob`'s [`MobProps::finalize_spawn`].
 pub fn finalize_spawn<E: Parts>(
     entity: &E,
     _world: &Arc<World>,
@@ -1985,7 +1950,6 @@ pub fn finalize_spawn<E: Parts>(
     group_data
 }
 
-/// `Mob`'s [`MobProps::mob_interact`].
 pub const fn mob_interact<E: Parts>(
     _entity: &E,
     _player: &Player,

@@ -335,7 +335,7 @@ pub trait ItemBehavior: Send + Sync {
             // 0 outright, so going through it here would silently never
             // finish and never run the item's effects.
             if consume_ticks > 0 {
-                context.player.start_using_item(context.hand);
+                context.player.living().start_using_item(context.hand);
             } else {
                 let stack = context.inv.with_item(|item| item.clone());
                 let result =
@@ -357,11 +357,11 @@ pub trait ItemBehavior: Send + Sync {
         });
         let Some(equippable) = equippable else {
             if blocks_attacks {
-                context.player.start_using_item(context.hand);
+                context.player.living().start_using_item(context.hand);
                 return InteractionResult::Consume;
             }
             if let Some(start_sound) = kinetic_sound {
-                context.player.start_using_item(context.hand);
+                context.player.living().start_using_item(context.hand);
                 if let Some(sound) = start_sound {
                     let player = context.player.as_ref();
                     context.world.play_sound_holder_at(

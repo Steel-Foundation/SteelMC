@@ -48,7 +48,7 @@ impl ItemBehavior for BowItem {
             return InteractionResult::Fail;
         }
 
-        context.player.start_using_item(context.hand);
+        context.player.living().start_using_item(context.hand);
         InteractionResult::Consume
     }
 
@@ -84,6 +84,7 @@ impl ItemBehavior for BowItem {
         let projectiles = self.draw(stack, &projectile, slot, player);
         if !projectiles.is_empty() {
             let hand = player
+                .living()
                 .active_item_use_hand()
                 .unwrap_or(InteractionHand::MainHand);
             self.shoot(
