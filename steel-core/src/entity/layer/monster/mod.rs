@@ -4,12 +4,15 @@
 //! layer. Monster types also implement [`Enemy`].
 
 use steel_protocol::packets::game::SoundSource;
+use steel_registry::dimension_type::MonsterSpawnLightLevel;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::sound_event::SoundEventRef;
 use steel_registry::sound_events;
 use steel_registry::vanilla_game_rules::MOB_DROPS;
 use steel_utils::BlockPos;
+use steel_utils::random::{Random as _, RandomSource};
 
+use crate::chunk::light::{LightLayer, MAX_LIGHT_LEVEL};
 use crate::entity::DamageSource;
 use crate::entity::EntityCast as _;
 use crate::entity::Living;
@@ -23,6 +26,8 @@ use crate::world::World;
 
 const DEFAULT_XP_REWARD: i32 = 5;
 const BRIGHT_LIGHT_NO_ACTION_TIME_INCREMENT: i32 = 2;
+const THUNDERING_SKY_DARKENING: u8 = 10;
+const SKY_LIGHT_SPAWN_ROLL_BOUND: i32 = 32;
 
 /// Marks hostile entities, including those outside the `Monster` hierarchy.
 /// Shared rules use this marker to reject leashing.
@@ -158,6 +163,66 @@ pub fn check_any_light_monster_spawn_rules(
     pos: BlockPos,
 ) -> bool {
     Mob::check_mob_spawn_rules(entity_type, level, spawn_reason, pos)
+}
+
+/// `Monster.isDarkEnoughToSpawn`: the dimension's light limits allow a spawn.
+pub fn is_dark_enough_to_spawn(level: &World, pos: BlockPos, random: &mut RandomSource) -> bool {
+    if i32::from(level.light_value_at(LightLayer::Sky, pos))
+        > random.next_i32_bounded(SKY_LIGHT_SPAWN_ROLL_BOUND)
+    {
+        return false;
+    }
+
+    let dimension = &level.dimension_type;
+    if dimension.monster_spawn_block_light_limit < i32::from(MAX_LIGHT_LEVEL)
+        && i32::from(level.light_value_at(LightLayer::Block, pos))
+            > dimension.monster_spawn_block_light_limit
+    {
+        return false;
+    }
+
+    let sky_darkening = if level.is_thundering() {
+        THUNDERING_SKY_DARKENING
+    } else {
+        level.sky_darkening()
+    };
+    let brightness = level.max_local_raw_brightness(pos, sky_darkening);
+    i32::from(brightness)
+        <= sample_monster_spawn_light_test(&dimension.monster_spawn_light_level, random)
+}
+
+/// `Monster.checkMonsterSpawnRules`: darkness, then the mob spawn rules.
+pub fn check_monster_spawn_rules(
+    entity_type: EntityTypeRef,
+    level: &World,
+    spawn_reason: EntitySpawnReason,
+    pos: BlockPos,
+    random: &mut RandomSource,
+) -> bool {
+    (spawn_reason.ignores_light_requirements() || is_dark_enough_to_spawn(level, pos, random))
+        && Mob::check_mob_spawn_rules(entity_type, level, spawn_reason, pos)
+}
+
+/// Samples the dimension's spawn-light provider. Vanilla uses uniform
+/// providers; unknown distributions currently return their minimum.
+fn sample_monster_spawn_light_test(
+    level: &MonsterSpawnLightLevel,
+    random: &mut RandomSource,
+) -> i32 {
+    match level {
+        MonsterSpawnLightLevel::Simple(level) => *level,
+        MonsterSpawnLightLevel::Complex {
+            distribution_type,
+            min_inclusive,
+            max_inclusive,
+        } => {
+            if *distribution_type == "minecraft:uniform" {
+                random.next_i32_between(*min_inclusive, *max_inclusive)
+            } else {
+                *min_inclusive
+            }
+        }
+    }
 }
 
 #[cfg(test)]

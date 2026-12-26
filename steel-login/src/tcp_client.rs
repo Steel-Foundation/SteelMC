@@ -253,6 +253,7 @@ pub struct JavaTcpClient {
 
     pub(crate) pre_play_state: SyncMutex<PrePlayState>,
     pub(crate) login_deadline: AtomicCell<Option<LoginDeadline>>,
+    status_requested: AtomicCell<bool>,
     task_tracker: TaskTracker,
 }
 
@@ -324,6 +325,7 @@ impl JavaTcpClient {
             connection_updated: Arc::new(Notify::new()),
             pre_play_state: SyncMutex::new(PrePlayState::new()),
             login_deadline: AtomicCell::new(None),
+            status_requested: AtomicCell::new(false),
             task_tracker,
         };
 
@@ -748,12 +750,18 @@ impl JavaTcpClient {
                 } else {
                     let reason = match packet.protocol_version.cmp(&CURRENT_MC_PROTOCOL) {
                         Ordering::Equal => {
+                            self.protocol.store(intent);
                             if let Some(forwarder) = forwarder
                                 && let Err(reason) =
                                     self.accept_handshake_forwarding(forwarder, &packet.hostname)
                             {
-                                self.protocol.store(intent);
                                 self.kick(*reason).await;
+                                return Ok(());
+                            }
+                            if let Err(denial) =
+                                self.server.access_control.check_ip(&self.address().ip())
+                            {
+                                self.kick(*denial).await;
                                 return Ok(());
                             }
                             let tick_manager = self.server.tick_rate_manager.read();
@@ -761,7 +769,6 @@ impl JavaTcpClient {
                                 .store(Some(LoginDeadline::from_start_tick(
                                     tick_manager.tick_count,
                                 )));
-                            self.protocol.store(intent);
                             return Ok(());
                         }
                         Ordering::Less => TextComponent::translated(
@@ -824,7 +831,12 @@ impl JavaTcpClient {
 
         match packet.id {
             status::S_STATUS_REQUEST => {
-                self.handle_status_request().await;
+                // Like vanilla, answer only one status request per connection.
+                if self.status_requested.swap(true) {
+                    self.close();
+                } else {
+                    self.handle_status_request().await;
+                }
             }
             status::S_PING_REQUEST => {
                 self.handle_ping_request(SPingRequest::read_packet(data)?)

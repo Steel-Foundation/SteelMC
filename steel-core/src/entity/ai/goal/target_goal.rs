@@ -77,7 +77,7 @@ impl TargetGoalBase {
     }
 
     pub(super) fn stop(&mut self, mob: &Mob<'_>) {
-        mob.set_target(None);
+        let _ = mob.set_target(None);
         self.target_mob = None;
     }
 
