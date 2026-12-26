@@ -4,7 +4,11 @@
 //! Chunk data is read on-demand from disk and converted directly to runtime
 //! format, avoiding memory duplication.
 
-use std::{io, path::PathBuf, sync::Weak};
+use std::{
+    io,
+    path::PathBuf,
+    sync::{Arc, Weak},
+};
 
 use rustc_hash::FxHashMap;
 use tokio::{
@@ -13,7 +17,10 @@ use tokio::{
     sync::oneshot,
 };
 
-use steel_utils::{ChunkPos, locks::AsyncRwLock};
+use steel_utils::{
+    ChunkPos,
+    locks::{AsyncMutex, SyncMutex},
+};
 
 use super::{
     ChunkStorage, LoadedChunk, PersistentChunk,
@@ -56,6 +63,10 @@ enum CorruptChunkData {
     Materialization(#[source] io::Error),
 }
 
+static ZERO_SECTOR: [u8; SECTOR_SIZE] = [0u8; SECTOR_SIZE];
+
+type RegionSlot = Arc<AsyncMutex<Option<RegionHandle>>>;
+
 /// Manages region files with seek-based chunk access.
 ///
 /// Only keeps region headers (8KB each) in memory, not chunk data.
@@ -63,8 +74,8 @@ enum CorruptChunkData {
 pub struct RegionManager {
     /// Base directory for region files (e.g., "world/region").
     base_path: PathBuf,
-    /// Open region file handles with their headers.
-    regions: AsyncRwLock<FxHashMap<RegionPos, RegionHandle>>,
+    /// Open region file handles with their headers, locked per region.
+    regions: SyncMutex<FxHashMap<RegionPos, RegionSlot>>,
 }
 
 /// Prepared chunk data ready to be saved asynchronously.
@@ -103,7 +114,32 @@ impl RegionManager {
     pub fn new(base_path: impl Into<PathBuf>) -> Self {
         Self {
             base_path: base_path.into(),
-            regions: AsyncRwLock::new(FxHashMap::default()),
+            regions: SyncMutex::new(FxHashMap::default()),
+        }
+    }
+
+    fn region_slot(&self, pos: RegionPos) -> RegionSlot {
+        let mut regions = self.regions.lock();
+        Arc::clone(
+            regions
+                .entry(pos)
+                .or_insert_with(|| Arc::new(AsyncMutex::new(None))),
+        )
+    }
+
+    fn get_region_slot(&self, pos: RegionPos) -> Option<RegionSlot> {
+        self.regions.lock().get(&pos).map(Arc::clone)
+    }
+
+    fn prune_empty_slot(&self, pos: RegionPos, slot: &RegionSlot, guard: Option<&RegionHandle>) {
+        if guard.is_none() {
+            let mut regions = self.regions.lock();
+            if regions
+                .get(&pos)
+                .is_some_and(|entry| Arc::ptr_eq(entry, slot) && Arc::strong_count(entry) == 2)
+            {
+                regions.remove(&pos);
+            }
         }
     }
 
@@ -299,8 +335,13 @@ impl RegionManager {
         index: usize,
         expected_entry: ChunkEntry,
     ) -> io::Result<bool> {
-        let mut regions = self.regions.write().await;
-        let Some(handle) = regions.get_mut(&region_pos) else {
+        let Some(slot) = self.get_region_slot(region_pos) else {
+            return Err(io::Error::other(
+                "region was released while clearing corrupt chunk data",
+            ));
+        };
+        let mut guard = slot.lock().await;
+        let Some(handle) = guard.as_mut() else {
             return Err(io::Error::other(
                 "region was released while clearing corrupt chunk data",
             ));
@@ -332,7 +373,7 @@ impl RegionManager {
         // Pad to sector boundary
         let padding_needed = (SECTOR_SIZE - (data.len() % SECTOR_SIZE)) % SECTOR_SIZE;
         if padding_needed > 0 {
-            file.write_all(&vec![0u8; padding_needed]).await?;
+            file.write_all(&ZERO_SECTOR[..padding_needed]).await?;
         }
 
         // Update file sectors if we wrote past the end
@@ -376,19 +417,23 @@ impl RegionManager {
             io::Error::other("chunk encode task ended without returning a result")
         })??;
 
-        let mut regions = self.regions.write().await;
+        let slot = self.region_slot(region_pos);
+        let mut guard = slot.lock().await;
 
         // Track if we opened the region (so we can close it after)
-        let we_opened_region = !regions.contains_key(&region_pos);
+        let we_opened_region = guard.is_none();
 
         // Get or open the region
-        let handle = if let Some(handle) = regions.get_mut(&region_pos) {
-            handle
-        } else {
-            let handle = self.open_region(region_pos).await?;
-            regions.insert(region_pos, handle);
-            regions.get_mut(&region_pos).expect("just inserted")
-        };
+        if guard.is_none() {
+            match self.open_region(region_pos).await {
+                Ok(handle) => *guard = Some(handle),
+                Err(error) => {
+                    self.prune_empty_slot(region_pos, &slot, guard.as_ref());
+                    return Err(error);
+                }
+            }
+        }
+        let handle = guard.as_mut().expect("just inserted");
 
         // Find space for the chunk
         let sectors_needed = compressed.len().div_ceil(SECTOR_SIZE) as u32;
@@ -419,8 +464,10 @@ impl RegionManager {
         // If we opened this region and no chunks are loaded from it,
         // write the header and close it immediately
         if we_opened_region && handle.loaded_chunk_count == 0 {
-            Self::write_header(&mut handle.file, &handle.header).await?;
-            regions.remove(&region_pos);
+            let write_result = Self::write_header(&mut handle.file, &handle.header).await;
+            *guard = None;
+            self.prune_empty_slot(region_pos, &slot, guard.as_ref());
+            write_result?;
         } else {
             handle.header_dirty = true;
         }
@@ -482,10 +529,14 @@ impl RegionManager {
         let index = RegionHeader::chunk_index(local_x, local_z);
 
         let (compressed, entry) = {
-            let mut regions = self.regions.write().await;
+            let Some(slot) = self.get_region_slot(region_pos) else {
+                log::warn!("load_chunk called without acquire_chunk for region {region_pos:?}");
+                return Ok(None);
+            };
+            let mut guard = slot.lock().await;
 
             // Get the region (should already be open via acquire_chunk)
-            let Some(handle) = regions.get_mut(&region_pos) else {
+            let Some(handle) = guard.as_mut() else {
                 log::warn!("load_chunk called without acquire_chunk for region {region_pos:?}");
                 return Ok(None);
             };
@@ -579,17 +630,20 @@ impl RegionManager {
         let (local_x, local_z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
         let index = RegionHeader::chunk_index(local_x, local_z);
 
-        let mut regions = self.regions.write().await;
+        let slot = self.region_slot(region_pos);
+        let mut guard = slot.lock().await;
 
         // Get or open/create the region
-        let handle = if let Some(handle) = regions.get_mut(&region_pos) {
-            handle
-        } else {
-            // open_region creates the file if it doesn't exist
-            let handle = self.open_region(region_pos).await?;
-            regions.insert(region_pos, handle);
-            regions.get_mut(&region_pos).expect("just inserted")
-        };
+        if guard.is_none() {
+            match self.open_region(region_pos).await {
+                Ok(handle) => *guard = Some(handle),
+                Err(error) => {
+                    self.prune_empty_slot(region_pos, &slot, guard.as_ref());
+                    return Err(error);
+                }
+            }
+        }
+        let handle = guard.as_mut().expect("just inserted");
 
         // Check if chunk exists
         let exists = handle.header.entries[index].exists();
@@ -608,21 +662,28 @@ impl RegionManager {
     /// This must be called for each chunk returned by `load_chunk`.
     pub async fn release_chunk(&self, pos: ChunkPos) -> io::Result<()> {
         let region_pos = RegionPos::from_chunk(pos.0.x, pos.0.y);
+        let Some(slot) = self.get_region_slot(region_pos) else {
+            return Ok(());
+        };
+        let mut guard = slot.lock().await;
 
-        let mut regions = self.regions.write().await;
-
-        let should_close = if let Some(handle) = regions.get_mut(&region_pos) {
+        let should_close = if let Some(handle) = guard.as_mut() {
             handle.loaded_chunk_count = handle.loaded_chunk_count.saturating_sub(1);
             handle.loaded_chunk_count == 0
         } else {
             return Ok(());
         };
 
-        if should_close
-            && let Some(mut handle) = regions.remove(&region_pos)
-            && handle.header_dirty
-        {
-            Self::write_header(&mut handle.file, &handle.header).await?;
+        if should_close {
+            let write_result = if let Some(mut handle) = guard.take()
+                && handle.header_dirty
+            {
+                Self::write_header(&mut handle.file, &handle.header).await
+            } else {
+                Ok(())
+            };
+            self.prune_empty_slot(region_pos, &slot, guard.as_ref());
+            write_result?;
         }
 
         Ok(())
@@ -634,14 +695,13 @@ impl RegionManager {
         let (local_x, local_z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
         let index = RegionHeader::chunk_index(local_x, local_z);
 
-        let regions = self.regions.write().await;
-
         // Check cached header first
-        if let Some(handle) = regions.get(&region_pos) {
-            return Ok(handle.header.entries[index].exists());
+        if let Some(slot) = self.get_region_slot(region_pos) {
+            let guard = slot.lock().await;
+            if let Some(handle) = guard.as_ref() {
+                return Ok(handle.header.entries[index].exists());
+            }
         }
-
-        drop(regions);
 
         // Need to read header from disk
         let path = self.region_path(region_pos);
@@ -671,10 +731,13 @@ impl RegionManager {
 
     /// Flushes all dirty headers to disk.
     pub async fn flush_all(&self) -> io::Result<()> {
-        let mut regions = self.regions.write().await;
+        let slots: Vec<RegionSlot> = self.regions.lock().values().map(Arc::clone).collect();
 
-        for handle in regions.values_mut() {
-            if handle.header_dirty {
+        for slot in slots {
+            let mut guard = slot.lock().await;
+            if let Some(handle) = guard.as_mut()
+                && handle.header_dirty
+            {
                 Self::write_header(&mut handle.file, &handle.header).await?;
                 handle.header_dirty = false;
             }
@@ -688,10 +751,13 @@ impl RegionManager {
     /// This should be called during graceful shutdown after all chunks have been saved.
     /// It ensures all data is persisted and file handles are properly closed.
     pub async fn close_all(&self) -> io::Result<()> {
-        let mut regions = self.regions.write().await;
+        let slots: Vec<RegionSlot> = self.regions.lock().drain().map(|(_, slot)| slot).collect();
 
-        for (_, mut handle) in regions.drain() {
-            if handle.header_dirty {
+        for slot in slots {
+            let mut guard = slot.lock().await;
+            if let Some(mut handle) = guard.take()
+                && handle.header_dirty
+            {
                 Self::write_header(&mut handle.file, &handle.header).await?;
             }
             // File handle is dropped here, closing the file
