@@ -451,9 +451,7 @@ impl BlockEntity for BrewingStandBlockEntity {
 
     fn apply_implicit_components(&self, components: &mut ImplicitComponentGetter<'_>) {
         self.properties.apply_components(components);
-        let Some(contents) = components.get(CONTAINER) else {
-            return;
-        };
+        let contents = components.get_or_default(CONTAINER, ItemContainerContents::empty());
         let mut container = self.container.lock();
         container.items.fill(ItemStack::empty());
         for (slot, template) in contents
@@ -507,15 +505,24 @@ impl Nameable for BrewingStandBlockEntity {
 
 #[cfg(test)]
 mod tests {
+    use steel_registry::block_entity_type::BlockEntityTypeRef;
+    use steel_registry::data_components::components::{BlockEntityData, CustomData};
     use steel_registry::data_components::vanilla_components::{
-        MAX_STACK_SIZE, POTION_CONTENTS, PotionContents,
+        BLOCK_ENTITY_DATA, MAX_STACK_SIZE, POTION_CONTENTS, PotionContents,
     };
     use steel_registry::potion::PotionRef;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_potions};
+    use steel_utils::types::InteractionHand;
+    use steel_utils::{ChunkPos, Downcast as _};
 
     use super::*;
+    use crate::behavior::{
+        BlockHitResult, BlockItem, BlockPlaceContext, InteractionResult, PlacementOrientation,
+        PlacementSource,
+    };
+    use crate::bootstrap::init_globals;
     use crate::inventory::container::calculate_redstone_signal_from_containers;
-    use crate::test_support::{TestPlayerBuilder, fresh_test_world};
+    use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 
     fn potion(item: ItemRef, potion: PotionRef) -> ItemStack {
         PotionContents::create_item_stack(item, potion)
@@ -621,6 +628,103 @@ mod tests {
             calculate_redstone_signal_from_containers([&container as &dyn Container]),
             2
         );
+    }
+
+    /// Places a brewing stand item carrying five blaze powder and 20 fuel in its data.
+    fn place_stand_with_data(
+        world: &Arc<World>,
+        data_type: BlockEntityTypeRef,
+        configure: impl FnOnce(&mut ItemStack),
+    ) -> (i32, i32) {
+        let support = BlockPos::new(8, 63, 8);
+        let pos = support.above();
+        insert_ready_full_chunk(world, ChunkPos::from_block_pos(pos));
+        assert!(world.set_block(
+            support,
+            vanilla_blocks::STONE.default_state(),
+            UpdateFlags::UPDATE_NONE,
+        ));
+
+        let NbtTag::Compound(mut fuel) =
+            ItemStack::with_count(&vanilla_items::BLAZE_POWDER, 5).to_nbt_tag()
+        else {
+            panic!("item should encode as a compound");
+        };
+        fuel.insert("Slot", SLOT_FUEL as i8);
+        let mut payload = NbtCompound::new();
+        payload.insert("Items", NbtList::Compound(vec![fuel]));
+        payload.insert("Fuel", 20_i32);
+        let data = CustomData::try_from_compound(payload).expect("payload should be valid");
+        let mut stack = ItemStack::new(&vanilla_items::BREWING_STAND);
+        stack.set(BLOCK_ENTITY_DATA, BlockEntityData::new(data_type, data));
+        configure(&mut stack);
+
+        let context = BlockPlaceContext::new(
+            world,
+            PlacementSource::direct(
+                None,
+                InteractionHand::MainHand,
+                &mut stack,
+                PlacementOrientation::Directional {
+                    direction: Direction::North,
+                },
+                false,
+            ),
+            &BlockHitResult {
+                location: pos.get_center(),
+                direction: Direction::Up,
+                block_pos: support,
+                miss: false,
+                inside: false,
+                world_border_hit: false,
+            },
+        );
+        assert_eq!(
+            BlockItem::new(&vanilla_blocks::BREWING_STAND).place(context),
+            InteractionResult::Success
+        );
+        let entity = world.get_block_entity(pos).expect("placed brewing stand");
+        let stand = entity
+            .downcast_ref::<BrewingStandBlockEntity>()
+            .expect("brewing stand entity");
+        let container = stand.container.lock();
+        (container.fuel, container.items[SLOT_FUEL].count())
+    }
+
+    #[test]
+    fn placement_loads_item_data_before_components_replace_the_inventory() {
+        init_globals();
+        let fixture = fresh_test_world("brewing_stand_item_data");
+        let placed = place_stand_with_data(
+            &fixture.world,
+            &vanilla_block_entity_types::BREWING_STAND,
+            |_| {},
+        );
+        assert_eq!(placed, (20, 0));
+    }
+
+    #[test]
+    fn placement_without_a_container_component_still_clears_the_inventory() {
+        init_globals();
+        let fixture = fresh_test_world("brewing_stand_item_data_no_container");
+        let placed = place_stand_with_data(
+            &fixture.world,
+            &vanilla_block_entity_types::BREWING_STAND,
+            |stack| {
+                stack.remove(CONTAINER);
+                assert!(!stack.has(CONTAINER));
+            },
+        );
+        assert_eq!(placed, (20, 0));
+    }
+
+    #[test]
+    fn placement_ignores_item_data_for_another_block_entity_type() {
+        init_globals();
+        let fixture = fresh_test_world("brewing_stand_item_data_mismatch");
+        let placed =
+            place_stand_with_data(&fixture.world, &vanilla_block_entity_types::BARREL, |_| {});
+        assert_eq!(placed, (0, 0));
     }
 
     #[test]

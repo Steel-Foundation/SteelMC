@@ -3,6 +3,7 @@
 use steel_macros::item_behavior;
 use steel_registry::{
     blocks::{BlockRef, block_state_ext::BlockStateExt, shapes::OffsetVoxelShape},
+    data_components::vanilla_components::BLOCK_ENTITY_DATA,
     sound_event::SoundEventRef,
     vanilla_blocks, vanilla_game_events,
 };
@@ -133,6 +134,7 @@ impl BlockItem {
 
         let placed_state = context.world.get_block_state(place_pos);
         if placed_state.get_block() == new_state.get_block() {
+            Self::update_custom_block_entity_data(&context, place_pos);
             Self::update_block_entity_components(&context, place_pos);
             let placed_behavior = BLOCK_BEHAVIORS.get_behavior(placed_state.get_block());
             placed_behavior.set_placed_by(placed_state, context.world, place_pos, context.source());
@@ -164,6 +166,33 @@ impl BlockItem {
     /// Places this block using an already constructed placement context.
     pub fn place(&self, context: BlockPlaceContext<'_>) -> InteractionResult {
         self.place_with(context, Self::place_block)
+    }
+
+    /// Loads the item's `block_entity_data` when its type matches the placed entity
+    /// and the placer may set that type's data.
+    fn update_custom_block_entity_data(context: &BlockPlaceContext<'_>, pos: BlockPos) {
+        let Some((data_type, data)) = context.with_item(|stack| {
+            stack
+                .get(BLOCK_ENTITY_DATA)
+                .map(|data| (data.block_entity_type(), data.data().copy_tag()))
+        }) else {
+            return;
+        };
+        let Some(block_entity) = context.world.get_block_entity(pos) else {
+            return;
+        };
+        let block_entity_type = block_entity.get_type();
+        if block_entity_type != data_type {
+            return;
+        }
+        if block_entity_type.only_op_can_set_nbt()
+            && !context
+                .player()
+                .is_some_and(|player| player.has_infinite_materials() && player.is_operator())
+        {
+            return;
+        }
+        block_entity.merge_custom_data(&data);
     }
 
     fn update_block_entity_components(context: &BlockPlaceContext<'_>, pos: BlockPos) {

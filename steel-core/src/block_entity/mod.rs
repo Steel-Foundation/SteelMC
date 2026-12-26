@@ -53,6 +53,7 @@ use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::{
     block_entity_type::BlockEntityTypeRef, data_components::DataComponentMap, item_stack::ItemStack,
 };
+use steel_utils::nbt::{merge_nbt_compounds, nbt_compounds_equal};
 use steel_utils::{
     BlockPos, BlockStateId, ErasedType,
     locks::{SyncMutex, SyncRwLock},
@@ -486,6 +487,32 @@ pub trait BlockEntity: ErasedType + Send + Sync {
         let borrowed = read_borrowed_compound(&mut Cursor::new(encoded.as_slice()))?;
         self.load_with_components(&borrowed);
         Ok(())
+    }
+
+    /// Merges item `block_entity_data` over this entity's current data and reloads it.
+    ///
+    /// Callers validate the declared block-entity type and placement permission.
+    /// Returns whether the merge changed and reloaded the entity.
+    fn merge_custom_data(&self, payload: &NbtCompound) -> bool {
+        let before = self.save_custom_only();
+        let mut merged = before.clone();
+        merge_nbt_compounds(&mut merged, payload);
+        if nbt_compounds_equal(&before, &merged) {
+            return false;
+        }
+
+        let mut encoded = Vec::new();
+        merged.write(&mut encoded);
+        let Ok(borrowed) = read_borrowed_compound(&mut Cursor::new(encoded.as_slice())) else {
+            log::warn!(
+                "Failed to apply custom data to block entity at {:?}",
+                self.get_block_pos()
+            );
+            return false;
+        };
+        self.load_additional(&borrowed);
+        self.set_changed();
+        true
     }
 
     /// Saves additional data to NBT.

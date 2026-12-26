@@ -179,17 +179,16 @@ impl RandomizableContainerStorage {
 
     pub(crate) fn apply_implicit_components(&self, components: &mut ImplicitComponentGetter<'_>) {
         let mut container = self.container.lock();
-        if let Some(contents) = components.get(CONTAINER) {
-            container.items.fill(ItemStack::empty());
-            for (slot, template) in contents
-                .items()
-                .iter()
-                .take(container.items.len())
-                .enumerate()
-            {
-                if let Some(template) = template {
-                    container.items[slot] = template.create();
-                }
+        let contents = components.get_or_default(CONTAINER, ItemContainerContents::empty());
+        container.items.fill(ItemStack::empty());
+        for (slot, template) in contents
+            .items()
+            .iter()
+            .take(container.items.len())
+            .enumerate()
+        {
+            if let Some(template) = template {
+                container.items[slot] = template.create();
             }
         }
         if let Some(loot) = components.get(CONTAINER_LOOT) {
