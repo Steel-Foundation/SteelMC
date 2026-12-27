@@ -15,6 +15,7 @@ use steel_utils::{BlockPos, BlockStateId};
 use crate::behavior::context::{InteractionResult, UseOnContext};
 use crate::behavior::items::block_item::SurvivalCheck;
 use crate::behavior::{BlockItem, ItemBehavior, StandingAndWallBlockItem};
+use crate::entity::entities::ItemEntity;
 use crate::world::{LevelReader as _, World};
 
 /// Behavior for hanging sign items that place hanging sign blocks.
@@ -120,5 +121,9 @@ impl ItemBehavior for HangingSignItem {
                     .get_placement_state(context, can_place_hanging_sign)
             },
         )
+    }
+
+    fn on_destroyed(&self, item_entity: &ItemEntity) {
+        self.base.on_destroyed(item_entity);
     }
 }

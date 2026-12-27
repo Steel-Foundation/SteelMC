@@ -3,6 +3,7 @@ use steel_registry::blocks::BlockRef;
 
 use crate::behavior::item_utils::get_player_pov_hit_result;
 use crate::behavior::{BlockItem, InteractionResult, ItemBehavior, UseItemContext, UseOnContext};
+use crate::entity::entities::ItemEntity;
 use crate::world::ClipFluid;
 
 /// blockitem behavior for lily pad and frog spawn.
@@ -38,5 +39,9 @@ impl ItemBehavior for PlaceOnWaterBlockItem {
             world: context.world,
             inv: context.inv.clone(),
         })
+    }
+
+    fn on_destroyed(&self, item_entity: &ItemEntity) {
+        self.base.on_destroyed(item_entity);
     }
 }

@@ -7,6 +7,7 @@ use steel_registry::{
 
 use crate::behavior::items::BlockItem;
 use crate::behavior::{InteractionResult, ItemBehavior, UseOnContext};
+use crate::entity::entities::ItemEntity;
 
 /// Behavior for buckets that place a solid block, such as powder snow.
 #[item_behavior]
@@ -46,5 +47,9 @@ impl ItemBehavior for SolidBucketItem {
         }
 
         result
+    }
+
+    fn on_destroyed(&self, item_entity: &ItemEntity) {
+        self.base.on_destroyed(item_entity);
     }
 }
