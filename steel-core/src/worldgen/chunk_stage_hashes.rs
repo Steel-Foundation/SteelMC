@@ -40,8 +40,8 @@ use crate::chunk::chunk_pyramid::{ChunkStep, GENERATION_PYRAMID};
 use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
 use crate::chunk::light::{
     BlockLightChunkEdgeChecks, DATA_LAYER_SIZE, LightCacheLayout, LightCacheSetupRadius,
-    LightLayer, LightSection, LightSectionRange, LightWorkset, SkyLightChunkEdgeChecks,
-    propagate_block_light_chunk, propagate_sky_light_chunk,
+    LightChunkAccess, LightLayer, LightSection, LightSectionRange, LightWorkset,
+    SkyLightChunkEdgeChecks, propagate_block_light_chunk, propagate_sky_light_chunk,
 };
 use crate::chunk::paletted_container::BiomePalette;
 use crate::chunk::section::{ChunkSection, Sections};
@@ -113,13 +113,14 @@ const GENERATE_STRUCTURES: bool = true;
 /// Max block-level diffs to show per chunk before truncating.
 const MAX_DIFFS_PER_CHUNK: usize = 30;
 
-/// Set specific chunk coordinates to test only those chunks.
-/// When non-empty, only these chunks are generated and checked (ignores the JSON list).
+/// Restricts comparisons to these coordinates in the fixture.
+/// Features and Light retain the fixture's generation scope.
 /// Example: &[(24, 35)] to debug a single failing chunk.
 /// Prefer `STEEL_HASH_DEBUG_CLUSTER` for light failures because fixtures are
 /// captured after the extractor lights whole sampled clusters.
 const DEBUG_CHUNKS: &[(i32, i32)] = &[];
 const DEBUG_CLUSTER_ENV: &str = "STEEL_HASH_DEBUG_CLUSTER";
+const DEBUG_CLUSTER_WIDTH: i32 = 10;
 const DEBUG_CHUNK_ENV: &str = "STEEL_HASH_DEBUG_CHUNK";
 const DEBUG_DIMENSION_ENV: &str = "STEEL_HASH_DEBUG_DIMENSION";
 const DEBUG_STAGE_ENV: &str = "STEEL_HASH_DEBUG_STAGE";
@@ -189,8 +190,8 @@ fn debug_chunk_filter() -> Option<FxHashSet<(i32, i32)>> {
             panic!("{DEBUG_CLUSTER_ENV} chunk_z is not an i32: {z}");
         };
 
-        for dx in 0..10 {
-            for dz in 0..10 {
+        for dx in 0..DEBUG_CLUSTER_WIDTH {
+            for dz in 0..DEBUG_CLUSTER_WIDTH {
                 chunks.insert((origin_x + dx, origin_z + dz));
             }
         }
@@ -376,6 +377,23 @@ fn compute_block_hash(sections: &Sections) -> String {
 struct ChunkBlockData {
     /// Sections, each None (all air) or Some(4096 state IDs in YZX order).
     sections: Vec<Option<Vec<i32>>>,
+}
+
+impl ChunkBlockData {
+    fn hash(&self) -> String {
+        let mut ctx = md5::Context::new();
+        for section in &self.sections {
+            if let Some(state_ids) = section {
+                for id in state_ids {
+                    ctx.consume(id.to_be_bytes());
+                }
+            } else {
+                ctx.consume([0u8]);
+            }
+        }
+
+        format!("{:x}", ctx.finalize())
+    }
 }
 
 /// Loads binary reference block data for a given stage and dimension.
@@ -1079,7 +1097,14 @@ fn propagate_light_for_positions(
                 let center_chunk = cached_chunk.chunk_pos == center;
                 let initialized = initialized_positions.contains(&key);
                 let lit = lit_positions.contains(&key);
-                (center_chunk || initialized, center_chunk || lit)
+
+                if center_chunk || lit {
+                    LightChunkAccess::Sources
+                } else if initialized {
+                    LightChunkAccess::Propagation
+                } else {
+                    LightChunkAccess::Unavailable
+                }
             },
         ) else {
             panic!("required light-stage chunk is missing for ({chunk_x}, {chunk_z})");
@@ -1252,9 +1277,27 @@ fn chunk_stage_hashes_inner() {
         } else {
             dim_data.chunks.iter().collect()
         };
+        if test_entries.is_empty() {
+            continue;
+        }
+
         test_entries.sort_unstable_by_key(|entry| (entry.x, entry.z));
-        let tracked_positions: FxHashSet<(i32, i32)> = test_entries
+
+        let retain_fixture_scope = debug_stage
+            .as_deref()
+            .map_or(includes_features || includes_light, |stage| {
+                matches!(stage, FEATURE_STAGE | LIGHT_STAGE)
+            });
+
+        let tracked_positions: FxHashSet<(i32, i32)> = dim_data
+            .chunks
             .iter()
+            .filter(|entry| {
+                retain_fixture_scope
+                    || debug_filter
+                        .as_ref()
+                        .is_none_or(|filter| filter.contains(&(entry.x, entry.z)))
+            })
             .map(|entry| (entry.x, entry.z))
             .collect();
 
@@ -1266,7 +1309,7 @@ fn chunk_stage_hashes_inner() {
 
         // 17×17 around each test chunk feeds STRUCTURE_REFERENCES.
         let mut starts_positions: FxHashSet<(i32, i32)> =
-            FxHashSet::with_capacity_and_hasher(test_entries.len() * 289, FxBuildHasher);
+            FxHashSet::with_capacity_and_hasher(tracked_positions.len() * 289, FxBuildHasher);
         let light_stage_has_entries = test_entries
             .iter()
             .any(|entry| entry.stages.contains_key(LIGHT_STAGE));
@@ -1311,10 +1354,7 @@ fn chunk_stage_hashes_inner() {
         let reference_target_positions = if includes_features {
             sorted_positions(&feature_carver_positions)
         } else {
-            test_entries
-                .iter()
-                .map(|entry| (entry.x, entry.z))
-                .collect::<Vec<_>>()
+            sorted_positions(&tracked_positions)
         };
         if GENERATE_STRUCTURES {
             for &(target_x, target_z) in &reference_target_positions {
@@ -1459,10 +1499,18 @@ fn chunk_stage_hashes_inner() {
                 let Some(context) = &feature_context else {
                     panic!("features stage missing worldgen context");
                 };
-                let feature_stage_positions = stage_entries
+                let mut feature_stage_positions = dim_data
+                    .chunks
                     .iter()
-                    .map(|(x, z, _)| (*x, *z))
+                    .filter(|entry| {
+                        tracked_positions.contains(&(entry.x, entry.z))
+                            && entry.stages.contains_key(FEATURE_STAGE)
+                    })
+                    .map(|entry| (entry.x, entry.z))
                     .collect::<Vec<_>>();
+
+                feature_stage_positions.sort_unstable();
+
                 generate_features_for_positions(
                     &feature_stage_positions,
                     &mut generated_feature_positions,
@@ -1591,6 +1639,17 @@ fn chunk_stage_hashes_inner() {
                         reference_blocks
                             .as_ref()
                             .and_then(|refs| refs.get(&(chunk_x, chunk_z)))
+                            .filter(|ref_data| {
+                                let reference_hash = ref_data.hash();
+                                if reference_hash == expected_hash {
+                                    return true;
+                                }
+                                eprintln!(
+                                    "[{dim_short}/{stage}] ({chunk_x},{chunk_z}) block dump hash \
+                                     {reference_hash} differs from fixture {expected_hash}, skipping block diff"
+                                );
+                                false
+                            })
                             .map(|ref_data| {
                                 if stage == FEATURE_STAGE {
                                     let Some(holders) = &feature_holders else {

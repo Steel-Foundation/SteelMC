@@ -8,8 +8,8 @@ use crate::chunk::{
     chunk_holder_cache::ChunkHolderCache,
     chunk_pyramid::ChunkStep,
     light::{
-        BlockLightChunkEdgeChecks, LightCacheLayout, LightCacheSetupRadius, LightLayer,
-        LightSectionRange, LightWorkset, SkyLightChunkEdgeChecks,
+        BlockLightChunkEdgeChecks, LightCacheLayout, LightCacheSetupRadius, LightChunkAccess,
+        LightLayer, LightSectionRange, LightWorkset, SkyLightChunkEdgeChecks,
         propagate_block_light_chunk_with_caches, propagate_sky_light_chunk_with_caches,
     },
     status::ChunkStatus,
@@ -64,19 +64,17 @@ fn run_light_stage(
         layout,
         LightCacheSetupRadius::Full,
         true,
-        |pos| {
-            let holder = cache.try_get(pos.0.x, pos.0.y)?;
-            holder
-                .try_chunk(ChunkStatus::InitializeLight)
-                .is_some()
-                .then(|| Arc::clone(holder))
-        },
+        |pos| cache.try_get(pos.0.x, pos.0.y).cloned(),
         |cached_chunk, holder, _chunk| {
-            let status = holder.published_status();
-            let center_chunk = cached_chunk.chunk_pos == center;
-            let initialized = status.is_some_and(|status| status >= ChunkStatus::InitializeLight);
-            let lit = status.is_some_and(|status| status >= ChunkStatus::Light);
-            (center_chunk || initialized, center_chunk || lit)
+            if cached_chunk.chunk_pos == center {
+                return LightChunkAccess::Sources;
+            }
+
+            match holder.published_status() {
+                Some(status) if status >= ChunkStatus::Light => LightChunkAccess::Sources,
+                Some(ChunkStatus::InitializeLight) => LightChunkAccess::Propagation,
+                _ => LightChunkAccess::Unavailable,
+            }
         },
     ) else {
         panic!("required light-stage chunk is missing");

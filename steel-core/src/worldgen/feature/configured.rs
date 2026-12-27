@@ -79,7 +79,6 @@ impl FeatureDecorationRunner {
             ConfiguredFeatureKind::BonusChest => place_bonus_chest,
             ConfiguredFeatureKind::ChorusPlant => place_chorus_plant,
             ConfiguredFeatureKind::CoralClaw { .. } => place_coral_claw,
-            ConfiguredFeatureKind::CoralMushroom => place_coral_mushroom,
             ConfiguredFeatureKind::CoralTree { .. } => place_coral_tree,
             ConfiguredFeatureKind::Crevasse(_) => place_crevasse,
             ConfiguredFeatureKind::DeltaFeature(_) => place_delta_feature,
@@ -681,7 +680,7 @@ fn place_coral_claw(
     context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
-    let ConfiguredFeatureKind::CoralClaw { .. } = kind else {
+    let ConfiguredFeatureKind::CoralClaw { feature } = kind else {
         panic!("coral_claw placer received wrong configured feature kind");
     };
     FeatureDecorationRunner::place_coral_claw_feature(
@@ -689,21 +688,7 @@ fn place_coral_claw(
         context.registry,
         context.random,
         context.origin,
-    )
-}
-
-fn place_coral_mushroom(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
-    kind: &ConfiguredFeatureKind,
-) -> bool {
-    let ConfiguredFeatureKind::CoralMushroom = kind else {
-        panic!("coral_mushroom placer received wrong configured feature kind");
-    };
-    FeatureDecorationRunner::place_coral_mushroom_feature(
-        context.region,
-        context.registry,
-        context.random,
-        context.origin,
+        feature,
     )
 }
 
@@ -711,7 +696,7 @@ fn place_coral_tree(
     context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
-    let ConfiguredFeatureKind::CoralTree { .. } = kind else {
+    let ConfiguredFeatureKind::CoralTree { feature } = kind else {
         panic!("coral_tree placer received wrong configured feature kind");
     };
     FeatureDecorationRunner::place_coral_tree_feature(
@@ -719,6 +704,7 @@ fn place_coral_tree(
         context.registry,
         context.random,
         context.origin,
+        feature,
     )
 }
 

@@ -1,10 +1,14 @@
 use smallvec::SmallVec;
 
-use steel_utils::{DowncastType, DowncastTypeKey};
+use steel_registry::vanilla_menu_types;
+use steel_utils::{Downcast as _, DowncastType, DowncastTypeKey};
 
 use super::generic_9x_menu::menu_type_for_rows;
 use crate::{
-    block_entity::SharedBlockEntity,
+    block_entity::{
+        SharedBlockEntity,
+        entities::{CHEST_SLOTS, JukeboxBlockEntity},
+    },
     inventory::{menu::GRID_WIDTH, prelude::*},
     player::player_inventory::PlayerInventory,
 };
@@ -17,10 +21,55 @@ pub(crate) fn block_chest(
     containers: SmallVec<[ContainerRef; 2]>,
     slots_per_container: usize,
 ) -> Menu {
-    let mut builder = MenuBuilder::new(
-        menu_type_for_rows(containers.len() * slots_per_container / GRID_WIDTH),
+    build_chest_menu(
+        inventory,
         container_id,
-    );
+        owners,
+        containers,
+        slots_per_container,
+        None,
+    )
+}
+
+/// Builds the playlist screen over the single chest above the jukebox.
+pub(crate) fn jukebox_chest(
+    inventory: Shared<PlayerInventory>,
+    container_id: u8,
+    owners: SmallVec<[SharedBlockEntity; 2]>,
+    containers: SmallVec<[ContainerRef; 2]>,
+    jukebox: SharedBlockEntity,
+) -> Menu {
+    build_chest_menu(
+        inventory,
+        container_id,
+        owners,
+        containers,
+        CHEST_SLOTS,
+        Some(jukebox),
+    )
+}
+
+fn build_chest_menu(
+    inventory: Shared<PlayerInventory>,
+    container_id: u8,
+    owners: SmallVec<[SharedBlockEntity; 2]>,
+    containers: SmallVec<[ContainerRef; 2]>,
+    slots_per_container: usize,
+    jukebox: Option<SharedBlockEntity>,
+) -> Menu {
+    let playlist_position = jukebox
+        .as_ref()
+        .and_then(|entity| entity.downcast_ref::<JukeboxBlockEntity>())
+        .map(JukeboxBlockEntity::playlist_menu_position);
+    let menu_type = if playlist_position.is_some() {
+        &vanilla_menu_types::JUKEBOX
+    } else {
+        menu_type_for_rows(containers.len() * slots_per_container / GRID_WIDTH)
+    };
+
+    let mut builder = MenuBuilder::new(menu_type, container_id);
+    let jukebox_playlist = jukebox.zip(playlist_position.map(|initial| builder.data_slot(initial)));
+
     let mut sections = containers
         .iter()
         .map(|container| builder.section(container, slots_per_container));
@@ -34,6 +83,7 @@ pub(crate) fn block_chest(
     builder.build(BlockChestKind {
         owners,
         containers,
+        jukebox_playlist,
         opened: false,
     })
 }
@@ -41,6 +91,7 @@ pub(crate) fn block_chest(
 struct BlockChestKind {
     owners: SmallVec<[SharedBlockEntity; 2]>,
     containers: SmallVec<[ContainerRef; 2]>,
+    jukebox_playlist: Option<(SharedBlockEntity, DataSlot)>,
     opened: bool,
 }
 
@@ -67,6 +118,19 @@ impl MenuKind for BlockChestKind {
         self.opened = true;
         for owner in &self.owners {
             owner.start_open(player);
+        }
+    }
+
+    fn on_tick(
+        &mut self,
+        behavior: &mut MenuBehavior,
+        _guard: &mut ContainerLockGuard,
+        _player: &Player,
+    ) {
+        if let Some((entity, slot)) = &self.jukebox_playlist
+            && let Some(jukebox) = entity.downcast_ref::<JukeboxBlockEntity>()
+        {
+            slot.set(behavior, jukebox.playlist_menu_position());
         }
     }
 

@@ -142,9 +142,16 @@ impl SkyLightPropagationContext<'_, '_, '_> {
             );
             let neighbor_section_pos =
                 SectionPos::new(neighbor_chunk_pos.0.x, section_y, neighbor_chunk_pos.0.y);
-            if !self.light.has_non_missing_section(neighbor_section_pos) {
+
+            if !self
+                .layout
+                .section_slot(neighbor_section_pos)
+                .is_some_and(|slot| self.light.light_sources_enabled(slot))
+                || !self.light.has_non_missing_section(neighbor_section_pos)
+            {
                 continue;
             }
+
             if !self.light.has_light_data_section(current_section_pos)
                 && !self.light.has_light_data_section(neighbor_section_pos)
             {

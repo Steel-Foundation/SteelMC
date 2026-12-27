@@ -8,8 +8,9 @@ use steel_utils::{BlockPos, BlockStateId, ChunkPos, SectionPos};
 
 use super::{
     CachedLightBlock, CachedLightChunk, ChunkLightData, ChunkLightLayerStorage,
-    LightCacheChunkScope, LightCacheLayout, LightCacheSetupRadius, LightChunkSlotArray, LightLayer,
-    LightSection, LightSectionData, LightSectionSlotArray, LightUpdateNotificationCache,
+    LIGHT_CACHE_CHUNK_SLOTS, LightCacheChunkScope, LightCacheLayout, LightCacheSetupRadius,
+    LightChunkSlotArray, LightLayer, LightSection, LightSectionData, LightSectionSlotArray,
+    LightUpdateNotificationCache,
 };
 use crate::chunk::{Chunk, chunk_holder::ChunkHolder, section::ChunkSection, status::ChunkStatus};
 
@@ -34,9 +35,28 @@ pub struct LightWorkset {
     chunks: LightChunkSlotArray<LightWorksetChunk>,
 }
 
+/// Access available to one chunk column during light propagation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LightChunkAccess {
+    /// omit the chunk from the workset
+    Unavailable,
+    /// use the chunk blocks and section emptiness
+    Sections,
+    /// also store light propagated through the column before its own sources are enabled
+    Propagation,
+    /// also use the column own light sources and reconcile its lit edges
+    Sources,
+}
+
+impl LightChunkAccess {
+    const fn can_write_light(self) -> bool {
+        matches!(self, Self::Propagation | Self::Sources)
+    }
+}
+
 struct LightWorksetChunk {
     holder: Arc<ChunkHolder>,
-    section_readable: bool,
+    access: LightChunkAccess,
     light_writable: bool,
 }
 
@@ -55,19 +75,22 @@ impl LightWorkset {
             relaxed,
             &mut chunk_for_lighting,
             |_, _, chunk| {
-                let usable = can_use_chunk(chunk);
-                (usable, usable)
+                if can_use_chunk(chunk) {
+                    LightChunkAccess::Sources
+                } else {
+                    LightChunkAccess::Unavailable
+                }
             },
         )
     }
 
-    /// Creates a scoped cache window with separate section-read and light-write admission.
+    /// Creates a cache window with per-column access to sections, light data and sources.
     pub fn setup_with_scopes(
         layout: LightCacheLayout,
         radius: LightCacheSetupRadius,
         relaxed: bool,
         mut chunk_for_lighting: impl FnMut(ChunkPos) -> Option<Arc<ChunkHolder>>,
-        mut can_use_chunk: impl FnMut(CachedLightChunk, &ChunkHolder, &Chunk) -> (bool, bool),
+        mut chunk_access: impl FnMut(CachedLightChunk, &ChunkHolder, &Chunk) -> LightChunkAccess,
     ) -> Result<Self, LightWorksetSetupError> {
         let mut chunks = LightChunkSlotArray::new();
 
@@ -81,17 +104,20 @@ impl LightWorkset {
             let Some(chunk) = holder.try_chunk(ChunkStatus::Empty) else {
                 continue;
             };
-            let (section_readable, light_writable) = can_use_chunk(cached_chunk, &holder, chunk);
-            let light_writable =
-                light_writable && cached_chunk.scope == LightCacheChunkScope::Inner;
-            if !section_readable && !light_writable {
+
+            let access = chunk_access(cached_chunk, &holder, chunk);
+            if access == LightChunkAccess::Unavailable {
                 continue;
             }
+
+            // Light from the center chunk cannot reach the outer ring.
+            let light_writable =
+                access.can_write_light() && cached_chunk.scope == LightCacheChunkScope::Inner;
             chunks.insert(
                 cached_chunk,
                 LightWorksetChunk {
                     holder,
-                    section_readable,
+                    access,
                     light_writable,
                 },
             );
@@ -115,9 +141,7 @@ impl LightWorkset {
     /// Returns whether a cached chunk was admitted for section reads.
     #[must_use]
     pub fn can_read_sections(&self, cached_chunk: CachedLightChunk) -> bool {
-        self.chunks
-            .get(cached_chunk)
-            .is_some_and(|chunk| chunk.section_readable)
+        self.chunks.get(cached_chunk).is_some()
     }
 
     /// Returns whether a cached chunk was admitted for light writes.
@@ -135,27 +159,30 @@ impl LightWorkset {
     pub fn with_chunk_read_cache<R>(&self, f: impl FnOnce(&LightChunkReadCache<'_>) -> R) -> R {
         let mut chunks = LightChunkSlotArray::new();
         let mut light_chunks = LightChunkSlotArray::new();
+        let mut source_columns = [false; LIGHT_CACHE_CHUNK_SLOTS];
 
-        for chunk_slot in 0..self.chunks.slot_count() {
+        for (chunk_slot, sources_enabled) in source_columns.iter_mut().enumerate() {
             let Some(workset_chunk) = self.chunks.get_slot(chunk_slot) else {
                 continue;
             };
-            if workset_chunk.section_readable
-                && let Some(chunk) = workset_chunk.holder.try_chunk(ChunkStatus::Empty)
-            {
-                chunks.insert_slot(chunk_slot, chunk);
-            }
-            if workset_chunk.light_writable
-                && let Some(chunk) = workset_chunk.holder.try_chunk(ChunkStatus::Empty)
-            {
+
+            let Some(chunk) = workset_chunk.holder.try_chunk(ChunkStatus::Empty) else {
+                continue;
+            };
+
+            chunks.insert_slot(chunk_slot, chunk);
+            if workset_chunk.light_writable {
                 light_chunks.insert_slot(chunk_slot, chunk);
             }
+
+            *sources_enabled = workset_chunk.access == LightChunkAccess::Sources;
         }
 
         let cache = LightChunkReadCache {
             layout: self.layout,
             chunks,
             light_chunks,
+            source_columns,
         };
         f(&cache)
     }
@@ -184,6 +211,7 @@ pub struct LightChunkReadCache<'a> {
     layout: LightCacheLayout,
     chunks: LightChunkSlotArray<&'a Chunk>,
     light_chunks: LightChunkSlotArray<&'a Chunk>,
+    source_columns: [bool; LIGHT_CACHE_CHUNK_SLOTS],
 }
 
 impl LightChunkReadCache<'_> {
@@ -281,6 +309,7 @@ impl LightChunkReadCache<'_> {
             layer,
             chunks,
             sections,
+            source_columns: self.source_columns,
             removed_missing_sections: LightSectionSlotArray::new(self.layout),
             edits,
         };
@@ -448,6 +477,7 @@ pub struct LightLayerEdit<'a> {
     layer: LightLayer,
     chunks: LightChunkSlotArray<RwLockWriteGuard<'a, ChunkLightData>>,
     sections: LightSectionSlotArray<LightSectionEditEntry>,
+    source_columns: [bool; LIGHT_CACHE_CHUNK_SLOTS],
     removed_missing_sections: LightSectionSlotArray<StoredLightSectionEdit>,
     edits: Vec<LightSectionEdit>,
 }
@@ -463,6 +493,11 @@ impl LightLayerEdit<'_> {
     #[must_use]
     pub const fn layer(&self) -> LightLayer {
         self.layer
+    }
+
+    /// Returns whether light sources in the column of a cached section are enabled.
+    pub(super) const fn light_sources_enabled(&self, section_slot: usize) -> bool {
+        self.source_columns[section_slot % LIGHT_CACHE_CHUNK_SLOTS]
     }
 
     /// Returns an edited light value for a cached light block.
@@ -593,30 +628,6 @@ impl LightLayerEdit<'_> {
         section.section = take_internal_section(&mut section.section);
         section.dirty |= was_present;
         was_present
-    }
-
-    /// Replaces one cached chunk column's layer sections with fresh missing sections.
-    ///
-    /// Initial chunk lighting lights into a fresh center layer, so previous
-    /// neighbor-written data cannot become the center chunk's canonical light.
-    pub fn reset_chunk_sections_to_missing(&mut self, chunk_pos: ChunkPos) -> bool {
-        let Some(cached_chunk) = self.layout.cached_chunk(chunk_pos) else {
-            return false;
-        };
-        if self.chunks.get_slot(cached_chunk.chunk_slot).is_none() {
-            return false;
-        }
-
-        let mut reset_any = false;
-        for section_y in
-            self.layout.range().min_section_y()..self.layout.range().max_section_y_exclusive()
-        {
-            let section_pos = SectionPos::new(chunk_pos.0.x, section_y, chunk_pos.0.y);
-            if self.set_section_missing(section_pos) {
-                reset_any = true;
-            }
-        }
-        reset_any
     }
 
     /// Removes missing sky sections from the temporary edit cache.
@@ -1335,7 +1346,13 @@ mod tests {
                     None
                 }
             },
-            |cached_chunk, _, _| (true, cached_chunk.chunk_pos == center),
+            |cached_chunk, _, _| {
+                if cached_chunk.chunk_pos == center {
+                    LightChunkAccess::Sources
+                } else {
+                    LightChunkAccess::Sections
+                }
+            },
         ) else {
             panic!("relaxed setup should accept missing neighbors");
         };

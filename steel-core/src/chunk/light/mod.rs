@@ -210,7 +210,7 @@ pub use storage::{
 };
 pub(crate) use work_gate::{LightWorkWindowGate, LightWorkWindowReservation};
 pub use workset::{
-    LightChunkReadCache, LightLayerEdit, LightSectionReadCache, LightWorkset,
+    LightChunkAccess, LightChunkReadCache, LightLayerEdit, LightSectionReadCache, LightWorkset,
     LightWorksetSetupError,
 };
 
