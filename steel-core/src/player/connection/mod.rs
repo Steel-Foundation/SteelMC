@@ -24,6 +24,10 @@ pub use java::{
 };
 pub(crate) use java::{ScheduledPacketExecution, ScheduledPlayPacket};
 
+/// Capacity of each buffered socket half 32 KiB avoids syscall overhead on large
+/// chunk writes at the cost of 64 KiB per connection.
+pub const NETWORK_IO_BUFFER_SIZE: usize = 32 * 1024;
+
 /// Client-side settings sent via `SClientInformation` packet.
 /// This is stored separately from the packet struct to allow default initialization.
 #[derive(Debug, Clone)]
