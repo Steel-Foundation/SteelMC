@@ -1,6 +1,9 @@
 //! Typed, plugin-extensible recipe registries and vanilla recipe data.
 
+mod brewing;
 mod crafting;
+mod display;
+mod display_set;
 mod ingredient;
 mod properties;
 mod property_sets;
@@ -14,12 +17,15 @@ mod types;
 #[path = "../generated/vanilla_slot_display_types.rs"]
 pub mod vanilla_slot_display_types;
 
+pub use brewing::{BrewingInput, BrewingRecipe, PotionIngredient};
 pub use crafting::{
     BannerDuplicateRecipe, BookCloningRecipe, CraftingInput, CraftingRecipe, DecoratedPotRecipe,
     DyeRecipe, FireworkRocketRecipe, FireworkStarFadeRecipe, FireworkStarRecipe, ImbueRecipe,
     MapExtendingRecipe, MapRecipeData, PositionedCraftingInput, RepairItemRecipe, ShapedRecipe,
     ShapelessRecipe, ShieldDecorationRecipe, TransmuteRecipe,
 };
+pub use display::{RecipeDisplay, SlotDisplay, vanilla_recipe_display_types};
+pub use display_set::{RecipeDisplayEntry, RecipeDisplaySet};
 pub use ingredient::Ingredient;
 pub use properties::{
     CookingBookCategory, CraftingBookCategory, PlacementInfo, RecipeBookCategory,

@@ -7,12 +7,21 @@ use rustc_hash::FxHashMap;
 
 use steel_utils::{DowncastType, DowncastTypeKey, ErasedType, Identifier};
 
-use super::RecipeProperties;
+use super::{RecipeDisplay, RecipeProperties};
+use crate::items::ItemRegistry;
 
 /// Passive data stored by a recipe.
 pub trait RecipeData: ErasedType + Debug + Send + Sync + 'static {
     fn properties(&self) -> Option<&RecipeProperties> {
         None
+    }
+
+    fn display(
+        &self,
+        _recipe_type: RecipeTypeEntryRef,
+        _items: &ItemRegistry,
+    ) -> Vec<RecipeDisplay> {
+        Vec::new()
     }
 }
 
@@ -243,8 +252,8 @@ pub mod vanilla_recipe_types {
 
     use super::{RecipeType, RecipeTypeRegistry};
     use crate::recipe::{
-        CookingRecipe, CraftingInput, CraftingRecipe, SingleItemRecipeInput, SmithingRecipe,
-        SmithingRecipeInput, StonecuttingRecipe,
+        BrewingInput, BrewingRecipe, CookingRecipe, CraftingInput, CraftingRecipe,
+        SingleItemRecipeInput, SmithingRecipe, SmithingRecipeInput, StonecuttingRecipe,
     };
 
     const fn cooking_type(key: &'static str) -> RecipeType<CookingRecipe, SingleItemRecipeInput> {
@@ -264,6 +273,8 @@ pub mod vanilla_recipe_types {
         RecipeType::new(Identifier::vanilla_static("stonecutting"));
     pub static SMITHING: RecipeType<SmithingRecipe, SmithingRecipeInput> =
         RecipeType::new(Identifier::vanilla_static("smithing"));
+    pub static BREWING: RecipeType<BrewingRecipe, BrewingInput> =
+        RecipeType::new(Identifier::vanilla_static("brewing"));
 
     pub(crate) fn register(registry: &mut RecipeTypeRegistry) {
         registry.register(&CRAFTING);
@@ -273,5 +284,6 @@ pub mod vanilla_recipe_types {
         registry.register(&CAMPFIRE_COOKING);
         registry.register(&STONECUTTING);
         registry.register(&SMITHING);
+        registry.register(&BREWING);
     }
 }
