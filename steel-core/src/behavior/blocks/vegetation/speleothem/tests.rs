@@ -15,7 +15,7 @@ struct TestProjectile {
     projectile_base: ProjectileBase,
     entity_type: EntityTypeRef,
 }
- 
+
 impl TestProjectile {
     fn new(entity_type: EntityTypeRef, velocity: DVec3) -> Self {
         let projectile = Self {
