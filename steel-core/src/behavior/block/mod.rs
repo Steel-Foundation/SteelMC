@@ -619,6 +619,11 @@ pub trait BlockBehavior: Send + Sync {
         false
     }
 
+    /// returns whether this block belongs to the speleothem class hierarchy
+    fn is_speleothem(&self) -> bool {
+        false
+    }
+
     /// Returns this state's direction-independent redstone signal strength.
     fn get_own_signal(
         &self,

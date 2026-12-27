@@ -28,6 +28,7 @@ use steel_protocol::packets::game::{
     LastSeenMessagesUpdate, MessageSignature, SChat, SChatAck, SChatCommand, SChatCommandSigned,
     SChatSessionUpdate,
 };
+use steel_registry::vanilla_game_rules::SEND_COMMAND_FEEDBACK;
 use steel_utils::TICKS_PER_SECOND;
 use steel_utils::text::DisplayResolutor;
 use steel_utils::translations;
@@ -577,6 +578,10 @@ impl Player {
     /// Sends a system message to the player.
     pub fn send_message(&self, text: &TextComponent) {
         self.send_packet(CSystemChat::new(text, false, self));
+    }
+
+    pub(crate) fn accepts_command_feedback(&self) -> bool {
+        self.get_world().get_game_rule(&SEND_COMMAND_FEEDBACK)
     }
 
     /// Sends an overlay system message to the player

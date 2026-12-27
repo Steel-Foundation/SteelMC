@@ -3,6 +3,7 @@ use std::{
     fmt::Debug,
     hash::Hash,
     io::{Result, Write},
+    iter::from_fn,
     marker::PhantomData,
     mem,
     sync::{
@@ -201,6 +202,7 @@ pub struct HeterogeneousPalette<V: Hash + Eq + Copy + Default, const DIM: usize>
     index_by_value: FxHashMap<V, usize>,
     indices: Box<[u64]>,
     bits: u8,
+    min_packet_bits: u8,
     _dim: PhantomData<[(); DIM]>,
 }
 
@@ -670,7 +672,59 @@ impl<V: PaletteCellValue, const DIM: usize> PalettedContainer<V, DIM> {
             index_by_value,
             indices: indices.into_boxed_slice(),
             bits,
+            min_packet_bits: 0,
             _dim: PhantomData,
+        })
+    }
+
+    fn pack_runs(flat: &[V], bits: u8, index_for: impl Fn(V) -> u64) -> Box<[u64]> {
+        let bits_per_index = usize::from(bits);
+        let per_word = BITS_PER_WORD / bits_per_index;
+
+        let mut indices = vec![0u64; flat.len().div_ceil(per_word)];
+        let repeating_index = u64::MAX / ((1u64 << bits) - 1);
+
+        for (start, end, value) in Self::runs(flat) {
+            let index = index_for(value);
+            let offset = start * bits_per_index;
+
+            if end - start == 1 {
+                indices[offset / BITS_PER_WORD] |= index << (offset % BITS_PER_WORD);
+                continue;
+            }
+
+            let pattern = index * repeating_index;
+            let end_offset = end * bits_per_index;
+            let first = offset / BITS_PER_WORD;
+            let last = (end_offset - 1) / BITS_PER_WORD;
+            let first_mask = u64::MAX << (offset % BITS_PER_WORD);
+            let last_mask =
+                u64::MAX >> ((BITS_PER_WORD - end_offset % BITS_PER_WORD) % BITS_PER_WORD);
+            if first == last {
+                indices[first] |= pattern & first_mask & last_mask;
+            } else {
+                indices[first] |= pattern & first_mask;
+                indices[first + 1..last].fill(pattern);
+                indices[last] |= pattern & last_mask;
+            }
+        }
+
+        indices.into_boxed_slice()
+    }
+
+    fn runs(flat: &[V]) -> impl Iterator<Item = (usize, usize, V)> + '_ {
+        let mut start = 0;
+        from_fn(move || {
+            let value = *flat.get(start)?;
+            let mut end = start + 1;
+            while end < flat.len() && flat[end] == value {
+                end += 1;
+            }
+
+            let run = (start, end, value);
+            start = end;
+
+            Some(run)
         })
     }
 
@@ -836,9 +890,11 @@ impl<V: PaletteCellValue, const DIM: usize> PalettedContainer<V, DIM> {
             }
             Self::Heterogeneous(data) => {
                 let original = data.set(x, y, z, value);
-                if data.palette.len() == 1 {
+
+                if data.palette.len() == 1 && data.min_packet_bits == 0 {
                     *self = Self::Homogeneous(data.palette[0].0);
                 }
+
                 original
             }
             Self::Building(cube) => {
@@ -873,7 +929,9 @@ impl<V: PaletteCellValue, const DIM: usize> PalettedContainer<V, DIM> {
                 // writeFixedSizeLongArray(new long[0]) writes nothing
             }
             Self::Heterogeneous(data) => {
-                let (bits, mode) = Self::calculate_strategy(data.palette.len());
+                let entry_bits = ceil_log2(data.palette.len()).max(data.min_packet_bits);
+                let (bits, mode) = Self::calculate_strategy(entry_bits);
+
                 // Packed first, so a broken palette fails before anything is written.
                 let mut buffer = [0; encode::MAX_PACKED_BYTES];
                 let packed = match mode {
@@ -940,12 +998,13 @@ impl<V: PaletteCellValue, const DIM: usize> PalettedContainer<V, DIM> {
         Ok(())
     }
 
-    /// Index width and palette kind for a container with several values.
-    fn calculate_strategy(count: usize) -> (u8, PaletteMode)
+    /// Packet palette kind and width for a container with packed indices.
+    fn calculate_strategy(entry_bits: u8) -> (u8, PaletteMode)
     where
         V: ToGlobalId,
     {
-        let bits = ceil_log2(count).max(V::MIN_PALETTE_BITS);
+        let bits = entry_bits.max(V::MIN_PALETTE_BITS);
+
         if bits <= MAX_PALETTE_BITS {
             (bits, PaletteMode::Section)
         } else {
@@ -976,6 +1035,51 @@ pub type BlockPalette = PalettedContainer<BlockStateId, 16>;
 pub type BiomePalette = PalettedContainer<u16, 16>;
 /// A palette container for the biomes sampled during generation, one per quart.
 pub type NoiseBiomePalette = PalettedContainer<u16, 4>;
+
+/// Assigns local IDs in the order biomes are written during zoom.
+pub(crate) struct BiomePaletteBuilder {
+    palette: Vec<(u16, u16)>,
+    index_by_value: FxHashMap<u16, usize>,
+}
+
+impl BiomePaletteBuilder {
+    pub(crate) fn new(initial_biome: u16) -> Self {
+        Self {
+            palette: vec![(initial_biome, 0)],
+            index_by_value: [(initial_biome, 0)].into_iter().collect(),
+        }
+    }
+
+    pub(crate) fn index_for_blocks(&mut self, biome: u16, count: u16) -> u16 {
+        let index = *self.index_by_value.entry(biome).or_insert_with(|| {
+            let index = self.palette.len();
+            self.palette.push((biome, 0));
+
+            index
+        });
+
+        self.palette[index].1 += count;
+
+        index as u16
+    }
+
+    pub(crate) fn finish(
+        self,
+        cells: &Cube<u16, { BiomePalette::SIZE }>,
+        possible_biomes: usize,
+    ) -> BiomePalette {
+        let bits = storage_bits(self.palette.len());
+
+        BiomePalette::Heterogeneous(HeterogeneousPalette {
+            palette: self.palette,
+            index_by_value: self.index_by_value,
+            indices: BiomePalette::pack_runs(cells.as_flattened().as_flattened(), bits, u64::from),
+            bits,
+            min_packet_bits: ceil_log2(possible_biomes),
+            _dim: PhantomData,
+        })
+    }
+}
 
 impl BlockPalette {
     /// Gets the number of non-empty blocks in the container.

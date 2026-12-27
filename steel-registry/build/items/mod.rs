@@ -45,25 +45,12 @@ use weapons::{
 
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
-#[expect(
-    dead_code,
-    reason = "extracted item JSON includes fields not used by current item generation"
-)]
 pub struct Item {
-    pub id: u16,
     pub name: String,
     #[serde(default)]
     pub components: BTreeMap<String, Value>,
     #[serde(default)]
     pub block_item: Option<String>,
-    #[serde(default)]
-    pub wall_block: Option<String>,
-    #[serde(default)]
-    pub is_double: bool,
-    #[serde(default)]
-    pub is_scaffolding: bool,
-    #[serde(default)]
-    pub is_water_placable: bool,
 }
 
 #[derive(Deserialize, Clone, Debug)]

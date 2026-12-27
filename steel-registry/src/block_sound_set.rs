@@ -7,6 +7,8 @@ use steel_utils::Identifier;
 use crate::RegistryTags;
 use crate::sound_event::SoundEventHolder;
 
+const DEFAULT_MULTIPLIER: f32 = 1.0;
+
 /// The sounds a block makes when interacted with. An absent sound stays silent.
 #[derive(Debug)]
 pub struct BlockSoundSet {
@@ -23,8 +25,8 @@ pub struct BlockSoundSet {
 /// The silent set used by blocks without a sound set. Not a registry entry.
 pub static EMPTY: BlockSoundSet = BlockSoundSet {
     key: Identifier::vanilla_static("empty"),
-    volume: 1.0,
-    pitch: 1.0,
+    volume: DEFAULT_MULTIPLIER,
+    pitch: DEFAULT_MULTIPLIER,
     break_sound: None,
     step_sound: None,
     place_sound: None,
@@ -34,20 +36,29 @@ pub static EMPTY: BlockSoundSet = BlockSoundSet {
 
 impl ToNbtTag for &BlockSoundSet {
     fn to_nbt_tag(self) -> NbtTag {
+        let multiplier_tag = |value: f32| {
+            (value.to_bits() != DEFAULT_MULTIPLIER.to_bits()).then_some(NbtTag::Float(value))
+        };
+
+        let sound_tag = |sound: &Option<SoundEventHolder>| {
+            sound.as_ref().map(|sound| sound.clone().to_nbt_tag())
+        };
+
         let mut compound = NbtCompound::new();
-        compound.insert("volume", self.volume);
-        compound.insert("pitch", self.pitch);
-        for (field, sound) in [
-            ("break_sound", &self.break_sound),
-            ("step_sound", &self.step_sound),
-            ("place_sound", &self.place_sound),
-            ("hit_sound", &self.hit_sound),
-            ("fall_sound", &self.fall_sound),
+        for (field, tag) in [
+            ("volume", multiplier_tag(self.volume)),
+            ("place_sound", sound_tag(&self.place_sound)),
+            ("hit_sound", sound_tag(&self.hit_sound)),
+            ("step_sound", sound_tag(&self.step_sound)),
+            ("pitch", multiplier_tag(self.pitch)),
+            ("break_sound", sound_tag(&self.break_sound)),
+            ("fall_sound", sound_tag(&self.fall_sound)),
         ] {
-            if let Some(sound) = sound {
-                compound.insert(field, sound.clone().to_nbt_tag());
+            if let Some(tag) = tag {
+                compound.insert(field, tag);
             }
         }
+
         NbtTag::Compound(compound)
     }
 }

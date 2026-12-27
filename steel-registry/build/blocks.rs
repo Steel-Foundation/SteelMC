@@ -82,17 +82,20 @@ impl BlockConfig {
     }
 }
 
+/// Block-local box as `[min_x, min_y, min_z, max_x, max_y, max_z]`.
+type BlockBox = [f64; 6];
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct ShapeOverwrite {
     pub offset: u16,
-    pub shapes: Vec<u16>,
+    pub shapes: Vec<BlockBox>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct ShapeData {
     #[serde(default, rename = "usesOffset")]
     pub uses_offset: bool,
-    pub default: Vec<u16>,
+    pub default: Vec<BlockBox>,
     pub overwrites: Vec<ShapeOverwrite>,
 }
 
@@ -154,11 +157,6 @@ pub struct StateFluidData {
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Block {
-    #[expect(
-        dead_code,
-        reason = "extracted block ids are retained for validation context"
-    )]
-    pub id: u16,
     pub name: String,
     pub properties: Vec<String>,
     // example bool_true, int_5, enum_Direction_Down
@@ -178,15 +176,8 @@ pub struct Block {
 }
 
 #[derive(Deserialize, Clone, Debug)]
-pub struct Shape {
-    pub min: [f64; 3],
-    pub max: [f64; 3],
-}
-
-#[derive(Deserialize, Clone, Debug)]
 pub struct BlockAssets {
     pub blocks: Vec<Block>,
-    pub shapes: Vec<Shape>,
 }
 
 /// Converts a push reaction string to a `TokenStream` representing the enum variant
@@ -463,9 +454,13 @@ fn generate_default_state(block: &Block) -> TokenStream {
     }
 }
 
-/// `VoxelShape` pool that deduplicates shape combinations.
+/// `VoxelShape` pool that deduplicates boxes and shape combinations.
 /// Maps block-local box index combinations to a `ShapeId`.
 struct VoxelShapePool {
+    // Maps the bits of a box's coordinates to its index in `box_list`.
+    boxes: FxHashMap<[u64; 6], u16>,
+    // Ordered list of boxes for generation
+    box_list: Vec<BlockBox>,
     // Maps sorted block-local box indices to ShapeId.
     shapes: FxHashMap<Vec<u16>, u16>,
     // Ordered list of shapes for generation
@@ -475,6 +470,8 @@ struct VoxelShapePool {
 impl VoxelShapePool {
     fn new() -> Self {
         let mut pool = Self {
+            boxes: FxHashMap::default(),
+            box_list: Vec::new(),
             shapes: FxHashMap::default(),
             shape_list: Vec::new(),
         };
@@ -482,6 +479,22 @@ impl VoxelShapePool {
         pool.get_or_insert(vec![]); // EMPTY = 0
         pool.get_or_insert(vec![u16::MAX]); // FULL_BLOCK = 1 (special marker)
         pool
+    }
+
+    fn box_indices(&mut self, boxes: &[BlockBox]) -> Vec<u16> {
+        boxes
+            .iter()
+            .map(|block_box| {
+                *self
+                    .boxes
+                    .entry(block_box.map(f64::to_bits))
+                    .or_insert_with(|| {
+                        let index = self.box_list.len() as u16;
+                        self.box_list.push(*block_box);
+                        index
+                    })
+            })
+            .collect()
     }
 
     fn get_or_insert(&mut self, aabb_indices: Vec<u16>) -> u16 {
@@ -570,13 +583,14 @@ fn generate_shape_match(
     voxel_pool: &mut VoxelShapePool,
 ) -> (u16, Vec<(Vec<u16>, u16)>) {
     // Get default shape ID
-    let default_id = voxel_pool.get_or_insert(shape_data.default.clone());
+    let default_indices = voxel_pool.box_indices(&shape_data.default);
+    let default_id = voxel_pool.get_or_insert(default_indices);
 
     // Group overwrites by their shape (to combine offsets with | patterns)
     let mut shape_to_offsets: FxHashMap<Vec<u16>, Vec<u16>> = FxHashMap::default();
     for overwrite in &shape_data.overwrites {
         shape_to_offsets
-            .entry(overwrite.shapes.clone())
+            .entry(voxel_pool.box_indices(&overwrite.shapes))
             .or_default()
             .push(overwrite.offset);
     }
@@ -749,18 +763,12 @@ pub(crate) fn build() -> TokenStream {
     }
 
     // Generate block-local box constants.
-    let aabb_consts: Vec<TokenStream> = block_assets
-        .shapes
+    let aabb_consts: Vec<TokenStream> = voxel_pool
+        .box_list
         .iter()
         .enumerate()
-        .map(|(i, shape)| {
+        .map(|(i, &[min_x, min_y, min_z, max_x, max_y, max_z])| {
             let name = Ident::new(&format!("BOX_{i}"), Span::call_site());
-            let min_x = shape.min[0];
-            let min_y = shape.min[1];
-            let min_z = shape.min[2];
-            let max_x = shape.max[0];
-            let max_y = shape.max[1];
-            let max_z = shape.max[2];
             quote! {
                 const #name: BlockLocalAabb =
                     BlockLocalAabb::new(#min_x, #min_y, #min_z, #max_x, #max_y, #max_z);

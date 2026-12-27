@@ -3,7 +3,9 @@ use std::string::ToString;
 
 use simdnbt::borrow::read_compound;
 use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
 
+use steel_registry::data_components::vanilla_components::MapId;
 use steel_registry::{vanilla_entities, vanilla_items};
 
 use super::*;
@@ -84,6 +86,33 @@ fn item_frame_is_pickable_like_vanilla() {
     );
 
     assert!(frame.is_pickable());
+}
+
+#[test]
+fn pick_result_preserves_the_empty_frame_name_or_copies_the_displayed_map() {
+    for (entity_type, frame_item) in [
+        (&vanilla_entities::ITEM_FRAME, &*vanilla_items::ITEM_FRAME),
+        (
+            &vanilla_entities::GLOW_ITEM_FRAME,
+            &*vanilla_items::GLOW_ITEM_FRAME,
+        ),
+    ] {
+        let frame = ItemFrameEntity::new(entity_type, 1, DVec3::ZERO, Weak::new());
+        frame.set_custom_name(Some(TextComponent::plain("Atlas")));
+        let empty = frame.get_pick_result().expect("empty frame");
+        assert!(empty.is(frame_item));
+        assert_eq!(empty.get(CUSTOM_NAME), Some(&TextComponent::plain("Atlas")));
+
+        let mut map = ItemStack::new(&vanilla_items::FILLED_MAP);
+        map.set(MAP_ID, MapId::new(7));
+        frame.set_item(map);
+        let mut picked = frame.get_pick_result().expect("displayed map");
+        assert!(picked.is(&vanilla_items::FILLED_MAP));
+        assert_eq!(picked.get(MAP_ID), Some(&MapId::new(7)));
+        assert!(!picked.has(CUSTOM_NAME));
+        picked.set(MAP_ID, MapId::new(8));
+        assert_eq!(frame.item().get(MAP_ID), Some(&MapId::new(7)));
+    }
 }
 
 #[test]

@@ -118,16 +118,31 @@ fn structure_or_tag_argument_resolves_registry_entries_and_tags() {
         );
     }
 
-    let parse = dispatcher.parse("resource #villa", TestSource::new());
-    let Ok(suggestions) = dispatcher.completion_suggestions(&parse) else {
-        panic!("structure tag suggestions should build");
-    };
-    assert!(
-        suggestions
-            .list()
-            .iter()
-            .any(|suggestion| suggestion.text() == "#minecraft:village")
-    );
+    for (prefix, suggests_tag, suggests_entry) in [
+        ("", true, true),
+        ("vil", false, true),
+        ("#", true, false),
+        ("#vil", true, false),
+        ("#minecraft:vil", true, false),
+    ] {
+        let input = format!("resource {prefix}");
+        let parse = dispatcher.parse(&input, TestSource::new());
+        let Ok(suggestions) = dispatcher.completion_suggestions(&parse) else {
+            panic!("structure suggestions should build for {input:?}");
+        };
+        let contains = |text| {
+            suggestions
+                .list()
+                .iter()
+                .any(|suggestion| suggestion.text() == text)
+        };
+        assert_eq!(contains("#minecraft:village"), suggests_tag, "{input:?}");
+        assert_eq!(
+            contains("minecraft:village_plains"),
+            suggests_entry,
+            "{input:?}"
+        );
+    }
 }
 
 #[test]

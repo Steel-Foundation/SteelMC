@@ -5,11 +5,13 @@ use std::simd::cmp::SimdPartialOrd;
 use std::simd::{Select, f64x4, i64x4};
 
 use glam::{DVec3, IVec3};
+use rustc_hash::FxHashSet;
 
+use steel_math::length_squared;
 use steel_utils::{BlockPos, SectionPos};
 
 use crate::chunk::Chunk;
-use crate::chunk::paletted_container::{BiomePalette, NoiseBiomePalette};
+use crate::chunk::paletted_container::{BiomePalette, BiomePaletteBuilder, NoiseBiomePalette};
 
 const BLOCKS_PER_QUART: i32 = 4;
 /// Block biomes are interpolated between quart centers.
@@ -80,7 +82,7 @@ pub(crate) fn fuzzed_biome_quart_position(biome_zoom_seed: i64, pos: BlockPos) -
     let corner = nearest_corner(|corner| {
         let offset = corner_offset(corner);
         let delta = fraction - offset.as_dvec3() + quart_fiddle(biome_zoom_seed, cell + offset);
-        delta.z * delta.z + delta.y * delta.y + delta.x * delta.x
+        length_squared(delta.z, delta.y, delta.x)
     });
     cell + corner_offset(corner)
 }
@@ -154,68 +156,85 @@ impl SectionQuarts<'_> {
     }
 
     fn zoom(&self, biome_zoom_seed: i64) -> BiomePalette {
-        let first = self.biome(IVec3::ZERO);
+        // Vanilla seeds the palette with the section's own first quart, not the margin's.
+        let first = self.biome(IVec3::ONE);
+        let biomes = self.layers.as_flattened().as_flattened();
         #[expect(
             clippy::needless_bitwise_bool,
             reason = "stopping early would keep the comparison from vectorizing"
         )]
-        let is_uniform = self
-            .layers
-            .as_flattened()
-            .as_flattened()
+        let is_uniform = biomes
             .iter()
             .fold(true, |uniform, &biome| uniform & (biome == first));
         if is_uniform {
             return BiomePalette::Homogeneous(first);
         }
 
+        let possible_biomes = biomes.iter().copied().collect::<FxHashSet<_>>().len();
         let mut fiddles = SectionFiddles::new(biome_zoom_seed, self.min_quart);
-        let mut blocks =
-            Box::new([[[first; BiomePalette::SIZE]; BiomePalette::SIZE]; BiomePalette::SIZE]);
-        for y in 0..CELLS_PER_SECTION as i32 {
+        let mut palette = BiomePaletteBuilder::new(first);
+        let mut indices =
+            Box::new([[[0; BiomePalette::SIZE]; BiomePalette::SIZE]; BiomePalette::SIZE]);
+        // Palette IDs are assigned in write order and sent to clients, so cells and the blocks
+        // in them must be visited in vanilla's X, Z, Y order.
+        for x in 0..CELLS_PER_SECTION as i32 {
             for z in 0..CELLS_PER_SECTION as i32 {
-                for x in 0..CELLS_PER_SECTION as i32 {
-                    let cell = IVec3::new(x, y, z);
-                    let corners = array::from_fn(|corner| self.biome(cell + corner_offset(corner)));
-                    if corners == [first; CORNER_COUNT] {
-                        continue;
-                    }
-                    Self::fill_cell(cell, corners, &mut fiddles, &mut blocks);
+                for y in 0..CELLS_PER_SECTION as i32 {
+                    self.fill_cell(
+                        IVec3::new(x, y, z),
+                        &mut fiddles,
+                        &mut palette,
+                        &mut indices,
+                    );
                 }
             }
         }
-        BiomePalette::from_cube(blocks)
+        palette.finish(&indices, possible_biomes)
     }
 
     /// Fills the blocks whose biome is interpolated between the eight quarts above `cell`.
     fn fill_cell(
+        &self,
         cell: IVec3,
-        corners: [u16; CORNER_COUNT],
         fiddles: &mut SectionFiddles,
-        blocks: &mut [[[u16; BiomePalette::SIZE]; BiomePalette::SIZE]; BiomePalette::SIZE],
+        palette: &mut BiomePaletteBuilder,
+        indices: &mut [[[u16; BiomePalette::SIZE]; BiomePalette::SIZE]; BiomePalette::SIZE],
     ) {
         let cell_min = cell * BLOCKS_PER_QUART - HALF_QUART;
         let from = cell_min.max(IVec3::ZERO);
         let to = (cell_min + BLOCKS_PER_QUART).min(IVec3::splat(BiomePalette::SIZE as i32));
-        let block_x = from.x as usize..to.x as usize;
-        let cell_x = (from.x - cell_min.x) as usize..(to.x - cell_min.x) as usize;
 
-        let nearest = (corners != [corners[0]; CORNER_COUNT])
-            .then(|| CellCorners::new(corners, |corner| fiddles.get(cell + corner_offset(corner))));
+        let corners: [u16; CORNER_COUNT] =
+            array::from_fn(|corner| self.biome(cell + corner_offset(corner)));
+        if corners == [corners[0]; CORNER_COUNT] {
+            let count = (to - from).element_product() as u16;
+            let index = palette.index_for_blocks(corners[0], count);
+            for plane in &mut indices[from.y as usize..to.y as usize] {
+                for row in &mut plane[from.z as usize..to.z as usize] {
+                    row[from.x as usize..to.x as usize].fill(index);
+                }
+            }
+            return;
+        }
 
-        for y in from.y..to.y {
+        let nearest = CellCorners::new(corners, |corner| fiddles.get(cell + corner_offset(corner)));
+        // Computed a row at a time, but numbered below in the palette's order.
+        let biomes: CellBiomes = array::from_fn(|y| array::from_fn(|z| nearest.row(y, z)));
+        for x in from.x..to.x {
             for z in from.z..to.z {
-                let row = &mut blocks[y as usize][z as usize][block_x.clone()];
-                if let Some(nearest) = &nearest {
-                    let biomes = nearest.row((y - cell_min.y) as usize, (z - cell_min.z) as usize);
-                    row.copy_from_slice(&biomes[cell_x.clone()]);
-                } else {
-                    row.fill(corners[0]);
+                for y in from.y..to.y {
+                    let local = (IVec3::new(x, y, z) - cell_min).as_usizevec3();
+                    indices[y as usize][z as usize][x as usize] =
+                        palette.index_for_blocks(biomes[local.y][local.z][local.x], 1);
                 }
             }
         }
     }
 }
+
+/// Block biomes of one interpolation cell, indexed by Y, then Z, then X.
+type CellBiomes =
+    [[[u16; BLOCKS_PER_QUART as usize]; BLOCKS_PER_QUART as usize]; BLOCKS_PER_QUART as usize];
 
 /// Fiddles of one section's quarts. Only quarts next to another biome are ever computed.
 struct SectionFiddles {
@@ -342,6 +361,46 @@ mod tests {
                 }
             }
         }
+
+        for (section_index, section) in chunk.sections().sections.iter().enumerate() {
+            let BiomePalette::Heterogeneous(biomes) = &section.read().biomes else {
+                continue;
+            };
+            let section_min = min + IVec3::new(0, (section_index * BiomePalette::SIZE) as i32, 0);
+            let palette: Vec<u16> = biomes.palette().iter().map(|&(biome, _)| biome).collect();
+            assert_eq!(
+                palette,
+                vanilla_palette(section_min, &noise_biome),
+                "palette order of section {section_index}"
+            );
+        }
+    }
+
+    /// Biomes in the order vanilla's `CachedChunkBiomeResolver.fillSection` first writes them.
+    fn vanilla_palette(section_min: IVec3, noise_biome: impl Fn(IVec3) -> u16) -> Vec<u16> {
+        let mut palette = vec![noise_biome(section_min >> 2)];
+        let size = BiomePalette::SIZE as i32;
+        let blocks_of = |cell: i32| {
+            let start = cell * BLOCKS_PER_QUART - HALF_QUART;
+            start.max(0)..(start + BLOCKS_PER_QUART).min(size)
+        };
+        let cells = CELLS_PER_SECTION as i32;
+        // Cells in X, Z, Y order, then the blocks of each in the same order.
+        let blocks = (0..cells.pow(3)).flat_map(|cell| {
+            let (cell_x, cell_z, cell_y) =
+                (cell / cells.pow(2), cell / cells % cells, cell % cells);
+            blocks_of(cell_x).flat_map(move |x| {
+                blocks_of(cell_z)
+                    .flat_map(move |z| blocks_of(cell_y).map(move |y| IVec3::new(x, y, z)))
+            })
+        });
+        for block in blocks {
+            let biome = vanilla_biome(section_min + block, &noise_biome);
+            if !palette.contains(&biome) {
+                palette.push(biome);
+            }
+        }
+        palette
     }
 
     #[test]

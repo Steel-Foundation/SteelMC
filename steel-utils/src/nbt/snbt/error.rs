@@ -59,6 +59,8 @@ pub enum SnbtErrorKind {
     ExpectedSymbol(char),
     /// An SNBT value was required at the cursor.
     ExpectedValue,
+    /// Compounds, lists or operations were nested past the depth limit.
+    TooDeep,
     /// A compound key was required at the cursor.
     ExpectedKey,
     /// A compound key was present but empty.
@@ -151,6 +153,7 @@ impl SnbtErrorKind {
                     .message(["\""])
                     .component()
             }
+            Self::TooDeep => TextComponent::from(&translations::ARGUMENTS_NBTPATH_TOO_DEEP),
             Self::EmptyKey => TextComponent::from(&translations::SNBT_PARSER_EMPTY_KEY),
             Self::ExpectedNumber => translations::ARGUMENT_LITERAL_INCORRECT
                 .message(["+"])
@@ -235,6 +238,7 @@ impl fmt::Display for SnbtErrorKind {
             Self::TrailingData => formatter.write_str("trailing data"),
             Self::ExpectedSymbol(symbol) => write!(formatter, "expected '{symbol}'"),
             Self::ExpectedValue => formatter.write_str("expected tag"),
+            Self::TooDeep => formatter.write_str("value is nested too deeply"),
             Self::ExpectedKey => formatter.write_str("expected compound key"),
             Self::EmptyKey => formatter.write_str("compound key cannot be empty"),
             Self::ExpectedArrayElement => formatter.write_str("expected integer array element"),
