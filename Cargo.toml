@@ -28,7 +28,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.17.3+mc26.4.1"
+version = "0.18.0+mc26.4.1"
 edition = "2024"
 authors = ["Alve Jeansson"]
 license = "AGPL-3.0-or-later"
