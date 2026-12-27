@@ -40,13 +40,16 @@ use steel_core::player::{
 use steel_core::{config::ProxyConfig, server::Server};
 use steel_protocol::{
     packet_reader::TCPNetworkDecoder,
-    packet_traits::{ClientPacket, CompressionInfo, EncodedPacket, ServerPacket},
+    packet_traits::{
+        ClientPacket, CompressionInfo, EncodedPacket, ServerPacket, ensure_fully_read,
+    },
     packet_writer::TCPNetworkEncoder,
     packets::{
         common::{CDisconnect, SClientInformation, SCustomPayload, SPingRequest},
-        config::SSelectKnownPacks,
+        config::{SFinishConfiguration, SSelectKnownPacks},
         handshake::{ClientIntent, MAX_HOST_LENGTH, SClientIntention},
-        login::{CLoginDisconnect, SCustomQueryAnswer, SHello, SKey},
+        login::{CLoginDisconnect, SCustomQueryAnswer, SHello, SKey, SLoginAcknowledged},
+        status::SStatusRequest,
     },
     utils::{ConnectionProtocol, PacketError, RawPacket},
 };
@@ -764,6 +767,7 @@ impl JavaTcpClient {
                     forwarder.max_handshake_host_length()
                 });
                 let packet = SClientIntention::read_with_host_length(data, max_host_length)?;
+                ensure_fully_read(data)?;
                 let intent = match packet.intention {
                     ClientIntent::Status => ConnectionProtocol::Status,
                     ClientIntent::Login | ClientIntent::Transfer => ConnectionProtocol::Login,
@@ -863,6 +867,8 @@ impl JavaTcpClient {
 
         match packet.id {
             status::S_STATUS_REQUEST => {
+                // The packet has no fields; validating it rejects stray bytes.
+                SStatusRequest::validate_packet(data)?;
                 // Like vanilla, answer only one status request per connection.
                 if self.status_requested.swap(true) {
                     self.close();
@@ -910,6 +916,8 @@ impl JavaTcpClient {
                 Ok(self.handle_custom_query_answer(packet).await)
             }
             login_packets::S_LOGIN_ACKNOWLEDGED => {
+                // The packet has no fields; validating it rejects stray bytes.
+                SLoginAcknowledged::validate_packet(data)?;
                 if let Err(error) = self.expect_pre_play_packet(PrePlayPacket::LoginAcknowledged) {
                     return Ok(self.reject_unexpected_packet(error).await);
                 }
@@ -945,6 +953,8 @@ impl JavaTcpClient {
                 Ok(ConnectionAction::none())
             }
             config::S_FINISH_CONFIGURATION => {
+                // The packet has no fields; validating it rejects stray bytes.
+                SFinishConfiguration::validate_packet(data)?;
                 if let Err(error) = self.expect_pre_play_packet(PrePlayPacket::FinishConfiguration)
                 {
                     return Ok(self.reject_unexpected_packet(error).await);
