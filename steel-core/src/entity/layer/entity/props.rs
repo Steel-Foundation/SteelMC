@@ -42,6 +42,8 @@
 
 use std::marker::PhantomData;
 
+use steel_registry::sound_event::SoundEventHolder;
+
 use super::*;
 use crate::entity::layer::{EntityLayer, Extends, IsA};
 
@@ -159,6 +161,8 @@ entity_props! {
     ///
     /// Base entities are not pickable unless a concrete entity type opts in.
     fn is_pickable() -> bool;
+    /// Returns the item stack obtained by middle-clicking this entity.
+    fn get_pick_result() -> Option<ItemStack>;
     /// Returns whether this entity can be attacked.
     ///
     /// Entity types that reject player attacks set this to `false`.
@@ -361,8 +365,10 @@ entity_props! {
     fn sound_source() -> SoundSource;
     /// Returns this entity's vanilla swim sound.
     fn swim_sound() -> SoundEventRef;
-    /// Plays an entity sound at the entity's exact position.
+    /// Plays a registered sound through the entity sound routing.
     fn play_sound(sound: SoundEventRef, volume: f32, pitch: f32);
+    /// Plays an entity sound at the entity's exact position.
+    fn play_sound_holder(sound: &SoundEventHolder, volume: f32, pitch: f32);
     /// Returns the sound played when this entity enters water at low speed.
     fn swim_splash_sound() -> SoundEventRef;
     /// Returns the sound played when this entity enters water at high speed.

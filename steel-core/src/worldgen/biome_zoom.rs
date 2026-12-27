@@ -1,13 +1,16 @@
 //! Vanilla's randomized zoom from quart biomes to block biomes.
 
 use std::array;
+use std::simd::{cmp::SimdPartialEq, f64x8, num::SimdFloat};
 
 use glam::{DVec3, IVec3};
+use rustc_hash::FxHashSet;
 
+use steel_math::length_squared;
 use steel_utils::{BlockPos, SectionPos};
 
 use crate::chunk::Chunk;
-use crate::chunk::paletted_container::{BiomePalette, NoiseBiomePalette};
+use crate::chunk::paletted_container::{BiomePalette, BiomePaletteBuilder, NoiseBiomePalette};
 
 const BLOCKS_PER_QUART: i32 = 4;
 /// Block biomes are interpolated between quart centers.
@@ -78,7 +81,7 @@ pub(crate) fn fuzzed_biome_quart_position(biome_zoom_seed: i64, pos: BlockPos) -
     let corner = nearest_corner(|corner| {
         let offset = corner_offset(corner);
         let delta = fraction - offset.as_dvec3() + quart_fiddle(biome_zoom_seed, cell + offset);
-        delta.z * delta.z + delta.y * delta.y + delta.x * delta.x
+        length_squared(delta.z, delta.y, delta.x)
     });
     cell + corner_offset(corner)
 }
@@ -129,22 +132,32 @@ impl SectionQuarts {
     }
 
     fn zoom(&self, biome_zoom_seed: i64) -> BiomePalette {
-        let first = self.biome(IVec3::ZERO);
-        let mut biomes = self.biomes.as_flattened().as_flattened().iter();
-        if biomes.all(|&biome| biome == first) {
+        let first = self.biome(IVec3::ONE);
+        let biomes = self.biomes.as_flattened().as_flattened();
+
+        if biomes.iter().all(|&biome| biome == first) {
             return BiomePalette::Homogeneous(first);
         }
 
-        let mut blocks =
+        let possible_biomes = biomes.iter().copied().collect::<FxHashSet<_>>().len();
+        let mut palette = BiomePaletteBuilder::new(first);
+        let mut indices =
             Box::new([[[0; BiomePalette::SIZE]; BiomePalette::SIZE]; BiomePalette::SIZE]);
+
         for x in 0..CELLS_PER_SECTION as i32 {
             for z in 0..CELLS_PER_SECTION as i32 {
                 for y in 0..CELLS_PER_SECTION as i32 {
-                    self.fill_cell(biome_zoom_seed, IVec3::new(x, y, z), &mut blocks);
+                    self.fill_cell(
+                        biome_zoom_seed,
+                        IVec3::new(x, y, z),
+                        &mut palette,
+                        &mut indices,
+                    );
                 }
             }
         }
-        BiomePalette::from_cube(blocks)
+
+        palette.finish(&indices, possible_biomes)
     }
 
     /// Fills the blocks whose biome is interpolated between the eight quarts above `cell`.
@@ -152,7 +165,8 @@ impl SectionQuarts {
         &self,
         biome_zoom_seed: i64,
         cell: IVec3,
-        blocks: &mut [[[u16; BiomePalette::SIZE]; BiomePalette::SIZE]; BiomePalette::SIZE],
+        palette: &mut BiomePaletteBuilder,
+        indices: &mut [[[u16; BiomePalette::SIZE]; BiomePalette::SIZE]; BiomePalette::SIZE],
     ) {
         let cell_min = cell * BLOCKS_PER_QUART - HALF_QUART;
         let from = cell_min.max(IVec3::ZERO);
@@ -160,31 +174,52 @@ impl SectionQuarts {
 
         let corners: [u16; CORNER_COUNT] =
             array::from_fn(|corner| self.biome(cell + corner_offset(corner)));
-        let is_uniform = corners.iter().all(|&biome| biome == corners[0]);
-        let fiddled_corners: Option<[DVec3; CORNER_COUNT]> = (!is_uniform).then(|| {
-            array::from_fn(|corner| {
-                quart_fiddle(
-                    biome_zoom_seed,
-                    self.min_quart + cell + corner_offset(corner),
-                )
+
+        if corners.iter().all(|&biome| biome == corners[0]) {
+            let count = (to - from).element_product() as u16;
+            let index = palette.index_for_blocks(corners[0], count);
+
+            for plane in &mut indices[from.y as usize..to.y as usize] {
+                for row in &mut plane[from.z as usize..to.z as usize] {
+                    row[from.x as usize..to.x as usize].fill(index);
+                }
+            }
+
+            return;
+        }
+
+        let fiddled_corners: [DVec3; CORNER_COUNT] = array::from_fn(|corner| {
+            quart_fiddle(
+                biome_zoom_seed,
+                self.min_quart + cell + corner_offset(corner),
+            )
+        });
+
+        // The blocks in one interpolation cell share the same per-axis distances.
+        let [x_distances, y_distances, z_distances] = array::from_fn(|axis| {
+            array::from_fn::<_, { BLOCKS_PER_QUART as usize }, _>(|step| {
+                let fraction = step as f64 / f64::from(BLOCKS_PER_QUART);
+                f64x8::from_array(array::from_fn(|corner| {
+                    let delta = fraction - f64::from(corner_offset(corner)[axis])
+                        + fiddled_corners[corner][axis];
+                    delta * delta
+                }))
             })
         });
 
-        for y in from.y..to.y {
+        for x in from.x..to.x {
+            let x_dist = x_distances[(x - cell_min.x) as usize];
             for z in from.z..to.z {
-                for x in from.x..to.x {
-                    let biome = if let Some(fiddled_corners) = &fiddled_corners {
-                        let fraction = (IVec3::new(x, y, z) - cell_min).as_dvec3()
-                            / f64::from(BLOCKS_PER_QUART);
-                        corners[nearest_corner(|corner| {
-                            let delta = fraction - corner_offset(corner).as_dvec3()
-                                + fiddled_corners[corner];
-                            delta.x * delta.x + delta.y * delta.y + delta.z * delta.z
-                        })]
-                    } else {
-                        corners[0]
-                    };
-                    blocks[y as usize][z as usize][x as usize] = biome;
+                let z_dist = z_distances[(z - cell_min.z) as usize];
+                for y in from.y..to.y {
+                    let y_dist = y_distances[(y - cell_min.y) as usize];
+                    let distances = (x_dist + y_dist) + z_dist;
+                    let min = f64x8::splat(distances.reduce_min());
+                    // The lowest matching lane keeps the first corner on ties.
+                    let corner = distances.simd_eq(min).to_bitmask().trailing_zeros() as usize;
+
+                    indices[y as usize][z as usize][x as usize] =
+                        palette.index_for_blocks(corners[corner], 1);
                 }
             }
         }

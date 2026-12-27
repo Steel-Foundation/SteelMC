@@ -60,7 +60,10 @@ impl ItemBehavior for MinecartItem {
             Ok(cart) => cart,
             // TODO: Place chest, furnace, hopper, and command block minecarts once
             // their entities implement `AbstractMinecart`.
-            Err(CreateMinecartError::Unsupported) => return InteractionResult::Pass,
+            Err(CreateMinecartError::Unsupported) if entity_type.is_abstract_minecart => {
+                return InteractionResult::Pass;
+            }
+            Err(CreateMinecartError::Unsupported) => return InteractionResult::Fail,
             Err(CreateMinecartError::Spawn(error)) => {
                 log::warn!("Failed to create minecart {}: {error:?}", entity_type.key);
                 return InteractionResult::Fail;

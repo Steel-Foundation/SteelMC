@@ -4,7 +4,7 @@ use quote::{format_ident, quote};
 use serde_json::Value;
 
 use crate::generator_functions::read_sorted_from_dir;
-use crate::nbt::{NbtValueHint, generate_nbt_tag};
+use crate::nbt::{NbtCompoundOrder, NbtValueHint, generate_nbt_tag};
 
 pub(crate) fn build() -> TokenStream {
     let mut stream = quote! {
@@ -17,7 +17,12 @@ pub(crate) fn build() -> TokenStream {
     for (name, behaviors) in read_sorted_from_dir::<Value>("dispense_behavior") {
         let ident = Ident::new(&name.to_shouty_snake_case(), Span::call_site());
         let nbt_fn = format_ident!("{name}_nbt");
-        let nbt = generate_nbt_tag(&behaviors, NbtValueHint::Infer);
+
+        let nbt = generate_nbt_tag(
+            &behaviors,
+            NbtValueHint::Infer,
+            NbtCompoundOrder::DispenseBehavior,
+        );
 
         stream.extend(quote! {
             fn #nbt_fn() -> NbtTag {

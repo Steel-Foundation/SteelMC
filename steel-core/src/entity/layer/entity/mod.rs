@@ -71,8 +71,8 @@ pub use riding::{
     passenger_attachment_point, remove_vehicle, ride_tick, start_riding,
 };
 pub use sounds::{
-    fall_sounds, is_flapping, on_flap, play_sound, play_step_sound, sound_source,
-    swim_high_speed_splash_sound, swim_sound, swim_splash_sound,
+    fall_sounds, is_flapping, on_flap, play_sound, play_sound_holder, play_step_sound,
+    sound_source, swim_high_speed_splash_sound, swim_sound, swim_splash_sound,
 };
 pub use {
     block_contact::EntityBlockContact, body::EntityBody, combat::EntityCombat,
@@ -772,6 +772,11 @@ pub fn light_level_dependent_magic_value<E: Entity + ?Sized>(entity: &E) -> f32 
 /// `Entity`'s [`EntityProps::is_pickable`].
 pub const fn is_pickable<E: Entity + ?Sized>(_entity: &E) -> bool {
     false
+}
+
+/// `Entity`'s [`EntityProps::get_pick_result`]: entities have none.
+pub const fn get_pick_result<E: Entity + ?Sized>(_entity: &E) -> Option<ItemStack> {
+    None
 }
 
 /// `Entity`'s [`EntityProps::is_pushable`].

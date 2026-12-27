@@ -4,6 +4,7 @@ use steel_registry::RegistryEntry as _;
 use steel_registry::vanilla_biomes;
 
 use super::*;
+use crate::chunk::paletted_container::BiomePaletteBuilder;
 
 #[test]
 #[should_panic(expected = "a chunk persisted as Full must have its Full runtime state initialized")]
@@ -262,6 +263,25 @@ fn full_chunk_postprocessing_roundtrips_through_persistent_chunk() {
     };
 
     assert_eq!(prepared.persistent.postprocessing, vec![vec![packed]]);
+}
+
+#[test]
+fn saves_one_biome_from_a_preallocated_palette() {
+    init_vanilla_registry();
+    let plains = vanilla_biomes::PLAINS.id() as u16;
+    let mut palette = BiomePaletteBuilder::new(plains);
+    let index = palette.index_for_blocks(plains, BiomePalette::VOLUME as u16);
+    let biomes = palette.finish(
+        &[[[index; BiomePalette::SIZE]; BiomePalette::SIZE]; BiomePalette::SIZE],
+        2,
+    );
+
+    let mut builder = ChunkBuilder::new(&REGISTRY);
+    let expected = builder.ensure_biome(plains);
+    assert!(matches!(
+        ChunkStorage::biomes_to_persistent(&biomes, &mut builder),
+        PersistentBiomeData::Homogeneous { biome } if biome == expected,
+    ));
 }
 
 #[test]

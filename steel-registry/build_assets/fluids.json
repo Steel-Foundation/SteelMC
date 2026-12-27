@@ -4,15 +4,7 @@
     "name": "empty",
     "block": "air",
     "bucket_item": "air",
-    "behavior_properties": {
-      "is_empty": true,
-      "is_source": false,
-      "is_randomly_ticking": false,
-      "explosion_resistance": 0.0,
-      "drag": 1.0,
-      "fall_distance_multiplier": 0.0,
-      "is_flowing_fluid": false
-    },
+    "behavior_properties": {"is_empty": true, "is_source": false, "is_randomly_ticking": false, "explosion_resistance": 0.0, "drag": 1.0, "fall_distance_multiplier": 0.0, "is_flowing_fluid": false},
     "properties": [],
     "default_properties": []
   },
@@ -33,14 +25,8 @@
       "drop_off": 1,
       "slope_find_distance": 4
     },
-    "properties": [
-      "LEVEL_FLOWING",
-      "SOURCE"
-    ],
-    "default_properties": [
-      "int_8",
-      "bool_true"
-    ]
+    "properties": ["LEVEL_FLOWING", "SOURCE"],
+    "default_properties": ["int_8", "bool_true"]
   },
   {
     "id": 2,
@@ -59,13 +45,7 @@
       "drop_off": 2,
       "slope_find_distance": 2
     },
-    "properties": [
-      "LEVEL_FLOWING",
-      "SOURCE"
-    ],
-    "default_properties": [
-      "int_8",
-      "bool_true"
-    ]
+    "properties": ["LEVEL_FLOWING", "SOURCE"],
+    "default_properties": ["int_8", "bool_true"]
   }
 ]

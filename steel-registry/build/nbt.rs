@@ -3,6 +3,15 @@
 use proc_macro2::{Literal, TokenStream};
 use quote::quote;
 
+const JAVA_STRING_HASH_MULTIPLIER: u32 = 31;
+const JAVA_HASH_MAP_INITIAL_CAPACITY: u32 = 16;
+
+#[derive(Clone, Copy)]
+pub(crate) enum NbtCompoundOrder {
+    Input,
+    DispenseBehavior,
+}
+
 #[derive(Clone, Copy)]
 enum NbtNumberHint {
     Infer,
@@ -84,14 +93,31 @@ pub(crate) fn generate_nbt_compound(
     value: &serde_json::Value,
     context: &str,
     hint: NbtValueHint,
+    order: NbtCompoundOrder,
 ) -> TokenStream {
     let Some(object) = value.as_object() else {
         panic!("NBT {context} must be an object");
     };
     let object_type = object.get("type").and_then(serde_json::Value::as_str);
-    let entries = object.iter().map(|(key, value)| {
+    let mut entries: Vec<_> = object.iter().collect();
+
+    if matches!(order, NbtCompoundOrder::DispenseBehavior) {
+        entries.sort_by_key(|(key, _)| {
+            let hash = key.encode_utf16().fold(0_u32, |hash, unit| {
+                hash.wrapping_mul(JAVA_STRING_HASH_MULTIPLIER)
+                    .wrapping_add(u32::from(unit))
+            });
+
+            let bucket = (hash ^ (hash >> u16::BITS)) & (JAVA_HASH_MAP_INITIAL_CAPACITY - 1);
+
+            (bucket, key.as_str() == "type")
+        });
+    }
+
+    let entries = entries.into_iter().map(|(key, value)| {
         let value_hint = nbt_child_value_hint(hint, object_type, key);
-        let value = generate_nbt_tag(value, value_hint);
+        let value = generate_nbt_tag(value, value_hint, order);
+
         quote! {
             compound.insert(#key, #value);
         }
@@ -148,6 +174,11 @@ fn nbt_object_child_hint(object_type: Option<&str>, key: &str) -> NbtValueHint {
         Some("minecraft:explode") => match key {
             "offset" => NbtValueHint::Double,
             "radius" | "knockback_multiplier" => NbtValueHint::LevelBasedValue,
+            _ => NbtValueHint::Infer,
+        },
+        Some("minecraft:shoot_projectile") => match key {
+            "offset" | "scale" => NbtValueHint::Double,
+            "uncertainty" | "power" => NbtValueHint::Float,
             _ => NbtValueHint::Infer,
         },
         Some("minecraft:change_item_damage" | "minecraft:apply_exhaustion") => match key {
@@ -242,7 +273,11 @@ fn is_float_provider_object(object_type: Option<&str>) -> bool {
     )
 }
 
-pub(crate) fn generate_nbt_tag(value: &serde_json::Value, hint: NbtValueHint) -> TokenStream {
+pub(crate) fn generate_nbt_tag(
+    value: &serde_json::Value,
+    hint: NbtValueHint,
+    order: NbtCompoundOrder,
+) -> TokenStream {
     match value {
         serde_json::Value::Null => {
             panic!("NBT cannot contain null values");
@@ -258,11 +293,15 @@ pub(crate) fn generate_nbt_tag(value: &serde_json::Value, hint: NbtValueHint) ->
                 return quote! { NbtTag::List(NbtList::Empty) };
             }
 
-            let values = values.iter().map(|value| generate_nbt_tag(value, hint));
+            let values = values
+                .iter()
+                .map(|value| generate_nbt_tag(value, hint, order));
+
             quote! { NbtTag::List(NbtList::from(vec![#(#values),*])) }
         }
         serde_json::Value::Object(_) => {
-            let value = generate_nbt_compound(value, "compound", hint);
+            let value = generate_nbt_compound(value, "compound", hint, order);
+
             quote! { NbtTag::Compound(#value) }
         }
     }

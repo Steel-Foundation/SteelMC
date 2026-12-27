@@ -26,8 +26,6 @@ const THROW: ThrowParams = ThrowParams {
     uncertainty: 1.0,
 };
 
-// TODO: Implement `IceBallItem` and the `IceBall` projectile.
-
 /// Behavior for the snowball item.
 #[item_behavior(class = "SnowballItem")]
 pub struct SnowballItem;

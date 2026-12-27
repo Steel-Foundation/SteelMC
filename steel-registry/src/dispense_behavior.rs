@@ -39,6 +39,7 @@ pub struct DispenseBehaviorComponent {
     pub dispense_behavior: DispenseBehaviorRef,
 }
 
+// TODO: Decode inline lists in item NBT and packets through registered behavior type codecs.
 impl DispenseBehaviorComponent {
     #[must_use]
     pub const fn new(dispense_behavior: DispenseBehaviorRef) -> Self {

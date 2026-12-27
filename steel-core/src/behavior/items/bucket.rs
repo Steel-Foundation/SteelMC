@@ -271,9 +271,10 @@ fn use_filled_bucket(fluid: FluidRef, context: &mut UseItemContext) -> Interacti
 /// Whether the player may use the held bucket against the `direction` face of `pos`.
 fn may_use_bucket_at(context: &UseItemContext, pos: BlockPos, direction: Direction) -> bool {
     let item = context.inv.with_item(|item| item.clone());
-    context
-        .player
-        .may_use_item_at(direction.relative(pos), direction, &item)
+    context.world.may_interact(context.player, pos)
+        && context
+            .player
+            .may_use_item_at(direction.relative(pos), direction, &item)
 }
 
 fn play_empty_sound_and_event(context: &UseItemContext, pos: BlockPos, fluid: FluidRef) {
