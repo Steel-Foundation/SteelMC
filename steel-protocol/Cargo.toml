@@ -9,6 +9,10 @@ authors.workspace = true
 name = "packet_reader_framing"
 harness = false
 
+[[bench]]
+name = "network_codec"
+harness = false
+
 [dependencies]
 # Internal crates
 steel-math.workspace = true
