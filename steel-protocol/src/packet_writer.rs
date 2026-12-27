@@ -122,10 +122,21 @@ impl<W: AsyncWrite + Unpin> TCPNetworkEncoder<W> {
     /// - If the packet fails to write.
     /// - If the stream fails to flush.
     pub async fn write_packet(&mut self, packet: &EncodedPacket) -> Result<(), PacketError> {
-        self.writer
-            .write_all(&packet.encoded_data)
-            .await
-            .map_err(|e| PacketError::EncryptionFailed(e.to_string()))?;
+        self.write_packets(std::slice::from_ref(packet)).await
+    }
+
+    /// Writes packets in order with one flush for the whole batch.
+    ///
+    /// # Errors
+    /// If a packet fails to write.
+    /// If the stream fails to flush.
+    pub async fn write_packets(&mut self, packets: &[EncodedPacket]) -> Result<(), PacketError> {
+        for packet in packets {
+            self.writer
+                .write_all(&packet.encoded_data)
+                .await
+                .map_err(|e| PacketError::EncryptionFailed(e.to_string()))?;
+        }
 
         self.writer
             .flush()
@@ -518,3 +529,67 @@ mod tests {
     }
 }
 */
+
+#[cfg(test)]
+mod batch_tests {
+    use std::io::{self, Write};
+
+    use steel_utils::serial::WriteTo;
+
+    use super::*;
+    use crate::{
+        packet_traits::{ClientPacket, EncodedPacket},
+        utils::ConnectionProtocol,
+    };
+
+    const AES_KEY: [u8; 16] = [0x42; 16];
+
+    struct TestPacket(&'static [u8]);
+
+    impl WriteTo for TestPacket {
+        fn write(&self, writer: &mut impl Write) -> io::Result<()> {
+            writer.write_all(self.0)
+        }
+    }
+
+    impl ClientPacket for TestPacket {
+        fn get_id(&self, _protocol: ConnectionProtocol) -> Option<i32> {
+            Some(0)
+        }
+    }
+
+    #[tokio::test]
+    async fn batched_writes_match_sequential_writes() {
+        let packets: Vec<_> = [b"first".as_slice(), b"second", b"third"]
+            .into_iter()
+            .map(|payload| {
+                EncodedPacket::from_bare(TestPacket(payload), None, ConnectionProtocol::Play)
+                    .expect("test packet should encode")
+            })
+            .collect();
+
+        let mut sequential = Vec::new();
+        {
+            let mut encoder = TCPNetworkEncoder::new(&mut sequential);
+            encoder.set_encryption(&AES_KEY);
+            for packet in &packets {
+                encoder
+                    .write_packet(packet)
+                    .await
+                    .expect("sequential write should succeed");
+            }
+        }
+
+        let mut batched = Vec::new();
+        {
+            let mut encoder = TCPNetworkEncoder::new(&mut batched);
+            encoder.set_encryption(&AES_KEY);
+            encoder
+                .write_packets(&packets)
+                .await
+                .expect("batched write should succeed");
+        }
+
+        assert_eq!(sequential, batched);
+    }
+}

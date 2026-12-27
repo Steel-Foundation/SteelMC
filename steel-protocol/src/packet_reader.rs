@@ -6,20 +6,25 @@ Credit to https://github.com/Pumpkin-MC/Pumpkin/ for this implementation.
 */
 
 use std::{
-    io::{self, Read},
+    io,
     num::NonZeroU32,
     pin::Pin,
     task::{Context, Poll},
 };
 
 use aes::cipher::KeyIvInit;
-use flate2::read::ZlibDecoder;
+use flate2::{Decompress, FlushDecompress, Status};
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 
 use steel_utils::codec::VarInt;
 use steel_utils::serial::ReadFrom;
 
-use crate::utils::{Aes128Cfb8Dec, MAX_PACKET_DATA_SIZE, PacketError, RawPacket, StreamDecryptor};
+use crate::utils::{
+    Aes128Cfb8Dec, MAX_PACKET_DATA_SIZE, PacketError, RawPacket, StreamDecryptor,
+    take_packet_buffer,
+};
+
+const READ_WITHOUT_ZEROING_MIN_LEN: usize = 4096;
 
 /// A reader that can decrypt data.
 pub enum DecryptionReader<R: AsyncRead + Unpin> {
@@ -69,6 +74,7 @@ impl<R: AsyncRead + Unpin> AsyncRead for DecryptionReader<R> {
 pub struct TCPNetworkDecoder<R: AsyncRead + Unpin> {
     reader: DecryptionReader<R>,
     compression: Option<NonZeroU32>,
+    decompressor: Option<Decompress>,
 }
 
 impl<R: AsyncRead + Unpin> TCPNetworkDecoder<R> {
@@ -77,6 +83,7 @@ impl<R: AsyncRead + Unpin> TCPNetworkDecoder<R> {
         Self {
             reader: DecryptionReader::None(reader),
             compression: None,
+            decompressor: None,
         }
     }
 
@@ -96,6 +103,62 @@ impl<R: AsyncRead + Unpin> TCPNetworkDecoder<R> {
         }
         let cipher = Aes128Cfb8Dec::new_from_slices(key, key).expect("invalid key");
         replace_with::replace_with_or_abort(&mut self.reader, |decoder| decoder.upgrade(cipher));
+    }
+
+    async fn read_packet_data(&mut self, packet_len: usize) -> Result<Vec<u8>, PacketError> {
+        let mut data = take_packet_buffer(packet_len);
+        if packet_len >= READ_WITHOUT_ZEROING_MIN_LEN {
+            (&mut self.reader)
+                .take(packet_len as u64)
+                .read_to_end(&mut data)
+                .await
+                .map_err(|e| PacketError::Other(e.to_string()))?;
+            if data.len() != packet_len {
+                return Err(PacketError::Other(format!(
+                    "connection closed after {} of {packet_len} packet bytes",
+                    data.len()
+                )));
+            }
+        } else {
+            data.resize(packet_len, 0);
+            self.reader
+                .read_exact(&mut data)
+                .await
+                .map_err(|e| PacketError::Other(e.to_string()))?;
+        }
+        Ok(data)
+    }
+
+    fn inflate_packet(
+        &mut self,
+        input: &[u8],
+        decompressed_len: usize,
+    ) -> Result<Vec<u8>, PacketError> {
+        let mut decompressed = take_packet_buffer(decompressed_len + 1);
+        let decompressor = self
+            .decompressor
+            .get_or_insert_with(|| Decompress::new(true));
+        decompressor.reset(true);
+        let status = decompressor
+            .decompress_vec(input, &mut decompressed, FlushDecompress::Finish)
+            .map_err(|e| PacketError::DecompressionFailed(e.to_string()))?;
+        let mut ended = status == Status::StreamEnd;
+        if !ended && decompressed.len() == decompressed_len {
+            let before = decompressor.total_out();
+            let mut probe = [0u8; 1];
+            ended = decompressor
+                .decompress(&[], &mut probe, FlushDecompress::Finish)
+                .map_err(|e| PacketError::DecompressionFailed(e.to_string()))?
+                == Status::StreamEnd
+                && decompressor.total_out() == before;
+        }
+        if !ended || decompressed.len() != decompressed_len {
+            return Err(PacketError::DecompressionFailed(format!(
+                "declared length {decompressed_len} but inflated {}",
+                decompressed.len()
+            )));
+        }
+        Ok(decompressed)
     }
 
     /// Gets a raw packet from the stream.
@@ -135,13 +198,7 @@ impl<R: AsyncRead + Unpin> TCPNetworkDecoder<R> {
             ));
         }
 
-        // Read the entire packet data into a buffer
-        let mut packet_data = vec![0u8; packet_len];
-        self.reader
-            .read_exact(&mut packet_data)
-            .await
-            .map_err(|e| PacketError::Other(e.to_string()))?;
-
+        let packet_data = self.read_packet_data(packet_len).await?;
         let mut cursor = io::Cursor::new(packet_data.as_slice());
 
         let (packet_buffer, packet_data_start) = if let Some(threshold) = self.compression {
@@ -155,22 +212,8 @@ impl<R: AsyncRead + Unpin> TCPNetworkDecoder<R> {
                     return Err(PacketError::BelowThreshold(decompressed_len));
                 }
 
-                let mut decompressed = vec![0; decompressed_len];
-                let mut decoder = ZlibDecoder::new(&mut cursor);
-                decoder
-                    .read_exact(&mut decompressed)
-                    .map_err(|e| PacketError::DecompressionFailed(e.to_string()))?;
-
-                let mut overflow = [0];
-                if decoder
-                    .read(&mut overflow)
-                    .map_err(|e| PacketError::DecompressionFailed(e.to_string()))?
-                    != 0
-                {
-                    return Err(PacketError::DecompressionFailed(format!(
-                        "decompressed packet exceeds declared length of {decompressed_len}"
-                    )));
-                }
+                let decompressed = self
+                    .inflate_packet(&packet_data[cursor.position() as usize..], decompressed_len)?;
                 (decompressed, 0)
             } else {
                 // The rest of the packet data is uncompressed.
@@ -671,5 +714,30 @@ mod compression_security_tests {
             decoder.get_raw_packet().await,
             Err(PacketError::BelowThreshold(5))
         ));
+    }
+
+    #[tokio::test]
+    async fn reuses_inflater_across_consecutive_packets() {
+        let first = [2, b'h', b'e', b'l', b'l', b'o'];
+        let second = [3, b'w', b'o', b'r', b'l', b'd'];
+        let mut wire = compressed_packet(first.len(), &first);
+        wire.extend_from_slice(&compressed_packet(second.len(), &second));
+
+        let mut decoder = TCPNetworkDecoder::new(wire.as_slice());
+        decoder.set_compression(NonZeroU32::MIN);
+
+        let first_packet = decoder
+            .get_raw_packet()
+            .await
+            .expect("first compressed packet should decode");
+        let second_packet = decoder
+            .get_raw_packet()
+            .await
+            .expect("second compressed packet should decode");
+
+        assert_eq!(first_packet.id, 2);
+        assert_eq!(first_packet.payload(), b"hello");
+        assert_eq!(second_packet.id, 3);
+        assert_eq!(second_packet.payload(), b"world");
     }
 }
