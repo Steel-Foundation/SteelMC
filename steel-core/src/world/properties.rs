@@ -116,10 +116,10 @@ impl World {
     }
 
     /// Checks if a player may interact with the world at the given position.
-    /// Currently only checks if position is within world bounds.
+    /// Spawn protection is not implemented yet.
     #[must_use]
-    pub const fn may_interact(&self, _player: &Player, pos: BlockPos) -> bool {
-        self.is_in_valid_bounds(pos)
+    pub fn may_interact(&self, _player: &Player, pos: BlockPos) -> bool {
+        self.is_in_valid_bounds(pos) && self.is_block_within_world_border(pos)
     }
 
     /// Checks if a block's collision shape at the given position is unobstructed by entities.

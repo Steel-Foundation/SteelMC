@@ -30,9 +30,6 @@ use crate::world::World;
 /// Default glowing duration applied on hit.
 const DEFAULT_DURATION: i32 = 200;
 
-/// Spawn offset below the shooter's eye.
-const SPAWN_EYE_OFFSET: f64 = 0.1;
-
 /// A spectral arrow.
 #[entity_behavior(class = "SpectralArrow")]
 #[derive(Entity)]
@@ -114,7 +111,7 @@ impl SpectralArrowEntity {
         let position = shooter.entity().position();
         let spawn_position = DVec3::new(
             position.x,
-            shooter.entity().eye_y() - SPAWN_EYE_OFFSET,
+            shooter.entity().eye_y() - arrow::SPAWN_EYE_OFFSET,
             position.z,
         );
 

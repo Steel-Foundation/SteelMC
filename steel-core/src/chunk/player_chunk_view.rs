@@ -1,5 +1,6 @@
 use std::cmp::{max, min};
 
+use steel_math::length_squared_2d;
 use steel_utils::ChunkPos;
 
 /// A view of chunks around a center chunk.
@@ -72,7 +73,7 @@ impl PlayerChunkView {
         let buffer_range = if include_neighbors { 2 } else { 1 };
         let delta_x = i64::from(max(0, (chunk_x - center_x).abs() - buffer_range));
         let delta_z = i64::from(max(0, (chunk_z - center_z).abs() - buffer_range));
-        let distance_squared = delta_x * delta_x + delta_z * delta_z;
+        let distance_squared = length_squared_2d(delta_x, delta_z);
         let radius_squared = i64::from(view_distance) * i64::from(view_distance);
         distance_squared < radius_squared
     }

@@ -38,7 +38,7 @@ pub mod utils;
 pub use generation::{ColumnBlock, GenerationContext, GenerationStub, StructureGenerationContext};
 pub use generator::{
     StructureBiomeProvider, StructureGenerator, StructureGeneratorAssets, StructureLocateCandidate,
-    StructureLocatePlacement, StructureLocatePlan, squared_distance,
+    StructureLocatePlacement, StructureLocatePlan,
 };
 pub use piece::{
     ProceduralPieceData, RuinedPortalProperties, StructureBlockIgnore, StructureMirror,

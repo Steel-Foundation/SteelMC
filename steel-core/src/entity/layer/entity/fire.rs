@@ -1,6 +1,14 @@
 //! Fire, lava damage, powder snow and freezing.
 
-use super::*;
+#![expect(
+    missing_docs,
+    reason = "internal entity layer. Function names mirror their vanilla methods"
+)]
+
+use super::{
+    DEFAULT_TICKS_REQUIRED_TO_FREEZE, DamageSource, Entity, EntityFireFreezeState, EntityTypeTag,
+    InsideBlockEffectType, REGISTRY, TaggedRegistryExt, sound_events, vanilla_damage_types,
+};
 
 /// Fire, lava damage, powder snow and freezing.
 ///
@@ -144,37 +152,30 @@ pub trait EntityFireAndFreeze: Entity {
 
 impl<T: Entity + ?Sized> EntityFireAndFreeze for T {}
 
-/// `Entity`'s [`EntityProps::fire_immune`].
 pub fn fire_immune<E: Entity + ?Sized>(entity: &E) -> bool {
     entity.entity_type().fire_immune
 }
 
-/// `Entity`'s [`EntityProps::fire_immune_ticks`].
 pub const fn fire_immune_ticks<E: Entity + ?Sized>(_entity: &E) -> i32 {
     0
 }
 
-/// `Entity`'s [`EntityProps::should_play_lava_hurt_sound`].
 pub const fn should_play_lava_hurt_sound<E: Entity + ?Sized>(_entity: &E) -> bool {
     true
 }
 
-/// `Entity`'s [`EntityProps::remaining_fire_ticks_cap`].
 pub const fn remaining_fire_ticks_cap<E: Entity + ?Sized>(_entity: &E) -> Option<i32> {
     None
 }
 
-/// `Entity`'s [`EntityProps::fire_ignite_extra_ticks`].
 pub const fn fire_ignite_extra_ticks<E: Entity + ?Sized>(_entity: &E) -> i32 {
     0
 }
 
-/// `Entity`'s [`EntityProps::scaled_ignite_ticks`].
 pub const fn scaled_ignite_ticks<E: Entity + ?Sized>(_entity: &E, number_of_ticks: i32) -> i32 {
     number_of_ticks
 }
 
-/// `Entity`'s [`EntityProps::can_freeze`].
 pub fn can_freeze<E: Entity + ?Sized>(entity: &E) -> bool {
     !REGISTRY.entity_types.is_in_tag(
         entity.entity_type(),
