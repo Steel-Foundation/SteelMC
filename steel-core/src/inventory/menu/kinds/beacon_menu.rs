@@ -226,15 +226,12 @@ impl MenuKind for BeaconKind {
             return None;
         }
 
-        let clicked = behavior.slots()[slot_index].get_item(guard).clone();
-        if clicked.is_empty() {
+        let Some((clicked, mut remaining)) = behavior.quick_move_stacks(guard, slot_index) else {
             return Some(ItemStack::empty());
-        }
+        };
         if !behavior.slots()[slot_index].may_pickup(guard, player) {
             return Some(ItemStack::empty());
         }
-
-        let mut remaining = clicked.clone();
         let pay_start = self.payment.start();
         let payment_slot = &behavior.slots()[pay_start];
         let is_single_payment = !payment_slot.has_item(guard)
@@ -282,16 +279,7 @@ impl MenuKind for BeaconKind {
         if !moved {
             return Some(ItemStack::empty());
         }
-
-        behavior.update_quick_move_source(guard, slot_index, &remaining, &clicked);
-        if remaining.count == clicked.count {
-            return Some(ItemStack::empty());
-        }
-        let slot = &behavior.slots()[slot_index];
-        if let Some(leftover) = slot.on_take(guard, &remaining, player) {
-            player.add_item_or_drop_with_guard(guard, leftover, Prediction::Predicted);
-        }
-        Some(clicked)
+        Some(behavior.finish_quick_move(guard, slot_index, player, &clicked, &remaining))
     }
 }
 

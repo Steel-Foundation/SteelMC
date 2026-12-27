@@ -202,6 +202,45 @@ impl MenuBehavior {
         self.quickcraft_slots.clear();
     }
 
+    /// Returns the clicked stack and its working copy for a quick move from
+    /// `slot_index`, or `None` when the slot is out of range or empty.
+    pub(crate) fn quick_move_stacks(
+        &self,
+        guard: &ContainerLockGuard,
+        slot_index: usize,
+    ) -> Option<(ItemStack, ItemStack)> {
+        let clicked = self.slots.get(slot_index)?.get_item(guard).clone();
+        if clicked.is_empty() {
+            return None;
+        }
+        let remaining = clicked.clone();
+        Some((clicked, remaining))
+    }
+
+    /// Shared tail of a quick move that moved items out of `slot_index`: writes
+    /// the remainder back to the source slot and runs its take callbacks.
+    /// Returns the stack to report to the client.
+    pub(crate) fn finish_quick_move(
+        &self,
+        guard: &mut ContainerLockGuard,
+        slot_index: usize,
+        player: &Player,
+        clicked: &ItemStack,
+        remaining: &ItemStack,
+    ) -> ItemStack {
+        self.update_quick_move_source(guard, slot_index, remaining, clicked);
+        if remaining.count() == clicked.count() {
+            return ItemStack::empty();
+        }
+        let taken = clicked.copy_with_count(clicked.count - remaining.count);
+        let slot = &self.slots[slot_index];
+        slot.on_quick_craft(&taken, player);
+        if let Some(remainder) = slot.on_take(guard, &taken, player) {
+            player.add_item_or_drop_with_guard(guard, remainder, Prediction::Predicted);
+        }
+        clicked.clone()
+    }
+
     /// Writes a quick-move remainder back to its source slot. Fake slots are
     /// recomputed, so only their change notification fires.
     pub(crate) fn update_quick_move_source(
