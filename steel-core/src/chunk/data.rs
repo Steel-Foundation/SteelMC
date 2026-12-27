@@ -80,7 +80,7 @@ pub struct Chunk {
     /// Entity staging storage closed and drained at Full promotion.
     pub(crate) entities: EntityStorage,
     /// Structure starts originating in this chunk.
-    pub structure_starts: SyncRwLock<StructureStartMap>,
+    structure_starts: SyncRwLock<StructureStartMap>,
     /// Lock-free hint that `structure_starts` may be non-empty.
     has_structure_starts: AtomicBool,
     /// References to structures from nearby origin chunks.
