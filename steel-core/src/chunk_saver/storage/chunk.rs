@@ -4,7 +4,7 @@ use super::{
     FxHashSet, Heightmap, HeightmapType, LoadedChunk, NoiseBiomeChunk, NoiseBiomePalette, Ordering,
     PalettedContainer, PersistentBiomeData, PersistentChunk, PersistentHeightmap,
     PersistentLightSection, PersistentSection, REGISTRY, RegistryExt, SectionHolder, Sections,
-    Weak, World, bits_for_palette_len, io, pack_indices_from_iter, unpack_indices,
+    Weak, World, bits_for_palette_len, indices_below, io,
 };
 
 impl ChunkStorage {
@@ -76,12 +76,9 @@ impl ChunkStorage {
                 "{name} palette references missing global entry {invalid}"
             )));
         }
-        if let Some(invalid) = unpack_indices(data, bits_per_entry)
-            .take(entry_count)
-            .find(|&index| index as usize >= palette.len())
-        {
+        if !indices_below(data, bits_per_entry, palette.len()) {
             return Err(Self::invalid_chunk_data(format!(
-                "{name} data references missing local palette entry {invalid}"
+                "{name} data references an entry missing from its local palette"
             )));
         }
         Ok(())
@@ -309,14 +306,7 @@ impl ChunkStorage {
 
                 let bits = bits_for_palette_len(palette.len())
                     .expect("Heterogeneous section should have palette length >= 2");
-                let block_data = Self::packed_palette_indices(
-                    data.bits(),
-                    data.packed_indices(),
-                    || data.indices_iter(),
-                    palette.len(),
-                    bits,
-                    "section block state is missing from its palette",
-                );
+                let block_data = data.to_packed_indices();
 
                 PersistentSection::Heterogeneous {
                     palette,
@@ -328,78 +318,6 @@ impl ChunkStorage {
             PalettedContainer::Building(_) => unreachable!(
                 "recalculate_counts finalizes Building sections under this same write guard"
             ),
-        }
-    }
-
-    fn packed_palette_indices<I: ExactSizeIterator<Item = usize>>(
-        runtime_bits: u8,
-        packed_words: &[u64],
-        fallback_iter: impl FnOnce() -> I,
-        palette_len: usize,
-        persistent_bits: u8,
-        missing_msg: &str,
-    ) -> Box<[u64]> {
-        if runtime_bits == persistent_bits {
-            Self::validate_packed_indices(packed_words, persistent_bits, palette_len, missing_msg);
-            return Box::from(packed_words);
-        }
-
-        pack_indices_from_iter(
-            fallback_iter().map(|index| {
-                assert!(index < palette_len, "{missing_msg}");
-                index as u32
-            }),
-            persistent_bits,
-        )
-    }
-
-    fn validate_packed_indices(words: &[u64], bits: u8, palette_len: usize, missing_msg: &str) {
-        let max_valid = 1usize << bits;
-        if palette_len >= max_valid {
-            return;
-        }
-        match bits {
-            1 => {}
-            2 => {
-                // Only valid 2-bit palette_len < 4 is 3, so lane value 0b11 is invalid.
-                let bad = words
-                    .iter()
-                    .any(|&word| ((word & (word >> 1)) & 0x5555_5555_5555_5555) != 0);
-                assert!(!bad, "{missing_msg}");
-            }
-            4 => {
-                let lane_offset = (16 - palette_len as u64) * 0x0101_0101_0101_0101;
-                let bad = words.iter().any(|&word| {
-                    let even =
-                        ((word & 0x0F0F_0F0F_0F0F_0F0F) + lane_offset) & 0xF0F0_F0F0_F0F0_F0F0;
-                    let odd = (((word >> 4) & 0x0F0F_0F0F_0F0F_0F0F) + lane_offset)
-                        & 0xF0F0_F0F0_F0F0_F0F0;
-                    (even | odd) != 0
-                });
-                assert!(!bad, "{missing_msg}");
-            }
-            8 => {
-                let lane_offset = (256 - palette_len as u64) * 0x0001_0001_0001_0001;
-                let bad = words.iter().any(|&word| {
-                    let even =
-                        ((word & 0x00FF_00FF_00FF_00FF) + lane_offset) & 0xFF00_FF00_FF00_FF00;
-                    let odd = (((word >> 8) & 0x00FF_00FF_00FF_00FF) + lane_offset)
-                        & 0xFF00_FF00_FF00_FF00;
-                    (even | odd) != 0
-                });
-                assert!(!bad, "{missing_msg}");
-            }
-            16 => {
-                let limit = palette_len as u64;
-                let bad = words.iter().any(|&word| {
-                    (word & 0xFFFF) >= limit
-                        || ((word >> 16) & 0xFFFF) >= limit
-                        || ((word >> 32) & 0xFFFF) >= limit
-                        || (word >> 48) >= limit
-                });
-                assert!(!bad, "{missing_msg}");
-            }
-            _ => unreachable!("unsupported packed index width {bits}"),
         }
     }
 
@@ -433,14 +351,7 @@ impl ChunkStorage {
 
                 let bits = bits_for_palette_len(palette.len())
                     .expect("Heterogeneous biome data should have palette length >= 2");
-                let biome_data = Self::packed_palette_indices(
-                    data.bits(),
-                    data.packed_indices(),
-                    || data.indices_iter(),
-                    palette.len(),
-                    bits,
-                    "section biome is missing from its palette",
-                );
+                let biome_data = data.to_packed_indices();
 
                 PersistentBiomeData::Heterogeneous {
                     palette,
@@ -693,26 +604,15 @@ impl ChunkStorage {
             }
             PersistentSection::Heterogeneous {
                 palette,
-                bits_per_entry,
                 block_data,
                 biomes,
+                ..
             } => {
-                let mut indices = unpack_indices(block_data, *bits_per_entry);
                 let runtime_palette: Vec<BlockStateId> = palette
                     .iter()
                     .map(|&idx| Self::resolve_block_state(chunk, idx))
                     .collect::<io::Result<_>>()?;
-                let mut cube = Box::new([[[BlockStateId(0); 16]; 16]; 16]);
-                for plane in &mut cube {
-                    for row in plane {
-                        for cell in row {
-                            *cell = runtime_palette[indices.next().expect(
-                                "this should never fail, we know the iterator is long enough",
-                            ) as usize];
-                        }
-                    }
-                }
-                let states = PalettedContainer::from_cube(cube);
+                let states = PalettedContainer::from_packed(&runtime_palette, block_data);
                 let biome_data = Self::persistent_to_biomes(biomes, chunk)?;
                 Ok(ChunkSection::new_with_biomes(states, biome_data))
             }
@@ -731,25 +631,14 @@ impl ChunkStorage {
             }
             PersistentBiomeData::Heterogeneous {
                 palette,
-                bits_per_entry,
                 biome_data,
+                ..
             } => {
-                let mut indices = unpack_indices(biome_data, *bits_per_entry);
                 let runtime_palette: Vec<u16> = palette
                     .iter()
                     .map(|&idx| Self::resolve_biome(chunk, idx))
                     .collect::<io::Result<_>>()?;
-                let mut cube = Box::new([[[0u16; DIM]; DIM]; DIM]);
-                for plane in &mut *cube {
-                    for row in plane {
-                        for cell in row {
-                            *cell = runtime_palette[indices.next().expect(
-                                "this should never fail, we know the iterator is long enough",
-                            ) as usize];
-                        }
-                    }
-                }
-                Ok(PalettedContainer::from_cube(cube))
+                Ok(PalettedContainer::from_packed(&runtime_palette, biome_data))
             }
         }
     }

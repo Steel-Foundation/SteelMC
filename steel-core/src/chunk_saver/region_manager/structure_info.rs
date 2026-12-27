@@ -115,7 +115,7 @@ mod tests {
     };
     use crate::chunk_saver::{
         CHUNK_FLAG_HAS_STRUCTURES, ChunkStorage,
-        format::{CHUNK_SECTOR_SIZE, RegionPos},
+        format::{RegionPos, SECTOR_SIZE},
     };
 
     #[tokio::test]
@@ -159,7 +159,7 @@ mod tests {
             handle
                 .file
                 .seek(io::SeekFrom::Start(
-                    u64::from(entry.sector_offset) * CHUNK_SECTOR_SIZE as u64,
+                    u64::from(entry.sector_offset) * SECTOR_SIZE as u64,
                 ))
                 .expect("seek");
             handle

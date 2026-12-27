@@ -76,6 +76,7 @@ fn test_holder(pos: ChunkPos) -> Arc<ChunkHolder> {
 }
 
 fn holder_at_status(pos: ChunkPos, status: ChunkStatus) -> Arc<ChunkHolder> {
+    init_vanilla_registry();
     let holder = test_holder(pos);
     let sections = Sections::from_owned(vec![ChunkSection::new_empty()].into_boxed_slice());
     holder.insert_chunk(Chunk::new(sections, pos, 0, 16, Weak::new()), status);

@@ -156,9 +156,9 @@ pub(crate) use border::{MAX_CENTER_COORDINATE, MAX_SIZE};
 use border::{WorldBorder, WorldBorderSnapshot};
 pub use difficulty::DifficultyInstance;
 pub(crate) use domain_entity_directory::DomainEntityDirectory;
-use entity_management::NavigatingMobTracker;
 #[cfg(test)]
 use entity_management::nearest_player_distance_in_range;
+use entity_management::{EntityLoadQueue, NavigatingMobTracker};
 pub use explosion::{
     BlockInteraction, DefaultExplosionDamageCalculator, EntityBasedExplosionDamageCalculator,
     Explosion, ExplosionDamageCalculator, ExplosionInteraction, ExplosionOptions, ExplosionOutcome,
@@ -307,6 +307,8 @@ pub struct World {
     entity_manager: WorldEntityManager,
     /// Dedicated region store for runtime entity columns.
     pub entity_store: Arc<EntityColumnStorage>,
+    /// Entity columns waiting to be read from disk.
+    entity_load_queue: SyncMutex<EntityLoadQueue>,
     /// Completed async entity column loads waiting to be drained on the tick thread.
     pending_entity_loads: SyncMutex<Vec<(ChunkPos, Vec<PersistentEntity>)>>,
     /// Signals `save_all_entities` whenever an async entity load pushes to `pending_entity_loads`.
@@ -511,6 +513,7 @@ impl World {
                 ),
                 entity_manager: WorldEntityManager::new(),
                 entity_store,
+                entity_load_queue: SyncMutex::new(EntityLoadQueue::default()),
                 pending_entity_loads: SyncMutex::new(Vec::new()),
                 entity_load_notify: AsyncNotify::new(),
                 domain_entity_directory: SyncRwLock::new(None),
