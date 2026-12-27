@@ -144,11 +144,14 @@ impl World {
             return;
         }
 
-        let Ok(encoded) =
-            EncodedPacket::from_bare(packet, self.compression, ConnectionProtocol::Play)
-        else {
-            return;
-        };
+        let encoded =
+            match EncodedPacket::from_bare(packet, self.compression, ConnectionProtocol::Play) {
+                Ok(encoded) => encoded,
+                Err(error) => {
+                    tracing::warn!(?error, "Failed to encode packet for nearby players");
+                    return;
+                }
+            };
         for player in recipients {
             player.connection.send_encoded(encoded.clone());
         }
