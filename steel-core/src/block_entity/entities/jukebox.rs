@@ -1,14 +1,10 @@
 //! Vanilla jukebox block-entity storage and song playback.
 
-use std::io::Cursor;
 use std::mem;
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
-use simdnbt::borrow::{
-    BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView,
-    read_compound as read_borrowed_compound,
-};
+use simdnbt::borrow::{BaseNbtCompound as BorrowedNbtCompound, NbtCompound as NbtCompoundView};
 use simdnbt::owned::NbtCompound;
 
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -22,7 +18,6 @@ use steel_registry::{
     vanilla_particle_types,
 };
 use steel_utils::nbt::NbtValueInput as _;
-use steel_utils::nbt::{merge_nbt_compounds, nbt_compounds_equal};
 use steel_utils::types::UpdateFlags;
 use steel_utils::{
     BlockPos, BlockStateId, DowncastType, DowncastTypeKey, TICKS_PER_SECOND, locks::SyncMutex,
@@ -221,32 +216,6 @@ impl JukeboxBlockEntity {
         let state = self.state.lock();
         Self::song_value(&state.item).map_or(0, |song| song.comparator_output)
     }
-
-    /// Merges an owned `BLOCK_ENTITY_DATA` payload into this jukebox.
-    ///
-    /// The placing block validates the payload's declared block-entity type
-    /// before calling this method and releases the source inventory lock first.
-    pub fn apply_item_block_entity_data(&self, payload: NbtCompound) -> bool {
-        let before = self.save_custom_only();
-        let mut merged = self.save_custom_only();
-        merge_nbt_compounds(&mut merged, &payload);
-        if nbt_compounds_equal(&before, &merged) {
-            return false;
-        }
-
-        let mut bytes = Vec::new();
-        merged.write(&mut bytes);
-        let Ok(borrowed) = read_borrowed_compound(&mut Cursor::new(bytes.as_slice())) else {
-            log::warn!(
-                "failed to reborrow item block-entity data for jukebox at {:?}",
-                self.get_block_pos()
-            );
-            return false;
-        };
-        self.load_additional(&borrowed);
-        self.set_changed();
-        true
-    }
 }
 
 enum TickAction {
@@ -377,6 +346,8 @@ impl BlockEntity for JukeboxBlockEntity {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use simdnbt::borrow::read_compound;
     use text_components::TextComponent;
 
@@ -454,7 +425,7 @@ mod tests {
 
         let mut ticks_only = NbtCompound::new();
         ticks_only.insert(TICKS_SINCE_SONG_STARTED_TAG, SAVED_PLAYBACK_TICKS);
-        assert!(jukebox.apply_item_block_entity_data(ticks_only));
+        assert!(jukebox.merge_custom_data(&ticks_only));
         assert!(jukebox.is_record_playing());
         assert_eq!(
             jukebox.analog_output_signal(),
@@ -473,7 +444,7 @@ mod tests {
 
         let mut unchanged = NbtCompound::new();
         unchanged.insert(TICKS_SINCE_SONG_STARTED_TAG, SAVED_PLAYBACK_TICKS);
-        assert!(!jukebox.apply_item_block_entity_data(unchanged));
+        assert!(!jukebox.merge_custom_data(&unchanged));
     }
 
     #[test]

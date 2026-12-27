@@ -689,8 +689,6 @@ impl Living<'_> {
     }
 }
 
-/// `LivingEntity`'s [`EntityProps::hurt`].
-///
 /// `world` is the `ServerLevel` supplied by the vanilla caller. It may
 /// intentionally differ from the entity's attached world.
 pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: f32) -> bool {
@@ -718,9 +716,8 @@ pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: 
     }
 
     let item_in_use = living
-        .living_base()
-        .active_item_use()
-        .filter(|_| living.is_using_item());
+        .is_using_item()
+        .then(|| living.living_base().use_item());
     let damage_blocked = living.apply_item_blocking(world, source, damage);
     damage -= damage_blocked;
     let blocked = damage_blocked > 0.0;
@@ -747,9 +744,9 @@ pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: 
 
     if took_full_damage {
         let mut blocks_attacks = None;
-        if blocked && let Some(active) = item_in_use {
-            living.with_equipment_slot(active.hand().into(), &mut |item| {
-                if !item.is_empty() && item.item() == active.item() {
+        if blocked && let Some(item_in_use) = item_in_use {
+            living.with_equipment_slot(living.get_used_item_hand().into(), &mut |item| {
+                if !item.is_empty() && ItemStack::is_same_item(item, &item_in_use) {
                     blocks_attacks = item.get(BLOCKS_ATTACKS).cloned();
                 }
             });
@@ -820,8 +817,6 @@ fn damage_after_source_effects(living: &Living<'_>, source: &DamageSource, mut d
     damage
 }
 
-/// `LivingEntity`'s [`LivingProps::is_invulnerable_to`].
-///
 /// `world` is vanilla's explicit
 /// `ServerLevel` argument, which the base check does not read.
 pub fn is_invulnerable_to<E: Parts>(entity: &E, _world: &World, source: &DamageSource) -> bool {
@@ -830,18 +825,12 @@ pub fn is_invulnerable_to<E: Parts>(entity: &E, _world: &World, source: &DamageS
         || enchantment_helper::is_immune_to_damage(living, source)
 }
 
-/// `LivingEntity`'s [`LivingProps::hurt_armor`].
-///
 /// Damages equipment that participates in vanilla armor absorption.
 pub const fn hurt_armor<E: Parts>(_entity: &E, _source: &DamageSource, _damage: f32) {}
 
-/// `LivingEntity`'s [`LivingProps::hurt_helmet`].
-///
 /// Damages a worn helmet; base living entities do not.
 pub const fn hurt_helmet<E: Parts>(_entity: &E, _source: &DamageSource, _damage: f32) {}
 
-/// `LivingEntity`'s [`LivingProps::actually_hurt`].
-///
 /// Applies damage after vanilla reductions.
 pub fn actually_hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: f32) {
     let living = &entity.living();
@@ -880,13 +869,9 @@ pub const fn on_enter_combat<E: Parts>(_entity: &E) {}
 /// Default for entities with no combat-session end notification.
 pub const fn on_leave_combat<E: Parts>(_entity: &E) {}
 
-/// `LivingEntity`'s [`LivingProps::indicate_damage`].
-///
 /// Applies a client-visible damage knockback indication in the given direction.
 pub const fn indicate_damage<E: Parts>(_entity: &E, _xd: f64, _zd: f64) {}
 
-/// `LivingEntity`'s [`LivingProps::hurt_broadcast_chunk`].
-///
 /// Returns the chunk used for vanilla nearby hurt broadcasts.
 #[must_use]
 pub fn hurt_broadcast_chunk<E: Parts>(entity: &E) -> ChunkPos {
@@ -894,8 +879,6 @@ pub fn hurt_broadcast_chunk<E: Parts>(entity: &E) -> ChunkPos {
     ChunkPos::from_entity_pos(living.position())
 }
 
-/// `LivingEntity`'s [`LivingProps::die`].
-///
 /// Processes vanilla living death side effects.
 pub fn die<E: Parts>(this: &E, source: &DamageSource) {
     let living = &this.living();
@@ -926,8 +909,6 @@ pub fn die<E: Parts>(this: &E, source: &DamageSource) {
     living.set_pose(EntityPose::Dying);
 }
 
-/// `LivingEntity`'s [`LivingProps::handle_killing_blow`].
-///
 /// Runs vanilla `LivingEntity.handleKillingBlow`.
 ///
 /// Vanilla's body is `this.dead = true`, which [`Living::die`] has already done
@@ -936,21 +917,18 @@ pub fn die<E: Parts>(this: &E, source: &DamageSource) {
 /// dying state here instead of falling over.
 pub const fn handle_killing_blow<E: Parts>(_entity: &E) {}
 
-/// `LivingEntity`'s [`LivingProps::should_drop_loot`]: not a baby, and the
-/// mob-drops game rule allows it.
+/// Non babies drop loot when the mob drops game rule allows it.
 pub fn should_drop_loot<E: Parts>(entity: &E, world: &World) -> bool {
     let living = &entity.living();
     !living.is_baby() && world.get_game_rule(&MOB_DROPS)
 }
 
-/// `LivingEntity`'s [`LivingProps::should_drop_experience`]: not a baby.
+/// Non babies drop experience.
 pub fn should_drop_experience<E: Parts>(entity: &E) -> bool {
     let living = &entity.living();
     !living.is_baby()
 }
 
-/// `LivingEntity`'s [`LivingProps::is_always_experience_dropper`].
-///
 /// Returns whether this entity always drops experience regardless of the
 /// player-kill requirement; false by default.
 #[must_use]
@@ -958,8 +936,6 @@ pub const fn is_always_experience_dropper<E: Parts>(_entity: &E) -> bool {
     false
 }
 
-/// `LivingEntity`'s [`LivingProps::drop_custom_death_loot`].
-///
 /// Custom death loot for living entities that are not mobs.
 pub const fn drop_custom_death_loot<E: Parts>(
     _entity: &E,
@@ -968,8 +944,6 @@ pub const fn drop_custom_death_loot<E: Parts>(
 ) {
 }
 
-/// `LivingEntity`'s [`LivingProps::absorption_amount`].
-///
 /// Gets the absorption amount (extra health from effects like absorption).
 #[must_use]
 pub fn absorption_amount<E: Parts>(entity: &E) -> f32 {
@@ -977,8 +951,6 @@ pub fn absorption_amount<E: Parts>(entity: &E) -> f32 {
     living.living_base().absorption_amount()
 }
 
-/// `LivingEntity`'s [`LivingProps::set_absorption_amount`].
-///
 /// Sets the absorption amount.
 pub fn set_absorption_amount<E: Parts>(entity: &E, amount: f32) {
     let living = &entity.living();

@@ -371,4 +371,27 @@ impl EntityEquipment for PlayerInventory {
     fn saves_slot(&self, slot: EquipmentSlot) -> bool {
         slot != EquipmentSlot::MainHand
     }
+
+    fn adopt_use_item(&mut self, hand: InteractionHand) {
+        self.use_item_generation[hand as usize] = self.hand_write_generation[hand as usize];
+    }
+
+    fn holds_use_item(&self, hand: InteractionHand) -> bool {
+        self.use_item_generation[hand as usize] == self.hand_write_generation[hand as usize]
+    }
+
+    fn write_use_item(&mut self, hand: InteractionHand, item: ItemStack) {
+        if self.holds_use_item(hand) {
+            self.mutate_item_in_hand(hand, |current| *current = item);
+            self.adopt_use_item(hand);
+        }
+    }
+
+    fn write_use_result(&mut self, hand: InteractionHand, used: ItemStack, result: ItemStack) {
+        if result == used {
+            self.write_use_item(hand, used);
+        } else {
+            self.set_item_in_hand(hand, result);
+        }
+    }
 }
