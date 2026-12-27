@@ -1,10 +1,14 @@
 //! Passive data and immutable input snapshots for crafting recipes.
 
+mod display;
 mod matching;
 
 use steel_utils::{DowncastType, DowncastTypeKey};
 
-use super::{Ingredient, RecipeData, RecipeInput, RecipeMatches, RecipeProperties};
+use super::{
+    Ingredient, RecipeData, RecipeDisplay, RecipeInput, RecipeMatches, RecipeProperties,
+    RecipeTypeEntryRef,
+};
 use crate::data_components::vanilla_components::{
     BANNER_PATTERNS, BASE_COLOR, DYE, DYED_COLOR, DyedItemColor, ENCHANTMENTS, FIREWORK_EXPLOSION,
     FIREWORKS, FireworkExplosion, FireworkExplosionShape, Fireworks, ItemEnchantments,
@@ -13,6 +17,7 @@ use crate::data_components::vanilla_components::{
 };
 use crate::item_stack::ItemStack;
 use crate::item_stack_template::ItemStackTemplate;
+use crate::items::ItemRegistry;
 use crate::registry::RegistryExt as _;
 use crate::{DyeColor, REGISTRY, TaggedRegistryExt as _, vanilla_enchantment_tags, vanilla_items};
 
@@ -124,6 +129,17 @@ pub struct TransmuteRecipe {
     pub max_material_count: usize,
     pub result: Option<ItemStackTemplate>,
     pub add_material_count_to_result: bool,
+}
+
+impl TransmuteRecipe {
+    fn result_count(&self, material_count: usize) -> i32 {
+        let base_count = self.result.as_ref().map_or(1, ItemStackTemplate::count);
+        if self.add_material_count_to_result {
+            base_count.saturating_add(i32::try_from(material_count).unwrap_or(i32::MAX))
+        } else {
+            base_count
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -598,6 +614,14 @@ unsafe impl DowncastType for CraftingRecipe {
 impl RecipeData for CraftingRecipe {
     fn properties(&self) -> Option<&RecipeProperties> {
         Some(self.properties())
+    }
+
+    fn display(
+        &self,
+        _recipe_type: RecipeTypeEntryRef,
+        items: &ItemRegistry,
+    ) -> Vec<RecipeDisplay> {
+        self.displays(items)
     }
 }
 

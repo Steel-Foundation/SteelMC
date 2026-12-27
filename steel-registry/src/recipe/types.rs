@@ -7,12 +7,21 @@ use rustc_hash::FxHashMap;
 
 use steel_utils::{DowncastType, DowncastTypeKey, ErasedType, Identifier};
 
-use super::RecipeProperties;
+use super::{RecipeDisplay, RecipeProperties};
+use crate::items::ItemRegistry;
 
 /// Passive data stored by a recipe.
 pub trait RecipeData: ErasedType + Debug + Send + Sync + 'static {
     fn properties(&self) -> Option<&RecipeProperties> {
         None
+    }
+
+    fn display(
+        &self,
+        _recipe_type: RecipeTypeEntryRef,
+        _items: &ItemRegistry,
+    ) -> Vec<RecipeDisplay> {
+        Vec::new()
     }
 }
 

@@ -46,10 +46,7 @@ impl StonecutterRecipeSet {
                 );
                 continue;
             }
-            let input = match &data.ingredient {
-                Ingredient::Tag(tag) => RegistryHolderSet::from_tag(*tag),
-                _ => RegistryHolderSet::Direct(resolved),
-            };
+            let input = data.ingredient.to_holder_set();
             entries.push(StonecutterRecipeEntry { input, recipe });
         }
         Self { entries }
