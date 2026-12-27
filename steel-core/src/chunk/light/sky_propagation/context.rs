@@ -187,10 +187,4 @@ impl<'a, 'sections, 'light> SkyLightPropagationContext<'a, 'sections, 'light> {
 
         Some(true)
     }
-
-    /// Resets the center chunk to `ScalableLux`'s fresh all-missing lighting state.
-    pub fn reset_center_chunk_sections(&mut self) {
-        self.light
-            .reset_chunk_sections_to_missing(self.layout.center_chunk());
-    }
 }

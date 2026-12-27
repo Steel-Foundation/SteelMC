@@ -12,6 +12,8 @@ allow_extended_view_distance = false
 view_distance = 10
 # Maximum simulation distance in chunks. Vanilla minimum is 4; 0-3 freezes mobs and other activity outside the chunks the player is in.
 simulation_distance = 10
+# Horizontal spawn protection radius in blocks. Nonpositive values disable it.
+spawn_protection_radius = 16
 # Maximum chained neighbor-update tasks. Negative values disable the limit.
 max_chained_neighbor_updates = 1000000
 # Whether to use Mojang's authentication service. Set to false behind a proxy.

@@ -117,9 +117,39 @@ impl World {
 
     /// Checks if a player may interact with the world at the given position.
     #[must_use]
-    pub fn may_interact(&self, _player: &Player, pos: BlockPos) -> bool {
-        // TODO: Add spawn protection.
-        self.is_in_valid_bounds(pos) && self.is_block_within_world_border(pos)
+    pub fn may_interact(&self, player: &Player, pos: BlockPos) -> bool {
+        self.is_in_valid_bounds(pos)
+            && self.is_block_within_world_border(pos)
+            && !self.is_under_spawn_protection(player, pos)
+    }
+
+    /// Checks the protected area around the effective respawn of this world's domain.
+    #[must_use]
+    pub fn is_under_spawn_protection(&self, player: &Player, pos: BlockPos) -> bool {
+        let Some(server) = player.server.upgrade() else {
+            return false;
+        };
+
+        let Ok(radius) = u32::try_from(server.config.spawn_protection_radius) else {
+            return false;
+        };
+
+        if radius == 0 {
+            return false;
+        }
+
+        let Ok(respawn_data) = server.respawn_data_for_domain(self.domain()) else {
+            return false;
+        };
+
+        if respawn_data.dimension() != &self.key {
+            return false;
+        }
+
+        let spawn = respawn_data.pos();
+        let distance = pos.x().abs_diff(spawn.x()).max(pos.z().abs_diff(spawn.z()));
+
+        distance <= radius && server.spawn_protection_applies_to(player.gameprofile.id())
     }
 
     /// Checks if a block's collision shape at the given position is unobstructed by entities.

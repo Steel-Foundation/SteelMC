@@ -23,7 +23,7 @@ use crate::entity::Entity;
 use crate::loot::OperationResult;
 use crate::player::Player;
 use crate::world::game_event::GameEventContext;
-use crate::world::{LevelReader, SignalQueryContext, World};
+use crate::world::{LevelReader, ScheduledTickAccess, SignalQueryContext, World};
 
 /// Jukebox block behavior.
 #[block_behavior]
@@ -37,11 +37,52 @@ impl JukeboxBlock {
     pub const fn new(block: BlockRef) -> Self {
         Self { block }
     }
+
+    fn with_updated_playlist_mode(
+        state: BlockStateId,
+        level: &dyn LevelReader,
+        pos: BlockPos,
+    ) -> BlockStateId {
+        state.set_value(
+            &BlockStateProperties::PLAYLIST_MODE,
+            JukeboxBlockEntity::is_in_playlist_mode(level, pos),
+        )
+    }
 }
 
 impl BlockBehavior for JukeboxBlock {
-    fn get_state_for_placement(&self, _context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
-        Some(self.block.default_state())
+    fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
+        Some(Self::with_updated_playlist_mode(
+            self.block.default_state(),
+            context.world.as_ref(),
+            context.place_pos(),
+        ))
+    }
+
+    fn handle_neighbor_changed(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        _source_block: BlockRef,
+        _moved_by_piston: bool,
+    ) {
+        let updated = Self::with_updated_playlist_mode(state, world.as_ref(), pos);
+        if updated != state {
+            world.set_block(pos, updated, UpdateFlags::UPDATE_CLIENTS);
+        }
+    }
+
+    fn update_shape(
+        &self,
+        state: BlockStateId,
+        world: &dyn ScheduledTickAccess,
+        pos: BlockPos,
+        _direction: Direction,
+        _neighbor_pos: BlockPos,
+        _neighbor: BlockStateId,
+    ) -> BlockStateId {
+        Self::with_updated_playlist_mode(state, world, pos)
     }
 
     fn set_placed_by(
@@ -205,9 +246,12 @@ impl BlockBehavior for JukeboxBlock {
         state: BlockStateId,
         block_entity_type: BlockEntityTypeRef,
     ) -> Option<BlockEntityTicker> {
-        if !state.get_value(&BlockStateProperties::HAS_RECORD) {
+        if !state.get_value(&BlockStateProperties::HAS_RECORD)
+            && !state.get_value(&BlockStateProperties::PLAYLIST_MODE)
+        {
             return None;
         }
+
         BlockEntityTicker::for_matching_entity_tick(
             block_entity_type,
             &vanilla_block_entity_types::JUKEBOX,
