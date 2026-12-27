@@ -17,7 +17,7 @@ use steel_utils::{Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Iden
 use crate::attribute::{Attribute, AttributeModifierOperation};
 use crate::data_components::{
     ComponentData, ComponentEntryRef, DataComponentGetter, DataComponentGetterExt as _,
-    DataComponentMap, PotionContents, vanilla_components,
+    DataComponentMap, vanilla_components,
 };
 use crate::enchantment::Enchantment;
 use crate::equipment::EquipmentSlotGroup;
@@ -48,6 +48,7 @@ mod basic;
 mod books;
 mod collections;
 mod core;
+mod effects;
 mod fireworks;
 mod registry_predicates;
 mod vanilla;
@@ -58,6 +59,7 @@ pub use attributes::*;
 pub use basic::*;
 pub use books::*;
 pub use collections::*;
+pub use effects::*;
 pub use fireworks::*;
 pub use registry_predicates::*;
 pub use vanilla::*;

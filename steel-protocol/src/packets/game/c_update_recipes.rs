@@ -54,7 +54,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn update_recipes_serializes_cooking_sets_and_stonecutter_options() {
+    fn update_recipes_serializes_property_sets_and_stonecutter_options() {
         init_vanilla_registry();
         let packet = CUpdateRecipes {
             property_sets: &REGISTRY.recipe_property_sets,
@@ -97,6 +97,26 @@ mod tests {
         assert!(contains(
             RecipeProperty::CampfireInput,
             &vanilla_items::BEEF
+        ));
+        assert!(contains(
+            RecipeProperty::BrewingInput,
+            &vanilla_items::POTION
+        ));
+        assert!(contains(
+            RecipeProperty::BrewingInput,
+            &vanilla_items::SPLASH_POTION
+        ));
+        assert!(!contains(
+            RecipeProperty::BrewingInput,
+            &vanilla_items::GLASS_BOTTLE
+        ));
+        assert!(contains(
+            RecipeProperty::BrewingReagent,
+            &vanilla_items::BLAZE_POWDER
+        ));
+        assert!(!contains(
+            RecipeProperty::BrewingReagent,
+            &vanilla_items::DIRT
         ));
 
         let options = VarInt::read(&mut cursor)

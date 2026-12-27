@@ -69,17 +69,14 @@ impl MenuLayout {
             return ItemStack::empty();
         };
 
-        let clicked = behavior.slots()[slot_index].get_item(guard).clone();
-        if clicked.is_empty() {
+        let Some((clicked, mut remaining)) = behavior.quick_move_stacks(guard, slot_index) else {
             return ItemStack::empty();
-        }
+        };
 
         // Reject stale pickups like a result slot whose recipe no longer matches.
         if !behavior.slots()[slot_index].may_pickup(guard, player) {
             return ItemStack::empty();
         }
-
-        let mut remaining = clicked.clone();
         let moved = route.targets.iter().any(|target| {
             behavior.move_item_stack_to(
                 guard,
@@ -94,22 +91,11 @@ impl MenuLayout {
             return ItemStack::empty();
         }
 
-        behavior.update_quick_move_source(guard, slot_index, &remaining, &clicked);
+        let result = behavior.finish_quick_move(guard, slot_index, player, &clicked, &remaining);
 
-        // Nothing left the slot.
-        if remaining.count == clicked.count {
-            return ItemStack::empty();
-        }
-
-        let slot = &behavior.slots()[slot_index];
-        let taken = clicked.copy_with_count(clicked.count - remaining.count);
-        slot.on_quick_craft(&taken, player);
-        if let Some(leftover) = slot.on_take(guard, &remaining, player) {
-            player.add_item_or_drop_with_guard(guard, leftover, Prediction::Predicted);
-        }
         // Result handlers may replace the fake source in `on_take`; apply the
         // route's policy to any unresolved output from the old result.
-        if slot.is_fake()
+        if behavior.slots()[slot_index].is_fake()
             && !remaining.is_empty()
             && route.fake_result_remainder == FakeResultRemainderPolicy::Drop
         {
@@ -117,6 +103,6 @@ impl MenuLayout {
                 .run_unlocked(|| player.drop_item(remaining.clone(), false, Prediction::Predicted));
         }
 
-        clicked
+        result
     }
 }

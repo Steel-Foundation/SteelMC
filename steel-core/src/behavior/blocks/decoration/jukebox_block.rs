@@ -51,24 +51,11 @@ impl BlockBehavior for JukeboxBlock {
         pos: BlockPos,
         source: &PlacementSource<'_>,
     ) {
-        let (block_entity_data, has_record) = source.with_item(|stack| {
-            let Some(data) = stack.get(vanilla_components::BLOCK_ENTITY_DATA) else {
-                return (None, false);
-            };
-            let has_record = data.data().as_compound().get("RecordItem").is_some();
-            (
-                Some((data.block_entity_type(), data.data().copy_tag())),
-                has_record,
-            )
+        let has_record = source.with_item(|stack| {
+            stack
+                .get(vanilla_components::BLOCK_ENTITY_DATA)
+                .is_some_and(|data| data.data().as_compound().get("RecordItem").is_some())
         });
-
-        if let Some((block_entity_type, data)) = block_entity_data
-            && block_entity_type == &vanilla_block_entity_types::JUKEBOX
-            && let Some(block_entity) = world.get_block_entity(pos)
-            && let Some(jukebox) = block_entity.downcast_ref::<JukeboxBlockEntity>()
-        {
-            jukebox.apply_item_block_entity_data(data);
-        }
 
         // Vanilla derives this flag from the raw placement data, even when its
         // declared block-entity type does not match the placed jukebox.
