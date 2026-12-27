@@ -2,3 +2,7 @@
 
 *.png binary
 *.webp binary
+
+# Extracted by SteelExtractor; use `git diff --text` to see the content
+*/build_assets/*.json -diff linguist-generated
+*/test_assets/*.json -diff linguist-generated

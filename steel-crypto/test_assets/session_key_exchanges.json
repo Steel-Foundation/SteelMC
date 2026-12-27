@@ -12,14 +12,8 @@
       "client_public_key": "302a300506032b656e0321005714769d116bf76436ae74bc793d2c30ad1903c59ac5273805c7e2698b410c36",
       "integrity_digest": "28bd69bfd914b98fc0ce8b537bbe3224f6814e523cca286a76f746440b615a93",
       "authentication_digest": "EFER6MEI8RTKV0JB047JQQ0J6PEI0EOOQBR9046E",
-      "inbound": {
-        "key": "bcd8dd968a16e7a7a4f8a7932cc99cdf",
-        "iv": "27ba520b8d9ccfe966a552a95587b7c6"
-      },
-      "outbound": {
-        "key": "2df0939112fb2ecc96c0afacbed57d28",
-        "iv": "4b5f3b7b2e9e9dc1086e3232e31d24c5"
-      }
+      "inbound": {"key": "bcd8dd968a16e7a7a4f8a7932cc99cdf", "iv": "27ba520b8d9ccfe966a552a95587b7c6"},
+      "outbound": {"key": "2df0939112fb2ecc96c0afacbed57d28", "iv": "4b5f3b7b2e9e9dc1086e3232e31d24c5"}
     },
     {
       "protocol_version": 779,
@@ -32,14 +26,8 @@
       "client_public_key": "302a300506032b656e032100ca0ff4a4b789fc3063bb068e648933f844a9d284c6bd7f6ba2cb0d44089c100b",
       "integrity_digest": "2e2386236b6ca4f45f3234dea70ba360bb0ff72eb057c10411d6f72b976df635",
       "authentication_digest": "8VLJ6CUG8PTU812N1NDBCUUPH37H4H213C5CSBK2",
-      "inbound": {
-        "key": "e7aba1c4eac355f2cf090d2f7db340cf",
-        "iv": "8598dfb1fce27e73eeccfdb7e98a8113"
-      },
-      "outbound": {
-        "key": "f804b0429c9ab884987dde5a178eec69",
-        "iv": "bf6e1f54abcb562ba52f73ca7c9963b4"
-      }
+      "inbound": {"key": "e7aba1c4eac355f2cf090d2f7db340cf", "iv": "8598dfb1fce27e73eeccfdb7e98a8113"},
+      "outbound": {"key": "f804b0429c9ab884987dde5a178eec69", "iv": "bf6e1f54abcb562ba52f73ca7c9963b4"}
     }
   ]
 }
