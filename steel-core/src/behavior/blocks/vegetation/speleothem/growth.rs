@@ -18,7 +18,8 @@ use crate::fluid::{FluidStateExt as _, get_fluid_state};
 use crate::world::{LevelReader, World};
 
 const GROWTH_PROBABILITY_PER_RANDOM_TICK: f32 = 0.011_377_778;
-const MAX_GROWTH_LENGTH: i32 = 7;
+const POINTED_DRIPSTONE_MAX_GROWTH_LENGTH: i32 = 7;
+const SULFUR_SPIKE_MAX_GROWTH_LENGTH: i32 = 2;
 const MAX_STALAGMITE_SEARCH_RANGE_WHEN_GROWING: i32 = 10;
 
 impl SpeleothemBlockBehavior {
@@ -52,10 +53,10 @@ impl SpeleothemBlockBehavior {
             return;
         }
 
-        let max_growth_length = if matches!(self.kind, SpeleothemKind::Icicle) {
-            icicle::MAX_GROWTH_LENGTH
-        } else {
-            MAX_GROWTH_LENGTH
+        let max_growth_length = match self.kind {
+            SpeleothemKind::Icicle => icicle::MAX_GROWTH_LENGTH,
+            SpeleothemKind::PointedDripstone => POINTED_DRIPSTONE_MAX_GROWTH_LENGTH,
+            SpeleothemKind::Sulfur => SULFUR_SPIKE_MAX_GROWTH_LENGTH,
         };
 
         let Some(stalactite_tip_pos) = self.find_tip(

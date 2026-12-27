@@ -169,7 +169,6 @@ pub fn propagate_block_light_chunk(
                 let mut queues = PooledPackedLightQueues::take();
 
                 {
-                    light_edit.reset_chunk_sections_to_missing(layout.center_chunk());
                     sync_block_empty_light_sections(
                         section_cache,
                         &mut light_edit,
@@ -482,7 +481,7 @@ impl<'a, 'sections, 'light> BlockLightPropagationContext<'a, 'sections, 'light> 
 
         let current_level = self.light.get(cached_block);
         let block_state = self.sections.get_block_state(cached_block);
-        let emitted_level = block_state.get_light_emission() & MAX_LIGHT_LEVEL;
+        let emitted_level = self.get_emission(cached_block, block_state);
 
         self.light.set(cached_block, emitted_level);
         if emitted_level != 0 {
@@ -550,7 +549,7 @@ impl<'a, 'sections, 'light> BlockLightPropagationContext<'a, 'sections, 'light> 
     pub fn calculate_light_value(&self, block_pos: BlockPos, expect: u8) -> Option<u8> {
         let cached_block = self.layout.cached_block(block_pos)?;
         let center_state = self.sections.get_block_state(cached_block);
-        let mut level = center_state.get_light_emission() & MAX_LIGHT_LEVEL;
+        let mut level = self.get_emission(cached_block, center_state);
 
         if level >= MAX_LIGHT_LEVEL - 1 || level > expect {
             return Some(level);
@@ -638,7 +637,7 @@ impl<'a, 'sections, 'light> BlockLightPropagationContext<'a, 'sections, 'light> 
                     continue;
                 }
 
-                let emitted_light = neighbor_state.get_light_emission() & MAX_LIGHT_LEVEL;
+                let emitted_light = self.get_emission(neighbor_block, neighbor_state);
                 if emitted_light != 0 {
                     self.enqueue_increase(
                         neighbor_pos,
@@ -757,9 +756,16 @@ impl<'a, 'sections, 'light> BlockLightPropagationContext<'a, 'sections, 'light> 
             );
             let neighbor_section_pos =
                 SectionPos::new(neighbor_chunk_pos.0.x, section_y, neighbor_chunk_pos.0.y);
-            if !self.light.has_cached_section(neighbor_section_pos) {
+
+            if !self
+                .layout
+                .section_slot(neighbor_section_pos)
+                .is_some_and(|slot| self.light.light_sources_enabled(slot))
+                || !self.light.has_cached_section(neighbor_section_pos)
+            {
                 continue;
             }
+
             if !self.light.has_light_data_section(current_section_pos)
                 && !self.light.has_light_data_section(neighbor_section_pos)
             {
@@ -856,13 +862,21 @@ impl<'a, 'sections, 'light> BlockLightPropagationContext<'a, 'sections, 'light> 
         }
     }
 
+    fn get_emission(&self, block: CachedLightBlock, state: BlockStateId) -> u8 {
+        if self.light.light_sources_enabled(block.section_slot) {
+            state.get_light_emission() & MAX_LIGHT_LEVEL
+        } else {
+            0
+        }
+    }
+
     fn seed_block_light_source(&mut self, block_pos: BlockPos) -> bool {
         let Some(cached_block) = self.layout.cached_block(block_pos) else {
             return false;
         };
 
         let block_state = self.sections.get_block_state(cached_block);
-        let emitted_level = block_state.get_light_emission() & MAX_LIGHT_LEVEL;
+        let emitted_level = self.get_emission(cached_block, block_state);
         if emitted_level <= self.light.get(cached_block) {
             return false;
         }
