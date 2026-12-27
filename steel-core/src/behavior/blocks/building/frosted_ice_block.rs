@@ -5,22 +5,17 @@ use std::sync::Arc;
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
-use steel_registry::blocks::properties::{BlockStateProperties, IntProperty};
 use steel_registry::item_stack::ItemStack;
-use steel_registry::vanilla_game_events;
-use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
+use super::cracking_ice_block::{AGE, CrackingIceBlock};
 use super::ice_block::{BASE_MELT_LIGHT_LEVEL, IceBlock};
 use crate::behavior::{BlockBehavior, BlockPlaceContext};
 use crate::block_entity::SharedBlockEntity;
 use crate::chunk::light::LightLayer;
 use crate::player::Player;
-use crate::world::game_event::GameEventContext;
 use crate::world::{LevelReader, World};
 
-const AGE: &IntProperty = &BlockStateProperties::AGE_3;
-const MAX_AGE: u8 = 3;
 const NEIGHBORS_TO_AGE: u8 = 4;
 const NEIGHBORS_TO_MELT: u8 = 2;
 const PLACE_TICK_MIN: i32 = 60;
@@ -55,33 +50,6 @@ impl FrostedIceBlock {
         true
     }
 
-    /// Returns `true` when the block fully melted into water or air.
-    fn slightly_melt(state: BlockStateId, world: &Arc<World>, pos: BlockPos) -> bool {
-        let age = state.get_value(AGE);
-        if age < MAX_AGE {
-            world.set_block(
-                pos,
-                state.set_value(AGE, age + 1),
-                UpdateFlags::UPDATE_CLIENTS,
-            );
-
-            world.game_event(
-                &vanilla_game_events::BLOCK_CHANGE,
-                pos,
-                &GameEventContext::new(None, Some(state)),
-            );
-
-            false
-        } else {
-            IceBlock::melt(state, world, pos);
-            true
-        }
-    }
-
-    fn melt_tick_delay() -> i32 {
-        rand::random_range(MELT_TICK_MIN..=MELT_TICK_MAX)
-    }
-
     fn melt_brightness(world: &Arc<World>, pos: BlockPos, state: BlockStateId) -> bool {
         let brightness = if world.is_end_dimension_type() {
             world.light_value_at(LightLayer::Block, pos)
@@ -92,6 +60,20 @@ impl FrostedIceBlock {
             > i32::from(BASE_MELT_LIGHT_LEVEL)
                 - i32::from(state.get_value(AGE))
                 - i32::from(state.get_light_dampening())
+    }
+}
+
+impl CrackingIceBlock for FrostedIceBlock {
+    fn block(&self) -> BlockRef {
+        self.block
+    }
+
+    fn tick_delay(&self) -> i32 {
+        rand::random_range(MELT_TICK_MIN..=MELT_TICK_MAX)
+    }
+
+    fn melt(&self, state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
+        IceBlock::melt(state, world, pos);
     }
 }
 
@@ -123,25 +105,13 @@ impl BlockBehavior for FrostedIceBlock {
         if rand::random_range(0..3) == 0
             || self.fewer_neighbors_than(world.as_ref(), pos, NEIGHBORS_TO_AGE)
         {
-            if Self::melt_brightness(world, pos, state) && Self::slightly_melt(state, world, pos) {
-                for direction in Direction::ALL {
-                    let neighbor_pos = pos.relative(direction);
-                    let neighbor = world.get_block_state(neighbor_pos);
-                    if neighbor.get_block() == self.block
-                        && !Self::slightly_melt(neighbor, world, neighbor_pos)
-                    {
-                        world.schedule_block_tick_default(
-                            neighbor_pos,
-                            self.block,
-                            Self::melt_tick_delay(),
-                        );
-                    }
-                }
+            if Self::melt_brightness(world, pos, state) && self.slightly_melt(state, world, pos) {
+                self.propagate_melting(world, pos);
                 return;
             }
         }
 
-        world.schedule_block_tick_default(pos, self.block, Self::melt_tick_delay());
+        world.schedule_block_tick_default(pos, self.block, self.tick_delay());
     }
 
     fn handle_neighbor_changed(
@@ -155,7 +125,7 @@ impl BlockBehavior for FrostedIceBlock {
         if source_block == self.block
             && self.fewer_neighbors_than(world.as_ref(), pos, NEIGHBORS_TO_MELT)
         {
-            IceBlock::melt(state, world, pos);
+            self.melt(state, world, pos);
         }
     }
 
@@ -273,33 +243,18 @@ mod tests {
         let pos = BlockPos::new(8, 64, 8);
         let world_fixture = world_with_block("frosted_ice_age", pos, aged(0));
         let world = &world_fixture.world;
+        let block = behavior();
 
-        assert!(!FrostedIceBlock::slightly_melt(
-            world.get_block_state(pos),
-            world,
-            pos
-        ));
+        assert!(!block.slightly_melt(world.get_block_state(pos), world, pos));
         assert_eq!(world.get_block_state(pos).get_value(AGE), 1);
 
-        assert!(!FrostedIceBlock::slightly_melt(
-            world.get_block_state(pos),
-            world,
-            pos
-        ));
+        assert!(!block.slightly_melt(world.get_block_state(pos), world, pos));
         assert_eq!(world.get_block_state(pos).get_value(AGE), 2);
 
-        assert!(!FrostedIceBlock::slightly_melt(
-            world.get_block_state(pos),
-            world,
-            pos
-        ));
+        assert!(!block.slightly_melt(world.get_block_state(pos), world, pos));
         assert_eq!(world.get_block_state(pos).get_value(AGE), 3);
 
-        assert!(FrostedIceBlock::slightly_melt(
-            world.get_block_state(pos),
-            world,
-            pos
-        ));
+        assert!(block.slightly_melt(world.get_block_state(pos), world, pos));
         assert_eq!(
             world.get_block_state(pos),
             vanilla_blocks::WATER.default_state()

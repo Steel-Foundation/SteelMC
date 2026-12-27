@@ -63,15 +63,15 @@ impl ChunkStorage {
         status: ChunkStatus,
     ) -> ChunkLightData {
         let mut light = ChunkLightData::for_valid_world_height(min_y, height);
-        if status < ChunkStatus::Light {
-            return light;
-        }
-
         Self::apply_persistent_light_layer(&mut light.block, &persistent.block, "block");
         Self::apply_persistent_light_layer(&mut light.sky, &persistent.sky, "sky");
-        light
-            .sky
-            .fill_loaded_missing_sky_sections_below_data_with_zero();
+
+        if status >= ChunkStatus::Light {
+            light
+                .sky
+                .fill_loaded_missing_sky_sections_below_data_with_zero();
+        }
+
         light
     }
 

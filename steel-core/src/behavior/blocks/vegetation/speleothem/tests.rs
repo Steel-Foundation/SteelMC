@@ -3,19 +3,21 @@ use std::sync::Weak;
 use glam::DVec3;
 
 use steel_registry::{entity_type::EntityTypeRef, init_vanilla_registry, vanilla_blocks};
+use steel_utils::types::UpdateFlags;
 
 use super::*;
+use crate::bootstrap::init_globals;
 use crate::entity::component::Has;
 use crate::entity::projectile::{self, ProjectileBase, ProjectileProps, ProjectileTable};
 use crate::entity::{EntityBase, EntityProps, EntityTable, WeakSelf};
-use crate::test_support::test_world;
+use crate::test_support::{fresh_loaded_test_world, test_world};
 
 struct TestProjectile {
     base: EntityBase,
     projectile_base: ProjectileBase,
     entity_type: EntityTypeRef,
 }
- 
+
 impl TestProjectile {
     fn new(entity_type: EntityTypeRef, velocity: DVec3) -> Self {
         let projectile = Self {
@@ -101,5 +103,51 @@ fn only_fast_tridents_break_speleothems() {
             ),
             breaks,
         );
+    }
+}
+
+#[test]
+fn natural_sulfur_spike_growth_stops_at_three_segments() {
+    init_globals();
+    let fixture = fresh_loaded_test_world("sulfur_spike_growth");
+    let world = &fixture.world;
+    let block = &vanilla_blocks::SULFUR_SPIKE;
+    let sulfur = vanilla_blocks::SULFUR.default_state();
+    let spike = block
+        .default_state()
+        .set_value(VERTICAL_DIRECTION, Direction::Down);
+    let behavior = SpeleothemBlockBehavior {
+        block,
+        kind: SpeleothemKind::Sulfur,
+    };
+    let mut random = rand::rng();
+
+    for (root, tip_offset, grows) in [
+        (BlockPos::new(6, 71, 8), 1, true),
+        (BlockPos::new(10, 71, 8), 2, false),
+    ] {
+        let growth_pos = root.below_n(tip_offset + 1);
+        assert!(world.set_block(root.above(), sulfur, UpdateFlags::UPDATE_NONE));
+        // The floor makes either randomly selected growth direction fill the gap.
+        assert!(world.set_block(growth_pos.below(), sulfur, UpdateFlags::UPDATE_NONE));
+        for offset in 0..=tip_offset {
+            let thickness = match tip_offset - offset {
+                0 => SpeleothemThickness::Tip,
+                1 => SpeleothemThickness::Frustum,
+                _ => SpeleothemThickness::Base,
+            };
+            let state = spike.set_value(SPELEOTHEM_THICKNESS, thickness);
+            assert!(world.set_block(root.below_n(offset), state, UpdateFlags::UPDATE_NONE));
+        }
+
+        behavior.grow_stalactite_or_stalagmite_if_possible(
+            world.get_block_state(root),
+            world,
+            root,
+            &mut random,
+        );
+
+        let expected = if grows { block } else { &vanilla_blocks::AIR };
+        assert_eq!(world.get_block_state(growth_pos).get_block(), expected);
     }
 }

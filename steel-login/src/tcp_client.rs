@@ -910,6 +910,12 @@ impl JavaTcpClient {
                 Ok(self.handle_custom_query_answer(packet).await)
             }
             login_packets::S_OPTIONS_APPLIED => {
+                if !packet.payload().is_empty() {
+                    return Err(PacketError::MalformedValue(
+                        "OptionsApplied requires an empty payload".to_owned(),
+                    ));
+                }
+
                 if let Err(error) = self.expect_pre_play_packet(PrePlayPacket::OptionsApplied) {
                     return Ok(self.reject_unexpected_packet(error).await);
                 }
