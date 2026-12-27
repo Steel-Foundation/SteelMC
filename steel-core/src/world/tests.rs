@@ -8,12 +8,14 @@ use uuid::Uuid;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::sound_event::SoundEventHolder;
 use steel_registry::{
-    init_vanilla_registry, sound_events, stat::vanilla_stat_types, vanilla_custom_stats,
-    vanilla_damage_types, vanilla_entities, vanilla_fluids, vanilla_game_rules, vanilla_items,
+    init_vanilla_registry, sound_events, stat::vanilla_stat_types, vanilla_block_entity_types,
+    vanilla_custom_stats, vanilla_damage_types, vanilla_entities, vanilla_fluids,
+    vanilla_game_rules, vanilla_items,
 };
 
 use super::*;
 use crate::behavior::init_behaviors;
+use crate::block_entity::entities::SignBlockEntity;
 use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
 use crate::entity::EntityMethods;
 use crate::entity::WeakSelf;
@@ -658,6 +660,52 @@ fn set_block_matches_vanilla_update_limit_and_client_publication_gates() {
         .chunk_map
         .chunk_runtime
         .block_on(world.chunk_map.task_tracker.wait());
+}
+
+#[test]
+fn block_entity_update_invalidates_cached_chunk_packet_revision() {
+    init_vanilla_registry();
+    init_behaviors();
+    let fixture = fresh_loaded_test_world("block_entity_update_chunk_revision");
+    let world = &fixture.world;
+    let holder = world
+        .chunk_map
+        .chunks
+        .read_sync(&ChunkPos::new(0, 0), |_, holder| Arc::clone(holder))
+        .expect("loaded test chunk should have a holder");
+    let revision = holder.packet_content_revision();
+
+    world.broadcast_block_entity_update(
+        BlockPos::new(8, 64, 8),
+        &vanilla_block_entity_types::SIGN,
+        NbtCompound::new(),
+    );
+
+    assert_eq!(holder.packet_content_revision(), revision + 1);
+}
+
+#[test]
+fn block_entity_add_and_remove_invalidate_cached_chunk_packet_revision() {
+    init_vanilla_registry();
+    init_behaviors();
+    let fixture = fresh_loaded_test_world("block_entity_membership_chunk_revision");
+    let world = &fixture.world;
+    let holder = world
+        .chunk_map
+        .chunks
+        .read_sync(&ChunkPos::new(0, 0), |_, holder| Arc::clone(holder))
+        .expect("loaded test chunk should have a holder");
+    let pos = BlockPos::new(8, 64, 8);
+    let state = vanilla_blocks::OAK_SIGN.default_state();
+    assert!(world.set_block(pos, state, UpdateFlags::UPDATE_NONE));
+    let revision = holder.packet_content_revision();
+
+    let sign: SharedBlockEntity = Arc::new(SignBlockEntity::new(Arc::downgrade(world), pos, state));
+    assert!(world.set_block_entity(Arc::clone(&sign)));
+    assert_eq!(holder.packet_content_revision(), revision + 1);
+
+    assert!(world.remove_block_entity_if_same(sign.as_ref()));
+    assert_eq!(holder.packet_content_revision(), revision + 2);
 }
 
 #[test]
