@@ -1,7 +1,8 @@
 //! Data-driven vanilla spawn-egg behavior.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
+use rustc_hash::FxHashMap;
 use text_components::TextComponent;
 
 use steel_macros::item_behavior;
@@ -10,10 +11,11 @@ use steel_registry::data_components::components::EntityData;
 use steel_registry::data_components::vanilla_components::ENTITY_DATA;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::items::ItemRef;
 use steel_registry::stat::vanilla_stat_types;
-use steel_registry::{vanilla_game_events, vanilla_game_rules};
+use steel_registry::{REGISTRY, vanilla_game_events, vanilla_game_rules};
 use steel_utils::types::Difficulty;
-use steel_utils::{BlockPos, translations};
+use steel_utils::{BlockPos, Identifier, translations};
 
 use crate::behavior::item_utils::get_player_pov_hit_result;
 use crate::behavior::{
@@ -35,6 +37,23 @@ use crate::world::game_event::GameEventContext;
 pub struct SpawnEggItem;
 
 impl SpawnEggItem {
+    /// Looks up default entity data in item registry order.
+    pub(crate) fn by_id(entity_type: EntityTypeRef) -> Option<ItemRef> {
+        static ENTITY_ITEMS: LazyLock<FxHashMap<&'static Identifier, ItemRef>> =
+            LazyLock::new(|| {
+                let mut entity_items = FxHashMap::default();
+                for (_, item) in REGISTRY.items.iter() {
+                    let Some(data) = item.components.get_ref(ENTITY_DATA) else {
+                        continue;
+                    };
+                    // The first registered item wins.
+                    entity_items.entry(&data.entity_type().key).or_insert(item);
+                }
+                entity_items
+            });
+        ENTITY_ITEMS.get(&entity_type.key).copied()
+    }
+
     fn entity_type(stack: &ItemStack) -> Option<EntityTypeRef> {
         stack.get(ENTITY_DATA).map(EntityData::entity_type)
     }
