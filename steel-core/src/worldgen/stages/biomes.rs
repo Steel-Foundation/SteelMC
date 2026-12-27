@@ -52,7 +52,8 @@ pub(crate) fn upscale(
         let (chunk, noise_biomes) = &neighbors[x][z];
         match noise_biomes {
             Some(noise_biomes) => noise_biomes.get(quart),
-            // Chunks past Features dropped their quart biomes.
+            // Chunks past Features dropped their quart biomes, so vanilla also zooms their
+            // already zoomed block biomes here.
             None => chunk.biome_id(BlockPos(quart * 4)),
         }
     };
