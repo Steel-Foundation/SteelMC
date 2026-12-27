@@ -300,9 +300,12 @@ fn heterogeneous_biome_section_roundtrips_through_persistent_chunk() {
         16,
         Weak::new(),
     );
+
     let biomes = |chunk: &Chunk| chunk.sections.sections[0].read().biomes.collect_values();
     let expected = biomes(&chunk);
-    let mut noise_biome_cube = Box::new([[[0; 4]; 4]; 4]);
+    let plains = vanilla_biomes::PLAINS.id() as u16;
+    let mut noise_biome_cube = Box::new([[[plains; 4]; 4]; 4]);
+
     noise_biome_cube[3][2][1] = desert;
     let noise_biome_section = NoiseBiomePalette::from_cube(noise_biome_cube);
     chunk.set_noise_biomes(Some(NoiseBiomeChunk::new(
@@ -340,7 +343,7 @@ fn heterogeneous_biome_section_roundtrips_through_persistent_chunk() {
         .noise_biomes()
         .expect("noise biomes are saved until features generate");
     assert_eq!(noise_biomes.get(IVec3::new(1, 3, 2)), desert);
-    assert_ne!(noise_biomes.get(IVec3::new(1, 2, 2)), desert);
+    assert_eq!(noise_biomes.get(IVec3::new(1, 2, 2)), plains);
 }
 
 /// Saving a section whose palette lost a block panics instead of writing another block in its
