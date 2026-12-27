@@ -170,37 +170,44 @@ pub(super) fn swing_animation_component_token(value: &Value) -> Option<TokenStre
     })
 }
 
+/// Encodes a literal or context-provider reference as a `ResolvableInt`.
+///
+/// References stay references: they are resolved against the loot context when
+/// the component is consumed.
+fn resolvable_int_token(value: Option<&Value>, field: &str) -> TokenStream {
+    if let Some(Value::String(key)) = value {
+        let key = identifier_token(key);
+        return quote! { crate::ResolvableInt::reference(#key) };
+    }
+    let ticks = value
+        .and_then(Value::as_i64)
+        .and_then(|ticks| i32::try_from(ticks).ok())
+        .unwrap_or_else(|| panic!("{field} must be an i32 or a provider key"));
+    quote! { crate::ResolvableInt::constant(#ticks) }
+}
+
+/// Encodes a literal or context-provider reference as a `ResolvableFloat`.
+fn resolvable_float_token(value: Option<&Value>, field: &str) -> TokenStream {
+    if let Some(Value::String(key)) = value {
+        let key = identifier_token(key);
+        return quote! { crate::ResolvableFloat::reference(#key) };
+    }
+    let multiplier = value
+        .and_then(Value::as_f64)
+        .unwrap_or_else(|| panic!("{field} must be a number or a provider key"))
+        as f32;
+    quote! { crate::ResolvableFloat::constant(#multiplier) }
+}
+
 pub(super) fn cooking_fuel_component_token(value: &Value) -> TokenStream {
     let object = value
         .as_object()
         .unwrap_or_else(|| panic!("cooking_fuel component must be an object"));
-    let burn_time = match object.get("burn_time") {
-        Some(Value::String(key)) => {
-            let key = identifier_token(key);
-            quote! { crate::ResolvableInt::reference(#key) }
-        }
-        value => {
-            let ticks = value
-                .and_then(Value::as_i64)
-                .and_then(|ticks| i32::try_from(ticks).ok())
-                .unwrap_or_else(|| {
-                    panic!("cooking_fuel.burn_time must be an i32 or a provider key")
-                });
-            quote! { crate::ResolvableInt::constant(#ticks) }
-        }
-    };
-    let speed_multiplier = match object.get("speed_multiplier") {
-        Some(Value::String(key)) => {
-            let key = identifier_token(key);
-            quote! { crate::ResolvableFloat::reference(#key) }
-        }
-        value => {
-            let multiplier = value.and_then(Value::as_f64).unwrap_or_else(|| {
-                panic!("cooking_fuel.speed_multiplier must be a number or a provider key")
-            }) as f32;
-            quote! { crate::ResolvableFloat::constant(#multiplier) }
-        }
-    };
+    let burn_time = resolvable_int_token(object.get("burn_time"), "cooking_fuel.burn_time");
+    let speed_multiplier = resolvable_float_token(
+        object.get("speed_multiplier"),
+        "cooking_fuel.speed_multiplier",
+    );
     quote! {
         vanilla_components::CookingFuel::new(#burn_time, #speed_multiplier)
     }
@@ -231,16 +238,11 @@ pub(super) fn brewing_fuel_component_token(value: &Value) -> TokenStream {
     let object = value
         .as_object()
         .unwrap_or_else(|| panic!("brewing_fuel component must be an object"));
-    let uses = object
-        .get("uses")
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| panic!("brewing_fuel.uses must be an identifier string"));
-    let speed_multiplier = object
-        .get("speed_multiplier")
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| panic!("brewing_fuel.speed_multiplier must be an identifier string"));
-    let uses = identifier_token(uses);
-    let speed_multiplier = identifier_token(speed_multiplier);
+    let uses = resolvable_int_token(object.get("uses"), "brewing_fuel.uses");
+    let speed_multiplier = resolvable_float_token(
+        object.get("speed_multiplier"),
+        "brewing_fuel.speed_multiplier",
+    );
     quote! {
         vanilla_components::BrewingFuel::new(#uses, #speed_multiplier)
     }

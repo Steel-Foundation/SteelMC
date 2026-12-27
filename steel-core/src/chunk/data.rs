@@ -1586,7 +1586,7 @@ mod tests {
                 .set_block_state_for_generation(
                     ChunkStatus::Empty,
                     unimplemented_pos,
-                    vanilla_blocks::COPPER_CHEST.default_state(),
+                    vanilla_blocks::STRUCTURE_BLOCK.default_state(),
                     UpdateFlags::UPDATE_NONE,
                 )
                 .is_some()

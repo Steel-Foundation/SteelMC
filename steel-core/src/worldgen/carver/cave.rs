@@ -6,7 +6,7 @@
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use steel_math::trig;
+use steel_math::{length_squared, trig};
 use steel_registry::carver::CaveCarverConfiguration;
 use steel_utils::random::{Random, legacy_random::LegacyRandom};
 use steel_utils::{BlockPos, ChunkPos};
@@ -89,7 +89,7 @@ where
             // coords (xd²+yd²+zd² ≥ 1). Without the sphere test we'd carve
             // cylinders, not ellipsoids.
             let skip_checker = move |xd: f64, yd: f64, zd: f64, _world_y: i32| {
-                yd <= floor_level || xd * xd + yd * yd + zd * zd >= 1.0
+                yd <= floor_level || length_squared(xd, yd, zd) >= 1.0
             };
 
             let mut tunnels = 1i32;

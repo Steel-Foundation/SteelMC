@@ -60,7 +60,7 @@ use steel_protocol::packets::{
 };
 use steel_registry::RegistryEntry;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
-use steel_registry::data_components::vanilla_components::{BLOCKS_ATTACKS, KINETIC_WEAPON};
+use steel_registry::data_components::vanilla_components::BLOCKS_ATTACKS;
 use steel_registry::entity_data::{EntityPose, HumanoidArm};
 use steel_registry::game_rules::GameRuleRef;
 use steel_registry::item_stack::ItemStack;
@@ -87,11 +87,9 @@ use steel_utils::{entity_events::EntityStatus, locks::Shared, translations};
 
 use crate::behavior::{
     BlockStateBehaviorExt as _, ITEM_BEHAVIORS, InteractionResult, InventoryTickContext,
-    ItemBehavior, apply_use_remainder, tick_consumable_use,
 };
 use crate::chunk::chunk_request::{ChunkRequestHandle, ChunkRequestState};
 use crate::config::RuntimeConfig;
-use crate::entity::LivingEntityRef;
 use crate::entity::LivingProps;
 use crate::entity::NeutralMob;
 use crate::entity::WeakSelf;
@@ -100,10 +98,9 @@ use crate::entity::damage::DamageSource;
 use crate::entity::entities::{ExperienceOrbEntity, FishingHookEntity};
 use crate::entity::prelude::*;
 use crate::entity::{
-    ActiveItemUseState, AsEntity, DAMAGE_STAT_SCALE, DEATH_DURATION, Entity, EntityAnchor,
-    EntityBase, EntityMoveError, EntityMovementEmission, Living, LivingEntityBase,
-    MobEffectSyncChange, MobEffectSyncPacket, RemovalReason, SharedEntity, apply_entity_look_at,
-    get_kill_credit, start_riding_entities,
+    AsEntity, DAMAGE_STAT_SCALE, DEATH_DURATION, Entity, EntityAnchor, EntityBase, EntityMoveError,
+    EntityMovementEmission, Living, LivingEntityBase, MobEffectSyncChange, MobEffectSyncPacket,
+    RemovalReason, SharedEntity, apply_entity_look_at, get_kill_credit, start_riding_entities,
 };
 use crate::fluid::get_fluid_state;
 use crate::inventory::container::Container;
@@ -327,9 +324,6 @@ impl PlayerResidenceState {
 }
 
 impl Player {
-    const USING_ITEM_FLAG: i8 = 1;
-    const OFF_HAND_ACTIVE_ITEM_FLAG: i8 = 1 << 1;
-
     /// Returns the chunk sender owned by this player's connection session.
     pub(crate) fn chunk_sender(&self) -> &SyncMutex<ChunkSender> {
         &self.session.chunk_sender
@@ -338,97 +332,6 @@ impl Player {
     /// Returns chat protocol state owned by this connection session.
     pub(crate) fn chat(&self) -> &SyncMutex<ChatState> {
         &self.session.chat
-    }
-
-    /// Returns the hand currently driving active item use.
-    #[must_use]
-    pub fn active_item_use_hand(&self) -> Option<InteractionHand> {
-        self.living_base
-            .active_item_use()
-            .map(|active| active.hand())
-    }
-
-    /// Starts using the item currently held in `hand`.
-    pub fn start_using_item(&self, hand: InteractionHand) {
-        let item = {
-            let inventory = self.inventory.lock();
-            let item = inventory.get_item_in_hand(hand);
-            item.clone()
-        };
-        let duration = ITEM_BEHAVIORS
-            .get_behavior(item.item())
-            .get_use_duration(&item, &self.living());
-        if self.living_base.start_using_item(hand, &item, duration) {
-            self.inventory.lock().adopt_use_item(hand);
-            let mut entity_data = self.entity_data.lock();
-            let flags = entity_data.living_entity().living_entity_flags.get();
-            let mut flags = *flags | Self::USING_ITEM_FLAG;
-            if hand == InteractionHand::OffHand {
-                flags |= Self::OFF_HAND_ACTIVE_ITEM_FLAG;
-            } else {
-                flags &= !Self::OFF_HAND_ACTIVE_ITEM_FLAG;
-            }
-            entity_data
-                .living_entity_mut()
-                .living_entity_flags
-                .set(flags);
-        }
-    }
-
-    fn stop_using_item(&self) {
-        self.living_base.stop_using_item();
-        let mut entity_data = self.entity_data.lock();
-        let flags = *entity_data.living_entity().living_entity_flags.get();
-        entity_data
-            .living_entity_mut()
-            .living_entity_flags
-            .set(flags & !Self::USING_ITEM_FLAG);
-    }
-
-    /// Releases the currently used item and invokes its release hook.
-    pub fn release_using_item(&self) {
-        let Some(active) = self.living_base.active_item_use() else {
-            return;
-        };
-        let Some(entity) = self.shared() else {
-            return;
-        };
-        let behavior = ITEM_BEHAVIORS.get_behavior(active.item());
-        self.release_using_item_with_behavior(&entity, behavior, active);
-    }
-
-    fn release_using_item_with_behavior(
-        &self,
-        entity: &SharedEntity,
-        behavior: &dyn ItemBehavior,
-        active: ActiveItemUseState,
-    ) {
-        let hand = active.hand();
-        let Some(mut item) = self.adopt_use_item(hand, active) else {
-            self.stop_using_item();
-            return;
-        };
-        let stack_before_using = item.clone();
-        let world = self.get_world();
-        let Some(user) = LivingEntityRef::new(entity) else {
-            self.stop_using_item();
-            return;
-        };
-        let apply_side_effects =
-            behavior.release_using(&mut item, &world, user, active.remaining_ticks());
-        let use_on_release = behavior.use_on_release(&item);
-        let result = if apply_side_effects {
-            self.apply_item_use_cooldown(&stack_before_using);
-            apply_use_remainder(&stack_before_using, item.clone(), &user.living())
-        } else {
-            item.clone()
-        };
-        self.inventory.lock().write_use_result(hand, item, result);
-        // we re-read active here since behavior.release_using might have already ended the use
-        if use_on_release && let Some(active) = self.living_base.active_item_use() {
-            self.tick_active_item_use_with_behavior(entity, behavior, active);
-        }
-        self.stop_using_item();
     }
 
     /// Resolves the ammo stack for `held_weapon`, plus the inventory slot it came
@@ -472,107 +375,6 @@ impl Player {
             );
         }
         self.broadcast_inventory_changes();
-    }
-
-    /// Vanilla `isSameItem(getItemInHand(hand), useItem)` followed by `useItem = getItemInHand(hand)`.
-    fn adopt_use_item(
-        &self,
-        hand: InteractionHand,
-        active: ActiveItemUseState,
-    ) -> Option<ItemStack> {
-        let mut inventory = self.inventory.lock();
-        let item = inventory.get_item_in_hand(hand).clone();
-        if item.item() != active.item() {
-            return None;
-        }
-        inventory.adopt_use_item(hand);
-        Some(item)
-    }
-
-    fn tick_active_item_use(&self) {
-        let Some(active) = self.living_base.active_item_use() else {
-            return;
-        };
-        // Item behaviors keep the user's handle, so this is the one handle a
-        // player takes per tick, and only while using an item.
-        let Some(entity) = self.shared() else {
-            return;
-        };
-        let behavior = ITEM_BEHAVIORS.get_behavior(active.item());
-        self.tick_active_item_use_with_behavior(&entity, behavior, active);
-    }
-
-    fn tick_active_item_use_with_behavior(
-        &self,
-        entity: &SharedEntity,
-        behavior: &dyn ItemBehavior,
-        active: ActiveItemUseState,
-    ) {
-        let hand = active.hand();
-        let Some(mut item) = self.adopt_use_item(hand, active) else {
-            self.stop_using_item();
-            return;
-        };
-        let world = self.get_world();
-        let Some(user) = LivingEntityRef::new(entity) else {
-            panic!("active item use requires a living entity");
-        };
-        let living = self.living();
-        tick_consumable_use(&item, &living, active.remaining_ticks());
-        let (use_on_release, used_item_empty) = if let Some(kinetic_weapon) =
-            item.get(KINETIC_WEAPON)
-        {
-            let ticks_used = behavior.get_use_duration(&item, &living) - active.remaining_ticks();
-            if let Some(player) = world.players.get_by_entity_id(self.id()) {
-                player.kinetic_damage_entities(kinetic_weapon, &item, hand, ticks_used);
-            }
-            let Some(item) = self.adopt_use_item(hand, active) else {
-                self.stop_using_item();
-                return;
-            };
-            (behavior.use_on_release(&item), item.is_empty())
-        } else {
-            behavior.on_use_tick(&world, user, &mut item, active.remaining_ticks());
-            let use_on_release = behavior.use_on_release(&item);
-            let used_item_empty = item.is_empty();
-            self.inventory.lock().write_use_item(hand, item);
-            (use_on_release, used_item_empty)
-        };
-
-        let Some(current) = self.living_base.decrement_active_item_use() else {
-            return;
-        };
-        if current.remaining_ticks() != 0 || use_on_release || used_item_empty {
-            return;
-        }
-        self.send_packet(CEntityEvent {
-            entity_id: self.id(),
-            event: EntityStatus::UseItemComplete,
-        });
-        let behavior = if current.item() == active.item() {
-            behavior
-        } else {
-            ITEM_BEHAVIORS.get_behavior(current.item())
-        };
-        let hand = current.hand();
-        let mut item = {
-            let inventory = self.inventory.lock();
-            if !inventory.holds_use_item(hand) {
-                drop(inventory);
-                self.release_using_item_with_behavior(entity, behavior, current);
-                return;
-            }
-            inventory.get_item_in_hand(hand).clone()
-        };
-        if item.is_empty() {
-            return;
-        }
-        let stack_before_finish = item.clone();
-        let result = behavior.finish_using(&mut item, &world, user);
-
-        self.apply_item_use_cooldown(&stack_before_finish);
-        self.inventory.lock().write_use_result(hand, item, result);
-        self.stop_using_item();
     }
 
     /// Returns the player's configured main arm.

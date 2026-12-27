@@ -1,0 +1,1018 @@
+{
+  "acacia_fence": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "acacia_fence_gate": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "acacia_leaves": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "acacia_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "acacia_planks": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "acacia_shelf": {
+    "ignite": 30,
+    "burn": 20
+  },
+  "acacia_slab": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "acacia_stairs": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "acacia_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "allium": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "azalea": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "azalea_leaves": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "azure_bluet": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "bamboo": {
+    "ignite": 60,
+    "burn": 60
+  },
+  "bamboo_block": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "bamboo_fence": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "bamboo_fence_gate": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "bamboo_mosaic": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "bamboo_mosaic_slab": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "bamboo_mosaic_stairs": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "bamboo_planks": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "bamboo_shelf": {
+    "ignite": 30,
+    "burn": 20
+  },
+  "bamboo_slab": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "bamboo_stairs": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "bee_nest": {
+    "ignite": 30,
+    "burn": 20
+  },
+  "beehive": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "big_dripleaf": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "big_dripleaf_stem": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "birch_fence": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "birch_fence_gate": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "birch_leaves": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "birch_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "birch_planks": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "birch_shelf": {
+    "ignite": 30,
+    "burn": 20
+  },
+  "birch_slab": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "birch_stairs": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "birch_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "black_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "black_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "black_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "black_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "blue_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "blue_orchid": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "blue_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "blue_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "blue_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "bookshelf": {
+    "ignite": 30,
+    "burn": 20
+  },
+  "brown_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "brown_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "brown_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "brown_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "bush": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "cactus_flower": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "cave_vines": {
+    "ignite": 15,
+    "burn": 60
+  },
+  "cave_vines_plant": {
+    "ignite": 15,
+    "burn": 60
+  },
+  "cherry_fence": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "cherry_fence_gate": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "cherry_leaves": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "cherry_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "cherry_planks": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "cherry_shelf": {
+    "ignite": 30,
+    "burn": 20
+  },
+  "cherry_slab": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "cherry_stairs": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "cherry_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "closed_eyeblossom": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "coal_block": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "composter": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "cornflower": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "cyan_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "cyan_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "cyan_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "cyan_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "dandelion": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "dark_oak_fence": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "dark_oak_fence_gate": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "dark_oak_leaves": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "dark_oak_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "dark_oak_planks": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "dark_oak_shelf": {
+    "ignite": 30,
+    "burn": 20
+  },
+  "dark_oak_slab": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "dark_oak_stairs": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "dark_oak_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "dead_bush": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "dried_kelp_block": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "fern": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "firefly_bush": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "flowering_azalea": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "flowering_azalea_leaves": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "glow_lichen": {
+    "ignite": 15,
+    "burn": 100
+  },
+  "golden_dandelion": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "gray_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "gray_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "gray_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "gray_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "green_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "green_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "green_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "green_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "hanging_roots": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "hay_block": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "jungle_fence": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "jungle_fence_gate": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "jungle_leaves": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "jungle_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "jungle_planks": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "jungle_shelf": {
+    "ignite": 30,
+    "burn": 20
+  },
+  "jungle_slab": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "jungle_stairs": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "jungle_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "large_fern": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "leaf_litter": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "lectern": {
+    "ignite": 30,
+    "burn": 20
+  },
+  "light_blue_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "light_blue_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "light_blue_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "light_blue_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "light_gray_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "light_gray_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "light_gray_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "light_gray_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "lilac": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "lily_of_the_valley": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "lime_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "lime_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "lime_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "lime_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "magenta_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "magenta_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "magenta_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "magenta_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "mangrove_fence": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "mangrove_fence_gate": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "mangrove_leaves": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "mangrove_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "mangrove_planks": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "mangrove_roots": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "mangrove_shelf": {
+    "ignite": 30,
+    "burn": 20
+  },
+  "mangrove_slab": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "mangrove_stairs": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "mangrove_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "oak_fence": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "oak_fence_gate": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "oak_leaves": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "oak_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "oak_planks": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "oak_shelf": {
+    "ignite": 30,
+    "burn": 20
+  },
+  "oak_slab": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "oak_stairs": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "oak_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "open_eyeblossom": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "orange_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "orange_poplar_leaves": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "orange_tulip": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "orange_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "orange_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "orange_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "oxeye_daisy": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "pale_hanging_moss": {
+    "ignite": 5,
+    "burn": 100
+  },
+  "pale_moss_block": {
+    "ignite": 5,
+    "burn": 100
+  },
+  "pale_moss_carpet": {
+    "ignite": 5,
+    "burn": 100
+  },
+  "pale_oak_fence": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "pale_oak_fence_gate": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "pale_oak_leaves": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "pale_oak_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "pale_oak_planks": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "pale_oak_shelf": {
+    "ignite": 30,
+    "burn": 20
+  },
+  "pale_oak_slab": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "pale_oak_stairs": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "pale_oak_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "peony": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "pink_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "pink_petals": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "pink_tulip": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "pink_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "pink_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "pink_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "pitcher_plant": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "poplar_fence": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "poplar_fence_gate": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "poplar_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "poplar_planks": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "poplar_shelf": {
+    "ignite": 30,
+    "burn": 20
+  },
+  "poplar_slab": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "poplar_stairs": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "poplar_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "poppy": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "purple_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "purple_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "purple_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "purple_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "red_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "red_poplar_leaves": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "red_shrub": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "red_tulip": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "red_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "red_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "red_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "rose_bush": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "scaffolding": {
+    "ignite": 60,
+    "burn": 60
+  },
+  "short_dry_grass": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "short_grass": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "small_dripleaf": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "spore_blossom": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "spruce_fence": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "spruce_fence_gate": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "spruce_leaves": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "spruce_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "spruce_planks": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "spruce_shelf": {
+    "ignite": 30,
+    "burn": 20
+  },
+  "spruce_slab": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "spruce_stairs": {
+    "ignite": 5,
+    "burn": 20
+  },
+  "spruce_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "straw_bed": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "stripped_acacia_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_acacia_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_bamboo_block": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_birch_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_birch_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_cherry_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_cherry_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_dark_oak_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_dark_oak_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_jungle_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_jungle_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_mangrove_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_mangrove_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_oak_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_oak_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_pale_oak_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_pale_oak_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_poplar_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_poplar_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_spruce_log": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "stripped_spruce_wood": {
+    "ignite": 5,
+    "burn": 5
+  },
+  "sunflower": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "sweet_berry_bush": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "tall_dry_grass": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "tall_grass": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "target": {
+    "ignite": 15,
+    "burn": 20
+  },
+  "tnt": {
+    "ignite": 15,
+    "burn": 100
+  },
+  "torchflower": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "vine": {
+    "ignite": 15,
+    "burn": 100
+  },
+  "white_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "white_tulip": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "white_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "white_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "white_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "wildflowers": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "wither_rose": {
+    "ignite": 60,
+    "burn": 100
+  },
+  "yellow_carpet": {
+    "ignite": 60,
+    "burn": 20
+  },
+  "yellow_poplar_leaves": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "yellow_wool": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "yellow_wool_slab": {
+    "ignite": 30,
+    "burn": 60
+  },
+  "yellow_wool_stairs": {
+    "ignite": 30,
+    "burn": 60
+  }
+}
