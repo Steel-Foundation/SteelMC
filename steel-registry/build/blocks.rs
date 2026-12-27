@@ -157,11 +157,6 @@ pub struct StateFluidData {
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Block {
-    #[expect(
-        dead_code,
-        reason = "extracted block ids are retained for validation context"
-    )]
-    pub id: u16,
     pub name: String,
     pub properties: Vec<String>,
     // example bool_true, int_5, enum_Direction_Down
