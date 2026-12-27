@@ -326,9 +326,9 @@ pub const fn preferred_weapon_type<E: Parts>(_: &E) -> Option<TagRef<Item>> {
 }
 
 /// Rejects spears before the normal pickup check.
-pub fn wants_to_pick_up<E: Parts>(entity: &E, item_stack: &ItemStack) -> bool {
+pub fn wants_to_pick_up<E: Parts>(entity: &E, world: &Arc<World>, item_stack: &ItemStack) -> bool {
     !REGISTRY.items.is_in_tag(item_stack.item(), ItemTag::SPEARS)
-        && mob::wants_to_pick_up(entity, item_stack)
+        && mob::wants_to_pick_up(entity, world, item_stack)
 }
 
 /// Rolls spawn armor, then equips a bow.

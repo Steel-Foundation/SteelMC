@@ -71,6 +71,12 @@ pub(crate) fn build() -> TokenStream {
             "Get the biome with lastResult caching for the {short_name} (matches vanilla's ThreadLocal warm-start)."
         );
 
+        let parameter_list = if preset_name == "minecraft:overworld" {
+            quote! { ParameterList::with_depth_grid(entries) }
+        } else {
+            quote! { ParameterList::new(entries) }
+        };
+
         // Emit climate points as a `static` of `const`-constructed values so they live
         // in `.rodata` instead of being built inside the LazyLock closure. This keeps
         // LLVM from having to optimize a single multi-megabyte function full of
@@ -94,7 +100,7 @@ pub(crate) fn build() -> TokenStream {
                     .enumerate()
                     .map(|(i, p)| (*p, #lookup_fn(i)))
                     .collect();
-                ParameterList::new(entries)
+                #parameter_list
             });
 
             #[doc = #doc_get]

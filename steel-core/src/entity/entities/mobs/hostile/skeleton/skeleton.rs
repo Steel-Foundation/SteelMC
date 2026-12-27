@@ -1,8 +1,5 @@
 //! Vanilla `Skeleton`, including its powder-snow conversion to a stray.
 
-use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::NbtCompound;
-
 use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::sound_events;
@@ -15,9 +12,9 @@ use super::StrayEntity;
 use crate::entity::abstract_skeleton as skeleton_layer;
 use crate::entity::prelude::*;
 use crate::entity::{
-    ConversionParams, ConversionStatus, ConversionTracker, Enemy, EntityBase, EntityProps,
-    EntityTable, LivingEntityBase, LivingProps, LivingTable, Mob, MobBase, MobProps, MobTable,
-    RangedAttackMob, SharedEntity, SkeletonBase, SkeletonProps, SkeletonTable, mob,
+    ConversionId, ConversionTracker, Enemy, EntityBase, EntityProps, EntityTable, LivingEntityBase,
+    LivingProps, LivingTable, Mob, MobBase, MobProps, MobTable, RangedAttackMob, SharedEntity,
+    SkeletonBase, SkeletonProps, SkeletonTable, mob,
 };
 
 const FREEZING_TIME_TICKS: i32 = 140;
@@ -28,7 +25,6 @@ const STRAY_CONVERSION_TIME_TAG: &str = "StrayConversionTime";
 /// A skeleton: a bow-armed undead monster that freezes into a stray.
 #[entity_behavior(class = "Skeleton")]
 #[derive(Entity)]
-#[entity(save = Self::save_skeleton, load = Self::load_skeleton)]
 pub struct SkeletonEntity {
     base: EntityBase,
     entity_type: EntityTypeRef,
@@ -38,8 +34,9 @@ pub struct SkeletonEntity {
     mob_base: MobBase,
     #[entity(component)]
     skeleton_base: SkeletonBase,
+    #[entity(component)]
+    freezing_tracker: ConversionTracker,
     entity_data: SyncMutex<SkeletonEntityData>,
-    freezing_tracker: SyncMutex<ConversionTracker>,
 }
 
 impl FromEntityBase for SkeletonEntity {
@@ -53,10 +50,31 @@ impl FromEntityBase for SkeletonEntity {
             mob_base: MobBase::new(skeleton_layer::construct),
             skeleton_base: SkeletonBase::new(),
             entity_data: SyncMutex::new(entity_data),
-            freezing_tracker: SyncMutex::new(ConversionTracker::new(
+            freezing_tracker: ConversionTracker::new(
+                ConversionId::new(
+                    |data| {
+                        data.skeleton_layer()
+                            .is_some_and(|skeleton| *skeleton.stray_conversion.get())
+                    },
+                    |data, converting| {
+                        if let Some(skeleton) = data.skeleton_layer_mut() {
+                            skeleton.stray_conversion.set(converting);
+                        }
+                    },
+                ),
+                &vanilla_entities::STRAY,
+                level_events::SOUND_SKELETON_TO_STRAY,
+                Self::is_afflicted_by_freezing,
+                FREEZING_TIME_TAG,
                 FREEZING_TIME_TICKS,
+                STRAY_CONVERSION_TIME_TAG,
                 STRAY_CONVERSION_TIME_TICKS,
-            )),
+                Some(|converted, _| {
+                    if let Some(stray) = converted.downcast_ref::<StrayEntity>() {
+                        skeleton_layer::reassess_weapon_goal(stray);
+                    }
+                }),
+            ),
         };
         skeleton_layer::reassess_weapon_goal(&entity);
         entity
@@ -102,76 +120,11 @@ impl RangedAttackMob for SkeletonEntity {
 impl SkeletonEntity {
     // Freezing runs before the living tick, as in vanilla.
     fn entity_tick(&self) {
-        self.tick_freezing_conversion();
+        self.freezing_tracker.tick(&self.mob());
         mob::tick(self);
     }
 
-    fn is_afflicted_by_freezing(&self) -> bool {
-        self.is_in_powder_snow() && !self.living().is_wearing_freeze_immune_wearables()
-    }
-
-    fn tick_freezing_conversion(&self) {
-        if self.level().is_none() || !self.is_alive() || self.mob().is_no_ai() {
-            return;
-        }
-
-        let afflicted = self.is_afflicted_by_freezing();
-        let status = {
-            let mut tracker = self.freezing_tracker.lock();
-            let status = tracker.tick(afflicted);
-            let converting = tracker.is_converting();
-            drop(tracker);
-            let mut data = self.entity_data.lock();
-            if *data.stray_conversion.get() != converting {
-                data.stray_conversion.set(converting);
-            }
-            status
-        };
-        if status != ConversionStatus::Converted {
-            return;
-        }
-
-        let after_conversion = |converted: &Mob<'_>| {
-            if let Some(stray) = converted.downcast_ref::<StrayEntity>() {
-                skeleton_layer::reassess_weapon_goal(stray);
-            }
-            if converted.is_silent() {
-                return;
-            }
-            let Some(level) = converted.level() else {
-                return;
-            };
-            level.level_event(
-                level_events::SOUND_SKELETON_TO_STRAY,
-                converted.block_position(),
-                0,
-                None,
-            );
-        };
-        self.mob().convert_to(
-            &vanilla_entities::STRAY,
-            ConversionParams::single(true, true),
-            Some(&after_conversion),
-        );
-    }
-
-    fn save_skeleton(&self, nbt: &mut NbtCompound) {
-        let afflicted = self.is_afflicted_by_freezing();
-        self.freezing_tracker.lock().save(
-            nbt,
-            afflicted,
-            FREEZING_TIME_TAG,
-            STRAY_CONVERSION_TIME_TAG,
-        );
-    }
-
-    fn load_skeleton(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        let converting = {
-            let mut tracker = self.freezing_tracker.lock();
-            tracker.load(&nbt, FREEZING_TIME_TAG, STRAY_CONVERSION_TIME_TAG);
-            tracker.is_converting()
-        };
-        self.entity_data.lock().stray_conversion.set(converting);
-        skeleton_layer::reassess_weapon_goal(self);
+    fn is_afflicted_by_freezing(mob: &Mob<'_>) -> bool {
+        mob.is_in_powder_snow() && !mob.is_wearing_freeze_immune_wearables()
     }
 }

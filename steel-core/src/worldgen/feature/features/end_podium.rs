@@ -13,8 +13,8 @@ impl FeatureDecorationRunner {
         let end_portal = vanilla_blocks::END_PORTAL.default_state();
 
         for pos in BlockPos::between_closed(origin.offset(-4, -1, -4), origin.offset(4, 32, 4)) {
-            let inside_rim = Self::end_podium_closer_than(pos, origin, 2.5);
-            if !inside_rim && !Self::end_podium_closer_than(pos, origin, 3.5) {
+            let inside_rim = pos.closer_than(origin, 2.5);
+            if !inside_rim && !pos.closer_than(origin, 3.5) {
                 continue;
             }
 
@@ -55,13 +55,6 @@ impl FeatureDecorationRunner {
         }
 
         true
-    }
-
-    fn end_podium_closer_than(pos: BlockPos, origin: BlockPos, distance: f64) -> bool {
-        let dx = f64::from(pos.x() - origin.x());
-        let dy = f64::from(pos.y() - origin.y());
-        let dz = f64::from(pos.z() - origin.z());
-        dx * dx + dy * dy + dz * dz < distance * distance
     }
 
     fn drop_previous_and_set(region: &mut WorldGenRegion<'_>, pos: BlockPos, state: BlockStateId) {

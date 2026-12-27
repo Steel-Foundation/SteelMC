@@ -193,7 +193,7 @@ impl Goal for MeleeAttackGoal {
             .as_ref()
             .is_some_and(|target| !entity_selector::no_creative_or_spectator(target.as_ref()))
         {
-            mob.set_target(None);
+            let _ = mob.set_target(None);
         }
 
         mob.set_aggressive(false);

@@ -5,8 +5,8 @@ pub mod objects;
 
 pub use mobs::ambient::BatEntity;
 pub use mobs::hostile::{
-    BlazeEntity, BoggedEntity, EndermiteEntity, ParchedEntity, SkeletonEntity, StrayEntity,
-    WitherSkeletonEntity,
+    BlazeEntity, BoggedEntity, EndermanEntity, EndermiteEntity, ParchedEntity, SkeletonEntity,
+    StrayEntity, WitherSkeletonEntity,
 };
 pub use mobs::passive::{
     ChickenEntity, CowEntity, MushroomCowEntity, PigEntity, SheepEntity, SquidEntity,

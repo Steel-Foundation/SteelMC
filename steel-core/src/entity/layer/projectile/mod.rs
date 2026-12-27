@@ -1,13 +1,9 @@
-//! Vanilla `Projectile`: entities with an owner that resolve hits along
-//! their movement.
-//!
-//! State lives in the [`ProjectileBase`] component and behavior on the
-//! [`Projectile`] view; per-type properties are [`ProjectileProps`]. The
-//! `ThrowableProjectile`, `ThrowableItemProjectile` and
-//! `AbstractThrownPotion` layers are the [`throwable`], [`throwable_item`] and
-//! [`thrown_potion`] modules.
-//!
-//! The block + entity move-vector raycast mirrors `ProjectileUtil`.
+//! Vanilla `Projectile`. Owned entities that resolve hits along their movement.
+
+#![expect(
+    missing_docs,
+    reason = "internal projectile layer. Function names mirror their vanilla methods"
+)]
 
 pub mod arrow;
 mod component;
@@ -21,7 +17,7 @@ pub mod wind_charge;
 use std::ops::Deref;
 use std::sync::{Arc, Weak};
 
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
 use parking_lot::MutexGuard;
 use uuid::Uuid;
 
@@ -293,8 +289,6 @@ impl<E: ProjectileTable> Parts for E {
     }
 }
 
-/// `Projectile`'s [`EntityProps::tick`].
-///
 /// `Projectile.tick` around its `super.tick()`: announces the shot once
 /// and tracks leaving the owner.
 pub fn tick<E: Parts>(entity: &E) {
@@ -312,8 +306,6 @@ pub fn tick<E: Parts>(entity: &E) {
     projectile.state().left_owner_checked = false;
 }
 
-/// `Projectile`'s [`EntityProps::hurt`].
-///
 /// `Projectile.hurtServer`: marks hurt unless invulnerable to the base
 /// checks, but never takes damage.
 pub fn hurt<E: Parts>(entity: &E, _: &World, source: &DamageSource, _: f32) -> bool {
@@ -324,7 +316,6 @@ pub fn hurt<E: Parts>(entity: &E, _: &World, source: &DamageSource, _: f32) -> b
     false
 }
 
-/// `Projectile`'s [`EntityProps::is_pickable`].
 pub fn is_pickable<E: Parts>(projectile: &E) -> bool {
     REGISTRY.entity_types.is_in_tag(
         projectile.entity_type(),
@@ -332,30 +323,25 @@ pub fn is_pickable<E: Parts>(projectile: &E) -> bool {
     )
 }
 
-/// `Projectile`'s [`EntityProps::dimension_changing_delay`].
 #[must_use]
 pub const fn dimension_changing_delay<E: Parts>(_: &E) -> i32 {
     2
 }
 
-/// `Projectile`'s [`EntityProps::may_interact`].
 pub fn may_interact<E: Parts>(projectile: &E, world: &World, pos: BlockPos) -> bool {
     projectile.projectile().may_interact(world, pos)
 }
 
-/// `Projectile`'s [`EntityProps::on_above_bubble_column`].
 pub fn on_above_bubble_column<E: Parts>(projectile: &E, drag_down: bool, pos: BlockPos) {
     projectile
         .projectile()
         .on_above_bubble_column(drag_down, pos);
 }
 
-/// `Projectile`'s [`EntityProps::on_inside_bubble_column`].
 pub fn on_inside_bubble_column<E: Parts>(projectile: &E, drag_down: bool) {
     projectile.projectile().on_inside_bubble_column(drag_down);
 }
 
-/// `Projectile`'s [`EntityProps::spawn_data`].
 pub fn spawn_data<E: Parts>(projectile: &E) -> i32 {
     projectile
         .projectile()
@@ -363,7 +349,6 @@ pub fn spawn_data<E: Parts>(projectile: &E) -> i32 {
         .map_or(0, |owner| owner.id())
 }
 
-/// `Projectile`'s [`EntityProps::restore_owner_reference`].
 pub fn restore_owner_reference<E: Parts>(projectile: &E, owner: &SharedEntity) {
     projectile.projectile().cache_owner(owner);
 }
@@ -606,7 +591,7 @@ impl<'a> Projectile<'a> {
     /// `Projectile.updateRotation`: lerps the rotation toward the movement.
     pub fn update_rotation(&self) {
         let movement = self.velocity();
-        let horizontal = (movement.x * movement.x + movement.z * movement.z).sqrt();
+        let horizontal = movement.xz().length();
         let (yaw_old, pitch_old) = self.base().old_rotation();
         let yaw = lerp_rotation(yaw_old, trig::atan2_degrees(movement.x, movement.z));
         let pitch = lerp_rotation(pitch_old, trig::atan2_degrees(movement.y, horizontal));
@@ -721,7 +706,6 @@ impl<'a> Projectile<'a> {
     }
 }
 
-/// `Projectile`'s [`ProjectileProps::horizontal_hurt_knockback_direction`].
 pub fn horizontal_hurt_knockback_direction<E: Parts>(
     entity: &E,
     _hurt_entity: &Living<'_>,
@@ -732,10 +716,8 @@ pub fn horizontal_hurt_knockback_direction<E: Parts>(
     (movement.x, movement.z)
 }
 
-/// `Projectile`'s [`ProjectileProps::on_hit_entity`]: vanilla's does nothing.
 pub const fn on_hit_entity<E: Parts>(_entity: &E, _target: &SharedEntity, _location: DVec3) {}
 
-/// `Projectile`'s [`ProjectileProps::can_hit_entity`].
 pub fn can_hit_entity<E: Parts>(entity: &E, target: &dyn Entity) -> bool {
     let projectile = &entity.projectile();
     if !target.can_be_hit_by_projectile() {
@@ -763,15 +745,12 @@ pub fn deflect_with_power<E: Parts>(
     true
 }
 
-/// `Projectile`'s [`ProjectileProps::on_deflection`].
 pub const fn on_deflection<E: Parts>(_entity: &E, _by_attack: bool) {}
 
-/// `Projectile`'s [`ProjectileProps::should_bounce_on_world_border`].
 pub const fn should_bounce_on_world_border<E: Parts>(_entity: &E) -> bool {
     false
 }
 
-/// `Projectile`'s [`ProjectileProps::on_hit`].
 pub fn on_hit<E: Parts>(this: &E, hit: &ProjectileHit) {
     let projectile = &this.projectile();
     let world = projectile.level();
@@ -814,7 +793,6 @@ pub fn on_hit<E: Parts>(this: &E, hit: &ProjectileHit) {
     }
 }
 
-/// `Projectile`'s [`ProjectileProps::on_hit_block`].
 pub fn on_hit_block<E: Parts>(entity: &E, hit: &ClipHitResult) {
     let projectile = &entity.projectile();
     let Some(world) = projectile.level() else {
@@ -826,30 +804,25 @@ pub fn on_hit_block<E: Parts>(entity: &E, hit: &ClipHitResult) {
         .on_projectile_hit(state, &world, hit, projectile);
 }
 
-/// `Projectile`'s [`ProjectileProps::set_owner`].
 pub fn set_owner<E: Parts>(entity: &E, owner: Option<&SharedEntity>) {
     entity.projectile().state().owner = owner.map(EntityReference::from_entity);
 }
 
-/// `Projectile`'s [`ProjectileProps::shoot`].
 pub fn shoot<E: Parts>(entity: &E, direction: DVec3, power: f32, uncertainty: f32) {
     let projectile = &entity.projectile();
     let movement = Projectile::movement_to_shoot(direction, power, uncertainty);
     projectile.set_velocity(movement);
     projectile.mark_velocity_sync();
 
-    let horizontal = (movement.x * movement.x + movement.z * movement.z).sqrt();
+    let horizontal = movement.xz().length();
     let yaw = trig::atan2_degrees(movement.x, movement.z);
     let pitch = trig::atan2_degrees(movement.y, horizontal);
     projectile.set_rotation((yaw, pitch));
     projectile.base().set_old_rotation_to_current();
 }
 
-/// `Projectile`'s [`ProjectileProps::set_base_damage_from_mob`]: no-op for
-/// projectiles that do not carry arrow damage.
 pub const fn set_base_damage_from_mob<E: Parts>(_entity: &E, _power: f32) {}
 
-/// `Projectile`'s [`ProjectileProps::apply_on_projectile_spawned`].
 pub fn apply_on_projectile_spawned<E: Parts>(
     entity: &E,
     world: &World,
@@ -864,7 +837,6 @@ pub fn apply_on_projectile_spawned<E: Parts>(
     );
 }
 
-/// `Projectile`'s [`ProjectileProps::on_item_break`].
 pub const fn on_item_break<E: Parts>(_entity: &E, _item: &ItemStack) {}
 
 /// Spawns a throwable-item projectile from the source's eye along its look

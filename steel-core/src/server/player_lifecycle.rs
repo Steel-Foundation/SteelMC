@@ -505,6 +505,7 @@ impl Server {
     #[must_use]
     pub fn player_sample(&self) -> Vec<(String, String)> {
         const MAX_SAMPLE: usize = 12;
+        const ANONYMOUS_SAMPLE_NAME: &str = "Anonymous Player";
 
         let players = self.get_players();
         if players.is_empty() {
@@ -522,6 +523,12 @@ impl Server {
         let mut sample: Vec<(String, String)> = players[offset..offset + sample_size]
             .iter()
             .map(|p| {
+                if !p.client_information().allows_listing {
+                    return (
+                        ANONYMOUS_SAMPLE_NAME.to_owned(),
+                        Uuid::nil().hyphenated().to_string(),
+                    );
+                }
                 (
                     p.gameprofile.name().to_owned(),
                     p.gameprofile.id().hyphenated().to_string(),

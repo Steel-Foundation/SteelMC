@@ -1,7 +1,6 @@
 //! Vanilla `Bat`: rests on cave ceilings and flutters through the dark.
 
 use glam::DVec3;
-use rand::RngExt as _;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 
@@ -18,6 +17,7 @@ use steel_utils::BlockPos;
 use steel_utils::java::signum;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::random::Random as _;
 
 use crate::chunk::heightmap::HeightmapType;
 use crate::entity::DamageSource;
@@ -32,7 +32,7 @@ use crate::entity::{
     EntityBase, EntityMovementEmission, EntityProps, LivingEntityBase, LivingProps,
     LivingTravelInput, Mob, MobBase, MobProps, SpawnRule,
 };
-use crate::world::{World, is_redstone_conductor};
+use crate::world::{LevelReader, World, is_redstone_conductor};
 
 const FLAG_RESTING: i8 = 1;
 
@@ -126,10 +126,10 @@ impl BatEntity {
     /// `Bat.checkBatSpawnRules`: below the surface, in the dark, on blocks
     /// bats spawn on.
     pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, random| {
-        if pos.y() >= level.height_at(HeightmapType::WorldSurface, pos.x(), pos.z())
-            || random.random::<bool>()
+        if pos.y() >= LevelReader::height_at(level, HeightmapType::WorldSurface, pos.x(), pos.z())
+            || random.next_bool()
             || i32::from(level.max_local_raw_brightness(pos, level.sky_darkening()))
-                > random.random_range(0..4)
+                > random.next_i32_bounded(4)
         {
             return false;
         }

@@ -111,6 +111,7 @@ pub(crate) struct DiscoveredObject {
     pub(crate) struct_name: String,
     pub(crate) class_name: String,
     pub(crate) fields: Vec<JsonArgField>,
+    pub(crate) unit_struct: bool,
     pub(crate) spawn_rule: bool,
     /// How many sub-entities the type owns, from `parts = N`. Declared on the struct, not
     /// in `classes.json`, since it describes the Rust type rather than vanilla data.
@@ -138,6 +139,7 @@ fn parse_object_behavior(
         struct_name: s.ident.to_string(),
         class_name,
         fields,
+        unit_struct: matches!(s.fields, syn::Fields::Unit),
         spawn_rule: args.spawn_rule,
         part_count: args.part_count,
     }

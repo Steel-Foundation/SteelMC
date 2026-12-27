@@ -1,3 +1,4 @@
+use steel_math::length_squared;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{BlockStateProperties, RailShape};
 use steel_registry::blocks::shapes::SupportType;
@@ -541,9 +542,7 @@ impl MineshaftPlacer<'_, '_> {
                     if skip_air && self.get_block(x, y, z).is_air() {
                         continue;
                     }
-                    let distance = normalized_x * normalized_x
-                        + normalized_y * normalized_y
-                        + normalized_z * normalized_z;
+                    let distance = length_squared(normalized_x, normalized_y, normalized_z);
                     if distance <= 1.05 {
                         self.place_block(fill_block, x, y, z);
                     }

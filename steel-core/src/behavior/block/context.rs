@@ -114,9 +114,11 @@ pub struct BlockLootContext<'a> {
     pos: BlockPos,
     entity: Option<&'a dyn Entity>,
     block_entity: Option<&'a dyn BlockEntity>,
+    lookup_block_entity: bool,
     tool: Option<&'a ItemStack>,
     explosion_radius: Option<f32>,
     luck: f32,
+    origin: Option<DVec3>,
 }
 
 impl<'a> BlockLootContext<'a> {
@@ -128,9 +130,11 @@ impl<'a> BlockLootContext<'a> {
             pos,
             entity: None,
             block_entity: None,
+            lookup_block_entity: true,
             tool: None,
             explosion_radius: None,
             luck: 0.0,
+            origin: None,
         }
     }
 
@@ -145,6 +149,14 @@ impl<'a> BlockLootContext<'a> {
     #[must_use]
     pub const fn with_block_entity(mut self, block_entity: Option<&'a dyn BlockEntity>) -> Self {
         self.block_entity = block_entity;
+        self
+    }
+
+    /// Resolves loot without a block entity or a lookup at the loot position
+    #[must_use]
+    pub(crate) const fn without_block_entity(mut self) -> Self {
+        self.block_entity = None;
+        self.lookup_block_entity = false;
         self
     }
 
@@ -169,6 +181,20 @@ impl<'a> BlockLootContext<'a> {
         self
     }
 
+    /// Overrides the loot origin, used when a block's drops originate from a
+    /// live entity rather than the block position.
+    #[must_use]
+    pub const fn with_origin(mut self, origin: DVec3) -> Self {
+        self.origin = Some(origin);
+        self
+    }
+
+    /// Returns the loot origin, defaulting to this block's center.
+    #[must_use]
+    pub fn origin(&self) -> DVec3 {
+        self.origin.unwrap_or_else(|| self.pos.get_center())
+    }
+
     /// Returns the world containing the block.
     #[must_use]
     pub const fn world(&self) -> &'a Arc<World> {
@@ -184,7 +210,7 @@ impl<'a> BlockLootContext<'a> {
     /// Resolves a block's loot using this break's parameters.
     #[must_use]
     pub fn get_drops(&self, state: BlockStateId) -> Vec<ItemStack> {
-        let live_block_entity = if self.block_entity.is_none() {
+        let live_block_entity = if self.lookup_block_entity && self.block_entity.is_none() {
             self.world.get_block_entity(self.pos)
         } else {
             None
