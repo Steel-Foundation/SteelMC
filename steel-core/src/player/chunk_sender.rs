@@ -279,6 +279,17 @@ impl ChunkSender {
                         return None;
                     }
                     let revision_before = holder.packet_content_revision();
+                    if let Some(packet) =
+                        holder.cached_chunk_packet(revision_before, prepared.readiness, compression)
+                    {
+                        return Some(EncodedChunk {
+                            pos,
+                            packet,
+                            content_revision: revision_before,
+                            holder: Arc::downgrade(holder),
+                            readiness: prepared.readiness,
+                        });
+                    }
                     let chunk = holder.try_full_chunk()?;
 
                     let packet = EncodedPacket::from_bare(
@@ -298,6 +309,12 @@ impl ChunkSender {
                     {
                         return None;
                     }
+                    holder.store_chunk_packet(
+                        revision_after,
+                        prepared.readiness,
+                        compression,
+                        packet.clone(),
+                    );
 
                     Some(EncodedChunk {
                         pos,

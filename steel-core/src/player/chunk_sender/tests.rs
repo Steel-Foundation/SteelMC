@@ -11,6 +11,7 @@ use crate::test_support::{fresh_test_world, insert_ready_full_chunk, test_world}
 
 // CChunkBatchStart and CChunkBatchFinished wrap every nonempty batch.
 const BATCH_BOUNDARY_PACKETS: usize = 2;
+const DEFAULT_TEST_ENCODING_THREADS: usize = 2;
 
 struct RecordingConnection {
     packets: Arc<SyncMutex<Vec<EncodedPacket>>>,
@@ -52,21 +53,119 @@ fn pacing_with_outstanding_batches(batch_count: u16) -> ChunkBatchPacing {
     }
 }
 
-fn encode_positions(positions: &[ChunkPos]) -> (PreparedBatch, Vec<EncodedChunk>) {
+fn prepared_batch(chunks: Vec<PreparedChunk>) -> PreparedBatch {
     init_vanilla_registry();
     init_behaviors();
-    let batch = PreparedBatch {
-        chunks: positions.iter().copied().map(prepared_full_chunk).collect(),
+    PreparedBatch {
+        chunks,
         has_skylight: true,
         epoch_snapshot: 0,
-    };
-    let encoding_pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(2)
+    }
+}
+
+fn encoding_pool(num_threads: usize) -> rayon::ThreadPool {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(num_threads)
         .build()
-        .expect("test chunk encoding pool should initialize");
+        .expect("test chunk encoding pool should initialize")
+}
+
+fn encode_positions(positions: &[ChunkPos]) -> (PreparedBatch, Vec<EncodedChunk>) {
+    let batch = prepared_batch(positions.iter().copied().map(prepared_full_chunk).collect());
+    let pool = encoding_pool(DEFAULT_TEST_ENCODING_THREADS);
     let mut cache = FxHashMap::default();
-    let encoded = ChunkSender::encode_batch(&batch, &mut cache, None, &encoding_pool);
+    let encoded = ChunkSender::encode_batch(&batch, &mut cache, None, &pool);
     (batch, encoded)
+}
+
+fn single_chunk_batch(pos: ChunkPos) -> PreparedBatch {
+    prepared_batch(vec![prepared_full_chunk(pos)])
+}
+
+#[test]
+fn repeated_encode_reuses_the_holder_packet_across_players() {
+    let batch = single_chunk_batch(ChunkPos::new(4, 7));
+    let pool = encoding_pool(DEFAULT_TEST_ENCODING_THREADS);
+
+    let mut first_cache = FxHashMap::default();
+    let first = ChunkSender::encode_batch(&batch, &mut first_cache, None, &pool);
+    let mut second_cache = FxHashMap::default();
+    let second = ChunkSender::encode_batch(&batch, &mut second_cache, None, &pool);
+
+    assert_eq!(first.len(), 1);
+    assert_eq!(second.len(), 1);
+    assert!(Arc::ptr_eq(
+        &first[0].packet.encoded_data,
+        &second[0].packet.encoded_data
+    ));
+}
+
+#[test]
+fn content_change_invalidates_the_holder_packet() {
+    let batch = single_chunk_batch(ChunkPos::new(-2, 3));
+    let pool = encoding_pool(DEFAULT_TEST_ENCODING_THREADS);
+
+    let mut first_cache = FxHashMap::default();
+    let first = ChunkSender::encode_batch(&batch, &mut first_cache, None, &pool);
+    batch.chunks[0].holder.mark_packet_content_changed();
+    let mut second_cache = FxHashMap::default();
+    let second = ChunkSender::encode_batch(&batch, &mut second_cache, None, &pool);
+
+    assert_eq!(first.len(), 1);
+    assert_eq!(second.len(), 1);
+    assert!(!Arc::ptr_eq(
+        &first[0].packet.encoded_data,
+        &second[0].packet.encoded_data
+    ));
+}
+
+#[test]
+fn compression_change_invalidates_the_holder_packet() {
+    let batch = single_chunk_batch(ChunkPos::new(5, -6));
+    let pool = encoding_pool(DEFAULT_TEST_ENCODING_THREADS);
+
+    let mut first_cache = FxHashMap::default();
+    let first = ChunkSender::encode_batch(&batch, &mut first_cache, None, &pool);
+    let mut second_cache = FxHashMap::default();
+    let second = ChunkSender::encode_batch(
+        &batch,
+        &mut second_cache,
+        Some(CompressionInfo::default()),
+        &pool,
+    );
+
+    assert_eq!(first.len(), 1);
+    assert_eq!(second.len(), 1);
+    assert!(!Arc::ptr_eq(
+        &first[0].packet.encoded_data,
+        &second[0].packet.encoded_data
+    ));
+}
+
+#[test]
+fn readiness_change_invalidates_the_holder_packet() {
+    let batch = single_chunk_batch(ChunkPos::new(6, 8));
+    let pool = encoding_pool(DEFAULT_TEST_ENCODING_THREADS);
+    let holder = Arc::clone(&batch.chunks[0].holder);
+
+    let mut first_cache = FxHashMap::default();
+    let first = ChunkSender::encode_batch(&batch, &mut first_cache, None, &pool);
+
+    holder.transition_ticking_readiness(TickingReadiness::EntityTicking);
+    let promoted = prepared_batch(vec![PreparedChunk {
+        pos: batch.chunks[0].pos,
+        holder: Arc::clone(&holder),
+        readiness: holder.ticking_readiness_snapshot(),
+    }]);
+    let mut second_cache = FxHashMap::default();
+    let second = ChunkSender::encode_batch(&promoted, &mut second_cache, None, &pool);
+
+    assert_eq!(first.len(), 1);
+    assert_eq!(second.len(), 1);
+    assert!(!Arc::ptr_eq(
+        &first[0].packet.encoded_data,
+        &second[0].packet.encoded_data
+    ));
 }
 
 #[test]
@@ -168,10 +267,7 @@ fn parallel_chunk_encoding_preserves_batch_order_and_cache_entries() {
         has_skylight: true,
         epoch_snapshot: 0,
     };
-    let encoding_pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(2)
-        .build()
-        .expect("test chunk encoding pool should initialize");
+    let encoding_pool = encoding_pool(DEFAULT_TEST_ENCODING_THREADS);
     let mut cache = FxHashMap::default();
 
     let encoded = ChunkSender::encode_batch(&batch, &mut cache, None, &encoding_pool);
@@ -214,10 +310,7 @@ fn readiness_demotion_invalidates_prepared_chunk_encoding() {
         has_skylight: true,
         epoch_snapshot: 0,
     };
-    let encoding_pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .expect("test chunk encoding pool should initialize");
+    let encoding_pool = encoding_pool(1);
     let mut cache = FxHashMap::default();
 
     assert!(ChunkSender::encode_batch(&batch, &mut cache, None, &encoding_pool).is_empty());
@@ -234,10 +327,7 @@ fn encoding_cache_requires_holder_identity_and_exact_readiness_generation() {
         has_skylight: true,
         epoch_snapshot: 0,
     };
-    let encoding_pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .expect("test chunk encoding pool should initialize");
+    let encoding_pool = encoding_pool(1);
     let mut cache = FxHashMap::default();
 
     let first = ChunkSender::encode_batch(&first_batch, &mut cache, None, &encoding_pool);
@@ -336,10 +426,7 @@ fn ack_between_prepare_and_commit_cannot_overwrite_the_current_batch() {
         .expect("two ready chunks should prepare");
     assert_eq!(batch.chunks.len(), positions.len());
 
-    let encoding_pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .expect("test chunk encoding pool should initialize");
+    let encoding_pool = encoding_pool(1);
     let mut cache = FxHashMap::default();
     let encoded = ChunkSender::encode_batch(&batch, &mut cache, None, &encoding_pool);
     assert_eq!(encoded.len(), positions.len());
