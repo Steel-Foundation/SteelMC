@@ -159,6 +159,8 @@ entity_props! {
     ///
     /// Base entities are not pickable unless a concrete entity type opts in.
     fn is_pickable() -> bool;
+    /// Returns the item stack obtained by middle-clicking this entity.
+    fn get_pick_result() -> Option<ItemStack>;
     /// Returns whether this entity can be attacked.
     ///
     /// Entity types that reject player attacks set this to `false`.

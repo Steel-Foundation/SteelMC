@@ -37,6 +37,7 @@ use simdnbt::owned::NbtCompound;
 use steel_utils::{Downcast as _, DowncastType, ErasedType};
 
 use crate::entity::Entity;
+pub use crate::entity::conversion::ConversionTracker;
 pub use crate::entity::layer::abstract_minecart::AbstractMinecartBase;
 pub use crate::entity::layer::display::DisplayBase;
 pub use crate::entity::layer::living_entity::component::LivingEntityBase;
