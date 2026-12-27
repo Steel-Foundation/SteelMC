@@ -124,7 +124,11 @@ pub(super) fn suggest_resource_or_tag<R: TaggedRegistryExt>(
         let resources = (0..registry.len()).filter_map(|id| registry.by_id(id));
         suggest_resources(resources.map(RegistryEntry::key), builder);
     }
-    let tag_pattern = tag_pattern.unwrap_or(&remaining);
+
+    let Some(tag_pattern) = tag_pattern.or_else(|| remaining.is_empty().then_some("")) else {
+        return;
+    };
+
     for tag in registry
         .tag_keys()
         .filter(|tag| identifier_matches(tag_pattern, tag))

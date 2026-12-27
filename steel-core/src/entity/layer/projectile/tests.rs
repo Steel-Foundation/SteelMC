@@ -1,3 +1,5 @@
+use steel_math::DEGREE_90;
+use steel_protocol::packets::game::to_angle_byte;
 use steel_registry::blocks::properties::{BlockStateProperties, Tilt};
 use steel_registry::vanilla_blocks;
 use steel_registry::{entity_type::EntityTypeRef, init_vanilla_registry, vanilla_entities};
@@ -13,7 +15,7 @@ use crate::entity::WeakSelf;
 use crate::entity::entities::{ArrowEntity, FireworkRocketEntity};
 use crate::entity::projectile;
 use crate::test_support::{
-    TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk,
+    TestPlayerBuilder, fresh_loaded_test_world, fresh_test_world, insert_ready_full_chunk,
     world_border_projectile_test_world,
 };
 use crate::{entity::EntityBase, test_support::test_world};
@@ -153,6 +155,27 @@ fn shooting_with_a_subthreshold_direction_keeps_the_projectile_still() {
     let projectile = OwnerCollisionProjectile::new(1, DVec3::ZERO);
     projectile.projectile().shoot(DVec3::X * 1.0e-6, 1.0, 0.0);
     assert_eq!(projectile.velocity(), DVec3::ZERO);
+}
+
+#[test]
+fn arrow_yaw_matches_vanilla_when_shooting_along_x() {
+    let fixture = fresh_loaded_test_world("arrow_yaw");
+    init_behaviors();
+    let arrow = ArrowEntity::new(
+        &vanilla_entities::ARROW,
+        1,
+        DVec3::new(0.0, 64.0, 0.0),
+        Arc::downgrade(&fixture.world),
+    );
+
+    arrow.projectile().shoot(DVec3::X, 1.0, 0.0);
+    let yaw = arrow.rotation().0;
+    assert_eq!(yaw.to_bits(), DEGREE_90.to_bits());
+    assert_eq!(to_angle_byte(yaw), 0x40);
+
+    arrow.set_rotation((0.0, 0.0));
+    arrow.tick();
+    assert_eq!(arrow.rotation().0.to_bits(), 18.0_f32.to_bits());
 }
 
 #[test]

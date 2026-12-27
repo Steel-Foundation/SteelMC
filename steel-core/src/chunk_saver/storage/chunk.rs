@@ -322,6 +322,12 @@ impl ChunkStorage {
                 PersistentBiomeData::Homogeneous { biome: biome_idx }
             }
             PalettedContainer::Heterogeneous(data) => {
+                if let [(biome_id, _)] = data.palette() {
+                    let biome = builder.ensure_biome(*biome_id);
+
+                    return PersistentBiomeData::Homogeneous { biome };
+                }
+
                 // Build section-local palette (indices into chunk's biomes)
                 let palette: Vec<u16> = data
                     .palette()

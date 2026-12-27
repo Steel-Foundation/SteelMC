@@ -14,6 +14,7 @@ mod connection;
 pub mod forwarding;
 mod handlers;
 mod pre_play_state;
+mod read_timeout;
 mod tcp_client;
 
 // Authentication

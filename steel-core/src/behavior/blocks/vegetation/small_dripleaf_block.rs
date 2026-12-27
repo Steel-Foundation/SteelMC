@@ -8,6 +8,7 @@ use steel_registry::blocks::properties::{
     BlockStateProperties, Direction, DoubleBlockHalf, EnumProperty,
 };
 use steel_registry::vanilla_block_tags::BlockTag;
+use steel_registry::vanilla_fluids;
 use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
 use super::{BlockRef, DoublePlantBlock};
@@ -16,7 +17,7 @@ use crate::behavior::blocks::BigDripleafBlock;
 use crate::behavior::blocks::vegetation::Vegetation;
 use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
 use crate::behavior::context::{BlockPlaceContext, PlacementSource};
-use crate::fluid::{FluidStateExt, fluid_state_to_block, get_fluid_state_from_block};
+use crate::fluid::{fluid_state_to_block, get_fluid_state_from_block};
 use crate::world::{LevelReader, ScheduledTickAccess, World};
 
 /// Vanilla `SmallDripleafBlock` survival.
@@ -39,8 +40,7 @@ impl SmallDripleafBlock {
     fn may_place_on(&self, state: BlockStateId, world: &dyn LevelReader, pos: BlockPos) -> bool {
         let fluid = get_fluid_state_from_block(world.get_block_state(pos.above()));
         state.get_block().has_tag(BlockTag::SUPPORTS_SMALL_DRIPLEAF)
-            || (fluid.is_full()
-                && fluid.is_water()
+            || (fluid.is_source_of_type(&vanilla_fluids::WATER)
                 && <Self as Vegetation>::may_place_on(self, state, world, pos))
     }
 

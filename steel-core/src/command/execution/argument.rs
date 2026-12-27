@@ -5,13 +5,14 @@ use glam::DVec3;
 use simdnbt::owned::NbtCompound;
 use text_components::TextComponent;
 
-use steel_math::round_f32;
+use steel_math::round_f64;
 use steel_protocol::packets::game::{
     ArgumentStringTypeBehavior, ArgumentType as ProtocolArgumentType,
     SuggestionType as ProtocolSuggestionType,
 };
 use steel_registry::advancement::Advancement;
 use steel_registry::damage_type::DamageTypeRef;
+use steel_registry::particle_type::ParticleData;
 use steel_registry::{
     ADVANCEMENT_REGISTRY, BIOMES_REGISTRY, DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY,
     ENTITY_TYPE_REGISTRY, MOB_EFFECT_REGISTRY, POI_TYPE_REGISTRY, REGISTRY, RegistryExt as _,
@@ -20,7 +21,8 @@ use steel_registry::{
     world_clock::WorldClockRef,
 };
 use steel_utils::{
-    Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier,
+    Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier, TICKS_PER_DAY,
+    TICKS_PER_SECOND,
     nbt::{NbtPath, parse_snbt_argument},
     translations,
     types::GameType,
@@ -58,6 +60,7 @@ use crate::command::brigadier::{
 };
 use crate::command::execution::compound_tag::parse_compound_tag;
 use crate::command::execution::duration::{parse_duration, suggest_duration_units};
+use crate::command::execution::particle_type::parse_particle;
 use crate::command::incorrectly_typed_argument;
 use crate::command::protocol::protocol_argument_type;
 use crate::entity::{ENTITIES, EntityAnchor};
@@ -410,6 +413,10 @@ impl SteelArgumentType {
         Self::new(MobEffectOrTagParser)
     }
 
+    pub(crate) fn particle_data() -> Self {
+        Self::new(ParticleDataParser)
+    }
+
     pub(crate) fn item_stack() -> Self {
         Self::new(ItemStackParser)
     }
@@ -628,6 +635,10 @@ argument_value_wrapper!(
 argument_value_wrapper!(
     EnchantmentValue(EnchantmentRef),
     "steel:command/value/enchantment"
+);
+argument_value_wrapper!(
+    ParticleDataValue(ParticleData),
+    "steel:command/value/particle_data"
 );
 argument_value_wrapper!(
     AdvancementValue(Identifier),
@@ -1106,7 +1117,7 @@ unit_argument_parser!(
         ProtocolArgumentType::ResourceOrTag {
             identifier: "minecraft:worldgen/biome",
         },
-        Some(ProtocolSuggestionType::AskServer),
+        None,
     )
 );
 unit_argument_parser!(
@@ -1123,7 +1134,7 @@ unit_argument_parser!(
         ProtocolArgumentType::ResourceOrTag {
             identifier: "minecraft:point_of_interest_type",
         },
-        Some(ProtocolSuggestionType::AskServer),
+        None,
     )
 );
 unit_argument_parser!(
@@ -1140,7 +1151,7 @@ unit_argument_parser!(
         ProtocolArgumentType::ResourceOrTag {
             identifier: "minecraft:worldgen/structure",
         },
-        Some(ProtocolSuggestionType::AskServer),
+        None,
     )
 );
 unit_argument_parser!(
@@ -1313,8 +1324,26 @@ unit_argument_parser!(
         ProtocolArgumentType::ResourceOrTag {
             identifier: "minecraft:mob_effect",
         },
-        Some(ProtocolSuggestionType::AskServer),
+        None,
     )
+);
+unit_argument_parser!(
+    ParticleDataParser,
+    "steel:command/parser/particle_data",
+    ParticleDataValue,
+    parse | reader,
+    _source | { parse_particle(reader).map(ParticleDataValue) },
+    suggest | _context,
+    builder | {
+        suggest_resources(
+            REGISTRY
+                .particle_types
+                .iter()
+                .map(|(_, particle_type)| &particle_type.key),
+            builder,
+        );
+    },
+    protocol(ProtocolArgumentType::Particle, None,)
 );
 unit_argument_parser!(
     AdvancementParser,
@@ -1331,7 +1360,7 @@ unit_argument_parser!(
         ProtocolArgumentType::Resource {
             identifier: "minecraft:advancement",
         },
-        Some(ProtocolSuggestionType::AskServer),
+        None,
     )
 );
 unit_argument_parser!(
@@ -1841,28 +1870,38 @@ fn parse_time(
     reader: &mut StringReader<'_>,
     minimum: Option<i32>,
 ) -> Result<i32, CommandSyntaxError> {
-    let value = reader.read_float()?;
+    let value = reader.read_double()?;
     let unit = reader.read_unquoted_string();
+
     let factor = match unit {
-        "d" => 24_000.0,
-        "s" => 20.0,
-        "t" | "" => 1.0,
+        "d" => TICKS_PER_DAY,
+        "s" => TICKS_PER_SECOND,
+        "t" | "" => 1,
         _ => {
             return Err(reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(
                 TextComponent::from(&translations::ARGUMENT_TIME_INVALID_UNIT),
             ))));
         }
     };
-    let ticks = round_f32(value * factor);
-    if let Some(minimum) = minimum
-        && ticks < minimum
-    {
+
+    let ticks = round_f64(value * f64::from(factor));
+    let minimum = minimum.unwrap_or(i32::MIN);
+
+    if ticks < i64::from(minimum) {
         let message = translations::ARGUMENT_TIME_TICK_COUNT_TOO_LOW
             .message([minimum.to_string(), ticks.to_string()])
             .component();
+
         return Err(reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(message))));
     }
-    Ok(ticks)
+
+    i32::try_from(ticks).map_err(|_| {
+        let message = translations::ARGUMENT_TIME_TICK_COUNT_TOO_HIGH
+            .message([i32::MAX.to_string(), ticks.to_string()])
+            .component();
+
+        reader.error(CommandSyntaxErrorKind::Dynamic(Box::new(message)))
+    })
 }
 
 fn suggest_time_units(builder: &mut SuggestionsBuilder<'_>) {

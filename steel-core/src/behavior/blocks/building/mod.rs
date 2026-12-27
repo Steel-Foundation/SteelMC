@@ -1,7 +1,4 @@
 mod amethyst_block;
-// TODO: Implement `IceCrystalBlock`, which shares `AbstractCrystalClusterBlock` with
-// amethyst clusters.
-mod amethyst_cluster;
 mod bar_block;
 mod barrier_block;
 mod bed_block;
@@ -11,6 +8,7 @@ mod campfire_block;
 mod cauldron_block;
 mod composter_block;
 mod conduit_block;
+mod crystal_cluster;
 mod door_block;
 mod drop_experience_block;
 mod fence_block;
@@ -48,7 +46,6 @@ mod web_block;
 mod wet_sponge_block;
 
 pub use amethyst_block::*;
-pub use amethyst_cluster::*;
 pub use bar_block::*;
 pub use barrier_block::*;
 pub use bed_block::*;
@@ -58,6 +55,7 @@ pub use campfire_block::*;
 pub use cauldron_block::*;
 pub use composter_block::*;
 pub use conduit_block::*;
+pub use crystal_cluster::*;
 pub use door_block::*;
 pub use drop_experience_block::*;
 pub use fence_block::*;

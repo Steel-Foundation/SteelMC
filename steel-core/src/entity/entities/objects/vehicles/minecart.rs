@@ -2,6 +2,7 @@
 
 use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
+use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
 use steel_registry::vanilla_entity_data::MinecartEntityData;
 use steel_registry::vanilla_items;
@@ -23,7 +24,6 @@ use crate::world::World;
 const ACTIVATOR_RAIL_DAMAGE: f32 = 50.0;
 
 /// A rideable minecart.
-// TODO: implement getPickResult.
 #[entity_behavior(class = "Minecart")]
 #[derive(Entity)]
 pub struct MinecartEntity {
@@ -56,6 +56,7 @@ impl EntityTable for MinecartEntity {
     const ENTITY: EntityProps<Self> = EntityProps {
         // `Minecart.interact` replaces `Entity`'s.
         interact: |minecart, player, _, _| minecart.interact_minecart(player),
+        get_pick_result: |_| Some(ItemStack::new(&vanilla_items::MINECART)),
         ..abstract_minecart::entity_props()
     };
 }
