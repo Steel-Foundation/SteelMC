@@ -1,47 +1,11 @@
-use std::{
-    future::Future as _,
-    task::{Context, Poll, Waker},
-    thread,
-};
+use std::{env::temp_dir, fs, thread};
 
-use tokio::time::timeout;
+use uuid::Uuid;
 
 use super::*;
-use crate::chunk::chunk_holder::ChunkSavePreparationGuard;
-use crate::chunk::chunk_pyramid::GENERATION_PYRAMID;
 use crate::chunk::chunk_request::{ChunkRequest, ChunkTicketKind};
 use crate::save::SaveDurability;
-
-/// Unloads a ready Full holder at `pos` and reserves its save preparation.
-fn unloading_holder_with_save_preparation(
-    world: &Arc<World>,
-    pos: ChunkPos,
-) -> (Arc<ChunkHolder>, ChunkSavePreparationGuard) {
-    let holder = insert_ready_full_chunk(world, pos);
-    world.chunk_map.update_chunk_level(pos, None);
-    let preparation = holder
-        .try_begin_save_preparation()
-        .expect("the unloading holder should reserve save preparation");
-    (holder, preparation)
-}
-
-fn revive_at_full(world: &Arc<World>, pos: ChunkPos) -> Arc<ChunkHolder> {
-    world
-        .chunk_map
-        .update_chunk_level(pos, Some(ChunkTicketLevel::FULL_CHUNK));
-    world
-        .chunk_map
-        .chunks
-        .read_sync(&pos, |_, holder| Arc::clone(holder))
-        .expect("revival must win the race against an in-flight save preparation")
-}
-
-fn assert_snapshot_discarded(preparation: ChunkSavePreparationGuard) {
-    assert!(
-        preparation.finish(()).is_none(),
-        "the preparation that lost the race must discard its snapshot"
-    );
-}
+use crate::test_support::{fresh_disk_test_world, save_and_close_world};
 
 #[test]
 fn world_tick_spawns_dirty_unload_save_on_the_chunk_runtime() {
@@ -67,114 +31,6 @@ fn world_tick_spawns_dirty_unload_save_on_the_chunk_runtime() {
     );
 
     stop_chunk_tasks(world);
-}
-
-#[test]
-fn save_retry_marks_same_unloading_holder_dirty() {
-    let _chunk_map = test_chunk_map();
-    let pos = ChunkPos::new(2, 3);
-    let holder = unloaded_light_holder(pos);
-    let chunk = holder
-        .try_chunk(ChunkStatus::Light)
-        .expect("test holder should contain a light-status chunk");
-    chunk.clear_dirty();
-
-    ChunkMap::mark_chunk_dirty_for_save_retry(&holder);
-
-    let chunk = holder
-        .try_chunk(ChunkStatus::Light)
-        .expect("test holder should still contain a light-status chunk");
-    assert!(chunk.is_dirty());
-}
-
-#[test]
-fn revival_during_save_preparation_activates_the_holder_immediately() {
-    init_vanilla_registry();
-    init_behaviors();
-    let world_fixture = fresh_test_world("save_preparation_revival");
-    let world = &world_fixture.world;
-    let chunk_pos = ChunkPos::new(0, 0);
-    let (original, preparation) = unloading_holder_with_save_preparation(world, chunk_pos);
-
-    let revived = revive_at_full(world, chunk_pos);
-
-    assert!(Arc::ptr_eq(&original, &revived));
-    assert!(world.chunk_map.chunks.contains_sync(&chunk_pos));
-    assert!(!world.chunk_map.unloading_chunks.contains_sync(&chunk_pos));
-    assert_snapshot_discarded(preparation);
-}
-
-#[test]
-fn ticket_receipt_commits_while_the_holder_is_still_preparing_a_save() {
-    let world_fixture = fresh_test_world("save_preparation_receipt");
-    let world = &world_fixture.world;
-    let pos = ChunkPos::new(0, 0);
-    let (holder, preparation) = unloading_holder_with_save_preparation(world, pos);
-
-    let receipt = world
-        .chunk_map
-        .acquire_chunk_request_leases(&[pos], ChunkTicketLevel::MAX)
-        .expect("one request lease should produce a receipt");
-    world.chunk_map.advance_scheduling();
-
-    assert!(world.chunk_map.is_ticket_receipt_committed(receipt));
-    assert!(
-        world
-            .chunk_map
-            .chunks
-            .read_sync(&pos, |_, active| Arc::ptr_eq(active, &holder))
-            .unwrap_or(false),
-        "the original holder must be active again without waiting for the save"
-    );
-    assert_snapshot_discarded(preparation);
-
-    stop_chunk_tasks(world);
-}
-
-#[test]
-fn revival_during_save_preparation_keeps_the_generation_neighborhood_complete() {
-    init_vanilla_registry();
-    init_behaviors();
-    let world_fixture = fresh_test_world("save_preparation_revival_neighborhood");
-    let world = &world_fixture.world;
-    let pinned = ChunkPos::new(0, 0);
-    let neighbor = ChunkPos::new(1, 0);
-    let target_status = ChunkStatus::Biomes;
-    let radius = GENERATION_PYRAMID
-        .get_step_to(target_status)
-        .accumulated_dependencies
-        .get_radius_of(ChunkStatus::Empty) as i32;
-
-    // Every position in the neighbor's dependency square needs a live holder.
-    for x in (neighbor.0.x - radius)..=(neighbor.0.x + radius) {
-        for z in (neighbor.0.y - radius)..=(neighbor.0.y + radius) {
-            let pos = ChunkPos::new(x, z);
-            if pos != pinned {
-                world
-                    .chunk_map
-                    .update_chunk_level(pos, Some(ChunkTicketLevel::MAX));
-            }
-        }
-    }
-
-    let (holder, preparation) = unloading_holder_with_save_preparation(world, pinned);
-    let revived = revive_at_full(world, pinned);
-    assert!(Arc::ptr_eq(&holder, &revived));
-
-    let neighbor_holder = world
-        .chunk_map
-        .chunks
-        .read_sync(&neighbor, |_, holder| Arc::clone(holder))
-        .expect("neighbor holder must be active");
-    let cache = world
-        .chunk_map
-        .generation_scheduler
-        .build_cache(neighbor, ChunkStatus::StructureReferences, &neighbor_holder)
-        .expect("revived holder must keep the generation neighborhood complete");
-    assert!(Arc::ptr_eq(cache.get(pinned.0.x, pinned.0.y), &holder));
-
-    drop(cache);
-    assert_snapshot_discarded(preparation);
 }
 
 #[test]
@@ -360,36 +216,106 @@ fn gameplay_cache_scopes_observe_a_full_holder_revived_between_phases() {
     stop_chunk_tasks(world);
 }
 
+/// Drives chunk phases until `done` returns a value, as repeated ticks would.
+fn advance_until<T>(world: &Arc<World>, mut done: impl FnMut() -> Option<T>) -> T {
+    for _ in 0..10_000 {
+        world.chunk_map.advance_scheduling();
+        if let Some(value) = done() {
+            return value;
+        }
+        thread::sleep(Duration::from_micros(200));
+    }
+    panic!("chunk phases should reach the expected state");
+}
+
 #[test]
-fn save_all_chunks_waits_for_earlier_unload_batches_without_starving_on_later_ones() {
-    let world_fixture = fresh_test_world("save_all_unload_batch_barrier");
-    let world = &world_fixture.world;
-    let runtime = Arc::clone(&world.chunk_map.chunk_runtime);
+fn chunks_keep_their_latest_change_across_overlapping_unloads_loads_and_saves() {
+    const ROUNDS: usize = 200;
+    init_vanilla_registry();
+    init_behaviors();
+    let path = temp_dir().join(format!("steel-unload-queue-{}", Uuid::new_v4()));
+    let world_path = path.to_string_lossy().into_owned();
+    let world = fresh_disk_test_world("unload_queue", world_path.clone());
+    let map = &world.chunk_map;
+    let markers = [
+        vanilla_blocks::STONE.default_state(),
+        vanilla_blocks::DIRT.default_state(),
+        vanilla_blocks::OAK_PLANKS.default_state(),
+    ];
+    let positions = [ChunkPos::new(0, 0), ChunkPos::new(9, 0)];
+    let read = |chunk: &Chunk| {
+        chunk.sections().sections[64 / 16]
+            .read()
+            .states()
+            .get(1, 0, 1)
+    };
+    let mut flushes = Vec::new();
 
-    runtime.block_on(async {
-        let earlier = world.chunk_map.in_flight_unload_saves.begin();
-        let save_fut = world.chunk_map.save_all_chunks(SaveDurability::Written);
-        tokio::pin!(save_fut);
+    for round in 0..ROUNDS {
+        // One chunk often reloads before its write ends, the other shares the region file.
+        for &pos in &positions {
+            let request = map.request_chunk(pos, ChunkStatus::Full, ChunkTicketKind::Player);
+            let holder = advance_until(&world, || {
+                map.chunks
+                    .read_sync(&pos, |_, holder| Arc::clone(holder))
+                    .filter(|holder| holder.try_chunk(ChunkStatus::Full).is_some())
+            });
+            let chunk = holder.try_chunk(ChunkStatus::Full).expect("full chunk");
+            if round > 0 {
+                assert_eq!(
+                    read(chunk),
+                    markers[(round - 1) % markers.len()],
+                    "round {round} loaded an old version of {pos:?}"
+                );
+            }
+            chunk
+                .sections()
+                .set_relative_block(1, 64, 1, markers[round % markers.len()]);
+            chunk.mark_dirty();
+            if round % 5 == 0 {
+                map.queue_modified_chunks();
+                let map = Arc::clone(map);
+                flushes.push(
+                    world.chunk_map.chunk_runtime.spawn(async move {
+                        map.flush_queued_chunks(SaveDurability::Written).await
+                    }),
+                );
+            }
+            drop(holder);
+            drop(request);
+            advance_until(&world, || {
+                (!map.chunks.contains_sync(&pos) && !map.unloading_chunks.contains_sync(&pos))
+                    .then_some(())
+            });
+        }
+    }
 
-        // First poll advances save_all_chunks through cutoff capture and registers it waiting on
-        // `earlier`.
-        let mut cx = Context::from_waker(Waker::noop());
-        assert!(
-            matches!(save_fut.as_mut().poll(&mut cx), Poll::Pending),
-            "save_all_chunks must wait while an earlier unload save batch is still in flight"
-        );
+    for flush in flushes {
+        map.chunk_runtime
+            .block_on(flush)
+            .expect("flush task")
+            .expect("overlapping flushes should succeed");
+    }
+    stop_chunk_tasks(&world);
+    let runtime = Arc::clone(&map.chunk_runtime);
+    runtime.block_on(save_and_close_world(&world));
 
-        let later = world.chunk_map.in_flight_unload_saves.begin();
-
-        // Dropping only the earlier batch must allow save_all_chunks to finish even while a
-        // newer unload batch remains active (proving cutoff non-starvation).
-        drop(earlier);
-        let result = timeout(Duration::from_secs(5), save_fut)
-            .await
-            .expect("save_all_chunks should not starve on unload batches started after cutoff");
-        assert!(result.is_ok(), "save_all_chunks should succeed: {result:?}");
-        drop(later);
-    });
-
-    stop_chunk_tasks(world);
+    let reopened = fresh_disk_test_world("unload_queue", world_path);
+    let storage = &reopened.chunk_map.storage;
+    for pos in positions {
+        assert!(storage.acquire_chunk_sync(pos).expect("region should open"));
+        let loaded = storage
+            .load_chunk_sync(
+                pos,
+                reopened.get_min_y(),
+                reopened.get_height(),
+                Arc::downgrade(&reopened),
+            )
+            .expect("chunk should load")
+            .expect("chunk should be on disk");
+        assert_eq!(read(&loaded.chunk), markers[(ROUNDS - 1) % markers.len()]);
+        storage.release_chunk_sync(pos).expect("release region");
+    }
+    stop_chunk_tasks(&reopened);
+    fs::remove_dir_all(path).expect("test directory should be removable");
 }

@@ -6,7 +6,7 @@ use tokio::sync::{MutexGuard, OwnedMutexGuard};
 
 use super::{NetworkConnection as _, PersistentPlayerData, Player, PlayerSaveTicket, Server};
 use crate::save::{SaveDurability, SaveOutcome};
-use crate::world::{CapturedWorldSave, World};
+use crate::world::World;
 
 /// An online player's data captured on the tick thread, written later off it.
 pub(crate) struct PreparedPlayerSave {
@@ -57,17 +57,19 @@ impl Server {
     }
 
     /// Saves players, command data, every captured world, and ban lists for a live save.
+    ///
+    /// Each world comes with whether all of its entity columns were captured.
     pub(crate) async fn save_captured(
         &self,
         _save_guard: OwnedMutexGuard<bool>,
         players: Vec<PreparedPlayerSave>,
-        worlds: Vec<(Arc<World>, CapturedWorldSave)>,
+        worlds: Vec<(Arc<World>, bool)>,
         durability: SaveDurability,
     ) -> SaveOutcome {
         let mut outcome = self.save_players(players).await;
         outcome.merge(self.save_command_data().await);
-        for (world, captured) in worlds {
-            outcome.merge(world.save_captured(captured, durability).await);
+        for (world, entities_complete) in worlds {
+            outcome.merge(world.save_captured(entities_complete, durability).await);
         }
         outcome.merge(self.access_control.save_dirty_outcome().await);
         outcome

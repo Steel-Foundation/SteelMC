@@ -21,12 +21,6 @@ impl PendingLightUpdates {
             .find(|chunk_pos| self.chunks.contains_key(chunk_pos))
     }
 
-    pub(super) fn next_center_touching_chunk(&self, chunk_pos: ChunkPos) -> Option<ChunkPos> {
-        self.queued_chunks.iter().copied().find(|center| {
-            self.chunks.contains_key(center) && light_update_window_contains(*center, chunk_pos)
-        })
-    }
-
     pub(super) fn queue_change(
         &mut self,
         chunk_pos: ChunkPos,
@@ -104,13 +98,6 @@ impl LightUpdateState {
 
     pub(super) fn has_in_flight_updates(&self) -> bool {
         !self.in_flight_centers.is_empty()
-    }
-
-    pub(super) fn has_in_flight_update_touching_chunk(&self, chunk_pos: ChunkPos) -> bool {
-        self.in_flight_centers
-            .keys()
-            .copied()
-            .any(|center| light_update_window_contains(center, chunk_pos))
     }
 
     pub(super) fn track_in_flight(&mut self, centers: &[ChunkPos]) {

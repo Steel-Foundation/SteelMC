@@ -65,7 +65,6 @@ use steel_utils::{
 };
 use steel_worldgen::{biomes::obfuscate_biome_seed, noise::PerlinSimplexNoise};
 
-use crate::chunk::chunk_map::CapturedChunkSaves;
 use crate::chunk::chunk_ticket_storage::ChunkTicketStorage;
 use crate::chunk::full_chunk::{FullChunkBlockSetResult, FullChunkRef};
 use crate::chunk::gameplay_chunk_lookup_cache::GameplayChunkLookupCacheScope;
@@ -191,15 +190,6 @@ const fn initialize_border_packet(snapshot: WorldBorderSnapshot) -> CInitializeB
         warning_blocks: snapshot.warning_blocks,
         warning_time: snapshot.warning_time,
     }
-}
-
-/// A world's live state captured together on the tick thread for `/save-all`.
-///
-/// Captured entity columns wait in the entity store until they are flushed.
-pub(crate) struct CapturedWorldSave {
-    pub(crate) chunks: CapturedChunkSaves,
-    /// Whether every entity column could be captured.
-    pub(crate) entities_complete: bool,
 }
 
 /// Timing information for a world game tick.
@@ -575,23 +565,22 @@ impl World {
         outcome
     }
 
-    /// Saves all persistent state for this world, using the chunks in `captured` and the entity
-    /// columns snapshotted with them on the tick thread.
+    /// Saves all persistent state for this world, writing the chunks and entity columns that
+    /// were queued together on the tick thread.
+    ///
+    /// `entities_complete` is false if some entity column could not be captured.
     pub(crate) async fn save_captured(
         self: &Arc<Self>,
-        captured: CapturedWorldSave,
+        entities_complete: bool,
         durability: SaveDurability,
     ) -> SaveOutcome {
         let key = &self.key;
         let mut outcome = self.save_level_data_and_tickets().await;
 
-        let chunks = self
-            .chunk_map
-            .write_captured_chunks(captured.chunks, durability)
-            .await;
+        let chunks = self.chunk_map.flush_queued_chunks(durability).await;
         outcome.record(format_args!("world {key} chunks"), chunks);
 
-        if !captured.entities_complete {
+        if !entities_complete {
             outcome.mark_failed();
         }
         let entities = self.flush_prepared_entities(durability).await;

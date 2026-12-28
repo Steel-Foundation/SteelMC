@@ -22,7 +22,7 @@ use crate::command::{
 };
 use crate::save::SaveDurability;
 use crate::server::Server;
-use crate::world::{CapturedWorldSave, World};
+use crate::world::World;
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("save-all"), |_| command())
@@ -155,11 +155,8 @@ impl SaveAllCommandSuspension {
             .iter()
             .map(|state| {
                 state.world.capture_entities_for_save(&state.failed_columns);
-                let captured = CapturedWorldSave {
-                    chunks: state.world.chunk_map.capture_chunks_for_save(),
-                    entities_complete: state.failed_columns.is_empty(),
-                };
-                (Arc::clone(&state.world), captured)
+                state.world.chunk_map.queue_modified_chunks();
+                (Arc::clone(&state.world), state.failed_columns.is_empty())
             })
             .collect();
         let players = self.server.snapshot_online_players();

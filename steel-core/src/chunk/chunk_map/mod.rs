@@ -37,9 +37,7 @@ use steel_utils::{
 
 use crate::behavior::{BLOCK_BEHAVIORS, FLUID_BEHAVIORS};
 use crate::block_entity::{BlockEntityLifecycleExt as _, ClearedBlockEntities, SharedBlockEntity};
-use crate::chunk::chunk_holder::{
-    ChunkHolder, ChunkSaveDependency, PostProcessGenerationError, TickingReadiness,
-};
+use crate::chunk::chunk_holder::{ChunkHolder, PostProcessGenerationError, TickingReadiness};
 #[cfg(feature = "benchmark-support")]
 use crate::chunk::chunk_holder_cache::ChunkHolderCache;
 #[cfg(feature = "benchmark-support")]
@@ -101,8 +99,6 @@ mod scheduled_ticks;
 #[cfg(test)]
 use light_update_state::PendingLightUpdates;
 use light_update_state::{InFlightLightUpdates, LightUpdateState, PendingChunkLightUpdates};
-pub(crate) use persistence::CapturedChunkSaves;
-use persistence::InFlightUnloadSaves;
 #[cfg(feature = "region-generation")]
 pub use region_generation::RegionGenerationError;
 
@@ -272,8 +268,6 @@ pub struct ChunkMap {
     light_updates_progress_notify: AsyncNotify,
     /// Work-window gate for overlapping light-engine worksets.
     light_work_window_gate: Arc<LightWorkWindowGate>,
-    /// Tracks unload-triggered chunk saves so live `/save-all` drains them before flushing.
-    in_flight_unload_saves: Arc<InFlightUnloadSaves>,
     /// Parent cancellation token for all generation work.
     pub cancel_token: CancellationToken,
 }
@@ -363,7 +357,6 @@ impl ChunkMap {
             chunks_to_broadcast: SyncMutex::new(Vec::new()),
             light_updates: SyncMutex::new(LightUpdateState::default()),
             light_updates_progress_notify: AsyncNotify::new(),
-            in_flight_unload_saves: Arc::new(InFlightUnloadSaves::default()),
             light_work_window_gate: Arc::new(LightWorkWindowGate::new({
                 let weak_map = Weak::clone(weak_map);
                 move || {

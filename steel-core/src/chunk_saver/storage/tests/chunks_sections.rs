@@ -176,7 +176,7 @@ async fn ram_only_storage_restores_the_status_bundled_with_the_prepared_save() {
     };
 
     let storage = RamOnlyStorage::empty_world();
-    storage.save_chunk_data_sync(prepared);
+    storage.save(prepared);
     let Ok(Some(loaded)) = storage.load_chunk_sync(pos, 0, 16, Weak::new()) else {
         panic!("saved chunk should load from RAM storage");
     };

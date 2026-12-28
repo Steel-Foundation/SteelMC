@@ -489,30 +489,37 @@ impl ChunkStorage {
         }
     }
 
-    /// Saves prepared chunk data synchronously on the caller's thread.
-    pub fn save_chunk_data_sync(&self, prepared: PreparedChunkSave) -> io::Result<()> {
+    /// Hands over a chunk copy. Loads see it at once; disk storage still has to write it with
+    /// [`Self::write_queued_sync`] or [`Self::flush_all`].
+    pub fn queue_save(&self, copy: PreparedChunkSave) {
         match self {
-            Self::Disk(rm) => rm.save_chunk_data_sync(prepared),
-            Self::RamOnly(ram) => {
-                ram.save_chunk_data_sync(prepared);
-                Ok(())
-            }
+            Self::Disk(rm) => rm.queue_save(copy),
+            Self::RamOnly(ram) => ram.save(copy),
         }
     }
 
-    /// Saves prepared chunk data to storage.
-    pub async fn save_chunk_data(
-        &self,
-        prepared: PreparedChunkSave,
-        thread_pool: &rayon::ThreadPool,
-    ) -> io::Result<()> {
+    /// Writes the queued copy of a chunk, if there is one. A failed write stays queued.
+    pub fn write_queued_sync(&self, pos: ChunkPos) -> io::Result<()> {
         match self {
-            Self::Disk(rm) => rm.save_chunk_data(prepared, thread_pool).await,
-            Self::RamOnly(ram) => {
-                ram.save_chunk_data_sync(prepared);
-                Ok(())
-            }
+            Self::Disk(rm) => rm.write_queued_sync(pos),
+            Self::RamOnly(_) => Ok(()),
         }
+    }
+
+    /// Takes the positions whose last write failed, so the caller can try them again.
+    #[must_use]
+    pub fn take_failed_writes(&self) -> Vec<ChunkPos> {
+        match self {
+            Self::Disk(rm) => rm.take_failed_writes(),
+            Self::RamOnly(_) => Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn save_chunk_data_sync(&self, copy: PreparedChunkSave) -> io::Result<()> {
+        let pos = copy.pos;
+        self.queue_save(copy);
+        self.write_queued_sync(pos)
     }
 
     /// Acquires a chunk synchronously for loading.
@@ -550,15 +557,20 @@ impl ChunkStorage {
         }
     }
 
-    /// Writes dirty headers, syncing open files for [`SaveDurability::Synced`]. Handles stay open.
-    pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
+    /// Writes queued chunks and dirty headers, syncing files for [`SaveDurability::Synced`].
+    /// Handles stay open.
+    pub async fn flush_all(
+        &self,
+        durability: SaveDurability,
+        thread_pool: &rayon::ThreadPool,
+    ) -> io::Result<()> {
         match self {
-            Self::Disk(rm) => rm.flush_all(durability).await,
+            Self::Disk(rm) => rm.flush_all(durability, thread_pool).await,
             Self::RamOnly(_) => Ok(()),
         }
     }
 
-    /// Closes all storage handles and flushes pending data.
+    /// Closes all storage handles. Call [`Self::flush_all`] first: queued chunks are not written.
     pub async fn close_all(&self) -> io::Result<()> {
         match self {
             Self::Disk(rm) => rm.close_all().await,
@@ -567,7 +579,6 @@ impl ChunkStorage {
     }
 
     /// Prepares chunk data and its authoritative persisted status for saving.
-    /// Call during the holder's snapshot-preparation phase; end it before `save_chunk_data`.
     ///
     /// Returns `None` if nothing needs saving or promotion invalidated `status`; retry later.
     ///

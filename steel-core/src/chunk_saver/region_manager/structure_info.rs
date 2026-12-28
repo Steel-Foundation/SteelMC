@@ -1,4 +1,4 @@
-use std::{io, sync::Arc};
+use std::io;
 
 use tokio::sync::oneshot;
 
@@ -59,9 +59,13 @@ impl RegionManager {
         pos: ChunkPos,
         thread_pool: &rayon::ThreadPool,
     ) -> io::Result<Option<ChunkStructureInfo>> {
-        let manager = RegionManager {
-            core: Arc::clone(&self.core),
-        };
+        if let Some((_, copy)) = self.queue.get(pos) {
+            return Ok(ChunkStructureInfo::from_persistent(
+                &copy.persistent,
+                copy.status,
+            ));
+        }
+        let manager = self.clone();
         let (compressed, status) =
             match run_blocking_io(move || manager.structure_payload_sync(pos)).await? {
                 StructureScanPayload::Unknown => return Ok(None),
@@ -101,7 +105,7 @@ mod tests {
     use std::{
         env::temp_dir,
         io::{Seek, Write},
-        sync::Weak,
+        sync::{Arc, Weak},
     };
 
     use tokio::fs;
@@ -141,10 +145,7 @@ mod tests {
         );
         let prepared = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::StructureStarts, true)
             .expect("snapshot");
-        manager
-            .save_chunk_data(prepared, &pool)
-            .await
-            .expect("save");
+        manager.save_chunk_data_sync(prepared).expect("save");
         {
             let slot = manager
                 .core

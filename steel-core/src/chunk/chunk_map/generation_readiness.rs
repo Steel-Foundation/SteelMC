@@ -37,7 +37,6 @@ impl ChunkMap {
 
                 if let Some(entry) = self.unloading_chunks.remove_sync(&pos) {
                     let holder = entry.1;
-                    holder.revive_from_unloading();
                     let _ = self.chunks.insert_sync(pos, Arc::clone(&holder));
                     (holder, true)
                 } else {
@@ -81,7 +80,6 @@ impl ChunkMap {
 
     /// Tears an active holder down and moves it to `unloading_chunks` for deferred unload.
     fn begin_chunk_unload(&self, pos: ChunkPos, chunk_holder: &Arc<ChunkHolder>) {
-        chunk_holder.begin_unloading();
         self.generation_scheduler.unregister_chunk(pos);
         chunk_holder.clear_generation_load_error();
         chunk_holder.clear_load_level();

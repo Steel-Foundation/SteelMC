@@ -108,10 +108,7 @@ mod tests {
             for status in [ChunkStatus::Empty, ChunkStatus::StructureStarts] {
                 let prepared =
                     ChunkStorage::prepare_chunk_save(&chunk, status, true).expect("snapshot");
-                storage
-                    .save_chunk_data(prepared, &pool)
-                    .await
-                    .expect("save");
+                storage.save_chunk_data_sync(prepared).expect("save");
                 let info = storage
                     .read_structure_info(pos, &pool)
                     .await

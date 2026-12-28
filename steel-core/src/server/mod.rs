@@ -203,10 +203,6 @@ mod tests;
 ///
 /// Used by Steel tests and by the Flint test adapter.
 #[cfg(any(test, feature = "test-framework"))]
-#[expect(
-    clippy::too_many_lines,
-    reason = "test setup that fills in every server field"
-)]
 pub async fn test_server_with_worlds_and_config(
     default_domain: String,
     domains: &[ResolvedDomainConfig],
