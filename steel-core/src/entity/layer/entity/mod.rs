@@ -499,6 +499,7 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
     /// Whether clients replay this entity's movement as a path of timed steps.
     fn uses_stepped_interpolation(&self) -> bool {
         // TODO: move the shulker exception into an override once Shulker is implemented.
+        // TODO: Shulkers attached to brittle ice below them must call `step_on` on it every tick.
         self.is_type::<Living<'_>>() && self.entity_type() != &vanilla_entities::SHULKER
     }
 
