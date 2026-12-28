@@ -232,6 +232,7 @@ fn game_time_startup_and_chunk_reload_use_the_configured_primary() {
                         PermissionGroupsConfig::default(),
                         PermissionCollectionsConfig::default(),
                     ),
+                    "test",
                 )
                 .await
                 .expect("startup")
@@ -427,6 +428,7 @@ fn game_time_rejects_ephemeral_primary_before_touching_derived_save() {
                     PermissionGroupsConfig::default(),
                     PermissionCollectionsConfig::default(),
                 ),
+                "test",
             )
             .await;
             cancel.cancel();

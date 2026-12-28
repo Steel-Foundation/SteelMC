@@ -418,6 +418,20 @@ fn partial_damage_within_the_cooldown_leaves_hurt_time_alone() {
 }
 
 #[test]
+fn only_cooldown_bypassing_damage_repeats_an_equal_hit_within_the_cooldown() {
+    init_vanilla_registry();
+    let entity = LivingFluidTestEntity::new_in_world(0.0, 0.0, true, test_world());
+    let generic = DamageSource::environment(&vanilla_damage_types::GENERIC);
+    let kill = DamageSource::environment(&vanilla_damage_types::GENERIC_KILL);
+    assert!(entity.hurt(test_world(), &generic, 4.0));
+
+    assert!(!entity.hurt(test_world(), &generic, 4.0));
+    assert!(entity.hurt(test_world(), &kill, 4.0));
+
+    assert_f32_close(entity.living().health(), 12.0);
+}
+
+#[test]
 fn death_side_effects_run_only_once() {
     init_vanilla_registry();
     let entity = LivingFluidTestEntity::new_in_world(0.0, 0.0, true, test_world()).with_health(3.0);
