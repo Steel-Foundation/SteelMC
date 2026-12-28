@@ -101,6 +101,7 @@ mod scheduled_ticks;
 #[cfg(test)]
 use light_update_state::PendingLightUpdates;
 use light_update_state::{InFlightLightUpdates, LightUpdateState, PendingChunkLightUpdates};
+pub(crate) use persistence::CapturedChunkSaves;
 use persistence::InFlightUnloadSaves;
 #[cfg(feature = "region-generation")]
 pub use region_generation::RegionGenerationError;

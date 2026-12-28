@@ -65,6 +65,7 @@ use steel_utils::{
 };
 use steel_worldgen::{biomes::obfuscate_biome_seed, noise::PerlinSimplexNoise};
 
+use crate::chunk::chunk_map::CapturedChunkSaves;
 use crate::chunk::chunk_ticket_storage::ChunkTicketStorage;
 use crate::chunk::full_chunk::{FullChunkBlockSetResult, FullChunkRef};
 use crate::chunk::gameplay_chunk_lookup_cache::GameplayChunkLookupCacheScope;
@@ -191,6 +192,15 @@ const fn initialize_border_packet(snapshot: WorldBorderSnapshot) -> CInitializeB
         warning_blocks: snapshot.warning_blocks,
         warning_time: snapshot.warning_time,
     }
+}
+
+/// A world's live state captured together on the tick thread for `/save-all`.
+///
+/// Captured entity columns wait in the entity store until they are flushed.
+pub(crate) struct CapturedWorldSave {
+    pub(crate) chunks: CapturedChunkSaves,
+    /// Whether every entity column could be captured.
+    pub(crate) entities_complete: bool,
 }
 
 /// Timing information for a world game tick.
@@ -555,25 +565,48 @@ impl World {
     /// Intended for shutdown and direct tests where the game tick loop is not concurrently
     /// mutating entities.
     pub async fn save_all(self: &Arc<Self>, durability: SaveDurability) -> SaveOutcome {
-        self.save_all_inner(durability, None).await
+        let key = &self.key;
+        let mut outcome = self.save_level_data_and_tickets().await;
+
+        let chunks = self.chunk_map.save_all_chunks(durability).await;
+        outcome.record(format_args!("world {key} chunks"), chunks);
+
+        let entities = self.save_all_entities(durability).await;
+        if let Some(count) = outcome.record(format_args!("world {key} entity columns"), entities) {
+            log::debug!("World {key} saved {count} entity columns");
+        }
+
+        outcome.merge(self.save_poi(durability).await);
+        outcome
     }
 
-    /// Saves all persistent state for this world using entity columns already snapshotted on
-    /// the tick thread.
-    pub(crate) async fn save_all_with_prepared_entities(
+    /// Saves all persistent state for this world, using the chunks in `captured` and the entity
+    /// columns snapshotted with them on the tick thread.
+    pub(crate) async fn save_captured(
         self: &Arc<Self>,
+        captured: CapturedWorldSave,
         durability: SaveDurability,
-        entity_snapshot_ok: bool,
     ) -> SaveOutcome {
-        self.save_all_inner(durability, Some(entity_snapshot_ok))
-            .await
+        let key = &self.key;
+        let mut outcome = self.save_level_data_and_tickets().await;
+
+        let chunks = self
+            .chunk_map
+            .write_captured_chunks(captured.chunks, durability)
+            .await;
+        outcome.record(format_args!("world {key} chunks"), chunks);
+
+        if !captured.entities_complete {
+            outcome.mark_failed();
+        }
+        let entities = self.flush_prepared_entities(durability).await;
+        outcome.record(format_args!("world {key} entity columns"), entities);
+
+        outcome.merge(self.save_poi(durability).await);
+        outcome
     }
 
-    async fn save_all_inner(
-        self: &Arc<Self>,
-        durability: SaveDurability,
-        prepared_entities_ok: Option<bool>,
-    ) -> SaveOutcome {
+    async fn save_level_data_and_tickets(&self) -> SaveOutcome {
         let key = &self.key;
         let mut outcome = SaveOutcome::default();
 
@@ -586,30 +619,16 @@ impl World {
             .save(saved_data_names::CHUNK_TICKETS, &chunk_tickets)
             .await;
         outcome.record(format_args!("world {key} chunk tickets"), chunk_tickets);
+        outcome
+    }
 
-        let chunks = self.chunk_map.save_all_chunks(durability).await;
-        outcome.record(format_args!("world {key} chunks"), chunks);
-
-        if let Some(snapshot_ok) = prepared_entities_ok {
-            if !snapshot_ok {
-                outcome.mark_failed();
-            }
-            let entities = self.flush_prepared_entities(durability).await;
-            outcome.record(format_args!("world {key} entity columns"), entities);
-        } else {
-            let entities = self.save_all_entities(durability).await;
-            if let Some(count) =
-                outcome.record(format_args!("world {key} entity columns"), entities)
-            {
-                log::debug!("World {key} saved {count} entity columns");
-            }
-        }
-
+    async fn save_poi(&self, durability: SaveDurability) -> SaveOutcome {
+        let key = &self.key;
+        let mut outcome = SaveOutcome::default();
         let poi = self.save_all_poi_columns(durability).await;
         if let Some(count) = outcome.record(format_args!("world {key} POI columns"), poi) {
             log::debug!("World {key} saved {count} POI columns");
         }
-
         outcome
     }
 

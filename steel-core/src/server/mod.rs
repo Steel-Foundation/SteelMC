@@ -203,6 +203,10 @@ mod tests;
 ///
 /// Used by Steel tests and by the Flint test adapter.
 #[cfg(any(test, feature = "test-framework"))]
+#[expect(
+    clippy::too_many_lines,
+    reason = "test setup that fills in every server field"
+)]
 pub async fn test_server_with_worlds_and_config(
     default_domain: String,
     domains: &[ResolvedDomainConfig],
@@ -307,7 +311,7 @@ pub async fn test_server_with_worlds_and_config(
         pending_domain_switches: SyncMutex::new(Vec::new()),
         player_idle_timeout: AtomicI32::new(0),
         access_control: AccessControl::new(),
-        save_lock: AsyncMutex::new(false),
+        save_lock: Arc::new(AsyncMutex::new(false)),
         build_commit: "test",
     }))
 }
@@ -576,7 +580,7 @@ pub struct Server {
     pub access_control: AccessControl,
     /// Allows one full server save at a time; stores `true` once shutdown closes storage so
     /// late async save tasks cannot reopen closed stores.
-    save_lock: AsyncMutex<bool>,
+    save_lock: Arc<AsyncMutex<bool>>,
     /// Short hash of the commit the server binary was built from.
     pub(crate) build_commit: &'static str,
 }
@@ -931,7 +935,7 @@ impl Server {
             pending_world_changes: SyncMutex::new(vec![]),
             pending_domain_switches: SyncMutex::new(vec![]),
             access_control,
-            save_lock: AsyncMutex::new(false),
+            save_lock: Arc::new(AsyncMutex::new(false)),
             build_commit,
         })
     }

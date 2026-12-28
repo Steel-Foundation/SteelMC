@@ -1,9 +1,12 @@
 //! Full-server saves shared by `/save-all`, command-data autosave, and shutdown.
 
-use tokio::sync::MutexGuard;
+use std::sync::Arc;
+
+use tokio::sync::{MutexGuard, OwnedMutexGuard};
 
 use super::{NetworkConnection as _, PersistentPlayerData, Player, PlayerSaveTicket, Server};
 use crate::save::{SaveDurability, SaveOutcome};
+use crate::world::{CapturedWorldSave, World};
 
 /// An online player's data captured on the tick thread, written later off it.
 pub(crate) struct PreparedPlayerSave {
@@ -41,59 +44,47 @@ impl Server {
             .collect()
     }
 
-    /// Saves players, command data, every world (using entity columns already snapshotted on the
-    /// tick thread), and ban lists while holding the server save lock.
-    pub(crate) async fn save_everything_with_prepared_entities(
+    /// Takes the save lock for a live save, or returns `None` while another save runs or once
+    /// shutdown has closed storage.
+    ///
+    /// Hold it from capture until everything is written. Otherwise shutdown could close storage
+    /// first, or a later capture could be written before this one.
+    pub(crate) fn try_begin_live_save(&self) -> Option<OwnedMutexGuard<bool>> {
+        Arc::clone(&self.save_lock)
+            .try_lock_owned()
+            .ok()
+            .filter(|storage_closed| !**storage_closed)
+    }
+
+    /// Saves players, command data, every captured world, and ban lists for a live save.
+    pub(crate) async fn save_captured(
         &self,
+        _save_guard: OwnedMutexGuard<bool>,
         players: Vec<PreparedPlayerSave>,
+        worlds: Vec<(Arc<World>, CapturedWorldSave)>,
         durability: SaveDurability,
-        entity_snapshot_ok: bool,
     ) -> SaveOutcome {
-        let save_guard = self.save_lock.lock().await;
-        if *save_guard {
-            tracing::warn!("Skipping live save because server storage is already closed");
-            let mut outcome = SaveOutcome::default();
-            outcome.mark_failed();
-            return outcome;
+        let mut outcome = self.save_players(players).await;
+        outcome.merge(self.save_command_data().await);
+        for (world, captured) in worlds {
+            outcome.merge(world.save_captured(captured, durability).await);
         }
-        self.save_everything_inner(&save_guard, players, durability, Some(entity_snapshot_ok))
-            .await
+        outcome.merge(self.access_control.save_dirty_outcome().await);
+        outcome
     }
 
-    /// [`Self::save_everything_with_prepared_entities`] for shutdown callers that snapshot
-    /// entities directly after ticking has stopped and must keep the save lock afterwards.
+    /// Saves everything for shutdown, which reads world state directly after ticking has
+    /// stopped and must keep the save lock afterwards.
     pub(super) async fn save_everything_locked(
-        &self,
-        save_guard: &MutexGuard<'_, bool>,
-        players: Vec<PreparedPlayerSave>,
-        durability: SaveDurability,
-    ) -> SaveOutcome {
-        self.save_everything_inner(save_guard, players, durability, None)
-            .await
-    }
-
-    async fn save_everything_inner(
         &self,
         _save_guard: &MutexGuard<'_, bool>,
         players: Vec<PreparedPlayerSave>,
         durability: SaveDurability,
-        prepared_entities_ok: Option<bool>,
     ) -> SaveOutcome {
         let mut outcome = self.save_players(players).await;
         outcome.merge(self.save_command_data().await);
         for world in self.worlds.values() {
-            match prepared_entities_ok {
-                Some(snapshot_ok) => {
-                    outcome.merge(
-                        world
-                            .save_all_with_prepared_entities(durability, snapshot_ok)
-                            .await,
-                    );
-                }
-                None => {
-                    outcome.merge(world.save_all(durability).await);
-                }
-            }
+            outcome.merge(world.save_all(durability).await);
         }
         outcome.merge(self.access_control.save_dirty_outcome().await);
         outcome

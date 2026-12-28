@@ -54,6 +54,10 @@ impl InFlightUnloadSaves {
         })
     }
 
+    pub(super) fn is_idle(&self) -> bool {
+        self.state.lock().active.is_empty()
+    }
+
     pub(super) fn current_cutoff(&self) -> u64 {
         self.state.lock().next_id
     }
@@ -70,6 +74,20 @@ impl InFlightUnloadSaves {
             .await;
     }
 }
+
+struct CapturedChunk {
+    /// Keeps `process_unloads` from claiming the chunk, so a newer unload save cannot be
+    /// overwritten by this older snapshot.
+    holder: Arc<ChunkHolder>,
+    prepared: Box<PreparedChunkSave>,
+}
+
+/// One world's dirty chunks captured on the tick thread, written later off it.
+///
+/// Capturing clears each chunk's dirty flag, so this must reach
+/// [`ChunkMap::write_captured_chunks`].
+#[must_use = "captured chunks are no longer dirty and are lost unless written"]
+pub(crate) struct CapturedChunkSaves(Vec<CapturedChunk>);
 
 enum SaveSnapshot {
     Prepared(Box<PreparedChunkSave>),
@@ -360,9 +378,7 @@ impl ChunkMap {
     ) -> ChunkSaveOutcome {
         match Self::prepare_chunk_save_snapshot(holder, guard_unloading) {
             SaveSnapshot::Prepared(prepared) => {
-                let _save_dependency = holder.add_save_dependency();
-                let result = self.storage.save_chunk_data_sync(*prepared);
-                if Self::finish_chunk_save_result(holder, result) {
+                if self.write_prepared_chunk_sync(holder, *prepared) {
                     ChunkSaveOutcome::Saved
                 } else {
                     ChunkSaveOutcome::Failed
@@ -372,9 +388,105 @@ impl ChunkMap {
         }
     }
 
+    fn write_prepared_chunk_sync(
+        &self,
+        holder: &Arc<ChunkHolder>,
+        prepared: PreparedChunkSave,
+    ) -> bool {
+        let _save_dependency = holder.add_save_dependency();
+        let result = self.storage.save_chunk_data_sync(prepared);
+        Self::finish_chunk_save_result(holder, result)
+    }
+
+    fn active_and_unloading_holders(&self) -> Vec<Arc<ChunkHolder>> {
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut holders = Vec::new();
+        for map in [&self.chunks, &self.unloading_chunks] {
+            map.iter_sync(|&pos, holder| {
+                if seen.insert(pos) {
+                    holders.push(Arc::clone(holder));
+                }
+                true
+            });
+        }
+        holders
+    }
+
+    /// Applies queued light changes and returns whether `/save-all` can capture this world's
+    /// chunks now. Retry on a later tick if not.
+    ///
+    /// Unload saves must finish first: one that is still running could write an older or newer
+    /// copy of a chunk than the capture, in either order.
+    pub(crate) fn try_ready_for_save_capture(&self) -> bool {
+        self.propagate_queued_light_changes();
+        self.light_updates.lock().is_idle() && self.in_flight_unload_saves.is_idle()
+    }
+
+    /// Snapshots every dirty chunk, blocking the tick thread until all are copied.
+    ///
+    /// Vanilla also saves chunks and players together on the server thread; otherwise an item
+    /// moved in between is saved in both places or in neither.
+    ///
+    /// Call on the tick thread while holding the loot barrier, right after
+    /// [`Self::try_ready_for_save_capture`] returned `true`.
+    pub(crate) fn capture_chunks_for_save(&self) -> CapturedChunkSaves {
+        let holders = self.active_and_unloading_holders();
+        CapturedChunkSaves(self.chunk_encoding_pool.install(|| {
+            holders
+                .into_par_iter()
+                .filter_map(
+                    |holder| match Self::prepare_chunk_save_snapshot(&holder, false) {
+                        SaveSnapshot::Prepared(prepared) => {
+                            Some(CapturedChunk { holder, prepared })
+                        }
+                        SaveSnapshot::Clean | SaveSnapshot::Unavailable => None,
+                    },
+                )
+                .collect()
+        }))
+    }
+
+    /// Writes captured chunks and open region headers. Failed chunks become dirty again.
+    ///
+    /// Returns the number of chunks saved.
+    pub(crate) async fn write_captured_chunks(
+        self: &Arc<Self>,
+        captured: CapturedChunkSaves,
+        durability: SaveDurability,
+    ) -> io::Result<usize> {
+        let CapturedChunkSaves(chunks) = captured;
+        let total = chunks.len();
+        let (sender, receiver) = oneshot::channel();
+        let map = Arc::clone(self);
+        self.chunk_encoding_pool.spawn(move || {
+            let saved = chunks
+                .into_par_iter()
+                .filter_map(|CapturedChunk { holder, prepared }| {
+                    map.write_prepared_chunk_sync(&holder, *prepared)
+                        .then_some(())
+                })
+                .count();
+            let _ = sender.send(saved);
+        });
+        let saved = receiver
+            .await
+            .map_err(|_| io::Error::other("chunk save task ended unexpectedly"))?;
+        self.storage.flush_all(durability).await?;
+
+        if saved < total {
+            return Err(io::Error::other(format!(
+                "failed to save {} chunk(s)",
+                total - saved
+            )));
+        }
+        tracing::info!(saved, "Chunk save complete");
+        Ok(saved)
+    }
+
     /// Saves all dirty active and unloading chunks and writes open region headers.
     ///
-    /// Keeps region handles open so this is safe for both live `/save-all` and shutdown.
+    /// Keeps region handles open. Chunks are snapshotted one by one off the tick thread, so a
+    /// live `/save-all` uses [`Self::capture_chunks_for_save`] instead.
     ///
     /// Returns the number of chunks saved.
     #[instrument(level = "info", skip(self), name = "save_all_chunks")]
@@ -383,23 +495,7 @@ impl ChunkMap {
         durability: SaveDurability,
     ) -> io::Result<usize> {
         let world = self.world_gen_context.world();
-        let all_chunks: Vec<Arc<ChunkHolder>> = {
-            let mut seen = rustc_hash::FxHashSet::default();
-            let mut chunks = Vec::new();
-            self.chunks.iter_sync(|&pos, holder| {
-                if seen.insert(pos) {
-                    chunks.push(Arc::clone(holder));
-                }
-                true
-            });
-            self.unloading_chunks.iter_sync(|&pos, holder| {
-                if seen.insert(pos) {
-                    chunks.push(Arc::clone(holder));
-                }
-                true
-            });
-            chunks
-        };
+        let all_chunks = self.active_and_unloading_holders();
         // Holding `all_chunks` pins every holder's `Arc::strong_count >= 2`, so no new
         // `process_unloads` batch can claim them. Draining older unload batches first ensures
         // any write that already cleared a holder's dirty flag has either landed on disk or

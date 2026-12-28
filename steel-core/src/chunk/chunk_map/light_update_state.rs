@@ -98,7 +98,6 @@ pub(super) struct LightUpdateState {
 }
 
 impl LightUpdateState {
-    #[cfg(test)]
     pub(super) fn is_idle(&self) -> bool {
         self.pending.is_empty() && self.in_flight_centers.is_empty()
     }

@@ -15,7 +15,7 @@ use crate::command::{
     PendingCommandExecutionQueue, execution::CommandSource, sender::CommandSender,
 };
 use crate::entity::{RemovalReason, entities::PigEntity, next_entity_id};
-use crate::inventory::container::Container as _;
+use crate::inventory::{container::Container as _, lock::ContainerLockGuard};
 use crate::player::ResetReason;
 use crate::test_support::insert_ready_full_chunk;
 
@@ -28,15 +28,24 @@ async fn run_console_command_to_completion(server: &Arc<Server>, command: &str) 
         .submit_command(CommandSender::Console, command.to_owned(), None)
         .expect("console command should submit");
     server.tick_command_requests(&mut pending);
+    tick_commands_until(server, &mut pending, |pending| pending.len() == 0).await;
+}
 
+/// Ticks commands until `done`, which is checked before anything else can run. A save may skip
+/// ticks first, such as while startup still writes unloaded spawn chunks.
+async fn tick_commands_until(
+    server: &Arc<Server>,
+    pending: &mut PendingCommandExecutionQueue<CommandSource>,
+    done: impl Fn(&PendingCommandExecutionQueue<CommandSource>) -> bool,
+) {
     for _ in 0..5_000 {
-        server.tick_pending_command_executions(&mut pending);
-        if pending.len() == 0 {
+        if done(pending) {
             return;
         }
         sleep(Duration::from_millis(1)).await;
+        server.tick_pending_command_executions(pending);
     }
-    panic!("command `{command}` did not finish within timeout");
+    panic!("commands did not reach the expected state within the timeout");
 }
 
 #[test]
@@ -309,22 +318,16 @@ fn item_picked_up_while_save_all_loads_columns_is_saved_once() {
                 .submit_command(CommandSender::Console, "save-all".to_owned(), None)
                 .expect("console command should submit");
             server.tick_command_requests(&mut pending);
-            assert!(
-                world.entity_manager().is_chunk_pending(unread_chunk),
-                "the save should be waiting for the unread column"
-            );
+            // Wait until the save is loading the unread column.
+            tick_commands_until(&server, &mut pending, |_| {
+                world.entity_manager().is_chunk_pending(unread_chunk)
+            })
+            .await;
 
             item.set_removed(RemovalReason::Discarded);
             player.inventory.lock().set_item(0, diamonds);
 
-            for _ in 0..5_000 {
-                server.tick_pending_command_executions(&mut pending);
-                if pending.len() == 0 {
-                    break;
-                }
-                sleep(Duration::from_millis(1)).await;
-            }
-            assert_eq!(pending.len(), 0, "save-all should finish");
+            tick_commands_until(&server, &mut pending, |pending| pending.len() == 0).await;
 
             let saved_player = server
                 .player_data_storage
@@ -348,6 +351,133 @@ fn item_picked_up_while_save_all_loads_columns_is_saved_once() {
                 .await
                 .expect("pig column should load");
             assert_eq!(unread.len(), 1);
+
+            shutdown_server(&server, &save_root).await;
+        });
+    });
+}
+
+/// Chunks must be captured with the players, or an item put into a container while the save is
+/// still writing is saved both in the inventory and in the container.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one end-to-end scenario from setup to reading back both saved copies"
+)]
+fn item_put_in_container_while_save_all_writes_is_saved_once() {
+    const ITEM_COUNT: i32 = 5;
+    with_server_runtime(|runtime| {
+        runtime.block_on(async {
+            let save_root = test_storage_root("save-all-container");
+            let server = Arc::new(
+                offline_server(runtime, &save_root, UNROUTABLE_SERVICES)
+                    .await
+                    .expect("an offline server should start"),
+            );
+            let world = Arc::clone(
+                server
+                    .worlds
+                    .server_default_world()
+                    .expect("server should have a default world"),
+            );
+            let chunk_pos = ChunkPos::new(UNLOADED_CHUNK_COORD, UNLOADED_CHUNK_COORD);
+            let holder = insert_ready_full_chunk(&world, chunk_pos);
+            for _ in 0..5_000 {
+                world.process_pending_entity_loads();
+                if world.entity_manager().is_chunk_loaded(chunk_pos) {
+                    break;
+                }
+                sleep(Duration::from_millis(1)).await;
+            }
+            assert!(world.entity_manager().is_chunk_loaded(chunk_pos));
+            let barrel_pos =
+                BlockPos::new(chunk_pos.middle_block_x(), 64, chunk_pos.middle_block_z());
+            assert!(world.set_block(
+                barrel_pos,
+                vanilla_blocks::BARREL.default_state(),
+                UpdateFlags::UPDATE_NONE,
+            ));
+
+            let TestConnectionHandles { connection, .. } = test_connection();
+            let player = test_player_with_connection(
+                &server,
+                Arc::clone(&world),
+                "ContainerTester",
+                next_entity_id(),
+                connection,
+            );
+            let diamonds = ItemStack::with_count(&vanilla_items::DIAMOND, ITEM_COUNT);
+            player.inventory.lock().set_item(0, diamonds.clone());
+            assert!(server.online_players.insert(Arc::clone(&player)));
+            assert!(world.add_player(Arc::clone(&player), ResetReason::InitialJoin));
+
+            let mut pending = PendingCommandExecutionQueue::<CommandSource>::new();
+            server
+                .submit_command(CommandSender::Console, "save-all".to_owned(), None)
+                .expect("console command should submit");
+            server.tick_command_requests(&mut pending);
+            // The save holds the save lock from capture until everything is written.
+            tick_commands_until(&server, &mut pending, |_| {
+                server.try_begin_live_save().is_none()
+            })
+            .await;
+
+            player.inventory.lock().set_item(0, ItemStack::empty());
+            let barrel = world.get_block_entity(barrel_pos).expect("barrel");
+            let container = barrel.container_ref().expect("barrel inventory");
+            assert!(
+                ContainerLockGuard::lock_all(&[&container])
+                    .expect("ready inventory")
+                    .set_item(container.container_id(), 0, diamonds)
+            );
+            barrel.set_changed();
+
+            tick_commands_until(&server, &mut pending, |pending| pending.len() == 0).await;
+
+            let saved_player = server
+                .player_data_storage
+                .load_domain(world.domain(), player.gameprofile.id())
+                .await
+                .expect("player data load should succeed")
+                .expect("player data should be saved");
+            assert_eq!(saved_player.inventory.len(), 1);
+            let storage = &world.chunk_map.storage;
+            assert!(
+                storage
+                    .acquire_chunk_sync(chunk_pos)
+                    .expect("region should open"),
+                "chunk should be saved"
+            );
+            let loaded = storage
+                .load_chunk_sync(
+                    chunk_pos,
+                    world.get_min_y(),
+                    world.get_height(),
+                    Arc::downgrade(&world),
+                )
+                .expect("chunk should load")
+                .expect("saved chunk should be readable");
+            let saved_container = loaded
+                .chunk
+                .get_block_entity(barrel_pos)
+                .expect("saved barrel")
+                .container_ref()
+                .expect("saved barrel inventory");
+            assert!(
+                ContainerLockGuard::lock_all(&[&saved_container])
+                    .expect("ready inventory")
+                    .get(saved_container.container_id())
+                    .expect("saved barrel container")
+                    .is_empty(),
+                "the item must not be saved twice"
+            );
+            assert!(
+                holder
+                    .try_chunk(ChunkStatus::Full)
+                    .expect("full chunk")
+                    .is_dirty(),
+                "the later change must wait for the next save"
+            );
 
             shutdown_server(&server, &save_root).await;
         });
