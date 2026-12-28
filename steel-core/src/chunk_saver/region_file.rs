@@ -14,7 +14,10 @@ use std::{
 
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use tokio::task::spawn_blocking;
-use zstd::bulk::Compressor;
+use zstd::{
+    bulk::{Compressor, Decompressor},
+    zstd_safe,
+};
 
 use steel_utils::{ChunkPos, locks::SyncMutex};
 
@@ -26,10 +29,13 @@ use super::format::{
 use crate::save::SaveDurability;
 
 const ZSTD_COMPRESSION_LEVEL: i32 = 3;
+/// Upper bound on preallocated buffer size when reading frame content size from a zstd header.
+const MAX_BULK_DECOMPRESS_SIZE: usize = 64 * 1024 * 1024;
 static ZERO_SECTOR: [u8; SECTOR_SIZE] = [0u8; SECTOR_SIZE];
 
 thread_local! {
     static ZSTD_COMPRESSOR: RefCell<Option<Compressor<'static>>> = const { RefCell::new(None) };
+    static ZSTD_DECOMPRESSOR: RefCell<Option<Decompressor<'static>>> = const { RefCell::new(None) };
 }
 
 /// Compresses a region payload using a thread-local zstd compressor with frame checksums
@@ -61,7 +67,25 @@ pub(crate) fn compress_payload(data: &[u8]) -> io::Result<Vec<u8>> {
 }
 
 /// Decompresses a zstd-compressed region payload, validating its frame checksum if present.
+///
+/// Reuses a thread-local bulk decompressor when the frame header records a bounded content
+/// size, avoiding per-read decompression context allocations.
 pub(crate) fn decompress_payload(compressed: &[u8]) -> io::Result<Vec<u8>> {
+    if let Ok(Some(size)) = zstd_safe::get_frame_content_size(compressed)
+        && let Ok(capacity) = usize::try_from(size)
+        && capacity <= MAX_BULK_DECOMPRESS_SIZE
+    {
+        return ZSTD_DECOMPRESSOR.with(|cell| {
+            let mut decompressor = cell.borrow_mut();
+            let decompressor = if let Some(existing) = decompressor.as_mut() {
+                existing
+            } else {
+                decompressor.insert(Decompressor::new()?)
+            };
+            decompressor.decompress(compressed, capacity)
+        });
+    }
+
     zstd::decode_all(compressed)
 }
 
@@ -174,6 +198,8 @@ pub(crate) struct RegionStoreCore {
     dir_needs_sync: AtomicBool,
     /// Regions closed (or written uncached) with writes that have not yet been fsynced.
     unsynced_closed_regions: SyncMutex<FxHashSet<RegionPos>>,
+    /// Regions confirmed absent on disk, avoiding repeated `open()` syscalls per chunk.
+    missing_regions: SyncMutex<FxHashSet<RegionPos>>,
 }
 
 impl RegionStoreCore {
@@ -187,7 +213,33 @@ impl RegionStoreCore {
             access_clock: AtomicU64::new(1),
             dir_needs_sync: AtomicBool::new(false),
             unsynced_closed_regions: SyncMutex::new(FxHashSet::default()),
+            missing_regions: SyncMutex::new(FxHashSet::default()),
         }
+    }
+
+    /// Returns whether `pos` is already known to have no file on disk.
+    #[must_use]
+    pub(crate) fn is_region_missing(&self, pos: RegionPos) -> bool {
+        self.missing_regions.lock().contains(&pos)
+    }
+
+    /// Returns whether `pos` is known to have no stored entry without performing disk I/O.
+    #[must_use]
+    pub(crate) fn is_entry_absent_cached(&self, pos: ChunkPos) -> bool {
+        let (region_pos, index) = region_location(pos);
+        if self.is_region_missing(region_pos) {
+            return true;
+        }
+        self.regions
+            .read_sync(&region_pos, |_, slot| {
+                slot.try_lock().and_then(|guard| {
+                    guard
+                        .as_ref()
+                        .map(|handle| !handle.table.entries[index].exists())
+                })
+            })
+            .flatten()
+            .unwrap_or(false)
     }
 
     #[must_use]
@@ -350,9 +402,15 @@ impl RegionStoreCore {
         &self,
         pos: RegionPos,
     ) -> io::Result<Option<RegionFileHandle>> {
+        if self.is_region_missing(pos) {
+            return Ok(None);
+        }
         let file = match StdFile::open(self.region_path(pos)) {
             Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.missing_regions.lock().insert(pos);
+                return Ok(None);
+            }
             Err(error) => return Err(error),
         };
         self.read_region_file_sync(file)
@@ -369,11 +427,15 @@ impl RegionStoreCore {
         pos: RegionPos,
         create: bool,
     ) -> io::Result<Option<RegionFileHandle>> {
+        if !create && self.is_region_missing(pos) {
+            return Ok(None);
+        }
         let path = self.region_path(pos);
         let file = match StdOpenOptions::new().read(true).write(true).open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 if !create {
+                    self.missing_regions.lock().insert(pos);
                     return Ok(None);
                 }
                 return self.create_region_sync(pos).map(Some);
@@ -398,6 +460,7 @@ impl RegionStoreCore {
         std_fs::rename(&path, &backup_path)?;
         self.dir_needs_sync.store(true, Ordering::Release);
         if !create {
+            self.missing_regions.lock().insert(pos);
             return Ok(None);
         }
         self.create_region_sync(pos).map(Some)
@@ -475,6 +538,7 @@ impl RegionStoreCore {
         }
         create_result?;
 
+        self.missing_regions.lock().remove(&pos);
         self.dir_needs_sync.store(true, Ordering::Release);
         let file = StdOpenOptions::new().read(true).write(true).open(&path)?;
 
@@ -528,10 +592,14 @@ impl RegionStoreCore {
 
         let old_entry = handle.table.entries[index];
         let sectors_needed = RegionEntry::new(0, size_bytes, flags).sector_count();
-        let sector_offset = if !handle.has_free_gaps && !old_entry.exists() {
-            Some(handle.file_sectors.max(FIRST_DATA_SECTOR))
+        let (sector_offset, cleared_gaps) = if !handle.has_free_gaps && !old_entry.exists() {
+            (Some(handle.file_sectors.max(FIRST_DATA_SECTOR)), false)
         } else {
-            handle.table.find_free_sectors(sectors_needed)
+            let offset = handle.table.find_free_sectors(sectors_needed);
+            // If a single-sector search had to append at EOF, no free gaps remain in the file.
+            let cleared =
+                sectors_needed == 1 && offset.is_some_and(|off| off >= handle.file_sectors);
+            (offset, cleared)
         };
         let allocation = sector_offset
             .map(|offset| RegionEntry::new(offset, size_bytes, flags))
@@ -556,6 +624,8 @@ impl RegionStoreCore {
         handle.table.entries[index] = entry;
         if old_entry.exists() {
             handle.has_free_gaps = true;
+        } else if cleared_gaps {
+            handle.has_free_gaps = false;
         }
 
         if let Err(error) = handle.write_header_entry(index) {

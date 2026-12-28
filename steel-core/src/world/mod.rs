@@ -877,27 +877,18 @@ impl World {
     pub async fn save_all_poi_columns(&self, durability: SaveDurability) -> io::Result<usize> {
         let _guard = self.poi_save_lock.lock().await;
         let snapshots = self.poi_storage.lock().dirty_snapshots();
-        let mut saved = 0;
-        let mut first_error = None;
-        for (pos, revision, column) in snapshots {
-            match self.poi_store.save_column(pos, &column).await {
-                Ok(()) => {
-                    self.poi_storage.lock().mark_column_saved(pos, revision);
-                    saved += 1;
-                }
-                Err(error) => {
-                    tracing::error!(chunk = ?pos, "Failed to save POI column: {error}");
-                    if first_error.is_none() {
-                        first_error = Some(error);
-                    }
-                }
+        let (saved, first_error) = self.poi_store.save_columns(snapshots, durability).await;
+        let saved_count = saved.len();
+        if !saved.is_empty() {
+            let mut storage = self.poi_storage.lock();
+            for (pos, revision) in saved {
+                storage.mark_column_saved(pos, revision);
             }
         }
-        self.poi_store.flush_all(durability).await?;
         if let Some(error) = first_error {
             return Err(error);
         }
-        Ok(saved)
+        Ok(saved_count)
     }
 
     /// Finds the closest matching POI within `radius` blocks of `center`.

@@ -268,10 +268,20 @@ impl ChunkStorage {
         section: &SectionHolder,
         builder: &mut ChunkBuilder,
     ) -> PersistentSection {
-        let mut section = section.write();
-        if matches!(section.states(), PalettedContainer::Building(_)) {
-            section.recalculate_counts();
+        let guard = section.read();
+        if !matches!(guard.states(), PalettedContainer::Building(_)) {
+            return Self::serialize_section(&guard, builder);
         }
+        drop(guard);
+
+        let mut guard = section.write();
+        if matches!(guard.states(), PalettedContainer::Building(_)) {
+            guard.recalculate_counts();
+        }
+        Self::serialize_section(&guard, builder)
+    }
+
+    fn serialize_section(section: &ChunkSection, builder: &mut ChunkBuilder) -> PersistentSection {
         let biomes = Self::biomes_to_persistent(&section.biomes, builder);
 
         match section.states() {

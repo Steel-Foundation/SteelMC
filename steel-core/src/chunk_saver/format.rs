@@ -287,16 +287,19 @@ impl RegionTable {
             return Some(FIRST_DATA_SECTOR);
         }
 
-        let mut used_ranges: Vec<(u32, u32)> = Vec::new();
+        let mut used_ranges = [(0u32, 0u32); CHUNKS_PER_REGION];
+        let mut used_len = 0;
         for &entry in &self.entries {
             if entry.exists() {
-                used_ranges.push((entry.sector_offset, entry.end_sector()?));
+                used_ranges[used_len] = (entry.sector_offset, entry.end_sector()?);
+                used_len += 1;
             }
         }
-        used_ranges.sort_unstable();
+        let used = &mut used_ranges[..used_len];
+        used.sort_unstable();
 
         let mut candidate = FIRST_DATA_SECTOR;
-        for (start, end) in used_ranges {
+        for &(start, end) in &*used {
             if start >= candidate.checked_add(sectors_needed)? {
                 return Some(candidate);
             }

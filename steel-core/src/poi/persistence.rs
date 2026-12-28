@@ -91,6 +91,37 @@ impl PoiStorage {
         self.backend.save_column(pos, data).await
     }
 
+    /// Writes a batch of dirty POI columns and flushes the store in one blocking task,
+    /// returning each saved `(pos, revision)` pair and the first error encountered (if any).
+    pub async fn save_columns(
+        &self,
+        snapshots: Vec<(ChunkPos, u64, PersistentPoiColumn)>,
+        durability: SaveDurability,
+    ) -> (Vec<(ChunkPos, u64)>, Option<io::Error>) {
+        let mut entries = Vec::with_capacity(snapshots.len());
+        let mut first_error = None;
+        for (pos, revision, column) in snapshots {
+            let payload = if column.records.is_empty() {
+                None
+            } else {
+                match encode_column(&column) {
+                    Ok(data) => Some(data),
+                    Err(error) => {
+                        tracing::error!(chunk = ?pos, "Failed to encode POI column: {error}");
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                        }
+                        continue;
+                    }
+                }
+            };
+            entries.push((pos, (pos, revision), payload));
+        }
+
+        let (saved, batch_error) = self.backend.save_or_delete_batch(entries, durability).await;
+        (saved, first_error.or(batch_error))
+    }
+
     /// Syncs open region files for [`SaveDurability::Synced`]. Handles stay open.
     pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
         self.backend.flush_all(durability).await

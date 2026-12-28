@@ -1,15 +1,8 @@
 //! Entity columns live in their own region files, decoupled from terrain chunk saves.
 
-use std::{
-    io,
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-};
+use std::{io, path::PathBuf, sync::Arc};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use wincode::{SchemaRead, SchemaWrite};
 
 use steel_utils::{ChunkPos, locks::SyncMutex};
@@ -28,9 +21,6 @@ const ENTITY_REGION_MAGIC: [u8; 4] = *b"STLE";
 /// v3: 8-byte region table entries; discarded columns for chunks older than chunk format v28.
 const ENTITY_FORMAT_VERSION: u16 = 3;
 
-/// Upper bound on cached empty entity columns to prevent unbounded growth on long-lived worlds.
-const MAX_EMPTY_CHUNK_CACHE: usize = 65_536;
-
 /// All saved root entities belonging to one chunk column.
 #[derive(Debug, Clone, SchemaWrite, SchemaRead)]
 struct PersistentEntityColumn {
@@ -46,47 +36,6 @@ struct PendingWrite {
 struct PendingEntityWrites {
     next_seq: u64,
     writes: FxHashMap<ChunkPos, PendingWrite>,
-    empty_chunks: FxHashSet<ChunkPos>,
-    /// Transient in-flight disk reads; invalidated per-chunk by `queue_save` so unrelated
-    /// chunk saves never cause false-conflict disk re-reads.
-    active_reads: Vec<(ChunkPos, Arc<AtomicBool>)>,
-}
-
-struct ActiveReadGuard<'a> {
-    state: &'a SyncMutex<PendingEntityWrites>,
-    invalidated: Arc<AtomicBool>,
-    disarmed: bool,
-}
-
-impl ActiveReadGuard<'_> {
-    /// Removes this active-read entry while the caller already holds `state`, avoiding a
-    /// lock-drop-relock TOCTOU gap between deregistration and checking `writes`/`invalidated`.
-    fn disarm_locked(&mut self, state: &mut PendingEntityWrites) {
-        self.disarmed = true;
-        if let Some(index) = state
-            .active_reads
-            .iter()
-            .position(|(_, flag)| Arc::ptr_eq(flag, &self.invalidated))
-        {
-            state.active_reads.swap_remove(index);
-        }
-    }
-}
-
-impl Drop for ActiveReadGuard<'_> {
-    fn drop(&mut self) {
-        if self.disarmed {
-            return;
-        }
-        let mut state = self.state.lock();
-        if let Some(index) = state
-            .active_reads
-            .iter()
-            .position(|(_, flag)| Arc::ptr_eq(flag, &self.invalidated))
-        {
-            state.active_reads.swap_remove(index);
-        }
-    }
 }
 
 struct EntityColumnStorageInner {
@@ -173,28 +122,13 @@ impl EntityColumnStorage {
         let mut state = self.inner.state.lock();
         if entities.is_empty()
             && !state.writes.contains_key(&pos)
-            && state.empty_chunks.contains(&pos)
+            && self.inner.backend.is_column_absent_cached(pos)
         {
             return None;
         }
 
         let seq = state.next_seq;
         state.next_seq += 1;
-
-        if entities.is_empty() {
-            if state.empty_chunks.len() >= MAX_EMPTY_CHUNK_CACHE {
-                state.empty_chunks.clear();
-            }
-            state.empty_chunks.insert(pos);
-        } else {
-            state.empty_chunks.remove(&pos);
-        }
-
-        for (read_pos, invalidated) in &state.active_reads {
-            if *read_pos == pos {
-                invalidated.store(true, Ordering::Release);
-            }
-        }
 
         state.writes.insert(
             pos,
@@ -295,7 +229,7 @@ impl EntityColumnStorageInner {
         if let Some(pending) = state.writes.get(&pos) {
             return Some(pending.column.entities.clone());
         }
-        if state.empty_chunks.contains(&pos) {
+        if self.backend.is_column_absent_cached(pos) {
             return Some(Vec::new());
         }
         None
@@ -309,47 +243,9 @@ impl EntityColumnStorageInner {
     }
 
     fn load_from_backend_sync(&self, pos: ChunkPos) -> io::Result<Vec<PersistentEntity>> {
-        loop {
-            let invalidated = {
-                let mut state = self.state.lock();
-                if let Some(pending) = state.writes.get(&pos) {
-                    return Ok(pending.column.entities.clone());
-                }
-                if state.empty_chunks.contains(&pos) {
-                    return Ok(Vec::new());
-                }
-                let flag = Arc::new(AtomicBool::new(false));
-                state.active_reads.push((pos, Arc::clone(&flag)));
-                flag
-            };
-            let mut guard = ActiveReadGuard {
-                state: &self.state,
-                invalidated: Arc::clone(&invalidated),
-                disarmed: false,
-            };
-
-            let loaded = match self.backend.load_column_sync(pos)? {
-                Some(data) => decode_column(&data)?.entities,
-                None => Vec::new(),
-            };
-
-            // Disarm and inspect pending writes / invalidation inside the same critical section
-            // so a concurrent `queue_save` + `flush` cannot slip between deregistration and check.
-            let mut state = self.state.lock();
-            guard.disarm_locked(&mut state);
-            if let Some(pending) = state.writes.get(&pos) {
-                return Ok(pending.column.entities.clone());
-            }
-            if invalidated.load(Ordering::Acquire) {
-                continue;
-            }
-            if loaded.is_empty() {
-                if state.empty_chunks.len() >= MAX_EMPTY_CHUNK_CACHE {
-                    state.empty_chunks.clear();
-                }
-                state.empty_chunks.insert(pos);
-            }
-            return Ok(loaded);
+        match self.backend.load_column_sync(pos)? {
+            Some(data) => Ok(decode_column(&data)?.entities),
+            None => Ok(Vec::new()),
         }
     }
 

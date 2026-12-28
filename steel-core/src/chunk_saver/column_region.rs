@@ -69,6 +69,15 @@ impl ColumnStorage {
         matches!(self, Self::RamOnly(_))
     }
 
+    /// Returns whether `pos` is already known to be absent without performing disk I/O.
+    #[must_use]
+    pub fn is_column_absent_cached(&self, pos: ChunkPos) -> bool {
+        match self {
+            Self::Disk(store) => store.core.is_entry_absent_cached(pos),
+            Self::RamOnly(ram) => !ram.columns.read().contains_key(&pos),
+        }
+    }
+
     /// Loads one column's raw uncompressed payload synchronously, if present.
     pub fn load_column_sync(&self, pos: ChunkPos) -> io::Result<Option<Vec<u8>>> {
         match self {
@@ -144,6 +153,63 @@ impl ColumnStorage {
                     kind: RegionWriteHandleKind::RamOnly(&mut guard),
                 };
                 f(&mut handle)
+            }
+        }
+    }
+
+    /// Saves or deletes a batch of `(pos, tag, payload)` entries and flushes in one blocking
+    /// task, returning each succeeded tag and the first error encountered (if any).
+    pub async fn save_or_delete_batch<T: Send + 'static>(
+        &self,
+        entries: Vec<(ChunkPos, T, Option<Vec<u8>>)>,
+        durability: SaveDurability,
+    ) -> (Vec<T>, Option<io::Error>) {
+        match self {
+            Self::Disk(store) => {
+                let core = Arc::clone(&store.core);
+                let result = run_blocking_io(move || {
+                    let mut saved = Vec::with_capacity(entries.len());
+                    let mut first_error = None;
+                    for (pos, tag, payload) in entries {
+                        let outcome = match payload {
+                            Some(data) => compress_payload(&data).and_then(|compressed| {
+                                save_compressed_sync_core(&core, pos, &compressed)
+                            }),
+                            None => delete_column_sync_core(&core, pos),
+                        };
+                        match outcome {
+                            Ok(()) => saved.push(tag),
+                            Err(error) => {
+                                tracing::error!(chunk = ?pos, "Failed to save column: {error}");
+                                if first_error.is_none() {
+                                    first_error = Some(error);
+                                }
+                            }
+                        }
+                    }
+                    if let Err(error) = core.flush_all_sync(durability)
+                        && first_error.is_none()
+                    {
+                        first_error = Some(error);
+                    }
+                    Ok((saved, first_error))
+                })
+                .await;
+                match result {
+                    Ok(pair) => pair,
+                    Err(error) => (Vec::new(), Some(error)),
+                }
+            }
+            Self::RamOnly(ram) => {
+                let mut saved = Vec::with_capacity(entries.len());
+                for (pos, tag, payload) in entries {
+                    match payload {
+                        Some(data) => ram.save_column_sync(pos, data),
+                        None => ram.delete_column_sync(pos),
+                    }
+                    saved.push(tag);
+                }
+                (saved, None)
             }
         }
     }
@@ -358,6 +424,9 @@ impl ColumnRegionStore {
 
 fn load_column_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<Option<Vec<u8>>> {
     let (region_pos, index) = region_location(pos);
+    if core.is_region_missing(region_pos) {
+        return Ok(None);
+    }
     let compressed = core.with_slot(region_pos, |slot| {
         let handle = if let Some(handle) = slot.as_mut() {
             handle
@@ -421,6 +490,9 @@ fn save_compressed_locked(
 
 fn delete_column_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<()> {
     let (region_pos, index) = region_location(pos);
+    if core.is_region_missing(region_pos) {
+        return Ok(());
+    }
     let result = core.with_slot(region_pos, |slot| {
         delete_column_locked(core, region_pos, index, slot)
     });
