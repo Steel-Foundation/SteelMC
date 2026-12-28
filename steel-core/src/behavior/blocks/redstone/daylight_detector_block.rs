@@ -149,6 +149,7 @@ mod tests {
     use steel_registry::{vanilla_block_entity_types, vanilla_blocks, vanilla_world_clocks};
 
     use super::*;
+    use crate::chunk::light::MAX_LIGHT_LEVEL;
     use crate::test_support::fresh_test_world;
 
     #[test]
@@ -186,15 +187,15 @@ mod tests {
     #[test]
     fn signal_strength_matches_vanilla_sun_angle_adjustment() {
         assert_eq!(
-            DaylightDetectorBlock::calculate_signal_strength(15, 0.0, false),
-            15
+            DaylightDetectorBlock::calculate_signal_strength(MAX_LIGHT_LEVEL, 0.0, false),
+            MAX_REDSTONE_SIGNAL as u8
         );
         assert_eq!(
-            DaylightDetectorBlock::calculate_signal_strength(15, 77.625_66, false),
+            DaylightDetectorBlock::calculate_signal_strength(MAX_LIGHT_LEVEL, 77.625_66, false),
             7
         );
         assert_eq!(
-            DaylightDetectorBlock::calculate_signal_strength(15, 180.0, false),
+            DaylightDetectorBlock::calculate_signal_strength(MAX_LIGHT_LEVEL, 180.0, false),
             0
         );
         assert_eq!(
@@ -221,9 +222,16 @@ mod tests {
         let mut adjusted_angle = sun_angle_degrees * DEG_TO_RAD;
         let offset = if adjusted_angle < PI { 0.0 } else { TAU };
         adjusted_angle += (offset - adjusted_angle) * 0.2;
-        assert_eq!(round_f32(15.0 * adjusted_angle.cos()), 13);
         assert_eq!(
-            DaylightDetectorBlock::calculate_signal_strength(15, sun_angle_degrees, false),
+            round_f32(f32::from(MAX_LIGHT_LEVEL) * adjusted_angle.cos()),
+            13
+        );
+        assert_eq!(
+            DaylightDetectorBlock::calculate_signal_strength(
+                MAX_LIGHT_LEVEL,
+                sun_angle_degrees,
+                false
+            ),
             12
         );
     }

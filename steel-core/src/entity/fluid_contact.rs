@@ -47,7 +47,6 @@ impl EntityFluidCurrent {
     }
 }
 
-/// Contact with one fluid.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct FluidTracker {
     height: f64,

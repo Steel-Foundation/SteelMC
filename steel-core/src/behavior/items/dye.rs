@@ -1,5 +1,3 @@
-//! Dye items: color sign text.
-
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::data_components::vanilla_components::DYE;

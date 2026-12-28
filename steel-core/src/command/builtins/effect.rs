@@ -277,7 +277,6 @@ fn count_component(count: usize) -> TextComponent {
     TextComponent::plain(count.to_string())
 }
 
-/// Effects changed by one command, summed over its targets.
 struct EffectChanges<'a> {
     total: i32,
     /// Targets with at least one changed effect.
