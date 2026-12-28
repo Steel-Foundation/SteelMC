@@ -21,7 +21,7 @@ use crate::behavior::{
 use crate::block_entity::entities::ComparatorBlockEntity;
 use crate::entity::EntityCast as _;
 use crate::entity::{Entity, ItemFrame};
-use crate::loot::{OperationError, OperationResult};
+use crate::loot::OperationResult;
 use crate::player::Player;
 use crate::world::tick_scheduler::TickPriority;
 use crate::world::{
@@ -39,13 +39,6 @@ pub struct ComparatorBlock {
 const HORIZONTAL_FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACING;
 const MODE_COMPARATOR: &EnumProperty<ComparatorMode> = &BlockStateProperties::MODE_COMPARATOR;
 const POWERED: &BoolProperty = &BlockStateProperties::POWERED;
-
-#[derive(Clone, Copy)]
-enum InputContinuation {
-    Neighbor,
-    Refresh,
-    Placed,
-}
 
 impl ComparatorBlock {
     /// Creates comparator behavior for `block`.
@@ -171,12 +164,8 @@ impl ComparatorBlock {
         if world.will_tick_block_this_tick(pos, self.diode.block) {
             return;
         }
-        let input = match Self::get_input_signal(world, pos, state) {
-            Ok(input) => input,
-            Err(error) => {
-                Self::defer_input(error, world, pos, state, InputContinuation::Neighbor);
-                return;
-            }
+        let Some(input) = Self::input_signal_or_log(world, pos, state) else {
+            return;
         };
         let alternate = DiodeBlock::get_alternate_signal(world.as_ref(), pos, state, false);
         let mode = state.get_value(MODE_COMPARATOR);
@@ -195,12 +184,8 @@ impl ComparatorBlock {
     }
 
     fn refresh_output_state(&self, world: &Arc<World>, pos: BlockPos, state: BlockStateId) {
-        let input = match Self::get_input_signal(world, pos, state) {
-            Ok(input) => input,
-            Err(error) => {
-                Self::defer_input(error, world, pos, state, InputContinuation::Refresh);
-                return;
-            }
+        let Some(input) = Self::input_signal_or_log(world, pos, state) else {
+            return;
         };
         let alternate = DiodeBlock::get_alternate_signal(world.as_ref(), pos, state, false);
         let mode = state.get_value(MODE_COMPARATOR);
@@ -222,46 +207,15 @@ impl ComparatorBlock {
         self.diode.update_neighbors_in_front(world, pos, state);
     }
 
-    fn defer_input(
-        error: OperationError,
-        world: &Arc<World>,
-        pos: BlockPos,
-        state: BlockStateId,
-        continuation: InputContinuation,
-    ) {
-        let OperationError::Pending(completion) = error else {
-            log::error!("Could not read comparator input at {pos:?}: {error}");
-            return;
-        };
-        let Some(owner) = world.get_block_entity(pos) else {
-            return;
-        };
-        let world = Arc::clone(world);
-        completion.on_complete(move |result| {
-            if result.is_err()
-                || world.get_block_state(pos) != state
-                || !world
-                    .get_block_entity(pos)
-                    .is_some_and(|current| Arc::ptr_eq(&current, &owner))
-            {
-                return;
-            }
-            let behavior = Self::new(state.get_block());
-            match continuation {
-                InputContinuation::Refresh => behavior.refresh_output_state(&world, pos, state),
-                InputContinuation::Neighbor => behavior.check_tick_on_neighbor(&world, pos, state),
-                InputContinuation::Placed => behavior.check_placed_input(&world, pos, state),
-            }
-        });
+    fn input_signal_or_log(world: &Arc<World>, pos: BlockPos, state: BlockStateId) -> Option<i32> {
+        Self::get_input_signal(world, pos, state)
+            .inspect_err(|error| log::error!("Could not read comparator input at {pos:?}: {error}"))
+            .ok()
     }
 
     fn check_placed_input(&self, world: &Arc<World>, pos: BlockPos, state: BlockStateId) {
-        let input = match Self::get_input_signal(world, pos, state) {
-            Ok(input) => input,
-            Err(error) => {
-                Self::defer_input(error, world, pos, state, InputContinuation::Placed);
-                return;
-            }
+        let Some(input) = Self::input_signal_or_log(world, pos, state) else {
+            return;
         };
         let alternate = DiodeBlock::get_alternate_signal(world.as_ref(), pos, state, false);
         self.diode.set_placed_by(
@@ -508,6 +462,8 @@ mod tests {
         fn item(&self) -> ItemStack {
             ItemStack::empty()
         }
+
+        fn replace_map(&self, _map: ItemStack) {}
 
         fn analog_output(&self) -> i32 {
             self.analog_output

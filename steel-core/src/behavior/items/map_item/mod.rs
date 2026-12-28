@@ -148,7 +148,13 @@ impl ItemBehavior for MapItem {
     }
 
     fn inventory_tick(&self, context: &mut InventoryTickContext<'_>) {
-        let Some(stack) = context.with_item(|stack| stack.copy_with_count(stack.count())) else {
+        let world = context.world;
+        let Some(stack) = context.with_item(|stack| {
+            if let Some(data) = Self::get_saved_data(world, stack) {
+                data.lock().apply_exploration_result(stack);
+            }
+            stack.copy_with_count(stack.count())
+        }) else {
             return;
         };
         let Some(data) = Self::get_saved_data(context.world, &stack) else {

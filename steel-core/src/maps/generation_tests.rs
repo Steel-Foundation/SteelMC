@@ -1,9 +1,8 @@
 use std::{
     env::temp_dir,
     fs,
-    future::Future,
+    future::{Future, poll_fn},
     io::Cursor,
-    mem,
     path::PathBuf,
     pin::pin,
     sync::{Arc, Weak},
@@ -25,11 +24,12 @@ use steel_registry::{
     data_components::vanilla_components::{MAP_DECORATIONS, MAP_ID},
     item_stack::ItemStack,
     structure::StructureRef,
-    vanilla_items, vanilla_structures,
+    vanilla_items, vanilla_map_decoration_types, vanilla_structures,
 };
 use steel_utils::{
     BlockPos, ChunkPos, Identifier,
     locks::SyncMutex,
+    random::legacy_random::LegacyRandom,
     threading::DEBUG_STACK_SIZE,
     types::{Difficulty, GameType},
 };
@@ -37,12 +37,13 @@ use steel_utils::{
 use super::MapStorage;
 use crate::maps::MapItemSavedData;
 use crate::{
+    behavior::items::MapItem,
     bootstrap::init_globals,
     chunk::status::ChunkStatus,
     entity::damage::DamageHistory,
     level_data::{GameTimeSource, WorldGenerationSettings},
-    loot::{LootParams, name_tests::generate_named_map, vanilla_loot_tables},
-    maps::chunk_io::MapChunk,
+    loot::{LootContext, name_tests::generate_named_map, vanilla_loot_tables},
+    maps::{ExplorationSearch, chunk_io::MapChunk},
     server::jobs::ServerJobQueue,
     world::{World, WorldConfig, WorldStorageConfig},
     worldgen::WorldGeneratorRegistry,
@@ -185,7 +186,7 @@ impl MapWorld {
             ))
             .expect("world");
         let jobs = Arc::new(ServerJobQueue::new());
-        *world.loot_jobs.write() = Arc::downgrade(&jobs);
+        *world.maps.read().jobs.write() = Arc::downgrade(&jobs);
         world.chunk_map.start_generation_refill_loop();
         Self {
             world,
@@ -219,38 +220,44 @@ impl MapWorld {
         .expect("generation must finish")
     }
 
-    async fn generate_treasure_map(&self, origin: BlockPos) -> ItemStack {
-        let output = Arc::new(SyncMutex::new(Vec::new()));
-        let deliver = Arc::clone(&output);
-        let completion = self
-            .world
-            .run_loot(
-                self.world.prepare_loot(
-                    Some(&vanilla_loot_tables::CHESTS_SHIPWRECK_MAP),
-                    12345,
-                    LootParams {
-                        origin: Some(origin.get_center()),
-                        ..LootParams::default()
-                    },
-                ),
-                move |result| {
-                    *deliver.lock() = result?.into_items();
-                    Ok(())
-                },
-            )
-            .expect("exploration loot operation");
-        assert!(
-            completion.poll_result().is_pending(),
-            "unloaded structure lookup must suspend"
-        );
-        self.drive(completion)
-            .await
-            .expect("generated exploration loot");
-        let items = mem::take(&mut *output.lock());
-        items
+    fn start_treasure_map(&self, origin: BlockPos) -> ItemStack {
+        let mut random = LegacyRandom::from_seed(12345);
+        let mut context = LootContext::new(&mut random)
+            .with_world(&self.world)
+            .with_origin(origin.get_center());
+        let stack = vanilla_loot_tables::CHESTS_SHIPWRECK_MAP
+            .get_random_items(&mut context)
+            .expect("exploration loot")
             .into_iter()
             .find(|item| item.is(&vanilla_items::BURIED_TREASURE_MAP))
-            .expect("generated treasure map")
+            .expect("generated treasure map");
+        self.assert_blank(&stack);
+        stack
+    }
+
+    fn assert_blank(&self, stack: &ItemStack) {
+        assert!(
+            stack
+                .get(MAP_DECORATIONS)
+                .is_none_or(|decorations| decorations.decorations().get("+").is_none())
+        );
+        let data = MapItem::get_saved_data(&self.world, stack).expect("map data");
+        assert!(data.lock().awaits_target());
+        assert!(data.lock().colors().iter().all(|color| *color == 0));
+    }
+
+    /// Runs the scheduled searches, then does what carrying the map would.
+    async fn finish_map(&self, stack: &mut ItemStack) {
+        self.drive(poll_fn(|_| {
+            if self.jobs.is_empty() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        }))
+        .await;
+        let data = MapItem::get_saved_data(&self.world, stack).expect("map data");
+        assert!(data.lock().apply_exploration_result(stack));
     }
 
     async fn stop_generation(&self) {
@@ -334,8 +341,8 @@ impl MapWorld {
         let maps = MapStorage::load(&world.saved_data)
             .await
             .expect("reload maps");
+        *maps.jobs.write() = Arc::downgrade(&self.jobs);
         *world.maps.write() = Arc::new(maps);
-        *world.loot_jobs.write() = Arc::downgrade(&self.jobs);
         self.world = world;
         self.world.chunk_map.start_generation_refill_loop();
     }
@@ -502,7 +509,8 @@ fn run_generation_and_reload() {
     let mut test = MapWorld::new(fixture.seed, 1);
     let runtime = Arc::clone(&test.runtime);
     runtime.block_on(async {
-        let stack = test.generate_treasure_map(target_pos).await;
+        let mut stack = test.start_treasure_map(target_pos);
+        test.finish_map(&mut stack).await;
         let id = *stack.get(MAP_ID).expect("saved map identity");
         let decorations = stack.get(MAP_DECORATIONS).expect("target marker");
         let marker = decorations
@@ -539,12 +547,15 @@ fn run_generation_and_reload() {
         );
         drop(target_start);
         verify_overlapping_claims(&test, &fixture).await;
-        let named_stack = test
-            .drive(generate_named_map(&test.world, target_pos))
-            .await;
+        let mut named_stack = generate_named_map(&test.world, target_pos);
+        test.finish_map(&mut named_stack).await;
+        verify_failed_search_leaves_an_empty_map(&test, &fixture).await;
+        let mut unfinished = test.start_treasure_map(target_pos);
+        test.jobs.cancel_all();
         let stacks = [stack, named_stack];
         let saved = stacks.iter().map(encode_stack).collect::<Vec<_>>();
         test.reopen().await;
+        verify_interrupted_search_resumes(&test, &mut unfinished, &stacks[0], &pixels).await;
         verify_saved_structure_fast_path(&test, target_chunk, target_pos).await;
         for (bytes, stack) in saved.iter().zip(&stacks) {
             let borrowed =
@@ -581,6 +592,48 @@ fn run_generation_and_reload() {
     let root = test.root.clone();
     drop(test);
     fs::remove_dir_all(root).expect("remove generated test world");
+}
+
+async fn verify_interrupted_search_resumes(
+    test: &MapWorld,
+    unfinished: &mut ItemStack,
+    finished: &ItemStack,
+    pixels: &[u8],
+) {
+    test.assert_blank(unfinished);
+    let data = MapItem::get_saved_data(&test.world, unfinished).expect("unfinished map");
+    MapItemSavedData::resume_exploration(&data, &test.world);
+    test.finish_map(unfinished).await;
+    assert_eq!(
+        unfinished.get(MAP_DECORATIONS),
+        finished.get(MAP_DECORATIONS)
+    );
+    assert_eq!(data.lock().colors().as_slice(), pixels);
+}
+
+async fn verify_failed_search_leaves_an_empty_map(test: &MapWorld, fixture: &VanillaFixture) {
+    let empty = fixture
+        .overworld
+        .chunks
+        .iter()
+        .find(|chunk| chunk.starts.is_empty())
+        .expect("chunk without structures");
+    let mut stack = ItemStack::with_count(&vanilla_items::BURIED_TREASURE_MAP, 2);
+    MapItemSavedData::start_exploration(
+        &test.world,
+        &mut stack,
+        1,
+        ExplorationSearch {
+            destinations: vec![&vanilla_structures::STRUCTURE_BURIED_TREASURE],
+            origin: BlockPos::new(empty.x * 16 + 8, 64, empty.z * 16 + 8),
+            radius: 0,
+            skip_known_structures: false,
+            decoration: &vanilla_map_decoration_types::RED_X,
+        },
+    );
+    test.assert_blank(&stack);
+    test.finish_map(&mut stack).await;
+    assert_eq!(stack, ItemStack::with_count(&vanilla_items::MAP, 2));
 }
 
 async fn verify_concurrent_destination_claims(test: &MapWorld, origin: BlockPos) {

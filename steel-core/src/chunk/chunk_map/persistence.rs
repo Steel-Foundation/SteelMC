@@ -88,8 +88,6 @@ impl ChunkMap {
         world: Arc<World>,
     ) {
         let chunk_pos = chunk_holder.get_pos();
-        let lifecycle = Arc::clone(&world.loot_lifecycle.read());
-        let _barrier = lifecycle.save_barrier().await;
         self.flush_queued_light_changes_touching_chunk_for_save(chunk_pos)
             .await;
 
@@ -130,10 +128,6 @@ impl ChunkMap {
     pub(super) fn process_unloads(self: &Arc<Self>) {
         let world = self.world_gen_context.world();
         self.propagate_queued_light_changes();
-        let lifecycle = Arc::clone(&world.loot_lifecycle.read());
-        let Some(_barrier) = lifecycle.try_save_barrier() else {
-            return;
-        };
 
         let mut finalized = Vec::new();
         {
@@ -223,8 +217,8 @@ impl ChunkMap {
     /// 2. All chunks pending unload in the `unloading_chunks` map
     /// 3. Closes all region file handles (flushing headers)
     ///
-    /// The save barrier does not exclude unload saves that are already running, so callers
-    /// must drain `task_tracker` first or an older snapshot could overwrite a newer one.
+    /// Unload saves that are already running are not excluded, so callers must drain
+    /// `task_tracker` first or an older snapshot could overwrite a newer one.
     ///
     /// Returns the number of chunks saved.
     #[instrument(level = "info", skip(self), name = "save_all_chunks")]
@@ -234,8 +228,6 @@ impl ChunkMap {
     )]
     pub async fn save_all_chunks(self: &Arc<Self>) -> io::Result<usize> {
         let world = self.world_gen_context.world();
-        let lifecycle = Arc::clone(&world.loot_lifecycle.read());
-        let _barrier = lifecycle.save_barrier().await;
         let mut saved_count = 0;
 
         self.flush_queued_light_changes_for_save().await;

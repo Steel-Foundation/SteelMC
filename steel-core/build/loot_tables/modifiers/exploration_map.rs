@@ -29,11 +29,7 @@ pub struct ExplorationMap {
 }
 
 impl CompileModifier for ExplorationMap {
-    fn compile(&self, compiler: &mut Compiler) -> TokenStream {
-        assert!(
-            compiler.resumable,
-            "exploration-map tables require resumable code generation"
-        );
+    fn compile(&self, _compiler: &mut Compiler) -> TokenStream {
         let destinations = match &self.destination {
             HolderSet::Single(key) if key.starts_with('#') => {
                 let tag = identifier(&key[1..]);
@@ -62,17 +58,13 @@ impl CompileModifier for ExplorationMap {
             if !item.is_empty() && let Some(origin) = ctx.origin {
                 let Some(world) = ctx.world else { return ctx.unsupported("minecraft:exploration_map requires a world"); };
                 let world = world.chunk_map.world_gen_context.world();
-                let origin = steel_utils::BlockPos::containing(origin.x, origin.y, origin.z);
-                let destinations: Vec<steel_registry::structure::StructureRef> = #destinations;
-                if #skip_existing_chunks {
-                    world.claim_map_structure_at(&destinations, origin).await.map_err(|error| crate::loot::OperationError::WorldData(error.to_string()))?;
-                }
-                if let Some(target) = world.find_nearest_map_structure(&destinations, origin, #search_radius, #skip_existing_chunks).await.map_err(|error| crate::loot::OperationError::WorldData(error.to_string()))? {
-                    crate::behavior::items::MapItem::apply_new_saved_data(&world, item, target.0.x, target.0.z, #zoom, true, true);
-                    let Some(data) = crate::behavior::items::MapItem::get_saved_data(&world, item) else { return ctx.unsupported("new exploration map lost its saved data"); };
-                    crate::maps::MapItemSavedData::render_biome_preview(&data, &world).await.map_err(|error| crate::loot::OperationError::WorldData(error.to_string()))?;
-                    crate::maps::MapItemSavedData::add_target_decoration(item, target, "+".to_owned(), &steel_registry::vanilla_map_decoration_types::#decoration);
-                }
+                crate::maps::MapItemSavedData::start_exploration(&world, item, #zoom, crate::maps::ExplorationSearch {
+                    destinations: #destinations,
+                    origin: steel_utils::BlockPos::containing(origin.x, origin.y, origin.z),
+                    radius: #search_radius,
+                    skip_known_structures: #skip_existing_chunks,
+                    decoration: &steel_registry::vanilla_map_decoration_types::#decoration,
+                });
             }
         }
     }
