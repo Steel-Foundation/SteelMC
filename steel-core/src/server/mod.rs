@@ -308,6 +308,7 @@ pub async fn test_server_with_worlds_and_config(
         player_idle_timeout: AtomicI32::new(0),
         access_control: AccessControl::new(),
         save_lock: AsyncMutex::new(false),
+        build_commit: "test",
     }))
 }
 
@@ -576,6 +577,8 @@ pub struct Server {
     /// Allows one full server save at a time; stores `true` once shutdown closes storage so
     /// late async save tasks cannot reopen closed stores.
     save_lock: AsyncMutex<bool>,
+    /// Short hash of the commit the server binary was built from.
+    pub(crate) build_commit: &'static str,
 }
 
 struct GameTickTaskGuard {
@@ -648,12 +651,15 @@ impl Server {
     }
 
     /// Creates a new server with only Steel's built-in commands.
+    ///
+    /// `build_commit` is the short commit hash `/version` reports.
     pub async fn new(
         chunk_runtime: Arc<Runtime>,
         cancel_token: CancellationToken,
         config: RuntimeConfig,
         worlds_config: WorldsConfig,
         permissions: PermissionManager,
+        build_commit: &'static str,
     ) -> Result<Self, String> {
         Self::new_with_commands(
             chunk_runtime,
@@ -662,6 +668,7 @@ impl Server {
             worlds_config,
             permissions,
             CommandRegistry::new(),
+            build_commit,
         )
         .await
     }
@@ -678,6 +685,7 @@ impl Server {
         worlds_config: WorldsConfig,
         mut permissions: PermissionManager,
         command_registry: CommandRegistry,
+        build_commit: &'static str,
     ) -> Result<Self, String> {
         validate_login_security(
             config.online_mode,
@@ -924,6 +932,7 @@ impl Server {
             pending_domain_switches: SyncMutex::new(vec![]),
             access_control,
             save_lock: AsyncMutex::new(false),
+            build_commit,
         })
     }
 

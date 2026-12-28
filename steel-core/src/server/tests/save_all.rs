@@ -14,7 +14,7 @@ use crate::chunk::status::ChunkStatus;
 use crate::command::{
     PendingCommandExecutionQueue, execution::CommandSource, sender::CommandSender,
 };
-use crate::entity::{entities::PigEntity, next_entity_id};
+use crate::entity::{RemovalReason, entities::PigEntity, next_entity_id};
 use crate::inventory::container::Container as _;
 use crate::player::ResetReason;
 use crate::test_support::insert_ready_full_chunk;
@@ -239,5 +239,117 @@ fn stale_live_player_save_cannot_overwrite_newer_disconnect_save() {
         );
 
         server.cancel_token.cancel();
+    });
+}
+
+/// A save that first has to load an entity column must not capture anything before the load
+/// finishes, or an item picked up in between is saved both on the ground and in the inventory.
+#[test]
+fn item_picked_up_while_save_all_loads_columns_is_saved_once() {
+    const ITEM_COUNT: i32 = 5;
+    with_server_runtime(|runtime| {
+        runtime.block_on(async {
+            let save_root = test_storage_root("save-all-pickup");
+            let server = Arc::new(
+                offline_server(runtime, &save_root, UNROUTABLE_SERVICES)
+                    .await
+                    .expect("an offline server should start"),
+            );
+            let world = Arc::clone(
+                server
+                    .worlds
+                    .server_default_world()
+                    .expect("server should have a default world"),
+            );
+            let item_chunk = ChunkPos::new(UNLOADED_CHUNK_COORD, UNLOADED_CHUNK_COORD);
+            let _holder = insert_ready_full_chunk(&world, item_chunk);
+            for _ in 0..5_000 {
+                world.process_pending_entity_loads();
+                if world.entity_manager().is_chunk_loaded(item_chunk) {
+                    break;
+                }
+                sleep(Duration::from_millis(1)).await;
+            }
+            assert!(world.entity_manager().is_chunk_loaded(item_chunk));
+
+            let column_center = |pos: ChunkPos| {
+                DVec3::new(
+                    f64::from(pos.middle_block_x()),
+                    64.0,
+                    f64::from(pos.middle_block_z()),
+                )
+            };
+            let diamonds = ItemStack::with_count(&vanilla_items::DIAMOND, ITEM_COUNT);
+            let item = world
+                .spawn_item(column_center(item_chunk), diamonds.clone())
+                .expect("item should spawn");
+            // This column was never loaded, so the save must read it before it can capture.
+            let unread_chunk = ChunkPos::new(UNLOADED_CHUNK_COORD + 4, UNLOADED_CHUNK_COORD);
+            let pig: SharedEntity = PigEntity::new(
+                &vanilla_entities::PIG,
+                next_entity_id(),
+                column_center(unread_chunk),
+                Arc::downgrade(&world),
+            );
+            world.try_add_entity(pig).expect("pig should register");
+
+            let TestConnectionHandles { connection, .. } = test_connection();
+            let player = test_player_with_connection(
+                &server,
+                Arc::clone(&world),
+                "PickupTester",
+                next_entity_id(),
+                connection,
+            );
+            assert!(server.online_players.insert(Arc::clone(&player)));
+            assert!(world.add_player(Arc::clone(&player), ResetReason::InitialJoin));
+
+            let mut pending = PendingCommandExecutionQueue::<CommandSource>::new();
+            server
+                .submit_command(CommandSender::Console, "save-all".to_owned(), None)
+                .expect("console command should submit");
+            server.tick_command_requests(&mut pending);
+            assert!(
+                world.entity_manager().is_chunk_pending(unread_chunk),
+                "the save should be waiting for the unread column"
+            );
+
+            item.set_removed(RemovalReason::Discarded);
+            player.inventory.lock().set_item(0, diamonds);
+
+            for _ in 0..5_000 {
+                server.tick_pending_command_executions(&mut pending);
+                if pending.len() == 0 {
+                    break;
+                }
+                sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(pending.len(), 0, "save-all should finish");
+
+            let saved_player = server
+                .player_data_storage
+                .load_domain(world.domain(), player.gameprofile.id())
+                .await
+                .expect("player data load should succeed")
+                .expect("player data should be saved");
+            assert_eq!(saved_player.inventory.len(), 1);
+            let ground = world
+                .entity_store
+                .load_column(item_chunk)
+                .await
+                .expect("item column should load");
+            assert!(
+                ground.is_empty(),
+                "the picked up item must not be saved twice"
+            );
+            let unread = world
+                .entity_store
+                .load_column(unread_chunk)
+                .await
+                .expect("pig column should load");
+            assert_eq!(unread.len(), 1);
+
+            shutdown_server(&server, &save_root).await;
+        });
     });
 }

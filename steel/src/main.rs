@@ -22,8 +22,7 @@ use tracing_subscriber::{Layer, registry::LookupSpan};
 
 use steel::config::{self, LogConfig};
 use steel::logger::CommandLogger;
-use steel::{SERVER, SteelServer, logger::LoggerLayer};
-use steel_core::GIT_HASH_SHORT;
+use steel::{GIT_HASH_SHORT, SERVER, SteelServer, logger::LoggerLayer};
 use steel_core::permission::PermissionManager;
 use steel_utils::text::DisplayResolutor;
 #[cfg(all(windows, debug_assertions))]

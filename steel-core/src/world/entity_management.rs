@@ -549,25 +549,41 @@ impl World {
         }
     }
 
-    /// Runs one tick-thread entity save pass without blocking on in-flight loot.
+    /// Merges finished column loads, then finds columns that must be loaded before a live save
+    /// can capture their entities. See [`WorldEntityManager::request_loads_for_save`].
     ///
-    /// Returns `None` if a loot operation currently holds a permit (leaving `remaining` untouched)
-    /// so callers can retry on the next tick.
-    pub(crate) fn try_run_entity_save_pass(
+    /// [`WorldEntityManager::request_loads_for_save`]: crate::entity::WorldEntityManager::request_loads_for_save
+    pub(crate) fn request_entity_loads_for_save(
         self: &Arc<Self>,
-        remaining: &mut Option<FxHashSet<ChunkPos>>,
-    ) -> Option<EntitySavePass> {
-        let lifecycle = Arc::clone(&self.loot_lifecycle.read());
-        let _barrier = lifecycle.try_save_barrier()?;
-        Some(self.run_entity_save_pass_locked(remaining.take()))
+        skipped: &FxHashSet<ChunkPos>,
+    ) -> (Vec<ChunkPos>, FxHashSet<ChunkPos>) {
+        self.process_pending_entity_loads();
+        self.entity_manager.request_loads_for_save(skipped)
+    }
+
+    /// Queues every entity column except `skipped` for writing and unloads hidden ones.
+    ///
+    /// The caller must hold the loot save barrier and have seen
+    /// [`Self::request_entity_loads_for_save`] report nothing pending on this tick. A column
+    /// still loading then has no live entities to save, so its stored copy is already current.
+    pub(crate) fn capture_entities_for_save(self: &Arc<Self>, skipped: &FxHashSet<ChunkPos>) {
+        let columns = self
+            .entity_manager
+            .chunks_to_save()
+            .into_iter()
+            .filter(|pos| !skipped.contains(pos))
+            .collect();
+        let pass = self.run_entity_save_pass_locked(Some(columns));
+        debug_assert!(
+            pass.needs_load.is_empty(),
+            "columns with unloaded entities must be loaded before capture"
+        );
     }
 
     fn run_entity_save_pass_locked(
         self: &Arc<Self>,
         remaining: Option<FxHashSet<ChunkPos>>,
     ) -> EntitySavePass {
-        self.process_pending_entity_loads();
-
         let chunks =
             remaining.unwrap_or_else(|| self.entity_manager.chunks_to_save().into_iter().collect());
         let mut saved = 0usize;
@@ -670,8 +686,8 @@ impl World {
     /// Saves all loaded and populated entity columns, unloading hidden ones.
     ///
     /// Intended for shutdown and direct tests where the game tick loop is not concurrently
-    /// mutating entities. Live `/save-all` coordinates snapshots on the tick thread via
-    /// [`Self::try_run_entity_save_pass`] before flushing off-tick.
+    /// mutating entities. Live `/save-all` captures on the tick thread via
+    /// [`Self::capture_entities_for_save`] before flushing off-tick.
     pub async fn save_all_entities(
         self: &Arc<Self>,
         durability: SaveDurability,
@@ -684,6 +700,7 @@ impl World {
             let pass = {
                 let lifecycle = Arc::clone(&self.loot_lifecycle.read());
                 let _barrier = lifecycle.save_barrier().await;
+                self.process_pending_entity_loads();
                 self.run_entity_save_pass_locked(remaining)
             };
             saved += pass.saved;

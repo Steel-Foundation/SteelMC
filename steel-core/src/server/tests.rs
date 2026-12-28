@@ -4414,6 +4414,7 @@ default = true
             PermissionGroupsConfig::default(),
             PermissionCollectionsConfig::default(),
         ),
+        "test",
     )
     .await
 }

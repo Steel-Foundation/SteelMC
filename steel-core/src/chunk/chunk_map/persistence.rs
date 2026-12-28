@@ -422,11 +422,6 @@ impl ChunkMap {
         durability: SaveDurability,
     ) -> io::Result<usize> {
         let world = self.world_gen_context.world();
-        let lifecycle = Arc::clone(&world.loot_lifecycle.read());
-        let barrier = lifecycle.save_barrier().await;
-
-        self.flush_queued_light_changes_for_save().await;
-
         let all_chunks: Vec<Arc<ChunkHolder>> = {
             let mut seen = rustc_hash::FxHashSet::default();
             let mut chunks = Vec::new();
@@ -450,6 +445,13 @@ impl ChunkMap {
         // re-marked the holder dirty for retry below.
         let unload_cutoff = self.in_flight_unload_saves.current_cutoff();
         self.in_flight_unload_saves.wait_before(unload_cutoff).await;
+
+        // Taken only after the drain: a batch falling back to `save_chunk` needs this barrier,
+        // and cannot share it while loot is waiting.
+        let lifecycle = Arc::clone(&world.loot_lifecycle.read());
+        let barrier = lifecycle.save_barrier().await;
+
+        self.flush_queued_light_changes_for_save().await;
 
         let total_checked = all_chunks.len();
 

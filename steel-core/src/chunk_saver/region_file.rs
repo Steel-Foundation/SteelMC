@@ -120,10 +120,13 @@ pub(crate) struct RegionStoreConfig {
 ///
 /// `committed_table` tracks the last durably synced table so sectors referenced by durable
 /// on-disk entries are never overwritten in place before the replacement table is fsynced.
+/// `written_table` tracks the table last handed to the OS, which is what a server crash leaves
+/// behind, so its sectors are not reused while newer entries exist only in `table`.
 pub(crate) struct RegionFileHandle {
     pub(crate) file: StdFile,
     pub(crate) table: RegionTable,
     committed_table: RegionTable,
+    written_table: RegionTable,
     dirty_bitmap: [u64; DIRTY_BITMAP_WORDS],
     pub(crate) loaded_chunk_count: usize,
     file_sectors: u32,
@@ -198,12 +201,14 @@ impl RegionFileHandle {
                         self.file.seek(io::SeekFrom::Start(offset))?;
                         self.file
                             .write_all(&self.table.entries[entry_index].to_bytes())?;
+                        self.written_table.entries[entry_index] = self.table.entries[entry_index];
                     }
                 }
             } else {
                 self.file
                     .seek(io::SeekFrom::Start(REGION_TABLE_OFFSET as u64))?;
                 self.file.write_all(&self.table.to_bytes())?;
+                self.written_table = self.table.clone();
             }
             self.clear_dirty();
             self.needs_sync = true;
@@ -544,11 +549,13 @@ impl RegionStoreCore {
             })?;
         let has_free_gaps = table.validate_entries(file_sectors, self.config.validate_flags)?;
         let committed_table = table.clone();
+        let written_table = table.clone();
 
         Ok(RegionFileHandle {
             file,
             table,
             committed_table,
+            written_table,
             dirty_bitmap: [0; DIRTY_BITMAP_WORDS],
             loaded_chunk_count: 0,
             file_sectors,
@@ -590,11 +597,13 @@ impl RegionStoreCore {
 
         let table = RegionTable::new();
         let committed_table = table.clone();
+        let written_table = table.clone();
 
         Ok(RegionFileHandle {
             file,
             table,
             committed_table,
+            written_table,
             dirty_bitmap: [0; DIRTY_BITMAP_WORDS],
             loaded_chunk_count: 0,
             file_sectors: FIRST_DATA_SECTOR,
@@ -649,9 +658,10 @@ impl RegionStoreCore {
             if !handle.has_free_gaps && !old_entry.exists() && !committed_entry.exists() {
                 Some(handle.file_sectors.max(FIRST_DATA_SECTOR))
             } else {
-                handle
-                    .table
-                    .find_free_sectors(&handle.committed_table, sectors_needed)
+                handle.table.find_free_sectors(
+                    &[&handle.committed_table, &handle.written_table],
+                    sectors_needed,
+                )
             };
         let allocation = sector_offset
             .map(|offset| RegionEntry::new(offset, size_bytes, flags))
@@ -827,5 +837,70 @@ impl RegionStoreCore {
     #[cfg(test)]
     pub(crate) fn open_handle_count_for_test(&self) -> usize {
         self.open_handle_count.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, process};
+
+    use super::{RegionStoreConfig, RegionStoreCore};
+    use crate::chunk_saver::RegionPos;
+    use crate::save::SaveDurability;
+
+    #[test]
+    fn unflushed_rewrites_keep_the_last_written_entry_readable() {
+        const ENTRY: usize = 0;
+        let directory = env::temp_dir().join(format!("steel-region-written-{}", process::id()));
+        let config = RegionStoreConfig {
+            magic: *b"STLT",
+            format_version: 1,
+            max_open_handles: None,
+            validate_flags: |_, _| Ok(()),
+        };
+        let pos = RegionPos::from_chunk(0, 0);
+        let store = RegionStoreCore::new(&directory, config);
+        let save = |payload: &[u8]| {
+            store.with_slot(pos, |slot| {
+                if slot.is_none() {
+                    let opened = store
+                        .open_region_sync(pos, true)
+                        .expect("region should open")
+                        .expect("region should be created");
+                    store.cache_handle(pos, slot, opened);
+                }
+                let handle = slot.as_mut().expect("handle should be cached");
+                store
+                    .write_entry_locked(handle, ENTRY, payload, 0, false)
+                    .expect("entry should write");
+            });
+        };
+
+        save(b"synced");
+        store
+            .flush_all_sync(SaveDurability::Synced)
+            .expect("synced flush should succeed");
+        save(b"written");
+        store
+            .flush_all_sync(SaveDurability::Written)
+            .expect("written flush should succeed");
+        for generation in 0..4_u8 {
+            save(&[generation]);
+        }
+
+        // Opening the file separately sees what a server crash would leave behind.
+        let mut crashed = store
+            .open_existing_readonly_sync(pos)
+            .expect("region should read")
+            .expect("region should exist");
+        let entry = crashed.table.entries[ENTRY];
+        assert_eq!(
+            store
+                .read_entry_bytes_sync(&mut crashed, entry)
+                .expect("entry should read"),
+            b"written"
+        );
+
+        fs::remove_dir_all(directory).expect("test directory should be removable");
     }
 }
