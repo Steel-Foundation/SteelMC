@@ -19,6 +19,8 @@ use crate::world::World;
 
 const CRACK_COOLDOWN_TICKS: i32 = 24;
 
+// TODO: Prevent villager-summoned iron golems from spawning on brittle ice once villagers can
+// summon them.
 /// Ice that cracks when living entities step on it
 #[block_behavior]
 pub struct BrittleIceBlock {

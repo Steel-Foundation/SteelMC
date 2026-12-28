@@ -269,6 +269,7 @@ where
         return true;
     }
 
+    // TODO: Exclude brittle ice too, like ice and frosted ice.
     let block = state.get_block();
     block != &vanilla_blocks::ICE
         && block != &vanilla_blocks::FROSTED_ICE
