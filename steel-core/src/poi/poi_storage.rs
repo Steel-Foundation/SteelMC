@@ -100,6 +100,12 @@ impl PointOfInterestStorage {
         self.store_missing.insert(chunk_pos);
     }
 
+    /// Whether this column has unsaved POI changes.
+    #[must_use]
+    pub fn is_column_dirty(&self, chunk_pos: ChunkPos) -> bool {
+        self.dirty.contains_key(&chunk_pos)
+    }
+
     /// Flags a loaded column as needing a save.
     pub fn mark_column_dirty(&mut self, chunk_pos: ChunkPos) {
         self.loaded.insert(chunk_pos);

@@ -269,6 +269,8 @@ pub struct World {
     pub dimension_type: DimensionTypeRef,
     /// Level data manager for persistent world state.
     pub level_data: SyncRwLock<LevelDataManager>,
+    /// Serializes `level.toml` writes so an older snapshot cannot overwrite a newer one.
+    level_data_save_lock: AsyncMutex<()>,
     pub(crate) game_time: Arc<GameTime>,
     /// Per-world saved data storage.
     pub(crate) saved_data: SavedDataManager,
@@ -462,6 +464,7 @@ impl World {
                 dimension_type,
                 game_time: level_data.game_time_handle(),
                 level_data: SyncRwLock::new(level_data),
+                level_data_save_lock: AsyncMutex::new(()),
                 saved_data,
                 random_sequences: SyncRwLock::new(None),
                 loot_random: RandomStream::new(
@@ -512,6 +515,7 @@ impl World {
 
     /// Persists level data without holding the level-data lock across disk I/O.
     pub async fn save_level_data(&self) -> io::Result<()> {
+        let _guard = self.level_data_save_lock.lock().await;
         self.sync_world_border_to_level_data();
         let snapshot = self.level_data.write().take_save_snapshot()?;
         let Some((revision, path, content)) = snapshot else {
@@ -844,6 +848,9 @@ impl World {
     /// The column stays resident so a quick reload cannot observe stale disk
     /// data before this save finishes.
     pub(crate) fn flush_poi_column(self: &Arc<Self>, pos: ChunkPos) {
+        if !self.poi_storage.lock().is_column_dirty(pos) {
+            return;
+        }
         let world = Arc::clone(self);
         self.chunk_map.task_tracker.spawn_on(
             async move {

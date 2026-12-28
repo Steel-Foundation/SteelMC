@@ -360,8 +360,7 @@ impl RegionManager {
                 return Ok(());
             }
             if let Some(handle) = slot.as_mut() {
-                // The header too: closing the file may fail, and the copy is gone by then.
-                core.write_entry_locked(handle, index, compressed, flags, true)?;
+                core.write_entry_locked(handle, index, compressed, flags)?;
             } else {
                 // Keep newly opened handles local so a write or header error never leaves
                 // an unacquired handle cached in `slot`.
@@ -370,8 +369,13 @@ impl RegionManager {
                         "creating a chunk region returned no handle",
                     ));
                 };
-                core.write_entry_locked(&mut uncached_handle, index, compressed, flags, true)?;
-                core.mark_closed_region_unsynced(region_pos);
+                core.restore_unsynced_state(region_pos, &mut uncached_handle);
+                let write_result =
+                    core.write_entry_locked(&mut uncached_handle, index, compressed, flags);
+                if uncached_handle.needs_sync {
+                    core.record_closed_region_unsynced(region_pos, uncached_handle.committed_table);
+                }
+                write_result?;
             }
             self.queue.finish(pos, seq);
             Ok(())
@@ -432,7 +436,7 @@ fn clear_corrupt_chunk_if_unchanged_sync(
         else {
             return Ok(false);
         };
-        core.delete_entry_locked(handle, index, true)?;
+        core.delete_entry_locked(handle, index)?;
         Ok(true)
     })
     .unwrap_or(Ok(false))

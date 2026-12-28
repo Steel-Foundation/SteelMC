@@ -494,24 +494,22 @@ fn proto_entities_roundtrip_and_promote_to_full_chunk() {
     assert_eq!(loaded_proto.get_entities().len(), 1);
 
     let promoted = loaded_proto.promote_to_full();
-    assert_eq!(promoted.pending_entities.len(), 1);
-    assert!(promoted.pending_entities[0].is_no_gravity());
-    assert!(promoted.pending_entities[0].is_invulnerable());
-    assert_eq!(promoted.pending_entities[0].air_supply(), 120);
-    assert_eq!(promoted.pending_entities[0].portal_cooldown(), 9);
+    let pending_entities = promoted.chunk.take_pending_promotion_entities();
+    assert_eq!(pending_entities.len(), 1);
+    assert!(pending_entities[0].is_no_gravity());
+    assert!(pending_entities[0].is_invulnerable());
+    assert_eq!(pending_entities[0].air_supply(), 120);
+    assert_eq!(pending_entities[0].portal_cooldown(), 9);
     assert_eq!(
-        promoted.pending_entities[0].custom_name(),
+        pending_entities[0].custom_name(),
         Some(TextComponent::plain("End Test"))
     );
-    assert!(promoted.pending_entities[0].is_custom_name_visible());
-    assert!(promoted.pending_entities[0].is_silent());
-    assert!(promoted.pending_entities[0].has_glowing_tag());
+    assert!(pending_entities[0].is_custom_name_visible());
+    assert!(pending_entities[0].is_silent());
+    assert!(pending_entities[0].has_glowing_tag());
+    assert_eq!(pending_entities[0].tags(), vec!["steel:test".to_owned()]);
     assert_eq!(
-        promoted.pending_entities[0].tags(),
-        vec!["steel:test".to_owned()]
-    );
-    assert_eq!(
-        promoted.pending_entities[0]
+        pending_entities[0]
             .custom_data()
             .string("marker")
             .map(ToString::to_string),

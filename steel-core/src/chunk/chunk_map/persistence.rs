@@ -76,8 +76,9 @@ impl ChunkMap {
         self.spawn_unload_writes(to_write, to_release);
     }
 
-    fn finalize_unload(&self, world: &World, pos: ChunkPos, holder: Arc<ChunkHolder>) {
+    fn finalize_unload(&self, world: &Arc<World>, pos: ChunkPos, holder: Arc<ChunkHolder>) {
         let cleared = if let Some(full) = holder.try_full_chunk() {
+            Self::register_pending_promotion_entities(world, pos, full);
             full.clear_all_block_entities_staged()
         } else if let Some(chunk) = holder.try_chunk(ChunkStatus::Empty) {
             chunk.clear_all_block_entities();
@@ -101,10 +102,13 @@ impl ChunkMap {
         mut to_write: Vec<ChunkPos>,
         to_release: Vec<ChunkPos>,
     ) {
-        if to_release.is_empty() || !matches!(self.storage.as_ref(), ChunkStorage::Disk(_)) {
+        if !matches!(self.storage.as_ref(), ChunkStorage::Disk(_)) {
             return;
         }
         to_write.extend(self.storage.take_failed_writes());
+        if to_write.is_empty() && to_release.is_empty() {
+            return;
+        }
 
         let storage = Arc::clone(&self.storage);
         let token = self.task_tracker.token();
@@ -136,13 +140,20 @@ impl ChunkMap {
     /// [`Self::try_ready_for_save_capture`] returned `true`. Otherwise an item moved in between
     /// is saved in both places or in neither.
     pub(crate) fn queue_modified_full_chunks(&self) -> usize {
-        self.queue_modified_chunks(ChunkStatus::Full)
+        self.queue_modified_chunks(ChunkStatus::Full, true)
     }
 
-    fn queue_modified_chunks(&self, min_status: ChunkStatus) -> usize {
+    fn queue_modified_chunks(&self, min_status: ChunkStatus, skip_unactivated_full: bool) -> usize {
         let mut queued = 0;
         for map in [&self.chunks, &self.unloading_chunks] {
             map.iter_sync(|_, holder| {
+                if skip_unactivated_full
+                    && holder
+                        .try_full_chunk()
+                        .is_some_and(|full| full.has_pending_promotion_entities())
+                {
+                    return true;
+                }
                 if holder.try_chunk(min_status).is_some()
                     && let Some(copy) = Self::copy_dirty_chunk(holder)
                 {
@@ -153,6 +164,28 @@ impl ChunkMap {
             });
         }
         queued
+    }
+
+    fn drain_all_pending_promotion_entities(&self) {
+        let mut pending = Vec::new();
+        for map in [&self.chunks, &self.unloading_chunks] {
+            map.iter_sync(|pos, holder| {
+                if let Some(full) = holder.try_full_chunk() {
+                    let entities = full.take_pending_promotion_entities();
+                    if !entities.is_empty() {
+                        pending.push((*pos, entities));
+                    }
+                }
+                true
+            });
+        }
+        if pending.is_empty() {
+            return;
+        }
+        let world = self.world_gen_context.world();
+        for (pos, entities) in pending {
+            world.register_loaded_chunk_entities(pos, ChunkStatus::Full, entities);
+        }
     }
 
     /// Writes all queued chunks and region headers. Handles stay open.
@@ -170,11 +203,13 @@ impl ChunkMap {
         durability: SaveDurability,
     ) -> io::Result<usize> {
         self.flush_queued_light_changes_for_save().await;
+        self.drain_all_pending_promotion_entities();
 
         let map = Arc::clone(self);
-        let saved =
-            run_blocking_io(move || Ok(map.queue_modified_chunks(ChunkStatus::StructureStarts)))
-                .await?;
+        let saved = run_blocking_io(move || {
+            Ok(map.queue_modified_chunks(ChunkStatus::StructureStarts, false))
+        })
+        .await?;
 
         self.flush_queued_chunks(durability).await?;
         tracing::info!(saved, "Chunk save complete");

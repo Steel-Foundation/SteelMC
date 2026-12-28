@@ -38,7 +38,19 @@ pub enum ColumnStorage {
     RamOnly(RamOnlyColumnStorage),
 }
 
+/// Column bytes prepared outside the region lock (compressed for disk, raw for RAM).
+pub struct PreparedColumn(Vec<u8>);
+
 impl ColumnStorage {
+    /// Prepares raw column bytes for [`RegionWriteHandle::save_prepared_column`] without
+    /// holding any region lock.
+    pub fn prepare_column(&self, data: Vec<u8>) -> io::Result<PreparedColumn> {
+        match self {
+            Self::Disk(_) => compress_payload(&data).map(PreparedColumn),
+            Self::RamOnly(_) => Ok(PreparedColumn(data)),
+        }
+    }
+
     /// Opens a disk-backed column store rooted at `base_path`.
     #[must_use]
     pub fn disk(base_path: impl Into<PathBuf>, magic: [u8; 4], format_version: u16) -> Self {
@@ -172,20 +184,17 @@ enum RegionWriteHandleKind<'a> {
 }
 
 impl RegionWriteHandle<'_> {
-    /// Saves a raw uncompressed payload for the locked column.
-    pub fn save_column(&mut self, data: &[u8]) -> io::Result<()> {
+    /// Saves bytes previously prepared with [`ColumnStorage::prepare_column`].
+    pub fn save_prepared_column(&mut self, prepared: &PreparedColumn) -> io::Result<()> {
         match &mut self.kind {
             RegionWriteHandleKind::Disk {
                 core,
                 region_pos,
                 index,
                 guard,
-            } => {
-                let compressed = compress_payload(data)?;
-                save_compressed_locked(core, *region_pos, *index, guard, &compressed)
-            }
+            } => save_compressed_locked(core, *region_pos, *index, guard, &prepared.0),
             RegionWriteHandleKind::RamOnly(columns) => {
-                columns.insert(self.pos, data.to_vec());
+                columns.insert(self.pos, prepared.0.clone());
                 Ok(())
             }
         }
@@ -407,7 +416,7 @@ fn save_compressed_locked(
         core.cache_handle(region_pos, guard, opened)
     };
 
-    core.write_entry_locked(handle, index, compressed, 0, true)
+    core.write_entry_locked(handle, index, compressed, 0)
 }
 
 fn delete_column_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<()> {
@@ -434,7 +443,7 @@ fn delete_column_locked(
         core.cache_handle(region_pos, guard, opened)
     };
 
-    core.delete_entry_locked(handle, index, true)
+    core.delete_entry_locked(handle, index)
 }
 
 #[cfg(test)]

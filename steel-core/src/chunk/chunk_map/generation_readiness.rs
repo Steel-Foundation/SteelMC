@@ -6,6 +6,7 @@ use super::{
     is_entity_ticking, is_full,
 };
 use crate::chunk::chunk_ticket_manager::full_status;
+use crate::chunk::full_chunk::FullChunkRef;
 use crate::entity::EntityVisibility;
 use crate::world::World;
 
@@ -65,9 +66,10 @@ impl ChunkMap {
         if old != Some(level) {
             chunk_holder.update_highest_allowed_status(Some(level));
         }
-        if chunk_holder.try_chunk(ChunkStatus::Full).is_some() {
+        if let Some(full) = chunk_holder.try_full_chunk() {
             let world = self.world_gen_context.world();
             world.update_entity_chunk_visibility(pos, chunk_holder.entity_visibility());
+            Self::register_pending_promotion_entities(&world, pos, full);
         }
         if is_full(level) && !old.is_some_and(is_full) && chunk_holder.is_full_ready() {
             self.full_publications.publish(&chunk_holder);
@@ -86,8 +88,11 @@ impl ChunkMap {
         chunk_holder.set_simulation_level(None);
         chunk_holder.update_highest_allowed_status(None);
 
-        // Hide entities (queued for save+unload on tick) and flush dirty POIs.
+        // Stage any promoted worldgen entities before hiding so they enter `chunks_to_unload`.
         let world = self.world_gen_context.world();
+        if let Some(full) = chunk_holder.try_full_chunk() {
+            Self::register_pending_promotion_entities(&world, pos, full);
+        }
         world.update_entity_chunk_visibility(pos, EntityVisibility::Hidden);
         world.flush_poi_column(pos);
 
@@ -197,11 +202,24 @@ impl ChunkMap {
         activation_holders.sort_unstable_by_key(|holder| PackedChunkPos::from(holder.get_pos()));
         let world = self.world_gen_context.world();
         for holder in &activation_holders {
-            if holder.try_full_chunk().is_some() {
-                world.update_entity_chunk_visibility(holder.get_pos(), holder.entity_visibility());
+            if let Some(full) = holder.try_full_chunk() {
+                let pos = holder.get_pos();
+                world.update_entity_chunk_visibility(pos, holder.entity_visibility());
+                Self::register_pending_promotion_entities(&world, pos, full);
             }
         }
         self.activate_block_entities(&activation_holders);
+    }
+
+    pub(super) fn register_pending_promotion_entities(
+        world: &Arc<World>,
+        pos: ChunkPos,
+        full: FullChunkRef<'_>,
+    ) {
+        let pending = full.take_pending_promotion_entities();
+        if !pending.is_empty() {
+            world.register_loaded_chunk_entities(pos, ChunkStatus::Full, pending);
+        }
     }
 
     /// Rebuilds every gameplay ticking view from one optimized SCC traversal.
@@ -453,16 +471,23 @@ impl ChunkMap {
     }
 
     pub(super) fn clear_all_ticking_readiness(&self) {
-        let world = self.world_gen_context.world();
+        let mut updates = Vec::new();
         self.chunks.iter_sync(|pos, holder| {
             if holder
                 .transition_ticking_readiness(TickingReadiness::Unready)
                 .is_some()
             {
-                world.update_entity_chunk_visibility(*pos, holder.entity_visibility());
+                updates.push((*pos, holder.entity_visibility()));
             }
             true
         });
+        if updates.is_empty() {
+            return;
+        }
+        let world = self.world_gen_context.world();
+        for (pos, visibility) in updates {
+            world.update_entity_chunk_visibility(pos, visibility);
+        }
     }
 
     pub(super) fn rebuild_ticking_readiness(

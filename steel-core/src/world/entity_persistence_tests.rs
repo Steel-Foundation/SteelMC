@@ -389,3 +389,126 @@ fn failed_normal_entity_chunk_load_does_not_mark_loaded_or_overwrite_disk() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn failed_entity_unload_load_clears_unload_queue_instead_of_retrying_every_tick() {
+    init_test_globals();
+    let dir = temp_world_dir("corrupt_unload_no_spin");
+    let path = dir.to_string_lossy().into_owned();
+    let pos = ChunkPos::new(0, 3);
+    let entities_dir = dir.join("entities");
+    let region_path = entities_dir.join(RegionPos::from_chunk(0, 3).filename());
+
+    fs::create_dir_all(&entities_dir).expect("entities dir should create");
+    fs::write(&region_path, b"corrupt-region-no-spin").expect("corrupt region should write");
+
+    let world = fresh_disk_test_world("corrupt_unload_no_spin", path);
+    let _pig = spawn_pig(&world, DVec3::new(4.5, 64.0, 52.5));
+    assert!(world.entity_manager().chunks_to_unload().contains(&pos));
+
+    // First unload tick attempts the disk read; once it fails, the chunk leaves `chunks_to_unload`.
+    world.process_entity_unloads();
+    world.chunk_map.task_tracker.close();
+    world
+        .chunk_map
+        .chunk_runtime
+        .block_on(world.chunk_map.task_tracker.wait());
+
+    assert!(!world.entity_manager().is_chunk_pending(pos));
+    assert!(
+        !world.entity_manager().chunks_to_unload().contains(&pos),
+        "failed unload read must clear chunks_to_unload so later ticks do not spin"
+    );
+
+    world
+        .chunk_map
+        .chunk_runtime
+        .block_on(world.entity_store.close_all())
+        .expect("entity store should close");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn upgrade_to_full_stages_proto_entities_until_tick_activation() {
+    use rustc_hash::FxHashSet;
+
+    use crate::chunk::{
+        Chunk,
+        chunk_holder::ChunkHolder,
+        chunk_ticket_manager::ChunkTicketLevel,
+        section::{ChunkSection, Sections},
+    };
+
+    init_test_globals();
+    let fixture = fresh_loaded_test_world("upgrade_to_full_staging");
+    let world = &fixture.world;
+    let pos = ChunkPos::new(4, 4);
+    let min_y = world.get_min_y();
+    let height = world.get_height();
+    let sections = (0..height / 16)
+        .map(|_| ChunkSection::new_empty())
+        .collect::<Vec<_>>()
+        .into_boxed_slice();
+    let proto = Chunk::new(
+        Sections::from_owned(sections),
+        pos,
+        min_y,
+        height,
+        Arc::downgrade(world),
+    );
+    let pig: SharedEntity = PigEntity::new(
+        &vanilla_entities::PIG,
+        next_entity_id(),
+        DVec3::new(
+            f64::from(pos.middle_block_x()),
+            64.0,
+            f64::from(pos.middle_block_z()),
+        ),
+        Arc::downgrade(world),
+    );
+    let pig_uuid = pig.uuid();
+    proto.add_entity(pig);
+
+    let holder = Arc::new(ChunkHolder::new(
+        pos,
+        ChunkTicketLevel::FULL_CHUNK,
+        Some(ChunkTicketLevel::FULL_CHUNK),
+        min_y,
+        height,
+    ));
+    let _ = world.chunk_map.chunks.insert_sync(pos, Arc::clone(&holder));
+    holder.insert_chunk(proto, ChunkStatus::Spawn);
+    holder.upgrade_to_full();
+    holder.finish_generation_status_for_test(ChunkStatus::Full);
+
+    // Background promotion must not have pushed entities into the world manager yet,
+    // and live save capture must neither panic nor save the unactivated Full chunk without them.
+    assert!(world.get_entity_by_uuid(&pig_uuid).is_none());
+    world.capture_entities_for_save(&FxHashSet::default());
+    assert!(!world.entity_manager().is_chunk_pending(pos));
+    assert!(
+        holder
+            .try_full_chunk()
+            .expect("full chunk")
+            .has_pending_promotion_entities()
+    );
+    let _ = world.chunk_map.queue_modified_full_chunks();
+    assert!(
+        holder
+            .try_chunk(ChunkStatus::Full)
+            .expect("full chunk")
+            .is_dirty(),
+        "live save must skip a Full chunk whose promoted entities are not yet activated"
+    );
+
+    // Draining during shutdown/save registers the staged entities so they are persisted.
+    world
+        .chunk_map
+        .chunk_runtime
+        .block_on(world.chunk_map.save_all_chunks(SaveDurability::Written))
+        .expect("shutdown chunk save should succeed");
+    assert!(
+        world.get_entity_by_uuid(&pig_uuid).is_some(),
+        "promoted worldgen entities must be registered when drained on the tick/shutdown path"
+    );
+}

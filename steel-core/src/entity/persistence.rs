@@ -182,9 +182,10 @@ impl EntityColumnStorage {
         state.next_seq += 1;
 
         if entities.is_empty() {
-            if state.empty_chunks.len() < MAX_EMPTY_CHUNK_CACHE {
-                state.empty_chunks.insert(pos);
+            if state.empty_chunks.len() >= MAX_EMPTY_CHUNK_CACHE {
+                state.empty_chunks.clear();
             }
+            state.empty_chunks.insert(pos);
         } else {
             state.empty_chunks.remove(&pos);
         }
@@ -342,7 +343,10 @@ impl EntityColumnStorageInner {
             if invalidated.load(Ordering::Acquire) {
                 continue;
             }
-            if loaded.is_empty() && state.empty_chunks.len() < MAX_EMPTY_CHUNK_CACHE {
+            if loaded.is_empty() {
+                if state.empty_chunks.len() >= MAX_EMPTY_CHUNK_CACHE {
+                    state.empty_chunks.clear();
+                }
                 state.empty_chunks.insert(pos);
             }
             return Ok(loaded);
@@ -358,22 +362,40 @@ impl EntityColumnStorageInner {
     }
 
     fn flush_write_sync(&self, pos: ChunkPos, expected_seq: Option<u64>) -> io::Result<()> {
-        self.backend.with_region_write_sync(pos, |handle| {
-            let (seq, column) = {
-                let state = self.state.lock();
-                match state.writes.get(&pos) {
-                    Some(pending) if expected_seq.is_none_or(|seq| pending.seq == seq) => {
-                        (pending.seq, Arc::clone(&pending.column))
-                    }
-                    _ => return Ok(()),
+        let (seq, column) = {
+            let state = self.state.lock();
+            match state.writes.get(&pos) {
+                Some(pending) if expected_seq.is_none_or(|seq| pending.seq == seq) => {
+                    (pending.seq, Arc::clone(&pending.column))
                 }
-            };
+                _ => return Ok(()),
+            }
+        };
 
-            if column.entities.is_empty() {
-                handle.delete_column()?;
-            } else {
-                let encoded = encode_column(&column)?;
-                handle.save_column(&encoded)?;
+        // Encode and compress outside the per-region lock so other columns in the same
+        // region are not stalled on CPU work.
+        let prepared = if column.entities.is_empty() {
+            None
+        } else {
+            let encoded = encode_column(&column)?;
+            Some(self.backend.prepare_column(encoded)?)
+        };
+
+        self.backend.with_region_write_sync(pos, |handle| {
+            // Re-check under the region lock so an older write can never follow a newer one.
+            let still_current = self
+                .state
+                .lock()
+                .writes
+                .get(&pos)
+                .is_some_and(|pending| pending.seq == seq);
+            if !still_current {
+                return Ok(());
+            }
+
+            match prepared.as_ref() {
+                Some(prepared) => handle.save_prepared_column(prepared)?,
+                None => handle.delete_column()?,
             }
 
             let mut state = self.state.lock();

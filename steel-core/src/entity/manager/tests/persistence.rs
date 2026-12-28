@@ -254,3 +254,97 @@ fn unloading_fresh_chunk_unloads_non_serializable_entities_without_storing() {
     assert!(manager.get_by_id(bobber.id()).is_none());
     assert!(manager.live_entities_in_chunk(chunk).is_empty());
 }
+
+#[test]
+fn moving_manager_owned_entity_into_hidden_chunk_queues_chunk_for_unload() {
+    let manager = WorldEntityManager::new();
+    let visible_chunk = ChunkPos::new(0, 0);
+    let hidden_chunk = ChunkPos::new(1, 0);
+    load_chunk(&manager, visible_chunk);
+
+    let pig = entity(1, 1, DVec3::new(15.0, 64.0, 1.0));
+    assert!(
+        manager
+            .add_live_entity(Arc::clone(&pig), EntityOwnership::ManagerOwned)
+            .is_ok()
+    );
+    assert!(manager.chunks_to_unload().is_empty());
+
+    let new_pos = DVec3::new(17.0, 64.0, 1.0);
+    pig.base().set_position_local(new_pos);
+    let update = manager
+        .commit_move(pig.id(), new_pos)
+        .expect("move into hidden chunk should commit");
+    assert_eq!(update.new_chunk, hidden_chunk);
+    assert!(
+        manager.chunks_to_unload().contains(&hidden_chunk),
+        "entering a hidden chunk must schedule it for entity unload"
+    );
+}
+
+#[test]
+fn prepare_loaded_chunk_save_does_not_strand_fresh_chunk_in_pending() {
+    let manager = WorldEntityManager::new();
+    let chunk = ChunkPos::new(5, 5);
+
+    let dormant = entity(1, 1, DVec3::new(81.0, 64.0, 81.0));
+    assert!(
+        manager
+            .add_live_entity(dormant, EntityOwnership::ManagerOwned)
+            .is_ok()
+    );
+
+    assert!(matches!(
+        manager.prepare_loaded_chunk_save(chunk),
+        EntityChunkSaveAction::RequestLoad
+    ));
+    assert!(
+        !manager.is_chunk_pending(chunk),
+        "non-mutating capture must not leave a fresh chunk wedged in Pending"
+    );
+}
+
+#[test]
+fn unloading_hidden_chunk_preserves_vehicle_carrying_a_player() {
+    let manager = WorldEntityManager::new();
+    let chunk = ChunkPos::new(0, 0);
+    load_chunk(&manager, chunk);
+
+    let vehicle = entity(1, 1, DVec3::new(1.0, 64.0, 1.0));
+    let player = ManagerTestEntity::shared_with_type(
+        2,
+        Uuid::from_u128(2),
+        DVec3::new(1.0, 65.0, 1.0),
+        &vanilla_entities::PLAYER,
+    );
+    EntityBase::restore_passenger_relationship(&vehicle, &player);
+
+    assert!(
+        manager
+            .add_live_entity(Arc::clone(&vehicle), EntityOwnership::ManagerOwned)
+            .is_ok()
+    );
+    assert!(
+        manager
+            .add_live_entity(Arc::clone(&player), EntityOwnership::External)
+            .is_ok()
+    );
+
+    let _ = manager.update_chunk_visibility(chunk, EntityVisibility::Hidden);
+    match manager.prepare_chunk_unload(chunk) {
+        EntityChunkSaveAction::Store {
+            saveable_roots,
+            unloaded_entities,
+            ..
+        } => {
+            assert!(saveable_roots.is_empty());
+            assert!(
+                unloaded_entities.is_empty(),
+                "a vehicle with a live player passenger must not be unloaded from under the player"
+            );
+        }
+        _ => panic!("loaded hidden chunk should produce a Store unload action"),
+    }
+    assert!(manager.contains_live_entity(&vehicle));
+    assert!(manager.contains_live_entity(&player));
+}

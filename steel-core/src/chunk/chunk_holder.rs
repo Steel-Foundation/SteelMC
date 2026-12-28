@@ -40,12 +40,7 @@ use crate::entity::EntityVisibility;
 use crate::worldgen::WorldGenContext;
 use crate::{
     ChunkMap,
-    chunk::{
-        Chunk,
-        chunk_pyramid::ChunkStep,
-        full_chunk::{FullChunkPromotion, FullChunkRef},
-        status::ChunkStatus,
-    },
+    chunk::{Chunk, chunk_pyramid::ChunkStep, full_chunk::FullChunkRef, status::ChunkStatus},
 };
 
 const STATUS_NONE: u8 = u8::MAX;
@@ -840,13 +835,7 @@ impl ChunkHolder {
         let Some(chunk) = self.data.get() else {
             panic!("cannot promote an uninitialized chunk holder");
         };
-        let FullChunkPromotion {
-            chunk: full,
-            pending_entities,
-        } = chunk.promote_to_full();
-        if let Some(world) = full.get_level() {
-            world.register_loaded_chunk_entities(chunk.pos, ChunkStatus::Full, pending_entities);
-        }
+        let _ = chunk.promote_to_full();
     }
 
     /// Runs Full-load post-processing and returns the number of packed positions attempted.

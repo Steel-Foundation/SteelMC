@@ -507,15 +507,17 @@ impl AccessControl {
             Ok(raw) => match toml::from_str::<BanListFile<K>>(&raw) {
                 Ok(file) => {
                     let now = Utc::now();
-                    let entries = file
+                    let original_len = file.entries.len();
+                    let entries: FxHashMap<_, _> = file
                         .entries
                         .into_iter()
                         .filter(|entry| !entry.is_expired(now))
                         .map(|entry| (entry.target.clone(), entry))
                         .collect();
+                    let pruned = entries.len() < original_len;
                     BanList {
                         entries,
-                        dirty: DirtyRevision::clean(),
+                        dirty: DirtyRevision::from_dirty(pruned),
                     }
                 }
                 Err(e) => {
