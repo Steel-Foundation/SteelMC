@@ -5,7 +5,6 @@ use text_components::TextComponent;
 use steel_registry::packets::CURRENT_MC_PROTOCOL;
 use steel_utils::{Identifier, translations, version};
 
-use crate::GIT_HASH_SHORT;
 use crate::command::{
     brigadier::{CommandNodeBuilder, CommandSyntaxError},
     execution::{CommandSource, SteelCommandContext, SteelCommandRuntime, literal},
@@ -78,7 +77,8 @@ fn send_version(context: &SteelCommandContext<CommandSource>) -> Result<i32, Com
     };
     source.send_system_message(&TextComponent::from(stable));
     source.send_system_message(&TextComponent::plain(format!(
-        "steel_commit = {GIT_HASH_SHORT}"
+        "steel_commit = {}",
+        source.server().build_commit
     )));
     Ok(1)
 }
