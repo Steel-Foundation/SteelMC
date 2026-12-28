@@ -275,7 +275,6 @@ impl SheepEntity {
         Some(offspring)
     }
 
-    /// `Sheep.mobInteract`: shearing and dyeing come before `super`.
     fn mob_interact(&self, player: &Player, hand: InteractionHand) -> InteractionResult {
         if let Some(result) = self.shear_by_player(player, hand) {
             return result;

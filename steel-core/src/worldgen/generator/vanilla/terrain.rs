@@ -409,7 +409,6 @@ struct MaterialColumn {
     ore_vein_start: usize,
 }
 
-/// Evaluates the dimension's surface rule block by block.
 struct MaterialRule<'a, N: DimensionNoises> {
     generator: &'a VanillaGenerator<N>,
     chunk_min_x: i32,

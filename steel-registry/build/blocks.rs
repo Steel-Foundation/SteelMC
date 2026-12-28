@@ -459,7 +459,6 @@ fn generate_default_state(block: &Block) -> TokenStream {
 struct VoxelShapePool {
     // Maps the bits of a box's coordinates to its index in `box_list`.
     boxes: FxHashMap<[u64; 6], u16>,
-    // Ordered list of boxes for generation
     box_list: Vec<BlockBox>,
     // Maps sorted block-local box indices to ShapeId.
     shapes: FxHashMap<Vec<u16>, u16>,
