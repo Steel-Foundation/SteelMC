@@ -12,6 +12,7 @@ use steel_registry::chicken_sound_variant::{
     ChickenAge, ChickenSoundVariantRef, ChickenSoundVariantRegistry,
 };
 use steel_registry::chicken_variant::{ChickenVariantRef, ChickenVariantRegistry};
+use steel_registry::data_components::DataComponentMap;
 use steel_registry::data_components::vanilla_components::{CHICKEN_SOUND_VARIANT, CHICKEN_VARIANT};
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
@@ -348,6 +349,17 @@ impl ChickenEntity {
         }
     }
 
+    fn entity_collect_implicit_item_components(&self, components: &mut DataComponentMap) {
+        components.set(
+            CHICKEN_VARIANT,
+            Some(RegistryReference::new(self.variant())),
+        );
+        components.set(
+            CHICKEN_SOUND_VARIANT,
+            Some(RegistryReference::new(self.sound_variant())),
+        );
+    }
+
     fn entity_apply_implicit_item_components(&self, item_stack: &ItemStack) {
         if let Some(variant) = item_stack.get(CHICKEN_VARIANT) {
             self.set_variant(variant.value());
@@ -450,6 +462,7 @@ impl EntityTable for ChickenEntity {
     type Layer = AnimalLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         apply_implicit_item_components: Self::entity_apply_implicit_item_components,
+        collect_implicit_item_components: Self::entity_collect_implicit_item_components,
         play_step_sound: Self::entity_play_step_sound,
         is_flapping: Self::entity_is_flapping,
         on_flap: Self::entity_on_flap,

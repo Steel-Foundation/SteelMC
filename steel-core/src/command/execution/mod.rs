@@ -60,7 +60,8 @@ pub(crate) use source::{
 };
 pub(crate) use structure::StructureOrTagKey;
 pub(crate) use suggestions::{FixedSuggestionProvider, suggest_list};
-pub(crate) use text::CommandTextResolver;
+pub use text::NameResolutionActor;
+pub(crate) use text::{CommandTextResolver, NameResolutionSource};
 pub(crate) use world::WorldArgument;
 
 #[cfg(test)]

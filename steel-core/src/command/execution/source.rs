@@ -364,6 +364,36 @@ pub(crate) struct CommandSource {
 }
 
 impl CommandSource {
+    pub(super) fn for_name_resolution(
+        server: Arc<Server>,
+        world: Arc<World>,
+        entity: SharedEntity,
+        position: DVec3,
+        rotation: (f32, f32),
+    ) -> Self {
+        let authorization = CommandAuthorizationContext {
+            permission_context: PermissionContext::for_world(world.key.clone()),
+            player_permissions: None,
+            world_scope: CommandWorldScope::Domain(world.domain().to_owned().into_boxed_str()),
+        };
+        Self {
+            sender: CommandSender::Console,
+            player: None,
+            entity: Some(entity),
+            world,
+            server,
+            position,
+            rotation,
+            anchor: EntityAnchor::default(),
+            authorization,
+            sender_residence: None,
+            effective_player_residence: None,
+            callback: CommandResultCallback::empty(),
+            silent: true,
+            signing_context: None,
+        }
+    }
+
     pub(crate) fn new(sender: CommandSender, server: Arc<Server>) -> Self {
         let player = sender.get_player().cloned();
         let world = player.as_ref().map_or_else(

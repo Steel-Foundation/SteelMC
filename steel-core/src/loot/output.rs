@@ -50,27 +50,33 @@ impl LootAsyncOutput for ModifiedAsyncLootOutput<'_> {
 }
 
 /// Collects legal stack sizes after every raw modifier has completed.
+#[derive(Default)]
 pub(super) struct StackSplitter {
     pub(super) items: Vec<ItemStack>,
+}
+
+impl StackSplitter {
+    pub(super) fn push(&mut self, mut item: ItemStack) {
+        // Vanilla forwards sub-maximal stacks, including empty ones.
+        let max = item.max_stack_size();
+        if item.count() < max {
+            self.items.push(item);
+        } else {
+            while item.count() > 0 {
+                self.items.push(item.split(max));
+            }
+        }
+    }
 }
 
 impl LootAsyncOutput for StackSplitter {
     fn emit<'a>(
         &'a mut self,
         _context: &'a mut LootContext<'_>,
-        mut item: ItemStack,
+        item: ItemStack,
     ) -> LootFuture<'a> {
         Box::pin(async move {
-            // Vanilla forwards sub-maximal stacks, including empty ones. Fill
-            // removes empties after collecting and shuffling available slots.
-            let max = item.max_stack_size();
-            if item.count() < max {
-                self.items.push(item);
-            } else {
-                while item.count() > 0 {
-                    self.items.push(item.split(max));
-                }
-            }
+            self.push(item);
             Ok(())
         })
     }

@@ -60,7 +60,7 @@ impl LootTable {
     ) -> OperationResult<Vec<ItemStack>> {
         // TODO: Filter items against the world's enabled feature flags before
         // stack splitting, as vanilla's createStackSplitter does.
-        let mut output = StackSplitter { items: Vec::new() };
+        let mut output = StackSplitter::default();
         self.emit_raw_async(context, &mut output).await?;
         Ok(output.items)
     }
@@ -104,19 +104,12 @@ impl LootTable {
         &self,
         context: &mut LootContext<'_>,
     ) -> OperationResult<Vec<ItemStack>> {
-        let mut items = Vec::new();
-        self.emit_raw(context, &mut |_, mut item| {
-            let max = item.max_stack_size();
-            if item.count() < max {
-                items.push(item);
-            } else {
-                while item.count() > 0 {
-                    items.push(item.split(max));
-                }
-            }
+        let mut output = StackSplitter::default();
+        self.emit_raw(context, &mut |_, item| {
+            output.push(item);
             Ok(())
         })?;
-        Ok(items)
+        Ok(output.items)
     }
 
     /// Retains the direct table's borrowed RNG through container placement.

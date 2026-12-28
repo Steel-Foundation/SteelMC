@@ -175,7 +175,7 @@ impl CompileNumberProvider for NumberDispatcher {
         let default = self
             .default
             .as_ref()
-            .map_or_else(|| quote! { 0 }, |value| compiler.int_provider(value));
+            .map_or(quote! { 0 }, |value| compiler.int_provider(value));
         self.cases.iter().rev().fold(default, |other, case| {
             let condition = compiler.condition(Some(&case.condition));
             let value = compiler.int_provider(&case.value);

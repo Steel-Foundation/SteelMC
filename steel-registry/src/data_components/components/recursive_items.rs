@@ -189,6 +189,49 @@ impl BundleContents {
         &self.items
     }
 
+    /// Packs eligible stacks in insertion order, with the most recent stack first.
+    pub fn from_items(items: impl IntoIterator<Item = ItemStack>) -> Result<Self> {
+        let mut packed: Vec<ItemStack> = Vec::new();
+        let mut weight = CheckedFraction::ZERO;
+        for item in items {
+            if item.is_empty() {
+                continue;
+            }
+            let template = ItemStackTemplate::from_stack(&item)?;
+            let Ok(unit_weight) = bundle_item_weight(&template) else {
+                continue;
+            };
+            let amount = weight.remaining_capacity(unit_weight, item.count())?;
+            if amount == 0 {
+                continue;
+            }
+            weight = weight.add(unit_weight.multiply(amount)?)?;
+            let existing = item
+                .is_stackable()
+                .then(|| {
+                    packed
+                        .iter()
+                        .position(|stack| ItemStack::is_same_item_same_components(stack, &item))
+                })
+                .flatten();
+            let stack = if let Some(index) = existing {
+                let mut stack = packed.remove(index);
+                stack.grow(amount);
+                stack
+            } else {
+                let mut stack = item;
+                stack.set_count(amount);
+                stack
+            };
+            packed.insert(0, stack);
+        }
+        packed
+            .iter()
+            .map(ItemStackTemplate::from_stack)
+            .collect::<Result<_>>()
+            .map(Self::new)
+    }
+
     /// Validates the checked rational weight used by Vanilla's strict item-stack validation.
     pub(crate) fn validate_weight(&self) -> Result<()> {
         self.compute_weight().map(|_| ())
@@ -295,6 +338,22 @@ impl CheckedFraction {
             checked_mul(self.numerator, value / reduction)?,
             self.denominator / reduction,
         )
+    }
+
+    fn remaining_capacity(self, unit: Self, requested: i32) -> Result<i32> {
+        // Cancel common factors before multiplying, as Fraction.divideBy does.
+        let remaining = Self::new(self.denominator - self.numerator, self.denominator)?;
+        let numerator_gcd = gcd(remaining.numerator, unit.numerator);
+        let denominator_gcd = gcd(unit.denominator, remaining.denominator);
+        let numerator = checked_mul(
+            remaining.numerator / numerator_gcd,
+            unit.denominator / denominator_gcd,
+        )?;
+        let denominator = checked_mul(
+            remaining.denominator / denominator_gcd,
+            unit.numerator / numerator_gcd,
+        )?;
+        Ok(requested.min(numerator / denominator))
     }
 }
 

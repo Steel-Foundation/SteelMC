@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::EntryExpansion;
+use super::{EntryDestination, EntryExpansion};
 use crate::loot_tables::{
     Compiler, ident, identifier,
     model::{CompileEntry, Condition, Holder, LootTable, Modifier, one},
@@ -20,7 +20,11 @@ pub struct ItemEntry {
 }
 
 impl CompileEntry for ItemEntry {
-    fn compile_expansion(&self, compiler: &mut Compiler) -> EntryExpansion {
+    fn compile_expansion(
+        &self,
+        compiler: &mut Compiler,
+        destination: EntryDestination<'_>,
+    ) -> EntryExpansion {
         let Self {
             name,
             weight,
@@ -34,6 +38,7 @@ impl CompileEntry for ItemEntry {
             *weight,
             *quality,
             quote! { |ctx, output| #create },
+            destination,
         ))
     }
 }
@@ -51,7 +56,11 @@ pub struct DynamicEntry {
 }
 
 impl CompileEntry for DynamicEntry {
-    fn compile_expansion(&self, compiler: &mut Compiler) -> EntryExpansion {
+    fn compile_expansion(
+        &self,
+        compiler: &mut Compiler,
+        destination: EntryDestination<'_>,
+    ) -> EntryExpansion {
         let Self {
             name,
             weight,
@@ -70,6 +79,7 @@ impl CompileEntry for DynamicEntry {
             *weight,
             *quality,
             quote! { |ctx, output| #create },
+            destination,
         ))
     }
 }
@@ -87,7 +97,11 @@ pub struct LootTableEntry {
 }
 
 impl CompileEntry for LootTableEntry {
-    fn compile_expansion(&self, compiler: &mut Compiler) -> EntryExpansion {
+    fn compile_expansion(
+        &self,
+        compiler: &mut Compiler,
+        destination: EntryDestination<'_>,
+    ) -> EntryExpansion {
         let Self {
             value,
             weight,
@@ -113,6 +127,7 @@ impl CompileEntry for LootTableEntry {
             *weight,
             *quality,
             quote! { |ctx, output| #create },
+            destination,
         ))
     }
 }
@@ -129,12 +144,17 @@ pub struct EmptyEntry {
 }
 
 impl CompileEntry for EmptyEntry {
-    fn compile_expansion(&self, compiler: &mut Compiler) -> EntryExpansion {
+    fn compile_expansion(
+        &self,
+        compiler: &mut Compiler,
+        destination: EntryDestination<'_>,
+    ) -> EntryExpansion {
         let create = compiler.continuation(quote! { Ok(()) });
         EntryExpansion::Statements(compiler.push_candidate(
             self.weight,
             self.quality,
             quote! { |_, _| #create },
+            destination,
         ))
     }
 }
@@ -155,7 +175,11 @@ pub struct TagEntry {
 }
 
 impl CompileEntry for TagEntry {
-    fn compile_expansion(&self, compiler: &mut Compiler) -> EntryExpansion {
+    fn compile_expansion(
+        &self,
+        compiler: &mut Compiler,
+        destination: EntryDestination<'_>,
+    ) -> EntryExpansion {
         let Self {
             items,
             expand,
@@ -173,8 +197,12 @@ impl CompileEntry for TagEntry {
         let emit = compiler.emit(quote! { ItemStack::new(item) });
         if *expand {
             let create = compiler.continuation(emit);
-            let push =
-                compiler.push_candidate(*weight, *quality, quote! { move |ctx, output| #create });
+            let push = compiler.push_candidate(
+                *weight,
+                *quality,
+                quote! { move |ctx, output| #create },
+                destination,
+            );
             EntryExpansion::Statements(quote! {{
                 let Some(items) = REGISTRY.items.get_tag(&#tag) else { return ctx.unsupported(#missing_tag); };
                 for item in items { #push }
@@ -189,6 +217,7 @@ impl CompileEntry for TagEntry {
                 *weight,
                 *quality,
                 quote! { |ctx, output| #create },
+                destination,
             ))
         }
     }

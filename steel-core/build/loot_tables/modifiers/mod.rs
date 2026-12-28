@@ -8,28 +8,65 @@ use serde::{
 
 use super::{
     Compiler, Ident, TokenStream,
-    model::{Condition, ContextIntProvider, Holder},
+    model::{Condition, EntityTarget, Holder},
     quote,
+    tagged::deserialize_tagged_enum,
 };
 
+mod attributes;
 mod bonus;
+mod books;
 mod components;
+mod contents;
 mod control;
 mod count;
-mod deferred;
+mod custom_data;
+mod custom_model_data;
 mod enchanting;
+mod entity_data;
 mod exploration_map;
+mod fireworks;
+mod list_operation;
+mod lore;
+mod set_components;
 mod set_name;
+mod simple_components;
+mod stew;
+pub use attributes::SetAttributes;
 pub use bonus::ApplyBonus;
+pub use books::{SetBookCover, SetWritableBookPages, SetWrittenBookPages};
 pub use components::{
     CopyComponents, CopyState, SetDamage, SetEnchantments, SetInstrument, SetPotion,
 };
+pub use contents::{ModifyContents, SetContents};
 pub use control::{Discard, ExplosionDecay, Filtered, FurnaceSmelt, Sequence};
 pub use count::{EnchantedCountIncrease, LimitCount, SetCount, SetOminousBottleAmplifier};
-pub use deferred::{SetComponents, SetStewEffect};
+pub use custom_data::{CopyCustomData, SetCustomData};
+pub use custom_model_data::SetCustomModelData;
 pub use enchanting::{EnchantRandomly, EnchantWithLevels};
+pub use entity_data::{CopyName, FillPlayerHead};
 pub use exploration_map::ExplorationMap;
+pub use fireworks::{SetFireworkExplosion, SetFireworks};
+pub use lore::SetLore;
+pub use set_components::SetComponents;
 pub use set_name::SetName;
+pub use simple_components::{
+    SetBannerPattern, SetItem, SetLootTable, SetRandomDyes, SetRandomPotion, ToggleTooltips,
+};
+pub use stew::SetStewEffect;
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ContextSource {
+    Entity(EntityTarget),
+    BlockEntity(BlockEntitySource),
+}
+
+#[derive(Deserialize)]
+enum BlockEntitySource {
+    #[serde(rename = "block_entity")]
+    BlockEntity,
+}
 
 impl Compiler {
     pub(super) fn modifier(&mut self, modifier: Option<&Modifier>) -> Ident {
@@ -57,7 +94,7 @@ impl Compiler {
                 }
             }
         };
-        self.definitions.extend(definition);
+        self.define(definition);
         name
     }
 
@@ -116,6 +153,8 @@ macro_rules! conditioned {
 conditioned!(
     ApplyBonus,
     CopyComponents,
+    CopyCustomData,
+    CopyName,
     CopyState,
     Discard,
     EnchantRandomly,
@@ -124,18 +163,36 @@ conditioned!(
     ExplorationMap,
     ExplosionDecay,
     Filtered,
+    FillPlayerHead,
     FurnaceSmelt,
     LimitCount,
+    ModifyContents,
     Sequence,
     SetComponents,
+    SetAttributes,
+    SetBannerPattern,
+    SetBookCover,
     SetCount,
+    SetContents,
+    SetCustomData,
+    SetCustomModelData,
     SetDamage,
     SetEnchantments,
+    SetFireworkExplosion,
+    SetFireworks,
     SetInstrument,
+    SetItem,
+    SetLootTable,
+    SetLore,
     SetName,
     SetOminousBottleAmplifier,
     SetPotion,
+    SetRandomDyes,
+    SetRandomPotion,
     SetStewEffect,
+    SetWritableBookPages,
+    SetWrittenBookPages,
+    ToggleTooltips,
 );
 
 pub enum Modifier {
@@ -168,68 +225,93 @@ impl<'de> Deserialize<'de> for Modifier {
     }
 }
 
-// TODO: Add vanilla modifiers: copy_custom_data, copy_name, fill_player_head,
-// modify_contents, set_attributes, set_banner_pattern, set_book_cover, set_contents,
-// set_custom_data, set_custom_model_data, set_firework_explosion, set_fireworks,
-// set_item, set_loot_table, set_lore, set_random_dyes, set_random_potion,
-// set_writable_book_pages, set_written_book_pages, and toggle_tooltips.
 #[enum_dispatch(CompileModifier, Conditioned)]
-#[derive(Deserialize)]
-#[serde(tag = "type", deny_unknown_fields)]
 pub enum ModifierFunction {
-    #[serde(rename = "minecraft:set_count")]
     SetCount(SetCount),
-    #[serde(rename = "minecraft:explosion_decay")]
     ExplosionDecay(ExplosionDecay),
-    #[serde(rename = "minecraft:discard")]
     Discard(Discard),
-    #[serde(rename = "minecraft:apply_bonus")]
     ApplyBonus(ApplyBonus),
-    #[serde(rename = "minecraft:enchanted_count_increase")]
     EnchantedCountIncrease(EnchantedCountIncrease),
-    #[serde(rename = "minecraft:limit_count")]
     LimitCount(LimitCount),
-    #[serde(rename = "minecraft:furnace_smelt")]
     FurnaceSmelt(FurnaceSmelt),
-    #[serde(rename = "minecraft:set_ominous_bottle_amplifier")]
     SetOminousBottleAmplifier(SetOminousBottleAmplifier),
-    #[serde(rename = "minecraft:set_instrument")]
     SetInstrument(SetInstrument),
-    #[serde(rename = "minecraft:set_potion")]
     SetPotion(SetPotion),
-    #[serde(rename = "minecraft:set_damage")]
+    SetRandomPotion(SetRandomPotion),
+    SetRandomDyes(SetRandomDyes),
+    SetItem(SetItem),
+    SetLootTable(SetLootTable),
+    SetContents(SetContents),
+    ModifyContents(ModifyContents),
+    ToggleTooltips(ToggleTooltips),
+    SetBannerPattern(SetBannerPattern),
+    SetBookCover(SetBookCover),
+    SetWritableBookPages(SetWritableBookPages),
+    SetWrittenBookPages(SetWrittenBookPages),
+    SetFireworkExplosion(SetFireworkExplosion),
+    SetFireworks(SetFireworks),
+    SetLore(SetLore),
+    SetCustomModelData(SetCustomModelData),
+    SetAttributes(SetAttributes),
     SetDamage(SetDamage),
-    #[serde(rename = "minecraft:set_enchantments")]
     SetEnchantments(SetEnchantments),
-    #[serde(rename = "minecraft:filtered")]
     Filtered(Filtered),
-    #[serde(rename = "minecraft:sequence")]
     Sequence(Sequence),
-    #[serde(rename = "minecraft:copy_components")]
     CopyComponents(CopyComponents),
-    #[serde(rename = "minecraft:enchant_randomly")]
+    CopyName(CopyName),
+    FillPlayerHead(FillPlayerHead),
     EnchantRandomly(EnchantRandomly),
-    #[serde(rename = "minecraft:enchant_with_levels")]
     EnchantWithLevels(EnchantWithLevels),
-    #[serde(rename = "minecraft:copy_state")]
     CopyState(CopyState),
-    // These payloads belong to deferred gameplay codecs. Do not imply support
-    // by decoding them as a generic successful operation.
-    #[serde(rename = "minecraft:set_components")]
     SetComponents(SetComponents),
-    #[serde(rename = "minecraft:exploration_map")]
+    SetCustomData(SetCustomData),
+    CopyCustomData(CopyCustomData),
     ExplorationMap(ExplorationMap),
-    #[serde(rename = "minecraft:set_name")]
     SetName(SetName),
-    #[serde(rename = "minecraft:set_stew_effect")]
     SetStewEffect(SetStewEffect),
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StewEffect {
-    #[serde(rename = "type")]
-    _effect: String,
-    #[serde(rename = "duration")]
-    _duration: ContextIntProvider,
-}
+deserialize_tagged_enum!(ModifierFunction {
+    "minecraft:set_count" => SetCount,
+    "minecraft:explosion_decay" => ExplosionDecay,
+    "minecraft:discard" => Discard,
+    "minecraft:apply_bonus" => ApplyBonus,
+    "minecraft:enchanted_count_increase" => EnchantedCountIncrease,
+    "minecraft:limit_count" => LimitCount,
+    "minecraft:furnace_smelt" => FurnaceSmelt,
+    "minecraft:set_ominous_bottle_amplifier" => SetOminousBottleAmplifier,
+    "minecraft:set_instrument" => SetInstrument,
+    "minecraft:set_potion" => SetPotion,
+    "minecraft:set_random_potion" => SetRandomPotion,
+    "minecraft:set_random_dyes" => SetRandomDyes,
+    "minecraft:set_item" => SetItem,
+    "minecraft:set_loot_table" => SetLootTable,
+    "minecraft:set_contents" => SetContents,
+    "minecraft:modify_contents" => ModifyContents,
+    "minecraft:toggle_tooltips" => ToggleTooltips,
+    "minecraft:set_banner_pattern" => SetBannerPattern,
+    "minecraft:set_book_cover" => SetBookCover,
+    "minecraft:set_writable_book_pages" => SetWritableBookPages,
+    "minecraft:set_written_book_pages" => SetWrittenBookPages,
+    "minecraft:set_firework_explosion" => SetFireworkExplosion,
+    "minecraft:set_fireworks" => SetFireworks,
+    "minecraft:set_lore" => SetLore,
+    "minecraft:set_custom_model_data" => SetCustomModelData,
+    "minecraft:set_attributes" => SetAttributes,
+    "minecraft:set_damage" => SetDamage,
+    "minecraft:set_enchantments" => SetEnchantments,
+    "minecraft:filtered" => Filtered,
+    "minecraft:sequence" => Sequence,
+    "minecraft:copy_components" => CopyComponents,
+    "minecraft:copy_name" => CopyName,
+    "minecraft:fill_player_head" => FillPlayerHead,
+    "minecraft:enchant_randomly" => EnchantRandomly,
+    "minecraft:enchant_with_levels" => EnchantWithLevels,
+    "minecraft:copy_state" => CopyState,
+    "minecraft:set_components" => SetComponents,
+    "minecraft:set_custom_data" => SetCustomData,
+    "minecraft:copy_custom_data" => CopyCustomData,
+    "minecraft:exploration_map" => ExplorationMap,
+    "minecraft:set_name" => SetName,
+    "minecraft:set_stew_effect" => SetStewEffect,
+});

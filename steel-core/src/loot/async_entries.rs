@@ -30,7 +30,7 @@ impl AsyncLootCandidate {
         self.modifiers.push(modifier);
     }
 
-    async fn create_items(
+    pub(crate) async fn create_items(
         &self,
         context: &mut LootContext<'_>,
         output: &mut dyn LootAsyncOutput,

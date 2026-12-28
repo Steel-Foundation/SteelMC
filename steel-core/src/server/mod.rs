@@ -269,7 +269,7 @@ pub async fn test_server_with_worlds_and_config(
     for world in worlds.values() {
         *world.loot_jobs.write() = Arc::downgrade(&jobs);
     }
-    Ok(Arc::new(Server {
+    let server = Arc::new(Server {
         damage_history,
         config,
         permissions: permission_groups,
@@ -306,7 +306,9 @@ pub async fn test_server_with_worlds_and_config(
         pending_domain_switches: SyncMutex::new(Vec::new()),
         player_idle_timeout: AtomicI32::new(0),
         access_control: AccessControl::new(),
-    }))
+    });
+    server.bind_worlds();
+    Ok(server)
 }
 
 fn apply_default_spawn(player: &Arc<Player>, world: &Arc<World>, spawn: PreparedSpawn) {
@@ -595,6 +597,13 @@ impl Drop for GameTickTaskGuard {
 }
 
 impl Server {
+    fn bind_worlds(self: &Arc<Self>) {
+        let server = Arc::downgrade(self);
+        for world in self.worlds.values() {
+            *world.server.write() = std::sync::Weak::clone(&server);
+        }
+    }
+
     /// Returns the current server tick number.
     pub fn current_tick(&self) -> u64 {
         self.tick_rate_manager.read().tick_count

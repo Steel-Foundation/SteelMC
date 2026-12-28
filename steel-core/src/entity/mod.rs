@@ -1414,8 +1414,11 @@ pub(crate) fn entity_loot_ref<'a>(
             is_baby: living_entity.is_some_and(|living| living.is_baby()),
         },
         equipment: equipment.map(EntityEquipmentRef::new),
-        // TODO: Include custom name once loot contexts can snapshot entity data.
         custom_name: None,
+        player_profile: None,
+        nbt: None,
+        item_components: None,
+        text_actor: None,
         sheep_color: sheep.map(|(color, _)| color),
         sheep_sheared: sheep.map(|(_, sheared)| sheared),
         fishing_hook_open_water: entity

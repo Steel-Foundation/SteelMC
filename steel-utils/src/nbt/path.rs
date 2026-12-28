@@ -213,6 +213,44 @@ impl NbtPath {
         self.set_at(tag, 0, &value).map(|outcome| outcome.modified)
     }
 
+    /// Visits selected tags, creating missing parents and using `default` for
+    /// new targets that do not supply their own initial value.
+    pub fn modify_or_create(
+        &self,
+        tag: &mut NbtTag,
+        default: &NbtTag,
+        mut modify: impl FnMut(&mut NbtTag),
+    ) {
+        self.modify_at(tag, 0, default, &mut modify);
+    }
+
+    fn modify_at(
+        &self,
+        tag: &mut NbtTag,
+        node_index: usize,
+        default: &NbtTag,
+        modify: &mut impl FnMut(&mut NbtTag),
+    ) {
+        let Some(entry) = self.nodes.get(node_index) else {
+            modify(tag);
+            return;
+        };
+        let preferred_child = self
+            .nodes
+            .get(node_index + 1)
+            .map(|entry| entry.node.create_preferred_parent_tag());
+        // Missing branches in Vanilla's getOrCreate do not prevent mutations
+        // in sibling branches.
+        let _ = entry.node.get_or_create_tag(
+            tag,
+            preferred_child.as_ref().unwrap_or(default),
+            |child| {
+                self.modify_at(child, node_index + 1, default, modify);
+                Ok(true)
+            },
+        );
+    }
+
     fn set_at(
         &self,
         tag: &mut NbtTag,

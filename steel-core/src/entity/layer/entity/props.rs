@@ -382,6 +382,8 @@ entity_props! {
     fn apply_implicit_item_components(
         item_stack: &ItemStack,
     );
+    /// Collects the item data components exposed by this concrete entity type.
+    fn collect_implicit_item_components(components: &mut DataComponentMap);
     /// Runs when this entity causes another entity to die.
     /// The entity provided is the entity who was killed.
     fn killed_entity(

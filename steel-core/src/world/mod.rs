@@ -75,6 +75,7 @@ use crate::chunk::light::{
     LightLayer, LightSectionEmptinessChange, MAX_LIGHT_LEVEL, has_different_light_properties,
 };
 use crate::chunk::status::ChunkStatus;
+use crate::command::storage::CommandStorage;
 use crate::entity::EntityMethods as _;
 use crate::entity::ai::path::PathTypeCache;
 use crate::entity::damage::DamageHistory;
@@ -82,6 +83,7 @@ use crate::loot::{LootContext, LootLifecycle, RandomStream, random_sequences::Ra
 use crate::maps::MapStorage;
 use crate::poi::OccupationStatus;
 use crate::portal::WorldChangeRequest;
+use crate::server::Server;
 use crate::server::jobs::ServerJobQueue;
 use crate::world::game_event::{
     GameEventContext, GameEventDispatcher, GameEventListenerCount, GameEventListenerStorage,
@@ -273,6 +275,8 @@ pub struct World {
     /// Per-world saved data storage.
     pub(crate) saved_data: SavedDataManager,
     pub(crate) random_sequences: SyncRwLock<Option<Arc<RandomSequences>>>,
+    pub(crate) command_storage: SyncRwLock<Weak<CommandStorage>>,
+    pub(crate) server: SyncRwLock<Weak<Server>>,
     pub(crate) loot_random: Arc<RandomStream>,
     pub(crate) loot_lifecycle: SyncRwLock<Arc<LootLifecycle>>,
     pub(crate) maps: SyncRwLock<Arc<MapStorage>>,
@@ -472,6 +476,8 @@ impl World {
                 level_data: SyncRwLock::new(level_data),
                 saved_data,
                 random_sequences: SyncRwLock::new(None),
+                command_storage: SyncRwLock::new(Weak::new()),
+                server: SyncRwLock::new(Weak::new()),
                 loot_random: Arc::new(RandomStream::new(
                     RandomSource::Legacy(LegacyRandom::from_seed(rand::random())),
                     Arc::new(AtomicU64::new(0)),

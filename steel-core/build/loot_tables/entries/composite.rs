@@ -2,7 +2,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use serde::Deserialize;
 
-use super::EntryExpansion;
+use super::{EntryDestination, EntryExpansion};
 use crate::loot_tables::{
     Compiler,
     model::{CompileEntry, Condition, Holder, LootPoolEntry, Modifier},
@@ -17,8 +17,14 @@ pub struct AlternativesEntry {
 }
 
 impl CompileEntry for AlternativesEntry {
-    fn compile_expansion(&self, compiler: &mut Compiler) -> EntryExpansion {
-        EntryExpansion::Expression(Compiler::any(&compiler.expressions(&self.children)))
+    fn compile_expansion(
+        &self,
+        compiler: &mut Compiler,
+        destination: EntryDestination<'_>,
+    ) -> EntryExpansion {
+        EntryExpansion::Expression(Compiler::any(
+            &compiler.expressions(&self.children, destination),
+        ))
     }
 }
 
@@ -31,8 +37,14 @@ pub struct SequenceEntry {
 }
 
 impl CompileEntry for SequenceEntry {
-    fn compile_expansion(&self, compiler: &mut Compiler) -> EntryExpansion {
-        EntryExpansion::Expression(Compiler::all(&compiler.expressions(&self.children)))
+    fn compile_expansion(
+        &self,
+        compiler: &mut Compiler,
+        destination: EntryDestination<'_>,
+    ) -> EntryExpansion {
+        EntryExpansion::Expression(Compiler::all(
+            &compiler.expressions(&self.children, destination),
+        ))
     }
 }
 
@@ -45,24 +57,32 @@ pub struct GroupEntry {
 }
 
 impl CompileEntry for GroupEntry {
-    fn compile_expansion(&self, compiler: &mut Compiler) -> EntryExpansion {
+    fn compile_expansion(
+        &self,
+        compiler: &mut Compiler,
+        destination: EntryDestination<'_>,
+    ) -> EntryExpansion {
         if let [child] = self.children.as_slice() {
-            return compiler.entry(child);
+            return compiler.entry(child, destination);
         }
         let children = self
             .children
             .iter()
-            .map(|child| compiler.entry(child).into_statements())
+            .map(|child| compiler.entry(child, destination).into_statements())
             .collect::<Vec<_>>();
         EntryExpansion::Statements(quote! { #(#children)* })
     }
 }
 
 impl Compiler {
-    fn expressions(&mut self, children: &[LootPoolEntry]) -> Vec<TokenStream> {
+    fn expressions(
+        &mut self,
+        children: &[LootPoolEntry],
+        destination: EntryDestination<'_>,
+    ) -> Vec<TokenStream> {
         children
             .iter()
-            .map(|child| self.entry(child).into_expression())
+            .map(|child| self.entry(child, destination).into_expression())
             .collect()
     }
 }

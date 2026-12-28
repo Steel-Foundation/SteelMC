@@ -445,6 +445,7 @@ mod model;
 mod parser;
 mod suggestions;
 
+pub(super) use model::SelectorEntityPosition;
 use model::create_delta_aabb;
 pub(crate) use parser::*;
 pub(crate) use suggestions::*;

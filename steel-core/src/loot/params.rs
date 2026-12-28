@@ -3,11 +3,18 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+use simdnbt::owned::NbtCompound;
+use text_components::TextComponent;
 
-use steel_registry::{DyeColor, entity_variant::MooshroomVariant, equipment::EquipmentSlot};
+use steel_registry::{
+    DyeColor, GameProfile, data_components::DataComponentMap, entity_variant::MooshroomVariant,
+    equipment::EquipmentSlot,
+};
 use steel_utils::{Identifier, random::Random};
 
-use super::{EntityEquipmentRef, EntityEquipmentSlots, EntityRef, EntityRefFlags, LootContext};
+use super::{
+    EntityEquipmentRef, EntityEquipmentSlots, EntityRef, EntityRefFlags, LootContext, LootTextActor,
+};
 use crate::{
     entity::{Entity, entity_loot_ref, loot_equipment},
     world::World,
@@ -18,7 +25,11 @@ pub struct LootEntitySnapshot {
     entity_type: Option<Identifier>,
     flags: EntityRefFlags,
     equipment: Option<EntityEquipmentSlots>,
-    custom_name: Option<String>,
+    custom_name: Option<TextComponent>,
+    player_profile: Option<GameProfile>,
+    nbt: Option<NbtCompound>,
+    item_components: Option<DataComponentMap>,
+    text_actor: Option<LootTextActor>,
     sheep_color: Option<DyeColor>,
     sheep_sheared: Option<bool>,
     fishing_hook_open_water: Option<bool>,
@@ -47,7 +58,14 @@ impl LootEntitySnapshot {
             entity_type: entity.entity_type.cloned(),
             flags: entity.flags,
             equipment,
-            custom_name: entity.custom_name.map(str::to_owned),
+            custom_name: entity.custom_name(),
+            player_profile: entity.player_profile().cloned(),
+            nbt: entity.nbt_for_data_compare(),
+            item_components: entity.item_components(),
+            text_actor: entity
+                .text_actor
+                .cloned()
+                .or_else(|| entity.entity.and_then(LootTextActor::capture)),
             sheep_color: entity.sheep_color,
             sheep_sheared: entity.sheep_sheared,
             fishing_hook_open_water: entity.fishing_hook_open_water,
@@ -56,13 +74,17 @@ impl LootEntitySnapshot {
         }
     }
 
-    fn as_ref(&self) -> EntityRef<'_> {
+    pub(super) fn as_ref(&self) -> EntityRef<'_> {
         EntityRef {
             entity: None,
             entity_type: self.entity_type.as_ref(),
             flags: self.flags,
             equipment: self.equipment.as_ref().map(EntityEquipmentRef::new),
-            custom_name: self.custom_name.as_deref(),
+            custom_name: self.custom_name.as_ref(),
+            player_profile: self.player_profile.as_ref(),
+            nbt: self.nbt.as_ref(),
+            item_components: self.item_components.as_ref(),
+            text_actor: self.text_actor.as_ref(),
             sheep_color: self.sheep_color,
             sheep_sheared: self.sheep_sheared,
             fishing_hook_open_water: self.fishing_hook_open_water,

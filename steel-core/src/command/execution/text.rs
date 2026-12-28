@@ -1,6 +1,8 @@
 //! Resolution of command-context text components.
 
-use simdnbt::owned::NbtTag;
+use std::{borrow::Cow, ptr, sync::Arc};
+
+use simdnbt::owned::{NbtCompound, NbtTag};
 use text_components::{
     TextComponent,
     content::{Content, NbtSource, Object, Resolvable},
@@ -11,12 +13,17 @@ use text_components::{
 
 use steel_utils::{Identifier, nbt::parse_nbt_path, text::command_nbt_component, translations};
 
-use super::{CommandSource, coordinates::parse_block_pos, selector::parse_entity_selector_text};
+use super::{
+    CommandSource,
+    coordinates::parse_block_pos,
+    selector::{EntitySelector, SelectorEntityPosition, parse_entity_selector_text},
+};
 use crate::entity::prelude::*;
 use crate::{
     command::brigadier::{CommandSyntaxError, StringReader},
-    entity::Entity,
+    entity::{Entity, SharedEntity},
     scoreboard::ScoreHolder,
+    world::World,
 };
 
 pub(crate) trait CommandTextResolutionSource {
@@ -38,14 +45,14 @@ pub(crate) trait CommandTextResolutionSource {
 /// Resolves selectors, scores, and NBT against one command source.
 pub(crate) struct CommandTextResolver<'a, S: ?Sized = CommandSource> {
     source: &'a S,
-    default_scoreboard_name: Option<String>,
+    default_scoreboard_name: Option<Cow<'a, str>>,
 }
 
 impl<'a> CommandTextResolver<'a, CommandSource> {
     pub(crate) fn with_entity_override(source: &'a CommandSource, entity: &dyn Entity) -> Self {
         Self {
             source,
-            default_scoreboard_name: Some(entity.scoreboard_name()),
+            default_scoreboard_name: Some(Cow::Owned(entity.scoreboard_name())),
         }
     }
 }
@@ -120,7 +127,7 @@ where
         if holder == "*"
             && let Some(default_name) = &self.default_scoreboard_name
         {
-            default_name.clone_into(&mut holder);
+            default_name.as_ref().clone_into(&mut holder);
         }
 
         Ok(self
@@ -180,6 +187,163 @@ where
             }
         }
         Ok(join_components(values, &separator))
+    }
+}
+
+/// Entity state used to construct a command text source, including the pose
+/// and name captured when a deferred gameplay operation starts.
+#[derive(Clone)]
+pub struct NameResolutionActor {
+    entity: SharedEntity,
+    domain: Option<Box<str>>,
+    position: SelectorEntityPosition,
+    display_name: TextComponent,
+    scoreboard_name: String,
+}
+
+impl NameResolutionActor {
+    pub(crate) fn capture(entity: &dyn Entity) -> Option<Self> {
+        Some(Self {
+            entity: entity.base().shared()?,
+            domain: entity
+                .level()
+                .map(|level| level.domain().to_owned().into_boxed_str()),
+            position: SelectorEntityPosition {
+                position: entity.position(),
+                rotation: entity.rotation(),
+                bounds: entity.bounding_box(),
+            },
+            display_name: entity.display_name(),
+            scoreboard_name: entity.scoreboard_name(),
+        })
+    }
+}
+
+/// Read-only, domain-bound component resolution using an actual entity source.
+pub(crate) struct NameResolutionSource<'a> {
+    command: CommandSource,
+    actor: Cow<'a, NameResolutionActor>,
+    captured_nbt: Option<&'a NbtCompound>,
+}
+
+impl<'a> NameResolutionSource<'a> {
+    pub(crate) fn new(
+        world: &World,
+        actor: Cow<'a, NameResolutionActor>,
+        captured_nbt: Option<&'a NbtCompound>,
+    ) -> Result<Self, CommandSyntaxError> {
+        if actor
+            .domain
+            .as_deref()
+            .is_some_and(|domain| domain != world.domain())
+            || actor
+                .entity
+                .level()
+                .is_some_and(|level| level.domain() != world.domain())
+        {
+            return Err(CommandSyntaxError::dynamic(
+                "Text resolution entity is in another domain",
+            ));
+        }
+        let server =
+            world.server.read().upgrade().ok_or_else(|| {
+                CommandSyntaxError::dynamic("Text resolution world has no server")
+            })?;
+        let level = server
+            .worlds
+            .get(&world.key)
+            .filter(|level| ptr::eq(world, level.as_ref()))
+            .ok_or_else(|| CommandSyntaxError::dynamic("Text resolution world is unavailable"))?;
+        let command = CommandSource::for_name_resolution(
+            Arc::clone(&server),
+            Arc::clone(level),
+            Arc::clone(&actor.entity),
+            actor.position.position,
+            actor.position.rotation,
+        );
+        Ok(Self {
+            command,
+            actor,
+            captured_nbt,
+        })
+    }
+
+    pub(crate) fn resolve(
+        &self,
+        text: &TextComponent,
+    ) -> Result<TextComponent, CommandSyntaxError> {
+        text.try_resolve(&CommandTextResolver {
+            source: self,
+            default_scoreboard_name: Some(Cow::Borrowed(&self.actor.scoreboard_name)),
+        })
+    }
+
+    fn select(&self, selector: &EntitySelector) -> Result<Vec<SharedEntity>, CommandSyntaxError> {
+        selector.find_for_name_resolution(&self.command, &self.actor.entity, self.actor.position)
+    }
+}
+
+impl CommandTextResolutionSource for NameResolutionSource<'_> {
+    fn selector_display_names(
+        &self,
+        selector: &str,
+    ) -> Result<Vec<TextComponent>, CommandSyntaxError> {
+        Ok(self
+            .select(&parse_entity_selector_text(selector)?)?
+            .into_iter()
+            .map(|entity| {
+                if Arc::ptr_eq(&entity, &self.actor.entity) {
+                    self.actor.display_name.clone()
+                } else {
+                    entity.display_name()
+                }
+            })
+            .collect())
+    }
+
+    fn score_selector_names(
+        &self,
+        selector: &str,
+    ) -> Result<Option<Vec<String>>, CommandSyntaxError> {
+        let Ok(selector) = parse_entity_selector_text(selector) else {
+            return Ok(None);
+        };
+        Ok(Some(
+            self.select(&selector)?
+                .into_iter()
+                .map(|entity| {
+                    if Arc::ptr_eq(&entity, &self.actor.entity) {
+                        self.actor.scoreboard_name.clone()
+                    } else {
+                        entity.scoreboard_name()
+                    }
+                })
+                .collect(),
+        ))
+    }
+
+    fn score(&self, holder: &str, objective: &str) -> Result<Option<i32>, CommandSyntaxError> {
+        self.command.score(holder, objective)
+    }
+
+    fn nbt_source(&self, source: &NbtSource) -> Result<Vec<NbtTag>, CommandSyntaxError> {
+        let NbtSource::Entity(selector) = source else {
+            return self.command.nbt_source(source);
+        };
+        Ok(self
+            .select(&parse_entity_selector_text(selector)?)?
+            .into_iter()
+            .map(|entity| {
+                let captured = self
+                    .captured_nbt
+                    .filter(|_| Arc::ptr_eq(&entity, &self.actor.entity));
+                NbtTag::Compound(
+                    captured
+                        .cloned()
+                        .unwrap_or_else(|| entity.nbt_for_data_compare()),
+                )
+            })
+            .collect())
     }
 }
 
@@ -390,7 +554,7 @@ fn validate_resolvable_syntax(resolvable: &Resolvable) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::{borrow::Cow, collections::BTreeMap};
 
     use simdnbt::owned::{NbtCompound, NbtList};
     use text_components::{
@@ -453,11 +617,11 @@ mod tests {
 
     fn resolver<'a>(
         source: &'a TestSource,
-        default_scoreboard_name: Option<&str>,
+        default_scoreboard_name: Option<&'a str>,
     ) -> CommandTextResolver<'a, TestSource> {
         CommandTextResolver {
             source,
-            default_scoreboard_name: default_scoreboard_name.map(str::to_owned),
+            default_scoreboard_name: default_scoreboard_name.map(Cow::Borrowed),
         }
     }
 

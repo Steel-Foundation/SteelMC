@@ -7,11 +7,62 @@ use std::{
 use futures::executor::block_on;
 use glam::DVec3;
 
-use steel_registry::{init_vanilla_registry, item_stack::ItemStack, vanilla_items};
-use steel_utils::random::{Random, legacy_random::LegacyRandom};
+use steel_registry::{RegistryExt, init_vanilla_registry, item_stack::ItemStack, vanilla_items};
+use steel_utils::{
+    BlockPos, ChunkPos, Identifier,
+    random::{Random, legacy_random::LegacyRandom},
+};
 
 use super::{vanilla::fixtures, *};
-use crate::{bootstrap::init_globals, test_support::fresh_test_world};
+use crate::{
+    bootstrap::init_globals,
+    test_support::{fresh_test_world, insert_ready_full_chunk},
+};
+
+#[test]
+fn all_vanilla_chest_tables_generate_with_a_container_context() {
+    init_globals();
+    let fixture = fresh_test_world("all_chest_loot_tables");
+    let world = &fixture.world;
+    let _holder = insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+    let origin = BlockPos::new(8, 70, 8).get_center();
+    let registry = LootTableBehaviorRegistry::new();
+    let tables = (0..LOOT_TABLES.len())
+        .filter_map(|id| LOOT_TABLES.by_id(id))
+        .filter(|table| table.param_set == Identifier::vanilla_static("chest"))
+        .collect::<Vec<_>>();
+    assert!(!tables.is_empty());
+    for table in tables {
+        for seed in 0..64 {
+            let mut rng = LegacyRandom::from_seed(seed);
+            let mut context = LootContext::new(&mut rng)
+                .with_world(world)
+                .with_origin(origin);
+            let items = block_on(table.get_random_items_async(&mut context))
+                .unwrap_or_else(|error| panic!("{} seed {seed}: {error}", table.key));
+            if registry.functions.contains_key(&table.key) {
+                let mut direct_rng = LegacyRandom::from_seed(seed);
+                let mut direct = LootContext::new(&mut direct_rng)
+                    .with_world(world)
+                    .with_origin(origin);
+                assert_eq!(
+                    table
+                        .get_random_items(&mut direct)
+                        .expect("direct chest loot"),
+                    items,
+                    "{} seed {seed}",
+                    table.key
+                );
+                assert_eq!(
+                    rng.next_i64(),
+                    direct_rng.next_i64(),
+                    "{} seed {seed}",
+                    table.key
+                );
+            }
+        }
+    }
+}
 
 fn tables() -> LootTableBehaviorRegistry {
     init_vanilla_registry();

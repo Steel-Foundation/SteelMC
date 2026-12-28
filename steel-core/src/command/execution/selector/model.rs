@@ -8,6 +8,13 @@ enum PlayerSelection {
     OnlineProfile,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::command::execution) struct SelectorEntityPosition {
+    pub position: DVec3,
+    pub rotation: (f32, f32),
+    pub bounds: WorldAabb,
+}
+
 impl EntitySelector {
     pub(super) fn new(
         kind: SelectorKind,
@@ -131,7 +138,7 @@ impl EntitySelector {
                     return Ok(Vec::new());
                 };
                 if selected_player_world(server, player, selection).is_some()
-                    && self.matches_entity(player.as_ref(), position, aabb, source)?
+                    && self.matches_entity(player.as_ref(), position, aabb, source, None)?
                 {
                     vec![Arc::clone(player)]
                 } else {
@@ -144,7 +151,7 @@ impl EntitySelector {
         if !matches!(self.kind, SelectorKind::Selector(SelectorType::SelfEntity)) {
             let mut filtered = Vec::new();
             for player in players {
-                if self.matches_entity(player.as_ref(), position, aabb, source)? {
+                if self.matches_entity(player.as_ref(), position, aabb, source, None)? {
                     filtered.push(player);
                     if self.stops_filtering_after_match_count(filtered.len()) {
                         break;
@@ -187,7 +194,7 @@ impl EntitySelector {
                 let Some(entity) = source.entity() else {
                     return Ok(Vec::new());
                 };
-                if self.matches_entity(entity.as_ref(), position, aabb, source)? {
+                if self.matches_entity(entity.as_ref(), position, aabb, source, None)? {
                     vec![Arc::clone(entity)]
                 } else {
                     Vec::new()
@@ -204,7 +211,7 @@ impl EntitySelector {
         if !matches!(self.kind, SelectorKind::Selector(SelectorType::SelfEntity)) {
             let mut filtered = Vec::new();
             for entity in entities {
-                if self.matches_entity(entity.as_ref(), position, aabb, source)? {
+                if self.matches_entity(entity.as_ref(), position, aabb, source, None)? {
                     filtered.push(entity);
                     if self.stops_filtering_after_match_count(filtered.len()) {
                         break;
@@ -215,6 +222,33 @@ impl EntitySelector {
         }
         self.sort_and_limit_entities(position, &mut entities);
         Ok(entities)
+    }
+
+    pub(in crate::command::execution) fn find_for_name_resolution(
+        &self,
+        source: &CommandSource,
+        actor: &SharedEntity,
+        actor_position: SelectorEntityPosition,
+    ) -> Result<Vec<SharedEntity>, CommandSyntaxError> {
+        if !self.current_entity {
+            return self.find_entities(source);
+        }
+        self.check_selector_permission(source)?;
+        let position = selector_position(self, source);
+        let bounds = self.absolute_aabb(position);
+        if (self.includes_entities || actor.cast::<Player>().is_some())
+            && self.matches_entity(
+                actor.as_ref(),
+                position,
+                bounds,
+                source,
+                Some(actor_position),
+            )?
+        {
+            Ok(vec![Arc::clone(actor)])
+        } else {
+            Ok(Vec::new())
+        }
     }
 
     fn check_selector_permission(&self, source: &CommandSource) -> Result<(), CommandSyntaxError> {
@@ -311,16 +345,25 @@ impl EntitySelector {
         position: DVec3,
         aabb: Option<WorldAabb>,
         source: &CommandSource,
+        captured: Option<SelectorEntityPosition>,
     ) -> Result<bool, CommandSyntaxError> {
-        if let Some(aabb) = aabb
-            && !aabb.intersects(entity.bounding_box())
-        {
-            return Ok(false);
+        if let Some(aabb) = aabb {
+            let bounds = match captured {
+                Some(pose) => pose.bounds,
+                None => entity.bounding_box(),
+            };
+            if !aabb.intersects(bounds) {
+                return Ok(false);
+            }
         }
-        if let Some(distance) = self.distance
-            && !distance.matches_squared(entity.position().distance_squared(position))
-        {
-            return Ok(false);
+        if let Some(distance) = self.distance {
+            let entity_position = match captured {
+                Some(pose) => pose.position,
+                None => entity.position(),
+            };
+            if !distance.matches_squared(entity_position.distance_squared(position)) {
+                return Ok(false);
+            }
         }
         if let Some(level) = self.level {
             let Some(player) = entity.cast::<Player>() else {
@@ -330,13 +373,17 @@ impl EntitySelector {
                 return Ok(false);
             }
         }
+        let rotation = || match captured {
+            Some(pose) => pose.rotation,
+            None => entity.rotation(),
+        };
         if let Some(range) = self.x_rotation
-            && !range.matches_rotation(entity.rotation().1)
+            && !range.matches_rotation(rotation().1)
         {
             return Ok(false);
         }
         if let Some(range) = self.y_rotation
-            && !range.matches_rotation(entity.rotation().0)
+            && !range.matches_rotation(rotation().0)
         {
             return Ok(false);
         }

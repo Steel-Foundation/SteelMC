@@ -1,13 +1,62 @@
 //! Shared operations used by compiled item modifier functions.
-use steel_registry::recipe::{SingleItemRecipeInput, vanilla_recipe_types};
-use steel_registry::{
-    REGISTRY,
-    data_components::vanilla_components::{POTION_CONTENTS, PotionContents},
-    enchantment::Enchantment,
-    item_stack::ItemStack,
-    potion::PotionRef,
+use std::io::Cursor;
+
+use simdnbt::{FromNbtTag, borrow::read_tag};
+
+use steel_registry::REGISTRY;
+use steel_registry::data_components::DataComponentPatch;
+use steel_registry::data_components::components::{SuspiciousStewEffect, SuspiciousStewEffects};
+use steel_registry::data_components::vanilla_components::{
+    POTION_CONTENTS, PotionContents, SUSPICIOUS_STEW_EFFECTS,
 };
-use steel_utils::{Identifier, random::Random};
+use steel_registry::enchantment::Enchantment;
+use steel_registry::item_stack::ItemStack;
+use steel_registry::mob_effect::MobEffectRef;
+use steel_registry::potion::PotionRef;
+use steel_registry::recipe::{SingleItemRecipeInput, vanilla_recipe_types};
+use steel_utils::{Identifier, TICKS_PER_SECOND, random::Random};
+
+use super::{LootContext, LootContextEntity};
+use crate::behavior::MOB_EFFECT_BEHAVIORS;
+
+pub(super) fn copy_entity_components(
+    context: &LootContext<'_>,
+    item: &mut ItemStack,
+    target: LootContextEntity,
+    include: Option<&[Identifier]>,
+    exclude: &[Identifier],
+) {
+    if let Some(components) = context
+        .get_entity(target)
+        .and_then(|entity| entity.item_components())
+    {
+        item.apply_components(components, |key| {
+            !exclude.contains(key) && include.is_none_or(|include| include.contains(key))
+        });
+    }
+}
+
+pub(super) fn decode_component_patch(bytes: &[u8]) -> Option<DataComponentPatch> {
+    let tag = read_tag(&mut Cursor::new(bytes)).ok()?;
+    DataComponentPatch::from_nbt_tag(tag.as_tag())
+}
+
+pub(super) fn add_stew_effect(item: &mut ItemStack, effect: MobEffectRef, duration: i32) {
+    let duration = if MOB_EFFECT_BEHAVIORS
+        .get_behavior(effect)
+        .as_instantaneous()
+        .is_some()
+    {
+        duration
+    } else {
+        duration.wrapping_mul(TICKS_PER_SECOND)
+    };
+    let mut effects = item
+        .get(SUSPICIOUS_STEW_EFFECTS)
+        .map_or_else(Vec::new, |effects| effects.effects().to_vec());
+    effects.push(SuspiciousStewEffect::new(effect, duration));
+    item.set(SUSPICIOUS_STEW_EFFECTS, SuspiciousStewEffects::new(effects));
+}
 
 pub(super) fn set_enchantment(item: &mut ItemStack, key: Identifier, level: i32, add: bool) {
     let Some(enchantments) = item.get_enchantments_for_crafting() else {
