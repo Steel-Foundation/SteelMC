@@ -866,6 +866,48 @@ impl WorldEntityManager {
         chunks.into_iter().collect()
     }
 
+    /// Finds columns whose live entities cannot be saved until their stored column is loaded,
+    /// ignoring `skipped`.
+    ///
+    /// Marks columns nobody is loading yet as pending and returns them as the first value, which
+    /// the caller must load. The second value holds every column still being loaded.
+    pub(crate) fn request_loads_for_save(
+        &self,
+        skipped: &FxHashSet<ChunkPos>,
+    ) -> (Vec<ChunkPos>, FxHashSet<ChunkPos>) {
+        let mut state = self.state.write();
+        let mut needs_load = Vec::new();
+        let mut pending = FxHashSet::default();
+        let candidates: Vec<ChunkPos> = state
+            .by_chunk
+            .keys()
+            .copied()
+            .filter(|pos| {
+                !skipped.contains(pos)
+                    && state.chunk_load_status.get(pos) != Some(&EntityChunkLoadStatus::Loaded)
+            })
+            .collect();
+        for pos in candidates {
+            let has_saveable = Self::entity_ids_in_chunk_order(&state, pos)
+                .into_iter()
+                .any(|id| {
+                    state
+                        .live_by_id
+                        .get(id)
+                        .is_some_and(EntityEntry::should_save)
+                });
+            if !has_saveable {
+                continue;
+            }
+            pending.insert(pos);
+            if let Entry::Vacant(entry) = state.chunk_load_status.entry(pos) {
+                entry.insert(EntityChunkLoadStatus::Pending);
+                needs_load.push(pos);
+            }
+        }
+        (needs_load, pending)
+    }
+
     /// Prepares one hidden chunk column for entity unload and persistence.
     pub(crate) fn prepare_chunk_unload(&self, pos: ChunkPos) -> EntityChunkSaveAction {
         let mut state = self.state.write();

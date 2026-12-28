@@ -475,12 +475,24 @@ fn save_all_chunks_waits_for_earlier_unload_batches_without_starving_on_later_on
         tokio::pin!(save_fut);
 
         // First poll advances save_all_chunks through cutoff capture and registers it waiting on
-        // `earlier` (since loot barrier and light queue are immediately idle).
+        // `earlier`.
         let mut cx = Context::from_waker(Waker::noop());
         assert!(
             matches!(save_fut.as_mut().poll(&mut cx), Poll::Pending),
             "save_all_chunks must wait while an earlier unload save batch is still in flight"
         );
+
+        // `earlier` may still need the loot barrier for its fallback saves, so waiting loot must
+        // not be stuck behind this save.
+        let lifecycle = Arc::clone(&world.loot_lifecycle.read());
+        {
+            let loot = lifecycle.enter();
+            tokio::pin!(loot);
+            assert!(
+                loot.as_mut().poll(&mut cx).is_ready(),
+                "save_all_chunks must not hold the loot barrier while it waits for unload saves"
+            );
+        }
 
         let later = world.chunk_map.in_flight_unload_saves.begin();
 
