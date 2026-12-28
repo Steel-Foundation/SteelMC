@@ -279,24 +279,18 @@ impl RegionTable {
         Self { entries }
     }
 
-    /// Finds the first contiguous range of `sectors_needed` sectors that overlaps neither
-    /// `self` nor any of the `pinned` tables a reader could still find on disk after a crash.
+    /// Finds the first contiguous range of `sectors_needed` free sectors that does not overlap
+    /// any live entry in `self`.
     #[must_use]
-    pub fn find_free_sectors(&self, pinned: &[&Self], sectors_needed: u32) -> Option<u32> {
+    pub fn find_free_sectors(&self, sectors_needed: u32) -> Option<u32> {
         if sectors_needed == 0 {
             return Some(FIRST_DATA_SECTOR);
         }
 
         let mut used_ranges: Vec<(u32, u32)> = Vec::new();
-        for (index, &current) in self.entries.iter().enumerate() {
-            if current.exists() {
-                used_ranges.push((current.sector_offset, current.end_sector()?));
-            }
-            for table in pinned {
-                let on_disk = table.entries[index];
-                if on_disk.exists() && on_disk != current {
-                    used_ranges.push((on_disk.sector_offset, on_disk.end_sector()?));
-                }
+        for &entry in &self.entries {
+            if entry.exists() {
+                used_ranges.push((entry.sector_offset, entry.end_sector()?));
             }
         }
         used_ranges.sort_unstable();
@@ -1329,34 +1323,21 @@ mod tests {
     }
 
     #[test]
-    fn free_sector_search_reuses_gaps_and_respects_committed_cow() {
+    fn free_sector_search_reuses_gaps_and_freed_sectors() {
         const GAP: u32 = 5;
         let first_entry = RegionEntry::new(FIRST_DATA_SECTOR, SECTOR_SIZE as u32 + 1, 0);
         let gap_start = FIRST_DATA_SECTOR + 2;
         let last_entry = RegionEntry::new(gap_start + GAP, SECTOR_SIZE as u32, 0);
 
         let mut table = RegionTable::new();
-        assert_eq!(
-            table.find_free_sectors(&[&table], 1),
-            Some(FIRST_DATA_SECTOR)
-        );
+        assert_eq!(table.find_free_sectors(1), Some(FIRST_DATA_SECTOR));
 
         table.entries[0] = first_entry;
         table.entries[1] = last_entry;
-        assert_eq!(table.find_free_sectors(&[&table], GAP), Some(gap_start));
-        assert_eq!(
-            table.find_free_sectors(&[&table], GAP + 1),
-            last_entry.end_sector()
-        );
+        assert_eq!(table.find_free_sectors(GAP), Some(gap_start));
+        assert_eq!(table.find_free_sectors(GAP + 1), last_entry.end_sector());
 
-        // Deleting entry[1] must not reuse its sectors while `committed` still references them.
-        let committed = table.clone();
         table.entries[1] = RegionEntry::empty();
-        assert_eq!(
-            table.find_free_sectors(&[&committed], GAP + 1),
-            last_entry.end_sector()
-        );
-        // Once committed matches `table`, the freed trailing sectors are reusable.
-        assert_eq!(table.find_free_sectors(&[&table], GAP + 1), Some(gap_start));
+        assert_eq!(table.find_free_sectors(GAP + 1), Some(gap_start));
     }
 }

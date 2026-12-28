@@ -369,13 +369,8 @@ impl RegionManager {
                         "creating a chunk region returned no handle",
                     ));
                 };
-                core.restore_unsynced_state(region_pos, &mut uncached_handle);
-                let write_result =
-                    core.write_entry_locked(&mut uncached_handle, index, compressed, flags);
-                if uncached_handle.needs_sync {
-                    core.record_closed_region_unsynced(region_pos, uncached_handle.committed_table);
-                }
-                write_result?;
+                core.write_entry_locked(&mut uncached_handle, index, compressed, flags)?;
+                core.mark_closed_region_unsynced(region_pos);
             }
             self.queue.finish(pos, seq);
             Ok(())

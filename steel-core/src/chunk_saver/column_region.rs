@@ -616,58 +616,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rewriting_a_synced_column_preserves_durable_sectors_until_synced() {
-        const THREE_COPIES: u64 = 3;
-        let directory = test_directory("durable-cow");
-        let pos = ChunkPos::new(0, 0);
-        let region_path = directory.join(RegionPos::from_chunk(0, 0).filename());
-        let store = ColumnRegionStore::new(&directory, *b"STLT", 1);
-
-        store
-            .save_column_sync(pos, b"durable-v0")
-            .expect("initial column should save");
-        store
-            .flush_all(SaveDurability::Synced)
-            .await
-            .expect("initial sync should succeed");
-        let durable_sector = std_fs::read(&region_path).expect("region bytes")
-            [REGION_HEADER_END..REGION_HEADER_END + SECTOR_SIZE]
-            .to_vec();
-
-        // Repeated unsynced rewrites must not overwrite the durably synced sector, while still
-        // reusing their own superseded uncommitted sectors (bounded to 3 copies).
-        for generation in 1..10_u8 {
-            store
-                .save_column_sync(pos, &[generation])
-                .expect("column rewrite should save");
-        }
-        let after_rewrites = std_fs::read(&region_path).expect("region bytes");
-        assert_eq!(
-            &after_rewrites[REGION_HEADER_END..REGION_HEADER_END + SECTOR_SIZE],
-            durable_sector.as_slice(),
-            "durable sectors must remain intact before the replacement table is synced"
-        );
-        assert!(
-            after_rewrites.len() as u64
-                <= REGION_HEADER_END as u64 + THREE_COPIES * SECTOR_SIZE as u64
-        );
-        assert_eq!(
-            store.load_column_sync(pos).expect("column should load"),
-            Some(vec![9])
-        );
-
-        store
-            .flush_all(SaveDurability::Synced)
-            .await
-            .expect("sync should commit latest entry");
-        store.close_all().await.expect("store should close");
-
-        fs::remove_dir_all(directory)
-            .await
-            .expect("test directory should be removable");
-    }
-
-    #[tokio::test]
     async fn rewriting_a_column_reuses_its_freed_sectors() {
         const TWO_COPIES: u64 = 2;
         let directory = test_directory("rewrite");
