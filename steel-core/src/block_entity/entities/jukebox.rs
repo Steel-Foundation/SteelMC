@@ -144,7 +144,8 @@ impl JukeboxBlockEntity {
 
     fn next_playlist_position(container: &dyn Container, previous: Option<i32>) -> Option<usize> {
         let size = i64::try_from(container.get_container_size()).ok()?;
-        let start = i64::from(previous.unwrap_or(NO_PLAYLIST_POSITION)).clamp(-1, size);
+        let start = i64::from(previous.unwrap_or(NO_PLAYLIST_POSITION))
+            .clamp(i64::from(NO_PLAYLIST_POSITION), size);
 
         (1..=size)
             .map(|offset| ((start + offset) % size) as usize)

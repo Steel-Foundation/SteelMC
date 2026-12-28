@@ -1,10 +1,11 @@
 use std::{collections::BTreeSet, io, sync::Arc};
 
+use steel_math::chebyshev_distance;
 use steel_utils::ChunkPos;
 
 use super::tile::{
-    ChunkNode, MAX_DEPENDENCY_RADIUS, ReadyStep, RegionTile, RegionTiles, Ring, chebyshev_distance,
-    dependency_radius, local_index,
+    ChunkNode, MAX_DEPENDENCY_RADIUS, ReadyStep, RegionTile, RegionTiles, Ring, dependency_radius,
+    local_index,
 };
 use crate::chunk::{
     chunk_holder::{ChunkHolder, ChunkSaveDependency},
@@ -224,7 +225,7 @@ impl DagState {
                 .nodes_within(pos, MAX_DEPENDENCY_RADIUS)
                 .any(|(dependent, node)| {
                     node.has_unfinished_work()
-                        && chebyshev_distance(dependent, pos)
+                        && chebyshev_distance(dependent.0.x, dependent.0.y, pos.0.x, pos.0.y)
                             <= dependency_radius(node.target_status)
                         && (self.failed_loads == 0 || node.holder.generation_load_error().is_none())
                 })
@@ -381,7 +382,8 @@ impl DagState {
     fn propagate_load_error(&self, failed_pos: ChunkPos, error: &Arc<io::Error>) {
         for (pos, node) in self.tiles.nodes_within(failed_pos, MAX_DEPENDENCY_RADIUS) {
             if node.has_unfinished_work()
-                && chebyshev_distance(pos, failed_pos) <= dependency_radius(node.target_status)
+                && chebyshev_distance(pos.0.x, pos.0.y, failed_pos.0.x, failed_pos.0.y)
+                    <= dependency_radius(node.target_status)
             {
                 node.holder.record_generation_load_error(Arc::clone(error));
             }

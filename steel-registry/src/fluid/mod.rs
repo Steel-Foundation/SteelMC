@@ -39,8 +39,6 @@ impl Fluid {
 
 pub type FluidRef = &'static Fluid;
 
-/// A fluid state instance.
-///
 /// Registered block states cache this value in their immutable state metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FluidState {

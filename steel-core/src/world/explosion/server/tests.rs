@@ -279,7 +279,6 @@ impl NetworkConnection for RecordingConnection {
     }
 }
 
-/// Returns the payloads of the recorded added-motion packets.
 fn added_motions(packets: &SyncMutex<Vec<EncodedPacket>>) -> Vec<Vec<u8>> {
     packets
         .lock()
