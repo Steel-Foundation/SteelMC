@@ -34,6 +34,30 @@ fn world_tick_spawns_dirty_unload_save_on_the_chunk_runtime() {
 }
 
 #[test]
+fn a_live_save_leaves_generating_chunks_for_their_unload() {
+    let world_fixture = fresh_test_world("live_save_generating_chunk");
+    let map = &world_fixture.world.chunk_map;
+    let full = insert_ready_full_chunk(&world_fixture.world, ChunkPos::new(0, 0));
+    let generating = unloaded_light_holder(ChunkPos::new(2, 3));
+    let full_chunk = full.try_chunk(ChunkStatus::Full).expect("full chunk");
+    let generating_chunk = generating
+        .try_chunk(ChunkStatus::Light)
+        .expect("light-status chunk");
+    full_chunk.mark_dirty();
+    generating_chunk.mark_dirty();
+    assert!(
+        map.chunks
+            .insert_sync(generating.get_pos(), Arc::clone(&generating))
+            .is_ok()
+    );
+
+    assert_eq!(map.queue_modified_full_chunks(), 1);
+    assert!(!full_chunk.is_dirty());
+    assert!(generating_chunk.is_dirty());
+    stop_chunk_tasks(&world_fixture.world);
+}
+
+#[test]
 fn final_full_chunk_unload_finalizes_chunk_owned_tick_queues() {
     init_vanilla_registry();
     init_behaviors();
@@ -273,7 +297,7 @@ fn chunks_keep_their_latest_change_across_overlapping_unloads_loads_and_saves() 
                 .set_relative_block(1, 64, 1, markers[round % markers.len()]);
             chunk.mark_dirty();
             if round % 5 == 0 {
-                map.queue_modified_chunks();
+                map.queue_modified_full_chunks();
                 let map = Arc::clone(map);
                 flushes.push(
                     world.chunk_map.chunk_runtime.spawn(async move {

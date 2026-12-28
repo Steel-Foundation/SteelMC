@@ -399,28 +399,6 @@ impl World {
         config: WorldConfig,
         generation_pool: Arc<rayon::ThreadPool>,
     ) -> io::Result<Arc<Self>> {
-        let chunk_encoding_pool = Arc::clone(&generation_pool);
-        Self::new_with_config_and_encoding_pool(
-            chunk_runtime,
-            key,
-            dimension_type,
-            seed,
-            config,
-            generation_pool,
-            chunk_encoding_pool,
-        )
-        .await
-    }
-
-    pub(crate) async fn new_with_config_and_encoding_pool(
-        chunk_runtime: Arc<Runtime>,
-        key: Identifier,
-        dimension_type: DimensionTypeRef,
-        seed: i64,
-        config: WorldConfig,
-        generation_pool: Arc<rayon::ThreadPool>,
-        chunk_encoding_pool: Arc<rayon::ThreadPool>,
-    ) -> io::Result<Arc<Self>> {
         // Create storage backend based on config
         let (storage, poi_store, entity_store) = create_world_storage(&config)?;
 
@@ -469,7 +447,6 @@ impl World {
                 storage,
                 config.generator,
                 generation_pool,
-                chunk_encoding_pool,
                 config.view_distance,
                 config.simulation_distance,
                 ticket_storage,

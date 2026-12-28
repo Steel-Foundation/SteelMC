@@ -155,7 +155,7 @@ impl SaveAllCommandSuspension {
             .iter()
             .map(|state| {
                 state.world.capture_entities_for_save(&state.failed_columns);
-                state.world.chunk_map.queue_modified_chunks();
+                state.world.chunk_map.queue_modified_full_chunks();
                 (Arc::clone(&state.world), state.failed_columns.is_empty())
             })
             .collect();

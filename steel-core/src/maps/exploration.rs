@@ -141,6 +141,8 @@ impl MapItemSavedData {
 }
 
 impl ExplorationSearch {
+    /// Finds the target and draws the map. On an error the map keeps its search, which starts
+    /// again with the server.
     async fn run(
         self,
         world: &Arc<World>,
@@ -175,7 +177,10 @@ impl ExplorationSearch {
             true,
             world.key.clone(),
         )));
-        MapItemSavedData::render_biome_preview(&preview, world).await?;
+        // The structure is already claimed, so a missing preview must not lose the target.
+        if let Err(error) = MapItemSavedData::render_biome_preview(&preview, world).await {
+            log::error!("Failed to draw the preview of an exploration map: {error}");
+        }
         data.lock()
             .finish_exploration(target, &preview.lock(), &self);
         Ok(())

@@ -1,11 +1,8 @@
-use rayon::prelude::*;
-use tokio::sync::oneshot;
-
 use super::{
     Arc, Chunk, ChunkHolder, ChunkMap, ChunkPos, ChunkStatus, ChunkStorage, ClearedBlockEntities,
     FinalizedBlockEntityUnload, World, instrument, io,
 };
-use crate::chunk_saver::PreparedChunkSave;
+use crate::chunk_saver::{PreparedChunkSave, region_file::run_blocking_io};
 use crate::save::SaveDurability;
 
 /// Most modified chunks copied for unloading in one tick, about 2 ms of work. The rest wait,
@@ -40,13 +37,13 @@ impl ChunkMap {
         let world = self.world_gen_context.world();
         self.propagate_queued_light_changes();
 
-        // Taking a holder out of the map while nothing else references it makes this thread its
-        // only user.
         let mut unloaded = Vec::new();
-        let mut dirty_count = 0;
+        let mut to_write = Vec::new();
         {
             let light_updates = self.light_updates.lock();
             self.unloading_chunks.retain_sync(|pos, holder| {
+                // Without other references, and with the map entry locked, this thread is the
+                // holder's only user.
                 if light_updates.touches_chunk(*pos) || Arc::strong_count(holder) != 1 {
                     return true;
                 }
@@ -54,27 +51,23 @@ impl ChunkMap {
                     .try_chunk(ChunkStatus::StructureStarts)
                     .is_some_and(Chunk::is_dirty);
                 if is_dirty {
-                    if dirty_count == MAX_UNLOAD_COPIES_PER_TICK {
+                    if to_write.len() == MAX_UNLOAD_COPIES_PER_TICK {
                         return true;
                     }
-                    dirty_count += 1;
+                    let Some(copy) = Self::copy_dirty_chunk(holder) else {
+                        return true;
+                    };
+                    // Queued before the holder leaves the map, so a reader always finds one.
+                    self.storage.queue_save(copy);
+                    to_write.push(*pos);
                 }
-                unloaded.push((*pos, Arc::clone(holder), is_dirty));
+                unloaded.push((*pos, Arc::clone(holder)));
                 false
             });
         }
 
-        let mut to_write = Vec::new();
         let mut to_release = Vec::new();
-        for (pos, holder, is_dirty) in unloaded {
-            if is_dirty {
-                let Some(copy) = Self::copy_dirty_chunk(&holder) else {
-                    let _ = self.unloading_chunks.insert_sync(pos, holder);
-                    continue;
-                };
-                self.storage.queue_save(copy);
-                to_write.push(pos);
-            }
+        for (pos, holder) in unloaded {
             if holder.try_chunk(ChunkStatus::Empty).is_some() {
                 to_release.push(pos);
             }
@@ -115,12 +108,12 @@ impl ChunkMap {
 
         let storage = Arc::clone(&self.storage);
         let token = self.task_tracker.token();
-        self.chunk_encoding_pool.spawn(move || {
+        self.chunk_runtime.spawn_blocking(move || {
             let _token = token;
-            to_write.into_par_iter().for_each(|pos| {
+            for pos in to_write {
                 // Storage logs a failed write and keeps the chunk queued.
                 let _ = storage.write_queued_sync(pos);
-            });
+            }
             for pos in to_release {
                 if let Err(error) = storage.release_chunk_sync(pos) {
                     tracing::error!(?pos, "Error releasing chunk: {error}");
@@ -136,39 +129,41 @@ impl ChunkMap {
         self.light_updates.lock().is_idle()
     }
 
-    /// Copies every modified chunk into the write queue, blocking until all are copied.
+    /// Copies every modified Full chunk into the write queue, for a save while the world ticks.
     ///
-    /// For a live save, call this on the tick that also captures players and entities, right
-    /// after [`Self::try_ready_for_save_capture`] returned `true`. Otherwise an item moved in
-    /// between is saved in both places or in neither.
-    pub(crate) fn queue_modified_chunks(&self) -> usize {
-        let mut holders = Vec::new();
+    /// Like vanilla, leaves chunks that are still generating for their unload. Call this on the
+    /// tick that also captures players and entities, right after
+    /// [`Self::try_ready_for_save_capture`] returned `true`. Otherwise an item moved in between
+    /// is saved in both places or in neither.
+    pub(crate) fn queue_modified_full_chunks(&self) -> usize {
+        self.queue_modified_chunks(ChunkStatus::Full)
+    }
+
+    fn queue_modified_chunks(&self, min_status: ChunkStatus) -> usize {
+        let mut queued = 0;
         for map in [&self.chunks, &self.unloading_chunks] {
             map.iter_sync(|_, holder| {
-                holders.push(Arc::clone(holder));
+                if holder.try_chunk(min_status).is_some()
+                    && let Some(copy) = Self::copy_dirty_chunk(holder)
+                {
+                    self.storage.queue_save(copy);
+                    queued += 1;
+                }
                 true
             });
         }
-        self.chunk_encoding_pool.install(|| {
-            holders
-                .into_par_iter()
-                .filter_map(|holder| Self::copy_dirty_chunk(&holder))
-                .map(|copy| self.storage.queue_save(copy))
-                .count()
-        })
+        queued
     }
 
     /// Writes all queued chunks and region headers. Handles stay open.
     pub(crate) async fn flush_queued_chunks(&self, durability: SaveDurability) -> io::Result<()> {
-        self.storage
-            .flush_all(durability, &self.chunk_encoding_pool)
-            .await
+        self.storage.flush_all(durability).await
     }
 
     /// Saves all modified chunks, returning how many there were.
     ///
-    /// Only for use while the world is not ticking; a live save calls
-    /// [`Self::queue_modified_chunks`] on the tick thread instead.
+    /// Only for use while the world neither ticks nor generates; a live save calls
+    /// [`Self::queue_modified_full_chunks`] on the tick thread instead.
     #[instrument(level = "info", skip(self), name = "save_all_chunks")]
     pub async fn save_all_chunks(
         self: &Arc<Self>,
@@ -176,14 +171,10 @@ impl ChunkMap {
     ) -> io::Result<usize> {
         self.flush_queued_light_changes_for_save().await;
 
-        let (sender, receiver) = oneshot::channel();
         let map = Arc::clone(self);
-        self.chunk_encoding_pool.spawn(move || {
-            let _ = sender.send(map.queue_modified_chunks());
-        });
-        let saved = receiver
-            .await
-            .map_err(|_| io::Error::other("chunk copy task ended unexpectedly"))?;
+        let saved =
+            run_blocking_io(move || Ok(map.queue_modified_chunks(ChunkStatus::StructureStarts)))
+                .await?;
 
         self.flush_queued_chunks(durability).await?;
         tracing::info!(saved, "Chunk save complete");

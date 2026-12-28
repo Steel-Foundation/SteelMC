@@ -254,8 +254,6 @@ pub struct ChunkMap {
     pub world_gen_context: Arc<WorldGenContext>,
     /// The thread pool to use for chunk generation (throughput-oriented).
     pub generation_pool: Arc<ThreadPool>,
-    /// The thread pool to use for CPU-heavy chunk persistence work.
-    chunk_encoding_pool: Arc<ThreadPool>,
     /// The runtime to use for chunk tasks.
     pub chunk_runtime: Arc<Runtime>,
     /// Storage backend for chunk saving and loading.
@@ -292,7 +290,6 @@ impl ChunkMap {
         generator: Arc<ChunkGeneratorType>,
         generation_pool: Arc<ThreadPool>,
     ) -> Arc<Self> {
-        let chunk_encoding_pool = Arc::clone(&generation_pool);
         Self::new_with_storage_and_ticket_storage(
             chunk_runtime,
             world,
@@ -301,7 +298,6 @@ impl ChunkMap {
             storage,
             generator,
             generation_pool,
-            chunk_encoding_pool,
             view_distance,
             simulation_distance,
             ChunkTicketStorage::new(),
@@ -321,7 +317,6 @@ impl ChunkMap {
         storage: Arc<ChunkStorage>,
         generator: Arc<ChunkGeneratorType>,
         generation_pool: Arc<ThreadPool>,
-        chunk_encoding_pool: Arc<ThreadPool>,
         view_distance: u8,
         simulation_distance: u8,
         ticket_storage: ChunkTicketStorage,
@@ -351,7 +346,6 @@ impl ChunkMap {
                 sea_level,
             )),
             generation_pool,
-            chunk_encoding_pool,
             chunk_runtime,
             storage,
             chunks_to_broadcast: SyncMutex::new(Vec::new()),

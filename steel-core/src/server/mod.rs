@@ -786,7 +786,7 @@ impl Server {
                 )
                 .map_err(|e| format!("failed to create generator for {}: {e}", world_entry.key))?;
             let generation_settings = generation_settings_for_world(world_entry, &generator_output);
-            let world = World::new_with_config_and_encoding_pool(
+            let world = World::new_with_config(
                 Arc::clone(&chunk_runtime),
                 world_entry.key.clone(),
                 generator_output.dimension_type,
@@ -810,7 +810,6 @@ impl Server {
                     difficulty: world_entry.difficulty,
                 },
                 Arc::clone(&generation_pool),
-                Arc::clone(&chunk_encoding_pool),
             )
             .await
             .map_err(|e| format!("failed to create world {}: {e}", world_entry.key))?;
@@ -855,6 +854,11 @@ impl Server {
         let random_sequences = DomainRandomSequences::load(&worlds)
             .await
             .map_err(|error| format!("failed to load domain random sequences: {error}"))?;
+        let maps = DomainMaps::load(&worlds)
+            .await
+            .map_err(|error| format!("Failed to load map data: {error}"))?;
+        let jobs = Arc::new(ServerJobQueue::new());
+        maps.bind_jobs(&worlds, &jobs);
         // Spawn chunk postprocessing can evaluate loot. Bind domain services first,
         // then initialize spawns in primary-first construction order.
         for world in spawn_worlds {
@@ -872,12 +876,6 @@ impl Server {
             .iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>();
-
-        let maps = DomainMaps::load(&worlds)
-            .await
-            .map_err(|error| format!("Failed to load map data: {error}"))?;
-        let jobs = Arc::new(ServerJobQueue::new());
-        maps.bind_jobs(&worlds, &jobs);
 
         let access_control = AccessControl::new();
         access_control.load_all();

@@ -10,7 +10,6 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use rayon::prelude::*;
 use tokio::sync::oneshot;
 
 use steel_utils::ChunkPos;
@@ -108,12 +107,12 @@ impl RegionManager {
         result
     }
 
-    /// Writes every queued copy, using the rayon pool this is called on.
+    /// Writes every queued copy.
     fn write_all_queued_sync(&self) -> io::Result<()> {
         let positions = self.queue.positions();
         let total = positions.len();
         let failed = positions
-            .into_par_iter()
+            .into_iter()
             .filter(|&pos| self.write_queued_sync(pos).is_err())
             .count();
         if failed > 0 {
@@ -323,24 +322,13 @@ impl RegionManager {
     /// files for [`SaveDurability::Synced`]. Handles stay open.
     ///
     /// Headers are written even if a chunk fails.
-    pub async fn flush_all(
-        &self,
-        durability: SaveDurability,
-        thread_pool: &rayon::ThreadPool,
-    ) -> io::Result<()> {
-        let (sender, receiver) = oneshot::channel();
+    pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
         let manager = self.clone();
-        thread_pool.spawn(move || {
-            let _ = sender.send(manager.write_all_queued_sync());
-        });
-        let written = receiver
-            .await
-            .map_err(|_| io::Error::other("chunk write task ended unexpectedly"))
-            .flatten();
-
-        let core = Arc::clone(&self.core);
-        let flushed = run_blocking_io(move || core.flush_all_sync(durability)).await;
-        written.and(flushed)
+        run_blocking_io(move || {
+            let written = manager.write_all_queued_sync();
+            written.and(manager.core.flush_all_sync(durability))
+        })
+        .await
     }
 
     /// Flushes all dirty headers, truncates trailing free sectors, fsyncs, and closes all
@@ -372,7 +360,8 @@ impl RegionManager {
                 return Ok(());
             }
             if let Some(handle) = slot.as_mut() {
-                core.write_entry_locked(handle, index, compressed, flags, false)?;
+                // The header too: closing the file may fail, and the copy is gone by then.
+                core.write_entry_locked(handle, index, compressed, flags, true)?;
             } else {
                 // Keep newly opened handles local so a write or header error never leaves
                 // an unacquired handle cached in `slot`.
@@ -945,6 +934,25 @@ mod tests {
         std_fs::remove_dir_all(directory).expect("test directory should be removable");
     }
 
+    #[test]
+    fn a_written_chunk_survives_without_closing_its_region() {
+        let directory = test_directory("header-write");
+        let manager = RegionManager::new(&directory);
+        let pos = ChunkPos::new(0, 0);
+        manager
+            .save_chunk_data_sync(test_copy(pos, 1))
+            .expect("create the region");
+        manager.acquire_chunk_sync(pos).expect("keep it open");
+        manager
+            .save_chunk_data_sync(test_copy(pos, 2))
+            .expect("write through the open handle");
+
+        assert!(!manager.queue.contains(pos));
+        let reopened = RegionManager::new(&directory);
+        assert_eq!(stored_time(&reopened, pos), Some(2));
+        std_fs::remove_dir_all(directory).expect("test directory should be removable");
+    }
+
     #[tokio::test]
     async fn a_failed_write_keeps_the_chunk_for_the_next_flush() {
         let directory = test_directory("queue-retry");
@@ -952,21 +960,15 @@ mod tests {
         let pos = ChunkPos::new(0, 0);
         let region_path = manager.region_path(RegionPos::from_chunk(0, 0));
         std_fs::create_dir_all(&region_path).expect("block the region path");
-        let pool = test_thread_pool();
 
         manager.queue_save(test_copy(pos, 7));
-        assert!(
-            manager
-                .flush_all(SaveDurability::Written, &pool)
-                .await
-                .is_err()
-        );
+        assert!(manager.flush_all(SaveDurability::Written).await.is_err());
         assert_eq!(manager.take_failed_writes(), [pos]);
         assert!(manager.queue.contains(pos));
 
         std_fs::remove_dir(&region_path).expect("unblock the region path");
         manager
-            .flush_all(SaveDurability::Written, &pool)
+            .flush_all(SaveDurability::Written)
             .await
             .expect("the retry should succeed");
         assert_eq!(stored_time(&manager, pos), Some(7));

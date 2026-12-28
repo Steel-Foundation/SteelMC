@@ -559,13 +559,9 @@ impl ChunkStorage {
 
     /// Writes queued chunks and dirty headers, syncing files for [`SaveDurability::Synced`].
     /// Handles stay open.
-    pub async fn flush_all(
-        &self,
-        durability: SaveDurability,
-        thread_pool: &rayon::ThreadPool,
-    ) -> io::Result<()> {
+    pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
         match self {
-            Self::Disk(rm) => rm.flush_all(durability, thread_pool).await,
+            Self::Disk(rm) => rm.flush_all(durability).await,
             Self::RamOnly(_) => Ok(()),
         }
     }
