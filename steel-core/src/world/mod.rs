@@ -76,12 +76,11 @@ use crate::chunk::status::ChunkStatus;
 use crate::entity::EntityMethods as _;
 use crate::entity::ai::path::PathTypeCache;
 use crate::entity::damage::DamageHistory;
-use crate::loot::{LootContext, LootLifecycle, RandomStream, random_sequences::RandomSequences};
+use crate::loot::{LootContext, RandomStream, random_sequences::RandomSequences};
 use crate::maps::MapStorage;
 use crate::poi::OccupationStatus;
 use crate::portal::WorldChangeRequest;
 use crate::save::{SaveDurability, SaveOutcome};
-use crate::server::jobs::ServerJobQueue;
 use crate::world::game_event::{
     GameEventContext, GameEventDispatcher, GameEventListenerCount, GameEventListenerStorage,
     SharedGameEventListener,
@@ -284,10 +283,8 @@ pub struct World {
     /// Per-world saved data storage.
     pub(crate) saved_data: SavedDataManager,
     pub(crate) random_sequences: SyncRwLock<Option<Arc<RandomSequences>>>,
-    pub(crate) loot_random: Arc<RandomStream>,
-    pub(crate) loot_lifecycle: SyncRwLock<Arc<LootLifecycle>>,
+    pub(crate) loot_random: RandomStream,
     pub(crate) maps: SyncRwLock<Arc<MapStorage>>,
-    pub(crate) loot_jobs: SyncRwLock<Weak<ServerJobQueue>>,
     /// Runtime world border state.
     world_border: SyncMutex<WorldBorder>,
     /// Vanilla sleeping player counts for night-skip checks.
@@ -500,13 +497,11 @@ impl World {
                 level_data: SyncRwLock::new(level_data),
                 saved_data,
                 random_sequences: SyncRwLock::new(None),
-                loot_random: Arc::new(RandomStream::new(
+                loot_random: RandomStream::new(
                     RandomSource::Legacy(LegacyRandom::from_seed(rand::random())),
                     Arc::new(AtomicU64::new(0)),
-                )),
-                loot_lifecycle: SyncRwLock::new(Arc::new(LootLifecycle::default())),
+                ),
                 maps: SyncRwLock::new(Arc::new(MapStorage::default())),
-                loot_jobs: SyncRwLock::new(Weak::new()),
                 world_border: SyncMutex::new(world_border),
                 sleep_status: SyncMutex::new(sleep_status::SleepStatus::default()),
                 view_distance: config.view_distance,

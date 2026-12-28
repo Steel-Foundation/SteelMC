@@ -19,7 +19,7 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, Identifier};
 
-use super::{DECORATION_EDGE, HALF_MAP_SIZE, MAP_SIZE};
+use super::{DECORATION_EDGE, HALF_MAP_SIZE, MAP_SIZE, exploration::Exploration};
 use crate::player::{DomainResidenceToken, Player};
 
 const PLAYER_OFF_MAP_RANGE: f32 = 320.0;
@@ -105,6 +105,7 @@ pub struct MapItemSavedData {
     pub(super) decorations: Vec<(String, MapDecoration)>,
     pub(super) carried_by: Vec<HoldingPlayer>,
     pub(super) tracked_decoration_count: usize,
+    pub(super) exploration: Option<Exploration>,
     pub(super) revision: u64,
     pub(super) saved_revision: u64,
 }
@@ -217,6 +218,7 @@ impl MapItemSavedData {
             decorations: Vec::new(),
             carried_by: Vec::new(),
             tracked_decoration_count: 0,
+            exploration: None,
             revision: 1,
             saved_revision: 0,
         }

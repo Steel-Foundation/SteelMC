@@ -11,7 +11,6 @@ use super::{
 };
 use crate::chunk_saver::PreparedChunkSave;
 use crate::save::SaveDurability;
-use crate::world::World;
 
 #[derive(Default)]
 struct InFlightUnloadSavesState {
@@ -160,13 +159,9 @@ impl ChunkMap {
         }
     }
 
-    fn try_save_chunk_sync(&self, chunk_holder: &Arc<ChunkHolder>, world: &World) -> bool {
+    fn try_save_chunk_sync(&self, chunk_holder: &Arc<ChunkHolder>) -> bool {
         let chunk_pos = chunk_holder.get_pos();
         let snapshot = {
-            let lifecycle = Arc::clone(&world.loot_lifecycle.read());
-            let Some(_barrier) = lifecycle.try_save_barrier() else {
-                return false;
-            };
             if self.light_updates.lock().touches_chunk(chunk_pos) {
                 return false;
             }
@@ -217,28 +212,20 @@ impl ChunkMap {
     }
 
     /// Saves a chunk to disk without removing it from `unloading_chunks`.
-    #[instrument(level = "trace", skip(self, chunk_holder, _save_dependency, _unload_batch, world), fields(chunk = ?chunk_holder.get_pos()))]
+    #[instrument(level = "trace", skip(self, chunk_holder, _save_dependency, _unload_batch), fields(chunk = ?chunk_holder.get_pos()))]
     async fn save_chunk(
         self: &Arc<Self>,
         chunk_holder: &Arc<ChunkHolder>,
         _save_dependency: ChunkSaveDependency,
         _unload_batch: Arc<UnloadSaveBatch>,
-        world: Arc<World>,
     ) {
         let chunk_pos = chunk_holder.get_pos();
-        let prepared = {
-            let lifecycle = Arc::clone(&world.loot_lifecycle.read());
-            let _barrier = lifecycle.save_barrier().await;
-            self.flush_queued_light_changes_touching_chunk_for_save(chunk_pos)
-                .await;
+        self.flush_queued_light_changes_touching_chunk_for_save(chunk_pos)
+            .await;
 
-            // Snapshot locking and persistence conversion run on the shared chunk encoding
-            // pool so Tokio workers never block, and the loot barrier drops once the snapshot
-            // is immutable.
-            self.prepare_chunk_save_on_pool(chunk_holder).await
-        };
-
-        if let Some(prepared) = prepared {
+        // Preparation runs on the shared chunk encoding pool so snapshot locking and
+        // persistence conversion never block Tokio workers.
+        if let Some(prepared) = self.prepare_chunk_save_on_pool(chunk_holder).await {
             let result = self
                 .storage
                 .save_chunk_data(prepared, self.chunk_encoding_pool.as_ref())
@@ -258,16 +245,12 @@ impl ChunkMap {
     ///
     /// For each unloading holder with `strong_count == 1`:
     /// - Dirty chunks are batched onto `chunk_encoding_pool` for parallel sync save
-    ///   (falling back to async `save_chunk` if a loot barrier or queued light update blocks).
+    ///   (falling back to async `save_chunk` if a queued light update blocks).
     /// - Clean chunks finalize block entities, release storage, and leave `unloading_chunks`.
     #[instrument(level = "trace", skip(self))]
     pub(super) fn process_unloads(self: &Arc<Self>) {
         let world = self.world_gen_context.world();
         self.propagate_queued_light_changes();
-        let lifecycle = Arc::clone(&world.loot_lifecycle.read());
-        let Some(_barrier) = lifecycle.try_save_barrier() else {
-            return;
-        };
 
         // Begin the batch before claiming holders so a concurrent `save_all_chunks` cutoff
         // always covers any chunk this batch takes.
@@ -304,26 +287,19 @@ impl ChunkMap {
             drop(unload_batch);
         } else {
             let map_clone = Arc::clone(self);
-            let save_world = Arc::clone(&world);
             let token = self.task_tracker.token();
             self.chunk_encoding_pool.spawn(move || {
                 let _token = token;
                 let unload_batch = unload_batch;
                 dirty_batch.into_par_iter().for_each(|save_dependency| {
                     let holder_clone = Arc::clone(save_dependency.holder());
-                    if !map_clone.try_save_chunk_sync(&holder_clone, &save_world) {
+                    if !map_clone.try_save_chunk_sync(&holder_clone) {
                         let fallback_map = Arc::clone(&map_clone);
-                        let fallback_world = Arc::clone(&save_world);
                         let fallback_batch = Arc::clone(&unload_batch);
                         map_clone.task_tracker.spawn_on(
                             async move {
                                 fallback_map
-                                    .save_chunk(
-                                        &holder_clone,
-                                        save_dependency,
-                                        fallback_batch,
-                                        fallback_world,
-                                    )
+                                    .save_chunk(&holder_clone, save_dependency, fallback_batch)
                                     .await;
                             },
                             map_clone.chunk_runtime.handle(),
@@ -427,8 +403,7 @@ impl ChunkMap {
     /// Vanilla also saves chunks and players together on the server thread; otherwise an item
     /// moved in between is saved in both places or in neither.
     ///
-    /// Call on the tick thread while holding the loot barrier, right after
-    /// [`Self::try_ready_for_save_capture`] returned `true`.
+    /// Call on the tick thread right after [`Self::try_ready_for_save_capture`] returned `true`.
     pub(crate) fn capture_chunks_for_save(&self) -> CapturedChunkSaves {
         let holders = self.active_and_unloading_holders();
         CapturedChunkSaves(self.chunk_encoding_pool.install(|| {
@@ -494,7 +469,6 @@ impl ChunkMap {
         self: &Arc<Self>,
         durability: SaveDurability,
     ) -> io::Result<usize> {
-        let world = self.world_gen_context.world();
         let all_chunks = self.active_and_unloading_holders();
         // Holding `all_chunks` pins every holder's `Arc::strong_count >= 2`, so no new
         // `process_unloads` batch can claim them. Draining older unload batches first ensures
@@ -502,11 +476,6 @@ impl ChunkMap {
         // re-marked the holder dirty for retry below.
         let unload_cutoff = self.in_flight_unload_saves.current_cutoff();
         self.in_flight_unload_saves.wait_before(unload_cutoff).await;
-
-        // Taken only after the drain: a batch falling back to `save_chunk` needs this barrier,
-        // and cannot share it while loot is waiting.
-        let lifecycle = Arc::clone(&world.loot_lifecycle.read());
-        let barrier = lifecycle.save_barrier().await;
 
         self.flush_queued_light_changes_for_save().await;
 
@@ -534,7 +503,6 @@ impl ChunkMap {
             .await
             .map_err(|_| io::Error::other("chunk save task ended unexpectedly"))?;
 
-        drop(barrier);
         self.storage.flush_all(durability).await?;
 
         if failed_count > 0 {

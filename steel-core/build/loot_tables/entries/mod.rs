@@ -73,8 +73,7 @@ impl Compiler {
             .collect::<Vec<_>>();
         let modifier = self.modifier(pool.modifier.as_ref());
         let name = self.name("pool");
-        let select = self.call(quote! { LootCandidate::select(&candidates, ctx, output) });
-        let body = self.decorated_output(
+        let body = Self::decorated_output(
             &modifier,
             quote! {
                         let rolls = #rolls;
@@ -83,7 +82,7 @@ impl Compiler {
                         for _ in 0..rolls {
                             let mut candidates = Vec::new();
                             #(#entries)*
-                            #select?;
+                            LootCandidate::select(&candidates, ctx, output)?;
                         }
                         Ok(())
             },
@@ -110,12 +109,7 @@ impl Compiler {
         expansion
     }
 
-    fn push_candidate(&self, weight: i32, quality: i32, create: TokenStream) -> TokenStream {
-        let create = if self.resumable {
-            quote! { Box::new(#create) }
-        } else {
-            create
-        };
+    fn push_candidate(weight: i32, quality: i32, create: TokenStream) -> TokenStream {
         quote! { candidates.push(LootCandidate::new(#weight, #quality, ctx.luck, #create)); }
     }
 }

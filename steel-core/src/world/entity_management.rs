@@ -698,8 +698,6 @@ impl World {
 
         loop {
             let pass = {
-                let lifecycle = Arc::clone(&self.loot_lifecycle.read());
-                let _barrier = lifecycle.save_barrier().await;
                 self.process_pending_entity_loads();
                 self.run_entity_save_pass_locked(remaining)
             };

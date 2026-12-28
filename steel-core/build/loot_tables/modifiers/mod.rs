@@ -38,26 +38,13 @@ impl Compiler {
         };
         let name = self.name("modifier");
         let body = self.modifier_body(modifier);
-        let definition = if self.resumable {
-            quote! {
-                fn #name<'a>(ctx: &'a mut LootContext<'_>, item: &'a mut ItemStack) -> LootFuture<'a> {
-                    Box::pin(async move {
-                        let _ = (&ctx, &item);
-                        #body
-                        Ok(())
-                    })
-                }
+        self.definitions.extend(quote! {
+            fn #name(ctx: &mut LootContext<'_>, item: &mut ItemStack) -> OperationResult<()> {
+                let _ = (&ctx, &item);
+                #body
+                Ok(())
             }
-        } else {
-            quote! {
-                fn #name(ctx: &mut LootContext<'_>, item: &mut ItemStack) -> OperationResult<()> {
-                    let _ = (&ctx, &item);
-                    #body
-                    Ok(())
-                }
-            }
-        };
-        self.definitions.extend(definition);
+        });
         name
     }
 
@@ -68,7 +55,7 @@ impl Compiler {
                     .iter()
                     .map(|modifier| {
                         let function = self.modifier(Some(modifier));
-                        self.call(quote! { #function(ctx, item) })
+                        quote! { #function(ctx, item) }
                     })
                     .collect::<Vec<_>>();
                 quote! { #(#functions?;)* }

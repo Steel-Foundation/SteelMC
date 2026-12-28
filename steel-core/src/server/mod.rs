@@ -270,10 +270,7 @@ pub async fn test_server_with_worlds_and_config(
     }
 
     let jobs = Arc::new(ServerJobQueue::new());
-    maps.bind_jobs(&jobs);
-    for world in worlds.values() {
-        *world.loot_jobs.write() = Arc::downgrade(&jobs);
-    }
+    maps.bind_jobs(&worlds, &jobs);
     Ok(Arc::new(Server {
         damage_history,
         config,
@@ -884,10 +881,7 @@ impl Server {
             .await
             .map_err(|error| format!("Failed to load map data: {error}"))?;
         let jobs = Arc::new(ServerJobQueue::new());
-        maps.bind_jobs(&jobs);
-        for world in worlds.values() {
-            *world.loot_jobs.write() = Arc::downgrade(&jobs);
-        }
+        maps.bind_jobs(&worlds, &jobs);
 
         let access_control = AccessControl::new();
         access_control.load_all();

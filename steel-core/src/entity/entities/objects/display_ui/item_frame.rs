@@ -357,6 +357,11 @@ impl ItemFrame for ItemFrameEntity {
         self.entity_data.lock().item.get().clone()
     }
 
+    fn replace_map(&self, map: ItemStack) {
+        self.entity_data.lock().item.set(map);
+        self.recalculate_position_or_warn();
+    }
+
     fn analog_output(&self) -> i32 {
         let entity_data = self.entity_data.lock();
         if entity_data.item.get().is_empty() {

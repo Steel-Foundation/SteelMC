@@ -122,14 +122,6 @@ impl SaveAllCommandSuspension {
         let Some(save_guard) = self.server.try_begin_live_save() else {
             return;
         };
-        let mut barriers = Vec::with_capacity(self.worlds.len());
-        for state in &self.worlds {
-            let lifecycle = Arc::clone(&state.world.loot_lifecycle.read());
-            let Some(barrier) = lifecycle.try_save_barrier() else {
-                return;
-            };
-            barriers.push(barrier);
-        }
 
         let mut loads = Vec::new();
         for (world_index, state) in self.worlds.iter().enumerate() {
@@ -171,7 +163,6 @@ impl SaveAllCommandSuspension {
             })
             .collect();
         let players = self.server.snapshot_online_players();
-        drop(barriers);
 
         let server = Arc::clone(&self.server);
         let durability = self.durability;

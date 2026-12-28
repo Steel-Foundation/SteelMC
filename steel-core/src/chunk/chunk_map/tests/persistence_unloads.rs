@@ -4,21 +4,13 @@ use std::{
     thread,
 };
 
-use tokio::{runtime::Builder, time::timeout};
-
-use steel_registry::data_components::vanilla_components::SeededContainerLoot;
+use tokio::time::timeout;
 
 use super::*;
 use crate::chunk::chunk_holder::ChunkSavePreparationGuard;
 use crate::chunk::chunk_pyramid::GENERATION_PYRAMID;
 use crate::chunk::chunk_request::{ChunkRequest, ChunkTicketKind};
 use crate::save::SaveDurability;
-use crate::{
-    bootstrap::init_globals,
-    inventory::lock::ContainerLockGuard,
-    loot::{OperationError, vanilla_loot_tables},
-    server::jobs::ServerJobQueue,
-};
 
 /// Unloads a ready Full holder at `pos` and reserves its save preparation.
 fn unloading_holder_with_save_preparation(
@@ -49,101 +41,6 @@ fn assert_snapshot_discarded(preparation: ChunkSavePreparationGuard) {
         preparation.finish(()).is_none(),
         "the preparation that lost the race must discard its snapshot"
     );
-}
-
-#[test]
-fn unload_saves_loot_completed_after_the_chunk_leaves_the_active_map() {
-    const BARREL_POS: BlockPos = BlockPos::new(8, 64, 8);
-    init_globals();
-    let fixture = fresh_test_world("loot_container_unload");
-    Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime")
-        .block_on(async {
-            let world = &fixture.world;
-            let jobs = Arc::new(ServerJobQueue::new());
-            *world.loot_jobs.write() = Arc::downgrade(&jobs);
-            let map = &world.chunk_map;
-            map.stop_generation_scheduler();
-            let pos = ChunkPos::from_block_pos(BARREL_POS);
-            let holder = insert_ready_full_chunk(world, pos);
-            assert!(world.set_block(
-                BARREL_POS,
-                vanilla_blocks::BARREL.default_state(),
-                UpdateFlags::UPDATE_NONE,
-            ));
-            let owner = world.get_block_entity(BARREL_POS).expect("barrel");
-            let loot = owner.as_randomizable_container().expect("loot capability");
-            let table = &vanilla_loot_tables::CHESTS_SPAWN_BONUS_CHEST;
-            loot.set_loot_table(Some(SeededContainerLoot::new(table.key.clone(), 0)));
-            map.save_all_chunks(SaveDurability::Synced)
-                .await
-                .expect("save unopened barrel");
-            assert!(
-                !holder
-                    .try_chunk(ChunkStatus::Full)
-                    .expect("full chunk")
-                    .is_dirty()
-            );
-            drop(holder);
-
-            let random = world
-                .request_loot_random(Some(table), 0)
-                .await
-                .expect("reserve stream");
-            let Err(OperationError::Pending(completion)) = loot.unpack_loot_table(None) else {
-                panic!("loot should wait for the stream");
-            };
-            map.update_chunk_level(pos, None);
-            map.rebuild_ticking_chunk_snapshot();
-            map.broadcast_changed_chunks();
-            map.process_unloads();
-            assert!(map.unloading_chunks.contains_sync(&pos));
-            assert!(world.get_block_entity(BARREL_POS).is_none());
-
-            drop(random);
-            jobs.tick(Weak::new(), 1, false);
-            assert!(matches!(completion.poll_result(), Poll::Ready(Ok(()))));
-            map.process_unloads();
-            map.task_tracker.close();
-            map.task_tracker.wait().await;
-            map.process_unloads();
-            assert!(!map.unloading_chunks.contains_sync(&pos));
-
-            let loaded = map
-                .storage
-                .load_chunk(
-                    pos,
-                    world.get_min_y(),
-                    world.get_height(),
-                    Arc::downgrade(world),
-                    &map.chunk_encoding_pool,
-                )
-                .await
-                .expect("load chunk")
-                .expect("saved chunk");
-            let barrel = loaded
-                .chunk
-                .get_block_entity(BARREL_POS)
-                .expect("saved barrel");
-            assert!(
-                barrel
-                    .as_randomizable_container()
-                    .expect("loot capability")
-                    .loot_table()
-                    .is_none(),
-                "reloaded barrel still has its unopened loot table"
-            );
-            let container = barrel.container_ref().expect("inventory");
-            let guard = ContainerLockGuard::lock_all(&[&container]).expect("saved inventory");
-            assert!(
-                !guard
-                    .get(container.container_id())
-                    .expect("barrel container")
-                    .is_empty()
-            );
-        });
 }
 
 #[test]
@@ -481,18 +378,6 @@ fn save_all_chunks_waits_for_earlier_unload_batches_without_starving_on_later_on
             matches!(save_fut.as_mut().poll(&mut cx), Poll::Pending),
             "save_all_chunks must wait while an earlier unload save batch is still in flight"
         );
-
-        // `earlier` may still need the loot barrier for its fallback saves, so waiting loot must
-        // not be stuck behind this save.
-        let lifecycle = Arc::clone(&world.loot_lifecycle.read());
-        {
-            let loot = lifecycle.enter();
-            tokio::pin!(loot);
-            assert!(
-                loot.as_mut().poll(&mut cx).is_ready(),
-                "save_all_chunks must not hold the loot barrier while it waits for unload saves"
-            );
-        }
 
         let later = world.chunk_map.in_flight_unload_saves.begin();
 

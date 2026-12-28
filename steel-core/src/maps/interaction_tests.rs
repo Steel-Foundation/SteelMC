@@ -4,18 +4,24 @@ use glam::DVec3;
 use simdnbt::{borrow::read_compound, owned::NbtCompound};
 
 use steel_registry::{
-    data_components::vanilla_components::MAP_ID, init_vanilla_registry, item_stack::ItemStack,
-    vanilla_blocks, vanilla_damage_types, vanilla_dimension_types::THE_NETHER, vanilla_entities,
-    vanilla_items,
+    data_components::vanilla_components::{MAP_DECORATIONS, MAP_ID},
+    init_vanilla_registry,
+    item_stack::ItemStack,
+    vanilla_blocks, vanilla_damage_types,
+    vanilla_dimension_types::THE_NETHER,
+    vanilla_entities, vanilla_items, vanilla_map_decoration_types,
 };
 use steel_utils::{
     BlockPos, ChunkPos, Direction,
     types::{InteractionHand, UpdateFlags},
 };
 
-use super::MapItemSavedData;
+use super::{ExplorationSearch, MapItemSavedData, exploration::Exploration};
 use crate::{
-    behavior::{ITEM_BEHAVIORS, InteractionResult, UseItemContext, init_behaviors, items::MapItem},
+    behavior::{
+        ITEM_BEHAVIORS, InteractionResult, InventoryTickContext, UseItemContext, init_behaviors,
+        items::MapItem,
+    },
     bootstrap::init_globals,
     chunk::{chunk_request::ChunkTicketKind, status::ChunkStatus},
     entity::{
@@ -343,4 +349,58 @@ fn exploration_saved_data_keeps_the_original_item_type_and_count() {
     assert!(stack.is(&vanilla_items::DIAMOND));
     assert_eq!(stack.count(), 3);
     assert!(MapItem::get_saved_data(&fixture.world, &stack).is_some());
+}
+
+#[test]
+fn carried_exploration_map_stays_blank_until_its_search_ends() {
+    let (fixture, player) = map_item_fixture("exploration_map_carrying");
+    let world = &fixture.world;
+    assert!(world.players.insert(Arc::clone(&player)));
+    let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 0, true, true, world.key.clone());
+    data.exploration = Some(Exploration::Searching(ExplorationSearch {
+        destinations: Vec::new(),
+        origin: POS,
+        radius: 0,
+        skip_known_structures: false,
+        decoration: &vanilla_map_decoration_types::RED_X,
+    }));
+    let id = world.add_map_data(data);
+    let data = world.get_map_data(id).expect("map data");
+    let mut stack = ItemStack::new(&vanilla_items::BURIED_TREASURE_MAP);
+    stack.set(MAP_ID, id);
+    player
+        .inventory
+        .lock()
+        .set_item_in_hand(InteractionHand::MainHand, stack);
+    let carried = || {
+        InventoryTickContext::tick_player_inventory(world, &player);
+        let inventory = player.inventory.lock();
+        let stack = inventory.get_item_in_hand(InteractionHand::MainHand);
+        stack.copy_with_count(stack.count())
+    };
+
+    assert!(
+        carried()
+            .get(MAP_DECORATIONS)
+            .is_none_or(|decorations| decorations.decorations().get("+").is_none())
+    );
+    assert!(data.lock().decorations.is_empty());
+
+    data.lock().exploration = Some(Exploration::Found {
+        target: POS,
+        decoration: &vanilla_map_decoration_types::RED_X,
+    });
+    let decorations = carried();
+    let decorations = decorations.get(MAP_DECORATIONS).expect("target marker");
+    assert!(decorations.decorations().get("+").is_some());
+    let markers = data
+        .lock()
+        .decorations
+        .iter()
+        .map(|(key, _)| key.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(markers, [player.gameprofile.name(), "+"]);
+
+    data.lock().exploration = Some(Exploration::NotFound);
+    assert_eq!(carried(), ItemStack::new(&vanilla_items::MAP));
 }
