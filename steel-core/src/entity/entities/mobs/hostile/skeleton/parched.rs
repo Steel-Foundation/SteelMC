@@ -3,7 +3,7 @@
 use steel_macros::entity_behavior;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
-use steel_registry::mob_effect_instance::MobEffectInstance;
+use steel_registry::mob_effect_instance::MobEffectInstance as RegistryMobEffectInstance;
 use steel_registry::sound_events;
 use steel_registry::vanilla_entity_data::ParchedEntityData;
 use steel_registry::vanilla_mob_effects;
@@ -15,8 +15,8 @@ use crate::entity::entities::ArrowEntity;
 use crate::entity::prelude::*;
 use crate::entity::{
     Enemy, EntityBase, EntityProps, EntityTable, LivingEntityBase, LivingProps, LivingTable,
-    MobBase, MobProps, MobTable, RangedAttackMob, SharedEntity, SkeletonBase, SkeletonProps,
-    SkeletonTable,
+    MobBase, MobEffectInstance, MobProps, MobTable, RangedAttackMob, SharedEntity, SkeletonBase,
+    SkeletonProps, SkeletonTable, SpawnRule, living_entity, monster,
 };
 
 const WEAKNESS_DURATION_TICKS: i32 = 600;
@@ -24,7 +24,7 @@ const HARD_ATTACK_INTERVAL: i32 = 50;
 const ATTACK_INTERVAL: i32 = 70;
 
 /// A parched: a desert skeleton that fires weakness arrows.
-#[entity_behavior(class = "Parched")]
+#[entity_behavior(class = "Parched", spawn_rule)]
 #[derive(Entity)]
 pub struct ParchedEntity {
     base: EntityBase,
@@ -78,6 +78,7 @@ impl LivingTable for ParchedEntity {
     const LIVING: LivingProps<Self> = LivingProps {
         hurt_sound: |_, _| Some(&sound_events::ENTITY_PARCHED_HURT),
         death_sound: |_| Some(&sound_events::ENTITY_PARCHED_DEATH),
+        can_be_affected: Self::living_can_be_affected,
         ..skeleton_layer::living_props()
     };
 }
@@ -96,6 +97,17 @@ impl RangedAttackMob for ParchedEntity {
 }
 
 impl ParchedEntity {
+    /// Dark enough for monsters and, outside spawners, open to the sky.
+    pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, random| {
+        monster::check_monster_spawn_rules(entity_type, level, spawn_reason, pos, random)
+            && (spawn_reason.is_spawner() || level.can_see_sky(pos))
+    };
+
+    fn living_can_be_affected(&self, effect: &MobEffectInstance) -> bool {
+        effect.effect() != vanilla_mob_effects::WEAKNESS
+            && living_entity::can_be_affected(self, effect)
+    }
+
     fn get_arrow_parched(
         &self,
         shooter: &SharedEntity,
@@ -105,7 +117,7 @@ impl ParchedEntity {
     ) -> Option<SharedEntity> {
         let arrow = skeleton_layer::get_arrow(self, shooter, projectile, power, firing_weapon)?;
         if let Some(arrow) = arrow.downcast_ref::<ArrowEntity>() {
-            arrow.add_effect(MobEffectInstance::simple(
+            arrow.add_effect(RegistryMobEffectInstance::simple(
                 vanilla_mob_effects::WEAKNESS,
                 WEAKNESS_DURATION_TICKS,
                 0,

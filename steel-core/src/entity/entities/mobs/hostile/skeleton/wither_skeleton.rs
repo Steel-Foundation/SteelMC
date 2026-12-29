@@ -21,7 +21,8 @@ use crate::entity::prelude::*;
 use crate::entity::{
     Enemy, EntityBase, EntityProps, EntitySpawnReason, EntityTable, Living, LivingEntityBase,
     LivingProps, LivingTable, MobBase, MobEffectInstance, MobProps, MobTable, RangedAttackMob,
-    SharedEntity, SkeletonBase, SkeletonProps, SkeletonTable, SpawnGroupData, mob,
+    SharedEntity, SkeletonBase, SkeletonProps, SkeletonTable, SpawnGroupData, SpawnRule,
+    living_entity, mob, monster,
 };
 use crate::inventory::equipment::EquipmentSlot;
 use crate::world::{DifficultyInstance, World};
@@ -32,7 +33,7 @@ const WITHER_MELEE_DURATION_TICKS: i32 = 200;
 const WITHER_ARROW_FIRE_TICKS: i32 = 100 * TICKS_PER_SECOND;
 
 /// A wither skeleton: a Nether melee variant whose hits wither.
-#[entity_behavior(class = "WitherSkeleton")]
+#[entity_behavior(class = "WitherSkeleton", spawn_rule)]
 #[derive(Entity)]
 pub struct WitherSkeletonEntity {
     base: EntityBase,
@@ -84,6 +85,7 @@ impl LivingTable for WitherSkeletonEntity {
     const LIVING: LivingProps<Self> = LivingProps {
         hurt_sound: |_, _| Some(&sound_events::ENTITY_WITHER_SKELETON_HURT),
         death_sound: |_| Some(&sound_events::ENTITY_WITHER_SKELETON_DEATH),
+        can_be_affected: Self::living_can_be_affected,
         ..skeleton_layer::living_props()
     };
 }
@@ -107,6 +109,15 @@ impl RangedAttackMob for WitherSkeletonEntity {
 }
 
 impl WitherSkeletonEntity {
+    pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, random| {
+        monster::check_monster_spawn_rules(entity_type, level, spawn_reason, pos, random)
+    };
+
+    fn living_can_be_affected(&self, effect: &MobEffectInstance) -> bool {
+        effect.effect() != vanilla_mob_effects::WITHER
+            && living_entity::can_be_affected(self, effect)
+    }
+
     fn construct(mob_base: &MobBase) {
         skeleton_layer::construct_with_targets(mob_base, |targets| {
             targets.add_goal(

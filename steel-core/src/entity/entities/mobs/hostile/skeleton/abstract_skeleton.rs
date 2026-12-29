@@ -255,7 +255,7 @@ fn register_goals(mob_base: &MobBase, extra_targets: impl FnOnce(&GoalSelector))
     goals.add_goal(6, RandomLookAroundGoal::new());
 
     let targets = mob_base.target_selector();
-    targets.add_goal(1, HurtByTargetGoal::new().set_alert_others([]));
+    targets.add_goal(1, HurtByTargetGoal::new());
     targets.add_goal(
         2,
         NearestAttackableTargetGoal::new_for_players(true, |_, _| true),

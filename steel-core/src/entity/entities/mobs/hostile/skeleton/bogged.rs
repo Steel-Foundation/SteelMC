@@ -25,7 +25,7 @@ use crate::entity::shearable::{self, Shearable};
 use crate::entity::{
     Enemy, EntityBase, EntityProps, EntityTable, LivingEntityBase, LivingProps, LivingTable,
     MobBase, MobProps, MobTable, RangedAttackMob, SharedEntity, SkeletonBase, SkeletonProps,
-    SkeletonTable,
+    SkeletonTable, SpawnRule, monster,
 };
 use crate::loot::vanilla_loot_tables;
 use crate::player::Player;
@@ -36,7 +36,7 @@ const HARD_ATTACK_INTERVAL: i32 = 50;
 const ATTACK_INTERVAL: i32 = 70;
 
 /// A bogged: a shearable mushroom skeleton that fires poison arrows.
-#[entity_behavior(class = "Bogged")]
+#[entity_behavior(class = "Bogged", spawn_rule)]
 #[derive(Entity)]
 #[entity(save = Self::save_bogged, load = Self::load_bogged)]
 pub struct BoggedEntity {
@@ -138,6 +138,10 @@ impl Shearable for BoggedEntity {
 }
 
 impl BoggedEntity {
+    pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, random| {
+        monster::check_monster_spawn_rules(entity_type, level, spawn_reason, pos, random)
+    };
+
     /// Returns whether this bogged has already lost its mushrooms.
     pub fn is_sheared(&self) -> bool {
         *self.entity_data.lock().sheared.get()

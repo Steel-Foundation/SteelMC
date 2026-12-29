@@ -1,10 +1,12 @@
 //! Vanilla `Stray`, the cold-weather skeleton that fires slowness arrows.
 
 use steel_macros::entity_behavior;
+use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::mob_effect_instance::MobEffectInstance;
 use steel_registry::sound_events;
+use steel_registry::vanilla_blocks;
 use steel_registry::vanilla_entity_data::StrayEntityData;
 use steel_registry::vanilla_mob_effects;
 use steel_utils::Downcast as _;
@@ -16,13 +18,13 @@ use crate::entity::prelude::*;
 use crate::entity::{
     Enemy, EntityBase, EntityProps, EntityTable, LivingEntityBase, LivingProps, LivingTable,
     MobBase, MobProps, MobTable, RangedAttackMob, SharedEntity, SkeletonBase, SkeletonProps,
-    SkeletonTable,
+    SkeletonTable, SpawnRule, monster,
 };
 
 const SLOWNESS_DURATION_TICKS: i32 = 600;
 
 /// A stray: a cold-weather skeleton that fires slowness arrows.
-#[entity_behavior(class = "Stray")]
+#[entity_behavior(class = "Stray", spawn_rule)]
 #[derive(Entity)]
 pub struct StrayEntity {
     base: EntityBase,
@@ -92,6 +94,18 @@ impl RangedAttackMob for StrayEntity {
 }
 
 impl StrayEntity {
+    /// Dark enough for monsters and, outside spawners, open to the sky above
+    /// any powder snow covering the position.
+    pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, random| {
+        let mut above = pos.above();
+        while level.get_block_state(above).get_block() == &vanilla_blocks::POWDER_SNOW {
+            above = above.above();
+        }
+
+        monster::check_monster_spawn_rules(entity_type, level, spawn_reason, pos, random)
+            && (spawn_reason.is_spawner() || level.can_see_sky(above.below()))
+    };
+
     fn get_arrow_stray(
         &self,
         shooter: &SharedEntity,

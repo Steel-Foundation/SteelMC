@@ -14,7 +14,7 @@ use crate::entity::prelude::*;
 use crate::entity::{
     ConversionId, ConversionTracker, Enemy, EntityBase, EntityProps, EntityTable, LivingEntityBase,
     LivingProps, LivingTable, Mob, MobBase, MobProps, MobTable, RangedAttackMob, SharedEntity,
-    SkeletonBase, SkeletonProps, SkeletonTable, mob,
+    SkeletonBase, SkeletonProps, SkeletonTable, SpawnRule, mob, monster,
 };
 
 const FREEZING_TIME_TICKS: i32 = 140;
@@ -23,7 +23,7 @@ const FREEZING_TIME_TAG: &str = "FreezingTime";
 const STRAY_CONVERSION_TIME_TAG: &str = "StrayConversionTime";
 
 /// A skeleton: a bow-armed undead monster that freezes into a stray.
-#[entity_behavior(class = "Skeleton")]
+#[entity_behavior(class = "Skeleton", spawn_rule)]
 #[derive(Entity)]
 pub struct SkeletonEntity {
     base: EntityBase,
@@ -118,6 +118,10 @@ impl RangedAttackMob for SkeletonEntity {
 }
 
 impl SkeletonEntity {
+    pub(crate) const SPAWN_RULE: SpawnRule = |entity_type, level, spawn_reason, pos, random| {
+        monster::check_monster_spawn_rules(entity_type, level, spawn_reason, pos, random)
+    };
+
     // Freezing runs before the living tick, as in vanilla.
     fn entity_tick(&self) {
         self.freezing_tracker.tick(&self.mob());
@@ -125,6 +129,6 @@ impl SkeletonEntity {
     }
 
     fn is_afflicted_by_freezing(mob: &Mob<'_>) -> bool {
-        mob.is_in_powder_snow() && !mob.is_wearing_freeze_immune_wearables()
+        mob.is_in_powder_snow()
     }
 }
