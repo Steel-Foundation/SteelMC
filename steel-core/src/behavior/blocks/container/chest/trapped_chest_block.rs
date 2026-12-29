@@ -1,3 +1,5 @@
+//! Trapped chest behavior.
+
 use steel_macros::block_behavior;
 use steel_registry::{
     block_entity_type::BlockEntityTypeRef, blocks::BlockRef, sound_event::SoundEventRef,

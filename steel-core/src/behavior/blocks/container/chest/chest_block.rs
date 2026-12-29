@@ -1,3 +1,5 @@
+//! Normal chest behavior.
+
 use steel_macros::block_behavior;
 use steel_registry::{
     blocks::{BlockRef, block_state_ext::BlockStateExt as _, properties::ChestType},
