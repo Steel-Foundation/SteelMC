@@ -120,6 +120,16 @@ impl BlockBehavior for BarrelBlock {
         InteractionResult::Success
     }
 
+    fn affect_neighbors_after_removal(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        _moved_by_piston: bool,
+    ) {
+        world.update_neighbor_for_output_signal(pos, state.get_block());
+    }
+
     fn new_block_entity(
         &self,
         level: Weak<World>,
