@@ -30,8 +30,7 @@ impl ChunkMap {
     /// and stays dirty.
     fn copy_dirty_chunk(holder: &ChunkHolder) -> Option<PreparedChunkSave> {
         // StructureStarts is the first persisted status; lower-status chunks hold no durable data.
-        let chunk = holder.try_chunk(ChunkStatus::StructureStarts)?;
-        let status = holder.published_status()?;
+        let (chunk, status) = holder.try_chunk_with_status(ChunkStatus::StructureStarts)?;
         Self::copy_dirty_chunk_at(chunk, status)
     }
 
@@ -54,14 +53,14 @@ impl ChunkMap {
                 if light_updates.touches_chunk(*pos) || Arc::strong_count(holder) != 1 {
                     return true;
                 }
-                let is_dirty = holder
-                    .try_chunk(ChunkStatus::StructureStarts)
-                    .is_some_and(Chunk::is_dirty);
-                if is_dirty {
+                if let Some((chunk, status)) =
+                    holder.try_chunk_with_status(ChunkStatus::StructureStarts)
+                    && chunk.is_dirty()
+                {
                     if to_write.len() == MAX_UNLOAD_COPIES_PER_TICK {
                         return true;
                     }
-                    let Some(copy) = Self::copy_dirty_chunk(holder) else {
+                    let Some(copy) = Self::copy_dirty_chunk_at(chunk, status) else {
                         return true;
                     };
                     // Queued before the holder leaves the map, so a reader always finds one.

@@ -524,13 +524,21 @@ impl ChunkHolder {
         status.get_index() > allowed as usize
     }
 
+    /// Gets access to the chunk and its published status from a single atomic read.
+    #[inline]
+    pub fn try_chunk_with_status(&self, status: ChunkStatus) -> Option<(&Chunk, ChunkStatus)> {
+        let published = self.published_status.load(Ordering::Acquire);
+        if published < encoded_published_status(status) {
+            return None;
+        }
+        let published_status = decoded_published_status(published)?;
+        Some((self.data.get()?, published_status))
+    }
+
     /// Gets access to the chunk if it has reached the given status.
     #[inline]
     pub fn try_chunk(&self, status: ChunkStatus) -> Option<&Chunk> {
-        let published = self.published_status.load(Ordering::Acquire);
-        (published >= encoded_published_status(status))
-            .then(|| self.data.get())
-            .flatten()
+        self.try_chunk_with_status(status).map(|(chunk, _)| chunk)
     }
 
     /// Gets the Full-only capability after Full status is published.
