@@ -56,7 +56,7 @@ impl TrappedChestBlockEntity {
     pub fn new(level: Weak<World>, pos: BlockPos, state: BlockStateId) -> Self {
         Self {
             storage: RandomizableContainerStorage::new(
-                &vanilla_block_entity_types::CHEST,
+                &vanilla_block_entity_types::TRAPPED_CHEST,
                 CHEST_SLOTS,
                 level,
                 pos,

@@ -313,7 +313,7 @@ fn use_without_item(
         return InteractionResult::Success;
     };
     let title = TrappedChestBlock::display_name(&chest);
-    player.award_custom_stat(&vanilla_custom_stats::OPEN_CHEST);
+    player.award_custom_stat(&vanilla_custom_stats::TRIGGER_TRAPPED_CHEST);
     if !chest.owners.iter().all(|owner| {
         owner
             .downcast_ref::<TrappedChestBlockEntity>()

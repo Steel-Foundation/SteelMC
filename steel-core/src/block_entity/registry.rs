@@ -215,6 +215,7 @@ pub fn init_block_entities() {
             SHULKER_BOX => ShulkerBoxBlockEntity::new,
             MOB_SPAWNER => SpawnerBlockEntity::new,
             SKULL => SkullBlockEntity::new,
+            TRAPPED_CHEST => TrappedChestBlockEntity::new,
         );
 
         registry
