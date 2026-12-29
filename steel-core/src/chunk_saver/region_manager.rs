@@ -958,6 +958,7 @@ mod tests {
 
         manager.queue_save(test_copy(pos, 7));
         assert!(manager.flush_all(SaveDurability::Written).await.is_err());
+        assert!(manager.take_due_retries().is_empty());
         manager.queue.make_retries_due();
         assert_eq!(manager.take_due_retries(), [pos]);
         assert!(manager.queue.contains(pos));

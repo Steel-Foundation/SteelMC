@@ -506,7 +506,8 @@ impl ChunkStorage {
         }
     }
 
-    /// Returns the positions whose last write failed, once every few seconds.
+    /// Takes the positions whose last write failed, at most once every few seconds. The caller
+    /// must write each of them again.
     #[must_use]
     pub fn take_due_retries(&self) -> Vec<ChunkPos> {
         match self {

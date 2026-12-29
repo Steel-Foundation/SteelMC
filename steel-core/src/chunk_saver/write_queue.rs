@@ -22,23 +22,26 @@ struct QueuedCopy<T> {
 struct WriteQueueState<T> {
     next_seq: u64,
     copies: FxHashMap<ChunkPos, QueuedCopy<T>>,
-    /// Queued positions whose last write failed.
+    /// Positions whose last write failed.
     failed: FxHashSet<ChunkPos>,
+    /// Failed positions that no retry has picked up yet, so slow retries never overlap.
+    awaiting_retry: FxHashSet<ChunkPos>,
     retry_at: Option<Instant>,
     next_report: Option<Instant>,
 }
 
 impl<T> WriteQueueState<T> {
     /// Remembers a failed write. Returns how many copies are failing if a report is due.
-    fn record_failure(&mut self, pos: ChunkPos, now: Instant) -> Option<usize> {
-        // Another thread may have written the copy after this attempt failed.
-        if !self.copies.contains_key(&pos) {
+    fn record_failure(&mut self, pos: ChunkPos, seq: u64, now: Instant) -> Option<usize> {
+        // Another thread may have written or replaced the copy. A newer one has its own write.
+        if !self.is_newest(pos, seq) {
             return None;
         }
         if self.failed.is_empty() {
             self.retry_at = Some(now + RETRY_INTERVAL);
         }
         self.failed.insert(pos);
+        self.awaiting_retry.insert(pos);
         if self.next_report.is_some_and(|at| now < at) {
             return None;
         }
@@ -49,6 +52,7 @@ impl<T> WriteQueueState<T> {
     /// Drops a written copy. Returns whether that was the last failing one.
     fn remove_written(&mut self, pos: ChunkPos) -> bool {
         self.copies.remove(&pos);
+        self.awaiting_retry.remove(&pos);
         let recovered = self.failed.remove(&pos) && self.failed.is_empty();
         if recovered {
             self.next_report = None;
@@ -57,11 +61,17 @@ impl<T> WriteQueueState<T> {
     }
 
     fn take_due_retries(&mut self, now: Instant) -> Vec<ChunkPos> {
-        if self.failed.is_empty() || self.retry_at.is_some_and(|at| now < at) {
+        if self.awaiting_retry.is_empty() || self.retry_at.is_some_and(|at| now < at) {
             return Vec::new();
         }
         self.retry_at = Some(now + RETRY_INTERVAL);
-        self.failed.iter().copied().collect()
+        self.awaiting_retry.drain().collect()
+    }
+
+    fn is_newest(&self, pos: ChunkPos, seq: u64) -> bool {
+        self.copies
+            .get(&pos)
+            .is_some_and(|queued| queued.seq == seq)
     }
 }
 
@@ -89,6 +99,7 @@ impl<T> WriteQueue<T> {
                 next_seq: 0,
                 copies: FxHashMap::default(),
                 failed: FxHashSet::default(),
+                awaiting_retry: FxHashSet::default(),
                 retry_at: None,
                 next_report: None,
             }),
@@ -132,21 +143,21 @@ impl<T> WriteQueue<T> {
     ) -> io::Result<()> {
         while let Some((seq, copy)) = self.get(pos) {
             if let Err(error) = write(seq, &copy) {
-                self.handle_failure(pos, &error);
+                self.handle_failure(pos, seq, &error);
                 return Err(error);
             }
         }
         Ok(())
     }
 
-    fn handle_failure(&self, pos: ChunkPos, error: &io::Error) {
-        let report = self.state.lock().record_failure(pos, Instant::now());
+    fn handle_failure(&self, pos: ChunkPos, seq: u64, error: &io::Error) {
+        let report = self.state.lock().record_failure(pos, seq, Instant::now());
         let Some(count) = report else {
             return;
         };
         tracing::error!(
             "Could not save {count} {}(s) to {}, most recently at chunk {}, {}: {error}. They are \
-             kept in memory and retried every {} seconds, but are lost if the server is killed \
+             kept in memory and retried every {} seconds, but are lost if the server stops \
              before a retry works.",
             self.kind,
             self.location,
@@ -182,17 +193,13 @@ impl<T> WriteQueue<T> {
         seq: u64,
         store: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
-        if !self.is_newest(pos, seq) {
+        if !self.state.lock().is_newest(pos, seq) {
             return Ok(());
         }
         store()?;
         let recovered = {
             let mut state = self.state.lock();
-            state
-                .copies
-                .get(&pos)
-                .is_some_and(|queued| queued.seq == seq)
-                && state.remove_written(pos)
+            state.is_newest(pos, seq) && state.remove_written(pos)
         };
         if recovered {
             tracing::info!(
@@ -204,15 +211,9 @@ impl<T> WriteQueue<T> {
         Ok(())
     }
 
-    fn is_newest(&self, pos: ChunkPos, seq: u64) -> bool {
-        self.state
-            .lock()
-            .copies
-            .get(&pos)
-            .is_some_and(|queued| queued.seq == seq)
-    }
-
-    /// Returns the positions whose last write failed, once every [`RETRY_INTERVAL`].
+    /// Takes the positions whose last write failed, at most once every [`RETRY_INTERVAL`].
+    ///
+    /// The caller must try each of them again. One that fails again is returned later.
     pub(crate) fn take_due_retries(&self) -> Vec<ChunkPos> {
         self.state.lock().take_due_retries(Instant::now())
     }
@@ -255,26 +256,35 @@ mod tests {
     #[test]
     fn failed_writes_are_retried_and_reported_once_per_interval() {
         let queue = WriteQueue::new("test copy", "memory".to_owned());
-        let positions = [ChunkPos::new(0, 0), ChunkPos::new(1, 0)];
-        for pos in positions {
-            queue.push(pos, ());
-        }
+        let [first, second] = [ChunkPos::new(0, 0), ChunkPos::new(1, 0)];
+        let newest_seq = |state: &WriteQueueState<()>, pos| state.copies[&pos].seq;
+        queue.push(first, ());
+        queue.push(second, ());
         let mut state = queue.state.lock();
+        let (first_seq, second_seq) = (newest_seq(&state, first), newest_seq(&state, second));
         let start = Instant::now();
         let later = start + RETRY_INTERVAL;
 
-        assert_eq!(state.record_failure(positions[0], start), Some(1));
-        assert_eq!(state.record_failure(positions[1], start), None);
+        assert_eq!(state.record_failure(first, first_seq, start), Some(1));
+        assert_eq!(state.record_failure(second, second_seq, start), None);
         assert!(state.take_due_retries(start).is_empty());
-
         assert_eq!(state.take_due_retries(later).len(), 2);
-        assert!(state.take_due_retries(later).is_empty());
-        assert_eq!(state.record_failure(positions[0], later), Some(2));
 
-        assert!(!state.remove_written(positions[0]));
-        assert!(state.remove_written(positions[1]));
-        // An attempt that fails after another thread wrote the copy is not a failure to track.
-        assert_eq!(state.record_failure(positions[1], later), None);
-        assert!(state.take_due_retries(later + RETRY_INTERVAL).is_empty());
+        // Only the retry that failed again is due next. The other one is still running.
+        assert_eq!(state.record_failure(first, first_seq, later), Some(2));
+        let much_later = later + RETRY_INTERVAL;
+        assert_eq!(state.take_due_retries(much_later), [first]);
+
+        assert!(!state.remove_written(first));
+        assert!(state.remove_written(second));
+        drop(state);
+
+        // A late failure of the written copy says nothing about a newer one.
+        queue.push(first, ());
+        let mut state = queue.state.lock();
+        assert_eq!(state.record_failure(first, first_seq, much_later), None);
+        // After a recovery, a new failure is reported at once.
+        let new_seq = newest_seq(&state, first);
+        assert_eq!(state.record_failure(first, new_seq, later), Some(1));
     }
 }
