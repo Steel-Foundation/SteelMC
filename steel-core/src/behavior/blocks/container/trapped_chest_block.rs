@@ -12,7 +12,7 @@ use steel_registry::{blocks::{
 }, sound_event::SoundEventRef, sound_events, vanilla_block_entity_types, vanilla_custom_stats};
 use steel_utils::{translations, BlockPos, BlockStateId, Direction, Downcast as _};
 
-use crate::behavior::blocks::{get_comparator_output, ChestContainer, ChestBlock};
+use crate::behavior::blocks::{get_comparator_output, ChestContainer, ChestBlock, MAX_REDSTONE_SIGNAL, MIN_REDSTONE_SIGNAL};
 use crate::block_entity::entities::{TrappedChestBlockEntity, CHEST_SLOTS};
 use crate::loot::OperationResult;
 use crate::{
@@ -25,11 +25,12 @@ use crate::{
     player::Player,
     world::{LevelReader, ScheduledTickAccess, World},
 };
+use crate::behavior::blocks::face_attached_horizontal_directional_block::FaceAttachedHorizontalDirectionalBlock;
 use crate::block_entity::SharedBlockEntity;
 use crate::entity::EntityMethods;
 use crate::inventory::menu::kinds::block_chest;
 use crate::nameable::Nameable;
-use crate::world::is_redstone_conductor;
+use crate::world::{is_redstone_conductor, SignalQueryContext};
 // TODO: Check sitting cats above the chest when combining halves
 
 /// Normal single/double chest behavior. Sitting-cat blocking and piglin anger
@@ -243,6 +244,41 @@ impl BlockBehavior for TrappedChestBlock {
         _inv: &mut InventoryAccess,
     ) -> InteractionResult {
         use_without_item(state, world, pos, player)
+    }
+
+    fn is_signal_source(&self, _state: BlockStateId, _context: SignalQueryContext) -> bool {
+        true
+    }
+
+    fn get_own_signal(
+        &self,
+        _state: BlockStateId,
+        world: &dyn LevelReader,
+        pos: BlockPos,
+        _context: SignalQueryContext,
+    ) -> i32 {
+        if let Some(entity) = world.get_block_entity(pos)
+            && let Some(chest) = entity.downcast_ref::<TrappedChestBlockEntity>()
+        {
+            return chest.open_count();
+        }
+        0
+    }
+
+    fn get_direct_signal(
+        &self,
+        _state: BlockStateId,
+        world: &dyn LevelReader,
+        pos: BlockPos,
+        _direction: Direction,
+        _context: SignalQueryContext,
+    ) -> i32 {
+        if let Some(entity) = world.get_block_entity(pos)
+            && let Some(chest) = entity.downcast_ref::<TrappedChestBlockEntity>()
+        {
+            return chest.open_count();
+        }
+        0
     }
 
     fn chest_sounds(&self) -> Option<(SoundEventRef, SoundEventRef)> {

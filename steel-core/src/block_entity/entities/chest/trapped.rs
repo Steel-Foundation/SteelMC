@@ -15,6 +15,7 @@ use steel_registry::{
 };
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, translations};
 
+use crate::entity::EntityMethods;
 use crate::{
     behavior::{BLOCK_BEHAVIORS, blocks::ChestBlock},
     block_entity::{
@@ -31,7 +32,6 @@ use crate::{
     player::Player,
     world::{World, game_event::GameEventContext},
 };
-use crate::entity::EntityMethods;
 
 /// Slots stored independently by each half of a chest.
 pub const CHEST_SLOTS: usize = 27;
@@ -159,6 +159,12 @@ impl TrappedChestBlockEntity {
             rand::random_range(0.9..1.0),
             None,
         );
+    }
+
+    /// Number of users that currently have this chest open.
+    #[must_use]
+    pub fn open_count(&self) -> i32 {
+        self.openers.opener_count()
     }
 }
 
