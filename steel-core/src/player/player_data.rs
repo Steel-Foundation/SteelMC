@@ -12,7 +12,6 @@ use steel_utils::version::DATA_VERSION;
 
 use super::advancement::PlayerAdvancement;
 use super::advancement::progress::AdvancementProgress;
-use super::player_inventory::Prediction;
 use super::{
     Player, PlayerRespawnConfig, abilities::Abilities, experience::Experience, food_data::FoodData,
     player_inventory::PlayerInventory,
@@ -180,7 +179,8 @@ impl PersistentPlayerData {
     pub fn from_player(player: &Player) -> Self {
         // Snapshot transient menu items and entity equipment before locking the inventory
         // to preserve lock order (menus lock player inventory internally).
-        let pending_menu_items = player.snapshot_transient_menu_items();
+        let mut pending_menu_items = player.pending_menu_items();
+        pending_menu_items.extend(player.snapshot_transient_menu_items());
         let entity = ChunkStorage::entity_alone_to_persistent(player, player.position());
         let abilities = player.abilities.lock();
         let inventory = player.inventory.lock();
@@ -393,7 +393,9 @@ impl From<PersistentAbilities> for Abilities {
 impl PersistentPlayerData {
     /// Applies the saved data to a player.
     ///
-    /// This restores position, rotation, inventory, abilities, etc.
+    /// This restores position, rotation, inventory, abilities, etc. It only sets player state,
+    /// so applying it again is harmless. The vehicle, pearls, and menu items are handed back
+    /// once the player is in the world.
     pub fn apply_to_player(&self, player: &Player) {
         self.apply_to_player_inner(player, true);
     }
@@ -475,9 +477,7 @@ impl PersistentPlayerData {
             player_inventory.set_selected_slot(selected);
         }
 
-        for item in pending_menu_items {
-            player.add_item_or_drop(item.clone(), Prediction::ServerOnly);
-        }
+        player.set_pending_menu_items(pending_menu_items.clone());
 
         {
             let mut ender_chest_inventory = player.ender_chest_inventory.lock();

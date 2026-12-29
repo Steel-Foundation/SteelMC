@@ -726,7 +726,14 @@ fn live_player_snapshot_preserves_and_restores_carried_menu_items() {
         .expect("snapshot should decode");
 
     let rejoining = TestPlayerBuilder::new(Arc::clone(&world.world), "MenuCarrier", 2).build();
+    // Applying only sets state, so a repeated apply or a save before spawning keeps one copy.
     restored.apply_to_player_without_location(&rejoining);
+    restored.apply_to_player_without_location(&rejoining);
+    let resaved = PersistentPlayerData::from_player(&rejoining);
+    assert_eq!(resaved.pending_menu_items.len(), 2);
+
+    rejoining.give_pending_menu_items();
+    rejoining.give_pending_menu_items();
     let inventory = rejoining.inventory.lock();
     let total_diamonds: i32 = inventory
         .get_items()

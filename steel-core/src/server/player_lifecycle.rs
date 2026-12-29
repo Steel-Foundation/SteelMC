@@ -303,12 +303,16 @@ impl Server {
         )
     }
 
+    /// Hands back saved menu items and schedules the vehicle and pearls, now that the player is
+    /// in the world.
     pub(super) fn schedule_domain_restores(
         &self,
         player: &Arc<Player>,
         residence_token: DomainResidenceToken,
         restores: PreparedDomainRestores,
     ) {
+        player.give_pending_menu_items();
+
         if let Some(root_vehicle) = restores.root_vehicle {
             if let Some(job) = RootVehicleRestoreJob::new(
                 Arc::clone(player),
