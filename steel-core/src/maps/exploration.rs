@@ -36,9 +36,25 @@ pub struct ExplorationSearch {
     pub decoration: MapDecorationTypeRef,
 }
 
+/// The structure an exploration map leads to.
+#[derive(Clone)]
+pub(super) struct ExplorationTarget {
+    pub pos: BlockPos,
+    /// Position of the loot, whose container may still hold the map.
+    pub origin: BlockPos,
+    /// Marker drawn at the structure.
+    pub decoration: MapDecorationTypeRef,
+}
+
 /// Progress of an exploration map's search.
+#[derive(Clone)]
 pub(super) enum Exploration {
     Searching(ExplorationSearch),
+    /// The target is chosen, but the map around it is not drawn yet.
+    ///
+    /// Saved separately because the search may have claimed the target, and searching again
+    /// would skip it.
+    Drawing(ExplorationTarget),
     Found {
         target: BlockPos,
         decoration: MapDecorationTypeRef,
@@ -75,11 +91,13 @@ impl MapItemSavedData {
         }
     }
 
-    /// Schedules the search of a map that is still waiting for one.
+    /// Schedules the remaining work of a map that is still waiting for its target or preview.
     pub(super) fn resume_exploration(data: &Arc<SyncMutex<Self>>, world: &Arc<World>) {
-        let search = match &data.lock().exploration {
-            Some(Exploration::Searching(search)) => search.clone(),
-            _ => return,
+        let exploration = match &data.lock().exploration {
+            Some(exploration @ (Exploration::Searching(_) | Exploration::Drawing(_))) => {
+                exploration.clone()
+            }
+            Some(Exploration::Found { .. } | Exploration::NotFound) | None => return,
         };
         let Some(jobs) = world.maps.read().jobs.read().upgrade() else {
             log::error!("Exploration map search has no server job scheduler");
@@ -87,14 +105,21 @@ impl MapItemSavedData {
         };
         let data = Arc::clone(data);
         let world = Arc::clone(world);
-        jobs.spawn(MapJob::new(async move { search.run(&world, &data).await }));
+        jobs.spawn(MapJob::new(async move {
+            match exploration {
+                Exploration::Searching(search) => search.run(&world, &data).await?,
+                Exploration::Drawing(target) => target.draw(&world, &data).await,
+                Exploration::Found { .. } | Exploration::NotFound => {}
+            }
+            Ok(())
+        }));
     }
 
     /// Whether the map has no known position yet, so nothing may be drawn on it.
     pub(super) const fn awaits_target(&self) -> bool {
         matches!(
             self.exploration,
-            Some(Exploration::Searching(_) | Exploration::NotFound)
+            Some(Exploration::Searching(_) | Exploration::Drawing(_) | Exploration::NotFound)
         )
     }
 
@@ -133,76 +158,30 @@ impl MapItemSavedData {
                 *stack = ItemStack::empty();
                 true
             }
-            Some(Exploration::Searching(_)) | None => false,
+            Some(Exploration::Searching(_) | Exploration::Drawing(_)) | None => false,
         }
     }
 
-    fn finish_exploration(&mut self, target: BlockPos, preview: &Self, search: &ExplorationSearch) {
+    fn finish_exploration(&mut self, preview: &Self, target: &ExplorationTarget) {
         self.center_x = preview.center_x;
         self.center_z = preview.center_z;
         for (index, &color) in preview.colors.iter().enumerate() {
             self.update_color((index % MAP_SIZE) as u8, (index / MAP_SIZE) as u8, color);
         }
-        self.exploration = Some(Exploration::Found {
-            target,
-            decoration: search.decoration,
+        self.set_exploration(Exploration::Found {
+            target: target.pos,
+            decoration: target.decoration,
         });
+    }
+
+    fn set_exploration(&mut self, exploration: Exploration) {
+        self.exploration = Some(exploration);
         self.mark_dirty();
     }
-}
 
-impl ExplorationSearch {
-    /// Finds the target and draws the map. On an error the map keeps its search, which starts
-    /// again with the server.
-    async fn run(
-        self,
-        world: &Arc<World>,
-        data: &Arc<SyncMutex<MapItemSavedData>>,
-    ) -> io::Result<()> {
-        if self.skip_known_structures {
-            world
-                .claim_map_structure_at(&self.destinations, self.origin)
-                .await?;
-        }
-        let target = world
-            .find_nearest_map_structure(
-                &self.destinations,
-                self.origin,
-                self.radius,
-                self.skip_known_structures,
-            )
-            .await?;
-        let Some(target) = target else {
-            {
-                let mut data = data.lock();
-                data.exploration = Some(Exploration::NotFound);
-                data.mark_dirty();
-            }
-            self.refresh_origin_container(world, data);
-            return Ok(());
-        };
-        // Drawn on a separate map so that a save never sees a half-finished one.
-        let scale = data.lock().scale;
-        let preview = Arc::new(SyncMutex::new(MapItemSavedData::create_fresh(
-            f64::from(target.x()),
-            f64::from(target.z()),
-            scale,
-            true,
-            true,
-            world.key.clone(),
-        )));
-        // The structure is already claimed, so a missing preview must not lose the target.
-        if let Err(error) = MapItemSavedData::render_biome_preview(&preview, world).await {
-            log::error!("Failed to draw the preview of an exploration map: {error}");
-        }
-        data.lock()
-            .finish_exploration(target, &preview.lock(), &self);
-        self.refresh_origin_container(world, data);
-        Ok(())
-    }
-
-    fn refresh_origin_container(&self, world: &World, data: &Arc<SyncMutex<MapItemSavedData>>) {
-        let Some(entity) = world.get_block_entity(self.origin) else {
+    /// Updates copies of the map that are still in the container it was generated in.
+    fn refresh_origin_container(data: &Arc<SyncMutex<Self>>, origin: BlockPos, world: &World) {
+        let Some(entity) = world.get_block_entity(origin) else {
             return;
         };
         if entity
@@ -235,5 +214,65 @@ impl ExplorationSearch {
         if changed {
             guard.set_changed(container_id);
         }
+    }
+}
+
+impl ExplorationSearch {
+    /// Finds the target and draws the map. On an error the map keeps its search, which starts
+    /// again with the server.
+    async fn run(
+        self,
+        world: &Arc<World>,
+        data: &Arc<SyncMutex<MapItemSavedData>>,
+    ) -> io::Result<()> {
+        if self.skip_known_structures {
+            world
+                .claim_map_structure_at(&self.destinations, self.origin)
+                .await?;
+        }
+        let target = world
+            .find_nearest_map_structure(
+                &self.destinations,
+                self.origin,
+                self.radius,
+                self.skip_known_structures,
+            )
+            .await?;
+        let Some(target) = target else {
+            data.lock().set_exploration(Exploration::NotFound);
+            MapItemSavedData::refresh_origin_container(data, self.origin, world);
+            return Ok(());
+        };
+        let target = ExplorationTarget {
+            pos: target,
+            origin: self.origin,
+            decoration: self.decoration,
+        };
+        data.lock()
+            .set_exploration(Exploration::Drawing(target.clone()));
+        target.draw(world, data).await;
+        Ok(())
+    }
+}
+
+impl ExplorationTarget {
+    /// Draws the map around the target and completes the search.
+    async fn draw(self, world: &Arc<World>, data: &Arc<SyncMutex<MapItemSavedData>>) {
+        // Drawn on a separate map so that a save never sees a half-finished one.
+        let scale = data.lock().scale;
+        let preview = Arc::new(SyncMutex::new(MapItemSavedData::create_fresh(
+            f64::from(self.pos.x()),
+            f64::from(self.pos.z()),
+            scale,
+            true,
+            true,
+            world.key.clone(),
+        )));
+        // The structure may already be claimed, so a missing preview must not lose the target.
+        if let Err(error) = MapItemSavedData::render_biome_preview(&preview, world).await {
+            log::error!("Failed to draw the preview of an exploration map: {error}");
+        }
+        data.lock().finish_exploration(&preview.lock(), &self);
+        MapItemSavedData::refresh_origin_container(data, self.origin, world);
     }
 }

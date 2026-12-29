@@ -18,7 +18,8 @@ use steel_utils::{
 };
 
 use super::{
-    ExplorationSearch, MAP_SIZE, MapBanner, MapFrame, MapItemSavedData, exploration::Exploration,
+    ExplorationSearch, MAP_SIZE, MapBanner, MapFrame, MapItemSavedData,
+    exploration::{Exploration, ExplorationTarget},
 };
 use crate::server::{jobs::ServerJobQueue, worlds::WorldMap};
 
@@ -68,6 +69,11 @@ enum PersistentExploration {
         decoration: Identifier,
     },
     NotFound,
+    Drawing {
+        target: [i32; 3],
+        origin: [i32; 3],
+        decoration: Identifier,
+    },
 }
 
 #[derive(SchemaRead, SchemaWrite)]
@@ -103,6 +109,11 @@ impl PersistentExploration {
                 decoration: decoration.key.clone(),
             },
             Exploration::NotFound => Self::NotFound,
+            Exploration::Drawing(target) => Self::Drawing {
+                target: target.pos.0.to_array(),
+                origin: target.origin.0.to_array(),
+                decoration: target.decoration.key.clone(),
+            },
         }
     }
 
@@ -137,6 +148,15 @@ impl PersistentExploration {
                 decoration: Self::decoration(&decoration)?,
             },
             Self::NotFound => Exploration::NotFound,
+            Self::Drawing {
+                target: [x, y, z],
+                origin: [origin_x, origin_y, origin_z],
+                decoration,
+            } => Exploration::Drawing(ExplorationTarget {
+                pos: BlockPos::new(x, y, z),
+                origin: BlockPos::new(origin_x, origin_y, origin_z),
+                decoration: Self::decoration(&decoration)?,
+            }),
         })
     }
 

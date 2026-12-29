@@ -35,7 +35,7 @@ use steel_utils::{
 };
 
 use super::MapStorage;
-use crate::maps::MapItemSavedData;
+use crate::maps::{MapItemSavedData, exploration::Exploration};
 use crate::save::SaveDurability;
 use crate::{
     behavior::items::MapItem,
@@ -245,6 +245,23 @@ impl MapWorld {
         let data = MapItem::get_saved_data(&self.world, stack).expect("map data");
         assert!(data.lock().awaits_target());
         assert!(data.lock().colors().iter().all(|color| *color == 0));
+    }
+
+    fn is_drawing(&self, stack: &ItemStack) -> bool {
+        let data = MapItem::get_saved_data(&self.world, stack).expect("map data");
+        matches!(data.lock().exploration, Some(Exploration::Drawing(_)))
+    }
+
+    /// Runs the scheduled searches until the map has a target but no preview.
+    async fn wait_until_drawing(&self, stack: &ItemStack) {
+        self.drive(poll_fn(|_| {
+            if self.is_drawing(stack) {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        }))
+        .await;
     }
 
     /// Runs the scheduled searches, then does what carrying the map would.
@@ -551,11 +568,14 @@ fn run_generation_and_reload() {
         let mut named_stack = generate_named_map(&test.world, target_pos);
         test.finish_map(&mut named_stack).await;
         verify_failed_search_discards_the_map(&test, &fixture).await;
+        let mut undrawn = test.start_treasure_map(target_pos);
+        test.wait_until_drawing(&undrawn).await;
         let mut unfinished = test.start_treasure_map(target_pos);
         test.jobs.cancel_all();
         let stacks = [stack, named_stack];
         let saved = stacks.iter().map(encode_stack).collect::<Vec<_>>();
         test.reopen().await;
+        verify_interrupted_preview_resumes(&test, &mut undrawn, &stacks[0], &pixels).await;
         verify_interrupted_search_resumes(&test, &mut unfinished, &stacks[0], &pixels).await;
         verify_saved_structure_fast_path(&test, target_chunk, target_pos).await;
         for (bytes, stack) in saved.iter().zip(&stacks) {
@@ -593,6 +613,19 @@ fn run_generation_and_reload() {
     let root = test.root.clone();
     drop(test);
     fs::remove_dir_all(root).expect("remove generated test world");
+}
+
+async fn verify_interrupted_preview_resumes(
+    test: &MapWorld,
+    undrawn: &mut ItemStack,
+    finished: &ItemStack,
+    pixels: &[u8],
+) {
+    assert!(
+        test.is_drawing(undrawn),
+        "a chosen target must survive a restart"
+    );
+    verify_interrupted_search_resumes(test, undrawn, finished, pixels).await;
 }
 
 async fn verify_interrupted_search_resumes(
