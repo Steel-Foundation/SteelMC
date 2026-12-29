@@ -170,23 +170,17 @@ impl Living<'_> {
 /// Concrete entities override this for vanilla class-specific immunities.
 #[must_use]
 pub fn can_be_affected<E: Parts>(entity: &E, effect: &MobEffectInstance) -> bool {
-    let effect = effect.effect();
-    let immunity_tag = if effect == vanilla_mob_effects::INFESTED {
-        EntityTypeTag::IMMUNE_TO_INFESTED
-    } else if effect == vanilla_mob_effects::FREEZING {
-        EntityTypeTag::IMMUNE_TO_FREEZING
-    } else if effect == vanilla_mob_effects::OOZING {
-        EntityTypeTag::IMMUNE_TO_OOZING
-    } else if effect == vanilla_mob_effects::REGENERATION {
-        EntityTypeTag::IMMUNE_TO_REGENERATION
-    } else if effect == vanilla_mob_effects::POISON {
-        EntityTypeTag::IMMUNE_TO_POISON
-    } else if effect == vanilla_mob_effects::WITHER {
-        EntityTypeTag::IMMUNE_TO_WITHER
-    } else if effect == vanilla_mob_effects::WEAKNESS {
-        EntityTypeTag::IMMUNE_TO_WEAKNESS
-    } else {
-        return true;
+    let immunity_tag = match effect.effect() {
+        effect if effect == vanilla_mob_effects::INFESTED => EntityTypeTag::IMMUNE_TO_INFESTED,
+        effect if effect == vanilla_mob_effects::FREEZING => EntityTypeTag::IMMUNE_TO_FREEZING,
+        effect if effect == vanilla_mob_effects::OOZING => EntityTypeTag::IMMUNE_TO_OOZING,
+        effect if effect == vanilla_mob_effects::REGENERATION => {
+            EntityTypeTag::IMMUNE_TO_REGENERATION
+        }
+        effect if effect == vanilla_mob_effects::POISON => EntityTypeTag::IMMUNE_TO_POISON,
+        effect if effect == vanilla_mob_effects::WITHER => EntityTypeTag::IMMUNE_TO_WITHER,
+        effect if effect == vanilla_mob_effects::WEAKNESS => EntityTypeTag::IMMUNE_TO_WEAKNESS,
+        _ => return true,
     };
     !REGISTRY
         .entity_types
