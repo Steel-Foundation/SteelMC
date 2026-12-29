@@ -23,7 +23,7 @@ use super::{
         RegionStoreConfig, RegionStoreCore, compress_payload, decompress_payload, region_location,
         run_blocking_io,
     },
-    write_queue::ChunkWriteQueue,
+    write_queue::WriteQueue,
 };
 use crate::chunk::status::ChunkStatus;
 use crate::save::SaveDurability;
@@ -55,7 +55,7 @@ enum CorruptChunkData {
 #[derive(Clone)]
 pub struct RegionManager {
     core: Arc<RegionStoreCore>,
-    queue: Arc<ChunkWriteQueue>,
+    queue: Arc<WriteQueue<PreparedChunkSave>>,
 }
 
 /// A copy of a chunk that no longer depends on the live one.
@@ -81,7 +81,7 @@ impl RegionManager {
                     validate_flags: validate_chunk_flags,
                 },
             )),
-            queue: Arc::new(ChunkWriteQueue::default()),
+            queue: Arc::new(WriteQueue::new("chunk")),
         }
     }
 
@@ -92,37 +92,15 @@ impl RegionManager {
 
     /// Queues a chunk copy. Loads see it at once; [`Self::write_queued_sync`] stores it.
     pub(super) fn queue_save(&self, copy: PreparedChunkSave) {
-        self.queue.push(copy);
+        self.queue.push(copy.pos, copy);
     }
 
     /// Writes the queued copy of a chunk, if there is one. A failed write stays queued.
     pub(super) fn write_queued_sync(&self, pos: ChunkPos) -> io::Result<()> {
-        let Some((seq, copy)) = self.queue.get(pos) else {
-            return Ok(());
-        };
-        let result = Self::encode_chunk(&copy)
-            .and_then(|(compressed, flags)| self.write_encoded_chunk(pos, seq, flags, &compressed));
-        if let Err(error) = &result {
-            tracing::error!(chunk = ?pos, "Failed to save chunk: {error}");
-            self.queue.mark_failed(pos);
-        }
-        result
-    }
-
-    /// Writes every queued copy.
-    fn write_all_queued_sync(&self) -> io::Result<()> {
-        let positions = self.queue.positions();
-        let total = positions.len();
-        let failed = positions
-            .into_iter()
-            .filter(|&pos| self.write_queued_sync(pos).is_err())
-            .count();
-        if failed > 0 {
-            return Err(io::Error::other(format!(
-                "failed to save {failed} of {total} chunk(s)"
-            )));
-        }
-        Ok(())
+        self.queue.write(pos, |seq, copy| {
+            let (compressed, flags) = Self::encode_chunk(copy)?;
+            self.write_encoded_chunk(pos, seq, flags, &compressed)
+        })
     }
 
     #[cfg(test)]
@@ -327,7 +305,9 @@ impl RegionManager {
     pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
         let manager = self.clone();
         run_blocking_io(move || {
-            let written = manager.write_all_queued_sync();
+            let written = manager
+                .queue
+                .write_all(|pos| manager.write_queued_sync(pos));
             written.and(manager.core.flush_all_sync(durability))
         })
         .await
@@ -338,7 +318,7 @@ impl RegionManager {
     pub async fn close_all(&self) -> io::Result<()> {
         let core = Arc::clone(&self.core);
         run_blocking_io(move || core.close_all_sync()).await?;
-        let unwritten = self.queue.positions().len();
+        let unwritten = self.queue.len();
         if unwritten > 0 {
             return Err(io::Error::other(format!(
                 "closed chunk storage with {unwritten} unwritten chunk(s)"
@@ -357,13 +337,10 @@ impl RegionManager {
         let core = &self.core;
         let (region_pos, index) = region_location(pos);
         core.with_slot(region_pos, |slot| {
-            // Checked under the region lock, so an older copy can never follow a newer one.
-            if !self.queue.is_newest(pos, seq) {
-                return Ok(());
-            }
-            if let Some(handle) = slot.as_mut() {
-                core.write_entry_locked(handle, index, compressed, flags)?;
-            } else {
+            self.queue.commit(pos, seq, || {
+                if let Some(handle) = slot.as_mut() {
+                    return core.write_entry_locked(handle, index, compressed, flags);
+                }
                 // Keep newly opened handles local so a write or header error never leaves
                 // an unacquired handle cached in `slot`.
                 let Some(mut uncached_handle) = core.open_region_sync(region_pos, true)? else {
@@ -373,9 +350,8 @@ impl RegionManager {
                 };
                 core.write_entry_locked(&mut uncached_handle, index, compressed, flags)?;
                 core.mark_closed_region_unsynced(region_pos);
-            }
-            self.queue.finish(pos, seq);
-            Ok(())
+                Ok(())
+            })
         })
     }
 }
