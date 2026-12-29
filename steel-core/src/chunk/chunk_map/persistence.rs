@@ -90,9 +90,13 @@ impl ChunkMap {
         holder: Arc<ChunkHolder>,
         deferred_drops: &mut Vec<Arc<ChunkHolder>>,
     ) {
-        let mut cleared = if let Some(full) = holder.try_full_chunk() {
+        let cleared = if let Some(full) = holder.try_full_chunk() {
             Self::register_pending_promotion_entities(world, pos, full);
-            full.clear_all_block_entities_staged()
+            let mut cleared = full.clear_all_block_entities_staged();
+            if cleared.positions.is_empty() && cleared.lifecycle_dispatchers.is_empty() {
+                cleared.lifecycle_dispatchers = full.deactivate_block_entities(&holder);
+            }
+            cleared
         } else if let Some(chunk) = holder.try_chunk(ChunkStatus::Empty) {
             chunk.clear_all_block_entities();
             ClearedBlockEntities::default()
@@ -100,21 +104,7 @@ impl ChunkMap {
             ClearedBlockEntities::default()
         };
         if cleared.positions.is_empty() && cleared.lifecycle_dispatchers.is_empty() {
-            let pending = holder
-                .try_full_chunk()
-                .map_or_default(|full| full.deactivate_block_entities(&holder));
-            if pending.is_empty() {
-                deferred_drops.push(holder);
-            } else {
-                cleared.lifecycle_dispatchers = pending;
-                self.finalized_block_entity_unloads
-                    .lock()
-                    .push(FinalizedBlockEntityUnload {
-                        holder,
-                        lifecycle_dispatchers: cleared.lifecycle_dispatchers,
-                        positions: cleared.positions,
-                    });
-            }
+            deferred_drops.push(holder);
         } else {
             self.finalized_block_entity_unloads
                 .lock()
