@@ -311,7 +311,10 @@ impl Server {
         residence_token: DomainResidenceToken,
         restores: PreparedDomainRestores,
     ) {
-        player.give_pending_menu_items();
+        // A player who already left keeps the items pending, so the disconnect saves them.
+        if !player.connection.closed() {
+            player.give_pending_menu_items();
+        }
 
         if let Some(root_vehicle) = restores.root_vehicle {
             if let Some(job) = RootVehicleRestoreJob::new(

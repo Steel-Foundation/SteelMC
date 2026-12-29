@@ -2874,6 +2874,42 @@ fn initial_join_drops_overflow_pending_menu_items_only_once() {
     });
 }
 
+#[test]
+fn disconnect_before_the_menu_item_hand_back_keeps_the_items() {
+    TwoDomains::run("dc_menu_items", async |domains| {
+        let target = domains.target;
+        let (player, _) = test_player_with_uuid_and_packets(
+            &domains.server,
+            Arc::clone(target),
+            Uuid::from_u128(103),
+            "EarlyLeaver",
+            next_entity_id(),
+        );
+        let mut saved = domains.saved_in_target(&player);
+        saved.pending_menu_items = vec![ItemStack::with_count(&vanilla_items::DIAMOND, 3)];
+        let state = DomainPlayerState {
+            world: Arc::clone(target),
+            spawn_chunk_request: target.request_player_spawn_chunks(DVec3::from_array(SAVED_POS)),
+            data: DomainPlayerData::SavedRestored {
+                data: Box::new(saved),
+            },
+        };
+        Server::apply_domain_player_state(&player, &state);
+        let restores = domains
+            .server
+            .prepare_domain_restores(&player, &state, true);
+
+        player.connection.close();
+        domains
+            .server
+            .schedule_domain_restores(&player, player.domain_residence_token(), restores);
+
+        let saved = PersistentPlayerData::from_player(&player);
+        assert_eq!(saved.pending_menu_items.len(), 1);
+        assert_eq!(saved.pending_menu_items[0].count(), 3);
+    });
+}
+
 fn test_player(server: &Arc<Server>, world: Arc<World>) -> Arc<Player> {
     test_player_with_packets(server, world, "TestPlayer", 1).0
 }
