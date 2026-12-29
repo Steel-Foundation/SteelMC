@@ -1,3 +1,5 @@
+use glam::FloatExt;
+
 use crate::density::traits::ColumnCache;
 use crate::density::traits::NoiseSettings;
 use crate::{
@@ -24,10 +26,12 @@ fn interpolate_cell_value(
     v011: f32,
     v111: f32,
 ) -> f32 {
-    let along_x = |start: f32, end: f32| (1.0 - factor_x) * start + factor_x * end;
-    let along_z = |start: f32, end: f32| (1.0 - factor_z) * start + factor_z * end;
-    let v0 = along_z(along_x(v000, v100), along_x(v001, v101));
-    let v1 = along_z(along_x(v010, v110), along_x(v011, v111));
+    let v0 = v000
+        .lerp(v100, factor_x)
+        .lerp(v001.lerp(v101, factor_x), factor_z);
+    let v1 = v010
+        .lerp(v110, factor_x)
+        .lerp(v011.lerp(v111, factor_x), factor_z);
     let step = (v1 - v0) * (1.0_f32 / cell_height as f32);
     v0 + step * y_in_cell as f32
 }
