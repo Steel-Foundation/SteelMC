@@ -133,7 +133,13 @@ impl TrappedChestBlockEntity {
                 &GameEventContext::new(source, None),
             );
         }
-        world.block_event(pos, state.get_block(), EVENT_SET_OPEN_COUNT, change.current);
+        let block = state.get_block();
+        world.block_event(pos, block, EVENT_SET_OPEN_COUNT, change.current);
+        if change.previous != change.current {
+            // The open count is the redstone signal, but it is not part of the block state.
+            world.update_neighbors_at(pos, block);
+            world.update_neighbors_at(pos.below(), block);
+        }
     }
 
     fn play_sound(&self, world: &World, state: BlockStateId, opening: bool) {

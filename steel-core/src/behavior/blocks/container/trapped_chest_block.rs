@@ -25,7 +25,6 @@ use crate::{
     player::Player,
     world::{LevelReader, ScheduledTickAccess, World},
 };
-use crate::behavior::blocks::face_attached_horizontal_directional_block::FaceAttachedHorizontalDirectionalBlock;
 use crate::block_entity::SharedBlockEntity;
 use crate::entity::EntityMethods;
 use crate::inventory::menu::kinds::block_chest;
@@ -260,25 +259,26 @@ impl BlockBehavior for TrappedChestBlock {
         if let Some(entity) = world.get_block_entity(pos)
             && let Some(chest) = entity.downcast_ref::<TrappedChestBlockEntity>()
         {
-            return chest.open_count();
+            return chest
+                .open_count()
+                .clamp(MIN_REDSTONE_SIGNAL, MAX_REDSTONE_SIGNAL);
         }
-        0
+        MIN_REDSTONE_SIGNAL
     }
 
     fn get_direct_signal(
         &self,
-        _state: BlockStateId,
+        state: BlockStateId,
         world: &dyn LevelReader,
         pos: BlockPos,
-        _direction: Direction,
-        _context: SignalQueryContext,
+        direction: Direction,
+        context: SignalQueryContext,
     ) -> i32 {
-        if let Some(entity) = world.get_block_entity(pos)
-            && let Some(chest) = entity.downcast_ref::<TrappedChestBlockEntity>()
-        {
-            return chest.open_count();
+        if direction == Direction::Up {
+            self.get_own_signal(state, world, pos, context)
+        } else {
+            MIN_REDSTONE_SIGNAL
         }
-        0
     }
 
     fn chest_sounds(&self) -> Option<(SoundEventRef, SoundEventRef)> {
