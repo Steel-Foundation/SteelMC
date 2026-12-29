@@ -391,8 +391,10 @@ fn read_chunk_payload_sync(
     })
     .flatten()
     .unwrap_or_else(|| {
-        tracing::warn!(?region_pos, "chunk load called without acquiring region");
-        Ok(None)
+        // `None` would regenerate the chunk and later overwrite the stored one.
+        Err(io::Error::other(format!(
+            "chunk {pos:?} was loaded without acquiring its region"
+        )))
     })
 }
 
@@ -878,6 +880,20 @@ mod tests {
             "failed uncached write must prune its empty region slot"
         );
 
+        std_fs::remove_dir_all(directory).expect("test directory should be removable");
+    }
+
+    #[test]
+    fn loading_an_unacquired_chunk_fails_instead_of_reporting_it_missing() {
+        let directory = test_directory("unacquired-load");
+        let manager = RegionManager::new(&directory);
+        let pos = ChunkPos::new(0, 0);
+        manager
+            .save_chunk_data_sync(test_copy(pos, 1))
+            .expect("store the chunk");
+
+        assert!(manager.load_chunk_sync(pos, 0, 16, Weak::new()).is_err());
+        assert_eq!(stored_time(&manager, pos), Some(1));
         std_fs::remove_dir_all(directory).expect("test directory should be removable");
     }
 
