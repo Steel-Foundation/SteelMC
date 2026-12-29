@@ -26,7 +26,7 @@ mod region_manager;
 pub mod registry;
 mod storage;
 mod structure_info;
-mod write_queue;
+pub(crate) mod write_queue;
 
 pub use column_region::{ColumnRegionStore, ColumnStorage};
 pub use format::*;

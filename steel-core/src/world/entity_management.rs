@@ -470,7 +470,7 @@ impl World {
 
     /// Saves and unloads queued hidden entity columns.
     pub(crate) fn process_entity_unloads(self: &Arc<Self>) {
-        let mut to_flush = Vec::new();
+        let mut to_write = Vec::new();
         let mut unloaded_count = 0usize;
 
         for pos in self.entity_manager.chunks_to_unload() {
@@ -483,13 +483,13 @@ impl World {
                     unloaded_entities,
                     tracking_stopped,
                 } => {
-                    if let Some(seq) = self.persist_and_detach_entity_column(
+                    if self.persist_and_detach_entity_column(
                         pos,
                         &saveable_roots,
                         unloaded_entities,
                         tracking_stopped,
                     ) {
-                        to_flush.push((pos, seq));
+                        to_write.push(pos);
                     }
                     unloaded_count += 1;
                     self.entity_load_notify.notify_waiters();
@@ -508,18 +508,19 @@ impl World {
             }
         }
 
-        self.spawn_entity_unload_writes(to_flush);
+        self.spawn_entity_unload_writes(to_write);
     }
 
-    fn spawn_entity_unload_writes(&self, to_flush: Vec<(ChunkPos, u64)>) {
-        if to_flush.is_empty() {
+    /// Writes queued columns, along with those whose last write failed.
+    fn spawn_entity_unload_writes(&self, mut to_write: Vec<ChunkPos>) {
+        to_write.extend(self.entity_store.take_due_retries());
+        if to_write.is_empty() {
             return;
         }
+        // The store logs a failed write and keeps the column queued.
         if self.entity_store.is_ram_only() {
-            for (pos, seq) in to_flush {
-                if let Err(error) = self.entity_store.flush_queued_write_sync(pos, seq) {
-                    tracing::error!(chunk = ?pos, "Failed to save entity column: {error}");
-                }
+            for pos in to_write {
+                let _ = self.entity_store.write_queued_sync(pos);
             }
             return;
         }
@@ -528,26 +529,26 @@ impl World {
         let token = self.chunk_map.task_tracker.token();
         self.chunk_map.chunk_runtime.spawn_blocking(move || {
             let _token = token;
-            for (pos, seq) in to_flush {
-                if let Err(error) = entity_store.flush_queued_write_sync(pos, seq) {
-                    tracing::error!(chunk = ?pos, "Failed to save entity column: {error}");
-                }
+            for pos in to_write {
+                let _ = entity_store.write_queued_sync(pos);
             }
         });
     }
 
+    /// Queues a column for writing and detaches its unloaded entities. Returns whether anything
+    /// was queued.
     fn persist_and_detach_entity_column(
         self: &Arc<Self>,
         pos: ChunkPos,
         saveable_roots: &[SharedEntity],
         unloaded_entities: Vec<SharedEntity>,
         tracking_stopped: Vec<SharedEntity>,
-    ) -> Option<u64> {
+    ) -> bool {
         // Serialize before `set_removed(UnloadedToChunk)` clears passenger links.
         let persistent = ChunkStorage::entities_to_persistent(saveable_roots);
-        let queued_seq = self.entity_store.queue_save(pos, persistent);
+        let queued = self.entity_store.queue_save(pos, persistent);
         self.detach_unloaded_entities(unloaded_entities, tracking_stopped);
-        queued_seq
+        queued
     }
 
     /// Stops tracking and detaches entities the manager already removed on chunk unload.
@@ -582,8 +583,9 @@ impl World {
 
     /// Queues every entity column except `skipped` for writing and unloads hidden ones.
     ///
-    /// The caller must have seen [`Self::request_entity_loads_for_save`] report nothing pending on this tick. A column
-    /// still loading then has no live entities to save, so its stored copy is already current.
+    /// A live server only calls this through `Server::try_capture_live_save`, once
+    /// [`Self::request_entity_loads_for_save`] reports nothing pending. A column still loading
+    /// then has no live entities to save, so its stored copy is already current.
     pub(crate) fn capture_entities_for_save(self: &Arc<Self>, skipped: &FxHashSet<ChunkPos>) {
         let columns = self
             .entity_manager
@@ -621,15 +623,12 @@ impl World {
                     unloaded_entities,
                     tracking_stopped,
                 } => {
-                    if self
-                        .persist_and_detach_entity_column(
-                            pos,
-                            &saveable_roots,
-                            unloaded_entities,
-                            tracking_stopped,
-                        )
-                        .is_some()
-                    {
+                    if self.persist_and_detach_entity_column(
+                        pos,
+                        &saveable_roots,
+                        unloaded_entities,
+                        tracking_stopped,
+                    ) {
                         saved += 1;
                     }
                 }

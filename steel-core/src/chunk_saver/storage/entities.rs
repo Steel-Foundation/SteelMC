@@ -57,9 +57,8 @@ impl PersistentEntity {
     /// Updates the persisted `Rotation` tag in `nbt_data`.
     pub(crate) fn set_rotation(&mut self, rotation: [f32; 2]) {
         self.edit_nbt(|nbt| {
-            if rotation == [0.0, 0.0] {
-                nbt.remove("Rotation");
-            } else {
+            while nbt.remove("Rotation").is_some() {}
+            if rotation != [0.0, 0.0] {
                 nbt.insert("Rotation", NbtList::Float(vec![rotation[0], rotation[1]]));
             }
         });
@@ -68,9 +67,8 @@ impl PersistentEntity {
     /// Updates the persisted `Motion` tag in `nbt_data`.
     pub(crate) fn set_motion(&mut self, motion: [f64; 3]) {
         self.edit_nbt(|nbt| {
-            if motion == [0.0, 0.0, 0.0] {
-                nbt.remove("Motion");
-            } else {
+            while nbt.remove("Motion").is_some() {}
+            if motion != [0.0, 0.0, 0.0] {
                 nbt.insert(
                     "Motion",
                     NbtList::Double(vec![motion[0], motion[1], motion[2]]),

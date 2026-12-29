@@ -23,7 +23,7 @@ use super::{
         RegionStoreConfig, RegionStoreCore, compress_payload, decompress_payload, region_location,
         run_blocking_io,
     },
-    write_queue::ChunkWriteQueue,
+    write_queue::WriteQueue,
 };
 use crate::chunk::status::ChunkStatus;
 use crate::save::SaveDurability;
@@ -55,7 +55,7 @@ enum CorruptChunkData {
 #[derive(Clone)]
 pub struct RegionManager {
     core: Arc<RegionStoreCore>,
-    queue: Arc<ChunkWriteQueue>,
+    queue: Arc<WriteQueue<PreparedChunkSave>>,
 }
 
 /// A copy of a chunk that no longer depends on the live one.
@@ -71,6 +71,8 @@ pub struct PreparedChunkSave {
 impl RegionManager {
     /// Creates a new region manager rooted at `base_path`.
     pub fn new(base_path: impl Into<PathBuf>) -> Self {
+        let base_path = base_path.into();
+        let location = base_path.display().to_string();
         Self {
             core: Arc::new(RegionStoreCore::new(
                 base_path,
@@ -81,7 +83,7 @@ impl RegionManager {
                     validate_flags: validate_chunk_flags,
                 },
             )),
-            queue: Arc::new(ChunkWriteQueue::default()),
+            queue: Arc::new(WriteQueue::new("chunk", location)),
         }
     }
 
@@ -92,37 +94,15 @@ impl RegionManager {
 
     /// Queues a chunk copy. Loads see it at once; [`Self::write_queued_sync`] stores it.
     pub(super) fn queue_save(&self, copy: PreparedChunkSave) {
-        self.queue.push(copy);
+        self.queue.push(copy.pos, copy);
     }
 
     /// Writes the queued copy of a chunk, if there is one. A failed write stays queued.
     pub(super) fn write_queued_sync(&self, pos: ChunkPos) -> io::Result<()> {
-        let Some((seq, copy)) = self.queue.get(pos) else {
-            return Ok(());
-        };
-        let result = Self::encode_chunk(&copy)
-            .and_then(|(compressed, flags)| self.write_encoded_chunk(pos, seq, flags, &compressed));
-        if let Err(error) = &result {
-            tracing::error!(chunk = ?pos, "Failed to save chunk: {error}");
-            self.queue.mark_failed(pos);
-        }
-        result
-    }
-
-    /// Writes every queued copy.
-    fn write_all_queued_sync(&self) -> io::Result<()> {
-        let positions = self.queue.positions();
-        let total = positions.len();
-        let failed = positions
-            .into_iter()
-            .filter(|&pos| self.write_queued_sync(pos).is_err())
-            .count();
-        if failed > 0 {
-            return Err(io::Error::other(format!(
-                "failed to save {failed} of {total} chunk(s)"
-            )));
-        }
-        Ok(())
+        self.queue.write(pos, |seq, copy| {
+            let (compressed, flags) = Self::encode_chunk(copy)?;
+            self.write_encoded_chunk(pos, seq, flags, &compressed)
+        })
     }
 
     #[cfg(test)]
@@ -132,8 +112,8 @@ impl RegionManager {
         self.write_queued_sync(pos)
     }
 
-    pub(super) fn take_failed_writes(&self) -> Vec<ChunkPos> {
-        self.queue.take_failed()
+    pub(super) fn take_due_retries(&self) -> Vec<ChunkPos> {
+        self.queue.take_due_retries()
     }
 
     fn encode_chunk(prepared: &PreparedChunkSave) -> io::Result<(Vec<u8>, u8)> {
@@ -327,7 +307,9 @@ impl RegionManager {
     pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
         let manager = self.clone();
         run_blocking_io(move || {
-            let written = manager.write_all_queued_sync();
+            let written = manager
+                .queue
+                .write_all(|pos| manager.write_queued_sync(pos));
             written.and(manager.core.flush_all_sync(durability))
         })
         .await
@@ -338,7 +320,7 @@ impl RegionManager {
     pub async fn close_all(&self) -> io::Result<()> {
         let core = Arc::clone(&self.core);
         run_blocking_io(move || core.close_all_sync()).await?;
-        let unwritten = self.queue.positions().len();
+        let unwritten = self.queue.len();
         if unwritten > 0 {
             return Err(io::Error::other(format!(
                 "closed chunk storage with {unwritten} unwritten chunk(s)"
@@ -357,13 +339,10 @@ impl RegionManager {
         let core = &self.core;
         let (region_pos, index) = region_location(pos);
         core.with_slot(region_pos, |slot| {
-            // Checked under the region lock, so an older copy can never follow a newer one.
-            if !self.queue.is_newest(pos, seq) {
-                return Ok(());
-            }
-            if let Some(handle) = slot.as_mut() {
-                core.write_entry_locked(handle, index, compressed, flags)?;
-            } else {
+            self.queue.commit(pos, seq, || {
+                if let Some(handle) = slot.as_mut() {
+                    return core.write_entry_locked(handle, index, compressed, flags);
+                }
                 // Keep newly opened handles local so a write or header error never leaves
                 // an unacquired handle cached in `slot`.
                 let Some(mut uncached_handle) = core.open_region_sync(region_pos, true)? else {
@@ -373,9 +352,8 @@ impl RegionManager {
                 };
                 core.write_entry_locked(&mut uncached_handle, index, compressed, flags)?;
                 core.mark_closed_region_unsynced(region_pos);
-            }
-            self.queue.finish(pos, seq);
-            Ok(())
+                Ok(())
+            })
         })
     }
 }
@@ -415,8 +393,10 @@ fn read_chunk_payload_sync(
     })
     .flatten()
     .unwrap_or_else(|| {
-        tracing::warn!(?region_pos, "chunk load called without acquiring region");
-        Ok(None)
+        // `None` would regenerate the chunk and later overwrite the stored one.
+        Err(io::Error::other(format!(
+            "chunk {pos:?} was loaded without acquiring its region"
+        )))
     })
 }
 
@@ -906,6 +886,20 @@ mod tests {
     }
 
     #[test]
+    fn loading_an_unacquired_chunk_fails_instead_of_reporting_it_missing() {
+        let directory = test_directory("unacquired-load");
+        let manager = RegionManager::new(&directory);
+        let pos = ChunkPos::new(0, 0);
+        manager
+            .save_chunk_data_sync(test_copy(pos, 1))
+            .expect("store the chunk");
+
+        assert!(manager.load_chunk_sync(pos, 0, 16, Weak::new()).is_err());
+        assert_eq!(stored_time(&manager, pos), Some(1));
+        std_fs::remove_dir_all(directory).expect("test directory should be removable");
+    }
+
+    #[test]
     fn an_older_copy_is_never_written_after_a_newer_one() {
         let directory = test_directory("queue-order");
         let manager = RegionManager::new(&directory);
@@ -964,7 +958,9 @@ mod tests {
 
         manager.queue_save(test_copy(pos, 7));
         assert!(manager.flush_all(SaveDurability::Written).await.is_err());
-        assert_eq!(manager.take_failed_writes(), [pos]);
+        assert!(manager.take_due_retries().is_empty());
+        manager.queue.make_retries_due();
+        assert_eq!(manager.take_due_retries(), [pos]);
         assert!(manager.queue.contains(pos));
 
         std_fs::remove_dir(&region_path).expect("unblock the region path");

@@ -506,11 +506,12 @@ impl ChunkStorage {
         }
     }
 
-    /// Takes the positions whose last write failed, so the caller can try them again.
+    /// Takes the positions whose last write failed, at most once every few seconds. The caller
+    /// must write each of them again.
     #[must_use]
-    pub fn take_failed_writes(&self) -> Vec<ChunkPos> {
+    pub fn take_due_retries(&self) -> Vec<ChunkPos> {
         match self {
-            Self::Disk(rm) => rm.take_failed_writes(),
+            Self::Disk(rm) => rm.take_due_retries(),
             Self::RamOnly(_) => Vec::new(),
         }
     }

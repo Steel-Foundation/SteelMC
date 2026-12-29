@@ -2,12 +2,14 @@
 
 use std::{io, path::PathBuf, sync::Arc};
 
-use rustc_hash::FxHashMap;
 use wincode::{SchemaRead, SchemaWrite};
 
-use steel_utils::{ChunkPos, locks::SyncMutex, version::DATA_VERSION};
+use steel_utils::{ChunkPos, version::DATA_VERSION};
 
-use crate::chunk_saver::{ColumnStorage, PersistentEntity, region_file::run_blocking_io};
+use crate::chunk_saver::{
+    ColumnStorage, PersistentEntity, column_region::PreparedColumn, region_file::run_blocking_io,
+    write_queue::WriteQueue,
+};
 use crate::save::SaveDurability;
 
 /// Magic bytes for entity region files: "STLE" (Steel Entities).
@@ -30,20 +32,9 @@ struct PersistentEntityColumn {
     entities: Vec<PersistentEntity>,
 }
 
-struct PendingWrite {
-    seq: u64,
-    column: Arc<PersistentEntityColumn>,
-}
-
-#[derive(Default)]
-struct PendingEntityWrites {
-    next_seq: u64,
-    writes: FxHashMap<ChunkPos, PendingWrite>,
-}
-
 struct EntityColumnStorageInner {
     backend: ColumnStorage,
-    state: SyncMutex<PendingEntityWrites>,
+    queue: WriteQueue<PersistentEntityColumn>,
 }
 
 /// Persistent backend for runtime entity columns with read-your-own-writes
@@ -56,21 +47,25 @@ impl EntityColumnStorage {
     /// Opens an entity store backed by region files under `base_path`.
     #[must_use]
     pub fn disk(base_path: impl Into<PathBuf>) -> Self {
-        Self {
-            inner: Arc::new(EntityColumnStorageInner {
-                backend: ColumnStorage::disk(base_path, ENTITY_REGION_MAGIC, ENTITY_FORMAT_VERSION),
-                state: SyncMutex::new(PendingEntityWrites::default()),
-            }),
-        }
+        let base_path = base_path.into();
+        let location = base_path.display().to_string();
+        Self::new(
+            ColumnStorage::disk(base_path, ENTITY_REGION_MAGIC, ENTITY_FORMAT_VERSION),
+            location,
+        )
     }
 
     /// Creates an in-memory entity store.
     #[must_use]
     pub fn ram_only() -> Self {
+        Self::new(ColumnStorage::ram_only(), "memory".to_owned())
+    }
+
+    fn new(backend: ColumnStorage, location: String) -> Self {
         Self {
             inner: Arc::new(EntityColumnStorageInner {
-                backend: ColumnStorage::ram_only(),
-                state: SyncMutex::new(PendingEntityWrites::default()),
+                backend,
+                queue: WriteQueue::new("entity column", location),
             }),
         }
     }
@@ -115,62 +110,44 @@ impl EntityColumnStorage {
         run_blocking_io(move || inner.load_column_sync(pos)).await
     }
 
-    /// Buffers a column snapshot synchronously for read-your-own-writes and
-    /// returns the write sequence number to flush.
+    /// Queues a column snapshot. Loads see it at once; [`Self::write_queued_sync`] stores it.
     ///
-    /// Returns `None` when saving an empty column that is already known empty
-    /// with no in-flight write to supersede.
+    /// Returns `false` without queuing anything if the column is empty and already known to
+    /// be stored as empty.
     #[must_use]
-    pub fn queue_save(&self, pos: ChunkPos, entities: Vec<PersistentEntity>) -> Option<u64> {
-        let mut state = self.inner.state.lock();
+    pub fn queue_save(&self, pos: ChunkPos, entities: Vec<PersistentEntity>) -> bool {
+        // The queue is checked before the file: a copy leaves it only after it is written.
         if entities.is_empty()
-            && !state.writes.contains_key(&pos)
+            && !self.inner.queue.contains(pos)
             && self.inner.backend.is_column_absent_cached(pos)
         {
-            return None;
+            return false;
         }
-
-        let seq = state.next_seq;
-        state.next_seq += 1;
-
-        state.writes.insert(
+        self.inner.queue.push(
             pos,
-            PendingWrite {
-                seq,
-                column: Arc::new(PersistentEntityColumn {
-                    data_version: DATA_VERSION,
-                    entities,
-                }),
+            PersistentEntityColumn {
+                data_version: DATA_VERSION,
+                entities,
             },
         );
-        Some(seq)
+        true
     }
 
-    /// Flushes a queued write synchronously if it has not been superseded.
-    pub fn flush_queued_write_sync(&self, pos: ChunkPos, expected_seq: u64) -> io::Result<()> {
-        self.inner.flush_queued_write_sync(pos, expected_seq)
+    /// Writes the queued copy of a column, if there is one. A failed write stays queued.
+    pub fn write_queued_sync(&self, pos: ChunkPos) -> io::Result<()> {
+        self.inner.write_queued_sync(pos)
     }
 
-    /// Flushes a queued write if it has not been superseded.
-    pub async fn flush_queued_write(&self, pos: ChunkPos, expected_seq: u64) -> io::Result<()> {
-        if self.inner.backend.is_ram_only() {
-            return self.inner.flush_queued_write_sync(pos, expected_seq);
-        }
-
-        let inner = Arc::clone(&self.inner);
-        run_blocking_io(move || inner.flush_queued_write_sync(pos, expected_seq)).await
+    /// Takes the columns whose last write failed, at most once every few seconds. The caller
+    /// must write each of them again.
+    #[must_use]
+    pub fn take_due_retries(&self) -> Vec<ChunkPos> {
+        self.inner.queue.take_due_retries()
     }
 
-    /// Queues and immediately flushes one entity column.
-    pub async fn save_column_now(
-        &self,
-        pos: ChunkPos,
-        entities: Vec<PersistentEntity>,
-    ) -> io::Result<()> {
-        let Some(seq) = self.queue_save(pos, entities) else {
-            return Ok(());
-        };
-        self.flush_queued_write(pos, seq).await
+    #[cfg(test)]
+    pub(crate) fn make_retries_due(&self) {
+        self.inner.queue.make_retries_due();
     }
 
     /// Writes all queued entity columns, syncing region files for [`SaveDurability::Synced`].
@@ -192,48 +169,18 @@ impl EntityColumnStorage {
     }
 
     async fn flush_pending_writes(&self) -> io::Result<()> {
-        let pending: Vec<ChunkPos> = {
-            let state = self.inner.state.lock();
-            state.writes.keys().copied().collect()
-        };
-
-        if pending.is_empty() {
-            return Ok(());
-        }
-
         if self.inner.backend.is_ram_only() {
-            let mut first_error = None;
-            for pos in pending {
-                if let Err(error) = self.inner.flush_latest_write_sync(pos)
-                    && first_error.is_none()
-                {
-                    first_error = Some(error);
-                }
-            }
-            return first_error.map_or(Ok(()), Err);
+            return self.inner.write_all_queued_sync();
         }
-
         let inner = Arc::clone(&self.inner);
-        run_blocking_io(move || {
-            let mut first_error = None;
-            for pos in pending {
-                if let Err(error) = inner.flush_latest_write_sync(pos)
-                    && first_error.is_none()
-                {
-                    first_error = Some(error);
-                }
-            }
-            first_error.map_or(Ok(()), Err)
-        })
-        .await
+        run_blocking_io(move || inner.write_all_queued_sync()).await
     }
 }
 
 impl EntityColumnStorageInner {
     fn load_from_cache(&self, pos: ChunkPos) -> Option<Vec<PersistentEntity>> {
-        let state = self.state.lock();
-        if let Some(pending) = state.writes.get(&pos) {
-            return Some(pending.column.entities.clone());
+        if let Some((_, column)) = self.queue.get(pos) {
+            return Some(column.entities.clone());
         }
         if self.backend.is_column_absent_cached(pos) {
             return Some(Vec::new());
@@ -255,60 +202,41 @@ impl EntityColumnStorageInner {
         }
     }
 
-    fn flush_queued_write_sync(&self, pos: ChunkPos, expected_seq: u64) -> io::Result<()> {
-        self.flush_write_sync(pos, Some(expected_seq))
+    fn write_all_queued_sync(&self) -> io::Result<()> {
+        self.queue.write_all(|pos| self.write_queued_sync(pos))
     }
 
-    fn flush_latest_write_sync(&self, pos: ChunkPos) -> io::Result<()> {
-        self.flush_write_sync(pos, None)
+    fn write_queued_sync(&self, pos: ChunkPos) -> io::Result<()> {
+        self.queue.write(pos, |seq, column| {
+            let prepared = self.prepare_column(column)?;
+            self.write_prepared_column(pos, seq, prepared.as_ref())
+        })
     }
 
-    fn flush_write_sync(&self, pos: ChunkPos, expected_seq: Option<u64>) -> io::Result<()> {
-        let (seq, column) = {
-            let state = self.state.lock();
-            match state.writes.get(&pos) {
-                Some(pending) if expected_seq.is_none_or(|seq| pending.seq == seq) => {
-                    (pending.seq, Arc::clone(&pending.column))
-                }
-                _ => return Ok(()),
-            }
-        };
+    /// Encodes a column for writing, or returns `None` if it is empty and should be deleted.
+    fn prepare_column(
+        &self,
+        column: &PersistentEntityColumn,
+    ) -> io::Result<Option<PreparedColumn>> {
+        if column.entities.is_empty() {
+            return Ok(None);
+        }
+        self.backend
+            .prepare_column(encode_column(column)?)
+            .map(Some)
+    }
 
-        // Encode and compress outside the per-region lock so other columns in the same
-        // region are not stalled on CPU work.
-        let prepared = if column.entities.is_empty() {
-            None
-        } else {
-            let encoded = encode_column(&column)?;
-            Some(self.backend.prepare_column(encoded)?)
-        };
-
+    fn write_prepared_column(
+        &self,
+        pos: ChunkPos,
+        seq: u64,
+        prepared: Option<&PreparedColumn>,
+    ) -> io::Result<()> {
         self.backend.with_region_write_sync(pos, |handle| {
-            // Re-check under the region lock so an older write can never follow a newer one.
-            let still_current = self
-                .state
-                .lock()
-                .writes
-                .get(&pos)
-                .is_some_and(|pending| pending.seq == seq);
-            if !still_current {
-                return Ok(());
-            }
-
-            match prepared.as_ref() {
-                Some(prepared) => handle.save_prepared_column(prepared)?,
-                None => handle.delete_column()?,
-            }
-
-            let mut state = self.state.lock();
-            if state
-                .writes
-                .get(&pos)
-                .is_some_and(|pending| pending.seq == seq)
-            {
-                state.writes.remove(&pos);
-            }
-            Ok(())
+            self.queue.commit(pos, seq, || match prepared {
+                Some(prepared) => handle.save_prepared_column(prepared),
+                None => handle.delete_column(),
+            })
         })
     }
 }
@@ -326,13 +254,17 @@ fn decode_column(data: &[u8]) -> io::Result<PersistentEntityColumn> {
 #[cfg(test)]
 mod tests {
     use std::{
-        env,
+        env, fs,
         path::PathBuf,
         process,
-        sync::atomic::{AtomicU64, Ordering},
+        sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+            mpsc,
+        },
+        thread,
+        time::Duration,
     };
-
-    use tokio::fs;
 
     use steel_utils::{ChunkPos, Identifier};
 
@@ -365,9 +297,9 @@ mod tests {
         let pos = ChunkPos::new(-2, 5);
         let storage = EntityColumnStorage::disk(&directory);
 
+        assert!(storage.queue_save(pos, vec![sample_entity(7, -24.5)]));
         storage
-            .save_column_now(pos, vec![sample_entity(7, -24.5)])
-            .await
+            .write_queued_sync(pos)
             .expect("entity column should save");
         storage.close_all().await.expect("store should close");
 
@@ -379,12 +311,12 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].uuid, [7; 16]);
 
+        assert!(reopened.queue_save(pos, Vec::new()));
         reopened
-            .save_column_now(pos, Vec::new())
-            .await
+            .write_queued_sync(pos)
             .expect("clearing entity column should succeed");
         // Second empty save should be skipped by the empty-chunk cache.
-        assert!(reopened.queue_save(pos, Vec::new()).is_none());
+        assert!(!reopened.queue_save(pos, Vec::new()));
         reopened.close_all().await.expect("store should close");
 
         let reopened_again = EntityColumnStorage::disk(&directory);
@@ -405,50 +337,68 @@ mod tests {
                 .is_empty()
         );
 
-        let _ = fs::remove_dir_all(&directory).await;
+        fs::remove_dir_all(directory).expect("test directory should be removable");
     }
 
-    #[tokio::test]
-    async fn read_your_own_writes_and_superseded_flush_order() {
+    #[test]
+    fn an_older_column_is_never_written_after_a_newer_one() {
         let directory = test_directory("ryow");
         let pos = ChunkPos::new(1, 3);
         let storage = EntityColumnStorage::disk(&directory);
+        let inner = &storage.inner;
+        let loaded_uuid = |storage: &EntityColumnStorage| {
+            let column = storage.load_column_sync(pos).expect("column should load");
+            assert_eq!(column.len(), 1);
+            column[0].uuid
+        };
 
-        let seq1 = storage
-            .queue_save(pos, vec![sample_entity(1, 16.5)])
-            .expect("first save should queue");
-        let cached1 = storage
-            .try_load_cached_or_ram(pos)
-            .expect("cache lookup should succeed")
-            .expect("pending write should satisfy load immediately");
-        assert_eq!(cached1.len(), 1);
-        assert_eq!(cached1[0].uuid, [1; 16]);
+        assert!(storage.queue_save(pos, vec![sample_entity(1, 16.5)]));
+        assert_eq!(loaded_uuid(&storage), [1; 16]);
+        let (old_seq, old) = inner.queue.get(pos).expect("queued column");
+        let old = inner.prepare_column(&old).expect("encode");
 
-        let seq2 = storage
-            .queue_save(pos, vec![sample_entity(2, 17.5)])
-            .expect("second save should queue");
-        assert!(seq2 > seq1);
+        assert!(storage.queue_save(pos, vec![sample_entity(2, 17.5)]));
+        storage.write_queued_sync(pos).expect("write newest column");
+        inner
+            .write_prepared_column(pos, old_seq, old.as_ref())
+            .expect("a replaced column should be skipped");
 
-        // Flushing seq2 first and seq1 afterwards must leave seq2 on disk.
-        storage
-            .flush_queued_write(pos, seq2)
-            .await
-            .expect("seq2 flush should succeed");
-        storage
-            .flush_queued_write(pos, seq1)
-            .await
-            .expect("stale seq1 flush should be ignored");
-        storage.close_all().await.expect("store should close");
+        assert!(!inner.queue.contains(pos));
+        assert_eq!(loaded_uuid(&EntityColumnStorage::disk(&directory)), [2; 16]);
+        fs::remove_dir_all(directory).expect("test directory should be removable");
+    }
 
-        let reopened = EntityColumnStorage::disk(&directory);
-        let loaded = reopened
-            .load_column(pos)
-            .await
-            .expect("entity column should load");
-        assert_eq!(loaded.len(), 1);
-        assert_eq!(loaded[0].uuid, [2; 16]);
+    #[test]
+    fn ram_only_loads_do_not_deadlock_with_writes() {
+        const ROUNDS: usize = 20_000;
+        const TIMEOUT: Duration = Duration::from_secs(30);
 
-        let _ = fs::remove_dir_all(&directory).await;
+        let storage = Arc::new(EntityColumnStorage::ram_only());
+        let (done, finished) = mpsc::channel();
+        let writer = Arc::clone(&storage);
+        let writer_done = done.clone();
+        // Not joined: a deadlock must fail the test instead of hanging it.
+        thread::spawn(move || {
+            let pos = ChunkPos::new(0, 0);
+            for _ in 0..ROUNDS {
+                assert!(writer.queue_save(pos, vec![sample_entity(1, 0.5)]));
+                writer.write_queued_sync(pos).expect("write");
+            }
+            writer_done.send(()).expect("test should be waiting");
+        });
+        thread::spawn(move || {
+            let absent = ChunkPos::new(5, 5);
+            for _ in 0..ROUNDS {
+                assert!(storage.load_column_sync(absent).expect("load").is_empty());
+                assert!(!storage.queue_save(absent, Vec::new()));
+            }
+            done.send(()).expect("test should be waiting");
+        });
+        for _ in 0..2 {
+            finished
+                .recv_timeout(TIMEOUT)
+                .expect("loads and writes should both finish");
+        }
     }
 
     #[tokio::test]
@@ -483,15 +433,15 @@ mod tests {
             0
         );
         assert!(
-            storage.queue_save(sibling, Vec::new()).is_none(),
+            !storage.queue_save(sibling, Vec::new()),
             "empty save into a known-missing region should be skipped"
         );
 
         // Saving an entity into `sibling` must clear its absent status while `first` remains
         // known absent via the open region header table.
+        assert!(storage.queue_save(sibling, vec![sample_entity(9, 100.5)]));
         storage
-            .save_column_now(sibling, vec![sample_entity(9, 100.5)])
-            .await
+            .write_queued_sync(sibling)
             .expect("saving entity should create region and clear missing cache");
         assert!(
             !storage.inner.backend.is_column_absent_cached(sibling),
@@ -502,7 +452,7 @@ mod tests {
             "empty sibling in open region should remain known absent via header table"
         );
         assert!(
-            storage.queue_save(first, Vec::new()).is_none(),
+            !storage.queue_save(first, Vec::new()),
             "empty save for absent sibling in open region should be skipped"
         );
         let loaded = storage
@@ -513,6 +463,6 @@ mod tests {
         assert_eq!(loaded[0].uuid, [9; 16]);
 
         storage.close_all().await.expect("store should close");
-        let _ = fs::remove_dir_all(&directory).await;
+        fs::remove_dir_all(directory).expect("test directory should be removable");
     }
 }

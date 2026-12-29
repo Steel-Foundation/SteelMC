@@ -712,6 +712,13 @@ impl Player {
     /// Removes both the base inventory menu and any external menu.
     ///
     /// This mirrors `Player::remove`: base crafting and carried items are
+    /// handled before the external menu, and menu hooks cannot install a
+    /// replacement while removal is in progress. The inventory menu remains
+    /// reusable because Steel keeps one `Player` across world changes.
+    pub fn remove_all_menus(&self) -> MenuRemovalStatus {
+        self.remove_all_menus_with_disposition(self.default_menu_item_disposition())
+    }
+
     /// Clones cursor and transient input items from the player's menus for crash-safe live saves.
     #[must_use]
     pub(in crate::player) fn snapshot_transient_menu_items(&self) -> Vec<ItemStack> {
@@ -725,11 +732,25 @@ impl Player {
         items
     }
 
-    /// handled before the external menu, and menu hooks cannot install a
-    /// replacement while removal is in progress. The inventory menu remains
-    /// reusable because Steel keeps one `Player` across world changes.
-    pub fn remove_all_menus(&self) -> MenuRemovalStatus {
-        self.remove_all_menus_with_disposition(self.default_menu_item_disposition())
+    /// Returns saved menu items that have not been handed back yet.
+    pub(in crate::player) fn pending_menu_items(&self) -> Vec<ItemStack> {
+        self.residence.lock().pending_menu_items.clone()
+    }
+
+    /// Replaces the saved menu items for [`Self::give_pending_menu_items`] to hand back.
+    pub(in crate::player) fn set_pending_menu_items(&self, items: Vec<ItemStack>) {
+        self.residence.lock().pending_menu_items = items;
+    }
+
+    /// Hands back saved menu items, dropping what does not fit in the inventory.
+    ///
+    /// The player must already be in the world. Until then the items stay pending, and a save
+    /// includes them.
+    pub(crate) fn give_pending_menu_items(&self) {
+        let items = mem::take(&mut self.residence.lock().pending_menu_items);
+        for item in items {
+            self.add_item_or_drop(item, Prediction::ServerOnly);
+        }
     }
 
     pub(in crate::player) fn remove_all_menus_with_disposition(

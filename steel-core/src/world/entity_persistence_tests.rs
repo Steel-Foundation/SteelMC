@@ -18,6 +18,7 @@ use steel_utils::ChunkPos;
 use super::{ChunkStatus, EntityVisibility, RemovalReason, SharedEntity, World};
 use crate::behavior::init_behaviors;
 use crate::chunk_saver::RegionPos;
+use crate::entity::persistence::EntityColumnStorage;
 use crate::entity::prelude::*;
 use crate::entity::{entities::PigEntity, init_entities, next_entity_id};
 use crate::save::SaveDurability;
@@ -425,6 +426,48 @@ fn failed_entity_unload_load_clears_unload_queue_instead_of_retrying_every_tick(
         .chunk_runtime
         .block_on(world.entity_store.close_all())
         .expect("entity store should close");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_failed_entity_unload_write_is_retried_by_a_later_unload_pass() {
+    init_test_globals();
+    let dir = temp_world_dir("unload_write_retry");
+    let pos = ChunkPos::new(0, 3);
+    let entities_dir = dir.join("entities");
+    let region_path = entities_dir.join(RegionPos::from_chunk(0, 3).filename());
+    let world = fresh_disk_test_world("unload_write_retry", dir.to_string_lossy().into_owned());
+    let _holder = insert_ready_full_chunk(&world, pos);
+    wait_for_entity_chunk_loaded(&world, pos);
+    let pig = spawn_pig(&world, DVec3::new(4.5, 64.0, 52.5));
+    let run_unload_pass = || {
+        world.process_entity_unloads();
+        world.chunk_map.task_tracker.close();
+        world
+            .chunk_map
+            .chunk_runtime
+            .block_on(world.chunk_map.task_tracker.wait());
+    };
+
+    // A directory at the region path makes the write fail.
+    fs::create_dir_all(&region_path).expect("block the region path");
+    world.update_entity_chunk_visibility(pos, EntityVisibility::Hidden);
+    run_unload_pass();
+    assert!(world.get_entity_by_uuid(&pig.uuid()).is_none());
+    fs::remove_dir(&region_path).expect("the failed write should leave the path alone");
+
+    world.entity_store.make_retries_due();
+    run_unload_pass();
+    let stored = EntityColumnStorage::disk(&entities_dir)
+        .load_column_sync(pos)
+        .expect("retried column should load");
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].uuid, *pig.uuid().as_bytes());
+
+    world
+        .chunk_map
+        .chunk_runtime
+        .block_on(save_and_close_world(&world));
     let _ = fs::remove_dir_all(&dir);
 }
 

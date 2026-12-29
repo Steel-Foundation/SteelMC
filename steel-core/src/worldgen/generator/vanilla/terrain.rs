@@ -407,6 +407,7 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
         let column_end = self.column_start + self.chunk.height() as usize;
         let blocks = &self.blocks[self.column_start..column_end];
         let mut extension = Vec::new();
+        let void_air = vanilla_blocks::VOID_AIR.default_state();
 
         self.generator.surface_system.extend_frozen_ocean(
             surface_biome,
@@ -419,7 +420,7 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
                     .ok()
                     .and_then(|relative_y| blocks.get(relative_y))
                     .copied()
-                    .unwrap_or_else(|| vanilla_blocks::VOID_AIR.default_state())
+                    .unwrap_or(void_air)
             },
             |block_y, state| {
                 let in_height = (0..self.chunk.height()).contains(&(block_y - min_y));

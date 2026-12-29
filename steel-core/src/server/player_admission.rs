@@ -294,8 +294,7 @@ impl Server {
         }
 
         self.apply_cached_or_default_permission_state(&player);
-        Self::apply_domain_player_state(&player, &state);
-        self.send_login_packet(&player, &state.world);
+        self.send_login_packet(&player, &state);
 
         player.reset_for_initial_join();
         Self::apply_domain_player_state(&player, &state);

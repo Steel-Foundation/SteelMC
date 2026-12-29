@@ -1731,7 +1731,7 @@ mod tests {
         let json_content = possible_paths
             .iter()
             .find_map(|path| fs::read_to_string(path).ok())
-            .expect("Failed to read blocks.json - make sure minecraft-src is available");
+            .expect("Failed to read blocks.json - run tools/update-minecraft-src.sh --with-assets");
         let blocks: HashMap<String, BlockData> =
             serde_json::from_str(&json_content).expect("Failed to parse blocks.json");
 

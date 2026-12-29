@@ -77,7 +77,7 @@ use crate::command::execution::{
 use crate::command::sender::{CommandExecutionOwner, CommandSender};
 use crate::config::{ResolvedDomainConfig, RuntimeConfig, WorldsConfig};
 use crate::entity::damage::DamageSource;
-use crate::entity::entities::{EnderPearlEntity, SnowballEntity};
+use crate::entity::entities::{EnderPearlEntity, ItemEntity, SnowballEntity};
 use crate::entity::prelude::*;
 use crate::entity::{
     ActiveMobEffect, Entity, EntityFireFreezeState, RemovalReason, SharedEntity, init_entities,
@@ -91,6 +91,7 @@ use crate::permission::{
 };
 use crate::player::connection::NetworkConnection;
 use crate::player::player_data::PersistentSlot;
+use crate::player::player_inventory::PlayerInventory;
 use crate::player::{Player, PlayerConnection, PlayerRespawnConfig, ResetReason};
 use crate::portal::{WorldChangeRequest, WorldSelection};
 use crate::test_support::{
@@ -2472,6 +2473,7 @@ fn cross_domain_world_selection_overrides_the_destination_or_only_the_rotation()
                 // a saved ground state must not hold a glider down.
                 set_saved_fall_flying(&mut saved, !gliding);
                 set_saved_entity_tag(&mut saved, "OnGround", 1_i8);
+                saved.entity.set_rotation([15.0, -25.0]);
                 saved.entity.set_motion([0.4, 0.3, -0.2]);
                 saved.root_vehicle = Some(PersistentRootVehicle {
                     attach: vehicle_uuid,
@@ -2820,6 +2822,91 @@ fn disconnect_before_the_vehicle_restore_keeps_the_vehicle() {
             Some(Uuid::from_bytes(vehicle_uuid)),
             "the vehicle is restored with the player on it"
         );
+    });
+}
+
+#[test]
+fn initial_join_drops_overflow_pending_menu_items_only_once() {
+    TwoDomains::run("join_menu_overflow", async |domains| {
+        let server = &domains.server;
+        let target = domains.target;
+        let player_uuid = Uuid::from_u128(102);
+
+        let (player, _) = test_player_with_uuid_and_packets(
+            server,
+            Arc::clone(target),
+            player_uuid,
+            "OverflowJoiner",
+            next_entity_id(),
+        );
+        let mut saved = domains.saved_in_target(&player);
+        saved.inventory = (0..PlayerInventory::INVENTORY_SIZE)
+            .map(|slot| PersistentSlot {
+                slot: slot as i8,
+                item: ItemStack::with_count(&vanilla_items::STONE, 64),
+            })
+            .collect();
+        saved.pending_menu_items = vec![ItemStack::with_count(&vanilla_items::DIAMOND, 3)];
+
+        assert!(server.reserve_player_join(&player));
+        let state = DomainPlayerState {
+            world: Arc::clone(target),
+            spawn_chunk_request: target.request_player_spawn_chunks(DVec3::from_array(SAVED_POS)),
+            data: DomainPlayerData::SavedRestored {
+                data: Box::new(saved),
+            },
+        };
+        server.finish_prepared_player_join(PendingPlayerJoin {
+            player: Arc::clone(&player),
+            state: Ok(state),
+        });
+
+        let dropped_diamonds: Vec<i32> = target
+            .entity_manager()
+            .get_accessible_entities()
+            .into_iter()
+            .filter_map(|entity| {
+                let item = entity.cast::<ItemEntity>()?.item();
+                item.is(&vanilla_items::DIAMOND).then_some(item.count())
+            })
+            .collect();
+        assert_eq!(dropped_diamonds, vec![3]);
+    });
+}
+
+#[test]
+fn disconnect_before_the_menu_item_hand_back_keeps_the_items() {
+    TwoDomains::run("dc_menu_items", async |domains| {
+        let target = domains.target;
+        let (player, _) = test_player_with_uuid_and_packets(
+            &domains.server,
+            Arc::clone(target),
+            Uuid::from_u128(103),
+            "EarlyLeaver",
+            next_entity_id(),
+        );
+        let mut saved = domains.saved_in_target(&player);
+        saved.pending_menu_items = vec![ItemStack::with_count(&vanilla_items::DIAMOND, 3)];
+        let state = DomainPlayerState {
+            world: Arc::clone(target),
+            spawn_chunk_request: target.request_player_spawn_chunks(DVec3::from_array(SAVED_POS)),
+            data: DomainPlayerData::SavedRestored {
+                data: Box::new(saved),
+            },
+        };
+        Server::apply_domain_player_state(&player, &state);
+        let restores = domains
+            .server
+            .prepare_domain_restores(&player, &state, true);
+
+        player.connection.close();
+        domains
+            .server
+            .schedule_domain_restores(&player, player.domain_residence_token(), restores);
+
+        let saved = PersistentPlayerData::from_player(&player);
+        assert_eq!(saved.pending_menu_items.len(), 1);
+        assert_eq!(saved.pending_menu_items[0].count(), 3);
     });
 }
 
