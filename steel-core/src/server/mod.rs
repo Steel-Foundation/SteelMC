@@ -61,6 +61,7 @@ use steel_utils::{
     text::DisplayResolutor,
     threading::{DEBUG_STACK_SIZE, available_worker_threads},
     translations,
+    types::GameType,
 };
 
 use crate::bootstrap::init_globals;
@@ -422,6 +423,19 @@ struct DomainPlayerState {
     world: Arc<World>,
     data: DomainPlayerData,
     spawn_chunk_request: ChunkRequestHandle,
+}
+
+impl DomainPlayerState {
+    fn game_modes(&self) -> (GameType, Option<GameType>) {
+        match &self.data {
+            DomainPlayerData::SavedRestored { data }
+            | DomainPlayerData::SavedWithoutLocation { data, .. } => (
+                data.game_mode.into(),
+                data.prev_game_mode.map(GameType::from),
+            ),
+            DomainPlayerData::FirstVisit { .. } => (self.world.default_gamemode(), None),
+        }
+    }
 }
 
 struct UnpreparedDomainPlayerState {
