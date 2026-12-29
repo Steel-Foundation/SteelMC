@@ -21,8 +21,10 @@ use crate::command::{
     registration::CommandRegistration,
 };
 use crate::save::SaveDurability;
-use crate::server::Server;
-use crate::world::World;
+use crate::server::{
+    Server,
+    save::{LiveSaveCapture, LiveSaveWorld, PendingColumnLoads},
+};
 
 pub(super) fn registration() -> CommandRegistration<CommandSource> {
     CommandRegistration::new(Identifier::vanilla_static("save-all"), |_| command())
@@ -55,7 +57,7 @@ fn start_save_all(
     let worlds = server
         .worlds
         .values()
-        .map(|world| WorldEntitySaveState {
+        .map(|world| LiveSaveWorld {
             world: Arc::clone(world),
             failed_columns: FxHashSet::default(),
         })
@@ -70,24 +72,6 @@ fn start_save_all(
     };
     suspension.try_capture_on_tick();
     Ok(suspension)
-}
-
-struct WorldEntitySaveState {
-    world: Arc<World>,
-    /// Columns whose stored entities could not be read. They are left out of the save so the
-    /// stored copy is not overwritten.
-    failed_columns: FxHashSet<ChunkPos>,
-}
-
-/// One world's entity columns that must load before the save can capture anything.
-struct PendingColumnLoads {
-    /// Index into [`SaveAllCommandSuspension::worlds`].
-    world_index: usize,
-    world: Arc<World>,
-    /// Columns this save has to read itself.
-    needs_load: Vec<ChunkPos>,
-    /// Every column to wait for, including ones another reader is already loading.
-    pending: FxHashSet<ChunkPos>,
 }
 
 /// Columns that failed to load, by index into [`SaveAllCommandSuspension::worlds`].
@@ -107,67 +91,28 @@ struct SaveAllCommandSuspension {
     source: CommandSource,
     server: Arc<Server>,
     durability: SaveDurability,
-    worlds: Vec<WorldEntitySaveState>,
+    worlds: Vec<LiveSaveWorld>,
     phase: SaveAllPhase,
 }
 
 impl SaveAllCommandSuspension {
-    /// Captures all chunks, entities, and players and starts writing them, or starts loading the
-    /// entity columns that must be merged first.
-    ///
-    /// Nothing is captured until every world is ready. Capturing over several ticks would let
-    /// an item move between a chunk, an entity column, a player, or another world in between and
-    /// be saved twice or not at all.
+    /// Captures the save and starts writing it, or starts loading the entity columns that must
+    /// be merged first.
     fn try_capture_on_tick(&mut self) {
-        let Some(save_guard) = self.server.try_begin_live_save() else {
-            return;
-        };
-
-        let mut loads = Vec::new();
-        for (world_index, state) in self.worlds.iter().enumerate() {
-            let (needs_load, pending) = state
-                .world
-                .request_entity_loads_for_save(&state.failed_columns);
-            if !pending.is_empty() {
-                loads.push(PendingColumnLoads {
-                    world_index,
-                    world: Arc::clone(&state.world),
-                    needs_load,
-                    pending,
-                });
+        let snapshot = match self.server.try_capture_live_save(&self.worlds) {
+            LiveSaveCapture::Captured(snapshot) => snapshot,
+            LiveSaveCapture::NeedsColumns(loads) => {
+                self.start_loading(loads);
+                return;
             }
-        }
-        if !loads.is_empty() {
-            self.start_loading(loads);
-            return;
-        }
-
-        if !self
-            .worlds
-            .iter()
-            .all(|state| state.world.chunk_map.try_ready_for_save_capture())
-        {
-            return;
-        }
-
-        let worlds = self
-            .worlds
-            .iter()
-            .map(|state| {
-                state.world.capture_entities_for_save(&state.failed_columns);
-                state.world.chunk_map.queue_modified_full_chunks();
-                (Arc::clone(&state.world), state.failed_columns.is_empty())
-            })
-            .collect();
-        let players = self.server.snapshot_online_players();
+            LiveSaveCapture::NotReady => return,
+        };
 
         let server = Arc::clone(&self.server);
         let durability = self.durability;
         let (sender, receiver) = oneshot::channel();
         tokio::spawn(async move {
-            let outcome = server
-                .save_captured(save_guard, players, worlds, durability)
-                .await;
+            let outcome = server.save_captured(snapshot, durability).await;
             let _ = sender.send(outcome.succeeded());
         });
         self.phase = SaveAllPhase::Writing { receiver };

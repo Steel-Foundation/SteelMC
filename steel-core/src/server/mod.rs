@@ -11,7 +11,7 @@ pub mod registry_cache;
 /// Reloadable server resources.
 pub mod resources;
 mod run_loop;
-mod save;
+pub(crate) mod save;
 mod service_keys;
 mod tick_overload;
 /// The tick rate manager for the server.

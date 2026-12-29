@@ -583,8 +583,9 @@ impl World {
 
     /// Queues every entity column except `skipped` for writing and unloads hidden ones.
     ///
-    /// The caller must have seen [`Self::request_entity_loads_for_save`] report nothing pending on this tick. A column
-    /// still loading then has no live entities to save, so its stored copy is already current.
+    /// A live server only calls this through `Server::try_capture_live_save`, once
+    /// [`Self::request_entity_loads_for_save`] reports nothing pending. A column still loading
+    /// then has no live entities to save, so its stored copy is already current.
     pub(crate) fn capture_entities_for_save(self: &Arc<Self>, skipped: &FxHashSet<ChunkPos>) {
         let columns = self
             .entity_manager

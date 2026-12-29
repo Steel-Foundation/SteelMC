@@ -135,10 +135,8 @@ impl ChunkMap {
 
     /// Copies every modified Full chunk into the write queue, for a save while the world ticks.
     ///
-    /// Like vanilla, leaves chunks that are still generating for their unload. Call this on the
-    /// tick that also captures players and entities, right after
-    /// [`Self::try_ready_for_save_capture`] returned `true`. Otherwise an item moved in between
-    /// is saved in both places or in neither.
+    /// Like vanilla, leaves chunks that are still generating for their unload. A live server only
+    /// calls this through `Server::try_capture_live_save`, which captures everything together.
     pub(crate) fn queue_modified_full_chunks(&self) -> usize {
         self.queue_modified_chunks(ChunkStatus::Full, true)
     }
