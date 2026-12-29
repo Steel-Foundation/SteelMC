@@ -358,8 +358,16 @@ impl ItemFrame for ItemFrameEntity {
     }
 
     fn replace_map(&self, map: ItemStack) {
-        self.entity_data.lock().item.set(map);
+        let occupancy_changed = {
+            let mut data = self.entity_data.lock();
+            let changed = data.item.get().is_empty() != map.is_empty();
+            data.item.set(map);
+            changed
+        };
         self.recalculate_position_or_warn();
+        if occupancy_changed && let Some(world) = self.level() {
+            world.update_neighbor_for_output_signal(self.block_pos(), &vanilla_blocks::AIR);
+        }
     }
 
     fn analog_output(&self) -> i32 {
