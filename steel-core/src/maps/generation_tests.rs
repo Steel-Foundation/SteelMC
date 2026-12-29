@@ -550,7 +550,7 @@ fn run_generation_and_reload() {
         verify_overlapping_claims(&test, &fixture).await;
         let mut named_stack = generate_named_map(&test.world, target_pos);
         test.finish_map(&mut named_stack).await;
-        verify_failed_search_leaves_an_empty_map(&test, &fixture).await;
+        verify_failed_search_discards_the_map(&test, &fixture).await;
         let mut unfinished = test.start_treasure_map(target_pos);
         test.jobs.cancel_all();
         let stacks = [stack, named_stack];
@@ -612,7 +612,7 @@ async fn verify_interrupted_search_resumes(
     assert_eq!(data.lock().colors().as_slice(), pixels);
 }
 
-async fn verify_failed_search_leaves_an_empty_map(test: &MapWorld, fixture: &VanillaFixture) {
+async fn verify_failed_search_discards_the_map(test: &MapWorld, fixture: &VanillaFixture) {
     let empty = fixture
         .overworld
         .chunks
@@ -634,7 +634,7 @@ async fn verify_failed_search_leaves_an_empty_map(test: &MapWorld, fixture: &Van
     );
     test.assert_blank(&stack);
     test.finish_map(&mut stack).await;
-    assert_eq!(stack, ItemStack::with_count(&vanilla_items::MAP, 2));
+    assert!(stack.is_empty());
 }
 
 async fn verify_concurrent_destination_claims(test: &MapWorld, origin: BlockPos) {

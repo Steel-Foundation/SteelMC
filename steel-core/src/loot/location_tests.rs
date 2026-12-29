@@ -219,3 +219,131 @@ fn stored_biomes_are_read_at_biomes_status_without_loading_them_to_full() {
     assert_eq!(world.biome_at(pos), Some(&*vanilla_biomes::BAMBOO_JUNGLE));
     assert!(!world.chunk_map.has_chunk(chunk_pos));
 }
+
+#[test]
+fn location_block_predicates_check_loaded_blocks_tags_and_lists() {
+    use steel_registry::vanilla_blocks;
+    use steel_utils::types::UpdateFlags;
+
+    init_globals();
+    let fixture = fresh_test_world("location_block_predicate");
+    let world = &fixture.world;
+    let origin = Some(DVec3::new(8.5, 64.5, 8.5));
+
+    // Unloaded chunks return false without loading the chunk.
+    assert_eq!(
+        evaluate(&fixtures::LOCATION_BLOCK_EMPTY, Some(world), origin)
+            .0
+            .expect("unloaded block"),
+        []
+    );
+    assert!(matches!(
+        evaluate(&fixtures::LOCATION_BLOCK_UNSUPPORTED, Some(world), origin).0,
+        Err(OperationError::Unsupported { .. })
+    ));
+    assert!(!world.chunk_map.has_chunk(ChunkPos::new(0, 0)));
+
+    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+    let pos = BlockPos::new(8, 64, 8);
+    world.set_block(
+        pos,
+        vanilla_blocks::OAK_LOG.default_state(),
+        UpdateFlags::UPDATE_NONE,
+    );
+    assert_eq!(
+        evaluate(&fixtures::LOCATION_BLOCK_EMPTY, Some(world), origin)
+            .0
+            .expect("any loaded block")
+            .len(),
+        1
+    );
+    assert_eq!(
+        evaluate(&fixtures::LOCATION_BLOCK_TAG, Some(world), origin)
+            .0
+            .expect("log tag match")
+            .len(),
+        1
+    );
+    assert_eq!(
+        evaluate(&fixtures::LOCATION_BLOCK_LIST, Some(world), origin)
+            .0
+            .expect("list mismatch"),
+        []
+    );
+
+    world.set_block(
+        pos,
+        vanilla_blocks::DIRT.default_state(),
+        UpdateFlags::UPDATE_NONE,
+    );
+    assert_eq!(
+        evaluate(&fixtures::LOCATION_BLOCK_TAG, Some(world), origin)
+            .0
+            .expect("tag mismatch"),
+        []
+    );
+    assert_eq!(
+        evaluate(&fixtures::LOCATION_BLOCK_LIST, Some(world), origin)
+            .0
+            .expect("list match")
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn tall_grass_loot_checks_the_other_half_via_location_block_predicate() {
+    use steel_registry::{
+        blocks::{
+            block_state_ext::BlockStateExt as _,
+            properties::{BlockStateProperties, DoubleBlockHalf},
+        },
+        vanilla_blocks, vanilla_items,
+    };
+    use steel_utils::types::UpdateFlags;
+
+    use crate::behavior::BlockLootContext;
+
+    init_globals();
+    let fixture = fresh_test_world("tall_grass_location_block");
+    let world = &fixture.world;
+    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+    let pos = BlockPos::new(8, 64, 8);
+
+    let lower = vanilla_blocks::TALL_GRASS.default_state().set_value(
+        &BlockStateProperties::DOUBLE_BLOCK_HALF,
+        DoubleBlockHalf::Lower,
+    );
+    let upper = vanilla_blocks::TALL_GRASS.default_state().set_value(
+        &BlockStateProperties::DOUBLE_BLOCK_HALF,
+        DoubleBlockHalf::Upper,
+    );
+    let shears = ItemStack::new(&vanilla_items::SHEARS);
+
+    world.set_block(pos, lower, UpdateFlags::UPDATE_NONE);
+    world.set_block(
+        pos.above(),
+        vanilla_blocks::AIR.default_state(),
+        UpdateFlags::UPDATE_NONE,
+    );
+    assert_eq!(
+        BlockLootContext::new(world, pos)
+            .with_tool(&shears)
+            .get_drops(lower),
+        []
+    );
+
+    world.set_block(pos.above(), upper, UpdateFlags::UPDATE_NONE);
+    assert_eq!(
+        BlockLootContext::new(world, pos)
+            .with_tool(&shears)
+            .get_drops(lower),
+        [ItemStack::with_count(&vanilla_items::SHORT_GRASS, 2)]
+    );
+    assert_eq!(
+        BlockLootContext::new(world, pos.above())
+            .with_tool(&shears)
+            .get_drops(upper),
+        [ItemStack::with_count(&vanilla_items::SHORT_GRASS, 2)]
+    );
+}

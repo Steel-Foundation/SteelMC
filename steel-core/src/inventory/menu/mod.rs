@@ -25,6 +25,7 @@ use crate::inventory::container::Container as _;
 use crate::inventory::container::CraftingContainer;
 use crate::inventory::menu::kinds::InventoryKind;
 use crate::loot::OperationResult;
+use crate::maps::MapItemSavedData;
 use crate::player::player_inventory::Prediction;
 use crate::{
     inventory::lock::{ContainerId, ContainerLockGuard, ContainerRef},
@@ -248,6 +249,7 @@ impl Menu {
             return;
         };
         let Self { behavior, kind, .. } = self;
+        Self::refresh_exploration_maps(behavior, &mut guard, player);
         kind.on_open(behavior, &mut guard, player);
     }
 
@@ -257,7 +259,25 @@ impl Menu {
             return;
         };
         let Self { behavior, kind, .. } = self;
+        Self::refresh_exploration_maps(behavior, &mut guard, player);
         kind.on_tick(behavior, &mut guard, player);
+    }
+
+    fn refresh_exploration_maps(
+        behavior: &mut MenuBehavior,
+        guard: &mut ContainerLockGuard,
+        player: &Player,
+    ) {
+        let world = player.get_world();
+        for slot in behavior.slots() {
+            if slot.is_fake() {
+                continue;
+            }
+            if MapItemSavedData::refresh_exploration_stack(&world, slot.get_item_mut(guard)) {
+                slot.set_changed(guard);
+            }
+        }
+        MapItemSavedData::refresh_exploration_stack(&world, behavior.carried_mut());
     }
 
     /// Shift-click (quick move) for a slot: the kind's override if any, else the

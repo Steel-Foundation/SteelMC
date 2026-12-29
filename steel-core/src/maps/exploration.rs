@@ -2,23 +2,22 @@
 //!
 //! Vanilla blocks the tick until the search ends. Steel hands out the map at once
 //! and keeps the search in its saved data, so the map stays blank until then. The
-//! item learns the outcome the next time it is carried or framed, which is also
-//! the first time a failed search can be noticed: vanilla's chests would have held
-//! no map at all, Steel turns the map into an empty one.
+//! item updates when the search finishes in its origin container, when viewed in a
+//! menu, or the next time it is carried or framed, and is discarded when no target
+//! was found.
 
-use std::{io, sync::Arc};
+use std::{io, slice, sync::Arc};
 
 use steel_registry::{
     data_components::vanilla_components::{MAP_DECORATIONS, MAP_ID},
     item_stack::ItemStack,
     map_decoration_type::MapDecorationTypeRef,
     structure::StructureRef,
-    vanilla_items,
 };
 use steel_utils::{BlockPos, locks::SyncMutex};
 
 use super::{MAP_SIZE, MapItemSavedData, job::MapJob};
-use crate::world::World;
+use crate::{inventory::lock::ContainerLockGuard, world::World};
 
 const TARGET_MARKER_KEY: &str = "+";
 
@@ -99,6 +98,18 @@ impl MapItemSavedData {
         )
     }
 
+    /// Brings a stack up to date if it refers to a completed exploration map.
+    /// Returns whether the stack changed.
+    pub(crate) fn refresh_exploration_stack(world: &World, stack: &mut ItemStack) -> bool {
+        let Some(id) = stack.get(MAP_ID).copied() else {
+            return false;
+        };
+        let Some(data) = world.get_map_data(id) else {
+            return false;
+        };
+        data.lock().apply_exploration_result(stack)
+    }
+
     /// Brings a stack of this map up to date with its search. Returns whether the
     /// stack changed.
     pub(crate) fn apply_exploration_result(&self, stack: &mut ItemStack) -> bool {
@@ -119,7 +130,7 @@ impl MapItemSavedData {
                 true
             }
             Some(Exploration::NotFound) => {
-                *stack = ItemStack::with_count(&vanilla_items::MAP, stack.count());
+                *stack = ItemStack::empty();
                 true
             }
             Some(Exploration::Searching(_)) | None => false,
@@ -162,9 +173,12 @@ impl ExplorationSearch {
             )
             .await?;
         let Some(target) = target else {
-            let mut data = data.lock();
-            data.exploration = Some(Exploration::NotFound);
-            data.mark_dirty();
+            {
+                let mut data = data.lock();
+                data.exploration = Some(Exploration::NotFound);
+                data.mark_dirty();
+            }
+            self.refresh_origin_container(world, data);
             return Ok(());
         };
         // Drawn on a separate map so that a save never sees a half-finished one.
@@ -183,6 +197,43 @@ impl ExplorationSearch {
         }
         data.lock()
             .finish_exploration(target, &preview.lock(), &self);
+        self.refresh_origin_container(world, data);
         Ok(())
+    }
+
+    fn refresh_origin_container(&self, world: &World, data: &Arc<SyncMutex<MapItemSavedData>>) {
+        let Some(entity) = world.get_block_entity(self.origin) else {
+            return;
+        };
+        if entity
+            .as_randomizable_container()
+            .is_some_and(|container| container.loot_table().is_some())
+        {
+            return;
+        }
+        let Some(container_ref) = entity.container_ref() else {
+            return;
+        };
+        let Ok(mut guard) = ContainerLockGuard::lock_all(slice::from_ref(&container_ref)) else {
+            return;
+        };
+        let container_id = container_ref.container_id();
+        let Some(container) = guard.get_mut(container_id) else {
+            return;
+        };
+        let mut changed = false;
+        for item in container.items_mut() {
+            if let Some(id) = item.get(MAP_ID).copied()
+                && world
+                    .get_map_data(id)
+                    .is_some_and(|candidate| Arc::ptr_eq(&candidate, data))
+                && data.lock().apply_exploration_result(item)
+            {
+                changed = true;
+            }
+        }
+        if changed {
+            guard.set_changed(container_id);
+        }
     }
 }

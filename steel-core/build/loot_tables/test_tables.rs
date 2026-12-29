@@ -170,7 +170,7 @@ pub(super) fn build() -> TokenStream {
     quote! {
         #[cfg(test)]
         pub(super) mod fixtures {
-            use super::{LootContext, ItemStack, vanilla_items, REGISTRY, TaggedRegistryExt, LootContextEntity, vanilla_loot_tables, LootTableBehaviorRegistry};
+            use super::{LootContext, ItemStack, vanilla_items, BlockStateExt, REGISTRY, TaggedRegistryExt, LootContextEntity, vanilla_loot_tables, LootTableBehaviorRegistry};
             #(#declarations)*
             mod tables {
                 use super::*;
