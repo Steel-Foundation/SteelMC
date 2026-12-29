@@ -66,12 +66,17 @@ impl ChunkMap {
         if old != Some(level) {
             chunk_holder.update_highest_allowed_status(Some(level));
         }
-        if let Some(full) = chunk_holder.try_full_chunk() {
+        let full = chunk_holder.try_full_chunk();
+        if let Some(full) = full {
             let world = self.world_gen_context.world();
             world.update_entity_chunk_visibility(pos, chunk_holder.entity_visibility());
             Self::register_pending_promotion_entities(&world, pos, full);
         }
-        if is_full(level) && !old.is_some_and(is_full) && chunk_holder.is_full_ready() {
+        if is_full(level)
+            && !old.is_some_and(is_full)
+            && full.is_some()
+            && chunk_holder.is_full_status_initialized()
+        {
             self.full_publications.publish(&chunk_holder);
         }
         generation_status(Some(level)).is_some_and(|status| {
@@ -90,14 +95,15 @@ impl ChunkMap {
 
         // Stage any promoted worldgen entities before hiding so they enter `chunks_to_unload`.
         let world = self.world_gen_context.world();
-        if let Some(full) = chunk_holder.try_full_chunk() {
+        let full = chunk_holder.try_full_chunk();
+        if let Some(full) = full {
             Self::register_pending_promotion_entities(&world, pos, full);
         }
         world.update_entity_chunk_visibility(pos, EntityVisibility::Hidden);
         world.flush_poi_column(pos);
 
-        if let Some(chunk) = chunk_holder.try_full_chunk() {
-            chunk.suspend_block_entities(chunk_holder);
+        if let Some(full) = full {
+            full.suspend_block_entities(chunk_holder);
         }
 
         if let Some((_, holder)) = self.chunks.remove_sync(&pos) {
