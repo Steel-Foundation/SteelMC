@@ -1,3 +1,5 @@
+mod trapped;
+
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
@@ -32,6 +34,7 @@ use crate::{
     player::Player,
     world::{World, game_event::GameEventContext},
 };
+pub use trapped::TrappedChestBlockEntity;
 
 /// Slots stored independently by each half of a chest.
 pub const CHEST_SLOTS: usize = 27;

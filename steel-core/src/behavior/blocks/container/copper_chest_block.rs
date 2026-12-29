@@ -19,9 +19,7 @@ use steel_registry::{REGISTRY, vanilla_block_entity_types};
 use steel_utils::{BlockPos, BlockStateId, Direction, Downcast};
 
 use crate::behavior::block::{BlockBehavior, schedule_water_tick_if_waterlogged};
-use crate::behavior::blocks::{
-    WeatherState, WeatheringCopper, get_comparator_output, use_without_item,
-};
+use crate::behavior::blocks::{get_comparator_output, use_without_item, WeatherState, WeatheringCopper};
 use crate::behavior::waxables::get_normal_from_waxed_variant;
 use crate::behavior::weathering::get_weather_state;
 use crate::behavior::{BlockEntityCreation, BlockPlaceContext, InteractionResult, InventoryAccess};
