@@ -552,3 +552,90 @@ fn completed_search_refreshes_its_origin_chest() {
             .is_empty()
     );
 }
+
+#[test]
+fn emptying_a_framed_exploration_map_notifies_comparators() {
+    use steel_registry::blocks::{
+        block_state_ext::BlockStateExt, properties::BlockStateProperties,
+    };
+
+    use crate::test_support::tick_test_world;
+
+    let (fixture, _) = map_item_fixture("framed_not_found_comparator");
+    let world = &fixture.world;
+    insert_ready_full_chunk(world, ChunkPos::from_block_pos(POS));
+
+    let support_pos = POS.relative(Direction::West);
+    let comparator_pos = support_pos.relative(Direction::West);
+    assert!(world.set_block(
+        support_pos,
+        vanilla_blocks::STONE.default_state(),
+        UpdateFlags::UPDATE_NONE
+    ));
+    assert!(world.set_block(
+        comparator_pos.below(),
+        vanilla_blocks::STONE.default_state(),
+        UpdateFlags::UPDATE_NONE
+    ));
+    let comparator_state = vanilla_blocks::COMPARATOR
+        .default_state()
+        .set_value(&BlockStateProperties::HORIZONTAL_FACING, Direction::East);
+    assert!(world.set_block(comparator_pos, comparator_state, UpdateFlags::UPDATE_NONE));
+
+    let frame = ItemFrameEntity::new_attached(
+        &vanilla_entities::ITEM_FRAME,
+        31,
+        POS,
+        Direction::East,
+        Arc::downgrade(world),
+    );
+    world
+        .try_add_entity(Arc::<ItemFrameEntity>::clone(&frame))
+        .expect("frame");
+
+    let mut data = MapItemSavedData::create_fresh(8.0, 8.0, 1, true, true, world.key.clone());
+    data.exploration = Some(Exploration::Found {
+        target: POS,
+        decoration: &vanilla_map_decoration_types::RED_X,
+    });
+    let id = world.add_map_data(data);
+    let data = world.get_map_data(id).expect("map data");
+    let mut stack = ItemStack::new(&vanilla_items::BURIED_TREASURE_MAP);
+    stack.set(MAP_ID, id);
+    frame.set_item(stack);
+
+    for tick in 1..=4 {
+        tick_test_world(world, tick, true);
+    }
+    assert!(
+        world
+            .get_block_state(comparator_pos)
+            .get_value(&BlockStateProperties::POWERED)
+    );
+
+    // Decoration-only updates keep the frame occupied without scheduling a comparator update.
+    MapItemSavedData::synchronize_frame(frame.as_ref());
+    assert!(
+        frame
+            .item()
+            .get(MAP_DECORATIONS)
+            .is_some_and(|decorations| decorations.decorations().contains_key("+"))
+    );
+    assert!(!world.has_scheduled_block_tick(comparator_pos, &vanilla_blocks::COMPARATOR));
+
+    // Emptying the frame on NotFound notifies the comparator so it unpowers.
+    data.lock().exploration = Some(Exploration::NotFound);
+    MapItemSavedData::synchronize_frame(frame.as_ref());
+    assert!(frame.item().is_empty());
+    assert_eq!(frame.analog_output(), 0);
+    assert!(world.has_scheduled_block_tick(comparator_pos, &vanilla_blocks::COMPARATOR));
+
+    for tick in 5..=8 {
+        tick_test_world(world, tick, true);
+    }
+    assert!(
+        !world
+            .get_block_state(comparator_pos)
+            .get_value(&BlockStateProperties::POWERED)
+    );
+}

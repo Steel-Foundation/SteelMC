@@ -13,14 +13,7 @@ const MAX_UNLOAD_COPIES_PER_TICK: usize = 256;
 const PARALLEL_HOLDER_DROP_THRESHOLD: usize = 64;
 
 impl ChunkMap {
-    /// Copies a modified chunk and clears its dirty flag.
-    ///
-    /// Returns `None` if there is nothing to save, or if the chunk cannot be copied right now
-    /// and stays dirty.
-    fn copy_dirty_chunk(holder: &ChunkHolder) -> Option<PreparedChunkSave> {
-        // StructureStarts is the first persisted status; lower-status chunks hold no durable data.
-        let chunk = holder.try_chunk(ChunkStatus::StructureStarts)?;
-        let status = holder.published_status()?;
+    fn copy_dirty_chunk_at(chunk: &Chunk, status: ChunkStatus) -> Option<PreparedChunkSave> {
         if !chunk.take_dirty() {
             return None;
         }
@@ -29,6 +22,17 @@ impl ChunkMap {
             chunk.mark_dirty();
         }
         copy
+    }
+
+    /// Copies a modified chunk and clears its dirty flag.
+    ///
+    /// Returns `None` if there is nothing to save, or if the chunk cannot be copied right now
+    /// and stays dirty.
+    fn copy_dirty_chunk(holder: &ChunkHolder) -> Option<PreparedChunkSave> {
+        // StructureStarts is the first persisted status; lower-status chunks hold no durable data.
+        let chunk = holder.try_chunk(ChunkStatus::StructureStarts)?;
+        let status = holder.published_status()?;
+        Self::copy_dirty_chunk_at(chunk, status)
     }
 
     /// Finishes unloading chunks that nothing uses anymore.
@@ -178,23 +182,32 @@ impl ChunkMap {
     /// Like vanilla, leaves chunks that are still generating for their unload. A live server only
     /// calls this through `Server::try_capture_live_save`, which captures everything together.
     pub(crate) fn queue_modified_full_chunks(&self) -> usize {
-        self.queue_modified_chunks(ChunkStatus::Full, true)
-    }
-
-    fn queue_modified_chunks(&self, min_status: ChunkStatus, skip_unactivated_full: bool) -> usize {
         let mut queued = 0;
         for map in [&self.chunks, &self.unloading_chunks] {
             map.iter_sync(|_, holder| {
-                if skip_unactivated_full
-                    && holder
-                        .try_full_chunk()
-                        .is_some_and(|full| full.has_pending_promotion_entities())
-                {
+                // Read the Full capability once so a concurrent worker promoting to Full with
+                // staged entities cannot slip between the pending-entity check and the save copy.
+                let Some(full) = holder.try_full_chunk() else {
+                    return true;
+                };
+                if full.has_pending_promotion_entities() {
                     return true;
                 }
-                if holder.try_chunk(min_status).is_some()
-                    && let Some(copy) = Self::copy_dirty_chunk(holder)
-                {
+                if let Some(copy) = Self::copy_dirty_chunk_at(full.common(), ChunkStatus::Full) {
+                    self.storage.queue_save(copy);
+                    queued += 1;
+                }
+                true
+            });
+        }
+        queued
+    }
+
+    fn queue_modified_chunks_for_shutdown(&self) -> usize {
+        let mut queued = 0;
+        for map in [&self.chunks, &self.unloading_chunks] {
+            map.iter_sync(|_, holder| {
+                if let Some(copy) = Self::copy_dirty_chunk(holder) {
                     self.storage.queue_save(copy);
                     queued += 1;
                 }
@@ -244,10 +257,7 @@ impl ChunkMap {
         self.drain_all_pending_promotion_entities();
 
         let map = Arc::clone(self);
-        let saved = run_blocking_io(move || {
-            Ok(map.queue_modified_chunks(ChunkStatus::StructureStarts, false))
-        })
-        .await?;
+        let saved = run_blocking_io(move || Ok(map.queue_modified_chunks_for_shutdown())).await?;
 
         self.flush_queued_chunks(durability).await?;
         tracing::info!(saved, "Chunk save complete");
