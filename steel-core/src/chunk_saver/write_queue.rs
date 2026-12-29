@@ -63,24 +63,26 @@ impl<T> WriteQueue<T> {
         self.state.lock().copies.len()
     }
 
-    /// Runs `write` with the queued copy of `pos` and its sequence number, if there is one.
+    /// Runs `write` with the queued copy of `pos` and its sequence number until none is left.
     ///
-    /// `write` must store the copy through [`Self::commit`]. A failure is logged, and the copy
-    /// stays queued for [`Self::take_failed`].
+    /// `write` must store the copy through [`Self::commit`], which skips a copy that was replaced
+    /// in the meantime. The newer copy is then written here too, so success always means that
+    /// nothing queued before this call is still unwritten.
+    ///
+    /// A failure is logged, and the copy stays queued for [`Self::take_failed`].
     pub(crate) fn write(
         &self,
         pos: ChunkPos,
-        write: impl FnOnce(u64, &T) -> io::Result<()>,
+        write: impl Fn(u64, &T) -> io::Result<()>,
     ) -> io::Result<()> {
-        let Some((seq, copy)) = self.get(pos) else {
-            return Ok(());
-        };
-        let result = write(seq, &copy);
-        if let Err(error) = &result {
-            tracing::error!(chunk = ?pos, "Failed to save {}: {error}", self.kind);
-            self.state.lock().failed.insert(pos);
+        while let Some((seq, copy)) = self.get(pos) {
+            if let Err(error) = write(seq, &copy) {
+                tracing::error!(chunk = ?pos, "Failed to save {}: {error}", self.kind);
+                self.state.lock().failed.insert(pos);
+                return Err(error);
+            }
         }
-        result
+        Ok(())
     }
 
     /// Calls `write` for every queued position, continuing after failures.
@@ -135,5 +137,35 @@ impl<T> WriteQueue<T> {
     /// Takes the positions whose last write failed, for another attempt.
     pub(crate) fn take_failed(&self) -> Vec<ChunkPos> {
         self.state.lock().failed.drain().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    #[test]
+    fn a_copy_replaced_while_it_is_written_is_followed_by_the_newer_one() {
+        let queue = WriteQueue::new("test copy");
+        let pos = ChunkPos::new(0, 0);
+        let stored = RefCell::new(Vec::new());
+        queue.push(pos, 1);
+
+        queue
+            .write(pos, |seq, &copy| {
+                if copy == 1 {
+                    queue.push(pos, 2);
+                }
+                queue.commit(pos, seq, || {
+                    stored.borrow_mut().push(copy);
+                    Ok(())
+                })
+            })
+            .expect("write should succeed");
+
+        assert_eq!(*stored.borrow(), [2]);
+        assert!(!queue.contains(pos));
     }
 }
