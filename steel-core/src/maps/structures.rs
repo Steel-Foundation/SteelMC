@@ -66,22 +66,27 @@ impl MapStructureSearch {
         origin: BlockPos,
         create_reference: bool,
     ) -> Option<Self> {
-        let generator = world
-            .chunk_map
-            .world_gen_context
-            .generator
-            .structure_generator()?;
-        let keys = structures
-            .iter()
-            .map(|structure| structure.key.clone())
-            .collect::<Vec<_>>();
-        let plan = generator.locate_plan_for_structures(&keys)?;
+        let plan = Self::plan(world, structures)?;
         Some(Self {
             world: Arc::clone(world),
             plan,
             origin,
             create_reference,
         })
+    }
+
+    /// Placements that can hold any of the structures, if this world has some.
+    fn plan(world: &World, structures: &[StructureRef]) -> Option<StructureLocatePlan> {
+        let keys = structures
+            .iter()
+            .map(|structure| structure.key.clone())
+            .collect::<Vec<_>>();
+        world
+            .chunk_map
+            .world_gen_context
+            .generator
+            .structure_generator()?
+            .locate_plan_for_structures(&keys)
     }
 
     fn current_structure_chunk(&self, pos: ChunkPos) -> Option<Arc<ChunkHolder>> {
@@ -279,6 +284,11 @@ impl MapStructureSearch {
 }
 
 impl World {
+    /// Whether this world's generator places any of the structures.
+    pub(super) fn can_locate_map_structures(&self, structures: &[StructureRef]) -> bool {
+        MapStructureSearch::plan(self, structures).is_some()
+    }
+
     /// Finds the nearest requested structure, optionally claiming every start
     /// vanilla's placement scans accept along the way.
     /// Bounded generation lookahead may save extra chunks beyond vanilla's visited

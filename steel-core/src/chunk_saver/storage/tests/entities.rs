@@ -1,5 +1,7 @@
 use std::{slice, sync::Arc};
 
+use simdnbt::owned::NbtList;
+
 use steel_registry::RegistryEntry as _;
 use steel_registry::data_components::vanilla_components::{CUSTOM_NAME, MAP_ID, REPAIR_COST};
 use steel_registry::item_stack::ItemStack;
@@ -25,25 +27,6 @@ fn test_persistent_chicken(pos: DVec3) -> PersistentEntity {
         entity_type: vanilla_entities::CHICKEN.key.clone(),
         uuid: [9; 16],
         pos: [pos.x, pos.y, pos.z],
-        motion: [0.0, 0.0, 0.0],
-        rotation: [0.0, 0.0],
-        fall_distance: 0.0,
-        remaining_fire_ticks: 0,
-        ticks_frozen: 0,
-        is_in_powder_snow: false,
-        was_in_powder_snow: false,
-        has_visual_fire: false,
-        on_ground: false,
-        no_gravity: false,
-        invulnerable: false,
-        air_supply: DEFAULT_MAX_AIR_SUPPLY,
-        portal_cooldown: 0,
-        custom_name_nbt: Vec::new(),
-        custom_name_visible: false,
-        silent: false,
-        glowing: false,
-        tags: Vec::new(),
-        custom_data_nbt: Vec::new(),
         nbt_data: Vec::new(),
         passengers: Vec::new(),
     }
@@ -78,16 +61,18 @@ fn persistent_entity_load_rejects_non_finite_rotation_like_vanilla() {
     init_globals();
 
     let mut persistent = test_persistent_chicken(DVec3::new(1.0, 2.0, 3.0));
-    persistent.rotation = [f32::NAN, 0.0];
+    let mut nbt = NbtCompound::new();
+    nbt.insert("Rotation", NbtList::Float(vec![f32::NAN, 0.0]));
+    nbt.write(&mut persistent.nbt_data);
 
     assert!(
-            ChunkStorage::persistent_to_entity_at_level(
-                &persistent,
-                ChunkPos::new(0, 0),
-                &Weak::new(),
-            )
-            .is_none()
-        );
+        ChunkStorage::persistent_to_entity_at_level(
+            &persistent,
+            ChunkPos::new(0, 0),
+            &Weak::new(),
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -456,30 +441,42 @@ fn proto_entities_roundtrip_and_promote_to_full_chunk() {
         panic!("dirty proto chunk should prepare for saving");
     };
     assert_eq!(prepared.persistent.entities.len(), 1);
-    assert!((prepared.persistent.entities[0].fall_distance - 3.75).abs() <= f64::EPSILON);
-    assert!(prepared.persistent.entities[0].no_gravity);
-    assert!(prepared.persistent.entities[0].invulnerable);
-    assert_eq!(prepared.persistent.entities[0].air_supply, 120);
-    assert_eq!(prepared.persistent.entities[0].portal_cooldown, 9);
-    assert!(prepared.persistent.entities[0].custom_name_visible);
-    assert!(prepared.persistent.entities[0].silent);
-    assert!(prepared.persistent.entities[0].glowing);
-    assert_eq!(
-        prepared.persistent.entities[0].tags,
-        vec!["steel:test".to_owned()]
+    let saved_nbt =
+        read_borrowed_compound(&mut Cursor::new(&prepared.persistent.entities[0].nbt_data))
+            .expect("saved entity NBT should parse");
+    let saved_nbt = simdnbt::borrow::NbtCompound::from(&saved_nbt);
+    assert!(
+        (saved_nbt.double("fall_distance").expect("fall_distance") - 3.75).abs() <= f64::EPSILON
     );
-    assert_ne!(prepared.persistent.entities[0].custom_name_nbt.len(), 0);
-    assert_ne!(prepared.persistent.entities[0].custom_data_nbt.len(), 0);
-    let custom_name_nbt = read_borrowed_compound(&mut Cursor::new(
-        &prepared.persistent.entities[0].custom_name_nbt,
-    ))
-    .expect("saved custom name should be valid NBT");
-    let custom_name_nbt = simdnbt::borrow::NbtCompound::from(&custom_name_nbt);
+    assert_eq!(saved_nbt.byte("NoGravity"), Some(1));
+    assert_eq!(saved_nbt.byte("Invulnerable"), Some(1));
+    assert_eq!(saved_nbt.short("Air"), Some(120));
+    assert_eq!(saved_nbt.int("PortalCooldown"), Some(9));
+    assert_eq!(saved_nbt.byte("CustomNameVisible"), Some(1));
+    assert_eq!(saved_nbt.byte("Silent"), Some(1));
+    assert_eq!(saved_nbt.byte("Glowing"), Some(1));
     assert_eq!(
-        custom_name_nbt
+        saved_nbt
+            .list("Tags")
+            .and_then(|list| list.strings())
+            .map(|strings| strings
+                .iter()
+                .map(|s| s.to_str().into_owned())
+                .collect::<Vec<_>>()),
+        Some(vec!["steel:test".to_owned()])
+    );
+    assert_eq!(
+        saved_nbt
             .string("CustomName")
             .map(|value| value.to_str().into_owned()),
         Some("End Test".to_owned())
+    );
+    assert_eq!(
+        saved_nbt
+            .compound("data")
+            .and_then(|data| data.string("marker"))
+            .map(|value| value.to_str().into_owned()),
+        Some("roundtrip".to_owned())
     );
 
     let loaded = ChunkStorage::persistent_to_chunk(
@@ -494,24 +491,22 @@ fn proto_entities_roundtrip_and_promote_to_full_chunk() {
     assert_eq!(loaded_proto.get_entities().len(), 1);
 
     let promoted = loaded_proto.promote_to_full();
-    assert_eq!(promoted.pending_entities.len(), 1);
-    assert!(promoted.pending_entities[0].is_no_gravity());
-    assert!(promoted.pending_entities[0].is_invulnerable());
-    assert_eq!(promoted.pending_entities[0].air_supply(), 120);
-    assert_eq!(promoted.pending_entities[0].portal_cooldown(), 9);
+    let pending_entities = promoted.chunk.take_pending_promotion_entities();
+    assert_eq!(pending_entities.len(), 1);
+    assert!(pending_entities[0].is_no_gravity());
+    assert!(pending_entities[0].is_invulnerable());
+    assert_eq!(pending_entities[0].air_supply(), 120);
+    assert_eq!(pending_entities[0].portal_cooldown(), 9);
     assert_eq!(
-        promoted.pending_entities[0].custom_name(),
+        pending_entities[0].custom_name(),
         Some(TextComponent::plain("End Test"))
     );
-    assert!(promoted.pending_entities[0].is_custom_name_visible());
-    assert!(promoted.pending_entities[0].is_silent());
-    assert!(promoted.pending_entities[0].has_glowing_tag());
+    assert!(pending_entities[0].is_custom_name_visible());
+    assert!(pending_entities[0].is_silent());
+    assert!(pending_entities[0].has_glowing_tag());
+    assert_eq!(pending_entities[0].tags(), vec!["steel:test".to_owned()]);
     assert_eq!(
-        promoted.pending_entities[0].tags(),
-        vec!["steel:test".to_owned()]
-    );
-    assert_eq!(
-        promoted.pending_entities[0]
+        pending_entities[0]
             .custom_data()
             .string("marker")
             .map(ToString::to_string),

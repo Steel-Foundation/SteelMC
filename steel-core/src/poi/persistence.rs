@@ -19,11 +19,14 @@ const POI_REGION_MAGIC: [u8; 4] = *b"STLP";
 /// v2: Discarded columns saved for chunks older than chunk format v26.
 /// v3: Page-aligned 16-byte unified region table and 512-byte sidecar sectors.
 /// v4: 8-byte region table entries.
-const POI_FORMAT_VERSION: u16 = 4;
+/// v5: Recorded MC `data_version`; discarded columns for chunks older than chunk format v29.
+const POI_FORMAT_VERSION: u16 = 5;
 
 /// Every POI saved for one chunk column.
 #[derive(Debug, Clone, SchemaWrite, SchemaRead)]
 pub struct PersistentPoiColumn {
+    /// Minecraft data version (`steel_utils::version::DATA_VERSION`) that wrote this column.
+    pub data_version: i32,
     /// Saved POIs in the column.
     pub records: Vec<PersistentPoiRecord>,
 }
@@ -91,6 +94,37 @@ impl PoiStorage {
         self.backend.save_column(pos, data).await
     }
 
+    /// Writes a batch of dirty POI columns and flushes the store in one blocking task,
+    /// returning each saved `(pos, revision)` pair and the first error encountered (if any).
+    pub async fn save_columns(
+        &self,
+        snapshots: Vec<(ChunkPos, u64, PersistentPoiColumn)>,
+        durability: SaveDurability,
+    ) -> (Vec<(ChunkPos, u64)>, Option<io::Error>) {
+        let mut entries = Vec::with_capacity(snapshots.len());
+        let mut first_error = None;
+        for (pos, revision, column) in snapshots {
+            let payload = if column.records.is_empty() {
+                None
+            } else {
+                match encode_column(&column) {
+                    Ok(data) => Some(data),
+                    Err(error) => {
+                        tracing::error!(chunk = ?pos, "Failed to encode POI column: {error}");
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                        }
+                        continue;
+                    }
+                }
+            };
+            entries.push((pos, (pos, revision), payload));
+        }
+
+        let (saved, batch_error) = self.backend.save_or_delete_batch(entries, durability).await;
+        (saved, first_error.or(batch_error))
+    }
+
     /// Syncs open region files for [`SaveDurability::Synced`]. Handles stay open.
     pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
         self.backend.flush_all(durability).await
@@ -135,7 +169,7 @@ mod tests {
 
     use tokio::fs;
 
-    use steel_utils::{ChunkPos, Identifier};
+    use steel_utils::{ChunkPos, Identifier, version::DATA_VERSION};
 
     use super::{PersistentPoiColumn, PersistentPoiRecord, PoiStorage};
 
@@ -151,6 +185,7 @@ mod tests {
 
     fn column(x: u8, z: u8) -> PersistentPoiColumn {
         PersistentPoiColumn {
+            data_version: DATA_VERSION,
             records: vec![PersistentPoiRecord {
                 x,
                 y: 64,

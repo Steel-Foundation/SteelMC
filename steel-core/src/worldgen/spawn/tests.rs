@@ -309,8 +309,7 @@ impl SpawnTestWorld {
         let storage = &map.storage;
         let prepared = ChunkStorage::prepare_chunk_save(chunk, ChunkStatus::Spawn, true).unwrap();
         storage
-            .save_chunk_data(prepared, &map.generation_pool)
-            .await
+            .save_chunk_data_sync(prepared)
             .expect("spawn test chunk should save");
         let loaded = storage
             .load_chunk(

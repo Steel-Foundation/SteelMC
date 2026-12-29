@@ -266,10 +266,7 @@ pub async fn test_server_with_worlds_and_config(
     }
 
     let jobs = Arc::new(ServerJobQueue::new());
-    maps.bind_jobs(&jobs);
-    for world in worlds.values() {
-        *world.loot_jobs.write() = Arc::downgrade(&jobs);
-    }
+    maps.bind_jobs(&worlds, &jobs);
     Ok(Arc::new(Server {
         damage_history,
         config,
@@ -307,7 +304,7 @@ pub async fn test_server_with_worlds_and_config(
         pending_domain_switches: SyncMutex::new(Vec::new()),
         player_idle_timeout: AtomicI32::new(0),
         access_control: AccessControl::new(),
-        save_lock: AsyncMutex::new(false),
+        save_lock: Arc::new(AsyncMutex::new(false)),
         build_commit: "test",
     }))
 }
@@ -576,7 +573,7 @@ pub struct Server {
     pub access_control: AccessControl,
     /// Allows one full server save at a time; stores `true` once shutdown closes storage so
     /// late async save tasks cannot reopen closed stores.
-    save_lock: AsyncMutex<bool>,
+    save_lock: Arc<AsyncMutex<bool>>,
     /// Short hash of the commit the server binary was built from.
     pub(crate) build_commit: &'static str,
 }
@@ -789,7 +786,7 @@ impl Server {
                 )
                 .map_err(|e| format!("failed to create generator for {}: {e}", world_entry.key))?;
             let generation_settings = generation_settings_for_world(world_entry, &generator_output);
-            let world = World::new_with_config_and_encoding_pool(
+            let world = World::new_with_config(
                 Arc::clone(&chunk_runtime),
                 world_entry.key.clone(),
                 generator_output.dimension_type,
@@ -813,7 +810,6 @@ impl Server {
                     difficulty: world_entry.difficulty,
                 },
                 Arc::clone(&generation_pool),
-                Arc::clone(&chunk_encoding_pool),
             )
             .await
             .map_err(|e| format!("failed to create world {}: {e}", world_entry.key))?;
@@ -858,6 +854,11 @@ impl Server {
         let random_sequences = DomainRandomSequences::load(&worlds)
             .await
             .map_err(|error| format!("failed to load domain random sequences: {error}"))?;
+        let maps = DomainMaps::load(&worlds)
+            .await
+            .map_err(|error| format!("Failed to load map data: {error}"))?;
+        let jobs = Arc::new(ServerJobQueue::new());
+        maps.bind_jobs(&worlds, &jobs);
         // Spawn chunk postprocessing can evaluate loot. Bind domain services first,
         // then initialize spawns in primary-first construction order.
         for world in spawn_worlds {
@@ -875,15 +876,6 @@ impl Server {
             .iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>();
-
-        let maps = DomainMaps::load(&worlds)
-            .await
-            .map_err(|error| format!("Failed to load map data: {error}"))?;
-        let jobs = Arc::new(ServerJobQueue::new());
-        maps.bind_jobs(&jobs);
-        for world in worlds.values() {
-            *world.loot_jobs.write() = Arc::downgrade(&jobs);
-        }
 
         let access_control = AccessControl::new();
         access_control.load_all();
@@ -931,7 +923,7 @@ impl Server {
             pending_world_changes: SyncMutex::new(vec![]),
             pending_domain_switches: SyncMutex::new(vec![]),
             access_control,
-            save_lock: AsyncMutex::new(false),
+            save_lock: Arc::new(AsyncMutex::new(false)),
             build_commit,
         })
     }

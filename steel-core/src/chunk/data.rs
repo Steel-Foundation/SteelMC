@@ -450,7 +450,6 @@ impl Chunk {
         self.noise_biomes.lock().as_ref().map(Arc::clone)
     }
 
-    /// Installs or drops the quart biomes.
     pub(crate) fn set_noise_biomes(&self, noise_biomes: Option<NoiseBiomeChunk>) {
         *self.noise_biomes.lock() = noise_biomes.map(Arc::new);
         self.mark_dirty();

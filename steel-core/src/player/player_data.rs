@@ -8,9 +8,11 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::stat::Stat;
 use steel_utils::Identifier;
 use steel_utils::types::GameType;
+use steel_utils::version::DATA_VERSION;
 
 use super::advancement::PlayerAdvancement;
 use super::advancement::progress::AdvancementProgress;
+use super::player_inventory::Prediction;
 use super::{
     Player, PlayerRespawnConfig, abilities::Abilities, experience::Experience, food_data::FoodData,
     player_inventory::PlayerInventory,
@@ -25,10 +27,6 @@ use crate::{
         ender_chest::{ENDER_CHEST_SLOTS, PlayerEnderChestContainer},
     },
 };
-
-/// Current data version for player saves.
-/// Increment when making breaking changes to the format.
-pub const PLAYER_DATA_VERSION: i32 = 9;
 
 /// Persistent player data saved by Steel's storage backend.
 ///
@@ -72,7 +70,7 @@ pub struct PersistentPlayerData {
     /// Internal tick timer for regen/starvation (default 0).
     pub food_tick_timer: i32,
 
-    /// Data version for format migrations.
+    /// Minecraft data version (`steel_utils::version::DATA_VERSION`) that wrote this save.
     pub data_version: i32,
 
     /// Current experience level
@@ -107,6 +105,9 @@ pub struct PersistentPlayerData {
 
     /// Vanilla `EnderChest` items.
     pub ender_items: Vec<PersistentSlot>,
+
+    /// Cursor and transient menu input items captured during a live save so a crash does not lose them.
+    pub pending_menu_items: Vec<ItemStack>,
 
     /// The tracked statistics of the player with their counters.
     pub stats: Vec<PersistentStat>,
@@ -177,8 +178,9 @@ impl PersistentPlayerData {
     /// Extracts persistent data from a live player.
     #[must_use]
     pub fn from_player(player: &Player) -> Self {
-        // Saving the entity reads the inventory as equipment, so it comes
-        // before the inventory lock below.
+        // Snapshot transient menu items and entity equipment before locking the inventory
+        // to preserve lock order (menus lock player inventory internally).
+        let pending_menu_items = player.snapshot_transient_menu_items();
         let entity = ChunkStorage::entity_alone_to_persistent(player, player.position());
         let abilities = player.abilities.lock();
         let inventory = player.inventory.lock();
@@ -246,7 +248,7 @@ impl PersistentPlayerData {
             food_saturation_level: food_data.saturation_level,
             food_exhaustion_level: food_data.exhaustion_level,
             food_tick_timer: food_data.tick_timer,
-            data_version: PLAYER_DATA_VERSION,
+            data_version: DATA_VERSION,
             experience_level,
             experience_progress,
             experience_total,
@@ -259,6 +261,7 @@ impl PersistentPlayerData {
 
             ender_pearls,
             ender_items,
+            pending_menu_items,
             stats,
             advancements,
         }
@@ -430,6 +433,7 @@ impl PersistentPlayerData {
             respawn_config,
             ender_pearls: _,
             ender_items,
+            pending_menu_items,
             stats,
             advancements,
         } = self;
@@ -469,6 +473,10 @@ impl PersistentPlayerData {
             // Restore selected slot
             let selected = (*selected_slot).clamp(0, 8) as u8;
             player_inventory.set_selected_slot(selected);
+        }
+
+        for item in pending_menu_items {
+            player.add_item_or_drop(item.clone(), Prediction::ServerOnly);
         }
 
         {

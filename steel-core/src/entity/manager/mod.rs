@@ -787,11 +787,16 @@ impl WorldEntityManager {
 
     /// Clears a `Pending` load marker back to absent after a failed disk read so the chunk
     /// is neither stuck in `Pending` nor falsely marked `Loaded`.
+    ///
+    /// Also drops any pending unload request for `pos` so `process_entity_unloads` does not
+    /// spin retrying an unreadable column every tick; `/save-all`, shutdown, or a later
+    /// visibility cycle will retry it.
     pub(crate) fn clear_pending_chunk_load(&self, pos: ChunkPos) {
         let mut state = self.state.write();
         if state.chunk_load_status.get(&pos) == Some(&EntityChunkLoadStatus::Pending) {
             state.chunk_load_status.remove(&pos);
         }
+        state.chunks_to_unload.remove(&pos);
     }
 
     /// Updates the entity visibility for a chunk column.
@@ -915,20 +920,30 @@ impl WorldEntityManager {
             state.chunks_to_unload.remove(&pos);
             return EntityChunkSaveAction::NoOp;
         }
-        Self::prepare_chunk_store_locked(&mut state, pos, true)
+        Self::prepare_chunk_store_locked(&mut state, pos, true, true)
     }
 
-    /// Prepares one chunk column for a live save (and unloads it if hidden).
+    /// Prepares one chunk column for a live save (and unloads it if hidden), transitioning
+    /// fresh columns with saveable entities to `Pending` so the caller can load them.
     pub(crate) fn prepare_chunk_save(&self, pos: ChunkPos) -> EntityChunkSaveAction {
         let mut state = self.state.write();
         let is_hidden = Self::chunk_visibility(&state, pos) == EntityVisibility::Hidden;
-        Self::prepare_chunk_store_locked(&mut state, pos, is_hidden)
+        Self::prepare_chunk_store_locked(&mut state, pos, is_hidden, true)
+    }
+
+    /// Prepares one already-loaded chunk column for a live capture pass without transitioning
+    /// fresh columns to `Pending` (for callers that cannot spawn a load if one appeared).
+    pub(crate) fn prepare_loaded_chunk_save(&self, pos: ChunkPos) -> EntityChunkSaveAction {
+        let mut state = self.state.write();
+        let is_hidden = Self::chunk_visibility(&state, pos) == EntityVisibility::Hidden;
+        Self::prepare_chunk_store_locked(&mut state, pos, is_hidden, false)
     }
 
     fn prepare_chunk_store_locked(
         state: &mut ManagerState,
         pos: ChunkPos,
         unload: bool,
+        request_load_if_fresh: bool,
     ) -> EntityChunkSaveAction {
         let load_status = state.chunk_load_status.get(&pos).copied();
         if load_status == Some(EntityChunkLoadStatus::Pending) {
@@ -972,9 +987,11 @@ impl WorldEntityManager {
         }
 
         if load_status.is_none() {
-            state
-                .chunk_load_status
-                .insert(pos, EntityChunkLoadStatus::Pending);
+            if request_load_if_fresh {
+                state
+                    .chunk_load_status
+                    .insert(pos, EntityChunkLoadStatus::Pending);
+            }
             return EntityChunkSaveAction::RequestLoad;
         }
 
@@ -1021,12 +1038,12 @@ impl WorldEntityManager {
             );
         }
         for &entity_id in chunk_entity_ids {
-            // Passengers unload with their vehicle's tree, which may live in another chunk.
-            let is_root = state
-                .live_by_id
-                .get(entity_id)
-                .is_some_and(|entry| !entry.entity.is_passenger());
-            if is_root {
+            // Passengers unload with their vehicle's tree (which may live in another chunk),
+            // and a vehicle carrying a live player belongs to that player's `RootVehicle`.
+            let unload_root = state.live_by_id.get(entity_id).is_some_and(|entry| {
+                !entry.entity.is_passenger() && !entry.entity.has_exactly_one_player_passenger()
+            });
+            if unload_root {
                 Self::unload_entity_tree(
                     state,
                     entity_id,
@@ -1329,6 +1346,15 @@ impl WorldEntityManager {
                 .entry(new_chunk)
                 .or_default()
                 .insert(entity_id);
+            if old_chunk != new_chunk
+                && state
+                    .live_by_id
+                    .get(entity_id)
+                    .is_some_and(|entry| entry.ownership == EntityOwnership::ManagerOwned)
+                && Self::chunk_visibility(&state, new_chunk) == EntityVisibility::Hidden
+            {
+                state.chunks_to_unload.insert(new_chunk);
+            }
         }
 
         if old_accessible && !new_accessible {
@@ -2020,6 +2046,11 @@ impl WorldEntityManager {
             .entry(entry.chunk)
             .or_default()
             .insert(entity_id);
+        if entry.ownership == EntityOwnership::ManagerOwned
+            && Self::chunk_visibility(state, entry.chunk) == EntityVisibility::Hidden
+        {
+            state.chunks_to_unload.insert(entry.chunk);
+        }
         let hard_collision_relevant = entry.hard_collision_relevant;
         let entity_slot = state.live_by_id.insert(entity_id, entry);
         Self::insert_into_spatial_indexes(state, entity_slot, hard_collision_relevant, None);

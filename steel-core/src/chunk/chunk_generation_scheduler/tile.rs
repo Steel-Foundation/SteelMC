@@ -30,12 +30,6 @@ pub(super) const fn dependency_radius(target: ChunkStatus) -> i32 {
         .get_radius_of(ChunkStatus::Empty) as i32
 }
 
-pub(super) const fn chebyshev_distance(left: ChunkPos, right: ChunkPos) -> i32 {
-    let dx = (left.0.x - right.0.x).abs();
-    let dz = (left.0.y - right.0.y).abs();
-    if dx > dz { dx } else { dz }
-}
-
 /// A neighborhood of chunks that must all have reached [`Ring::status`].
 ///
 /// Every neighbor requirement in `GENERATION_PYRAMID` is covered by one of these, so

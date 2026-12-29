@@ -149,6 +149,14 @@ impl Menu {
         accepted
     }
 
+    /// Clones the cursor item and any transient input-section items without modifying the menu.
+    pub fn snapshot_transient_items(&self, out: &mut Vec<ItemStack>) {
+        if !self.behavior.carried().is_empty() {
+            out.push(self.behavior.carried().clone());
+        }
+        self.layout.snapshot_drained_items(&self.behavior, out);
+    }
+
     /// Called when the menu is closed. Hands the carried item and input sections
     /// back to the player, then runs the kind's cleanup. Items drop into the
     /// world if the player can't take them (see

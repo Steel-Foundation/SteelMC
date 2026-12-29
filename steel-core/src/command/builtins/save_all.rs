@@ -1,7 +1,7 @@
 //! Vanilla `/save-all [flush]`, coordinated on the tick thread and written off it.
 //!
-//! Entity and player snapshots are taken on the tick thread so live entity movement and
-//! tracking never race with serialization. Disk writes and fsync run off the tick thread,
+//! Chunks, entities, and players are captured together on one tick, so an item moving between
+//! them is saved exactly once. Disk writes and fsync run off the tick thread,
 //! and success is reported only after every write finishes. See [`SaveDurability`].
 
 use std::sync::Arc;
@@ -112,21 +112,16 @@ struct SaveAllCommandSuspension {
 }
 
 impl SaveAllCommandSuspension {
-    /// Captures all entities and players and starts writing them, or starts loading the entity
-    /// columns that must be merged first.
+    /// Captures all chunks, entities, and players and starts writing them, or starts loading the
+    /// entity columns that must be merged first.
     ///
     /// Nothing is captured until every world is ready. Capturing over several ticks would let
-    /// an item move between an entity column, a player, or another world in between and be saved
-    /// twice or not at all.
+    /// an item move between a chunk, an entity column, a player, or another world in between and
+    /// be saved twice or not at all.
     fn try_capture_on_tick(&mut self) {
-        let mut barriers = Vec::with_capacity(self.worlds.len());
-        for state in &self.worlds {
-            let lifecycle = Arc::clone(&state.world.loot_lifecycle.read());
-            let Some(barrier) = lifecycle.try_save_barrier() else {
-                return;
-            };
-            barriers.push(barrier);
-        }
+        let Some(save_guard) = self.server.try_begin_live_save() else {
+            return;
+        };
 
         let mut loads = Vec::new();
         for (world_index, state) in self.worlds.iter().enumerate() {
@@ -147,22 +142,31 @@ impl SaveAllCommandSuspension {
             return;
         }
 
-        for state in &self.worlds {
-            state.world.capture_entities_for_save(&state.failed_columns);
-        }
-        let players = self.server.snapshot_online_players();
-        drop(barriers);
-
-        let entity_snapshot_ok = self
+        if !self
             .worlds
             .iter()
-            .all(|state| state.failed_columns.is_empty());
+            .all(|state| state.world.chunk_map.try_ready_for_save_capture())
+        {
+            return;
+        }
+
+        let worlds = self
+            .worlds
+            .iter()
+            .map(|state| {
+                state.world.capture_entities_for_save(&state.failed_columns);
+                state.world.chunk_map.queue_modified_full_chunks();
+                (Arc::clone(&state.world), state.failed_columns.is_empty())
+            })
+            .collect();
+        let players = self.server.snapshot_online_players();
+
         let server = Arc::clone(&self.server);
         let durability = self.durability;
         let (sender, receiver) = oneshot::channel();
         tokio::spawn(async move {
             let outcome = server
-                .save_everything_with_prepared_entities(players, durability, entity_snapshot_ok)
+                .save_captured(save_guard, players, worlds, durability)
                 .await;
             let _ = sender.send(outcome.succeeded());
         });

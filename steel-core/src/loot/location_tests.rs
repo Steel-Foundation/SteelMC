@@ -1,4 +1,3 @@
-use futures::executor::block_on;
 use glam::DVec3;
 
 use steel_registry::{
@@ -33,7 +32,6 @@ fn evaluate(
     table: &LootTable,
     world: Option<&World>,
     origin: Option<DVec3>,
-    resumable: bool,
 ) -> (OperationResult<Vec<ItemStack>>, i64) {
     let mut tables = LootTableBehaviorRegistry::new();
     fixtures::register(&mut tables);
@@ -42,16 +40,12 @@ fn evaluate(
     context.tables = Some(&tables);
     context.world = world;
     context.origin = origin;
-    let result = if resumable {
-        block_on(table.get_random_items_async(&mut context))
-    } else {
-        table.get_random_items(&mut context)
-    };
+    let result = table.get_random_items(&mut context);
     (result, random.next_i64())
 }
 
 #[test]
-fn camp_map_location_checks_exclude_only_the_current_biome_in_both_codegen_paths() {
+fn camp_map_location_checks_exclude_only_the_current_biome() {
     init_globals();
     let fixture = fresh_test_world("camp_map_location");
     let world = &fixture.world;
@@ -77,29 +71,21 @@ fn camp_map_location_checks_exclude_only_the_current_biome_in_both_codegen_paths
     assert_ne!(biomes, [] as [BiomeRef; 0]);
     for (index, biome) in biomes.iter().enumerate() {
         fill_biome(&holder, biome);
-        let mut previous_random = None;
-        for resumable in [false, true] {
-            let (items, random) = evaluate(
-                &fixtures::LOCATION_CAMP_BIOMES,
-                Some(world),
-                Some(DVec3::new(8.5, 70.5, 8.5)),
-                resumable,
-            );
-            let counts = items
-                .expect("camp biome conditions")
-                .iter()
-                .map(ItemStack::count)
-                .collect::<Vec<_>>();
-            let expected = (1..=biomes.len())
-                .filter(|count| *count != index + 1)
-                .map(|count| count as i32)
-                .collect::<Vec<_>>();
-            assert_eq!(counts, expected, "biome={}", biome.key);
-            if let Some(previous) = previous_random {
-                assert_eq!(random, previous);
-            }
-            previous_random = Some(random);
-        }
+        let (items, _) = evaluate(
+            &fixtures::LOCATION_CAMP_BIOMES,
+            Some(world),
+            Some(DVec3::new(8.5, 70.5, 8.5)),
+        );
+        let counts = items
+            .expect("camp biome conditions")
+            .iter()
+            .map(ItemStack::count)
+            .collect::<Vec<_>>();
+        let expected = (1..=biomes.len())
+            .filter(|count| *count != index + 1)
+            .map(|count| count as i32)
+            .collect::<Vec<_>>();
+        assert_eq!(counts, expected, "biome={}", biome.key);
     }
 }
 
@@ -109,53 +95,40 @@ fn location_checks_require_origin_but_empty_predicates_do_not_require_loaded_chu
     let fixture = fresh_test_world("location_unloaded");
     let world = &fixture.world;
     let origin = Some(DVec3::new(8.5, 70.5, 8.5));
-    for resumable in [false, true] {
-        for table in [
-            &fixtures::LOCATION_BIOME,
-            &fixtures::LOCATION_NO_PREDICATE,
-            &fixtures::LOCATION_EMPTY_PREDICATE,
-            &fixtures::LOCATION_UNSUPPORTED,
-        ] {
-            assert_eq!(
-                evaluate(table, None, None, resumable)
-                    .0
-                    .expect("absent origin"),
-                []
-            );
-        }
-        for table in [
-            &fixtures::LOCATION_NO_PREDICATE,
-            &fixtures::LOCATION_EMPTY_PREDICATE,
-        ] {
-            assert_eq!(
-                evaluate(table, None, origin, resumable)
-                    .0
-                    .expect("empty predicate")
-                    .len(),
-                1
-            );
-        }
-        assert_eq!(
-            evaluate(&fixtures::LOCATION_BIOME, Some(world), origin, resumable)
-                .0
-                .expect("unloaded biome"),
-            []
-        );
-        assert!(matches!(
-            evaluate(&fixtures::LOCATION_BIOME, None, origin, resumable).0,
-            Err(OperationError::Unsupported { .. })
-        ));
-        assert!(matches!(
-            evaluate(
-                &fixtures::LOCATION_UNSUPPORTED,
-                Some(world),
-                origin,
-                resumable
-            )
-            .0,
-            Err(OperationError::Unsupported { .. })
-        ));
+    for table in [
+        &fixtures::LOCATION_BIOME,
+        &fixtures::LOCATION_NO_PREDICATE,
+        &fixtures::LOCATION_EMPTY_PREDICATE,
+        &fixtures::LOCATION_UNSUPPORTED,
+    ] {
+        assert_eq!(evaluate(table, None, None).0.expect("absent origin"), []);
     }
+    for table in [
+        &fixtures::LOCATION_NO_PREDICATE,
+        &fixtures::LOCATION_EMPTY_PREDICATE,
+    ] {
+        assert_eq!(
+            evaluate(table, None, origin)
+                .0
+                .expect("empty predicate")
+                .len(),
+            1
+        );
+    }
+    assert_eq!(
+        evaluate(&fixtures::LOCATION_BIOME, Some(world), origin)
+            .0
+            .expect("unloaded biome"),
+        []
+    );
+    assert!(matches!(
+        evaluate(&fixtures::LOCATION_BIOME, None, origin).0,
+        Err(OperationError::Unsupported { .. })
+    ));
+    assert!(matches!(
+        evaluate(&fixtures::LOCATION_UNSUPPORTED, Some(world), origin).0,
+        Err(OperationError::Unsupported { .. })
+    ));
     assert!(!world.chunk_map.has_chunk(ChunkPos::new(0, 0)));
 }
 
@@ -180,23 +153,16 @@ fn location_biome_holders_match_direct_references_tags_and_lists() {
         .into_iter()
         .zip(expected)
         {
-            for resumable in [false, true] {
-                let items = evaluate(
-                    table,
-                    Some(world),
-                    Some(DVec3::new(8.5, 70.5, 8.5)),
-                    resumable,
-                )
+            let items = evaluate(table, Some(world), Some(DVec3::new(8.5, 70.5, 8.5)))
                 .0
                 .expect("biome holder match");
-                assert_eq!(
-                    !items.is_empty(),
-                    matches,
-                    "table={}, biome={}",
-                    table.key,
-                    biome.key
-                );
-            }
+            assert_eq!(
+                !items.is_empty(),
+                matches,
+                "table={}, biome={}",
+                table.key,
+                biome.key
+            );
         }
     }
 }
@@ -209,40 +175,23 @@ fn location_offsets_floor_negative_coordinates_and_check_the_target_chunk_and_he
     let origin = DVec3::new(-0.25, 69.5, -0.25);
     let holder = insert_ready_full_chunk(world, ChunkPos::new(-2, 0));
     fill_biome(&holder, &vanilla_biomes::BAMBOO_JUNGLE);
-    for resumable in [false, true] {
-        let items = evaluate(
-            &fixtures::LOCATION_OFFSET,
-            Some(world),
-            Some(origin),
-            resumable,
-        )
+    let items = evaluate(&fixtures::LOCATION_OFFSET, Some(world), Some(origin))
         .0
         .expect("offset location");
-        assert_eq!(items.len(), 1);
-        assert_eq!(
-            evaluate(
-                &fixtures::LOCATION_BIOME,
-                Some(world),
-                Some(origin),
-                resumable
-            )
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        evaluate(&fixtures::LOCATION_BIOME, Some(world), Some(origin))
             .0
             .expect("unloaded unshifted origin"),
-            []
-        );
-        let above = DVec3::new(origin.x, f64::from(world.get_max_y()), origin.z);
-        assert_eq!(
-            evaluate(
-                &fixtures::LOCATION_OFFSET,
-                Some(world),
-                Some(above),
-                resumable
-            )
+        []
+    );
+    let above = DVec3::new(origin.x, f64::from(world.get_max_y()), origin.z);
+    assert_eq!(
+        evaluate(&fixtures::LOCATION_OFFSET, Some(world), Some(above))
             .0
             .expect("outside build height"),
-            []
-        );
-    }
+        []
+    );
     assert!(
         !world
             .chunk_map

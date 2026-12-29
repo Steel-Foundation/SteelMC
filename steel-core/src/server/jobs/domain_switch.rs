@@ -182,7 +182,7 @@ impl DomainSwitchJob {
         };
         if let UnpreparedDomainPlayerData::SavedRestored { mut data } = data {
             if let Some((yaw, pitch)) = rotation_override {
-                data.entity.rotation = [yaw, pitch];
+                data.entity.set_rotation([yaw, pitch]);
             }
             let spawn_position = DVec3::from_array(data.entity.pos);
             let request = world.request_player_spawn_chunks(spawn_position);
@@ -238,8 +238,9 @@ impl DomainSwitchJob {
         let state = match data {
             UnpreparedDomainPlayerData::SavedRestored { mut data } => {
                 data.entity.pos = destination.position.to_array();
-                data.entity.rotation = [destination.rotation.0, destination.rotation.1];
-                data.entity.motion = [0.0; 3];
+                data.entity
+                    .set_rotation([destination.rotation.0, destination.rotation.1]);
+                data.entity.set_motion([0.0; 3]);
                 let request = world.request_player_spawn_chunks(destination.position);
                 DomainPlayerState {
                     world,

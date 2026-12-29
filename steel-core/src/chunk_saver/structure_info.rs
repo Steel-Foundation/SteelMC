@@ -4,7 +4,7 @@ use rustc_hash::FxHashMap;
 
 use steel_utils::{ChunkPos, Identifier};
 
-use super::{ChunkStorage, PersistentChunk};
+use super::{ChunkStorage, PersistentChunk, PersistentStructureStart};
 use crate::chunk::status::ChunkStatus;
 
 /// Reference counts of valid starts in a chunk whose structure stage is complete.
@@ -22,9 +22,15 @@ impl ChunkStructureInfo {
     }
 
     pub(super) fn from_persistent(data: &PersistentChunk<'_>, status: ChunkStatus) -> Option<Self> {
+        Self::from_starts(&data.structure_starts, status)
+    }
+
+    pub(super) fn from_starts(
+        structure_starts: &[PersistentStructureStart],
+        status: ChunkStatus,
+    ) -> Option<Self> {
         (status >= ChunkStatus::StructureStarts).then(|| Self {
-            starts: data
-                .structure_starts
+            starts: structure_starts
                 .iter()
                 .filter(|start| !start.pieces.is_empty())
                 .map(|start| (start.structure.clone(), start.references))
@@ -108,10 +114,7 @@ mod tests {
             for status in [ChunkStatus::Empty, ChunkStatus::StructureStarts] {
                 let prepared =
                     ChunkStorage::prepare_chunk_save(&chunk, status, true).expect("snapshot");
-                storage
-                    .save_chunk_data(prepared, &pool)
-                    .await
-                    .expect("save");
+                storage.save_chunk_data_sync(prepared).expect("save");
                 let info = storage
                     .read_structure_info(pos, &pool)
                     .await

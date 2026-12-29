@@ -1905,7 +1905,6 @@ impl EntityBase {
         self.state.lock().fluid_contact = fluid_contact;
     }
 
-    /// Records that this entity passed through `fluid` during its movement.
     pub(crate) fn mark_fluid_touched_while_moving(&self, fluid: FluidRef) {
         self.state
             .lock()

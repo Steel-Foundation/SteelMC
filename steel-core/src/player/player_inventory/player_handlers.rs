@@ -712,6 +712,19 @@ impl Player {
     /// Removes both the base inventory menu and any external menu.
     ///
     /// This mirrors `Player::remove`: base crafting and carried items are
+    /// Clones cursor and transient input items from the player's menus for crash-safe live saves.
+    #[must_use]
+    pub(in crate::player) fn snapshot_transient_menu_items(&self) -> Vec<ItemStack> {
+        let mut items = Vec::new();
+        self.inventory_menu
+            .lock()
+            .snapshot_transient_items(&mut items);
+        if let Some(menu) = self.open_menu.lock().menu.as_ref() {
+            menu.snapshot_transient_items(&mut items);
+        }
+        items
+    }
+
     /// handled before the external menu, and menu hooks cannot install a
     /// replacement while removal is in progress. The inventory menu remains
     /// reusable because Steel keeps one `Player` across world changes.
@@ -725,7 +738,6 @@ impl Player {
     ) -> MenuRemovalStatus {
         let menu = {
             let mut open_menu = self.open_menu.lock();
-            open_menu.pending_open = None;
             if let Some(terminal_removal) = open_menu.terminal_removal.as_mut() {
                 terminal_removal.disposition = terminal_removal.disposition.combine(disposition);
                 return MenuRemovalStatus::Pending;
@@ -813,7 +825,6 @@ impl Player {
     fn close_open_menu(&self, send_packet: bool) {
         let menu = {
             let mut open_menu = self.open_menu.lock();
-            open_menu.pending_open = None;
             if open_menu.terminal_removal.is_some() {
                 return;
             }

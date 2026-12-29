@@ -38,7 +38,19 @@ pub enum ColumnStorage {
     RamOnly(RamOnlyColumnStorage),
 }
 
+/// Column bytes prepared outside the region lock (compressed for disk, raw for RAM).
+pub struct PreparedColumn(Vec<u8>);
+
 impl ColumnStorage {
+    /// Prepares raw column bytes for [`RegionWriteHandle::save_prepared_column`] without
+    /// holding any region lock.
+    pub fn prepare_column(&self, data: Vec<u8>) -> io::Result<PreparedColumn> {
+        match self {
+            Self::Disk(_) => compress_payload(&data).map(PreparedColumn),
+            Self::RamOnly(_) => Ok(PreparedColumn(data)),
+        }
+    }
+
     /// Opens a disk-backed column store rooted at `base_path`.
     #[must_use]
     pub fn disk(base_path: impl Into<PathBuf>, magic: [u8; 4], format_version: u16) -> Self {
@@ -57,13 +69,12 @@ impl ColumnStorage {
         matches!(self, Self::RamOnly(_))
     }
 
-    /// Returns whether `pos`'s column is already known absent on disk (either its
-    /// region file does not exist or its cached region header marks the slot empty).
+    /// Returns whether `pos` is already known to be absent without performing disk I/O.
     #[must_use]
-    pub fn is_column_known_absent(&self, pos: ChunkPos) -> bool {
+    pub fn is_column_absent_cached(&self, pos: ChunkPos) -> bool {
         match self {
-            Self::Disk(store) => store.is_column_known_absent(pos),
-            Self::RamOnly(_) => false,
+            Self::Disk(store) => store.core.is_entry_absent_cached(pos),
+            Self::RamOnly(ram) => !ram.columns.read().contains_key(&pos),
         }
     }
 
@@ -146,6 +157,63 @@ impl ColumnStorage {
         }
     }
 
+    /// Saves or deletes a batch of `(pos, tag, payload)` entries and flushes in one blocking
+    /// task, returning each succeeded tag and the first error encountered (if any).
+    pub async fn save_or_delete_batch<T: Send + 'static>(
+        &self,
+        entries: Vec<(ChunkPos, T, Option<Vec<u8>>)>,
+        durability: SaveDurability,
+    ) -> (Vec<T>, Option<io::Error>) {
+        match self {
+            Self::Disk(store) => {
+                let core = Arc::clone(&store.core);
+                let result = run_blocking_io(move || {
+                    let mut saved = Vec::with_capacity(entries.len());
+                    let mut first_error = None;
+                    for (pos, tag, payload) in entries {
+                        let outcome = match payload {
+                            Some(data) => compress_payload(&data).and_then(|compressed| {
+                                save_compressed_sync_core(&core, pos, &compressed)
+                            }),
+                            None => delete_column_sync_core(&core, pos),
+                        };
+                        match outcome {
+                            Ok(()) => saved.push(tag),
+                            Err(error) => {
+                                tracing::error!(chunk = ?pos, "Failed to save column: {error}");
+                                if first_error.is_none() {
+                                    first_error = Some(error);
+                                }
+                            }
+                        }
+                    }
+                    if let Err(error) = core.flush_all_sync(durability)
+                        && first_error.is_none()
+                    {
+                        first_error = Some(error);
+                    }
+                    Ok((saved, first_error))
+                })
+                .await;
+                match result {
+                    Ok(pair) => pair,
+                    Err(error) => (Vec::new(), Some(error)),
+                }
+            }
+            Self::RamOnly(ram) => {
+                let mut saved = Vec::with_capacity(entries.len());
+                for (pos, tag, payload) in entries {
+                    match payload {
+                        Some(data) => ram.save_column_sync(pos, data),
+                        None => ram.delete_column_sync(pos),
+                    }
+                    saved.push(tag);
+                }
+                (saved, None)
+            }
+        }
+    }
+
     /// Syncs open (and recently closed unsynced) region files for [`SaveDurability::Synced`].
     /// Handles stay open.
     pub async fn flush_all(&self, durability: SaveDurability) -> io::Result<()> {
@@ -182,20 +250,17 @@ enum RegionWriteHandleKind<'a> {
 }
 
 impl RegionWriteHandle<'_> {
-    /// Saves a raw uncompressed payload for the locked column.
-    pub fn save_column(&mut self, data: &[u8]) -> io::Result<()> {
+    /// Saves bytes previously prepared with [`ColumnStorage::prepare_column`].
+    pub fn save_prepared_column(&mut self, prepared: &PreparedColumn) -> io::Result<()> {
         match &mut self.kind {
             RegionWriteHandleKind::Disk {
                 core,
                 region_pos,
                 index,
                 guard,
-            } => {
-                let compressed = compress_payload(data)?;
-                save_compressed_locked(core, *region_pos, *index, guard, &compressed)
-            }
+            } => save_compressed_locked(core, *region_pos, *index, guard, &prepared.0),
             RegionWriteHandleKind::RamOnly(columns) => {
-                columns.insert(self.pos, data.to_vec());
+                columns.insert(self.pos, prepared.0.clone());
                 Ok(())
             }
         }
@@ -283,15 +348,6 @@ impl ColumnRegionStore {
         }
     }
 
-    /// Returns whether `pos`'s column is already known absent on disk (either its
-    /// region file is missing or its open header table shows the slot empty).
-    #[inline]
-    #[must_use]
-    pub fn is_column_known_absent(&self, pos: ChunkPos) -> bool {
-        let (region_pos, index) = region_location(pos);
-        self.core.is_entry_known_absent(region_pos, index)
-    }
-
     /// Loads one column's raw uncompressed payload synchronously, if present.
     pub fn load_column_sync(&self, pos: ChunkPos) -> io::Result<Option<Vec<u8>>> {
         load_column_sync_core(&self.core, pos)
@@ -299,7 +355,7 @@ impl ColumnRegionStore {
 
     /// Loads one column's raw uncompressed payload, if present.
     pub async fn load_column(&self, pos: ChunkPos) -> io::Result<Option<Vec<u8>>> {
-        if self.is_column_known_absent(pos) {
+        if self.core.is_entry_absent_cached(pos) {
             return Ok(None);
         }
         let core = Arc::clone(&self.core);
@@ -329,7 +385,7 @@ impl ColumnRegionStore {
 
     /// Deletes one column asynchronously if present.
     pub async fn delete_column(&self, pos: ChunkPos) -> io::Result<()> {
-        if self.is_column_known_absent(pos) {
+        if self.core.is_entry_absent_cached(pos) {
             return Ok(());
         }
         let core = Arc::clone(&self.core);
@@ -435,7 +491,7 @@ fn save_compressed_locked(
         core.cache_handle(region_pos, guard, opened)
     };
 
-    core.write_entry_locked(handle, index, compressed, 0, true)
+    core.write_entry_locked(handle, index, compressed, 0)
 }
 
 fn delete_column_sync_core(core: &RegionStoreCore, pos: ChunkPos) -> io::Result<()> {
@@ -468,7 +524,7 @@ fn delete_column_locked(
         core.cache_handle(region_pos, guard, opened)
     };
 
-    core.delete_entry_locked(handle, index, true)
+    core.delete_entry_locked(handle, index)
 }
 
 #[cfg(test)]
@@ -634,58 +690,6 @@ mod tests {
             std_fs::read(&region_path).expect("region bytes after failed open"),
             before
         );
-
-        fs::remove_dir_all(directory)
-            .await
-            .expect("test directory should be removable");
-    }
-
-    #[tokio::test]
-    async fn rewriting_a_synced_column_preserves_durable_sectors_until_synced() {
-        const THREE_COPIES: u64 = 3;
-        let directory = test_directory("durable-cow");
-        let pos = ChunkPos::new(0, 0);
-        let region_path = directory.join(RegionPos::from_chunk(0, 0).filename());
-        let store = ColumnRegionStore::new(&directory, *b"STLT", 1);
-
-        store
-            .save_column_sync(pos, b"durable-v0")
-            .expect("initial column should save");
-        store
-            .flush_all(SaveDurability::Synced)
-            .await
-            .expect("initial sync should succeed");
-        let durable_sector = std_fs::read(&region_path).expect("region bytes")
-            [REGION_HEADER_END..REGION_HEADER_END + SECTOR_SIZE]
-            .to_vec();
-
-        // Repeated unsynced rewrites must not overwrite the durably synced sector, while still
-        // reusing their own superseded uncommitted sectors (bounded to 3 copies).
-        for generation in 1..10_u8 {
-            store
-                .save_column_sync(pos, &[generation])
-                .expect("column rewrite should save");
-        }
-        let after_rewrites = std_fs::read(&region_path).expect("region bytes");
-        assert_eq!(
-            &after_rewrites[REGION_HEADER_END..REGION_HEADER_END + SECTOR_SIZE],
-            durable_sector.as_slice(),
-            "durable sectors must remain intact before the replacement table is synced"
-        );
-        assert!(
-            after_rewrites.len() as u64
-                <= REGION_HEADER_END as u64 + THREE_COPIES * SECTOR_SIZE as u64
-        );
-        assert_eq!(
-            store.load_column_sync(pos).expect("column should load"),
-            Some(vec![9])
-        );
-
-        store
-            .flush_all(SaveDurability::Synced)
-            .await
-            .expect("sync should commit latest entry");
-        store.close_all().await.expect("store should close");
 
         fs::remove_dir_all(directory)
             .await

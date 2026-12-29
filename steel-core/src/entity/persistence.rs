@@ -1,18 +1,11 @@
 //! Entity columns live in their own region files, decoupled from terrain chunk saves.
 
-use std::{
-    io,
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-};
+use std::{io, path::PathBuf, sync::Arc};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use wincode::{SchemaRead, SchemaWrite};
 
-use steel_utils::{ChunkPos, locks::SyncMutex};
+use steel_utils::{ChunkPos, locks::SyncMutex, version::DATA_VERSION};
 
 use crate::chunk_saver::{ColumnStorage, PersistentEntity, region_file::run_blocking_io};
 use crate::save::SaveDurability;
@@ -26,14 +19,14 @@ const ENTITY_REGION_MAGIC: [u8; 4] = *b"STLE";
 /// their saved entities would join the ones spawned in the regenerated chunk.
 /// v2: Discarded columns saved for chunks older than chunk format v27.
 /// v3: 8-byte region table entries; discarded columns for chunks older than chunk format v28.
-const ENTITY_FORMAT_VERSION: u16 = 3;
-
-/// Upper bound on cached empty entity columns to prevent unbounded growth on long-lived worlds.
-const MAX_EMPTY_CHUNK_CACHE: usize = 65_536;
+/// v4: Recorded MC `data_version`, keyed `PersistentEntity` base fields into `nbt_data`,
+///     and discarded columns for chunks older than chunk format v29.
+const ENTITY_FORMAT_VERSION: u16 = 4;
 
 /// All saved root entities belonging to one chunk column.
 #[derive(Debug, Clone, SchemaWrite, SchemaRead)]
 struct PersistentEntityColumn {
+    data_version: i32,
     entities: Vec<PersistentEntity>,
 }
 
@@ -46,47 +39,6 @@ struct PendingWrite {
 struct PendingEntityWrites {
     next_seq: u64,
     writes: FxHashMap<ChunkPos, PendingWrite>,
-    empty_chunks: FxHashSet<ChunkPos>,
-    /// Transient in-flight disk reads; invalidated per-chunk by `queue_save` so unrelated
-    /// chunk saves never cause false-conflict disk re-reads.
-    active_reads: Vec<(ChunkPos, Arc<AtomicBool>)>,
-}
-
-struct ActiveReadGuard<'a> {
-    state: &'a SyncMutex<PendingEntityWrites>,
-    invalidated: Arc<AtomicBool>,
-    disarmed: bool,
-}
-
-impl ActiveReadGuard<'_> {
-    /// Removes this active-read entry while the caller already holds `state`, avoiding a
-    /// lock-drop-relock TOCTOU gap between deregistration and checking `writes`/`invalidated`.
-    fn disarm_locked(&mut self, state: &mut PendingEntityWrites) {
-        self.disarmed = true;
-        if let Some(index) = state
-            .active_reads
-            .iter()
-            .position(|(_, flag)| Arc::ptr_eq(flag, &self.invalidated))
-        {
-            state.active_reads.swap_remove(index);
-        }
-    }
-}
-
-impl Drop for ActiveReadGuard<'_> {
-    fn drop(&mut self) {
-        if self.disarmed {
-            return;
-        }
-        let mut state = self.state.lock();
-        if let Some(index) = state
-            .active_reads
-            .iter()
-            .position(|(_, flag)| Arc::ptr_eq(flag, &self.invalidated))
-        {
-            state.active_reads.swap_remove(index);
-        }
-    }
 }
 
 struct EntityColumnStorageInner {
@@ -173,7 +125,7 @@ impl EntityColumnStorage {
         let mut state = self.inner.state.lock();
         if entities.is_empty()
             && !state.writes.contains_key(&pos)
-            && (state.empty_chunks.contains(&pos) || self.inner.backend.is_column_known_absent(pos))
+            && self.inner.backend.is_column_absent_cached(pos)
         {
             return None;
         }
@@ -181,25 +133,14 @@ impl EntityColumnStorage {
         let seq = state.next_seq;
         state.next_seq += 1;
 
-        if entities.is_empty() {
-            if state.empty_chunks.len() < MAX_EMPTY_CHUNK_CACHE {
-                state.empty_chunks.insert(pos);
-            }
-        } else {
-            state.empty_chunks.remove(&pos);
-        }
-
-        for (read_pos, invalidated) in &state.active_reads {
-            if *read_pos == pos {
-                invalidated.store(true, Ordering::Release);
-            }
-        }
-
         state.writes.insert(
             pos,
             PendingWrite {
                 seq,
-                column: Arc::new(PersistentEntityColumn { entities }),
+                column: Arc::new(PersistentEntityColumn {
+                    data_version: DATA_VERSION,
+                    entities,
+                }),
             },
         );
         Some(seq)
@@ -294,7 +235,7 @@ impl EntityColumnStorageInner {
         if let Some(pending) = state.writes.get(&pos) {
             return Some(pending.column.entities.clone());
         }
-        if state.empty_chunks.contains(&pos) || self.backend.is_column_known_absent(pos) {
+        if self.backend.is_column_absent_cached(pos) {
             return Some(Vec::new());
         }
         None
@@ -308,44 +249,9 @@ impl EntityColumnStorageInner {
     }
 
     fn load_from_backend_sync(&self, pos: ChunkPos) -> io::Result<Vec<PersistentEntity>> {
-        loop {
-            let invalidated = {
-                let mut state = self.state.lock();
-                if let Some(pending) = state.writes.get(&pos) {
-                    return Ok(pending.column.entities.clone());
-                }
-                if state.empty_chunks.contains(&pos) || self.backend.is_column_known_absent(pos) {
-                    return Ok(Vec::new());
-                }
-                let flag = Arc::new(AtomicBool::new(false));
-                state.active_reads.push((pos, Arc::clone(&flag)));
-                flag
-            };
-            let mut guard = ActiveReadGuard {
-                state: &self.state,
-                invalidated: Arc::clone(&invalidated),
-                disarmed: false,
-            };
-
-            let loaded = match self.backend.load_column_sync(pos)? {
-                Some(data) => decode_column(&data)?.entities,
-                None => Vec::new(),
-            };
-
-            // Disarm and inspect pending writes / invalidation inside the same critical section
-            // so a concurrent `queue_save` + `flush` cannot slip between deregistration and check.
-            let mut state = self.state.lock();
-            guard.disarm_locked(&mut state);
-            if let Some(pending) = state.writes.get(&pos) {
-                return Ok(pending.column.entities.clone());
-            }
-            if invalidated.load(Ordering::Acquire) {
-                continue;
-            }
-            if loaded.is_empty() && state.empty_chunks.len() < MAX_EMPTY_CHUNK_CACHE {
-                state.empty_chunks.insert(pos);
-            }
-            return Ok(loaded);
+        match self.backend.load_column_sync(pos)? {
+            Some(data) => Ok(decode_column(&data)?.entities),
+            None => Ok(Vec::new()),
         }
     }
 
@@ -358,22 +264,40 @@ impl EntityColumnStorageInner {
     }
 
     fn flush_write_sync(&self, pos: ChunkPos, expected_seq: Option<u64>) -> io::Result<()> {
-        self.backend.with_region_write_sync(pos, |handle| {
-            let (seq, column) = {
-                let state = self.state.lock();
-                match state.writes.get(&pos) {
-                    Some(pending) if expected_seq.is_none_or(|seq| pending.seq == seq) => {
-                        (pending.seq, Arc::clone(&pending.column))
-                    }
-                    _ => return Ok(()),
+        let (seq, column) = {
+            let state = self.state.lock();
+            match state.writes.get(&pos) {
+                Some(pending) if expected_seq.is_none_or(|seq| pending.seq == seq) => {
+                    (pending.seq, Arc::clone(&pending.column))
                 }
-            };
+                _ => return Ok(()),
+            }
+        };
 
-            if column.entities.is_empty() {
-                handle.delete_column()?;
-            } else {
-                let encoded = encode_column(&column)?;
-                handle.save_column(&encoded)?;
+        // Encode and compress outside the per-region lock so other columns in the same
+        // region are not stalled on CPU work.
+        let prepared = if column.entities.is_empty() {
+            None
+        } else {
+            let encoded = encode_column(&column)?;
+            Some(self.backend.prepare_column(encoded)?)
+        };
+
+        self.backend.with_region_write_sync(pos, |handle| {
+            // Re-check under the region lock so an older write can never follow a newer one.
+            let still_current = self
+                .state
+                .lock()
+                .writes
+                .get(&pos)
+                .is_some_and(|pending| pending.seq == seq);
+            if !still_current {
+                return Ok(());
+            }
+
+            match prepared.as_ref() {
+                Some(prepared) => handle.save_prepared_column(prepared)?,
+                None => handle.delete_column()?,
             }
 
             let mut state = self.state.lock();
@@ -430,25 +354,6 @@ mod tests {
             entity_type: Identifier::vanilla_static("pig"),
             uuid: [uuid_byte; 16],
             pos: [x, 64.0, 0.5],
-            motion: [0.0, 0.0, 0.0],
-            rotation: [0.0, 0.0],
-            fall_distance: 0.0,
-            remaining_fire_ticks: 0,
-            ticks_frozen: 0,
-            is_in_powder_snow: false,
-            was_in_powder_snow: false,
-            has_visual_fire: false,
-            on_ground: true,
-            no_gravity: false,
-            invulnerable: false,
-            air_supply: 300,
-            portal_cooldown: 0,
-            custom_name_nbt: Vec::new(),
-            custom_name_visible: false,
-            silent: false,
-            glowing: false,
-            tags: Vec::new(),
-            custom_data_nbt: Vec::new(),
             nbt_data: Vec::new(),
             passengers: Vec::new(),
         }
@@ -589,11 +494,11 @@ mod tests {
             .await
             .expect("saving entity should create region and clear missing cache");
         assert!(
-            !storage.inner.backend.is_column_known_absent(sibling),
+            !storage.inner.backend.is_column_absent_cached(sibling),
             "saved column must not be reported absent"
         );
         assert!(
-            storage.inner.backend.is_column_known_absent(first),
+            storage.inner.backend.is_column_absent_cached(first),
             "empty sibling in open region should remain known absent via header table"
         );
         assert!(

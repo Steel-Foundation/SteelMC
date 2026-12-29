@@ -748,7 +748,6 @@ impl FishingHookEntity {
         expired
     }
 
-    /// `FishingHook.tick`: runs `super`, then the hook's own state machine.
     fn entity_tick(&self) {
         projectile::tick(self);
         let Some(owner) = self.player_owner() else {

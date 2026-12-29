@@ -46,8 +46,6 @@ pub fn can_hold_any_fluid_state(state: BlockStateId) -> bool {
     state.is_liquid_container() || state.get_block().has_tag(BlockTag::WASHED_AWAY_BY_FLUIDS)
 }
 
-/// Vanilla equivalent: `FlowingFluid.canHoldSpecificFluid(BlockGetter, BlockPos, BlockState, FluidState)`.
-///
 /// For `LiquidBlockContainer` blocks, delegates to `canPlaceLiquid(null, ...)`.
 /// For other blocks, always returns true.
 #[must_use]
@@ -60,9 +58,7 @@ pub fn can_hold_specific_fluid(state: BlockStateId, fluid_state: FluidState) -> 
     }
 }
 
-/// Vanilla equivalent: `FlowingFluid.canHoldFluid(BlockGetter, BlockPos, BlockState, FluidState)`.
-///
-/// Combined check: `canHoldAnyFluid(state) && canHoldSpecificFluid(state, fluidState)`.
+/// Checks whether fluid can occupy the block or wash it away.
 #[must_use]
 pub fn can_hold_fluid(state: BlockStateId, fluid_state: FluidState) -> bool {
     can_hold_any_fluid_state(state) && can_hold_specific_fluid(state, fluid_state)

@@ -39,7 +39,7 @@ use wincode::{SchemaRead, SchemaWrite};
 
 use steel_utils::{BoundingBox, Identifier, PackedChunkPos};
 
-use crate::chunk::status::ChunkStatus;
+use crate::chunk::{light::DATA_LAYER_SIZE, status::ChunkStatus};
 
 /// Magic bytes for region file identification: "STLR" (Steel Region)
 pub const REGION_MAGIC: [u8; 4] = *b"STLR";
@@ -73,7 +73,11 @@ pub const REGION_MAGIC: [u8; 4] = *b"STLR";
 ///      page-aligned the 16-byte unified region table at offset 4096 with per-store sector
 ///      size in Sector 0, and enabled zstd frame checksums.
 /// v28: Packed payloads into 512-byte sectors and shrank table entries to 8 bytes.
-pub const FORMAT_VERSION: u16 = 28;
+/// v29: Recorded MC `data_version`, moved `structure_starts` to the chunk prefix,
+///      dropped `last_modified` and redundant palette `bits_per_entry`, added homogeneous
+///      light variants with fixed-size light/heightmap arrays, and keyed `PersistentEntity`
+///      base fields into `nbt_data`.
+pub const FORMAT_VERSION: u16 = 29;
 
 /// Number of chunks per region side (32×32 = 1024 chunks per region).
 pub const REGION_SIZE: usize = 32;
@@ -279,30 +283,27 @@ impl RegionTable {
         Self { entries }
     }
 
-    /// Finds the first contiguous range of `sectors_needed` sectors that overlaps neither
-    /// `self` nor any of the `pinned` tables a reader could still find on disk after a crash.
+    /// Finds the first contiguous range of `sectors_needed` free sectors that does not overlap
+    /// any live entry in `self`.
     #[must_use]
-    pub fn find_free_sectors(&self, pinned: &[&Self], sectors_needed: u32) -> Option<u32> {
+    pub fn find_free_sectors(&self, sectors_needed: u32) -> Option<u32> {
         if sectors_needed == 0 {
             return Some(FIRST_DATA_SECTOR);
         }
 
-        let mut used_ranges: Vec<(u32, u32)> = Vec::new();
-        for (index, &current) in self.entries.iter().enumerate() {
-            if current.exists() {
-                used_ranges.push((current.sector_offset, current.end_sector()?));
-            }
-            for table in pinned {
-                let on_disk = table.entries[index];
-                if on_disk.exists() && on_disk != current {
-                    used_ranges.push((on_disk.sector_offset, on_disk.end_sector()?));
-                }
+        let mut used_ranges = [(0u32, 0u32); CHUNKS_PER_REGION];
+        let mut used_len = 0;
+        for &entry in &self.entries {
+            if entry.exists() {
+                used_ranges[used_len] = (entry.sector_offset, entry.end_sector()?);
+                used_len += 1;
             }
         }
-        used_ranges.sort_unstable();
+        let used = &mut used_ranges[..used_len];
+        used.sort_unstable();
 
         let mut candidate = FIRST_DATA_SECTOR;
-        for (start, end) in used_ranges {
+        for &(start, end) in &*used {
             if start >= candidate.checked_add(sectors_needed)? {
                 return Some(candidate);
             }
@@ -401,7 +402,7 @@ pub struct PersistentHeightmap {
     /// Heightmap type discriminant.
     pub heightmap_type: u8,
     /// 256 height values (one per column), stored relative to `min_y`.
-    pub data: Vec<u16>,
+    pub data: Box<[u16; 256]>,
 }
 
 /// Chunk-owned light data stored with a chunk.
@@ -416,47 +417,72 @@ pub struct PersistentLightData {
 /// One persisted chunk-owned light section.
 #[derive(SchemaWrite, SchemaRead)]
 pub enum PersistentLightSection {
-    /// Present zero-filled section without backing bytes.
-    Uninitialized {
+    /// Visible section filled uniformly with a single light value (0..=15).
+    VisibleHomogeneous {
         /// Index in the chunk's padded light-section array.
-        section_index: u32,
+        section_index: u16,
+        /// Uniform 4-bit light value.
+        value: u8,
     },
-    /// Visible initialized light bytes.
-    Initialized {
+    /// Visible packed 4-bit light bytes.
+    VisiblePacked {
         /// Index in the chunk's padded light-section array.
-        section_index: u32,
+        section_index: u16,
         /// Packed 4-bit light values.
-        data: Vec<u8>,
+        data: Box<[u8; DATA_LAYER_SIZE]>,
     },
-    /// Initialized bytes hidden from vanilla packet conversion.
-    Internal {
+    /// Internal section filled uniformly with a single non-zero light value (1..=15).
+    InternalHomogeneous {
         /// Index in the chunk's padded light-section array.
-        section_index: u32,
+        section_index: u16,
+        /// Uniform 4-bit light value.
+        value: u8,
+    },
+    /// Internal packed 4-bit light bytes hidden from vanilla packet conversion.
+    InternalPacked {
+        /// Index in the chunk's padded light-section array.
+        section_index: u16,
         /// Packed 4-bit light values.
-        data: Vec<u8>,
+        data: Box<[u8; DATA_LAYER_SIZE]>,
     },
 }
 
 impl PersistentLightSection {
     /// Returns the padded light-section index.
     #[must_use]
-    pub const fn section_index(&self) -> u32 {
+    pub const fn section_index(&self) -> u16 {
         match self {
-            Self::Uninitialized { section_index }
-            | Self::Initialized { section_index, .. }
-            | Self::Internal { section_index, .. } => *section_index,
+            Self::VisibleHomogeneous { section_index, .. }
+            | Self::VisiblePacked { section_index, .. }
+            | Self::InternalHomogeneous { section_index, .. }
+            | Self::InternalPacked { section_index, .. } => *section_index,
         }
     }
+}
+
+/// Prefix of [`PersistentChunk`] decoded directly by structure metadata scans without
+/// deserializing sections, palettes, light, or block entities.
+#[derive(SchemaRead)]
+pub(crate) struct PersistentChunkStructurePrefix {
+    /// Minecraft data version (`steel_utils::version::DATA_VERSION`) that wrote this chunk.
+    pub data_version: i32,
+    /// Structure starts originating in this chunk.
+    pub structure_starts: Vec<PersistentStructureStart>,
 }
 
 /// A persistent chunk containing sections and metadata.
 ///
 /// Each chunk stores its own block state and biome palettes, making it
 /// self-contained. Sections reference indices into these chunk-level palettes.
+///
+/// `data_version` and `structure_starts` must stay first so
+/// [`PersistentChunkStructurePrefix`] matches the wire prefix.
 #[derive(SchemaWrite, SchemaRead)]
 pub struct PersistentChunk<'a> {
-    /// Unix timestamp of last modification.
-    pub last_modified: u32,
+    /// Minecraft data version (`steel_utils::version::DATA_VERSION`) that wrote this chunk.
+    pub data_version: i32,
+    /// Structure starts originating in this chunk.
+    pub structure_starts: Vec<PersistentStructureStart>,
     /// Game ticks this chunk spent as a natural-spawn candidate.
     pub inhabited_time: i64,
     /// Block states used in this chunk. Sections reference indices into this.
@@ -481,8 +507,6 @@ pub struct PersistentChunk<'a> {
     pub light: PersistentLightData,
     /// Pending postprocessing offsets grouped by section index.
     pub postprocessing: Vec<Vec<u16>>,
-    /// Structure starts originating in this chunk.
-    pub structure_starts: Vec<PersistentStructureStart>,
     /// References to structures from nearby origin chunks.
     pub structure_references: Vec<PersistentStructureReference>,
 }
@@ -501,9 +525,7 @@ pub enum PersistentSection {
     Heterogeneous {
         /// Section-local palette: indices into chunk's `block_states` palette.
         palette: Vec<u16>,
-        /// Bits per entry (1, 2, 4, 8, or 16).
-        bits_per_entry: u8,
-        /// Packed block indices into section-local palette. 4096 entries.
+        /// Packed block indices into section-local palette (width derived from `palette.len()`).
         block_data: Box<[u64]>,
         /// Biome data for this section.
         biomes: PersistentBiomeData,
@@ -522,9 +544,7 @@ pub enum PersistentBiomeData {
     Heterogeneous {
         /// Section-local palette: indices into chunk's `biomes` palette.
         palette: Vec<u16>,
-        /// Bits per entry (1, 2, 4, 8, or 16).
-        bits_per_entry: u8,
-        /// Packed biome indices into section-local palette.
+        /// Packed biome indices into section-local palette (width derived from `palette.len()`).
         biome_data: Box<[u64]>,
     },
 }
@@ -550,7 +570,9 @@ pub struct PersistentBlockEntity {
 
 /// A serialized entity record used by entity columns, proto chunks, and player payloads.
 ///
-/// Base entity fields are stored directly; type-specific data is in `nbt_data`.
+/// Structural identity and location stay typed; base entity fields and type-specific data
+/// live as keyed vanilla NBT inside `nbt_data` so new entity fields do not break binary
+/// chunk, entity, or player schemas.
 #[derive(Debug, Clone, SchemaWrite, SchemaRead)]
 pub struct PersistentEntity {
     /// Entity type identifier (e.g., "minecraft:item").
@@ -559,45 +581,7 @@ pub struct PersistentEntity {
     pub uuid: [u8; 16],
     /// Position (x, y, z) in absolute world coordinates.
     pub pos: [f64; 3],
-    /// Velocity (x, y, z) in blocks per tick.
-    pub motion: [f64; 3],
-    /// Rotation (yaw, pitch) in degrees.
-    pub rotation: [f32; 2],
-    /// Accumulated vanilla fall distance.
-    pub fall_distance: f64,
-    /// Remaining fire duration, in ticks.
-    pub remaining_fire_ticks: i32,
-    /// Synchronized vanilla `TicksFrozen`.
-    pub ticks_frozen: i32,
-    /// Whether the entity is currently standing in powder snow.
-    pub is_in_powder_snow: bool,
-    /// Whether the entity was standing in powder snow last tick.
-    pub was_in_powder_snow: bool,
-    /// Whether the entity renders as on fire regardless of actual fire ticks.
-    pub has_visual_fire: bool,
-    /// Whether entity is on ground.
-    pub on_ground: bool,
-    /// Shared vanilla `NoGravity` flag.
-    pub no_gravity: bool,
-    /// Shared vanilla `Invulnerable` flag.
-    pub invulnerable: bool,
-    /// Synchronized vanilla `Air` value.
-    pub air_supply: i32,
-    /// Vanilla dimension-change portal cooldown.
-    pub portal_cooldown: i32,
-    /// Optional vanilla custom name stored as a root compound containing `CustomName`.
-    pub custom_name_nbt: Vec<u8>,
-    /// Synchronized vanilla custom-name visibility flag.
-    pub custom_name_visible: bool,
-    /// Synchronized vanilla silent flag.
-    pub silent: bool,
-    /// Server-owned vanilla glowing tag.
-    pub glowing: bool,
-    /// Vanilla scoreboard tags.
-    pub tags: Vec<String>,
-    /// Vanilla custom data compound.
-    pub custom_data_nbt: Vec<u8>,
-    /// Type-specific NBT data from `save_additional`.
+    /// Keyed entity NBT (vanilla base entity fields plus type-specific `save_additional` data).
     pub nbt_data: Vec<u8>,
     /// Direct passengers nested under this entity.
     pub passengers: Vec<PersistentEntity>,
@@ -1329,34 +1313,21 @@ mod tests {
     }
 
     #[test]
-    fn free_sector_search_reuses_gaps_and_respects_committed_cow() {
+    fn free_sector_search_reuses_gaps_and_freed_sectors() {
         const GAP: u32 = 5;
         let first_entry = RegionEntry::new(FIRST_DATA_SECTOR, SECTOR_SIZE as u32 + 1, 0);
         let gap_start = FIRST_DATA_SECTOR + 2;
         let last_entry = RegionEntry::new(gap_start + GAP, SECTOR_SIZE as u32, 0);
 
         let mut table = RegionTable::new();
-        assert_eq!(
-            table.find_free_sectors(&[&table], 1),
-            Some(FIRST_DATA_SECTOR)
-        );
+        assert_eq!(table.find_free_sectors(1), Some(FIRST_DATA_SECTOR));
 
         table.entries[0] = first_entry;
         table.entries[1] = last_entry;
-        assert_eq!(table.find_free_sectors(&[&table], GAP), Some(gap_start));
-        assert_eq!(
-            table.find_free_sectors(&[&table], GAP + 1),
-            last_entry.end_sector()
-        );
+        assert_eq!(table.find_free_sectors(GAP), Some(gap_start));
+        assert_eq!(table.find_free_sectors(GAP + 1), last_entry.end_sector());
 
-        // Deleting entry[1] must not reuse its sectors while `committed` still references them.
-        let committed = table.clone();
         table.entries[1] = RegionEntry::empty();
-        assert_eq!(
-            table.find_free_sectors(&[&committed], GAP + 1),
-            last_entry.end_sector()
-        );
-        // Once committed matches `table`, the freed trailing sectors are reusable.
-        assert_eq!(table.find_free_sectors(&[&table], GAP + 1), Some(gap_start));
+        assert_eq!(table.find_free_sectors(GAP + 1), Some(gap_start));
     }
 }

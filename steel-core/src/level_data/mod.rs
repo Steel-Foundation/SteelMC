@@ -21,7 +21,7 @@ use steel_registry::REGISTRY;
 use steel_registry::game_rules::GameRuleValues;
 use steel_utils::saved_data::{DirtyRevision, SaveRevision};
 use steel_utils::types::Difficulty;
-use steel_utils::{BlockPos, GlobalPos, Identifier, atomic_file};
+use steel_utils::{BlockPos, GlobalPos, Identifier, atomic_file, version::DATA_VERSION};
 
 use crate::world::{MAX_SIZE, clock::WorldClockManager};
 
@@ -71,6 +71,9 @@ impl Default for WorldBorderData {
 /// Persistent level data that gets saved to disk.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LevelData {
+    /// Minecraft data version (`steel_utils::version::DATA_VERSION`) that wrote this save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_version: Option<i32>,
     /// World seed for terrain generation.
     pub seed: i64,
     /// Primary-only serialization snapshot; runtime readers use the shared clock.
@@ -304,6 +307,7 @@ impl LevelData {
     #[must_use]
     pub fn new_with_seed_and_difficulty(seed: i64, difficulty: Difficulty) -> Self {
         Self {
+            data_version: Some(DATA_VERSION),
             seed,
             game_time: Some(0),
             world_clocks: WorldClockManager::new(),
@@ -565,6 +569,7 @@ impl LevelDataManager {
             return Ok(None);
         };
 
+        self.data.data_version = Some(DATA_VERSION);
         self.data.game_time = self.primary_game_time.as_ref().map(|clock| clock.ticks());
         self.data.save_game_rules();
 

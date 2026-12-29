@@ -12,7 +12,6 @@ use super::{ChunkGenerationScheduler, DispatchedJob, FinishedJob, ReadyStep};
 use crate::chunk::{
     Chunk,
     chunk_holder::ChunkHolder,
-    chunk_holder_cache::ChunkHolderCache,
     chunk_pyramid::GENERATION_PYRAMID,
     chunk_request::{ChunkRequestState, ChunkTicketKind},
     chunk_ticket_manager::ChunkTicketLevel,
@@ -42,18 +41,6 @@ impl DispatchedJob {
 impl ChunkGenerationScheduler {
     pub(crate) fn pop_job(&self, light_gate: &Arc<LightWorkWindowGate>) -> Option<DispatchedJob> {
         self.state.lock().pop_next_job(light_gate)
-    }
-
-    pub(crate) fn build_cache(
-        &self,
-        pos: ChunkPos,
-        status: ChunkStatus,
-        holder: &ChunkHolder,
-    ) -> Option<Arc<ChunkHolderCache>> {
-        self.state
-            .lock()
-            .tiles()
-            .build_step_cache(pos, status, holder)
     }
 
     pub(crate) fn tile_count(&self) -> usize {
@@ -152,7 +139,10 @@ fn step_caches_cover_the_neighbors_of_chunks_without_structure_references() {
     let mut status = Some(ChunkStatus::Empty);
     while let Some(current) = status {
         let cache = scheduler
-            .build_cache(center, current, &center_holder)
+            .state
+            .lock()
+            .tiles()
+            .build_step_cache(center, current, &center_holder)
             .expect("every neighbor is registered");
         let dependencies = &GENERATION_PYRAMID.get_step_to(current).direct_dependencies;
         for distance in 1..=dependencies.get_radius() {

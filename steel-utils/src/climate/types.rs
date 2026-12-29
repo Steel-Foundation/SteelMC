@@ -260,7 +260,6 @@ mod tests {
         assert_eq!(param.distance(4999), 0);
         assert_eq!(param.distance(-5000), 0);
 
-        // The upper bound is exclusive
         assert_eq!(param.distance(5000), 1);
 
         // Outside range
