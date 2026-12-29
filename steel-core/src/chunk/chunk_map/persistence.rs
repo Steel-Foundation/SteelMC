@@ -105,7 +105,7 @@ impl ChunkMap {
         if !matches!(self.storage.as_ref(), ChunkStorage::Disk(_)) {
             return;
         }
-        to_write.extend(self.storage.take_failed_writes());
+        to_write.extend(self.storage.take_due_retries());
         if to_write.is_empty() && to_release.is_empty() {
             return;
         }

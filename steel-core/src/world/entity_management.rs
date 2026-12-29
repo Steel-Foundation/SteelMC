@@ -513,7 +513,7 @@ impl World {
 
     /// Writes queued columns, along with those whose last write failed.
     fn spawn_entity_unload_writes(&self, mut to_write: Vec<ChunkPos>) {
-        to_write.extend(self.entity_store.take_failed_writes());
+        to_write.extend(self.entity_store.take_due_retries());
         if to_write.is_empty() {
             return;
         }

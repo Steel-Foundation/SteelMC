@@ -71,6 +71,8 @@ pub struct PreparedChunkSave {
 impl RegionManager {
     /// Creates a new region manager rooted at `base_path`.
     pub fn new(base_path: impl Into<PathBuf>) -> Self {
+        let base_path = base_path.into();
+        let location = base_path.display().to_string();
         Self {
             core: Arc::new(RegionStoreCore::new(
                 base_path,
@@ -81,7 +83,7 @@ impl RegionManager {
                     validate_flags: validate_chunk_flags,
                 },
             )),
-            queue: Arc::new(WriteQueue::new("chunk")),
+            queue: Arc::new(WriteQueue::new("chunk", location)),
         }
     }
 
@@ -110,8 +112,8 @@ impl RegionManager {
         self.write_queued_sync(pos)
     }
 
-    pub(super) fn take_failed_writes(&self) -> Vec<ChunkPos> {
-        self.queue.take_failed()
+    pub(super) fn take_due_retries(&self) -> Vec<ChunkPos> {
+        self.queue.take_due_retries()
     }
 
     fn encode_chunk(prepared: &PreparedChunkSave) -> io::Result<(Vec<u8>, u8)> {
@@ -956,7 +958,8 @@ mod tests {
 
         manager.queue_save(test_copy(pos, 7));
         assert!(manager.flush_all(SaveDurability::Written).await.is_err());
-        assert_eq!(manager.take_failed_writes(), [pos]);
+        manager.queue.make_retries_due();
+        assert_eq!(manager.take_due_retries(), [pos]);
         assert!(manager.queue.contains(pos));
 
         std_fs::remove_dir(&region_path).expect("unblock the region path");

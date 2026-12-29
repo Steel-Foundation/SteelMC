@@ -1,8 +1,18 @@
-use std::{io, sync::Arc};
+use std::{
+    io,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use steel_utils::{ChunkPos, locks::SyncMutex};
+
+/// How long failed writes wait before another attempt, and the least time between reports.
+///
+/// Unload passes run every tick. Retrying that often on a full disk would only burn CPU on
+/// compression and flood the log.
+const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
 struct QueuedCopy<T> {
     seq: u64,
@@ -12,7 +22,47 @@ struct QueuedCopy<T> {
 struct WriteQueueState<T> {
     next_seq: u64,
     copies: FxHashMap<ChunkPos, QueuedCopy<T>>,
+    /// Queued positions whose last write failed.
     failed: FxHashSet<ChunkPos>,
+    retry_at: Option<Instant>,
+    next_report: Option<Instant>,
+}
+
+impl<T> WriteQueueState<T> {
+    /// Remembers a failed write. Returns how many copies are failing if a report is due.
+    fn record_failure(&mut self, pos: ChunkPos, now: Instant) -> Option<usize> {
+        // Another thread may have written the copy after this attempt failed.
+        if !self.copies.contains_key(&pos) {
+            return None;
+        }
+        if self.failed.is_empty() {
+            self.retry_at = Some(now + RETRY_INTERVAL);
+        }
+        self.failed.insert(pos);
+        if self.next_report.is_some_and(|at| now < at) {
+            return None;
+        }
+        self.next_report = Some(now + RETRY_INTERVAL);
+        Some(self.failed.len())
+    }
+
+    /// Drops a written copy. Returns whether that was the last failing one.
+    fn remove_written(&mut self, pos: ChunkPos) -> bool {
+        self.copies.remove(&pos);
+        let recovered = self.failed.remove(&pos) && self.failed.is_empty();
+        if recovered {
+            self.next_report = None;
+        }
+        recovered
+    }
+
+    fn take_due_retries(&mut self, now: Instant) -> Vec<ChunkPos> {
+        if self.failed.is_empty() || self.retry_at.is_some_and(|at| now < at) {
+            return Vec::new();
+        }
+        self.retry_at = Some(now + RETRY_INTERVAL);
+        self.failed.iter().copied().collect()
+    }
 }
 
 /// Copies waiting to be written to a region file, at most one per position.
@@ -25,17 +75,22 @@ struct WriteQueueState<T> {
 pub(crate) struct WriteQueue<T> {
     /// What the copies are, for log messages.
     kind: &'static str,
+    /// Where the copies are written, for log messages.
+    location: String,
     state: SyncMutex<WriteQueueState<T>>,
 }
 
 impl<T> WriteQueue<T> {
-    pub(crate) fn new(kind: &'static str) -> Self {
+    pub(crate) fn new(kind: &'static str, location: String) -> Self {
         Self {
             kind,
+            location,
             state: SyncMutex::new(WriteQueueState {
                 next_seq: 0,
                 copies: FxHashMap::default(),
                 failed: FxHashSet::default(),
+                retry_at: None,
+                next_report: None,
             }),
         }
     }
@@ -69,7 +124,7 @@ impl<T> WriteQueue<T> {
     /// in the meantime. The newer copy is then written here too, so success always means that
     /// nothing queued before this call is still unwritten.
     ///
-    /// A failure is logged, and the copy stays queued for [`Self::take_failed`].
+    /// After a failure the copy stays queued for [`Self::take_due_retries`].
     pub(crate) fn write(
         &self,
         pos: ChunkPos,
@@ -77,12 +132,28 @@ impl<T> WriteQueue<T> {
     ) -> io::Result<()> {
         while let Some((seq, copy)) = self.get(pos) {
             if let Err(error) = write(seq, &copy) {
-                tracing::error!(chunk = ?pos, "Failed to save {}: {error}", self.kind);
-                self.state.lock().failed.insert(pos);
+                self.handle_failure(pos, &error);
                 return Err(error);
             }
         }
         Ok(())
+    }
+
+    fn handle_failure(&self, pos: ChunkPos, error: &io::Error) {
+        let report = self.state.lock().record_failure(pos, Instant::now());
+        let Some(count) = report else {
+            return;
+        };
+        tracing::error!(
+            "Could not save {count} {}(s) to {}, most recently at chunk {}, {}: {error}. They are \
+             kept in memory and retried every {} seconds, but are lost if the server is killed \
+             before a retry works.",
+            self.kind,
+            self.location,
+            pos.0.x,
+            pos.0.y,
+            RETRY_INTERVAL.as_secs(),
+        );
     }
 
     /// Calls `write` for every queued position, continuing after failures.
@@ -115,13 +186,20 @@ impl<T> WriteQueue<T> {
             return Ok(());
         }
         store()?;
-        let mut state = self.state.lock();
-        if state
-            .copies
-            .get(&pos)
-            .is_some_and(|queued| queued.seq == seq)
-        {
-            state.copies.remove(&pos);
+        let recovered = {
+            let mut state = self.state.lock();
+            state
+                .copies
+                .get(&pos)
+                .is_some_and(|queued| queued.seq == seq)
+                && state.remove_written(pos)
+        };
+        if recovered {
+            tracing::info!(
+                "Saving {}s to {} works again; every failed one was written.",
+                self.kind,
+                self.location,
+            );
         }
         Ok(())
     }
@@ -134,9 +212,14 @@ impl<T> WriteQueue<T> {
             .is_some_and(|queued| queued.seq == seq)
     }
 
-    /// Takes the positions whose last write failed, for another attempt.
-    pub(crate) fn take_failed(&self) -> Vec<ChunkPos> {
-        self.state.lock().failed.drain().collect()
+    /// Returns the positions whose last write failed, once every [`RETRY_INTERVAL`].
+    pub(crate) fn take_due_retries(&self) -> Vec<ChunkPos> {
+        self.state.lock().take_due_retries(Instant::now())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn make_retries_due(&self) {
+        self.state.lock().retry_at = None;
     }
 }
 
@@ -148,7 +231,7 @@ mod tests {
 
     #[test]
     fn a_copy_replaced_while_it_is_written_is_followed_by_the_newer_one() {
-        let queue = WriteQueue::new("test copy");
+        let queue = WriteQueue::new("test copy", "memory".to_owned());
         let pos = ChunkPos::new(0, 0);
         let stored = RefCell::new(Vec::new());
         queue.push(pos, 1);
@@ -167,5 +250,31 @@ mod tests {
 
         assert_eq!(*stored.borrow(), [2]);
         assert!(!queue.contains(pos));
+    }
+
+    #[test]
+    fn failed_writes_are_retried_and_reported_once_per_interval() {
+        let queue = WriteQueue::new("test copy", "memory".to_owned());
+        let positions = [ChunkPos::new(0, 0), ChunkPos::new(1, 0)];
+        for pos in positions {
+            queue.push(pos, ());
+        }
+        let mut state = queue.state.lock();
+        let start = Instant::now();
+        let later = start + RETRY_INTERVAL;
+
+        assert_eq!(state.record_failure(positions[0], start), Some(1));
+        assert_eq!(state.record_failure(positions[1], start), None);
+        assert!(state.take_due_retries(start).is_empty());
+
+        assert_eq!(state.take_due_retries(later).len(), 2);
+        assert!(state.take_due_retries(later).is_empty());
+        assert_eq!(state.record_failure(positions[0], later), Some(2));
+
+        assert!(!state.remove_written(positions[0]));
+        assert!(state.remove_written(positions[1]));
+        // An attempt that fails after another thread wrote the copy is not a failure to track.
+        assert_eq!(state.record_failure(positions[1], later), None);
+        assert!(state.take_due_retries(later + RETRY_INTERVAL).is_empty());
     }
 }

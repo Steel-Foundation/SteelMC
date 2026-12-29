@@ -47,24 +47,25 @@ impl EntityColumnStorage {
     /// Opens an entity store backed by region files under `base_path`.
     #[must_use]
     pub fn disk(base_path: impl Into<PathBuf>) -> Self {
-        Self::new(ColumnStorage::disk(
-            base_path,
-            ENTITY_REGION_MAGIC,
-            ENTITY_FORMAT_VERSION,
-        ))
+        let base_path = base_path.into();
+        let location = base_path.display().to_string();
+        Self::new(
+            ColumnStorage::disk(base_path, ENTITY_REGION_MAGIC, ENTITY_FORMAT_VERSION),
+            location,
+        )
     }
 
     /// Creates an in-memory entity store.
     #[must_use]
     pub fn ram_only() -> Self {
-        Self::new(ColumnStorage::ram_only())
+        Self::new(ColumnStorage::ram_only(), "memory".to_owned())
     }
 
-    fn new(backend: ColumnStorage) -> Self {
+    fn new(backend: ColumnStorage, location: String) -> Self {
         Self {
             inner: Arc::new(EntityColumnStorageInner {
                 backend,
-                queue: WriteQueue::new("entity column"),
+                queue: WriteQueue::new("entity column", location),
             }),
         }
     }
@@ -137,10 +138,15 @@ impl EntityColumnStorage {
         self.inner.write_queued_sync(pos)
     }
 
-    /// Takes the columns whose last write failed, for another attempt.
+    /// Returns the columns whose last write failed, once every few seconds.
     #[must_use]
-    pub fn take_failed_writes(&self) -> Vec<ChunkPos> {
-        self.inner.queue.take_failed()
+    pub fn take_due_retries(&self) -> Vec<ChunkPos> {
+        self.inner.queue.take_due_retries()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn make_retries_due(&self) {
+        self.inner.queue.make_retries_due();
     }
 
     /// Writes all queued entity columns, syncing region files for [`SaveDurability::Synced`].

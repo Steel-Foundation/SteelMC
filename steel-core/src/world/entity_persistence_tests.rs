@@ -456,6 +456,7 @@ fn a_failed_entity_unload_write_is_retried_by_a_later_unload_pass() {
     assert!(world.get_entity_by_uuid(&pig.uuid()).is_none());
     fs::remove_dir(&region_path).expect("the failed write should leave the path alone");
 
+    world.entity_store.make_retries_due();
     run_unload_pass();
     let stored = EntityColumnStorage::disk(&entities_dir)
         .load_column_sync(pos)
