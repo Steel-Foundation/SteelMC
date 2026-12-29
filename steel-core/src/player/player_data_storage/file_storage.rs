@@ -17,9 +17,8 @@ use super::known_players::{
 use super::permissions::{PlayerPermissionsFile, serialize_player_permissions_file};
 use super::stats::{PlayerStatsFile, serialize_player_stats_file};
 use super::{
-    GLOBAL_PLAYER_DATA_VERSION, GlobalPlayerData, GlobalPlayerDataFile, PlayerDataFile,
-    StoredPlayerFile, decode_global_file, decode_player_file, encode_global_file,
-    encode_player_file,
+    GlobalPlayerData, GlobalPlayerDataFile, PlayerDataFile, StoredPlayerFile, decode_global_file,
+    decode_player_file, encode_global_file, encode_player_file,
 };
 use crate::permission::PermissionSubjectIndex;
 use crate::player::KnownPlayers;
@@ -270,7 +269,7 @@ impl FilePlayerDataStorage {
             return Ok(KnownPlayers::new());
         }
         let bytes = fs::read(path).await?;
-        decode_known_players_file(&bytes)?.into_known_players()
+        Ok(decode_known_players_file(&bytes)?.into_known_players())
     }
 
     pub(crate) async fn save_known_players_if_current(
@@ -290,7 +289,6 @@ impl FilePlayerDataStorage {
 
     pub(crate) async fn save_global(&self, uuid: Uuid, data: &GlobalPlayerData) -> io::Result<()> {
         let file = GlobalPlayerDataFile {
-            data_version: GLOBAL_PLAYER_DATA_VERSION,
             last_active_domain: data.last_active_domain.clone(),
         };
         let bytes = encode_global_file(&file)?;
@@ -371,7 +369,7 @@ impl FilePlayerDataStorage {
     }
 
     pub(crate) fn player_data_file(players_dir: &Path, uuid: Uuid) -> PathBuf {
-        players_dir.join(format!("data/{uuid}"))
+        players_dir.join(format!("data/{uuid}.dat"))
     }
 
     pub(crate) fn player_stats_file(players_dir: &Path, uuid: Uuid) -> PathBuf {

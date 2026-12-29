@@ -31,8 +31,8 @@ use steel_utils::{
 use self::permissions::set_permission_subject;
 use super::PlayerRespawnConfig;
 use super::player_data::{
-    PLAYER_DATA_VERSION, PersistentAbilities, PersistentEnderPearl, PersistentPlayerData,
-    PersistentRootVehicle, PersistentSlot,
+    PersistentAbilities, PersistentEnderPearl, PersistentPlayerData, PersistentRootVehicle,
+    PersistentSlot,
 };
 use crate::chunk_saver::PersistentEntity;
 use crate::config::StorageSelection;
@@ -44,11 +44,14 @@ use crate::player::KnownPlayers;
 use crate::player::player_data_storage::file_storage::FilePlayerDataStorage;
 use crate::player::player_data_storage::memory_storage::MemoryPlayerDataStorage;
 
-const PLAYER_MAGIC: [u8; 4] = *b"STLP";
+const PLAYER_MAGIC: [u8; 4] = *b"STPL";
 const GLOBAL_MAGIC: [u8; 4] = *b"STLG";
-const PLAYER_STORAGE_VERSION: u16 = 12;
-const GLOBAL_STORAGE_VERSION: u16 = 1;
-const GLOBAL_PLAYER_DATA_VERSION: i32 = 1;
+/// v13: Switched magic to "STPL", keyed `PersistentEntity` base fields into `nbt_data`,
+///      repurposed `data_version` for MC `DATA_VERSION`, added `pending_menu_items`,
+///      and enabled zstd frame checksums + exact wincode decoding.
+const PLAYER_STORAGE_VERSION: u16 = 13;
+/// v2: Dropped redundant inner `data_version` and enabled zstd frame checksums + exact decoding.
+const GLOBAL_STORAGE_VERSION: u16 = 2;
 
 /// Server-wide player data.
 #[derive(Debug, Clone)]
@@ -142,6 +145,7 @@ struct PlayerDataFile {
     respawn_config: Option<RespawnConfigFile>,
     ender_pearls: Vec<EnderPearlFile>,
     ender_items: Vec<SlotFile>,
+    pending_menu_items: Vec<Vec<u8>>,
 }
 
 #[derive(SchemaWrite, SchemaRead)]
@@ -184,7 +188,6 @@ struct SlotFile {
 
 #[derive(SchemaWrite, SchemaRead)]
 struct GlobalPlayerDataFile {
-    data_version: i32,
     last_active_domain: String,
 }
 
@@ -458,6 +461,12 @@ impl PlayerDataFile {
     fn from_persistent(data: &PersistentPlayerData) -> io::Result<Self> {
         let inventory = encode_slots(&data.inventory)?;
         let ender_items = encode_slots(&data.ender_items)?;
+        let pending_menu_items = data
+            .pending_menu_items
+            .iter()
+            .filter(|item| !item.is_empty())
+            .map(item_to_nbt_bytes)
+            .collect::<io::Result<Vec<_>>>()?;
 
         Ok(Self {
             data_version: data.data_version,
@@ -507,22 +516,18 @@ impl PlayerDataFile {
                 })
                 .collect(),
             ender_items,
+            pending_menu_items,
         })
     }
 
     fn into_persistent(self) -> io::Result<PersistentPlayerData> {
-        if self.data_version != PLAYER_DATA_VERSION {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "unsupported player data payload version {}",
-                    self.data_version
-                ),
-            ));
-        }
-
         let inventory = decode_slots(self.inventory)?;
         let ender_items = decode_slots(self.ender_items)?;
+        let pending_menu_items = self
+            .pending_menu_items
+            .iter()
+            .map(|bytes| item_from_nbt_bytes(bytes))
+            .collect::<io::Result<Vec<_>>>()?;
 
         Ok(PersistentPlayerData {
             entity: self.entity,
@@ -569,6 +574,7 @@ impl PlayerDataFile {
                 })
                 .collect(),
             ender_items,
+            pending_menu_items,
             stats: Vec::new(),
             advancements: Vec::new(),
         })
@@ -653,14 +659,8 @@ fn decode_player_file(bytes: &[u8]) -> io::Result<StoredPlayerFile> {
         )));
     }
     let payload = decode_file(PLAYER_MAGIC, PLAYER_STORAGE_VERSION, bytes)?;
-    let file: PlayerDataFile = wincode::deserialize(&payload)
+    let file: PlayerDataFile = wincode::deserialize_exact(&payload)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-    if file.data_version != PLAYER_DATA_VERSION {
-        return Ok(StoredPlayerFile::UnsupportedVersion(format!(
-            "payload version {}",
-            file.data_version
-        )));
-    }
     Ok(StoredPlayerFile::Current(Box::new(file)))
 }
 
@@ -674,7 +674,7 @@ fn encode_global_file(file: &GlobalPlayerDataFile) -> io::Result<Vec<u8>> {
 
 fn decode_global_file(bytes: &[u8]) -> io::Result<GlobalPlayerDataFile> {
     let payload = decode_file(GLOBAL_MAGIC, GLOBAL_STORAGE_VERSION, bytes)?;
-    wincode::deserialize(&payload)
+    wincode::deserialize_exact(&payload)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
 }
 
@@ -685,7 +685,9 @@ fn encode_file(
 ) -> io::Result<Vec<u8>> {
     let payload =
         serialized.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-    let compressed = zstd::encode_all(&payload[..], 3)?;
+    let mut compressor = zstd::bulk::Compressor::new(3)?;
+    compressor.include_checksum(true)?;
+    let compressed = compressor.compress(&payload)?;
     let mut bytes = Vec::with_capacity(6 + compressed.len());
     bytes.extend_from_slice(&magic);
     bytes.extend_from_slice(&version.to_le_bytes());
@@ -723,4 +725,5 @@ fn decode_file(
         ));
     }
     zstd::decode_all(&bytes[6..])
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
 }

@@ -13,6 +13,8 @@ use std::{
 use tokio::sync::oneshot;
 
 use steel_utils::ChunkPos;
+#[cfg(test)]
+use steel_utils::version::DATA_VERSION;
 
 use super::{
     ChunkStorage, LoadedChunk, PersistentChunk,
@@ -521,7 +523,8 @@ mod tests {
             pos,
             status: ChunkStatus::Empty,
             persistent: PersistentChunk {
-                last_modified: 0,
+                data_version: DATA_VERSION,
+                structure_starts: Vec::new(),
                 inhabited_time,
                 block_states: Vec::new(),
                 biomes: Vec::new(),
@@ -534,7 +537,6 @@ mod tests {
                 heightmaps: Vec::new(),
                 light: PersistentLightData::default(),
                 postprocessing: Vec::new(),
-                structure_starts: Vec::new(),
                 structure_references: Vec::new(),
             },
         }

@@ -9,7 +9,8 @@ use crate::{
     chunk::status::ChunkStatus,
     chunk_saver::{
         ChunkStructureInfo,
-        region_file::{region_location, run_blocking_io},
+        format::PersistentChunkStructurePrefix,
+        region_file::{decompress_payload, region_location, run_blocking_io},
     },
 };
 
@@ -90,13 +91,18 @@ impl RegionManager {
         compressed: &[u8],
         status: ChunkStatus,
     ) -> io::Result<Option<ChunkStructureInfo>> {
-        Self::with_persistent_chunk(compressed, |persistent| {
-            Ok(ChunkStructureInfo::from_persistent(persistent, status))
-        })
-        .map_err(|error| match error {
-            CorruptChunkData::Decompression(error) => error,
-            error => io::Error::new(io::ErrorKind::InvalidData, error),
-        })
+        let data = decompress_payload(compressed)?;
+        let prefix: PersistentChunkStructurePrefix =
+            wincode::deserialize(&data).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    CorruptChunkData::Deserialization(error),
+                )
+            })?;
+        Ok(ChunkStructureInfo::from_starts(
+            &prefix.structure_starts,
+            status,
+        ))
     }
 }
 
@@ -121,6 +127,69 @@ mod tests {
         CHUNK_FLAG_HAS_STRUCTURES, ChunkStorage,
         format::{RegionPos, SECTOR_SIZE},
     };
+
+    #[tokio::test]
+    async fn structure_scan_reads_start_from_chunk_prefix_without_decoding_sections() {
+        use glam::IVec3;
+
+        use steel_registry::structure::TerrainAdjustment;
+        use steel_registry::vanilla_structures;
+        use steel_utils::{BoundingBox, Identifier};
+        use steel_worldgen::structure::{
+            ProceduralPieceData, StructurePiece, StructurePiecePayload, StructureStart,
+        };
+
+        init_vanilla_registry();
+        let root = temp_dir().join(format!("steel-structure-prefix-{}", uuid::Uuid::new_v4()));
+        let manager = RegionManager::new(&root);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("decode pool");
+        let pos = ChunkPos::new(2, -1);
+        manager.acquire_chunk(pos).await.expect("region");
+        let chunk = Chunk::new(
+            Sections::from_owned(vec![ChunkSection::new_empty()].into_boxed_slice()),
+            pos,
+            0,
+            16,
+            Weak::new(),
+        );
+        let structure_key = vanilla_structures::STRUCTURE_BURIED_TREASURE.key.clone();
+        chunk.structure_starts_mut().insert(
+            structure_key.clone(),
+            StructureStart::new(
+                structure_key,
+                pos,
+                vec![StructurePiece {
+                    piece_type: Identifier::vanilla_static("btp"),
+                    bounding_box: BoundingBox::new(
+                        IVec3::new(32, 60, -16),
+                        IVec3::new(33, 61, -15),
+                    ),
+                    gen_depth: 0,
+                    orientation: None,
+                    payload: StructurePiecePayload::Procedural(ProceduralPieceData::BuriedTreasure),
+                    ground_level_delta: 0,
+                    projection: None,
+                    junctions: Vec::new(),
+                }],
+                TerrainAdjustment::None,
+            ),
+        );
+        let prepared = ChunkStorage::prepare_chunk_save(&chunk, ChunkStatus::StructureStarts, true)
+            .expect("snapshot");
+        manager.save_chunk_data_sync(prepared).expect("save");
+        manager.release_chunk(pos).await.expect("release");
+
+        let info = manager
+            .read_structure_info(pos, &pool)
+            .await
+            .expect("prefix scan should succeed")
+            .expect("structure starts should be present");
+        assert!(info.contains(&vanilla_structures::STRUCTURE_BURIED_TREASURE.key, true));
+        fs::remove_dir_all(root).await.expect("remove fixture");
+    }
 
     #[tokio::test]
     async fn a_failed_structure_scan_leaves_corrupt_payloads_for_normal_chunk_recovery() {

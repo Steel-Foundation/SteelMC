@@ -2,7 +2,6 @@ use std::{
     cmp::Ordering as CmpOrdering,
     io::{self, Cursor},
     sync::{Weak, atomic::Ordering},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use glam::{DVec3, IVec3};
@@ -22,6 +21,7 @@ use steel_registry::{
 };
 use steel_utils::{
     BlockPos, BlockStateId, ChunkPos, Direction, Identifier, PackedChunkPos, Rotation,
+    version::DATA_VERSION,
 };
 use steel_worldgen::structure::desert_pyramid::DesertPyramidPieceData;
 use steel_worldgen::structure::fortress::FortressPieceData;
@@ -799,9 +799,8 @@ impl ChunkStorage {
         let persistent_entities = Self::entities_to_persistent(entities);
 
         PersistentChunk {
-            last_modified: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as u32),
+            data_version: DATA_VERSION,
+            structure_starts,
             inhabited_time,
             block_states: builder.block_states,
             biomes: builder.biomes,
@@ -814,7 +813,6 @@ impl ChunkStorage {
             heightmaps,
             light,
             postprocessing,
-            structure_starts,
             structure_references,
         }
     }

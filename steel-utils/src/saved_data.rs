@@ -19,6 +19,29 @@ use wincode::{SchemaRead, SchemaWrite, config::DefaultConfig};
 #[cfg(not(target_family = "wasm"))]
 use crate::atomic_file;
 
+#[cfg(not(target_family = "wasm"))]
+const ZSTD_COMPRESSION_LEVEL: i32 = 3;
+
+#[cfg(not(target_family = "wasm"))]
+fn compress_wincode_payload(payload: &[u8]) -> io::Result<Vec<u8>> {
+    let mut compressor = zstd::bulk::Compressor::new(ZSTD_COMPRESSION_LEVEL)?;
+    compressor.include_checksum(true)?;
+    compressor.compress(payload)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn decompress_wincode_payload(path: &Path, compressed: &[u8]) -> io::Result<Vec<u8>> {
+    zstd::decode_all(compressed).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "Invalid compressed binary saved data {}: {error}",
+                path.display()
+            ),
+        )
+    })
+}
+
 /// Monotonic revision token captured alongside a save snapshot.
 ///
 /// Pass this back to [`DirtyRevision::mark_saved`] only after the snapshot is durably written.
@@ -110,18 +133,21 @@ pub mod names {
     /// Vanilla `TicketStorage.TYPE`, persisted as `data/chunk_tickets.toml`.
     pub const CHUNK_TICKETS: SavedDataName = SavedDataName::trusted("chunk_tickets");
     /// Cached concentric-ring positions, persisted as `data/structure_rings.bin`.
+    /// v3: Zstd-compressed payload with frame checksum.
     pub const STRUCTURE_RINGS: WincodeSavedDataName =
-        WincodeSavedDataName::trusted("structure_rings", *b"STSR", 2);
+        WincodeSavedDataName::trusted("structure_rings", *b"STSR", 3);
     /// Domain command scoreboard, persisted through the domain default world.
     pub const SCOREBOARD: SavedDataName = SavedDataName::trusted("scoreboard");
-    /// Domain command storage, persisted through the domain default world.
-    pub const COMMAND_STORAGE: SavedDataName = SavedDataName::trusted("command_storage");
+    /// Domain command storage, persisted as `data/command_storage.bin`.
+    pub const COMMAND_STORAGE: WincodeSavedDataName =
+        WincodeSavedDataName::trusted("command_storage", *b"STCS", 1);
     /// Named random sequences shared by a domain's worlds.
     pub const RANDOM_SEQUENCES: SavedDataName = SavedDataName::trusted("random_sequences");
     /// Domain map ID allocation and the list of persisted maps.
     pub const MAP_INDEX: SavedDataName = SavedDataName::trusted("maps");
     /// Individual domain map pixels and persistent markers.
-    pub const MAP_DATA: WincodeSavedDataName = WincodeSavedDataName::trusted("map", *b"STLM", 1);
+    /// v2: Zstd-compressed payload with frame checksum and validated color array length.
+    pub const MAP_DATA: WincodeSavedDataName = WincodeSavedDataName::trusted("map", *b"STLM", 2);
 }
 
 /// Name of a per-world saved data entry.
@@ -240,13 +266,23 @@ impl SavedDataManager {
         let Some(path) = self.wincode_path_for(name) else {
             return Ok(());
         };
+        let bytes = Self::encode_wincode(name, data)?;
+        Self::write_entry(&path, &bytes).await
+    }
+
+    fn encode_wincode<T>(name: WincodeSavedDataName, data: &T) -> io::Result<Vec<u8>>
+    where
+        T: SchemaWrite<DefaultConfig, Src = T>,
+    {
         let payload = wincode::serialize(data)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+        #[cfg(not(target_family = "wasm"))]
+        let payload = compress_wincode_payload(&payload)?;
         let mut bytes = Vec::with_capacity(6 + payload.len());
         bytes.extend_from_slice(&name.magic);
         bytes.extend_from_slice(&name.version.to_le_bytes());
         bytes.extend_from_slice(&payload);
-        Self::write_entry(&path, &bytes).await
+        Ok(bytes)
     }
 
     /// Creates saved-data storage rooted at `world_dir/data`.
@@ -299,6 +335,11 @@ impl SavedDataManager {
             ));
         }
 
+        #[cfg(not(target_family = "wasm"))]
+        let payload = decompress_wincode_payload(path, payload)?;
+        #[cfg(not(target_family = "wasm"))]
+        let payload = payload.as_slice();
+
         wincode::deserialize_exact(payload).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -342,12 +383,7 @@ impl SavedDataManager {
             sync_fs::create_dir_all(parent)?;
         }
 
-        let payload = wincode::serialize(data)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-        let mut bytes = Vec::with_capacity(6 + payload.len());
-        bytes.extend_from_slice(&name.magic);
-        bytes.extend_from_slice(&name.version.to_le_bytes());
-        bytes.extend_from_slice(&payload);
+        let bytes = Self::encode_wincode(name, data)?;
         #[cfg(not(target_family = "wasm"))]
         {
             atomic_file::write_sync(&path, &bytes)
@@ -587,6 +623,16 @@ mod tests {
         let error = manager
             .sync_load_wincode::<TestBinaryData>(newer_format)
             .expect_err("mismatched binary format version should fail");
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+
+        let mut corrupted = bytes;
+        let last = corrupted.len() - 1;
+        corrupted[last] ^= 0xFF;
+        sync_fs::write(dir.join("data").join("test_binary_data.bin"), corrupted)
+            .expect("corrupted binary file should write");
+        let error = manager
+            .sync_load_wincode::<TestBinaryData>(TEST_BINARY_DATA)
+            .expect_err("corrupted binary payload checksum should fail");
         assert_eq!(error.kind(), ErrorKind::InvalidData);
     }
 

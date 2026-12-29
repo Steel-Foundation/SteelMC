@@ -39,7 +39,7 @@ use wincode::{SchemaRead, SchemaWrite};
 
 use steel_utils::{BoundingBox, Identifier, PackedChunkPos};
 
-use crate::chunk::status::ChunkStatus;
+use crate::chunk::{light::DATA_LAYER_SIZE, status::ChunkStatus};
 
 /// Magic bytes for region file identification: "STLR" (Steel Region)
 pub const REGION_MAGIC: [u8; 4] = *b"STLR";
@@ -73,7 +73,11 @@ pub const REGION_MAGIC: [u8; 4] = *b"STLR";
 ///      page-aligned the 16-byte unified region table at offset 4096 with per-store sector
 ///      size in Sector 0, and enabled zstd frame checksums.
 /// v28: Packed payloads into 512-byte sectors and shrank table entries to 8 bytes.
-pub const FORMAT_VERSION: u16 = 28;
+/// v29: Recorded MC `data_version`, moved `structure_starts` to the chunk prefix,
+///      dropped `last_modified` and redundant palette `bits_per_entry`, added homogeneous
+///      light variants with fixed-size light/heightmap arrays, and keyed `PersistentEntity`
+///      base fields into `nbt_data`.
+pub const FORMAT_VERSION: u16 = 29;
 
 /// Number of chunks per region side (32×32 = 1024 chunks per region).
 pub const REGION_SIZE: usize = 32;
@@ -398,7 +402,7 @@ pub struct PersistentHeightmap {
     /// Heightmap type discriminant.
     pub heightmap_type: u8,
     /// 256 height values (one per column), stored relative to `min_y`.
-    pub data: Vec<u16>,
+    pub data: Box<[u16; 256]>,
 }
 
 /// Chunk-owned light data stored with a chunk.
@@ -413,47 +417,72 @@ pub struct PersistentLightData {
 /// One persisted chunk-owned light section.
 #[derive(SchemaWrite, SchemaRead)]
 pub enum PersistentLightSection {
-    /// Present zero-filled section without backing bytes.
-    Uninitialized {
+    /// Visible section filled uniformly with a single light value (0..=15).
+    VisibleHomogeneous {
         /// Index in the chunk's padded light-section array.
-        section_index: u32,
+        section_index: u16,
+        /// Uniform 4-bit light value.
+        value: u8,
     },
-    /// Visible initialized light bytes.
-    Initialized {
+    /// Visible packed 4-bit light bytes.
+    VisiblePacked {
         /// Index in the chunk's padded light-section array.
-        section_index: u32,
+        section_index: u16,
         /// Packed 4-bit light values.
-        data: Vec<u8>,
+        data: Box<[u8; DATA_LAYER_SIZE]>,
     },
-    /// Initialized bytes hidden from vanilla packet conversion.
-    Internal {
+    /// Internal section filled uniformly with a single non-zero light value (1..=15).
+    InternalHomogeneous {
         /// Index in the chunk's padded light-section array.
-        section_index: u32,
+        section_index: u16,
+        /// Uniform 4-bit light value.
+        value: u8,
+    },
+    /// Internal packed 4-bit light bytes hidden from vanilla packet conversion.
+    InternalPacked {
+        /// Index in the chunk's padded light-section array.
+        section_index: u16,
         /// Packed 4-bit light values.
-        data: Vec<u8>,
+        data: Box<[u8; DATA_LAYER_SIZE]>,
     },
 }
 
 impl PersistentLightSection {
     /// Returns the padded light-section index.
     #[must_use]
-    pub const fn section_index(&self) -> u32 {
+    pub const fn section_index(&self) -> u16 {
         match self {
-            Self::Uninitialized { section_index }
-            | Self::Initialized { section_index, .. }
-            | Self::Internal { section_index, .. } => *section_index,
+            Self::VisibleHomogeneous { section_index, .. }
+            | Self::VisiblePacked { section_index, .. }
+            | Self::InternalHomogeneous { section_index, .. }
+            | Self::InternalPacked { section_index, .. } => *section_index,
         }
     }
+}
+
+/// Prefix of [`PersistentChunk`] decoded directly by structure metadata scans without
+/// deserializing sections, palettes, light, or block entities.
+#[derive(SchemaRead)]
+pub(crate) struct PersistentChunkStructurePrefix {
+    /// Minecraft data version (`steel_utils::version::DATA_VERSION`) that wrote this chunk.
+    pub data_version: i32,
+    /// Structure starts originating in this chunk.
+    pub structure_starts: Vec<PersistentStructureStart>,
 }
 
 /// A persistent chunk containing sections and metadata.
 ///
 /// Each chunk stores its own block state and biome palettes, making it
 /// self-contained. Sections reference indices into these chunk-level palettes.
+///
+/// `data_version` and `structure_starts` must stay first so
+/// [`PersistentChunkStructurePrefix`] matches the wire prefix.
 #[derive(SchemaWrite, SchemaRead)]
 pub struct PersistentChunk<'a> {
-    /// Unix timestamp of last modification.
-    pub last_modified: u32,
+    /// Minecraft data version (`steel_utils::version::DATA_VERSION`) that wrote this chunk.
+    pub data_version: i32,
+    /// Structure starts originating in this chunk.
+    pub structure_starts: Vec<PersistentStructureStart>,
     /// Game ticks this chunk spent as a natural-spawn candidate.
     pub inhabited_time: i64,
     /// Block states used in this chunk. Sections reference indices into this.
@@ -478,8 +507,6 @@ pub struct PersistentChunk<'a> {
     pub light: PersistentLightData,
     /// Pending postprocessing offsets grouped by section index.
     pub postprocessing: Vec<Vec<u16>>,
-    /// Structure starts originating in this chunk.
-    pub structure_starts: Vec<PersistentStructureStart>,
     /// References to structures from nearby origin chunks.
     pub structure_references: Vec<PersistentStructureReference>,
 }
@@ -498,9 +525,7 @@ pub enum PersistentSection {
     Heterogeneous {
         /// Section-local palette: indices into chunk's `block_states` palette.
         palette: Vec<u16>,
-        /// Bits per entry (1, 2, 4, 8, or 16).
-        bits_per_entry: u8,
-        /// Packed block indices into section-local palette. 4096 entries.
+        /// Packed block indices into section-local palette (width derived from `palette.len()`).
         block_data: Box<[u64]>,
         /// Biome data for this section.
         biomes: PersistentBiomeData,
@@ -519,9 +544,7 @@ pub enum PersistentBiomeData {
     Heterogeneous {
         /// Section-local palette: indices into chunk's `biomes` palette.
         palette: Vec<u16>,
-        /// Bits per entry (1, 2, 4, 8, or 16).
-        bits_per_entry: u8,
-        /// Packed biome indices into section-local palette.
+        /// Packed biome indices into section-local palette (width derived from `palette.len()`).
         biome_data: Box<[u64]>,
     },
 }
@@ -547,7 +570,9 @@ pub struct PersistentBlockEntity {
 
 /// A serialized entity record used by entity columns, proto chunks, and player payloads.
 ///
-/// Base entity fields are stored directly; type-specific data is in `nbt_data`.
+/// Structural identity and location stay typed; base entity fields and type-specific data
+/// live as keyed vanilla NBT inside `nbt_data` so new entity fields do not break binary
+/// chunk, entity, or player schemas.
 #[derive(Debug, Clone, SchemaWrite, SchemaRead)]
 pub struct PersistentEntity {
     /// Entity type identifier (e.g., "minecraft:item").
@@ -556,45 +581,7 @@ pub struct PersistentEntity {
     pub uuid: [u8; 16],
     /// Position (x, y, z) in absolute world coordinates.
     pub pos: [f64; 3],
-    /// Velocity (x, y, z) in blocks per tick.
-    pub motion: [f64; 3],
-    /// Rotation (yaw, pitch) in degrees.
-    pub rotation: [f32; 2],
-    /// Accumulated vanilla fall distance.
-    pub fall_distance: f64,
-    /// Remaining fire duration, in ticks.
-    pub remaining_fire_ticks: i32,
-    /// Synchronized vanilla `TicksFrozen`.
-    pub ticks_frozen: i32,
-    /// Whether the entity is currently standing in powder snow.
-    pub is_in_powder_snow: bool,
-    /// Whether the entity was standing in powder snow last tick.
-    pub was_in_powder_snow: bool,
-    /// Whether the entity renders as on fire regardless of actual fire ticks.
-    pub has_visual_fire: bool,
-    /// Whether entity is on ground.
-    pub on_ground: bool,
-    /// Shared vanilla `NoGravity` flag.
-    pub no_gravity: bool,
-    /// Shared vanilla `Invulnerable` flag.
-    pub invulnerable: bool,
-    /// Synchronized vanilla `Air` value.
-    pub air_supply: i32,
-    /// Vanilla dimension-change portal cooldown.
-    pub portal_cooldown: i32,
-    /// Optional vanilla custom name stored as a root compound containing `CustomName`.
-    pub custom_name_nbt: Vec<u8>,
-    /// Synchronized vanilla custom-name visibility flag.
-    pub custom_name_visible: bool,
-    /// Synchronized vanilla silent flag.
-    pub silent: bool,
-    /// Server-owned vanilla glowing tag.
-    pub glowing: bool,
-    /// Vanilla scoreboard tags.
-    pub tags: Vec<String>,
-    /// Vanilla custom data compound.
-    pub custom_data_nbt: Vec<u8>,
-    /// Type-specific NBT data from `save_additional`.
+    /// Keyed entity NBT (vanilla base entity fields plus type-specific `save_additional` data).
     pub nbt_data: Vec<u8>,
     /// Direct passengers nested under this entity.
     pub passengers: Vec<PersistentEntity>,

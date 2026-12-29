@@ -19,11 +19,14 @@ const POI_REGION_MAGIC: [u8; 4] = *b"STLP";
 /// v2: Discarded columns saved for chunks older than chunk format v26.
 /// v3: Page-aligned 16-byte unified region table and 512-byte sidecar sectors.
 /// v4: 8-byte region table entries.
-const POI_FORMAT_VERSION: u16 = 4;
+/// v5: Recorded MC `data_version`; discarded columns for chunks older than chunk format v29.
+const POI_FORMAT_VERSION: u16 = 5;
 
 /// Every POI saved for one chunk column.
 #[derive(Debug, Clone, SchemaWrite, SchemaRead)]
 pub struct PersistentPoiColumn {
+    /// Minecraft data version (`steel_utils::version::DATA_VERSION`) that wrote this column.
+    pub data_version: i32,
     /// Saved POIs in the column.
     pub records: Vec<PersistentPoiRecord>,
 }
@@ -166,7 +169,7 @@ mod tests {
 
     use tokio::fs;
 
-    use steel_utils::{ChunkPos, Identifier};
+    use steel_utils::{ChunkPos, Identifier, version::DATA_VERSION};
 
     use super::{PersistentPoiColumn, PersistentPoiRecord, PoiStorage};
 
@@ -182,6 +185,7 @@ mod tests {
 
     fn column(x: u8, z: u8) -> PersistentPoiColumn {
         PersistentPoiColumn {
+            data_version: DATA_VERSION,
             records: vec![PersistentPoiRecord {
                 x,
                 y: 64,

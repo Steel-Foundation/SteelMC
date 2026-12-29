@@ -3191,6 +3191,7 @@ dependencies = [
  "uuid",
  "wincode",
  "zip",
+ "zstd",
 ]
 
 [[package]]

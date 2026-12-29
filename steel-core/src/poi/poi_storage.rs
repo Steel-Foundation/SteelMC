@@ -3,7 +3,9 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use steel_registry::{REGISTRY, RegistryExt, poi::PoiTypeRef};
-use steel_utils::{BlockPos, BlockStateId, ChunkPos, PackedSectionBlockPos, SectionPos};
+use steel_utils::{
+    BlockPos, BlockStateId, ChunkPos, PackedSectionBlockPos, SectionPos, version::DATA_VERSION,
+};
 
 use super::persistence::{PersistentPoiColumn, PersistentPoiRecord};
 use super::poi_instance::PointOfInterest;
@@ -196,7 +198,10 @@ impl PointOfInterestStorage {
                 }
             }
         }
-        PersistentPoiColumn { records }
+        PersistentPoiColumn {
+            data_version: DATA_VERSION,
+            records,
+        }
     }
 
     /// Captures a dirty column's save snapshot and revision without clearing its dirty state.

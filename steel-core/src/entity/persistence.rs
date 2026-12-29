@@ -5,7 +5,7 @@ use std::{io, path::PathBuf, sync::Arc};
 use rustc_hash::FxHashMap;
 use wincode::{SchemaRead, SchemaWrite};
 
-use steel_utils::{ChunkPos, locks::SyncMutex};
+use steel_utils::{ChunkPos, locks::SyncMutex, version::DATA_VERSION};
 
 use crate::chunk_saver::{ColumnStorage, PersistentEntity, region_file::run_blocking_io};
 use crate::save::SaveDurability;
@@ -19,11 +19,14 @@ const ENTITY_REGION_MAGIC: [u8; 4] = *b"STLE";
 /// their saved entities would join the ones spawned in the regenerated chunk.
 /// v2: Discarded columns saved for chunks older than chunk format v27.
 /// v3: 8-byte region table entries; discarded columns for chunks older than chunk format v28.
-const ENTITY_FORMAT_VERSION: u16 = 3;
+/// v4: Recorded MC `data_version`, keyed `PersistentEntity` base fields into `nbt_data`,
+///     and discarded columns for chunks older than chunk format v29.
+const ENTITY_FORMAT_VERSION: u16 = 4;
 
 /// All saved root entities belonging to one chunk column.
 #[derive(Debug, Clone, SchemaWrite, SchemaRead)]
 struct PersistentEntityColumn {
+    data_version: i32,
     entities: Vec<PersistentEntity>,
 }
 
@@ -134,7 +137,10 @@ impl EntityColumnStorage {
             pos,
             PendingWrite {
                 seq,
-                column: Arc::new(PersistentEntityColumn { entities }),
+                column: Arc::new(PersistentEntityColumn {
+                    data_version: DATA_VERSION,
+                    entities,
+                }),
             },
         );
         Some(seq)
@@ -348,25 +354,6 @@ mod tests {
             entity_type: Identifier::vanilla_static("pig"),
             uuid: [uuid_byte; 16],
             pos: [x, 64.0, 0.5],
-            motion: [0.0, 0.0, 0.0],
-            rotation: [0.0, 0.0],
-            fall_distance: 0.0,
-            remaining_fire_ticks: 0,
-            ticks_frozen: 0,
-            is_in_powder_snow: false,
-            was_in_powder_snow: false,
-            has_visual_fire: false,
-            on_ground: true,
-            no_gravity: false,
-            invulnerable: false,
-            air_supply: 300,
-            portal_cooldown: 0,
-            custom_name_nbt: Vec::new(),
-            custom_name_visible: false,
-            silent: false,
-            glowing: false,
-            tags: Vec::new(),
-            custom_data_nbt: Vec::new(),
             nbt_data: Vec::new(),
             passengers: Vec::new(),
         }

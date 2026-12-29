@@ -212,9 +212,17 @@ impl PersistentMap {
         data.center_x = self.center_x;
         data.center_z = self.center_z;
         data.locked = self.locked;
-        if self.colors.len() == MAP_SIZE * MAP_SIZE {
-            data.colors.copy_from_slice(&self.colors);
+        if self.colors.len() != MAP_SIZE * MAP_SIZE {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "map color buffer has {} bytes, expected {}",
+                    self.colors.len(),
+                    MAP_SIZE * MAP_SIZE
+                ),
+            ));
         }
+        data.colors.copy_from_slice(&self.colors);
         for banner in self.banners {
             let banner = MapBanner {
                 pos: BlockPos::new(banner.pos[0], banner.pos[1], banner.pos[2]),
