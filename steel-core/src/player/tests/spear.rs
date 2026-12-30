@@ -63,13 +63,15 @@ fn spear_charge_damages_by_relative_speed_after_delay_and_respects_contact_coold
         .set_last_known_client_movement(DVec3::new(APPROACH_BLOCKS_PER_TICK, 0.0, 0.0));
     let start_health = pig.living().health();
 
-    attacker.start_using_item(InteractionHand::MainHand);
+    attacker
+        .living()
+        .start_using_item(InteractionHand::MainHand);
     for _ in 0..NETHERITE_SPEAR_DELAY_TICKS {
-        attacker.tick_active_item_use();
+        attacker.living().updating_using_item();
     }
     assert!((pig.living().health() - start_health).abs() < f32::EPSILON);
 
-    attacker.tick_active_item_use();
+    attacker.living().updating_using_item();
     assert!((pig.living().health() - (start_health - CHARGE_DAMAGE)).abs() < f32::EPSILON);
     assert!(
         attacker
@@ -83,7 +85,7 @@ fn spear_charge_damages_by_relative_speed_after_delay_and_respects_contact_coold
 
     // Contact cooldown, not hurt invulnerability, blocks the second hit.
     pig.living().set_invulnerable_time(0);
-    attacker.tick_active_item_use();
+    attacker.living().updating_using_item();
     assert!((pig.living().health() - (start_health - CHARGE_DAMAGE)).abs() < f32::EPSILON);
     assert!(attacker.living().is_using_item());
 }
@@ -99,7 +101,9 @@ fn switching_to_an_identical_spear_restarts_the_charge_windup() {
         ItemStack::new(&vanilla_items::NETHERITE_SPEAR),
     );
 
-    attacker.start_using_item(InteractionHand::MainHand);
+    attacker
+        .living()
+        .start_using_item(InteractionHand::MainHand);
     attacker.handle_set_carried_item(SSetCarriedItem {
         slot: OTHER_HOTBAR_SLOT,
     });

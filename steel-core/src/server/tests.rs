@@ -2070,8 +2070,8 @@ fn same_domain_world_selection_waits_for_safe_spawn_and_full_chunk_square() {
             .inventory
             .lock()
             .set_selected_item(ItemStack::with_count(&vanilla_items::SHIELD, 1));
-        player.start_using_item(InteractionHand::MainHand);
-        assert!(player.active_item_use_hand().is_some());
+        player.living().start_using_item(InteractionHand::MainHand);
+        assert!(player.living().active_item_use_hand().is_some());
         player.set_crouching(true);
         let player_generation = player.generation();
         assert!(server.online_players.insert(Arc::clone(&player)));
@@ -2121,7 +2121,7 @@ fn same_domain_world_selection_waits_for_safe_spawn_and_full_chunk_square() {
         assert!(target_world.contains_player(&player));
         assert!(player.session.is_current_player(&player));
         assert!(player.is_crouching());
-        assert!(player.active_item_use_hand().is_none());
+        assert!(player.living().active_item_use_hand().is_none());
         assert_eq!(player.generation(), player_generation);
         assert_eq!(player.position(), DVec3::new(0.5, 66.0, 0.5));
         assert_eq!(player.rotation(), (37.0, 0.0));

@@ -12,7 +12,6 @@ use crate::inventory::menu::builder::SectionKind;
 use crate::inventory::prelude::*;
 use crate::inventory::slots::{FurnaceFuelSlot, FurnaceResultSlot};
 use crate::player::player_inventory::PlayerInventory;
-use crate::player::player_inventory::Prediction;
 
 /// Builds the three-slot Vanilla menu for one furnace-family block entity.
 #[must_use]
@@ -131,14 +130,9 @@ impl MenuKind for FurnaceMenuKind {
         slot_index: usize,
         player: &Player,
     ) -> Option<ItemStack> {
-        if slot_index >= behavior.slots().len() {
+        let Some((clicked, mut remaining)) = behavior.quick_move_stacks(guard, slot_index) else {
             return Some(ItemStack::empty());
-        }
-        let clicked = behavior.slots()[slot_index].get_item(guard).clone();
-        if clicked.is_empty() {
-            return Some(ItemStack::empty());
-        }
-        let mut remaining = clicked.clone();
+        };
 
         let moved = if self.result.contains(slot_index) {
             behavior.move_item_stack_to(
@@ -200,17 +194,7 @@ impl MenuKind for FurnaceMenuKind {
         if !moved {
             return Some(ItemStack::empty());
         }
-        behavior.update_quick_move_source(guard, slot_index, &remaining, &clicked);
-        if remaining.count() == clicked.count() {
-            return Some(ItemStack::empty());
-        }
-        let taken = clicked.copy_with_count(clicked.count - remaining.count);
-        let slot = &behavior.slots()[slot_index];
-        slot.on_quick_craft(&taken, player);
-        if let Some(remainder) = slot.on_take(guard, &remaining, player) {
-            player.add_item_or_drop_with_guard(guard, remainder, Prediction::Predicted);
-        }
-        Some(clicked)
+        Some(behavior.finish_quick_move(guard, slot_index, player, &clicked, &remaining))
     }
 }
 

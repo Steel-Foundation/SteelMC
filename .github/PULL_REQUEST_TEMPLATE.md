@@ -32,6 +32,12 @@
 - [ ] Docs updated (if applicable)
 - [ ] No leftover debug code / comments
 
+## AI review
+
+<!-- Tick before opening the PR, Greptile reviews as soon as it is opened. -->
+
+- [ ] Skip Greptile review
+
 ## Classes / commands modified:
 
 <!-- This is optional, and you don't need to do it for chores or foundation. -->

@@ -4,6 +4,7 @@ use glam::DVec3;
 
 use steel_math::vector::normalize;
 use steel_math::{DEGREE_90, trig};
+use steel_registry::data_components::components::KineticWeapon;
 use steel_registry::data_components::vanilla_components::{DEATH_PROTECTION, USE_EFFECTS};
 use steel_registry::entity_data::ParticleList;
 use steel_registry::entity_variant::MooshroomVariant;
@@ -58,9 +59,10 @@ pub use environment::{
     scaled_ignite_ticks,
 };
 pub use equipment::{
-    does_emit_equip_event, equip_sound, handle_extra_items_created_on_use, has_infinite_materials,
-    interact_living_entity_with_equippable, is_blocking, is_using_item, on_equipped_item_broken,
-    stop_using_item, tick_equipment, with_equipment_slot, with_equipment_slot_mut,
+    complete_using_item, does_emit_equip_event, equip_sound, handle_extra_items_created_on_use,
+    has_infinite_materials, interact_living_entity_with_equippable, is_blocking,
+    on_equipped_item_broken, tick_equipment, tick_kinetic_weapon, with_equipment_slot,
+    with_equipment_slot_mut,
 };
 pub use movement::{
     ai_step, block_speed_factor, can_glide, can_glide_using, cause_fall_damage, check_fall_damage,
@@ -91,10 +93,10 @@ layer_props! {
         fn is_affected_by_fluids() -> bool;
         /// `LivingEntity.indicateDamage`.
         fn indicate_damage(xd: f64, zd: f64);
-        /// `LivingEntity.isUsingItem`.
-        fn is_using_item() -> bool;
-        /// Stops using the active item without calling its release hook.
-        fn stop_using_item();
+        /// Runs kinetic weapon contact damage for one active use tick.
+        fn tick_kinetic_weapon(kinetic_weapon: &KineticWeapon, stack: &ItemStack, hand: InteractionHand, ticks_used: i32);
+        /// Finishes using the active item once its use duration has elapsed.
+        fn complete_using_item();
         /// Reacts on the defender after an item blocks an attack.
         fn block_using_item(world: &World, attacker: &Living<'_>, source: &DamageSource, damage: f32, fully_blocked: bool);
         /// Reacts on the attacker after the defender blocks its attack.
@@ -278,12 +280,11 @@ impl Deref for Living<'_> {
     }
 }
 
-/// `LivingEntity`'s [`EntityProps::tick`].
-///
 /// `LivingEntity.tick` after its `super.tick()`.
 pub fn tick<E: Parts>(entity: &E) {
     let living = &entity.living();
     entity::tick(entity);
+    living.updating_using_item();
     living.tick_stuck_arrow_count();
     living.living_base().decrement_invulnerable_time();
 
@@ -304,8 +305,6 @@ pub fn tick<E: Parts>(entity: &E) {
     living.tick_living_state();
 }
 
-/// `LivingEntity`'s [`EntityProps::base_tick`].
-///
 /// Runs the shared per-tick living-entity behavior: rotation/animation
 /// snapshots, base entity tick, environmental damage, the hurt timer, and
 /// combat memory expiry. Memory must expire before mob effects tick, so a
@@ -323,14 +322,11 @@ pub fn base_tick<E: Parts>(entity: &E) {
         .tick_living_combat_memory(living.level().as_deref(), living.tick_count());
 }
 
-/// `LivingEntity`'s [`EntityProps::set_y_body_rot`].
 pub fn set_y_body_rot<E: Parts>(living: &E, y_body_rot: f32) {
     entity::set_y_body_rot(living, y_body_rot);
     living.living().set_y_body_rot(y_body_rot);
 }
 
-/// `LivingEntity`'s [`EntityProps::stop_riding`].
-///
 /// `LivingEntity.stopRiding` places the entity beside the vehicle
 /// `super` just left.
 pub fn stop_riding<E: Parts>(living: &E) {
@@ -343,13 +339,11 @@ pub fn stop_riding<E: Parts>(living: &E) {
     }
 }
 
-/// `LivingEntity`'s [`EntityProps::ride_tick`].
 pub fn ride_tick<E: Parts>(living: &E) {
     entity::ride_tick(living);
     living.reset_fall_distance();
 }
 
-/// `LivingEntity`'s [`EntityProps::on_below_world`].
 pub fn on_below_world<E: Parts>(living: &E) {
     if let Some(world) = living.level() {
         living.hurt(
@@ -360,32 +354,26 @@ pub fn on_below_world<E: Parts>(living: &E) {
     }
 }
 
-/// `LivingEntity`'s [`EntityProps::is_alive`].
 pub fn is_alive<E: Parts>(living: &E) -> bool {
     !living.is_removed() && living.living().health() > 0.0
 }
 
-/// `LivingEntity`'s [`EntityProps::update_data_before_sync`].
 pub fn update_data_before_sync<E: Parts>(living: &E) {
     living.living().sync_mob_effect_data();
 }
 
-/// `LivingEntity`'s [`EntityProps::is_pickable`].
 pub fn is_pickable<E: Parts>(living: &E) -> bool {
     !living.is_removed()
 }
 
-/// `LivingEntity`'s [`EntityProps::is_pushable`].
 pub fn is_pushable<E: Parts>(living: &E) -> bool {
     living.is_alive() && !living.is_spectator() && !living.on_climbable()
 }
 
-/// `LivingEntity`'s [`EntityProps::default_gravity`].
 pub fn default_gravity<E: Parts>(living: &E) -> f64 {
     living.living().attribute_gravity()
 }
 
-/// `LivingEntity`'s [`EntityProps::max_up_step`].
 pub fn max_up_step<E: Parts>(living: &E) -> f32 {
     living
         .living()
@@ -395,20 +383,16 @@ pub fn max_up_step<E: Parts>(living: &E) -> f32 {
         .unwrap_or(0.6) as f32
 }
 
-/// `LivingEntity`'s [`EntityProps::dimensions_for_pose`].
 pub fn dimensions_for_pose<E: Parts>(living: &E, pose: EntityPose) -> EntityDimensions {
     living.living().dimensions(pose)
 }
 
-/// `LivingEntity`'s [`EntityProps::is_hard_collision_relevant`].
-///
 /// Living entities are never hard colliders; a type that overrides
 /// `can_be_collided_with` (a shulker) must set this back to `true`.
 pub const fn is_hard_collision_relevant<E: Parts>(_: &E) -> bool {
     false
 }
 
-/// `LivingEntity`'s [`EntityProps::kill`].
 pub fn kill<E: Parts>(living: &E, world: &World) {
     living.hurt(
         world,
@@ -417,19 +401,16 @@ pub fn kill<E: Parts>(living: &E, world: &World) {
     );
 }
 
-/// `LivingEntity`'s [`EntityProps::push_entity`].
 pub fn push_entity<E: Parts>(living: &E, entity: &dyn Entity) {
     if !living.living().is_sleeping() {
         entity::push_entity(living, entity);
     }
 }
 
-/// `LivingEntity`'s [`EntityProps::can_use_portal`].
 pub fn can_use_portal<E: Parts>(living: &E, ignore_passenger: bool) -> bool {
     entity::can_use_portal(living, ignore_passenger) && !living.living().is_sleeping()
 }
 
-/// `LivingEntity`'s [`EntityProps::relative_portal_position`].
 pub fn relative_portal_position<E: Parts>(
     living: &E,
     axis: Axis,
@@ -442,22 +423,18 @@ pub fn relative_portal_position<E: Parts>(
     ))
 }
 
-/// `LivingEntity`'s [`EntityProps::y_head_rot`].
 pub fn y_head_rot<E: Parts>(living: &E) -> f32 {
     living.living().y_head_rot()
 }
 
-/// `LivingEntity`'s [`EntityProps::set_y_head_rot`].
 pub fn set_y_head_rot<E: Parts>(living: &E, y_head_rot: f32) {
     living.living().set_y_head_rot(y_head_rot);
 }
 
-/// `LivingEntity`'s [`EntityProps::is_in_wall`].
 pub fn is_in_wall<E: Parts>(living: &E) -> bool {
     !living.living().is_sleeping() && entity::is_in_wall(living)
 }
 
-/// `LivingEntity`'s [`EntityProps::air_drag`].
 pub fn air_drag<E: Parts>(living: &E) -> f32 {
     compute_modified_friction(
         living.living().base_air_drag(),
@@ -469,12 +446,10 @@ pub fn air_drag<E: Parts>(living: &E) -> f32 {
     )
 }
 
-/// `LivingEntity`'s [`EntityProps::effective_gravity`].
 pub fn effective_gravity<E: Parts>(living: &E) -> f64 {
     living.living().effective_gravity()
 }
 
-/// `LivingEntity`'s [`EntityProps::with_weapon_item`].
 pub fn with_weapon_item<E: Parts>(living: &E, visitor: &mut dyn FnMut(Option<&ItemStack>)) {
     living
         .living()
@@ -1094,16 +1069,12 @@ impl<'a> Living<'a> {
     }
 }
 
-/// `LivingEntity`'s [`LivingProps::luck`].
-///
 /// Vanilla `LivingEntity.getLuck` - non-players contribute no luck to loot.
 #[must_use]
 pub const fn luck<E: Parts>(_entity: &E) -> f32 {
     0.0
 }
 
-/// `LivingEntity`'s [`LivingProps::pack_syncable_attributes`].
-///
 /// Packs syncable attributes for initial spawn pairing.
 ///
 /// Mirrors vanilla `ServerEntity.sendPairingData`, which sends all syncable
@@ -1114,8 +1085,6 @@ pub fn pack_syncable_attributes<E: Parts>(entity: &E) -> Vec<AttributeSnapshot> 
     living.attributes().lock().syncable_snapshots()
 }
 
-/// `LivingEntity`'s [`LivingProps::drain_dirty_syncable_attributes`].
-///
 /// Drains syncable dirty attributes for per-tick tracking updates.
 ///
 /// Mirrors vanilla `ServerEntity.sendDirtyEntityData`, which sends dirty
@@ -1126,8 +1095,6 @@ pub fn drain_dirty_syncable_attributes<E: Parts>(entity: &E) -> Vec<AttributeSna
     living.attributes().lock().drain_dirty_sync()
 }
 
-/// `LivingEntity`'s [`LivingProps::pack_all_equipment`].
-///
 /// Packs non-empty equipment slots for initial spawn pairing.
 #[must_use]
 pub fn pack_all_equipment<E: Parts>(entity: &E) -> Vec<EquipmentSlotItem> {
@@ -1135,8 +1102,6 @@ pub fn pack_all_equipment<E: Parts>(entity: &E) -> Vec<EquipmentSlotItem> {
     living.pack_living_equipment()
 }
 
-/// `LivingEntity`'s [`LivingProps::drain_dirty_equipment`].
-///
 /// Drains equipment slots that changed since the last tracker sync.
 #[must_use]
 pub fn drain_dirty_equipment<E: Parts>(entity: &E) -> Vec<EquipmentSlotItem> {
@@ -1144,8 +1109,6 @@ pub fn drain_dirty_equipment<E: Parts>(entity: &E) -> Vec<EquipmentSlotItem> {
     living.drain_dirty_living_equipment()
 }
 
-/// `LivingEntity`'s [`LivingProps::sheep_loot_state`].
-///
 /// Returns the vanilla sheep loot predicate state (`minecraft:components.sheep/color`
 /// together with `minecraft:type_specific/sheep.sheared`), when this entity is a sheep.
 ///
@@ -1156,8 +1119,6 @@ pub const fn sheep_loot_state<E: Parts>(_entity: &E) -> Option<(DyeColor, bool)>
     None
 }
 
-/// `LivingEntity`'s [`LivingProps::chicken_loot_variant`].
-///
 /// Returns this entity's `minecraft:components.chicken/variant` key for the
 /// entity loot context, when it is a chicken.
 ///
@@ -1173,16 +1134,12 @@ pub const fn mooshroom_loot_variant<E: Parts>(_entity: &E) -> Option<MooshroomVa
     None
 }
 
-/// `LivingEntity`'s [`LivingProps::sound_volume`].
-///
 /// Returns the volume used for this entity's sounds.
 #[must_use]
 pub const fn sound_volume<E: Parts>(_entity: &E) -> f32 {
     1.0
 }
 
-/// `LivingEntity`'s [`LivingProps::voice_pitch`].
-///
 /// Returns the pitch used for this entity's sounds; babies get a randomized higher pitch.
 #[must_use]
 pub fn voice_pitch<E: Parts>(entity: &E) -> f32 {
@@ -1194,27 +1151,21 @@ pub fn voice_pitch<E: Parts>(entity: &E) -> f32 {
     }
 }
 
-/// `LivingEntity`'s [`LivingProps::base_experience_reward`]: none.
 pub const fn base_experience_reward<E: Parts>(_entity: &E) -> i32 {
     0
 }
 
-/// `LivingEntity`'s [`LivingProps::can_use_slot`]: any slot.
 #[must_use]
 pub const fn can_use_slot<E: Parts>(_entity: &E, _slot: EquipmentSlot) -> bool {
     true
 }
 
-/// `LivingEntity`'s [`LivingProps::can_dispenser_equip_into_slot`]: any slot.
 pub const fn can_dispenser_equip_into_slot<E: Parts>(_entity: &E, _slot: EquipmentSlot) -> bool {
     true
 }
 
-/// `LivingEntity`'s [`LivingProps::tick_ridden`]: vanilla's does nothing.
 pub const fn tick_ridden<E: Parts>(_entity: &E, _controller: &Player, _ridden_input: DVec3) {}
 
-/// `LivingEntity`'s [`LivingProps::hurt_sound`].
-///
 /// Returns the sound played when this entity is hurt.
 #[must_use]
 #[expect(
@@ -1225,8 +1176,6 @@ pub fn hurt_sound<E: Parts>(_entity: &E, _source: &DamageSource) -> Option<Sound
     Some(&sound_events::ENTITY_GENERIC_HURT)
 }
 
-/// `LivingEntity`'s [`LivingProps::death_sound`].
-///
 /// Returns the sound played when this entity dies.
 #[must_use]
 #[expect(
@@ -1237,9 +1186,8 @@ pub fn death_sound<E: Parts>(_entity: &E) -> Option<SoundEventRef> {
     Some(&sound_events::ENTITY_GENERIC_DEATH)
 }
 
-/// `LivingEntity`'s [`LivingProps::default_dimensions`]: the type's size, or
-/// its extracted baby size for babies. The extracted size covers both
-/// vanilla's age scaling and types' own `BABY_DIMENSIONS`.
+/// The type's size, or its extracted baby size. The extracted size covers
+/// both vanilla's age scaling and types' own `BABY_DIMENSIONS`.
 #[must_use]
 pub fn default_dimensions<E: Parts>(entity: &E, _pose: EntityPose) -> EntityDimensions {
     let living = &entity.living();
@@ -1256,8 +1204,6 @@ pub fn default_dimensions<E: Parts>(entity: &E, _pose: EntityPose) -> EntityDime
     }
 }
 
-/// `LivingEntity`'s [`LivingProps::can_be_seen_as_enemy`].
-///
 /// Returns whether this entity can be targeted as an enemy: visible and not invulnerable.
 #[must_use]
 pub fn can_be_seen_as_enemy<E: Parts>(entity: &E) -> bool {
