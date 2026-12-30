@@ -162,6 +162,15 @@ pub trait StructureGenerationContext {
     fn base_height(&mut self, x: i32, z: i32, ocean_floor: bool) -> i32;
     /// Full-column base height scan.
     fn base_height_full(&mut self, x: i32, z: i32, ocean_floor: bool) -> i32;
+    /// Vanilla's `ChunkGenerator.getFirstOccupiedHeight`: the Y of the top block itself, where
+    /// [`base_height`](Self::base_height) is the first free Y above it.
+    fn first_occupied_height(&mut self, x: i32, z: i32, ocean_floor: bool) -> i32 {
+        self.base_height(x, z, ocean_floor) - 1
+    }
+    /// [`first_occupied_height`](Self::first_occupied_height) from a full-column scan.
+    fn first_occupied_height_full(&mut self, x: i32, z: i32, ocean_floor: bool) -> i32 {
+        self.base_height_full(x, z, ocean_floor) - 1
+    }
     /// Biome at a block position.
     fn biome_at(&mut self, block_x: i32, block_y: i32, block_z: i32) -> BiomeRef;
     /// Classify a block in the generator's base terrain.
@@ -323,7 +332,7 @@ where
         if let Some(y) = *self.surface_y_cache {
             return y;
         }
-        let y = self.base_height(self.center_block_x, self.center_block_z, false) - 1;
+        let y = self.first_occupied_height(self.center_block_x, self.center_block_z, false);
         *self.surface_y_cache = Some(y);
         y
     }

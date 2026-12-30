@@ -183,9 +183,8 @@ fn template_block_entity_resolution_uses_final_block_state() {
         &brushable_type.key,
         &vanilla_block_entity_types::BRUSHABLE_BLOCK.key
     );
-    assert!(!StructureTemplate::should_reseed_template_loot(
-        Some(brushable_type),
-        &brushable_nbt
+    assert!(!StructureTemplate::is_randomizable_container_block_entity(
+        brushable_type
     ));
 
     let mut chest_nbt = NbtCompound::new();
@@ -198,9 +197,11 @@ fn template_block_entity_resolution_uses_final_block_state() {
     )
     .expect("chest nbt should resolve block entity type");
 
-    assert!(StructureTemplate::should_reseed_template_loot(
-        Some(chest_type),
-        &chest_nbt
+    assert!(StructureTemplate::is_randomizable_container_block_entity(
+        chest_type
+    ));
+    assert!(StructureTemplate::is_randomizable_container_block_entity(
+        &vanilla_block_entity_types::DECORATED_POT
     ));
 
     assert!(

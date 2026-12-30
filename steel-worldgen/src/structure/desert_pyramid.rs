@@ -83,10 +83,11 @@ impl Structure for DesertPyramidStructure {
         rng: &mut LegacyRandom,
     ) -> Option<GenerationStub> {
         let (x0, z0) = (ctx.chunk_min_x(), ctx.chunk_min_z());
-        let h0 = ctx.base_height(x0, z0, false) - 1;
-        let h1 = ctx.base_height(x0, z0 + DESERT_PYRAMID_DEPTH, false) - 1;
-        let h2 = ctx.base_height(x0 + DESERT_PYRAMID_WIDTH, z0, false) - 1;
-        let h3 = ctx.base_height(x0 + DESERT_PYRAMID_WIDTH, z0 + DESERT_PYRAMID_DEPTH, false) - 1;
+        let h0 = ctx.first_occupied_height(x0, z0, false);
+        let h1 = ctx.first_occupied_height(x0, z0 + DESERT_PYRAMID_DEPTH, false);
+        let h2 = ctx.first_occupied_height(x0 + DESERT_PYRAMID_WIDTH, z0, false);
+        let h3 =
+            ctx.first_occupied_height(x0 + DESERT_PYRAMID_WIDTH, z0 + DESERT_PYRAMID_DEPTH, false);
         if h0.min(h1).min(h2).min(h3) < ctx.sea_level() {
             return None;
         }
