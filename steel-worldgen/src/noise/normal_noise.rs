@@ -261,6 +261,40 @@ impl NormalNoise {
 
     #[inline]
     #[must_use]
+    /// Samples `N` `(x, 0.0, z)` points in SIMD with the same f32 accumulator as `get_value_xz`.
+    pub fn get_value_xz_simd<const N: usize>(
+        &self,
+        xs: Simd<f64, N>,
+        zs: Simd<f64, N>,
+    ) -> Simd<f32, N> {
+        let mut value = Simd::splat(0.0_f32);
+        for layer in &self.layers {
+            let freq = Simd::splat(layer.frequency);
+            let noise = layer.noise.noise_xz_simd(xs * freq, zs * freq);
+            value += Simd::splat(layer.amplitude) * noise;
+        }
+        value
+    }
+
+    #[inline]
+    #[must_use]
+    /// Samples `N` `(x, y, 0.0)` points in SIMD with the same f32 accumulator as `get_value_xy`.
+    pub fn get_value_xy_simd<const N: usize>(
+        &self,
+        xs: Simd<f64, N>,
+        ys: Simd<f64, N>,
+    ) -> Simd<f32, N> {
+        let mut value = Simd::splat(0.0_f32);
+        for layer in &self.layers {
+            let freq = Simd::splat(layer.frequency);
+            let noise = layer.noise.noise_xy_simd(xs * freq, ys * freq);
+            value += Simd::splat(layer.amplitude) * noise;
+        }
+        value
+    }
+
+    #[inline]
+    #[must_use]
     /// Samples a SIMD Y column with the same f32 accumulator as `get_value`.
     pub fn get_value_y_simd<const N: usize>(
         &self,
@@ -427,6 +461,26 @@ mod tests {
         let simd8 = noise.get_value_y_simd(x, f64x8::from_array(ys8), z);
         for (lane, y) in ys8.into_iter().enumerate() {
             assert_eq!(simd8[lane].to_bits(), noise.get_value(x, y, z).to_bits());
+        }
+    }
+
+    #[test]
+    fn value_xz_xy_simd_matches_scalar_f32_lanes() {
+        let mut random = RandomSource::Legacy(LegacyRandom::from_seed(42));
+        let noise = NormalNoise::create_from_random(&mut random, -7, &[1.0, 1.0, 1.0]);
+        let xs = [0.0, 64.5, -12.25, 255.75];
+        let zs = [-456.75, 12.0, 1024.5, -0.25];
+        let xz = noise.get_value_xz_simd(f64x4::from_array(xs), f64x4::from_array(zs));
+        let xy = noise.get_value_xy_simd(f64x4::from_array(xs), f64x4::from_array(zs));
+        for lane in 0..4 {
+            assert_eq!(
+                xz[lane].to_bits(),
+                noise.get_value_xz(xs[lane], zs[lane]).to_bits()
+            );
+            assert_eq!(
+                xy[lane].to_bits(),
+                noise.get_value_xy(xs[lane], zs[lane]).to_bits()
+            );
         }
     }
 }

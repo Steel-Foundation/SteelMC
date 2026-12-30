@@ -106,13 +106,16 @@ impl GenerationChunk<'_, TerrainPhase> {
         );
     }
 
-    /// Writes the whole chunk, given by column (X, then Z), then relative Y.
+    /// Writes the lowest `section_count` sections of the chunk, given by column
+    /// (X, then Z), then relative Y. Sections at or above `section_count` must be all air.
     ///
     /// Heightmaps stay unset until [`Self::prime_heightmaps`].
-    pub(super) fn write_blocks(self, columns: &[BlockStateId]) {
-        self.chunk
-            .sections()
-            .write_column_major_blocks(columns, self.height() as usize);
+    pub(super) fn write_blocks_up_to(self, columns: &[BlockStateId], section_count: usize) {
+        self.chunk.sections().write_column_major_blocks(
+            columns,
+            self.height() as usize,
+            section_count,
+        );
         self.chunk.mark_dirty();
     }
 

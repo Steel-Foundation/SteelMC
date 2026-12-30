@@ -80,6 +80,46 @@ impl CarvingMask {
         self.bits.iter().all(|&word| word == 0)
     }
 
+    /// Returns whether no carver marked any position in column `(x, z)` within
+    /// the inclusive world-Y range `[y_min, y_max]`.
+    #[inline]
+    #[must_use]
+    pub fn column_range_is_empty(&self, x: i32, z: i32, y_min: i32, y_max: i32) -> bool {
+        let lo = y_min.max(self.min_y);
+        let hi = y_max.min(self.max_y());
+        if lo > hi {
+            return true;
+        }
+        let start_bit = self.index(x, lo, z);
+        let end_bit = start_bit + (hi - lo + 1) as usize;
+        let first_word = start_bit / 64;
+        let last_word = (end_bit - 1) / 64;
+        let first_mask = u64::MAX << (start_bit % 64);
+        let end_rem = end_bit % 64;
+        let last_mask = if end_rem == 0 {
+            u64::MAX
+        } else {
+            (1_u64 << end_rem) - 1
+        };
+
+        if first_word == last_word {
+            (self.bits[first_word] & first_mask & last_mask) == 0
+        } else {
+            (self.bits[first_word] & first_mask) == 0
+                && self.bits[first_word + 1..last_word]
+                    .iter()
+                    .all(|&word| word == 0)
+                && (self.bits[last_word] & last_mask) == 0
+        }
+    }
+
+    /// Returns whether no carver marked any position in column `(x, z)`.
+    #[inline]
+    #[must_use]
+    pub fn column_is_empty(&self, x: i32, z: i32) -> bool {
+        self.column_range_is_empty(x, z, self.min_y, self.max_y())
+    }
+
     /// Y range bound at construction.
     #[must_use]
     pub const fn min_y(&self) -> i32 {
@@ -197,5 +237,28 @@ mod test {
             nether.max_y(),
             NetherNoiseSettings::MIN_Y + NetherNoiseSettings::HEIGHT - 8
         );
+    }
+
+    #[test]
+    fn column_range_is_empty_respects_word_and_column_boundaries() {
+        let mut mask = CarvingMask::new(OVERWORLD_CARVER_MIN_Y, OVERWORLD_CARVER_MAX_Y);
+        assert!(mask.column_is_empty(0, 0));
+        assert!(mask.column_is_empty(0, 1));
+
+        // Set the very last bit of column (0, 0) and first bit of column (0, 2);
+        // column (0, 1) shares u64 words with both neighbors and must still read empty.
+        mask.set(0, OVERWORLD_CARVER_MAX_Y, 0);
+        mask.set(0, OVERWORLD_CARVER_MIN_Y, 2);
+        assert!(!mask.column_is_empty(0, 0));
+        assert!(mask.column_is_empty(0, 1));
+        assert!(!mask.column_is_empty(0, 2));
+
+        // Set a single mid-column bit in (0, 1) and test ranges around it.
+        mask.set(0, 10, 1);
+        assert!(!mask.column_is_empty(0, 1));
+        assert!(mask.column_range_is_empty(0, 1, OVERWORLD_CARVER_MIN_Y, 9));
+        assert!(!mask.column_range_is_empty(0, 1, 10, 10));
+        assert!(!mask.column_range_is_empty(0, 1, -50, 50));
+        assert!(mask.column_range_is_empty(0, 1, 11, OVERWORLD_CARVER_MAX_Y));
     }
 }

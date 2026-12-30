@@ -775,13 +775,19 @@ impl Sections {
         sources
     }
 
-    /// Writes a full chunk's column-major block buffer (`[local_x * 16 + local_z][relative_y]`)
-    /// into sections, locking each non-air section once and keeping homogeneous sections compact.
-    pub(crate) fn write_column_major_blocks(&self, columns: &[BlockStateId], height: usize) {
+    /// Writes the lowest `max_sections` sections of a chunk's column-major block
+    /// buffer (`[local_x * 16 + local_z][relative_y]`), locking each non-air section
+    /// once and keeping homogeneous sections compact.
+    pub(crate) fn write_column_major_blocks(
+        &self,
+        columns: &[BlockStateId],
+        height: usize,
+        max_sections: usize,
+    ) {
         const DIM: usize = BlockPalette::SIZE;
         let air = BlockStateId::default();
 
-        for (section_idx, holder) in self.sections.iter().enumerate() {
+        for (section_idx, holder) in self.sections.iter().take(max_sections).enumerate() {
             let y_base = section_idx * DIM;
             let first = columns[y_base];
             let mut homogeneous = true;

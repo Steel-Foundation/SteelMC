@@ -71,4 +71,9 @@ impl<'a> NoiseColumn<'a> {
             .rposition(|&block| block != NoiseBlock::Solid)
             .map_or(WAY_BELOW_MIN_Y, |opening| opening as i32 + 1)
     }
+
+    #[inline]
+    pub(crate) const fn blocks(&self) -> &[NoiseBlock] {
+        self.blocks
+    }
 }

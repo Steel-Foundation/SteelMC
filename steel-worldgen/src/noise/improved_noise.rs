@@ -33,8 +33,10 @@ pub struct ImprovedNoise {
     pub zo: f64,
     yo_floor: i32,
     yo_fraction: f64,
+    yo_alpha: f32,
     zo_floor: i32,
     zo_fraction: f64,
+    zo_alpha: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -79,8 +81,10 @@ impl ImprovedNoise {
 
         let yo_floor = fast_floor(yo);
         let yo_fraction = yo - f64::from(yo_floor);
+        let yo_alpha = smoothstep(yo_fraction as f32);
         let zo_floor = fast_floor(zo);
         let zo_fraction = zo - f64::from(zo_floor);
+        let zo_alpha = smoothstep(zo_fraction as f32);
 
         Self {
             p,
@@ -89,8 +93,10 @@ impl ImprovedNoise {
             zo,
             yo_floor,
             yo_fraction,
+            yo_alpha,
             zo_floor,
             zo_fraction,
+            zo_alpha,
         }
     }
 
@@ -126,15 +132,21 @@ impl ImprovedNoise {
         let z = steel_math::wrap(z) + self.zo;
         let floor_x = fast_floor(x);
         let floor_z = fast_floor(z);
-        self.sample_and_lerp(
+        let relative_x = (x - f64::from(floor_x)) as f32;
+        let relative_z = (z - f64::from(floor_z)) as f32;
+        let [d000, d100, d010, d110, d001, d101, d011, d111] = self.corner_gradients(
             floor_x,
             self.yo_floor,
             floor_z,
-            (x - f64::from(floor_x)) as f32,
+            relative_x,
             self.yo_fraction as f32,
-            (z - f64::from(floor_z)) as f32,
-            self.yo_fraction as f32,
-        )
+            relative_z,
+        );
+        let x_alpha = smoothstep(relative_x);
+        let z_alpha = smoothstep(relative_z);
+        let xz0 = lerp2(x_alpha, self.yo_alpha, d000, d100, d010, d110);
+        let xz1 = lerp2(x_alpha, self.yo_alpha, d001, d101, d011, d111);
+        lerp(z_alpha, xz0, xz1)
     }
 
     /// Samples noise at `(x, y, 0.0)`.
@@ -145,15 +157,163 @@ impl ImprovedNoise {
         let y = steel_math::wrap(y) + self.yo;
         let floor_x = fast_floor(x);
         let floor_y = fast_floor(y);
-        self.sample_and_lerp(
+        let relative_x = (x - f64::from(floor_x)) as f32;
+        let relative_y = (y - f64::from(floor_y)) as f32;
+        let [d000, d100, d010, d110, d001, d101, d011, d111] = self.corner_gradients(
             floor_x,
             floor_y,
             self.zo_floor,
-            (x - f64::from(floor_x)) as f32,
-            (y - f64::from(floor_y)) as f32,
+            relative_x,
+            relative_y,
             self.zo_fraction as f32,
-            (y - f64::from(floor_y)) as f32,
-        )
+        );
+        let x_alpha = smoothstep(relative_x);
+        let y_alpha = smoothstep(relative_y);
+        let xz0 = lerp2(x_alpha, y_alpha, d000, d100, d010, d110);
+        let xz1 = lerp2(x_alpha, y_alpha, d001, d101, d011, d111);
+        lerp(self.zo_alpha, xz0, xz1)
+    }
+
+    /// Samples `N` `(x, 0.0, z)` points in SIMD, bit-identical to [`Self::noise_xz`].
+    #[inline]
+    #[must_use]
+    #[expect(
+        clippy::similar_names,
+        reason = "coordinate offsets mirror vanilla's eight Perlin corners"
+    )]
+    pub fn noise_xz_simd<const N: usize>(
+        &self,
+        xs: Simd<f64, N>,
+        zs: Simd<f64, N>,
+    ) -> Simd<f32, N> {
+        let xs = steel_math::wrap_simd(xs) + Simd::splat(self.xo);
+        let zs = steel_math::wrap_simd(zs) + Simd::splat(self.zo);
+        let floor_xs = fast_floor_simd::<f64, i32, N>(xs);
+        let floor_zs = fast_floor_simd::<f64, i32, N>(zs);
+        let rel_xs: Simd<f32, N> = (xs - floor_xs.cast()).cast();
+        let rel_zs: Simd<f32, N> = (zs - floor_zs.cast()).cast();
+
+        let ux = floor_xs.cast::<u8>();
+        let uz = floor_zs.cast::<u8>();
+        let uy = self.yo_floor as u8;
+
+        let mut h000 = [0_usize; N];
+        let mut h100 = [0_usize; N];
+        let mut h010 = [0_usize; N];
+        let mut h110 = [0_usize; N];
+        let mut h001 = [0_usize; N];
+        let mut h101 = [0_usize; N];
+        let mut h011 = [0_usize; N];
+        let mut h111 = [0_usize; N];
+
+        for lane in 0..N {
+            let x = ux[lane];
+            let x0 = self.p[x as usize];
+            let x1 = self.p[x.wrapping_add(1) as usize];
+            let hashes = self.column_corner_hashes(x0, x1, uy, uz[lane]);
+            h000[lane] = hashes[0];
+            h100[lane] = hashes[1];
+            h010[lane] = hashes[2];
+            h110[lane] = hashes[3];
+            h001[lane] = hashes[4];
+            h101[lane] = hashes[5];
+            h011[lane] = hashes[6];
+            h111[lane] = hashes[7];
+        }
+
+        let rel_y = self.yo_fraction as f32;
+        let rel_ys = Simd::splat(rel_y);
+        let rel_y1 = Simd::splat(rel_y - 1.0);
+        let one = Simd::splat(1.0);
+        let rel_x1 = rel_xs - one;
+        let rel_z1 = rel_zs - one;
+
+        let d000 = grad_dot_simd(h000, rel_xs, rel_ys, rel_zs);
+        let d100 = grad_dot_simd(h100, rel_x1, rel_ys, rel_zs);
+        let d010 = grad_dot_simd(h010, rel_xs, rel_y1, rel_zs);
+        let d110 = grad_dot_simd(h110, rel_x1, rel_y1, rel_zs);
+        let d001 = grad_dot_simd(h001, rel_xs, rel_ys, rel_z1);
+        let d101 = grad_dot_simd(h101, rel_x1, rel_ys, rel_z1);
+        let d011 = grad_dot_simd(h011, rel_xs, rel_y1, rel_z1);
+        let d111 = grad_dot_simd(h111, rel_x1, rel_y1, rel_z1);
+
+        let x_alpha = smoothstep_simd(rel_xs);
+        let y_alpha = Simd::splat(self.yo_alpha);
+        let z_alpha = smoothstep_simd(rel_zs);
+        let xz0 = lerp2_simd(x_alpha, y_alpha, d000, d100, d010, d110);
+        let xz1 = lerp2_simd(x_alpha, y_alpha, d001, d101, d011, d111);
+        lerp_simd(z_alpha, xz0, xz1)
+    }
+
+    /// Samples `N` `(x, y, 0.0)` points in SIMD, bit-identical to [`Self::noise_xy`].
+    #[inline]
+    #[must_use]
+    #[expect(
+        clippy::similar_names,
+        reason = "coordinate offsets mirror vanilla's eight Perlin corners"
+    )]
+    pub fn noise_xy_simd<const N: usize>(
+        &self,
+        xs: Simd<f64, N>,
+        ys: Simd<f64, N>,
+    ) -> Simd<f32, N> {
+        let xs = steel_math::wrap_simd(xs) + Simd::splat(self.xo);
+        let ys = steel_math::wrap_simd(ys) + Simd::splat(self.yo);
+        let floor_xs = fast_floor_simd::<f64, i32, N>(xs);
+        let floor_ys = fast_floor_simd::<f64, i32, N>(ys);
+        let rel_xs: Simd<f32, N> = (xs - floor_xs.cast()).cast();
+        let rel_ys: Simd<f32, N> = (ys - floor_ys.cast()).cast();
+
+        let ux = floor_xs.cast::<u8>();
+        let uy = floor_ys.cast::<u8>();
+        let uz = self.zo_floor as u8;
+
+        let mut h000 = [0_usize; N];
+        let mut h100 = [0_usize; N];
+        let mut h010 = [0_usize; N];
+        let mut h110 = [0_usize; N];
+        let mut h001 = [0_usize; N];
+        let mut h101 = [0_usize; N];
+        let mut h011 = [0_usize; N];
+        let mut h111 = [0_usize; N];
+
+        for lane in 0..N {
+            let x = ux[lane];
+            let x0 = self.p[x as usize];
+            let x1 = self.p[x.wrapping_add(1) as usize];
+            let hashes = self.column_corner_hashes(x0, x1, uy[lane], uz);
+            h000[lane] = hashes[0];
+            h100[lane] = hashes[1];
+            h010[lane] = hashes[2];
+            h110[lane] = hashes[3];
+            h001[lane] = hashes[4];
+            h101[lane] = hashes[5];
+            h011[lane] = hashes[6];
+            h111[lane] = hashes[7];
+        }
+
+        let rel_z = self.zo_fraction as f32;
+        let rel_zs = Simd::splat(rel_z);
+        let rel_z1 = Simd::splat(rel_z - 1.0);
+        let one = Simd::splat(1.0);
+        let rel_x1 = rel_xs - one;
+        let rel_y1 = rel_ys - one;
+
+        let d000 = grad_dot_simd(h000, rel_xs, rel_ys, rel_zs);
+        let d100 = grad_dot_simd(h100, rel_x1, rel_ys, rel_zs);
+        let d010 = grad_dot_simd(h010, rel_xs, rel_y1, rel_zs);
+        let d110 = grad_dot_simd(h110, rel_x1, rel_y1, rel_zs);
+        let d001 = grad_dot_simd(h001, rel_xs, rel_ys, rel_z1);
+        let d101 = grad_dot_simd(h101, rel_x1, rel_ys, rel_z1);
+        let d011 = grad_dot_simd(h011, rel_xs, rel_y1, rel_z1);
+        let d111 = grad_dot_simd(h111, rel_x1, rel_y1, rel_z1);
+
+        let x_alpha = smoothstep_simd(rel_xs);
+        let y_alpha = smoothstep_simd(rel_ys);
+        let z_alpha = Simd::splat(self.zo_alpha);
+        let xz0 = lerp2_simd(x_alpha, y_alpha, d000, d100, d010, d110);
+        let xz1 = lerp2_simd(x_alpha, y_alpha, d001, d101, d011, d111);
+        lerp_simd(z_alpha, xz0, xz1)
     }
 
     /// samples one X/Z column of the floatvalued Perlin noise impl
@@ -306,6 +466,23 @@ impl ImprovedNoise {
         )
     }
 
+    #[inline]
+    fn corner_gradients(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        relative_x: f32,
+        relative_y: f32,
+        relative_z: f32,
+    ) -> [f32; 8] {
+        #[cfg(target_feature = "avx512f")]
+        return self.corner_gradients_simd(x, y, z, relative_x, relative_y, relative_z);
+
+        #[cfg(not(target_feature = "avx512f"))]
+        self.corner_gradients_scalar(x, y, z, relative_x, relative_y, relative_z)
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "matches vanilla PerlinNoise.sampleAndLerp"
@@ -320,13 +497,8 @@ impl ImprovedNoise {
         relative_z: f32,
         original_relative_y: f32,
     ) -> f32 {
-        #[cfg(target_feature = "avx512f")]
         let [d000, d100, d010, d110, d001, d101, d011, d111] =
-            self.corner_gradients_simd(x, y, z, relative_x, relative_y, relative_z);
-
-        #[cfg(not(target_feature = "avx512f"))]
-        let [d000, d100, d010, d110, d001, d101, d011, d111] =
-            self.corner_gradients_scalar(x, y, z, relative_x, relative_y, relative_z);
+            self.corner_gradients(x, y, z, relative_x, relative_y, relative_z);
 
         let x_alpha = smoothstep(relative_x);
         let y_alpha = smoothstep(original_relative_y);
@@ -1069,6 +1241,26 @@ mod tests {
             for (lane, y) in ys.into_iter().enumerate() {
                 assert_eq!(simd[lane].to_bits(), noise.noise(x, y, z).to_bits());
             }
+        }
+    }
+
+    #[test]
+    fn test_xz_xy_simd_matches_scalar() {
+        let mut rng = Xoroshiro::from_seed(12_345);
+        let noise = ImprovedNoise::new(&mut rng);
+        let xs = [0.0, 1.25, -1000.0, 33_554_431.5];
+        let zs = [0.0, -30.75, 4096.5, -33_554_432.25];
+        let xz = noise.noise_xz_simd(f64x4::from_array(xs), f64x4::from_array(zs));
+        let xy = noise.noise_xy_simd(f64x4::from_array(xs), f64x4::from_array(zs));
+        for lane in 0..4 {
+            assert_eq!(
+                xz[lane].to_bits(),
+                noise.noise_xz(xs[lane], zs[lane]).to_bits()
+            );
+            assert_eq!(
+                xy[lane].to_bits(),
+                noise.noise_xy(xs[lane], zs[lane]).to_bits()
+            );
         }
     }
 
