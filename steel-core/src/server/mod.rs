@@ -304,7 +304,7 @@ pub async fn test_server_with_worlds_and_config(
         pending_world_changes: SyncMutex::new(Vec::new()),
         pending_domain_switches: SyncMutex::new(Vec::new()),
         player_idle_timeout: AtomicI32::new(0),
-        access_control: AccessControl::new(),
+        access_control: AccessControl::transient(),
         save_lock: Arc::new(AsyncMutex::new(false)),
         build_commit: "test",
     }))
@@ -685,17 +685,67 @@ impl Server {
     }
 
     /// Creates a new server and atomically merges startup command extensions after built-ins.
+    pub async fn new_with_commands(
+        chunk_runtime: Arc<Runtime>,
+        cancel_token: CancellationToken,
+        config: RuntimeConfig,
+        worlds_config: WorldsConfig,
+        permissions: PermissionManager,
+        command_registry: CommandRegistry,
+        build_commit: &'static str,
+    ) -> Result<Self, String> {
+        Self::new_inner(
+            chunk_runtime,
+            cancel_token,
+            config,
+            worlds_config,
+            permissions,
+            command_registry,
+            AccessControl::new(),
+            build_commit,
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn new_with_access_control(
+        chunk_runtime: Arc<Runtime>,
+        cancel_token: CancellationToken,
+        config: RuntimeConfig,
+        worlds_config: WorldsConfig,
+        permissions: PermissionManager,
+        access_control: AccessControl,
+        build_commit: &'static str,
+    ) -> Result<Self, String> {
+        Self::new_inner(
+            chunk_runtime,
+            cancel_token,
+            config,
+            worlds_config,
+            permissions,
+            CommandRegistry::new(),
+            access_control,
+            build_commit,
+        )
+        .await
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "server initialization takes explicit dependencies rather than global config"
+    )]
     #[expect(
         clippy::too_many_lines,
         reason = "server initialization is a single cohesive flow"
     )]
-    pub async fn new_with_commands(
+    async fn new_inner(
         chunk_runtime: Arc<Runtime>,
         cancel_token: CancellationToken,
         config: RuntimeConfig,
         worlds_config: WorldsConfig,
         mut permissions: PermissionManager,
         command_registry: CommandRegistry,
+        access_control: AccessControl,
         build_commit: &'static str,
     ) -> Result<Self, String> {
         validate_login_security(
@@ -891,7 +941,6 @@ impl Server {
             .map(ToString::to_string)
             .collect::<Vec<_>>();
 
-        let access_control = AccessControl::new();
         access_control.load_all();
 
         // Steel finishes the initial attempt before opening its listener, except offline,
