@@ -372,22 +372,151 @@ impl SkyLightPropagationContext<'_, '_, '_> {
         highest_section: i32,
         neighbor_lowest_source_ys: &NeighborLowestSkySources,
     ) {
+        use LightAxisDirection::{NegativeX, NegativeY, NegativeZ, PositiveX, PositiveZ};
+
         let section_min_x = chunk_pos.0.x << 4;
         let section_min_z = chunk_pos.0.y << 4;
-        let start_y = (highest_section << 4) | 15;
+        let top_y = ((highest_section << 4) | 15) + 1;
 
-        for z in 0..CHUNK_EDGE {
-            for x in 0..CHUNK_EDGE {
-                self.try_propagate_skylight_inner(
-                    section_min_x + x as i32,
-                    start_y + 1,
-                    section_min_z + z as i32,
-                    false,
-                    None,
-                    Some(neighbor_lowest_source_ys),
-                );
+        // Pass 1: write level 15 down every sunlit column and record each column's
+        // lowest sunlit Y without enqueueing interior sky-to-sky entries.
+        let mut lowest_ys = [[top_y + 1; CHUNK_EDGE]; CHUNK_EDGE];
+        for (z, row) in lowest_ys.iter_mut().enumerate() {
+            for (x, slot) in row.iter_mut().enumerate() {
+                *slot =
+                    self.seed_sky_column(section_min_x + x as i32, top_y, section_min_z + z as i32);
             }
         }
+
+        // Pass 2: enqueue only frontier sky sources — downward at a column's own
+        // lowest sunlit Y, and horizontally only where a neighbor column is shadowed.
+        let last = CHUNK_EDGE - 1;
+        for z in 0..CHUNK_EDGE {
+            for x in 0..CHUNK_EDGE {
+                let own_lowest = lowest_ys[z][x];
+                if own_lowest > top_y {
+                    continue;
+                }
+
+                let east_lowest = if x < last {
+                    lowest_ys[z][x + 1]
+                } else {
+                    neighbor_lowest_source_ys[usize::from(PositiveX.bit_index())][z]
+                };
+                let west_lowest = if x > 0 {
+                    lowest_ys[z][x - 1]
+                } else {
+                    neighbor_lowest_source_ys[usize::from(NegativeX.bit_index())][z]
+                };
+                let south_lowest = if z < last {
+                    lowest_ys[z + 1][x]
+                } else {
+                    neighbor_lowest_source_ys[usize::from(PositiveZ.bit_index())][x]
+                };
+                let north_lowest = if z > 0 {
+                    lowest_ys[z - 1][x]
+                } else {
+                    neighbor_lowest_source_ys[usize::from(NegativeZ.bit_index())][x]
+                };
+
+                let max_neighbor_lowest = east_lowest
+                    .max(west_lowest)
+                    .max(south_lowest)
+                    .max(north_lowest);
+                let mut y = top_y.min((max_neighbor_lowest - 1).max(own_lowest));
+                let world_x = section_min_x + x as i32;
+                let world_z = section_min_z + z as i32;
+
+                while y >= own_lowest {
+                    let current_pos = BlockPos::new(world_x, y, world_z);
+                    let section_pos = SectionPos::from_block_pos(current_pos);
+                    if !self.light.has_non_missing_section(section_pos) {
+                        y = (y & !15) - 1;
+                        continue;
+                    }
+
+                    let mut directions = if y == own_lowest {
+                        LightDirectionSet::only(NegativeY)
+                    } else {
+                        LightDirectionSet::empty()
+                    };
+                    if y < east_lowest {
+                        directions = directions.with(PositiveX);
+                    }
+                    if y < west_lowest {
+                        directions = directions.with(NegativeX);
+                    }
+                    if y < south_lowest {
+                        directions = directions.with(PositiveZ);
+                    }
+                    if y < north_lowest {
+                        directions = directions.with(NegativeZ);
+                    }
+
+                    let current_state = self.block_state(current_pos);
+                    self.enqueue_increase(
+                        current_pos,
+                        MAX_LIGHT_LEVEL,
+                        directions,
+                        Self::shape_flags(current_state),
+                    );
+                    y -= 1;
+                }
+            }
+        }
+    }
+
+    /// Writes `MAX_LIGHT_LEVEL` down a single sky column starting at `top_y`
+    /// and returns the lowest sunlit Y reached (or `top_y + 1` if blocked immediately).
+    fn seed_sky_column(&mut self, x: i32, top_y: i32, z: i32) -> i32 {
+        if self.get_light_level_extruded(BlockPos::new(x, top_y + 1, z)) != MAX_LIGHT_LEVEL {
+            return top_y + 1;
+        }
+
+        let chunk_pos = ChunkPos::new(
+            SectionPos::block_to_section_coord(x),
+            SectionPos::block_to_section_coord(z),
+        );
+        self.check_missing_section(chunk_pos, SectionPos::block_to_section_coord(top_y), false);
+
+        let min_y = self.layout.range().min_section_y() << 4;
+        let mut above_state = self.block_state(BlockPos::new(x, top_y + 1, z));
+        let mut lowest = top_y + 1;
+        let mut y = top_y;
+
+        while y >= min_y {
+            if (y & 15) == 15 {
+                self.check_missing_section(chunk_pos, SectionPos::block_to_section_coord(y), false);
+            }
+
+            let current_pos = BlockPos::new(x, y, z);
+            let current_state = self.block_state(current_pos);
+            let opacity = current_state.get_light_dampening();
+            if get_light_block_into(above_state, current_state, Direction::Down, opacity)
+                == LIGHT_BLOCKED
+                || opacity > 0
+            {
+                break;
+            }
+
+            let section_pos = SectionPos::from_block_pos(current_pos);
+            if self.light.has_non_missing_section(section_pos) {
+                let Some(cached_block) = self.layout.cached_block(current_pos) else {
+                    break;
+                };
+                self.light.set(cached_block, MAX_LIGHT_LEVEL);
+                above_state = current_state;
+                lowest = y;
+                y -= 1;
+            } else {
+                let section_bottom = y & !15;
+                lowest = section_bottom;
+                above_state = Self::air();
+                y = section_bottom - 1;
+            }
+        }
+
+        lowest
     }
 
     fn try_propagate_skylight_delayed(
@@ -398,14 +527,7 @@ impl SkyLightPropagationContext<'_, '_, '_> {
         extrude_initialized: bool,
         delayed_increases: &mut Vec<PackedLightQueueEntry>,
     ) -> i32 {
-        self.try_propagate_skylight_inner(
-            x,
-            y,
-            z,
-            extrude_initialized,
-            Some(delayed_increases),
-            None,
-        )
+        self.try_propagate_skylight_inner(x, y, z, extrude_initialized, Some(delayed_increases))
     }
 
     fn try_propagate_skylight_inner(
@@ -415,7 +537,6 @@ impl SkyLightPropagationContext<'_, '_, '_> {
         z: i32,
         extrude_initialized: bool,
         mut delayed_increases: Option<&mut Vec<PackedLightQueueEntry>>,
-        neighbor_lowest_source_ys: Option<&NeighborLowestSkySources>,
     ) -> i32 {
         if self.get_light_level_extruded(BlockPos::new(x, y + 1, z)) != MAX_LIGHT_LEVEL {
             return y;
@@ -458,15 +579,10 @@ impl SkyLightPropagationContext<'_, '_, '_> {
                 let Some(cached_block) = self.layout.cached_block(current_pos) else {
                     break;
                 };
-                let directions = neighbor_lowest_source_ys.map_or(
-                    LightDirectionSet::all_except(LightAxisDirection::PositiveY),
-                    |lowest_source_ys| Self::sky_source_directions(current_pos, lowest_source_ys),
-                );
-
                 let increase_entry = self.enqueue_increase(
                     current_pos,
                     MAX_LIGHT_LEVEL,
-                    directions,
+                    LightDirectionSet::all_except(LightAxisDirection::PositiveY),
                     Self::shape_flags(current_state),
                 );
 
@@ -488,39 +604,6 @@ impl SkyLightPropagationContext<'_, '_, '_> {
         }
 
         y
-    }
-
-    fn sky_source_directions(
-        pos: BlockPos,
-        neighbor_lowest_source_ys: &NeighborLowestSkySources,
-    ) -> LightDirectionSet {
-        use LightAxisDirection::{NegativeX, NegativeY, NegativeZ, PositiveX, PositiveZ};
-
-        let local = SectionPos::section_relative_pos(pos);
-        let x = usize::from(local.x());
-        let z = usize::from(local.z());
-        let last = CHUNK_EDGE - 1;
-
-        if (1..last).contains(&x) && (1..last).contains(&z) {
-            return LightDirectionSet::all_except(LightAxisDirection::PositiveY);
-        }
-
-        let mut directions = LightDirectionSet::only(NegativeY);
-        for (direction, at_edge, along_edge) in [
-            (PositiveX, x == last, z),
-            (NegativeX, x == 0, z),
-            (PositiveZ, z == last, x),
-            (NegativeZ, z == 0, x),
-        ] {
-            if !at_edge
-                || pos.y()
-                    < neighbor_lowest_source_ys[usize::from(direction.bit_index())][along_edge]
-            {
-                directions = directions.with(direction);
-            }
-        }
-
-        directions
     }
 
     fn initialize_changed_sections(&mut self, chunk_pos: ChunkPos, positions: &[BlockPos]) {
