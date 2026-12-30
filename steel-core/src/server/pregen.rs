@@ -460,7 +460,7 @@ async fn generate_pregen(
     }
 
     release_all_windows(world, &mut active_windows);
-    peak_unloading_chunks = peak_unloading_chunks.max(world.chunk_map.unloading_chunks.len());
+    peak_unloading_chunks = peak_unloading_chunks.max(pregen_unload_backlog(world));
     log::info!("Pregeneration peak unload backlog: {peak_unloading_chunks} chunks");
     Ok(())
 }
@@ -507,7 +507,9 @@ fn step_pregen_scheduling(
 ) {
     world.chunk_map.broadcast_changed_chunks();
     world.chunk_map.advance_scheduling();
-    let unloading = world.chunk_map.unloading_chunks.len();
+    world.process_pending_entity_loads();
+    world.process_entity_unloads();
+    let unloading = pregen_unload_backlog(world);
     *peak_unloading_chunks = (*peak_unloading_chunks).max(unloading);
     if *unload_backpressure && unloading <= PREGEN_UNLOAD_BACKPRESSURE_LOW {
         *unload_backpressure = false;
@@ -520,6 +522,14 @@ fn step_pregen_scheduling(
             "Pregen unload backpressure active: unloading_chunks={unloading}, high_watermark={PREGEN_UNLOAD_BACKPRESSURE_HIGH}, low_watermark={PREGEN_UNLOAD_BACKPRESSURE_LOW}",
         );
     }
+}
+
+fn pregen_unload_backlog(world: &World) -> usize {
+    world
+        .chunk_map
+        .unloading_chunks
+        .len()
+        .max(world.entity_manager().chunks_to_unload_len())
 }
 
 fn total_chunks(side_length: i32) -> usize {
@@ -598,6 +608,8 @@ fn release_unneeded_completed_windows(
 fn release_all_windows(world: &Arc<World>, active_windows: &mut Vec<ActivePregenWindow>) {
     active_windows.clear();
     world.chunk_map.advance_scheduling();
+    world.process_pending_entity_loads();
+    world.process_entity_unloads();
 }
 
 #[cfg(test)]
@@ -658,5 +670,115 @@ mod tests {
         // (up to 5120), then stops so old windows drain and unload instead of pinning the map.
         assert!(should_open_next_window(4096, 40, 4096, 5120));
         assert!(!should_open_next_window(5120, 40, 4096, 5120));
+    }
+
+    #[test]
+    fn pregen_scheduling_drains_entity_loads_and_unloads_released_windows() {
+        use std::{
+            fs, process,
+            sync::atomic::{AtomicU64, Ordering},
+            thread,
+        };
+
+        use glam::DVec3;
+
+        use steel_registry::{init_vanilla_registry, vanilla_entities};
+
+        use crate::{
+            behavior::init_behaviors,
+            entity::{
+                RemovalReason, SharedEntity, entities::PigEntity, init_entities, next_entity_id,
+                prelude::*,
+            },
+            test_support::{fresh_disk_test_world, save_and_close_world},
+        };
+
+        static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+        init_vanilla_registry();
+        init_behaviors();
+        init_entities();
+
+        let dir = env::temp_dir().join(format!(
+            "steel-pregen-entity-unload-{}-{}",
+            process::id(),
+            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let world =
+            fresh_disk_test_world("pregen_entity_unload", dir.to_string_lossy().into_owned());
+        let pos = ChunkPos::new(0, 0);
+        let window = PregenWindow {
+            min_x: pos.0.x,
+            max_x: pos.0.x,
+            min_z: pos.0.y,
+            max_z: pos.0.y,
+        };
+        let mut active_windows = vec![ActivePregenWindow::new(&world, window)];
+        let mut unload_backpressure = false;
+        let mut peak_unloading_chunks = 0usize;
+
+        for _ in 0..5_000 {
+            step_pregen_scheduling(&world, &mut unload_backpressure, &mut peak_unloading_chunks);
+            if active_windows[0]
+                .poll()
+                .expect("pregen window should load without error")
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(active_windows[0].ready, "pregen window should reach Full");
+
+        let pig: SharedEntity = PigEntity::new(
+            &vanilla_entities::PIG,
+            next_entity_id(),
+            DVec3::new(4.5, 64.0, 4.5),
+            Arc::downgrade(&world),
+        );
+        let pig_uuid = pig.uuid();
+        world
+            .try_add_entity(Arc::clone(&pig))
+            .expect("pig should register in pregenerated chunk");
+
+        release_all_windows(&world, &mut active_windows);
+        for _ in 0..5_000 {
+            if pig.is_removed() && world.entity_manager().chunks_to_unload_len() == 0 {
+                break;
+            }
+            step_pregen_scheduling(&world, &mut unload_backpressure, &mut peak_unloading_chunks);
+            thread::sleep(Duration::from_millis(1));
+        }
+
+        assert!(
+            pig.is_removed(),
+            "released pregen window mob must be unloaded during pregeneration"
+        );
+        assert_eq!(pig.removal_reason(), Some(RemovalReason::UnloadedToChunk));
+        assert!(world.get_entity_by_uuid(&pig_uuid).is_none());
+        assert_eq!(world.entity_manager().count(), 0);
+        assert_eq!(world.entity_manager().chunks_to_unload_len(), 0);
+
+        let mut reloaded_windows = vec![ActivePregenWindow::new(&world, window)];
+        for _ in 0..5_000 {
+            step_pregen_scheduling(&world, &mut unload_backpressure, &mut peak_unloading_chunks);
+            let _ = reloaded_windows[0]
+                .poll()
+                .expect("reopened pregen window should load without error");
+            if reloaded_windows[0].ready && world.entity_manager().is_chunk_loaded(pos) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+
+        assert!(
+            world.get_entity_by_uuid(&pig_uuid).is_some(),
+            "unloaded pregen mob must persist to entity storage and reload via pregen scheduling"
+        );
+
+        release_all_windows(&world, &mut reloaded_windows);
+        world
+            .chunk_map
+            .chunk_runtime
+            .block_on(save_and_close_world(&world));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

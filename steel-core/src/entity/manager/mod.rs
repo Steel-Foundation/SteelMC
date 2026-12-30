@@ -860,6 +860,12 @@ impl WorldEntityManager {
         self.state.read().chunks_to_unload.iter().copied().collect()
     }
 
+    /// Returns how many chunk columns are queued for entity unload.
+    #[must_use]
+    pub(crate) fn chunks_to_unload_len(&self) -> usize {
+        self.state.read().chunks_to_unload.len()
+    }
+
     /// Returns all chunk columns that either hold live entities or have a
     /// loaded/pending entity-storage state.
     #[must_use]
