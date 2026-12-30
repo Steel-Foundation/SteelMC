@@ -3,8 +3,8 @@
 //! Vanilla blocks the tick until the search ends. Steel hands out the map at once
 //! and keeps the search in its saved data, so the map stays blank until then. The
 //! item updates when the search finishes in its origin container, when viewed in a
-//! menu, or the next time it is carried or framed, and is discarded when no target
-//! was found.
+//! menu, or the next time it is carried or framed, and becomes an empty map when
+//! no target was found.
 
 use std::{io, slice, sync::Arc};
 
@@ -13,6 +13,7 @@ use steel_registry::{
     item_stack::ItemStack,
     map_decoration_type::MapDecorationTypeRef,
     structure::StructureRef,
+    vanilla_items,
 };
 use steel_utils::{BlockPos, locks::SyncMutex};
 
@@ -138,6 +139,9 @@ impl MapItemSavedData {
     /// Brings a stack of this map up to date with its search. Returns whether the
     /// stack changed.
     pub(crate) fn apply_exploration_result(&self, stack: &mut ItemStack) -> bool {
+        if stack.is_empty() {
+            return false;
+        }
         match &self.exploration {
             Some(Exploration::Found { target, decoration }) => {
                 let is_marked = stack.get(MAP_DECORATIONS).is_some_and(|decorations| {
@@ -155,7 +159,10 @@ impl MapItemSavedData {
                 true
             }
             Some(Exploration::NotFound) => {
-                *stack = ItemStack::empty();
+                // Intentionally diverges from vanilla's discardIfNotValidMap: deleting a map
+                // after the player already saw or took it feels broken, so fall back to an
+                // empty map instead.
+                *stack = ItemStack::with_count(&vanilla_items::MAP, stack.count());
                 true
             }
             Some(Exploration::Searching(_) | Exploration::Drawing(_)) | None => false,
