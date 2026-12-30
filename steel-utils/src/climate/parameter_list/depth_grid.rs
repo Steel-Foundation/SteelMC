@@ -21,7 +21,8 @@ pub(super) struct DepthGrid {
     axes: [AxisLookup; PROJECTED_AXIS_COUNT],
     cells: Box<[Cell]>,
     depths: [Parameter; INDEXED_DEPTH_GROUP_COUNT],
-    direct_leaves: Box<[u16]>,
+    direct_depth_bounds: Option<Parameter>,
+    direct_leaves: Box<[(u16, u16, Parameter)]>,
     leaf_indices: Box<[u16]>,
 }
 
@@ -95,13 +96,17 @@ impl DepthGrid {
 
         let mut boundaries: [Vec<i64>; PROJECTED_AXIS_COUNT] = array::from_fn(|_| Vec::new());
         let mut direct_leaves = Vec::new();
+        let mut direct_min_depth = i64::MAX;
+        let mut direct_max_depth = i64::MIN;
         let mut covered_leaves = Vec::new();
 
         for (rank, &index) in leaf_indices.iter().enumerate() {
             let (point, _) = &values[usize::from(index)];
 
             let Some(group) = depths.iter().position(|&depth| point.depth == depth) else {
-                direct_leaves.push(rank as u16);
+                direct_min_depth = direct_min_depth.min(point.depth.min);
+                direct_max_depth = direct_max_depth.max(point.depth.max);
+                direct_leaves.push((rank as u16, index, point.depth));
                 continue;
             };
 
@@ -110,6 +115,8 @@ impl DepthGrid {
                 boundaries.extend([range.min, range.max]);
             }
         }
+        let direct_depth_bounds = (!direct_leaves.is_empty())
+            .then_some(Parameter::new(direct_min_depth, direct_max_depth));
 
         for points in &mut boundaries {
             points.sort_unstable();
@@ -152,6 +159,7 @@ impl DepthGrid {
             axes,
             cells,
             depths,
+            direct_depth_bounds,
             direct_leaves: direct_leaves.into_boxed_slice(),
             leaf_indices: leaf_indices.into_boxed_slice(),
         })
@@ -235,17 +243,28 @@ impl DepthGrid {
         });
 
         let mut best = (first_dist, first).min((second_dist, second));
-        for &rank in &self.direct_leaves {
-            let index = usize::from(self.leaf_indices[usize::from(rank)]);
-            best = best.min((values[index].0.fitness(target), rank));
+        if let Some(bounds) = self.direct_depth_bounds {
+            let min_depth_dist = bounds.distance(target.depth);
+            if min_depth_dist * min_depth_dist <= best.0 {
+                for &(rank, leaf_index, depth) in &self.direct_leaves {
+                    let d = depth.distance(target.depth);
+                    let d2 = d * d;
+                    if d2 > best.0 || (d2 == best.0 && rank >= best.1) {
+                        continue;
+                    }
+                    let index = usize::from(leaf_index);
+                    best = best.min((values[index].0.fitness(target), rank));
+                }
+            }
         }
 
+        let best_index = usize::from(self.leaf_indices[usize::from(best.1)]);
         if let Some(index) = previous
-            && values[index].0.fitness(target) == best.0
+            && (index == best_index || values[index].0.fitness(target) == best.0)
         {
             return Some(index);
         }
 
-        Some(usize::from(self.leaf_indices[usize::from(best.1)]))
+        Some(best_index)
     }
 }

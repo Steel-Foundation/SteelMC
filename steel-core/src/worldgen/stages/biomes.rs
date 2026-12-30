@@ -2,14 +2,16 @@ use std::array;
 use std::sync::Arc;
 
 use glam::IVec3;
+use smallvec::{SmallVec, smallvec};
 
 use steel_utils::BlockPos;
 
+use crate::chunk::paletted_container::NoiseBiomePalette;
 use crate::chunk::{
     chunk_holder::ChunkHolder, chunk_holder_cache::ChunkHolderCache, chunk_pyramid::ChunkStep,
     status::ChunkStatus,
 };
-use crate::worldgen::biome_zoom::fill_block_biomes;
+use crate::worldgen::biome_zoom::fill_block_biomes_with_uniform;
 use crate::worldgen::generator::ChunkGenerator;
 use crate::worldgen::generator::context::WorldGenContext;
 
@@ -46,6 +48,48 @@ pub(crate) fn upscale(
             (chunk, chunk.noise_biomes())
         })
     });
+
+    let (chunk, _) = &neighbors[1][1];
+    let section_count = chunk.sections().sections.len();
+    let all_have_noise_biomes = neighbors.iter().flatten().all(|(_, nb)| {
+        nb.as_ref()
+            .is_some_and(|nb| nb.sections().len() == section_count)
+    });
+    let uniform_sections: SmallVec<[Option<u16>; 32]> = if all_have_noise_biomes {
+        let section_uniform: SmallVec<[Option<u16>; 32]> = (0..section_count)
+            .map(|section_index| {
+                let mut expected: Option<u16> = None;
+                for row in &neighbors {
+                    for (_, nb) in row {
+                        let nb = nb.as_ref()?;
+                        let NoiseBiomePalette::Homogeneous(biome) = nb.sections()[section_index]
+                        else {
+                            return None;
+                        };
+                        if let Some(prev) = expected {
+                            if prev != biome {
+                                return None;
+                            }
+                        } else {
+                            expected = Some(biome);
+                        }
+                    }
+                }
+                expected
+            })
+            .collect();
+        (0..section_count)
+            .map(|section_index| {
+                let curr = section_uniform[section_index]?;
+                let prev = section_uniform[section_index.saturating_sub(1)]?;
+                let next = section_uniform[(section_index + 1).min(section_count - 1)]?;
+                (prev == curr && next == curr).then_some(curr)
+            })
+            .collect()
+    } else {
+        smallvec![None; section_count]
+    };
+
     let noise_biome = |quart: IVec3| {
         let x = ((quart.x >> 2) - min_x) as usize;
         let z = ((quart.z >> 2) - min_z) as usize;
@@ -58,6 +102,10 @@ pub(crate) fn upscale(
         }
     };
 
-    let (chunk, _) = &neighbors[1][1];
-    fill_block_biomes(chunk, context.world().obfuscated_seed(), noise_biome);
+    fill_block_biomes_with_uniform(
+        chunk,
+        context.world().obfuscated_seed(),
+        &uniform_sections,
+        noise_biome,
+    );
 }
