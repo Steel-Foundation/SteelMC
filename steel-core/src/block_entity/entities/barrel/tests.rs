@@ -522,7 +522,7 @@ fn removing_a_barrel_updates_comparators_reading_through_a_block() {
     use crate::test_support::{fresh_test_world, insert_ready_full_chunk, tick_test_world};
 
     init_vanilla_registry();
-    crate::behavior::init_behaviors();
+    init_behaviors();
     let world_fixture = fresh_test_world("barrel_removal_comparator");
     let world = &world_fixture.world;
     let barrel_pos = BlockPos::new(8, 64, 8);
