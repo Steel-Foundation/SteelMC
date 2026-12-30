@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use steel_registry::{
     equipment::EquipmentSlot, item_stack::ItemStack, menu_type::MenuTypeRef,
-    mob_effect::MobEffectRef,
+    mob_effect::MobEffectRef, recipe::UntypedRecipeRef,
 };
 #[cfg(test)]
 use steel_utils::locks::Shared;
@@ -24,6 +24,7 @@ use crate::inventory::click::{Click, ClickOutcome, SwapTarget, can_item_quick_re
 use crate::inventory::container::Container as _;
 use crate::inventory::container::CraftingContainer;
 use crate::inventory::menu::kinds::InventoryKind;
+use crate::inventory::place_recipe::{self, PlaceOutcome};
 use crate::loot::OperationResult;
 use crate::player::player_inventory::Prediction;
 use crate::{
@@ -183,6 +184,33 @@ impl Menu {
     pub fn click_menu_button(&mut self, button_id: i32, player: &Player) -> bool {
         let Self { behavior, kind, .. } = self;
         kind.click_menu_button(behavior, button_id, player)
+    }
+
+    /// Fills the input slots from the player's inventory for a recipe-book click.
+    /// Does nothing for menus without a recipe book.
+    pub(crate) fn place_recipe(
+        &mut self,
+        recipe: UntypedRecipeRef,
+        use_max_items: bool,
+        player: &Player,
+    ) -> PlaceOutcome {
+        let Some(grid) = self.kind.recipe_grid() else {
+            return PlaceOutcome::Done;
+        };
+        let Ok(mut guard) = self.behavior.lock_all_containers() else {
+            return PlaceOutcome::Done;
+        };
+        let outcome = place_recipe::place_recipe(
+            &self.behavior,
+            &grid,
+            &mut guard,
+            recipe,
+            use_max_items,
+            player,
+            player.game_mode() == GameType::Creative,
+        );
+        self.slots_changed(&mut guard, player);
+        outcome
     }
 
     /// Clears or counts crafting-grid items in the base inventory menu,
