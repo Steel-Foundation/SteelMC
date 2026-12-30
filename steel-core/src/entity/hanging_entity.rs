@@ -3,6 +3,7 @@ use std::ptr;
 use steel_utils::{Direction, WorldAabb};
 
 use super::{Entity, physics_state_for_move};
+use crate::entity::EntityCast as _;
 use crate::physics::{CollisionWorld, WorldCollisionProvider};
 
 /// Attachment geometry shared by item frames and paintings.
@@ -32,7 +33,7 @@ pub trait HangingEntity: Entity {
             return true;
         };
         !world.has_entity_in_aabb_matching(&self.pop_box(), |entity| {
-            entity.as_hanging_entity().is_some_and(|other| {
+            entity.cast::<dyn HangingEntity>().is_some_and(|other| {
                 !ptr::eq(entity, self.as_entity())
                     && ((!allow_intersecting_same_type
                         && entity.entity_type() == self.entity_type())

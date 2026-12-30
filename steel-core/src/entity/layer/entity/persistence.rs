@@ -3,6 +3,9 @@
 use steel_utils::nbt::NbtValueInput as _;
 
 use super::*;
+use crate::entity::Living;
+use crate::entity::layer::AbstractArrowLayer;
+use crate::player::Player;
 
 /// Saving to NBT, spawn data and dropping items.
 ///
@@ -84,11 +87,11 @@ pub trait EntityPersistence: Entity {
         }
 
         self.save_additional(&mut nbt);
-        if let Some(living) = self.as_living_entity() {
+        if let Some(living) = self.cast::<Living<'_>>() {
             living.list_every_attribute(&mut nbt);
         }
 
-        if let Some(player) = self.as_player() {
+        if let Some(player) = self.cast::<Player>() {
             player.save_command_nbt(&mut nbt);
         }
 
@@ -101,7 +104,7 @@ pub trait EntityPersistence: Entity {
             nbt.insert("Passengers", NbtList::Compound(passengers));
         }
 
-        if let Some(player) = self.as_player() {
+        if let Some(player) = self.cast::<Player>() {
             let inventory = player.inventory.lock();
             let selected_item = inventory.get_selected_item();
             if !selected_item.is_empty() {
@@ -259,7 +262,7 @@ pub trait EntityPersistence: Entity {
     /// Returns whether `take` sends the take-item animation packet for this
     /// entity type (`ItemEntity`, `AbstractArrow`, `ExperienceOrb`).
     fn is_takeable(&self) -> bool {
-        self.is_abstract_arrow()
+        self.is_type::<AbstractArrowLayer>()
             || self.downcast_ref::<entities::ItemEntity>().is_some()
             || self
                 .downcast_ref::<entities::ExperienceOrbEntity>()

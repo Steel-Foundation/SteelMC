@@ -180,6 +180,7 @@ impl Server {
             }
         }
         log::info!("Saved {saved} players");
+        self.access_control.save_dirty();
     }
 
     /// The main game tick loop (20 TPS, governed by tick rate manager).

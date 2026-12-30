@@ -14,8 +14,10 @@ use steel_registry::vanilla_entity_data::VehicleEntityData;
 use steel_registry::vanilla_game_events;
 use steel_registry::vanilla_game_rules::{ENTITY_DROPS, MOB_GRIEFING};
 
+use crate::entity::Mob;
 use crate::entity::prelude::*;
 use crate::entity::{DamageSource, Entity, EntityProps, EntityTable, RemovalReason};
+use crate::player::Player;
 use crate::world::{Explosion, World};
 
 const DAMAGE_MULTIPLIER: f32 = 10.0;
@@ -188,7 +190,7 @@ pub fn hurt<E: VehicleEntity>(
     );
 
     let creative_player = source_entity
-        .and_then(|entity| entity.as_player())
+        .and_then(|entity| entity.cast::<Player>())
         .is_some_and(|player| player.abilities.lock().instabuild);
     if (creative_player || !(damage > DESTROY_DAMAGE_THRESHOLD))
         && !entity.should_source_destroy(source)
@@ -206,7 +208,7 @@ pub fn hurt<E: VehicleEntity>(
 pub fn ignore_explosion<E: Entity>(_vehicle: &E, explosion: &dyn Explosion) -> bool {
     explosion
         .indirect_source_entity()
-        .is_some_and(|entity| entity.as_mob().is_some())
+        .is_some_and(EntityCast::is_type::<Mob<'_>>)
         && !explosion.world().get_game_rule(&MOB_GRIEFING)
 }
 

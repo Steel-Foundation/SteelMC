@@ -159,6 +159,8 @@ entity_props! {
     ///
     /// Base entities are not pickable unless a concrete entity type opts in.
     fn is_pickable() -> bool;
+    /// Returns the item stack obtained by middle-clicking this entity.
+    fn get_pick_result() -> Option<ItemStack>;
     /// Returns whether this entity can be attacked.
     ///
     /// Entity types that reject player attacks set this to `false`.
@@ -249,7 +251,7 @@ entity_props! {
     /// effects (hit sound, deflection) when the hit did not hurt.
     fn projectile_receives_side_effects_on_hit(was_hurt: bool) -> bool;
     /// Starts riding `entity_to_ride` if vanilla boarding rules allow it.
-    fn start_riding(entity_to_ride: &SharedEntity) -> bool;
+    fn start_riding(entity_to_ride: &SharedEntity, force: bool) -> bool;
     /// Returns whether this entity can accept `passenger` as a direct passenger.
     fn can_add_passenger(passenger: &dyn Entity) -> bool;
     /// Returns whether this entity can collide with `other`.

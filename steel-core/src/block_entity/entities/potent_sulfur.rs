@@ -24,6 +24,7 @@ use steel_utils::{
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
 use crate::block_entity::{BlockEntity, BlockEntityBase, BlockEntityLifecycleExt as _};
+use crate::entity::Living;
 use crate::entity::MobEffectInstance;
 use crate::entity::prelude::*;
 use crate::fluid::FluidStateExt as _;
@@ -229,7 +230,7 @@ impl PotentSulfurBlockEntity {
             if !entity.can_simulate_movement() {
                 continue;
             }
-            if entity.as_player().is_some_and(Player::is_flying) {
+            if entity.cast::<Player>().is_some_and(Player::is_flying) {
                 continue;
             }
             if entity.is_passenger() {
@@ -263,7 +264,7 @@ impl PotentSulfurBlockEntity {
             if !entity.is_alive() || entity.is_spectator() {
                 continue;
             }
-            let Some(e) = entity.as_living_entity() else {
+            let Some(e) = entity.cast::<Living<'_>>() else {
                 continue;
             };
             let feet = e.position();

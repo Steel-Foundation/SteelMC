@@ -58,16 +58,18 @@ impl CompileEntry for DynamicEntry {
             quality,
             ..
         } = self;
-        let operation = format!(
-            "minecraft:dynamic entry '{name}': context-provided dynamic drops are not implemented"
-        );
-        // TODO: Emit context-provided named dynamic drops when selected, including
-        // decorated-pot sherds, instead of rejecting every dynamic entry.
-        let create = compiler.continuation(quote! { ctx.unsupported(#operation) });
+        let name = identifier(name);
+        let emit = compiler.emit(quote! { item });
+        let create = compiler.continuation(quote! {
+            for item in ctx.dynamic_items(&#name) {
+                #emit?;
+            }
+            Ok(())
+        });
         EntryExpansion::Statements(compiler.push_candidate(
             *weight,
             *quality,
-            quote! { |ctx, _| #create },
+            quote! { |ctx, output| #create },
         ))
     }
 }

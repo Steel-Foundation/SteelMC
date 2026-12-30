@@ -15,6 +15,7 @@ use steel_utils::translations::CHAT_SQUARE_BRACKETS;
 use super::DamageSource;
 use super::source::translated_message;
 use crate::behavior::ITEM_BEHAVIORS;
+use crate::entity::EntityCast as _;
 use crate::entity::{Living, SharedEntity};
 use crate::inventory::equipment::EquipmentSlot;
 
@@ -336,7 +337,7 @@ fn assisted_fall_message(
     message_without_item: &str,
 ) -> TextComponent {
     let mut weapon_name = None;
-    if let Some(living) = attacker_entity.and_then(|entity| entity.as_living_entity()) {
+    if let Some(living) = attacker_entity.and_then(|entity| entity.cast::<Living<'_>>()) {
         living.with_equipment_slot(EquipmentSlot::MainHand, &mut |item| {
             if !item.is_empty() && item.has(CUSTOM_NAME) {
                 weapon_name = Some(ITEM_BEHAVIORS.display_name(item));

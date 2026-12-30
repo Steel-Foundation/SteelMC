@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
 use rand::RngExt;
 
 use steel_macros::block_behavior;
@@ -25,6 +25,8 @@ use crate::behavior::blocks::vegetation::vegetation_block::{
     survival_update_shape, vegetation_can_survive,
 };
 use crate::behavior::{BlockBehavior, BlockPlaceContext, InteractionResult, InventoryAccess};
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 use crate::entity::damage::DamageSource;
 use crate::entity::{Entity, InsideBlockEffectCollector};
 use crate::loot::vanilla_loot_tables;
@@ -189,7 +191,7 @@ impl BlockBehavior for SweetBerryBushBlock {
 
 impl SweetBerryBushBlock {
     fn applies_contact_effects(entity: &dyn Entity) -> bool {
-        entity.is_living_entity()
+        entity.is_type::<Living<'_>>()
             && entity.entity_type() != &vanilla_entities::FOX
             && entity.entity_type() != &vanilla_entities::BEE
     }
@@ -205,7 +207,7 @@ impl SweetBerryBushBlock {
             entity.old_position() - entity.position()
         };
 
-        if movement.x * movement.x + movement.z * movement.z > 0.0
+        if movement.xz().length_squared() > 0.0
             && (movement.x.abs() >= DAMAGE_MOVEMENT_THRESHOLD
                 || movement.z.abs() >= DAMAGE_MOVEMENT_THRESHOLD)
         {

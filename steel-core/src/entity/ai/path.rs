@@ -159,7 +159,7 @@ impl Path {
                 .nodes
                 .iter()
                 .zip(path.nodes.iter())
-                .all(|(left, right)| left.hash() == right.hash())
+                .all(|(left, right)| left.as_block_pos() == right.as_block_pos())
     }
 
     #[must_use]
@@ -583,6 +583,9 @@ mod tests {
         right_node.cost_malus = 8.0;
         let right = Path::new(vec![right_node], BlockPos::new(2, 64, 0), true);
 
+        let other_floor = Path::new(vec![Node::new(0, 320, 0)], BlockPos::new(1, 320, 0), false);
+        assert_eq!(left.nodes()[0].hash(), other_floor.nodes()[0].hash());
+        assert!(!left.same_as(&other_floor));
         assert!(left.same_as(&right));
     }
 

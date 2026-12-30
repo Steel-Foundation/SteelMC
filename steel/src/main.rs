@@ -24,6 +24,7 @@ use steel::config::{self, LogConfig};
 use steel::logger::CommandLogger;
 use steel::{SERVER, SteelServer, logger::LoggerLayer};
 use steel_core::GIT_HASH_SHORT;
+use steel_core::permission::PermissionManager;
 use steel_utils::text::DisplayResolutor;
 #[cfg(all(windows, debug_assertions))]
 use steel_utils::threading::DEBUG_STACK_SIZE;
@@ -341,10 +342,17 @@ async fn run_server(
         });
     }
 
+    let permissions = PermissionManager::new(
+        steel_config.groups.clone(),
+        steel_config.collections.clone(),
+        steel_config.permission_group_store(),
+    );
+
     let mut steel = SteelServer::new(
         Arc::clone(&chunk_runtime),
         cancel_token.clone(),
         steel_config,
+        permissions,
     )
     .await
     .map_err(|e| e.to_string())?;

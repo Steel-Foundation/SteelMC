@@ -21,6 +21,7 @@ use steel_utils::types::Difficulty;
 
 use crate::chunk::chunk_map::ENDER_PEARL_TICKET_TIMEOUT;
 use crate::entity::EntityTable;
+use crate::entity::Living;
 use crate::entity::ProjectileHit;
 use crate::entity::damage::DamageSource;
 use crate::entity::entity;
@@ -93,12 +94,12 @@ impl EnderPearlEntity {
     fn owner_player(&self) -> Option<SharedEntity> {
         self.projectile()
             .owner()
-            .filter(|owner| owner.as_player().is_some())
+            .filter(|owner| owner.is_type::<Player>())
     }
 
     fn deregister_from_owner(&self) {
         if let Some(owner) = self.owner_player()
-            && let Some(player) = owner.as_player()
+            && let Some(player) = owner.cast::<Player>()
         {
             player.deregister_ender_pearl(self);
         }
@@ -114,7 +115,7 @@ impl EnderPearlEntity {
 
         let previous_chunk = ChunkPos::from_entity_pos(self.position());
         let owner = self.owner_player();
-        let owner_player = owner.as_ref().and_then(|owner| owner.as_player());
+        let owner_player = owner.as_ref().and_then(|owner| owner.cast::<Player>());
         if owner_player.is_some_and(|player| {
             !player.is_alive()
                 && !player.has_won_game()
@@ -162,7 +163,7 @@ impl EnderPearlEntity {
             && Self::is_allowed_to_teleport_owner(&owner, &world)
         {
             let teleport_pos = self.old_position();
-            match owner.as_player() {
+            match owner.cast::<Player>() {
                 Some(player) => self.teleport_player(&world, &owner, player, teleport_pos),
                 None => Self::teleport_entity(&world, &owner, teleport_pos),
             }
@@ -179,7 +180,7 @@ impl EnderPearlEntity {
         if !same_world {
             return owner.can_use_portal(true);
         }
-        match owner.as_living_entity() {
+        match owner.cast::<Living<'_>>() {
             Some(living) => living.is_alive() && !living.is_sleeping(),
             None => owner.is_alive(),
         }
@@ -225,7 +226,7 @@ impl EnderPearlEntity {
         };
         if let Some(new_owner) = change_entity_world(Arc::clone(owner), &transition) {
             new_owner.reset_fall_distance();
-            if let Some(living) = new_owner.as_living_entity() {
+            if let Some(living) = new_owner.cast::<Living<'_>>() {
                 living.reset_current_impulse_context();
             }
             let damage = DamageSource::environment(&vanilla_damage_types::ENDER_PEARL);
@@ -247,7 +248,7 @@ impl EnderPearlEntity {
         };
         if let Some(new_owner) = change_entity_world(Arc::clone(owner), &transition) {
             new_owner.reset_fall_distance();
-            if let Some(living) = new_owner.as_living_entity() {
+            if let Some(living) = new_owner.cast::<Living<'_>>() {
                 living.reset_current_impulse_context();
             }
         }

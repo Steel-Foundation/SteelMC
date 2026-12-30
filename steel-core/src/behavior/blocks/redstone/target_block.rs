@@ -14,7 +14,10 @@ use steel_utils::{BlockPos, BlockStateId};
 use crate::behavior::blocks::redstone::{MAX_REDSTONE_SIGNAL, MIN_REDSTONE_SIGNAL};
 use crate::behavior::{BlockBehavior, BlockPlaceContext};
 use crate::entity::Entity;
+use crate::entity::EntityCast as _;
+use crate::entity::layer::AbstractArrowLayer;
 use crate::entity::projectile::Projectile;
+use crate::player::Player;
 use crate::world::{ClipHitResult, LevelReader, SignalQueryContext, World};
 
 const ACTIVATION_TICKS_ARROWS: i32 = 20;
@@ -71,7 +74,7 @@ impl TargetBlock {
             world.schedule_block_tick_default(
                 hit.block_pos,
                 self.block,
-                if entity.is_abstract_arrow() {
+                if entity.is_type::<AbstractArrowLayer>() {
                     ACTIVATION_TICKS_ARROWS
                 } else {
                     ACTIVATION_TICKS_OTHER
@@ -96,7 +99,7 @@ impl BlockBehavior for TargetBlock {
     ) {
         let _strength = self.update_redstone_output(world, state, hit, projectile.entity());
         if let Some(owner) = projectile.projectile_owner()
-            && let Some(player) = owner.as_player()
+            && let Some(player) = owner.cast::<Player>()
         {
             player.award_custom_stat(&vanilla_custom_stats::TARGET_HIT);
             // TODO: The advancement criterion awaits Steel's shared advancement foundations.

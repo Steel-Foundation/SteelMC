@@ -26,7 +26,7 @@ const PLAYER_ACTION_FACTOR: f64 = 1.0;
 /// Returns an entity's velocity in blocks per second; non-player passengers move with
 /// their root vehicle.
 fn kinetic_motion(entity: &dyn Entity) -> DVec3 {
-    let known_speed = if entity.as_player().is_none()
+    let known_speed = if !entity.is_type::<Player>()
         && let Some(root_vehicle) = entity.root_vehicle()
     {
         root_vehicle.known_speed()
@@ -71,7 +71,7 @@ impl Player {
         );
 
         for hit in self.piercing_hit_entities(weapon, &world, ray_look) {
-            let parent = hit.as_part_entity().and_then(PartEntity::parent);
+            let parent = hit.cast::<dyn PartEntity>().and_then(PartEntity::parent);
             let target = parent.unwrap_or(hit);
             if self.living_base.was_recently_stabbed(
                 target.id(),

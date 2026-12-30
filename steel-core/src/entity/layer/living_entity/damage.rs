@@ -2,13 +2,17 @@
 
 use text_components::TextComponent;
 
-use steel_math::round_f32;
+use steel_math::{length_squared_2d, round_f32};
 use steel_registry::data_components::vanilla_components::BLOCKS_ATTACKS;
 
 use super::*;
+use crate::entity::Living;
+use crate::entity::Mob;
+use crate::entity::Projectile;
 use crate::entity::blocks_attacks;
 use crate::entity::damage::{FallLocation, death_message};
 use crate::loot::{LOOT_TABLES, LootContext, LootTableRef, OperationResult};
+use crate::player::Player;
 
 impl Living<'_> {
     /// Returns whether this entity may attack `target`: never a player on
@@ -61,7 +65,7 @@ impl Living<'_> {
         );
         if source
             .causing_entity()
-            .is_some_and(|entity| entity.is_living_entity())
+            .is_some_and(|entity| entity.is_type::<Living<'_>>())
             && self.is_alive()
             && self.living_base().enter_combat(tick_count)
         {
@@ -196,7 +200,7 @@ impl Living<'_> {
         let Some(entity) = source.causing_entity() else {
             return;
         };
-        if entity.is_living_entity() {
+        if entity.is_type::<Living<'_>>() {
             self.set_last_hurt_by_mob(Some(entity));
         }
     }
@@ -207,7 +211,7 @@ impl Living<'_> {
         let Some(entity) = source.causing_entity() else {
             return;
         };
-        if entity.as_player().is_some() {
+        if entity.is_type::<Player>() {
             self.living_base()
                 .set_last_hurt_by_player_entity(entity, 100);
         }
@@ -333,13 +337,13 @@ impl Living<'_> {
             let damage_resisted = old_damage - damage;
             if (0.0..f32::MAX).contains(&damage_resisted) {
                 let stats_to_award = round_f32(damage_resisted * DAMAGE_STAT_SCALE);
-                if let Some(player) = self.as_player() {
+                if let Some(player) = self.cast::<Player>() {
                     player.award_custom_stat_with_count(
                         &vanilla_custom_stats::DAMAGE_RESISTED,
                         stats_to_award,
                     );
                 } else if let Some(damage_causer) = source.causing_entity()
-                    && let Some(player) = damage_causer.as_player()
+                    && let Some(player) = damage_causer.cast::<Player>()
                 {
                     player.award_custom_stat_with_count(
                         &vanilla_custom_stats::DAMAGE_DEALT_RESISTED,
@@ -380,8 +384,8 @@ impl Living<'_> {
     #[must_use]
     pub fn damage_knockback_direction(&self, source: &DamageSource) -> (f64, f64) {
         if let Some(direct_entity) = source.direct_entity()
-            && let Some(projectile) = direct_entity.as_projectile()
-            && let Some(hurt_entity) = self.as_living_entity()
+            && let Some(projectile) = direct_entity.cast::<Projectile<'_>>()
+            && let Some(hurt_entity) = self.cast::<Living<'_>>()
         {
             let (xd, zd) = projectile.horizontal_hurt_knockback_direction(&hurt_entity, source);
             return (-xd, -zd);
@@ -406,7 +410,7 @@ impl Living<'_> {
             return;
         }
 
-        while xd * xd + zd * zd < KNOCKBACK_DIRECTION_EPSILON_SQ {
+        while length_squared_2d(xd, zd) < KNOCKBACK_DIRECTION_EPSILON_SQ {
             xd = (rand::random::<f64>() - rand::random::<f64>()) * 0.01;
             zd = (rand::random::<f64>() - rand::random::<f64>()) * 0.01;
         }
@@ -475,7 +479,7 @@ impl Living<'_> {
             return false;
         };
 
-        if let Some(player) = self.as_player() {
+        if let Some(player) = self.cast::<Player>() {
             player.award_stat(&vanilla_stat_types::ITEM_USED, protection_item.item());
             // TODO: trigger the `used_totem` advancement criterion once advancements exist.
             if protection_item
@@ -487,7 +491,7 @@ impl Living<'_> {
         }
 
         self.set_health(1.0);
-        if let (Some(world), Some(entity)) = (self.level(), self.as_living_entity()) {
+        if let (Some(world), Some(entity)) = (self.level(), self.cast::<Living<'_>>()) {
             for effect in protection.death_effects() {
                 apply_consume_effect(effect, &world, &entity);
             }
@@ -524,7 +528,7 @@ impl Living<'_> {
             let killed_by_player = self.last_hurt_by_player_memory_time() > 0;
             self.drop_from_loot_table(source, killed_by_player);
             self.drop_custom_death_loot(source, killed_by_player);
-            if let Some(mob) = self.as_mob() {
+            if let Some(mob) = self.cast::<Mob<'_>>() {
                 mob.drop_custom_death_loot_mob(source, killed_by_player);
             }
         }
@@ -556,7 +560,7 @@ impl Living<'_> {
     /// set, otherwise the default table for its entity type.
     #[must_use]
     pub fn death_loot_table(&self) -> Option<LootTableRef> {
-        if let Some(mob) = self.as_mob()
+        if let Some(mob) = self.cast::<Mob<'_>>()
             && mob.has_custom_death_loot_table()
         {
             return mob.custom_death_loot_table();
@@ -570,7 +574,8 @@ impl Living<'_> {
     /// Returns the loot-table seed for this entity's death loot, if it's a mob.
     #[must_use]
     pub fn death_loot_table_seed(&self) -> i64 {
-        self.as_mob().map_or(0, |mob| mob.death_loot_table_seed())
+        self.cast::<Mob<'_>>()
+            .map_or(0, |mob| mob.death_loot_table_seed())
     }
 
     /// Rolls and spawns this entity's death-loot drops from its loot table,
@@ -580,10 +585,10 @@ impl Living<'_> {
             return;
         };
         let has_custom_death_loot_table = self
-            .as_mob()
+            .cast::<Mob<'_>>()
             .is_some_and(|mob| mob.has_custom_death_loot_table());
         let Some(loot_table) = self.death_loot_table() else {
-            if has_custom_death_loot_table && let Some(mob) = self.as_mob() {
+            if has_custom_death_loot_table && let Some(mob) = self.cast::<Mob<'_>>() {
                 mob.clear_custom_death_loot_table();
             }
             return;
@@ -600,7 +605,7 @@ impl Living<'_> {
             )
         });
 
-        if has_custom_death_loot_table && let Some(mob) = self.as_mob() {
+        if has_custom_death_loot_table && let Some(mob) = self.cast::<Mob<'_>>() {
             mob.clear_custom_death_loot_table();
         }
 
@@ -684,8 +689,6 @@ impl Living<'_> {
     }
 }
 
-/// `LivingEntity`'s [`EntityProps::hurt`].
-///
 /// `world` is the `ServerLevel` supplied by the vanilla caller. It may
 /// intentionally differ from the entity's attached world.
 pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: f32) -> bool {
@@ -713,9 +716,8 @@ pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: 
     }
 
     let item_in_use = living
-        .living_base()
-        .active_item_use()
-        .filter(|_| living.is_using_item());
+        .is_using_item()
+        .then(|| living.living_base().use_item());
     let damage_blocked = living.apply_item_blocking(world, source, damage);
     damage -= damage_blocked;
     let blocked = damage_blocked > 0.0;
@@ -742,9 +744,9 @@ pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: 
 
     if took_full_damage {
         let mut blocks_attacks = None;
-        if blocked && let Some(active) = item_in_use {
-            living.with_equipment_slot(active.hand().into(), &mut |item| {
-                if !item.is_empty() && item.item() == active.item() {
+        if blocked && let Some(item_in_use) = item_in_use {
+            living.with_equipment_slot(living.get_used_item_hand().into(), &mut |item| {
+                if !item.is_empty() && ItemStack::is_same_item(item, &item_in_use) {
                     blocks_attacks = item.get(BLOCKS_ATTACKS).cloned();
                 }
             });
@@ -780,7 +782,7 @@ pub fn hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: 
     if success {
         living.record_last_damage_source(source);
     }
-    if let Some(player) = living.as_player()
+    if let Some(player) = living.cast::<Player>()
         && damage_blocked > 0.0
         && damage_blocked < DAMAGE_STAT_LIMIT
     {
@@ -815,8 +817,6 @@ fn damage_after_source_effects(living: &Living<'_>, source: &DamageSource, mut d
     damage
 }
 
-/// `LivingEntity`'s [`LivingProps::is_invulnerable_to`].
-///
 /// `world` is vanilla's explicit
 /// `ServerLevel` argument, which the base check does not read.
 pub fn is_invulnerable_to<E: Parts>(entity: &E, _world: &World, source: &DamageSource) -> bool {
@@ -825,18 +825,12 @@ pub fn is_invulnerable_to<E: Parts>(entity: &E, _world: &World, source: &DamageS
         || enchantment_helper::is_immune_to_damage(living, source)
 }
 
-/// `LivingEntity`'s [`LivingProps::hurt_armor`].
-///
 /// Damages equipment that participates in vanilla armor absorption.
 pub const fn hurt_armor<E: Parts>(_entity: &E, _source: &DamageSource, _damage: f32) {}
 
-/// `LivingEntity`'s [`LivingProps::hurt_helmet`].
-///
 /// Damages a worn helmet; base living entities do not.
 pub const fn hurt_helmet<E: Parts>(_entity: &E, _source: &DamageSource, _damage: f32) {}
 
-/// `LivingEntity`'s [`LivingProps::actually_hurt`].
-///
 /// Applies damage after vanilla reductions.
 pub fn actually_hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource, amount: f32) {
     let living = &entity.living();
@@ -853,7 +847,7 @@ pub fn actually_hurt<E: Parts>(entity: &E, world: &World, source: &DamageSource,
     let absorbed_damage = original_damage - damage;
     if (0.0..f32::MAX).contains(&absorbed_damage)
         && let Some(damage_causer) = source.causing_entity()
-        && let Some(player) = damage_causer.as_player()
+        && let Some(player) = damage_causer.cast::<Player>()
     {
         player.award_custom_stat_with_count(
             &vanilla_custom_stats::DAMAGE_DEALT_ABSORBED,
@@ -875,13 +869,9 @@ pub const fn on_enter_combat<E: Parts>(_entity: &E) {}
 /// Default for entities with no combat-session end notification.
 pub const fn on_leave_combat<E: Parts>(_entity: &E) {}
 
-/// `LivingEntity`'s [`LivingProps::indicate_damage`].
-///
 /// Applies a client-visible damage knockback indication in the given direction.
 pub const fn indicate_damage<E: Parts>(_entity: &E, _xd: f64, _zd: f64) {}
 
-/// `LivingEntity`'s [`LivingProps::hurt_broadcast_chunk`].
-///
 /// Returns the chunk used for vanilla nearby hurt broadcasts.
 #[must_use]
 pub fn hurt_broadcast_chunk<E: Parts>(entity: &E) -> ChunkPos {
@@ -889,8 +879,6 @@ pub fn hurt_broadcast_chunk<E: Parts>(entity: &E) -> ChunkPos {
     ChunkPos::from_entity_pos(living.position())
 }
 
-/// `LivingEntity`'s [`LivingProps::die`].
-///
 /// Processes vanilla living death side effects.
 pub fn die<E: Parts>(this: &E, source: &DamageSource) {
     let living = &this.living();
@@ -907,7 +895,7 @@ pub fn die<E: Parts>(this: &E, source: &DamageSource) {
     // Can't directly use &living for &Living<'_>, as the compiler doesn't know if it's Sized.
     // Using a function meant for getting &Living<'_> directly works well here.
     if let Some(world) = living.level()
-        && let Some(self_entity) = living.as_living_entity()
+        && let Some(self_entity) = living.cast::<Living<'_>>()
     {
         let source_entity = source.causing_entity();
         if source_entity.is_none_or(|entity| entity.killed_entity(&world, &self_entity, source)) {
@@ -921,8 +909,6 @@ pub fn die<E: Parts>(this: &E, source: &DamageSource) {
     living.set_pose(EntityPose::Dying);
 }
 
-/// `LivingEntity`'s [`LivingProps::handle_killing_blow`].
-///
 /// Runs vanilla `LivingEntity.handleKillingBlow`.
 ///
 /// Vanilla's body is `this.dead = true`, which [`Living::die`] has already done
@@ -931,21 +917,18 @@ pub fn die<E: Parts>(this: &E, source: &DamageSource) {
 /// dying state here instead of falling over.
 pub const fn handle_killing_blow<E: Parts>(_entity: &E) {}
 
-/// `LivingEntity`'s [`LivingProps::should_drop_loot`]: not a baby, and the
-/// mob-drops game rule allows it.
+/// Non babies drop loot when the mob drops game rule allows it.
 pub fn should_drop_loot<E: Parts>(entity: &E, world: &World) -> bool {
     let living = &entity.living();
     !living.is_baby() && world.get_game_rule(&MOB_DROPS)
 }
 
-/// `LivingEntity`'s [`LivingProps::should_drop_experience`]: not a baby.
+/// Non babies drop experience.
 pub fn should_drop_experience<E: Parts>(entity: &E) -> bool {
     let living = &entity.living();
     !living.is_baby()
 }
 
-/// `LivingEntity`'s [`LivingProps::is_always_experience_dropper`].
-///
 /// Returns whether this entity always drops experience regardless of the
 /// player-kill requirement; false by default.
 #[must_use]
@@ -953,8 +936,6 @@ pub const fn is_always_experience_dropper<E: Parts>(_entity: &E) -> bool {
     false
 }
 
-/// `LivingEntity`'s [`LivingProps::drop_custom_death_loot`].
-///
 /// Custom death loot for living entities that are not mobs.
 pub const fn drop_custom_death_loot<E: Parts>(
     _entity: &E,
@@ -963,8 +944,6 @@ pub const fn drop_custom_death_loot<E: Parts>(
 ) {
 }
 
-/// `LivingEntity`'s [`LivingProps::absorption_amount`].
-///
 /// Gets the absorption amount (extra health from effects like absorption).
 #[must_use]
 pub fn absorption_amount<E: Parts>(entity: &E) -> f32 {
@@ -972,8 +951,6 @@ pub fn absorption_amount<E: Parts>(entity: &E) -> f32 {
     living.living_base().absorption_amount()
 }
 
-/// `LivingEntity`'s [`LivingProps::set_absorption_amount`].
-///
 /// Sets the absorption amount.
 pub fn set_absorption_amount<E: Parts>(entity: &E, amount: f32) {
     let living = &entity.living();
@@ -1002,7 +979,7 @@ fn death_loot_items_with_rng(
     let direct_equipment = direct_entity.and_then(loot_equipment);
     let luck = last_damage_player
         .as_ref()
-        .and_then(|player| player.as_living_entity())
+        .and_then(|player| player.cast::<Living<'_>>())
         .map_or(0.0, |player| player.luck());
     let last_damage_player_equipment = last_damage_player.as_deref().and_then(loot_equipment);
     let this_entity = entity_loot_ref(entity.as_entity(), Some(&this_equipment));

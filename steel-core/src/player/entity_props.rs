@@ -6,6 +6,7 @@ use super::*;
 use crate::entity::entity;
 use crate::entity::prelude::*;
 use crate::entity::{EntityTable, RiderMove};
+use crate::player::Player;
 
 const DIMENSION_CHANGE_COOLDOWN_TICKS: i32 = 10;
 const MIN_TRACKED_FALL_DISTANCE: f64 = 2.0;
@@ -280,14 +281,14 @@ impl Player {
         )
     }
 
-    fn entity_start_riding(&self, entity_to_ride: &SharedEntity) -> bool {
+    fn entity_start_riding(&self, entity_to_ride: &SharedEntity, force: bool) -> bool {
         let Some(world) = self.level() else {
             return false;
         };
         let Some(passenger) = world.get_entity_by_id(self.id()) else {
             return false;
         };
-        if !start_riding_entities(&passenger, entity_to_ride) {
+        if !start_riding_entities(&passenger, entity_to_ride, force) {
             return false;
         }
 
@@ -404,7 +405,7 @@ impl Player {
         if self.id() != victim.id() {
             // TODO: Trigger advancement criteria.
             // TODO: Increment the score of some objectives of this player.
-            self.award_custom_stat(if victim.as_player().is_some() {
+            self.award_custom_stat(if victim.is_type::<Player>() {
                 &vanilla_custom_stats::PLAYER_KILLS
             } else {
                 &vanilla_custom_stats::MOB_KILLS

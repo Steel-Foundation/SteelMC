@@ -1,6 +1,8 @@
 use std::ops::Add;
 use std::sync::Arc;
 
+use glam::Vec3Swizzles;
+
 use steel_math::{round_f32, trig};
 use steel_protocol::packets::game::CAnimate;
 use steel_registry::particle_type::ParticleData;
@@ -20,6 +22,8 @@ use super::{
     WorldAabb, enchantment_helper, piercing_ray_hits, sound_events, vanilla_attributes,
     vanilla_damage_types, vanilla_entities,
 };
+use crate::entity::Living;
+use crate::entity::Projectile;
 use crate::entity::prelude::*;
 use crate::entity::{DAMAGE_STAT_SCALE, EntityReference, PartEntity, ProjectileDeflection};
 use crate::player::food_data::food_constants;
@@ -80,7 +84,7 @@ impl Player {
         .component()
     }
 
-    fn eye_position(&self) -> DVec3 {
+    pub(super) fn eye_position(&self) -> DVec3 {
         let position = self.position();
         DVec3::new(position.x, self.eye_y(), position.z)
     }
@@ -197,7 +201,7 @@ impl Player {
             let yaw_radians = self.rotation().0.to_radians();
             let yaw_sin = f64::from(trig::sin(yaw_radians));
             let yaw_cos = f64::from(trig::cos(yaw_radians));
-            if let Some(living_target) = entity.as_living_entity() {
+            if let Some(living_target) = entity.cast::<Living<'_>>() {
                 living_target.knockback(knockback_amount, yaw_sin, -yaw_cos);
             } else {
                 entity.push_impulse(DVec3::new(
@@ -352,7 +356,7 @@ impl Player {
         }
         target.can_be_hit_by_projectile()
             && target
-                .as_player()
+                .cast::<Player>()
                 .is_none_or(|target_player| self.can_harm_player(target_player))
             && !self.is_passenger_of_same_vehicle(target)
     }
@@ -422,7 +426,7 @@ impl Player {
             enchantment_helper::modify_damage(&weapon, &enchantment_context, base_damage)
                 - base_damage;
         // A charge with the actively used item is not scaled by attack strength.
-        if self.active_item_use_hand() != Some(hand) {
+        if self.living().active_item_use_hand() != Some(hand) {
             let attack_strength_scale = self.attack_strength_scale(0.5);
             magic_boost *= attack_strength_scale;
             base_damage *= Self::base_damage_scale_factor(attack_strength_scale);
@@ -432,7 +436,7 @@ impl Player {
         }
 
         let old_entity_living_health = entity
-            .as_living_entity()
+            .cast::<Living<'_>>()
             .map_or(0.0, |living| living.health());
         let old_movement = entity.velocity();
         let was_hurt = deals_damage
@@ -497,7 +501,7 @@ impl Player {
         {
             return false;
         }
-        let Some(projectile) = entity.as_projectile() else {
+        let Some(projectile) = entity.cast::<Projectile<'_>>() else {
             return false;
         };
         let owner: SharedEntity = Arc::<Player>::clone(self);
@@ -584,7 +588,7 @@ impl Player {
         );
 
         let old_entity_living_health = entity
-            .as_living_entity()
+            .cast::<Living<'_>>()
             .map_or(0.0, |living| living.health());
 
         let old_movement = entity.velocity();
@@ -632,7 +636,7 @@ impl Player {
             && !self.is_in_water()
             && !self.is_mobility_restricted()
             && !self.is_passenger()
-            && target.as_living_entity().is_some()
+            && target.is_type::<Living<'_>>()
             && !self.living().is_sprinting()
     }
 
@@ -652,8 +656,7 @@ impl Player {
         }
 
         let known_movement = self.known_movement();
-        let approximate_speed_sq =
-            known_movement.x * known_movement.x + known_movement.z * known_movement.z;
+        let approximate_speed_sq = known_movement.xz().length_squared();
         let movement_speed = self
             .living()
             .attributes()
@@ -692,7 +695,7 @@ impl Player {
             SWEEP_AREA_INFLATE_XZ,
         );
         let nearby_entities = world.get_entities_in_aabb_matching(&sweep_area, |nearby| {
-            nearby.as_living_entity().is_some() && !nearby.is_spectator()
+            nearby.is_type::<Living<'_>>() && !nearby.is_spectator()
         });
         let position = self.position();
         for nearby in nearby_entities {
@@ -700,11 +703,11 @@ impl Player {
                 || nearby.id() == target.id()
                 || self.is_allied_to(nearby.as_ref())
                 || nearby.is_marker_armor_stand()
-                || nearby.distance_to_sqr(position) >= SWEEP_MAX_DISTANCE_SQ
+                || nearby.position().distance_squared(position) >= SWEEP_MAX_DISTANCE_SQ
             {
                 continue;
             }
-            let Some(living_nearby) = nearby.as_living_entity() else {
+            let Some(living_nearby) = nearby.cast::<Living<'_>>() else {
                 continue;
             };
 
@@ -781,7 +784,7 @@ impl Player {
     ) {
         let entity = target.as_ref();
         // Vanilla hands a part's `parentMob` to the weapon hooks; enchantments keep the part.
-        let parent = entity.as_part_entity().and_then(PartEntity::parent);
+        let parent = entity.cast::<dyn PartEntity>().and_then(PartEntity::parent);
         let hurt_target = parent.as_deref().unwrap_or(entity);
         let post_attack_context = EnchantmentPostAttackContext::new(target, damage_source);
         let item_hurt_enemy = {
@@ -791,7 +794,7 @@ impl Player {
                     return false;
                 }
                 let behavior = ITEM_BEHAVIORS.get_behavior(stack.item());
-                if let Some(living_target) = hurt_target.as_living_entity() {
+                if let Some(living_target) = hurt_target.cast::<Living<'_>>() {
                     behavior.hurt_enemy(stack, &living_target, &self.living());
                 }
                 stack.get_weapon().is_some()
@@ -812,7 +815,7 @@ impl Player {
             return;
         }
 
-        let Some(living_target) = hurt_target.as_living_entity() else {
+        let Some(living_target) = hurt_target.cast::<Living<'_>>() else {
             return;
         };
         let has_infinite_materials = self.has_infinite_materials();
@@ -860,7 +863,7 @@ impl Player {
         if inventory_access.with_item(|item| item.is_empty()) {
             return InteractionResult::Pass;
         }
-        let Some(living_entity) = entity.as_living_entity() else {
+        let Some(living_entity) = entity.cast::<Living<'_>>() else {
             return InteractionResult::Pass;
         };
         let result = living_entity.interact_living_entity_with_equippable(self, hand);
@@ -1011,7 +1014,7 @@ impl Player {
         const PARTICLE_SPREAD_XZ: f64 = 0.1;
         const PARTICLE_SPEED: f64 = 0.2;
 
-        if let Some(entity) = entity.as_living_entity() {
+        if let Some(entity) = entity.cast::<Living<'_>>() {
             let actual_damage = old_entity_living_health - entity.health();
             self.award_custom_stat_with_count(
                 &vanilla_custom_stats::DAMAGE_DEALT,

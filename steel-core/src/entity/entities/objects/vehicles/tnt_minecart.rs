@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use glam::Vec3Swizzles;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 
@@ -10,6 +11,7 @@ use steel_protocol::packets::game::SoundSource;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::fluid::FluidState;
+use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
@@ -25,6 +27,7 @@ use super::abstract_minecart::{
     self, AbstractMinecartBase, AbstractMinecartProps, AbstractMinecartTable,
 };
 use super::vehicle_entity;
+use crate::entity::Projectile;
 use crate::entity::entities::PrimedTntEntity;
 use crate::entity::prelude::*;
 use crate::entity::{
@@ -83,7 +86,6 @@ impl TntMinecartState {
 }
 
 /// A minecart carrying TNT.
-// TODO: implement getPickResult.
 #[entity_behavior(class = "MinecartTNT")]
 #[derive(Entity)]
 #[entity(save = Self::save_tnt, load = Self::load_tnt)]
@@ -145,6 +147,7 @@ impl EntityTable for TntMinecartEntity {
     // `AbstractArrow`, with power from the arrow's velocity, once arrows exist.
     const ENTITY: EntityProps<Self> = EntityProps {
         tick: Self::entity_tick,
+        get_pick_result: |_| Some(ItemStack::new(&vanilla_items::TNT_MINECART)),
         cause_fall_damage: Self::entity_cause_fall_damage,
         block_explosion_resistance: Self::entity_block_explosion_resistance,
         should_block_explode: Self::entity_should_block_explode,
@@ -252,7 +255,7 @@ impl TntMinecartEntity {
 
     fn damage_source_ignites_tnt(source: &DamageSource) -> bool {
         if let Some(direct) = source.direct_entity()
-            && direct.as_projectile().is_some()
+            && direct.is_type::<Projectile<'_>>()
         {
             return direct.is_on_fire();
         }
@@ -261,7 +264,7 @@ impl TntMinecartEntity {
 
     fn horizontal_velocity_sqr(&self) -> f64 {
         let velocity = self.velocity();
-        velocity.x * velocity.x + velocity.z * velocity.z
+        velocity.xz().length_squared()
     }
 
     fn is_explosive_horizontal_velocity(velocity_sqr: f64) -> bool {

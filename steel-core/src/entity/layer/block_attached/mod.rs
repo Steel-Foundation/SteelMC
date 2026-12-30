@@ -15,6 +15,7 @@ use steel_registry::vanilla_game_events;
 use steel_registry::vanilla_game_rules::MOB_GRIEFING;
 use steel_utils::BlockPos;
 
+use crate::entity::Mob;
 use crate::entity::component::Has;
 use crate::entity::damage::DamageSource;
 use crate::entity::prelude::*;
@@ -23,6 +24,7 @@ use crate::entity::{
 };
 use crate::physics::MoveResult;
 use crate::physics::MoverType;
+use crate::player::Player;
 use crate::world::{Explosion, World};
 pub(crate) use component::BlockAttachment;
 
@@ -107,7 +109,7 @@ pub fn tick<E: BlockAttached>(entity: &E) {
 
 /// `BlockAttachedEntity`'s [`EntityProps::skip_attack_interaction`].
 pub fn skip_attack_interaction<E: BlockAttached>(entity: &E, source: &SharedEntity) -> bool {
-    let Some(player) = source.as_player() else {
+    let Some(player) = source.cast::<Player>() else {
         return false;
     };
     let Some(world) = entity.level() else {
@@ -129,7 +131,9 @@ pub fn hurt<E: BlockAttached>(
         return false;
     }
     let causing_entity = source.causing_entity().map(AsRef::as_ref);
-    if !world.get_game_rule(&MOB_GRIEFING) && causing_entity.is_some_and(Entity::is_mob) {
+    if !world.get_game_rule(&MOB_GRIEFING)
+        && causing_entity.is_some_and(EntityCast::is_type::<Mob<'_>>)
+    {
         return false;
     }
     if !entity.is_removed() {

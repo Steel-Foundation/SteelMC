@@ -15,6 +15,7 @@ use crate::entity::entity::ON_POS_OFFSET;
 use crate::entity::prelude::*;
 use crate::entity::{Entity, Living, SharedEntity};
 use crate::inventory::equipment::EquipmentSlot;
+use crate::player::Player;
 
 /// Vanilla mace item combat behavior.
 #[item_behavior]
@@ -76,7 +77,7 @@ impl MaceItem {
             return false;
         }
         if nearby
-            .as_player()
+            .cast::<Player>()
             .is_some_and(|player| player.has_infinite_materials() && player.is_flying())
         {
             return false;
@@ -105,12 +106,12 @@ impl MaceItem {
             .bounding_box()
             .inflate(Self::SMASH_ATTACK_KNOCKBACK_RADIUS);
         for nearby in world.get_entities_in_aabb_matching(&search_box, |entity| {
-            let Some(nearby) = entity.as_living_entity() else {
+            let Some(nearby) = entity.cast::<Living<'_>>() else {
                 return false;
             };
             Self::should_knockback(attacker, target, &nearby)
         }) {
-            let Some(nearby_living) = nearby.as_living_entity() else {
+            let Some(nearby_living) = nearby.cast::<Living<'_>>() else {
                 continue;
             };
             let direction = nearby_living.position() - target.position();
@@ -125,7 +126,7 @@ impl MaceItem {
                 DVec3::ZERO
             };
             nearby_living.push_impulse(DVec3::new(horizontal.x, 0.7, horizontal.z));
-            if let Some(player) = nearby_living.as_player() {
+            if let Some(player) = nearby_living.cast::<Player>() {
                 player.send_packet(CSetEntityMotion::new(
                     nearby_living.id(),
                     nearby_living.velocity(),
@@ -137,7 +138,7 @@ impl MaceItem {
 
 impl ItemBehavior for MaceItem {
     fn get_item_damage_source(&self, attacker: &SharedEntity) -> Option<DamageSource> {
-        let living = attacker.as_living_entity()?;
+        let living = attacker.cast::<Living<'_>>()?;
         Self::can_smash_attack(&living)
             .then(|| DamageSource::direct(&vanilla_damage_types::MACE_SMASH, Arc::clone(attacker)))
     }
@@ -186,12 +187,12 @@ impl ItemBehavior for MaceItem {
             true,
             Self::calculate_impact_position(attacker),
         );
-        if let Some(player) = attacker.as_player() {
+        if let Some(player) = attacker.cast::<Player>() {
             player.send_packet(CSetEntityMotion::new(attacker.id(), attacker.velocity()));
         }
 
         if target.on_ground()
-            && let Some(player) = attacker.as_player()
+            && let Some(player) = attacker.cast::<Player>()
         {
             player.set_spawn_extra_particles_on_fall(true);
         }

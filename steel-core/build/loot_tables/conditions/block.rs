@@ -1,8 +1,10 @@
+use std::slice;
+
 use serde::Deserialize;
 
 use crate::loot_tables::{
     Compiler, TokenStream, ident,
-    model::{CompileCondition, ItemPredicate, StateProperties},
+    model::{CompileCondition, HolderSet, ItemPredicate, StateProperties},
     quote,
 };
 
@@ -19,9 +21,8 @@ impl CompileCondition for SurvivesExplosion {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MatchBlock {
-    // TODO: Support the full BlockPredicate codec, including holder-set lists,
-    // tags, ranged state properties, and block-entity NBT/component predicates.
-    pub blocks: String,
+    // TODO: Support tags, ranged state properties, and block-entity NBT/component predicates.
+    pub blocks: HolderSet,
     #[serde(default)]
     pub state: StateProperties,
 }
@@ -29,14 +30,23 @@ pub struct MatchBlock {
 impl CompileCondition for MatchBlock {
     fn compile(&self, _compiler: &mut Compiler) -> TokenStream {
         let Self { blocks, state, .. } = self;
-        let block = ident(blocks);
+        let blocks = match blocks {
+            HolderSet::Single(block) => slice::from_ref(block),
+            HolderSet::List(blocks) => blocks.as_slice(),
+        };
+        let blocks = blocks.iter().map(|block| ident(block));
         let properties = state
             .iter()
             .map(|(name, expected)| {
                 quote! { state.get_property_str(#name).is_some_and(|value| value == #expected) }
             })
             .collect::<Vec<_>>();
-        quote! { ctx.block_state.is_some_and(|state| state.get_block() == &steel_registry::vanilla_blocks::#block #(&& #properties)*) }
+        quote! {
+            ctx.block_state.is_some_and(|state| {
+                [#(&steel_registry::vanilla_blocks::#blocks),*].contains(&state.get_block())
+                    #(&& #properties)*
+            })
+        }
     }
 }
 

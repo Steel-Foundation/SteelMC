@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use glam::DVec3;
 
-use steel_math::{trig, vector};
+use steel_math::{length_squared_2d, trig, vector};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{Direction, RailShape};
 use steel_registry::entity_data::EntityPose;
@@ -103,7 +103,7 @@ impl<'a> AbstractMinecart<'a> {
     /// Returns `entity` as a minecart, if it is one.
     #[must_use]
     pub fn of(entity: &'a dyn Entity) -> Option<Self> {
-        let methods = entity.as_abstract_minecart_methods()?;
+        let methods = entity.cast::<dyn AbstractMinecartMethods>()?;
         Some(Self {
             entity,
             base: methods.layer_component(),
@@ -550,7 +550,7 @@ impl AbstractMinecart<'_> {
 
         let mut xa = other.position().x - self.position().x;
         let mut za = other.position().z - self.position().z;
-        let dd = xa * xa + za * za;
+        let dd = length_squared_2d(xa, za);
         if !(dd >= f64::from(MIN_PUSH_DISTANCE_SQUARED)) {
             return;
         }

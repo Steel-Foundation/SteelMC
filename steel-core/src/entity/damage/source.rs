@@ -11,6 +11,7 @@ use steel_registry::{
 };
 
 use crate::behavior::ITEM_BEHAVIORS;
+use crate::entity::EntityCast as _;
 use crate::entity::{Living, SharedEntity, get_kill_credit};
 use crate::inventory::equipment::EquipmentSlot;
 use crate::player::Player;
@@ -115,7 +116,7 @@ impl DamageSource {
     #[must_use]
     pub fn is_creative_player(&self) -> bool {
         self.causing_entity()
-            .and_then(|entity| entity.as_player())
+            .and_then(|entity| entity.cast::<Player>())
             .is_some_and(Player::has_infinite_materials)
     }
 
@@ -183,7 +184,7 @@ impl DamageSource {
         let mut weapon_name = None;
         if let Some(living) = self
             .causing_entity()
-            .and_then(|entity| entity.as_living_entity())
+            .and_then(|entity| entity.cast::<Living<'_>>())
         {
             living.with_equipment_slot(EquipmentSlot::MainHand, &mut |item| {
                 if !item.is_empty() && item.has(CUSTOM_NAME) {
@@ -209,7 +210,7 @@ impl DamageSource {
         match self.damage_type.scaling {
             DamageScaling::Never => false,
             DamageScaling::WhenCausedByLivingNonPlayer => causing_entity.is_some_and(|entity| {
-                entity.as_living_entity().is_some() && entity.as_player().is_none()
+                entity.is_type::<Living<'_>>() && !entity.is_type::<Player>()
             }),
             DamageScaling::Always => true,
         }

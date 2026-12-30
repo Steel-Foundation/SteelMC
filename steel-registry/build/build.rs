@@ -158,6 +158,7 @@ const TIMELINES: &str = "timelines";
 const TIMELINE_TAGS: &str = "timeline_tags";
 const ZOMBIE_NAUTILUS_VARIANTS: &str = "zombie_nautilus_variants";
 const RECIPES: &str = "recipes";
+const SLOT_DISPLAY_TYPES: &str = "slot_display_types";
 const VANILLA_ENTITIES: &str = "entities";
 const ENTITY_DATA: &str = "entity_data";
 const ENTITY_VARIANT_ENUMS: &str = "entity_variant_enums";
@@ -248,6 +249,7 @@ pub fn main() {
         (tags::timeline(), TIMELINE_TAGS),
         (zombie_nautilus_variants::build(), ZOMBIE_NAUTILUS_VARIANTS),
         (recipes::build(), RECIPES),
+        (recipes::slot_display_types(), SLOT_DISPLAY_TYPES),
         (entities::build(), VANILLA_ENTITIES),
         (entity_data::build(), ENTITY_DATA),
         (entity_variant_enums::build(), ENTITY_VARIANT_ENUMS),

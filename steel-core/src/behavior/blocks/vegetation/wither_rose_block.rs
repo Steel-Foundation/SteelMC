@@ -9,6 +9,8 @@ use steel_utils::{BlockPos, BlockStateId, Direction};
 use super::{BlockRef, default_surviving_state, survives_on_tag};
 use crate::behavior::blocks::vegetation::vegetation_block::survival_update_shape;
 use crate::behavior::context::BlockPlaceContext;
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 use crate::entity::damage::DamageSource;
 use crate::entity::{Entity, InsideBlockEffectCollector, MobEffectInstance};
 use crate::world::{LevelReader, ScheduledTickAccess};
@@ -58,7 +60,7 @@ impl BlockBehavior for WitherRoseBlock {
         if world.difficulty() == Difficulty::Peaceful {
             return;
         }
-        let Some(living_entity) = entity.as_living_entity() else {
+        let Some(living_entity) = entity.cast::<Living<'_>>() else {
             return;
         };
         if living_entity.is_invulnerable_to(

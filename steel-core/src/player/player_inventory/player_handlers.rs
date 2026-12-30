@@ -500,8 +500,8 @@ impl Player {
             return;
         };
 
-        if changed && self.active_item_use_hand() == Some(InteractionHand::MainHand) {
-            self.stop_using_item();
+        if changed && self.living().active_item_use_hand() == Some(InteractionHand::MainHand) {
+            self.living().stop_using_item();
         }
         self.reset_last_action_time();
     }

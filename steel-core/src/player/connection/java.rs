@@ -1,5 +1,6 @@
 //! This module contains the `JavaConnection` struct, which is used to represent a connection to a Java client.
 use std::io::Cursor;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -26,14 +27,15 @@ use steel_protocol::packets::game::{
     SChatCommand, SChatCommandSigned, SChatSessionUpdate, SChunkBatchReceived, SClientCommand,
     SClientTickEnd, SCommandSuggestion, SContainerButtonClick, SContainerClick, SContainerClose,
     SContainerSlotStateChanged, SInteract, SMovePlayer, SMovePlayerPos, SMovePlayerPosRot,
-    SMovePlayerRot, SMovePlayerStatusOnly, SMoveVehicle, SPickItemFromBlock, SPlayerAbilities,
-    SPlayerAction, SPlayerCommand, SPlayerInput, SPlayerLoad, SPunch, SRenameItem,
-    SSeenAdvancement, SSetBeacon, SSetCarriedItem, SSetCreativeModeSlot, SSignUpdate,
+    SMovePlayerRot, SMovePlayerStatusOnly, SMoveVehicle, SPickItemFromBlock, SPickItemFromEntity,
+    SPlayerAbilities, SPlayerAction, SPlayerCommand, SPlayerInput, SPlayerLoad, SPunch,
+    SRenameItem, SSeenAdvancement, SSetBeacon, SSetCarriedItem, SSetCreativeModeSlot, SSignUpdate,
     SSpectatorAction, SUseItem, SUseItemOn,
 };
 use steel_protocol::utils::{ConnectionProtocol, PacketError, RawPacket};
 use steel_registry::packets::play;
 use steel_utils::locks::{AsyncMutex, SyncMutex};
+use steel_utils::text::DisplayResolutor;
 use steel_utils::translations;
 
 use crate::command::handle_client_request;
@@ -111,6 +113,7 @@ enum ScheduledPlayPacketKind {
     Punch(SPunch),
     PlayerAction(SPlayerAction),
     PickItemFromBlock(SPickItemFromBlock),
+    PickItemFromEntity(SPickItemFromEntity),
     SignUpdate(SSignUpdate),
     SpectatorAction(SSpectatorAction),
     ClientCommand(SClientCommand),
@@ -217,6 +220,7 @@ impl ScheduledPlayPacket {
             | ScheduledPlayPacketKind::RenameItem(_)
             | ScheduledPlayPacketKind::UseItemOn(_)
             | ScheduledPlayPacketKind::UseItem(_)
+            | ScheduledPlayPacketKind::PickItemFromEntity(_)
             | ScheduledPlayPacketKind::SignUpdate(_)
             | ScheduledPlayPacketKind::SpectatorAction(_)
             | ScheduledPlayPacketKind::ChangeGameMode(_)
@@ -248,6 +252,10 @@ impl ScheduledPlayPacket {
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single match dispatch over all implemented play packets keeps protocol routing auditable"
+    )]
     pub(crate) fn handle(self, player: Arc<Player>, server: &Arc<Server>) {
         if !player.has_joined_world() && !self.can_process_before_join() {
             return;
@@ -332,6 +340,9 @@ impl ScheduledPlayPacket {
             ScheduledPlayPacketKind::PickItemFromBlock(packet) => {
                 player.handle_pick_item_from_block(packet);
             }
+            ScheduledPlayPacketKind::PickItemFromEntity(packet) => {
+                player.handle_pick_item_from_entity(packet);
+            }
             ScheduledPlayPacketKind::SignUpdate(packet) => player.handle_sign_update(packet),
             ScheduledPlayPacketKind::SpectatorAction(packet) => {
                 player.handle_spectator_action(packet);
@@ -404,6 +415,7 @@ pub struct JavaConnection {
     compression: Option<CompressionInfo>,
     network_writer: JavaNetworkWriter,
     id: u64,
+    remote_address: IpAddr,
 
     session: Arc<PlayerSession>,
     keep_alive_tracker: SyncMutex<KeepAliveTracker>,
@@ -418,6 +430,7 @@ impl JavaConnection {
         compression: Option<CompressionInfo>,
         network_writer: JavaNetworkWriter,
         id: u64,
+        remote_address: IpAddr,
         session: Arc<PlayerSession>,
     ) -> Self {
         Self {
@@ -427,6 +440,7 @@ impl JavaConnection {
             network_writer,
             id,
             session,
+            remote_address,
             keep_alive_tracker: SyncMutex::new(KeepAliveTracker {
                 alive_time: 0,
                 alive_pending: false,
@@ -482,6 +496,13 @@ impl JavaConnection {
 
         if now - tracker.alive_time >= 15000 {
             if tracker.alive_pending {
+                tracing::warn!(
+                    player = %self.log_name(),
+                    challenge = tracker.alive_id,
+                    elapsed_ms = now - tracker.alive_time,
+                    latency_ms = self.latency(),
+                    "Keep-alive timeout: no reply to challenge"
+                );
                 self.disconnect(translations::DISCONNECT_TIMEOUT.msg());
             } else {
                 tracker.alive_pending = true;
@@ -511,8 +532,23 @@ impl JavaConnection {
             let mut latency = self.latency.lock();
             *latency = (*latency * 3 + time) / 4;
         } else {
+            tracing::warn!(
+                player = %self.log_name(),
+                received = packet.id,
+                expected = tracker.alive_id,
+                pending = tracker.alive_pending,
+                "Unexpected keep-alive reply"
+            );
+            drop(tracker);
             self.disconnect(translations::DISCONNECT_TIMEOUT.msg());
         }
+    }
+
+    fn log_name(&self) -> String {
+        self.session.current_player().map_or_else(
+            || format!("client {}", self.id),
+            |player| player.gameprofile.name().to_owned(),
+        )
     }
 
     /// Returns the current latency in milliseconds.
@@ -524,8 +560,16 @@ impl JavaConnection {
 
     /// Disconnects the client.
     pub fn disconnect(&self, reason: impl Into<TextComponent>) {
+        let reason = reason.into();
+        if !self.closed() {
+            tracing::info!(
+                player = %self.log_name(),
+                reason = %reason.to_plain(&DisplayResolutor),
+                "Lost connection"
+            );
+        }
         let packet = match EncodedPacket::from_bare(
-            CDisconnect::new(&reason.into(), self),
+            CDisconnect::new(&reason, self),
             self.compression,
             ConnectionProtocol::Play,
         ) {
@@ -797,6 +841,11 @@ impl JavaConnection {
             play::S_PICK_ITEM_FROM_BLOCK => scheduled(ScheduledPlayPacketKind::PickItemFromBlock(
                 SPickItemFromBlock::read_packet(data)?,
             )),
+            play::S_PICK_ITEM_FROM_ENTITY => {
+                scheduled(ScheduledPlayPacketKind::PickItemFromEntity(
+                    SPickItemFromEntity::read_packet(data)?,
+                ))
+            }
             play::S_SIGN_UPDATE => scheduled(ScheduledPlayPacketKind::SignUpdate(
                 SSignUpdate::read_packet(data)?,
             )),
@@ -848,16 +897,25 @@ impl JavaConnection {
                 packet = reader.get_raw_packet() => {
                     match packet {
                         Ok(packet) => {
-                            if let Some(player) = self.session.current_player()
-                                && let Err(err) = self.process_packet(packet, player, &server) {
-                                log::warn!(
-                                    "Failed to get packet from client {}: {err}",
-                                    self.id
+                            let Some(player) = self.session.current_player() else {
+                                tracing::info!(
+                                    client = self.id,
+                                    packet_id = packet.id,
+                                    "Dropping packet: no bound player"
                                 );
+                                continue;
+                            };
+                            if let Err(err) = self.process_packet(packet, player, &server) {
+                                log::warn!("Failed to process packet from client {}: {err}", self.id);
+                                self.disconnect(TextComponent::translated(
+                                    translations::DISCONNECT_GENERIC_REASON
+                                        .message([format!("Internal Exception: {err}")]),
+                                ));
+                                break;
                             }
                         }
                         Err(err) => {
-                            log::debug!("Failed to get raw packet from client {}: {err}", self.id);
+                            tracing::info!(player = %self.log_name(), %err, "Lost connection");
                             self.close();
                         }
                     }
@@ -981,11 +1039,15 @@ impl NetworkConnection for JavaConnection {
     fn closed(&self) -> bool {
         self.cancel_token.is_cancelled()
     }
+    fn ip_address(&self) -> IpAddr {
+        self.remote_address
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::array;
+    use std::net::Ipv4Addr;
 
     use rustc_hash::FxHashMap;
     use tokio::{
@@ -1375,6 +1437,25 @@ mod tests {
     }
 
     #[test]
+    fn pick_item_from_entity_decodes_varint_and_data_flag_in_world_order() {
+        let decoded = decode(RawPacket::new(
+            play::S_PICK_ITEM_FROM_ENTITY,
+            vec![0xac, 0x02, 1],
+        ));
+        let DecodedPlayPacket::Scheduled(packet) = decoded else {
+            panic!("entity picks must be scheduled");
+        };
+        assert_eq!(packet.execution(), ScheduledPacketExecution::Serialized);
+        assert!(matches!(
+            packet.0,
+            ScheduledPlayPacketKind::PickItemFromEntity(SPickItemFromEntity {
+                entity_id: 300,
+                include_data: true,
+            })
+        ));
+    }
+
+    #[test]
     fn keep_alive_remains_on_the_immediate_connection_path() {
         let decoded = decode(RawPacket::new(
             play::S_KEEP_ALIVE,
@@ -1419,6 +1500,7 @@ mod tests {
             None,
             network_writer,
             1,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
             Arc::new(PlayerSession::new(10, 10, ClientInformation::default())),
         ));
         let sender = task::spawn({

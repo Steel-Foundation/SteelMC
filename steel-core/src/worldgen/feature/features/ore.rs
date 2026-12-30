@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use smallvec::SmallVec;
 
-use steel_math::{round_f32, trig};
+use steel_math::{length_squared, round_f32, trig};
 use steel_utils::PackedSectionBlockPos;
 use steel_worldgen::state_resolver::WorldgenStateResolver;
 
@@ -109,7 +109,7 @@ impl FeatureDecorationRunner {
                 let dy = vein_nodes[i1][1] - vein_nodes[i2][1];
                 let dz = vein_nodes[i1][2] - vein_nodes[i2][2];
                 let dr = vein_nodes[i1][3] - vein_nodes[i2][3];
-                if dr * dr > dx * dx + dy * dy + dz * dz {
+                if dr * dr > length_squared(dx, dy, dz) {
                     if dr > 0.0 {
                         vein_nodes[i2][3] = -1.0;
                     } else {

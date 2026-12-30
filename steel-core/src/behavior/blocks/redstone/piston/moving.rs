@@ -21,6 +21,7 @@ use crate::behavior::{
 use crate::block_entity::SharedBlockEntity;
 use crate::block_entity::{BlockEntityTicker, entities::PistonMovingBlockEntity};
 use crate::entity::ai::path::PathComputationType;
+use crate::loot::DynamicDrops;
 use crate::player::Player;
 use crate::world::{LevelReader, World};
 
@@ -99,10 +100,11 @@ impl BlockBehavior for MovingPistonBlock {
         }
     }
 
-    fn get_drops(
+    fn get_drops<'a>(
         &self,
         _state: BlockStateId,
-        context: &BlockLootContext<'_>,
+        context: &BlockLootContext<'a>,
+        dynamic_drops: &mut DynamicDrops<'a>,
     ) -> Option<Vec<ItemStack>> {
         let Some(block_entity) = context.world().get_block_entity(context.pos()) else {
             return Some(Vec::new());
@@ -111,7 +113,7 @@ impl BlockBehavior for MovingPistonBlock {
             return Some(Vec::new());
         };
         let moved_state = piston.moved_state();
-        Some(context.get_drops(moved_state))
+        Some(World::block_drops(moved_state, context, dynamic_drops))
     }
 
     fn use_without_item(

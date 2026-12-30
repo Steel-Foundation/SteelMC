@@ -7,6 +7,7 @@ use glam::DVec3;
 use steel_macros::entity_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::entity_type::EntityTypeRef;
+use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_game_events::BLOCK_ATTACH;
 use steel_registry::{sound_events, vanilla_entities, vanilla_items};
@@ -15,6 +16,7 @@ use steel_utils::{BlockPos, Downcast as _, WorldAabb};
 
 use crate::behavior::InteractionResult;
 use crate::entity::EntityTable;
+use crate::entity::Leashable;
 use crate::entity::block_attached::{self, BlockAttachment};
 use crate::entity::entity;
 use crate::entity::prelude::*;
@@ -41,6 +43,7 @@ impl EntityTable for LeashFenceKnotEntity {
     type Layer = BlockAttachedLayer;
     const ENTITY: EntityProps<Self> = EntityProps {
         interact: Self::entity_interact,
+        get_pick_result: |_| Some(ItemStack::new(&vanilla_items::LEAD)),
         notify_leashee_removed: Self::entity_notify_leashee_removed,
         ..block_attached::entity_props()
     };
@@ -196,7 +199,7 @@ impl LeashFenceKnotEntity {
         };
         let mut attached_mob = false;
         for entity in player.leashables_leashed_to() {
-            if let Some(leashable) = entity.as_leashable()
+            if let Some(leashable) = entity.cast::<dyn Leashable>()
                 && leashable.can_have_a_leash_attached_to(self)
             {
                 leashable.set_leashed_to(&knot);
@@ -210,7 +213,7 @@ impl LeashFenceKnotEntity {
                 return InteractionResult::Pass;
             };
             for entity in self.leashables_leashed_to() {
-                if let Some(leashable) = entity.as_leashable()
+                if let Some(leashable) = entity.cast::<dyn Leashable>()
                     && leashable.can_have_a_leash_attached_to(player)
                 {
                     leashable.set_leashed_to(&player_entity);

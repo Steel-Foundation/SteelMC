@@ -20,7 +20,7 @@ use crate::entity::prelude::*;
 use crate::entity::projectile;
 use crate::entity::projectile::throwable_item;
 use crate::entity::projectile::{Projectile, ProjectileProps, throwable};
-use crate::entity::{EntityProps, EntityTable, ProjectileHit, RemovalReason, SharedEntity};
+use crate::entity::{Entity, EntityProps, EntityTable, ProjectileHit, RemovalReason, SharedEntity};
 use crate::world::ClipHitResult;
 use crate::world::World;
 
@@ -41,6 +41,18 @@ pub trait ThrownPotion: throwable_item::Parts + EntityTable<Layer: IsA<ThrownPot
         potion_item: &ItemStack,
         hit: &ProjectileHit,
     );
+}
+
+/// Access to the item carried by a thrown potion through `dyn Entity`.
+pub trait ThrownPotionMethods: Entity {
+    /// Returns the item carried by this potion projectile.
+    fn potion_item(&self) -> ItemStack;
+}
+
+impl<E: ThrownPotion> ThrownPotionMethods for E {
+    fn potion_item(&self) -> ItemStack {
+        self.throwable_item().item()
+    }
 }
 
 /// `AbstractThrownPotion`'s [`EntityProps::default_gravity`].
@@ -148,7 +160,7 @@ fn affect_entities_around(
     let potion_pos = potion.position();
 
     for target in world.get_entities_in_aabb(&aabb) {
-        if target.as_living_entity().is_none() {
+        if !target.is_type::<Living<'_>>() {
             continue;
         }
         let sensitive_to_water = target.entity_type().flags.is_sensitive_to_water;

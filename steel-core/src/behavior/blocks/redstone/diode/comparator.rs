@@ -19,6 +19,7 @@ use crate::behavior::{
     InteractionResult, InventoryAccess, PlacementSource,
 };
 use crate::block_entity::entities::ComparatorBlockEntity;
+use crate::entity::EntityCast as _;
 use crate::entity::{Entity, ItemFrame};
 use crate::loot::{OperationError, OperationResult};
 use crate::player::Player;
@@ -87,7 +88,7 @@ impl ComparatorBlock {
         );
         let frames = world.get_entities_in_aabb_matching(&bounds, |entity| {
             entity
-                .as_item_frame()
+                .cast::<dyn ItemFrame>()
                 .is_some_and(|frame| frame.direction() == direction)
         });
         if frames.len() != 1 {
@@ -95,7 +96,7 @@ impl ComparatorBlock {
         }
         frames[0]
             .as_ref()
-            .as_item_frame()
+            .cast::<dyn ItemFrame>()
             .map(ItemFrame::analog_output)
     }
 

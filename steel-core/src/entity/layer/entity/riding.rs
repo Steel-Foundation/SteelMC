@@ -213,14 +213,18 @@ pub fn dismount_location_for_passenger<E: Entity + ?Sized>(
 }
 
 /// `Entity`'s [`EntityProps::start_riding`].
-pub fn start_riding<E: Entity + ?Sized>(entity: &E, entity_to_ride: &SharedEntity) -> bool {
+pub fn start_riding<E: Entity + ?Sized>(
+    entity: &E,
+    entity_to_ride: &SharedEntity,
+    force: bool,
+) -> bool {
     let Some(world) = entity.level() else {
         return false;
     };
     let Some(passenger) = world.get_entity_by_id(entity.id()) else {
         return false;
     };
-    start_riding_entities(&passenger, entity_to_ride)
+    start_riding_entities(&passenger, entity_to_ride, force)
 }
 
 /// `Entity`'s [`EntityProps::can_add_passenger`].

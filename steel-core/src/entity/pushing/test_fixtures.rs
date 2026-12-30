@@ -13,6 +13,7 @@ use steel_utils::{BlockPos, ChunkPos};
 
 use crate::bootstrap::init_globals;
 use crate::entity::EntityTable;
+use crate::entity::Living;
 use crate::entity::WeakSelf;
 use crate::entity::entities::{
     BatEntity, ChickenEntity, CowEntity, EndermiteEntity, ExperienceOrbEntity, ItemEntity,
@@ -128,7 +129,7 @@ impl CustomContact {
             .try_set_position(DVec3::new(-0.5, 64.0, 0.75))
             .expect("contact may move the target");
         target
-            .as_living_entity()
+            .cast::<Living<'_>>()
             .expect("living push target")
             .set_health(0.0);
         target.push_impulse(DVec3::new(0.25, 0.0, -0.125));
@@ -207,7 +208,7 @@ impl Fixture {
         }
 
         for (index, entity) in self.entities.iter().enumerate() {
-            if let Some(living) = entity.as_living_entity() {
+            if let Some(living) = entity.cast::<Living<'_>>() {
                 living.clear_sleeping_pos();
                 living.set_health(living.max_health());
             }
@@ -228,19 +229,19 @@ impl Fixture {
             1 => target.set_no_physics(true),
             2 => source.set_no_physics(true),
             3 => target
-                .as_living_entity()
+                .cast::<Living<'_>>()
                 .expect("target health")
                 .set_health(0.0),
             4 => source
-                .as_living_entity()
+                .cast::<Living<'_>>()
                 .expect("source health")
                 .set_health(0.0),
             5 => target
-                .as_living_entity()
+                .cast::<Living<'_>>()
                 .expect("target sleeping")
                 .set_sleeping_pos(BlockPos::new(1, 64, 1)),
             6 => source
-                .as_living_entity()
+                .cast::<Living<'_>>()
                 .expect("source sleeping")
                 .set_sleeping_pos(BlockPos::new(1, 64, 1)),
             7 => EntityBase::restore_passenger_relationship(vehicle, target),
@@ -269,10 +270,10 @@ impl Fixture {
             );
             assert_eq!(
                 actual
-                    .as_living_entity()
+                    .cast::<Living<'_>>()
                     .map(|living| living.health().to_bits()),
                 expected
-                    .as_living_entity()
+                    .cast::<Living<'_>>()
                     .map(|living| living.health().to_bits()),
                 "{label}/{case}: health"
             );

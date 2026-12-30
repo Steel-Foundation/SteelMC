@@ -23,6 +23,7 @@ use super::{
     Entity, NullEntityCallback, RemovalReason, SharedEntity, snapshot_old_pos_and_rot_for_tick,
     tick_vehicle_passengers_if,
 };
+use crate::entity::Living;
 use crate::entity::prelude::*;
 
 // Vanilla treats four blocks as the largest ordinary entity search extent.
@@ -1023,7 +1024,7 @@ impl WorldEntityManager {
                 .entity
                 .set_level_callback(Arc::new(NullEntityCallback));
             entry.entity.set_removed(RemovalReason::UnloadedToChunk);
-            if let Some(living) = entry.entity.as_living_entity() {
+            if let Some(living) = entry.entity.cast::<Living<'_>>() {
                 living.clear_combat_history();
             }
         }

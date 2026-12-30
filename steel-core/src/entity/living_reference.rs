@@ -1,3 +1,4 @@
+use crate::entity::EntityCast as _;
 use crate::entity::{Living, SharedEntity};
 
 /// A living entity capability tied to the same shared allocation used for attribution.
@@ -13,7 +14,7 @@ impl<'a> LivingEntityRef<'a> {
     pub fn new(entity: &'a SharedEntity) -> Option<Self> {
         Some(Self {
             entity,
-            living: entity.as_living_entity()?,
+            living: entity.cast::<Living<'_>>()?,
         })
     }
 

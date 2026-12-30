@@ -21,7 +21,9 @@ use steel_registry::vanilla_game_rules::{
 use steel_utils::BlockPos;
 
 use crate::chunk::chunk_request::ChunkRequestHandle;
+use crate::entity::EntityCast as _;
 use crate::entity::{Entity, PendingWorldChangeToken};
+use crate::player::Player;
 use crate::world::World;
 
 pub(crate) mod end_gateway;
@@ -50,7 +52,7 @@ impl PortalKind {
     #[must_use]
     pub fn transition_time(self, world: &World, entity: &(impl Entity + ?Sized)) -> i32 {
         let player_invulnerable = entity
-            .as_player()
+            .cast::<Player>()
             .map(|player| player.abilities.lock().invulnerable);
         self.transition_time_for_player_state(world, player_invulnerable)
     }

@@ -1,19 +1,27 @@
 use std::sync::Arc;
 
-use steel_registry::entity_type::EntityTypeRef;
-use steel_utils::types::Difficulty;
+use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
+use simdnbt::owned::NbtCompound;
 
+use steel_registry::entity_type::EntityTypeRef;
+use steel_registry::vanilla_entity_data::VanillaEntityData;
+use steel_utils::locks::SyncMutex;
+use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::types::Difficulty;
+use steel_utils::{DowncastType, DowncastTypeKey};
+
+use crate::entity::component::Component;
 use crate::entity::prelude::*;
 use crate::entity::registry::ENTITIES;
 use crate::entity::{Ageable, Entity, Mob, RemovalReason, SharedEntity, start_riding_entities};
 use crate::inventory::equipment::EquipmentSlot;
+use crate::world::World;
 
 /// Finalizes a freshly converted mob.
 pub type AfterConversion<'a> = dyn Fn(&Mob<'_>) + 'a;
 
 /// Controls which state a converted mob inherits.
-///
-/// Team membership is not transferred yet.
+/// Team membership is not transferred yet. Steel entities have no scoreboard team.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConversionParams {
     /// Whether to replace or split the source mob.
@@ -53,7 +61,7 @@ impl ConversionType {
     }
 
     fn convert(self, from: &Mob<'_>, to: &SharedEntity, params: ConversionParams) {
-        let Some(to_mob) = to.as_mob() else {
+        let Some(to_mob) = to.cast::<Mob<'_>>() else {
             log::error!(
                 "cannot convert {} to {}: created entity is not a mob",
                 from.entity_type().key,
@@ -64,6 +72,221 @@ impl ConversionType {
         match self {
             Self::Single => convert_single(from, &to_mob, to, params),
             Self::SplitOnDeath => convert_split_on_death(from, &to_mob, params),
+        }
+    }
+}
+
+const INACTIVE_TIME: i32 = -1;
+const DEFAULT_AFFLICTION_TIME: i32 = 0;
+
+/// A synchronized conversion flag addressed through an entity data layer.
+#[derive(Clone, Copy)]
+pub struct ConversionId {
+    get: fn(&dyn VanillaEntityData) -> bool,
+    set: fn(&mut dyn VanillaEntityData, bool),
+}
+
+impl ConversionId {
+    /// Builds a conversion flag from a layer getter and setter.
+    #[must_use]
+    pub const fn new(
+        get: fn(&dyn VanillaEntityData) -> bool,
+        set: fn(&mut dyn VanillaEntityData, bool),
+    ) -> Self {
+        Self { get, set }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct ConversionTimers {
+    affliction_time: i32,
+    conversion_time: i32,
+}
+
+/// Affliction and conversion timers for a mob that changes type.
+pub struct ConversionTracker {
+    conversion_id: ConversionId,
+    converts_to: EntityTypeRef,
+    conversion_sound: i32,
+    is_afflicted: fn(&Mob<'_>) -> bool,
+    affliction_time_tag: &'static str,
+    total_affliction_time: i32,
+    conversion_time_tag: &'static str,
+    total_conversion_time: i32,
+    post_conversion_step: Option<fn(&Mob<'_>, &Arc<World>)>,
+    timers: SyncMutex<ConversionTimers>,
+}
+
+// SAFETY: The key is owned by Steel and uniquely identifies this component.
+unsafe impl DowncastType for ConversionTracker {
+    const TYPE_KEY: DowncastTypeKey =
+        DowncastTypeKey::new("steel:entity_component/conversion_tracker");
+}
+
+impl ConversionTracker {
+    /// Configures the affliction threshold, conversion duration and post-conversion action.
+    #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the vanilla ConversionTracker constructor"
+    )]
+    pub const fn new(
+        conversion_id: ConversionId,
+        converts_to: EntityTypeRef,
+        conversion_sound: i32,
+        is_afflicted: fn(&Mob<'_>) -> bool,
+        affliction_time_tag: &'static str,
+        total_affliction_time: i32,
+        conversion_time_tag: &'static str,
+        total_conversion_time: i32,
+        post_conversion_step: Option<fn(&Mob<'_>, &Arc<World>)>,
+    ) -> Self {
+        Self {
+            conversion_id,
+            converts_to,
+            conversion_sound,
+            is_afflicted,
+            affliction_time_tag,
+            total_affliction_time,
+            conversion_time_tag,
+            total_conversion_time,
+            post_conversion_step,
+            timers: SyncMutex::new(ConversionTimers {
+                affliction_time: 0,
+                conversion_time: 0,
+            }),
+        }
+    }
+
+    /// Accumulates affliction until conversion begins and cancels it when affliction ends.
+    pub fn tick(&self, mob: &Mob<'_>) {
+        let Some(world) = mob.level() else {
+            return;
+        };
+        if !mob.is_alive() || mob.is_no_ai() {
+            return;
+        }
+
+        if (self.is_afflicted)(mob) {
+            if self.is_converting(mob) {
+                let conversion_time = {
+                    let mut timers = self.timers.lock();
+                    timers.conversion_time -= 1;
+                    timers.conversion_time
+                };
+                if conversion_time < 0 {
+                    self.do_conversion(mob, &world);
+                }
+            } else {
+                let affliction_time = {
+                    let mut timers = self.timers.lock();
+                    timers.affliction_time += 1;
+                    timers.affliction_time
+                };
+                if affliction_time >= self.total_affliction_time {
+                    self.start_conversion(mob, self.total_conversion_time);
+                }
+            }
+        } else {
+            self.set_affliction_time(INACTIVE_TIME);
+            self.set_converting(mob, false);
+        }
+    }
+
+    /// Returns the synced conversion flag.
+    #[must_use]
+    pub fn is_converting(&self, mob: &Mob<'_>) -> bool {
+        let Some(synced) = mob.synced_data() else {
+            return false;
+        };
+        let data = synced.lock_data();
+        (self.conversion_id.get)(&*data)
+    }
+
+    fn set_converting(&self, mob: &Mob<'_>, converting: bool) {
+        let Some(synced) = mob.synced_data() else {
+            return;
+        };
+        let mut data = synced.lock_data();
+        (self.conversion_id.set)(&mut *data, converting);
+    }
+
+    fn do_conversion(&self, mob: &Mob<'_>, world: &Arc<World>) {
+        let post_conversion_step = self.post_conversion_step;
+        let conversion_sound = self.conversion_sound;
+        let after_conversion = move |converted: &Mob<'_>| {
+            if let Some(post_conversion_step) = post_conversion_step {
+                post_conversion_step(converted, world);
+            }
+            if !converted.is_silent() {
+                world.level_event(conversion_sound, converted.block_position(), 0, None);
+            }
+        };
+        mob.convert_to(
+            self.converts_to,
+            ConversionParams::single(true, true),
+            Some(&after_conversion),
+        );
+    }
+
+    /// Starts the conversion countdown and sets the synced flag.
+    pub fn start_conversion(&self, mob: &Mob<'_>, conversion_time: i32) {
+        self.set_conversion_time(conversion_time);
+        self.set_converting(mob, true);
+    }
+
+    /// Overrides accumulated affliction time without starting conversion.
+    pub fn set_affliction_time(&self, affliction_time: i32) {
+        self.timers.lock().affliction_time = affliction_time;
+    }
+
+    /// Overrides remaining conversion time without changing the synced flag.
+    pub fn set_conversion_time(&self, conversion_time: i32) {
+        self.timers.lock().conversion_time = conversion_time;
+    }
+}
+
+impl Component for ConversionTracker {
+    /// Inactive timers are written as `-1`.
+    fn save(&self, owner: &dyn Entity, nbt: &mut NbtCompound) {
+        let Some(mob) = owner.cast::<Mob<'_>>() else {
+            debug_assert!(false, "entity with ConversionTracker must be a mob");
+            return;
+        };
+        let timers = *self.timers.lock();
+        nbt.insert(
+            self.conversion_time_tag,
+            if self.is_converting(&mob) {
+                timers.conversion_time
+            } else {
+                INACTIVE_TIME
+            },
+        );
+        nbt.insert(
+            self.affliction_time_tag,
+            if (self.is_afflicted)(&mob) {
+                timers.affliction_time
+            } else {
+                INACTIVE_TIME
+            },
+        );
+    }
+
+    fn load(&self, owner: &dyn Entity, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        let Some(mob) = owner.cast::<Mob<'_>>() else {
+            debug_assert!(false, "entity with ConversionTracker must be a mob");
+            return;
+        };
+        self.set_affliction_time(
+            nbt.int_value(self.affliction_time_tag)
+                .unwrap_or(DEFAULT_AFFLICTION_TIME),
+        );
+        match nbt
+            .int_value(self.conversion_time_tag)
+            .unwrap_or(INACTIVE_TIME)
+        {
+            INACTIVE_TIME => self.set_converting(&mob, false),
+            conversion_time => self.start_conversion(&mob, conversion_time),
         }
     }
 }
@@ -92,7 +315,7 @@ pub(crate) fn convert_to(
         );
         return None;
     };
-    let Some(to_mob) = to.as_mob() else {
+    let Some(to_mob) = to.cast::<Mob<'_>>() else {
         log::error!(
             "cannot convert {} to {}: created entity is not a mob",
             from.entity_type().key,
@@ -136,12 +359,12 @@ fn convert_single(from: &Mob<'_>, to: &Mob<'_>, to_arc: &SharedEntity, params: C
             passenger.set_removed(RemovalReason::Discarded);
         }
 
-        start_riding_entities(&root_passenger, to_arc);
+        start_riding_entities(&root_passenger, to_arc, false);
     }
 
     if let Some(vehicle) = from.vehicle() {
         from.stop_riding();
-        start_riding_entities(to_arc, &vehicle);
+        start_riding_entities(to_arc, &vehicle, false);
     }
 
     if params.keep_equipment {
@@ -252,23 +475,27 @@ fn copy_position(from: &dyn Entity, to: &dyn Entity) {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::io::Cursor;
     use std::sync::Arc;
 
     use glam::DVec3;
+    use simdnbt::borrow::read_compound;
+    use simdnbt::owned::NbtCompound;
     use text_components::TextComponent;
 
     use steel_registry::item_stack::ItemStack;
     use steel_registry::{
-        init_vanilla_registry, vanilla_attributes, vanilla_entities, vanilla_items,
+        init_vanilla_registry, level_events, vanilla_attributes, vanilla_entities, vanilla_items,
         vanilla_mob_effects,
     };
     use steel_utils::Downcast as _;
     use steel_utils::Identifier;
     use steel_utils::types::Difficulty;
 
-    use super::{ConversionParams, ConversionType};
+    use super::{ConversionId, ConversionParams, ConversionTracker, ConversionType, INACTIVE_TIME};
     use crate::behavior::init_behaviors;
     use crate::entity::attribute::{AttributeModifier, AttributeModifierOperation};
+    use crate::entity::component::Component as _;
     use crate::entity::entities::PigEntity;
     use crate::entity::mob_effect::ABSORPTION_PER_LEVEL;
     use crate::entity::prelude::*;
@@ -307,7 +534,7 @@ mod tests {
         init_behaviors();
         let world_fixture = conversion_world();
         let pig = add_pig(&world_fixture.world);
-        let pig_mob = pig.as_mob().expect("pig is a mob");
+        let pig_mob = pig.cast::<Mob<'_>>().expect("pig is a mob");
 
         pig_mob.set_rotation((45.0, -10.0));
         pig_mob.set_velocity(DVec3::new(0.5, 0.0, -0.25));
@@ -377,7 +604,7 @@ mod tests {
         assert_eq!(cow.fall_distance(), 2.25);
         assert!(cow.on_ground());
 
-        let cow_mob = cow.as_mob().expect("cow is a mob");
+        let cow_mob = cow.cast::<Mob<'_>>().expect("cow is a mob");
         assert!(cow_mob.is_left_handed());
         assert!(cow_mob.is_no_ai());
         assert!(cow_mob.is_persistence_required());
@@ -429,7 +656,7 @@ mod tests {
         let pig = add_pig(world);
         let passenger = add_pig(world);
         assert!(
-            passenger.start_riding(&pig),
+            passenger.start_riding(&pig, false),
             "passenger should ride the pig"
         );
         assert_eq!(pig.first_passenger().map(|p| p.id()), Some(passenger.id()));
@@ -460,7 +687,7 @@ mod tests {
         init_entities();
         let world_fixture = conversion_world();
         let pig = add_pig(&world_fixture.world);
-        let pig_mob = pig.as_mob().expect("pig is a mob");
+        let pig_mob = pig.cast::<Mob<'_>>().expect("pig is a mob");
         pig_mob.living_base().equipment().lock().set(
             EquipmentSlot::Head,
             ItemStack::new(&vanilla_items::IRON_HELMET),
@@ -550,7 +777,7 @@ mod tests {
         let source = add_pig(world);
         let passenger = add_pig(world);
         assert!(
-            passenger.start_riding(&source),
+            passenger.start_riding(&source, false),
             "the passenger should ride the source"
         );
 
@@ -585,7 +812,7 @@ mod tests {
         let source = add_pig(world);
         let vehicle = add_pig(world);
         assert!(
-            source.start_riding(&vehicle),
+            source.start_riding(&vehicle, false),
             "the source should ride its vehicle"
         );
 
@@ -619,7 +846,7 @@ mod tests {
         let world = &world_fixture.world;
         let source = add_pig(world);
         let holder = add_pig(world);
-        let source_mob = source.as_mob().expect("pig is a mob");
+        let source_mob = source.cast::<Mob<'_>>().expect("pig is a mob");
         assert!(
             source_mob.leashable().set_leashed_to(&holder),
             "the test pig should leash to the holder"
@@ -657,7 +884,7 @@ mod tests {
         let world_fixture = conversion_world();
         let world = &world_fixture.world;
         let pig = add_pig(world);
-        let pig_mob = pig.as_mob().expect("pig is a mob");
+        let pig_mob = pig.cast::<Mob<'_>>().expect("pig is a mob");
         pig_mob.living_base().equipment().lock().set(
             EquipmentSlot::Head,
             ItemStack::new(&vanilla_items::IRON_HELMET),
@@ -673,7 +900,7 @@ mod tests {
                 None,
             )
             .expect("pig should convert to cow");
-        let cow_mob = cow.as_mob().expect("cow is a mob");
+        let cow_mob = cow.cast::<Mob<'_>>().expect("cow is a mob");
 
         assert!(
             cow_mob.equipment_in_slot(EquipmentSlot::Head).is_empty(),
@@ -721,7 +948,7 @@ mod tests {
 
         world.set_difficulty(Difficulty::Peaceful);
         let pig = add_pig(world);
-        let pig_mob = pig.as_mob().expect("pig is a mob");
+        let pig_mob = pig.cast::<Mob<'_>>().expect("pig is a mob");
         assert!(
             pig.downcast_ref::<PigEntity>()
                 .expect("pig is concrete")
@@ -754,5 +981,94 @@ mod tests {
                 .is_some(),
             "hostile conversions are allowed on non-peaceful difficulties"
         );
+    }
+
+    const AFFLICTION_TAG: &str = "InWaterTime";
+    const CONVERSION_TAG: &str = "DrownedConversionTime";
+    const TEST_AFFLICTION_TICKS: i32 = 2;
+    const TEST_CONVERSION_TICKS: i32 = 1;
+
+    /// Tracks a pig turning into a cow, with the silent flag standing in for
+    /// a mob's synced conversion flag.
+    fn pig_tracker() -> ConversionTracker {
+        ConversionTracker::new(
+            ConversionId::new(
+                |data| *data.base().silent.get(),
+                |data, converting| data.base_mut().silent.set(converting),
+            ),
+            &vanilla_entities::COW,
+            level_events::SOUND_ZOMBIE_TO_DROWNED,
+            |_| true,
+            AFFLICTION_TAG,
+            TEST_AFFLICTION_TICKS,
+            CONVERSION_TAG,
+            TEST_CONVERSION_TICKS,
+            None,
+        )
+    }
+
+    fn load_tracker(tracker: &ConversionTracker, owner: &SharedEntity, nbt: &NbtCompound) {
+        let mut bytes = Vec::new();
+        nbt.write(&mut bytes);
+        let borrowed =
+            read_compound(&mut Cursor::new(bytes.as_slice())).expect("test NBT should parse");
+        tracker.load(owner.as_ref(), (&borrowed).into());
+    }
+
+    fn save_tracker(tracker: &ConversionTracker, owner: &SharedEntity) -> NbtCompound {
+        let mut nbt = NbtCompound::new();
+        tracker.save(owner.as_ref(), &mut nbt);
+        nbt
+    }
+
+    #[test]
+    fn conversion_tracker_reload_replaces_timers_and_synced_flag() {
+        init_vanilla_registry();
+        init_entities();
+        let world_fixture = conversion_world();
+        let pig = add_pig(&world_fixture.world);
+        let pig_mob = pig.cast::<Mob<'_>>().expect("pig is a mob");
+
+        let tracker = pig_tracker();
+        tracker.set_affliction_time(5);
+        tracker.start_conversion(&pig_mob, 40);
+        let saved = save_tracker(&tracker, &pig);
+        assert_eq!(saved.int(AFFLICTION_TAG), Some(5));
+        assert_eq!(saved.int(CONVERSION_TAG), Some(40));
+
+        let reloaded = pig_tracker();
+        load_tracker(&reloaded, &pig, &saved);
+        assert!(reloaded.is_converting(&pig_mob));
+        assert_eq!(save_tracker(&reloaded, &pig), saved);
+
+        load_tracker(&reloaded, &pig, &NbtCompound::new());
+        assert!(!reloaded.is_converting(&pig_mob));
+        let reset = save_tracker(&reloaded, &pig);
+        assert_eq!(reset.int(AFFLICTION_TAG), Some(0));
+        assert_eq!(reset.int(CONVERSION_TAG), Some(INACTIVE_TIME));
+    }
+
+    #[test]
+    fn conversion_tracker_converts_after_both_timers_elapse() {
+        init_vanilla_registry();
+        init_entities();
+        init_behaviors();
+        let world_fixture = conversion_world();
+        let pig = add_pig(&world_fixture.world);
+        let pig_mob = pig.cast::<Mob<'_>>().expect("pig is a mob");
+        let tracker = pig_tracker();
+
+        for _ in 0..TEST_AFFLICTION_TICKS {
+            assert!(!tracker.is_converting(&pig_mob));
+            tracker.tick(&pig_mob);
+        }
+        assert!(tracker.is_converting(&pig_mob));
+
+        for _ in 0..TEST_CONVERSION_TICKS {
+            tracker.tick(&pig_mob);
+            assert!(!pig_mob.is_removed());
+        }
+        tracker.tick(&pig_mob);
+        assert!(pig_mob.is_removed());
     }
 }

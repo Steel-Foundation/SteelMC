@@ -132,7 +132,7 @@ impl thrown_potion::ThrownPotion for SplashPotionEntity {
         let margin = compute_margin(self.tick_count());
         let owner = self.projectile().owner();
         for target in targets {
-            let Some(living) = target.as_living_entity() else {
+            let Some(living) = target.cast::<Living<'_>>() else {
                 continue;
             };
             if !living.is_affected_by_potions() {

@@ -21,6 +21,7 @@ mod metadata;
 mod model;
 mod modifiers;
 mod name_test_tables;
+mod number_registries;
 mod numbers;
 mod predicates;
 mod requirements;
@@ -189,6 +190,7 @@ pub(crate) fn build() -> TokenStream {
         });
     }
     let metadata = metadata::build(&inputs);
+    let number_registries = number_registries::build(&mut direct);
     let direct_definitions = direct.definitions;
     let async_definitions = resumable.definitions;
     let test_tables = test_tables::build(&inputs);
@@ -198,6 +200,7 @@ pub(crate) fn build() -> TokenStream {
         use super::{LootContext, LootContextEntity, LootTableBehaviorRegistry};
         /// Built-in loot-table identities and categorized access.
         pub mod vanilla_loot_tables { #metadata }
+        #number_registries
         mod direct {
             use super::{LootContext, ItemStack, vanilla_items, RegistryExt, BlockStateExt, REGISTRY, TaggedRegistryExt, LootContextEntity, vanilla_loot_tables, LootTableBehaviorRegistry};
             use crate::loot::{LootCandidate, LootOutput, OperationResult, with_modifier};

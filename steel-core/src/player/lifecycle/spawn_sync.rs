@@ -6,6 +6,7 @@ use super::{
     MobEffectSyncChange, MobEffectSyncPacket, Player, RegistryEntry, RelativeMovement, ResetReason,
     World,
 };
+use crate::entity::Living;
 use crate::entity::prelude::*;
 
 impl Player {
@@ -190,7 +191,7 @@ impl Player {
             if !world.add_player(Arc::clone(self), reason) {
                 return false;
             }
-            self.stop_using_item();
+            self.living().stop_using_item();
             log::info!(
                 "Player {} changed world to {}",
                 self.gameprofile.name(),
@@ -371,7 +372,7 @@ impl Player {
     }
 
     pub(in crate::player) fn send_active_effects_for_vehicle(&self, vehicle: &dyn Entity) {
-        let Some(living_vehicle) = vehicle.as_living_entity() else {
+        let Some(living_vehicle) = vehicle.cast::<Living<'_>>() else {
             return;
         };
         for effect in living_vehicle.active_mob_effects() {
@@ -394,7 +395,7 @@ impl Player {
     }
 
     pub(in crate::player) fn remove_active_effects_for_vehicle(&self, vehicle: &dyn Entity) {
-        let Some(living_vehicle) = vehicle.as_living_entity() else {
+        let Some(living_vehicle) = vehicle.cast::<Living<'_>>() else {
             return;
         };
         for effect in living_vehicle.active_mob_effects() {

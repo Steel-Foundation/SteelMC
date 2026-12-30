@@ -21,7 +21,7 @@ use crate::{
         chunk_request::{ChunkRequest, ChunkTicketKind},
         status::ChunkStatus,
     },
-    permission::{PermissionExpr, PermissionKey},
+    permission::PermissionExpr,
     player::Player,
 };
 
@@ -592,6 +592,10 @@ impl Player {
         if kind == RespawnRequestKind::Death
             && !source_world.detach_player_for_respawn(self, same_world)
         {
+            tracing::error!(
+                player = %self.gameprofile.name(),
+                "Closing connection: failed to detach player from source world for respawn"
+            );
             self.connection.close();
             return RespawnFinish::Failed;
         }
@@ -609,11 +613,19 @@ impl Player {
         let expected_world_player =
             (kind == RespawnRequestKind::Death && same_world).then_some(self);
         if !target_world.install_respawned_player(Arc::clone(&replacement), expected_world_player) {
+            tracing::error!(
+                player = %self.gameprofile.name(),
+                "Closing connection: failed to install respawned player in target world"
+            );
             self.connection.close();
             return RespawnFinish::Failed;
         }
 
         if !server.replace_online_player(self, Arc::clone(&replacement)) {
+            tracing::error!(
+                player = %self.gameprofile.name(),
+                "Closing connection: failed to replace online player with respawn replacement"
+            );
             self.connection.close();
             if !target_world.remove_respawned_player(&replacement) {
                 tracing::error!(
@@ -627,6 +639,10 @@ impl Player {
 
         let _ = replacement.mark_joined_world();
         if !self.session.replace_player(self, &replacement) {
+            tracing::error!(
+                player = %self.gameprofile.name(),
+                "Closing connection: failed to rebind session to respawn replacement"
+            );
             self.connection.close();
             if !server.rollback_respawn_online_player(&replacement, Arc::clone(self))
                 && server.remove_online_player_sync(&replacement).is_none()
@@ -704,13 +720,7 @@ impl Player {
 
     /// Sends the current game rule values to a player with gamerule permission.
     fn send_game_rule_values(self: &Arc<Self>) {
-        let permission = match PermissionKey::parse("minecraft.command.gamerule") {
-            Ok(key) => PermissionExpr::key(key),
-            Err(error) => {
-                log::error!("invalid built-in gamerule permission key: {error}");
-                return;
-            }
-        };
+        let permission = PermissionExpr::key(Identifier::vanilla_static("command.gamerule"));
         if !self.has_permission(&permission) {
             log::warn!(
                 "Player {} tried to request game rule values without permission",

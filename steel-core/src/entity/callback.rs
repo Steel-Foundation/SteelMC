@@ -7,6 +7,8 @@ use glam::DVec3;
 use steel_utils::{ChunkPos, WorldAabb};
 
 use super::EntityMoveError;
+use crate::entity::EntityCast as _;
+use crate::entity::Living;
 use crate::world::World;
 
 /// Reasons an entity can be removed from the world.
@@ -284,7 +286,7 @@ impl EntityLevelCallback for EntityChunkCallback {
             .remove_live_entity(self.entity_id, reason);
 
         if let Some(entity) = entity {
-            if let Some(living) = entity.as_living_entity() {
+            if let Some(living) = entity.cast::<Living<'_>>() {
                 living.recheck_combat_status();
                 living.clear_combat_history();
             }

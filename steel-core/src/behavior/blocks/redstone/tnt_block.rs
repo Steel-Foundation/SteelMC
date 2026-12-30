@@ -20,6 +20,8 @@ use steel_utils::{BlockPos, BlockStateId, translations};
 use crate::behavior::{
     BlockBehavior, BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess,
 };
+use crate::entity::EntityCast;
+use crate::entity::Living;
 use crate::entity::projectile::Projectile;
 use crate::entity::{Entity, entities::PrimedTntEntity, next_entity_id};
 use crate::player::Player;
@@ -74,7 +76,7 @@ impl TntBlock {
             return false;
         }
         if owner
-            .and_then(|owner| owner.as_player())
+            .and_then(EntityCast::cast::<Player>)
             .is_some_and(|player| player.game_mode() == GameType::Adventure)
             && !can_break_in_adventure()
         {
@@ -236,7 +238,9 @@ impl BlockBehavior for TntBlock {
         }
 
         let owner = projectile.owner();
-        let living_owner = owner.as_deref().filter(|owner| owner.is_living_entity());
+        let living_owner = owner
+            .as_deref()
+            .filter(|owner| owner.is_type::<Living<'_>>());
         if Self::prime_with_source(world, hit.block_pos, living_owner, || {
             projectile.can_break_block(world, hit.block_pos)
         }) {

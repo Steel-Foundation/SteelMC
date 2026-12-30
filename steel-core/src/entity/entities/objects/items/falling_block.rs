@@ -30,6 +30,7 @@ use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext, BlockPlaceContext,
 use crate::block_entity::block_state_nbt;
 use crate::entity::EntityProps;
 use crate::entity::EntityTable;
+use crate::entity::Living;
 use crate::entity::damage::DamageSource;
 use crate::entity::prelude::*;
 use crate::entity::{
@@ -37,6 +38,7 @@ use crate::entity::{
 };
 use crate::fluid::fluid_state_to_block;
 use crate::physics::MoverType;
+use crate::player::Player;
 use crate::world::{ClipBlockShape, ClipFluid, World};
 
 const DEFAULT_FALL_DAMAGE_PER_DISTANCE: f32 = 0.0;
@@ -452,11 +454,11 @@ impl FallingBlockEntity {
         if let Some(world) = self.level() {
             for entity in world.get_entities_in_aabb_matching(&self.bounding_box(), |entity| {
                 entity.id() != self.id()
-                    && entity.is_living_entity()
+                    && entity.is_type::<Living<'_>>()
                     && entity.is_alive()
                     && !entity.is_spectator()
                     && entity
-                        .as_player()
+                        .cast::<Player>()
                         .is_none_or(|player| !player.has_infinite_materials())
             }) {
                 entity.hurt(&world, &source, damage);

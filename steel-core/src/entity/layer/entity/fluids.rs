@@ -1,6 +1,7 @@
 //! Water, lava, rain, bubble columns, swimming and air supply.
 
 use super::*;
+use crate::entity::Living;
 
 const SPLASH_HORIZONTAL_SPEED_WEIGHT: f64 = 0.2_f32 as f64;
 const SPLASH_VOLUME_SCALE: f32 = 0.2;
@@ -233,7 +234,7 @@ pub fn update_swimming<E: Entity + ?Sized>(entity: &E) {
         entity.is_swimming(),
         SwimmingEnvironment {
             sprinting: entity
-                .as_living_entity()
+                .cast::<Living<'_>>()
                 .is_some_and(|living| living.is_sprinting()),
             passenger: entity.is_passenger(),
             in_water: entity.is_in_water(),

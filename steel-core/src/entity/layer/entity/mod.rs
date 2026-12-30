@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use glam::Vec3Swizzles;
 use rand::{RngExt, rng};
 
 use steel_math::DEGREE_90;
@@ -11,10 +12,9 @@ use steel_math::trig;
 use steel_utils::DowncastTypeKey;
 use steel_utils::nbt::{NbtNumeric, nbt_collection_values};
 
-use crate::entity::component::{Component, Components as _};
-use crate::entity::shearable::Shearable;
+use crate::entity::component::Component;
+use crate::entity::pushing::EntityPush;
 use crate::entity::*;
-use crate::entity::{leash::Leashable, pushing::EntityPush};
 
 mod block_contact;
 mod body;
@@ -300,6 +300,12 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
     /// Gets the entity type containing tracking range, dimensions, etc.
     fn entity_type(&self) -> EntityTypeRef;
 
+    /// Resolves capability traits through the concrete entity's vtable entry.
+    #[doc(hidden)]
+    fn query_capability<'a>(&'a self, query: EntityCapabilityQuery<'_, 'a>) {
+        query.resolve(self);
+    }
+
     /// Visits each of this entity's components.
     ///
     /// `#[derive(Entity)]` visits the `#[entity(component)]` fields. An entity
@@ -387,12 +393,12 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
 
     /// Returns the owner UUID when this entity is a projectile.
     fn projectile_owner_uuid(&self) -> Option<Uuid> {
-        self.as_projectile()?.owner_uuid()
+        self.cast::<Projectile<'_>>()?.owner_uuid()
     }
 
     /// Returns the live owner when this entity is a projectile.
     fn projectile_owner(&self) -> Option<SharedEntity> {
-        self.as_projectile()?.owner()
+        self.cast::<Projectile<'_>>()?.owner()
     }
 
     /// Applies vanilla below-world handling.
@@ -490,68 +496,17 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
         self.base().set_level_callback(callback);
     }
 
-    /// Returns true for entities that implement vanilla living-entity behavior.
-    fn is_living_entity(&self) -> bool {
-        self.as_living_entity().is_some()
-    }
-
     /// Whether clients replay this entity's movement as a path of timed steps.
     fn uses_stepped_interpolation(&self) -> bool {
         // TODO: move the shulker exception into an override once Shulker is implemented.
-        self.is_living_entity() && self.entity_type() != &vanilla_entities::SHULKER
-    }
-
-    /// Returns whether this entity belongs to vanilla's `AbstractArrow` hierarchy.
-    fn is_abstract_arrow(&self) -> bool {
-        self.entity_type().is_abstract_arrow
-    }
-
-    /// Returns this entity as a projectile, if it is one.
-    fn as_projectile(&self) -> Option<Projectile<'_>> {
-        Projectile::of(self.as_entity())
-    }
-
-    /// Returns this entity's container-user capability.
-    fn as_container_user(&self) -> Option<&dyn ContainerUser> {
-        try_as_dyn::<Self, dyn ContainerUser>(self)
-    }
-
-    /// Returns this entity as a hurting projectile when it has hurting-projectile behavior.
-    fn as_hurting_projectile(&self) -> Option<&HurtingProjectileBase> {
-        self.as_entity().query::<HurtingProjectileBase>()
-    }
-
-    /// Returns whether this entity is a player or breeze wind charge.
-    fn is_abstract_wind_charge(&self) -> bool {
-        try_as_dyn::<Self, dyn AbstractWindCharge>(self).is_some()
-    }
-
-    /// Returns this entity as a living entity when it has living behavior.
-    fn as_living_entity(&self) -> Option<Living<'_>> {
-        Living::of(self.as_entity())
-    }
-
-    /// Returns this entity as an item frame when it has item-frame behavior.
-    fn as_item_frame(&self) -> Option<&dyn ItemFrame> {
-        try_as_dyn::<Self, dyn ItemFrame>(self)
-    }
-
-    /// Returns the attachment-geometry capability used by frames and paintings.
-    fn as_hanging_entity(&self) -> Option<&dyn HangingEntity> {
-        try_as_dyn::<Self, dyn HangingEntity>(self)
-    }
-
-    /// Returns this entity as a multipart sub-entity, in place of vanilla's
-    /// `instanceof EnderDragonPart` checks.
-    fn as_part_entity(&self) -> Option<&dyn PartEntity> {
-        try_as_dyn::<Self, dyn PartEntity>(self)
+        self.is_type::<Living<'_>>() && self.entity_type() != &vanilla_entities::SHULKER
     }
 
     /// Vanilla `Entity.is`: identity, except that a multipart part also counts as its parent.
     fn is_same_entity(&self, other: &dyn Entity) -> bool {
         self.id() == other.id()
             || self
-                .as_part_entity()
+                .cast::<dyn PartEntity>()
                 .and_then(PartEntity::parent)
                 .is_some_and(|parent| parent.id() == other.id())
     }
@@ -560,98 +515,6 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
     fn set_position_local(&self, pos: DVec3) {
         self.base().set_position_local(pos);
         self.base().set_bounding_box(self.make_bounding_box_at(pos));
-    }
-
-    /// Returns this entity as a player when it is the concrete server player.
-    fn as_player(&self) -> Option<&Player> {
-        self.downcast_ref::<Player>()
-    }
-
-    /// Returns true for mobs with pathfinding navigation.
-    fn is_pathfinder_mob(&self) -> bool {
-        self.as_pathfinder_mob().is_some()
-    }
-
-    /// Returns this entity as a pathfinder mob when it has pathfinding behavior.
-    fn as_pathfinder_mob(&self) -> Option<Mob<'_>> {
-        self.as_mob().filter(Mob::is_pathfinder)
-    }
-
-    /// Returns true for entities that implement vanilla mob behavior.
-    fn is_mob(&self) -> bool {
-        self.as_mob().is_some()
-    }
-
-    /// Returns this entity as a mob when it has mob behavior.
-    fn as_mob(&self) -> Option<Mob<'_>> {
-        Mob::of(self.as_entity())
-    }
-
-    /// Returns this entity as [`Shearable`] when shears act on it.
-    fn as_shearable(&self) -> Option<&dyn Shearable> {
-        try_as_dyn::<Self, dyn Shearable>(self)
-    }
-
-    /// Returns this entity as a `Leashable` if it has [`Leashable`] behavior.
-    fn as_leashable(&self) -> Option<&dyn Leashable> {
-        try_as_dyn::<Self, dyn Leashable>(self)
-    }
-
-    /// Returns this entity's `LivingEntity` properties when it is a living entity;
-    /// [`Living::of`] builds the view from them.
-    #[doc(hidden)]
-    fn as_living_methods(&self) -> Option<&dyn LivingMethods> {
-        try_as_dyn::<Self, dyn LivingMethods>(self)
-    }
-
-    /// Returns this entity's `Mob` properties when it is a mob.
-    #[doc(hidden)]
-    fn as_mob_methods(&self) -> Option<&dyn MobMethods> {
-        try_as_dyn::<Self, dyn MobMethods>(self)
-    }
-
-    /// Returns this entity's `AgeableMob` properties when it is an ageable mob.
-    #[doc(hidden)]
-    fn as_ageable_methods(&self) -> Option<&dyn AgeableMethods> {
-        try_as_dyn::<Self, dyn AgeableMethods>(self)
-    }
-
-    /// Returns this entity's `Animal` properties when it is an animal.
-    #[doc(hidden)]
-    fn as_animal_methods(&self) -> Option<&dyn AnimalMethods> {
-        try_as_dyn::<Self, dyn AnimalMethods>(self)
-    }
-
-    /// Returns this entity's `Projectile` properties when it is a projectile.
-    #[doc(hidden)]
-    fn as_projectile_methods(&self) -> Option<&dyn ProjectileMethods> {
-        try_as_dyn::<Self, dyn ProjectileMethods>(self)
-    }
-
-    /// Returns this entity's `AbstractMinecart` properties when it is a minecart.
-    #[doc(hidden)]
-    fn as_abstract_minecart_methods(&self) -> Option<&dyn AbstractMinecartMethods> {
-        try_as_dyn::<Self, dyn AbstractMinecartMethods>(self)
-    }
-
-    /// Whether this entity implements the `Enemy` marker.
-    fn is_enemy(&self) -> bool {
-        self.as_enemy().is_some()
-    }
-
-    /// Returns the `Enemy` marker, equivalent to vanilla's `instanceof Enemy`.
-    fn as_enemy(&self) -> Option<&dyn Enemy> {
-        try_as_dyn::<Self, dyn Enemy>(self)
-    }
-
-    /// Returns true for entities that implement vanilla item-steered boosts.
-    fn is_item_steerable(&self) -> bool {
-        self.as_item_steerable().is_some()
-    }
-
-    /// Returns this entity as item steerable when it has item-steering behavior.
-    fn as_item_steerable(&self) -> Option<&dyn ItemSteerable> {
-        try_as_dyn::<Self, dyn ItemSteerable>(self)
     }
 
     /// Returns the number of ticks this entity has existed for.
@@ -811,15 +674,6 @@ pub trait Entity: EntityMethods + AsEntity + ErasedType + Send + Sync + 'static 
         let owner = self.as_entity();
         self.for_each_component(&mut |component| component.load(owner, nbt));
     }
-
-    /// Calculates the squared Euclidean distance from this entity's position to the given position.
-    fn distance_to_sqr(&self, pos: DVec3) -> f64 {
-        let dx = self.position().x - pos.x;
-        let dy = self.position().y - pos.y;
-        let dz = self.position().z - pos.z;
-
-        dx * dx + dy * dy + dz * dz
-    }
 }
 
 /// `Entity`'s [`EntityProps::is_always_ticking`].
@@ -915,6 +769,11 @@ pub fn light_level_dependent_magic_value<E: Entity + ?Sized>(entity: &E) -> f32 
 /// `Entity`'s [`EntityProps::is_pickable`].
 pub const fn is_pickable<E: Entity + ?Sized>(_entity: &E) -> bool {
     false
+}
+
+/// `Entity`'s [`EntityProps::get_pick_result`]: entities have none.
+pub const fn get_pick_result<E: Entity + ?Sized>(_entity: &E) -> Option<ItemStack> {
+    None
 }
 
 /// `Entity`'s [`EntityProps::is_pushable`].
@@ -1053,7 +912,7 @@ pub fn base_tick<E: Entity + ?Sized>(entity: &E) {
     entity.sync_base_fire_freeze_entity_data();
     entity.set_first_tick(false);
     // Vanilla checks `this instanceof Leashable` inside `Entity.baseTick`.
-    if let Some(mob) = entity.as_leashable() {
+    if let Some(mob) = entity.cast::<dyn Leashable>() {
         mob.tick_leash();
     }
     // VANILLA CLIENT-LOCAL: `Entity.spawnSprintParticle` creates sprint particles.
@@ -1121,7 +980,7 @@ pub(crate) fn apply_entity_look_at(entity: &dyn Entity, from_anchor: EntityAncho
 
 fn look_at_rotation(from: DVec3, target: DVec3) -> (f32, f32) {
     let delta = target - from;
-    let horizontal = (delta.x * delta.x + delta.z * delta.z).sqrt();
+    let horizontal = delta.xz().length();
     let pitch = wrap_degrees(-trig::atan2_degrees(delta.y, horizontal));
     let yaw = wrap_degrees(trig::atan2_degrees(delta.z, delta.x) - DEGREE_90);
     (yaw, pitch)

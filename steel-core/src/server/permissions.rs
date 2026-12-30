@@ -1,17 +1,16 @@
 use steel_utils::Identifier;
 
 use super::{
-    Arc, FnServerJob, OP_GROUP, PermissionGroupManager, PermissionGroupManagerError,
-    PermissionGroupUpdateError, PermissionGroupsConfig, PermissionSet, PermissionSubjectState,
-    Player, PlayerPermissionUpdateError, Server, ServerJobContext, Uuid,
+    Arc, FnServerJob, PermissionGroupManagerError, PermissionGroupUpdateError,
+    PermissionGroupsConfig, PermissionManager, PermissionSet, PermissionSubjectState, Player,
+    PlayerPermissionUpdateError, Server, ServerJobContext, Uuid,
 };
-use crate::permission::PermissionMetadataValue;
-
+use crate::permission::{PermissionCollectionsConfig, PermissionMetadataValue};
 const BYPASSES_PLAYER_LIMIT: Identifier =
     Identifier::new_static(Identifier::STEEL_NAMESPACE, "bypasses_player_limit");
 
 pub(super) fn validate_player_permission_group_update<E>(
-    manager: &PermissionGroupManager,
+    manager: &PermissionManager,
     previous_groups: &[String],
     updated_groups: &[String],
 ) -> Result<(), PlayerPermissionUpdateError<E>> {
@@ -31,7 +30,7 @@ impl Server {
     #[must_use]
     pub(crate) fn can_bypass_player_limit(&self, uuid: Uuid) -> bool {
         let subject = self.player_permission_state(uuid).unwrap_or_default();
-        self.permission_groups
+        self.permissions
             .effective_metadata(subject.groups(), subject.metadata_overrides())
             .resolve(&BYPASSES_PLAYER_LIMIT)
             .and_then(PermissionMetadataValue::as_bool)
@@ -51,18 +50,16 @@ impl Server {
     fn apply_player_permission_state(&self, player: &Player, state: PermissionSubjectState) -> u64 {
         let (groups, overrides, metadata_overrides) = state.into_parts();
         for group in &groups {
-            if !self.permission_groups.contains_group(group) {
+            if !self.permissions.contains_group(group) {
                 log::warn!(
                     "Player {} has unknown permission group {group}",
                     player.gameprofile.name()
                 );
             }
         }
-        let effective = self
-            .permission_groups
-            .effective_permissions(&groups, &overrides);
+        let effective = self.permissions.effective_permissions(&groups, &overrides);
         let effective_metadata = self
-            .permission_groups
+            .permissions
             .effective_metadata(&groups, &metadata_overrides);
         player.set_permission_state(
             groups,
@@ -82,17 +79,18 @@ impl Server {
     /// Returns whether the latest published subject state assigns the operator group.
     #[must_use]
     pub(crate) fn is_operator(&self, uuid: Uuid) -> bool {
+        let op_group = self.permissions.op_group();
         self.player_permission_states
             .read()
             .get(uuid)
-            .is_some_and(|state| state.groups().iter().any(|group| group == OP_GROUP))
+            .is_some_and(|state| state.groups().iter().any(|group| group == &op_group))
     }
 
     /// Captures effective command permissions from the latest published subject and group state.
     #[must_use]
     pub(crate) fn command_permission_snapshot(&self, uuid: Uuid) -> PermissionSet {
         let subject = self.player_permission_state(uuid).unwrap_or_default();
-        self.permission_groups
+        self.permissions
             .effective_permissions(subject.groups(), subject.overrides())
     }
 
@@ -119,7 +117,7 @@ impl Server {
         let previous_groups = current.groups().to_vec();
         let (updated, result) = update(current).map_err(PlayerPermissionUpdateError::Edit)?;
         validate_player_permission_group_update(
-            &self.permission_groups,
+            &self.permissions,
             &previous_groups,
             updated.groups(),
         )?;
@@ -147,7 +145,18 @@ impl Server {
         self: &Arc<Self>,
         config: PermissionGroupsConfig,
     ) -> Result<(), PermissionGroupManagerError> {
-        self.permission_groups.replace_config(config).await?;
+        self.permissions.replace_config(config).await?;
+        self.queue_online_permission_group_refresh();
+        Ok(())
+    }
+
+    /// Reloads permission configs from storage and refreshes online players.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no store is configured, a read fails, or a config is invalid.
+    pub async fn reload_permissions(self: &Arc<Self>) -> Result<(), PermissionGroupManagerError> {
+        self.permissions.reload_from_store().await?;
         self.queue_online_permission_group_refresh();
         Ok(())
     }
@@ -161,7 +170,21 @@ impl Server {
         self: &Arc<Self>,
         update: impl FnOnce(&mut PermissionGroupsConfig) + Send,
     ) -> Result<(), PermissionGroupManagerError> {
-        self.permission_groups.update_config(update).await?;
+        self.permissions.update_config(update).await?;
+        self.queue_online_permission_group_refresh();
+        Ok(())
+    }
+
+    /// Edits the latest permission collections config and refreshes online players.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when validation or persistence fails.
+    pub async fn update_permission_collections(
+        self: &Arc<Self>,
+        update: impl FnOnce(&mut PermissionCollectionsConfig) + Send,
+    ) -> Result<(), PermissionGroupManagerError> {
+        self.permissions.update_collections(update).await?;
         self.queue_online_permission_group_refresh();
         Ok(())
     }
@@ -179,7 +202,7 @@ impl Server {
         T: Send,
         E: Send,
     {
-        let result = self.permission_groups.try_update_config(update).await?;
+        let result = self.permissions.try_update_config(update).await?;
         self.queue_online_permission_group_refresh();
         Ok(result)
     }

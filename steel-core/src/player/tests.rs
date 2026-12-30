@@ -49,7 +49,8 @@ use crate::behavior::{InteractionResult, init_behaviors};
 use crate::chunk_saver::PersistentEntity;
 use crate::entity::prelude::*;
 use crate::entity::{
-    ActiveMobEffect, DEFAULT_MAX_AIR_SUPPLY, Entity, EntitySyncedData, SharedEntity,
+    ActiveMobEffect, DEFAULT_MAX_AIR_SUPPLY, Entity, EntitySyncedData, InsideBlockEffectCollector,
+    InsideBlockEffectType, SharedEntity,
     damage::DamageSource,
     entities::{EndermiteEntity, ItemEntity, PigEntity},
     next_entity_id,
@@ -1857,9 +1858,9 @@ fn drinking_honey_bottle_from_full_inventory_drops_the_remainder_through_the_tic
         inventory.set_selected_item(ItemStack::with_count(&vanilla_items::HONEY_BOTTLE, 5));
     }
 
-    player.start_using_item(InteractionHand::MainHand);
+    player.living().start_using_item(InteractionHand::MainHand);
     for _ in 0..40 {
-        player.tick_active_item_use();
+        player.living().updating_using_item();
     }
 
     let hand_item = player
@@ -1879,6 +1880,83 @@ fn drinking_honey_bottle_from_full_inventory_drops_the_remainder_through_the_tic
         panic!("dropped entity should retain its concrete item type");
     };
     assert!(item.item().is(&vanilla_items::GLASS_BOTTLE));
+}
+
+#[test]
+fn consuming_adopts_replaced_stack_of_the_same_item() {
+    init_vanilla_registry();
+    init_behaviors();
+    let world_fixture = fresh_loaded_test_world("consume_replaced_item");
+    let player = test_player(Arc::clone(&world_fixture.world));
+    let living = player.living();
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::new(&vanilla_items::HONEY_BOTTLE));
+    living.start_using_item(InteractionHand::MainHand);
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::with_count(&vanilla_items::HONEY_BOTTLE, 2));
+    let duration = living.living_base().use_item_remaining();
+    for _ in 0..duration {
+        living.updating_using_item();
+    }
+
+    let inventory = player.inventory.lock();
+    let held = inventory.get_item_in_hand(InteractionHand::MainHand);
+    assert!(held.is(&vanilla_items::HONEY_BOTTLE));
+    assert_eq!(held.count(), 1);
+    assert!(!living.is_using_item());
+}
+
+#[test]
+fn releasing_a_bow_adopts_the_replacement_held_stack() {
+    init_vanilla_registry();
+    init_behaviors();
+    let world_fixture = fresh_loaded_test_world("release_replaced_bow");
+    let player = test_player(Arc::clone(&world_fixture.world));
+    let living = player.living();
+    {
+        let mut inventory = player.inventory.lock();
+        inventory.set_selected_item(ItemStack::new(&vanilla_items::BOW));
+        inventory.set_offhand_item(ItemStack::new(&vanilla_items::ARROW));
+    }
+    living.start_using_item(InteractionHand::MainHand);
+    for _ in 0..steel_utils::TICKS_PER_SECOND {
+        living.updating_using_item();
+    }
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::new(&vanilla_items::BOW));
+    living.release_using_item();
+
+    let inventory = player.inventory.lock();
+    let held = inventory.get_item_in_hand(InteractionHand::MainHand);
+    assert_eq!(held.get_damage_value(), 1);
+    assert!(
+        inventory
+            .get_item_in_hand(InteractionHand::OffHand)
+            .is_empty()
+    );
+    assert!(!living.is_using_item());
+}
+
+#[test]
+fn burning_entity_freezes_before_powder_snow_extinguishes_it() {
+    init_vanilla_registry();
+    let world_fixture = fresh_test_world("burning_entity_freezes");
+    let player = test_player(Arc::clone(&world_fixture.world));
+    player.set_remaining_fire_ticks(steel_utils::TICKS_PER_SECOND);
+    assert!(player.is_on_fire());
+    let mut effects = InsideBlockEffectCollector::new();
+    effects.apply(InsideBlockEffectType::Freeze);
+    effects.apply(InsideBlockEffectType::Extinguish);
+    effects.apply_and_clear(player.as_ref());
+
+    assert!(!player.is_on_fire());
+    assert_eq!(player.ticks_frozen(), 1);
 }
 
 #[test]
@@ -1951,6 +2029,65 @@ fn throttle_player_dropping_items_from_creative_menu() {
     Arc::clone(&player).tick();
     player.handle_set_creative_mode_slot(packet);
     check_drop_count(DROPS_ALLOWED_BEFORE_THROTTLE + 2);
+}
+
+#[test]
+fn shears_lose_durability_on_short_grass_but_not_fire() {
+    init_vanilla_registry();
+    init_behaviors();
+
+    let world_fixture = fresh_test_world("shears_mine_short_grass_and_fire");
+    let world = &world_fixture.world;
+    let pos = BlockPos::new(8, 64, 8);
+    insert_ready_full_chunk(world, ChunkPos::from_block_pos(pos));
+    assert!(world.set_block(
+        pos.below(),
+        vanilla_blocks::DIRT.default_state(),
+        UpdateFlags::UPDATE_ALL,
+    ));
+
+    let player = test_player(Arc::clone(world));
+    player.base.set_position_local(DVec3::new(8.5, 64.0, 8.5));
+    player
+        .inventory
+        .lock()
+        .set_selected_item(ItemStack::new(&vanilla_items::SHEARS));
+
+    let shears_used = vanilla_stat_types::ITEM_USED.get(&vanilla_items::SHEARS);
+    for (block, expected_uses) in [
+        (&vanilla_blocks::SHORT_GRASS, 1),
+        (&vanilla_blocks::FIRE, 2),
+    ] {
+        let state = block.default_state();
+        assert!(world.set_block(pos, state, UpdateFlags::UPDATE_ALL));
+        assert_eq!(world.get_block_state(pos), state);
+
+        player.block_breaking.lock().handle_block_break_action(
+            &player,
+            world,
+            pos,
+            BlockBreakAction::Start,
+            Direction::Up,
+        );
+
+        assert!(world.get_block_state(pos).is_air());
+        assert_eq!(
+            player
+                .inventory
+                .lock()
+                .get_selected_item()
+                .get_damage_value(),
+            1,
+            "unexpected shears damage after breaking {}",
+            block.key,
+        );
+        assert_eq!(
+            player.session.stats.lock().get(&shears_used),
+            expected_uses,
+            "unexpected shears use count after breaking {}",
+            block.key,
+        );
+    }
 }
 
 #[test]
@@ -2325,4 +2462,5 @@ fn grounded_sword_attack_sweeps_nearby_entities_within_three_blocks() {
     );
 }
 
+mod pick_item;
 mod spear;

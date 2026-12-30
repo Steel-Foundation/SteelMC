@@ -10,6 +10,7 @@ use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::{BlockPos, DowncastType, DowncastTypeKey, Identifier};
 
 use super::Mob;
+use crate::entity::EntityCast as _;
 use crate::entity::ai::control::MobControls;
 use crate::entity::ai::goal::GoalSelector;
 use crate::entity::ai::navigation::PathNavigation;
@@ -180,16 +181,20 @@ impl MobBase {
 
     #[must_use]
     pub fn target(&self, is_valid: impl Fn(&Living<'_>) -> bool) -> Option<SharedEntity> {
+        let target = self.target_unchecked()?;
+        let living_target = target.cast::<Living<'_>>()?;
+        is_valid(&living_target).then_some(target)
+    }
+
+    /// Returns the stored target without attack validation.
+    #[must_use]
+    pub fn target_unchecked(&self) -> Option<SharedEntity> {
         let mut target = self.target.lock();
-        let Some(upgraded) = target.as_ref().and_then(WeakEntity::upgrade) else {
+        let upgraded = target.as_ref().and_then(WeakEntity::upgrade);
+        if upgraded.is_none() {
             *target = None;
-            return None;
-        };
-        let living_target = upgraded.as_living_entity()?;
-        if !is_valid(&living_target) {
-            return None;
         }
-        Some(upgraded)
+        upgraded
     }
 
     pub fn set_target(
@@ -201,10 +206,10 @@ impl MobBase {
             *self.target.lock() = None;
             return true;
         };
-        if !target.is_living_entity() {
+        if !target.is_type::<Living<'_>>() {
             return false;
         }
-        let Some(living_target) = target.as_living_entity() else {
+        let Some(living_target) = target.cast::<Living<'_>>() else {
             return false;
         };
         if !is_valid(&living_target) {

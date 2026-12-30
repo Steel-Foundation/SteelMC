@@ -17,6 +17,7 @@ use steel_utils::types::UpdateFlags;
 
 use crate::behavior::blocks::FireBlock;
 use crate::enchantment_helper::{self, EnchantmentPostAttackContext};
+use crate::entity::Mob;
 use crate::entity::damage::DamageSource;
 use crate::entity::prelude::*;
 use crate::entity::projectile::fireball::{self, FireballItem};
@@ -101,7 +102,7 @@ impl SmallFireballEntity {
         let mob_owned = self
             .projectile()
             .owner()
-            .is_some_and(|owner| owner.as_mob().is_some());
+            .is_some_and(|owner| owner.is_type::<Mob<'_>>());
         if mob_owned && !world.get_game_rule(&MOB_GRIEFING) {
             return;
         }

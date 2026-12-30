@@ -8,7 +8,7 @@ use std::{
     fmt::{self, Debug, Formatter},
     future::{Future, pending},
     io::Cursor,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     sync::Arc,
     time::Duration,
 };
@@ -37,16 +37,19 @@ use steel_core::player::{
         JavaNetworkReader, JavaNetworkWriter, JavaTransportRead, JavaTransportWrite, OutboundPacket,
     },
 };
-use steel_core::server::Server;
+use steel_core::{config::ProxyConfig, server::Server};
 use steel_protocol::{
     packet_reader::TCPNetworkDecoder,
-    packet_traits::{ClientPacket, CompressionInfo, EncodedPacket, ServerPacket},
+    packet_traits::{
+        ClientPacket, CompressionInfo, EncodedPacket, ServerPacket, ensure_fully_read,
+    },
     packet_writer::TCPNetworkEncoder,
     packets::{
         common::{CDisconnect, SClientInformation, SCustomPayload, SPingRequest},
-        config::SSelectKnownPacks,
-        handshake::{ClientIntent, SClientIntention},
-        login::{CLoginDisconnect, SHello, SKey},
+        config::{SFinishConfiguration, SSelectKnownPacks},
+        handshake::{ClientIntent, MAX_HOST_LENGTH, SClientIntention},
+        login::{CLoginDisconnect, SCustomQueryAnswer, SHello, SKey, SLoginAcknowledged},
+        status::SStatusRequest,
     },
     utils::{ConnectionProtocol, PacketError, RawPacket},
 };
@@ -59,7 +62,11 @@ use steel_utils::{
     translations,
 };
 
-use crate::pre_play_state::{PacketSequenceError, PrePlayPacket, PrePlayState};
+use crate::{
+    forwarding::{PlayerInfoForwarder, builtin_forwarder},
+    pre_play_state::{PacketSequenceError, PrePlayPacket, PrePlayState},
+    read_timeout::LastRead,
+};
 
 const MAX_TICKS_BEFORE_LOGIN: u64 = 600;
 const DISCONNECT_FLUSH_TIMEOUT: Duration = Duration::from_secs(1);
@@ -142,13 +149,31 @@ impl Debug for ConnectionUpdate {
     }
 }
 
-/// Session id owned by the active server connection listener
-#[derive(Default)]
+/// State shared by every connection of the active server connection listener.
 pub struct ServerConnectionSession {
     session_id: SyncMutex<Option<Uuid>>,
+    player_info_forwarder: Option<Box<dyn PlayerInfoForwarder>>,
 }
 
 impl ServerConnectionSession {
+    /// Creates a session whose logins use the proxy forwarding from `proxy`.
+    ///
+    /// The forwarder is always derived from the server's proxy config, so the session can never
+    /// accept direct logins while the config reports proxy-authenticated identities.
+    #[must_use]
+    pub fn new(proxy: &ProxyConfig) -> Self {
+        Self {
+            session_id: SyncMutex::new(None),
+            player_info_forwarder: builtin_forwarder(&proxy.forwarding),
+        }
+    }
+
+    /// The proxy forwarder every login goes through, or `None` for direct connections.
+    #[must_use]
+    pub fn player_info_forwarder(&self) -> Option<&dyn PlayerInfoForwarder> {
+        self.player_info_forwarder.as_deref()
+    }
+
     /// Returns the listener session id generating it on first use
     #[must_use]
     pub fn session_id(&self) -> Uuid {
@@ -205,8 +230,9 @@ pub struct JavaTcpClient {
     pub client_information: AsyncMutex<ClientInformation>,
     /// The current connection state of the client (e.g., Handshaking, Status, Play).
     pub protocol: Arc<AtomicCell<ConnectionProtocol>>,
-    /// The client's IP address.
-    pub address: SocketAddr,
+    /// The client's address. Starts as the socket peer and is replaced by the forwarded
+    /// client IP once a proxy's forwarding data is accepted.
+    address: AtomicCell<SocketAddr>,
     /// A token to cancel the client's operations. Called when the connection is closed.
     pub cancel_token: CancellationToken,
 
@@ -231,6 +257,8 @@ pub struct JavaTcpClient {
 
     pub(crate) pre_play_state: SyncMutex<PrePlayState>,
     pub(crate) login_deadline: AtomicCell<Option<LoginDeadline>>,
+    last_read: LastRead,
+    status_requested: AtomicCell<bool>,
     task_tracker: TaskTracker,
 }
 
@@ -282,11 +310,12 @@ impl JavaTcpClient {
     ) -> (Self, UnboundedReceiver<OutboundPacket>, JavaNetworkReader) {
         let (outgoing_queue, recv) = mpsc::unbounded_channel();
         let (connection_updates, _) = broadcast::channel(128);
+        let (last_read, read) = LastRead::track(read);
 
         let client = Self {
             id,
             client_information: AsyncMutex::new(ClientInformation::default()),
-            address,
+            address: AtomicCell::new(address),
             protocol: Arc::new(AtomicCell::new(ConnectionProtocol::Handshake)),
             cancel_token,
 
@@ -302,10 +331,29 @@ impl JavaTcpClient {
             connection_updated: Arc::new(Notify::new()),
             pre_play_state: SyncMutex::new(PrePlayState::new()),
             login_deadline: AtomicCell::new(None),
+            last_read,
+            status_requested: AtomicCell::new(false),
             task_tracker,
         };
 
         (client, recv, TCPNetworkDecoder::new(BufReader::new(read)))
+    }
+
+    /// The client's address: the forwarded client IP behind a proxy, otherwise the socket peer.
+    #[must_use]
+    pub fn address(&self) -> SocketAddr {
+        self.address.load()
+    }
+
+    /// Replaces the client IP with one forwarded by the proxy, keeping the socket port like
+    /// Paper and Spigot do.
+    pub(crate) fn set_forwarded_ip(&self, ip: IpAddr) {
+        let socket = self.address.load();
+        if socket.ip() == ip {
+            return;
+        }
+        log::debug!("Client {} forwarded by proxy {socket} as {ip}", self.id);
+        self.address.store(SocketAddr::new(ip, socket.port()));
     }
 
     /// Closes the connection.
@@ -512,25 +560,9 @@ impl JavaTcpClient {
         self.task_tracker.spawn(async move {
             let mut connection = None;
             loop {
-                let incoming_event = if self_clone.login_deadline_expired() {
-                    LoginOperationResult::TimedOut
-                } else {
-                    let incoming_event = async {
-                        select! {
-                            packet = reader.get_raw_packet() => IncomingEvent::Packet(packet),
-                            connection_update = connection_updates_recv.recv() => {
-                                IncomingEvent::ConnectionUpdate(connection_update)
-                            }
-                        }
-                    };
-                    await_login_operation(
-                        &cancel_token,
-                        &self_clone.login_deadline,
-                        incoming_event,
-                        self_clone.wait_for_login_deadline(),
-                    )
-                    .await
-                };
+                let incoming_event = self_clone
+                    .next_incoming_event(&mut reader, &mut connection_updates_recv)
+                    .await;
 
                 match incoming_event {
                     LoginOperationResult::Completed(IncomingEvent::Packet(Ok(packet))) => {
@@ -606,6 +638,50 @@ impl JavaTcpClient {
                 }
             }
         });
+    }
+
+    async fn wait_for_read_timeout(&self) {
+        // TODO: Cover configuration once it sends keep-alives; until then a vanilla
+        // client may stay silent there for longer than the timeout.
+        if self.protocol.load() == ConnectionProtocol::Config {
+            pending::<()>().await;
+        }
+        self.last_read.timed_out().await;
+    }
+
+    async fn next_incoming_event(
+        &self,
+        reader: &mut JavaNetworkReader,
+        connection_updates_recv: &mut broadcast::Receiver<ConnectionUpdate>,
+    ) -> LoginOperationResult<IncomingEvent> {
+        if self.login_deadline_expired() {
+            return LoginOperationResult::TimedOut;
+        }
+
+        let incoming_event = async {
+            select! {
+                packet = reader.get_raw_packet() => IncomingEvent::Packet(packet),
+                connection_update = connection_updates_recv.recv() => {
+                    IncomingEvent::ConnectionUpdate(connection_update)
+                }
+            }
+        };
+        let login_operation = await_login_operation(
+            &self.cancel_token,
+            &self.login_deadline,
+            incoming_event,
+            self.wait_for_login_deadline(),
+        );
+        select! {
+            // Polled first so that bytes already waiting restart the timeout.
+            biased;
+            result = login_operation => result,
+            () = self.wait_for_read_timeout() => {
+                log::debug!("Client {} timed out", self.id);
+                self.close();
+                LoginOperationResult::Cancelled
+            }
+        }
     }
 
     fn login_deadline_expired(&self) -> bool {
@@ -686,7 +762,12 @@ impl JavaTcpClient {
 
         match packet.id {
             handshake::S_INTENTION => {
-                let packet = SClientIntention::read_packet(data)?;
+                let forwarder = self.connection_session.player_info_forwarder();
+                let max_host_length = forwarder.map_or(MAX_HOST_LENGTH, |forwarder| {
+                    forwarder.max_handshake_host_length()
+                });
+                let packet = SClientIntention::read_with_host_length(data, max_host_length)?;
+                ensure_fully_read(data)?;
                 let intent = match packet.intention {
                     ClientIntent::Status => ConnectionProtocol::Status,
                     ClientIntent::Login | ClientIntent::Transfer => ConnectionProtocol::Login,
@@ -705,12 +786,25 @@ impl JavaTcpClient {
                 } else {
                     let reason = match packet.protocol_version.cmp(&CURRENT_MC_PROTOCOL) {
                         Ordering::Equal => {
+                            self.protocol.store(intent);
+                            if let Some(forwarder) = forwarder
+                                && let Err(reason) =
+                                    self.accept_handshake_forwarding(forwarder, &packet.hostname)
+                            {
+                                self.kick(*reason).await;
+                                return Ok(());
+                            }
+                            if let Err(denial) =
+                                self.server.access_control.check_ip(&self.address().ip())
+                            {
+                                self.kick(*denial).await;
+                                return Ok(());
+                            }
                             let tick_manager = self.server.tick_rate_manager.read();
                             self.login_deadline
                                 .store(Some(LoginDeadline::from_start_tick(
                                     tick_manager.tick_count,
                                 )));
-                            self.protocol.store(intent);
                             return Ok(());
                         }
                         Ordering::Less => TextComponent::translated(
@@ -734,13 +828,53 @@ impl JavaTcpClient {
         Ok(())
     }
 
+    /// Lets the proxy forwarder inspect a login handshake hostname.
+    fn accept_handshake_forwarding(
+        &self,
+        forwarder: &dyn PlayerInfoForwarder,
+        hostname: &str,
+    ) -> Result<(), Box<TextComponent>> {
+        match forwarder.on_handshake(hostname) {
+            Ok(Some(player)) => {
+                self.set_forwarded_ip(player.address);
+                let sequence_result = self.pre_play_state.lock().set_handshake_forwarding(player);
+                sequence_result.map_err(|error| {
+                    log::warn!("Client {} {error}", self.id);
+                    Box::new(TextComponent::translated(
+                        translations::MULTIPLAYER_DISCONNECT_INVALID_PACKET.msg(),
+                    ))
+                })
+            }
+            Ok(None) => Ok(()),
+            Err(rejection) => {
+                self.log_forwarding_rejection(&rejection.log_reason);
+                Err(rejection.disconnect)
+            }
+        }
+    }
+
+    pub(crate) fn log_forwarding_rejection(&self, reason: &str) {
+        log::warn!(
+            "Denied connection from {} (client {}): {reason}",
+            self.address(),
+            self.id
+        );
+    }
+
     /// Handles a status packet.
     pub async fn handle_status(&self, packet: RawPacket) -> Result<(), PacketError> {
         let data = &mut Cursor::new(packet.payload());
 
         match packet.id {
             status::S_STATUS_REQUEST => {
-                self.handle_status_request().await;
+                // The packet has no fields; validating it rejects stray bytes.
+                SStatusRequest::validate_packet(data)?;
+                // Like vanilla, answer only one status request per connection.
+                if self.status_requested.swap(true) {
+                    self.close();
+                } else {
+                    self.handle_status_request().await;
+                }
             }
             status::S_PING_REQUEST => {
                 self.handle_ping_request(SPingRequest::read_packet(data)?)
@@ -771,7 +905,19 @@ impl JavaTcpClient {
                 }
                 Ok(self.handle_key(SKey::read_packet(data)?).await)
             }
+            login_packets::S_CUSTOM_QUERY_ANSWER => {
+                let packet = SCustomQueryAnswer::read_packet(data)?;
+                if self
+                    .expect_pre_play_packet(PrePlayPacket::CustomQueryAnswer)
+                    .is_err()
+                {
+                    return Ok(self.reject_unexpected_query_answer().await);
+                }
+                Ok(self.handle_custom_query_answer(packet).await)
+            }
             login_packets::S_LOGIN_ACKNOWLEDGED => {
+                // The packet has no fields; validating it rejects stray bytes.
+                SLoginAcknowledged::validate_packet(data)?;
                 if let Err(error) = self.expect_pre_play_packet(PrePlayPacket::LoginAcknowledged) {
                     return Ok(self.reject_unexpected_packet(error).await);
                 }
@@ -807,6 +953,8 @@ impl JavaTcpClient {
                 Ok(ConnectionAction::none())
             }
             config::S_FINISH_CONFIGURATION => {
+                // The packet has no fields; validating it rejects stray bytes.
+                SFinishConfiguration::validate_packet(data)?;
                 if let Err(error) = self.expect_pre_play_packet(PrePlayPacket::FinishConfiguration)
                 {
                     return Ok(self.reject_unexpected_packet(error).await);

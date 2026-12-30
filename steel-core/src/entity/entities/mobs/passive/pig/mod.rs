@@ -192,7 +192,7 @@ impl PigEntity {
             .level()
             .and_then(|world| world.get_entity_by_id(self.id()))
         {
-            player.start_riding(&pig);
+            player.start_riding(&pig, false);
         }
         Some(InteractionResult::Success)
     }
@@ -292,7 +292,7 @@ impl PigEntity {
     fn rider_with_carrot(&self) -> Option<SharedEntity> {
         if self.mob().is_saddled()
             && let Some(passenger) = self.first_passenger()
-            && passenger.as_player().is_some_and(|player| {
+            && passenger.cast::<Player>().is_some_and(|player| {
                 player.living().is_holding(&mut |item_stack: &ItemStack| {
                     item_stack.is(&vanilla_items::CARROT_ON_A_STICK)
                 })

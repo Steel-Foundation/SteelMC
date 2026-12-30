@@ -17,7 +17,9 @@ use steel_utils::nbt::{compare_nbt_compounds, parse_snbt_compound};
 
 use super::base_spawner::choose_weighted;
 use super::*;
+use crate::entity::EntityCast as _;
 use crate::entity::init_entities;
+use crate::player::Player;
 use crate::player::ResetReason;
 use crate::test_support::{TestPlayerBuilder, fresh_test_world};
 
@@ -173,7 +175,7 @@ fn unsupported_spawn_data_delays_and_reselects_without_inserting() {
     assert!(
         !world.has_entity_in_aabb_matching(
             &WorldAabb::new(-4.0, -4.0, -4.0, 5.0, 5.0, 5.0),
-            |entity| entity.as_player().is_none(),
+            |entity| !entity.is_type::<Player>(),
         )
     );
 }

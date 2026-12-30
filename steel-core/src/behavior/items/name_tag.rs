@@ -4,7 +4,9 @@ use steel_registry::item_stack::ItemStack;
 use steel_utils::types::InteractionHand;
 
 use crate::behavior::{InteractionResult, ItemBehavior};
+use crate::entity::EntityCast as _;
 use crate::entity::Living;
+use crate::entity::Mob;
 use crate::player::Player;
 
 /// Vanilla name tag behavior.
@@ -24,7 +26,7 @@ impl ItemBehavior for NameTagItem {
         {
             if target.is_alive() {
                 target.set_custom_name(Some(component.clone()));
-                if let Some(mob) = target.as_mob() {
+                if let Some(mob) = target.cast::<Mob<'_>>() {
                     mob.set_persistence_required();
                 }
                 stack.shrink_one();

@@ -21,7 +21,7 @@ use steel_utils::{
 };
 
 use super::adventure_mode;
-use crate::behavior::{BLOCK_BEHAVIORS, BlockLootContext};
+use crate::behavior::{BLOCK_BEHAVIORS, BlockLootContext, ITEM_BEHAVIORS};
 use crate::block_entity::BlockEntity;
 use crate::entity::prelude::*;
 use crate::entity::{ActiveMobEffect, Entity};
@@ -452,80 +452,72 @@ impl BlockBreakingManager {
             if !is_fire {
                 world.destroy_block_effect(pos, u32::from(adjusted_state.0), Some(player.id()));
             }
+        }
 
-            // Vanilla snapshots the tool before Item.mineBlock can damage or
-            // consume it, then uses that snapshot for loot and post-break effects.
-            let (has_correct_tool, destroyed_with) = {
-                let inv = player.inventory.lock();
-                let main_hand = inv.get_item_in_hand(InteractionHand::MainHand);
-                (
-                    main_hand.is_correct_tool_for_drops(adjusted_state)
-                        || !requires_correct_tool(adjusted_state),
-                    main_hand.copy_with_count(main_hand.count),
-                )
-            };
+        if player.prevents_block_drops() {
+            return changed;
+        }
 
-            // Damage the tool if the block has non-zero destroy time
-            // This is done before playerDestroy, matching vanilla's Item.mineBlock
-            let block_destroy_time = REGISTRY
-                .blocks
-                .by_state_id(adjusted_state)
-                .map_or(0.0, |b| b.config.destroy_time);
+        // Snapshot the tool for loot and post-break effects before damaging it.
+        let has_infinite_materials = player.has_infinite_materials();
+        let (has_correct_tool, destroyed_with, item_used, item_broke) = {
+            let mut inventory = player.inventory.lock();
+            let main_hand = inventory.get_selected_item();
+            let has_correct_tool = main_hand.is_correct_tool_for_drops(adjusted_state)
+                || !requires_correct_tool(adjusted_state);
+            let destroyed_with = main_hand.copy_with_count(main_hand.count);
+            let damage = ITEM_BEHAVIORS
+                .get_behavior(main_hand.item())
+                .item_damage_per_block(main_hand, adjusted_state);
+            let item_broke = damage.is_some_and(|amount| {
+                amount > 0
+                    && inventory.with_selected_item_mut(|stack| {
+                        stack.hurt_and_break(amount, has_infinite_materials)
+                    })
+            });
+            (
+                has_correct_tool,
+                destroyed_with,
+                damage.is_some(),
+                item_broke,
+            )
+        };
 
-            if block_destroy_time != 0.0 {
-                let broke = {
-                    let mut inv = player.inventory.lock();
-                    let damage_per_block = inv.get_selected_item().get_tool_damage_per_block();
+        if item_broke {
+            player
+                .living()
+                .on_equipped_item_broken(destroyed_with.item(), EquipmentSlot::MainHand);
+            log::debug!("Tool broke while mining block at {pos:?}");
+        }
+        if item_used {
+            player.award_stat(&vanilla_stat_types::ITEM_USED, destroyed_with.item());
+        }
 
-                    if damage_per_block > 0 {
-                        // Use with_selected_item_mut to ensure set_changed() is called
-                        // Skip damage if player has infinite materials (creative mode)
-                        let has_infinite_materials = player.has_infinite_materials();
-                        inv.with_selected_item_mut(|main_hand| {
-                            let item = main_hand.item;
-                            main_hand
-                                .hurt_and_break(damage_per_block, has_infinite_materials)
-                                .then_some(item)
-                        })
-                    } else {
-                        None
-                    }
-                };
+        let game_mode = player.game_mode();
+        if removed_by_player_break
+            && game_mode != GameType::Spectator
+            && game_mode != GameType::Creative
+            && has_correct_tool
+        {
+            player.award_stat(&vanilla_stat_types::BLOCK_MINED, state.get_block());
+            player.cause_food_exhaustion(food_constants::EXHAUSTION_MINE);
 
-                if let Some(item) = broke {
-                    player
-                        .living()
-                        .on_equipped_item_broken(item, EquipmentSlot::MainHand);
-                    log::debug!("Tool broke while mining block at {pos:?}");
-                }
-            }
-
-            // Handle drops (skip for creative/spectator)
-            let game_mode = player.game_mode();
-            if game_mode != GameType::Spectator
-                && game_mode != GameType::Creative
-                && has_correct_tool
-            {
-                player.award_stat(&vanilla_stat_types::BLOCK_MINED, state.get_block());
-                player.cause_food_exhaustion(food_constants::EXHAUSTION_MINE);
-
-                drop_block_loot(
-                    player,
-                    world,
-                    pos,
-                    adjusted_state,
-                    &destroyed_with,
-                    block_entity.as_deref(),
-                );
-                behavior.player_destroy(
-                    world,
-                    player,
-                    pos,
-                    adjusted_state,
-                    block_entity.as_ref(),
-                    &destroyed_with,
-                );
-            }
+            drop_block_loot(
+                player,
+                world,
+                pos,
+                adjusted_state,
+                &destroyed_with,
+                block_entity.as_deref(),
+            );
+            behavior.player_destroy(
+                world,
+                player,
+                pos,
+                adjusted_state,
+                block_entity.as_ref(),
+                &destroyed_with,
+            );
         }
 
         changed

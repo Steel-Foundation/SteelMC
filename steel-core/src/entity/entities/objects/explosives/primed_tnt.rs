@@ -20,6 +20,7 @@ use steel_utils::{BlockPos, BlockStateId};
 use crate::block_entity::block_state_nbt;
 use crate::entity::EntityProps;
 use crate::entity::EntityTable;
+use crate::entity::Living;
 use crate::entity::prelude::*;
 use crate::entity::{
     Entity, EntityBase, EntityMovementEmission, EntityReference, RemovalReason, SharedEntity,
@@ -223,7 +224,7 @@ impl PrimedTntEntity {
         let world = self.level()?;
         self.owner_reference()?
             .get_entity(&world)
-            .filter(|owner| owner.is_living_entity())
+            .filter(|owner| owner.is_type::<Living<'_>>())
     }
 
     fn explode(&self, world: &Arc<World>) {

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use text_components::{Modifier as _, TextComponent};
 
 use steel_protocol::packets::game::SoundSource;
+use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::data_components::Consumable;
 pub use steel_registry::data_components::vanilla_components::ItemUseAnimation;
 use steel_registry::data_components::vanilla_components::{
@@ -21,6 +22,7 @@ use steel_registry::{
     ItemStackTemplate, REGISTRY, RegistryEntry, RegistryExt, sound_events, vanilla_game_events,
     vanilla_items,
 };
+use steel_utils::BlockStateId;
 use steel_utils::translations::CHAT_SQUARE_BRACKETS;
 use steel_utils::types::{InteractionHand, SignTextSlot};
 
@@ -39,6 +41,9 @@ use crate::inventory::container::Container as _;
 use crate::player::player_inventory::Prediction;
 use crate::player::{Player, player_inventory::EquipmentSwapResult};
 use crate::world::World;
+
+/// Default active-use duration in ticks (one hour of game time).
+pub const DEFAULT_USE_DURATION: i32 = 72_000;
 
 /// Attributes weapon durability loss to the hand that fired the projectile.
 const fn equipment_slot(hand: InteractionHand) -> EquipmentSlot {
@@ -180,6 +185,7 @@ pub trait ProjectileWeaponItem: Send + Sync {
             }
 
             // Damage the weapon even when the projectile could not be spawned.
+
             let durability = self.get_durability_use(&projectile);
             let weapon_item = weapon.item();
             if weapon.hurt_and_break(durability, shooter.has_infinite_materials()) {
@@ -329,11 +335,11 @@ pub trait ItemBehavior: Send + Sync {
             // 0 outright, so going through it here would silently never
             // finish and never run the item's effects.
             if consume_ticks > 0 {
-                context.player.start_using_item(context.hand);
+                context.player.living().start_using_item(context.hand);
             } else {
-                let stack = context.inv.with_item(|item| item.clone());
+                let mut stack = context.inv.with_item(|item| item.clone());
                 let result =
-                    finish_consuming_stack(&stack, context.world, &context.player.living());
+                    finish_consuming_stack(&mut stack, context.world, &context.player.living());
                 context.inv.with_item(|item| *item = result);
             }
             return InteractionResult::Consume;
@@ -351,11 +357,11 @@ pub trait ItemBehavior: Send + Sync {
         });
         let Some(equippable) = equippable else {
             if blocks_attacks {
-                context.player.start_using_item(context.hand);
+                context.player.living().start_using_item(context.hand);
                 return InteractionResult::Consume;
             }
             if let Some(start_sound) = kinetic_sound {
-                context.player.start_using_item(context.hand);
+                context.player.living().start_using_item(context.hand);
                 if let Some(sound) = start_sound {
                     let player = context.player.as_ref();
                     context.world.play_sound_holder_at(
@@ -423,7 +429,7 @@ pub trait ItemBehavior: Send + Sync {
         if let Some(consumable) = stack.get(CONSUMABLE) {
             consumable.consume_ticks()
         } else if stack.has(BLOCKS_ATTACKS) || stack.has(KINETIC_WEAPON) {
-            72000
+            DEFAULT_USE_DURATION
         } else {
             0
         }
@@ -522,6 +528,17 @@ pub trait ItemBehavior: Send + Sync {
             .map(|weapon| weapon.item_damage_per_attack)
     }
 
+    /// Returns how much durability this tool consumes after mining this block.
+    fn item_damage_per_block(&self, stack: &ItemStack, state: BlockStateId) -> Option<i32> {
+        let tool = stack.get_tool()?;
+        let damage = if state.get_block().config.destroy_time == 0.0 {
+            0
+        } else {
+            tool.damage_per_block
+        };
+        Some(damage)
+    }
+
     /// Whether this item may be stored inside container items such as shulker
     /// boxes and bundles, which vanilla uses to stop them nesting.
     #[must_use]
@@ -583,8 +600,11 @@ fn emit_consume_particles_and_sounds(consumable: &Consumable, user: &Living<'_>)
 /// Applies vanilla `Consumable.onConsume`'s shared tail: runs
 /// `on_consume_effects`, plays the consume sound, then shrinks the stack by
 /// one (creative mode leaves it untouched).
+///
+/// Returns the stack that belongs in the hand, which is the use remainder when
+/// the last item was consumed.
 pub(crate) fn finish_consuming_stack(
-    stack: &ItemStack,
+    stack: &mut ItemStack,
     world: &Arc<World>,
     user: &Living<'_>,
 ) -> ItemStack {
@@ -606,7 +626,7 @@ pub(crate) fn finish_consuming_stack(
                 None,
             );
         }
-        if let Some(player) = user.as_player() {
+        if let Some(player) = user.cast::<Player>() {
             player
                 .food_data
                 .lock()
@@ -632,19 +652,23 @@ pub(crate) fn finish_consuming_stack(
         &vanilla_game_events::EAT
     };
     user.game_event(event);
-    if let Some(player) = user.as_player() {
+    if let Some(player) = user.cast::<Player>() {
         player.award_stat(&vanilla_stat_types::ITEM_USED, stack.item());
     }
     // TODO: Spawn item-crumb particles when `has_consume_particles()` is set.
     // TODO: Trigger CriteriaTriggers.CONSUME_ITEM once the advancement-criteria
     // foundation exists.
 
-    let mut used_stack = stack.copy_with_count(stack.count());
+    let stack_before_using = stack.copy_with_count(stack.count());
     if !user.has_infinite_materials() {
-        used_stack.shrink(1);
+        stack.shrink(1);
     }
 
-    apply_use_remainder(stack, used_stack, user)
+    apply_use_remainder(
+        &stack_before_using,
+        stack.copy_with_count(stack.count()),
+        user,
+    )
 }
 
 /// Applies vanilla `UseRemainder.convertIntoRemainder`: if the original stack
@@ -881,8 +905,8 @@ mod tests {
             }
         }
 
-        let stack = ItemStack::with_count(&vanilla_items::HONEY_BOTTLE, 5);
-        let result = finish_consuming_stack(&stack, world, &player.living());
+        let mut stack = ItemStack::with_count(&vanilla_items::HONEY_BOTTLE, 5);
+        let result = finish_consuming_stack(&mut stack, world, &player.living());
 
         assert!(result.is(&vanilla_items::HONEY_BOTTLE));
         assert_eq!(result.count(), 4);
@@ -985,8 +1009,8 @@ mod tests {
             food.saturation_level = 0.0;
         }
 
-        let stack = ItemStack::new(&vanilla_items::APPLE);
-        let _ = finish_consuming_stack(&stack, world, &player.living());
+        let mut stack = ItemStack::new(&vanilla_items::APPLE);
+        let _ = finish_consuming_stack(&mut stack, world, &player.living());
 
         let food = player.food_data.lock();
         // Vanilla apple: nutrition 4, saturation 2.4.
@@ -1004,8 +1028,8 @@ mod tests {
         let player = TestPlayerBuilder::new(Arc::clone(world), "Test", 1).build();
         player.set_client_loaded(true);
 
-        let stack = ItemStack::new(&vanilla_items::APPLE);
-        let _ = finish_consuming_stack(&stack, world, &player.living());
+        let mut stack = ItemStack::new(&vanilla_items::APPLE);
+        let _ = finish_consuming_stack(&mut stack, world, &player.living());
 
         let apple_used = vanilla_stat_types::ITEM_USED.get(&vanilla_items::APPLE);
         assert_eq!(

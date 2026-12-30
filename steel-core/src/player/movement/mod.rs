@@ -23,6 +23,7 @@ use steel_registry::{vanilla_custom_stats, vanilla_entities, vanilla_mob_effects
 use steel_utils::types::GameType;
 use steel_utils::{TICKS_PER_SECOND, translations};
 
+use crate::entity::Living;
 use crate::entity::prelude::*;
 use crate::entity::{
     AcceptedClientMovement, AcceptedClientMovementOutcome, Entity, EntityMoveError,
@@ -222,10 +223,23 @@ impl Player {
             packet.get_x_rot(0.0),
             packet.get_y_rot(0.0),
         ) {
+            tracing::warn!(
+                player = %self.gameprofile.name(),
+                x = packet.get_x(0.0),
+                y = packet.get_y(0.0),
+                z = packet.get_z(0.0),
+                x_rot = packet.get_x_rot(0.0),
+                y_rot = packet.get_y_rot(0.0),
+                "Invalid move position"
+            );
             self.disconnect(translations::MULTIPLAYER_DISCONNECT_INVALID_PLAYER_MOVEMENT.msg());
             return;
         }
         if packet.has_pos && !self.movement.lock().record_position_packet() {
+            tracing::warn!(
+                player = %self.gameprofile.name(),
+                "Exceeded position packet limit"
+            );
             self.disconnect(translations::MULTIPLAYER_DISCONNECT_INVALID_PLAYER_MOVEMENT.msg());
             return;
         }
@@ -314,10 +328,7 @@ impl Player {
         let (first_good, last_good) = self.movement.lock().good_positions();
 
         if is_sleeping {
-            let dx = target_pos.x - first_good.x;
-            let dy = target_pos.y - first_good.y;
-            let dz = target_pos.z - first_good.z;
-            let moved_dist_sq = dx * dx + dy * dy + dz * dz;
+            let moved_dist_sq = target_pos.distance_squared(first_good);
 
             if moved_dist_sq > 1.0 {
                 if let Err(error) = self.teleport(start_pos, target_yaw, target_pitch) {
@@ -331,10 +342,7 @@ impl Player {
             return;
         }
 
-        let dx = target_pos.x - first_good.x;
-        let dy = target_pos.y - first_good.y;
-        let dz = target_pos.z - first_good.z;
-        let moved_dist_sq = dx * dx + dy * dy + dz * dz;
+        let moved_dist_sq = target_pos.distance_squared(first_good);
 
         if tick_runs_normally {
             let mut delta_packets = {
@@ -496,6 +504,15 @@ impl Player {
             packet.x_rot,
             packet.y_rot,
         ) {
+            tracing::warn!(
+                player = %self.gameprofile.name(),
+                x = packet.pos.x,
+                y = packet.pos.y,
+                z = packet.pos.z,
+                x_rot = packet.x_rot,
+                y_rot = packet.y_rot,
+                "Invalid vehicle position"
+            );
             self.disconnect(translations::MULTIPLAYER_DISCONNECT_INVALID_VEHICLE_MOVEMENT.msg());
             return;
         }
@@ -570,7 +587,7 @@ impl Player {
         let old_aabb = vehicle.bounding_box();
         let move_delta = target_pos - last_good;
         let vehicle_rests_on_something = vehicle.vertical_collision_below();
-        if vehicle.is_living_entity() && vehicle.on_climbable() {
+        if vehicle.is_type::<Living<'_>>() && vehicle.on_climbable() {
             vehicle.reset_fall_distance();
         }
 
@@ -904,6 +921,14 @@ impl Player {
             && Self::is_invalid_position(packet.x, packet.y, packet.z, packet.x_rot, packet.y_rot)
         {
             drop(tp);
+            tracing::warn!(
+                player = %self.gameprofile.name(),
+                teleport_id = packet.teleport_id,
+                x = packet.x,
+                y = packet.y,
+                z = packet.z,
+                "Teleport acknowledged with invalid position"
+            );
             self.disconnect(translations::MULTIPLAYER_DISCONNECT_INVALID_PLAYER_MOVEMENT.msg());
             return;
         }
@@ -936,6 +961,11 @@ impl Player {
             );
         } else if packet.teleport_id == tp.teleport_id && tp.awaiting_position.is_none() {
             drop(tp);
+            tracing::warn!(
+                player = %self.gameprofile.name(),
+                teleport_id = packet.teleport_id,
+                "Teleport acknowledged that was not awaited"
+            );
             self.disconnect(translations::MULTIPLAYER_DISCONNECT_INVALID_PLAYER_MOVEMENT.msg());
         }
     }

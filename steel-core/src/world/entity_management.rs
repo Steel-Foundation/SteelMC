@@ -22,7 +22,7 @@ impl NavigatingMobTracker {
     }
 
     pub(super) fn track(&self, entity: &SharedEntity) {
-        if entity.as_pathfinder_mob().is_some() {
+        if entity.is_type::<PathfinderLayer>() {
             self.ids.lock().insert(entity.id());
         }
     }

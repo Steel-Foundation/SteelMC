@@ -25,6 +25,7 @@ use crate::behavior::{
 use crate::block_entity::entities::BellBlockEntity;
 use crate::block_entity::{BLOCK_ENTITIES, BlockEntityTicker};
 use crate::entity::Entity;
+use crate::entity::EntityCast as _;
 use crate::entity::ai::path::PathComputationType;
 use crate::entity::projectile::Projectile;
 use crate::player::Player;
@@ -93,7 +94,7 @@ impl BellBlock {
             &GameEventContext::new(source, None),
         );
         if let Some(entity) = source
-            && let Some(player) = entity.as_player()
+            && let Some(player) = entity.cast::<Player>()
         {
             player.award_custom_stat(&BELL_RING);
         }
@@ -273,9 +274,7 @@ impl BlockBehavior for BellBlock {
         }
 
         let owner = projectile.owner();
-        let source = owner
-            .as_deref()
-            .filter(|entity| entity.as_player().is_some());
+        let source = owner.as_deref().filter(|entity| entity.is_type::<Player>());
         Self::ring(source, world, hit.block_pos, hit.direction);
     }
 

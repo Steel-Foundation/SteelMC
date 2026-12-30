@@ -8,7 +8,7 @@
 )]
 
 use core::panic;
-use std::{borrow::Cow, fs, path::Path};
+use std::{borrow::Cow, collections::BTreeSet, fs, path::Path};
 
 use heck::{ToShoutySnakeCase, ToUpperCamelCase};
 use proc_macro2::{Ident, Span, TokenStream};
@@ -860,6 +860,17 @@ pub(crate) fn build() -> TokenStream {
         });
     }
 
+    let property_names: BTreeSet<_> = block_assets
+        .blocks
+        .iter()
+        .flat_map(|block| &block.properties)
+        .collect();
+    // Blocks sharing a vanilla property must reference the same definition for identity checks.
+    let property_references = property_names.iter().map(|name| {
+        let name = Ident::new(&name.to_shouty_snake_case(), Span::call_site());
+        quote! { pub(super) static #name: &dyn Property = &BlockStateProperties::#name; }
+    });
+
     // Generate block constants with shape functions
     let mut stream = TokenStream::new();
 
@@ -873,7 +884,7 @@ pub(crate) fn build() -> TokenStream {
             .map(|p| {
                 let property_name = Ident::new(&p.to_shouty_snake_case(), Span::call_site());
                 quote! {
-                    &BlockStateProperties::#property_name
+                    block_properties::#property_name
                 }
             })
             .collect::<Vec<_>>();
@@ -1094,6 +1105,12 @@ pub(crate) fn build() -> TokenStream {
             vanilla_entities, vanilla_fluids,
         };
         use steel_utils::{BlockLocalAabb, Identifier};
+
+        mod block_properties {
+            use crate::blocks::properties::{BlockStateProperties, Property};
+
+            #(#property_references)*
+        }
 
         // Block-local collision primitives.
         #(#aabb_consts)*

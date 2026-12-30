@@ -6,7 +6,7 @@ use serde::{
     de::{self, MapAccess, Visitor},
 };
 
-use super::{Compiler, TokenStream, quote};
+use super::{Compiler, TokenStream, conditions::Condition, model::Holder, quote};
 
 impl Compiler {
     pub(super) fn int_provider(&mut self, provider: &ContextIntProvider) -> TokenStream {
@@ -101,6 +101,129 @@ impl CompileNumberProvider for FloatUniform {
         }}
     }
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConditionalValue<T> {
+    condition: Holder<Condition>,
+    on_true: T,
+    on_false: Option<T>,
+}
+
+impl<T> ConditionalValue<T> {
+    fn compile_with(
+        &self,
+        compiler: &mut Compiler,
+        compile: fn(&mut Compiler, &T) -> TokenStream,
+        default: TokenStream,
+    ) -> TokenStream {
+        let condition = compiler.condition(Some(&self.condition));
+        let on_true = compile(compiler, &self.on_true);
+        let on_false = self
+            .on_false
+            .as_ref()
+            .map_or(default, |value| compile(compiler, value));
+        quote! { if #condition { #on_true } else { #on_false } }
+    }
+}
+
+impl CompileNumberProvider for ConditionalValue<ContextIntProvider> {
+    fn compile(&self, compiler: &mut Compiler) -> TokenStream {
+        self.compile_with(compiler, Compiler::int_provider, quote! { 0 })
+    }
+}
+
+impl CompileNumberProvider for ConditionalValue<ContextFloatProvider> {
+    fn compile(&self, compiler: &mut Compiler) -> TokenStream {
+        self.compile_with(compiler, Compiler::float_provider, quote! { 0.0_f32 })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntQuotient {
+    left: ContextIntProvider,
+    right: ContextIntProvider,
+}
+
+impl CompileNumberProvider for IntQuotient {
+    fn compile(&self, compiler: &mut Compiler) -> TokenStream {
+        let left = compiler.int_provider(&self.left);
+        let right = compiler.int_provider(&self.right);
+        quote! {{ let left: i32 = #left; let right: i32 = #right;
+            if right == 0 { 0 } else { left.wrapping_div(right) }
+        }}
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NumberDispatcher {
+    cases: Vec<NumberCase>,
+    default: Option<ContextIntProvider>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NumberCase {
+    condition: Holder<Condition>,
+    value: ContextIntProvider,
+}
+
+impl CompileNumberProvider for NumberDispatcher {
+    fn compile(&self, compiler: &mut Compiler) -> TokenStream {
+        let default = self
+            .default
+            .as_ref()
+            .map_or_else(|| quote! { 0 }, |value| compiler.int_provider(value));
+        self.cases.iter().rev().fold(default, |other, case| {
+            let condition = compiler.condition(Some(&case.condition));
+            let value = compiler.int_provider(&case.value);
+            quote! { if #condition { #value } else { #other } }
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeightedIntList {
+    distribution: Vec<WeightedInt>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WeightedInt {
+    data: ContextIntProvider,
+    weight: i32,
+}
+
+impl CompileNumberProvider for WeightedIntList {
+    fn compile(&self, compiler: &mut Compiler) -> TokenStream {
+        assert!(
+            self.distribution.iter().any(|entry| entry.weight > 0),
+            "Extracted weighted integer provider has no positive weights"
+        );
+        let mut choices = Vec::new();
+        let mut arms = Vec::new();
+        for (index, entry) in self.distribution.iter().enumerate() {
+            assert!(
+                entry.weight >= 0,
+                "Negative weight in extracted integer provider"
+            );
+            let weight = entry.weight;
+            let value = compiler.int_provider(&entry.data);
+            choices.push(quote! { (#index, #weight) });
+            arms.push(quote! { Some(&(#index, _)) => { #value }, });
+        }
+        quote! {{
+            let choices = [#(#choices),*];
+            match steel_utils::random::weighted_random::get_random_item(ctx.rng, &choices, |choice| choice.1) {
+                #(#arms)*
+                _ => unreachable!("compiled weighted list has positive weights"),
+            }
+        }}
+    }
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinearLevelBasedValue {
@@ -167,10 +290,12 @@ impl<'de, N: Deserialize<'de>, F: Deserialize<'de>> Deserialize<'de> for NumberP
 
 pub type ContextIntProvider = NumberProvider<i32, IntProvider>;
 pub type ContextFloatProvider = NumberProvider<f32, FloatProvider>;
+type ConditionalInt = ConditionalValue<ContextIntProvider>;
+type ConditionalFloat = ConditionalValue<ContextFloatProvider>;
 
-// TODO: Add vanilla integer providers: abs, add, avg, conditional, div,
+// TODO: Add vanilla integer providers: abs, add, avg,
 // environment_attribute, floor_div, floor_mod, from_float, max, min, mod, mul,
-// negate, number_dispatcher, pow, score, storage, sub, and weighted_list.
+// negate, pow, score, storage, and sub.
 #[enum_dispatch(CompileNumberProvider)]
 #[derive(Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
@@ -181,9 +306,17 @@ pub enum IntProvider {
     Uniform(IntUniform),
     #[serde(rename = "minecraft:binomial")]
     Binomial(IntBinomial),
+    #[serde(rename = "minecraft:conditional")]
+    Conditional(ConditionalInt),
+    #[serde(rename = "minecraft:div")]
+    Quotient(IntQuotient),
+    #[serde(rename = "minecraft:number_dispatcher")]
+    Dispatcher(NumberDispatcher),
+    #[serde(rename = "minecraft:weighted_list")]
+    WeightedList(WeightedIntList),
 }
 
-// TODO: Add vanilla float providers: abs, add, avg, ceil, conditional, cos, div,
+// TODO: Add vanilla float providers: abs, add, avg, ceil, cos, div,
 // enchantment_level, environment_attribute, floor, from_int, length, max, min, mod,
 // mul, negate, number_dispatcher, pow, round, sin, sqrt, storage, sub, truncate,
 // and weighted_list.
@@ -195,6 +328,8 @@ pub enum FloatProvider {
     Constant(FloatConstant),
     #[serde(rename = "minecraft:uniform")]
     Uniform(FloatUniform),
+    #[serde(rename = "minecraft:conditional")]
+    Conditional(ConditionalFloat),
 }
 
 #[derive(Deserialize)]

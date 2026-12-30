@@ -1,6 +1,10 @@
 //! Player interaction, leashes and shearing.
 
 use super::*;
+use crate::entity::Leashable;
+use crate::entity::Living;
+use crate::entity::Mob;
+use crate::player::Player;
 
 /// Player interaction, leashes and shearing.
 ///
@@ -49,7 +53,7 @@ pub trait EntityInteraction: Entity {
         let leashables = self.leashables_leashed_to();
         let mut dropped = !leashables.is_empty();
 
-        if let Some(mob) = self.as_leashable()
+        if let Some(mob) = self.cast::<dyn Leashable>()
             && mob.is_leashed()
         {
             mob.drop_leash();
@@ -57,7 +61,7 @@ pub trait EntityInteraction: Entity {
         }
 
         for leashable in leashables {
-            if let Some(mob) = leashable.as_leashable() {
+            if let Some(mob) = leashable.cast::<dyn Leashable>() {
                 mob.drop_leash();
             }
         }
@@ -95,7 +99,7 @@ pub trait EntityInteraction: Entity {
     /// Shears the first shearable equipped item on this mob, spawning it as a
     /// dropped item and playing its shearing sound; returns whether anything was sheared.
     fn attempt_to_shear_equipment(&self, player: &Player, hand: InteractionHand) -> bool {
-        let Some(mob) = self.as_mob() else {
+        let Some(mob) = self.cast::<Mob<'_>>() else {
             return false;
         };
         if !mob.can_shear_equipment(player) || player.is_secondary_use_active() {
@@ -171,9 +175,9 @@ pub fn interact<E: Entity + ?Sized>(
     _location: DVec3,
 ) -> InteractionResult {
     // Vanilla's `Leashable` is Steel's mob layer.
-    let mob = entity.as_mob();
+    let mob = entity.cast::<Mob<'_>>();
     let is_alive = entity
-        .as_living_entity()
+        .cast::<Living<'_>>()
         .is_none_or(|living| living.is_alive());
 
     if let Some(mob) = &mob
@@ -181,7 +185,7 @@ pub fn interact<E: Entity + ?Sized>(
         && player.is_secondary_use_active()
         && mob.leashable().can_be_leashed()
         && entity
-            .as_living_entity()
+            .cast::<Living<'_>>()
             .is_none_or(|living| !living.is_baby())
         && entity.transfer_leashables_from_holder(player)
     {
@@ -233,7 +237,7 @@ pub fn interact<E: Entity + ?Sized>(
             return InteractionResult::Success;
         }
 
-        if holder.as_player().is_some() {
+        if holder.is_type::<Player>() {
             return InteractionResult::Pass;
         }
     }

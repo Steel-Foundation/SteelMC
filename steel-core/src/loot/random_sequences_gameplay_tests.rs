@@ -1,6 +1,7 @@
 use steel_protocol::packets::game::SoundSource;
 
 use super::*;
+use crate::entity::Shearable;
 
 #[test]
 fn mob_death_loot_continues_across_worlds_and_explicit_seeds_bypass_the_sequence() {
@@ -135,7 +136,7 @@ fn repeated_shearing_uses_the_outer_table_sequence_for_nested_color_tables() {
         let expected_count: i32 = items.iter().map(ItemStack::count).sum();
         let before = dropped_items(world, position).len();
         sheep
-            .as_shearable()
+            .cast::<dyn Shearable>()
             .expect("shearable sheep")
             .shear(world, SoundSource::Players, &tool);
         assert!(sheep.is_sheared());
@@ -181,7 +182,7 @@ fn constant_mooshroom_and_egg_loot_still_register_their_named_streams() {
         Arc::downgrade(world),
     );
     mooshroom
-        .as_shearable()
+        .cast::<dyn Shearable>()
         .expect("shearable mooshroom")
         .shear(
             world,

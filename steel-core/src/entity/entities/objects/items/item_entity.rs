@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, Weak};
 
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
 use simdnbt::ToNbtTag;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
@@ -31,6 +31,7 @@ use steel_utils::nbt::NbtValueInput as _;
 use crate::behavior::ITEM_BEHAVIORS;
 use crate::entity::EntityProps;
 use crate::entity::EntityTable;
+use crate::entity::Mob;
 use crate::entity::damage::DamageSource;
 use crate::entity::entity;
 use crate::entity::prelude::*;
@@ -568,7 +569,7 @@ impl ItemEntity {
         // 3. Every 4th tick (for items that might need to fall through opened trapdoors, etc.)
         // (vanilla: ItemEntity.tick line 121)
         let vel = self.velocity();
-        let horizontal_movement_sq = vel.x * vel.x + vel.z * vel.z;
+        let horizontal_movement_sq = vel.xz().length_squared();
         let should_move = !self.on_ground()
             || horizontal_movement_sq > f64::from(1.0e-5_f32)
             || (self.tick_count() + self.id()) % 4 == 0;
@@ -641,7 +642,7 @@ impl ItemEntity {
             new_movement.y - old_movement.y,
             new_movement.z - old_movement.z,
         );
-        let diff_sq = diff.x * diff.x + diff.y * diff.y + diff.z * diff.z;
+        let diff_sq = diff.length_squared();
         if diff_sq > 0.01 {
             self.mark_velocity_sync();
         }
@@ -687,7 +688,7 @@ impl ItemEntity {
         if !world.get_game_rule(&MOB_GRIEFING)
             && source
                 .causing_entity()
-                .is_some_and(|entity| entity.as_mob().is_some())
+                .is_some_and(|entity| entity.is_type::<Mob<'_>>())
         {
             return false;
         }

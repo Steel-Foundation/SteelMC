@@ -1,3 +1,5 @@
+use steel_math::length_squared;
+
 use crate::worldgen::feature::prelude::*;
 use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
@@ -55,7 +57,7 @@ impl FeatureDecorationRunner {
                     let x_delta = (f64::from(x) - x_center) / (x_radius / 2.0);
                     let y_delta = (f64::from(y) - y_center) / (y_radius / 2.0);
                     let z_delta = (f64::from(z) - z_center) / (z_radius / 2.0);
-                    if x_delta * x_delta + y_delta * y_delta + z_delta * z_delta < 1.0 {
+                    if length_squared(x_delta, y_delta, z_delta) < 1.0 {
                         grid[Self::lake_index(x, y, z)] = true;
                     }
                 }

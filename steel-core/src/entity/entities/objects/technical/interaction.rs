@@ -143,7 +143,7 @@ impl InteractionEntity {
     /// `Interaction.skipAttackInteraction`: records a player's attack, and lets
     /// the attack through only when `response` is set.
     fn entity_skip_attack_interaction(&self, source: &SharedEntity) -> bool {
-        let Some(player) = source.as_player() else {
+        let Some(player) = source.cast::<Player>() else {
             return false;
         };
         if let Some(action) = self.action_by(player) {

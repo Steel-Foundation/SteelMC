@@ -11,6 +11,7 @@ use steel_utils::Downcast as _;
 
 use super::selector::{Goal, GoalControls};
 use super::target_goal::follow_distance;
+use crate::entity::Living;
 use crate::entity::entities::{BlazeEntity, SmallFireballEntity};
 use crate::entity::prelude::*;
 use crate::entity::projectile::triangle_random;
@@ -111,7 +112,7 @@ impl Goal for BlazeAttackGoal {
         let Some(target) = mob.target() else {
             return false;
         };
-        let Some(target_living) = target.as_living_entity() else {
+        let Some(target_living) = target.cast::<Living<'_>>() else {
             return false;
         };
         target_living.is_alive() && mob.can_attack(&target_living)

@@ -13,7 +13,7 @@ use super::{
     vanilla_blocks, vanilla_game_events,
 };
 use crate::entity::loot_equipment;
-use crate::loot::LOOT_TABLES;
+use crate::loot::{DynamicDrops, LOOT_TABLES};
 
 pub(super) fn sound_is_within_range(
     sound: &SoundEventHolder,
@@ -78,10 +78,7 @@ impl World {
     pub(super) fn recipient_within_64_blocks(player_pos: DVec3, event_pos: BlockPos) -> bool {
         const MAX_DISTANCE_SQ: f64 = 64.0 * 64.0;
 
-        let dx = f64::from(event_pos.x()) - player_pos.x;
-        let dy = f64::from(event_pos.y()) - player_pos.y;
-        let dz = f64::from(event_pos.z()) - player_pos.z;
-        dx * dx + dy * dy + dz * dz < MAX_DISTANCE_SQ
+        event_pos.0.as_dvec3().distance_squared(player_pos) < MAX_DISTANCE_SQ
     }
 
     /// Sends a particle distribution to every player within Vanilla's normal
@@ -417,21 +414,20 @@ impl World {
             .spawn_after_break(state, self, pos, &ItemStack::empty(), true);
     }
 
-    pub(crate) fn block_drops(
+    pub(crate) fn block_drops<'a>(
         state: BlockStateId,
-        context: &BlockLootContext<'_>,
-    ) -> Vec<ItemStack> {
-        let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
-        behavior
-            .get_drops(state, context)
-            .unwrap_or_else(|| Self::default_block_drops(state, context))
-    }
-
-    pub(super) fn default_block_drops(
-        state: BlockStateId,
-        context: &BlockLootContext<'_>,
+        context: &BlockLootContext<'a>,
+        dynamic_drops: &mut DynamicDrops<'a>,
     ) -> Vec<ItemStack> {
         let block = state.get_block();
+        if let Some(items) =
+            BLOCK_BEHAVIORS
+                .get_behavior(block)
+                .get_drops(state, context, dynamic_drops)
+        {
+            return items;
+        }
+
         let loot_key = block.config.loot_table.map_or_else(
             || Cow::Owned(Identifier::vanilla(format!("blocks/{}", block.key.path))),
             Cow::Borrowed,
@@ -444,15 +440,15 @@ impl World {
             .world()
             .with_loot_random(Some(loot_table), 0, |rng| {
                 let empty_tool = ItemStack::empty();
-                let block_entity = context.world().get_block_entity(context.pos());
                 let mut ctx = LootContext::new(rng)
                     .with_world(context.world())
                     .with_tool(context.tool().unwrap_or(&empty_tool))
                     .with_luck(context.luck())
                     .with_block_state(state)
-                    .with_origin(context.pos().get_center());
-                if let Some(block_entity) = &block_entity {
-                    ctx = ctx.with_block_entity(block_entity.as_ref());
+                    .with_origin(context.origin())
+                    .with_dynamic_drops(dynamic_drops);
+                if let Some(block_entity) = context.block_entity() {
+                    ctx = ctx.with_block_entity(block_entity);
                 }
                 let entity_equipment = context.entity().and_then(loot_equipment);
                 if let Some(entity) = context.entity() {
@@ -558,11 +554,7 @@ impl World {
                 continue;
             }
             if let Some(player) = self.players.get_by_entity_id(entity_id) {
-                let player_pos = player.position();
-                let dx = player_pos.x - pos.x;
-                let dy = player_pos.y - pos.y;
-                let dz = player_pos.z - pos.z;
-                let dist_sq = dx * dx + dy * dy + dz * dz;
+                let dist_sq = player.position().distance_squared(pos);
 
                 if sound_is_within_range(sound, volume, dist_sq) {
                     player.connection.send_encoded(encoded.clone());

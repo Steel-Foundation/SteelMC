@@ -1,6 +1,7 @@
 //! Portals, portal cooldowns and world changes.
 
 use super::*;
+use crate::player::Player;
 
 /// Portals, portal cooldowns and world changes.
 ///
@@ -18,7 +19,7 @@ pub trait EntityPortals: Entity {
         };
 
         let player_invulnerable = self
-            .as_player()
+            .cast::<Player>()
             .map(|player| player.abilities.lock().invulnerable);
         let transition_time = process
             .portal()
@@ -138,7 +139,7 @@ pub fn can_use_portal<E: Entity + ?Sized>(entity: &E, ignore_passenger: bool) ->
 /// `Entity`'s [`EntityProps::dimension_changing_delay`].
 pub fn dimension_changing_delay<E: Entity + ?Sized>(entity: &E) -> i32 {
     if let Some(first_passenger) = entity.first_passenger()
-        && first_passenger.as_player().is_some()
+        && first_passenger.is_type::<Player>()
     {
         return first_passenger.dimension_changing_delay();
     }

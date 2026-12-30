@@ -37,6 +37,7 @@ use simdnbt::owned::NbtCompound;
 use steel_utils::{Downcast as _, DowncastType, ErasedType};
 
 use crate::entity::Entity;
+pub use crate::entity::conversion::ConversionTracker;
 pub use crate::entity::layer::abstract_minecart::AbstractMinecartBase;
 pub use crate::entity::layer::display::DisplayBase;
 pub use crate::entity::layer::living_entity::component::LivingEntityBase;
@@ -47,6 +48,7 @@ pub use crate::entity::layer::projectile::hurting::{
     HurtingProjectileBase, INITIAL_ACCELERATION_POWER,
 };
 pub use crate::entity::layer::projectile::throwable_item::ThrownItem;
+pub use crate::entity::neutral_mob::NeutralMobBase;
 
 /// State for one concern of an entity, found by its downcast key.
 ///
