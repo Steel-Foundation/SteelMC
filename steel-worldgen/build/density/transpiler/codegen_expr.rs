@@ -14,7 +14,10 @@ use rustc_hash::FxHashMap;
 use super::TranspilerInput;
 use super::bounds::compute_bounds;
 use super::context::TranspileContext;
-use super::fingerprint::{collect_expensive_subexprs, fingerprint, is_cse_candidate};
+use super::fingerprint::{
+    collect_expensive_subexprs, collect_unconditional_refs, expr_cost, fingerprint,
+    is_cse_candidate,
+};
 use super::graph::collect_interpolated_inners;
 use super::naming::{named_fn_field_ident, named_fn_ident, named_fn_ident_simd, noise_field_ident};
 use crate::density::{
@@ -260,10 +263,71 @@ impl TranspileContext {
             }
 
             DensityFunction::Clamp(c) => {
-                let inner = self.gen_expr(&c.input, input, is_flat);
                 let min = Literal::f32_unsuffixed(c.min as f32);
                 let max = Literal::f32_unsuffixed(c.max as f32);
-                quote! { (#inner).clamp(#min, #max) }
+                if !self.interpolated_param_mode
+                    && c.min <= c.max
+                    && let DensityFunction::TwoArgumentSimple(t) =
+                        Self::unwrap_transparent(&c.input)
+                    && matches!(t.op, TwoArgType::Max | TwoArgType::Min)
+                {
+                    let (hoisted, hoisted_fps) =
+                        self.hoist_common_subexprs(&[&t.argument1, &t.argument2], input, is_flat);
+                    let cost_a = expr_cost(&t.argument1, input, &self.flat_cached);
+                    let cost_b = expr_cost(&t.argument2, input, &self.flat_cached);
+                    let (first_df, second_df) = if cost_b < cost_a {
+                        (&t.argument2, &t.argument1)
+                    } else {
+                        (&t.argument1, &t.argument2)
+                    };
+                    let first = self.gen_expr(first_df, input, is_flat);
+                    let second = self.gen_expr(second_df, input, is_flat);
+                    for fp in &hoisted_fps {
+                        self.cse_bindings.remove(fp);
+                    }
+                    let op = match t.op {
+                        TwoArgType::Max => quote! {{
+                            let __clamp_first = #first;
+                            if __clamp_first >= #max {
+                                #max
+                            } else {
+                                let __clamp_second = #second;
+                                (if __clamp_first > __clamp_second {
+                                    __clamp_first
+                                } else {
+                                    __clamp_second
+                                })
+                                .clamp(#min, #max)
+                            }
+                        }},
+                        TwoArgType::Min => quote! {{
+                            let __clamp_first = #first;
+                            if __clamp_first <= #min {
+                                #min
+                            } else {
+                                let __clamp_second = #second;
+                                (if __clamp_first < __clamp_second {
+                                    __clamp_first
+                                } else {
+                                    __clamp_second
+                                })
+                                .clamp(#min, #max)
+                            }
+                        }},
+                        _ => unreachable!(),
+                    };
+                    if hoisted.is_empty() {
+                        op
+                    } else {
+                        quote! {{
+                            #(#hoisted)*
+                            #op
+                        }}
+                    }
+                } else {
+                    let inner = self.gen_expr(&c.input, input, is_flat);
+                    quote! { (#inner).clamp(#min, #max) }
+                }
             }
 
             DensityFunction::RangeChoice(rc) => {
@@ -511,6 +575,14 @@ impl TranspileContext {
                     // Flat-cached references are always read from the column cache
                     let field = named_fn_field_ident(&r.id);
                     quote! { cache.#field }
+                } else if !self.cse_bindings.is_empty()
+                    && self.ref_uses_cse_binding(&r.id, input, false)
+                {
+                    if let Some(ref_df) = input.registry.get(&r.id) {
+                        self.gen_expr(ref_df, input, is_flat)
+                    } else {
+                        quote! { 0.0 }
+                    }
                 } else {
                     // 3D named function — call it
                     let fn_name = named_fn_ident(&r.id);
@@ -807,6 +879,14 @@ impl TranspileContext {
                 } else if self.flat_cached.contains(&r.id) {
                     let field = named_fn_field_ident(&r.id);
                     quote! { #f32x::splat(cache.#field) }
+                } else if !self.cse_bindings_simd.is_empty()
+                    && self.ref_uses_cse_binding(&r.id, input, true)
+                {
+                    if let Some(ref_df) = input.registry.get(&r.id) {
+                        self.gen_expr_simd(ref_df, input, is_flat)
+                    } else {
+                        quote! { #f32x::splat(0.0) }
+                    }
                 } else {
                     let fn_name = named_fn_ident_simd(&r.id);
                     quote! { #fn_name::<N>(noises, cache, x, ys, z) }
@@ -936,16 +1016,74 @@ impl TranspileContext {
             }
 
             DensityFunction::Clamp(c) => {
-                let inner = self.gen_expr_simd(&c.input, input, is_flat);
                 let min = Literal::f32_unsuffixed(c.min as f32);
                 let max = Literal::f32_unsuffixed(c.max as f32);
-                // Scalar `clamp` is `if v < min { min } else if v > max { max }
-                // else { v }`. SIMD `simd_max(min).simd_min(max)` matches lane
-                // by lane for finite values (no NaN in density values).
-                quote! {
-                    (#inner)
-                        .simd_max(#f32x::splat(#min))
-                        .simd_min(#f32x::splat(#max))
+                if !self.interpolated_param_mode
+                    && c.min <= c.max
+                    && let DensityFunction::TwoArgumentSimple(t) =
+                        Self::unwrap_transparent(&c.input)
+                    && matches!(t.op, TwoArgType::Max | TwoArgType::Min)
+                {
+                    let (hoisted, hoisted_fps) = self.hoist_common_subexprs_simd(
+                        &[&t.argument1, &t.argument2],
+                        input,
+                        is_flat,
+                    );
+                    let cost_a = expr_cost(&t.argument1, input, &self.flat_cached);
+                    let cost_b = expr_cost(&t.argument2, input, &self.flat_cached);
+                    let (first_df, second_df) = if cost_b < cost_a {
+                        (&t.argument2, &t.argument1)
+                    } else {
+                        (&t.argument1, &t.argument2)
+                    };
+                    let first = self.gen_expr_simd(first_df, input, is_flat);
+                    let second = self.gen_expr_simd(second_df, input, is_flat);
+                    for fp in &hoisted_fps {
+                        self.cse_bindings_simd.remove(fp);
+                    }
+                    let op = match t.op {
+                        TwoArgType::Max => quote! {{
+                            let __clamp_first = #first;
+                            if __clamp_first.simd_ge(#f32x::splat(#max)).all() {
+                                #f32x::splat(#max)
+                            } else {
+                                __clamp_first
+                                    .simd_max(#second)
+                                    .simd_max(#f32x::splat(#min))
+                                    .simd_min(#f32x::splat(#max))
+                            }
+                        }},
+                        TwoArgType::Min => quote! {{
+                            let __clamp_first = #first;
+                            if __clamp_first.simd_le(#f32x::splat(#min)).all() {
+                                #f32x::splat(#min)
+                            } else {
+                                __clamp_first
+                                    .simd_min(#second)
+                                    .simd_max(#f32x::splat(#min))
+                                    .simd_min(#f32x::splat(#max))
+                            }
+                        }},
+                        _ => unreachable!(),
+                    };
+                    if hoisted.is_empty() {
+                        op
+                    } else {
+                        quote! {{
+                            #(#hoisted)*
+                            #op
+                        }}
+                    }
+                } else {
+                    let inner = self.gen_expr_simd(&c.input, input, is_flat);
+                    // Scalar `clamp` is `if v < min { min } else if v > max { max }
+                    // else { v }`. SIMD `simd_max(min).simd_min(max)` matches lane
+                    // by lane for finite values (no NaN in density values).
+                    quote! {
+                        (#inner)
+                            .simd_max(#f32x::splat(#min))
+                            .simd_min(#f32x::splat(#max))
+                    }
                 }
             }
 
@@ -1304,6 +1442,69 @@ impl TranspileContext {
         })
     }
 
+    fn unwrap_transparent(mut df: &DensityFunction) -> &DensityFunction {
+        loop {
+            match df {
+                DensityFunction::Marker(m) => df = &m.wrapped,
+                DensityFunction::BlendDensity(bd) => df = &bd.input,
+                _ => return df,
+            }
+        }
+    }
+
+    fn ref_uses_cse_binding(&self, id: &str, input: &TranspilerInput, is_simd: bool) -> bool {
+        let bindings = if is_simd {
+            &self.cse_bindings_simd
+        } else {
+            &self.cse_bindings
+        };
+        let Some(target) = input.registry.get(id) else {
+            return false;
+        };
+        let mut refs = FxHashMap::default();
+        let mut visiting = vec![id.to_owned()];
+        collect_unconditional_refs(target, input, &self.flat_cached, &mut refs, &mut visiting);
+        refs.keys().any(|fp| bindings.contains_key(fp))
+    }
+
+    fn collect_branch_cse_subexprs(
+        &self,
+        branch: &DensityFunction,
+        input: &TranspilerInput,
+    ) -> FxHashMap<u64, DensityFunction> {
+        let mut map = collect_expensive_subexprs(branch);
+        let direct_refs: Vec<DensityFunction> = map
+            .values()
+            .filter(|df| matches!(df, DensityFunction::Reference(_)))
+            .cloned()
+            .collect();
+        let mut visiting = Vec::new();
+        for ref_df in &direct_refs {
+            collect_unconditional_refs(ref_df, input, &self.flat_cached, &mut map, &mut visiting);
+        }
+        map
+    }
+
+    fn sort_common_fps_topo(
+        &self,
+        common_fps: BTreeSet<u64>,
+        exprs: &FxHashMap<u64, DensityFunction>,
+    ) -> Vec<u64> {
+        let mut sorted: Vec<u64> = common_fps.into_iter().collect();
+        sorted.sort_by_key(|fp| match exprs.get(fp) {
+            Some(DensityFunction::Reference(r)) => (
+                0_u8,
+                self.topo_order
+                    .iter()
+                    .position(|name| name == &r.id)
+                    .unwrap_or(usize::MAX),
+                *fp,
+            ),
+            _ => (1_u8, usize::MAX, *fp),
+        });
+        sorted
+    }
+
     /// Find subexpressions common to all `branches` and hoist them into `let`
     /// bindings. Returns the bindings (as `TokenStream`s) and the fingerprints
     /// that were registered (caller must clean them up after generating the
@@ -1328,19 +1529,21 @@ impl TranspileContext {
         // Collect expensive subexprs from each branch
         let branch_exprs: Vec<FxHashMap<u64, DensityFunction>> = branches
             .iter()
-            .map(|b| collect_expensive_subexprs(b))
+            .map(|b| self.collect_branch_cse_subexprs(b, input))
             .collect();
 
-        // Find hashes present in ALL branches
+        // Find hashes present in ALL branches, ordered so inner reference
+        // dependencies are bound before outer references that use them.
         let common_fps: BTreeSet<u64> = branch_exprs[0]
             .keys()
             .filter(|fp| branch_exprs[1..].iter().all(|m| m.contains_key(*fp)))
             .copied()
             .collect();
+        let ordered_fps = self.sort_common_fps_topo(common_fps, &branch_exprs[0]);
 
         let mut bindings = Vec::new();
         let mut hoisted_fps = Vec::new();
-        for fp in common_fps {
+        for fp in ordered_fps {
             if self.cse_bindings.contains_key(&fp) {
                 continue;
             }
@@ -1382,7 +1585,7 @@ impl TranspileContext {
 
         let branch_exprs: Vec<FxHashMap<u64, DensityFunction>> = branches
             .iter()
-            .map(|b| collect_expensive_subexprs(b))
+            .map(|b| self.collect_branch_cse_subexprs(b, input))
             .collect();
 
         let common_fps: BTreeSet<u64> = branch_exprs[0]
@@ -1390,10 +1593,11 @@ impl TranspileContext {
             .filter(|fp| branch_exprs[1..].iter().all(|m| m.contains_key(*fp)))
             .copied()
             .collect();
+        let ordered_fps = self.sort_common_fps_topo(common_fps, &branch_exprs[0]);
 
         let mut bindings = Vec::new();
         let mut hoisted_fps = Vec::new();
-        for fp in common_fps {
+        for fp in ordered_fps {
             if self.cse_bindings_simd.contains_key(&fp) {
                 continue;
             }

@@ -4,13 +4,15 @@
 //! bindings during codegen. Also collects Y-independent inline `Noise` nodes
 //! for column-cache hoisting.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::mem;
 
 use rustc_hash::{FxHashMap, FxHasher};
 
-use crate::density::DensityFunction;
+use super::TranspilerInput;
+use super::bounds::compute_bounds;
+use crate::density::{DensityFunction, TwoArgType};
 
 /// Recursively collect `Noise` nodes with `y_scale == 0.0` in a density
 /// function tree. These are Y-independent computations that can be cached
@@ -111,6 +113,156 @@ pub(super) fn collect_expensive_inner(
         DensityFunction::Marker(m) => collect_expensive_inner(&m.wrapped, out),
         DensityFunction::Slice(s) => collect_expensive_inner(&s.input, out),
         _ => {}
+    }
+}
+
+/// Collect `Reference` nodes that are unconditionally evaluated whenever `df`
+/// is evaluated (including transitively through other non-flat `Reference`s).
+pub(super) fn collect_unconditional_refs(
+    df: &DensityFunction,
+    input: &TranspilerInput,
+    flat_cached: &BTreeSet<String>,
+    out: &mut FxHashMap<u64, DensityFunction>,
+    visiting: &mut Vec<String>,
+) {
+    match df {
+        DensityFunction::Reference(r) => {
+            if flat_cached.contains(&r.id) {
+                return;
+            }
+            let fp = fingerprint(df);
+            out.entry(fp).or_insert_with(|| df.clone());
+            if visiting.iter().any(|name| name == &r.id) {
+                return;
+            }
+            if let Some(target) = input.registry.get(&r.id) {
+                visiting.push(r.id.clone());
+                collect_unconditional_refs(target, input, flat_cached, out, visiting);
+                visiting.pop();
+            }
+        }
+        DensityFunction::TwoArgumentSimple(t) => {
+            collect_unconditional_refs(&t.argument1, input, flat_cached, out, visiting);
+            let eval_rhs = match t.op {
+                TwoArgType::Add | TwoArgType::Sub | TwoArgType::Mul | TwoArgType::Div => true,
+                TwoArgType::Min => compute_bounds(&t.argument2, input).0.is_infinite(),
+                TwoArgType::Max => compute_bounds(&t.argument2, input).1.is_infinite(),
+            };
+            if eval_rhs {
+                collect_unconditional_refs(&t.argument2, input, flat_cached, out, visiting);
+            }
+        }
+        DensityFunction::Mapped(m) => {
+            collect_unconditional_refs(&m.input, input, flat_cached, out, visiting);
+        }
+        DensityFunction::Clamp(c) => {
+            collect_unconditional_refs(&c.input, input, flat_cached, out, visiting);
+        }
+        DensityFunction::BlendDensity(bd) => {
+            collect_unconditional_refs(&bd.input, input, flat_cached, out, visiting);
+        }
+        DensityFunction::Marker(m) => {
+            collect_unconditional_refs(&m.wrapped, input, flat_cached, out, visiting);
+        }
+        DensityFunction::Slice(s) => {
+            collect_unconditional_refs(&s.input, input, flat_cached, out, visiting);
+        }
+        DensityFunction::RangeChoice(rc) => {
+            collect_unconditional_refs(&rc.input, input, flat_cached, out, visiting);
+        }
+        DensityFunction::IntervalSelect(interval) => {
+            collect_unconditional_refs(&interval.input, input, flat_cached, out, visiting);
+        }
+        DensityFunction::Lerp(l) => {
+            collect_unconditional_refs(&l.alpha, input, flat_cached, out, visiting);
+        }
+        DensityFunction::WeirdScaledSampler(ws) => {
+            collect_unconditional_refs(&ws.input, input, flat_cached, out, visiting);
+        }
+        _ => {}
+    }
+}
+
+/// Rough evaluation-cost estimate used to order short-circuiting operands.
+pub(super) fn expr_cost(
+    df: &DensityFunction,
+    input: &TranspilerInput,
+    flat_cached: &BTreeSet<String>,
+) -> u32 {
+    expr_cost_inner(df, input, flat_cached, &mut Vec::new())
+}
+
+fn expr_cost_inner(
+    df: &DensityFunction,
+    input: &TranspilerInput,
+    flat_cached: &BTreeSet<String>,
+    visiting: &mut Vec<String>,
+) -> u32 {
+    match df {
+        DensityFunction::Constant(_)
+        | DensityFunction::YClampedGradient(_)
+        | DensityFunction::BlendAlpha(_)
+        | DensityFunction::BlendOffset(_)
+        | DensityFunction::DistanceToPoint(_) => 1,
+        DensityFunction::Noise(n) => {
+            if n.y_scale == 0.0 {
+                1
+            } else {
+                10
+            }
+        }
+        DensityFunction::ShiftedNoise(_)
+        | DensityFunction::Shift(_)
+        | DensityFunction::ShiftA(_)
+        | DensityFunction::ShiftB(_)
+        | DensityFunction::BlendedNoise(_)
+        | DensityFunction::EndIslands => 10,
+        DensityFunction::WeirdScaledSampler(ws) => {
+            20 + expr_cost_inner(&ws.input, input, flat_cached, visiting)
+        }
+        DensityFunction::TwoArgumentSimple(t) => {
+            1 + expr_cost_inner(&t.argument1, input, flat_cached, visiting)
+                + expr_cost_inner(&t.argument2, input, flat_cached, visiting)
+        }
+        DensityFunction::Lerp(l) => {
+            1 + expr_cost_inner(&l.alpha, input, flat_cached, visiting)
+                + expr_cost_inner(&l.first, input, flat_cached, visiting)
+                + expr_cost_inner(&l.second, input, flat_cached, visiting)
+        }
+        DensityFunction::Mapped(m) => 1 + expr_cost_inner(&m.input, input, flat_cached, visiting),
+        DensityFunction::Clamp(c) => 1 + expr_cost_inner(&c.input, input, flat_cached, visiting),
+        DensityFunction::BlendDensity(bd) => {
+            expr_cost_inner(&bd.input, input, flat_cached, visiting)
+        }
+        DensityFunction::Marker(m) => expr_cost_inner(&m.wrapped, input, flat_cached, visiting),
+        DensityFunction::Slice(s) => expr_cost_inner(&s.input, input, flat_cached, visiting),
+        DensityFunction::RangeChoice(rc) => {
+            2 + expr_cost_inner(&rc.input, input, flat_cached, visiting)
+                + expr_cost_inner(&rc.when_in_range, input, flat_cached, visiting).max(
+                    expr_cost_inner(&rc.when_out_of_range, input, flat_cached, visiting),
+                )
+        }
+        DensityFunction::IntervalSelect(interval) => {
+            let branches: u32 = interval
+                .functions
+                .iter()
+                .map(|f| expr_cost_inner(f, input, flat_cached, visiting))
+                .sum();
+            4 + expr_cost_inner(&interval.input, input, flat_cached, visiting) + branches
+        }
+        DensityFunction::Reference(r) => {
+            if flat_cached.contains(&r.id) || visiting.iter().any(|name| name == &r.id) {
+                return 1;
+            }
+            let Some(target) = input.registry.get(&r.id) else {
+                return 1;
+            };
+            visiting.push(r.id.clone());
+            let cost = expr_cost_inner(target, input, flat_cached, visiting);
+            visiting.pop();
+            cost
+        }
+        DensityFunction::Spline(_) | DensityFunction::FindTopSurface(_) => 8,
     }
 }
 pub(super) fn fingerprint(df: &DensityFunction) -> u64 {

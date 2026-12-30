@@ -29,7 +29,7 @@ pub use blended_noise::BlendedNoise;
 pub use corner_column_store::CornerColumnStore;
 pub use end_islands::EndIslands;
 pub use improved_noise::ImprovedNoise;
-pub use noise_chunk::NoiseChunk;
+pub use noise_chunk::{NoiseChunk, NoiseChunkSink};
 pub use normal_noise::NormalNoise;
 pub use ore_veinifier::{OreVeinMaterial, OreVeinifier};
 pub use perlin_noise::PerlinNoise;

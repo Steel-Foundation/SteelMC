@@ -17,8 +17,8 @@ pub struct SurfaceRuleContext<'a> {
     pub block_z: i32,
     /// Noise-based surface layer thickness (typically 3-6 blocks).
     pub surface_depth: i32,
-    /// Surface secondary noise value for depth variation.
-    pub surface_secondary: f64,
+    /// Lazily populated column cache for surface secondary noise (`NaN` = uninitialized).
+    surface_secondary: &'a Cell<f64>,
     /// Minimum surface level from preliminary surface interpolation.
     pub min_surface_level: i32,
     /// Whether this column has a steep slope.
@@ -57,7 +57,7 @@ impl<'a> SurfaceRuleContext<'a> {
         block_x: i32,
         block_z: i32,
         surface_depth: i32,
-        surface_secondary: f64,
+        surface_secondary: &'a Cell<f64>,
         min_surface_level: i32,
         steep: bool,
         block_y: i32,
@@ -111,6 +111,19 @@ impl<'a> SurfaceRuleContext<'a> {
     pub const fn with_ore_vein_decisions(mut self, decisions: u32) -> Self {
         self.ore_vein_decisions = decisions;
         self
+    }
+
+    /// Returns the lazily cached surface secondary noise value for this column.
+    #[inline]
+    #[must_use]
+    pub fn surface_secondary(&self) -> f64 {
+        let value = self.surface_secondary.get();
+        if !value.is_nan() {
+            return value;
+        }
+        let computed = self.system.surface_secondary(self.block_x, self.block_z);
+        self.surface_secondary.set(computed);
+        computed
     }
 
     /// Returns a column-cached surface condition noise value.
@@ -244,6 +257,9 @@ impl<'a> SurfaceConditionNoiseCache<'a> {
 /// Implemented by `SurfaceSystem` in steel-core. The transpiled code calls these
 /// methods through the `SurfaceRuleContext.system` field.
 pub trait SurfaceNoiseProvider {
+    /// Sample the surface secondary noise at (x, z).
+    fn surface_secondary(&self, x: i32, z: i32) -> f64;
+
     /// Sample a surface condition noise at (x, z). The noise is identified by
     /// its index in the dimension's `surface_noise_ids()` list.
     fn condition_noise(&self, noise_index: usize, x: i32, z: i32) -> f64;

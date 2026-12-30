@@ -3,6 +3,8 @@
 //! Translates vanilla's `SurfaceSystem` — holds noise generators, clay band
 //! data, and positional random sources needed by transpiled surface rules.
 
+use std::simd::f64x4;
+
 use rustc_hash::FxHashMap;
 
 use steel_math::round_f32;
@@ -201,12 +203,37 @@ impl SurfaceSystem {
     /// `(int)(noise * 2.75 + 3.0 + random.at(x, 0, z).nextDouble() * 0.25)`
     #[must_use]
     pub fn get_surface_depth(&self, x: i32, z: i32) -> i32 {
-        let noise_value = f64::from(
-            self.surface_noise
-                .get_value(f64::from(x), 0.0, f64::from(z)),
-        );
+        let noise_value = f64::from(self.surface_noise.get_value_xz(f64::from(x), f64::from(z)));
         let jitter = self.noise_random.at(x, 0, z).next_f64() * 0.25;
         (noise_value * 2.75 + 3.0 + jitter) as i32
+    }
+
+    /// Computes surface depths for all 256 columns of a chunk (`[local_x * 16 + local_z]`)
+    /// using 4-wide 2D SIMD noise evaluation.
+    #[must_use]
+    pub fn chunk_surface_depths(&self, chunk_min_x: i32, chunk_min_z: i32) -> [i32; 256] {
+        let mut depths = [0_i32; 256];
+        for local_x in 0..16 {
+            let block_x = chunk_min_x + local_x as i32;
+            let xs = f64x4::splat(f64::from(block_x));
+            for z_chunk in (0..16).step_by(4) {
+                let bz = chunk_min_z + z_chunk as i32;
+                let zs = f64x4::from_array([
+                    f64::from(bz),
+                    f64::from(bz + 1),
+                    f64::from(bz + 2),
+                    f64::from(bz + 3),
+                ]);
+                let vals = self.surface_noise.get_value_xz_simd(xs, zs).to_array();
+                for (lane, &val) in vals.iter().enumerate() {
+                    let block_z = bz + lane as i32;
+                    let jitter = self.noise_random.at(block_x, 0, block_z).next_f64() * 0.25;
+                    depths[local_x * 16 + z_chunk + lane] =
+                        (f64::from(val) * 2.75 + 3.0 + jitter) as i32;
+                }
+            }
+        }
+        depths
     }
 
     /// Sample the surface secondary noise at a column position.
@@ -214,7 +241,7 @@ impl SurfaceSystem {
     pub fn get_surface_secondary(&self, x: i32, z: i32) -> f64 {
         f64::from(
             self.surface_secondary_noise
-                .get_value(f64::from(x), 0.0, f64::from(z)),
+                .get_value_xz(f64::from(x), f64::from(z)),
         )
     }
 
@@ -428,18 +455,15 @@ impl SurfaceSystem {
         block_z: i32,
     ) {
         let pillar_buffer = f64::min(
-            (f64::from(self.badlands_surface_noise.get_value(
-                f64::from(block_x),
-                0.0,
-                f64::from(block_z),
-            )) * 8.25)
+            (f64::from(
+                self.badlands_surface_noise
+                    .get_value_xz(f64::from(block_x), f64::from(block_z)),
+            ) * 8.25)
                 .abs(),
             f64::from(
-                self.badlands_pillar_noise.get_value(
-                    f64::from(block_x) * 0.2,
-                    0.0,
-                    f64::from(block_z) * 0.2,
-                ) * 15.0_f32,
+                self.badlands_pillar_noise
+                    .get_value_xz(f64::from(block_x) * 0.2, f64::from(block_z) * 0.2)
+                    * 15.0_f32,
             ),
         );
 
@@ -447,11 +471,10 @@ impl SurfaceSystem {
             return;
         }
 
-        let pillar_floor = (f64::from(self.badlands_pillar_roof_noise.get_value(
-            f64::from(block_x) * 0.75,
-            0.0,
-            f64::from(block_z) * 0.75,
-        )) * 1.5)
+        let pillar_floor = (f64::from(
+            self.badlands_pillar_roof_noise
+                .get_value_xz(f64::from(block_x) * 0.75, f64::from(block_z) * 0.75),
+        ) * 1.5)
             .abs();
 
         let extension_top = 64.0
@@ -498,18 +521,15 @@ impl SurfaceSystem {
         mut set_block: impl FnMut(i32, BlockStateId),
     ) {
         let iceberg = f64::min(
-            (f64::from(self.iceberg_surface_noise.get_value(
-                f64::from(block_x),
-                0.0,
-                f64::from(block_z),
-            )) * 8.25)
+            (f64::from(
+                self.iceberg_surface_noise
+                    .get_value_xz(f64::from(block_x), f64::from(block_z)),
+            ) * 8.25)
                 .abs(),
             f64::from(
-                self.iceberg_pillar_noise.get_value(
-                    f64::from(block_x) * 1.28,
-                    0.0,
-                    f64::from(block_z) * 1.28,
-                ) * 15.0_f32,
+                self.iceberg_pillar_noise
+                    .get_value_xz(f64::from(block_x) * 1.28, f64::from(block_z) * 1.28)
+                    * 15.0_f32,
             ),
         );
 
@@ -517,11 +537,10 @@ impl SurfaceSystem {
             return;
         }
 
-        let iceberg_roof = (f64::from(self.iceberg_pillar_roof_noise.get_value(
-            f64::from(block_x) * 1.17,
-            0.0,
-            f64::from(block_z) * 1.17,
-        )) * 1.5)
+        let iceberg_roof = (f64::from(
+            self.iceberg_pillar_roof_noise
+                .get_value_xz(f64::from(block_x) * 1.17, f64::from(block_z) * 1.17),
+        ) * 1.5)
             .abs();
 
         let mut top = f64::min(iceberg * iceberg * 1.2, (iceberg_roof * 40.0).ceil() + 14.0);
@@ -566,8 +585,12 @@ impl SurfaceSystem {
 }
 
 impl SurfaceNoiseProvider for SurfaceSystem {
+    fn surface_secondary(&self, x: i32, z: i32) -> f64 {
+        self.get_surface_secondary(x, z)
+    }
+
     fn condition_noise(&self, noise_index: usize, x: i32, z: i32) -> f64 {
-        f64::from(self.condition_noises[noise_index].get_value(f64::from(x), 0.0, f64::from(z)))
+        f64::from(self.condition_noises[noise_index].get_value_xz(f64::from(x), f64::from(z)))
     }
 
     fn condition_noise_3d(&self, noise_index: usize, x: i32, y: i32, z: i32) -> f64 {
@@ -581,7 +604,7 @@ impl SurfaceNoiseProvider for SurfaceSystem {
     fn get_band(&self, x: i32, y: i32, z: i32) -> BlockStateId {
         let offset = round_f32(
             self.clay_bands_offset_noise
-                .get_value(f64::from(x), 0.0, f64::from(z))
+                .get_value_xz(f64::from(x), f64::from(z))
                 * 4.0,
         );
         let index = ((y + offset) % CLAY_BAND_LENGTH as i32 + CLAY_BAND_LENGTH as i32) as usize

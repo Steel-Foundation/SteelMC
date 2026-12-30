@@ -1,6 +1,7 @@
 //! Terrain generation of one chunk: noise first, then surface rules and carving in one pass.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::mem;
 
 use rustc_hash::FxHashMap;
 
@@ -9,13 +10,16 @@ use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::{RegistryEntry as _, vanilla_biomes, vanilla_blocks};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, SectionPos};
 use steel_worldgen::density::{ColumnCache as _, DimensionNoises, NoiseSettings as _};
-use steel_worldgen::noise::{Aquifer, AquiferResult, Beardifier, NoiseChunk};
+use steel_worldgen::noise::{
+    Aquifer, AquiferResult, Beardifier, NoiseChunk, NoiseChunkSink, OreVeinifier,
+};
 use steel_worldgen::surface::{SurfaceConditionNoiseCache, SurfaceRuleContext};
 use steel_worldgen::surface_partial::PartialSurfaceOutcome;
 
 use super::VanillaGenerator;
 use crate::worldgen::carver::{CarvingMask, is_uncarvable};
 use crate::worldgen::generator::noise_column::{NoiseBlock, NoiseColumn};
+use crate::worldgen::generator::surface_biomes::UniformRunOutcome;
 use crate::worldgen::generator::{GenerationChunk, TerrainPhase};
 
 const CHUNK_WIDTH: usize = 16;
@@ -25,17 +29,62 @@ const STEEP_HEIGHT_DIFFERENCE: i32 = 4;
 /// How far below the preliminary surface the surface rule's surface range starts.
 const PRELIMINARY_SURFACE_MARGIN: i32 = 8;
 
+thread_local! {
+    static NOISE_BLOCKS_SCRATCH: RefCell<Vec<NoiseBlock>> = const { RefCell::new(Vec::new()) };
+    static TERRAIN_BLOCKS_SCRATCH: RefCell<Vec<BlockStateId>> = const { RefCell::new(Vec::new()) };
+}
+
+fn take_noise_blocks(len: usize) -> Vec<NoiseBlock> {
+    let mut blocks = NOISE_BLOCKS_SCRATCH.with(|cache| mem::take(&mut *cache.borrow_mut()));
+    blocks.clear();
+    blocks.resize(len, NoiseBlock::Air);
+    blocks
+}
+
+fn return_noise_blocks(mut blocks: Vec<NoiseBlock>) {
+    NOISE_BLOCKS_SCRATCH.with(|cache| {
+        let mut cached = cache.borrow_mut();
+        if blocks.capacity() > cached.capacity() {
+            blocks.clear();
+            mem::swap(&mut blocks, &mut *cached);
+        }
+    });
+}
+
+fn take_terrain_blocks(len: usize, air: BlockStateId) -> Vec<BlockStateId> {
+    let mut blocks = TERRAIN_BLOCKS_SCRATCH.with(|cache| mem::take(&mut *cache.borrow_mut()));
+    blocks.clear();
+    blocks.resize(len, air);
+    blocks
+}
+
+fn return_terrain_blocks(mut blocks: Vec<BlockStateId>) {
+    TERRAIN_BLOCKS_SCRATCH.with(|cache| {
+        let mut cached = cache.borrow_mut();
+        if blocks.capacity() > cached.capacity() {
+            blocks.clear();
+            mem::swap(&mut blocks, &mut *cached);
+        }
+    });
+}
+
 const fn column_index(local_x: usize, local_z: usize) -> usize {
     local_x * CHUNK_WIDTH + local_z
 }
 
 /// Noise-stage output for one chunk, stored column by column.
 pub(super) struct NoiseTerrain<N: DimensionNoises> {
-    blocks: Box<[NoiseBlock]>,
+    blocks: Vec<NoiseBlock>,
     /// Index of each column's highest block that is not air, or `-1`.
     top_indices: [i32; COLUMN_COUNT],
     aquifer: Aquifer<N>,
     ore_veins: OreVeinDecisions,
+}
+
+impl<N: DimensionNoises> Drop for NoiseTerrain<N> {
+    fn drop(&mut self) {
+        return_noise_blocks(mem::take(&mut self.blocks));
+    }
 }
 
 /// Packed results of the ore-vein rules, only stored for blocks where one matched.
@@ -45,25 +94,122 @@ pub(super) struct NoiseTerrain<N: DimensionNoises> {
 struct OreVeinDecisions {
     /// Keyed by column index and relative Y.
     by_block: FxHashMap<(u8, u16), u32>,
+    /// Bitset of columns (`0..256`) that contain at least one vein decision.
+    column_bits: [u64; 4],
 }
 
 impl OreVeinDecisions {
     fn insert(&mut self, column: usize, index_y: usize, decisions: u32) {
         if decisions != 0 {
+            self.column_bits[column >> 6] |= 1_u64 << (column & 63);
             self.by_block
                 .insert((column as u8, index_y as u16), decisions);
         }
     }
 
+    #[inline]
+    const fn has_column(&self, column: usize) -> bool {
+        self.column_bits[column >> 6] & (1_u64 << (column & 63)) != 0
+    }
+
     /// Returns `0` where no rule matched.
     fn get(&self, column: usize, index_y: usize) -> u32 {
-        if self.by_block.is_empty() {
+        if !self.has_column(column) {
             return 0;
         }
         self.by_block
             .get(&(column as u8, index_y as u16))
             .copied()
             .unwrap_or(0)
+    }
+}
+
+struct NoiseTerrainSink<'a, N: DimensionNoises> {
+    noises: &'a N,
+    ore_veinifier: Option<&'a OreVeinifier>,
+    chunk_min_x: i32,
+    chunk_min_z: i32,
+    min_y: i32,
+    vein_height: usize,
+    aquifer: &'a mut Aquifer<N>,
+    ore_veins: &'a mut OreVeinDecisions,
+    vein_cache: &'a mut N::ColumnCache,
+    blocks: &'a mut [NoiseBlock],
+    top_indices: &'a mut [i32; COLUMN_COUNT],
+}
+
+impl<N: DimensionNoises> NoiseChunkSink<N> for NoiseTerrainSink<'_, N> {
+    #[inline]
+    fn place_block(
+        &mut self,
+        local_x: usize,
+        block_y: i32,
+        local_z: usize,
+        density: f32,
+        interpolated: &[f32],
+        _: &mut N::ColumnCache,
+    ) {
+        let block_x = self.chunk_min_x + local_x as i32;
+        let block_z = self.chunk_min_z + local_z as i32;
+        let column = column_index(local_x, local_z);
+        let index_y = (block_y - self.min_y) as usize;
+
+        let substance = self.aquifer.compute_substance(
+            self.noises,
+            block_x,
+            block_y,
+            block_z,
+            f64::from(density),
+        );
+        // Air counts too: eroded badlands pillars can still turn it solid.
+        if index_y < self.vein_height
+            && !interpolated.is_empty()
+            && !matches!(substance, AquiferResult::Fluid(_))
+            && let Some(ore_veinifier) = self.ore_veinifier
+        {
+            let decisions = self.noises.eval_material_ore_vein_decisions(
+                self.vein_cache,
+                ore_veinifier,
+                interpolated,
+                block_x,
+                block_y,
+                block_z,
+            );
+            self.ore_veins.insert(column, index_y, decisions);
+        }
+
+        let block = match substance {
+            AquiferResult::Air => return,
+            AquiferResult::Solid => NoiseBlock::Solid,
+            AquiferResult::Fluid(state) => NoiseBlock::Fluid {
+                state,
+                schedule_update: self.aquifer.should_schedule_fluid_update(),
+            },
+        };
+        self.blocks[column * NoiseTerrain::<N>::HEIGHT + index_y] = block;
+        self.top_indices[column] = self.top_indices[column].max(index_y as i32);
+    }
+
+    #[inline]
+    fn place_solid_span(
+        &mut self,
+        x_origin: usize,
+        z_origin: usize,
+        cell_width: usize,
+        start_world_y: i32,
+        height_blocks: usize,
+    ) {
+        let start_index_y = (start_world_y - self.min_y) as usize;
+        let end_index_y = start_index_y + height_blocks;
+        let top_index = (end_index_y - 1) as i32;
+        for local_x in x_origin..x_origin + cell_width {
+            for local_z in z_origin..z_origin + cell_width {
+                let column = column_index(local_x, local_z);
+                let base = column * NoiseTerrain::<N>::HEIGHT;
+                self.blocks[base + start_index_y..base + end_index_y].fill(NoiseBlock::Solid);
+                self.top_indices[column] = self.top_indices[column].max(top_index);
+            }
+        }
     }
 }
 
@@ -102,59 +248,33 @@ impl<N: DimensionNoises> NoiseTerrain<N> {
         let mut ore_veins = OreVeinDecisions::default();
         let mut vein_cache = N::ColumnCache::default();
 
-        let mut blocks = vec![NoiseBlock::Air; COLUMN_COUNT * Self::HEIGHT].into_boxed_slice();
+        let mut blocks = take_noise_blocks(COLUMN_COUNT * Self::HEIGHT);
         let mut top_indices = [-1; COLUMN_COUNT];
         let unsampled_air_min_y = aquifer
             .unsampled_air_min_y()
             .max(min_y + vein_height as i32);
 
-        NoiseChunk::<N>::new(chunk_min_x, chunk_min_z).fill(
+        let mut sink = NoiseTerrainSink {
+            noises,
+            ore_veinifier: generator.ore_veinifier.as_ref(),
+            chunk_min_x,
+            chunk_min_z,
+            min_y,
+            vein_height,
+            aquifer: &mut aquifer,
+            ore_veins: &mut ore_veins,
+            vein_cache: &mut vein_cache,
+            blocks: &mut blocks,
+            top_indices: &mut top_indices,
+        };
+
+        NoiseChunk::<N>::new(chunk_min_x, chunk_min_z).fill_with_solid_spans(
             noises,
             &mut column_cache,
             beardifier,
             unsampled_air_min_y,
             &generator.corner_columns,
-            |local_x, block_y, local_z, density, interpolated, _| {
-                let block_x = chunk_min_x + local_x as i32;
-                let block_z = chunk_min_z + local_z as i32;
-                let column = column_index(local_x, local_z);
-                let index_y = (block_y - min_y) as usize;
-
-                let substance = aquifer.compute_substance(
-                    noises,
-                    block_x,
-                    block_y,
-                    block_z,
-                    f64::from(density),
-                );
-                // Air counts too: eroded badlands pillars can still turn it solid.
-                if index_y < vein_height
-                    && !interpolated.is_empty()
-                    && !matches!(substance, AquiferResult::Fluid(_))
-                    && let Some(ore_veinifier) = &generator.ore_veinifier
-                {
-                    let decisions = noises.eval_material_ore_vein_decisions(
-                        &mut vein_cache,
-                        ore_veinifier,
-                        interpolated,
-                        block_x,
-                        block_y,
-                        block_z,
-                    );
-                    ore_veins.insert(column, index_y, decisions);
-                }
-
-                let block = match substance {
-                    AquiferResult::Air => return,
-                    AquiferResult::Solid => NoiseBlock::Solid,
-                    AquiferResult::Fluid(state) => NoiseBlock::Fluid {
-                        state,
-                        schedule_update: aquifer.should_schedule_fluid_update(),
-                    },
-                };
-                blocks[column * Self::HEIGHT + index_y] = block;
-                top_indices[column] = top_indices[column].max(index_y as i32);
-            },
+            &mut sink,
         );
 
         Self {
@@ -186,9 +306,15 @@ pub(super) struct ChunkTerrainBuilder<'a, N: DimensionNoises> {
     /// Biomes of the current column, or empty when nothing in the dimension reads them.
     biomes: Box<[u16]>,
     /// Blocks of the chunk by column, then relative Y.
-    blocks: Box<[BlockStateId]>,
+    blocks: Vec<BlockStateId>,
     /// Where the current column starts in `blocks`.
     column_start: usize,
+}
+
+impl<N: DimensionNoises> Drop for ChunkTerrainBuilder<'_, N> {
+    fn drop(&mut self) {
+        return_terrain_blocks(mem::take(&mut self.blocks));
+    }
 }
 
 impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
@@ -209,11 +335,10 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
             chunk,
             carving_mask,
             biomes: vec![0; biome_count].into_boxed_slice(),
-            blocks: vec![
-                vanilla_blocks::AIR.default_state();
-                COLUMN_COUNT * chunk.height() as usize
-            ]
-            .into_boxed_slice(),
+            blocks: take_terrain_blocks(
+                COLUMN_COUNT * chunk.height() as usize,
+                vanilla_blocks::AIR.default_state(),
+            ),
             column_start: 0,
         }
     }
@@ -228,6 +353,8 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
         let min_y = N::Settings::MIN_Y;
         let mut rule = MaterialRule::new(self.generator, self.chunk.pos(), aquifer, ore_veins);
         let extensions = self.generator.surface_extension_biomes;
+        let chunk_min_y = self.chunk.min_y();
+        let mut max_written_rel_y: i32 = -1;
 
         let biomes = (!self.biomes.is_empty()).then(|| self.chunk.unpack_biomes());
 
@@ -264,23 +391,33 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
                     );
                 }
 
+                if column.top_index() >= 0 {
+                    max_written_rel_y = max_written_rel_y.max(column.top_y() - chunk_min_y);
+                }
                 self.fill_column(&column, &rule, aquifer, local_x, local_z);
                 if extensions.frozen_ocean
                     && let Some(surface_biome) = surface_biome
                     && (surface_biome == vanilla_biomes::FROZEN_OCEAN.id() as u16
                         || surface_biome == vanilla_biomes::DEEP_FROZEN_OCEAN.id() as u16)
-                {
-                    self.extend_frozen_ocean(
+                    && let Some(ocean_top) = self.extend_frozen_ocean(
                         surface_biome,
                         &rule.column,
                         local_x,
                         local_z,
                         initial_height,
-                    );
+                    )
+                {
+                    max_written_rel_y = max_written_rel_y.max(ocean_top as i32);
                 }
             }
         }
-        self.chunk.write_blocks(&self.blocks);
+        let non_empty_sections = if max_written_rel_y < 0 {
+            0
+        } else {
+            (max_written_rel_y as usize) / CHUNK_WIDTH + 1
+        };
+        self.chunk
+            .write_blocks_up_to(&self.blocks, non_empty_sections);
     }
 
     /// Biome at a world Y in the current column, clamped to the chunk's height.
@@ -303,6 +440,10 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "column surface and carver loop keeps per-block state local"
+    )]
     fn fill_column(
         &mut self,
         column: &NoiseColumn<'_>,
@@ -318,15 +459,34 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
         // Set while everything between the current block and a carved surface block is carved.
         let mut carved_top = false;
 
-        for index in (0..=column.top_index()).rev() {
+        let col_carved = self
+            .carving_mask
+            .as_ref()
+            .is_some_and(|mask| !mask.column_is_empty(local_x as i32, local_z as i32));
+        let col_has_veins = rule.ore_veins.has_column(rule.column.index);
+        let surface_classes = if N::surface_rule_uses_preliminary_surface()
+            && !col_carved
+            && !col_has_veins
+            && !self.biomes.is_empty()
+            && column.min_y() == self.chunk.min_y()
+        {
+            self.generator.surface_biome_classes.as_ref()
+        } else {
+            None
+        };
+        let min_surface_index = rule.column.min_surface_level - column.min_y();
+
+        let mut index = column.top_index();
+        while index >= 0 {
             let pos = BlockPos::new(block_x, column.min_y() + index, block_z);
-            let carved = self.is_carved(local_x, pos.y(), local_z);
+            let carved = col_carved && self.is_carved(local_x, pos.y(), local_z);
 
             match column.get_index(index) {
                 NoiseBlock::Air => {
                     solid_above = 0;
                     fluid_height = i32::MIN;
                     carved_top &= carved;
+                    index -= 1;
                     continue;
                 }
                 NoiseBlock::Fluid {
@@ -338,9 +498,52 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
                     }
                     self.set_block(pos, state, schedule_update);
                     carved_top &= carved;
+                    index -= 1;
                     continue;
                 }
-                NoiseBlock::Solid => solid_above += 1,
+                NoiseBlock::Solid => {
+                    if index < min_surface_index
+                        && !carved_top
+                        && let Some(classes) = surface_classes
+                    {
+                        let (outcome, run_len) = classes.uniform_run_down(index as usize);
+                        if run_len > 0 {
+                            let lo = index + 1 - run_len as i32;
+                            let noise_blocks = column.blocks();
+                            match outcome {
+                                UniformRunOutcome::PlaceSolid(state) => {
+                                    let out_blocks = &mut self.blocks
+                                        [self.column_start..self.column_start + noise_blocks.len()];
+                                    loop {
+                                        out_blocks[index as usize] = state;
+                                        solid_above += 1;
+                                        index -= 1;
+                                        if index < lo
+                                            || noise_blocks[index as usize] != NoiseBlock::Solid
+                                        {
+                                            break;
+                                        }
+                                    }
+                                    continue;
+                                }
+                                UniformRunOutcome::Keep => {
+                                    loop {
+                                        solid_above += 1;
+                                        index -= 1;
+                                        if index < lo
+                                            || noise_blocks[index as usize] != NoiseBlock::Solid
+                                        {
+                                            break;
+                                        }
+                                    }
+                                    continue;
+                                }
+                                UniformRunOutcome::None => {}
+                            }
+                        }
+                    }
+                    solid_above += 1;
+                }
             }
 
             let mut solid_below = || {
@@ -371,11 +574,13 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
                 ) {
                     AquiferResult::Air => {
                         carved_top |= solid_above == 1;
+                        index -= 1;
                         continue;
                     }
                     AquiferResult::Fluid(state) => {
                         carved_top |= solid_above == 1;
                         self.set_block(pos, state, aquifer.should_schedule_fluid_update());
+                        index -= 1;
                         continue;
                     }
                     AquiferResult::Solid => {}
@@ -392,6 +597,7 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
             if let Some(state) = block {
                 self.set_block(pos, state, state.has_fluid());
             }
+            index -= 1;
         }
     }
 
@@ -402,7 +608,7 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
         local_x: usize,
         local_z: usize,
         initial_height: i32,
-    ) {
+    ) -> Option<usize> {
         let min_y = self.chunk.min_y();
         let column_end = self.column_start + self.chunk.height() as usize;
         let blocks = &self.blocks[self.column_start..column_end];
@@ -429,9 +635,12 @@ impl<'a, N: DimensionNoises> ChunkTerrainBuilder<'a, N> {
                 }
             },
         );
+        let mut max_y = None;
         for (relative_y, state) in extension {
             self.blocks[self.column_start + relative_y] = state;
+            max_y = Some(max_y.map_or(relative_y, |prev: usize| prev.max(relative_y)));
         }
+        max_y
     }
 }
 
@@ -441,7 +650,6 @@ struct MaterialColumn {
     block_x: i32,
     block_z: i32,
     surface_depth: i32,
-    surface_secondary: f64,
     min_surface_level: i32,
     steep: bool,
     /// Index of the column in the chunk.
@@ -454,6 +662,10 @@ struct MaterialRule<'a, N: DimensionNoises> {
     chunk_min_z: i32,
     /// Preliminary surface at the chunk's corners, as `[x][z]`, if the dimension reads it.
     preliminary_surface: Option<[[f64; 2]; 2]>,
+    /// Precomputed 4-wide SIMD surface depths for all 256 columns.
+    surface_depths: [i32; COLUMN_COUNT],
+    /// Lazily evaluated surface secondary noise for the current column (`NaN` = unset).
+    surface_secondary: Cell<f64>,
     column: MaterialColumn,
     ore_veins: &'a OreVeinDecisions,
     condition_noise_values: Vec<Cell<f64>>,
@@ -483,6 +695,9 @@ impl<'a, N: DimensionNoises> MaterialRule<'a, N> {
                 })
             })
         });
+        let surface_depths = generator
+            .surface_system
+            .chunk_surface_depths(chunk_min_x, chunk_min_z);
         let condition_noise_count = N::surface_noise_ids().len();
 
         Self {
@@ -490,6 +705,8 @@ impl<'a, N: DimensionNoises> MaterialRule<'a, N> {
             chunk_min_x,
             chunk_min_z,
             preliminary_surface,
+            surface_depths,
+            surface_secondary: Cell::new(f64::NAN),
             column: MaterialColumn::default(),
             ore_veins,
             condition_noise_values: vec![Cell::new(0.0); condition_noise_count],
@@ -500,13 +717,8 @@ impl<'a, N: DimensionNoises> MaterialRule<'a, N> {
     fn start_column(&mut self, local_x: usize, local_z: usize, steep: bool) {
         let block_x = self.chunk_min_x + local_x as i32;
         let block_z = self.chunk_min_z + local_z as i32;
-        let surface_system = &self.generator.surface_system;
-        let surface_depth = surface_system.get_surface_depth(block_x, block_z);
-        let surface_secondary = if N::surface_rule_uses_surface_secondary() {
-            surface_system.get_surface_secondary(block_x, block_z)
-        } else {
-            0.0
-        };
+        let index = column_index(local_x, local_z);
+        let surface_depth = self.surface_depths[index];
         let min_surface_level = self.preliminary_surface.map_or(0, |[[nw, sw], [ne, se]]| {
             let level = lerp2(
                 local_x as f64 / CHUNK_WIDTH as f64,
@@ -523,11 +735,11 @@ impl<'a, N: DimensionNoises> MaterialRule<'a, N> {
             block_x,
             block_z,
             surface_depth,
-            surface_secondary,
             min_surface_level,
             steep,
-            index: column_index(local_x, local_z),
+            index,
         };
+        self.surface_secondary.set(f64::NAN);
         self.condition_noises().reset();
     }
 
@@ -576,7 +788,7 @@ impl<'a, N: DimensionNoises> MaterialRule<'a, N> {
             self.column.block_x,
             self.column.block_z,
             self.column.surface_depth,
-            self.column.surface_secondary,
+            &self.surface_secondary,
             self.column.min_surface_level,
             self.column.steep,
             block_y,

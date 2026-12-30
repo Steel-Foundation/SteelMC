@@ -291,11 +291,11 @@ impl SurfaceRuleTranspiler {
                     let range = *secondary_depth_range;
                     if *add_surface_depth {
                         quote! {
-                            1 + #offset + ctx.surface_depth + ((ctx.surface_secondary + 1.0) / 2.0 * #range as f64) as i32
+                            1 + #offset + ctx.surface_depth + ((ctx.surface_secondary() + 1.0) / 2.0 * #range as f64) as i32
                         }
                     } else {
                         quote! {
-                            1 + #offset + ((ctx.surface_secondary + 1.0) / 2.0 * #range as f64) as i32
+                            1 + #offset + ((ctx.surface_secondary() + 1.0) / 2.0 * #range as f64) as i32
                         }
                     }
                 } else if *add_surface_depth {

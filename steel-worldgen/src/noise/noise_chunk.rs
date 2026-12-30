@@ -35,8 +35,73 @@ const BLENDED_NOISE_MAX_ABS: f32 = 2.01;
 const SLOPED_CHEESE_AIR_THRESHOLD: f32 = -1e-3;
 /// Corresponding `ch0` (`0.64 * sloped_cheese`) upper bound for guaranteed-air corners.
 const CH0_GUARANTEED_AIR_THRESHOLD: f32 = -6.4e-4;
+/// Conservative positive margin for `ch0` guaranteed-solid culling, well above f32 trilerp rounding error.
+const CH0_GUARANTEED_SOLID_THRESHOLD: f32 = 1.0e-3;
+/// Upper bound on `ch0` for solid culling so `(v1 - v0)` rounding stays negligible relative to the threshold.
+const CH0_GUARANTEED_SOLID_MAX: f32 = 1000.0;
+/// Threshold for same-sign noodle ridge corners to prove `thickness + 1.5 * |ridge| > 0`
+/// (thickness >= -0.075 - 0.025 * 2 = -0.125, so 0.125 / 1.5 = 0.08333... plus rounding margin).
+const NOODLE_RIDGE_SAFE_THRESHOLD: f32 = 0.0845;
+/// Threshold for same-sign ore-vein ridge corners to prove `0.08 - max(|ch6|, |ch7|) < 0`
+/// everywhere inside the cell (0.08 plus rounding margin).
+const ORE_VEIN_RIDGE_SAFE_THRESHOLD: f32 = 0.081;
+/// Ore-veininess threshold at the Y boundary before edge roundoff (0.4 + 0.2).
+const ORE_VEIN_EDGE_BASE_THRESHOLD: f32 = 0.6;
+/// Ore-veininess threshold reduction per block away from the Y boundary (up to 20 blocks).
+const ORE_VEIN_EDGE_SLOPE: f32 = 0.01;
+const ORE_VEIN_EDGE_ROUNDOFF_BLOCKS: i32 = 20;
+const ORE_VEIN_THRESHOLD_MARGIN: f32 = 1.0e-3;
 /// Exact constant `ch0` value at `y >= 256` (`-0.078125 * 0.64`).
 const OVERWORLD_TOP_CH0: f32 = -0.078_125_f32 * 0.64_f32;
+
+/// Receiver for [`NoiseChunk::fill_with_solid_spans`].
+pub trait NoiseChunkSink<N: DimensionNoises> {
+    /// Handles a single evaluated block position.
+    fn place_block(
+        &mut self,
+        local_x: usize,
+        world_y: i32,
+        local_z: usize,
+        density: f32,
+        interpolated: &[f32],
+        cache: &mut N::ColumnCache,
+    );
+
+    /// Handles a contiguous vertical stack of cells whose density is provably
+    /// positive throughout and free of ore veins and beardifier influence.
+    fn place_solid_span(
+        &mut self,
+        local_x_start: usize,
+        local_z_start: usize,
+        cell_width: usize,
+        start_world_y: i32,
+        height_blocks: usize,
+    );
+}
+
+struct ClosureSink<F>(F);
+
+impl<N, F> NoiseChunkSink<N> for ClosureSink<F>
+where
+    N: DimensionNoises,
+    F: FnMut(usize, i32, usize, f32, &[f32], &mut N::ColumnCache),
+{
+    #[inline]
+    fn place_block(
+        &mut self,
+        local_x: usize,
+        world_y: i32,
+        local_z: usize,
+        density: f32,
+        interpolated: &[f32],
+        cache: &mut N::ColumnCache,
+    ) {
+        (self.0)(local_x, world_y, local_z, density, interpolated, cache);
+    }
+
+    #[inline]
+    fn place_solid_span(&mut self, _: usize, _: usize, _: usize, _: i32, _: usize) {}
+}
 
 /// Stores density values at cell corners for a single chunk and provides
 /// trilinear interpolation between corners for block-level resolution.
@@ -291,14 +356,15 @@ impl<N: DimensionNoises> NoiseChunk<N> {
             && self.cell_count_xz <= 4
             && self.interp_count == 8
         {
-            self.fill_tiered(
+            let mut sink = ClosureSink(place_block);
+            self.fill_tiered::<false, _>(
                 noises,
                 cache,
                 beardifier,
                 unsampled_air_min_y,
                 corner_columns,
                 gates,
-                place_block,
+                &mut sink,
             );
         } else {
             self.fill_every_channel(
@@ -308,6 +374,48 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                 unsampled_air_min_y,
                 corner_columns,
                 place_block,
+            );
+        }
+    }
+
+    /// Like [`Self::fill`], but collapses cells whose interpolated density is
+    /// provably positive throughout (and free of noodle caves, ore veins, and
+    /// beardifier contributions) into bulk calls to [`NoiseChunkSink::place_solid_span`].
+    pub fn fill_with_solid_spans<S>(
+        &mut self,
+        noises: &N,
+        cache: &mut N::ColumnCache,
+        beardifier: Option<&Beardifier>,
+        unsampled_air_min_y: i32,
+        corner_columns: &CornerColumnStore,
+        sink: &mut S,
+    ) where
+        S: NoiseChunkSink<N>,
+    {
+        if let Some(gates) = N::channel_dependency_gates()
+            && self.corners_y <= u64::BITS as usize
+            && self.cell_count_xz <= 4
+            && self.interp_count == 8
+        {
+            self.fill_tiered::<true, _>(
+                noises,
+                cache,
+                beardifier,
+                unsampled_air_min_y,
+                corner_columns,
+                gates,
+                sink,
+            );
+        } else {
+            self.fill_every_channel(
+                noises,
+                cache,
+                beardifier,
+                unsampled_air_min_y,
+                corner_columns,
+                |local_x, world_y, local_z, density, interpolated, cache| {
+                    sink.place_block(local_x, world_y, local_z, density, interpolated, cache);
+                },
             );
         }
     }
@@ -713,7 +821,7 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         clippy::too_many_lines,
         reason = "tiered dependency-gated noise evaluation keeps all bitmask passes together"
     )]
-    fn fill_tiered<F>(
+    fn fill_tiered<const SKIP_SOLID_CELLS: bool, S>(
         &mut self,
         noises: &N,
         cache: &mut N::ColumnCache,
@@ -721,18 +829,21 @@ impl<N: DimensionNoises> NoiseChunk<N> {
         unsampled_air_min_y: i32,
         corner_columns: &CornerColumnStore,
         gates: ChannelDependencyGates,
-        mut place_block: F,
+        sink: &mut S,
     ) where
-        F: FnMut(usize, i32, usize, f32, &[f32], &mut N::ColumnCache),
+        S: NoiseChunkSink<N>,
     {
         const MAX_COLS: usize = 5;
         const MAX_CELLS: usize = 4;
         const MAX_CORNERS_Y: usize = 64;
         const CH0_MASK: u16 = 1 << 0;
         const CH1_MASK: u16 = 1 << 1;
-        const CH234_MASK: u16 = (1 << 2) | (1 << 3) | (1 << 4);
+        const CH2_MASK: u16 = 1 << 2;
+        const CH3_MASK: u16 = 1 << 3;
+        const CH4_MASK: u16 = 1 << 4;
         const CH5_MASK: u16 = 1 << 5;
-        const CH67_MASK: u16 = (1 << 6) | (1 << 7);
+        const CH6_MASK: u16 = 1 << 6;
+        const CH7_MASK: u16 = 1 << 7;
 
         let cell_width = N::Settings::CELL_WIDTH;
         let cell_height = N::Settings::CELL_HEIGHT;
@@ -760,14 +871,42 @@ impl<N: DimensionNoises> NoiseChunk<N> {
 
         let mut iron_cell_mask = 0_u64;
         let mut copper_cell_mask = 0_u64;
+        let mut iron_cell_threshold = [gates.ore_vein_inactive_abs; MAX_CORNERS_Y];
+        let mut copper_cell_threshold = [gates.ore_vein_inactive_abs; MAX_CORNERS_Y];
+        let vein_edge_threshold =
+            |cell_min_y: i32, cell_max_y: i32, min_y: i32, max_exclusive: i32| {
+                let start_y = cell_min_y.max(min_y);
+                let end_y = cell_max_y.min(max_exclusive);
+                let max_edge = (start_y..end_y)
+                    .map(|y| (y - min_y).min(max_exclusive - y))
+                    .max()
+                    .unwrap_or(0)
+                    .clamp(0, ORE_VEIN_EDGE_ROUNDOFF_BLOCKS);
+                (ORE_VEIN_EDGE_BASE_THRESHOLD
+                    - ORE_VEIN_EDGE_SLOPE * max_edge as f32
+                    - ORE_VEIN_THRESHOLD_MARGIN)
+                    .max(gates.ore_vein_inactive_abs)
+            };
         for cy in 0..cell_count_y {
             let cell_min_y = (self.cell_min_y + cy as i32) * cell_height;
             let cell_max_y = cell_min_y + cell_height;
             if cell_max_y > gates.iron_y_min && cell_min_y < gates.iron_y_max_exclusive {
                 iron_cell_mask |= 1_u64 << cy;
+                iron_cell_threshold[cy] = vein_edge_threshold(
+                    cell_min_y,
+                    cell_max_y,
+                    gates.iron_y_min,
+                    gates.iron_y_max_exclusive,
+                );
             }
             if cell_max_y > gates.copper_y_min && cell_min_y < gates.copper_y_max_exclusive {
                 copper_cell_mask |= 1_u64 << cy;
+                copper_cell_threshold[cy] = vein_edge_threshold(
+                    cell_min_y,
+                    cell_max_y,
+                    gates.copper_y_min,
+                    gates.copper_y_max_exclusive,
+                );
             }
         }
         let ore_vein_cell_mask = iron_cell_mask | copper_cell_mask;
@@ -1036,20 +1175,28 @@ impl<N: DimensionNoises> NoiseChunk<N> {
             }
         }
 
-        // Step 6: Compute exact non-positive ch0 air cells and Tier-1 masks for ch1 (noodle) & ch5 (ore vein).
+        // Step 6: Compute exact non-positive ch0 air cells, guaranteed-solid ch0 corners,
+        // and Tier-1 masks for ch1 (noodle) & ch5 (ore vein).
         let mut nonpos_ch0 = [[0_u64; MAX_COLS]; MAX_COLS];
+        let mut solid_ch0 = [[0_u64; MAX_COLS]; MAX_COLS];
         for cx in 0..n_cols {
             let slice = &*self.slices[cx];
-            for (cz, slot) in nonpos_ch0[cx].iter_mut().enumerate().take(n_cols) {
+            for cz in 0..n_cols {
                 let column_base = cz * corners_y * MAX_INTERP;
-                let mut mask = 0_u64;
+                let mut nonpos_mask = 0_u64;
+                let mut solid_mask = 0_u64;
                 for cy in 0..corners_y {
                     let c0 = slice[column_base + cy * MAX_INTERP];
                     if c0 <= 0.0 {
-                        mask |= 1_u64 << cy;
+                        nonpos_mask |= 1_u64 << cy;
+                    } else if SKIP_SOLID_CELLS
+                        && (CH0_GUARANTEED_SOLID_THRESHOLD..=CH0_GUARANTEED_SOLID_MAX).contains(&c0)
+                    {
+                        solid_mask |= 1_u64 << cy;
                     }
                 }
-                *slot = mask;
+                nonpos_ch0[cx][cz] = nonpos_mask;
+                solid_ch0[cx][cz] = solid_mask;
             }
         }
 
@@ -1157,43 +1304,70 @@ impl<N: DimensionNoises> NoiseChunk<N> {
             }
         }
 
-        // Step 7: Determine active noodle/vein cells and evaluate Tier-2 channels ch2..=4 & ch6..=7.
+        // Step 7: Determine active noodle/vein cells and evaluate Tier-2 channels
+        // staggered by ridge agreement: ch3 -> ch4 -> ch2 (noodle) and ch6 -> ch7 (ore vein).
         let mut noodle_inactive_corner = [[0_u64; MAX_COLS]; MAX_COLS];
-        let mut iron_active_corner = [[0_u64; MAX_COLS]; MAX_COLS];
-        let mut copper_active_corner = [[0_u64; MAX_COLS]; MAX_COLS];
         for cx in 0..n_cols {
             let slice = &*self.slices[cx];
-            for cz in 0..n_cols {
+            for (cz, slot) in noodle_inactive_corner[cx]
+                .iter_mut()
+                .enumerate()
+                .take(n_cols)
+            {
                 let column_base = cz * corners_y * MAX_INTERP;
                 let mut n_inact = 0_u64;
-                let mut iron_act = 0_u64;
-                let mut copper_act = 0_u64;
                 for cy in 0..corners_y {
                     let c1 = slice[column_base + cy * MAX_INTERP + gates.noodle_gate_channel];
                     if (gates.noodle_inactive_min..=gates.noodle_inactive_max).contains(&c1) {
                         n_inact |= 1_u64 << cy;
                     }
-                    let c5 = slice[column_base + cy * MAX_INTERP + gates.ore_vein_gate_channel];
-                    if c5 <= -gates.ore_vein_inactive_abs {
-                        iron_act |= 1_u64 << cy;
-                    }
-                    if c5 >= gates.ore_vein_inactive_abs {
-                        copper_act |= 1_u64 << cy;
-                    }
                 }
-                noodle_inactive_corner[cx][cz] = n_inact;
-                iron_active_corner[cx][cz] = iron_act;
-                copper_active_corner[cx][cz] = copper_act;
+                *slot = n_inact;
             }
         }
 
+        // Cells provably solid in ch0 and free of beardifier influence: when SKIP_SOLID_CELLS
+        // is enabled, proving noodle > 0 via ridge corner agreement clears noodle_active_cells.
+        let mut solid_ch0_cells = [[0_u64; MAX_CELLS]; MAX_CELLS];
         let mut noodle_active_cells = [[0_u64; MAX_CELLS]; MAX_CELLS];
         let mut vein_active_cells = [[0_u64; MAX_CELLS]; MAX_CELLS];
-        let mut need_ch234 = [[0_u64; MAX_COLS]; MAX_COLS];
-        let mut need_ch67 = [[0_u64; MAX_COLS]; MAX_COLS];
+        let mut need_ch3 = [[0_u64; MAX_COLS]; MAX_COLS];
+        let mut need_ch6 = [[0_u64; MAX_COLS]; MAX_COLS];
         for cx in 0..cell_count_xz {
+            let cell_min_x = (first_cell_x + cx as i32) * cell_width;
+            let s0 = &*self.slices[cx];
+            let s1 = &*self.slices[cx + 1];
             for cz in 0..cell_count_xz {
+                let cell_min_z = (first_cell_z + cz as i32) * cell_width;
                 let active = all_cells_mask & !sloped_air_cells[cx][cz];
+
+                if SKIP_SOLID_CELLS {
+                    let pos_4 = solid_ch0[cx][cz]
+                        & solid_ch0[cx + 1][cz]
+                        & solid_ch0[cx][cz + 1]
+                        & solid_ch0[cx + 1][cz + 1];
+                    let mut candidate = active & pos_4 & (pos_4 >> 1);
+                    if let Some(beard) = beardifier {
+                        let mut rem = candidate;
+                        while rem != 0 {
+                            let cy = rem.trailing_zeros() as usize;
+                            rem &= rem - 1;
+                            let cell_min_world_y = (self.cell_min_y + cy as i32) * cell_height;
+                            if beard.may_affect(
+                                IVec3::new(cell_min_x, cell_min_world_y, cell_min_z),
+                                IVec3::new(
+                                    cell_min_x + cell_width - 1,
+                                    cell_min_world_y + cell_height - 1,
+                                    cell_min_z + cell_width - 1,
+                                ),
+                            ) {
+                                candidate &= !(1_u64 << cy);
+                            }
+                        }
+                    }
+                    solid_ch0_cells[cx][cz] = candidate;
+                }
+
                 let n_inact_4 = noodle_inactive_corner[cx][cz]
                     & noodle_inactive_corner[cx + 1][cz]
                     & noodle_inactive_corner[cx][cz + 1]
@@ -1201,31 +1375,50 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                 let n_act = active & !(n_inact_4 & (n_inact_4 >> 1));
                 noodle_active_cells[cx][cz] = n_act;
                 let touched_n = n_act | (n_act << 1);
-                need_ch234[cx][cz] |= touched_n;
-                need_ch234[cx + 1][cz] |= touched_n;
-                need_ch234[cx][cz + 1] |= touched_n;
-                need_ch234[cx + 1][cz + 1] |= touched_n;
+                need_ch3[cx][cz] |= touched_n;
+                need_ch3[cx + 1][cz] |= touched_n;
+                need_ch3[cx][cz + 1] |= touched_n;
+                need_ch3[cx + 1][cz + 1] |= touched_n;
 
-                let iron_4 = iron_active_corner[cx][cz]
-                    | iron_active_corner[cx + 1][cz]
-                    | iron_active_corner[cx][cz + 1]
-                    | iron_active_corner[cx + 1][cz + 1];
-                let copper_4 = copper_active_corner[cx][cz]
-                    | copper_active_corner[cx + 1][cz]
-                    | copper_active_corner[cx][cz + 1]
-                    | copper_active_corner[cx + 1][cz + 1];
-                let v_act = active
-                    & (((iron_4 | (iron_4 >> 1)) & iron_cell_mask)
-                        | ((copper_4 | (copper_4 >> 1)) & copper_cell_mask));
+                // Y-dependent ore-vein gate: check all 8 corners against each cell's real edge threshold.
+                let z0_base = cz * corners_y;
+                let z1_base = (cz + 1) * corners_y;
+                let mut v_act = 0_u64;
+                let mut rem_v = active & ore_vein_cell_mask;
+                while rem_v != 0 {
+                    let cy = rem_v.trailing_zeros() as usize;
+                    rem_v &= rem_v - 1;
+                    let bit = 1_u64 << cy;
+                    let i0 = (z0_base + cy) * MAX_INTERP + gates.ore_vein_gate_channel;
+                    let i1 = (z1_base + cy) * MAX_INTERP + gates.ore_vein_gate_channel;
+                    let c5_corners = [
+                        s0[i0],
+                        s0[i0 + MAX_INTERP],
+                        s0[i1],
+                        s0[i1 + MAX_INTERP],
+                        s1[i0],
+                        s1[i0 + MAX_INTERP],
+                        s1[i1],
+                        s1[i1 + MAX_INTERP],
+                    ];
+                    let is_iron = iron_cell_mask & bit != 0
+                        && c5_corners.iter().any(|&v| v <= -iron_cell_threshold[cy]);
+                    let is_copper = copper_cell_mask & bit != 0
+                        && c5_corners.iter().any(|&v| v >= copper_cell_threshold[cy]);
+                    if is_iron || is_copper {
+                        v_act |= bit;
+                    }
+                }
                 vein_active_cells[cx][cz] = v_act;
                 let touched_v = v_act | (v_act << 1);
-                need_ch67[cx][cz] |= touched_v;
-                need_ch67[cx + 1][cz] |= touched_v;
-                need_ch67[cx][cz + 1] |= touched_v;
-                need_ch67[cx + 1][cz + 1] |= touched_v;
+                need_ch6[cx][cz] |= touched_v;
+                need_ch6[cx + 1][cz] |= touched_v;
+                need_ch6[cx][cz + 1] |= touched_v;
+                need_ch6[cx + 1][cz + 1] |= touched_v;
             }
         }
 
+        // Sub-pass 7a: evaluate ch3 (noodle ridge A) and ch6 (ore vein A).
         for cx in 0..n_cols {
             let block_x = (first_cell_x + cx as i32) * cell_width;
             let slice = &mut *self.slices[cx];
@@ -1234,16 +1427,16 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                 let column_base = cz * corners_y * MAX_INTERP;
                 let col_slice = &mut slice[column_base..column_base + corners_y * MAX_INTERP];
 
-                let mut m234 = 0_u64;
-                let mut rem = need_ch234[cx][cz];
+                let mut m3 = 0_u64;
+                let mut rem = need_ch3[cx][cz];
                 while rem != 0 {
                     let cy = rem.trailing_zeros() as usize;
                     rem &= rem - 1;
-                    if col_slice[cy * MAX_INTERP + 2].is_nan() {
-                        m234 |= 1_u64 << cy;
+                    if col_slice[cy * MAX_INTERP + 3].is_nan() {
+                        m3 |= 1_u64 << cy;
                     }
                 }
-                Self::eval_masked_column::<CH234_MASK>(
+                Self::eval_masked_column::<CH3_MASK>(
                     noises,
                     cache,
                     block_x,
@@ -1251,20 +1444,20 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                     block_ys,
                     &blended_col[cx][cz],
                     col_slice,
-                    m234,
+                    m3,
                     interp_count,
                 );
 
-                let mut m67 = 0_u64;
-                let mut rem = need_ch67[cx][cz];
+                let mut m6 = 0_u64;
+                let mut rem = need_ch6[cx][cz];
                 while rem != 0 {
                     let cy = rem.trailing_zeros() as usize;
                     rem &= rem - 1;
                     if col_slice[cy * MAX_INTERP + 6].is_nan() {
-                        m67 |= 1_u64 << cy;
+                        m6 |= 1_u64 << cy;
                     }
                 }
-                Self::eval_masked_column::<CH67_MASK>(
+                Self::eval_masked_column::<CH6_MASK>(
                     noises,
                     cache,
                     block_x,
@@ -1272,7 +1465,260 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                     block_ys,
                     &blended_col[cx][cz],
                     col_slice,
-                    m67,
+                    m6,
+                    interp_count,
+                );
+            }
+        }
+
+        // Cull noodle cells resolved by ch3 (same-sign |ch3| >= NOODLE_RIDGE_SAFE_THRESHOLD
+        // on solid ch0 cells) and vein cells resolved by ch6 (same-sign |ch6| >= ORE_VEIN_RIDGE_SAFE_THRESHOLD).
+        let mut ch3_pos = [[0_u64; MAX_COLS]; MAX_COLS];
+        let mut ch3_neg = [[0_u64; MAX_COLS]; MAX_COLS];
+        let mut ch6_pos = [[0_u64; MAX_COLS]; MAX_COLS];
+        let mut ch6_neg = [[0_u64; MAX_COLS]; MAX_COLS];
+        for cx in 0..n_cols {
+            let slice = &*self.slices[cx];
+            for cz in 0..n_cols {
+                let column_base = cz * corners_y * MAX_INTERP;
+                if SKIP_SOLID_CELLS {
+                    let mut p3 = 0_u64;
+                    let mut n3 = 0_u64;
+                    let mut rem = need_ch3[cx][cz];
+                    while rem != 0 {
+                        let cy = rem.trailing_zeros() as usize;
+                        rem &= rem - 1;
+                        let v = slice[column_base + cy * MAX_INTERP + 3];
+                        if v >= NOODLE_RIDGE_SAFE_THRESHOLD {
+                            p3 |= 1_u64 << cy;
+                        } else if v <= -NOODLE_RIDGE_SAFE_THRESHOLD {
+                            n3 |= 1_u64 << cy;
+                        }
+                    }
+                    ch3_pos[cx][cz] = p3;
+                    ch3_neg[cx][cz] = n3;
+                }
+                let mut p6 = 0_u64;
+                let mut n6 = 0_u64;
+                let mut rem = need_ch6[cx][cz];
+                while rem != 0 {
+                    let cy = rem.trailing_zeros() as usize;
+                    rem &= rem - 1;
+                    let v = slice[column_base + cy * MAX_INTERP + 6];
+                    if v >= ORE_VEIN_RIDGE_SAFE_THRESHOLD {
+                        p6 |= 1_u64 << cy;
+                    } else if v <= -ORE_VEIN_RIDGE_SAFE_THRESHOLD {
+                        n6 |= 1_u64 << cy;
+                    }
+                }
+                ch6_pos[cx][cz] = p6;
+                ch6_neg[cx][cz] = n6;
+            }
+        }
+
+        let mut need_ch4 = [[0_u64; MAX_COLS]; MAX_COLS];
+        let mut need_ch7 = [[0_u64; MAX_COLS]; MAX_COLS];
+        for cx in 0..cell_count_xz {
+            for cz in 0..cell_count_xz {
+                if SKIP_SOLID_CELLS {
+                    let p3_4 = ch3_pos[cx][cz]
+                        & ch3_pos[cx + 1][cz]
+                        & ch3_pos[cx][cz + 1]
+                        & ch3_pos[cx + 1][cz + 1];
+                    let n3_4 = ch3_neg[cx][cz]
+                        & ch3_neg[cx + 1][cz]
+                        & ch3_neg[cx][cz + 1]
+                        & ch3_neg[cx + 1][cz + 1];
+                    let ch3_safe =
+                        ((p3_4 & (p3_4 >> 1)) | (n3_4 & (n3_4 >> 1))) & solid_ch0_cells[cx][cz];
+                    noodle_active_cells[cx][cz] &= !ch3_safe;
+                }
+                let n_act = noodle_active_cells[cx][cz];
+                let touched_n = n_act | (n_act << 1);
+                need_ch4[cx][cz] |= touched_n;
+                need_ch4[cx + 1][cz] |= touched_n;
+                need_ch4[cx][cz + 1] |= touched_n;
+                need_ch4[cx + 1][cz + 1] |= touched_n;
+
+                let p6_4 = ch6_pos[cx][cz]
+                    & ch6_pos[cx + 1][cz]
+                    & ch6_pos[cx][cz + 1]
+                    & ch6_pos[cx + 1][cz + 1];
+                let n6_4 = ch6_neg[cx][cz]
+                    & ch6_neg[cx + 1][cz]
+                    & ch6_neg[cx][cz + 1]
+                    & ch6_neg[cx + 1][cz + 1];
+                let ch6_safe = (p6_4 & (p6_4 >> 1)) | (n6_4 & (n6_4 >> 1));
+                vein_active_cells[cx][cz] &= !ch6_safe;
+                let v_act = vein_active_cells[cx][cz];
+                let touched_v = v_act | (v_act << 1);
+                need_ch7[cx][cz] |= touched_v;
+                need_ch7[cx + 1][cz] |= touched_v;
+                need_ch7[cx][cz + 1] |= touched_v;
+                need_ch7[cx + 1][cz + 1] |= touched_v;
+            }
+        }
+
+        // Sub-pass 7b: evaluate ch4 (noodle ridge B) and ch7 (ore vein B) only where still active.
+        for cx in 0..n_cols {
+            let block_x = (first_cell_x + cx as i32) * cell_width;
+            let slice = &mut *self.slices[cx];
+            for cz in 0..n_cols {
+                let block_z = (first_cell_z + cz as i32) * cell_width;
+                let column_base = cz * corners_y * MAX_INTERP;
+                let col_slice = &mut slice[column_base..column_base + corners_y * MAX_INTERP];
+
+                let mut m4 = 0_u64;
+                let mut rem = need_ch4[cx][cz];
+                while rem != 0 {
+                    let cy = rem.trailing_zeros() as usize;
+                    rem &= rem - 1;
+                    if col_slice[cy * MAX_INTERP + 4].is_nan() {
+                        m4 |= 1_u64 << cy;
+                    }
+                }
+                Self::eval_masked_column::<CH4_MASK>(
+                    noises,
+                    cache,
+                    block_x,
+                    block_z,
+                    block_ys,
+                    &blended_col[cx][cz],
+                    col_slice,
+                    m4,
+                    interp_count,
+                );
+
+                let mut m7 = 0_u64;
+                let mut rem = need_ch7[cx][cz];
+                while rem != 0 {
+                    let cy = rem.trailing_zeros() as usize;
+                    rem &= rem - 1;
+                    if col_slice[cy * MAX_INTERP + 7].is_nan() {
+                        m7 |= 1_u64 << cy;
+                    }
+                }
+                Self::eval_masked_column::<CH7_MASK>(
+                    noises,
+                    cache,
+                    block_x,
+                    block_z,
+                    block_ys,
+                    &blended_col[cx][cz],
+                    col_slice,
+                    m7,
+                    interp_count,
+                );
+            }
+        }
+
+        // Cull remaining noodle cells resolved by ch4 and vein cells resolved by ch7.
+        let mut ch4_pos = [[0_u64; MAX_COLS]; MAX_COLS];
+        let mut ch4_neg = [[0_u64; MAX_COLS]; MAX_COLS];
+        let mut ch7_pos = [[0_u64; MAX_COLS]; MAX_COLS];
+        let mut ch7_neg = [[0_u64; MAX_COLS]; MAX_COLS];
+        for cx in 0..n_cols {
+            let slice = &*self.slices[cx];
+            for cz in 0..n_cols {
+                let column_base = cz * corners_y * MAX_INTERP;
+                if SKIP_SOLID_CELLS {
+                    let mut p4 = 0_u64;
+                    let mut n4 = 0_u64;
+                    let mut rem = need_ch4[cx][cz];
+                    while rem != 0 {
+                        let cy = rem.trailing_zeros() as usize;
+                        rem &= rem - 1;
+                        let v = slice[column_base + cy * MAX_INTERP + 4];
+                        if v >= NOODLE_RIDGE_SAFE_THRESHOLD {
+                            p4 |= 1_u64 << cy;
+                        } else if v <= -NOODLE_RIDGE_SAFE_THRESHOLD {
+                            n4 |= 1_u64 << cy;
+                        }
+                    }
+                    ch4_pos[cx][cz] = p4;
+                    ch4_neg[cx][cz] = n4;
+                }
+                let mut p7 = 0_u64;
+                let mut n7 = 0_u64;
+                let mut rem = need_ch7[cx][cz];
+                while rem != 0 {
+                    let cy = rem.trailing_zeros() as usize;
+                    rem &= rem - 1;
+                    let v = slice[column_base + cy * MAX_INTERP + 7];
+                    if v >= ORE_VEIN_RIDGE_SAFE_THRESHOLD {
+                        p7 |= 1_u64 << cy;
+                    } else if v <= -ORE_VEIN_RIDGE_SAFE_THRESHOLD {
+                        n7 |= 1_u64 << cy;
+                    }
+                }
+                ch7_pos[cx][cz] = p7;
+                ch7_neg[cx][cz] = n7;
+            }
+        }
+
+        let mut need_ch2 = [[0_u64; MAX_COLS]; MAX_COLS];
+        for cx in 0..cell_count_xz {
+            for cz in 0..cell_count_xz {
+                if SKIP_SOLID_CELLS {
+                    let p4_4 = ch4_pos[cx][cz]
+                        & ch4_pos[cx + 1][cz]
+                        & ch4_pos[cx][cz + 1]
+                        & ch4_pos[cx + 1][cz + 1];
+                    let n4_4 = ch4_neg[cx][cz]
+                        & ch4_neg[cx + 1][cz]
+                        & ch4_neg[cx][cz + 1]
+                        & ch4_neg[cx + 1][cz + 1];
+                    let ch4_safe =
+                        ((p4_4 & (p4_4 >> 1)) | (n4_4 & (n4_4 >> 1))) & solid_ch0_cells[cx][cz];
+                    noodle_active_cells[cx][cz] &= !ch4_safe;
+                }
+                let n_act = noodle_active_cells[cx][cz];
+                let touched_n = n_act | (n_act << 1);
+                need_ch2[cx][cz] |= touched_n;
+                need_ch2[cx + 1][cz] |= touched_n;
+                need_ch2[cx][cz + 1] |= touched_n;
+                need_ch2[cx + 1][cz + 1] |= touched_n;
+
+                let p7_4 = ch7_pos[cx][cz]
+                    & ch7_pos[cx + 1][cz]
+                    & ch7_pos[cx][cz + 1]
+                    & ch7_pos[cx + 1][cz + 1];
+                let n7_4 = ch7_neg[cx][cz]
+                    & ch7_neg[cx + 1][cz]
+                    & ch7_neg[cx][cz + 1]
+                    & ch7_neg[cx + 1][cz + 1];
+                let ch7_safe = (p7_4 & (p7_4 >> 1)) | (n7_4 & (n7_4 >> 1));
+                vein_active_cells[cx][cz] &= !ch7_safe;
+            }
+        }
+
+        // Sub-pass 7c: evaluate ch2 (noodle thickness) only for cells still noodle-active.
+        for cx in 0..n_cols {
+            let block_x = (first_cell_x + cx as i32) * cell_width;
+            let slice = &mut *self.slices[cx];
+            for cz in 0..n_cols {
+                let block_z = (first_cell_z + cz as i32) * cell_width;
+                let column_base = cz * corners_y * MAX_INTERP;
+                let col_slice = &mut slice[column_base..column_base + corners_y * MAX_INTERP];
+
+                let mut m2 = 0_u64;
+                let mut rem = need_ch2[cx][cz];
+                while rem != 0 {
+                    let cy = rem.trailing_zeros() as usize;
+                    rem &= rem - 1;
+                    if col_slice[cy * MAX_INTERP + 2].is_nan() {
+                        m2 |= 1_u64 << cy;
+                    }
+                }
+                Self::eval_masked_column::<CH2_MASK>(
+                    noises,
+                    cache,
+                    block_x,
+                    block_z,
+                    block_ys,
+                    &blended_col[cx][cz],
+                    col_slice,
+                    m2,
                     interp_count,
                 );
             }
@@ -1329,7 +1775,38 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                 let vein_act = vein_active_cells[cell_x_idx][cell_z_idx];
                 let exact_air = exact_air_cells[cell_x_idx][cell_z_idx];
 
-                let touched_ch0 = active | (active << 1);
+                let solid_cells = if SKIP_SOLID_CELLS {
+                    solid_ch0_cells[cell_x_idx][cell_z_idx] & !noodle_act & !vein_act
+                } else {
+                    0
+                };
+
+                if SKIP_SOLID_CELLS && solid_cells != 0 {
+                    let x_origin = cell_x_idx * cell_width as usize;
+                    let z_origin = cell_z_idx * cell_width as usize;
+                    let mut rem_solid = solid_cells;
+                    while rem_solid != 0 {
+                        let run_start = rem_solid.trailing_zeros() as usize;
+                        let run_len = (rem_solid >> run_start).trailing_ones() as usize;
+                        let run_mask = (u64::MAX >> (u64::BITS as usize - run_len)) << run_start;
+                        rem_solid &= !run_mask;
+                        let start_world_y = (self.cell_min_y + run_start as i32) * cell_height;
+                        sink.place_solid_span(
+                            x_origin,
+                            z_origin,
+                            cell_width as usize,
+                            start_world_y,
+                            run_len * y_count,
+                        );
+                    }
+                }
+
+                let interp_cells = active & !solid_cells;
+                if interp_cells == 0 {
+                    continue;
+                }
+
+                let touched_ch0 = interp_cells | (interp_cells << 1);
                 let touched_b0 = noodle_act | (noodle_act << 1);
                 let touched_b1 = (noodle_act | vein_act) | ((noodle_act | vein_act) << 1);
 
@@ -1401,8 +1878,8 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                             );
                         }
 
-                        // Walk active cells top-to-bottom matching Vanilla's `(0..cell_count_y).rev()`.
-                        let mut rem_cells = active;
+                        // Walk remaining non-solid active cells top-to-bottom matching Vanilla's `(0..cell_count_y).rev()`.
+                        let mut rem_cells = interp_cells;
                         while rem_cells != 0 {
                             let cell_y_idx = (u64::BITS - 1 - rem_cells.leading_zeros()) as usize;
                             let bit = 1_u64 << cell_y_idx;
@@ -1434,7 +1911,7 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                                     if let Some(samples) = &beard_column {
                                         density += samples[cell_y_idx * y_count + y_in_cell];
                                     }
-                                    place_block(
+                                    sink.place_block(
                                         local_x,
                                         cell_world_y + y_in_cell as i32,
                                         local_z,
@@ -1498,7 +1975,9 @@ impl<N: DimensionNoises> NoiseChunk<N> {
                                     density += samples[cell_y_idx * y_count + y_in_cell];
                                 }
                                 let vein_slice = if has_vein { interpolated } else { &[] };
-                                place_block(local_x, world_y, local_z, density, vein_slice, cache);
+                                sink.place_block(
+                                    local_x, world_y, local_z, density, vein_slice, cache,
+                                );
                             }
                         }
                     }
@@ -1516,6 +1995,8 @@ impl<N: DimensionNoises> NoiseChunk<N> {
 
 #[cfg(test)]
 mod tests {
+    use rustc_hash::{FxHashMap, FxHashSet};
+
     use steel_registry::init_vanilla_registry;
     use steel_utils::random::{Random, legacy_random::LegacyRandom, xoroshiro::Xoroshiro};
 
@@ -1712,6 +2193,149 @@ mod tests {
     #[test]
     fn end_corner_reuse_matches() {
         assert_corner_reuse_matches::<EndNoises>();
+    }
+
+    struct SolidSkipSink<'a> {
+        noises: &'a OverworldNoises,
+        veinifier: &'a OreVeinifier,
+        vein_cache: OverworldColumnCache,
+        min_x: i32,
+        min_z: i32,
+        vein_max_y: i32,
+        expected: &'a FxHashMap<(usize, i32, usize), (f32, u32)>,
+        seen: FxHashSet<(usize, i32, usize)>,
+        skipped_blocks: usize,
+    }
+
+    impl super::NoiseChunkSink<OverworldNoises> for SolidSkipSink<'_> {
+        fn place_block(
+            &mut self,
+            x: usize,
+            y: i32,
+            z: usize,
+            density: f32,
+            interpolated: &[f32],
+            _: &mut OverworldColumnCache,
+        ) {
+            assert!(
+                self.seen.insert((x, y, z)),
+                "duplicate block ({x}, {y}, {z})"
+            );
+            let veins = if interpolated.is_empty() || y >= self.vein_max_y {
+                0
+            } else {
+                self.noises.eval_material_ore_vein_decisions(
+                    &mut self.vein_cache,
+                    self.veinifier,
+                    interpolated,
+                    self.min_x + x as i32,
+                    y,
+                    self.min_z + z as i32,
+                )
+            };
+            let (exp_density, exp_veins) = self.expected[&(x, y, z)];
+            assert_eq!(density.to_bits(), exp_density.to_bits());
+            assert_eq!(veins, exp_veins);
+        }
+
+        fn place_solid_span(
+            &mut self,
+            x_origin: usize,
+            z_origin: usize,
+            width: usize,
+            y_start: i32,
+            height: usize,
+        ) {
+            for lx in x_origin..x_origin + width {
+                for lz in z_origin..z_origin + width {
+                    for dy in 0..height {
+                        let y = y_start + dy as i32;
+                        assert!(
+                            self.seen.insert((lx, y, lz)),
+                            "duplicate solid ({lx}, {y}, {lz})"
+                        );
+                        let (exp_density, exp_veins) = self.expected[&(lx, y, lz)];
+                        assert!(
+                            exp_density > 0.0,
+                            "solid-culled non-solid block ({lx}, {y}, {lz}) density={exp_density}"
+                        );
+                        assert_eq!(
+                            exp_veins, 0,
+                            "solid-culled ore vein block ({lx}, {y}, {lz})"
+                        );
+                        self.skipped_blocks += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn overworld_solid_skip_is_sound() {
+        init_vanilla_registry();
+        let seed = 1;
+        let noises = create_noises::<OverworldNoises>();
+        let veinifier = OreVeinifier::new(&Xoroshiro::from_seed(seed).next_positional());
+        let vein_max_y =
+            OverworldNoiseSettings::MIN_Y + OverworldNoises::material_ore_vein_height() as i32;
+
+        let mut skipped_blocks = 0usize;
+        for (chunk_x, chunk_z) in [(0, 0), (-300, -120), (126, 112), (91, 77), (77, 133)] {
+            let (min_x, min_z) = (chunk_x * 16, chunk_z * 16);
+            let mut full_chunk = NoiseChunk::<OverworldNoises>::new(min_x, min_z);
+            let mut full_cache = OverworldColumnCache::default();
+            full_cache.init_terrain_grid(min_x, min_z, &noises);
+            let mut vein_cache = OverworldColumnCache::default();
+            let mut expected = FxHashMap::default();
+            full_chunk.fill(
+                &noises,
+                &mut full_cache,
+                None,
+                i32::MAX,
+                &CornerColumnStore::default(),
+                |x, y, z, density, interpolated, _| {
+                    let veins = if interpolated.is_empty() || y >= vein_max_y {
+                        0
+                    } else {
+                        noises.eval_material_ore_vein_decisions(
+                            &mut vein_cache,
+                            &veinifier,
+                            interpolated,
+                            min_x + x as i32,
+                            y,
+                            min_z + z as i32,
+                        )
+                    };
+                    expected.insert((x, y, z), (density, veins));
+                },
+            );
+
+            let mut fast_chunk = NoiseChunk::<OverworldNoises>::new(min_x, min_z);
+            let mut fast_cache = OverworldColumnCache::default();
+            fast_cache.init_terrain_grid(min_x, min_z, &noises);
+            let mut sink = SolidSkipSink {
+                noises: &noises,
+                veinifier: &veinifier,
+                vein_cache: OverworldColumnCache::default(),
+                min_x,
+                min_z,
+                vein_max_y,
+                expected: &expected,
+                seen: FxHashSet::default(),
+                skipped_blocks: 0,
+            };
+            fast_chunk.fill_with_solid_spans(
+                &noises,
+                &mut fast_cache,
+                None,
+                i32::MAX,
+                &CornerColumnStore::default(),
+                &mut sink,
+            );
+            assert_eq!(sink.seen.len(), expected.len());
+            skipped_blocks += sink.skipped_blocks;
+        }
+        assert!(skipped_blocks > 0, "no solid cell was culled");
     }
 
     #[test]

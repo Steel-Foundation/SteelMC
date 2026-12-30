@@ -165,6 +165,12 @@ struct AquiferColumnCache {
     cell_idx: [u32; 12],
     /// The shared status when all 12 cells have the same one.
     uniform_status: Option<FluidStatus>,
+    /// Inclusive Y range within the current `(world_x, world_z, y_anchor)` window
+    /// where a single nearest aquifer cell stays strictly closer than all 11 other
+    /// cells by more than `44` (so `should_schedule_fluid_update` is always false).
+    run_min_y: i32,
+    run_max_y: i32,
+    run_status: Option<FluidStatus>,
 }
 
 impl Default for AquiferColumnCache {
@@ -177,6 +183,9 @@ impl Default for AquiferColumnCache {
             cell_xz_dist_sq: [0; 16],
             cell_idx: [0; 12],
             uniform_status: None,
+            run_min_y: i32::MAX,
+            run_max_y: i32::MIN,
+            run_status: None,
         }
     }
 }
@@ -575,6 +584,9 @@ impl<N: DimensionNoises> Aquifer<N> {
         self.col_cache.world_x = world_x;
         self.col_cache.world_z = world_z;
         self.col_cache.y_anchor = y_anchor;
+        self.col_cache.run_min_y = i32::MAX;
+        self.col_cache.run_max_y = i32::MIN;
+        self.col_cache.run_status = None;
         y_anchor
     }
 
@@ -679,6 +691,18 @@ impl<N: DimensionNoises> Aquifer<N> {
             }
         }
 
+        // Reuse the nearest-cell Y-run proven by linearity of `D_i(y) - D_0(y)`.
+        if world_y >= self.col_cache.run_min_y
+            && world_y <= self.col_cache.run_max_y
+            && let Some(status) = self.col_cache.run_status
+        {
+            self.should_schedule_fluid_update = false;
+            return match status.at(world_y) {
+                Some(id) => AquiferResult::Fluid(id),
+                None => AquiferResult::Air,
+            };
+        }
+
         self.compute_substance_sampled(noises, world_x, world_y, world_z, density)
     }
 
@@ -731,6 +755,33 @@ impl<N: DimensionNoises> Aquifer<N> {
                 self.should_schedule_fluid_update = status1 != status2;
             } else {
                 self.should_schedule_fluid_update = false;
+                // Because `D_i(y) - D_0(y)` is linear in `y` within a fixed
+                // `(world_x, world_z, y_anchor)` window, if all 11 differences
+                // exceed 44 at both `world_y` and `window_min_y`, they exceed 44
+                // everywhere between.
+                let window_min_y = self.col_cache.y_anchor * Y_SPACING - SAMPLE_OFFSET_Y;
+                if world_y - window_min_y >= 2 {
+                    let winner = 15 - (top0 & 0xF) as usize;
+                    let dy0 = self.col_cache.cell_loc_y[winner] - window_min_y;
+                    let limit =
+                        self.col_cache.cell_xz_dist_sq[winner] + dy0 * dy0 + (12 * 12 - 10 * 10);
+                    let mut valid_run = true;
+                    for i in 0..12 {
+                        if i == winner {
+                            continue;
+                        }
+                        let dy = self.col_cache.cell_loc_y[i] - window_min_y;
+                        if self.col_cache.cell_xz_dist_sq[i] + dy * dy <= limit {
+                            valid_run = false;
+                            break;
+                        }
+                    }
+                    if valid_run {
+                        self.col_cache.run_min_y = window_min_y;
+                        self.col_cache.run_max_y = world_y;
+                        self.col_cache.run_status = Some(status1);
+                    }
+                }
             }
             return match fluid_at {
                 Some(id) => AquiferResult::Fluid(id),
@@ -1221,5 +1272,63 @@ mod tests {
         }
         assert!(shortcut > 0, "shortcut never applied");
         assert_eq!(shortcut, compared);
+    }
+
+    /// Wherever the linear nearest-cell Y-run shortcut answers, the full
+    /// 12-cell sampled path must give the exact same block and fluid-update flag.
+    #[test]
+    fn nearest_cell_y_run_matches_sampled_path() {
+        type Settings = <OverworldNoises as DimensionNoises>::Settings;
+        steel_registry::init_vanilla_registry();
+        let seed = 1;
+        let splitter = Xoroshiro::from_seed(seed).next_positional();
+        let noises = OverworldNoises::create(seed, &splitter, &get_noise_parameters());
+        let store = Arc::new(PreliminarySurfaceStore::default());
+
+        let mut run_hits = 0usize;
+        for (chunk_x, chunk_z) in [(0, 0), (-9, 4), (37, -21), (-150, 88)] {
+            let (min_x, min_z) = (chunk_x * 16, chunk_z * 16);
+            let mut cache = <OverworldNoises as DimensionNoises>::ColumnCache::default();
+            cache.init_grid(min_x, min_z, &noises);
+            let mut aquifer = Aquifer::<OverworldNoises>::new(
+                min_x,
+                min_z,
+                Settings::MIN_Y,
+                Settings::HEIGHT,
+                &splitter,
+                &noises,
+                &store,
+                cache,
+            );
+            for x in min_x..min_x + 16 {
+                for z in min_z..min_z + 16 {
+                    for y in (Settings::MIN_Y..Settings::MIN_Y + Settings::HEIGHT).rev() {
+                        let density = -0.3;
+                        let was_in_run = y >= aquifer.lava_floor
+                            && y <= aquifer.skip_sampling_above_y
+                            && aquifer.col_cache.world_x == x
+                            && aquifer.col_cache.world_z == z
+                            && aquifer.col_cache.y_anchor == grid_y(y + SAMPLE_OFFSET_Y)
+                            && aquifer.col_cache.uniform_status.is_none()
+                            && y >= aquifer.col_cache.run_min_y
+                            && y <= aquifer.col_cache.run_max_y
+                            && aquifer.col_cache.run_status.is_some();
+                        let result = aquifer.compute_substance(&noises, x, y, z, density);
+                        let flag = aquifer.should_schedule_fluid_update();
+                        if !was_in_run {
+                            continue;
+                        }
+                        run_hits += 1;
+                        let sampled = aquifer.compute_substance_sampled(&noises, x, y, z, density);
+                        assert_eq!(
+                            (outcome(&result), flag),
+                            (outcome(&sampled), aquifer.should_schedule_fluid_update()),
+                            "Y-run mismatch at ({x}, {y}, {z})"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(run_hits > 0, "nearest-cell Y-run shortcut never applied");
     }
 }

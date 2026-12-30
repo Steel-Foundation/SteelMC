@@ -16,6 +16,7 @@ use super::naming::{
     grid_field_ident, named_fn_field_ident, named_fn_ident, noise_field_ident,
     router_cache_field_ident, router_compute_fn_ident, router_grid_field_ident,
 };
+use crate::density::{DensityFunction, Shift, ShiftA};
 
 const BIOME_ROUTER_NAMES: &[&str] = &[
     "temperature",
@@ -458,16 +459,6 @@ impl TranspileContext {
             })
             .collect();
 
-        let inline_noise_grid_store_stmts: Vec<TokenStream> = self
-            .inline_flat_noises
-            .values()
-            .map(|(idx, _, _)| {
-                let active = format_ident!("inline_noise_{}", idx);
-                let grid = format_ident!("grid_inline_noise_{}", idx);
-                quote! { self.#grid[idx] = self.#active; }
-            })
-            .collect();
-
         let inline_noise_default_fields: Vec<TokenStream> = self
             .inline_flat_noises
             .values()
@@ -493,15 +484,6 @@ impl TranspileContext {
                 !BIOME_ROUTER_NAMES.contains(&name)
             });
 
-        let filter_flat_stmts =
-            |stmts: &[TokenStream], pred: &dyn Fn(&str) -> bool| -> Vec<TokenStream> {
-                flat_names
-                    .iter()
-                    .zip(stmts.iter())
-                    .filter(|(name, _)| pred(name.as_str()))
-                    .map(|(_, stmt)| stmt.clone())
-                    .collect()
-            };
         let filter_router_stmts =
             |stmts: &[TokenStream], pred: &dyn Fn(&str) -> bool| -> Vec<TokenStream> {
                 self.flat_routers
@@ -511,50 +493,79 @@ impl TranspileContext {
                     .map(|(_, stmt)| stmt.clone())
                     .collect()
             };
-        let filter_inline_stmts =
-            |stmts: &[TokenStream], pred: &dyn Fn(usize) -> bool| -> Vec<TokenStream> {
-                self.inline_flat_noises
-                    .values()
-                    .zip(stmts.iter())
-                    .filter(|((idx, _, _), _)| pred(*idx))
-                    .map(|(_, stmt)| stmt.clone())
-                    .collect()
-            };
 
-        let biome_grid_ensure_stmts =
-            filter_flat_stmts(&ensure_stmts, &|n| biome_flat_set.contains(n));
-        let biome_grid_store_stmts =
-            filter_flat_stmts(&grid_store_stmts, &|n| biome_flat_set.contains(n));
         let biome_router_ensure_stmts =
             filter_router_stmts(&router_ensure_stmts, &|n| biome_router_set.contains(n));
         let biome_router_store_stmts =
             filter_router_stmts(&router_grid_store_stmts, &|n| biome_router_set.contains(n));
-        let biome_inline_ensure_stmts = filter_inline_stmts(&inline_noise_ensure_stmts, &|i| {
-            biome_inline_set.contains(&i)
-        });
-        let biome_inline_store_stmts = filter_inline_stmts(&inline_noise_grid_store_stmts, &|i| {
-            biome_inline_set.contains(&i)
-        });
 
-        let terrain_grid_ensure_stmts =
-            filter_flat_stmts(&grid_ensure_stmts, &|n| terrain_flat_set.contains(n));
-        let terrain_grid_store_stmts =
-            filter_flat_stmts(&grid_store_stmts, &|n| terrain_flat_set.contains(n));
         let terrain_router_ensure_stmts =
             filter_router_stmts(&router_ensure_stmts, &|n| terrain_router_set.contains(n));
         let terrain_router_store_stmts = filter_router_stmts(&router_grid_store_stmts, &|n| {
             terrain_router_set.contains(n)
         });
-        let terrain_inline_ensure_stmts = filter_inline_stmts(&inline_noise_ensure_stmts, &|i| {
-            terrain_inline_set.contains(&i)
-        });
-        let terrain_inline_store_stmts =
-            filter_inline_stmts(&inline_noise_grid_store_stmts, &|i| {
-                terrain_inline_set.contains(&i)
-            });
 
         let biome_grid_side = grid_side.min(4);
         let biome_grid_side_lit = Literal::i32_unsuffixed(biome_grid_side);
+
+        let all_flat_set: BTreeSet<String> = flat_names.iter().map(|n| (*n).clone()).collect();
+        let all_inline_set: BTreeSet<usize> = self
+            .inline_flat_noises
+            .values()
+            .map(|(idx, _, _)| *idx)
+            .collect();
+
+        let (full_simd_stmts, full_simd_flat) = self.gen_simd_grid_passes(
+            input,
+            &flat_names,
+            &all_flat_set,
+            &all_inline_set,
+            grid_side,
+        );
+        let (biome_simd_stmts, biome_simd_flat) = self.gen_simd_grid_passes(
+            input,
+            &flat_names,
+            &biome_flat_set,
+            &biome_inline_set,
+            biome_grid_side,
+        );
+        let (terrain_simd_stmts, terrain_simd_flat) = self.gen_simd_grid_passes(
+            input,
+            &flat_names,
+            &terrain_flat_set,
+            &terrain_inline_set,
+            grid_side,
+        );
+
+        let build_scalar_flat_stmts = |ensure_src: &[TokenStream],
+                                       flat_set: &BTreeSet<String>,
+                                       simd_flat: &BTreeSet<String>|
+         -> Vec<TokenStream> {
+            flat_names
+                .iter()
+                .enumerate()
+                .filter(|(_, name)| flat_set.contains(name.as_str()))
+                .map(|(i, name)| {
+                    if simd_flat.contains(name.as_str()) {
+                        let active = named_fn_field_ident(name);
+                        let grid = grid_field_ident(name);
+                        quote! { self.#active = self.#grid[idx]; }
+                    } else {
+                        let ensure = &ensure_src[i];
+                        let store = &grid_store_stmts[i];
+                        quote! { #ensure #store }
+                    }
+                })
+                .collect()
+        };
+
+        let full_scalar_flat_stmts =
+            build_scalar_flat_stmts(&grid_ensure_stmts, &all_flat_set, &full_simd_flat);
+        let biome_scalar_flat_stmts =
+            build_scalar_flat_stmts(&ensure_stmts, &biome_flat_set, &biome_simd_flat);
+        let terrain_scalar_flat_stmts =
+            build_scalar_flat_stmts(&grid_ensure_stmts, &terrain_flat_set, &terrain_simd_flat);
+
         let noises = &self.noises_ident;
         let cache = &self.cache_ident;
         quote! {
@@ -631,23 +642,19 @@ impl TranspileContext {
                     self.valid = false;
 
                     #end_grid_setup
+                    #full_simd_stmts
 
-                    // Pre-compute all grid positions in topological order.
-                    // For each position, write to active fields first (so
-                    // dependent compute functions can read them), then copy
-                    // into the grid arrays.
+                    // Pre-compute remaining grid positions in topological order.
                     for rel_z in 0..Self::GRID_SIDE {
                         for rel_x in 0..Self::GRID_SIDE {
                             let x = ((self.grid_first_quart_x + rel_x) << 2) as f64;
                             let z = ((self.grid_first_quart_z + rel_z) << 2) as f64;
                             let idx = (rel_z * Self::GRID_SIDE + rel_x) as usize;
+                            let _ = (x, z, idx, noises);
 
-                            #(#grid_ensure_stmts)*
-                            #(#grid_store_stmts)*
+                            #(#full_scalar_flat_stmts)*
                             #(#router_ensure_stmts)*
                             #(#router_grid_store_stmts)*
-                            #(#inline_noise_ensure_stmts)*
-                            #(#inline_noise_grid_store_stmts)*
                         }
                     }
                 }
@@ -660,6 +667,8 @@ impl TranspileContext {
                     self.grid_limit = #biome_grid_side_lit;
                     self.valid = false;
 
+                    #biome_simd_stmts
+
                     for rel_z in 0..#biome_grid_side_lit {
                         for rel_x in 0..#biome_grid_side_lit {
                             let x = ((self.grid_first_quart_x + rel_x) << 2) as f64;
@@ -667,12 +676,9 @@ impl TranspileContext {
                             let idx = (rel_z * Self::GRID_SIDE + rel_x) as usize;
                             let _ = (x, z, idx, noises);
 
-                            #(#biome_grid_ensure_stmts)*
-                            #(#biome_grid_store_stmts)*
+                            #(#biome_scalar_flat_stmts)*
                             #(#biome_router_ensure_stmts)*
                             #(#biome_router_store_stmts)*
-                            #(#biome_inline_ensure_stmts)*
-                            #(#biome_inline_store_stmts)*
                         }
                     }
                 }
@@ -686,6 +692,7 @@ impl TranspileContext {
                     self.valid = false;
 
                     #end_grid_setup
+                    #terrain_simd_stmts
 
                     for rel_z in 0..Self::GRID_SIDE {
                         for rel_x in 0..Self::GRID_SIDE {
@@ -694,12 +701,9 @@ impl TranspileContext {
                             let idx = (rel_z * Self::GRID_SIDE + rel_x) as usize;
                             let _ = (x, z, idx, noises);
 
-                            #(#terrain_grid_ensure_stmts)*
-                            #(#terrain_grid_store_stmts)*
+                            #(#terrain_scalar_flat_stmts)*
                             #(#terrain_router_ensure_stmts)*
                             #(#terrain_router_store_stmts)*
-                            #(#terrain_inline_ensure_stmts)*
-                            #(#terrain_inline_store_stmts)*
                         }
                     }
                 }
@@ -768,6 +772,276 @@ impl TranspileContext {
                 }
             }
         }
+    }
+
+    /// Generates 4-wide SIMD passes for pure 2D flat noises and shifted noises
+    /// in `init_grid` / `init_biome_grid` / `init_terrain_grid`, returning the
+    /// generated statements and the set of flat-cached names populated by SIMD.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps SIMD batching patterns together"
+    )]
+    fn gen_simd_grid_passes(
+        &self,
+        input: &TranspilerInput,
+        flat_names: &[&String],
+        flat_set: &BTreeSet<String>,
+        inline_set: &BTreeSet<usize>,
+        side_len: i32,
+    ) -> (TokenStream, BTreeSet<String>) {
+        enum ShiftOperand {
+            Grid(proc_macro2::Ident),
+            Const(f32),
+        }
+
+        let count = (side_len * side_len) as usize;
+        let full_chunks = count / 4;
+        let tail_start = full_chunks * 4;
+        if full_chunks == 0 {
+            return (TokenStream::new(), BTreeSet::new());
+        }
+
+        let side_lit = Literal::i32_unsuffixed(side_len);
+        let count_lit = Literal::usize_unsuffixed(count);
+        let full_chunks_lit = Literal::usize_unsuffixed(full_chunks);
+        let tail_start_lit = Literal::usize_unsuffixed(tail_start);
+
+        let mut simd_done = BTreeSet::new();
+        let mut passes = Vec::new();
+
+        let classify_shift =
+            |df: &DensityFunction, done: &BTreeSet<String>| -> Option<ShiftOperand> {
+                match unwrap_markers(df) {
+                    DensityFunction::Reference(r) if done.contains(&r.id) => {
+                        Some(ShiftOperand::Grid(grid_field_ident(&r.id)))
+                    }
+                    DensityFunction::Constant(c) => Some(ShiftOperand::Const(c.value as f32)),
+                    _ => None,
+                }
+            };
+
+        for &name in flat_names {
+            if !flat_set.contains(name.as_str()) {
+                continue;
+            }
+            let Some(df) = input.registry.get(name.as_str()) else {
+                continue;
+            };
+            let grid_field = grid_field_ident(name);
+            let pass = match unwrap_markers(df) {
+                DensityFunction::ShiftA(ShiftA { noise_id, .. })
+                | DensityFunction::Shift(Shift { noise_id, .. }) => {
+                    let noise_field = noise_field_ident(noise_id);
+                    Some(quote! {
+                        for __chunk in 0..#full_chunks_lit {
+                            let __base = __chunk * 4;
+                            let __xs = std::simd::Simd::<f64, 4>::from_array([
+                                __grid_xs[__base] * 0.25,
+                                __grid_xs[__base + 1] * 0.25,
+                                __grid_xs[__base + 2] * 0.25,
+                                __grid_xs[__base + 3] * 0.25,
+                            ]);
+                            let __zs = std::simd::Simd::<f64, 4>::from_array([
+                                __grid_zs[__base] * 0.25,
+                                __grid_zs[__base + 1] * 0.25,
+                                __grid_zs[__base + 2] * 0.25,
+                                __grid_zs[__base + 3] * 0.25,
+                            ]);
+                            let __vals = (noises.#noise_field.get_value_xz_simd(__xs, __zs)
+                                * std::simd::Simd::<f32, 4>::splat(4.0))
+                                .to_array();
+                            self.#grid_field[__grid_idxs[__base]] = __vals[0];
+                            self.#grid_field[__grid_idxs[__base + 1]] = __vals[1];
+                            self.#grid_field[__grid_idxs[__base + 2]] = __vals[2];
+                            self.#grid_field[__grid_idxs[__base + 3]] = __vals[3];
+                        }
+                        for __i in #tail_start_lit..#count_lit {
+                            self.#grid_field[__grid_idxs[__i]] =
+                                noises.#noise_field.get_value_xz(__grid_xs[__i] * 0.25, __grid_zs[__i] * 0.25) * 4.0;
+                        }
+                    })
+                }
+                DensityFunction::ShiftB(s) => {
+                    let noise_field = noise_field_ident(&s.noise_id);
+                    Some(quote! {
+                        for __chunk in 0..#full_chunks_lit {
+                            let __base = __chunk * 4;
+                            let __xs = std::simd::Simd::<f64, 4>::from_array([
+                                __grid_zs[__base] * 0.25,
+                                __grid_zs[__base + 1] * 0.25,
+                                __grid_zs[__base + 2] * 0.25,
+                                __grid_zs[__base + 3] * 0.25,
+                            ]);
+                            let __ys = std::simd::Simd::<f64, 4>::from_array([
+                                __grid_xs[__base] * 0.25,
+                                __grid_xs[__base + 1] * 0.25,
+                                __grid_xs[__base + 2] * 0.25,
+                                __grid_xs[__base + 3] * 0.25,
+                            ]);
+                            let __vals = (noises.#noise_field.get_value_xy_simd(__xs, __ys)
+                                * std::simd::Simd::<f32, 4>::splat(4.0))
+                                .to_array();
+                            self.#grid_field[__grid_idxs[__base]] = __vals[0];
+                            self.#grid_field[__grid_idxs[__base + 1]] = __vals[1];
+                            self.#grid_field[__grid_idxs[__base + 2]] = __vals[2];
+                            self.#grid_field[__grid_idxs[__base + 3]] = __vals[3];
+                        }
+                        for __i in #tail_start_lit..#count_lit {
+                            self.#grid_field[__grid_idxs[__i]] =
+                                noises.#noise_field.get_value_xy(__grid_zs[__i] * 0.25, __grid_xs[__i] * 0.25) * 4.0;
+                        }
+                    })
+                }
+                DensityFunction::Noise(n) => {
+                    let noise_field = noise_field_ident(&n.noise_id);
+                    let xz_scale = Literal::f64_unsuffixed(n.xz_scale);
+                    Some(quote! {
+                        for __chunk in 0..#full_chunks_lit {
+                            let __base = __chunk * 4;
+                            let __xs = std::simd::Simd::<f64, 4>::from_array([
+                                __grid_xs[__base] * #xz_scale,
+                                __grid_xs[__base + 1] * #xz_scale,
+                                __grid_xs[__base + 2] * #xz_scale,
+                                __grid_xs[__base + 3] * #xz_scale,
+                            ]);
+                            let __zs = std::simd::Simd::<f64, 4>::from_array([
+                                __grid_zs[__base] * #xz_scale,
+                                __grid_zs[__base + 1] * #xz_scale,
+                                __grid_zs[__base + 2] * #xz_scale,
+                                __grid_zs[__base + 3] * #xz_scale,
+                            ]);
+                            let __vals = noises.#noise_field.get_value_xz_simd(__xs, __zs).to_array();
+                            self.#grid_field[__grid_idxs[__base]] = __vals[0];
+                            self.#grid_field[__grid_idxs[__base + 1]] = __vals[1];
+                            self.#grid_field[__grid_idxs[__base + 2]] = __vals[2];
+                            self.#grid_field[__grid_idxs[__base + 3]] = __vals[3];
+                        }
+                        for __i in #tail_start_lit..#count_lit {
+                            self.#grid_field[__grid_idxs[__i]] =
+                                noises.#noise_field.get_value_xz(__grid_xs[__i] * #xz_scale, __grid_zs[__i] * #xz_scale);
+                        }
+                    })
+                }
+                DensityFunction::ShiftedNoise(sn) => {
+                    let sx = classify_shift(&sn.shift_x, &simd_done);
+                    let sz = classify_shift(&sn.shift_z, &simd_done);
+                    if let (Some(sx), Some(sz)) = (sx, sz) {
+                        let noise_field = noise_field_ident(&sn.noise_id);
+                        let xz_scale = Literal::f64_unsuffixed(sn.xz_scale);
+                        let shift_lane = |op: &ShiftOperand, idx_expr: TokenStream| match op {
+                            ShiftOperand::Grid(g) => quote! { f64::from(self.#g[#idx_expr]) },
+                            ShiftOperand::Const(c) => {
+                                let lit = Literal::f32_suffixed(*c);
+                                quote! { f64::from(#lit) }
+                            }
+                        };
+                        let dx0 = shift_lane(&sx, quote! { __grid_idxs[__base] });
+                        let dx1 = shift_lane(&sx, quote! { __grid_idxs[__base + 1] });
+                        let dx2 = shift_lane(&sx, quote! { __grid_idxs[__base + 2] });
+                        let dx3 = shift_lane(&sx, quote! { __grid_idxs[__base + 3] });
+                        let dz0 = shift_lane(&sz, quote! { __grid_idxs[__base] });
+                        let dz1 = shift_lane(&sz, quote! { __grid_idxs[__base + 1] });
+                        let dz2 = shift_lane(&sz, quote! { __grid_idxs[__base + 2] });
+                        let dz3 = shift_lane(&sz, quote! { __grid_idxs[__base + 3] });
+                        let dxt = shift_lane(&sx, quote! { __grid_idxs[__i] });
+                        let dzt = shift_lane(&sz, quote! { __grid_idxs[__i] });
+                        Some(quote! {
+                            for __chunk in 0..#full_chunks_lit {
+                                let __base = __chunk * 4;
+                                let __xs = std::simd::Simd::<f64, 4>::from_array([
+                                    __grid_xs[__base] * #xz_scale + #dx0,
+                                    __grid_xs[__base + 1] * #xz_scale + #dx1,
+                                    __grid_xs[__base + 2] * #xz_scale + #dx2,
+                                    __grid_xs[__base + 3] * #xz_scale + #dx3,
+                                ]);
+                                let __zs = std::simd::Simd::<f64, 4>::from_array([
+                                    __grid_zs[__base] * #xz_scale + #dz0,
+                                    __grid_zs[__base + 1] * #xz_scale + #dz1,
+                                    __grid_zs[__base + 2] * #xz_scale + #dz2,
+                                    __grid_zs[__base + 3] * #xz_scale + #dz3,
+                                ]);
+                                let __vals = noises.#noise_field.get_value_xz_simd(__xs, __zs).to_array();
+                                self.#grid_field[__grid_idxs[__base]] = __vals[0];
+                                self.#grid_field[__grid_idxs[__base + 1]] = __vals[1];
+                                self.#grid_field[__grid_idxs[__base + 2]] = __vals[2];
+                                self.#grid_field[__grid_idxs[__base + 3]] = __vals[3];
+                            }
+                            for __i in #tail_start_lit..#count_lit {
+                                self.#grid_field[__grid_idxs[__i]] =
+                                    noises.#noise_field.get_value_xz(
+                                        __grid_xs[__i] * #xz_scale + #dxt,
+                                        __grid_zs[__i] * #xz_scale + #dzt,
+                                    );
+                            }
+                        })
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some(tokens) = pass {
+                simd_done.insert(name.clone());
+                passes.push(tokens);
+            }
+        }
+
+        for (idx, noise_id, xz_scale) in self.inline_flat_noises.values() {
+            if !inline_set.contains(idx) {
+                continue;
+            }
+            let grid_field = format_ident!("grid_inline_noise_{}", idx);
+            let noise_field = noise_field_ident(noise_id);
+            let scale = Literal::f64_unsuffixed(*xz_scale);
+            passes.push(quote! {
+                for __chunk in 0..#full_chunks_lit {
+                    let __base = __chunk * 4;
+                    let __xs = std::simd::Simd::<f64, 4>::from_array([
+                        __grid_xs[__base] * #scale,
+                        __grid_xs[__base + 1] * #scale,
+                        __grid_xs[__base + 2] * #scale,
+                        __grid_xs[__base + 3] * #scale,
+                    ]);
+                    let __zs = std::simd::Simd::<f64, 4>::from_array([
+                        __grid_zs[__base] * #scale,
+                        __grid_zs[__base + 1] * #scale,
+                        __grid_zs[__base + 2] * #scale,
+                        __grid_zs[__base + 3] * #scale,
+                    ]);
+                    let __vals = noises.#noise_field.get_value_xz_simd(__xs, __zs).to_array();
+                    self.#grid_field[__grid_idxs[__base]] = __vals[0];
+                    self.#grid_field[__grid_idxs[__base + 1]] = __vals[1];
+                    self.#grid_field[__grid_idxs[__base + 2]] = __vals[2];
+                    self.#grid_field[__grid_idxs[__base + 3]] = __vals[3];
+                }
+                for __i in #tail_start_lit..#count_lit {
+                    self.#grid_field[__grid_idxs[__i]] =
+                        noises.#noise_field.get_value_xz(__grid_xs[__i] * #scale, __grid_zs[__i] * #scale);
+                }
+            });
+        }
+
+        if passes.is_empty() {
+            return (TokenStream::new(), simd_done);
+        }
+
+        let tokens = quote! {
+            let mut __grid_xs = [0.0_f64; #count_lit];
+            let mut __grid_zs = [0.0_f64; #count_lit];
+            let mut __grid_idxs = [0_usize; #count_lit];
+            let mut __p = 0_usize;
+            for rel_z in 0..#side_lit {
+                let z = ((self.grid_first_quart_z + rel_z) << 2) as f64;
+                for rel_x in 0..#side_lit {
+                    __grid_xs[__p] = ((self.grid_first_quart_x + rel_x) << 2) as f64;
+                    __grid_zs[__p] = z;
+                    __grid_idxs[__p] = (rel_z * Self::GRID_SIDE + rel_x) as usize;
+                    __p += 1;
+                }
+            }
+            #(#passes)*
+        };
+        (tokens, simd_done)
     }
 
     /// Generate the function parameter list for a density function.
