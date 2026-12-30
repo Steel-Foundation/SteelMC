@@ -13,8 +13,10 @@ use crate::worldgen::feature::instrumentation::OreFeatureProfile;
 use crate::worldgen::feature::prelude::*;
 use crate::worldgen::feature::runner::FeatureDecorationRunner;
 
-/// Footprint of the largest vein that keeps its columns on the stack.
-const INLINE_ORE_COLUMNS: usize = 16 * 16;
+/// Footprint of the largest vein that keeps its columns on the stack (`32×32 × 4B = 4 KiB`).
+const INLINE_ORE_COLUMNS: usize = 32 * 32;
+/// Sentinel empty Y range in [`OreColumns`].
+const EMPTY_ORE_Y_RANGE: (i16, i16) = (i16::MAX, i16::MIN);
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_ore_feature(
@@ -159,6 +161,7 @@ impl FeatureDecorationRunner {
                         pending_section.key.chunk_z,
                         pending_section.key.section_index,
                         &pending_section.positions,
+                        height_dependent,
                         |block_state, y| {
                             if !height_dependent
                                 && let Some((cached_state, cached_replacement)) = last_lookup
@@ -418,8 +421,12 @@ struct OreColumns {
     min_x: i32,
     min_z: i32,
     width: usize,
-    /// Indexed by X, then Z.
-    y_ranges: SmallVec<[Option<(i32, i32)>; INLINE_ORE_COLUMNS]>,
+    used_min_x: usize,
+    used_max_x: usize,
+    used_min_z: usize,
+    used_max_z: usize,
+    /// Indexed by X, then Z; `(i16::MAX, i16::MIN)` marks empty columns.
+    y_ranges: SmallVec<[(i16, i16); INLINE_ORE_COLUMNS]>,
 }
 
 struct OreColumn {
@@ -474,7 +481,11 @@ impl OreColumns {
             min_x,
             min_z,
             width,
-            y_ranges: smallvec::smallvec![None; width * width],
+            used_min_x: usize::MAX,
+            used_max_x: 0,
+            used_min_z: usize::MAX,
+            used_max_z: 0,
+            y_ranges: smallvec::smallvec![EMPTY_ORE_Y_RANGE; width * width],
         };
 
         for &[center_x, center_y, center_z, radius] in vein_nodes {
@@ -518,30 +529,46 @@ impl OreColumns {
 
     /// Extends a column to cover the given Y range and everything between it and the blocks
     /// already covered.
+    #[inline]
     fn include(&mut self, x: i32, z: i32, low: i32, high: i32) {
         if low > high {
             return;
         }
-        let index = (x - self.min_x) as usize * self.width + (z - self.min_z) as usize;
-        let y_range = &mut self.y_ranges[index];
-        *y_range = Some(y_range.map_or((low, high), |(min_y, max_y)| {
-            (min_y.min(low), max_y.max(high))
-        }));
+        let lx = (x - self.min_x) as usize;
+        let lz = (z - self.min_z) as usize;
+        self.used_min_x = self.used_min_x.min(lx);
+        self.used_max_x = self.used_max_x.max(lx);
+        self.used_min_z = self.used_min_z.min(lz);
+        self.used_max_z = self.used_max_z.max(lz);
+        let y_range = &mut self.y_ranges[lx * self.width + lz];
+        y_range.0 = y_range.0.min(low as i16);
+        y_range.1 = y_range.1.max(high as i16);
     }
 
     /// Returns the covered columns ordered by X, then Z.
-    fn iter(&self) -> impl Iterator<Item = OreColumn> {
-        self.y_ranges
-            .iter()
-            .enumerate()
-            .filter_map(|(index, y_range)| {
-                let (min_y, max_y) = (*y_range)?;
-                Some(OreColumn {
-                    x: self.min_x + (index / self.width) as i32,
-                    z: self.min_z + (index % self.width) as i32,
-                    y_range: min_y..=max_y,
+    fn iter(&self) -> impl Iterator<Item = OreColumn> + '_ {
+        let x_range = if self.used_min_x <= self.used_max_x {
+            self.used_min_x..self.used_max_x + 1
+        } else {
+            0..0
+        };
+        let z_range = if self.used_min_z <= self.used_max_z {
+            self.used_min_z..self.used_max_z + 1
+        } else {
+            0..0
+        };
+        x_range.flat_map(move |lx| {
+            let row_start = lx * self.width;
+            let x = self.min_x + lx as i32;
+            z_range.clone().filter_map(move |lz| {
+                let (min_y, max_y) = self.y_ranges[row_start + lz];
+                (min_y <= max_y).then(|| OreColumn {
+                    x,
+                    z: self.min_z + lz as i32,
+                    y_range: i32::from(min_y)..=i32::from(max_y),
                 })
             })
+        })
     }
 }
 

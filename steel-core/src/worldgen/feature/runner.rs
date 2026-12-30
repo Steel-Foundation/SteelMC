@@ -1,3 +1,5 @@
+use std::array;
+
 use glam::IVec3;
 use smallvec::SmallVec;
 
@@ -17,6 +19,7 @@ use crate::worldgen::structure::piece_placer::StructurePiecePlacer;
 pub(crate) struct FeatureDecorationRunner {
     pub(super) sorter: FeatureSorter,
     source_biome_lookup: Box<[bool]>,
+    structures_by_step: [Box<[StructureRef]>; DECORATION_STEP_COUNT],
 }
 
 impl FeatureDecorationRunner {
@@ -136,9 +139,14 @@ impl FeatureDecorationRunner {
             source_biome_lookup[biome_id] = true;
         }
 
+        let structures_by_step = array::from_fn(|step| {
+            Self::structures_for_decoration_step(registry, step).into_boxed_slice()
+        });
+
         Self {
             sorter: FeatureSorter::build(&unique_biomes, registry),
             source_biome_lookup,
+            structures_by_step,
         }
     }
 
@@ -146,13 +154,29 @@ impl FeatureDecorationRunner {
         let center = region.center();
         let origin = BlockPos::new(center.0.x * 16, region.min_y(), center.0.y * 16);
         let (possible_biomes, neighborhood_biomes) = self.collect_possible_biome_ids(region);
+        let has_structure_references = !region
+            .chunk(center.0.x, center.0.y, ChunkStatus::StructureStarts)
+            .structure_references()
+            .is_empty();
 
         let mut random = WorldgenRandom::from_seed(0);
         let decoration_seed = random.set_decoration_seed(seed, origin.x(), origin.z());
         let step_count = DECORATION_STEP_COUNT.max(self.sorter.step_count());
 
         for step in 0..step_count {
-            Self::place_structures_for_step(region, registry, decoration_seed, &mut random, step);
+            if has_structure_references
+                && let Some(structures) = self.structures_by_step.get(step)
+                && !structures.is_empty()
+            {
+                Self::place_structures_in_list(
+                    region,
+                    registry,
+                    decoration_seed,
+                    &mut random,
+                    step,
+                    structures,
+                );
+            }
 
             let Some(step_features) = self.sorter.step(step) else {
                 continue;
@@ -269,19 +293,17 @@ impl FeatureDecorationRunner {
         source_positions
     }
 
-    pub(super) fn place_structures_for_step(
+    fn place_structures_in_list(
         region: &mut WorldGenRegion<'_>,
         registry: &Registry,
         decoration_seed: i64,
         random: &mut WorldgenRandom,
         step: usize,
+        structures: &[StructureRef],
     ) {
         let writable_box = Self::center_chunk_writable_box(region);
 
-        for (structure_index, structure) in Self::structures_for_decoration_step(registry, step)
-            .into_iter()
-            .enumerate()
-        {
+        for (structure_index, &structure) in structures.iter().enumerate() {
             Self::set_structure_seed(random, decoration_seed, structure_index, step);
 
             let source_positions =

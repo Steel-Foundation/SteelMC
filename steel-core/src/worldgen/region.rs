@@ -1218,11 +1218,12 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
         chunk_z: i32,
         section_index: usize,
         positions: &[PackedSectionBlockPos],
+        height_dependent: bool,
         mut replacement: impl FnMut(BlockStateId, i32) -> Option<BlockStateId>,
     ) -> u64 {
         let ore_profile = self.ore_profile;
         let started_at = ore_profile.map(|_| Instant::now());
-        if !self.region.can_write_to_chunk(chunk_x, chunk_z) {
+        if positions.is_empty() || !self.region.can_write_to_chunk(chunk_x, chunk_z) {
             Self::record_ore_write_time(ore_profile, started_at);
             return 0;
         }
@@ -1257,11 +1258,17 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
         // Skip acquiring the exclusive write lock when a homogeneous section has no matching targets.
         if ore_profile.is_none()
             && let Some(old_state) = section.try_get_homogeneous()
-            && !positions
-                .iter()
-                .any(|pos| replacement(old_state, section_base_y + i32::from(pos.y())).is_some())
         {
-            return 0;
+            let any_match = if height_dependent {
+                positions.iter().any(|pos| {
+                    replacement(old_state, section_base_y + i32::from(pos.y())).is_some()
+                })
+            } else {
+                replacement(old_state, section_base_y).is_some()
+            };
+            if !any_match {
+                return 0;
+            }
         }
 
         let mut section_guard = Self::ore_section_write_guard(ore_profile, section, key);
@@ -1309,36 +1316,53 @@ impl<'region, 'world, 'profile> WorldGenBulkSectionAccess<'region, 'world, 'prof
                 }
             } else if let BlockPalette::Homogeneous(old_state) = section_guard.states() {
                 let old_state = *old_state;
-                let mut first_match = None;
-                for (idx, &pos) in positions.iter().enumerate() {
-                    let local_y = usize::from(pos.y());
-                    if let Some(state) = replacement(old_state, section_base_y + local_y as i32) {
-                        first_match = Some((idx, pos, state));
-                        break;
+                if height_dependent {
+                    let mut first_match = None;
+                    for (idx, &pos) in positions.iter().enumerate() {
+                        let local_y = usize::from(pos.y());
+                        if let Some(state) = replacement(old_state, section_base_y + local_y as i32)
+                        {
+                            first_match = Some((idx, pos, state));
+                            break;
+                        }
                     }
-                }
-                if let Some((start_idx, first_pos, first_state)) = first_match {
+                    if let Some((start_idx, first_pos, first_state)) = first_match {
+                        section_guard.states_mut().enter_building_mode();
+                        let Some(cube) = section_guard.states().as_building_atomics() else {
+                            unreachable!("just entered building mode");
+                        };
+                        let first_linear = (usize::from(first_pos.y()) << 8)
+                            | (usize::from(first_pos.z()) << 4)
+                            | usize::from(first_pos.x());
+                        cube[first_linear].store(first_state.0, Ordering::Relaxed);
+                        dirty |= old_state != first_state;
+                        placed += 1;
+                        for &pos in &positions[start_idx + 1..] {
+                            let local_y = usize::from(pos.y());
+                            let linear =
+                                (local_y << 8) | (usize::from(pos.z()) << 4) | usize::from(pos.x());
+                            let prev = BlockStateId(cube[linear].load(Ordering::Relaxed));
+                            if let Some(state) = replacement(prev, section_base_y + local_y as i32)
+                            {
+                                cube[linear].store(state.0, Ordering::Relaxed);
+                                dirty |= prev != state;
+                                placed += 1;
+                            }
+                        }
+                    }
+                } else if let Some(target_state) = replacement(old_state, section_base_y) {
                     section_guard.states_mut().enter_building_mode();
                     let Some(cube) = section_guard.states().as_building_atomics() else {
                         unreachable!("just entered building mode");
                     };
-                    let first_linear = (usize::from(first_pos.y()) << 8)
-                        | (usize::from(first_pos.z()) << 4)
-                        | usize::from(first_pos.x());
-                    cube[first_linear].store(first_state.0, Ordering::Relaxed);
-                    dirty |= old_state != first_state;
-                    placed += 1;
-                    for &pos in &positions[start_idx + 1..] {
-                        let local_y = usize::from(pos.y());
-                        let linear =
-                            (local_y << 8) | (usize::from(pos.z()) << 4) | usize::from(pos.x());
-                        let prev = BlockStateId(cube[linear].load(Ordering::Relaxed));
-                        if let Some(state) = replacement(prev, section_base_y + local_y as i32) {
-                            cube[linear].store(state.0, Ordering::Relaxed);
-                            dirty |= prev != state;
-                            placed += 1;
-                        }
+                    for &pos in positions {
+                        let linear = (usize::from(pos.y()) << 8)
+                            | (usize::from(pos.z()) << 4)
+                            | usize::from(pos.x());
+                        cube[linear].store(target_state.0, Ordering::Relaxed);
                     }
+                    dirty |= old_state != target_state;
+                    placed += positions.len() as u64;
                 }
             } else if matches!(section_guard.states(), BlockPalette::Building(_)) {
                 // Trigger DerefMut once so stable_air_occupancy is invalidated before mutation.
@@ -2104,6 +2128,7 @@ mod tests {
                 &[PackedSectionBlockPos::from_block_pos(BlockPos::new(
                     1, 2, 3,
                 ))],
+                false,
                 |_, _| Some(stone),
             );
 
