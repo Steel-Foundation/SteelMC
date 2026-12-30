@@ -5,7 +5,7 @@ use std::simd::cmp::SimdPartialOrd;
 use std::simd::{Select, f64x4, i64x4};
 
 use glam::{DVec3, IVec3};
-use rustc_hash::FxHashSet;
+use smallvec::{SmallVec, smallvec};
 
 use steel_math::length_squared;
 use steel_utils::{BlockPos, SectionPos};
@@ -88,15 +88,57 @@ pub(crate) fn fuzzed_biome_quart_position(biome_zoom_seed: i64, pos: BlockPos) -
 }
 
 /// Fills the block biomes of `chunk` from the quart biomes of it and its neighbors.
+#[cfg(any(test, feature = "benchmark-support"))]
 pub(crate) fn fill_block_biomes(
     chunk: &Chunk,
     biome_zoom_seed: i64,
     noise_biome: impl Fn(IVec3) -> u16,
 ) {
+    let uniform = vec![None; chunk.sections().sections.len()];
+    fill_block_biomes_with_uniform(chunk, biome_zoom_seed, &uniform, noise_biome);
+}
+
+/// Fills the block biomes of `chunk`, directly writing sections already proven
+/// uniform across their 3×3×3 quart neighborhood without gathering quart layers.
+pub(crate) fn fill_block_biomes_with_uniform(
+    chunk: &Chunk,
+    biome_zoom_seed: i64,
+    uniform_sections: &[Option<u16>],
+    noise_biome: impl Fn(IVec3) -> u16,
+) {
     let sections = &chunk.sections().sections;
-    let quarts = ChunkQuarts::new(chunk, sections.len(), noise_biome);
-    for (section_index, section) in sections.iter().enumerate() {
-        let biomes = quarts.section(section_index).zoom(biome_zoom_seed);
+    debug_assert_eq!(sections.len(), uniform_sections.len());
+
+    if uniform_sections.iter().all(Option::is_some) {
+        for (section, uniform) in sections.iter().zip(uniform_sections) {
+            if let Some(biome) = *uniform {
+                section.write().biomes = BiomePalette::Homogeneous(biome);
+            }
+        }
+        chunk.mark_dirty();
+        return;
+    }
+
+    let layer_count = sections.len() * QUARTS_PER_SECTION + 2;
+    let mut needed_layers: SmallVec<[bool; 128]> = smallvec![false; layer_count];
+    for (section_index, uniform) in uniform_sections.iter().enumerate() {
+        if uniform.is_none() {
+            let first_layer = section_index * QUARTS_PER_SECTION;
+            needed_layers[first_layer..first_layer + SECTION_QUARTS_WITH_MARGIN].fill(true);
+        }
+    }
+
+    let quarts = ChunkQuarts::new(chunk, &needed_layers, noise_biome);
+    let mut indices =
+        Box::new([[[0_u16; BiomePalette::SIZE]; BiomePalette::SIZE]; BiomePalette::SIZE]);
+    let mut fiddles = SectionFiddles::new(biome_zoom_seed);
+    for (section_index, (section, uniform)) in sections.iter().zip(uniform_sections).enumerate() {
+        let biomes = match *uniform {
+            Some(biome) => BiomePalette::Homogeneous(biome),
+            None => quarts
+                .section(section_index)
+                .zoom(&mut fiddles, &mut indices),
+        };
         section.write().biomes = biomes;
     }
     chunk.mark_dirty();
@@ -113,7 +155,7 @@ struct ChunkQuarts {
 }
 
 impl ChunkQuarts {
-    fn new(chunk: &Chunk, section_count: usize, noise_biome: impl Fn(IVec3) -> u16) -> Self {
+    fn new(chunk: &Chunk, needed_layers: &[bool], noise_biome: impl Fn(IVec3) -> u16) -> Self {
         let pos = chunk.pos();
         let min_block = IVec3::new(
             SectionPos::section_to_block_coord(pos.0.x, 0),
@@ -121,9 +163,13 @@ impl ChunkQuarts {
             SectionPos::section_to_block_coord(pos.0.y, 0),
         );
         let min_quart = (min_block >> 2) - 1;
-        let layer_count = section_count * QUARTS_PER_SECTION + 2;
-        let layers = (0..layer_count)
-            .map(|y| {
+        let layers = needed_layers
+            .iter()
+            .enumerate()
+            .map(|(y, &needed)| {
+                if !needed {
+                    return [[0; SECTION_QUARTS_WITH_MARGIN]; SECTION_QUARTS_WITH_MARGIN];
+                }
                 array::from_fn(|z| {
                     array::from_fn(|x| {
                         noise_biome(min_quart + IVec3::new(x as i32, y as i32, z as i32))
@@ -155,7 +201,11 @@ impl SectionQuarts<'_> {
         self.layers[quart.y as usize][quart.z as usize][quart.x as usize]
     }
 
-    fn zoom(&self, biome_zoom_seed: i64) -> BiomePalette {
+    fn zoom(
+        &self,
+        fiddles: &mut SectionFiddles,
+        indices: &mut [[[u16; BiomePalette::SIZE]; BiomePalette::SIZE]; BiomePalette::SIZE],
+    ) -> BiomePalette {
         // Vanilla seeds the palette with the section's own first quart, not the margin's.
         let first = self.biome(IVec3::ONE);
         let biomes = self.layers.as_flattened().as_flattened();
@@ -170,26 +220,25 @@ impl SectionQuarts<'_> {
             return BiomePalette::Homogeneous(first);
         }
 
-        let possible_biomes = biomes.iter().copied().collect::<FxHashSet<_>>().len();
-        let mut fiddles = SectionFiddles::new(biome_zoom_seed, self.min_quart);
+        let mut seen = SmallVec::<[u16; 16]>::new();
+        for &biome in biomes {
+            if !seen.contains(&biome) {
+                seen.push(biome);
+            }
+        }
+        let possible_biomes = seen.len();
+        fiddles.prepare_section(self.min_quart);
         let mut palette = BiomePaletteBuilder::new(first);
-        let mut indices =
-            Box::new([[[0; BiomePalette::SIZE]; BiomePalette::SIZE]; BiomePalette::SIZE]);
         // Palette IDs are assigned in write order and sent to clients, so cells and the blocks
         // in them must be visited in vanilla's X, Z, Y order.
         for x in 0..CELLS_PER_SECTION as i32 {
             for z in 0..CELLS_PER_SECTION as i32 {
                 for y in 0..CELLS_PER_SECTION as i32 {
-                    self.fill_cell(
-                        IVec3::new(x, y, z),
-                        &mut fiddles,
-                        &mut palette,
-                        &mut indices,
-                    );
+                    self.fill_cell(IVec3::new(x, y, z), fiddles, &mut palette, indices);
                 }
             }
         }
-        palette.finish(&indices, possible_biomes)
+        palette.finish(indices, possible_biomes)
     }
 
     /// Fills the blocks whose biome is interpolated between the eight quarts above `cell`.
@@ -218,14 +267,26 @@ impl SectionQuarts<'_> {
         }
 
         let nearest = CellCorners::new(corners, |corner| fiddles.get(cell + corner_offset(corner)));
-        // Computed a row at a time, but numbered below in the palette's order.
-        let biomes: CellBiomes = array::from_fn(|y| array::from_fn(|z| nearest.row(y, z)));
+        // Only compute rows within the clipped [from..to] block range of this section.
+        let y_start = (from.y - cell_min.y) as usize;
+        let y_end = (to.y - cell_min.y) as usize;
+        let z_start = (from.z - cell_min.z) as usize;
+        let z_end = (to.z - cell_min.z) as usize;
+        let mut biomes: CellBiomes = [[[0; BLOCKS_PER_QUART as usize]; BLOCKS_PER_QUART as usize];
+            BLOCKS_PER_QUART as usize];
+        for (y, plane) in biomes.iter_mut().enumerate().take(y_end).skip(y_start) {
+            for (z, row) in plane.iter_mut().enumerate().take(z_end).skip(z_start) {
+                *row = nearest.row(y, z);
+            }
+        }
         for x in from.x..to.x {
+            let local_x = (x - cell_min.x) as usize;
             for z in from.z..to.z {
+                let local_z = (z - cell_min.z) as usize;
                 for y in from.y..to.y {
-                    let local = (IVec3::new(x, y, z) - cell_min).as_usizevec3();
+                    let local_y = (y - cell_min.y) as usize;
                     indices[y as usize][z as usize][x as usize] =
-                        palette.index_for_blocks(biomes[local.y][local.z][local.x], 1);
+                        palette.index_for_blocks(biomes[local_y][local_z][local_x], 1);
                 }
             }
         }
@@ -236,28 +297,59 @@ impl SectionQuarts<'_> {
 type CellBiomes =
     [[[u16; BLOCKS_PER_QUART as usize]; BLOCKS_PER_QUART as usize]; BLOCKS_PER_QUART as usize];
 
+const FIDDLE_LAYER_SIZE: usize = SECTION_QUARTS_WITH_MARGIN * SECTION_QUARTS_WITH_MARGIN;
+
 /// Fiddles of one section's quarts. Only quarts next to another biome are ever computed.
+/// Reused across sections of a chunk, shifting the two shared boundary Y layers on consecutive sections.
 struct SectionFiddles {
     biome_zoom_seed: i64,
     min_quart: IVec3,
-    /// Indexed by Y, then Z, then X.
-    fiddles: [[[Option<DVec3>; SECTION_QUARTS_WITH_MARGIN]; SECTION_QUARTS_WITH_MARGIN];
-        SECTION_QUARTS_WITH_MARGIN],
+    initialized: bool,
+    /// One bit per `(z * 6 + x)` quart in each Y layer.
+    present: [u64; SECTION_QUARTS_WITH_MARGIN],
+    /// Indexed by Y, then `z * 6 + x`.
+    fiddles: [[DVec3; FIDDLE_LAYER_SIZE]; SECTION_QUARTS_WITH_MARGIN],
 }
 
 impl SectionFiddles {
-    const fn new(biome_zoom_seed: i64, min_quart: IVec3) -> Self {
+    const fn new(biome_zoom_seed: i64) -> Self {
         Self {
             biome_zoom_seed,
-            min_quart,
-            fiddles: [[[None; SECTION_QUARTS_WITH_MARGIN]; SECTION_QUARTS_WITH_MARGIN];
-                SECTION_QUARTS_WITH_MARGIN],
+            min_quart: IVec3::ZERO,
+            initialized: false,
+            present: [0; SECTION_QUARTS_WITH_MARGIN],
+            fiddles: [[DVec3::ZERO; FIDDLE_LAYER_SIZE]; SECTION_QUARTS_WITH_MARGIN],
         }
     }
 
+    fn prepare_section(&mut self, min_quart: IVec3) {
+        if self.initialized
+            && self.min_quart.x == min_quart.x
+            && self.min_quart.z == min_quart.z
+            && self.min_quart.y + QUARTS_PER_SECTION as i32 == min_quart.y
+        {
+            self.present[0] = self.present[QUARTS_PER_SECTION];
+            self.present[1] = self.present[QUARTS_PER_SECTION + 1];
+            self.present[2..].fill(0);
+            self.fiddles[0] = self.fiddles[QUARTS_PER_SECTION];
+            self.fiddles[1] = self.fiddles[QUARTS_PER_SECTION + 1];
+        } else {
+            self.present = [0; SECTION_QUARTS_WITH_MARGIN];
+        }
+        self.min_quart = min_quart;
+        self.initialized = true;
+    }
+
+    #[inline]
     fn get(&mut self, quart: IVec3) -> DVec3 {
-        *self.fiddles[quart.y as usize][quart.z as usize][quart.x as usize]
-            .get_or_insert_with(|| quart_fiddle(self.biome_zoom_seed, self.min_quart + quart))
+        let y = quart.y as usize;
+        let xz = quart.z as usize * SECTION_QUARTS_WITH_MARGIN + quart.x as usize;
+        let bit = 1_u64 << xz;
+        if self.present[y] & bit == 0 {
+            self.fiddles[y][xz] = quart_fiddle(self.biome_zoom_seed, self.min_quart + quart);
+            self.present[y] |= bit;
+        }
+        self.fiddles[y][xz]
     }
 }
 

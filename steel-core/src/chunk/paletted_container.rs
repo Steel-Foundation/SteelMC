@@ -1127,26 +1127,36 @@ pub type NoiseBiomePalette = PalettedContainer<u16, 4>;
 /// Assigns local IDs in the order biomes are written during zoom.
 pub(crate) struct BiomePaletteBuilder {
     palette: Vec<(u16, u16)>,
-    index_by_value: FxHashMap<u16, usize>,
+    last_biome: u16,
+    last_index: u16,
 }
 
 impl BiomePaletteBuilder {
     pub(crate) fn new(initial_biome: u16) -> Self {
         Self {
             palette: vec![(initial_biome, 0)],
-            index_by_value: [(initial_biome, 0)].into_iter().collect(),
+            last_biome: initial_biome,
+            last_index: 0,
         }
     }
 
+    #[inline]
     pub(crate) fn index_for_blocks(&mut self, biome: u16, count: u16) -> u16 {
-        let index = *self.index_by_value.entry(biome).or_insert_with(|| {
-            let index = self.palette.len();
+        if biome == self.last_biome {
+            self.palette[usize::from(self.last_index)].1 += count;
+            return self.last_index;
+        }
+        let index = if let Some(pos) = self.palette.iter().position(|&(b, _)| b == biome) {
+            pos
+        } else {
+            let pos = self.palette.len();
             self.palette.push((biome, 0));
-
-            index
-        });
+            pos
+        };
 
         self.palette[index].1 += count;
+        self.last_biome = biome;
+        self.last_index = index as u16;
 
         index as u16
     }
@@ -1157,10 +1167,16 @@ impl BiomePaletteBuilder {
         possible_biomes: usize,
     ) -> BiomePalette {
         let bits = storage_bits(self.palette.len());
+        let index_by_value = self
+            .palette
+            .iter()
+            .enumerate()
+            .map(|(index, &(biome, _))| (biome, index))
+            .collect();
 
         BiomePalette::Heterogeneous(HeterogeneousPalette {
             palette: self.palette,
-            index_by_value: self.index_by_value,
+            index_by_value,
             indices: BiomePalette::pack_runs(cells.as_flattened().as_flattened(), bits, u64::from),
             bits,
             min_packet_bits: ceil_log2(possible_biomes),
