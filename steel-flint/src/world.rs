@@ -304,11 +304,7 @@ impl FlintWorld for SteelTestWorld {
         Ok(self.world.game_time() as u64)
     }
 
-    fn get_block(
-        &self,
-        pos: FlintBlockPos,
-        requested_nbt: &[String],
-    ) -> Result<Block> {
+    fn get_block(&self, pos: FlintBlockPos, requested_nbt: &[String]) -> Result<Block> {
         let steel_pos = flint_pos_to_steel(pos);
 
         self.ensure_chunk_at(&steel_pos)?;
@@ -393,9 +389,7 @@ impl FlintWorld for SteelTestWorld {
                 DVec3::new(pos[0], pos[1], pos[2]),
                 Arc::downgrade(&self.world),
             )
-            .ok_or_else(|| {
-                anyhow!("No entity factory registered for '{}'", entity_type.key)
-            })?;
+            .ok_or_else(|| anyhow!("No entity factory registered for '{}'", entity_type.key))?;
         if let Some(nbt) = nbt {
             let compound = parse_snbt_compound(&nbt.to_snbt())?;
             let mut bytes = Vec::new();
@@ -411,12 +405,7 @@ impl FlintWorld for SteelTestWorld {
         Ok(())
     }
 
-    fn teleport_entity(
-        &mut self,
-        alias: &str,
-        pos: [f64; 3],
-        rot: Option<[f32; 2]>,
-    ) -> Result<()> {
+    fn teleport_entity(&mut self, alias: &str, pos: [f64; 3], rot: Option<[f32; 2]>) -> Result<()> {
         let entity = self.entity_by_alias(alias)?;
         entity
             .teleport_to(DVec3::new(pos[0], pos[1], pos[2]))
@@ -427,19 +416,11 @@ impl FlintWorld for SteelTestWorld {
         Ok(())
     }
 
-    fn get_entity(
-        &self,
-        alias: &str,
-        requested_nbt: &[String],
-    ) -> Result<Vec<EntityState>> {
+    fn get_entity(&self, alias: &str, requested_nbt: &[String]) -> Result<Vec<EntityState>> {
         let entity = self.entity_by_alias(alias)?;
         Ok(vec![Self::entity_state(entity.as_ref(), requested_nbt)])
     }
-    fn find_entity(
-        &self,
-        entity_type: &str,
-        requested_nbt: &[String],
-    ) -> Result<Vec<EntityState>> {
+    fn find_entity(&self, entity_type: &str, requested_nbt: &[String]) -> Result<Vec<EntityState>> {
         const WORLD_EXTENT: f64 = 3.0e7;
         let aabb = WorldAabb::new(
             -WORLD_EXTENT,

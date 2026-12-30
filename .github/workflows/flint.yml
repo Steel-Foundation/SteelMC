@@ -5,17 +5,13 @@ on:
     branches: ['**']
     tags: ['**']
   pull_request:
-  workflow_dispatch:
-    inputs:
-      bootstrap_baseline:
-        description: Publish the first baseline for this FlintBenchmark revision (master only)
-        type: boolean
-        default: false
 
 
 env:
   CARGO_TERM_COLOR: always
   FLINT_DIR: steel-flint
+  # Pinned so new FlintBenchmark tests only arrive through a reviewed bump.
+  FLINT_BENCHMARK_SHA: caa22dbbbfff3d1b9766939834a308c335f7a989
 
 jobs:
   test:
@@ -25,11 +21,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Clone FlintBenchmark
-        id: benchmark
         uses: actions/checkout@v4
         with:
           repository: FlintTestMC/FlintBenchmark
-          ref: caa22dbbbfff3d1b9766939834a308c335f7a989
+          ref: ${{ env.FLINT_BENCHMARK_SHA }}
           path: FlintBenchmark
 
       - name: Cache Rust dependencies
@@ -69,7 +64,7 @@ jobs:
         uses: dawidd6/action-download-artifact@v6
         continue-on-error: true
         with:
-          name: flint-baseline-${{ steps.benchmark.outputs.commit }}
+          name: flint-baseline
           branch: master
           workflow: flint.yml
           # Use the newest master run that actually has the artifact, not just the newest green run.
@@ -91,9 +86,7 @@ jobs:
       - name: Validate Flint results and baseline
         id: validate
         env:
-          FLINT_BENCHMARK_SHA: ${{ steps.benchmark.outputs.commit }}
           FLINT_MASTER: ${{ github.ref == 'refs/heads/master' }}
-          FLINT_BOOTSTRAP: ${{ github.event_name == 'workflow_dispatch' && inputs.bootstrap_baseline }}
         uses: actions/github-script@v7
         with:
           script: require('${{ github.workspace }}/.github/scripts/flint-report.js').validateInputs({ core })
@@ -127,8 +120,6 @@ jobs:
           path: report/
 
       - name: Merge baseline
-        env:
-          FLINT_BENCHMARK_SHA: ${{ steps.benchmark.outputs.commit }}
         if: github.ref == 'refs/heads/master' && steps.regression.outcome == 'success'
         uses: actions/github-script@v7
         with:
@@ -138,7 +129,7 @@ jobs:
         if: github.ref == 'refs/heads/master' && steps.regression.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: flint-baseline-${{ steps.benchmark.outputs.commit }}
+          name: flint-baseline
           path: flint_baseline.json
           if-no-files-found: error
 

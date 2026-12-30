@@ -62,11 +62,9 @@ pub fn flint_gamerule_value(
 ) -> Result<GameRuleValue> {
     match (rule.value_type(), value) {
         (GameRuleType::Bool, GameruleValue::Bool(value)) => Ok(GameRuleValue::new(value)),
-        (GameRuleType::Int, GameruleValue::Integer(value)) => {
-            i32::try_from(value).map(GameRuleValue::new).map_err(|_| {
-                anyhow!("Gamerule '{}' value {value} out of i32 range", rule.key())
-            })
-        }
+        (GameRuleType::Int, GameruleValue::Integer(value)) => i32::try_from(value)
+            .map(GameRuleValue::new)
+            .map_err(|_| anyhow!("Gamerule '{}' value {value} out of i32 range", rule.key())),
         (expected, value) => Err(anyhow!(
             "Gamerule '{}' expects {expected:?}, got '{value}'",
             rule.key()

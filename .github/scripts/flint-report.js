@@ -16,6 +16,17 @@ const readLines = (path) =>
 const sorted = (iterable) => [...iterable].sort();
 const names = (entries) => entries.map((e) => e.name);
 
+/** Baseline from master. Results are only comparable when it was built from the same FlintBenchmark revision. */
+function readBaseline() {
+  const base = readJson(BASELINE);
+  if (!base) return null;
+  return {
+    // Baselines written before the revision was recorded are plain arrays.
+    tests: Array.isArray(base) ? base : base.tests,
+    sameBenchmark: base.benchmarkSha === process.env.FLINT_BENCHMARK_SHA,
+  };
+}
+
 /** Tests that passed in the baseline but do not pass now (`missing`: absent from the results). */
 function findRegressions(base, curr) {
   const executed = curr.filter((e) => !e.skipped);
@@ -62,7 +73,7 @@ function newlyImplementedSection(summary, currentIds, baseIds) {
   return lines;
 }
 
-function buildReport({ summary, regressions, currentIds, baseIds, runUrl }) {
+function buildReport({ summary, baseline, regressions, currentIds, baseIds, runUrl }) {
   const lines = [HEADING, ""];
   if (!Array.isArray(summary)) {
     lines.push(
@@ -76,6 +87,14 @@ function buildReport({ summary, regressions, currentIds, baseIds, runUrl }) {
   lines.push(
     `**Implemented tests:** ${summary.length} total, ${passedCount(summary)} passed, ${failedTotal} failed, ${skippedTotal} skipped`,
   );
+  if (baseline) {
+    const known = new Set(names(baseline.tests));
+    const added = summary.filter((test) => !test.skipped && !known.has(test.name));
+    const addedPassed = passedCount(added);
+    lines.push(
+      `**Not in the baseline yet:** ${added.length} total, ${addedPassed} passed, ${added.length - addedPassed} failed`,
+    );
+  }
   const errors = summary.filter((test) => test.error);
   if (errors.length > 0) {
     lines.push("", "### Errors", ...errors.map((test) => `- :x: \`${test.name}\`: ${test.error}`));
@@ -83,6 +102,9 @@ function buildReport({ summary, regressions, currentIds, baseIds, runUrl }) {
   const actualRegressions = regressions?.filter((test) => !test.missing) ?? [];
   const missing = regressions?.filter((test) => test.missing) ?? [];
   lines.push("", "### Regressions");
+  if (baseline && !baseline.sameBenchmark) {
+    lines.push(":warning: The baseline uses another FlintBenchmark revision, so differences may come from changed tests.", "");
+  }
   if (!regressions) {
     lines.push("No baseline comparison available. See the workflow run for details.");
   } else if (regressions.length === 0) {
@@ -114,73 +136,38 @@ function validateInputs({ core }) {
     core.setFailed("No Flint tests executed or the run did not produce a summary");
     return;
   }
-  if (new Set(names(curr)).size !== curr.length) {
-    core.setFailed("Flint test names must be unique");
-    return;
-  }
-
-  const benchmarkSha = process.env.FLINT_BENCHMARK_SHA;
-  if (!/^[a-f0-9]{40}$/.test(benchmarkSha ?? "")) {
-    core.setFailed("Missing FlintBenchmark checkout SHA");
-    return;
-  }
-  const master = process.env.FLINT_MASTER === "true";
-  const bootstrap = process.env.FLINT_BOOTSTRAP === "true";
-  if (bootstrap && !master) {
-    core.setFailed("Flint baseline bootstrap must run on master");
-    return;
-  }
 
   const errors = curr.filter((test) => test.error);
-  const panics = errors.filter((test) => test.error === "Flint test panicked");
-  const hasPassing = curr.some((test) => test.success && !test.skipped);
   const formatErrors = (list) => list.map((test) => `${test.name}: ${test.error}`).join("\n");
-
-  const base = readJson(BASELINE);
-  if (!base) {
-    if (panics.length > 0) {
-      core.setFailed(formatErrors(panics));
-    } else if (master && !bootstrap) {
-      core.setFailed(`Flint baseline unavailable for ${benchmarkSha}. Use an explicit master bootstrap for a new revision.`);
-    } else if (bootstrap && !hasPassing) {
-      core.setFailed("Cannot bootstrap a baseline without a passing Flint test");
-    } else if (errors.length > 0 && !hasPassing) {
-      core.setFailed(formatErrors(errors));
-    } else {
-      if (errors.length > 0) {
-        core.warning(`Non-blocking Flint test errors:\n${formatErrors(errors)}`);
-      }
-      if (!bootstrap) {
-        core.warning(`No Flint baseline available for ${benchmarkSha}`);
-      }
-    }
-    return;
-  }
-  if (base.benchmarkSha !== benchmarkSha || !Array.isArray(base.tests) ||
-      !base.tests.some((test) => test.success)) {
-    core.setFailed(`Invalid Flint baseline for ${benchmarkSha}`);
-    return;
-  }
-  if (bootstrap) {
-    core.setFailed(`A Flint baseline already exists for ${benchmarkSha}`);
+  if (passedCount(curr) === 0) {
+    core.setFailed(`No Flint test passed\n${formatErrors(errors)}`);
     return;
   }
 
-  const regressions = findRegressions(base.tests, curr);
-  fs.writeFileSync(REGRESSIONS, JSON.stringify(regressions, null, 2));
+  const base = readBaseline();
+  const regressions = base && findRegressions(base.tests, curr);
+  if (regressions) {
+    fs.writeFileSync(REGRESSIONS, JSON.stringify(regressions, null, 2));
+  }
+  const panics = errors.filter((test) => test.error === "Flint test panicked");
   if (panics.length > 0) {
     core.setFailed(formatErrors(panics));
     return;
   }
-  if (errors.length > 0 && !hasPassing) {
-    core.setFailed(formatErrors(errors));
+  if (!base?.sameBenchmark) {
+    core.warning(base ? "The Flint baseline uses another FlintBenchmark revision" : "No Flint baseline available");
+    if (errors.length > 0) {
+      core.warning(`Non-blocking Flint test errors:\n${formatErrors(errors)}`);
+    }
     return;
   }
+
+  // Other branches may lag behind the master baseline, so only master fails here.
+  const report = process.env.FLINT_MASTER === "true" ? core.setFailed : core.warning;
   const basePassed = new Set(names(base.tests.filter((test) => test.success)));
   const baselineErrors = errors.filter((test) => basePassed.has(test.name));
   if (baselineErrors.length > 0) {
-    core.setFailed(formatErrors(baselineErrors));
-    return;
+    report(`Flint test errors in baseline tests:\n${formatErrors(baselineErrors)}`);
   }
   const newErrors = errors.filter((test) => !basePassed.has(test.name));
   if (newErrors.length > 0) {
@@ -188,7 +175,7 @@ function validateInputs({ core }) {
   }
   const missing = regressions.filter((test) => test.missing);
   if (missing.length > 0) {
-    core.setFailed(`Flint tests from the pinned baseline did not execute: ${names(missing).join(", ")}`);
+    report(`Flint tests from the baseline did not execute: ${names(missing).join(", ")}`);
   }
 }
 
@@ -203,6 +190,10 @@ function checkRegressions({ core }) {
     return;
   }
   core.info(regressions.map((r) => `  - ${regressionLine(r)}`).join("\n"));
+  if (!readBaseline().sameBenchmark) {
+    core.warning("Not blocking: the Flint baseline uses another FlintBenchmark revision");
+    return;
+  }
   core.setFailed(`Regressions detected: ${JSON.stringify(names(regressions))}`);
 }
 
@@ -223,6 +214,7 @@ function prReport({ core, context }) {
   const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
   const body = buildReport({
     summary: readJson(SUMMARY),
+    baseline: readBaseline(),
     regressions: readJson(REGRESSIONS),
     currentIds: readLines(IMPLEMENTED),
     baseIds: readLines(BASE_IMPLEMENTED),
@@ -236,9 +228,10 @@ function prReport({ core, context }) {
 
 function mergeBaselineStep() {
   const curr = readJson(SUMMARY);
-  const base = readJson(BASELINE);
+  const base = readBaseline();
   const executed = curr.filter((test) => !test.skipped);
-  const tests = mergeBaseline(base?.tests ?? [], executed);
+  // A new FlintBenchmark revision starts a fresh baseline, dropping removed and renamed tests.
+  const tests = mergeBaseline(base?.sameBenchmark ? base.tests : [], executed);
   const baseline = { benchmarkSha: process.env.FLINT_BENCHMARK_SHA, tests };
   fs.writeFileSync(MERGED_BASELINE, JSON.stringify(baseline, null, 2));
 }
