@@ -145,6 +145,12 @@ impl EntityColumnStorage {
         self.inner.queue.take_due_retries()
     }
 
+    /// Returns how many entity column snapshots are queued or in flight waiting to finish writing.
+    #[must_use]
+    pub fn queued_saves_len(&self) -> usize {
+        self.inner.queue.len()
+    }
+
     #[cfg(test)]
     pub(crate) fn make_retries_due(&self) {
         self.inner.queue.make_retries_due();

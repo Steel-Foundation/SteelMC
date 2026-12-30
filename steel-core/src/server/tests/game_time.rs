@@ -223,7 +223,7 @@ fn game_time_startup_and_chunk_reload_use_the_configured_primary() {
                 config
             };
             let start = async || {
-                Server::new(
+                Server::new_with_access_control(
                     Arc::clone(runtime),
                     CancellationToken::new(),
                     config(),
@@ -232,6 +232,7 @@ fn game_time_startup_and_chunk_reload_use_the_configured_primary() {
                         PermissionGroupsConfig::default(),
                         PermissionCollectionsConfig::default(),
                     ),
+                    AccessControl::in_dir(root.join("config")),
                     "test",
                 )
                 .await
@@ -419,7 +420,7 @@ fn game_time_rejects_ephemeral_primary_before_touching_derived_save() {
             let mut config = RuntimeConfig::clone(&test_runtime_config());
             config.services_server = Some(UNROUTABLE_SERVICES.to_owned());
             let cancel = CancellationToken::new();
-            let result = Server::new(
+            let result = Server::new_with_access_control(
                 Arc::clone(runtime),
                 cancel.clone(),
                 config,
@@ -428,6 +429,7 @@ fn game_time_rejects_ephemeral_primary_before_touching_derived_save() {
                     PermissionGroupsConfig::default(),
                     PermissionCollectionsConfig::default(),
                 ),
+                AccessControl::in_dir(root.join("config")),
                 "test",
             )
             .await;

@@ -402,7 +402,10 @@ fn carried_exploration_map_stays_blank_until_its_search_ends() {
     assert_eq!(markers, [player.gameprofile.name(), "+"]);
 
     data.lock().exploration = Some(Exploration::NotFound);
-    assert!(carried().is_empty());
+    let fallback = carried();
+    assert!(fallback.is(&vanilla_items::MAP));
+    assert_eq!(fallback.count(), 1);
+    assert!(!fallback.has(MAP_ID));
 }
 
 #[test]
@@ -493,11 +496,14 @@ fn open_menu_refreshes_completed_exploration_maps() {
             .is_some_and(|decorations| decorations.decorations().contains_key("+"))
     );
 
-    // NotFound discards the chest slot and cursor stack on menu open/tick.
+    // NotFound turns the chest slot and cursor stack into empty maps on menu open/tick.
     data.lock().exploration = Some(Exploration::NotFound);
     menu.on_open(&player);
-    assert!(chest_slot(0).is_empty());
-    assert!(menu.behavior().carried().is_empty());
+    let slot = chest_slot(0);
+    assert!(slot.is(&vanilla_items::MAP));
+    assert!(!slot.has(MAP_ID));
+    assert!(menu.behavior().carried().is(&vanilla_items::MAP));
+    assert!(!menu.behavior().carried().has(MAP_ID));
 }
 
 #[test]
@@ -544,17 +550,16 @@ fn completed_search_refreshes_its_origin_chest() {
     jobs.tick(Weak::new(), 0, false);
     assert!(jobs.is_empty());
     let guard = ContainerLockGuard::lock_all(slice::from_ref(&chest_ref)).expect("chest lock");
-    assert!(
-        guard
-            .get(chest_ref.container_id())
-            .expect("chest")
-            .get_item(0)
-            .is_empty()
-    );
+    let item = guard
+        .get(chest_ref.container_id())
+        .expect("chest")
+        .get_item(0);
+    assert!(item.is(&vanilla_items::MAP));
+    assert!(!item.has(MAP_ID));
 }
 
 #[test]
-fn emptying_a_framed_exploration_map_notifies_comparators() {
+fn framed_exploration_map_becomes_an_empty_map_without_unpowering_comparators() {
     use steel_registry::blocks::{
         block_state_ext::BlockStateExt, properties::BlockStateProperties,
     };
@@ -623,18 +628,22 @@ fn emptying_a_framed_exploration_map_notifies_comparators() {
     );
     assert!(!world.has_scheduled_block_tick(comparator_pos, &vanilla_blocks::COMPARATOR));
 
-    // Emptying the frame on NotFound notifies the comparator so it unpowers.
+    // Replacing the framed map with an empty map on NotFound shrinks the hit box
+    // while keeping the frame occupied and the comparator powered.
+    assert_ne!(frame.bounding_box(), frame.pop_box());
     data.lock().exploration = Some(Exploration::NotFound);
     MapItemSavedData::synchronize_frame(frame.as_ref());
-    assert!(frame.item().is_empty());
-    assert_eq!(frame.analog_output(), 0);
-    assert!(world.has_scheduled_block_tick(comparator_pos, &vanilla_blocks::COMPARATOR));
+    assert!(frame.item().is(&vanilla_items::MAP));
+    assert!(!frame.item().has(MAP_ID));
+    assert_eq!(frame.bounding_box(), frame.pop_box());
+    assert_eq!(frame.analog_output(), 1);
+    assert!(!world.has_scheduled_block_tick(comparator_pos, &vanilla_blocks::COMPARATOR));
 
     for tick in 5..=8 {
         tick_test_world(world, tick, true);
     }
     assert!(
-        !world
+        world
             .get_block_state(comparator_pos)
             .get_value(&BlockStateProperties::POWERED)
     );

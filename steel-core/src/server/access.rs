@@ -9,7 +9,7 @@ use std::fs;
 use std::hash::Hash;
 use std::io;
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Local, Utc};
 use rustc_hash::FxHashMap;
@@ -33,8 +33,9 @@ use crate::save::SaveOutcome;
 const DATETIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S %z";
 const DISPLAY_DATETIME_FORMAT: &str = "%Y-%m-%d %H:%M %Z";
 const FOREVER: &str = "forever";
-const BANNED_PLAYERS_FILE: &str = "./config/banned-players.toml";
-const BANNED_IPS_FILE: &str = "./config/banned-ips.toml";
+const DEFAULT_CONFIG_DIR: &str = "./config";
+const BANNED_PLAYERS_FILE_NAME: &str = "banned-players.toml";
+const BANNED_IPS_FILE_NAME: &str = "banned-ips.toml";
 
 fn format_datetime(dt: &DateTime<Utc>) -> String {
     dt.format(DATETIME_FORMAT).to_string()
@@ -266,6 +267,11 @@ struct AccessControlState {
     ip_bans: BanList<IpAddr>,
 }
 
+struct AccessControlPaths {
+    banned_players: PathBuf,
+    banned_ips: PathBuf,
+}
+
 /// Centralized, thread-safe access control manager for player and IP bans.
 ///
 /// Manages in-memory ban lists backed by persistent TOML files (`banned-players.toml`
@@ -276,6 +282,8 @@ pub struct AccessControl {
     state: SyncRwLock<AccessControlState>,
     /// Serializes disk writes so concurrent saves cannot overwrite newer snapshots with older ones.
     save_lock: AsyncMutex<()>,
+    /// Target TOML file paths, or `None` for a transient in-memory ban manager.
+    paths: Option<AccessControlPaths>,
 }
 
 impl Default for AccessControl {
@@ -285,50 +293,82 @@ impl Default for AccessControl {
 }
 
 impl AccessControl {
-    /// Create a new [`AccessControl`], by instantiating [`Self::player_bans`] and [`Self::ip_bans`] with Default.
+    /// Create a new [`AccessControl`] backed by `./config/banned-players.toml` and
+    /// `./config/banned-ips.toml`.
     #[must_use]
     pub fn new() -> Self {
+        Self::in_dir(DEFAULT_CONFIG_DIR)
+    }
+
+    /// Create a new [`AccessControl`] backed by `banned-players.toml` and `banned-ips.toml`
+    /// inside `config_dir`.
+    #[must_use]
+    pub fn in_dir(config_dir: impl AsRef<Path>) -> Self {
+        let dir = config_dir.as_ref();
+        Self::with_paths(Some(AccessControlPaths {
+            banned_players: dir.join(BANNED_PLAYERS_FILE_NAME),
+            banned_ips: dir.join(BANNED_IPS_FILE_NAME),
+        }))
+    }
+
+    /// Create a transient in-memory [`AccessControl`] without disk persistence.
+    #[must_use]
+    pub fn transient() -> Self {
+        Self::with_paths(None)
+    }
+
+    fn with_paths(paths: Option<AccessControlPaths>) -> Self {
         Self {
             state: SyncRwLock::new(AccessControlState {
                 player_bans: BanList::default(),
                 ip_bans: BanList::default(),
             }),
             save_lock: AsyncMutex::new(()),
+            paths,
         }
     }
 
     /// Loads `banned-players.toml`, `banned-ips.toml`.
-    /// Creates empty files if they do not exist yet.
+    /// Creates empty files on first save if they do not exist yet.
     pub fn load_all(&self) {
+        let Some(paths) = &self.paths else {
+            return;
+        };
         let mut state = self.state.write();
-        state.player_bans = Self::load_ban_list(BANNED_PLAYERS_FILE);
-        state.ip_bans = Self::load_ban_list(BANNED_IPS_FILE);
+        state.player_bans = Self::load_ban_list(&paths.banned_players);
+        state.ip_bans = Self::load_ban_list(&paths.banned_ips);
     }
 
     /// Writes modified ban lists without holding the state lock across I/O.
     ///
     /// Each list saves independently; a failed write leaves that list dirty for the next save.
     pub async fn save_dirty(&self) -> io::Result<()> {
+        let Some(paths) = &self.paths else {
+            return Ok(());
+        };
         let _save_guard = self.save_lock.lock().await;
         let player_bans = self
-            .save_list_locked(BANNED_PLAYERS_FILE, |state| &mut state.player_bans)
+            .save_list_locked(&paths.banned_players, |state| &mut state.player_bans)
             .await;
         let ip_bans = self
-            .save_list_locked(BANNED_IPS_FILE, |state| &mut state.ip_bans)
+            .save_list_locked(&paths.banned_ips, |state| &mut state.ip_bans)
             .await;
         player_bans.and(ip_bans)
     }
 
     /// Writes modified ban lists and records each list independently in [`SaveOutcome`].
     pub(crate) async fn save_dirty_outcome(&self) -> SaveOutcome {
+        let Some(paths) = &self.paths else {
+            return SaveOutcome::default();
+        };
         let _save_guard = self.save_lock.lock().await;
         let mut outcome = SaveOutcome::default();
         let player_bans = self
-            .save_list_locked(BANNED_PLAYERS_FILE, |state| &mut state.player_bans)
+            .save_list_locked(&paths.banned_players, |state| &mut state.player_bans)
             .await;
         outcome.record("player ban list", player_bans);
         let ip_bans = self
-            .save_list_locked(BANNED_IPS_FILE, |state| &mut state.ip_bans)
+            .save_list_locked(&paths.banned_ips, |state| &mut state.ip_bans)
             .await;
         outcome.record("IP ban list", ip_bans);
         outcome
@@ -336,7 +376,7 @@ impl AccessControl {
 
     async fn save_list_locked<K>(
         &self,
-        path: &str,
+        path: &Path,
         list: impl Fn(&mut AccessControlState) -> &mut BanList<K>,
     ) -> io::Result<()>
     where
@@ -350,15 +390,16 @@ impl AccessControl {
         let Some((revision, content)) = pending else {
             return Ok(());
         };
-        let file_path = Path::new(path);
-        if let Some(parent) = file_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            async_fs::create_dir_all(parent)
-                .await
-                .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            async_fs::create_dir_all(parent).await.map_err(|error| {
+                io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+            })?;
         }
-        atomic_file::write(file_path, content.as_bytes())
+        atomic_file::write(path, content.as_bytes())
             .await
-            .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
+            .map_err(|error| {
+                io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+            })?;
         list(&mut self.state.write()).mark_saved(revision);
         Ok(())
     }

@@ -384,7 +384,7 @@ async fn generate_pregen(
     let mut last_completed = 0usize;
     let mut completed = 0usize;
     let mut unload_backpressure = false;
-    let mut peak_unloading_chunks = 0usize;
+    let mut peak_unload_backlog = 0usize;
 
     log::info!(
         "Pregeneration windowing: {window_size}x{window_size} region-aligned chunks, target {target_in_flight} in-flight, dependency halo {FULL_DEPENDENCY_RADIUS} chunks",
@@ -404,7 +404,7 @@ async fn generate_pregen(
             return Err(PregenError::Cancelled);
         }
 
-        step_pregen_scheduling(world, &mut unload_backpressure, &mut peak_unloading_chunks);
+        step_pregen_scheduling(world, &mut unload_backpressure, &mut peak_unload_backlog);
 
         for active in &mut active_windows {
             match active.poll() {
@@ -431,7 +431,7 @@ async fn generate_pregen(
             release_unneeded_completed_windows(&mut active_windows, pending_windows.front());
 
         if windows_changed {
-            step_pregen_scheduling(world, &mut unload_backpressure, &mut peak_unloading_chunks);
+            step_pregen_scheduling(world, &mut unload_backpressure, &mut peak_unload_backlog);
         }
 
         if completed == total {
@@ -460,8 +460,8 @@ async fn generate_pregen(
     }
 
     release_all_windows(world, &mut active_windows);
-    peak_unloading_chunks = peak_unloading_chunks.max(pregen_unload_backlog(world));
-    log::info!("Pregeneration peak unload backlog: {peak_unloading_chunks} chunks");
+    peak_unload_backlog = peak_unload_backlog.max(pregen_unload_backlog(world));
+    log::info!("Pregeneration peak unload backlog: {peak_unload_backlog} chunks");
     Ok(())
 }
 
@@ -503,33 +503,38 @@ fn log_pregen_progress(
 fn step_pregen_scheduling(
     world: &Arc<World>,
     unload_backpressure: &mut bool,
-    peak_unloading_chunks: &mut usize,
+    peak_unload_backlog: &mut usize,
 ) {
     world.chunk_map.broadcast_changed_chunks();
     world.chunk_map.advance_scheduling();
     world.process_pending_entity_loads();
     world.process_entity_unloads();
-    let unloading = pregen_unload_backlog(world);
-    *peak_unloading_chunks = (*peak_unloading_chunks).max(unloading);
-    if *unload_backpressure && unloading <= PREGEN_UNLOAD_BACKPRESSURE_LOW {
+    let unload_backlog = pregen_unload_backlog(world);
+    *peak_unload_backlog = (*peak_unload_backlog).max(unload_backlog);
+    if *unload_backpressure && unload_backlog <= PREGEN_UNLOAD_BACKPRESSURE_LOW {
         *unload_backpressure = false;
         log::info!(
-            "Pregen unload backpressure released: unloading_chunks={unloading}, low_watermark={PREGEN_UNLOAD_BACKPRESSURE_LOW}",
+            "Pregen unload backpressure released: unload_backlog={unload_backlog}, low_watermark={PREGEN_UNLOAD_BACKPRESSURE_LOW}",
         );
-    } else if !*unload_backpressure && unloading >= PREGEN_UNLOAD_BACKPRESSURE_HIGH {
+    } else if !*unload_backpressure && unload_backlog >= PREGEN_UNLOAD_BACKPRESSURE_HIGH {
         *unload_backpressure = true;
         log::info!(
-            "Pregen unload backpressure active: unloading_chunks={unloading}, high_watermark={PREGEN_UNLOAD_BACKPRESSURE_HIGH}, low_watermark={PREGEN_UNLOAD_BACKPRESSURE_LOW}",
+            "Pregen unload backpressure active: unload_backlog={unload_backlog}, high_watermark={PREGEN_UNLOAD_BACKPRESSURE_HIGH}, low_watermark={PREGEN_UNLOAD_BACKPRESSURE_LOW}",
         );
     }
 }
 
 fn pregen_unload_backlog(world: &World) -> usize {
-    world
+    let terrain_backlog = world
         .chunk_map
         .unloading_chunks
         .len()
-        .max(world.entity_manager().chunks_to_unload_len())
+        .saturating_add(world.chunk_map.storage.queued_saves_len());
+    let entity_backlog = world
+        .entity_manager()
+        .chunks_to_unload_len()
+        .saturating_add(world.entity_store.queued_saves_len());
+    terrain_backlog.max(entity_backlog)
 }
 
 fn total_chunks(side_length: i32) -> usize {
@@ -775,6 +780,104 @@ mod tests {
         );
 
         release_all_windows(&world, &mut reloaded_windows);
+        world
+            .chunk_map
+            .chunk_runtime
+            .block_on(save_and_close_world(&world));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pregen_unload_backlog_counts_queued_terrain_and_entity_saves() {
+        use std::{
+            fs, process,
+            sync::atomic::{AtomicU64, Ordering},
+        };
+
+        use steel_utils::version::DATA_VERSION;
+
+        use crate::{
+            chunk_saver::{
+                PersistentChunk, PersistentEntity, PersistentLightData, PreparedChunkSave,
+            },
+            test_support::{fresh_disk_test_world, save_and_close_world},
+        };
+
+        static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+        let dir = env::temp_dir().join(format!(
+            "steel-pregen-queued-backlog-{}-{}",
+            process::id(),
+            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let world =
+            fresh_disk_test_world("pregen_queued_backlog", dir.to_string_lossy().into_owned());
+        let terrain_pos = ChunkPos::new(0, 0);
+        let entity_pos_a = ChunkPos::new(1, 0);
+        let entity_pos_b = ChunkPos::new(2, 0);
+
+        assert_eq!(pregen_unload_backlog(&world), 0);
+
+        world.chunk_map.storage.queue_save(PreparedChunkSave {
+            pos: terrain_pos,
+            status: ChunkStatus::StructureStarts,
+            persistent: PersistentChunk {
+                data_version: DATA_VERSION,
+                structure_starts: Vec::new(),
+                inhabited_time: 0,
+                block_states: Vec::new(),
+                biomes: Vec::new(),
+                sections: Vec::new(),
+                noise_biomes: Vec::new(),
+                block_entities: Vec::new(),
+                entities: Vec::new(),
+                block_ticks: Vec::new(),
+                fluid_ticks: Vec::new(),
+                heightmaps: Vec::new(),
+                light: PersistentLightData::default(),
+                postprocessing: Vec::new(),
+                structure_references: Vec::new(),
+            },
+        });
+        assert!(world.chunk_map.unloading_chunks.is_empty());
+        assert_eq!(pregen_unload_backlog(&world), 1);
+
+        let sample_entity = |uuid_byte| PersistentEntity {
+            entity_type: Identifier::vanilla_static("pig"),
+            uuid: [uuid_byte; 16],
+            pos: [0.5, 64.0, 0.5],
+            nbt_data: Vec::new(),
+            passengers: Vec::new(),
+        };
+        assert!(
+            world
+                .entity_store
+                .queue_save(entity_pos_a, vec![sample_entity(1)])
+        );
+        assert!(
+            world
+                .entity_store
+                .queue_save(entity_pos_b, vec![sample_entity(2)])
+        );
+        assert_eq!(world.entity_manager().chunks_to_unload_len(), 0);
+        assert_eq!(pregen_unload_backlog(&world), 2);
+
+        world
+            .entity_store
+            .write_queued_sync(entity_pos_a)
+            .expect("first entity column should write");
+        world
+            .entity_store
+            .write_queued_sync(entity_pos_b)
+            .expect("second entity column should write");
+        assert_eq!(pregen_unload_backlog(&world), 1);
+
+        world
+            .chunk_map
+            .storage
+            .write_queued_sync(terrain_pos)
+            .expect("terrain chunk should write");
+        assert_eq!(pregen_unload_backlog(&world), 0);
+
         world
             .chunk_map
             .chunk_runtime

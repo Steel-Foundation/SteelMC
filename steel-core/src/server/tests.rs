@@ -60,13 +60,14 @@ use super::known_players::{
 use super::player_admission::{PendingPlayerJoin, PlayerAdmissionState};
 use super::service_keys::CONNECT_TIMEOUT as SERVICE_KEY_CONNECT_TIMEOUT;
 use super::{
-    CancellationToken, ChunkSender, CommandRequest, DomainPlayerData, DomainPlayerState,
-    EnderPearlRestoreJob, FxHashMap, KnownPlayerCacheState, KnownPlayers, PersistentEnderPearl,
-    PersistentEntity, PersistentPlayerData, PersistentRootVehicle, PreparedSpawn,
-    RootVehicleRestoreJob, Server, SyncMutex, TabListTickStats, UnpreparedDomainPlayerData,
-    UnpreparedDomainPlayerState, WorldEntry, can_entity_return_from_end_to_overworld,
-    cap_positive_thread_count, is_allowed_to_enter_portal_target, is_end_return_transition,
-    offline_uuid, portal_entity_still_valid, test_server_with_worlds_and_config,
+    AccessControl, CancellationToken, ChunkSender, CommandRequest, DomainPlayerData,
+    DomainPlayerState, EnderPearlRestoreJob, FxHashMap, KnownPlayerCacheState, KnownPlayers,
+    PersistentEnderPearl, PersistentEntity, PersistentPlayerData, PersistentRootVehicle,
+    PreparedSpawn, RootVehicleRestoreJob, Server, SyncMutex, TabListTickStats,
+    UnpreparedDomainPlayerData, UnpreparedDomainPlayerState, WorldEntry,
+    can_entity_return_from_end_to_overworld, cap_positive_thread_count,
+    is_allowed_to_enter_portal_target, is_end_return_transition, offline_uuid,
+    portal_entity_still_valid, test_server_with_worlds_and_config,
     validate_player_permission_group_update,
 };
 use crate::behavior::init_behaviors;
@@ -4473,7 +4474,7 @@ default = true
     let mut config = RuntimeConfig::clone(&test_runtime_config());
     config.services_server = Some(services_server.to_owned());
 
-    Server::new(
+    Server::new_with_access_control(
         Arc::clone(runtime),
         CancellationToken::new(),
         config,
@@ -4482,6 +4483,7 @@ default = true
             PermissionGroupsConfig::default(),
             PermissionCollectionsConfig::default(),
         ),
+        AccessControl::in_dir(save_root.join("config")),
         "test",
     )
     .await
