@@ -90,7 +90,9 @@ impl SkyLightPropagationContext<'_, '_, '_> {
 
         let (increment_x, increment_z, start_x, start_z) =
             Self::neighbor_edge_scan(chunk_pos, direction);
-        let directions = LightDirectionSet::only(direction.opposite());
+        let opposite = direction.opposite();
+        let (offset_x, _, offset_z) = opposite.offset();
+        let directions = LightDirectionSet::only(opposite);
         let flags = LightQueueFlags::EMPTY.with(LightQueueFlags::HAS_SIDED_TRANSPARENT_BLOCKS);
 
         let min_y = section_y << 4;
@@ -107,7 +109,15 @@ impl SkyLightPropagationContext<'_, '_, '_> {
                 };
                 let level = self.light.get(source_block);
                 if level > 1 {
-                    self.enqueue_increase(source_pos, level, directions, flags);
+                    let target_pos = BlockPos::new(x + offset_x, y, z + offset_z);
+                    let can_raise = self
+                        .layout
+                        .cached_block(target_pos)
+                        .and_then(|target| self.light.get_if_non_missing(target))
+                        .is_some_and(|own_level| own_level < level - 1);
+                    if can_raise {
+                        self.enqueue_increase(source_pos, level, directions, flags);
+                    }
                 }
                 x += increment_x;
                 z += increment_z;
