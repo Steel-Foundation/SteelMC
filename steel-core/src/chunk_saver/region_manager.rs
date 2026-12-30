@@ -116,6 +116,10 @@ impl RegionManager {
         self.queue.take_due_retries()
     }
 
+    pub(super) fn queued_saves_len(&self) -> usize {
+        self.queue.len()
+    }
+
     fn encode_chunk(prepared: &PreparedChunkSave) -> io::Result<(Vec<u8>, u8)> {
         let has_structures = prepared
             .persistent

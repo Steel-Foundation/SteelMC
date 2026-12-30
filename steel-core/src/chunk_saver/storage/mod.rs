@@ -516,6 +516,15 @@ impl ChunkStorage {
         }
     }
 
+    /// Returns how many chunk snapshots are queued or in flight waiting to finish writing.
+    #[must_use]
+    pub fn queued_saves_len(&self) -> usize {
+        match self {
+            Self::Disk(rm) => rm.queued_saves_len(),
+            Self::RamOnly(_) => 0,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn save_chunk_data_sync(&self, copy: PreparedChunkSave) -> io::Result<()> {
         let pos = copy.pos;
