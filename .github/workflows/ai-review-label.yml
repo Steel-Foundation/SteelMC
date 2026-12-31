@@ -1,0 +1,55 @@
+name: AI review label
+
+# Greptile only reviews PRs that carry the label below (see `labels` in greptile.json).
+on:
+  pull_request_target:
+    types: [opened, edited, reopened]
+
+permissions:
+  pull-requests: write
+
+# Quick successive description edits: only the latest one decides.
+concurrency:
+  group: ai-review-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync ai-review label from "Skip AI review" checkbox
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const LABEL = { name: "ai-review", color: "1a74c7" };
+            const SKIP_CHECKED = /^\s*-\s*\[\s*[xX]\s*\]\s*Skip AI review\s*$/m;
+
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+            const issue_number = pr.number;
+            const skip = SKIP_CHECKED.test(pr.body || "");
+
+            const current = await github.paginate(github.rest.issues.listLabelsOnIssue, {
+              owner, repo, issue_number,
+            });
+            const existing = current.find(l => l.name.toLowerCase() === LABEL.name);
+
+            if (skip) {
+              if (existing) {
+                await github.rest.issues.removeLabel({
+                  owner, repo, issue_number, name: existing.name,
+                });
+              }
+              return;
+            }
+            if (existing) return;
+
+            try {
+              await github.rest.issues.getLabel({ owner, repo, name: LABEL.name });
+            } catch (e) {
+              if (e.status !== 404) throw e;
+              await github.rest.issues.createLabel({ owner, repo, ...LABEL });
+            }
+            await github.rest.issues.addLabels({
+              owner, repo, issue_number, labels: [LABEL.name],
+            });
