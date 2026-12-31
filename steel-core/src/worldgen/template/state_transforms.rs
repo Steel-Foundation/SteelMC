@@ -1,6 +1,6 @@
 use super::{
     BlockPos, BlockPropertyDirection, BlockRef, BlockStateId, BlockTag, Direction, Registry,
-    Rotation, StructureMirror, StructureTemplate, TaggedRegistryExt as _, vanilla_blocks,
+    Rotation, StructureMirror, StructureTemplate, vanilla_blocks,
 };
 
 impl StructureTemplate {
