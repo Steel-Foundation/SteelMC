@@ -2,7 +2,7 @@ use std::slice;
 
 use serde::Deserialize;
 
-use crate::loot_tables::{
+use crate::compiler::{
     Compiler, TokenStream, ident,
     model::{CompileCondition, HolderSet, ItemPredicate, StateProperties},
     quote,

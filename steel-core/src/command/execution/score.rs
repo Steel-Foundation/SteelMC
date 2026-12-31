@@ -1,9 +1,9 @@
 //! Deferred scoreboard command arguments.
 
+use steel_utils::range::IntRange;
+use steel_utils::translations;
 use text_components::{TextComponent, translation::Translation};
 use uuid::Uuid;
-
-use steel_utils::translations;
 
 use super::{CommandArgumentSource, CommandSource};
 use crate::command::brigadier::{
@@ -61,33 +61,6 @@ impl ScoreHolderArgument {
             },
         };
         Ok(holders)
-    }
-}
-
-/// Inclusive integer bounds used by vanilla range arguments.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct IntRange {
-    minimum: Option<i32>,
-    maximum: Option<i32>,
-}
-
-impl IntRange {
-    const fn new(minimum: Option<i32>, maximum: Option<i32>) -> Self {
-        Self { minimum, maximum }
-    }
-
-    pub(crate) const fn matches(self, value: i32) -> bool {
-        if let Some(minimum) = self.minimum
-            && value < minimum
-        {
-            return false;
-        }
-        if let Some(maximum) = self.maximum
-            && value > maximum
-        {
-            return false;
-        }
-        true
     }
 }
 

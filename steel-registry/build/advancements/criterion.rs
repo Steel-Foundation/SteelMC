@@ -21,7 +21,10 @@ pub(crate) struct CriterionJson {
 impl ToTokens for CriterionJson {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         tokens.extend(quote! {
-            Box::new(Criterion::<ImpossibleInstance, ImpossibleTrigger>::default()) as Box<dyn AnyCriterion> // TODO when predicate are implemented
+            crate::advancement::criterion::Criterion::new(
+                &crate::advancement::criterion::IMPOSSIBLE_TRIGGER,
+                crate::advancement::criterion::ImpossibleTrigger,
+            ) // TODO when predicate are implemented
         });
     }
 }

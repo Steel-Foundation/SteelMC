@@ -9,6 +9,7 @@ mod behavior_registry;
 mod block_data;
 mod container;
 mod context;
+mod context_params;
 mod dynamic_drops;
 mod enchanting;
 mod entries;
@@ -36,6 +37,11 @@ pub use async_entries::AsyncLootCandidate;
 pub use behavior_registry::{LootTableAsyncFunction, LootTableBehaviorRegistry, LootTableFunction};
 pub use container::GeneratedLoot;
 pub use context::*;
+pub use context_params::{
+    ContextKey, ContextKeySet, ContextKeySetBuilder, ContextKeySetError, ContextMap,
+    ContextMapBuilder, ContextParam, ContextValidationError, ErasedContextKey, MissingParameter,
+    loot_context_param_sets, loot_context_params,
+};
 pub use dynamic_drops::DynamicDrops;
 pub use entries::LootCandidate;
 pub(crate) use lifecycle::LootLifecycle;

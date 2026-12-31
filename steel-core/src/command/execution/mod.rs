@@ -52,7 +52,7 @@ pub(crate) use runtime::{
     SteelCommandContext, SteelCommandRuntime, SteelContextChain, SteelExecutor, SteelModifier,
     SteelSuggestionContext, argument, literal,
 };
-pub(crate) use score::{IntRange, ScoreHolderArgument, ScoreHolderWildcard};
+pub(crate) use score::{ScoreHolderArgument, ScoreHolderWildcard};
 #[cfg(test)]
 pub(crate) use selector::parse_entity_selector_text;
 pub(crate) use source::{

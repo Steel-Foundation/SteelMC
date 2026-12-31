@@ -16,6 +16,7 @@ use steel_utils as _;
 mod blocks;
 mod candle_cakes;
 mod common;
+mod compiler;
 mod entities;
 mod fire_flammables;
 mod items;
@@ -27,6 +28,7 @@ mod worldgen_spawns;
 
 const DATAPACK_ROOT: &str = "../steel-utils/build_assets/builtin_datapacks/minecraft";
 
+mod criterion;
 mod permissions_group;
 
 #[derive(Debug, Deserialize)]

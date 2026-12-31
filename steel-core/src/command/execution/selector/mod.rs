@@ -243,36 +243,6 @@ impl FloatRange {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct IntRange {
-    min: Option<i32>,
-    max: Option<i32>,
-}
-
-impl IntRange {
-    #[cfg(test)]
-    const fn exactly(value: i32) -> Self {
-        Self {
-            min: Some(value),
-            max: Some(value),
-        }
-    }
-
-    const fn matches(self, value: i32) -> bool {
-        if let Some(min) = self.min
-            && value < min
-        {
-            return false;
-        }
-        if let Some(max) = self.max
-            && value > max
-        {
-            return false;
-        }
-        true
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 struct InvertableOptionState {
     positive_seen: bool,
@@ -447,6 +417,7 @@ mod suggestions;
 
 use model::create_delta_aabb;
 pub(crate) use parser::*;
+use steel_utils::range::IntRange;
 pub(crate) use suggestions::*;
 
 #[cfg(test)]

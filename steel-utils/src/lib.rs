@@ -48,6 +48,8 @@ pub mod uuid_ext;
 /// `HeightProvider`, `FloatProvider`).
 pub mod value_providers;
 
+pub mod range;
+
 #[rustfmt::skip]
 #[path = "generated/vanilla_translations/ids.rs"]
 #[expect(missing_docs, warnings)]
@@ -64,7 +66,6 @@ pub mod entity_events;
 #[path = "generated/version.rs"]
 #[expect(missing_docs, warnings)]
 pub mod version;
-
 /// The Minecraft version this server supports.
 pub const MC_VERSION: &str = version::MINECRAFT_VERSION;
 

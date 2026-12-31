@@ -443,7 +443,7 @@ fn looting_uses_attacker_equipment_and_limits_the_final_count() {
             let mut ctx = LootContext::new(&mut rng).with_tool(&tool);
             ctx.tables = Some(&tables);
             if with_attacker {
-                ctx = ctx.with_killer_entity(entity_loot_ref(attacker.as_ref(), equipment));
+                ctx = ctx.with_attacking_entity(entity_loot_ref(attacker.as_ref(), equipment));
             }
             assert_eq!(
                 ctx.attacker_enchantment_level(&vanilla_enchantments::LOOTING.key),

@@ -1,3 +1,5 @@
+use std::ops::{Deref, DerefMut};
+
 use glam::DVec3;
 
 use steel_registry::{
@@ -7,7 +9,7 @@ use steel_registry::{
 use steel_utils::{BlockStateId, Identifier, random::Random};
 
 use super::visitation::LootVisitation;
-use super::{DynamicDrops, LootTableBehaviorRegistry, OperationError, OperationResult};
+use super::{ContextMap, DynamicDrops, LootTableBehaviorRegistry, OperationError, OperationResult};
 use crate::entity::EntityCast;
 use crate::entity::Living;
 use crate::{block_entity::BlockEntity, entity::Entity, world::World};
@@ -38,41 +40,29 @@ pub struct LootContext<'a> {
     pub(super) visited: LootVisitation,
     /// Optional callable registry override, useful for custom compiled tables.
     pub tables: Option<&'a LootTableBehaviorRegistry>,
-    /// Luck value (e.g., from Luck of the Sea enchantment).
-    pub luck: f32,
-    /// Whether this caller permits item modifiers to attach an additional trade cost.
-    pub additional_cost_component_allowed: bool,
-    /// The block state being broken (for block loot tables).
-    pub block_state: Option<BlockStateId>,
-    /// The tool used to break the block.
-    pub tool: Option<&'a ItemStack>,
-    /// Explosion radius if caused by an explosion.
-    pub explosion_radius: Option<f32>,
+    /// Vanilla context parameters, dereferenced so `ctx.origin` etc. still work.
+    pub params: ContextMap<'a>,
     /// Whether the entity was killed by a player.
     pub killed_by_player: bool,
-
-    /// World position where the loot is generated (block position or entity death location).
-    pub origin: Option<DVec3>,
     /// Current game time in ticks (for `TimeCheck` condition).
     pub game_time: Option<i64>,
     /// Current weather state.
     pub weather: Option<WeatherState>,
-    /// The entity being looted (the killed mob, block entity owner, etc.).
-    /// Snapshot and live capability access for entity predicates.
-    pub this_entity: Option<EntityRef<'a>>,
-    /// The entity that killed `this_entity` (for mob loot tables).
-    pub killer_entity: Option<EntityRef<'a>>,
-    /// The direct attacker entity (e.g., arrow, not the player who shot it).
-    pub direct_killer_entity: Option<EntityRef<'a>>,
-    /// The player who dealt the final damage (may be different from killer).
-    pub last_damage_player: Option<EntityRef<'a>>,
-    /// Damage source information for entity deaths.
-    pub damage_source: Option<DamageSourceInfo<'a>>,
-    /// Block entity reference for container/block loot.
-    pub block_entity: Option<&'a dyn BlockEntity>,
-    /// The entity interacting with a block/entity (e.g., player opening a chest).
-    pub interacting_entity: Option<EntityRef<'a>>,
     dynamic_drops: Option<&'a DynamicDrops<'a>>,
+}
+
+impl<'a> Deref for LootContext<'a> {
+    type Target = ContextMap<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.params
+    }
+}
+
+impl<'a> DerefMut for LootContext<'a> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.params
+    }
 }
 
 /// Weather state for `WeatherCheck` condition.
@@ -184,22 +174,26 @@ impl<'a> LootContext<'a> {
             rng,
             visited: LootVisitation::default(),
             tables: None,
-            luck: 0.0,
-            additional_cost_component_allowed: false,
-            block_state: None,
-            tool: None,
-            explosion_radius: None,
+            params: ContextMap::default(),
             killed_by_player: false,
-            origin: None,
             game_time: None,
             weather: None,
-            this_entity: None,
-            killer_entity: None,
-            direct_killer_entity: None,
-            last_damage_player: None,
-            damage_source: None,
-            block_entity: None,
-            interacting_entity: None,
+            dynamic_drops: None,
+        }
+    }
+
+    /// Creates a loot context from an already validated parameter map.
+    #[must_use]
+    pub fn from_params(params: ContextMap<'a>, rng: &'a mut (dyn Random + Send)) -> Self {
+        Self {
+            world: None,
+            rng,
+            visited: LootVisitation::default(),
+            tables: None,
+            params,
+            killed_by_player: false,
+            game_time: None,
+            weather: None,
             dynamic_drops: None,
         }
     }
@@ -226,21 +220,21 @@ impl<'a> LootContext<'a> {
     /// Set the luck value.
     #[must_use]
     pub const fn with_luck(mut self, luck: f32) -> Self {
-        self.luck = luck;
+        self.params.luck = luck;
         self
     }
 
     /// Set the block state.
     #[must_use]
     pub const fn with_block_state(mut self, state: BlockStateId) -> Self {
-        self.block_state = Some(state);
+        self.params.block_state = Some(state);
         self
     }
 
     /// Set the tool used.
     #[must_use]
     pub const fn with_tool(mut self, tool: &'a ItemStack) -> Self {
-        self.tool = Some(tool);
+        self.params.tool = Some(tool);
         self
     }
 
@@ -249,7 +243,7 @@ impl<'a> LootContext<'a> {
     /// Set the explosion radius.
     #[must_use]
     pub const fn with_explosion(mut self, radius: f32) -> Self {
-        self.explosion_radius = Some(radius);
+        self.params.explosion_radius = Some(radius);
         self
     }
 
@@ -263,7 +257,7 @@ impl<'a> LootContext<'a> {
     /// Set the world origin position.
     #[must_use]
     pub const fn with_origin(mut self, origin: DVec3) -> Self {
-        self.origin = Some(origin);
+        self.params.origin = Some(origin);
         self
     }
 
@@ -284,49 +278,49 @@ impl<'a> LootContext<'a> {
     /// Set the entity being looted.
     #[must_use]
     pub const fn with_this_entity(mut self, entity: EntityRef<'a>) -> Self {
-        self.this_entity = Some(entity);
+        self.params.this_entity = Some(entity);
         self
     }
 
-    /// Set the killer entity.
+    /// Set the attacking entity (vanilla `attacking_entity`).
     #[must_use]
-    pub const fn with_killer_entity(mut self, entity: EntityRef<'a>) -> Self {
-        self.killer_entity = Some(entity);
+    pub const fn with_attacking_entity(mut self, entity: EntityRef<'a>) -> Self {
+        self.params.attacking_entity = Some(entity);
         self
     }
 
-    /// Set the direct killer entity (e.g., projectile).
+    /// Set the direct attacking entity (vanilla `direct_attacking_entity`, e.g., projectile).
     #[must_use]
-    pub const fn with_direct_killer_entity(mut self, entity: EntityRef<'a>) -> Self {
-        self.direct_killer_entity = Some(entity);
+    pub const fn with_direct_attacking_entity(mut self, entity: EntityRef<'a>) -> Self {
+        self.params.direct_attacking_entity = Some(entity);
         self
     }
 
     /// Set the player who dealt the final damage.
     #[must_use]
     pub const fn with_last_damage_player(mut self, entity: EntityRef<'a>) -> Self {
-        self.last_damage_player = Some(entity);
+        self.params.last_damage_player = Some(entity);
         self
     }
 
     /// Set the damage source information.
     #[must_use]
     pub const fn with_damage_source(mut self, damage_source: DamageSourceInfo<'a>) -> Self {
-        self.damage_source = Some(damage_source);
+        self.params.damage_source = Some(damage_source);
         self
     }
 
     /// Set the block entity reference.
     #[must_use]
     pub const fn with_block_entity(mut self, block_entity: &'a dyn BlockEntity) -> Self {
-        self.block_entity = Some(block_entity);
+        self.params.block_entity = Some(block_entity);
         self
     }
 
     /// Set the interacting entity (e.g., player opening a chest).
     #[must_use]
     pub const fn with_interacting_entity(mut self, entity: EntityRef<'a>) -> Self {
-        self.interacting_entity = Some(entity);
+        self.params.interacting_entity = Some(entity);
         self
     }
 
@@ -341,11 +335,11 @@ impl<'a> LootContext<'a> {
     #[must_use]
     pub const fn get_entity(&self, target: LootContextEntity) -> Option<EntityRef<'a>> {
         match target {
-            LootContextEntity::This => self.this_entity,
-            LootContextEntity::Killer => self.killer_entity,
-            LootContextEntity::DirectKiller => self.direct_killer_entity,
-            LootContextEntity::KillerPlayer => self.last_damage_player,
-            LootContextEntity::Interacting => self.interacting_entity,
+            LootContextEntity::This => self.params.this_entity,
+            LootContextEntity::Killer => self.params.attacking_entity,
+            LootContextEntity::DirectKiller => self.params.direct_attacking_entity,
+            LootContextEntity::KillerPlayer => self.params.last_damage_player,
+            LootContextEntity::Interacting => self.params.interacting_entity,
         }
     }
 }
@@ -362,11 +356,16 @@ impl LootContext<'_> {
     /// Enchantment level over the attacking living entity's applicable equipment slots.
     #[must_use]
     pub fn attacker_enchantment_level(&self, key: &Identifier) -> i32 {
-        if let Some(equipment) = self.killer_entity.and_then(|entity| entity.equipment) {
+        if let Some(equipment) = self
+            .params
+            .attacking_entity
+            .and_then(|entity| entity.equipment)
+        {
             return equipment.get_enchantment_level(key);
         }
         let Some(entity) = self
-            .killer_entity
+            .params
+            .attacking_entity
             .and_then(|entity| entity.entity)
             .and_then(EntityCast::cast::<Living<'_>>)
         else {

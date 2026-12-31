@@ -6,8 +6,8 @@ use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 use serde::de::DeserializeOwned;
 
-use super::{Compiler, collect, numbers::NumberProvider};
-use crate::DATAPACK_ROOT;
+use super::{Compiler, collect};
+use crate::{DATAPACK_ROOT, compiler::numbers::NumberProvider};
 
 pub(super) fn build(compiler: &mut Compiler) -> TokenStream {
     let ints = entries(compiler, "context_int_provider", Compiler::int_provider);

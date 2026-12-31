@@ -44,5 +44,6 @@ pub const GIT_HASH: &str = env!("GIT_HASH");
 /// The short hash of the commit this build was made from.
 pub const GIT_HASH_SHORT: &str = env!("GIT_HASH_SHORT");
 
+mod advancement;
 /// Compiled loot generation and container filling.
 pub mod loot;

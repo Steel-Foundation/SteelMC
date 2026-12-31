@@ -1,20 +1,13 @@
 //! Transpiles extracted vanilla loot tables into Rust control flow.
 use std::{
-    collections::BTreeSet,
     fs,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::{Path, PathBuf},
 };
 
-use heck::ToShoutySnakeCase;
-use proc_macro2::{Ident, Span, TokenStream};
-use quote::{format_ident, quote};
-use serde::de::DeserializeOwned;
-
-use crate::DATAPACK_ROOT;
+use crate::{DATAPACK_ROOT, compiler::Compiler};
 use model::LootTable;
 
-mod conditions;
 mod entries;
 mod location_test_tables;
 mod metadata;
@@ -22,101 +15,12 @@ mod model;
 mod modifiers;
 mod name_test_tables;
 mod number_registries;
-mod numbers;
-mod predicates;
 mod requirements;
 mod test_tables;
 
-/// Build-time compiler state. No JSON or executable AST is shipped to the server.
-#[derive(Default)]
-struct Compiler {
-    resumable: bool,
-    definitions: TokenStream,
-    next_id: usize,
-    reference_stack: BTreeSet<PathBuf>,
-}
+pub(super) use crate::compiler::{Ident, TokenStream, ident, identifier, quote};
 
 impl Compiler {
-    fn call(&self, expression: TokenStream) -> TokenStream {
-        if self.resumable {
-            quote! { #expression.await }
-        } else {
-            expression
-        }
-    }
-
-    fn continuation(&self, body: TokenStream) -> TokenStream {
-        if self.resumable {
-            quote! { Box::pin(async move { #body }) }
-        } else {
-            quote! {{ #body }}
-        }
-    }
-
-    fn emit(&self, item: TokenStream) -> TokenStream {
-        if self.resumable {
-            quote! { output.emit(ctx, #item).await }
-        } else {
-            quote! { output(ctx, #item) }
-        }
-    }
-
-    fn output_function(&mut self, name: &Ident, body: TokenStream) {
-        let definition = if self.resumable {
-            quote! { pub(super) fn #name<'a>(ctx: &'a mut LootContext<'_>, output: &'a mut dyn LootOutput) -> LootFuture<'a> { Box::pin(async move { #body }) } }
-        } else {
-            quote! { fn #name(ctx: &mut LootContext<'_>, output: &mut LootOutput<'_>) -> OperationResult<()> { #body } }
-        };
-        self.definitions.extend(definition);
-    }
-
-    fn decorated_output(&self, modifier: &Ident, body: TokenStream) -> TokenStream {
-        if self.resumable {
-            quote! {
-                let modifiers: [LootModifier; 1] = [#modifier];
-                let mut modified = ModifiedLootOutput::new(output, &modifiers);
-                let output: &mut dyn LootOutput = &mut modified;
-                #body
-            }
-        } else {
-            quote! { with_modifier(ctx, output, #modifier, |ctx, output| { #body }) }
-        }
-    }
-
-    fn read_input<T: DeserializeOwned>(path: &Path) -> T {
-        let source = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        serde_json::from_str(&source).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-    }
-
-    fn with_reference<T: DeserializeOwned, R>(
-        &mut self,
-        directory: &str,
-        key: &str,
-        compile: impl FnOnce(&mut Self, &T) -> R,
-    ) -> R {
-        let path = key
-            .strip_prefix("minecraft:")
-            .unwrap_or_else(|| panic!("Non-vanilla {directory} reference {key}"));
-        let path = Path::new(DATAPACK_ROOT)
-            .join(directory)
-            .join(format!("{path}.json"));
-        assert!(
-            self.reference_stack.insert(path.clone()),
-            "Recursive reference {}",
-            path.display()
-        );
-        let input = Self::read_input(&path);
-        let result = compile(self, &input);
-        self.reference_stack.remove(&path);
-        result
-    }
-
-    fn name(&mut self, prefix: &str) -> Ident {
-        let id = self.next_id;
-        self.next_id += 1;
-        format_ident!("{prefix}_{id}")
-    }
-
     fn table(&mut self, table: &LootTable) -> Ident {
         let pools = table
             .pools
@@ -162,10 +66,7 @@ pub(crate) fn build() -> TokenStream {
         })
         .collect::<Vec<_>>();
     let mut direct = Compiler::default();
-    let mut resumable = Compiler {
-        resumable: true,
-        ..Compiler::default()
-    };
+    let mut resumable = Compiler::resumable();
     let mut paired_registrations = Vec::new();
     let mut async_registrations = Vec::new();
     for ((key, table), path) in inputs.iter().zip(paths.iter()) {
@@ -235,17 +136,4 @@ fn collect(root: &Path, paths: &mut Vec<PathBuf>) {
             paths.push(path);
         }
     }
-}
-
-fn ident(key: &str) -> Ident {
-    let key = key.strip_prefix("minecraft:").unwrap_or(key);
-    Ident::new(
-        &key.replace(['/', '.'], "_").to_shouty_snake_case(),
-        Span::call_site(),
-    )
-}
-
-fn identifier(key: &str) -> TokenStream {
-    let (namespace, path) = key.split_once(':').unwrap_or(("minecraft", key));
-    quote! { steel_utils::Identifier::new_static(#namespace, #path) }
 }

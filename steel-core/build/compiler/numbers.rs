@@ -9,7 +9,7 @@ use serde::{
 use super::{Compiler, TokenStream, conditions::Condition, model::Holder, quote};
 
 impl Compiler {
-    pub(super) fn int_provider(&mut self, provider: &ContextIntProvider) -> TokenStream {
+    pub(crate) fn int_provider(&mut self, provider: &ContextIntProvider) -> TokenStream {
         match provider {
             NumberProvider::Constant(value) => quote! { #value },
             NumberProvider::Reference(key) => {
@@ -18,7 +18,7 @@ impl Compiler {
             NumberProvider::Inline(function) => function.compile(self),
         }
     }
-    pub(super) fn float_provider(&mut self, provider: &ContextFloatProvider) -> TokenStream {
+    pub(crate) fn float_provider(&mut self, provider: &ContextFloatProvider) -> TokenStream {
         // TODO: Preserve vanilla's distinct unsafe, finite-or-zero, and throwing
         // float-provider evaluation semantics at their respective call sites.
         match provider {
@@ -242,12 +242,12 @@ impl CompileLevelBasedFunction for LinearLevelBasedValue {
 }
 
 #[enum_dispatch]
-pub(super) trait CompileLevelBasedFunction {
+pub(crate) trait CompileLevelBasedFunction {
     fn compile(&self) -> TokenStream;
 }
 
 #[enum_dispatch]
-pub(super) trait CompileNumberProvider {
+pub(crate) trait CompileNumberProvider {
     fn compile(&self, compiler: &mut Compiler) -> TokenStream;
 }
 

@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use crate::loot_tables::{
+use crate::compiler::{
     Compiler, TokenStream,
     model::{CompileCondition, DamageSourcePredicate, EntityPredicate, EntityTarget},
     quote,

@@ -1,0 +1,995 @@
+[
+  {
+    "id": "minecraft:allay_drop_item_on_block",
+    "fields": [
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "location"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:any_block_use",
+    "fields": [
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "location"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:avoid_vibration",
+    "fields": []
+  },
+  {
+    "id": "minecraft:bee_nest_destroyed",
+    "fields": [
+      {
+        "type": "HolderSet",
+        "optional": true,
+        "args": [
+          {
+            "type": "Block",
+            "optional": false
+          }
+        ],
+        "name": "block"
+      },
+      {
+        "type": "StatePropertiesPredicate",
+        "optional": true,
+        "name": "state"
+      },
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "item"
+      },
+      {
+        "type": "MinMaxBounds.Ints",
+        "optional": false,
+        "name": "beesInside"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:bred_animals",
+    "fields": [
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "parent"
+      },
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "partner"
+      },
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "child"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:brewed_potion",
+    "fields": [
+      {
+        "type": "PotionsPredicate",
+        "optional": true,
+        "name": "potion"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:changed_dimension",
+    "fields": [
+      {
+        "type": "ResourceKey",
+        "optional": true,
+        "args": [
+          {
+            "type": "Level",
+            "optional": false
+          }
+        ],
+        "name": "from"
+      },
+      {
+        "type": "ResourceKey",
+        "optional": true,
+        "args": [
+          {
+            "type": "Level",
+            "optional": false
+          }
+        ],
+        "name": "to"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:channeled_lightning",
+    "fields": [
+      {
+        "type": "List",
+        "optional": false,
+        "args": [
+          {
+            "type": "Holder",
+            "optional": false,
+            "args": [
+              {
+                "type": "LootItemCondition",
+                "optional": false
+              }
+            ]
+          }
+        ],
+        "name": "victims"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:construct_beacon",
+    "fields": [
+      {
+        "type": "MinMaxBounds.Ints",
+        "optional": false,
+        "name": "level"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:consume_item",
+    "fields": [
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "item"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:crafter_recipe_crafted",
+    "fields": [
+      {
+        "type": "HolderSet",
+        "optional": false,
+        "args": [
+          {
+            "type": "Recipe",
+            "optional": false,
+            "args": [
+              {
+                "type": "?",
+                "optional": false
+              }
+            ]
+          }
+        ],
+        "name": "recipes"
+      },
+      {
+        "type": "List",
+        "optional": false,
+        "args": [
+          {
+            "type": "ItemPredicate",
+            "optional": false
+          }
+        ],
+        "name": "ingredients"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:cured_zombie_villager",
+    "fields": [
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "zombie"
+      },
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "villager"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:default_block_use",
+    "fields": [
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "location"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:effects_changed",
+    "fields": [
+      {
+        "type": "MobEffectsPredicate",
+        "optional": true,
+        "name": "effects"
+      },
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "source"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:enchanted_item",
+    "fields": [
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "item"
+      },
+      {
+        "type": "MinMaxBounds.Ints",
+        "optional": false,
+        "name": "levels"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:enter_block",
+    "fields": [
+      {
+        "type": "HolderSet",
+        "optional": true,
+        "args": [
+          {
+            "type": "Block",
+            "optional": false
+          }
+        ],
+        "name": "block"
+      },
+      {
+        "type": "StatePropertiesPredicate",
+        "optional": true,
+        "name": "state"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:entity_hurt_player",
+    "fields": [
+      {
+        "type": "DamagePredicate",
+        "optional": true,
+        "name": "damage"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:entity_killed_player",
+    "fields": [
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "entity"
+      },
+      {
+        "type": "DamageSourcePredicate",
+        "optional": true,
+        "name": "killingBlow"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:fall_after_explosion",
+    "fields": [
+      {
+        "type": "LocationPredicate",
+        "optional": true,
+        "name": "startPosition"
+      },
+      {
+        "type": "DistancePredicate",
+        "optional": true,
+        "name": "distance"
+      },
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "cause"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:fall_from_height",
+    "fields": [
+      {
+        "type": "LocationPredicate",
+        "optional": true,
+        "name": "startPosition"
+      },
+      {
+        "type": "DistancePredicate",
+        "optional": true,
+        "name": "distance"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:filled_bucket",
+    "fields": [
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "item"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:fishing_rod_hooked",
+    "fields": [
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "rod"
+      },
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "entity"
+      },
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "item"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:hero_of_the_village",
+    "fields": []
+  },
+  {
+    "id": "minecraft:impossible",
+    "fields": []
+  },
+  {
+    "id": "minecraft:inventory_changed",
+    "fields": [
+      {
+        "type": "InventoryChangeTrigger.TriggerInstance.Slots",
+        "optional": false,
+        "name": "slots"
+      },
+      {
+        "type": "List",
+        "optional": false,
+        "args": [
+          {
+            "type": "ItemPredicate",
+            "optional": false
+          }
+        ],
+        "name": "items"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:item_durability_changed",
+    "fields": [
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "item"
+      },
+      {
+        "type": "MinMaxBounds.Ints",
+        "optional": false,
+        "name": "durability"
+      },
+      {
+        "type": "MinMaxBounds.Ints",
+        "optional": false,
+        "name": "delta"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:item_used_on_block",
+    "fields": [
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "location"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:kill_mob_near_sculk_catalyst",
+    "fields": [
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "entity"
+      },
+      {
+        "type": "DamageSourcePredicate",
+        "optional": true,
+        "name": "killingBlow"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:killed_by_arrow",
+    "fields": [
+      {
+        "type": "List",
+        "optional": false,
+        "args": [
+          {
+            "type": "Holder",
+            "optional": false,
+            "args": [
+              {
+                "type": "LootItemCondition",
+                "optional": false
+              }
+            ]
+          }
+        ],
+        "name": "victims"
+      },
+      {
+        "type": "MinMaxBounds.Ints",
+        "optional": false,
+        "name": "uniqueEntityTypes"
+      },
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "firedFromWeapon"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:levitation",
+    "fields": [
+      {
+        "type": "DistancePredicate",
+        "optional": true,
+        "name": "distance"
+      },
+      {
+        "type": "MinMaxBounds.Ints",
+        "optional": false,
+        "name": "duration"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:lightning_strike",
+    "fields": [
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "lightning"
+      },
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "bystander"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:location",
+    "fields": []
+  },
+  {
+    "id": "minecraft:nether_travel",
+    "fields": [
+      {
+        "type": "LocationPredicate",
+        "optional": true,
+        "name": "startPosition"
+      },
+      {
+        "type": "DistancePredicate",
+        "optional": true,
+        "name": "distance"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:placed_block",
+    "fields": [
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "location"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:player_generates_container_loot",
+    "fields": [
+      {
+        "type": "HolderSet",
+        "optional": false,
+        "args": [
+          {
+            "type": "LootTable",
+            "optional": false
+          }
+        ],
+        "name": "lootTable"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:player_hurt_entity",
+    "fields": [
+      {
+        "type": "DamagePredicate",
+        "optional": true,
+        "name": "damage"
+      },
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "entity"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:player_interacted_with_entity",
+    "fields": [
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "item"
+      },
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "entity"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:player_killed_entity",
+    "fields": [
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "entity"
+      },
+      {
+        "type": "DamageSourcePredicate",
+        "optional": true,
+        "name": "killingBlow"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:player_sheared_equipment",
+    "fields": [
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "item"
+      },
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "entity"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:recipe_crafted",
+    "fields": [
+      {
+        "type": "HolderSet",
+        "optional": false,
+        "args": [
+          {
+            "type": "Recipe",
+            "optional": false,
+            "args": [
+              {
+                "type": "?",
+                "optional": false
+              }
+            ]
+          }
+        ],
+        "name": "recipes"
+      },
+      {
+        "type": "List",
+        "optional": false,
+        "args": [
+          {
+            "type": "ItemPredicate",
+            "optional": false
+          }
+        ],
+        "name": "ingredients"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:recipe_unlocked",
+    "fields": [
+      {
+        "type": "HolderSet",
+        "optional": false,
+        "args": [
+          {
+            "type": "Recipe",
+            "optional": false,
+            "args": [
+              {
+                "type": "?",
+                "optional": false
+              }
+            ]
+          }
+        ],
+        "name": "recipes"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:ride_entity_in_lava",
+    "fields": [
+      {
+        "type": "LocationPredicate",
+        "optional": true,
+        "name": "startPosition"
+      },
+      {
+        "type": "DistancePredicate",
+        "optional": true,
+        "name": "distance"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:shot_crossbow",
+    "fields": [
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "item"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:slept_in_bed",
+    "fields": []
+  },
+  {
+    "id": "minecraft:slide_down_block",
+    "fields": [
+      {
+        "type": "HolderSet",
+        "optional": true,
+        "args": [
+          {
+            "type": "Block",
+            "optional": false
+          }
+        ],
+        "name": "block"
+      },
+      {
+        "type": "StatePropertiesPredicate",
+        "optional": true,
+        "name": "state"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:spear_mobs",
+    "fields": [
+      {
+        "type": "Integer",
+        "optional": true,
+        "name": "count"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:started_riding",
+    "fields": []
+  },
+  {
+    "id": "minecraft:summoned_entity",
+    "fields": [
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "entity"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:tame_animal",
+    "fields": [
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "entity"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:target_hit",
+    "fields": [
+      {
+        "type": "MinMaxBounds.Ints",
+        "optional": false,
+        "name": "signalStrength"
+      },
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "projectile"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:thrown_item_picked_up_by_entity",
+    "fields": [
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "item"
+      },
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "entity"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:thrown_item_picked_up_by_player",
+    "fields": [
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "item"
+      },
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "entity"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:tick",
+    "fields": []
+  },
+  {
+    "id": "minecraft:used_ender_eye",
+    "fields": [
+      {
+        "type": "MinMaxBounds.Doubles",
+        "optional": false,
+        "name": "distance"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:used_totem",
+    "fields": [
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "item"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:using_item",
+    "fields": [
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "item"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:villager_trade",
+    "fields": [
+      {
+        "type": "Holder",
+        "optional": true,
+        "args": [
+          {
+            "type": "LootItemCondition",
+            "optional": false
+          }
+        ],
+        "name": "villager"
+      },
+      {
+        "type": "ItemPredicate",
+        "optional": true,
+        "name": "item"
+      }
+    ]
+  },
+  {
+    "id": "minecraft:voluntary_exile",
+    "fields": []
+  }
+]
