@@ -2,7 +2,7 @@
 use std::fmt::{self, Formatter};
 use std::sync::{
     Arc, OnceLock, Weak,
-    atomic::{AtomicBool, AtomicI64, Ordering},
+    atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
 };
 
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
@@ -81,6 +81,17 @@ pub struct Chunk {
     /// Whether the chunk has been modified since last save.
     /// Newly generated chunks start dirty.
     pub dirty: AtomicBool,
+    /// Monotonic revision of every byte serialized into the client chunk packet.
+    ///
+    /// Unlike `ChunkHolder::packet_content_revision`, which tracks client-publication
+    /// events, this is bumped after every packet-visible mutation (sections, heightmaps,
+    /// block entities, light) regardless of client-notification flags, so the persistent
+    /// encoded-chunk cache can rely on it for invalidation.
+    ///
+    /// Generation-only writers such as `set_relative_block_for_generation` must remain
+    /// confined to non-cacheable proto chunks. Making one of those writes packet-visible
+    /// on a Full chunk requires bumping this revision at the same mutation site.
+    content_revision: AtomicU64,
     /// Total game ticks this chunk spent as a natural-spawn candidate.
     inhabited_time: AtomicI64,
     /// Heightmaps retained across every generation phase.
@@ -132,6 +143,7 @@ impl Chunk {
             sections,
             pos,
             dirty: AtomicBool::new(true), // New chunks are always dirty
+            content_revision: AtomicU64::new(0),
             inhabited_time: AtomicI64::new(0),
             heightmaps: SyncRwLock::new(ChunkHeightmaps::empty()),
             min_y,
@@ -189,6 +201,7 @@ impl Chunk {
             sections,
             pos,
             dirty: AtomicBool::new(false),
+            content_revision: AtomicU64::new(0),
             inhabited_time: AtomicI64::new(inhabited_time),
             heightmaps: SyncRwLock::new(heightmaps),
             min_y,
@@ -256,6 +269,22 @@ impl Chunk {
     /// Marks this chunk as needing persistence.
     pub fn mark_dirty(&self) {
         self.dirty.store(true, Ordering::Release);
+    }
+
+    /// Marks the chunk's packet-serialized content as changed.
+    ///
+    /// Called after each mutation of content that appears in the client chunk packet
+    /// (sections, heightmaps, block entities, light), independent of client-notification
+    /// flags. The bump follows the write, so a revision read after it observes the
+    /// mutation; encoding double-reads the revision around packet construction.
+    pub fn mark_content_changed(&self) {
+        self.content_revision.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Returns the current packet-content revision.
+    #[must_use]
+    pub fn content_revision(&self) -> u64 {
+        self.content_revision.load(Ordering::Acquire)
     }
 
     /// Clears the dirty flag and returns its previous value.
@@ -982,6 +1011,7 @@ impl Chunk {
         self.update_status_heightmaps_after_block_change(status, local_x, y, local_z, state);
 
         self.mark_unsaved();
+        self.mark_content_changed();
         Some(old_state)
     }
 

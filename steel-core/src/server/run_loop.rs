@@ -599,7 +599,8 @@ impl Server {
     /// Executes one chunk sending tick across all worlds and players.
     ///
     /// A per-world per-tick encode cache is used so overlapping view areas
-    /// don't re-encode the same chunk within a single tick.
+    /// don't re-encode the same chunk within a single tick, backed by a persistent
+    /// per-world cache that reuses unchanged packets across ticks and connections.
     fn tick_chunk_sending(&self) {
         let tick_start = Instant::now();
         for world in self.worlds.values() {
@@ -642,9 +643,15 @@ impl Server {
             return;
         };
 
-        // Phase 2: encode (no lock held — uses per-tick local cache)
+        // Phase 2: encode (no lock held — per-tick local cache + persistent world cache)
         let compression = connection.compression();
-        let encoded = ChunkSender::encode_batch(&batch, encode_cache, compression, encoding_pool);
+        let encoded = ChunkSender::encode_batch_with_persistent(
+            &batch,
+            encode_cache,
+            world.chunk_map.chunk_encode_cache(),
+            compression,
+            encoding_pool,
+        );
 
         // Phase 3: commit while holding the tracking view that world detachment invalidates.
         // This makes membership validation, packet commit, and tracker refresh one side of

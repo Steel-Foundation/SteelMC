@@ -343,6 +343,46 @@ fn conditional_block_set_rejects_a_stale_state() {
 }
 
 #[test]
+fn block_set_bumps_dedicated_content_revision_even_without_client_flags() {
+    init_vanilla_registry();
+    init_behaviors();
+    let chunk_owner = test_chunk();
+    let chunk = FullChunkRef::from_full_context(&chunk_owner);
+    let pos = BlockPos::new(0, 0, 0);
+    let stone = vanilla_blocks::STONE.default_state();
+    let dirt = vanilla_blocks::DIRT.default_state();
+
+    // UPDATE_NONE skips client publication, but the section bytes still change, so
+    // the dedicated revision must bump for the persistent encode cache to invalidate.
+    let before = chunk.common().content_revision();
+    assert!(
+        chunk
+            .set_block_state(pos, stone, UpdateFlags::UPDATE_NONE)
+            .is_some()
+    );
+    let after_set = chunk.common().content_revision();
+    assert!(
+        after_set > before,
+        "UPDATE_NONE block set must bump the dedicated content revision"
+    );
+
+    // A no-op set (same state) returns early and must not bump.
+    assert_eq!(
+        chunk.set_block_state(pos, stone, UpdateFlags::UPDATE_NONE),
+        None
+    );
+    assert_eq!(chunk.common().content_revision(), after_set);
+
+    // A further real change bumps again.
+    assert!(
+        chunk
+            .set_block_state(pos, dirt, UpdateFlags::UPDATE_NONE)
+            .is_some()
+    );
+    assert!(chunk.common().content_revision() > after_set);
+}
+
+#[test]
 fn concurrent_consumers_cannot_both_claim_the_same_block_state() {
     init_vanilla_registry();
     init_behaviors();
@@ -690,4 +730,24 @@ fn immediate_lookup_recovers_a_missing_implemented_entity() {
     };
     assert_eq!(recovered.get_block_state(), sign);
     assert!(!recovered.is_removed());
+}
+
+#[test]
+fn promoting_a_pending_sign_invalidates_the_initial_chunk_packet() {
+    init_vanilla_registry();
+    init_behaviors();
+    let owner = test_chunk();
+    let chunk = FullChunkRef::from_full_context(&owner);
+    let pos = BlockPos::new(2, 3, 4);
+    let sign = vanilla_blocks::OAK_SIGN.default_state();
+    assert!(
+        chunk
+            .set_block_state(pos, sign, UpdateFlags::UPDATE_NONE)
+            .is_some()
+    );
+    assert!(chunk.remove_block_entity(pos));
+    chunk.set_pending_block_entity(pos);
+    let revision = owner.content_revision();
+    assert!(chunk.get_block_entity(pos).is_some());
+    assert_ne!(owner.content_revision(), revision);
 }

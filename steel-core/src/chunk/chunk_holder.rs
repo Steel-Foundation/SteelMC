@@ -88,7 +88,7 @@ pub(crate) enum TickingReadiness {
 }
 
 /// Exact ticking-readiness generation captured by concurrent consumers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct TickingReadinessSnapshot(u64);
 
 impl TickingReadinessSnapshot {
@@ -421,6 +421,7 @@ impl ChunkHolder {
             .lock()
             .insert(packed);
         self.mark_packet_content_changed();
+        self.mark_chunk_content_changed();
         self.has_changed_sections.store(true, Ordering::Release);
 
         !self.queued_for_broadcast.swap(true, Ordering::AcqRel)
@@ -437,6 +438,7 @@ impl ChunkHolder {
             return false;
         }
         self.mark_packet_content_changed();
+        self.mark_chunk_content_changed();
 
         let inserted = {
             let mut guard = self.changed_light_sections.lock();
@@ -518,6 +520,18 @@ impl ChunkHolder {
     /// Returns the current client-visible content revision.
     pub fn packet_content_revision(&self) -> u64 {
         self.packet_content_revision.load(Ordering::Acquire)
+    }
+
+    /// Bumps the dedicated packet-content revision of the loaded chunk, if present.
+    ///
+    /// Unlike [`Self::mark_packet_content_changed`], this tracks every mutation of
+    /// the bytes serialized into the client chunk packet on the [`Chunk`] itself,
+    /// so the persistent encode cache can invalidate independently of
+    /// client-publication flags. No-op while no chunk is loaded.
+    pub(crate) fn mark_chunk_content_changed(&self) {
+        if let Some(chunk) = self.data.get() {
+            chunk.mark_content_changed();
+        }
     }
 
     #[must_use]
