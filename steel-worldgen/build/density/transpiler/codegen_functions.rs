@@ -4,7 +4,7 @@
 //! entry points, and the interpolation fill/combine helpers for
 //! `final_density` / vein router channels.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use proc_macro2::{Literal, TokenStream};
@@ -15,6 +15,8 @@ use super::context::TranspileContext;
 use super::graph::{
     collect_interpolated_inners, is_flat_cached, same_corner_sampler, unwrap_markers,
 };
+use super::material_ore::can_batch_density;
+use super::material_ore_threshold;
 use super::naming::{
     named_fn_ident, named_fn_ident_simd, router_cache_field_ident, router_compute_fn_ident,
     sanitize_name,
@@ -28,6 +30,23 @@ const AQUIFER_ROUTERS: [&str; 4] = [
     "fluid_level_spread",
     "lava",
 ];
+
+/// Only rebuild corners whose expressions have no column or terrain inputs.
+fn pure_material_corner(inner: &DensityFunction, input: &TranspilerInput) -> bool {
+    let DensityFunction::RangeChoice(choice) = inner else {
+        return false;
+    };
+    let y = match choice.input.as_ref() {
+        DensityFunction::Reference(reference) => input.registry.get(&reference.id),
+        node => Some(node),
+    };
+    matches!(y, Some(DensityFunction::YClampedGradient(_)))
+        && matches!(choice.when_in_range.as_ref(), DensityFunction::Noise(noise) if noise.y_scale != 0.0)
+        && matches!(
+            choice.when_out_of_range.as_ref(),
+            DensityFunction::Constant(_)
+        )
+}
 
 impl TranspileContext {
     pub(super) fn gen_named_functions(&mut self, input: &TranspilerInput) -> TokenStream {
@@ -208,6 +227,7 @@ impl TranspileContext {
         )]
         struct EntryInfo {
             start: usize,
+            end: usize,
             df: DensityFunction,
         }
         let mut all_inners: Vec<DensityFunction> = Vec::new();
@@ -223,6 +243,7 @@ impl TranspileContext {
                         name.clone(),
                         EntryInfo {
                             start,
+                            end: all_inners.len(),
                             df: df.clone(),
                         },
                     );
@@ -245,6 +266,24 @@ impl TranspileContext {
 
         let total_count = corner_samplers.len();
         let total_count_lit = Literal::usize_unsuffixed(total_count);
+        let material_channels: BTreeSet<_> = entries
+            .iter()
+            .filter(|(name, _)| name.starts_with("material_ore_vein_"))
+            .flat_map(|(_, info)| {
+                self.interpolated_param_channels[info.start..info.end]
+                    .iter()
+                    .copied()
+            })
+            .collect();
+        let regenerate_material_corners = !material_channels.is_empty()
+            && input.cell_width > 0
+            && 16 % input.cell_width == 0
+            && input.cell_height > 0
+            && input.min_y % input.cell_height == 0
+            && input.height % input.cell_height == 0
+            && material_channels
+                .iter()
+                .all(|&channel| pure_material_corner(corner_samplers[channel], input));
 
         // Phase 2: Generate fill_cell_corner_densities with all channels.
         self.fill_mode = true;
@@ -257,9 +296,14 @@ impl TranspileContext {
         let fill_spline_fns = mem::take(&mut self.spline_fns);
 
         let mut inner_stmts_simd = Vec::with_capacity(total_count);
+        let mut material_corner_stmts_simd = Vec::new();
         for (i, inner) in corner_samplers.iter().enumerate() {
             let idx = Literal::usize_unsuffixed(i);
             let expr_simd = self.gen_expr_simd(inner, input, false);
+            if regenerate_material_corners && material_channels.contains(&i) {
+                material_corner_stmts_simd
+                    .push(quote! { out[#idx] = (#expr_simd).to_array()[lane]; });
+            }
             let value_simd = format_ident!("__values_simd_{i}");
             inner_stmts_simd.push(quote! {
                 let #value_simd = (#expr_simd).to_array();
@@ -270,6 +314,41 @@ impl TranspileContext {
         }
         self.fill_mode = false;
         let fill_spline_fns_simd = mem::take(&mut self.spline_fns);
+        let material_corner_sampler = if regenerate_material_corners {
+            let material_corner_stmts = material_channels
+                .iter()
+                .map(|&channel| &inner_stmts[channel]);
+            let cell_height = input.cell_height;
+            let first_cell_y = input.min_y.div_euclid(cell_height);
+            let corners = input.height / cell_height + 1;
+            quote! {
+                Some(|noises, cache, position, out| {
+                    const N: usize = steel_utils::SIMD_BATCH;
+                    const CELL_HEIGHT: i32 = #cell_height;
+                    const FIRST_CELL_Y: i32 = #first_cell_y;
+                    const CORNERS: i32 = #corners;
+
+                    // A named Y gradient shares the generated density function signature.
+                    let _ = cache;
+                    let x = f64::from(position.x);
+                    let z = f64::from(position.z);
+                    let corner = position.y.div_euclid(CELL_HEIGHT) - FIRST_CELL_Y;
+                    let batch = corner / N as i32;
+                    if batch < CORNERS / N as i32 {
+                        // Sample the original SIMD batch and select the original lane.
+                        let first_y = (FIRST_CELL_Y + batch * N as i32) * CELL_HEIGHT;
+                        let ys = Simd::<f64, N>::from_array(std::array::from_fn(|i| f64::from(first_y + i as i32 * CELL_HEIGHT)));
+                        let lane = (corner % N as i32) as usize;
+                        #(#material_corner_stmts_simd)*
+                    } else {
+                        let y = f64::from(position.y);
+                        #(#material_corner_stmts)*
+                    }
+                })
+            }
+        } else {
+            quote! { None }
+        };
 
         // Phase 3: Generate combine_interpolated for final_density
         let combine_fd_body = if let Some(info) = entries.get("final_density") {
@@ -354,6 +433,36 @@ impl TranspileContext {
                     #body
                 }
             });
+            if name.ends_with("_density") && can_batch_density(&info.df, &input.registry) {
+                let function = format_ident!("combine_{}_simd", sanitize_name(name));
+                self.interpolated_param_mode = true;
+                self.interpolated_param_counter = info.start;
+                let body = self.gen_expr_simd(&info.df, input, false);
+                self.interpolated_param_mode = false;
+                let threshold = material_ore_threshold::generate(&info.df, input, &corner_samplers);
+                material_combine_fns.push(quote! {
+                    #[expect(unused_variables, reason = "shares the scalar combiner's coordinates and cache")]
+                    #[inline]
+                    fn #function<const N: usize, const CHANNELS: usize>(
+                        noises: &#noises,
+                        cache: &mut #cache,
+                        interpolated: &[[f32; CHANNELS]; N],
+                        x: i32,
+                        y: i32,
+                        z: i32,
+                    ) -> (u64, Simd<f32, N>) {
+                        #threshold
+                        #prepare_cache
+                        let x = f64::from(x);
+                        let z = f64::from(z);
+                        let ys = Simd::<f64, N>::from_array(std::array::from_fn(|lane| {
+                            f64::from(y + lane as i32)
+                        }));
+                        let density = #body;
+                        (!density.simd_le(Simd::splat(0.0)).to_bitmask(), density)
+                    }
+                });
+            }
         }
 
         // Determine whether vein interpolation is present
@@ -368,6 +477,10 @@ impl TranspileContext {
         quote! {
             /// Total number of distinct interpolation channels across all router entries.
             pub const INTERPOLATED_COUNT: usize = #total_count_lit;
+
+            const MATERIAL_ORE_CHANNELS: &[usize] = &[#(#material_channels),*];
+            const MATERIAL_ORE_CORNER_SAMPLER: Option<steel_worldgen::density::traits::MaterialOreCornerSampler<#noises>> =
+                #material_corner_sampler;
 
             /// Whether vein functions have interpolation channels.
             pub const VEIN_INTERP_ENABLED: bool = #has_vein_interp_tok;

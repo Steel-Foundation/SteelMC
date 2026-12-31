@@ -30,7 +30,7 @@ pub use region::WorldGenRegion;
 #[cfg(feature = "benchmark-support")]
 pub use spawn::fixture as spawn_benchmark_support;
 
-/// Material ore values are contiguous within each vertical column.
+/// Material ore decisions are contiguous within each vertical column.
 const fn material_ore_vein_column_range(
     local_x: usize,
     local_z: usize,

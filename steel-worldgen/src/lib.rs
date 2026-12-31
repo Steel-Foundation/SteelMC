@@ -6,6 +6,8 @@ extern crate self as steel_worldgen;
 
 pub use steel_utils::{BlockStateId, random};
 
+mod material_ore_layout;
+
 /// Biome sources and climate samplers.
 pub mod biomes;
 /// Density function system for world generation.

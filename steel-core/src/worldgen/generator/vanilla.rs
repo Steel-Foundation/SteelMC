@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::{cell::Cell, iter, marker::PhantomData, sync::Arc};
+use std::{cell::Cell, marker::PhantomData, sync::Arc};
 
 use glam::{DVec3, IVec3};
 use rustc_hash::FxHashSet;
@@ -22,13 +22,15 @@ use steel_worldgen::density_functions::{
 };
 use steel_worldgen::noise::Beardifier;
 use steel_worldgen::noise::NoiseChunk;
-use steel_worldgen::noise::OreVeinifier;
 use steel_worldgen::noise::{Aquifer, AquiferResult, LazyAquifer, preliminary_surface_level};
 use steel_worldgen::noise::{CornerColumnStore, PreliminarySurfaceStore};
+use steel_worldgen::noise::{
+    MaterialOreColumn, MaterialOreCorners, MaterialOreWords, OreVeinMaterial, OreVeinifier,
+};
 use steel_worldgen::noise_parameters::get_noise_parameters;
 use steel_worldgen::structure::GenerationContext;
 use steel_worldgen::surface::{
-    SurfaceBiomeProvider, SurfaceConditionNoiseCache, SurfaceRuleContext,
+    MaterialOreResults, SurfaceBiomeProvider, SurfaceConditionNoiseCache, SurfaceRuleContext,
 };
 use steel_worldgen::surface_partial::PartialSurfaceOutcome;
 
@@ -52,6 +54,60 @@ use crate::worldgen::surface::SurfaceSystem;
 
 const CARVER_SOURCE_CHUNK_COUNT: usize = 17 * 17;
 
+/// Material ore data retained from Noise through the end of Terrain.
+#[derive(Default)]
+pub struct MaterialOreVeins {
+    /// Dense decisions for dimensions that have no packed layout.
+    results: Box<[Option<OreVeinMaterial>]>,
+    words: Option<MaterialOreWords>,
+    /// Corners used to resolve the different interpolation of carver repairs.
+    pub(crate) corners: MaterialOreCorners,
+    /// Noise prepared the material rules and their corners can be regenerated.
+    pub(crate) regenerate_corners: bool,
+}
+
+impl MaterialOreVeins {
+    pub(in crate::worldgen) fn column(
+        &self,
+        x: usize,
+        z: usize,
+        column_size: usize,
+    ) -> MaterialOreChunkColumn<'_> {
+        if let Some(words) = &self.words {
+            if words.is_empty() {
+                MaterialOreChunkColumn::Empty
+            } else {
+                MaterialOreChunkColumn::Packed(words.column(x, z))
+            }
+        } else {
+            self.results
+                .get(material_ore_vein_column_range(x, z, column_size))
+                .map_or(MaterialOreChunkColumn::Empty, MaterialOreChunkColumn::Dense)
+        }
+    }
+}
+
+pub(in crate::worldgen) enum MaterialOreChunkColumn<'a> {
+    Empty,
+    Dense(&'a [Option<OreVeinMaterial>]),
+    Packed(MaterialOreColumn<'a>),
+}
+
+impl<'a> MaterialOreChunkColumn<'a> {
+    pub(in crate::worldgen) fn at(&self, y: usize, rule_count: usize) -> MaterialOreResults<'a> {
+        match *self {
+            Self::Empty => MaterialOreResults::Empty,
+            Self::Dense(values) => {
+                let offset = y * rule_count;
+                values
+                    .get(offset..offset + rule_count)
+                    .map_or(MaterialOreResults::Empty, MaterialOreResults::PerRule)
+            }
+            Self::Packed(column) => MaterialOreResults::Packed(column, y),
+        }
+    }
+}
+
 /// Associates a dimension's statically typed Aquifer with its transient erased state.
 ///
 /// Custom dimension noise implementations own their state type and downcast key. Steel
@@ -63,14 +119,14 @@ pub trait VanillaPostNoiseStateType: DimensionNoises + 'static {
     /// Wraps the Noise-stage state for the remaining Terrain work.
     fn wrap_post_noise_state(
         aquifer: Aquifer<Self>,
-        material_ore_vein_values: Arc<[f32]>,
+        material_ore_veins: Arc<MaterialOreVeins>,
     ) -> Self::State;
 
     /// Recovers the concrete Aquifer at a later generation stage.
     fn post_noise_aquifer(state: &mut Self::State) -> &mut Aquifer<Self>;
 
-    /// Material ore values ordered by local X, local Z, relative Y, then rule value.
-    fn material_ore_vein_values(state: &mut Self::State) -> Arc<[f32]>;
+    /// Material ore data for the remaining Terrain work.
+    fn material_ore_veins(state: &mut Self::State) -> Arc<MaterialOreVeins>;
 }
 
 /// Where a dimension's spawn search starts: vanilla's `NoiseBasedChunkGenerator.getOrigin`,
@@ -100,7 +156,7 @@ impl NoiseSpawnTarget for EndNoises {}
 #[doc(hidden)]
 pub struct SteelPostNoiseState<N: DimensionNoises> {
     aquifer: Aquifer<N>,
-    material_ore_vein_values: Arc<[f32]>,
+    material_ore_veins: Arc<MaterialOreVeins>,
 }
 
 // SAFETY: Each key uniquely identifies this exact Steel-owned specialization.
@@ -127,11 +183,11 @@ macro_rules! impl_post_noise_state_type {
 
             fn wrap_post_noise_state(
                 aquifer: Aquifer<Self>,
-                material_ore_vein_values: Arc<[f32]>,
+                material_ore_veins: Arc<MaterialOreVeins>,
             ) -> Self::State {
                 SteelPostNoiseState {
                     aquifer,
-                    material_ore_vein_values,
+                    material_ore_veins,
                 }
             }
 
@@ -139,8 +195,8 @@ macro_rules! impl_post_noise_state_type {
                 &mut state.aquifer
             }
 
-            fn material_ore_vein_values(state: &mut Self::State) -> Arc<[f32]> {
-                Arc::clone(&state.material_ore_vein_values)
+            fn material_ore_veins(state: &mut Self::State) -> Arc<MaterialOreVeins> {
+                Arc::clone(&state.material_ore_veins)
             }
         }
     };
@@ -552,32 +608,69 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
         let mut world_surface_wg =
             Heightmap::new(HeightmapType::WorldSurfaceWg, min_y, N::Settings::HEIGHT);
 
-        let material_value_count = N::material_ore_vein_value_count();
-        let material_value_height = if material_value_count == 0 {
+        let material_rule_count = N::material_ore_vein_count();
+        let material_height = if material_rule_count == 0 {
             0
         } else {
-            N::material_ore_vein_value_height()
+            N::material_ore_vein_height()
         };
-        let material_column_size = material_value_height * material_value_count;
+        let material_column_size = material_height * material_rule_count;
 
         let unsampled_air_min_y = aquifer
             .unsampled_air_min_y()
-            .max(min_y + material_value_height as i32);
+            .max(min_y + material_height as i32);
 
-        // An exact-length iterator allocates the retained Arc slice directly.
-        let mut material_ore_vein_values: Arc<[f32]> =
-            iter::repeat_n(0.0_f32, 16 * 16 * material_column_size).collect();
-
-        let material_values = Arc::make_mut(&mut material_ore_vein_values);
+        let word_layout = N::material_ore_word_layout();
+        let mut material_words =
+            word_layout.map(|(layout, words)| MaterialOreWords::new(layout, words));
+        let mut material_results = if material_words.is_some() {
+            Vec::new()
+        } else {
+            vec![None; 16 * 16 * material_column_size]
+        };
         let mut material_cache = N::ColumnCache::default();
-        let mut material_column_start = 0;
         noise_chunk.fill(
             noises,
             &mut column_cache,
             beardifier,
             unsampled_air_min_y,
             &self.corner_columns,
-            |local_x, world_y, local_z, density, interpolated, _| {
+            |local_x, first_y, local_z, interpolated| {
+                let relative_y = (first_y - min_y) as usize;
+                let Some(veinifier) = &self.ore_veinifier else {
+                    return;
+                };
+                if relative_y >= material_height {
+                    return;
+                }
+
+                // Air leaves existing blocks in place, where Surface can still read this rule.
+                let column_start =
+                    material_ore_vein_column_range(local_x, local_z, material_column_size).start;
+                let offset = column_start + relative_y * material_rule_count;
+                let count = (material_height - relative_y).min(interpolated.len());
+                let world_x = chunk_min_x + local_x as i32;
+                let world_z = chunk_min_z + local_z as i32;
+                let emit = |lane, rule, material| {
+                    if let Some(words) = &mut material_words {
+                        words.insert(local_x, relative_y + lane, local_z, rule, material);
+                    } else {
+                        material_results[offset + lane * material_rule_count + rule] =
+                            Some(material);
+                    }
+                };
+                noises.visit_material_ore_vein_segment(
+                    &mut material_cache,
+                    veinifier,
+                    interpolated,
+                    world_x,
+                    first_y,
+                    world_z,
+                    count,
+                    emit,
+                );
+            },
+            |local_x, world_y, local_z, density, _, _| {
                 // Flush when we move to a new column
                 if local_x != prev_x || local_z != prev_z {
                     if !pending_writes.is_empty() {
@@ -586,9 +679,6 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                     }
                     prev_x = local_x;
                     prev_z = local_z;
-                    material_column_start =
-                        material_ore_vein_column_range(local_x, local_z, material_column_size)
-                            .start;
                     ocean_floor_complete = false;
                     world_surface_complete = false;
                 }
@@ -596,18 +686,6 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                 let relative_y = (world_y - min_y) as usize;
                 let world_x = chunk_min_x + local_x as i32;
                 let world_z = chunk_min_z + local_z as i32;
-
-                if material_value_count != 0 && relative_y < material_value_height {
-                    let offset = material_column_start + relative_y * material_value_count;
-                    noises.fill_material_ore_vein_values(
-                        &mut material_cache,
-                        interpolated,
-                        world_x,
-                        world_y,
-                        world_z,
-                        &mut material_values[offset..offset + material_value_count],
-                    );
-                }
 
                 let substance = aquifer.compute_substance(
                     noises,
@@ -659,7 +737,20 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
             chunk.write_noise_column(prev_x, prev_z, &pending_writes);
         }
         chunk.replace_noise_heightmaps(ocean_floor_wg, world_surface_wg);
-        chunk.install_post_noise_state(N::wrap_post_noise_state(aquifer, material_ore_vein_values));
+        let regenerate_corners = self.ore_veinifier.is_some()
+            && material_height != 0
+            && N::material_ore_corner_sampler().is_some();
+        let material_ore_veins = Arc::new(MaterialOreVeins {
+            results: material_results.into_boxed_slice(),
+            words: material_words,
+            corners: if regenerate_corners {
+                MaterialOreCorners::default()
+            } else {
+                noise_chunk.material_ore_corners()
+            },
+            regenerate_corners,
+        });
+        chunk.install_post_noise_state(N::wrap_post_noise_state(aquifer, material_ore_veins));
     }
 
     #[expect(clippy::too_many_lines, reason = "splitting would hurt readability")]
@@ -677,14 +768,11 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
         let surface_rule_uses_preliminary_surface = N::surface_rule_uses_preliminary_surface();
         let surface_rule_uses_surface_secondary = N::surface_rule_uses_surface_secondary();
         let surface_rule_uses_steep = N::surface_rule_uses_steep();
-        let material_ore_vein_values = chunk
-            .with_post_noise_state_mut::<N::State, _>(N::material_ore_vein_values)
-            .unwrap_or_else(|| Arc::from([]));
-        let material_ore_vein_value_count = N::material_ore_vein_value_count();
-        let material_ore_vein_count = material_ore_vein_value_count / 2;
-        let material_column_size =
-            N::material_ore_vein_value_height() * material_ore_vein_value_count;
-        let mut material_cache = N::ColumnCache::default();
+        let material_ore_veins = chunk
+            .with_post_noise_state_mut::<N::State, _>(N::material_ore_veins)
+            .unwrap_or_default();
+        let material_rule_count = N::material_ore_vein_count();
+        let material_column_size = N::material_ore_vein_height() * material_rule_count;
         let default_block = self.default_block_id;
         let default_is_stone = !default_block.is_air() && !default_block.get_block().config.liquid;
         let needs_material_lookup = |state| !default_is_stone || state != default_block;
@@ -726,7 +814,6 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
         let section_count = chunk.section_count();
         let mut column_scratch =
             vec![BlockStateId::default(); section_count * BlockPalette::SIZE].into_boxed_slice();
-        let mut material_ore_vein_results: SmallVec<[Option<BlockStateId>; 2]> = SmallVec::new();
         let condition_noise_values = N::surface_noise_ids()
             .iter()
             .map(|_| Cell::new(0.0))
@@ -791,13 +878,8 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                     read_sections,
                     &mut column_scratch,
                 );
-                let material_column = material_ore_vein_values
-                    .get(material_ore_vein_column_range(
-                        local_x,
-                        local_z,
-                        material_column_size,
-                    ))
-                    .unwrap_or_default();
+                let material_column =
+                    material_ore_veins.column(local_x, local_z, material_column_size);
 
                 // Surface depth for this column
                 let surface_depth = self.surface_system.get_surface_depth(block_x, block_z);
@@ -899,25 +981,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                         needs_material_lookup,
                     );
 
-                    material_ore_vein_results.clear();
-                    material_ore_vein_results.resize(material_ore_vein_count, None);
-                    if let Some(ore_veinifier) = &self.ore_veinifier {
-                        let offset = relative_y * material_ore_vein_value_count;
-                        if let Some(values) =
-                            material_column.get(offset..offset + material_ore_vein_value_count)
-                        {
-                            N::fill_prefilled_material_ore_vein_results(
-                                &self.noises,
-                                &mut material_cache,
-                                ore_veinifier,
-                                values,
-                                block_x,
-                                y,
-                                block_z,
-                                &mut material_ore_vein_results,
-                            );
-                        }
-                    }
+                    let ore_vein_results = material_column.at(relative_y, material_rule_count);
 
                     let eager_biome_id = if surface_rule_uses_biome && !lazy_surface_rule_biome {
                         biome_col
@@ -951,7 +1015,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                         &condition_noise_cache,
                         surface_rule_block_states,
                     )
-                    .with_ore_vein_results(&material_ore_vein_results);
+                    .with_ore_vein_results(ore_vein_results);
 
                     if let Some(new_block) = N::try_apply_surface_rule(&mut ctx) {
                         pending_writes.push((relative_y, new_block));
@@ -1010,9 +1074,9 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
             let height = N::Settings::HEIGHT;
             let noises = &*self.noises;
 
-            let material_ore_vein_values = retained_state
+            let material_ore_veins = retained_state
                 .as_deref_mut()
-                .map_or_else(|| Arc::from([]), N::material_ore_vein_values);
+                .map_or_default(N::material_ore_veins);
 
             let mut rebuilt_aquifer = None;
             let aquifer = if let Some(state) = retained_state {
@@ -1054,7 +1118,7 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
                 psl_corners,
                 chunk_min_x,
                 chunk_min_z,
-                material_ore_vein_values,
+                material_ore_veins,
                 ore_veinifier: self.ore_veinifier.as_ref(),
                 material_cache: N::ColumnCache::default(),
             };
@@ -1289,7 +1353,8 @@ mod tests {
 
     use glam::IVec3;
 
-    use steel_registry::{init_vanilla_registry, vanilla_dimension_types};
+    use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_dimension_types};
+    use steel_utils::ChunkPos;
     use steel_worldgen::biomes::BiomeSourceKind;
 
     use crate::behavior::init_behaviors;
@@ -1318,7 +1383,7 @@ mod tests {
         );
     }
 
-    fn make_overworld_chunk() -> Chunk {
+    fn make_overworld_chunk(pos: ChunkPos) -> Chunk {
         let dimension = &vanilla_dimension_types::OVERWORLD;
         let sections = (0..dimension.height / 16)
             .map(|_| ChunkSection::new_empty())
@@ -1326,7 +1391,7 @@ mod tests {
             .into_boxed_slice();
         Chunk::new(
             Sections::from_owned(sections),
-            steel_utils::ChunkPos::new(0, 0),
+            pos,
             dimension.min_y,
             dimension.height,
             Weak::new(),
@@ -1370,7 +1435,53 @@ mod tests {
     }
 
     #[test]
+    fn preloaded_stone_surviving_noise_gets_the_surface_ore_decision() {
+        on_generation_stack(check_preloaded_stone_surface_ore_decision);
+    }
+
+    fn check_preloaded_stone_surface_ore_decision() {
+        init_vanilla_registry();
+        init_behaviors();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("test generation pool should build");
+        let seed = 42;
+        let generator =
+            OverworldGenerator::new(None, BiomeSourceKind::overworld(seed), seed, &pool);
+        // A cave at (-9971, -46, -241) where the iron vein selects tuff.
+        let pos = ChunkPos::new(-624, -16);
+        let empty = make_overworld_chunk(pos);
+        let preloaded = make_overworld_chunk(pos);
+        let (x, y, z) = (13, (-46 - empty.min_y()) as usize, 15);
+        let stone = vanilla_blocks::STONE.default_state();
+
+        generator.create_biomes(&empty);
+        generator.fill_from_noise(GenerationChunk::<TerrainPhase>::for_test(&empty), None);
+        assert_eq!(
+            empty.get_relative_block(x, y, z),
+            Some(vanilla_blocks::AIR.default_state())
+        );
+
+        generator.create_biomes(&preloaded);
+        let access = GenerationChunk::<TerrainPhase>::for_test(&preloaded);
+        access.set_relative_block(x, y, z, stone);
+        generator.fill_from_noise(access, None);
+        assert_eq!(preloaded.get_relative_block(x, y, z), Some(stone));
+
+        generator.build_surface(access, &|quart| self_neighbor_biome(&preloaded, quart));
+        assert_eq!(
+            preloaded.get_relative_block(x, y, z),
+            Some(vanilla_blocks::TUFF.default_state())
+        );
+    }
+
+    #[test]
     fn retained_and_rebuilt_aquifers_produce_identical_carver_output() {
+        on_generation_stack(retained_and_rebuilt_aquifers_produce_identical_carver_output_inner);
+    }
+
+    fn on_generation_stack(test: fn()) {
         use std::panic;
         use std::thread;
 
@@ -1378,7 +1489,7 @@ mod tests {
         // recurses deeply enough to overflow the default test thread stack.
         let result = thread::Builder::new()
             .stack_size(16 * 1024 * 1024)
-            .spawn(retained_and_rebuilt_aquifers_produce_identical_carver_output_inner)
+            .spawn(test)
             .expect("Failed to spawn test thread")
             .join();
 
@@ -1395,8 +1506,8 @@ mod tests {
             .build()
             .expect("test generation pool should build");
         let generator = OverworldGenerator::new(None, BiomeSourceKind::overworld(0), 0, &pool);
-        let warm = make_overworld_chunk();
-        let cold = make_overworld_chunk();
+        let warm = make_overworld_chunk(ChunkPos::new(0, 0));
+        let cold = make_overworld_chunk(ChunkPos::new(0, 0));
 
         for chunk in [&warm, &cold] {
             generator.create_biomes(chunk);

@@ -689,6 +689,10 @@ impl TranspileContext {
         if is_cse_candidate(df) {
             let fp = fingerprint(df);
             if let Some(var) = self.cse_bindings_simd.get(&fp) {
+                if self.interpolated_param_mode {
+                    self.interpolated_param_counter +=
+                        collect_interpolated_inners(df, &input.registry).len();
+                }
                 return quote! { #var };
             }
         }
@@ -757,9 +761,7 @@ impl TranspileContext {
                 let xz_scale = Literal::f64_unsuffixed(n.xz_scale);
                 let y_scale = Literal::f64_unsuffixed(n.y_scale);
                 if n.y_scale == 0.0 {
-                    quote! {
-                        #f32x::splat(noises.#field.get_value_xz(x * #xz_scale, z * #xz_scale))
-                    }
+                    quote! { #f32x::splat(noises.#field.get_value_xz(x * #xz_scale, z * #xz_scale)) }
                 } else {
                     quote! {
                         noises.#field.get_value_y_simd(
@@ -777,12 +779,15 @@ impl TranspileContext {
             DensityFunction::BlendDensity(bd) => self.gen_expr_simd(&bd.input, input, is_flat),
 
             DensityFunction::Marker(m) => {
-                // Markers are transparent to SIMD codegen — recurse into the
-                // wrapped function. (`Interpolated` markers in
-                // `interpolated_param_mode` are rewritten by the scalar combine
-                // paths, and the SIMD fill path never runs in
-                // `interpolated_param_mode`, so the marker kind is moot here.)
-                self.gen_expr_simd(&m.wrapped, input, is_flat)
+                if self.interpolated_param_mode && m.kind == MarkerType::Interpolated {
+                    let channel = self.interpolated_param_channels[self.interpolated_param_counter];
+                    self.interpolated_param_counter += 1;
+                    quote! {
+                        #f32x::from_array(std::array::from_fn(|lane| interpolated[lane][#channel]))
+                    }
+                } else {
+                    self.gen_expr_simd(&m.wrapped, input, is_flat)
+                }
             }
 
             DensityFunction::BlendedNoise(_) => {
@@ -939,6 +944,14 @@ impl TranspileContext {
                 let inner = self.gen_expr_simd(&c.input, input, is_flat);
                 let min = Literal::f32_unsuffixed(c.min as f32);
                 let max = Literal::f32_unsuffixed(c.max as f32);
+                if self.interpolated_param_mode {
+                    return quote! {{
+                        let value = #inner;
+                        let min = #f32x::splat(#min);
+                        let max = #f32x::splat(#max);
+                        value.simd_lt(min).select(min, value.simd_gt(max).select(max, value))
+                    }};
+                }
                 // Scalar `clamp` is `if v < min { min } else if v > max { max }
                 // else { v }`. SIMD `simd_max(min).simd_min(max)` matches lane
                 // by lane for finite values (no NaN in density values).
@@ -1020,7 +1033,18 @@ impl TranspileContext {
                         let (b_lo, _) = compute_bounds(&t.argument2, input);
                         let a = self.gen_expr_simd(&t.argument1, input, is_flat);
                         let b = self.gen_expr_simd(&t.argument2, input, is_flat);
-                        if b_lo.is_finite() {
+                        if self.interpolated_param_mode {
+                            let left_wins = if b_lo.is_finite() {
+                                quote! { left.simd_le(#f32x::splat(#b_lo)) | left.simd_lt(right) }
+                            } else {
+                                quote! { left.simd_lt(right) }
+                            };
+                            quote! {{
+                                let left = #a;
+                                let right = #b;
+                                (#left_wins).select(left, right)
+                            }}
+                        } else if b_lo.is_finite() {
                             // If `a <= b_lo` for all lanes, then `b >= b_lo >= a`,
                             // so `min(a, b) = a`; the right operand is skipped.
                             let b_lo_lit = Literal::f32_unsuffixed(b_lo);
@@ -1040,7 +1064,18 @@ impl TranspileContext {
                         let (_, b_hi) = compute_bounds(&t.argument2, input);
                         let a = self.gen_expr_simd(&t.argument1, input, is_flat);
                         let b = self.gen_expr_simd(&t.argument2, input, is_flat);
-                        if b_hi.is_finite() {
+                        if self.interpolated_param_mode {
+                            let left_wins = if b_hi.is_finite() {
+                                quote! { left.simd_ge(#f32x::splat(#b_hi)) | left.simd_gt(right) }
+                            } else {
+                                quote! { left.simd_gt(right) }
+                            };
+                            quote! {{
+                                let left = #a;
+                                let right = #b;
+                                (#left_wins).select(left, right)
+                            }}
+                        } else if b_hi.is_finite() {
                             let b_hi_lit = Literal::f32_unsuffixed(b_hi);
                             quote! {{
                                 let __sc_a = #a;
@@ -1110,11 +1145,33 @@ impl TranspileContext {
 
                 let min = Literal::f32_unsuffixed(rc.min_inclusive as f32);
                 let max = Literal::f32_unsuffixed(rc.max_exclusive as f32);
+                let mask = if self.interpolated_param_mode {
+                    let (lo, hi) = compute_bounds(&rc.input, input);
+                    match (lo >= rc.min_inclusive as f32, hi < rc.max_exclusive as f32) {
+                        (true, true) => {
+                            return quote! {{
+                                let #input_var = #input_simd;
+                                #(#hoisted)*
+                                #in_range
+                            }};
+                        }
+                        (true, false) => quote! { #input_var.simd_lt(#f32x::splat(#max)) },
+                        (false, true) => quote! { #input_var.simd_ge(#f32x::splat(#min)) },
+                        (false, false) => quote! {
+                            #input_var.simd_ge(#f32x::splat(#min))
+                                & #input_var.simd_lt(#f32x::splat(#max))
+                        },
+                    }
+                } else {
+                    quote! {
+                        #input_var.simd_ge(#f32x::splat(#min))
+                            & #input_var.simd_lt(#f32x::splat(#max))
+                    }
+                };
                 quote! {{
                     let #input_var = #input_simd;
                     #(#hoisted)*
-                    let __in_mask = #input_var.simd_ge(#f32x::splat(#min))
-                        & #input_var.simd_lt(#f32x::splat(#max));
+                    let __in_mask = #mask;
                     if __in_mask.all() {
                         #in_range
                     } else if !__in_mask.any() {

@@ -4,14 +4,19 @@
 //! allowing generic chunk generation code to work with any dimension's transpiled
 //! density functions.
 
+use glam::IVec3;
 use rustc_hash::FxHashMap;
 
 use super::NoiseParameters;
 use crate::BlockStateId;
-use crate::noise::OreVeinifier;
+use crate::noise::{MaterialOreRuleCells, OreVeinMaterial, OreVeinifier};
 use crate::random::RandomSplitter;
 use crate::surface::SurfaceRuleContext;
 use crate::surface_partial::PartialSurfaceRule;
+
+/// A point sampler that fills only the material interpolation channels.
+pub type MaterialOreCornerSampler<N> =
+    fn(&N, &<N as DimensionNoises>::ColumnCache, IVec3, &mut [f32]);
 
 /// Noise settings for a dimension, parsed from the datapack.
 ///
@@ -300,48 +305,108 @@ pub trait DimensionNoises: Sized + Send + Sync {
     /// Apply the transpiled surface rule at the given context position.
     fn try_apply_surface_rule(ctx: &mut SurfaceRuleContext<'_>) -> Option<BlockStateId>;
 
-    /// Number of prefilled density/richness values for this dimension's material ore rules.
-    fn material_ore_vein_value_count() -> usize;
+    /// Number of ore-vein nodes in this dimension's material rule.
+    fn material_ore_vein_count() -> usize;
 
-    /// Height of the prefilled Y prefix, starting at [`NoiseSettings::MIN_Y`].
-    /// Keep it within `HEIGHT`; every omitted ore density must be `<= 0.0`.
+    /// Height of the required Y prefix starting at the dimension's minimum Y.
+    /// Every omitted ore density must be less than or equal to zero.
+    fn material_ore_vein_height() -> usize;
+
+    /// Interpolation channels read by the material ore rules.
+    fn material_ore_vein_channels() -> &'static [usize];
+
+    /// Regenerates material corner channels with the original Noise arithmetic when supported.
     #[must_use]
-    fn material_ore_vein_value_height() -> usize {
-        Self::Settings::HEIGHT as usize
+    fn material_ore_corner_sampler() -> Option<MaterialOreCornerSampler<Self>> {
+        None
     }
 
-    /// Fill one block's material ore density/richness values.
-    ///
-    /// Vanilla samples these functions over the complete chunk volume before
-    /// surface rules start evaluating. `out` has
-    /// [`Self::material_ore_vein_value_count`] entries, two per ore rule.
-    fn fill_material_ore_vein_values(
+    /// Word ranges and words per column for dimensions with eight-block ore cells.
+    #[must_use]
+    fn material_ore_word_layout() -> Option<(&'static [MaterialOreRuleCells], usize)> {
+        None
+    }
+
+    /// Records each successful ore-vein node for this block in depth-first rule order.
+    /// The caller initializes every entry of out to None.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "carries the block position and the interpolation inputs"
+    )]
+    fn visit_material_ore_vein_results(
         &self,
         cache: &mut Self::ColumnCache,
+        ore_veinifier: &OreVeinifier,
         interpolated: &[f32],
         x: i32,
         y: i32,
         z: i32,
-        out: &mut [f32],
+        emit: impl FnMut(usize, OreVeinMaterial),
     );
 
-    /// Evaluates each ore-vein node from this dimension's material rule using
-    /// density/richness values prefilled for this exact block position.
-    ///
-    /// `out` is ordered by the material-rule tree's depth-first traversal, so
-    /// generated rule code can preserve vanilla's sequence ordering.
+    /// Writes the selected materials for one position into an initially empty slice.
     #[expect(
         clippy::too_many_arguments,
-        reason = "mirrors the generated Vanilla material-rule call"
+        reason = "shares the single-position visitor's inputs"
     )]
-    fn fill_prefilled_material_ore_vein_results(
+    #[inline]
+    fn fill_material_ore_vein_results(
         &self,
         cache: &mut Self::ColumnCache,
         ore_veinifier: &OreVeinifier,
-        values: &[f32],
+        interpolated: &[f32],
         x: i32,
         y: i32,
         z: i32,
-        out: &mut [Option<BlockStateId>],
-    );
+        out: &mut [Option<OreVeinMaterial>],
+    ) {
+        self.visit_material_ore_vein_results(
+            cache,
+            ore_veinifier,
+            interpolated,
+            x,
+            y,
+            z,
+            |rule, material| {
+                out[rule] = Some(material);
+            },
+        );
+    }
+
+    /// Resolves the material rules for a vertical segment, in descending Y order.
+    ///
+    /// The callback receives the lane, rule index and material for each match.
+    /// The count may end before the last sample if the ore height cuts through
+    /// the cell.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "carries the block coordinates and the pre-interpolated segment"
+    )]
+    #[inline]
+    fn visit_material_ore_vein_segment<const CHANNELS: usize>(
+        &self,
+        cache: &mut Self::ColumnCache,
+        ore_veinifier: &OreVeinifier,
+        interpolated: &[[f32; CHANNELS]],
+        x: i32,
+        y: i32,
+        z: i32,
+        count: usize,
+        mut emit: impl FnMut(usize, usize, OreVeinMaterial),
+    ) {
+        for (lane, samples) in interpolated.iter().take(count).enumerate().rev() {
+            self.visit_material_ore_vein_results(
+                cache,
+                ore_veinifier,
+                samples,
+                x,
+                y + lane as i32,
+                z,
+                |rule, material| emit(lane, rule, material),
+            );
+        }
+    }
+
+    /// Resolves the selected material using this rule's configured block states.
+    fn material_ore_vein_state(rule: usize, material: OreVeinMaterial) -> BlockStateId;
 }
