@@ -336,7 +336,8 @@ impl ChunkMap {
             );
         }
 
-        // Close all region files (flushes headers and releases file handles)
+        // Flush all region headers and close unreferenced region files; regions with
+        // outstanding acquires stay open until their last release (or process exit).
         if let Err(e) = self.storage.close_all().await {
             tracing::error!("Failed to close region files: {e}");
         }

@@ -40,26 +40,39 @@ impl RegionManager {
         let region = RegionPos::from_chunk(pos.0.x, pos.0.y);
         let (x, z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
         let index = RegionHeader::chunk_index(x, z);
-        // Serializes the read with region writes even when the file is not cached.
-        let mut regions = self.regions.write().await;
-        let mut uncached_handle;
-        let handle = if let Some(handle) = regions.get_mut(&region) {
-            handle
-        } else {
+
+        // Serializes the read with writes to the same region even when not cached,
+        // without blocking I/O on unrelated regions.
+        loop {
+            let mut slot = self.lock_slot(region).await;
+            if slot.is_closed() {
+                continue;
+            }
+            if let Some(handle) = slot.handle_mut() {
+                let entry = handle.header.entries[index];
+                if !entry.exists() || entry.status < ChunkStatus::StructureStarts {
+                    return Ok(None);
+                }
+                let bytes = Self::read_chunk_data(handle, entry).await?;
+                return Ok(Some((bytes, entry.status)));
+            }
+
+            // This scan holds the region claim; read through a temporary handle and let
+            // the guard evict the claim on drop, so uncached scans never retain open
+            // region handles or mutate unsupported-version files.
             let file = match File::open(self.region_path(region)).await {
                 Ok(file) => file,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
                 Err(error) => return Err(error),
             };
-            uncached_handle = Self::read_region_file(file).await?;
-            &mut uncached_handle
-        };
-        let entry = handle.header.entries[index];
-        if !entry.exists() || entry.status < ChunkStatus::StructureStarts {
-            return Ok(None);
+            let mut uncached_handle = Self::read_region_file(file).await?;
+            let entry = uncached_handle.header.entries[index];
+            if !entry.exists() || entry.status < ChunkStatus::StructureStarts {
+                return Ok(None);
+            }
+            let bytes = Self::read_chunk_data(&mut uncached_handle, entry).await?;
+            return Ok(Some((bytes, entry.status)));
         }
-        let bytes = Self::read_chunk_data(handle, entry).await?;
-        Ok(Some((bytes, entry.status)))
     }
 
     fn decode_structure_info(
@@ -123,10 +136,8 @@ mod tests {
             .await
             .expect("save");
         {
-            let mut regions = manager.regions.write().await;
-            let handle = regions
-                .get_mut(&RegionPos::from_chunk(0, 0))
-                .expect("cached region");
+            let mut slot = manager.lock_slot(RegionPos::from_chunk(0, 0)).await;
+            let handle = slot.handle_mut().expect("cached region should be open");
             let entry = handle.header.entries[0];
             handle
                 .file
