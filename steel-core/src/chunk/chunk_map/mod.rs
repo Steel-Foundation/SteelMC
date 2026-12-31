@@ -80,6 +80,8 @@ use crate::world::tick_scheduler::{BlockTick, FluidTick, ScheduledTickRunBatch};
 use crate::worldgen::{ChunkGeneratorType, WorldGenContext};
 use crate::{entity::Entity, player::Player};
 
+#[cfg(feature = "benchmark-support")]
+pub mod benchmark_support;
 mod generation_readiness;
 mod light_update_state;
 mod light_updates;
@@ -134,15 +136,23 @@ pub struct ChunkMapGameTickTimings {
 struct TickableChunk {
     pos: ChunkPos,
     holder: Arc<ChunkHolder>,
+    /// Shared random-tick section index of the chunk's `Sections`. The `Arc`
+    /// identity is stable for the lifetime of those `Sections` — the field is
+    /// assigned only in `Sections::from_owned` and never replaced, and section
+    /// writes update the bits in place through the shared section holders —
+    /// which incremental snapshot copies rely on: a copied entry keeps a live
+    /// view without re-reading its holder.
     randomly_ticking_sections: Arc<RandomTickSectionBits>,
+    /// Membership in [`TickingChunkSnapshot::random_chunk_indices`].
+    random: bool,
+    /// Membership in [`TickingChunkSnapshot::entity_indices`].
+    entity: bool,
 }
 
 /// Immutable views of the chunk sets consumed during a game tick.
 ///
-/// Entries retain the optimized SCC traversal order captured at the last
-/// membership-changing lifecycle boundary. This is also Steel's documented
-/// final order for the implementation-specific cross-chunk ties that Vanilla
-/// derives from its fastutil map state.
+/// Full and incremental publications both follow the current SCC traversal.
+/// Random ticks and cross-chunk scheduled-tick ties depend on this order.
 #[derive(Default)]
 struct TickingChunkSnapshot {
     block: Box<[TickableChunk]>,
@@ -1136,7 +1146,11 @@ impl ChunkMap {
         self.advance_scheduling()
     }
 
-    fn apply_simulation_changes(&self, changes: &[SimulationLevelChange]) -> bool {
+    fn apply_simulation_changes(
+        &self,
+        changes: &[SimulationLevelChange],
+        snapshot_dirty: &mut Vec<ChunkPos>,
+    ) -> bool {
         let world = self.world_gen_context.world();
         let mut snapshot_changed = false;
         for change in changes {
@@ -1156,7 +1170,10 @@ impl ChunkMap {
             holder.set_simulation_level(change.new_level);
             let previous_membership = Self::ticking_snapshot_membership(readiness, previous_level);
             let current_membership = Self::ticking_snapshot_membership(readiness, change.new_level);
-            snapshot_changed |= previous_membership != current_membership;
+            if previous_membership != current_membership {
+                snapshot_changed = true;
+                snapshot_dirty.push(change.pos);
+            }
             let new_visibility = holder.entity_visibility();
             if previous_visibility != new_visibility
                 && holder.try_chunk(ChunkStatus::Empty).is_some()
@@ -1196,9 +1213,18 @@ impl ChunkMap {
             timings.block_entity_unloads = start.elapsed();
         }
 
-        let simulation_snapshot_changed = self.apply_simulation_changes(&batch.simulation_changes);
+        // Positions whose published snapshot membership changed this boundary.
+        // Pushes happen exactly where the membership deltas below are reported,
+        // so a non-empty set is equivalent to the previous rebuild trigger: every
+        // membership input change (simulation level, readiness, Full presence,
+        // active presence) reaches the snapshot through one of those deltas.
+        // The publish re-derives membership from current holder state for these
+        // positions, which also absorbs net-zero delta chains.
+        let mut snapshot_dirty = Vec::new();
+        let mut membership_reported_changed =
+            self.apply_simulation_changes(&batch.simulation_changes, &mut snapshot_dirty);
 
-        let (changed_positions, mut rebuild_ticking_snapshot, rebuild_readiness) = {
+        let (changed_positions, mut force_full_snapshot_rebuild, rebuild_readiness) = {
             let _span = tracing::trace_span!("readiness_demotions").entered();
             let start = Instant::now();
             let changed_positions = batch
@@ -1209,12 +1235,12 @@ impl ChunkMap {
                 })
                 .map(|change| change.pos)
                 .collect::<Vec<_>>();
-            let mut rebuild_ticking_snapshot = simulation_snapshot_changed;
+            let mut force_full_snapshot_rebuild = false;
             let rebuild_readiness = match self
-                .prepare_ticking_readiness_demotions(&batch.load_changes)
+                .prepare_ticking_readiness_demotions(&batch.load_changes, &mut snapshot_dirty)
             {
                 Ok(changed) => {
-                    rebuild_ticking_snapshot |= changed;
+                    membership_reported_changed |= changed;
                     false
                 }
                 Err(error) => {
@@ -1224,13 +1250,14 @@ impl ChunkMap {
                     );
                     self.clear_all_ticking_readiness();
                     *self.full_neighborhood.lock() = FullNeighborhoodIndex::default();
+                    force_full_snapshot_rebuild = true;
                     true
                 }
             };
             timings.readiness_demotions = start.elapsed();
             (
                 changed_positions,
-                rebuild_ticking_snapshot,
+                force_full_snapshot_rebuild,
                 rebuild_readiness,
             )
         };
@@ -1255,19 +1282,21 @@ impl ChunkMap {
             let _span = tracing::trace_span!("readiness_reconcile").entered();
             let start = Instant::now();
             let result = if rebuild_readiness {
-                rebuild_ticking_snapshot = true;
+                force_full_snapshot_rebuild = true;
                 match self.rebuild_ticking_readiness() {
                     Ok(result) => result,
                     Err(error) => self.recover_ticking_readiness_index(error),
                 }
             } else {
-                match self.reconcile_ticking_readiness_measured(&changed_positions) {
+                match self
+                    .reconcile_ticking_readiness_measured(&changed_positions, &mut snapshot_dirty)
+                {
                     Ok(result) => {
-                        rebuild_ticking_snapshot |= result.snapshot_changed;
+                        membership_reported_changed |= result.snapshot_changed;
                         result
                     }
                     Err(error) => {
-                        rebuild_ticking_snapshot = true;
+                        force_full_snapshot_rebuild = true;
                         self.recover_ticking_readiness_index(error)
                     }
                 }
@@ -1281,10 +1310,21 @@ impl ChunkMap {
         timings.post_process_position_count = readiness_result.post_process_position_count;
         timings.readiness_candidate_count = readiness_result.candidate_count;
 
-        if rebuild_ticking_snapshot {
+        // Pushes and the reported-change booleans are updated at the same sites,
+        // so a non-empty dirty set is equivalent to the previous rebuild trigger.
+        // The boolean check remains as a consistency net: a reported change
+        // without any dirty position means a future edit broke that parity, and
+        // falls back to a full rebuild rather than risking a stale snapshot.
+        if force_full_snapshot_rebuild || (membership_reported_changed && snapshot_dirty.is_empty())
+        {
             let _span = tracing::trace_span!("ticking_snapshot_rebuild").entered();
             let start = Instant::now();
-            timings.rebuilt_ticking_chunk_count = self.rebuild_ticking_chunk_snapshot();
+            timings.ticking_chunk_count = self.rebuild_ticking_chunk_snapshot();
+            timings.ticking_snapshot_rebuild = start.elapsed();
+        } else if !snapshot_dirty.is_empty() {
+            let _span = tracing::trace_span!("ticking_snapshot_rebuild").entered();
+            let start = Instant::now();
+            timings.ticking_chunk_count = self.apply_ticking_snapshot_updates(&snapshot_dirty);
             timings.ticking_snapshot_rebuild = start.elapsed();
         }
 

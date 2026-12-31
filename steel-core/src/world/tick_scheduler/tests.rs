@@ -838,3 +838,255 @@ fn priority_ordering_matches_vanilla_discriminants() {
     assert!(TickPriority::Normal < TickPriority::ExtremelyLow);
     assert!(TickPriority::High < TickPriority::Low);
 }
+
+#[test]
+fn incremental_update_removes_and_shifts_without_touching_survivor_deadlines() {
+    let first_pos = ChunkPos::new(0, 0);
+    let middle_pos = ChunkPos::new(1, 0);
+    let last_pos = ChunkPos::new(2, 0);
+    let first_tick_pos = BlockPos::new(0, 0, 0);
+    let middle_tick_pos = BlockPos::new(16, 0, 0);
+    let last_tick_pos = BlockPos::new(32, 0, 0);
+    let list_with_tick = |tick_pos: BlockPos| {
+        let mut list = BlockTickList::new();
+        assert!(schedule(
+            &mut list,
+            test_block(),
+            tick_pos,
+            3,
+            TickPriority::Normal,
+            0
+        ));
+        list
+    };
+    let scheduler = scheduler_with_block_lists([
+        (first_pos, list_with_tick(first_tick_pos)),
+        (middle_pos, list_with_tick(middle_tick_pos)),
+        (last_pos, list_with_tick(last_tick_pos)),
+    ]);
+    if let Err(error) =
+        scheduler.reconcile_active_chunks([first_pos, middle_pos, last_pos].into_iter())
+    {
+        panic!("test scheduler invariant failed: {error:?}");
+    }
+    let generation = scheduler.state.lock().active_generation;
+
+    if let Err(error) = scheduler.update_active_chunks(&[middle_pos], &[(last_pos, 1)], &[]) {
+        panic!("test scheduler invariant failed: {error:?}");
+    }
+
+    {
+        let state = scheduler.state.lock();
+        assert_eq!(
+            state.active_generation, generation,
+            "incremental updates must not advance the active generation"
+        );
+        assert!(
+            !state
+                .active_block_deadlines
+                .contains(&(3, PackedChunkPos::from(middle_pos)))
+        );
+        assert!(
+            state
+                .active_block_deadlines
+                .contains(&(3, PackedChunkPos::from(first_pos)))
+        );
+        assert!(
+            state
+                .active_block_deadlines
+                .contains(&(3, PackedChunkPos::from(last_pos)))
+        );
+        assert_eq!(
+            state
+                .chunks
+                .get(&first_pos)
+                .and_then(|registered| registered.active_rank(generation)),
+            Some(0)
+        );
+        assert_eq!(
+            state
+                .chunks
+                .get(&middle_pos)
+                .and_then(|registered| registered.active_rank(generation)),
+            None
+        );
+        assert_eq!(
+            state
+                .chunks
+                .get(&last_pos)
+                .and_then(|registered| registered.active_rank(generation)),
+            Some(1)
+        );
+    }
+
+    // Exact ties (same priority and sub-tick order) drain in rank order.
+    let selected = scheduler.begin_tick(3, 10);
+    assert_eq!(
+        selected
+            .ticks
+            .iter()
+            .map(|tick| tick.pos)
+            .collect::<Vec<_>>(),
+        [first_tick_pos, last_tick_pos]
+    );
+    assert_eq!(selected.changed_containers, [0, 1]);
+}
+
+#[test]
+fn incremental_reentry_appends_and_loses_exact_ties() {
+    let first_pos = ChunkPos::new(0, 0);
+    let second_pos = ChunkPos::new(1, 0);
+    let first_tick_pos = BlockPos::new(0, 0, 0);
+    let second_tick_pos = BlockPos::new(16, 0, 0);
+    let mut first = BlockTickList::new();
+    let mut second = BlockTickList::new();
+    assert!(schedule(
+        &mut first,
+        test_block(),
+        first_tick_pos,
+        3,
+        TickPriority::Normal,
+        0
+    ));
+    assert!(schedule(
+        &mut second,
+        test_block(),
+        second_tick_pos,
+        3,
+        TickPriority::Normal,
+        0
+    ));
+    let scheduler = scheduler_with_block_lists([(first_pos, first), (second_pos, second)]);
+    if let Err(error) = scheduler.reconcile_active_chunks([first_pos, second_pos].into_iter()) {
+        panic!("test scheduler invariant failed: {error:?}");
+    }
+
+    // Remove the first chunk, then re-add it: it appends after the survivor.
+    if let Err(error) = scheduler.update_active_chunks(&[first_pos], &[(second_pos, 0)], &[]) {
+        panic!("test scheduler invariant failed: {error:?}");
+    }
+    if let Err(error) = scheduler.update_active_chunks(&[], &[], &[(first_pos, 1)]) {
+        panic!("test scheduler invariant failed: {error:?}");
+    }
+
+    let selected = scheduler.begin_tick(3, 10);
+    assert_eq!(
+        selected
+            .ticks
+            .iter()
+            .map(|tick| tick.pos)
+            .collect::<Vec<_>>(),
+        [second_tick_pos, first_tick_pos],
+        "a rejoined chunk appends after surviving chunks on exact ties"
+    );
+    assert_eq!(selected.changed_containers, [0, 1]);
+}
+
+#[test]
+fn incremental_update_reindexes_fluid_deadlines_on_reentry() {
+    let pos = ChunkPos::new(0, 0);
+    let block_tick_pos = BlockPos::new(0, 0, 0);
+    let fluid_tick_pos = BlockPos::new(1, 0, 0);
+    let scheduler = scheduler_with_block_lists([(pos, BlockTickList::new())]);
+    let container = registered_container(&scheduler, pos);
+    {
+        let mut container_state = container.state.lock();
+        assert!(container_state.lists.block_mut().schedule(
+            test_block(),
+            block_tick_pos,
+            3,
+            TickPriority::Normal,
+            0
+        ));
+        assert!(container_state.lists.fluid_mut().schedule(
+            &vanilla_fluids::WATER,
+            fluid_tick_pos,
+            3,
+            TickPriority::Normal,
+            1
+        ));
+    }
+    {
+        let mut state = scheduler.state.lock();
+        if let Err(error) = state.set_head(pos, TickKind::Block, Some(3)) {
+            panic!("test scheduler invariant failed: {error:?}");
+        }
+        if let Err(error) = state.set_head(pos, TickKind::Fluid, Some(3)) {
+            panic!("test scheduler invariant failed: {error:?}");
+        }
+    }
+    if let Err(error) = scheduler.reconcile_active_chunks([pos].into_iter()) {
+        panic!("test scheduler invariant failed: {error:?}");
+    }
+
+    if let Err(error) = scheduler.update_active_chunks(&[pos], &[], &[]) {
+        panic!("test scheduler invariant failed: {error:?}");
+    }
+    // Neither kind may drain while the chunk is inactive.
+    assert!(scheduler.begin_tick(3, 10).ticks.is_empty());
+    assert!(scheduler.collect_fluid_ticks(3, 10).ticks.is_empty());
+
+    // Re-entry re-indexes both heads from the registered container.
+    if let Err(error) = scheduler.update_active_chunks(&[], &[], &[(pos, 0)]) {
+        panic!("test scheduler invariant failed: {error:?}");
+    }
+    let blocks = scheduler.begin_tick(3, 10);
+    let fluids = scheduler.collect_fluid_ticks(3, 10);
+    assert_eq!(
+        blocks.ticks.iter().map(|tick| tick.pos).collect::<Vec<_>>(),
+        [block_tick_pos]
+    );
+    assert_eq!(
+        fluids.ticks.iter().map(|tick| tick.pos).collect::<Vec<_>>(),
+        [fluid_tick_pos]
+    );
+}
+
+#[test]
+fn incremental_update_validates_positions_before_mutating() {
+    let registered_pos = ChunkPos::new(0, 0);
+    let missing_pos = ChunkPos::new(1, 0);
+    let mut ticks = BlockTickList::new();
+    assert!(schedule(
+        &mut ticks,
+        test_block(),
+        BlockPos::new(0, 0, 0),
+        3,
+        TickPriority::Normal,
+        0
+    ));
+    let scheduler = scheduler_with_block_lists([(registered_pos, ticks)]);
+    if let Err(error) = scheduler.reconcile_active_chunks([registered_pos].into_iter()) {
+        panic!("test scheduler invariant failed: {error:?}");
+    }
+    let generation = scheduler.state.lock().active_generation;
+
+    assert_eq!(
+        scheduler.update_active_chunks(&[], &[], &[(missing_pos, 1)]),
+        Err(TickSchedulerError::MissingContainer(missing_pos))
+    );
+    assert_eq!(
+        scheduler.update_active_chunks(&[missing_pos], &[], &[]),
+        Err(TickSchedulerError::MissingContainer(missing_pos))
+    );
+    assert_eq!(
+        scheduler.update_active_chunks(&[], &[(missing_pos, 0)], &[]),
+        Err(TickSchedulerError::MissingContainer(missing_pos))
+    );
+
+    // A rejected update leaves the published index untouched.
+    let state = scheduler.state.lock();
+    assert_eq!(state.active_generation, generation);
+    assert!(
+        state
+            .active_block_deadlines
+            .contains(&(3, PackedChunkPos::from(registered_pos)))
+    );
+    assert_eq!(
+        state
+            .chunks
+            .get(&registered_pos)
+            .and_then(|registered| registered.active_rank(generation)),
+        Some(0)
+    );
+}

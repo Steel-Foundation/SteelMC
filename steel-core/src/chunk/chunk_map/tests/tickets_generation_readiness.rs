@@ -311,7 +311,7 @@ fn full_publications_drive_block_and_entity_readiness_incrementally() {
 
     let readiness_result = world
         .chunk_map
-        .reconcile_ticking_readiness_measured(&[])
+        .reconcile_ticking_readiness_measured(&[], &mut Vec::new())
         .expect("a unique 3x3 Full square should reconcile");
     assert_eq!(readiness_result.post_process_chunk_count, 1);
     assert_eq!(readiness_result.post_process_position_count, 1);
@@ -366,11 +366,14 @@ fn full_publications_drive_block_and_entity_readiness_incrementally() {
 
     world
         .chunk_map
-        .prepare_ticking_readiness_demotions(&[LoadLevelChange {
-            pos: ChunkPos::new(-2, -2),
-            old_level: Some(ChunkTicketLevel::FULL_CHUNK),
-            new_level: None,
-        }])
+        .prepare_ticking_readiness_demotions(
+            &[LoadLevelChange {
+                pos: ChunkPos::new(-2, -2),
+                old_level: Some(ChunkTicketLevel::FULL_CHUNK),
+                new_level: None,
+            }],
+            &mut Vec::new(),
+        )
         .expect("removing an indexed outer contributor should reconcile");
     assert_eq!(
         center.ticking_readiness_snapshot().readiness(),
@@ -381,11 +384,14 @@ fn full_publications_drive_block_and_entity_readiness_incrementally() {
 
     world
         .chunk_map
-        .prepare_ticking_readiness_demotions(&[LoadLevelChange {
-            pos: ChunkPos::new(-1, -1),
-            old_level: Some(ChunkTicketLevel::FULL_CHUNK),
-            new_level: None,
-        }])
+        .prepare_ticking_readiness_demotions(
+            &[LoadLevelChange {
+                pos: ChunkPos::new(-1, -1),
+                old_level: Some(ChunkTicketLevel::FULL_CHUNK),
+                new_level: None,
+            }],
+            &mut Vec::new(),
+        )
         .expect("removing an indexed inner contributor should reconcile");
     assert_eq!(
         center.ticking_readiness_snapshot().readiness(),

@@ -162,6 +162,18 @@ impl World {
         self.scheduled_ticks.reconcile_active_chunks(active_chunks)
     }
 
+    /// Incrementally updates the active scheduled-tick index for the positions
+    /// whose snapshot membership changed at a lifecycle boundary.
+    pub(crate) fn update_active_scheduled_tick_chunks(
+        &self,
+        removed: &[ChunkPos],
+        shifted: &[(ChunkPos, usize)],
+        added: &[(ChunkPos, usize)],
+    ) -> Result<(), super::TickSchedulerError> {
+        self.scheduled_ticks
+            .update_active_chunks(removed, shifted, added)
+    }
+
     pub(crate) fn begin_scheduled_tick_phase(
         &self,
         current_tick: i64,
