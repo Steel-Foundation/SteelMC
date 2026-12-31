@@ -1005,10 +1005,10 @@ fn death_loot_items_with_rng(
         .with_this_entity(this_entity)
         .with_damage_source(damage_source);
     if let Some(entity) = causing_entity {
-        context = context.with_killer_entity(entity);
+        context = context.with_attacking_entity(entity);
     }
     if let Some(entity) = direct_entity {
-        context = context.with_direct_killer_entity(entity);
+        context = context.with_direct_attacking_entity(entity);
     }
     if let Some(entity) = last_damage_player {
         context = context.with_last_damage_player(entity);

@@ -35,9 +35,21 @@ impl<T: CriterionTriggerInstance> ErasedCriterionInstance for T {}
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TriggerId(u32);
 
+/// Placeholder trigger reserved for criteria whose predicate compiler is not yet implemented.
+pub const IMPOSSIBLE_TRIGGER: TriggerType<ImpossibleTrigger> = TriggerType::new(TriggerId(0));
+
 pub struct TriggerType<T> {
     id: TriggerId,
     _marker: PhantomData<fn() -> T>,
+}
+
+impl<T> TriggerType<T> {
+    const fn new(id: TriggerId) -> Self {
+        Self {
+            id,
+            _marker: PhantomData,
+        }
+    }
 }
 
 impl<T> Clone for TriggerType<T> {
@@ -112,10 +124,20 @@ impl CriterionStore {
     }
 }
 
-#[derive(Default)]
 pub struct TriggerRegistry {
     ids: FxHashMap<Identifier, (TriggerId, DowncastTypeKey)>,
     next_id: u32,
+}
+
+impl Default for TriggerRegistry {
+    fn default() -> Self {
+        let mut ids = FxHashMap::default();
+        ids.insert(
+            Identifier::new_static("steel", "impossible"),
+            (TriggerId(0), ImpossibleTrigger::TYPE_KEY),
+        );
+        Self { ids, next_id: 1 }
+    }
 }
 
 impl TriggerRegistry {

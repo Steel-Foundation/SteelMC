@@ -155,10 +155,13 @@ impl Compiler {
             checks.push(Self::expected(value, quote! { source.is_direct }));
         }
         for (predicate, entity) in [
-            (predicate.source_entity.as_ref(), quote! {ctx.killer_entity}),
+            (
+                predicate.source_entity.as_ref(),
+                quote! {ctx.attacking_entity},
+            ),
             (
                 predicate.direct_entity.as_ref(),
-                quote! {ctx.direct_killer_entity},
+                quote! {ctx.direct_attacking_entity},
             ),
         ] {
             if let Some(predicate) = predicate {
