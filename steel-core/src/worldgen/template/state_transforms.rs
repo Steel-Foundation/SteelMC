@@ -23,7 +23,7 @@ impl StructureTemplate {
             return state;
         }
         // Vanilla: `AnvilBlock` overrides `rotate` but not `mirror`.
-        let mirror = if block.has_tag(&BlockTag::ANVIL) {
+        let mirror = if block.has_tag(BlockTag::ANVIL) {
             StructureMirror::None
         } else {
             mirror
