@@ -15,6 +15,7 @@ use super::{
     dynamic_name::{default_name, description_id, translated},
 };
 use crate::behavior::{InteractionResult, ItemBehavior, UseOnContext};
+use crate::entity::entities::ItemEntity;
 
 /// Player-head placement behavior with the profile-specific name.
 #[item_behavior]
@@ -52,6 +53,10 @@ impl PlayerHeadItem {
 impl ItemBehavior for PlayerHeadItem {
     fn use_on(&self, context: &mut UseOnContext) -> InteractionResult {
         self.base.use_on(context)
+    }
+
+    fn on_destroyed(&self, item_entity: &ItemEntity) {
+        self.base.on_destroyed(item_entity);
     }
 
     fn get_name<'a>(&self, stack: &'a ItemStack) -> Cow<'a, TextComponent> {

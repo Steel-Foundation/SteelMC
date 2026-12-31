@@ -3,7 +3,10 @@
 use steel_macros::item_behavior;
 use steel_registry::{
     blocks::{BlockRef, block_state_ext::BlockStateExt, shapes::OffsetVoxelShape},
-    data_components::vanilla_components::BLOCK_ENTITY_DATA,
+    data_components::{
+        ItemContainerContents,
+        vanilla_components::{BLOCK_ENTITY_DATA, CONTAINER},
+    },
     sound_event::SoundEventRef,
     vanilla_blocks, vanilla_game_events,
 };
@@ -11,6 +14,7 @@ use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext, ItemBehavior};
 use crate::entity::Entity;
+use crate::entity::entities::ItemEntity;
 use crate::entity::prelude::*;
 use crate::fluid::{FluidStateExt as _, get_fluid_state};
 use crate::world::game_event::GameEventContext;
@@ -230,6 +234,16 @@ impl ItemBehavior for BlockItem {
             .get_behavior(self.block)
             .fits_inside_container_items()
     }
+
+    fn on_destroyed(&self, item_entity: &ItemEntity) {
+        let mut stack = item_entity.item();
+        let Some(contents) = stack.get(CONTAINER).cloned() else {
+            return;
+        };
+        stack.set(CONTAINER, ItemContainerContents::empty());
+        item_entity.set_item(stack);
+        item_entity.on_container_destroyed(contents.items().iter().flatten());
+    }
 }
 
 /// Behavior for double-high block items (doors, tall flowers, etc.).
@@ -278,5 +292,9 @@ impl ItemBehavior for DoubleHighBlockItem {
     fn use_on(&self, context: &mut UseOnContext) -> InteractionResult {
         self.base
             .place_with(context.build_place_context(), Self::place_block)
+    }
+
+    fn on_destroyed(&self, item_entity: &ItemEntity) {
+        self.base.on_destroyed(item_entity);
     }
 }

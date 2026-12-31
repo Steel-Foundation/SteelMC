@@ -22,7 +22,7 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_entity_data::ItemEntityData;
 use steel_registry::vanilla_game_rules::MOB_GRIEFING;
-use steel_registry::{vanilla_damage_types, vanilla_game_events};
+use steel_registry::{ItemStackTemplate, vanilla_damage_types, vanilla_game_events};
 use steel_utils::Downcast as _;
 use steel_utils::UuidExt;
 use steel_utils::locks::SyncMutex;
@@ -459,6 +459,19 @@ impl ItemEntity {
         }
     }
 
+    /// Drops the contents of a destroyed container item at this entity's position.
+    pub(crate) fn on_container_destroyed<'a>(
+        &self,
+        contents: impl IntoIterator<Item = &'a ItemStackTemplate>,
+    ) {
+        let Some(world) = self.level() else {
+            return;
+        };
+        for item in contents {
+            world.spawn_item(self.position(), item.create());
+        }
+    }
+
     /// Attempts to merge this item with nearby item entities.
     ///
     /// Searches for other mergeable item entities within 0.5 blocks horizontally
@@ -706,7 +719,9 @@ impl ItemEntity {
             source.causing_entity().as_ref().map(AsRef::as_ref),
         );
         if new_health <= 0 {
-            // TODO: Call item.onDestroyed() when implemented
+            ITEM_BEHAVIORS
+                .get_behavior(self.item().item())
+                .on_destroyed(self);
             self.set_removed(RemovalReason::Discarded);
         }
         true
@@ -798,18 +813,21 @@ mod tests {
 
     use glam::DVec3;
 
-    use steel_registry::data_components::vanilla_components::ITEM_NAME;
-    use steel_registry::{
-        init_vanilla_registry, item_stack::ItemStack, vanilla_blocks, vanilla_damage_types,
-        vanilla_entities, vanilla_items,
+    use steel_registry::data_components::vanilla_components::{
+        BUNDLE_CONTENTS, CONTAINER, ITEM_NAME,
     };
-    use steel_utils::{BlockPos, types::UpdateFlags};
+    use steel_registry::data_components::{BundleContents, ItemContainerContents};
+    use steel_registry::{
+        ItemStackTemplate, init_vanilla_registry, item_stack::ItemStack, vanilla_blocks,
+        vanilla_damage_types, vanilla_entities, vanilla_items,
+    };
+    use steel_utils::{BlockPos, Downcast as _, types::UpdateFlags};
 
-    use super::ItemEntity;
+    use super::{DEFAULT_HEALTH, ItemEntity};
     use crate::behavior::init_behaviors;
     use crate::entity::prelude::*;
     use crate::entity::{Entity, damage::DamageSource};
-    use crate::test_support::{fresh_loaded_test_world, test_world};
+    use crate::test_support::{dropped_items, fresh_loaded_test_world, test_world};
     use crate::world::World;
 
     #[test]
@@ -1002,5 +1020,69 @@ mod tests {
             1.0
         ));
         assert_eq!(item.health(), 4);
+    }
+
+    /// Destroys a dropped `container` and returns the stacks left on the ground.
+    fn spilled_by_destroying(world: &Arc<World>, container: ItemStack) -> Vec<ItemStack> {
+        let position = DVec3::new(8.5, 65.0, 8.5);
+        let item = world
+            .spawn_item(position, container)
+            .expect("container should spawn in the loaded chunk");
+
+        assert!(item.hurt(
+            world,
+            &DamageSource::environment(&vanilla_damage_types::GENERIC),
+            DEFAULT_HEALTH as f32
+        ));
+
+        assert!(item.is_removed());
+        dropped_items(world, position)
+            .iter()
+            .filter_map(|entity| entity.downcast_ref::<ItemEntity>().map(ItemEntity::item))
+            .collect()
+    }
+
+    fn assert_spilled_diamonds_and_stick(spilled: &[ItemStack]) {
+        assert_eq!(spilled.len(), 2);
+        assert!(
+            spilled
+                .iter()
+                .any(|stack| stack.is(&vanilla_items::DIAMOND) && stack.count() == 3)
+        );
+        assert!(spilled.iter().any(|stack| stack.is(&vanilla_items::STICK)));
+    }
+
+    #[test]
+    fn destroyed_shulker_box_spills_its_contents() {
+        init_vanilla_registry();
+        init_behaviors();
+        let fixture = fresh_loaded_test_world("destroyed_shulker_box_spills_its_contents");
+        let contents = ItemContainerContents::from_items(&[
+            ItemStack::with_count(&vanilla_items::DIAMOND, 3),
+            ItemStack::empty(),
+            ItemStack::new(&vanilla_items::STICK),
+        ])
+        .expect("three slots should fit in a container");
+        let mut shulker_box = ItemStack::new(&vanilla_items::SHULKER_BOX);
+        shulker_box.set(CONTAINER, contents);
+
+        assert_spilled_diamonds_and_stick(&spilled_by_destroying(&fixture.world, shulker_box));
+    }
+
+    #[test]
+    fn destroyed_bundle_spills_its_contents() {
+        init_vanilla_registry();
+        init_behaviors();
+        let fixture = fresh_loaded_test_world("destroyed_bundle_spills_its_contents");
+        let mut bundle = ItemStack::new(&vanilla_items::BUNDLE);
+        bundle.set(
+            BUNDLE_CONTENTS,
+            BundleContents::new(vec![
+                ItemStackTemplate::with_count(&vanilla_items::DIAMOND, 3),
+                ItemStackTemplate::new(&vanilla_items::STICK),
+            ]),
+        );
+
+        assert_spilled_diamonds_and_stick(&spilled_by_destroying(&fixture.world, bundle));
     }
 }

@@ -7,6 +7,7 @@ use crate::behavior::{
     BlockItem, BlockPlaceContext, BlockStateBehaviorExt, InteractionResult, ItemBehavior,
     UseOnContext,
 };
+use crate::entity::entities::ItemEntity;
 
 /// Vanilla scaffolding's directional extension placement.
 #[item_behavior]
@@ -94,6 +95,10 @@ impl ScaffoldingBlockItem {
 impl ItemBehavior for ScaffoldingBlockItem {
     fn use_on(&self, context: &mut UseOnContext) -> InteractionResult {
         self.place(context.build_place_context())
+    }
+
+    fn on_destroyed(&self, item_entity: &ItemEntity) {
+        self.base.on_destroyed(item_entity);
     }
 }
 

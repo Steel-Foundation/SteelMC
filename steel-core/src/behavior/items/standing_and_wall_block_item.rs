@@ -21,6 +21,7 @@ use steel_utils::{BlockPos, BlockStateId};
 use crate::behavior::context::{BlockPlaceContext, InteractionResult, UseOnContext};
 use crate::behavior::items::block_item::SurvivalCheck;
 use crate::behavior::{BLOCK_BEHAVIORS, BlockItem, ItemBehavior};
+use crate::entity::entities::ItemEntity;
 use crate::world::World;
 
 /// Behavior for items that place either a standing or wall variant of a block.
@@ -157,5 +158,9 @@ impl ItemBehavior for StandingAndWallBlockItem {
             self.standing_block.config.sound_type.place_sound,
             |context| self.get_placement_state(context, |_, _, _| true),
         )
+    }
+
+    fn on_destroyed(&self, item_entity: &ItemEntity) {
+        self.base.on_destroyed(item_entity);
     }
 }

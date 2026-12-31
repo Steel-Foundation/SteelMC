@@ -34,6 +34,7 @@ use crate::block_entity::entities::{SignBlockEntity, SignText};
 use crate::enchantment_helper;
 use crate::entity::consume_effect::apply_consume_effect;
 use crate::entity::damage::DamageSource;
+use crate::entity::entities::ItemEntity;
 use crate::entity::prelude::*;
 use crate::entity::projectile::{Projectile, spawn_projectile};
 use crate::entity::{Entity, Living, LivingEntityRef, SharedEntity};
@@ -545,6 +546,9 @@ pub trait ItemBehavior: Send + Sync {
     fn can_fit_inside_container_items(&self) -> bool {
         true
     }
+
+    /// Called when a dropped item is destroyed by damage, just before its entity is removed.
+    fn on_destroyed(&self, _item_entity: &ItemEntity) {}
 
     /// Returns this item behavior as a `SpawnEggItem`.
     fn as_spawn_egg(&self) -> Option<&SpawnEggItem> {
