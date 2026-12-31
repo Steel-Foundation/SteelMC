@@ -145,12 +145,7 @@ impl<'a> GenerationTaskBatch<'a> {
 
     pub(crate) fn enqueue(self) {
         // Refill must see the whole batch after the holders install their new tasks.
-        if !self.tasks.is_empty() {
-            self.chunk_map
-                .pending_generation_tasks
-                .lock()
-                .extend(self.tasks);
-        }
+        self.chunk_map.enqueue_generation_tasks(self.tasks);
     }
 
     fn acquire(&mut self, pos: ChunkPos) -> ChunkSaveDependency {

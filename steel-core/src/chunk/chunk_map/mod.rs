@@ -80,6 +80,11 @@ use crate::world::tick_scheduler::{BlockTick, FluidTick, ScheduledTickRunBatch};
 use crate::worldgen::{ChunkGeneratorType, WorldGenContext};
 use crate::{entity::Entity, player::Player};
 
+#[cfg(feature = "benchmark-support")]
+#[doc(hidden)]
+pub mod generation_queue;
+#[cfg(not(feature = "benchmark-support"))]
+pub(crate) mod generation_queue;
 mod generation_readiness;
 mod light_update_state;
 mod light_updates;
@@ -89,6 +94,7 @@ mod player_tracking;
 mod region_generation;
 mod scheduled_ticks;
 
+use generation_queue::GenerationTaskQueue;
 #[cfg(test)]
 use light_update_state::PendingLightUpdates;
 use light_update_state::{InFlightLightUpdates, LightUpdateState, PendingChunkLightUpdates};
@@ -234,8 +240,8 @@ pub struct ChunkMap {
     pub(crate) chunks: scc::HashMap<ChunkPos, Arc<ChunkHolder>, FxBuildHasher>,
     /// Map of chunks currently being unloaded.
     pub(crate) unloading_chunks: scc::HashMap<ChunkPos, Arc<ChunkHolder>, FxBuildHasher>,
-    /// Queue of pending generation tasks.
-    pub pending_generation_tasks: SyncMutex<Vec<Arc<ChunkGenerationTask>>>,
+    /// Queue of pending generation tasks, ordered by priority.
+    pub(crate) pending_generation_tasks: SyncMutex<GenerationTaskQueue<Arc<ChunkGenerationTask>>>,
     /// Tracker for generation, save, and unload tasks.
     pub task_tracker: TaskTracker,
     /// Authoritative ticket storage and loading/simulation propagation.
@@ -286,7 +292,7 @@ pub struct ChunkMap {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct GenerationTaskPriority {
+pub(crate) struct GenerationTaskPriority {
     simulation_bucket: u8,
     simulation_level: ChunkTicketLevel,
     load_level: ChunkTicketLevel,
@@ -309,6 +315,12 @@ impl GenerationTaskPriority {
                 None => ChunkTicketLevel::MAX,
             },
         }
+    }
+
+    /// Samples a pending task's priority from its holder's current levels.
+    fn for_task(task: &ChunkGenerationTask) -> Self {
+        let holder = task.center_holder();
+        Self::for_levels(holder.load_level(), holder.simulation_level())
     }
 }
 
@@ -388,7 +400,7 @@ impl ChunkMap {
         Self {
             chunks: scc::HashMap::default(),
             unloading_chunks: scc::HashMap::default(),
-            pending_generation_tasks: SyncMutex::new(Vec::new()),
+            pending_generation_tasks: SyncMutex::new(GenerationTaskQueue::new()),
             task_tracker: TaskTracker::new(),
             scheduling: ChunkSchedulingCoordinator::new(
                 ticket_storage,
@@ -458,11 +470,34 @@ impl ChunkMap {
         self.generation_refill_cancel_token.cancel();
         self.generation_refill_notify.notify_waiters();
 
-        let pending = mem::take(&mut *self.pending_generation_tasks.lock());
+        let pending = self.pending_generation_tasks.lock().drain();
         for task in pending {
             task.cancel();
             task.center_holder().clear_generation_task_if_current(&task);
         }
+    }
+
+    /// Enqueues a batch of new generation tasks, sampling each task's priority
+    /// from its holder's current levels.
+    pub(crate) fn enqueue_generation_tasks(&self, tasks: Vec<Arc<ChunkGenerationTask>>) {
+        if tasks.is_empty() {
+            return;
+        }
+        let mut queue = self.pending_generation_tasks.lock();
+        for task in tasks {
+            queue.push(task);
+        }
+    }
+
+    /// Removes a cancelled task from the pending queue if it has not started,
+    /// releasing its holder cache without waiting for it to reach the front.
+    ///
+    /// Prompt cache release relies on this being called at every cancellation
+    /// choke point (`reschedule_chunk_task_b`, `begin_chunk_unload`); the lazy
+    /// skip in the queue's pop is only a fallback that can leave a cancelled
+    /// entry pinning its holders until it reaches the front.
+    pub(crate) fn remove_pending_generation_task(&self, task: &Arc<ChunkGenerationTask>) {
+        self.pending_generation_tasks.lock().remove_task(task);
     }
 
     pub(crate) fn notify_generation_refill(&self) {
@@ -1153,7 +1188,11 @@ impl ChunkMap {
 
             let readiness = holder.ticking_readiness_snapshot().readiness();
             let previous_visibility = holder.entity_visibility();
-            holder.set_simulation_level(change.new_level);
+            {
+                let mut queue = self.pending_generation_tasks.lock();
+                holder.set_simulation_level(change.new_level);
+                queue.reprioritize(change.pos);
+            }
             let previous_membership = Self::ticking_snapshot_membership(readiness, previous_level);
             let current_membership = Self::ticking_snapshot_membership(readiness, change.new_level);
             snapshot_changed |= previous_membership != current_membership;

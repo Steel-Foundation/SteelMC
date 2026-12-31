@@ -630,6 +630,9 @@ impl ChunkHolder {
 
         if let Some(old_task) = old_task {
             old_task.cancel();
+            // Eagerly drop the cancelled task from the pending queue so its
+            // holder cache is released now, not when it reaches the front.
+            holders.chunk_map.remove_pending_generation_task(&old_task);
         }
     }
 
@@ -1417,15 +1420,17 @@ impl ChunkHolder {
         self.status_changed.notify_waiters();
     }
 
-    /// Cancels the current generation task.
-    pub fn cancel_generation_task(&self) {
+    /// Cancels the current generation task, returning it if one was current.
+    pub fn cancel_generation_task(&self) -> Option<Arc<ChunkGenerationTask>> {
         let mut state = self.generation_task.lock();
         self.generation_task_target
             .store(STATUS_NONE, Ordering::Release);
-        if let Some(task) = state.current.take() {
+        let task = state.current.take();
+        if let Some(task) = &task {
             task.cancel();
         }
         state.load_error = None;
+        task
     }
 
     pub(crate) fn record_generation_load_error(

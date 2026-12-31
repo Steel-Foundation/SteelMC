@@ -291,6 +291,7 @@ fn unloaded_full_holder(pos: ChunkPos) -> Arc<ChunkHolder> {
     holder
 }
 
+mod generation_queue;
 mod light_updates;
 mod persistence_unloads;
 mod player_tracking;
