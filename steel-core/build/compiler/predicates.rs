@@ -11,7 +11,7 @@ use super::{
 };
 
 impl Compiler {
-    pub(super) fn item_predicate(predicate: &ItemPredicate) -> TokenStream {
+    pub(crate) fn item_predicate(predicate: &ItemPredicate) -> TokenStream {
         let mut checks = Vec::new();
         if let Some(items) = &predicate.items {
             if let Some(tag) = items.strip_prefix('#') {
@@ -60,7 +60,7 @@ impl Compiler {
         Self::all(&checks)
     }
 
-    pub(super) fn entity_predicate(predicate: &EntityPredicate) -> TokenStream {
+    pub(crate) fn entity_predicate(predicate: &EntityPredicate) -> TokenStream {
         let mut checks = Vec::new();
         if let Some(kind) = &predicate.entity_type {
             if let Some(tag) = kind.strip_prefix('#') {
@@ -140,7 +140,7 @@ impl Compiler {
         Self::all(&checks)
     }
 
-    pub(super) fn damage_source_predicate(predicate: &DamageSourcePredicate) -> TokenStream {
+    pub(crate) fn damage_source_predicate(predicate: &DamageSourcePredicate) -> TokenStream {
         // TODO: Match vanilla's evaluation order: tags, direct entity, source
         // entity, then is_direct.
         let mut checks = Vec::new();
@@ -170,10 +170,10 @@ impl Compiler {
         quote! { match ctx.damage_source { Some(source) => { let _ = &source; #checks }, None => false } }
     }
 
-    pub(super) fn all(terms: &[TokenStream]) -> TokenStream {
+    pub(crate) fn all(terms: &[TokenStream]) -> TokenStream {
         Self::join(terms, &quote! { && }, &quote! { true })
     }
-    pub(super) fn any(terms: &[TokenStream]) -> TokenStream {
+    pub(crate) fn any(terms: &[TokenStream]) -> TokenStream {
         Self::join(terms, &quote! { || }, &quote! { false })
     }
     fn join(terms: &[TokenStream], op: &TokenStream, empty: &TokenStream) -> TokenStream {

@@ -8,13 +8,14 @@ mod entity;
 mod location;
 mod random;
 
-pub use block::{MatchBlock, MatchTool, SurvivesExplosion};
-pub use composite::{AllOf, AnyOf, Inverted};
-pub use entity::{DamageSourceProperties, EntityProperties, KilledByPlayer};
-pub use location::LocationCheck;
-pub use random::{RandomChance, RandomChanceWithEnchantedBonus, TableBonus};
+pub(crate) use block::{MatchBlock, MatchTool, SurvivesExplosion};
+pub(crate) use composite::{AllOf, AnyOf, Inverted};
+pub(crate) use entity::{DamageSourceProperties, EntityProperties, KilledByPlayer};
+pub(crate) use location::LocationCheck;
+pub(crate) use random::{RandomChance, RandomChanceWithEnchantedBonus, TableBonus};
 impl Compiler {
-    pub(super) fn condition(&mut self, condition: Option<&Holder<Condition>>) -> TokenStream {
+    /// Compiles a loot condition into a boolean expression over `ctx: &LootContext<'_>`.
+    pub(crate) fn condition(&mut self, condition: Option<&Holder<Condition>>) -> TokenStream {
         match condition {
             None => quote! { true },
             Some(Holder::Reference(key)) => {
@@ -28,7 +29,7 @@ impl Compiler {
 }
 
 #[enum_dispatch]
-pub(super) trait CompileCondition {
+pub(crate) trait CompileCondition {
     fn compile(&self, compiler: &mut Compiler) -> TokenStream;
 }
 
@@ -38,7 +39,7 @@ pub(super) trait CompileCondition {
 #[enum_dispatch(CompileCondition)]
 #[derive(Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
-pub enum Condition {
+pub(crate) enum Condition {
     #[serde(rename = "minecraft:survives_explosion")]
     SurvivesExplosion(SurvivesExplosion),
     #[serde(rename = "minecraft:killed_by_player")]
@@ -68,7 +69,7 @@ pub enum Condition {
 }
 
 #[derive(Deserialize)]
-pub enum EntityTarget {
+pub(crate) enum EntityTarget {
     // TODO: Add target_entity and use vanilla's attacking_player input name.
     #[serde(rename = "this")]
     This,

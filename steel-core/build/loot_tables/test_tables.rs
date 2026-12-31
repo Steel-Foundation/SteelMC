@@ -144,10 +144,7 @@ fn exploration_inputs() -> impl IntoIterator<Item = (&'static str, serde_json::V
 
 pub(super) fn build(vanilla_tables: &[(String, LootTable)]) -> TokenStream {
     let mut compiler = Compiler::default();
-    let mut resumable = Compiler {
-        resumable: true,
-        ..Compiler::default()
-    };
+    let mut resumable = Compiler::resumable();
     let mut declarations = Vec::new();
     let mut registrations = Vec::new();
     let mut async_registrations = Vec::new();

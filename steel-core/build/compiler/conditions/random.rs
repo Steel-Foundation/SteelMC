@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use crate::loot_tables::{
+use crate::compiler::{
     Compiler, TokenStream, identifier,
     model::{CompileCondition, CompileLevelBasedFunction, ContextFloatProvider, LevelBasedValue},
     quote,
