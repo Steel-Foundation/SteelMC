@@ -34,9 +34,9 @@
 
 ## AI review
 
-<!-- Tick before opening the PR, Greptile reviews as soon as it is opened. -->
+<!-- Tick before opening the PR, to get an AI review -->
 
-- [ ] Skip Greptile review
+- [ ] AI review
 
 ## Classes / commands modified:
 

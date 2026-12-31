@@ -1,3 +1,5 @@
 {
-  "ignoreKeywords": "[x] Skip Greptile review\n[X] Skip Greptile review\nno-greptile-review"
+  "autoReview": ["open"],
+  "labels": ["ai-review"],
+  "ignoreKeywords": "[skip-ai-review]"
 }

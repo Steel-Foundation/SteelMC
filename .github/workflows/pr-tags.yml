@@ -30,6 +30,7 @@ jobs:
               { text: "Refactor / code cleanup",   label: "Refactor",        color: "cfd3d7" },
               { text: "Performance improvement",   label: "Performance",     color: "fbca04" },
               { text: "Chore / tooling",           label: "Chore",           color: "cccccc" },
+              { text: "AI review",           label: "ai-review",           color: "1a74c7" },
             ];
 
             // Case-insensitive key so a repo's actual label spelling (e.g. a stale
