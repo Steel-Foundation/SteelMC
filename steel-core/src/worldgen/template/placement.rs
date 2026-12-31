@@ -246,7 +246,7 @@ impl StructureTemplate {
             if let Some(mut nbt) = processed.nbt {
                 let block_entity_type =
                     Self::block_entity_type_for_nbt_or_state(registry, final_state, &nbt);
-                if Self::should_reseed_template_loot(block_entity_type, &nbt) {
+                if block_entity_type.is_some_and(Self::is_randomizable_container_block_entity) {
                     nbt.insert("LootTableSeed", NbtTag::Long(random.next_i64()));
                 }
                 Self::place_block_entity(
@@ -713,14 +713,8 @@ impl StructureTemplate {
         None
     }
 
-    pub(super) fn should_reseed_template_loot(
-        block_entity_type: Option<BlockEntityTypeRef>,
-        nbt: &NbtCompound,
-    ) -> bool {
-        nbt.contains("LootTable")
-            && block_entity_type.is_some_and(Self::is_randomizable_container_block_entity)
-    }
-
+    /// Vanilla's `instanceof RandomizableContainer`. Templates draw a loot seed for each of these,
+    /// even without a `LootTable`, so skipping one shifts every later draw.
     pub(super) fn is_randomizable_container_block_entity(
         block_entity_type: BlockEntityTypeRef,
     ) -> bool {
@@ -733,5 +727,6 @@ impl StructureTemplate {
             || key == &vanilla_block_entity_types::HOPPER.key
             || key == &vanilla_block_entity_types::SHULKER_BOX.key
             || key == &vanilla_block_entity_types::CRAFTER.key
+            || key == &vanilla_block_entity_types::DECORATED_POT.key
     }
 }

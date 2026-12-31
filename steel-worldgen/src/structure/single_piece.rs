@@ -34,7 +34,8 @@ impl Structure for BuriedTreasureStructure {
         structure: &StructureData,
         _rng: &mut LegacyRandom,
     ) -> Option<GenerationStub> {
-        let ocean_floor_y = ctx.base_height(ctx.center_block_x(), ctx.center_block_z(), true) - 1;
+        let ocean_floor_y =
+            ctx.first_occupied_height(ctx.center_block_x(), ctx.center_block_z(), true);
         let biome = ctx.biome_at(ctx.center_block_x(), ocean_floor_y, ctx.center_block_z());
         if !structure.allowed_biomes.contains(&biome.key) {
             return None;
