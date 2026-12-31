@@ -137,6 +137,9 @@ every line they submit. Fully autonomous pull requests are not accepted.
 For an easy entry into SteelMC as a new contributor, you can check out issues with the tag `good first issue`, or our [tracker](https://steelmc.dev/tracker/) of unimplemented content,
 which is always a good first start.
 
+> [!IMPORTANT]
+> We started to use an AI review bot, but in the PR template there is an option to deactivate it in the PR template
+
 ## Community
 
 The [SteelMC Discord](https://steelmc.dev/discord) is where we discuss designs,
