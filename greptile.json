@@ -1,5 +1,4 @@
 {
   "labels": ["ai-review"],
-  "autoReview": ["open", "push"],
   "ignoreKeywords": "[skip-ai-review]"
 }
