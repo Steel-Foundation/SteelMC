@@ -34,7 +34,8 @@ use uuid::Uuid;
 use steel_core::player::{
     ClientInformation, PlayerConnection,
     connection::{
-        JavaNetworkReader, JavaNetworkWriter, JavaTransportRead, JavaTransportWrite, OutboundPacket,
+        JavaNetworkReader, JavaNetworkWriter, JavaTransportRead, JavaTransportWrite,
+        NETWORK_IO_BUFFER_SIZE, OutboundPacket,
     },
 };
 use steel_core::{config::ProxyConfig, server::Server};
@@ -321,7 +322,7 @@ impl JavaTcpClient {
 
             outgoing_queue,
             network_writer: Arc::new(AsyncMutex::new(Some(TCPNetworkEncoder::new(
-                BufWriter::new(write),
+                BufWriter::with_capacity(NETWORK_IO_BUFFER_SIZE, write),
             )))),
             compression: Arc::new(AtomicCell::new(None)),
             server,
@@ -336,7 +337,11 @@ impl JavaTcpClient {
             task_tracker,
         };
 
-        (client, recv, TCPNetworkDecoder::new(BufReader::new(read)))
+        (
+            client,
+            recv,
+            TCPNetworkDecoder::new(BufReader::with_capacity(NETWORK_IO_BUFFER_SIZE, read)),
+        )
     }
 
     /// The client's address: the forwarded client IP behind a proxy, otherwise the socket peer.

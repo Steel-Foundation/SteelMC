@@ -208,6 +208,29 @@ fn bench_send_tick_at_current_cap(c: &mut Criterion) {
 
     group.bench_function("encode_batch/cold", |b| {
         b.iter_batched(
+            || {
+                for prepared in &fixture.batch.chunks {
+                    prepared.holder.clear_cached_chunk_packet();
+                }
+                FxHashMap::default()
+            },
+            |mut cache| {
+                black_box(ChunkSender::encode_batch(
+                    &fixture.batch,
+                    &mut cache,
+                    None,
+                    &pool,
+                ))
+            },
+            BatchSize::SmallInput,
+        );
+    });
+
+    group.bench_function("encode_batch/repeat_player", |b| {
+        let mut cache = FxHashMap::default();
+        let _ = ChunkSender::encode_batch(&fixture.batch, &mut cache, None, &pool);
+        drop(cache);
+        b.iter_batched(
             FxHashMap::default,
             |mut cache| {
                 black_box(ChunkSender::encode_batch(

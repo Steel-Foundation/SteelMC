@@ -2,12 +2,13 @@
 //!
 //! This module contains the traits for the packets.
 use std::{
+    cell::RefCell,
     io::{Cursor, Write},
     num::NonZeroU32,
     sync::Arc,
 };
 
-use flate2::{Compression, write::ZlibEncoder};
+use flate2::{Compress, Compression, FlushCompress, Status};
 use serde::Deserialize;
 
 use steel_utils::{
@@ -17,6 +18,9 @@ use steel_utils::{
 };
 
 use crate::utils::{ConnectionProtocol, MAX_PACKET_DATA_SIZE, MAX_PACKET_SIZE, PacketError};
+
+const COMPRESSION_HEADROOM_DIVISOR: usize = 16;
+const COMPRESSION_HEADER_TRAILER_BYTES: usize = 64;
 
 // These are the network read/write traits
 /// A trait for packets sent from the server to the client.
@@ -78,7 +82,7 @@ pub trait ClientPacket: WriteTo {
 }
 
 /// Information about compression.
-#[derive(Copy, Clone, Debug, Deserialize)]
+#[derive(Copy, Clone, Debug, Deserialize, Eq, PartialEq)]
 pub struct CompressionInfo {
     /// The compression threshold used when compression is enabled.
     /// Its an `NonZeroU32` to allow for nullptr optimization in `Option<Self>` cases
@@ -93,7 +97,10 @@ impl CompressionInfo {
     /// Vanilla default compression threshold in bytes.
     pub const DEFAULT_THRESHOLD: u32 = 256;
     /// Steel's default zlib compression level.
-    pub const DEFAULT_LEVEL: i32 = 4;
+    ///
+    /// Lower levels trade slightly larger packets for less compression CPU per
+    /// send.
+    pub const DEFAULT_LEVEL: i32 = 2;
 }
 
 impl Default for CompressionInfo {
@@ -151,7 +158,58 @@ pub struct EncodedPacket {
     pub encoded_data: Arc<FrontVec>,
 }
 
+thread_local! {
+    static COMPRESSOR: RefCell<ReusableCompressor> = RefCell::new(ReusableCompressor::new());
+}
+
+struct ReusableCompressor {
+    level: u32,
+    compressor: Compress,
+}
+
+impl ReusableCompressor {
+    fn new() -> Self {
+        let level = CompressionInfo::DEFAULT_LEVEL as u32;
+        Self {
+            level,
+            compressor: Compress::new(Compression::new(level), true),
+        }
+    }
+
+    fn for_level(&mut self, level: u32) -> &mut Compress {
+        if self.level == level {
+            self.compressor.reset();
+        } else {
+            self.level = level;
+            self.compressor = Compress::new(Compression::new(level), true);
+        }
+        &mut self.compressor
+    }
+}
+
+fn compress_reusing(level: u32, input: &[u8], output: &mut Vec<u8>) -> Result<(), PacketError> {
+    output.reserve(
+        input.len() + input.len() / COMPRESSION_HEADROOM_DIVISOR + COMPRESSION_HEADER_TRAILER_BYTES,
+    );
+    COMPRESSOR.with(|compressor| {
+        let mut compressor = compressor.borrow_mut();
+        let status = compressor
+            .for_level(level)
+            .compress_vec(input, output, FlushCompress::Finish)
+            .map_err(|e| PacketError::CompressionFailed(e.to_string()))?;
+        if status != Status::StreamEnd {
+            return Err(PacketError::CompressionFailed(format!(
+                "incomplete deflate stream ({status:?})"
+            )));
+        }
+        Ok(())
+    })
+}
+
 impl EncodedPacket {
+    const HEADER_RESERVE: usize = VarInt::MAX_SIZE * 2;
+    const INITIAL_PACKET_CAPACITY: usize = 256;
+
     fn from_data_uncompressed(mut packet_data: FrontVec) -> Result<Self, PacketError> {
         let data_len = packet_data.len();
         let varint_size = VarInt::written_size(data_len as i32);
@@ -179,30 +237,23 @@ impl EncodedPacket {
         }
 
         if data_len >= compression.threshold.get() as _ {
-            let mut buf = FrontVec::new(10);
-            let mut compressor =
-                ZlibEncoder::new(&mut buf, Compression::new(compression.level as u32));
+            let mut buf = vec![0u8; Self::HEADER_RESERVE];
+            compress_reusing(compression.level as u32, &packet_data, &mut buf)?;
 
-            compressor
-                .write_all(&packet_data)
-                .map_err(|e| PacketError::CompressionFailed(e.to_string()))?;
-            compressor
-                .finish()
-                .map_err(|e| PacketError::CompressionFailed(e.to_string()))?;
-
-            // compressed data cant be larger so we dont need to check the size again
+            let payload_len = buf.len() - Self::HEADER_RESERVE;
             let varint_size = VarInt::written_size(data_len as i32);
-            let full_len = varint_size + buf.len();
+            let full_len = varint_size + payload_len;
             let full_varint_size = VarInt::written_size(full_len as i32);
 
-            VarInt(data_len as i32).set_in_front(&mut buf, varint_size);
-            VarInt(full_len as i32).set_in_front(&mut buf, full_varint_size);
-            log::trace!(
-                "data length: {data_len}, full length: {full_len}, varint size: {varint_size}, full varint size: {full_varint_size}"
-            );
+            let data_len_start = Self::HEADER_RESERVE - varint_size;
+            let mut header = &mut buf[data_len_start..Self::HEADER_RESERVE];
+            VarInt(data_len as i32).write(&mut header)?;
+            let full_start = data_len_start - full_varint_size;
+            let mut header = &mut buf[full_start..data_len_start];
+            VarInt(full_len as i32).write(&mut header)?;
 
             Ok(Self {
-                encoded_data: Arc::new(buf),
+                encoded_data: Arc::new(FrontVec::from_vec(buf, full_start)),
             })
         } else {
             // Pushed before data:
@@ -239,7 +290,7 @@ impl EncodedPacket {
         packet: P,
         protocol: ConnectionProtocol,
     ) -> Result<FrontVec, PacketError> {
-        let mut buf = FrontVec::new(6);
+        let mut buf = FrontVec::capacity(VarInt::MAX_SIZE + 1, Self::INITIAL_PACKET_CAPACITY);
         packet.write_packet(&mut buf, protocol)?;
         Ok(buf)
     }

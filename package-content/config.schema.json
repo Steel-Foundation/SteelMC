@@ -128,7 +128,7 @@
               "description": "Compression level (1 = fastest, 9 = best compression)",
               "minimum": 1,
               "maximum": 9,
-              "default": 4
+              "default": 2
             }
           },
           "required": ["threshold", "level"],

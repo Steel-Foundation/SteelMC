@@ -12,6 +12,7 @@ use tokio::sync::{Notify, oneshot};
 #[cfg(feature = "slow_chunk_gen")]
 use tokio::time::sleep;
 
+use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
 use steel_utils::{BlockPos, ChunkPos, PackedSectionBlockPos, SectionPos, locks::SyncMutex};
 
 /// When `true`, each chunk generation stage sleeps 200 ms after completing.
@@ -182,6 +183,7 @@ pub struct ChunkHolder {
     queued_for_broadcast: AtomicBool,
     /// Monotonic revision for client-visible chunk packet content.
     packet_content_revision: AtomicU64,
+    cached_chunk_packet: SyncMutex<Option<CachedChunkPacket>>,
     /// Packed ticking readiness generation. The low two bits store `TickingReadiness`.
     ticking_readiness: AtomicU64,
     /// Whether Full post-load initialization completed and was published for readiness.
@@ -193,6 +195,13 @@ pub struct ChunkHolder {
     changed_blocks_per_section: Box<[SyncMutex<FxHashSet<PackedSectionBlockPos>>]>,
     /// Changed light sections grouped by light layer.
     changed_light_sections: SyncMutex<ChangedLightSectionSets>,
+}
+
+struct CachedChunkPacket {
+    revision: u64,
+    readiness: TickingReadinessSnapshot,
+    compression: Option<CompressionInfo>,
+    packet: EncodedPacket,
 }
 
 #[derive(Default)]
@@ -337,6 +346,7 @@ impl ChunkHolder {
             has_changed_sections: AtomicBool::new(false),
             queued_for_broadcast: AtomicBool::new(false),
             packet_content_revision: AtomicU64::new(0),
+            cached_chunk_packet: SyncMutex::new(None),
             ticking_readiness: AtomicU64::new(0),
             full_status_initialized: AtomicBool::new(false),
             full_publications,
@@ -521,6 +531,43 @@ impl ChunkHolder {
     }
 
     #[must_use]
+    pub(crate) fn cached_chunk_packet(
+        &self,
+        revision: u64,
+        readiness: TickingReadinessSnapshot,
+        compression: Option<CompressionInfo>,
+    ) -> Option<EncodedPacket> {
+        let cached = self.cached_chunk_packet.lock();
+        cached.as_ref().and_then(|cached| {
+            (cached.revision == revision
+                && cached.readiness == readiness
+                && cached.compression == compression)
+                .then(|| cached.packet.clone())
+        })
+    }
+
+    pub(crate) fn store_chunk_packet(
+        &self,
+        revision: u64,
+        readiness: TickingReadinessSnapshot,
+        compression: Option<CompressionInfo>,
+        packet: EncodedPacket,
+    ) {
+        *self.cached_chunk_packet.lock() = Some(CachedChunkPacket {
+            revision,
+            readiness,
+            compression,
+            packet,
+        });
+    }
+
+    /// Drops the cached packet so benchmarks can measure a cold encode again.
+    #[cfg(any(test, feature = "benchmark-support"))]
+    pub fn clear_cached_chunk_packet(&self) {
+        *self.cached_chunk_packet.lock() = None;
+    }
+
+    #[must_use]
     pub(crate) fn ticking_readiness_snapshot(&self) -> TickingReadinessSnapshot {
         TickingReadinessSnapshot(self.ticking_readiness.load(Ordering::Acquire))
     }
@@ -555,7 +602,12 @@ impl ChunkHolder {
                 Ordering::AcqRel,
                 Ordering::Acquire,
             ) {
-                Ok(_) => return Some(previous),
+                Ok(_) => {
+                    if target == TickingReadiness::Unready {
+                        *self.cached_chunk_packet.lock() = None;
+                    }
+                    return Some(previous);
+                }
                 Err(observed) => current = observed,
             }
         }
@@ -1486,6 +1538,7 @@ mod tests {
     use tokio::time::sleep as test_sleep;
 
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_fluids};
+    use steel_utils::FrontVec;
 
     use super::*;
     use crate::behavior::init_behaviors;
@@ -1720,6 +1773,22 @@ mod tests {
         holder.clear_broadcast_queued();
         assert!(holder.block_changed(pos));
         assert_eq!(holder.packet_content_revision(), revision + 2);
+    }
+
+    #[test]
+    fn unready_readiness_evicts_cached_chunk_packet() {
+        let holder = test_holder();
+        let packet = EncodedPacket {
+            encoded_data: Arc::new(FrontVec::capacity(0, 1)),
+        };
+        holder.store_chunk_packet(0, holder.ticking_readiness_snapshot(), None, packet);
+        assert!(holder.cached_chunk_packet.lock().is_some());
+
+        holder.transition_ticking_readiness(TickingReadiness::BlockTicking);
+        assert!(holder.cached_chunk_packet.lock().is_some());
+
+        holder.transition_ticking_readiness(TickingReadiness::Unready);
+        assert!(holder.cached_chunk_packet.lock().is_none());
     }
 
     #[test]

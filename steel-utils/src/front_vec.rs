@@ -36,6 +36,19 @@ impl FrontVec {
         Self::capacity(reserve, 0)
     }
 
+    /// Wraps a buffer whose first `front_space` bytes are reserved header space.
+    ///
+    /// # Panics
+    /// If `front_space` exceeds `buf.len()`.
+    #[must_use]
+    pub const fn from_vec(buf: Vec<u8>, front_space: usize) -> Self {
+        assert!(
+            front_space <= buf.len(),
+            "front space exceeds buffer length"
+        );
+        Self { buf, front_space }
+    }
+
     /// Returns the length of the `FrontVec`.
     #[must_use]
     pub const fn len(&self) -> usize {

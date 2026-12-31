@@ -69,6 +69,7 @@ impl World {
             nbt: OptionalNbt(Some(nbt)),
         };
 
+        self.chunk_map.packet_content_changed(chunk);
         self.broadcast_to_nearby(chunk, packet, None);
     }
 

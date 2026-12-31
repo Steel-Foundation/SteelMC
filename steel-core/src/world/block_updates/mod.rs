@@ -690,11 +690,16 @@ impl World {
             return false;
         }
 
-        self.chunk_map
+        let added = self
+            .chunk_map
             .with_full_chunk(Self::chunk_pos_for_block(pos), |chunk| {
                 chunk.add_and_register_block_entity(block_entity)
             })
-            .unwrap_or(false)
+            .unwrap_or(false);
+        if added {
+            self.block_entity_changed(pos);
+        }
+        added
     }
 
     /// Removes a block entity only while it still owns its position.
@@ -704,11 +709,16 @@ impl World {
             return false;
         }
 
-        self.chunk_map
+        let removed = self
+            .chunk_map
             .with_full_chunk(Self::chunk_pos_for_block(pos), |chunk| {
                 chunk.remove_block_entity_if_same(expected)
             })
-            .unwrap_or(false)
+            .unwrap_or(false);
+        if removed {
+            self.block_entity_changed(pos);
+        }
+        removed
     }
 
     /// Called when a block entity's data changes.

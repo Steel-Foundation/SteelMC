@@ -66,7 +66,7 @@ online_mode = true
 # Compression settings
 [server.compression]
 threshold = 256
-level = 4
+level = 2
 
 # Server links configuration
 [server.server_links]
