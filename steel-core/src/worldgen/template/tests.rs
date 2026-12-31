@@ -346,6 +346,37 @@ fn state_transforms_follow_vanilla_block_overrides() {
         crafter("south_up"),
     );
 
+    let jigsaw = |orientation| state(&vanilla_blocks::JIGSAW, &[("orientation", orientation)]);
+    assert_eq!(
+        transform(
+            jigsaw("down_east"),
+            StructureMirror::None,
+            Rotation::Clockwise90
+        ),
+        jigsaw("down_south"),
+    );
+
+    // Chorus plants keep their connections for the same reason as fire below.
+    let chorus_plant = state(
+        &vanilla_blocks::CHORUS_PLANT,
+        &[
+            ("down", "false"),
+            ("east", "true"),
+            ("north", "false"),
+            ("south", "false"),
+            ("up", "false"),
+            ("west", "false"),
+        ],
+    );
+    assert_eq!(
+        transform(
+            chorus_plant,
+            StructureMirror::FrontBack,
+            Rotation::Clockwise90
+        ),
+        chorus_plant,
+    );
+
     // Fire has side connections but keeps vanilla's identity transforms.
     let fire = state(
         &vanilla_blocks::FIRE,
