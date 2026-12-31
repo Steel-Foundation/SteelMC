@@ -11,7 +11,7 @@ use arc_swap::ArcSwap;
 use rayon::ThreadPool;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use tokio::runtime::Runtime;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, futures::Notified};
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -426,6 +426,10 @@ impl ChunkMap {
 
     pub(crate) fn light_work_window_gate(&self) -> Arc<LightWorkWindowGate> {
         Arc::clone(&self.light_work_window_gate)
+    }
+
+    pub(crate) fn full_publication_notified(&self) -> Notified<'_> {
+        self.full_publications.notified()
     }
 
     /// Starts the notify-driven generation refill loop for this chunk map.
