@@ -40,9 +40,7 @@ use crate::command::brigadier::{
     ArgumentSuggestionContext, CommandContext, CommandNodeBuilder, CommandRedirectTarget,
     CommandRuntime, CommandSyntaxError, ContextChain,
 };
-use crate::command::execution::argument::{
-    AttributeValue, CompoundTagValue, DurationValue, MobEffectValue,
-};
+use crate::command::execution::argument::{AttributeValue, CompoundTagValue, DurationValue, ParticleDataValue};
 use crate::command::incorrectly_typed_argument;
 use crate::{
     chunk::heightmap::HeightmapType,

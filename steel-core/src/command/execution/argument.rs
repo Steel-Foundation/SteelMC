@@ -14,12 +14,7 @@ use steel_registry::advancement::Advancement;
 use steel_registry::attribute::AttributeRef;
 use steel_registry::damage_type::DamageTypeRef;
 use steel_registry::particle_type::ParticleData;
-use steel_registry::{
-    ADVANCEMENT_REGISTRY, DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY, ENTITY_TYPE_REGISTRY,
-    MOB_EFFECT_REGISTRY, REGISTRY, RegistryExt as _, TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY,
-    enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
-    timeline::TimelineRef, world_clock::WorldClockRef,
-};
+use steel_registry::{enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack, timeline::TimelineRef, world_clock::WorldClockRef, RegistryExt as _, ADVANCEMENT_REGISTRY, BIOMES_REGISTRY, DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY, ENTITY_TYPE_REGISTRY, MOB_EFFECT_REGISTRY, REGISTRY, TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY, STRUCTURE_REGISTRY, POI_TYPE_REGISTRY};
 use steel_utils::{
     Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier, TICKS_PER_DAY,
     TICKS_PER_SECOND,
