@@ -2,7 +2,10 @@
 
 use steel_macros::item_behavior;
 use steel_registry::{
-    blocks::BlockRef, item_stack::ItemStack, sound_event::SoundEventRef, vanilla_items,
+    blocks::BlockRef,
+    item_stack::ItemStack,
+    sound_event::{SoundEventHolder, SoundEventRef},
+    vanilla_items,
 };
 
 use crate::behavior::items::BlockItem;
@@ -35,7 +38,7 @@ impl ItemBehavior for SolidBucketItem {
         let result = self.base.place_with_sound_and_block(
             context.build_place_context(),
             BlockItem::place_block,
-            self.place_sound,
+            Some(&SoundEventHolder::Registry(self.place_sound)),
         );
 
         if matches!(result, InteractionResult::Success) && !context.player.has_infinite_materials()

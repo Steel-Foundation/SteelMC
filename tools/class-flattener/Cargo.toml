@@ -10,9 +10,9 @@ description = "Flattens decompiled vanilla Java classes so inherited and super-c
 [workspace]
 
 [dependencies]
-clap = { version = "4.6", features = ["derive"] }
-rustc-hash = "2.1.3"
-tree-sitter = "0.27"
+clap = { version = "4.6.10", features = ["derive"] }
+rustc-hash = "2.1.5"
+tree-sitter = "0.27.3"
 tree-sitter-java = "0.23.5"
 
 # Mirrors the main workspace lint policy (standalone crates cannot inherit it).

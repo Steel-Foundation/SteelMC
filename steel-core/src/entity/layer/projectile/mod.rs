@@ -10,6 +10,7 @@ mod component;
 pub mod fireball;
 pub mod hurting;
 pub mod throwable;
+pub(crate) mod throwable_ball;
 pub mod throwable_item;
 pub mod thrown_potion;
 pub mod wind_charge;
@@ -57,6 +58,8 @@ pub use hurting::{HurtingProjectileBase, INITIAL_ACCELERATION_POWER};
 pub use thrown_potion::{SPLASH_HORIZONTAL_REACH, SPLASH_RANGE_SQ, SPLASH_VERTICAL_REACH};
 pub use wind_charge::AbstractWindCharge;
 
+/// Air drag shared by arrows and throwable projectiles.
+const PROJECTILE_AIR_DRAG: f32 = 0.99;
 const WORLD_BORDER_REVERSE_POWER: DVec3 = DVec3::splat(0.2);
 /// Per-axis spread scale in `Projectile.shoot` (`0.0172275 * uncertainty`).
 const SHOOT_INACCURACY_SCALE: f64 = 0.0172_275;
@@ -80,6 +83,16 @@ mod reverse_deflection {
 #[must_use]
 pub fn triangle_random(mode: f64, deviation: f64) -> f64 {
     mode + deviation * (rand::random::<f64>() - rand::random::<f64>())
+}
+
+const THROW_SOUND_PITCH_NUMERATOR: f32 = 0.4;
+const THROW_SOUND_PITCH_DIVISOR_MIN: f32 = 0.8;
+const THROW_SOUND_PITCH_VARIATION: f32 = 0.4;
+
+/// Pitch variation shared by projectile throws and ice ball impacts
+pub(crate) fn throw_sound_pitch() -> f32 {
+    THROW_SOUND_PITCH_NUMERATOR
+        / (rand::random::<f32>() * THROW_SOUND_PITCH_VARIATION + THROW_SOUND_PITCH_DIVISOR_MIN)
 }
 
 /// Returns the hand holding `weapon_item`, preferring the main hand.
@@ -441,27 +454,31 @@ impl<'a> Projectile<'a> {
     }
 
     /// Returns whether this projectile may break the block at `pos`: it must be an
-    /// impact projectile, `projectilesCanBreakBlocks` must be on, and adventure
-    /// rules must allow it.
+    /// impact projectile, `projectilesCanBreakBlocks` must be on, and its owner
+    /// must be allowed to break the block.
     #[must_use]
     pub fn may_break(&self, world: &World, pos: BlockPos) -> bool {
         REGISTRY
             .entity_types
             .is_in_tag(self.entity_type(), EntityTypeTag::IMPACT_PROJECTILES)
             && world.get_game_rule(&PROJECTILES_CAN_BREAK_BLOCKS)
-            && self.can_break_block_in_adventure_mode(world, pos)
+            && self.owner_can_break_block(world, pos)
     }
 
-    /// Projectiles owned by an adventure player or a non-player, or ownerless in an
-    /// adventure-default world, only break blocks matched by their `can_break` predicate.
-    fn can_break_block_in_adventure_mode(&self, world: &World, pos: BlockPos) -> bool {
-        let owner = self.owner();
-        let restricted = (owner.is_some() || world.default_gamemode() == GameType::Adventure)
-            && owner
-                .as_ref()
-                .and_then(|owner| owner.cast::<Player>())
-                .is_none_or(|player| player.game_mode() == GameType::Adventure);
-        !restricted || self.can_break_block(world, pos)
+    /// A matching `can_break` predicate always allows breaking. Otherwise players need
+    /// a mode other than adventure, other owners need `mobGriefing`, and ownerless
+    /// projectiles follow the default game mode.
+    fn owner_can_break_block(&self, world: &World, pos: BlockPos) -> bool {
+        if self.can_break_block(world, pos) {
+            return true;
+        }
+        let Some(owner) = self.owner() else {
+            return world.default_gamemode() != GameType::Adventure;
+        };
+        owner.cast::<Player>().map_or_else(
+            || world.get_game_rule(&MOB_GRIEFING),
+            |player| player.game_mode() != GameType::Adventure,
+        )
     }
 
     /// Tests only the `can_break` predicate copied from the spawn stack,
@@ -527,7 +544,7 @@ impl<'a> Projectile<'a> {
             }
             visited.push(entity_id);
 
-            if entity.is_pickable() && aabb.intersects(entity.bounding_box()) {
+            if aabb.intersects(entity.bounding_box()) {
                 return false;
             }
             to_check.extend(entity.passengers());
@@ -935,7 +952,7 @@ pub fn spawn_projectile(
     };
     shoot(projectile_capability);
 
-    if let Err(error) = world.try_add_entity_or_defer(Arc::clone(&projectile)) {
+    if let Err(error) = world.try_add_entity(Arc::clone(&projectile)) {
         log::debug!("failed to spawn projectile: {error}");
         return None;
     }

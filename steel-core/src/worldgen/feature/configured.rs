@@ -15,7 +15,6 @@ struct ConfiguredFeaturePlaceContext<'a, 'region> {
     registry: &'a Registry,
     random: &'a mut WorldgenRandom,
     origin: BlockPos,
-    biome_zoom_seed: i64,
 }
 
 type ConfiguredFeaturePlacer = for<'a, 'region> fn(
@@ -30,10 +29,9 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         feature: &ConfiguredFeatureRef,
         origin: BlockPos,
-        biome_zoom_seed: i64,
     ) -> bool {
         let kind = Self::configured_feature_kind(feature);
-        Self::place_configured_feature_kind(region, registry, random, kind, origin, biome_zoom_seed)
+        Self::place_configured_feature_kind(region, registry, random, kind, origin)
     }
 
     pub(super) fn place_configured_feature_kind(
@@ -42,7 +40,6 @@ impl FeatureDecorationRunner {
         random: &mut WorldgenRandom,
         kind: &ConfiguredFeatureKind,
         origin: BlockPos,
-        biome_zoom_seed: i64,
     ) -> bool {
         if !region.can_write_to_chunk(
             SectionPos::block_to_section_coord(origin.x()),
@@ -57,7 +54,6 @@ impl FeatureDecorationRunner {
             registry,
             random,
             origin,
-            biome_zoom_seed,
         };
         placer(&mut context, kind)
     }
@@ -83,12 +79,11 @@ impl FeatureDecorationRunner {
             ConfiguredFeatureKind::BonusChest => place_bonus_chest,
             ConfiguredFeatureKind::ChorusPlant => place_chorus_plant,
             ConfiguredFeatureKind::CoralClaw { .. } => place_coral_claw,
-            ConfiguredFeatureKind::CoralMushroom => place_coral_mushroom,
             ConfiguredFeatureKind::CoralTree { .. } => place_coral_tree,
+            ConfiguredFeatureKind::Crevasse(_) => place_crevasse,
             ConfiguredFeatureKind::DeltaFeature(_) => place_delta_feature,
             ConfiguredFeatureKind::DesertWell => place_desert_well,
             ConfiguredFeatureKind::Disk(_) => place_disk,
-            ConfiguredFeatureKind::DripstoneCluster(_) => place_dripstone_cluster,
             ConfiguredFeatureKind::EndGateway(_) => place_end_gateway,
             ConfiguredFeatureKind::EndIsland => place_end_island,
             ConfiguredFeatureKind::EndPlatform => place_end_platform,
@@ -105,7 +100,7 @@ impl FeatureDecorationRunner {
             ConfiguredFeatureKind::Iceberg(_) => place_iceberg,
             ConfiguredFeatureKind::Kelp => place_kelp,
             ConfiguredFeatureKind::Lake(_) => place_lake,
-            ConfiguredFeatureKind::LargeDripstone(_) => place_large_dripstone,
+            ConfiguredFeatureKind::LargeSpeleothem(_) => place_large_speleothem,
             ConfiguredFeatureKind::MonsterRoom => place_monster_room,
             ConfiguredFeatureKind::NoOp => place_no_op,
             ConfiguredFeatureKind::MultifaceGrowth(_) => place_multiface_growth,
@@ -116,7 +111,6 @@ impl FeatureDecorationRunner {
             ConfiguredFeatureKind::ProjectedRandomPatchySquare(_) => {
                 place_projected_random_patchy_square
             }
-            ConfiguredFeatureKind::PointedDripstone(_) => place_pointed_dripstone,
             ConfiguredFeatureKind::RandomBooleanSelector(_) => place_random_boolean_selector,
             ConfiguredFeatureKind::RandomNeighborSpread(_) => place_random_neighbor_spread,
             ConfiguredFeatureKind::RandomSelector(_) => place_random_selector,
@@ -167,6 +161,22 @@ const fn place_no_op(
     true
 }
 
+fn place_crevasse(
+    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+    kind: &ConfiguredFeatureKind,
+) -> bool {
+    let ConfiguredFeatureKind::Crevasse(config) = kind else {
+        panic!("crevasse placer received wrong configured feature kind");
+    };
+    FeatureDecorationRunner::place_crevasse_feature(
+        context.region,
+        context.registry,
+        context.random,
+        config,
+        context.origin,
+    )
+}
+
 fn place_projected_random_patchy_square(
     context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
     kind: &ConfiguredFeatureKind,
@@ -196,7 +206,6 @@ fn place_single_block_pillar(
         context.random,
         config,
         context.origin,
-        context.biome_zoom_seed,
     )
 }
 
@@ -215,7 +224,6 @@ fn place_overlay(
             context.random,
             context.origin,
             feature,
-            context.biome_zoom_seed,
         );
     }
     placed_any
@@ -271,7 +279,6 @@ fn place_random_boolean_selector(
         context.random,
         context.origin,
         selected_feature,
-        context.biome_zoom_seed,
     )
 }
 
@@ -291,7 +298,6 @@ fn place_random_selector(
                 context.random,
                 context.origin,
                 &weighted_feature.feature,
-                context.biome_zoom_seed,
             );
         }
     }
@@ -302,7 +308,6 @@ fn place_random_selector(
         context.random,
         context.origin,
         &config.default,
-        context.biome_zoom_seed,
     )
 }
 
@@ -326,7 +331,6 @@ fn place_weighted_random_selector(
         context.random,
         context.origin,
         &config.features[feature_index].data,
-        context.biome_zoom_seed,
     )
 }
 
@@ -354,7 +358,6 @@ fn place_simple_random_selector(
         context.random,
         context.origin,
         &config.features[feature_index],
-        context.biome_zoom_seed,
     )
 }
 
@@ -372,7 +375,6 @@ fn place_sequence(
             context.random,
             context.origin,
             feature,
-            context.biome_zoom_seed,
         ) {
             return false;
         }
@@ -540,7 +542,6 @@ fn place_vegetation_patch(
         context.random,
         config,
         context.origin,
-        context.biome_zoom_seed,
     )
 }
 
@@ -557,7 +558,6 @@ fn place_waterlogged_vegetation_patch(
         context.random,
         config,
         context.origin,
-        context.biome_zoom_seed,
     )
 }
 
@@ -680,7 +680,7 @@ fn place_coral_claw(
     context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
-    let ConfiguredFeatureKind::CoralClaw { .. } = kind else {
+    let ConfiguredFeatureKind::CoralClaw { feature } = kind else {
         panic!("coral_claw placer received wrong configured feature kind");
     };
     FeatureDecorationRunner::place_coral_claw_feature(
@@ -688,21 +688,7 @@ fn place_coral_claw(
         context.registry,
         context.random,
         context.origin,
-    )
-}
-
-fn place_coral_mushroom(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
-    kind: &ConfiguredFeatureKind,
-) -> bool {
-    let ConfiguredFeatureKind::CoralMushroom = kind else {
-        panic!("coral_mushroom placer received wrong configured feature kind");
-    };
-    FeatureDecorationRunner::place_coral_mushroom_feature(
-        context.region,
-        context.registry,
-        context.random,
-        context.origin,
+        feature,
     )
 }
 
@@ -710,7 +696,7 @@ fn place_coral_tree(
     context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
-    let ConfiguredFeatureKind::CoralTree { .. } = kind else {
+    let ConfiguredFeatureKind::CoralTree { feature } = kind else {
         panic!("coral_tree placer received wrong configured feature kind");
     };
     FeatureDecorationRunner::place_coral_tree_feature(
@@ -718,6 +704,7 @@ fn place_coral_tree(
         context.registry,
         context.random,
         context.origin,
+        feature,
     )
 }
 
@@ -1013,7 +1000,6 @@ fn place_lake(
         context.random,
         config,
         context.origin,
-        context.biome_zoom_seed,
     )
 }
 
@@ -1038,12 +1024,7 @@ fn place_freeze_top_layer(
     let ConfiguredFeatureKind::FreezeTopLayer = kind else {
         panic!("freeze_top_layer placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_freeze_top_layer_feature(
-        context.region,
-        context.registry,
-        context.origin,
-        context.biome_zoom_seed,
-    )
+    FeatureDecorationRunner::place_freeze_top_layer_feature(context.region, context.origin)
 }
 
 fn place_multiface_growth(
@@ -1107,36 +1088,6 @@ fn place_underwater_magma(
     )
 }
 
-fn place_pointed_dripstone(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
-    kind: &ConfiguredFeatureKind,
-) -> bool {
-    let ConfiguredFeatureKind::PointedDripstone(config) = kind else {
-        panic!("pointed_dripstone placer received wrong configured feature kind");
-    };
-    FeatureDecorationRunner::place_pointed_dripstone_feature(
-        context.region,
-        context.random,
-        config,
-        context.origin,
-    )
-}
-
-fn place_dripstone_cluster(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
-    kind: &ConfiguredFeatureKind,
-) -> bool {
-    let ConfiguredFeatureKind::DripstoneCluster(config) = kind else {
-        panic!("dripstone_cluster placer received wrong configured feature kind");
-    };
-    FeatureDecorationRunner::place_dripstone_cluster_feature(
-        context.region,
-        context.random,
-        config,
-        context.origin,
-    )
-}
-
 fn place_speleothem(
     context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
     kind: &ConfiguredFeatureKind,
@@ -1167,14 +1118,14 @@ fn place_speleothem_cluster(
     )
 }
 
-fn place_large_dripstone(
+fn place_large_speleothem(
     context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
-    let ConfiguredFeatureKind::LargeDripstone(config) = kind else {
-        panic!("large_dripstone placer received wrong configured feature kind");
+    let ConfiguredFeatureKind::LargeSpeleothem(config) = kind else {
+        panic!("large_speleothem placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_large_dripstone_feature(
+    FeatureDecorationRunner::place_large_speleothem_feature(
         context.region,
         context.random,
         config,
@@ -1259,7 +1210,6 @@ fn place_tree(
         context.random,
         config,
         context.origin,
-        context.biome_zoom_seed,
         FeatureDecorationRunner::place_configured_feature_kind,
     )
 }
@@ -1277,7 +1227,6 @@ fn place_fallen_tree(
         context.random,
         config,
         context.origin,
-        context.biome_zoom_seed,
     )
 }
 
@@ -1310,7 +1259,6 @@ fn place_root_system(
         context.random,
         config,
         context.origin,
-        context.biome_zoom_seed,
     )
 }
 

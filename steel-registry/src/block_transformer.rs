@@ -34,7 +34,7 @@ pub struct BlockTransformer {
 #[derive(Debug, Clone)]
 pub struct BlockTransformData {
     pub block_state_provider: BlockStateProviderKind,
-    pub sound: SoundEventHolder,
+    pub sound: Option<SoundEventHolder>,
     pub particle: TransformParticle,
     pub disallowed_faces: Vec<Direction>,
     pub loot: Option<Identifier>,

@@ -49,7 +49,6 @@ const MIN_PUSH_DISTANCE_SQUARED: f32 = 1.0e-4;
 const MIN_COLLISION_ALIGNMENT: f32 = 0.8;
 const GRAVITY_IN_WATER: f64 = 0.005;
 const GRAVITY: f64 = 0.04;
-const AIR_DRAG: f32 = 0.95;
 const OFF_TRACK_GROUND_SLOWDOWN_FACTOR: f64 = 0.5;
 const PUSH_FORCE: f32 = 0.1;
 const COLLISION_VELOCITY_RETENTION: f64 = 0.2;
@@ -243,7 +242,7 @@ pub fn known_movement<E: Parts>(minecart: &E) -> DVec3 {
 /// `AbstractMinecart`'s [`EntityProps::air_drag`].
 #[must_use]
 pub const fn air_drag<E: Parts>(_: &E) -> f32 {
-    AIR_DRAG
+    0.95
 }
 
 /// `AbstractMinecart`'s [`EntityProps::move_entity`].
@@ -252,8 +251,20 @@ pub fn move_entity<E: Parts>(
     mover_type: MoverType,
     delta: DVec3,
 ) -> Option<MoveResult> {
+    let old_position = minecart.position();
     let result = entity::move_entity(minecart, mover_type, delta);
     minecart.abstract_minecart().apply_effects_from_blocks();
+    if let Some(world) = minecart.level()
+        && let Some(effect_pos) = minecart.on_pos_legacy()
+    {
+        minecart.update_fall_distance_and_check_fall_damage(
+            minecart.position().y - old_position.y,
+            minecart.on_ground(),
+            world.get_block_state(effect_pos),
+            effect_pos,
+            &world,
+        );
+    }
     result
 }
 
