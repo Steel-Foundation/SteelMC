@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FLUID_JUMP_THRESHOLD","HIGH_SPEED_SPLASH_THRESHOLD","RIDDEN_SPLASH_VOLUME_SCALE","SPLASH_HORIZONTAL_SPEED_WEIGHT","SPLASH_PITCH_VARIATION","SPLASH_VOLUME_SCALE"],"fn":["do_water_splash_effect","is_pushed_by_fluid","is_swimming","on_above_bubble_column","on_inside_bubble_column","update_swimming"],"trait":["EntityFluids"]};

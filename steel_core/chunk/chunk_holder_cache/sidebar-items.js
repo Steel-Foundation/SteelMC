@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["ChunkHolderCacheEntries"],"static":["EMPTY_CACHE"],"struct":["CacheBounds","ChunkHolderCache"]};

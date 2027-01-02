@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["persistence","poi_instance","poi_set","poi_storage"]};

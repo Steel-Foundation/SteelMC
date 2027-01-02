@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX","RAMP_TICKS","START_TICKS"]};

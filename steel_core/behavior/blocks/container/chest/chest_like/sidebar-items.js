@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DOUBLE_CHEST_HALVES","FACING","TYPE","WATERLOGGED"],"macro":[["chest_behavior_methods",1]],"struct":["ChestContainer"],"trait":["ChestLikeBlock"]};

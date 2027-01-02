@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CHUNK_WIDTH","COLUMN_COUNT","INLINE_ORE_VEIN_RESULTS","PRELIMINARY_SURFACE_MARGIN","STEEP_HEIGHT_DIFFERENCE"],"fn":["column_index","ore_vein_height"],"struct":["ChunkTerrainBuilder","MaterialColumn","MaterialRule","NoiseTerrain"]};

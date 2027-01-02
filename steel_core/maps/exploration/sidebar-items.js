@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["GENERATING_NAME_SUFFIX","INITIAL_RETRY_DELAY_TICKS","INLINE_DESTINATION_CAPACITY","MAX_RETRY_DELAY_TICKS","TARGET_MARKER_KEY"],"enum":["Exploration"],"struct":["ExplorationFailureNotice","ExplorationRetry","ExplorationSearch","ExplorationTarget"],"type":["ExplorationDestinations"]};

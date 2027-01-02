@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["base_air_drag","flying_speed","travel","water_slow_down"]};

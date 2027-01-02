@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["LIFE_TICKS","SHATTER_CHANCE","TOO_FAR_DISTANCE","TOO_FAR_SIGNAL_HEIGHT"],"mod":["steering"],"struct":["EyeOfEnderEntity","Flight"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["behavior","block_entity","block_state_provider","bootstrap","chunk","chunk_saver","command","config","enchantment_helper","enchantment_provider","entity","fluid","inventory","java_block_pos_set","level_data","loot","maps","nameable","permission","physics","player","poi","portal","save","scoreboard","server","special_dates","world","worldgen"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["TAG_PREFIX"],"enum":["ResourceOrTag"],"fn":["parse_resource_or_tag","parse_tag","suggest_resource_or_tag"],"type":["BiomeOrTag","MobEffectOrTag","PoiOrTag","StructureOrTag"]};

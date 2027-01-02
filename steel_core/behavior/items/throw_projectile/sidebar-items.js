@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["ThrowSound"],"fn":["throw_item_projectile","throw_projectile"],"struct":["ThrowParams"]};

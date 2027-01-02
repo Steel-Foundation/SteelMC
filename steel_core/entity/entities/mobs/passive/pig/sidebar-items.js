@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"static":["SADDLE_SOUND"],"struct":["PigEntity"]};

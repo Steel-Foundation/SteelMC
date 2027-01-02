@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_STEP_HEIGHT_DIFFERENCE","MIN_RADIUS","YAW_ACCELERATION_DECAY"],"struct":["Branch","CarveColumn"],"type":["CarveColumns"]};

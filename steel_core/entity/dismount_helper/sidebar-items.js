@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["block_floor_height","block_floor_height_at","can_dismount_to","can_dismount_to_pose","can_passenger_dismount_to","collision_shape","find_ceiling_from","find_safe_dismount_location","is_block_dangerous","is_block_floor_valid","local_bounds_for_pose","non_climbable_shape","offsets_for_direction","up_from_bottom_center_of"]};

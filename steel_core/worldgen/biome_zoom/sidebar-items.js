@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BLOCKS_PER_QUART","CELLS_PER_SECTION","CORNER_COUNT","HALF_QUART","QUARTS_PER_SECTION","SECTION_QUARTS_WITH_MARGIN"],"fn":["corner_offset","fiddle_value","fill_block_biomes","fuzzed_biome_quart_position","nearest_corner","next_fiddle_seed","quart_fiddle"],"struct":["SectionQuarts"]};

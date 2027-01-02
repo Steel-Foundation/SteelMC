@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["NEIGHBORHOOD_WIDTH"],"fn":["generate_noise_biomes","upscale"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["read_nbt","read_network","write_network"],"mod":["options","registry"],"struct":["ParticleData","ParticleType"],"trait":["ErasedParticleOptions","ParticleOptions"],"type":["NbtReader","NetworkReader","NetworkWriter","ParticleTypeRef"]};

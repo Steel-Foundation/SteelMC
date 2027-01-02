@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAP_SIZE"],"struct":["CMapItemData","MapDecoration","MapPatch"]};

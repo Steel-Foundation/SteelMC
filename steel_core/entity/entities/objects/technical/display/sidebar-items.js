@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["block_display","item_display","text_display"]};

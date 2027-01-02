@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["ceil_log2","out_from_origin"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["can_freeze","fire_ignite_extra_ticks","fire_immune","fire_immune_ticks","remaining_fire_ticks_cap","scaled_ignite_ticks","should_play_lava_hurt_sound"],"trait":["EntityFireAndFreeze"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["generate","initialize","publish_light_updates","run_light_stage"]};

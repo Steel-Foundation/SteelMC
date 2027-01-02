@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["SECONDS_PER_DAY","SECONDS_PER_HOUR","WEEK"],"struct":["LogFile"]};

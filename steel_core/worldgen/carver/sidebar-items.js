@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["can_reach","horizontal_tunnel_radius","is_uncarvable"],"mod":["canyon","cave","mask"],"static":["UNCARVABLE_STATES"],"struct":["CarveRun","CarvingContext","SourceChunk"],"trait":["CarveSkipChecker"]};

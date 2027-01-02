@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FLAG_HIGHLIGHT","FLAG_NOTIFICATION"],"struct":["CRecipeBookAdd","RecipeBookAddEntry"]};

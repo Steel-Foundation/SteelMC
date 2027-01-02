@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BREAK_SOUND_VOLUME"],"fn":["entity_props","on_hit","on_hit_entity"]};

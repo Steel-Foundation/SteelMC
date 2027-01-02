@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["INLINE_LIFECYCLE_DISPATCHERS"],"enum":["BlockEntityInsert","BlockEntityLookup"],"struct":["BlockEntityEntries","BlockEntityStorage","ClearedBlockEntities","DetachedBlockEntity"],"type":["LifecycleDispatchers"]};

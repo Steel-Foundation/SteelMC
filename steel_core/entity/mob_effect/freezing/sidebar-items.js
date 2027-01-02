@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["TICKS_ADDED"],"struct":["FreezingBehavior"]};

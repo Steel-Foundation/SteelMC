@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MANAGEMENT_PERMISSION_PREFIX"],"enum":["KeySegment","PermissionKeyError"],"fn":["identifier_scopes","is_manage_authority","literal_parts_match","literal_segments_match","management_authority","validate_permission_segment"],"struct":["PermissionKey","PermissionSegment"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["EVENT_POT_WOBBLES","TAG_ITEM","TAG_SHERDS"],"enum":["WobbleStyle"],"struct":["DecoratedPotBlockEntity"]};

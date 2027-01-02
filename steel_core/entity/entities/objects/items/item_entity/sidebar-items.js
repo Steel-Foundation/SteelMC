@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_HEALTH","DEFAULT_PICKUP_DELAY","INFINITE_LIFETIME","INFINITE_PICKUP_DELAY","LIFETIME","MERGE_MAX_STACK_SIZE"],"mod":["fluid"],"struct":["ItemEntity","ItemEntityState"]};

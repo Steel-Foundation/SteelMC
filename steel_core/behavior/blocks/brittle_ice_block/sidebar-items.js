@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CRACK_COOLDOWN_TICKS"],"struct":["BrittleIceBlock"]};

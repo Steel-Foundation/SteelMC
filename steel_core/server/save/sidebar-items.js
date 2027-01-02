@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["LiveSaveCapture"],"struct":["LiveSaveSnapshot","LiveSaveWorld","PendingColumnLoads","PreparedPlayerSave"]};

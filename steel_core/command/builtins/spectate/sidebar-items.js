@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["command","registration","spectate","spectate_target","spectate_target_with_spectator","stop_spectate"]};

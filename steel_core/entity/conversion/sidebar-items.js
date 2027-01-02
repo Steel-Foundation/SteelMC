@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_AFFLICTION_TIME","INACTIVE_TIME"],"enum":["ConversionType"],"fn":["convert_common","convert_single","convert_split_on_death","convert_to","copy_position"],"struct":["ConversionId","ConversionParams","ConversionTimers","ConversionTracker"],"type":["AfterConversion"]};

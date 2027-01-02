@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ATTACK_INTERVAL_TICKS","COOLDOWN_BETWEEN_CAN_USE_CHECKS"],"mod":["path_recalc"],"struct":["MeleeAttackGoal"]};

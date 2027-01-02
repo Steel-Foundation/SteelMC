@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["is_connectable_copper_chest","least_oxidized_chest_of_connected_blocks","match_connected_oxidation"],"struct":["CopperChestBlock","WeatheringCopperChestBlock"]};

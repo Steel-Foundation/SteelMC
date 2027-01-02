@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_MULTIPLIER"],"static":["EMPTY"],"struct":["BlockSoundSet","BlockSoundSetRegistry"],"type":["BlockSoundSetRef"]};

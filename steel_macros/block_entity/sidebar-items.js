@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["register_block_entities"],"struct":["Registration","Registrations"]};

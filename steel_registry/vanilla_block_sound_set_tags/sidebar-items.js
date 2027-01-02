@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"static":["SOUNDS_WOODEN_TAG","SOUNDS_WOODEN_TAG_LIST"],"struct":["BlockSoundSetTag"],"type":["Entry"]};

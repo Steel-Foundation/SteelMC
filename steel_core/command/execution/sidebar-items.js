@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["argument","block","compound_tag","coordinates","duration","item","item_predicate","message","nbt","particle_type","permission","profile","queue","resource_or_tag","runtime","score","selector","source","suggestions","swing_animation","text","world"]};

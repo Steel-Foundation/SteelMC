@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["QUARTS_PER_SECTION"],"struct":["NoiseBiomeChunk"]};

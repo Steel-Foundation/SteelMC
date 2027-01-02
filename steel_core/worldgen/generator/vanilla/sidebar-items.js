@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CARVER_CHUNK_RADIUS"],"mod":["terrain"],"struct":["SurfaceExtensionBiomes","VanillaGenerator"],"trait":["NoiseSpawnTarget"]};

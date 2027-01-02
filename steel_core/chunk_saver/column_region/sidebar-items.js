@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_OPEN_COLUMN_REGIONS"],"enum":["ColumnStorage","RegionWriteHandleKind"],"fn":["delete_column_locked","delete_column_sync_core","load_column_sync_core","save_compressed_locked","save_compressed_sync_core","validate_column_flags"],"struct":["ColumnRegionStore","PreparedColumn","RamOnlyColumnStorage","RegionWriteHandle"]};

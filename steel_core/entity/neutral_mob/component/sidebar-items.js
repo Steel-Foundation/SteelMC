@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ANGER_END_TIME_KEY","ANGRY_AT_KEY","LEGACY_ANGER_TIME_KEY"],"struct":["NeutralMobBase"]};

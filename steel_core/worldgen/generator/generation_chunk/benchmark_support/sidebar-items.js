@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["NEIGHBORHOOD_WIDTH"],"fn":["build_terrain","create_biomes"],"struct":["NoiseBiomeNeighborhood"]};

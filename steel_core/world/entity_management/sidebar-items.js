@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_ENTITY_UNLOADS_PER_TICK"],"fn":["nearest_player_distance_in_range"],"struct":["EntityColumnLoadOutcome","EntityColumnReadBatch","EntityLoadQueue","EntityLoadReaderGuard","EntitySavePass","NavigatingMobTracker"]};

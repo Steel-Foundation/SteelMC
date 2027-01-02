@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BATCH_CHUNK_COUNT","BLOCK_CENTER","CHUNK_WIDTH","ENTITY_Y","VIEW_DISTANCE","WORLD_HALF_SPAN_CHUNKS"],"struct":["BenchConnection","EntityTrackerFixture"]};

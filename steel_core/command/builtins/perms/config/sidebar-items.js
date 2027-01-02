@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["ConfigOperation","PermissionGroupEditError"],"fn":["create_group","delete_group","edit_collection_members","edit_command_block_group","edit_default_group","group_rule_matches","permission_metadata_matches","set_collection_members","set_inheritance","set_metadata","set_op_group","set_permission","set_priority"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["can_add_passenger","could_accept_passenger","dismount_location_for_passenger","passenger_attachment_point","remove_vehicle","ride_tick","start_riding"],"trait":["EntityRiding"]};

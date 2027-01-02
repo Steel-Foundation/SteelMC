@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_LIFE","XP_REWARD"],"struct":["EndermiteEntity"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DOOR_REACH_DISTANCE_SQR","PATH_NODE_SCAN_AHEAD"],"struct":["DoorInteractGoal"]};

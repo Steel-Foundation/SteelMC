@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["INITIAL_LAST_MAP_ID"],"enum":["PersistentExploration"],"struct":["DomainMaps","MapState","MapStorage","PersistentBanner","PersistentBlockPos","PersistentFrame","PersistentMap","PersistentMapIndex"]};

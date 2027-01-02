@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CAUGHT","DEFAULT","ITEM_ENTITY","ON_GROUND"]};

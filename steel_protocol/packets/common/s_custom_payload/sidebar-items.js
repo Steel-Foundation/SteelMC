@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_BRAND_PAYLOAD_SIZE","MAX_PAYLOAD_SIZE"],"struct":["Payload","SCustomPayload"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["CorruptChunkData"],"fn":["acquire_chunk_sync_core","clear_corrupt_chunk_if_unchanged_sync","read_chunk_payload_sync","release_chunk_sync_core","validate_chunk_flags"],"mod":["structure_info"],"struct":["PreparedChunkSave","RegionManager"]};

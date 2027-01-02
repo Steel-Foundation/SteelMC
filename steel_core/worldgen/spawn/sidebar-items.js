@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ATTEMPTS_PER_MOB","CREATURE_WORLD_GEN_PROBABILITY_MAX","DEFAULT_CREATURE_WORLD_GEN_SPAWN_PROBABILITY","RANDOM_WALK_BOUND"],"fn":["add_spawn","creature_spawn_probability","generate_group","initialize_spawn","random_walk","spawn_original_mobs","spawn_yaw"],"mod":["creature","finalize","fixture","placement","rules"],"struct":["SpawnSite"]};

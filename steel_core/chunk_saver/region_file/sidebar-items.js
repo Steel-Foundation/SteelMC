@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_BULK_DECOMPRESS_SIZE","ZSTD_COMPRESSION_LEVEL","ZSTD_COMPRESSOR","ZSTD_DECOMPRESSOR"],"enum":["RegionReadError"],"fn":["compress_payload","decompress_payload","region_location","run_blocking_io"],"static":["ZERO_SECTOR"],"struct":["RegionFileHandle","RegionStoreConfig","RegionStoreCore"],"type":["RegionSlot"]};

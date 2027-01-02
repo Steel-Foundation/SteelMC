@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["breed_offspring","load","pick_spawn_variants","read_key","save"],"trait":["Variants"],"type":["SoundVariantOf","VariantOf"]};

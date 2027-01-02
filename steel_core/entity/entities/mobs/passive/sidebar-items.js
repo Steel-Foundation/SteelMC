@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["abstract_cow","chicken","cow","mooshroom","pig","sheep","squid"]};

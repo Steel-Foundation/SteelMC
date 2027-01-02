@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["BUNGEEGUARD_TOKEN_PROPERTY","FIELD_SEPARATOR","MAX_FORWARDED_HOST_LENGTH"],"enum":["LegacyForwardingError"],"struct":["BungeeCordForwarder","LegacyForwardedPlayer","PropertyJson"],"type":["TokenDigest"]};

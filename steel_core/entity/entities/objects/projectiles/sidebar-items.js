@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["arrow","ender_pearl","eye_of_ender","firework_rocket","fishing_hook","ice_ball","lingering_potion","small_fireball","snowball","spectral_arrow","splash_potion","thrown_egg","thrown_trident","wind_charge"]};

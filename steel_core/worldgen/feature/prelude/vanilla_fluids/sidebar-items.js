@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["register_fluids"],"static":["EMPTY","LAVA","WATER"]};

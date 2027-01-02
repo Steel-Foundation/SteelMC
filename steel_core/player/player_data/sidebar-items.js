@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"struct":["PersistentAbilities","PersistentEnderPearl","PersistentPlayerData","PersistentRootVehicle","PersistentSlot","PersistentStat"]};

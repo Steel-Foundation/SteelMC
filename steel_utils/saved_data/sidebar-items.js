@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ZSTD_COMPRESSION_LEVEL"],"fn":["compress_wincode_payload","decompress_wincode_payload","invalid_binary_data","is_valid_saved_data_name"],"mod":["names"],"struct":["DirtyRevision","SaveRevision","SavedDataManager","SavedDataName","WincodeSavedDataName"]};

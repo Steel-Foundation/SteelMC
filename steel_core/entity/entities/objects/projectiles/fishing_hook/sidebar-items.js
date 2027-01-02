@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_DISTANCE_SQR","MAX_OUT_OF_WATER_TIME"],"enum":["BobberState","OpenWaterType"],"mod":["fishing","rod_damage"],"struct":["FishingHookEntity","FishingHookState"]};

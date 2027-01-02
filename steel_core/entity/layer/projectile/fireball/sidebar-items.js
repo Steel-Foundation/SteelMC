@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["default_stack","entity_props","projectile_props"],"mod":["component"],"struct":["Fireball"],"trait":["Parts"]};

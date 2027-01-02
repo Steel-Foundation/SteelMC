@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CHECK_INTERVAL","VALID_READ_DISTANCE"],"struct":["AttachmentState","BlockAttachment"]};

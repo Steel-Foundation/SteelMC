@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ATAN_TABLE_LEN","FRAC_BIAS","INDEX_SCALE","ONE_SIXTH","QUADRANT_LEN","TABLE_LEN","TABLE_MASK"],"fn":["atan2","atan2_degrees","cos","fast_inv_sqrt","nearest_sin","sin"],"static":["ASIN_TAB","COS_TAB","SIN_TABLE"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["create_structures"],"mod":["piece_placer"],"struct":["StructureGenerator","StructureLocateCandidate","StructureLocatePlan"]};

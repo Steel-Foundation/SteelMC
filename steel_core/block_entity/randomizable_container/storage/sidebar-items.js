@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["read_loot_table","write_loot_table"],"struct":["RandomizableContainerInventory","RandomizableContainerStorage"]};

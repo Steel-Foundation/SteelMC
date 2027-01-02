@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["RecipeDisplay","SlotDisplay"],"mod":["vanilla_recipe_display_types"]};

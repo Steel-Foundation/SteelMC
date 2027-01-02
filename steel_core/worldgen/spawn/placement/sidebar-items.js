@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Attempt"],"fn":["clamp_spawn_coordinate"],"struct":["Placement"]};

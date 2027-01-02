@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"struct":["RegistryTag","RegistryTags","Tag"],"trait":["TagQuery"],"type":["TagRef"]};

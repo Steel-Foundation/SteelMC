@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["TAKE_BLOCK_DELAY"],"struct":["EndermanTakeBlockGoal"]};

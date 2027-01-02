@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["POI_FORMAT_VERSION","POI_REGION_MAGIC"],"fn":["decode_column","encode_column"],"struct":["PersistentPoiColumn","PersistentPoiRecord","PoiStorage"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["chest_block","chest_like","copper_chest_block","trapped_chest_block"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"struct":["FuelSlot","IngredientsSlot","PotionSlot"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FREEZING_EFFECT_DAMAGE","POWDER_SNOW_DAMAGE"],"fn":["can_freeze","can_stand_on_fluid","is_affected_by_fluids","scaled_ignite_ticks"]};

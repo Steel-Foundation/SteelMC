@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_HOST_LENGTH"],"enum":["ClientIntent"],"struct":["SClientIntention"]};

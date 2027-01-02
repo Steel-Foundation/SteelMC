@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["MAX_STRUCTURE_REFERENCES","UUID_SIZE_BYTES"],"struct":["ExplorationClaimId","StructureReferenceSet","StructureStart","StructureStartReferences"],"type":["StructureReferenceMap","StructureStartMap"]};

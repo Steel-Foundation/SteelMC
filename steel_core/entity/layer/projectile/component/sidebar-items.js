@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CAN_BREAK_TAG"],"struct":["ProjectileBase","ProjectileState"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["shared"],"struct":["AsyncNotify"],"trait":["IntoShared"],"type":["AsyncMutex","AsyncRwLock","Shared","SyncMutex","SyncRwLock"]};

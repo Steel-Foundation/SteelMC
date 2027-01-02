@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"macro":[["capabilities",1],["layer_views",1]],"trait":["EntityCast","EntityCastTarget"]};

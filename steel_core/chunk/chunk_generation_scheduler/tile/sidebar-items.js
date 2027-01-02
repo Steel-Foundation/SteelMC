@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FEATURES_COLOR_PERIOD","LIGHT_COLOR_PERIOD","MAX_DEPENDENCY_RADIUS","NEIGHBOR_RADIUS","STRUCTURE_STARTS_RADIUS","TILE_LEN","TILE_SIZE"],"enum":["Ring"],"fn":["dependency_radius","local_index","spatial_color","tile_coord","tile_slices"],"struct":["ChunkNode","ReadyStep","RegionTile","RegionTiles","TileSlice"],"type":["TileCoord"]};

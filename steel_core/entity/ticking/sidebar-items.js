@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["INLINE_VEHICLE_CHAIN_LENGTH"],"fn":["snapshot_old_pos_and_rot_for_tick","tick_passenger","tick_vehicle_passengers_if"],"type":["VehicleChain"]};

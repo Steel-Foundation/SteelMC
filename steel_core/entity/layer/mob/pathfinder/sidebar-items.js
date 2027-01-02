@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["LEASH_CLOSE_RANGE_WANTED_DISTANCE","MAX_FLOATABLE_SURFACE_SCAN_BLOCKS"],"fn":["check_spawn_rules","entity_props","find_ground_path_target_surface","ground_navigation_surface_y","ground_navigation_temp_mob_pos","is_pathfinder","living_props","mob_props","path_end_node_can_reach_target","path_target_for_mob","tick_path_navigation_target"]};

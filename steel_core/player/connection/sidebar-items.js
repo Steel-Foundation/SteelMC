@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["OUTBOUND_BATCH_SIZE","OUTBOUND_WRITE_TIMEOUT"],"enum":["PlayerConnection"],"fn":["write_outbound_batch"],"mod":["java","write_timeout"],"struct":["ClientInformation"],"trait":["NetworkConnection"]};

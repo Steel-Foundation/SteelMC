@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["derive","downcast_tokens","entity_type_tokens","erased_component_tokens","expand","parse_fields","persistence_tokens","struct_options"],"struct":["ComponentField","ParsedFields","StructOptions"]};

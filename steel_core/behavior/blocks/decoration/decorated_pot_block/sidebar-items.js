@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CRACKED","HORIZONTAL_FACING","SHERDS_DYNAMIC_DROP_ID","WATERLOGGED"],"struct":["DecoratedPotBlock"]};

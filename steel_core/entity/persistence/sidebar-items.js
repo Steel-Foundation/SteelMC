@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ENTITY_FORMAT_VERSION","ENTITY_REGION_MAGIC"],"fn":["decode_column","encode_column"],"struct":["EntityColumnStorage","EntityColumnStorageInner","PersistentEntityColumn"]};

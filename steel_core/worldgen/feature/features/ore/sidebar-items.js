@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["INLINE_ORE_COLUMNS","INLINE_ORE_RULE_TAG_BLOCKS","INLINE_ORE_TARGETS","INLINE_ORE_VEIN_NODES","INLINE_PENDING_ORE_POSITIONS","INLINE_PENDING_ORE_SECTIONS"],"enum":["ResolvedOreRuleTest"],"fn":["push_pending_ore_position"],"struct":["OreColumn","OreColumns","PendingOreSection","PendingOreSectionKey","ResolvedOreTarget","ResolvedOreTargets"]};

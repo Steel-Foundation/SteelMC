@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["NO_ANGER_END_TIME"],"fn":["is_valid_player_target"],"mod":["component"],"trait":["NeutralMob"]};

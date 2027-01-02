@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["WATER_SEARCH_HORIZONTAL_RADIUS","WATER_SEARCH_VERTICAL_BELOW"],"fn":["first_matching_pos_in_closed_box","is_water_source","water_search_bounds"],"struct":["TryFindWaterGoal"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FLAG_RESTING"],"mod":["flight","resting"],"struct":["BatEntity"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["ADDITIONAL_TRADE_COST_PER_LEVEL","BASE_ADDITIONAL_TRADE_COST","BASE_TRADE_COST_RANDOM_BOUND","TRADE_COST_RANDOM_BOUND_PER_LEVEL"],"fn":["apply_enchantments","enchant_randomly","enchant_with_levels"]};

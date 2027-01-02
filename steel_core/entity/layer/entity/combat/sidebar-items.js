@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["attackable","award_kill_score","block_explosion_resistance","can_be_hit_by_projectile","explosion_damage_origin","explosion_indirect_source","ignore_explosion","is_pushed_by_explosions","kill","killed_entity","on_explosion_hit","projectile_receives_side_effects_on_hit","should_block_explode","skip_attack_interaction"],"trait":["EntityCombat"]};

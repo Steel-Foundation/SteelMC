@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["CHARGED_FLAG","FALL_SPEED_MULTIPLIER","FIRE_MALUS","LAVA_MALUS","LIGHT_LEVEL_DEPENDENT_MAGIC_VALUE","LOOK_AT_PLAYER_RANGE","STROLL_WATER_PROBABILITY","WATER_MALUS","XP_REWARD"],"mod":["height_offset","rise_impulse"],"struct":["BlazeEntity","HeightOffset"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_AMPLIFIER","DEFAULT_DURATION_TICKS","DEFAULT_VISIBLE"],"fn":["clear_all","clear_multiple","clear_self","clear_specific","clear_subcommand","command","count_component","duration_in_ticks","give","give_subcommand","registration","requested_effects"],"struct":["EffectChanges"]};

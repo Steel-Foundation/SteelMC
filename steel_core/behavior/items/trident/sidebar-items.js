@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["PROJECTILE_SHOOT_POWER","PROJECTILE_UNCERTAINTY","SPIN_ATTACK_DAMAGE","SPIN_ATTACK_DURATION","SPIN_ATTACK_GROUND_LIFT","THROW_THRESHOLD_TIME"],"fn":["spawn_thrown_trident","start_riptide"],"struct":["TridentItem"]};
